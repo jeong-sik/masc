@@ -4750,11 +4750,17 @@ let test_cached_dashboard_reads_send_the_kept_bytes () =
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect ~finally:(fun () ->
     Server_auth.For_testing.restore_server_state previous_state;
+    Masc.Keeper_tool_call_log.reset_for_testing ();
     Dashboard_cache.invalidate_all ()) (fun () ->
     let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
     let config = Lib.Mcp_server.workspace_config state in
     ignore (Workspace.init config ~agent_name:None);
     Server_auth.For_testing.restore_server_state (Some state);
+    (* The tool-quality cached read aggregates the per-base-path tool-call
+       log index. Open an empty index so the aggregate answers 200 with zero
+       calls instead of the log-unavailable 503 (audit F397 keeps that 503
+       for real index failures). *)
+    Masc.Keeper_tool_call_log.init ~base_path:config.base_path ();
     Unix.mkdir (Filename.concat config.base_path "fixture-dir") 0o755;
     (* The absent auth file is the secure default (require_token), so the
        fixture states its own config and reads with a real token: what is

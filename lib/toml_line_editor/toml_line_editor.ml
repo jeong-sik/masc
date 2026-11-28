@@ -224,12 +224,13 @@ let find_index pred xs =
   loop 0 xs
 ;;
 
-(* [parse_quoted_key] reads a dotted key whose first segment is a basic
-   string, returning the key path: ["a".b] is ["a"; "b"], and ["a.b"]
-   is the single segment ["a.b"], so the two never collide. *)
-let parse_quoted_key raw =
+(* [parse_dotted_key raw] reads a dotted key into its path: every segment is
+   one basic string (["a"]), one literal string (['a']), or one bare key
+   ([a]), and a dot after a segment keeps the loop going, so ["a"].b.'c'] is
+   ["a"; "b"; "c"] while ["a.b"] stays the single segment ["a.b"]. *)
+let parse_dotted_key raw =
   let len = String.length raw in
-  if len < 2 || not (Char.equal raw.[0] '"') then None
+  if len = 0 then None
   else (
     let hex_digit = function
       | '0' .. '9' as c -> Some (Char.code c - Char.code '0')
@@ -249,7 +250,7 @@ let parse_quoted_key raw =
     in
     (* One basic-string segment at [start]; [(_, next)] is the index just
        past its closing quote. *)
-    let segment start =
+    let quoted_segment start =
       let buf = Buffer.create (len - start) in
       let rec loop index =
         if index >= len then None
@@ -283,75 +284,63 @@ let parse_quoted_key raw =
       in
       loop (start + 1)
     in
+    (* One literal-string segment at [start]. *)
+    let literal_segment start =
+      match String.index_from_opt raw (start + 1) '\'' with
+      | None -> None
+      | Some end_index ->
+        Some (String.sub raw (start + 1) (end_index - start - 1), end_index + 1)
+    in
+    (* One bare segment at [start], up to the next dot. *)
+    let bare_segment start =
+      let end_index =
+        match String.index_from_opt raw start '.' with
+        | None -> len
+        | Some i -> i
+      in
+      let seg = String.sub raw start (end_index - start) |> String.trim in
+      if String.equal seg "" then None else Some (seg, end_index)
+    in
     let is_blank = function ' ' | '\t' -> true | _ -> false in
     let skip_blank index =
       let rec loop i = if i < len && is_blank raw.[i] then loop (i + 1) else i in
       loop index
+    in
+    let segment index =
+      if index >= len then None
+      else if Char.equal raw.[index] '"' then quoted_segment index
+      else if Char.equal raw.[index] '\'' then literal_segment index
+      else bare_segment index
     in
     let rec dotted acc index =
       match segment index with
       | None -> None
       | Some (seg, next) ->
         let acc = seg :: acc in
-        let finish () = Some (List.rev acc) in
         let p = skip_blank next in
-        if p >= len then finish ()
-        else if not (Char.equal raw.[p] '.') then finish ()
-        else (
-          let p = skip_blank (p + 1) in
-          if p >= len then finish ()
-          else if Char.equal raw.[p] '"' then dotted acc p
-          else if Char.equal raw.[p] '\'' then (
-            match String.index_from_opt raw (p + 1) '\'' with
-            | None -> finish ()
-            | Some end_index ->
-              Some (List.rev (String.sub raw (p + 1) (end_index - p - 1) :: acc)))
-          else (
-            let end_index =
-              match String.index_from_opt raw p '.' with
-              | None -> len
-              | Some i -> i
-            in
-            Some (List.rev ((String.sub raw p (end_index - p) |> String.trim) :: acc))))
+        if p >= len || not (Char.equal raw.[p] '.') then Some (List.rev acc)
+        else dotted acc (skip_blank (p + 1))
     in
     dotted [] 0)
 ;;
 
-(* Literal counterpart of [parse_quoted_key], returning the key path for a
-   leading ['a'.b] spelling. *)
+(* [parse_quoted_key] reads a dotted key whose first segment is a basic
+   string, returning the key path: ["a"].b] is ["a"; "b"], and ["a.b"]
+   is the single segment ["a.b"], so the two never collide. *)
+let parse_quoted_key raw =
+  let len = String.length raw in
+  if len < 2 || not (Char.equal raw.[0] '"') then None
+  else parse_dotted_key raw
+;;
+
+(* Literal counterpart of [parse_quoted_key], for a leading ['a'].b]
+   spelling. *)
 let parse_literal_key raw =
   let len = String.length raw in
   if len < 2 || not (Char.equal raw.[0] '\'') then None
-  else (
-    let is_blank = function ' ' | '\t' -> true | _ -> false in
-    let skip_blank index =
-      let rec loop i = if i < len && is_blank raw.[i] then loop (i + 1) else i in
-      loop index
-    in
-    let rec dotted acc index =
-      match String.index_from_opt raw (index + 1) '\'' with
-      | None -> None
-      | Some end_index ->
-        let seg = String.sub raw (index + 1) (end_index - index - 1) in
-        let acc = seg :: acc in
-        let finish () = Some (List.rev acc) in
-        let p = skip_blank (end_index + 1) in
-        if p >= len then finish ()
-        else if not (Char.equal raw.[p] '.') then finish ()
-        else (
-          let p = skip_blank (p + 1) in
-          if p >= len then finish ()
-          else if Char.equal raw.[p] '\'' then dotted acc p
-          else (
-            let end_index =
-              match String.index_from_opt raw p '.' with
-              | None -> len
-              | Some i -> i
-            in
-            Some (List.rev ((String.sub raw p (end_index - p) |> String.trim) :: acc))))
-    in
-    dotted [] 0)
+  else parse_dotted_key raw
 ;;
+
 
 (* The assignment separator is the first [=] outside a quoted key segment:
    a key like ["a=b"] carries its own [=] and must not end the search. *)
@@ -403,7 +392,10 @@ let key_path_of_line line =
       then parse_quoted_key key_part
       else if Char.equal key_part.[0] '\''
       then parse_literal_key key_part
-      else Some (String.split_on_char '.' key_part |> List.map String.trim))
+      else (
+        match parse_dotted_key key_part with
+        | Some path -> Some path
+        | None -> Some [ key_part ]))
 ;;
 
 let key_of_line line =

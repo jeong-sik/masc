@@ -391,17 +391,28 @@ let provider_model_rows (provider_id : string) : (Yojson.Safe.t, string) result 
                      match entry.accepted_reasoning_efforts with
                      | None | Some [] -> `Null
                      | Some rungs ->
-                       let chosen =
-                         if List.exists (String.equal "high") rungs
-                         then "high"
-                         else
-                           (match
-                              List.rev (List.filter (fun rung -> not (String.equal "none" rung)) rungs)
-                            with
-                            | top :: _ -> top
-                            | [] -> "none")
+                       (* An always-on thinking row ([Reasoning_effort_default_on])
+                          whose only ladder rung is "none" cannot encode an effort:
+                          thinking stays on and no effort is sent. The wizard default
+                          is then null so setup omits the thinking-support /
+                          reasoning-effort lines instead of silently writing "none". *)
+                       let always_on =
+                         entry.thinking_control_format
+                         = Some Llm_provider.Capability_vocab.Reasoning_effort_default_on
                        in
-                       `String chosen
+                       if always_on && List.for_all (String.equal "none") rungs then `Null
+                       else (
+                         let chosen =
+                           if List.exists (String.equal "high") rungs
+                           then "high"
+                           else
+                             (match
+                                List.rev (List.filter (fun rung -> not (String.equal "none" rung)) rungs)
+                              with
+                              | top :: _ -> top
+                              | [] -> "none")
+                         in
+                         `String chosen)
                    in
                    Some
                      (`Assoc

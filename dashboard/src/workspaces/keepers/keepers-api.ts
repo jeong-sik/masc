@@ -1433,13 +1433,15 @@ export async function recoverCutReplyFromJournal(
 
 export type ChatSubmitMode =
   | { readonly kind: 'queue' }
-  | { readonly kind: 'steer'; readonly controlToken: string }
+  | { readonly kind: 'steer'; readonly controlToken: string; readonly interruptTargetOperationId: string | null }
   | { readonly kind: 'btw' }
 
 /**
  * Builds the `Origin_bare` POST payload for `/api/v1/keepers/chat/stream`.
  * Strictly omits `channel` (`Origin_bare`), attaches `admission_intent` for `⌘↵` Steer
- * carrying the caller's own `operationId`, and adds concise `/btw` turn instructions.
+ * targeting the currently running turn's operation id (the batch execution id once bound;
+ * `null` when nothing is running — the new message's own id never matches a running turn),
+ * and adds concise `/btw` turn instructions.
  */
 export function buildChatStreamRequestBody(params: {
   readonly keeper: string
@@ -1458,7 +1460,10 @@ export function buildChatStreamRequestBody(params: {
       kind: 'interactive',
       control_token: params.mode.controlToken,
       interrupt_token: null,
-      operation_id: params.operationId,
+      // ⌘↵ must interrupt the RUNNING turn. The new message's own id never
+      // matches a running operation, so without a live turn the target is null
+      // (the server treats it as "no exact interrupt target" and just queues).
+      operation_id: params.mode.interruptTargetOperationId,
     }
   } else if (params.mode.kind === 'btw') {
     body.turn_instructions = 'Answer concisely as an ephemeral /btw side-query.'

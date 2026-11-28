@@ -279,7 +279,14 @@ let host_text_body store ~stored text =
 
 (* A payload that does not decode is refused on its way to the vendor
    (Runtime_official_client_tool) and the model is told so. The receipt keeps
-   the exact string the tool returned, by address, and the decoder's reason. *)
+   the exact string the tool returned, by address, and the decoder's reason.
+
+   Decoded media is named without a preview. The store's preview is a text
+   excerpt of the bytes, and of an image that is up to 4 KiB of mostly "?"
+   which every later request re-reads with the receipt. #55438: in the
+   receipts consumed in the week to 2026-11-28, that excerpt was 21% of the
+   receipt bytes of the turns that returned media. The undecodable string is
+   text, so it keeps its preview. *)
 let host_media store ~kind ~media_type encoded =
   let named field reference extra =
     `Assoc (["type", `String kind; "media_type", `String media_type;
@@ -287,7 +294,7 @@ let host_media store ~kind ~media_type encoded =
   match Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> Base64.decode encoded) with
   | Ok raw ->
     let* reference = host_put store ~bytes:raw ~mime:host_media_mime in
-    Ok (named "artifact" reference [])
+    Ok (named "artifact" (Tool_output.with_preview reference "") [])
   | Error (`Msg detail) ->
     let* reference = host_put store ~bytes:encoded ~mime:host_text_mime in
     Ok (named "undecodable_base64" reference ["detail", `String detail])

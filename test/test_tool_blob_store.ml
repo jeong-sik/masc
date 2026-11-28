@@ -1334,6 +1334,8 @@ let test_maintenance_keeps_codex_receipt_blob_addresses () =
       at 0 in
     Alcotest.(check bool) "the receipt file holds no base64 image" false (contains payload);
     Alcotest.(check bool) "the receipt file holds no long text body" false (contains text);
+    Alcotest.(check bool) "the receipt file holds no text excerpt of the image bytes" false
+      (contains (B.make_preview image));
     Alcotest.(check bool) "an image named by URL stays" true (contains url);
     let unnamed = B.put_durable store ~bytes:"bytes no receipt names" ~mime:"text/plain" in
     let first = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in

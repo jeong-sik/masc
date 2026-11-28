@@ -968,6 +968,57 @@ let test_post_with_an_artifact_attachment_reaches_a_keeper_as_written () =
   Alcotest.(check int) "the board row keeps the reference" 1
     (List.length (Tool_output.normalized_artifact_refs_in_json attachments))
 
+(* The edit path gave the same failure: one of the eight in 2026-11 was an
+   edit that sent no attachment, of a post whose stored meta held one. The
+   edit answer carried the whole stored post, meta included. *)
+let test_edit_of_a_post_with_an_artifact_attachment_reaches_a_keeper_as_written () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  (* Bytes no other case of this binary stores, for the reason given above. *)
+  let blob =
+    match
+      Tool_blob_store.put
+        (Tool_blob_store.create ~base_path:_test_base_path)
+        ~bytes:"bytes of the file on a post its author edits afterwards"
+        ~mime:"application/octet-stream"
+    with
+    | Tool_output.Stored reference -> reference
+  in
+  let created =
+    dispatch_result "masc_board_post"
+      (make_args
+         [ "content", `String "A post with a file"
+         ; "author", `String "tester"
+         ; ( "attachments"
+           , `List [ `Assoc [ "kind", `String "file"; "sha256", `String blob.sha256 ] ] )
+         ])
+  in
+  Alcotest.(check bool) "the board stored the post" true (Tool_result.is_success created);
+  let post_id = Yojson.Safe.Util.(Tool_result.data created |> member "id" |> to_string) in
+  let edited =
+    dispatch_result "masc_board_post_update"
+      (make_args
+         [ "post_id", `String post_id
+         ; "author", `String "tester"
+         ; "content", `String "The same post, edited"
+         ])
+  in
+  Alcotest.(check bool) "the board stored the edit" true (Tool_result.is_success edited);
+  Alcotest.(check int) "the edit answer carries no artifact reference" 0
+    (List.length (Tool_output.normalized_artifact_refs_in_json (Tool_result.data edited)));
+  (match Tool_bridge.to_agent_core_typed_result ~base_path:_test_base_path edited with
+   | Ok _ -> ()
+   | Error error ->
+     Alcotest.failf "the Keeper reads a failure for a stored edit: %s"
+       error.Agent_core.Types.message);
+  let attachments =
+    Yojson.Safe.Util.(
+      stored_post_json (Tool_result.data edited) |> member "meta" |> member "attachments")
+  in
+  Alcotest.(check int) "the edited row still keeps the reference" 1
+    (List.length (Tool_output.normalized_artifact_refs_in_json attachments))
+
 (* Regression guard: board_post must return STRUCTURED [data] (`Assoc), not a
    `String that embeds stringified JSON. The `String form double-encodes the
    payload — a consumer that re-serializes the result (e.g. the dashboard's
@@ -4564,6 +4615,9 @@ let () =
             test_post_create_typed_attachments;
           Alcotest.test_case "an artifact attachment reaches a Keeper as written" `Quick
             test_post_with_an_artifact_attachment_reaches_a_keeper_as_written;
+          Alcotest.test_case "an edit of a post with an artifact attachment reaches a Keeper"
+            `Quick
+            test_edit_of_a_post_with_an_artifact_attachment_reaches_a_keeper_as_written;
           Alcotest.test_case "attachment artifact read bound" `Quick
             test_attachment_artifact_read_bound;
           Alcotest.test_case "create data is structured not double-encoded" `Quick

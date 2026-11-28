@@ -57,6 +57,11 @@
   Debug Companion reads the provider-input manifest through the strict
   decoder; its loose copy, which turned an unknown part kind into a message,
   is removed (#55440).
+- `scripts/install-pele.sh` copies every module at the top of `tools/pele`
+  instead of a hand-kept list, so the local install no longer fails with
+  `ERR_MODULE_NOT_FOUND` for `chart.mjs` and keeps an old Pele without chart
+  rendering. A `pele-install` workflow runs the installer and the Pele tests
+  on pull requests that touch Pele or its installer (#55517).
 
 ### Performance
 

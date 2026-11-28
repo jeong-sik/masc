@@ -4901,10 +4901,10 @@ supports_native_streaming = false
           check bool "the superseded claim sent a fresh Codex app-server request" true
             (Sys.file_exists capture_path);
           match Keeper_official_client_session_store.load ~base_path ~keeper_name with
-          | Ok { phase = Keeper_official_client_session_store.Recovery_required _; _ } ->
+          | Ok (Some { phase = Keeper_official_client_session_store.Recovery_required _; _ }) ->
             fail "the bootstrap-floor rejection was not auto-superseded"
           | Ok _ -> ()
-          | Error _ -> fail "the session binding was lost after supersede");
+          | Error _ -> fail "the session binding could not be read after supersede");
         let rows = Keeper_types_support.keeper_turn_record_store
           (Workspace.default_config base_path) keeper_name
           |> fun store -> Dated_jsonl.read_recent store 2 in

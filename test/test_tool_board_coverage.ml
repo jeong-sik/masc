@@ -2508,10 +2508,15 @@ let test_dispatch_post_update_success () =
          ])
   in
   Alcotest.(check bool) "edit ok" true ok_edit;
-  Alcotest.(check bool) "the edit answer leaves out the text it was sent" false
-    (String_util.contains_substring msg_edit "edited tool body");
+  (* The title is re-derived from the first line of the new text, so the text
+     is looked for as the [body] field and not as a substring. *)
+  let edited = parse_create_response_json msg_edit in
+  Alcotest.(check bool) "the edit answer leaves out the text it was sent" true
+    Yojson.Safe.Util.(edited |> member "body" = `Null);
+  Alcotest.(check bool) "the edit answer leaves out the meta" true
+    Yojson.Safe.Util.(edited |> member "meta" = `Null);
   Alcotest.(check string) "the edit answer names the post" post_id
-    Yojson.Safe.Util.(parse_create_response_json msg_edit |> member "id" |> to_string);
+    Yojson.Safe.Util.(edited |> member "id" |> to_string);
   (match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
    | Error e -> Alcotest.fail (Board.show_board_error e)
    | Ok post -> Alcotest.(check string) "edit persisted" "edited tool body" post.body)

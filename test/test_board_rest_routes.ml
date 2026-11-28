@@ -922,7 +922,7 @@ let test_board_post_route_preserves_publication_evidence () =
   (match Masc.Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:later_id with
    | Ok post ->
      check bool "structured success data leaves out the text it was sent" true
-       (data |> member "body" = `Null);
+       (Yojson.Safe.equal (data |> member "body") `Null);
      check string "the stored post holds that text" "later HTTP publication" post.body;
      check string "structured success data identifies the stored author"
        (Masc.Board.Agent_id.to_string post.author)

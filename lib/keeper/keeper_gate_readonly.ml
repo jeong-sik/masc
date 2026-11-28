@@ -365,7 +365,7 @@ let classify_git_argv argv =
 let classify_argv argv =
   (* A NUL in an argv element is not expressible at the exec boundary; a
      request carrying one has no static proof and takes the judge path. *)
-  if List.exists (String.contains '\000') argv
+  if List.exists (fun element -> String.contains element '\000') argv
   then Needs_observation Unproven_request
   else match argv with
   | [] | "" :: _ -> Needs_observation Unproven_request

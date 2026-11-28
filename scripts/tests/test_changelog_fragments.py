@@ -1027,6 +1027,34 @@ class ReleaseCoverageTests(unittest.TestCase):
         self.assertIn("changelog.d/54436.md", res.stderr)
         self.assertIn("changelog.d/notes.md", res.stderr)
 
+    def test_malformed_exempt_fragment_does_not_pass(self) -> None:
+        # Only a valid exemption may stay in the tagged tree: the number in the
+        # file name must be cited, with a reason, and no release section mixed in.
+        malformed = {
+            "changelog.d/54460.md": "### Exempt\n\n- (#54460).\n",
+            "changelog.d/54461.md": "### Exempt\n\n- Docs only (#54460).\n",
+            "changelog.d/54462.md": (
+                "### Exempt\n\n- Docs only (#54462).\n\n"
+                "### Fixed\n\n- A fix (#54462).\n"
+            ),
+        }
+        for rel, text in malformed.items():
+            self._write(rel, text)
+        self._commit("docs(changelog): leave malformed exemptions (#54460)")
+        self._write(
+            "changelog.d/54463.md",
+            "### Exempt\n\n- Changelog files only (#54463).\n",
+        )
+        self._commit("docs(changelog): add a valid exemption (#54463)")
+
+        res = self._run_coverage()
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("3 unfolded file(s) remain", res.stderr)
+        for rel in malformed:
+            self.assertIn(rel, res.stderr)
+        self.assertNotIn("changelog.d/54463.md", res.stderr)
+        self.assertIn("then move the tag to the new merge commit", res.stderr)
+
     def test_reads_the_head_commit_tree_not_the_working_directory(self) -> None:
         self._write(
             "changelog.d/54450.md",

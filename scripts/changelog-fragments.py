@@ -688,6 +688,20 @@ def unfolded_fragments_in_tree(head: str) -> list[str]:
     return sorted(left)
 
 
+def _refold_guidance(version: str) -> str:
+    """What to do when `release-coverage` fails: the tag is already there."""
+    return (
+        f"The v{version} tag already exists at this point. Re-fold: rebase the "
+        f"release branch onto the main tip, run `bash scripts/bump-version.sh "
+        f"{version}` again, set the `## [{version}]` heading date to the UTC day "
+        f"of the new commit, give the pull request a `### Exempt` fragment, "
+        f"force-push and merge it, then move the tag to the new merge commit. A "
+        f"pull request listed with no fragment needs one before the bump; the "
+        f"bump removes a `### Exempt` file, so restore it afterwards. Move the "
+        f"tag only while v{version} is unpublished."
+    )
+
+
 def release_coverage(
     version: str,
     base: str | None,
@@ -753,14 +767,8 @@ def release_coverage(
         )
         for rel in left:
             print(f"  {rel}", file=sys.stderr)
-        print(
-            f"Fold them with `python3 scripts/changelog-fragments.py assemble "
-            f"--into {version}` (`folded --delete` removes those CHANGELOG.md "
-            f"already records) and merge that change before cutting the release "
-            f"tag.",
-            file=sys.stderr,
-        )
     if not missing_prs:
+        print(_refold_guidance(version), file=sys.stderr)
         return 1
     missing_prs.sort(key=lambda item: item[0])
     print(
@@ -776,12 +784,7 @@ def release_coverage(
             else "no fragment"
         )
         print(f"  #{number} {subject}  [{detail}]", file=sys.stderr)
-    print(
-        f"Fold pending fragments with `python3 scripts/changelog-fragments.py "
-        f"assemble --into {version}` (or add a '### {EXEMPT_SECTION}' fragment "
-        f"for non-user-facing PRs) before cutting the release tag.",
-        file=sys.stderr,
-    )
+    print(_refold_guidance(version), file=sys.stderr)
     return 1
 
 

@@ -44,8 +44,11 @@ file, so merging one does not make the other conflict.
   `bump-version.sh` runs, `release-coverage` catches late post-cut merges whose
   fragments were not folded into `## [<ver>]` or that merged without a fragment.
   It also fails while the tree of `--head` keeps any `changelog.d` file other
-  than `README.md` and valid `### Exempt` fragments, which catches a pull request
-  squash-merged just before the version cut.
+  than `README.md` and valid `### Exempt` fragments. That catches a pull request
+  squash-merged just before the version cut, as long as it brought a fragment;
+  neither check sees one that merged in that window without a fragment. The tag
+  already exists when this fails: re-fold on top of the main tip and move the
+  unpublished tag to the new merge commit.
 
 
 ## Fragment exemptions

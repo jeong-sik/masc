@@ -459,11 +459,12 @@ let test_get_status_projects_backlog_tasks () =
       Alcotest.(check string) "task assignee" stored.name task.T.assigned_to;
       Alcotest.(check int) "task priority" 1 task.T.priority;
       (* Session/bind times come from the stored agent record, not from the
-         read instant. *)
+         read instant. Ptime is in this batch's libraries; Time_codec (the
+         server's parser) is not, and both reduce to Ptime.to_float_s. *)
       let ms_of_iso value =
-        match Time_codec.parse_rfc3339_opt value with
-        | Some seconds -> Int64.of_float (seconds *. 1000.0)
-        | None -> 0L
+        match Ptime.of_rfc3339 ~strict:true value with
+        | Ok (instant, _, _) -> Int64.of_float (Ptime.to_float_s instant *. 1000.0)
+        | Error _ -> 0L
       in
       Alcotest.(check int64)
         "session bound projects the stored bind time"

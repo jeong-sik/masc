@@ -62,9 +62,10 @@ val finish_write : write -> ('a, board_error) result -> ('a, board_error) result
 val require_readable : store -> (unit, board_error) result
 val refusal : store -> Board_source_file.refusal
 (** What this source's state says about reading it again, from its fields
-    alone: refused for a cause {!Board_posts_source.fresh_read_can_clear}
-    accepts (#55449), refused for any other cause together with what the
-    refusal saw of the file (#55465), or not refused. *)
+    alone: refused for a cause the directory entries do not hold
+    ({!Board_source_file.May_end_unchanged}, #55449), refused for one they
+    hold together with what the refusal saw of them (#55465), or not
+    refused. *)
 val observe_guard_refusal : store -> sub_boards_source_observation ->
   Fs_compat.private_jsonl_guard_failure -> unit
 (** Caller owns persistence. An actual refusal at this exact current policy

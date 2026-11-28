@@ -31,23 +31,34 @@ val reobserve :
     them: posts, comments, votes, reactions, sub-board policy.
 
     A refused source is due in one of three cases ({!Board_source_file}):
-    - its cause is one {!Board_posts_source.fresh_read_can_clear} accepts
-      (#55449): at every call;
+    - the directory entries do not hold its cause
+      ({!Board_source_file.May_end_unchanged}): at every call. Another
+      writer's lock, an observation another writer made stale (#55449), and a
+      read that failed for a reason that ends by itself: no descriptor or
+      lock left, an I/O error, an entry that went away between two steps, an
+      exception that carries no errno (#55546);
     - no read made the refusal (a write, a guard or a check did): at the next
       call;
-    - a read made it, and the directory no longer says of the source's file
-      or of its lock file what it said when that read began (#55465).
+    - a read made it for a cause the entries hold, and the directory no longer
+      says of the source's file, of its lock file or of their directory what
+      it said when that read began (#55465).
 
-    The third case costs one [lstat] of each of the two files, without a lock;
+    The third case costs one [lstat] of each of the three, without a lock;
     the others and a store with no refused source cost a look at the store's
-    fields. A read takes the two entries before anything else and its refusal
-    carries them whatever the read then met, so a cause that lasts — a torn
-    last line, a lock file with the wrong mode, a changed workspace directory
-    — is met by one read and not by every call. The first read of a file
-    creates its lock file, so a source that read refused is read once more. A
-    cause that passes without changing either entry, and that is not of the
-    first case, leaves the source refused until one of the two files changes
-    or the server restarts.
+    fields. A read takes the three entries before anything else and its
+    refusal carries them whatever the read then met, so a cause that lasts
+    while they stay — a torn last line, a lock file with the wrong mode, a
+    file the process may not open, a changed workspace directory — is met by
+    one read and not by every call. The first read of a file creates its lock
+    file, so a source that read refused is read once more.
+
+    What the entries do not show: an access control list or a file flag on
+    the source's directory, which move only that directory's change time
+    (left out, because every file written there moves it), and a base path
+    that was given through a symbolic link, when the link is pointed
+    elsewhere and back (the entries are taken through the resolved path). A
+    source refused for one of these stays refused until one of the three
+    entries changes or the server restarts.
 
     A complete read replaces that source's model as at startup and becomes its
     new write observation; a comments read that is not complete merges its
@@ -61,5 +72,7 @@ val reobserve :
     source of the first case is returned with that cause, as before #55465,
     and a source of the other two is left as it is, without an [lstat] and
     without an entry in the list, and asked again once the deletion is over.
+    A source of the first case takes persistence at every call while its
+    cause lasts.
     A refused source that is not due is not in the list. The caller must hold
     neither persistence nor the state lock. *)

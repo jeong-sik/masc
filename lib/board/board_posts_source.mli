@@ -63,13 +63,15 @@ val reobserve : store -> asked:Board_source_file.refusal -> reobservation
 
 val refusal : store -> Board_source_file.refusal
 (** What the posts state says about reading the file again, from its fields
-    alone. Refused for a cause {!fresh_read_can_clear} accepts: [Read_again].
-    Refused for any other cause: [Read_again_once_changed] with what the
-    refusal carries (#55465). A read takes the entries of the file and of its
-    lock file before anything else, and its refusal carries them whatever the
-    read then met, so a cause that lasts is met once and not at every call.
-    A refusal no read made (a write, a guard) carries [Unread] and is read
-    again at the next call. Every other phase: [Not_refused]. *)
+    alone. Refused for a cause the directory entries do not hold
+    ({!Board_source_file.May_end_unchanged}): [Read_again]. Refused for one
+    they hold: [Read_again_once_changed] with what the refusal carries
+    (#55465). A read takes the entries of the file, of its lock file and of
+    their directory before anything else, and its refusal carries them
+    whatever the read then met, so a cause that lasts while they stay is met
+    once and not at every call. A refusal no read made (a write, a guard)
+    carries [Unread] and is read again at the next call. Every other phase:
+    [Not_refused]. *)
 
 val failure_to_board_error : posts_source_failure -> board_error
 val finish_write : posts_write_outcome -> (unit, board_error) result
@@ -92,14 +94,6 @@ val reserved_transaction :
   (exn * Printexc.raw_backtrace) option
 val definitely_not_written : Fs_compat.private_jsonl_transaction_error -> bool
 
-val fresh_read_can_clear : Fs_compat.private_jsonl_transaction_error -> bool
-(** Whether a refusal with this cause is read again before the next
-    operation: a cursor or content mismatch, a path that changed during the
-    operation, or a contended lock. A torn tail, a second hard link, a file
-    that is not regular and a failed operation are not: a refusal for one
-    is read again only once its file or its lock file is no longer what the
-    refusal carries ({!refusal}, #55465). Every Board source asks this before
-    it reads again (#55449). *)
 val propagate_reserved : exn -> Printexc.raw_backtrace -> unit
 val defer_reserved :
   result:(unit, board_error) result -> exn -> Printexc.raw_backtrace -> unit

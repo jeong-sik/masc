@@ -554,31 +554,63 @@ type flusher_msg =
   | Flush
   | Sweep
 
-(** What the directory said of a source's file and of the lock file its
-    transactions take, when a read of that source began (#55465).
+(** What [lstat] said of a source's file, of the lock file its transactions
+    take and of the directory that holds both, when a read of that source
+    began (#55465).
 
-    A refused source is read again once either entry differs from the pair
-    its refusal carries. Only the types live here: [Board_source_file] in the
-    Board library takes the entries and compares them. *)
+    A source refused for a cause that lasts while these stay as they are is
+    read again once any of the three differs from what its refusal carries.
+    Only the types live here: [Board_source_file] in the Board library takes
+    the entries, compares them and says which causes they hold. *)
 module Source_file : sig
   type entry =
     | Absent  (** [lstat] found nothing at the path. *)
     | Present of {
         kind : Unix.file_kind;
         permissions : int;
+        owner : int;  (** [st_uid]. *)
+        group : int;  (** [st_gid]. *)
         device : int;
         inode : int;
         size : int;
         modified : float;
+        changed : float;
+        (** [st_ctime]: moves when the bytes, the mode, the owner, the link
+            count or the times are changed, so a file written in place with
+            its modification time set back still differs. Reading the file
+            does not move it. *)
         links : int;
       }
     | Uninspected of Unix.error
     (** [lstat] failed for another reason than a missing entry. Two such
         entries are the same when the error is. *)
 
-  type entries = { data : entry; lock : entry }
-  (** [lstat] of the source's file and of its lock file. Neither is followed
-      when it is a symbolic link. *)
+  (** The directory that holds the file and its lock file. Its size and its
+      times are left out: every file created, renamed or removed in it moves
+      them, and the Board's other sources write there. What is kept is what
+      decides whether the two files can be reached and created: what the
+      entry is, its mode, its owner, and which directory it is. *)
+  type directory =
+    | Directory_present of {
+        kind : Unix.file_kind;
+        permissions : int;
+        owner : int;
+        group : int;
+        device : int;
+        inode : int;
+      }
+    | Directory_absent of directory
+    (** [lstat] found nothing at the path. A file transaction creates a
+        missing directory first, and whether it may is decided by the parent:
+        the payload is the same question asked of the parent, up to the
+        nearest directory that exists. *)
+    | Directory_uninspected of Unix.error
+    (** [lstat] failed for another reason than a missing entry, or nothing
+        is at a path that has no parent. *)
+
+  type entries = { data : entry; lock : entry; directory : directory }
+  (** [lstat] of the source's file, of its lock file and of their directory.
+      None is followed when it is a symbolic link. *)
 
   type seen =
     | Unread
@@ -589,8 +621,9 @@ module Source_file : sig
     (** A read made the refusal. The entries were taken as the first step of
         that read, before the workspace was observed and before any lock, so
         a change during the read shows as a change afterwards. The first
-        transaction on a file creates its lock file, which is such a change:
-        a source that read refused is read once more. *)
+        transaction on a file creates its lock file, and its directory when
+        that is missing, which is such a change: a source that read refused
+        is read once more. *)
 end
 
 type posts_source_observation = {

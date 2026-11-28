@@ -200,19 +200,21 @@ let rec contradicts_observation = function
   | Transaction_settlement_failed { primary = Transaction_succeeded _; _ }
   | Transaction_append_failed _ -> false
 
-(* #55449: a refusal that one more read of the same file can end is read
+(* #55449: a refusal for a cause the directory entries do not hold is read
    again before the next operation, as the posts source is (task-4036). A
-   refusal for any other reason is read again once its file or its lock file
-   is no longer what the refusal carries (#55465). *)
-let stale_observation = function
-  | Policy_transaction_failed error -> Board_posts_source.fresh_read_can_clear error
+   refusal for a cause they hold is read again once its file, its lock file
+   or their directory is no longer what the refusal carries (#55465). Which
+   cause is which is said in one place ([Board_source_file.cause]). *)
+let cause_of_failure = function
+  | Policy_transaction_failed error -> Board_source_file.transaction_cause error
+  | Policy_workspace_refused rejection -> Board_source_file.workspace_cause rejection
+  | Policy_raised { exception_; _ } -> Board_source_file.exception_cause exception_
   | Policy_not_observed | Policy_rows_rejected _ | Policy_missing | Policy_binding_mismatch
-  | Policy_publication_pending | Policy_workspace_refused _ | Policy_raised _ -> false
+  | Policy_publication_pending -> Board_source_file.Lasts_while_unchanged
 
 let refusal store = match store.sub_boards_source with
   | Policy_refused { policy_failure; policy_seen; _ } ->
-    if stale_observation policy_failure then Board_source_file.Read_again
-    else Board_source_file.Read_again_once_changed policy_seen
+    Board_source_file.refusal_for (cause_of_failure policy_failure) ~seen:policy_seen
   | Policy_unobserved | Policy_readable _ | Policy_publishing _ | Policy_unsettled _ ->
     Board_source_file.Not_refused
 

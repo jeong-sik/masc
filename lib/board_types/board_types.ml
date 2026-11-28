@@ -850,15 +850,30 @@ module Source_file = struct
     | Present of {
         kind : Unix.file_kind;
         permissions : int;
+        owner : int;
+        group : int;
         device : int;
         inode : int;
         size : int;
         modified : float;
+        changed : float;
         links : int;
       }
     | Uninspected of Unix.error
 
-  type entries = { data : entry; lock : entry }
+  type directory =
+    | Directory_present of {
+        kind : Unix.file_kind;
+        permissions : int;
+        owner : int;
+        group : int;
+        device : int;
+        inode : int;
+      }
+    | Directory_absent of directory
+    | Directory_uninspected of Unix.error
+
+  type entries = { data : entry; lock : entry; directory : directory }
 
   type seen =
     | Unread

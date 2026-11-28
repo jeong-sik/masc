@@ -201,12 +201,13 @@ let no_deletion_pending store ~path =
 (* #55449, #55465: whether this call reads a refused source again, asked
    without persistence so that a call with nothing to read waits for no lock.
 
-   A refusal one more read can end answers from the store's fields, and a
-   pending deletion is reported: the caller's operation is about to be refused
-   for it. Any other refusal asks the directory, with one [lstat] of the file
-   and one of its lock file. While a deletion is pending it does not ask: no
-   source is read again then, so the call leaves it as it is, reports nothing,
-   and the question is put again once the deletion is over. *)
+   A refusal for a cause the directory entries do not hold answers from the
+   store's fields, and a pending deletion is reported: the caller's operation
+   is about to be refused for it. Any other refusal asks the directory, with
+   one [lstat] of the file, one of its lock file and one of their directory.
+   While a deletion is pending it does not ask: no source is read again then,
+   so the call leaves it as it is, reports nothing, and the question is put
+   again once the deletion is over. *)
 let due_without_persistence store ~path asked =
   match asked with
   | Board_source_file.Not_refused -> Ok false
@@ -272,9 +273,9 @@ let reobserve_posts store =
 (* #55449: the other four sources refuse on a stale observation as posts did
    and were read again only at startup. On 2026-11-24 every comment write was
    refused for 123 minutes, until the restart. Each is read again by the
-   function that loads it at startup, and only when it is due: for a refusal
-   one more read can end, or once its file or its lock file is no longer what
-   the refusal carries (#55465). *)
+   function that loads it at startup, and only when it is due: for a cause
+   the directory entries do not hold, or once its file, its lock file or
+   their directory is no longer what the refusal carries (#55465). *)
 let reloaded result =
   result
   |> Result.map (fun (_ : int) -> ())
@@ -286,8 +287,9 @@ let reloaded result =
    As for posts, persistence is taken only for a read. A source is asked again
    once persistence is held, from its fields: a call that waited behind
    another call's read reads nothing, whether that read cleared the source or
-   left it refused with what it saw. Behind a read that met another writer's
-   lock the source is still due, and each waiting call tries once. *)
+   left it refused with what it saw. Behind a read that met a cause the
+   entries do not hold (another writer's lock, no descriptor left) the source
+   is still due, and each waiting call tries once. *)
 let reobserve store =
   let read_again file ~refusal ~load () =
     let path = Board_paths.store_file_path store file in

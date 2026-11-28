@@ -373,37 +373,26 @@ let write store ~pre_write ~kind ~workspace_observation ~bytes ~diagnostics perf
     write_raised store ~pre_write ~kind ~bytes ~diagnostics
       exception_ (Printexc.get_raw_backtrace ())
 
-(* #55449: whether a refusal is read again before the next operation. A cursor
-   or content mismatch is raised by a write alone and says the file is no
-   longer the one observed. A path that changed during the operation and a
-   contended lock end when the other writer does. The rest describe the file
-   as it is (a torn tail, a second hard link, not a regular file) or an
-   operation that failed. While such a cause lasts a read meets it again, so
-   a source that kept asking would take persistence at every operation. Such
-   a refusal is read again only once the directory no longer says of the
-   file and of its lock file what it said when the refusing read began, or
-   at once when no read made the refusal ([Board_source_file], #55465). *)
-let rec fresh_read_can_clear = function
-  | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _
-  | Transaction_path_binding_changed _ | Stable_lock_contended _ -> true
-  | Transaction_settlement_failed { primary = Transaction_failed error; _ } -> fresh_read_can_clear error
-  | Incomplete_transaction_tail _ | Ambiguous_transaction_file_identity _
-  | Unexpected_transaction_file_kind _ | Unexpected_stable_lock_permissions _
-  | Invalid_stable_lock_state _ | Invalid_transaction_suffix | Private_jsonl_operation_failed _
-  | Rewrite_stage_failed _ | Rewrite_published_durability_unknown _
-  | Transaction_settlement_failed { primary = Transaction_succeeded _; _ }
-  | Transaction_append_failed _ -> false
-
-(* A refusal one more read can end. The case this was written for (task-4036):
-   the file moved away from this store's observation (another writer appended,
-   replaced or rewrote it), which proves only that the old observation is
-   stale. Every later write reuses that stale expectation, so without a fresh
-   read the store refuses forever. *)
-let stale_observation = function
-  | Posts_transaction_failed error -> fresh_read_can_clear error
+(* #55449, #55465: what a refusal's cause says of the next read
+   ([Board_source_file.cause]). A cause the directory entries hold (rows that
+   do not decode, a file that went missing, what the file or its lock file
+   is) is met again by every read while they stay, so a source that kept
+   asking would take persistence at every operation: it is read again once
+   an entry differs, or at once when no read made the refusal. A cause they
+   do not hold is read again at every call. The case that was written for
+   (task-4036): the file moved away from this store's observation (another
+   writer appended, replaced or rewrote it), which proves only that the old
+   observation is stale. Every later write reuses that stale expectation, so
+   without a fresh read the store refuses forever. A read that failed for a
+   reason that ends by itself (no descriptor left, an exception) is the same
+   case: nothing in the directory changes when it ends (#55546). *)
+let cause_of_failure = function
+  | Posts_transaction_failed error -> Board_source_file.transaction_cause error
+  | Posts_workspace_binding_refused rejection -> Board_source_file.workspace_cause rejection
+  | Posts_raised { exception_; _ } -> Board_source_file.exception_cause exception_
   | Posts_not_observed | Posts_rows_rejected _ | Posts_missing
   | Posts_source_binding_mismatch | Posts_policy_source_is_posts_source
-  | Posts_snapshot_stale | Posts_workspace_binding_refused _ | Posts_raised _ -> false
+  | Posts_snapshot_stale -> Board_source_file.Lasts_while_unchanged
 
 type reobservation =
   | Reobservation_not_due
@@ -411,9 +400,7 @@ type reobservation =
   | Unsettled_write_pending
 
 let refusal store = match store.posts_source with
-  | Posts_refused { failure; seen; _ } ->
-    if stale_observation failure then Board_source_file.Read_again
-    else Board_source_file.Read_again_once_changed seen
+  | Posts_refused { failure; seen; _ } -> Board_source_file.refusal_for (cause_of_failure failure) ~seen
   | Posts_unobserved | Posts_readable _ | Posts_unsettled _ -> Board_source_file.Not_refused
 
 (* An unsettled store keeps its unknown-write evidence: a read cannot prove a

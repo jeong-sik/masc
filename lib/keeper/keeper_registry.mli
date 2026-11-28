@@ -148,10 +148,16 @@ val restore_entry_if_absent_for_lifecycle :
 val get : base_path:string -> string -> registry_entry option
 
 (** The sizes owner of a registered keeper
-    ({!Keeper_message_measurement_memo.owner}). [None] when no entry is
-    registered under [name], or [base_path] names no workspace. *)
+    ({!Keeper_message_measurement_memo.owner}), under the key {!get} reads.
+    [None] when no entry is registered under [name], including a [base_path]
+    that names no workspace and a [name] the registry refuses. *)
 val message_sizes :
   base_path:string -> string -> Keeper_message_measurement_memo.owner option
+
+(** [heap_root walk] hands [walk] the registry for {!Heap_roots}, with every
+    entry's sizes owner left out: a size table changes under its own lock,
+    which a walk of the registry does not take. *)
+val heap_root : (Obj.t -> 'a) -> 'a
 
 (** Return all registered keepers. *)
 val all : ?base_path:string -> unit -> registry_entry list
@@ -425,7 +431,8 @@ module For_testing : sig
   (** Unregister a keeper (removes from registry). *)
   val unregister : base_path:string -> string -> unit
 
-  (** Clear the registry. For testing only. *)
+  (** Clear the registry and release every entry's sizes owner. For testing
+      only. *)
   val clear : unit -> unit
 
   (** Record a restart. Increments restart_count. *)

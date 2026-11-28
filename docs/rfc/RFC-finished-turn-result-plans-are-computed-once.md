@@ -160,7 +160,7 @@ related: ["tool-results-age-out-of-context"]
   - registry 에 항목이 없는 Keeper 의 걸음은 메시지를 모두 재고, 표에 아무것도 넣지 않는다.
 - 항목을 고치는 갱신은 주인을 그대로 둔다. 갱신은 레코드를 새로 만들지만 같은 주인을 옮겨 담는다.
 - registry 가 주인을 놓는 때는 둘이다(`release`).
-  - 항목이 registry 에서 빠질 때다(`finish_unregistration`). 항목을 지우는 경로는 모두 이 함수를 지난다.
+  - 항목이 registry 에서 빠질 때다(`finish_unregistration`). 운영에서 항목을 지우는 경로는 모두 이 함수를 지난다. 시험용 `For_testing.clear` 는 registry 를 비우며 주인을 모두 놓는다.
   - 다른 등록이 같은 키의 항목을 바꿀 때다(`swap_in`). 새 등록은 새 주인을 가져온다.
 - 놓인 주인은 그 뒤로 표에 아무것도 넣지 않는다.
   - 걸음은 registry 에서 주인을 찾은 다음 표를 연다.
@@ -169,6 +169,9 @@ related: ["tool-results-age-out-of-context"]
 - 되살린 항목은 새 주인을 받는다(`restore_entry_if_absent_for_lifecycle`).
   - 재시작이 실패하면 이전 항목을 되살린다. 그 항목의 주인은 바뀔 때 이미 놓였다.
 - masc 에는 Keeper 이름을 바꾸는 경로가 없다. 이름이 다르면 새 등록이다.
+- heap root 진단의 `keeper_registry` 는 크기 표를 빼고 registry 를 센다(`Keeper_registry.heap_root`).
+  - 표는 표의 잠금 아래서 바뀐다. heap root 는 다른 domain 이 잠금 아래서 바꾸는 상태를 그 잠금 없이 세지 않는다(`heap_roots.mli`).
+  - 그래서 크기 표는 heap root 에 잡히지 않는다. 1단계의 전역 표도 잡히지 않았다.
 
 ### D2. 공식 클라이언트 레인은 인코더 하나로 표를 같이 쓴다
 
@@ -251,7 +254,7 @@ related: ["tool-results-age-out-of-context"]
   - 두 걸음을 겹치고 한 키를 동시에 놓치게 해, 항목과 예약이 한 번만 생기고 늦게 끝난 걸음이 마지막 사용 번호를 되돌리지 않는지 확인한다.
     - 소유자 수명 단계: 먼저 연 걸음이 나중에 물어도 항목의 걸음 번호는 줄지 않는다(`test_keeper_message_measurement_memo.ml` 의 `an earlier walk does not age an entry`). 예약은 프로세스 힙 한도 단계가 본다.
   - 여러 Keeper를 채워 프로세스 상한에 도달한 뒤에도 측정값이 반환되는지, 삭제·개명·해제 뒤 해당 표의 힙 예약을 반환하는지 확인한다. 추정한 보관 힙과 실측 힙을 같은 기록에서 비교한다.
-    - 소유자 수명 단계: 항목이 빠지거나 바뀌면 주인이 놓이고, 놓인 주인은 넣지 않는다. 갱신은 주인을 지키고, 되살린 항목은 새 주인을 받는다(`test_keeper_registry_hardening.ml` 의 message_sizes, memo 시험의 release). 힙 예약은 프로세스 힙 한도 단계가 본다.
+    - 소유자 수명 단계: 항목이 빠지거나 바뀌면(재시작 등록, 시험용 clear 포함) 주인이 놓이고, 놓인 주인은 넣지 않는다. 갱신은 주인을 지키고, 되살린 항목은 새 주인을 받는다(`test_keeper_registry_hardening.ml` 의 message_sizes, memo 시험의 release). 힙 예약은 프로세스 힙 한도 단계가 본다.
 - 운영
   - 배포 뒤 11분과 2시간 무렵에 CPU 표본과 RSS를 관측한다. 요청 바이트는 같은 기록으로 직접 측정했을 때와 대조한다.
 

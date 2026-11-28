@@ -1207,6 +1207,20 @@ let test_replacement_releases_the_replaced_sizes_owner () =
   check int "the new owner keeps what it measured" 3 !encoded
 ;;
 
+let test_restart_registration_releases_the_replaced_sizes_owner () =
+  KR.For_testing.clear ();
+  let first = register "alice" in
+  let replaced = sizes_owner "alice" in
+  let encoder, encoded = counting_sizes_encoder () in
+  walk_sizes replaced encoder;
+  (match KR.register_restarting ~base_path "alice" first.meta with
+   | Ok (_ : KR.registry_entry) -> ()
+   | Error _ -> fail "restart registration failed");
+  check bool "the restart has its own owner" true (sizes_owner "alice" != replaced);
+  walk_sizes replaced encoder;
+  check int "the replaced owner keeps nothing" 2 !encoded
+;;
+
 let test_update_keeps_the_sizes_owner () =
   KR.For_testing.clear ();
   ignore (register "alice" : KR.registry_entry);
@@ -1251,6 +1265,36 @@ let test_restore_gives_a_new_sizes_owner () =
   walk_sizes restored encoder;
   walk_sizes restored encoder;
   check int "and keeps what it measured" 1 !encoded
+;;
+
+let test_clear_releases_the_sizes_owners () =
+  KR.For_testing.clear ();
+  ignore (register "alice" : KR.registry_entry);
+  let owner = sizes_owner "alice" in
+  let encoder, encoded = counting_sizes_encoder () in
+  walk_sizes owner encoder;
+  KR.For_testing.clear ();
+  walk_sizes owner encoder;
+  check int "the cleared owner keeps nothing" 2 !encoded
+;;
+
+let test_a_refused_name_has_no_sizes_owner () =
+  KR.For_testing.clear ();
+  check bool "a name holding the key separator" true
+    (Option.is_none (KR.message_sizes ~base_path "alice\x1fbob"))
+;;
+
+(* The registry reading of [Heap_roots] does not reach a size table, which
+   walks change under the table's lock. *)
+let test_the_registry_heap_root_leaves_the_size_tables_out () =
+  KR.For_testing.clear ();
+  ignore (register "alice" : KR.registry_entry);
+  let registry_words () = KR.heap_root Obj.reachable_words in
+  let before = registry_words () in
+  let encoder, encoded = counting_sizes_encoder () in
+  walk_sizes (sizes_owner "alice") encoder;
+  check int "a size was kept" 1 !encoded;
+  check int "the registry reading is unchanged" before (registry_words ())
 ;;
 
 let () =
@@ -1364,9 +1408,15 @@ let () =
             test_unregistration_releases_the_sizes_owner
         ; test_case "replacement releases the replaced owner" `Quick
             test_replacement_releases_the_replaced_sizes_owner
+        ; test_case "a restart registration releases the replaced owner" `Quick
+            test_restart_registration_releases_the_replaced_sizes_owner
         ; test_case "an update keeps the owner" `Quick test_update_keeps_the_sizes_owner
         ; test_case "a restored entry gets a new owner" `Quick
             test_restore_gives_a_new_sizes_owner
+        ; test_case "clear releases the owners" `Quick test_clear_releases_the_sizes_owners
+        ; test_case "a refused name has no owner" `Quick test_a_refused_name_has_no_sizes_owner
+        ; test_case "the registry heap root leaves the size tables out" `Quick
+            test_the_registry_heap_root_leaves_the_size_tables_out
         ] )
     ]
 ;;

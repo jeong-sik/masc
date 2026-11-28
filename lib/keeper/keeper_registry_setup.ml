@@ -1176,16 +1176,25 @@ let get ~base_path name =
       None
 ;;
 
-(* A walk reads its Keeper's sizes owner here. A base path that names no
-   workspace has no entry, so it answers [None] where [registry_key] would
-   raise. *)
+(* A walk reads its Keeper's sizes owner here, under the key [get] reads.
+   A base path that names no workspace, or a name the registry refuses, has
+   no entry, so it answers [None] where [registry_key] raises. *)
 let message_sizes ~base_path name =
-  match Config_dir_resolver.canonical_base_path base_path with
-  | Error (_ : Config_dir_resolver.canonical_base_path_error) -> None
-  | Ok base_path ->
-    Option.map
-      (fun entry -> entry.message_sizes)
-      (StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry))
+  match registry_key ~base_path name with
+  | key ->
+    Option.map (fun entry -> entry.message_sizes) (StringMap.find_opt key (Atomic.get registry))
+  | exception Invalid_argument (_ : string) -> None
+;;
+
+(* The registry as [Heap_roots] walks it: every entry holds an empty sizes
+   owner in place of its own. A walk changes a size table under that
+   table's lock, and a heap root walks no state another domain changes
+   under a lock the root does not hold. *)
+let heap_root walk =
+  let no_sizes = Keeper_message_measurement_memo.owner () in
+  walk
+    (Obj.repr
+       (StringMap.map (fun entry -> { entry with message_sizes = no_sizes }) (Atomic.get registry)))
 ;;
 
 let all ?base_path () =

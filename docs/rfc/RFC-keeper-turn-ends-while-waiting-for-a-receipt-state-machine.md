@@ -49,7 +49,7 @@ implementation_prs: []
 ### 2.1 슬롯
 
 - **[사실]** Keeper 마다 도는 턴의 칸이 하나예요. `turn_in_flight` 이고 lane 은 `Autonomous | Chat_operation | Maintenance` 예요(`keeper_owner.ml:84-93`, 필드 `:451`).
-- **[사실]** 채팅 작업 child 는 문이 열려 있고, claim 할 작업이 있고, 도는 작업이 없을 때만 시작해요(`keeper_owner.ml:1802-1829`, 문 `:1805-1813`, claim 조건 `:1820-1823`). 턴이 끝나면 칸을 비우고 `start_child_if_needed` 를 불러요(`:3046`, `:3056`).
+- **[사실]** 채팅 작업 child 는 문이 열려 있고, claim 할 작업이 있고, 도는 작업이 없을 때만 시작해요(`keeper_owner.ml:1802-1829`, 문 `:1805-1813`, claim 조건 `:1820-1823`). 턴이 끝나면 칸을 비우고 `start_next_turn` 을 불러요(`:3046`, `:3056`).
 - **[사실]** 저장소도 같은 것을 막아요. `running` 행은 하나(`operations_single_running`, `keeper_chat_operation_store.ml:128-129`)이고 실행 기록의 `running` 도 하나(`semantic_single_running`, `:97`)예요. `claim_next` 는 `running` 이 있으면 claim 하지 않아요(`:1890-1895`).
 
 ### 2.2 작업
@@ -246,7 +246,7 @@ type viewer =
 
 ### 4.4 통지와 Resolve
 
-**[제안]** `notify` 는 주인 없는 영수증만 stimulus 로 만들어요(`Unowned_only`). 소유된 영수증은 `Keeper_receipt_wait_resolution.arrived` 가 Owner 에게 `Receipt_arrived request_id` 로 알려요. Owner 는 그 request 를 가진 `Pending` 항목을 `Arrived` 로 바꾸고(실행 기록의 revision 비교), `start_child_if_needed` 를 불러요. 이미 `Arrived` 이거나 없으면 아무것도 안 해요.
+**[제안]** `notify` 는 주인 없는 영수증만 stimulus 로 만들어요(`Unowned_only`). 소유된 영수증은 `Keeper_receipt_wait_resolution.arrived` 가 Owner 에게 `Receipt_arrived request_id` 로 알려요. Owner 는 그 request 를 가진 `Pending` 항목을 `Arrived` 로 바꾸고(실행 기록의 revision 비교), `start_next_turn` 을 불러요. 이미 `Arrived` 이거나 없으면 아무것도 안 해요.
 - **[사실]** 지금 `notify` 와 `pulse` 는 시작할 때와 tick 마다 불려요(2.7).
 - **[제안]** 소유된 영수증의 통지도 같은 길로 보내요. 통지 하나를 놓쳐도 다음 tick 에 다시 와서 지연이 되고, 영영 안 오지는 않아요. 모델에서는 `Resolve` 가 공정하다는 가정이에요. 가정을 빼면 `WaiterResolves` 가 깨져요(`wake-never-delivered`).
 - **[제안]** `Pending` 항목이 하나라도 있는 실행 기록은 claim 못 해요. `blocked_queued_scopes` 의 여섯째 이유예요. 기존 다섯 이유와 같은 closed match 에 넣어요(2.4).
@@ -426,7 +426,7 @@ cd specs && java -XX:+UseParallelGC -Xmx2g -cp ~/.local/lib/tla/tla2tools-1.8.0.
 **읽지 않은 코드.**
 - `recover_lost_disk_records` 의 동작은 자세히 읽지 않았어요(5.2).
 - 공식 클라이언트에서 긴 기다림 뒤 벤더 세션 Resume 이 되는지. Muse 와 Antigravity 의 resume 은 읽지 않았어요(6절).
-- `finish_operation_child` 와 `start_child_if_needed` 가 `blocked_queued_scopes` 를 읽는 비용. drain 마다 실행 기록 전체를 읽어요(`keeper_chat_operation_store.ml:1731-1753`). 이 설계는 항목 하나를 더할 뿐이라고 보지만 재지 않았어요.
+- `finish_operation_child` 와 `start_next_turn` 이 `blocked_queued_scopes` 를 읽는 비용. drain 마다 실행 기록 전체를 읽어요(`keeper_chat_operation_store.ml:1731-1753`). 이 설계는 항목 하나를 더할 뿐이라고 보지만 재지 않았어요.
 - #51302 RFC 가 직접 작업을 열어 두는지(9절 6).
 - `rg -c Input_wait` 의 51줄은 줄 수예요. 고쳐야 할 match 갈래의 수가 아니에요.
 

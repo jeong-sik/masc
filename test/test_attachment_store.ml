@@ -789,6 +789,31 @@ let test_extract_att_ids () =
   Alcotest.(check int) "exact count" 2 (Set_util.StringSet.cardinal shas)
 ;;
 
+(* [Attachment_store] transforms rasters by trying sips, then magick, then
+   convert. A runner with none of them on PATH (the minimal CI image installs
+   only poppler-utils and ffmpeg) cannot produce a derivative, so the
+   tool-dependent sub-cases are skipped there instead of failing. *)
+let image_transform_tools = [ "sips"; "magick"; "convert" ]
+
+let executable_on_path name =
+  let path =
+    match Sys.getenv_opt "PATH" with
+    | Some value -> value
+    | None -> ""
+  in
+  String.split_on_char ':' path
+  |> List.exists (fun dir ->
+    if String.equal dir ""
+    then false
+    else (
+      let candidate = Filename.concat dir name in
+      match Unix.access candidate [ Unix.X_OK ] with
+      | () -> not (Sys.is_directory candidate)
+      | exception Unix.Unix_error _ -> false))
+;;
+
+let image_transform_tool_available () = List.exists executable_on_path image_transform_tools
+
 let test_derivatives () =
   with_temp_base_path (fun base_path ->
     let store = A.create ~base_path in
@@ -846,6 +871,12 @@ let test_derivatives () =
        Alcotest.(check string) "png identity mime" "image/png" mime;
        Alcotest.(check string) "png identity bytes" png240 bytes
      | Error err -> Alcotest.fail (A.derivative_error_to_string err));
+    if not (image_transform_tool_available ())
+    then
+      Printf.printf
+        "SKIP image derivative transform sub-cases: none of %s is on PATH\n%!"
+        (String.concat ", " image_transform_tools)
+    else
     (* Downscale with max_px=32 -> quantized to 160px bucket & cached at _160.png *)
     match
       A.get_image_derivative

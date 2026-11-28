@@ -53,7 +53,7 @@ let cleanup_old_audio_files () =
         (fun (path, mtime, _size) ->
            if mtime < cutoff
            then (
-             remove path;
+             ignore (remove path);
              false)
            else true)
         by_age

@@ -330,6 +330,22 @@ describe('Runtime → Prompts', () => {
     expect(lastToast()?.message).not.toContain('keeper.worldview')
   })
 
+  it('tells a refusal in a toast even while that prompt is open in the edit view, whatever pane the screen shows', async () => {
+    serve(
+      [prompt('keeper.worldview')],
+      () => jsonResponse({ ok: false, error: 'SERVER-REASON' }, 400),
+      [{ key: 'keeper.worldview', bytes: 12, reason: 'template variable {{post}} is no longer declared' }],
+    )
+    mount()
+    await pick('keeper.worldview')
+    click('[data-view="edit"]')
+    await flushUi()
+    click('[data-testid="prompts-held-back-clear"]')
+    await vi.waitFor(() => expect(lastToast()?.message).toContain('SERVER-REASON'))
+    expect(lastToast()?.tone).toBe('error')
+    expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('SERVER-REASON')
+  })
+
   it('tells a refused held-back clear in a toast while that prompt is open in the text view', async () => {
     serve(
       [prompt('keeper.worldview')],

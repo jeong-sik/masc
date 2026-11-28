@@ -6,6 +6,10 @@
  *   that arrives then still lands here. Coming back shows the draft, the
  *   request still in flight, or what the server answered.
  * - One request per prompt is in flight at a time, whichever button sent it.
+ * - A refusal or an unknown outcome is always told in a toast, and stays on
+ *   that prompt's edit view. Whether the operator can see the edit view (a
+ *   narrow screen hides one pane, another prompt or tab may be open) is not
+ *   guessed.
  * - Scoped to one session epoch, like the preset write state. A new session
  *   starts empty. A request still in flight then has no answer anyone reads,
  *   so the operator is told that, without naming the prompt.
@@ -91,23 +95,4 @@ export function finishPromptWrite(epoch: number, key: string, end: PromptWriteEn
     writes: withEntry(current.writes, key, end),
     drafts: dropDraft ? withEntry(current.drafts, key, undefined) : current.drafts,
   }
-}
-
-// The prompt whose outcome note is on screen: its detail is mounted in the
-// edit view, the only view that draws the note. It is not part of the edits:
-// an answer reads it once, to decide whether the operator would see the
-// outcome without a toast.
-let shown: string | null = null
-
-export function markShownPrompt(key: string): void {
-  shown = key
-}
-
-/** Clears the mark only if `key` still holds it, so a detail mounted after this one keeps its own. */
-export function unmarkShownPrompt(key: string): void {
-  if (shown === key) shown = null
-}
-
-export function isPromptShown(key: string): boolean {
-  return shown === key
 }

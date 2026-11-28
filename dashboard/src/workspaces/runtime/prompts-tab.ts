@@ -22,8 +22,7 @@
  *   earlier one in the cache; the earlier write then waits for the later
  *   read. What the operator is told says whether that read succeeded.
  * - Drafts and requests live in `prompt-edits.ts`, so they outlast the detail
- *   and the tab. An outcome is also told in a toast unless the detail of
- *   that prompt shows it: open in the edit view, with the catalog read.
+ *   and the tab. A refusal or an unknown outcome is always told in a toast.
  */
 
 import { html } from 'htm/preact'
@@ -38,7 +37,6 @@ import { PromptDetail } from './prompt-detail'
 import {
   beginPromptWrite,
   finishPromptWrite,
-  isPromptShown,
   promptEditsFor,
   setPromptDraft,
   writeEndText,
@@ -174,10 +172,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
       pushShellToast(`${key}: 서버가 요청을 받았지만 답을 읽지 못했어요 (${res.error.message}).${readNote}`, 'warning')
       return true
     }
-    // Without the catalog there is no detail to show the note.
-    if (!isPromptShown(key) || (read !== null && read.kind !== 'value')) {
-      pushShellToast(`${key}: ${writeEndText(end)}${readNote}`, end.kind === 'refused' ? 'error' : 'warning')
-    }
+    pushShellToast(`${key}: ${writeEndText(end)}${readNote}`, end.kind === 'refused' ? 'error' : 'warning')
     return false
   }
 

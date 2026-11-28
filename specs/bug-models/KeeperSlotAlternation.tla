@@ -3,8 +3,8 @@
 \* a-keeper-takes-every-waiting-message-in-one-turn 4.1-3, #46120).
 \*
 \* The chat line's input is a claimable chat operation. The event line's input
-\* is a ready event-queue row or a turn that runs without one (a periodic tick,
-\* a deferred runtime suffix). When the slot frees, the Owner looks first at
+\* is the request a heartbeat cycle leaves with the Owner; the cycle leaves one
+\* at a time and waits for its turn. When the slot frees, the Owner looks first at
 \* the line that did not take the last turn. That line takes the slot when it
 \* has input; the other line takes it otherwise. A running turn is never ended
 \* for the other line, so the model has no preemption.
@@ -27,7 +27,8 @@
 \* stated against the ghost, so a bug that corrupts [lastLine] is caught.
 \*
 \* An event turn that admits no row still counts as the event line's turn; its
-\* rows stay in the queue, so the line still has input afterwards.
+\* rows stay in the queue and the next heartbeat cycle requests again, so the
+\* line has input again afterwards.
 
 EXTENDS TLC, Naturals
 

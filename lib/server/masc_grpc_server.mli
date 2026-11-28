@@ -7,6 +7,11 @@ val default_port : int
 (** Standard gRPC health service name. *)
 val health_service_name : string
 
+(** The permission a call to [target] must carry. Health answers anyone; a
+    broadcast is speech and asks for [CanBroadcast], as the HTTP route
+    /api/v1/broadcast does; every other call asks for [CanReadState]. *)
+val permission_of_target : string -> Masc_domain.permission
+
 (** Read the configured gRPC port from MASC_GRPC_PORT env or use default. *)
 val configured_port : unit -> int
 

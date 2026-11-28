@@ -502,12 +502,28 @@ let extract_bearer_from_h2_headers headers =
      | None -> Ok None)
 ;;
 
+(* What a call to [target] must carry. Health answers anyone. A broadcast is
+   speech, so it asks for what the HTTP route /api/v1/broadcast asks for;
+   every other call reads state. *)
+let permission_of_target target =
+  let broadcast_path =
+    "/"
+    ^ Masc_grpc_service.service_name
+    ^ "/"
+    ^ Masc_grpc_service.broadcast_method
+  in
+  if String.equal target broadcast_path
+  then Masc_domain.CanBroadcast
+  else Masc_domain.CanReadState
+;;
+
 let authorize_grpc_request ~base_path (req : H2.Request.t)
   : (Server_grpc_listener.rpc_auth_identity, string) result
   =
   if String.starts_with ~prefix:("/" ^ health_service_name ^ "/") req.target
   then Ok { Server_grpc_listener.auth_token = None; internal_keeper = false }
   else
+    let permission = permission_of_target req.target in
     let raw_auth_cfg = Auth.load_auth_config base_path in
     match
       Server_auth.ensure_strict_http_token_auth
@@ -528,7 +544,7 @@ let authorize_grpc_request ~base_path (req : H2.Request.t)
             base_path
             ~agent_name:"grpc"
             ~token:None
-            ~permission:Masc_domain.CanReadState
+            ~permission
         with
         | Ok () -> Ok { auth_token = None; internal_keeper = false }
         | Error err -> Error (Masc_domain.masc_error_to_string err))
@@ -546,9 +562,13 @@ let authorize_grpc_request ~base_path (req : H2.Request.t)
                ~token:raw_token
                internal
            with
-           | Ok role when Masc_domain.has_permission role Masc_domain.CanReadState ->
+           | Ok role when Masc_domain.has_permission role permission ->
              Ok { auth_token = Some raw_token; internal_keeper = true }
-           | Ok _ -> Error "Forbidden: gRPC endpoint requires CanReadState"
+           | Ok _ ->
+             Error
+               (Printf.sprintf
+                  "Forbidden: gRPC endpoint requires %s"
+                  (Masc_domain.show_permission permission))
            | Error err -> Error (Masc_domain.masc_error_to_string err))
         | None when via_internal_header ->
           Error "Unauthorized: invalid internal keeper token"
@@ -571,7 +591,7 @@ let authorize_grpc_request ~base_path (req : H2.Request.t)
                     Auth.authorize_permission_for_role
                       ~agent_name
                       ~role
-                      ~permission:Masc_domain.CanReadState)
+                      ~permission)
               with
               | Ok () -> Ok { auth_token = Some raw_token; internal_keeper = false }
               | Error err -> Error (Masc_domain.masc_error_to_string err))))

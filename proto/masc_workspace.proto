@@ -106,6 +106,8 @@ message ToolCallResponse {
 // ===== Broadcast =====
 
 message BroadcastRequest {
+  // The caller's own name. A request that carries a bearer token speaks as
+  // the agent that token's credential names, whatever this field says.
   string agent_name = 1;
   string message = 2;
   // Optional: mention specific agents.

@@ -884,6 +884,144 @@ let test_heartbeat_does_not_materialize_uninitialized_workspace () =
     | _ -> Alcotest.fail "Heartbeat bidi handler missing"))
 ;;
 
+(* ====== Broadcast speaks as its bearer ====== *)
+
+let workspace_rpc method_name =
+  "/" ^ Masc_grpc_service.service_name ^ "/" ^ method_name
+;;
+
+let test_permission_of_target () =
+  let asked target =
+    Masc_domain.show_permission (Masc_grpc_server.permission_of_target target)
+  in
+  Alcotest.(check string)
+    "a broadcast is speech"
+    "CanBroadcast"
+    (asked (workspace_rpc "Broadcast"));
+  List.iter
+    (fun method_name ->
+       Alcotest.(check string)
+         (method_name ^ " reads state")
+         "CanReadState"
+         (asked (workspace_rpc method_name)))
+    [ "GetStatus"; "ToolCall"; "Subscribe"; "Heartbeat" ]
+;;
+
+let save_credential base_path ~agent_name ~raw_token =
+  match
+    Auth.save_raw_token_credential
+      base_path
+      ~agent_name
+      ~role:Masc_domain.Worker
+      ~raw_token
+  with
+  | Ok _ -> ()
+  | Error err ->
+      Alcotest.failf "save_raw_token_credential failed: %s" (Masc_domain.masc_error_to_string err)
+;;
+
+let speakers config =
+  Masc.Workspace.get_messages_raw config ~since_seq:0 ~limit:10
+  |> List.map (fun (message : Masc_domain.message) -> message.from_agent)
+  |> List.sort String.compare
+;;
+
+(* The Broadcast unary handler under one bearer. *)
+let broadcast_as service ~auth_token ~internal_keeper ~agent_name =
+  match Grpc_eio.Service.get_method service "Broadcast" with
+  | Some { handler = `Unary handler; _ } ->
+      Server_grpc_listener.with_rpc_auth_identity
+        { Server_grpc_listener.auth_token; internal_keeper }
+        (fun () ->
+           T.BroadcastRequest.
+             { agent_name; message = "hello from " ^ agent_name; mentions = [] }
+           |> T.BroadcastRequest.to_bytes
+           |> handler
+           |> T.BroadcastResponse.of_bytes)
+  | _ -> Alcotest.fail "Broadcast unary handler missing"
+;;
+
+let test_broadcast_plan_speaks_as_the_credential () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir "masc-grpc-broadcast-plan" (fun base_path ->
+      save_credential base_path ~agent_name:"credential-owner" ~raw_token:"owner-token";
+      let plan = Masc_grpc_service.broadcast_plan ~base_path in
+      let speaks label ~expected_from ~expected_named request =
+        match request with
+        | Masc_grpc_service.Speak_as { from_agent; request_named } ->
+            Alcotest.(check string) (label ^ ": from_agent") expected_from from_agent;
+            Alcotest.(check (option string))
+              (label ^ ": the name the request claimed")
+              expected_named
+              request_named
+        | Masc_grpc_service.Refused _ -> Alcotest.failf "%s: refused" label
+      in
+      speaks "no token" ~expected_from:"local-caller" ~expected_named:None
+        (plan ~auth_token:None ~internal_keeper:false ~claimed:"local-caller");
+      speaks "the bearer" ~expected_from:"credential-owner"
+        ~expected_named:(Some "forged-actor")
+        (plan ~auth_token:(Some "owner-token") ~internal_keeper:false ~claimed:"forged-actor");
+      speaks "the bearer naming itself" ~expected_from:"credential-owner" ~expected_named:None
+        (plan ~auth_token:(Some "owner-token") ~internal_keeper:false
+           ~claimed:"credential-owner");
+      speaks "the internal Keeper token" ~expected_from:"keeper-runtime" ~expected_named:None
+        (plan ~auth_token:(Some "owner-token") ~internal_keeper:true ~claimed:"keeper-runtime");
+      (match
+         plan ~auth_token:(Some "no-such-token") ~internal_keeper:false ~claimed:"forged-actor"
+       with
+      | Masc_grpc_service.Refused _ -> ()
+      | Masc_grpc_service.Speak_as _ ->
+          Alcotest.fail "a token no credential answers for was not refused"))
+;;
+
+let test_broadcast_handler_speaks_as_its_bearer () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir "masc-grpc-broadcast-bearer" (fun base_path ->
+      let workspace_config = Workspace_utils.default_config base_path in
+      ignore (Masc.Workspace.init workspace_config ~agent_name:(Some "alpha"));
+      save_credential base_path ~agent_name:"credential-owner" ~raw_token:"owner-token";
+      let service =
+        Masc_grpc_service.create_service
+          ~workspace_config
+          ~tool_dispatcher:(fun _tool _payload -> Ok "{}")
+      in
+      let forged =
+        broadcast_as
+          service
+          ~auth_token:(Some "owner-token")
+          ~internal_keeper:false
+          ~agent_name:"forged-actor"
+      in
+      Alcotest.(check bool) "the request succeeds under its bearer" true forged.success;
+      let local =
+        broadcast_as service ~auth_token:None ~internal_keeper:false ~agent_name:"local-caller"
+      in
+      Alcotest.(check bool) "a request without a token speaks as it claims" true local.success;
+      let unanswered =
+        broadcast_as
+          service
+          ~auth_token:(Some "no-such-token")
+          ~internal_keeper:false
+          ~agent_name:"forged-actor"
+      in
+      Alcotest.(check bool)
+        "a token no credential answers for is refused"
+        false
+        unanswered.success;
+      Alcotest.(check (option string))
+        "the refusal names its reason"
+        (Some "bearer_credential_unresolved")
+        unanswered.delivery_reason;
+      Alcotest.(check (list string))
+        "who spoke"
+        [ "credential-owner"; "local-caller" ]
+        (speakers workspace_config))
+;;
+
 (* ====== Test suite ====== *)
 
 let () =
@@ -958,9 +1096,18 @@ let () =
             "heartbeat leaves uninitialized workspace absent"
             `Quick
             test_heartbeat_does_not_materialize_uninitialized_workspace
+        ; Alcotest.test_case
+            "broadcast speaks as its bearer"
+            `Quick
+            test_broadcast_handler_speaks_as_its_bearer
+        ; Alcotest.test_case
+            "broadcast plan names the credential"
+            `Quick
+            test_broadcast_plan_speaks_as_the_credential
         ] )
     ; ( "server_config"
       , [ Alcotest.test_case "default_port" `Quick test_grpc_default_port
+        ; Alcotest.test_case "permission of a call" `Quick test_permission_of_target
         ; Alcotest.test_case
             "default_on_enablement"
             `Quick

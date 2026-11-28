@@ -1,5 +1,35 @@
 ## [Unreleased]
 
+## [0.83.15] - 2026-11-28
+
+### Upgrade notes
+
+- Installs whose `runtime.toml` an older wizard wrote for `kimi-for-coding-highspeed` (or `k3.1-pro`) carry a `reasoning-effort` value the new model table no longer accepts (`low`/`high`/`max` for `kimi-for-coding-highspeed`; `none` for `k3.1-pro`). After upgrading, config load is rejected with `Thinking_requests_inadmissible` and the server enters the config-needed state. Remove the `reasoning-effort` line from the affected `[models.<provider>-<model>]` table (for `kimi-for-coding-highspeed` also drop `thinking-support = true`), then restart. New wizard selections for `kimi-for-coding-highspeed` no longer write those lines at all, so the request goes out with thinking on and no explicit effort (#55536).
+
+### Added
+
+- A verdict activity event and its audit row list what the review read before it reported, as `evidence_reads`: each settled tool call except the report, with its kind (record, live or other), its tool, a redacted preview of its input and whether it succeeded. They also count the executions that kept no call journal, which an official client's session does not. A journal that cannot be read is named in the field (#55564).
+
+### Changed
+
+- A `masc_board_post_get` result whose text equals an earlier result of the same turn now
+  goes to the provider as one line, `[masc:same-result first_tool_use_id="..." bytes=N
+  sha256=...]`, on lanes whose requests MASC assembles; the first result stays whole and
+  the tool's description says what the line means. The rule (RFC-0510) has been in the
+  request assembly since #52335 with no tool declaring it. Over 2026-11-21..27 the stored
+  last requests of 9,825 turns carried 9,824 same-turn repeats of 2,048 B or more, and
+  7,932 of them (57.9 MB of 65.3 MB) were this tool's. The ledger, the stored history and
+  the other tools are unchanged; removing `same_turn_result_stub = true` from the tool
+  file turns it off (#55390).
+
+### Fixed
+
+- Kimi Coding `k3.1-pro` and `k3.1-pro-highspeed` no longer accept reasoning effort `none`. The plan rejects a thinking-disabled request with HTTP 400, so an explicit disable is now refused before the request is sent. `kimi-for-coding-highspeed` no longer accepts `low`, `high` or `max`, since the plan does not let it adjust thinking effort; its disable still travels as `none` (#55536).
+- A refused Board source (posts, comments, votes, reactions, sub-boards) is now also read again once the lock file beside its file or the directory that holds both is set right — a mode, an owner, a directory that was missing or was a symbolic link — and once at the next Board call when a write refused it rather than a read. A cause that lasts while those stay as they are (a lock file with the wrong mode, a file the server may not open, a changed workspace directory) is met by one read instead of one at every Board call. A read that failed for a reason that ends by itself — no file descriptor or lock left, an I/O error, an exception without an errno — is read again at every Board call, since nothing in the directory changes when the reason is gone. While a Board deletion waits for a fresh store, a source that waits for a change is neither read nor logged (#55546).
+- **Keeper model input**: a request whose range opens past the Librarian's read end now carries the compaction anchor after the working state when the anchor covers an atom at or past that read end. The atoms between the read end and the range's first atom were in neither the working state nor the range, and the anchor was left out whenever a working state was present. The anchor rides whole, as its epoch was committed: it is not cut again to the sending candidate's window. A completed tool round the turn dropped from its own atoms does not bring the anchor under a working state, as before. The working state keeps the read end the request read it at (`Keeper_model_input_ledger.working_state`), and the `model input carried range` log line, written once per attempt, gains `working_state_read_end` and `anchor_ahead` (RFC tool-results-age-out-of-context, what to close before decision I, item 1) (#55561).
+- C 경계 NUL 안전 봉합: `posix_spawn`의 executable/cwd/argv/env, owned directory/entry, file-lock 경로, cleanup 체인 경로를 `caml_string_is_c_safe`로 검증해 잘린 문자열로 실행·락·삭제하지 않도록 했습니다. 슬래시 없는 체인 경로의 `strrchr+1` NULL 역참조도 `EINVAL`으로 바꿨고, `restrict_self` 출력 버퍼를 `Bytes_val`+길이 검사로, fdpass 수신을 `MSG_CMSG_CLOEXEC`+초과 FD 회수로 고쳤습니다. `classify_argv`는 NUL argv를 심사 경로로 보냅니다 (#55577).
+- TOML 인용 키 편집 봉합: 인용 키 안의 `=`를 구분자로 오인하던 탐색을 인용 밖 첫 `=`로 바꾸고, 첫 인용 세그먼트 뒤 점 분리 나머지와 `\u`/`\U` 이스케이프를 복원합니다. 키 비교를 평탄화 문자열에서 키 경로(세그먼트 목록)로 바꿔 `"a.b"` 한 키와 `a.b`/`"a".b` 경로가 더 이상 충돌하지 않게 하고 회귀 시험을 추가하고, 점 뒤 세그먼트가 기본 문자열·리터럴·bare 어느 것이든 계속 읽도록 칸 순환을 하나로 통일해 `a.b.c` 같은 세 칸 키도 참 경로로 읽습니다(CR 6099706273 해소). artifact 임시 파일 정리 실패를 흡수하고, voice 정리는 심링크를 제외한 정규 파일만 세며 삭제 성공 시에만 용량을 차감합니다. AlphaTab SVG는 DOMPurify로 살균합니다 (#55578).
+
 ## [0.83.14] - 2026-11-28
 
 ### Upgrade notes

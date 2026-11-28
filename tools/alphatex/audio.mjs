@@ -33,6 +33,9 @@ export const exitAudioTooLarge = 73
 // the chunk that would pass it, so the disk never holds more than that, and
 // the partial file is removed like any unfinished one.
 export function writeExporterWave(exporter, path, { sampleRate = 44100, cancelled = () => false, frames, maxBytes } = {}) {
+  const tooLarge = seconds => Object.assign(new Error(`the audio passes ${maxBytes} bytes after ${seconds.toFixed(1)} s; shorten the score or leave audio out`), { exitCode: exitAudioTooLarge })
+  // Even an empty WAV is its 44-byte header.
+  if (maxBytes !== undefined && 44 > maxBytes) throw tooLarge(0)
   const fd = openSync(path, 'wx', 0o600)
   let dataBytes = 0
   let peak = 0
@@ -52,9 +55,7 @@ export function writeExporterWave(exporter, path, { sampleRate = 44100, cancelle
         if (sample < -1 || sample > 1) clippedSamples++
         pcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, sample)) * 32767), i * 2)
       }
-      if (maxBytes !== undefined && 44 + dataBytes + pcm.length > maxBytes) {
-        throw Object.assign(new Error(`the audio passes ${maxBytes} bytes after ${(dataBytes / (sampleRate * 4)).toFixed(1)} s; shorten the score or leave audio out`), { exitCode: exitAudioTooLarge })
-      }
+      if (maxBytes !== undefined && 44 + dataBytes + pcm.length > maxBytes) throw tooLarge(dataBytes / (sampleRate * 4))
       writeSync(fd, pcm)
       dataBytes += pcm.length
       waveHeader(dataBytes, sampleRate) // check the actual container boundary

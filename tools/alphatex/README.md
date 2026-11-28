@@ -115,7 +115,7 @@ and the export exits 73. Each prints one JSON line: engine, version, title,
 tracks and bars. Source that does not parse exits 65 with alphaTab's
 diagnostics on stderr; any other failure exits 1. MASC's
 `keeper_music_render` tool runs these exports on the server host and passes
-the attachment store's file limit as `--audio-max-bytes`.
+the largest WAV the attachment store could keep as `--audio-max-bytes`.
 
 Exports refuse to overwrite an existing file. Rendering and synthesis in the
 interactive view run on workers. Only the active generation may replace the

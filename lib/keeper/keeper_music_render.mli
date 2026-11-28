@@ -44,6 +44,9 @@ val handle :
     - [masc-alphatex] absent from [PATH] is [Dependency_unavailable];
     - alphaTex that does not parse is [Policy_rejection], with alphaTab's
       diagnostics;
+    - files the attachment store could not keep are [Policy_rejection]: a WAV
+      that [masc-alphatex] stopped at its limit, one file over the store's
+      limit, or files over the Keeper's temporary budget together;
     - any other render or storage failure is [Runtime_failure]. *)
 
 module For_testing : sig

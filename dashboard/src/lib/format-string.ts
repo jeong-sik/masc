@@ -130,8 +130,6 @@ export function errorToString(err: unknown): string {
  * - `errorToString(err)` falls back to `String(err)` (raw)
  * - `fleet-telemetry-utils.errorMessageOrUnknown(err)` hard-codes
  *   `'unknown error'`
- * - `board-metrics.errorMessageOrNull(err)` returns `null` for
- *   nullish input (different signature)
  */
 export function errorMessageOr(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback

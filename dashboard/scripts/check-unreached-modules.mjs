@@ -38,6 +38,11 @@ const PENDING = new Map([
   ['src/keeper-message.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],
   ['src/lib/keeper-reply-block-projection.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],
   ['src/keeper-chat-operations-local.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],
+  ['src/api/keeper.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
+  ['src/api/keeper-lifecycle.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
+  ['src/api/keeper-runtime-trace.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
+  ['src/api/schemas/keeper-composite.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
+  ['src/api/schemas/keeper-transitions.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
 ])
 
 const fromDashboard = path => relative(dashboard, resolve(path)).split(sep).join('/')

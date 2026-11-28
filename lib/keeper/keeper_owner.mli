@@ -129,7 +129,11 @@ type turn_in_flight =
     The exclusion is an invariant, and so is the order in which the two lines
     that contend for a freed slot get it. The chat line and the autonomous
     line alternate: when both have a turn to start, the slot goes to the line
-    that did not take the last turn. The Owner holds both lines' turns — the
+    that did not take the last turn. An operator who runs a message next
+    ({!run_next_operation}, or {!submit_interactive_operation} that
+    interrupts the running turn) gives the chat line the next turn instead,
+    once; the chat line still claims in queue order. The Owner
+    holds both lines' turns — the
     chat executor of {!operation_runner} and a parked
     {!run_autonomous_turn} offer — and starts the chosen one itself. A
     running turn is never ended for the other line, an autonomous turn that
@@ -621,14 +625,20 @@ val submit_interactive_operation : t -> operation_id:Chat_operation.Operation_id
 (** Admit in durable FIFO queue order, then apply the supplied exact control
     intent within the same mailbox command. Interactive admission itself does
     not reorder queued work; explicit queue-priority operations can do so.
-    Replayed admissions and stale control tokens perform no control effects. *)
+    Replayed admissions and stale control tokens perform no control effects.
+    An applied intent whose [target] interrupted the running turn
+    ([signalled]) also gives the chat line the next turn the two lines
+    contend for (see {!turn_in_flight}). *)
 val run_next_operation : ?priority_predecessors:Chat_operation.Operation_id.t list ->
   t -> operation_id:Chat_operation.Operation_id.t ->
   observed:interrupt_target option -> (run_next_result, error) result
 (** Prioritize a queued operation. [priority_predecessors] keeps automatic
     priority after the latest still-queued earlier request. Omission retains
     explicit run-next's absolute-front behavior. An operator pause can refuse
-    the request; invalid or unavailable queued operations return an error. *)
+    the request; invalid or unavailable queued operations return an error.
+    An applied run-next gives the chat line the next turn the two lines
+    contend for, ahead of a parked {!run_autonomous_turn} offer (see
+    {!turn_in_flight}). *)
 
 val submit_operation
   :  t

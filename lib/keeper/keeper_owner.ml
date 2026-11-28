@@ -107,6 +107,15 @@ type slot_line =
   | Chat_line
   | Autonomous_line
 
+(* Who a free slot goes to when both lines have a turn to start. An operator
+   who runs a message next -- run-next, or a message that interrupts the
+   running turn -- chooses the chat line for the next turn. The chat line
+   claims in its own queue order, which only run-next changes. Otherwise the
+   lines alternate. The choice lasts until the next chat child starts. *)
+type contended_slot =
+  | Lines_alternate
+  | Operator_chose_chat
+
 type shutdown_reservation =
   { operation_id : Keeper_shutdown_types.Operation_id.t
   ; in_flight : turn_in_flight option
@@ -1964,9 +1973,11 @@ let start_impl
        holds until that line's turn comes. [last_line] is the line the last
        turn went to. It comes from this process's own starts and is not
        stored: a restarted Owner starts with no line owed a turn, and no
-       durable record depends on which line went last. *)
+       durable record depends on which line went last. [contended_slot] is
+       the operator's choice of the next turn, kept in memory the same way. *)
     let parked_autonomous : parked_autonomous_turn option ref = ref None in
     let last_line : slot_line option ref = ref None in
+    let contended_slot = ref Lines_alternate in
     (* The chat line's runner, when that line has a turn to start. No chat
        child starts while one of these holds. The cheap checks come first and
        [||] stops at the first that holds. A free slot is the caller's check. *)
@@ -1992,6 +2003,7 @@ let start_impl
     in
     let start_chat_child runner =
           last_line := Some Chat_line;
+          contended_slot := Lines_alternate;
           let interrupt_token = Keeper_interrupt_token.fresh () in
           let observation = Keeper_turn_preview_owner.create_turn_observation () in
           publish_turn_in_flight
@@ -2196,10 +2208,10 @@ let start_impl
       (* A free slot goes to the line that did not take the last turn when that
          line has a turn to start, and to the other line otherwise (RFC
          a-keeper-takes-every-waiting-message-in-one-turn 4.1-3). Whose turn it
-         is follows from [last_line] alone: no clock, weight or priority
-         enters. A running turn is never ended for the other line, and an
-         autonomous turn that admits no row still counts as that line's
-         turn. *)
+         is follows from [last_line] and the operator's choice in
+         [contended_slot] alone: no clock, weight or priority enters. A
+         running turn is never ended for the other line, and an autonomous
+         turn that admits no row still counts as that line's turn. *)
       match Atomic.get t.turn_in_flight with
       | Some _ -> ()
       | None ->
@@ -2208,13 +2220,21 @@ let start_impl
          | Some runner, None -> start_chat_child runner
          | None, Some parked -> start_parked_autonomous parked
          | Some runner, Some parked ->
-           (match read_autonomous_input parked, !last_line with
-            | Autonomous_input_waiting, Some Chat_line -> start_parked_autonomous parked
-            | Autonomous_input_waiting, (Some Autonomous_line | None) ->
+           (match read_autonomous_input parked, !contended_slot, !last_line with
+            | Autonomous_input_waiting, Lines_alternate, Some Chat_line ->
+              start_parked_autonomous parked
+            | Autonomous_input_waiting, Lines_alternate, (Some Autonomous_line | None) ->
               (* The parked turn keeps waiting for the next free slot, which
                  goes to it because this one goes to chat. *)
               start_chat_child runner
-            | No_autonomous_input, (Some Chat_line | Some Autonomous_line | None) ->
+            | Autonomous_input_waiting, Operator_chose_chat,
+              (Some Chat_line | Some Autonomous_line | None) ->
+              (* The operator ran a message next, so chat takes this turn
+                 whichever line went last. The parked turn takes the slot
+                 after it, as after any chat turn. *)
+              start_chat_child runner
+            | No_autonomous_input, (Lines_alternate | Operator_chose_chat),
+              (Some Chat_line | Some Autonomous_line | None) ->
               (* Nothing waits on the autonomous line, so its offer does not
                  contend. It hears that the slot is busy, as an offer that
                  finds a held slot with nothing waiting does, and its lane
@@ -3032,6 +3052,7 @@ let start_impl
            | Error error -> Eio.Promise.resolve resolve (Error error); loop state
            | Ok () ->
              let signalled, interrupt_error = signal_exact observed in
+             contended_slot := Operator_chose_chat;
              Eio.Promise.resolve resolve (Ok (Run_next_applied { signalled; interrupt_error }));
              start_next_turn state shutdown_operation_id;
              loop state)
@@ -3078,6 +3099,14 @@ let start_impl
              let outcome = if existing then Replayed else if not current then Stale_control else if not permitted then Paused else Applied in
              let signalled, interrupt_error = if outcome <> Applied then false, None
                else signal_exact intent.target in
+             (* A message that interrupted the running turn is the operator
+                ending that turn for chat. One that interrupted nothing -- no
+                target, or a target that is not the running turn, as the
+                dashboard's Steer names its own queued message -- only joins
+                the queue, which keeps its order. *)
+             (match outcome, signalled with
+              | Applied, true -> contended_slot := Operator_chose_chat
+              | Applied, false | (Stale_control | Paused | Replayed), (true | false) -> ());
              let receipt = {outcome; chat_control_token = chat_control_token t; signalled; resumed = false; interrupt_error} in
              Eio.Promise.resolve resolve (Ok (acceptance, receipt));
              start_next_turn state shutdown_operation_id;

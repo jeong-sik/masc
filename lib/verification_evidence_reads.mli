@@ -6,7 +6,10 @@
     An official client's session (Claude Code, an ACP host) keeps no call
     journal. For a review it ran alone the event lists no reads and counts
     one unjournaled execution: whether that review read its evidence is not
-    recorded anywhere. *)
+    recorded anywhere. A measurement of reviews that read nothing must count
+    such verdicts apart from the ones that list no reads: and when reads are
+    listed beside an unjournaled execution, the event cannot say which
+    execution made them. *)
 
 type kind =
   | Record  (** A page of the record the submission captured. *)
@@ -28,7 +31,7 @@ type t =
           the order the executions were recorded and the calls settled. A
           verdict that read nothing has an empty list. [unjournaled] counts
           the recorded executions that keep no call journal; what they read is
-          not in [reads]. *)
+          not in [reads]. Records of the same runtime count as one. *)
   | Unavailable of string
       (** The attempt's journals could not be read, or an execution has not
           ended or needs repair. The reason is named; nothing is inferred. *)

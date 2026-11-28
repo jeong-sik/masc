@@ -75,7 +75,9 @@ type calls =
             settled. A report is a call like any other. *)
   ; unjournaled : int
         (** Recorded executions that keep no call journal: an official
-            client's session. What they read is written nowhere. *)
+            client's session. What they read is written nowhere. Records of
+            the same runtime count as one, so this counts runtimes, not
+            sessions. *)
   }
 
 val settled_calls

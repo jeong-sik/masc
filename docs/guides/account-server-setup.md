@@ -333,11 +333,14 @@ the console at `/accounts/console` on 127.0.0.1 without TLS. It needs an activat
 `google`: the preview makes its own login client from the flags below.
 
 ```sh
-export MASC_HTTP_BASE_URL=http://127.0.0.1:8940
-masc auth bootstrap --base-path <scratch base> --external-store <scratch store file>
+MASC_HTTP_BASE_URL=http://127.0.0.1:8940 masc auth bootstrap --base-path <scratch base> --external-store <scratch store file>
 export MASC_GITHUB_CLIENT_SECRET=<client secret>
 masc auth preview --base-path <scratch base> --github-client-id <client ID>
 ```
+
+- The address goes on the bootstrap command only. Exported, it would stay
+  in the shell and come before the runtime.toml of every server started
+  from it.
 
 - The store file follows the rule of step 2: an absolute path outside the
   scratch base path.

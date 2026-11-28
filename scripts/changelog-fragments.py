@@ -662,6 +662,50 @@ def shallow_truncation_reason(cut: str, head: str) -> str | None:
     return None
 
 
+def unfolded_fragments_in_tree(head: str) -> list[str]:
+    """changelog.d files in `head`'s own tree that a release must not carry.
+
+    README.md and valid `### Exempt` fragments stay: an exempt fragment adds
+    nothing to CHANGELOG.md, and a pull request that folds or re-cuts a release
+    after the version cut carries one. The commit's tree is read, not the
+    working directory, because the tag names a commit.
+    """
+    listing = subprocess.run(
+        ["git", "ls-tree", "--full-tree", "--name-only", "-z", head, "--",
+         f"{FRAGMENT_DIR}/"],
+        text=True, capture_output=True, check=False)
+    if listing.returncode != 0:
+        raise FragmentError(
+            f"cannot list {FRAGMENT_DIR} at {head}: {listing.stderr.strip()}")
+    left: list[str] = []
+    for rel in listing.stdout.split("\0"):
+        if not rel or rel == f"{FRAGMENT_DIR}/README.md":
+            continue
+        match = FRAGMENT_NAME.match(pathlib.PurePosixPath(rel).name)
+        if match is not None and _commit_has_exempt_fragment(head, int(match.group(1))):
+            continue
+        left.append(rel)
+    return sorted(left)
+
+
+def _refold_guidance(version: str) -> str:
+    """What to do when `release-coverage` fails: the tag is already there."""
+    return (
+        f"The v{version} tag already exists at this point. Re-fold: rebase the "
+        f"release branch onto the main tip, run `bash scripts/bump-version.sh "
+        f"{version}` again, set the `## [{version}]` heading date to the UTC day "
+        f"of the new commit, give the pull request a `### Exempt` fragment, "
+        f"force-push and merge it, then move the tag to the new merge commit. A "
+        f"pull request listed with no fragment needs one before the bump; the "
+        f"bump removes a `### Exempt` file, so restore it afterwards. Move the "
+        f"tag only while v{version} is unpublished. If v{version} will not be "
+        f"re-released, the failure ends with the next version instead: fold "
+        f"the leftover fragments in the next version's release pull request "
+        f"(or land a dedicated folding pull request before it), and "
+        f"release-coverage passes from that release on."
+    )
+
+
 def release_coverage(
     version: str,
     base: str | None,
@@ -669,7 +713,13 @@ def release_coverage(
     changelog: pathlib.Path,
     directory: pathlib.Path,
 ) -> int:
-    """Verify every non-exempt post-cut PR in `base..head` is cited in `## [<version>]`.
+    """Verify `head` is ready to be tagged as `version`.
+
+    Two checks, both reported before returning:
+    - every non-exempt post-cut PR in `base..head` is cited in `## [<version>]`;
+    - `head`'s own tree keeps no unfolded changelog.d file. A pull request
+      squash-merged just before the version cut is outside `base..head`, so only
+      its leftover fragment shows it (v0.83.12, changelog.d/55517.md).
 
     Relationship with `missing --strict`:
     - `missing --strict` runs pre-fold (at `bump-version.sh`) and ensures each
@@ -705,12 +755,25 @@ def release_coverage(
         ):
             continue
         missing_prs.append((number, sha, subject))
-    if not missing_prs:
+    left = unfolded_fragments_in_tree(head)
+    if not missing_prs and not left:
         print(
             f"release-coverage OK: all {len(merged)} post-cut pull request(s) in "
-            f"{cut[:12]}..{head} are recorded in ## [{version}] (or exempt)"
+            f"{cut[:12]}..{head} are recorded in ## [{version}] (or exempt), "
+            f"and its {FRAGMENT_DIR} keeps no unfolded fragment"
         )
         return 0
+    if left:
+        print(
+            f"release-coverage FAILED: {len(left)} unfolded file(s) remain in "
+            f"{FRAGMENT_DIR} at {head}:",
+            file=sys.stderr,
+        )
+        for rel in left:
+            print(f"  {rel}", file=sys.stderr)
+    if not missing_prs:
+        print(_refold_guidance(version), file=sys.stderr)
+        return 1
     missing_prs.sort(key=lambda item: item[0])
     print(
         f"release-coverage FAILED: {len(missing_prs)} post-cut pull request(s) "
@@ -725,12 +788,7 @@ def release_coverage(
             else "no fragment"
         )
         print(f"  #{number} {subject}  [{detail}]", file=sys.stderr)
-    print(
-        f"Fold pending fragments with `python3 scripts/changelog-fragments.py "
-        f"assemble --into {version}` (or add a '### {EXEMPT_SECTION}' fragment "
-        f"for non-user-facing PRs) before cutting the release tag.",
-        file=sys.stderr,
-    )
+    print(_refold_guidance(version), file=sys.stderr)
     return 1
 
 

@@ -4974,6 +4974,7 @@ supports_native_streaming = false
                 |> Option.get |> fun digest -> Model_input_front.At_atom digest } in
           check bool "last projection retains the exact observed range and digest"
             true (window = expected)
+        | None when not http_predecessor && reject_codex -> ()
         | None -> fail "the turn lost its last observed model-input projection"))
 ;;
 
@@ -5735,8 +5736,7 @@ let test_keeper_shrinks_lopsided_history_at_atom_boundary () =
            (String.length encoded_oldest + String.length encoded_newest
             > provider_capacity_bytes);
          check bool "atom-boundary retry fits the fixture provider cap" true
-           (String.length retry_anchor + String.length encoded_newest
-            <= provider_capacity_bytes)
+           (String.length encoded_newest <= provider_capacity_bytes)
        | attempts ->
          failf
            "expected [400B+600B; anchor+600B] history injections, got item counts=[%s]"

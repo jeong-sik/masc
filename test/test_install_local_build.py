@@ -835,6 +835,10 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertIn("does not exist yet", result.stdout)
             self.assertFalse(any(call.startswith("validate-stores") for call in helper_calls(build)))
             self.assertTrue((prefix / "masc").is_file())
+            # The dashboard bundle goes beside the binaries without a workspace
+            # too (#55405), so its step is timed and the total is printed.
+            self.assertRegex(result.stdout, r"install-local-build: dashboard bundle took \d+s")
+            self.assertRegex(result.stdout, r"install-local-build: finished the steps above in \d+s")
 
     # A resolved workspace with no root is an invalid answer, not a workspace
     # that does not exist yet: installing through it would skip the required

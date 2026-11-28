@@ -244,8 +244,9 @@ fi
 
 # Each step reports its wall-clock seconds, so a slow install names the step
 # that took the time. Bash's SECONDS counts whole seconds from this process's
-# start, which is after the install lock was taken. A step that exits early
-# prints no line.
+# start, which is after the install lock was taken. With --from, that start is
+# the re-exec above, so the deploy worktree checkout is not counted. A step that
+# exits early prints no line.
 step_started=$SECONDS
 step_done() {
   echo "install-local-build: $1 took $((SECONDS - step_started))s"

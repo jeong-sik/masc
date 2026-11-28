@@ -181,7 +181,7 @@ related: ["tool-results-age-out-of-context"]
 ### D4. wire 측정과 preview 는 2단계에서 다룬다
 
 - wire 측정기는 `Provider_config.t` 에 따라 다르다. 설정을 키로 쓰려면 §1.4 의 `cache.ml` 처럼 필드를 펼쳐 고른 투영이 필요하다.
-- preview(`Tool_blob_store.make_preview`)는 본문으로만 정해진다. 그러나 시도를 넘어 기억하려면 본문 사본이나 다른 키가 필요하다.
+- preview 는 본문으로만 정해진다. 결과는 `Keeper_model_input_demotion.result_marker_preview`(본문 앞 200 B, #55401), 인자는 `Tool_blob_store.make_preview` 다. 그러나 시도를 넘어 기억하려면 본문 사본이나 다른 키가 필요하다.
 - 이 둘은 D1~D3 의 1단계를 배포해서 잰 뒤 다룬다. 17:30 표본에서 wire 는 memo 아래 369 중 112 다.
 
 ## 4. 바뀌는 동작
@@ -197,9 +197,10 @@ related: ["tool-results-age-out-of-context"]
   - 그 크기는 수백 KB 한도와만 견주고 토큰으로 바꾸지 않는다(`keeper_turn_driver_try_provider.ml` 의 `Message_measurement_cache` 주석).
   - wire 측정은 D4 가 다룬다.
 - 조회마다 해시와 비교 비용이 생긴다. 길이가 같은 user 글이 한 해시에 몰린 Keeper 는 한 걸음에 약 9 ms 를 더 쓴다(D1 키 동일성).
-- 4,096바이트 이하 결과는 #54361 뒤로 줄지 않는다. preview 가 본문 전체라 marker 가 더 크다.
-  - 그래도 `plan` 은 그 결과를 재고, 표는 그 크기를 담는다. 11-27 기록으로 측정 대상의 37.6%(7,492개)다.
-  - 하한을 preview 경계에 맞추는 일은 #55296 이 다룬다. 이 RFC 의 표와 함께 쓸 수 있다.
+- 11-27 기록에서 잰 결과의 37.6%(7,492개)는 4,096바이트 이하였다.
+  - 11-22~27 에는 이 크기의 결과가 marker 가 되지 않았다(#55296). marker 가 blob store 의 4 KiB 미리보기를 실었다.
+  - #55401(11-28) 뒤로 결과의 marker 는 본문 앞 200 B 만 싣는다. 끝난 턴의 2,048바이트 넘는 결과는 이 크기에서도 marker 로 바뀐다.
+  - 어떤 결과가 marker 가 되는지는 이 RFC 가 바꾸지 않는다. 표는 잰 크기만 담는다.
 - 18:46 표본은 경로가 잘려서 직렬화의 호출자를 다 보여 주지 않는다.
   - 근거는 17:30 표본의 경로와 코드다. 확신도는 Medium 이다.
 

@@ -140,7 +140,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     expect(formatObserved(observeRosterContextPct(makeRosterKeeper({ context_ratio: null })), (v) => `${v}%`)).toBe('없음')
   })
 
-  it('builds Origin_bare Queue vs Steer (own operation_id) vs /btw payloads accurately', () => {
+  it('builds Origin_bare Queue vs Steer (running-turn interrupt target) vs /btw payloads accurately', () => {
     const queued = buildChatStreamRequestBody({
       keeper: 'code-reviewer-sister',
       message: 'Check PR #5',
@@ -159,14 +159,29 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       keeper: 'code-reviewer-sister',
       message: 'Pivot to tests',
       operationId: 'op-steer-9',
-      mode: { kind: 'steer', controlToken: 'tok-xyz' },
+      mode: { kind: 'steer', controlToken: 'tok-xyz', interruptTargetOperationId: 'exec-running-4' },
     })
     expect('channel' in steered).toBe(false)
+    // The steer targets the RUNNING turn's execution id, never its own request id.
     expect(steered.admission_intent).toEqual({
       kind: 'interactive',
       control_token: 'tok-xyz',
       interrupt_token: null,
-      operation_id: 'op-steer-9',
+      operation_id: 'exec-running-4',
+    })
+
+    const steeredIdle = buildChatStreamRequestBody({
+      keeper: 'code-reviewer-sister',
+      message: 'Start now',
+      operationId: 'op-steer-10',
+      mode: { kind: 'steer', controlToken: 'tok-xyz', interruptTargetOperationId: null },
+    })
+    // Nothing running: target is null (server treats it as "no exact interrupt target").
+    expect(steeredIdle.admission_intent).toEqual({
+      kind: 'interactive',
+      control_token: 'tok-xyz',
+      interrupt_token: null,
+      operation_id: null,
     })
 
     const btw = buildChatStreamRequestBody({
@@ -1425,11 +1440,94 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     await waitFor(() => expect(streamBodies.length).toBe(2))
     const steerBody = streamBodies[1]!
-    expect(steerBody.admission_intent).toMatchObject({
+    // The first turn already finished, so nothing is running: the steer carries no
+    // interrupt target (null) — not its own request id.
+    expect(steerBody.admission_intent).toEqual({
       kind: 'interactive',
       control_token: 'ctrl-tok-1',
-      operation_id: steerBody.request_id,
+      interrupt_token: null,
+      operation_id: null,
     })
+  })
+
+  it('steer (⌘↵) mid-stream targets the running batch execution id, not its own operation id', async () => {
+    const streamBodies: Record<string, unknown>[] = []
+    const json = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    let firstController: ReadableStreamDefaultController<Uint8Array> | undefined
+    const frame = (event: object) => `data: ${JSON.stringify(event)}\n\n`
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) {
+        return json({ messages: [], has_more: false, next_cursor: null })
+      }
+      if (url.includes('/chat/operations')) {
+        return json(queuedOperations())
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        streamBodies.push(parsed)
+        if (streamBodies.length === 1) {
+          // First turn: batch-bound to its own request id via the server's CUSTOM
+          // envelope (the tab drops a frame bound to another member), first delta
+          // rendered, then the stream stays open (still running).
+          const firstSse =
+            frame({
+              type: 'CUSTOM',
+              name: 'KEEPER_CHAT_BATCH_BOUND',
+              value: { operation_id: parsed.request_id, execution_id: 'exec-live-1' },
+            }) +
+            frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Working hard' })
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                firstController = controller
+                controller.enqueue(new TextEncoder().encode(firstSse))
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        }
+        const sse = `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Steered!' })}\n\ndata: ${JSON.stringify({ type: 'RUN_FINISHED' })}\n\n`
+        return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return json({ entries: [], turns: [] })
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const { container, getByLabelText } = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+
+    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'First question' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(streamBodies.length).toBe(1))
+    // Batch-bound + first delta rendered: sendingOperationRef now holds exec-live-1.
+    await waitFor(() => expect(container.textContent).toContain('Working hard'))
+
+    fireEvent.input(input, { target: { value: 'Urgent pivot' } })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+
+    await waitFor(() => expect(streamBodies.length).toBe(2))
+    const steerBody = streamBodies[1]!
+    // The steer targets the RUNNING turn's batch execution id — not the new message's own id.
+    expect(steerBody.admission_intent).toEqual({
+      kind: 'interactive',
+      control_token: 'ctrl-tok-1',
+      interrupt_token: null,
+      operation_id: 'exec-live-1',
+    })
+    // Neither the new message's own request id nor the running turn's request id.
+    expect(steerBody.request_id).not.toBe('exec-live-1')
+    expect(streamBodies[0]!.request_id).not.toBe('exec-live-1')
+
+    try {
+      firstController?.close()
+    } catch {
+      // already cancelled by the steer abort
+    }
+    await waitFor(() => expect(container.textContent).toContain('Steered!'))
   })
 
   it('loads Debug Companion traces only when opened, even in a wide chat', async ({ onTestFinished }) => {

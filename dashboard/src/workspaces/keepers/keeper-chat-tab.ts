@@ -6,7 +6,7 @@
  *   (`/keepers/:k/chat/events`), explicit delivery states
  *   (`Queued | Sending | Pending_processing | Confirming_delivery | Streaming | Delivered | Cut_recovered | Failed`).
  * - Hermes-style Composer Footer: Model/Lane pill, circular SVG Context Ring %,
- *   attachments + voice STT trigger, `Enter` Queue vs `⌘↵` Steer (own `operation_id`), `/btw` side-query.
+ *   attachments + voice STT trigger, `Enter` Queue vs `⌘↵` Steer (interrupts the running turn), `/btw` side-query.
  * - Opens the Debug Companion on demand (`⌘.`).
  */
 
@@ -2291,6 +2291,11 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     }
 
     sendingRef.current = true
+    // Steer (⌘↵) must interrupt the currently running turn, whose id is the batch
+    // execution id once bound (the request id before binding). Capture it BEFORE the
+    // new submission overwrites the ref below — the new message's own id never
+    // matches a running turn, so with no live turn the target is `null`.
+    const steerInterruptTarget = intent === 'steer' ? sendingOperationRef.current?.executionId ?? null : null
     sendingOperationRef.current = { operationId, executionId: operationId }
     recordLocalOwnedOp(operationId)
     shadowObserverStreamsForExecution(operationId)
@@ -2314,7 +2319,13 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       error: null,
     }
     try {
-      let submitMode: { readonly kind: 'queue' } | { readonly kind: 'steer'; readonly controlToken: string } = {
+      let submitMode:
+        | { readonly kind: 'queue' }
+        | {
+          readonly kind: 'steer'
+          readonly controlToken: string
+          readonly interruptTargetOperationId: string | null
+        } = {
         kind: 'queue',
       }
       if (intent === 'steer') {
@@ -2324,7 +2335,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         }
         if (token) {
           setControlToken(token)
-          submitMode = { kind: 'steer', controlToken: token }
+          submitMode = { kind: 'steer', controlToken: token, interruptTargetOperationId: steerInterruptTarget }
         }
       }
 

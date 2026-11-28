@@ -29,7 +29,7 @@ let cleanup_old_audio_files () =
                 count (and subtract) an outside file's size. *)
              let stat = Unix.lstat path in
              (* Only regular files are ours to age and size. *)
-             if Unix.is_regular_file stat.st_kind
+             if stat.st_kind = Unix.S_REG
              then Some (path, stat.st_mtime, stat.st_size)
              else None
            with

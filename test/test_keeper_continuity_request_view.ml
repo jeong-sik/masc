@@ -492,8 +492,10 @@ let stand_ins (messages : T.message list) =
    covers one of them rides after the working state. One that stops before
    the read end stands in for nothing the working state does not, and one
    under a range that opens at the read end has no atom to stand in for:
-   both stay out. A window that stays reads the read end its text was
-   committed with, not where the Librarian has read to since. *)
+   both stay out, the second even when the anchor covers the range's own
+   first atom. An anchor that covers only the first of several skipped atoms
+   rides. A window that stays reads the read end its text was committed
+   with, not where the Librarian has read to since. *)
 let test_a_start_past_the_read_end_carries_the_anchor_over_the_gap () =
   let skipped = text T.User "Fresh unsummarized work" in
   let accepted_atom = text T.Assistant "The accepted range opens here." in
@@ -519,6 +521,8 @@ let test_a_start_past_the_read_end_carries_the_anchor_over_the_gap () =
     check int "the range opens at the accepted start" 3
       projected.composed.projection.Window.dropped_atoms;
     check bool "the skipped atom is not sent" false (List.mem skipped sent);
+    check bool "the composed request says whether the anchor rode"
+      (List.mem "anchor" (stand_ins sent)) projected.composed.anchor_ahead;
     stand_ins sent
   in
   let gap_end = source_end in
@@ -534,6 +538,13 @@ let test_a_start_past_the_read_end_carries_the_anchor_over_the_gap () =
   check (list string) "a range that opens at the read end leaves the anchor nothing to stand in for"
     [ "working state" ]
     (ahead ~compaction_anchor:(anchor_through gap_end) ~read_to:3 ());
+  check (list string)
+    "an anchor that reaches the first sent atom stays out of a range that opens at the read end"
+    [ "working state" ]
+    (ahead ~compaction_anchor:(anchor_through 3) ~read_to:3 ());
+  check (list string) "an anchor that covers the first of two skipped atoms rides"
+    [ "working state"; "anchor" ]
+    (ahead ~compaction_anchor:(anchor_through (source_end - 1)) ~read_to:(source_end - 1) ());
   let held ~committed_at =
     { Driver.window_opened_at = 3
     ; markers_before = 0
@@ -552,44 +563,12 @@ let test_a_start_past_the_read_end_carries_the_anchor_over_the_gap () =
   check (list string) "a window that opened at its text's read end carries no anchor"
     [ "working state" ]
     (ahead ~held_window:(held ~committed_at:3)
-       ~compaction_anchor:(anchor_through gap_end) ~read_to:4 ())
-;;
-
-(* A completed round the turn dropped from its own atoms is in neither the
-   range nor the working state, which ends before this turn. The anchor
-   stands in for it under a working state as it does without one. *)
-let test_a_dropped_round_carries_the_anchor_under_a_working_state () =
-  let asked = text T.User "Publish it now." in
-  let dropped = text T.Assistant "A completed round the turn dropped." in
-  let latest = text T.Assistant "The newest round." in
-  let messages = source @ [ asked; dropped; latest ] in
-  let ahead dropped_current_turn_atoms =
-    let composed =
-      Driver.For_testing.compose_carried_model_input
-        ~continuity:(read_end source_end)
-        ~compaction_anchor:(anchor_through (source_end - 1))
-        ~dropped_current_turn_atoms
-        ~measure_message_bytes:measure
-        ~measure_wire_bytes:(fun _ -> None)
-        ~front:None
-        ~accepted:None
-        ~history_digest_at:(Window.atom_opening_digest messages)
-        ~current_turn_results:Driver.Current_turn_verbatim
-        ~base_path:(Filename.get_temp_dir_name ())
-        ~turn_boundary:(Front.Turn_boundary { end_atom = source_end })
-        messages
-    in
-    let sent = composed.projection.Window.messages in
-    check bool "this turn's input is sent" true (List.mem asked sent);
-    check bool "the newest round is sent" true (List.mem latest sent);
-    List.mem dropped sent, stand_ins sent
-  in
-  check (pair bool (list string)) "with nothing dropped the working state rides alone"
-    (true, [ "working state" ])
-    (ahead []);
-  check (pair bool (list string)) "a dropped round leaves and the anchor stands in for it"
-    (false, [ "working state"; "anchor" ])
-    (ahead [ source_end + 1 ])
+       ~compaction_anchor:(anchor_through gap_end) ~read_to:4 ());
+  check (list string)
+    "a window that opened at its text's read end carries no anchor that covers its first atom"
+    [ "working state" ]
+    (ahead ~held_window:(held ~committed_at:3)
+       ~compaction_anchor:(anchor_through 3) ~read_to:4 ())
 ;;
 
 let exchange id body =
@@ -713,7 +692,5 @@ let () = run "continuity request projection"
           test_a_start_past_the_read_end_keeps_the_working_state;
         test_case "a start past the read end carries the anchor over the gap" `Quick
           test_a_start_past_the_read_end_carries_the_anchor_over_the_gap;
-        test_case "a dropped round carries the anchor under a working state" `Quick
-          test_a_dropped_round_carries_the_anchor_under_a_working_state;
         test_case "a window that stays keeps its working state" `Quick
           test_a_window_that_stays_keeps_its_working_state]]

@@ -65,9 +65,10 @@
 type working_state =
   { text : string  (** As the request carried it. *)
   ; read_end : int
-        (** The atom the Librarian had read to when it committed the text.
-            The text stands in for the atoms before this one and for none
-            from it on. *)
+        (** The Librarian's read end the request read the text at. The text
+            stands in for the atoms before this one and for none from it on.
+            A Librarian that keeps its text and reads further moves this
+            with it. *)
   }
 
 (** The positions a request carried, named by their opening messages. *)

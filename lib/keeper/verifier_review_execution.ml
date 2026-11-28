@@ -99,6 +99,8 @@ type observation =
 type ended_call =
   { reference : reference
   ; ending : Verifier_review_ending.t
+  ; settled : Agent.Execution_projection.settled_tool_invocation list
+      (** Every tool call the execution settled, in settlement order. *)
   ; reports : Agent.Execution_projection.settled_tool_invocation list
   ; requested_reports : int
   }
@@ -107,6 +109,15 @@ type call_reading =
   | Call_awaiting
   | Call_repair of string
   | Call_ended of ended_call
+
+(* Whether a settled call ran its tool and the tool answered successfully. A
+   call the pre-execution gate refused, or one whose tool failed, did not. *)
+let succeeded (call : Agent.Execution_projection.settled_tool_invocation) =
+  call.attempt_admitted &&
+  (match call.result with
+   | Llm_provider.Types.ToolResult {outcome=Tool_succeeded;_} -> true
+   | ToolResult {outcome=Tool_failed _;_} | Text _ | Thinking _ | ReasoningDetails _
+   | RedactedThinking _ | ToolUse _ | ToolReference _ | Image _ | Document _ | Audio _ -> false)
 
 let read_call ~base_path ~original reference =
   match reference.execution with
@@ -132,12 +143,13 @@ let read_call ~base_path ~original reference =
       Ok (Call_repair "original execution has an unsettled effect")
     | Retire ->
       let* invocations = Agent.Execution_projection.tool_invocations projection |> map_error in
+      let settled = invocations.settled in
       let reports = List.filter
         (fun (invocation : Agent.Execution_projection.settled_tool_invocation) ->
-           String.equal invocation.tool_name AR.report_tool_name) invocations.settled in
+           String.equal invocation.tool_name AR.report_tool_name) settled in
       let requested_reports = List.length
         (List.filter (String.equal AR.report_tool_name) invocations.requested_tool_names) in
-      Ok (Call_ended {reference; ending; reports; requested_reports}) in
+      Ok (Call_ended {reference; ending; settled; reports; requested_reports}) in
   let* observation = Agent.observe_execution projection |> map_error in
   match observation with
   | Agent.Execution_awaiting -> Ok Call_awaiting
@@ -150,16 +162,31 @@ let read_call ~base_path ~original reference =
        | Terminal_cancelled -> Verifier_review_ending.Cancelled)
 
 let verdict_of_report (report : Agent.Execution_projection.settled_tool_invocation) =
-  let successful = report.attempt_admitted && (match report.result with
-    | Llm_provider.Types.ToolResult {outcome=Tool_succeeded;_} -> true
-    | ToolResult {outcome=Tool_failed _;_} | Text _ | Thinking _ | ReasoningDetails _
-    | RedactedThinking _ | ToolUse _ | ToolReference _ | Image _ | Document _ | Audio _ -> false) in
-  if not successful then Error "report invocation has no successful handler settlement"
+  if not (succeeded report) then Error "report invocation has no successful handler settlement"
   else
     match AR.step_verdict_call AR.empty_verdict_call report.input with
     | _, AR.Verdict_recorded verdict -> Ok verdict
     | _, (Verdict_refused _ | Verdict_already_recorded _) ->
       Error "settled report does not satisfy the original verdict protocol"
+
+(* What the attempt read before it reported: the settled calls of every
+   recorded execution, in the order the executions were recorded. An attempt
+   with no recorded execution, one that has not ended and one that needs
+   repair name their reason instead of a list: a verdict is not described by
+   the calls of a run that cannot be read whole. *)
+let settled_calls ~base_path ~original progress =
+  let* references = references ~original progress in
+  match references with
+  | [] -> Error "historical original has no durable execution locator"
+  | _ :: _ ->
+    List.fold_left (fun acc reference ->
+      let* calls = acc in
+      match read_call ~base_path ~original reference with
+      | Ok (Call_ended call) -> Ok (call.settled :: calls)
+      | Ok Call_awaiting -> Error "original execution has not ended"
+      | Ok (Call_repair detail) -> Error detail
+      | Error detail -> Error detail) (Ok []) references
+    |> Result.map List.rev
 
 let observe ~base_path ~original progress =
   let* references = references ~original progress in

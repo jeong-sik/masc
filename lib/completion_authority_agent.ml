@@ -831,7 +831,7 @@ let observe_original_change ~config ~original ~judgment ~authority change =
   | Task_unobserved -> Error "original commit Task is unobserved"
   | Task_deletion_recorded _ -> Error "original commit Task has deletion receipt"
 
-let apply_original_change ~config ~original ~judgment ~authority change =
+let apply_original_change ~config ~original ~judgment ~authority ~evidence_reads change =
   let module W=Verifier_review_worker in
   let module AR=Task.Anti_rationalization in
   let task_id=(Verifier_review_original.review_request original).AR.task_id in
@@ -842,7 +842,7 @@ let apply_original_change ~config ~original ~judgment ~authority change =
   | Ok (notes,_started_at,result,review_verdict) ->
     match Workspace.commit_verdict_r config ~authority
       ~verdict:(completion_verdict_of_review review_verdict) ~task_id:task_id ~verification_id
-      ~notes ~evaluator_runtime:result.AR.evaluator_runtime () with
+      ~notes ~evaluator_runtime:result.AR.evaluator_runtime ?evidence_reads () with
     | Ok _ -> Ok ()
     | Error error ->
       let failure = Workspace_commit_refused error in
@@ -909,8 +909,14 @@ let commit_verdict_with_effects ~observe_original ~apply_original
       | Finished commit -> let* _=decode commit.change in Ok ()
       | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
       | Commit_unknown _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> Ok () in
+    (* What the review read before it reported is read from its execution
+       journal here, once, before the commit. A journal that cannot be read is
+       named on the verdict; it does not refuse the commit. *)
+    let module E = Verification_evidence_reads in
+    let evidence_reads =
+      E.of_attempt ~base_path:config.base_path ~original (O.progress retained) |> E.to_yojson in
     let observe=observe_original ~config ~original ~judgment ~authority in
-    let apply=apply_original ~config ~original ~judgment ~authority in
+    let apply=apply_original ~config ~original ~judgment ~authority ~evidence_reads in
     match W.commit_attempt ~store ~verification_id ~attempt ~installation_id ~package_id
       ~change:{P.before;after} ~observe ~apply with
     | Ok () ->

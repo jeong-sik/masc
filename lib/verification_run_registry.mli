@@ -144,6 +144,11 @@ val observe_tool_result
   -> Tool_result.result
   -> tool_observation
 
+val preview_input : Yojson.Safe.t -> Yojson.Safe.t
+(** A tool call's input the way an observation carries it: secrets redacted
+    and long strings previewed. {!observe_tool_result} uses it, and so does any
+    other projection of a call's input that is shown or stored. *)
+
 (** Called after a registry mutation is visible. The server installs a WS
     invalidation broadcaster; library-only users keep the no-op default. *)
 val change_observer_fn : (unit -> unit) Atomic.t

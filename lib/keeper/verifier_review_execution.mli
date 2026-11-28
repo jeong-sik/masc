@@ -63,3 +63,17 @@ val observe : base_path:string -> original:Verifier_review_original.t ->
     cannot be read stays an error. A live writer still makes the attempt
     [Awaiting], and an execution that needs repair or a missing locator still
     makes it [Repair_required]. *)
+
+val succeeded : Agent_core.Agent.Execution_projection.settled_tool_invocation -> bool
+(** Whether a settled call ran its tool and the tool answered successfully. A
+    call the pre-execution gate refused, or one whose tool failed, did not. *)
+
+val settled_calls
+  :  base_path:string
+  -> original:Verifier_review_original.t
+  -> Lane_addon_request_progress.t
+  -> (Agent_core.Agent.Execution_projection.settled_tool_invocation list list, string) result
+(** The settled tool calls of every recorded execution, in the order the
+    executions were recorded and the calls settled. A report is a call like
+    any other. An execution that has not ended or needs repair is an error
+    naming its reason: nothing is read from a partial attempt. *)

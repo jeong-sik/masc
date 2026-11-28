@@ -1159,8 +1159,9 @@ let test_missing_observer_refuses_before_domain_mutation () =
       let observations=ref 0 and applications=ref 0 in
       let observe ~config ~original ~judgment ~authority change =
         incr observations;Host.observe_original ~config ~original ~judgment ~authority change in
-      let apply ~config ~original ~judgment ~authority change =
-        incr applications;Host.apply_original ~config ~original ~judgment ~authority change in
+      let apply ~config ~original ~judgment ~authority ~evidence_reads change =
+        incr applications;
+        Host.apply_original ~config ~original ~judgment ~authority ~evidence_reads change in
       let commit ()=Host.commit_original_with_effects ~observe ~apply ~config ~task ~store ~attempt:0
         ~installation_id:host_installation ~package_id:host_package ~verification_id ~notes in
       let path=Filename.concat (Workspace_core.masc_dir config) "missing-observer-runs.jsonl" in

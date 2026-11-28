@@ -922,6 +922,7 @@ let commit_verdict_r
       ~verification_id
       ?(notes = "")
       ?evaluator_runtime
+      ?(evidence_reads : Yojson.Safe.t option)
       ()
   : transition_outcome Masc_domain.masc_result
   =
@@ -1255,7 +1256,17 @@ let commit_verdict_r
       | Masc_domain.Verdict_rejected { reason } ->
         [ "verdict", `String "rejected"; "reason", `String reason ]
     in
-    let completion_verdict_fields = authority_fields @ verdict_fields in
+    (* What the evaluator read belongs to the verdict's record. It travels on
+       the activity event and the audit row only: a subscriber to task
+       transitions is told the verdict, not the evidence behind it. *)
+    let evidence_reads_fields =
+      match evidence_reads with
+      | None -> []
+      | Some reads -> [ "evidence_reads", reads ]
+    in
+    let completion_verdict_fields =
+      authority_fields @ verdict_fields @ evidence_reads_fields
+    in
     run_post_commit "task_activity" (fun () ->
       emit_task_activity
         config

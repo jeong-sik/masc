@@ -97,7 +97,12 @@ val cancel_task_as_operator_r :
     and lands in every structured projection alongside the authority identity.
     The authority actor is a fresh id per review and so groups nothing; the
     runtime key is what a verdict history can be aggregated on. Omit it for a
-    human operator verdict, where no evaluator ran. *)
+    human operator verdict, where no evaluator ran.
+
+    [evidence_reads] is what the evaluator read before it reported, as an
+    object the caller projects from the review's execution. It lands on the
+    verdict activity event and the verdict audit row, and on no subscription
+    push. Omit it for a human operator verdict, where no evaluator read. *)
 val commit_verdict_r :
   config ->
   authority:Masc_domain.completion_authority ->
@@ -106,6 +111,7 @@ val commit_verdict_r :
   verification_id:string ->
   ?notes:string ->
   ?evaluator_runtime:string ->
+  ?evidence_reads:Yojson.Safe.t ->
   unit ->
   transition_outcome Masc_domain.masc_result
 

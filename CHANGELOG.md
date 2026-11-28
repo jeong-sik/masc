@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+## [0.83.14] - 2026-11-28
+
+### Upgrade notes
+
+- The Pele helper protocol is now version 2. After installing this masc-tui, run `sh scripts/install-pele.sh` from the same checkout (`scripts/install-local-build.sh` already does when its prefix holds `masc-pele`). Until then every Pele preview fails: Mermaid, SVG, graph and chart. Memory Explorer shows the reinstall hint; diagram fences in chat and Markdown show only their code block (#55551).
+- `kimi-for-coding-highspeed` now has a 262144-token window, as the Kimi Code model table gives it. Over HTTP the catalog lowers a larger `max-context` in an existing `runtime.toml` on its own. Kimi ACP runtimes take no catalog context cap, so an existing `max-context = 1048576` on `kimi-code/kimi-for-coding-highspeed` stays in effect until it is changed to 262144 by hand (#55555).
+
+### Fixed
+
+- A Pele helper installed before #55344 no longer passes the TUI's protocol check and then fails with `format must be mermaid, svg, or graph`. The TUI asks for protocol 2 and the old helper refuses it without a receipt, so the render error names `scripts/install-pele.sh`. Memory Explorer shows that error; chat and Markdown previews still drop it and show only the code block (#55551).
+- `kimi-for-coding-highspeed` (K2.7 Code Highspeed) no longer reads as a 1M-token model. The catalog rows for both Kimi Coding wires, the shipped `config/runtime.toml` HTTP and ACP models, and the setup wizard's Kimi ACP list now say 262144, so Keeper turns are budgeted against the window the endpoint serves (#55555).
+- **Keeper**: the shared Keeper prompt now says when the TUI draws `mermaid` and `chart` blocks: both with the `masc-pele` runner, otherwise only `graph`/`flowchart`, `sequenceDiagram` and `stateDiagram` as text, with the rest shown as source (#55574).
+- gRPC `GetStatus`가 실제 워크스페이스 상태와 일치하도록 연결했습니다. 에이전트의 `last_seen`/`session_bound_at`을 파싱해 응답에 싣고, `message_count`는 실제 메시지 수로 채웁니다. 기존 가짜 값(읽기 시점 시각, 0)이 사라집니다 (#55579).
+- An operator who runs a Keeper message next, or sends a message that interrupts the running chat turn, gives the chat line the next turn even when an autonomous turn is parked behind the chat turn; the chat line still claims in queue order, and the free slot alternates again after that one chat turn (#55580, #46120).
+- A dashboard Steer (⌘↵) submission targets the currently running turn's operation id — the batch execution id once bound, `null` when nothing is running — instead of the new message's own id, so ⌘↵ actually interrupts the running turn instead of behaving like Queue (#55584).
+
 ## [0.83.13] - 2026-11-28
 
 ### Upgrade notes

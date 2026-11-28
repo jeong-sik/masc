@@ -97,10 +97,6 @@ type autonomous_block =
   | Admission_paused
   | Shutdown_requested of Keeper_shutdown_types.Operation_id.t
 
-type autonomous_input =
-  | Autonomous_input_waiting
-  | No_autonomous_input
-
 (* The two lines that share the slot. A maintenance run takes the slot only
    when it is free and belongs to neither line. *)
 type slot_line =
@@ -404,7 +400,6 @@ type _ command =
   | Wake_operation_drain : (unit, error) result command
   | Offer_autonomous_turn :
       { offer : int
-      ; input : unit -> autonomous_input
       ; run : unit -> 'a
       }
       -> ('a autonomous_response, error) result command
@@ -435,14 +430,14 @@ type _ command =
 type packed_command =
   | Command : 'response command * 'response Eio.Promise.u -> packed_command
 
-(* An autonomous turn offered while its line could not take the slot. The
-   Owner holds the turn itself, so it starts the turn when the line's turn
-   comes without asking the offering fiber for anything. [input] reads what
-   the autonomous line has waiting at the moment the Owner chooses. *)
+(* An autonomous turn requested while its line could not take the slot. The
+   request is the autonomous line's input (RFC
+   a-keeper-takes-every-waiting-message-in-one-turn 4.1-3): the Owner holds
+   the turn itself and starts it when the line's turn comes, without asking
+   the requesting fiber or reading the line's stores. *)
 type parked_autonomous_turn =
   | Parked_autonomous_turn :
       { offer : int
-      ; input : unit -> autonomous_input
       ; run : unit -> 'a
       ; resolve : ('a autonomous_response, error) result Eio.Promise.u
       }
@@ -2162,22 +2157,6 @@ let start_impl
                          (Child_finished
                             (Autonomous_child_finished { outcome; resolve })))
     in
-    (* What the autonomous line has waiting, read when the Owner chooses. The
-       reader belongs to the line that offered the turn and reads that line's
-       own stores; it never waits on another fiber. It runs on this fiber, so
-       a reader that raises is contained here: the Owner cannot show that
-       nothing waits, so the turn counts as waiting and its own intake meets
-       the failure. *)
-    let read_autonomous_input (Parked_autonomous_turn { input; _ }) =
-      Cancel_safe.protect
-        ~on_exn:(fun exn ->
-          Log.Keeper.warn
-            ~keeper_name:t.keeper_name
-            "autonomous input reader raised; the offered turn counts as waiting: %s"
-            (Printexc.to_string exn);
-          Autonomous_input_waiting)
-        input
-    in
     (* Why an autonomous turn cannot start now, in the order an offer is
        refused: a shutdown reservation, closed admission, then a stopping
        Owner. *)
@@ -2220,27 +2199,17 @@ let start_impl
          | Some runner, None -> start_chat_child runner
          | None, Some parked -> start_parked_autonomous parked
          | Some runner, Some parked ->
-           (match read_autonomous_input parked, !contended_slot, !last_line with
-            | Autonomous_input_waiting, Lines_alternate, Some Chat_line ->
-              start_parked_autonomous parked
-            | Autonomous_input_waiting, Lines_alternate, (Some Autonomous_line | None) ->
+           (match !contended_slot, !last_line with
+            | Lines_alternate, Some Chat_line -> start_parked_autonomous parked
+            | Lines_alternate, (Some Autonomous_line | None) ->
               (* The parked turn keeps waiting for the next free slot, which
                  goes to it because this one goes to chat. *)
               start_chat_child runner
-            | Autonomous_input_waiting, Operator_chose_chat,
-              (Some Chat_line | Some Autonomous_line | None) ->
+            | Operator_chose_chat, (Some Chat_line | Some Autonomous_line | None) ->
               (* The operator ran a message next, so chat takes this turn
                  whichever line went last. The parked turn takes the slot
                  after it, as after any chat turn. *)
-              start_chat_child runner
-            | No_autonomous_input, (Lines_alternate | Operator_chose_chat),
-              (Some Chat_line | Some Autonomous_line | None) ->
-              (* Nothing waits on the autonomous line, so its offer does not
-                 contend. It hears that the slot is busy, as an offer that
-                 finds a held slot with nothing waiting does, and its lane
-                 offers again on its own cadence. *)
-              start_chat_child runner;
-              answer_autonomous parked (Ok (Turn_busy (Atomic.get t.turn_in_flight)))))
+              start_chat_child runner))
     and loop state =
         (* Every command that can raise the fence returns here, so a fence up
            now has a recovery wake armed before the mailbox waits again; no
@@ -3322,7 +3291,7 @@ let start_impl
           else (
             Eio.Promise.resolve resolve (Ok ());
             loop state)
-        | Command (Offer_autonomous_turn { offer; input; run }, resolve) ->
+        | Command (Offer_autonomous_turn { offer; run }, resolve) ->
           (match autonomous_refusal state shutdown_operation_id, !parked_autonomous with
            | Some answer, (Some _ | None) ->
              Eio.Promise.resolve resolve (Result.map (fun block -> Autonomous_busy block) answer)
@@ -3333,19 +3302,10 @@ let start_impl
              Eio.Promise.resolve resolve
                (Ok (Autonomous_busy (Turn_busy (Atomic.get t.turn_in_flight))))
            | None, None ->
-             parked_autonomous := Some (Parked_autonomous_turn { offer; input; run; resolve });
-             start_next_turn state shutdown_operation_id;
-             (* Still parked means another turn holds the slot. The offer waits
-                for the next free slot only while its line has something
-                waiting; otherwise it hears that the slot is busy, as before. *)
-             (match !parked_autonomous with
-              | Some (Parked_autonomous_turn { offer = parked_offer; _ } as current)
-                when Int.equal parked_offer offer ->
-                (match read_autonomous_input current with
-                 | Autonomous_input_waiting -> ()
-                 | No_autonomous_input ->
-                   answer_autonomous current (Ok (Turn_busy (Atomic.get t.turn_in_flight))))
-              | Some (Parked_autonomous_turn _) | None -> ()));
+             (* Still parked after this means another turn holds the slot; the
+                request waits for its line's turn. *)
+             parked_autonomous := Some (Parked_autonomous_turn { offer; run; resolve });
+             start_next_turn state shutdown_operation_id);
           loop state
         | Command (Withdraw_autonomous_turn offer, resolve) ->
           (* The offering fiber was cancelled and no longer waits for an
@@ -3713,9 +3673,9 @@ let succeed_running_operation t ~operation_id ~outcome_ref =
   request t (Succeed_running_operation { operation_id; outcome_ref })
 ;;
 
-let run_autonomous_turn t ~input run =
+let run_autonomous_turn t run =
   let offer = Atomic.fetch_and_add t.autonomous_offers 1 in
-  match request t (Offer_autonomous_turn { offer; input; run }) with
+  match request t (Offer_autonomous_turn { offer; run }) with
   | exception (Eio.Cancel.Cancelled _ as exn) ->
     (* The offer may still be parked. Withdraw it so the Owner does not start
        a turn nobody waits for; the handover itself is protected. *)

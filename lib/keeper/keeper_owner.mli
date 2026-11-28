@@ -349,34 +349,26 @@ val autonomous_block_kind : autonomous_block -> string
 val autonomous_block_to_string : autonomous_block -> string
 val autonomous_block_to_yojson : autonomous_block -> Yojson.Safe.t
 
-type autonomous_input =
-  | Autonomous_input_waiting
-  | No_autonomous_input
-(** What the autonomous line has waiting when the Owner chooses the next turn. *)
-
 val run_autonomous_turn
   :  t
-  -> input:(unit -> autonomous_input)
   -> (unit -> 'a)
   -> ([ `Ran of 'a | `Busy of autonomous_block | `Interrupted ], error) result
-(** Offer one autonomous turn to the Owner. The callback runs in the Owner's
-    child switch, while the actor remains responsive.
+(** Request one autonomous turn from the Owner. The request is the autonomous
+    line's input (RFC a-keeper-takes-every-waiting-message-in-one-turn
+    4.1-3); the Owner reads nothing else to decide that the line has a turn
+    to start. The callback runs in the Owner's child switch, while the actor
+    remains responsive.
 
     A free slot starts the turn at once, unless a queued chat contends for it
     and the chat line is owed the turn (see {!turn_in_flight}). When another
-    turn holds the slot, the Owner keeps the offer while [input] says the
-    autonomous line has something waiting, and starts it when that line's
-    turn comes; the call returns when that turn ends. While [input] says
-    nothing waits, the offer returns [`Busy] without consuming turn input.
-
-    [input] runs on the Owner fiber each time the Owner chooses. It reads the
-    autonomous line's own stores and must not wait on another fiber; an
-    exception from it is logged and counts as waiting. A cancelled caller
-    leaves and withdraws a kept offer.
+    turn holds the slot, the Owner keeps the request and starts it when the
+    autonomous line's turn comes; the call returns when that turn ends. The
+    Owner keeps one request: a second one while one is kept returns [`Busy].
+    A cancelled caller leaves and withdraws a kept request.
 
     A Queued chat whose runner is not ready does not block autonomous
     admission. A shutdown reservation, paused admission or a stopping Owner
-    answers a kept offer when it arrives. Owner-directed cancellation returns
+    answers a kept request when it arrives. Owner-directed cancellation returns
     [Error Owner_stopping]; its private child-stop signal never escapes this
     boundary. An operator interrupt of the running turn ({!interrupt_turn})
     returns [`Interrupted]: the child switch was failed with that exception,

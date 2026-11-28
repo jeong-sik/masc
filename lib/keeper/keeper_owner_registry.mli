@@ -94,10 +94,9 @@ val wake_operation_drain
 val run_autonomous_turn
   :  base_path:string
   -> keeper_name:string
-  -> input:(unit -> Keeper_owner.autonomous_input)
   -> (unit -> 'a)
   -> ([ `Ran of 'a | `Busy of Keeper_owner.autonomous_block | `Interrupted ], command_error) result
-(** Offer one autonomous turn to the Keeper's Owner
+(** Request one autonomous turn from the Keeper's Owner
     ({!Keeper_owner.run_autonomous_turn}). *)
 
 val run_maintenance_if_idle

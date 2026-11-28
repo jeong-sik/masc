@@ -44,8 +44,8 @@ let replace_or_append_line section_lines ~key ~line =
   match
     find_structural_index
       (fun existing ->
-         match Toml_line_editor.key_of_line existing with
-         | Some existing_key -> String.equal existing_key key
+         match Toml_line_editor.key_path_of_line existing with
+         | Some existing_key -> List.equal String.equal existing_key [ key ]
          | None -> false)
       section_lines
   with
@@ -62,8 +62,8 @@ let remove_key_span section_lines ~key =
   match
     find_structural_index
       (fun existing ->
-         match Toml_line_editor.key_of_line existing with
-         | Some existing_key -> String.equal existing_key key
+         match Toml_line_editor.key_path_of_line existing with
+         | Some existing_key -> List.equal String.equal existing_key [ key ]
          | None -> false)
       section_lines
   with

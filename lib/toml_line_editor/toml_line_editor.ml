@@ -225,8 +225,8 @@ let find_index pred xs =
 ;;
 
 (* [parse_quoted_key] reads a dotted key whose first segment is a basic
-   string. Every later segment is joined with '.', so ["a".b] reads as the
-   path [a.b] instead of dropping everything after the first segment. *)
+   string, returning the key path: ["a".b] is ["a"; "b"], and ["a.b"]
+   is the single segment ["a.b"], so the two never collide. *)
 let parse_quoted_key raw =
   let len = String.length raw in
   if len < 2 || not (Char.equal raw.[0] '"') then None
@@ -292,32 +292,33 @@ let parse_quoted_key raw =
       match segment index with
       | None -> None
       | Some (seg, next) ->
-        let acc = match acc with None -> seg | Some acc -> acc ^ "." ^ seg in
+        let acc = seg :: acc in
+        let finish () = Some (List.rev acc) in
         let p = skip_blank next in
-        if p >= len then Some acc
-        else if not (Char.equal raw.[p] '.') then Some acc
+        if p >= len then finish ()
+        else if not (Char.equal raw.[p] '.') then finish ()
         else (
           let p = skip_blank (p + 1) in
-          if p >= len then Some acc
-          else if Char.equal raw.[p] '"' then dotted (Some acc) p
+          if p >= len then finish ()
+          else if Char.equal raw.[p] '"' then dotted acc p
           else if Char.equal raw.[p] '\'' then (
             match String.index_from_opt raw (p + 1) '\'' with
-            | None -> Some acc
+            | None -> finish ()
             | Some end_index ->
-              Some (acc ^ "." ^ String.sub raw (p + 1) (end_index - p - 1)))
+              Some (List.rev (String.sub raw (p + 1) (end_index - p - 1) :: acc)))
           else (
             let end_index =
               match String.index_from_opt raw p '.' with
               | None -> len
               | Some i -> i
             in
-            Some (acc ^ "." ^ (String.sub raw p (end_index - p) |> String.trim))))
+            Some (List.rev ((String.sub raw p (end_index - p) |> String.trim) :: acc))))
     in
-    dotted None 0)
+    dotted [] 0)
 ;;
 
-(* Literal counterpart of [parse_quoted_key], with the same dotted-path
-   joining for a leading ['a'.b] spelling. *)
+(* Literal counterpart of [parse_quoted_key], returning the key path for a
+   leading ['a'.b] spelling. *)
 let parse_literal_key raw =
   let len = String.length raw in
   if len < 2 || not (Char.equal raw.[0] '\'') then None
@@ -332,23 +333,24 @@ let parse_literal_key raw =
       | None -> None
       | Some end_index ->
         let seg = String.sub raw (index + 1) (end_index - index - 1) in
-        let acc = match acc with None -> seg | Some acc -> acc ^ "." ^ seg in
+        let acc = seg :: acc in
+        let finish () = Some (List.rev acc) in
         let p = skip_blank (end_index + 1) in
-        if p >= len then Some acc
-        else if not (Char.equal raw.[p] '.') then Some acc
+        if p >= len then finish ()
+        else if not (Char.equal raw.[p] '.') then finish ()
         else (
           let p = skip_blank (p + 1) in
-          if p >= len then Some acc
-          else if Char.equal raw.[p] '\'' then dotted (Some acc) p
+          if p >= len then finish ()
+          else if Char.equal raw.[p] '\'' then dotted acc p
           else (
             let end_index =
               match String.index_from_opt raw p '.' with
               | None -> len
               | Some i -> i
             in
-            Some (acc ^ "." ^ (String.sub raw p (end_index - p) |> String.trim))))
+            Some (List.rev ((String.sub raw p (end_index - p) |> String.trim) :: acc))))
     in
-    dotted None 0)
+    dotted [] 0)
 ;;
 
 (* The assignment separator is the first [=] outside a quoted key segment:
@@ -380,10 +382,13 @@ let find_assignment_eq line =
   loop 0
 ;;
 
-(* [key_of_line line] is the bare key of a [key = value] line, or [None] for
-   comments, blanks, and non-assignment lines. Quoted/literal keys are unescaped.
-   Comment and blank lines return [None], so editors never match them. *)
-let key_of_line line =
+(* [key_path_of_line line] is the key path of a [key = value] line, or [None]
+   for comments, blanks, and non-assignment lines. Quoted/literal segments are
+   unescaped, and a bare dotted key splits into its path: [a.b] is ["a"; "b"]
+   while ["a.b"] is ["a.b"]. Comment and blank lines return [None], so
+   editors never match them. [key_of_line] flattens that path with ['.'] for
+   callers that want one display string. *)
+let key_path_of_line line =
   let trimmed = String.trim line in
   if String.equal trimmed "" || Char.equal trimmed.[0] '#'
   then None
@@ -398,7 +403,13 @@ let key_of_line line =
       then parse_quoted_key key_part
       else if Char.equal key_part.[0] '\''
       then parse_literal_key key_part
-      else Some key_part)
+      else Some (String.split_on_char '.' key_part |> List.map String.trim))
+;;
+
+let key_of_line line =
+  match key_path_of_line line with
+  | Some path -> Some (String.concat "." path)
+  | None -> None
 ;;
 
 (* ── section-scoped edits ───────────────────────────────────────────────── *)
@@ -609,8 +620,8 @@ let with_table content ~path ~on_missing ~edit =
 ;;
 
 let has_key ~key line =
-  match key_of_line line with
-  | Some found -> String.equal found key
+  match key_path_of_line line with
+  | Some found -> List.equal String.equal found [ key ]
   | None -> false
 ;;
 

@@ -932,11 +932,14 @@ let test_post_with_an_artifact_attachment_reaches_a_keeper_as_written () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
+  (* Bytes no other case of this binary stores: the blob store remembers the
+     addresses it wrote in this process and does not write one twice, and
+     [cleanup] removes the files under it. *)
   let blob =
     match
       Tool_blob_store.put
         (Tool_blob_store.create ~base_path:_test_base_path)
-        ~bytes:"attachment bytes"
+        ~bytes:"bytes of the file a Keeper attached to its post"
         ~mime:"application/octet-stream"
     with
     | Tool_output.Stored reference -> reference

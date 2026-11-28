@@ -652,9 +652,13 @@ let test_keeper_sensitive_get_permissions_are_exact () =
      = Some Masc_domain.CanReadState);
   check bool "turn records route rejects trailing segment" true
     (permission "/api/v1/keepers/fixture-keeper/turn-records/extra" = None);
-  check bool "ordinary keeper read stays public" true
-    (permission "/api/v1/keepers/fixture-keeper/trajectory" = None);
-  check bool "trajectory with hidden reasoning needs the raw-trace gate" true
+  (* #55030 folded trajectory into the raw-bytes gate: the include_thinking
+     query no longer selects a weaker public door onto reasoning that
+     raw-trace already holds, so the route is always [CanAdmin]. *)
+  check bool "trajectory raw bytes need the raw-trace gate" true
+    (permission "/api/v1/keepers/fixture-keeper/trajectory"
+     = Some Masc_domain.CanAdmin);
+  check bool "trajectory gate ignores the include_thinking query" true
     (Server_dashboard_http_keeper_api.keeper_get_permission
        ~include_thinking:true "/api/v1/keepers/fixture-keeper/trajectory"
      = Some Masc_domain.CanAdmin);

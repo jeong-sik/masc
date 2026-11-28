@@ -4198,7 +4198,11 @@ let test_native_full_names_the_workspace_profile () =
 ;;
 
 let test_child_environment_is_allowlisted () =
-  let canary = "MASC_CODEX_SECRET_CANARY" in
+  (* The canary must be neither deny-listed nor allow-listed nor declared.
+     #54414 made the child denylist drop every [MASC_]-prefixed name before the
+     allowlist is consulted, so an [MASC_] canary stopped proving anything about
+     the allowlist. This name reaches the child only if the allowlist is gone. *)
+  let canary = "FIXTURE_UNDECLARED_CANARY" in
   let previous = Sys.getenv_opt canary in
   Unix.putenv canary "must-not-reach-child";
   Fun.protect
@@ -4223,7 +4227,7 @@ let test_child_environment_is_allowlisted () =
                  let output = open_out_bin wrapper in
                  output_string output "#!/bin/sh\n";
                  output_string output
-                   "if [ \"${MASC_CODEX_SECRET_CANARY+set}\" = set ]; then exit 71; fi\n";
+                   "if [ \"${FIXTURE_UNDECLARED_CANARY+set}\" = set ]; then exit 71; fi\n";
                  output_string output "if [ -z \"${HOME:-}\" ]; then exit 72; fi\n";
                  output_string output ("exec " ^ shell_quote fixture ^ " \"$@\"\n");
                  close_out output;
@@ -4240,10 +4244,13 @@ let check_declared_provider_environment ~relative =
   Sys.remove home; Unix.mkdir home 0o700;
   let config_path = Filename.concat home "config.toml" in
   (* Declared provider keys must not use the MASC_ prefix: the strict
-     denylist strips it even when config.toml declares the name (#54414). *)
+     denylist strips it even when config.toml declares the name (#54414).
+     The undeclared canary must not use that prefix either: a [MASC_] canary
+     is dropped by the denylist whatever config.toml says, so its absence
+     proved nothing about the declaration check this function is about. *)
   let bindings = [ "CODEX_HOME", home; "FIXTURE_PROVIDER_KEY", "fixture-key";
     "FIXTURE_PROVIDER_HEADER", "fixture-header";
-    "MASC_CODEX_SECRET_CANARY", "not-declared" ] in
+    "FIXTURE_UNDECLARED_CANARY", "not-declared" ] in
   let previous = List.map (fun (key, _) -> key, Sys.getenv_opt key) bindings in
   List.iter (fun (key, value) -> Unix.putenv key value) bindings;
   Fun.protect ~finally:(fun () ->
@@ -4262,7 +4269,7 @@ let check_declared_provider_environment ~relative =
           output_string output ("[ \"$CODEX_HOME\" = " ^ shell_quote expected_home ^ " ] || exit 70\n");
           output_string output "[ \"$FIXTURE_PROVIDER_KEY\" = fixture-key ] || exit 71\n";
           output_string output "[ \"$FIXTURE_PROVIDER_HEADER\" = fixture-header ] || exit 72\n";
-          output_string output "[ \"${MASC_CODEX_SECRET_CANARY+x}\" != x ] || exit 73\n";
+          output_string output "[ \"${FIXTURE_UNDECLARED_CANARY+x}\" != x ] || exit 73\n";
           output_string output ("exec " ^ shell_quote fixture ^ " \"$@\"\n");
           close_out output; Unix.chmod wrapper 0o700;
           match run_fixture wrapper with

@@ -25,19 +25,27 @@ let cleanup_old_audio_files () =
       |> List.filter_map (fun entry ->
            let path = Filename.concat dir entry in
            try
-             let stat = Unix.stat path in
-             Some (path, stat.st_mtime, stat.st_size)
+             (* lstat: a symlink in the audio dir must not make the cleanup
+                count (and subtract) an outside file's size. *)
+             let stat = Unix.lstat path in
+             (* Only regular files are ours to age and size. *)
+             if stat.st_kind = Unix.S_REG
+             then Some (path, stat.st_mtime, stat.st_size)
+             else None
            with
            | Unix.Unix_error _ | Sys_error _ -> None)
     in
     let by_age = List.sort (fun (_, m1, _) (_, m2, _) -> Float.compare m1 m2) with_stats in
     let removed = ref 0 in
+    (* Returns true only when the unlink actually happened; the size cap
+       subtracts only what was really removed. *)
     let remove path =
       try
         Sys.remove path;
-        incr removed
+        incr removed;
+        true
       with
-      | Unix.Unix_error _ | Sys_error _ -> ()
+      | Unix.Unix_error _ | Sys_error _ -> false
     in
     (* First pass: remove files older than 24h. *)
     let remaining =
@@ -45,7 +53,7 @@ let cleanup_old_audio_files () =
         (fun (path, mtime, _size) ->
            if mtime < cutoff
            then (
-             remove path;
+             ignore (remove path);
              false)
            else true)
         by_age
@@ -60,9 +68,9 @@ let cleanup_old_audio_files () =
            (fun acc (path, _mtime, size) ->
               if acc <= max_size_bytes
               then acc
-              else (
-                remove path;
-                acc - size))
+              else if remove path
+              then acc - size
+              else acc)
            total_size
            remaining);
     if !removed > 0

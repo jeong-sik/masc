@@ -224,53 +224,165 @@ let find_index pred xs =
   loop 0 xs
 ;;
 
+(* [parse_dotted_key raw] reads a dotted key into its path: every segment is
+   one basic string (["a"]), one literal string (['a']), or one bare key
+   ([a]), and a dot after a segment keeps the loop going, so ["a"].b.'c'] is
+   ["a"; "b"; "c"] while ["a.b"] stays the single segment ["a.b"]. *)
+let parse_dotted_key raw =
+  let len = String.length raw in
+  if len = 0 then None
+  else (
+    let hex_digit = function
+      | '0' .. '9' as c -> Some (Char.code c - Char.code '0')
+      | 'a' .. 'f' as c -> Some (Char.code c - Char.code 'a' + 10)
+      | 'A' .. 'F' as c -> Some (Char.code c - Char.code 'A' + 10)
+      | _ -> None
+    in
+    let hex_at index count =
+      let rec loop i acc =
+        if i >= count then Some acc
+        else (
+          match hex_digit raw.[index + i] with
+          | Some d -> loop (i + 1) (acc * 16 + d)
+          | None -> None)
+      in
+      if index + count > len then None else loop 0 0
+    in
+    (* One basic-string segment at [start]; [(_, next)] is the index just
+       past its closing quote. *)
+    let quoted_segment start =
+      let buf = Buffer.create (len - start) in
+      let rec loop index =
+        if index >= len then None
+        else (
+          match raw.[index] with
+          | '"' -> Some (Buffer.contents buf, index + 1)
+          | '\\' when index + 1 < len ->
+            let next = index + 2 in
+            (match raw.[index + 1] with
+             | '"' -> Buffer.add_char buf '"'; loop next
+             | '\\' -> Buffer.add_char buf '\\'; loop next
+             | 'n' -> Buffer.add_char buf '\n'; loop next
+             | 'r' -> Buffer.add_char buf '\r'; loop next
+             | 't' -> Buffer.add_char buf '\t'; loop next
+             | 'u' ->
+               (match hex_at next 4 with
+                | Some code ->
+                  (try Buffer.add_utf_8_uchar buf (Uchar.of_int code)
+                   with Invalid_argument _ -> Buffer.add_char buf 'u');
+                  loop (index + 6)
+                | None -> Buffer.add_char buf 'u'; loop next)
+             | 'U' ->
+               (match hex_at next 8 with
+                | Some code ->
+                  (try Buffer.add_utf_8_uchar buf (Uchar.of_int code)
+                   with Invalid_argument _ -> Buffer.add_char buf 'U');
+                  loop (index + 10)
+                | None -> Buffer.add_char buf 'U'; loop next)
+             | c -> Buffer.add_char buf c; loop next)
+          | c -> Buffer.add_char buf c; loop (index + 1))
+      in
+      loop (start + 1)
+    in
+    (* One literal-string segment at [start]. *)
+    let literal_segment start =
+      match String.index_from_opt raw (start + 1) '\'' with
+      | None -> None
+      | Some end_index ->
+        Some (String.sub raw (start + 1) (end_index - start - 1), end_index + 1)
+    in
+    (* One bare segment at [start], up to the next dot. *)
+    let bare_segment start =
+      let end_index =
+        match String.index_from_opt raw start '.' with
+        | None -> len
+        | Some i -> i
+      in
+      let seg = String.sub raw start (end_index - start) |> String.trim in
+      if String.equal seg "" then None else Some (seg, end_index)
+    in
+    let is_blank = function ' ' | '\t' -> true | _ -> false in
+    let skip_blank index =
+      let rec loop i = if i < len && is_blank raw.[i] then loop (i + 1) else i in
+      loop index
+    in
+    let segment index =
+      if index >= len then None
+      else if Char.equal raw.[index] '"' then quoted_segment index
+      else if Char.equal raw.[index] '\'' then literal_segment index
+      else bare_segment index
+    in
+    let rec dotted acc index =
+      match segment index with
+      | None -> None
+      | Some (seg, next) ->
+        let acc = seg :: acc in
+        let p = skip_blank next in
+        if p >= len || not (Char.equal raw.[p] '.') then Some (List.rev acc)
+        else dotted acc (skip_blank (p + 1))
+    in
+    dotted [] 0)
+;;
+
+(* [parse_quoted_key] reads a dotted key whose first segment is a basic
+   string, returning the key path: ["a"].b] is ["a"; "b"], and ["a.b"]
+   is the single segment ["a.b"], so the two never collide. *)
 let parse_quoted_key raw =
   let len = String.length raw in
   if len < 2 || not (Char.equal raw.[0] '"') then None
-  else (
-    let buf = Buffer.create len in
-    let rec loop index =
-      if index >= len then None
-      else
-        match raw.[index] with
-        | '"' -> Some (Buffer.contents buf)
-        | '\\' when index + 1 < len ->
-          let escaped =
-            match raw.[index + 1] with
-            | '"' -> '"'
-            | '\\' -> '\\'
-            | 'n' -> '\n'
-            | 'r' -> '\r'
-            | 't' -> '\t'
-            | c -> c
-          in
-          Buffer.add_char buf escaped;
-          loop (index + 2)
-        | c ->
-          Buffer.add_char buf c;
-          loop (index + 1)
-    in
-    loop 1)
+  else parse_dotted_key raw
 ;;
 
+(* Literal counterpart of [parse_quoted_key], for a leading ['a'].b]
+   spelling. *)
 let parse_literal_key raw =
   let len = String.length raw in
   if len < 2 || not (Char.equal raw.[0] '\'') then None
-  else (
-    match String.index_from_opt raw 1 '\'' with
-    | None -> None
-    | Some end_index -> Some (String.sub raw 1 (end_index - 1)))
+  else parse_dotted_key raw
 ;;
 
-(* [key_of_line line] is the bare key of a [key = value] line, or [None] for
-   comments, blanks, and non-assignment lines. Quoted/literal keys are unescaped.
-   Comment and blank lines return [None], so editors never match them. *)
-let key_of_line line =
+
+(* The assignment separator is the first [=] outside a quoted key segment:
+   a key like ["a=b"] carries its own [=] and must not end the search. *)
+let find_assignment_eq line =
+  let len = String.length line in
+  let rec loop index =
+    if index >= len then None
+    else (
+      match line.[index] with
+      | '=' -> Some index
+      | '"' ->
+        let rec skip i =
+          if i >= len then i
+          else if Char.equal line.[i] '\\' then skip (i + 2)
+          else if Char.equal line.[i] '"' then i + 1
+          else skip (i + 1)
+        in
+        loop (skip (index + 1))
+      | '\'' ->
+        let rec skip i =
+          if i >= len then i
+          else if Char.equal line.[i] '\'' then i + 1
+          else skip (i + 1)
+        in
+        loop (skip (index + 1))
+      | _ -> loop (index + 1))
+  in
+  loop 0
+;;
+
+(* [key_path_of_line line] is the key path of a [key = value] line, or [None]
+   for comments, blanks, and non-assignment lines. Quoted/literal segments are
+   unescaped, and a bare dotted key splits into its path: [a.b] is ["a"; "b"]
+   while ["a.b"] is ["a.b"]. Comment and blank lines return [None], so
+   editors never match them. [key_of_line] flattens that path with ['.'] for
+   callers that want one display string. *)
+let key_path_of_line line =
   let trimmed = String.trim line in
   if String.equal trimmed "" || Char.equal trimmed.[0] '#'
   then None
   else (
-    match String.index_opt trimmed '=' with
+    match find_assignment_eq trimmed with
     | None -> None
     | Some eq_index ->
       let key_part = String.sub trimmed 0 eq_index |> String.trim in
@@ -280,7 +392,16 @@ let key_of_line line =
       then parse_quoted_key key_part
       else if Char.equal key_part.[0] '\''
       then parse_literal_key key_part
-      else Some key_part)
+      else (
+        match parse_dotted_key key_part with
+        | Some path -> Some path
+        | None -> Some [ key_part ]))
+;;
+
+let key_of_line line =
+  match key_path_of_line line with
+  | Some path -> Some (String.concat "." path)
+  | None -> None
 ;;
 
 (* ── section-scoped edits ───────────────────────────────────────────────── *)
@@ -491,8 +612,8 @@ let with_table content ~path ~on_missing ~edit =
 ;;
 
 let has_key ~key line =
-  match key_of_line line with
-  | Some found -> String.equal found key
+  match key_path_of_line line with
+  | Some found -> List.equal String.equal found [ key ]
   | None -> false
 ;;
 

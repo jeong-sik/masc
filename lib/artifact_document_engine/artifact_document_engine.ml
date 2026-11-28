@@ -47,7 +47,8 @@ let selection_of_json json =
 let default_runner ?(executable = "masc-artifact-document") input =
   try Eio.Switch.run (fun sw ->
     let output_path = Filename.temp_file "masc-artifact-document-" ".json" in
-    Eio.Switch.on_release sw (fun () -> Sys.remove output_path);
+    Eio.Switch.on_release sw (fun () ->
+      try Sys.remove output_path with Sys_error _ -> ());
     (* No provider credentials or NODE_OPTIONS enter this pure transformer.
        stdout is a complete private file, never the process runner's preview. *)
     let env = [|"PATH=" ^ Option.value ~default:"" (Sys.getenv_opt "PATH")|] in

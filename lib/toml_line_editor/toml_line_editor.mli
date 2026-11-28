@@ -61,8 +61,14 @@ val skip_value : opening:string -> string list -> string list
 (** Advance past the continuation lines of an assignment opened on [opening],
     returning the remaining lines starting at the next structural line. *)
 
+val key_path_of_line : string -> string list option
+(** Return the key path of a [key = value] line, if present. A bare dotted key
+    splits into its segments ([a.b] is [["a"; "b"]]), while a quoted segment
+    keeps its dots (["a.b"] is [["a.b"]]), so the two spellings never collide. *)
+
 val key_of_line : string -> string option
-(** Return the assignment key in a [key = value] line, if present. *)
+(** Return the assignment key in a [key = value] line, if present, with the
+    path segments joined by ['.']. Prefer {!key_path_of_line} for comparison. *)
 
 val edit_table_scalar :
   string -> path:string -> key:string -> value:string option -> string

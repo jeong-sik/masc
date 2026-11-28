@@ -25,7 +25,6 @@
   board_comments
   board_posts_source
   board_comments_source
-  board_source_file
   board_vote_row
   board_store_load
   board_store_lifecycle)

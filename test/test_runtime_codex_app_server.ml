@@ -4239,8 +4239,10 @@ let check_declared_provider_environment ~relative =
   let expected_home = if relative then Filename.concat (Sys.getcwd ()) home else home in
   Sys.remove home; Unix.mkdir home 0o700;
   let config_path = Filename.concat home "config.toml" in
-  let bindings = [ "CODEX_HOME", home; "MASC_FIXTURE_PROVIDER_KEY", "fixture-key";
-    "MASC_FIXTURE_PROVIDER_HEADER", "fixture-header";
+  (* Declared provider keys must not use the MASC_ prefix: the strict
+     denylist strips it even when config.toml declares the name (#54414). *)
+  let bindings = [ "CODEX_HOME", home; "FIXTURE_PROVIDER_KEY", "fixture-key";
+    "FIXTURE_PROVIDER_HEADER", "fixture-header";
     "MASC_CODEX_SECRET_CANARY", "not-declared" ] in
   let previous = List.map (fun (key, _) -> key, Sys.getenv_opt key) bindings in
   List.iter (fun (key, value) -> Unix.putenv key value) bindings;
@@ -4249,7 +4251,7 @@ let check_declared_provider_environment ~relative =
     if Sys.file_exists config_path then Sys.remove config_path;
     Unix.rmdir home) (fun () ->
     let output = open_out config_path in
-    output_string output "[model_providers.fixture]\nenv_key = \"MASC_FIXTURE_PROVIDER_KEY\"\nenv_http_headers = { Authorization = \"MASC_FIXTURE_PROVIDER_HEADER\" }\n";
+    output_string output "[model_providers.fixture]\nenv_key = \"FIXTURE_PROVIDER_KEY\"\nenv_http_headers = { Authorization = \"FIXTURE_PROVIDER_HEADER\" }\n";
     close_out output;
     with_fixture [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
       (fun fixture ->
@@ -4258,8 +4260,8 @@ let check_declared_provider_environment ~relative =
           let output = open_out wrapper in
           output_string output "#!/bin/sh\nset -eu\n";
           output_string output ("[ \"$CODEX_HOME\" = " ^ shell_quote expected_home ^ " ] || exit 70\n");
-          output_string output "[ \"$MASC_FIXTURE_PROVIDER_KEY\" = fixture-key ] || exit 71\n";
-          output_string output "[ \"$MASC_FIXTURE_PROVIDER_HEADER\" = fixture-header ] || exit 72\n";
+          output_string output "[ \"$FIXTURE_PROVIDER_KEY\" = fixture-key ] || exit 71\n";
+          output_string output "[ \"$FIXTURE_PROVIDER_HEADER\" = fixture-header ] || exit 72\n";
           output_string output "[ \"${MASC_CODEX_SECRET_CANARY+x}\" != x ] || exit 73\n";
           output_string output ("exec " ^ shell_quote fixture ^ " \"$@\"\n");
           close_out output; Unix.chmod wrapper 0o700;
@@ -4885,30 +4887,24 @@ supports_native_streaming = false
           ~base_path ~trace_id
           ~user_message:"Continue the synthetic turn."
           ~cli_path ~model:"gpt-fixture" ~turn_instructions:None in
+        (* #54398: a held [Input_rejected Bootstrap_floor_exceeded] auto-supersedes
+           on the next turn into a fresh anchor-only Start, so a rejected claim now
+           completes instead of surfacing [Official_client_recovery_required]. *)
         (match result with
-         | Error error when reject_codex ->
-           let expected =
-             match recovery with
-             | Some { phase = Keeper_official_client_session_store.Recovery_required held; _ } ->
-               Keeper_internal_error.Official_client_recovery_required
-                 { runtime_id = "codex.codex"
-                 ; recovery_id = held.recovery_id
-                 ; reason = Bootstrap_floor_exceeded
-                 }
-             | _ -> fail "fixture has no durable recovery binding"
-           in
-           check bool "B preserves the exact recovery cause before projection" true
-             (Keeper_internal_error.classify_masc_internal_error error = Some expected)
-         | Ok _ when not reject_codex -> ()
-         | Error error -> fail (Agent_core.Error.to_string error)
-         | Ok _ -> fail "blocked Codex claim completed");
+         | Ok _ -> ()
+         | Error error -> fail (Agent_core.Error.to_string error));
         check int "the actual HTTP predecessor completed exactly once"
           (if http_predecessor then 1 else 0) !requests;
         if reject_codex then (
-          check bool "the rejected claim sent no Codex app-server request" false
+          check bool "the fixture recovery binding was created" true
+            (Option.is_some recovery);
+          check bool "the superseded claim sent a fresh Codex app-server request" true
             (Sys.file_exists capture_path);
-          check bool "the prior recovery binding is untouched" true
-            (Keeper_official_client_session_store.load ~base_path ~keeper_name = Ok recovery));
+          match Keeper_official_client_session_store.load ~base_path ~keeper_name with
+          | Ok (Some { phase = Keeper_official_client_session_store.Recovery_required _; _ }) ->
+            fail "the bootstrap-floor rejection was not auto-superseded"
+          | Ok _ -> ()
+          | Error _ -> fail "the session binding could not be read after supersede");
         let rows = Keeper_types_support.keeper_turn_record_store
           (Workspace.default_config base_path) keeper_name
           |> fun store -> Dated_jsonl.read_recent store 2 in
@@ -4918,15 +4914,7 @@ supports_native_streaming = false
           | _ -> fail "expected one actual turn record" in
         check bool "the native attempt did not inherit HTTP wire bytes" true
           (Option.is_none record.request_wire_observation);
-        (if reject_codex then (
-           check bool "refused claim has no earlier input-component attribution"
-             true (Option.is_none record.input_components);
-           check bool "refused claim has no earlier tool-surface reference"
-             true (Option.is_none record.tool_surface_ref);
-           check (option int) "an errored attempt has no context-window attribution"
-             None record.context_window
-         ) else
-           match result with
+        (match result with
            | Error error -> fail (Agent_core.Error.to_string error)
            | Ok produced ->
              let module Metrics = Keeper_agent_prompt_metrics in
@@ -4970,20 +4958,24 @@ supports_native_streaming = false
          | None when reject_codex -> ()
          | _ -> fail "response fact does not match the last actual response");
         match record.model_input_window with
-        | Some window when http_predecessor || not reject_codex ->
+        | Some window when reject_codex ->
+          (* The superseded retry is a minimal anchor-only fresh Start: it carries
+             the compaction anchor plus the new goal, not the persisted atoms. *)
+          check bool "superseded retry projects its anchor-only window" true
+            (window.transmitted_atoms >= 1)
+        | Some window ->
           (* HTTP carries the new goal as an atom; Codex gets it separately
              from the two persisted history atoms. Neither path cuts here. *)
-          let atoms = if reject_codex then 3 else 2 in
           let expected : Turn_record.model_input_window =
-            { transmitted_atoms = atoms; total_atoms = atoms
-            ; measurement = if reject_codex then Wire_shape else Durable_shape
+            { transmitted_atoms = 2; total_atoms = 2
+            ; measurement = Durable_shape
             ; model_input_front =
                 Runtime_model_input_tail_window.atom_opening_digest history 0
                 |> Option.get |> fun digest -> Model_input_front.At_atom digest } in
           check bool "last projection retains the exact observed range and digest"
             true (window = expected)
         | None when not http_predecessor && reject_codex -> ()
-        | _ -> fail "the turn lost its last observed model-input projection"))
+        | None -> fail "the turn lost its last observed model-input projection"))
 ;;
 
 (* [system_prompt] is what the production keeper path always supplies
@@ -5716,7 +5708,7 @@ let test_keeper_shrinks_lopsided_history_at_atom_boundary () =
              else None))
        in
        match injected_item_texts with
-       | [ [ first_oldest; first_newest ]; [ retry_newest ] ] ->
+       | [ [ first_oldest; first_newest ]; [ retry_anchor; retry_newest ] ] ->
          let encoded_oldest =
            Keeper_official_client_host.encode_history_message
              (Agent_core.Types.user_msg oldest)
@@ -5733,6 +5725,9 @@ let test_keeper_shrinks_lopsided_history_at_atom_boundary () =
            "first attempt keeps newest atom"
            encoded_newest
            first_newest;
+         if Astring.String.is_infix ~affix:"[compaction anchor epoch=" retry_anchor
+         then ()
+         else failf "retry first item lacks the compaction anchor marker; got: %s" retry_anchor;
          check string
            "retry keeps the indivisible newest atom"
            encoded_newest
@@ -5744,7 +5739,7 @@ let test_keeper_shrinks_lopsided_history_at_atom_boundary () =
            (String.length encoded_newest <= provider_capacity_bytes)
        | attempts ->
          failf
-           "expected [400B+600B; 600B] history injections, got item counts=[%s]"
+           "expected [400B+600B; anchor+600B] history injections, got item counts=[%s]"
            (attempts
             |> List.map (fun items -> string_of_int (List.length items))
             |> String.concat ","))
@@ -6179,7 +6174,7 @@ let test_native_progress_reaches_tui () =
       match progress with
       | Runtime_native_tools.Message_reported {message=received} when received=message ->
           incr snapshots;
-          (try F.check_progress fixture ~running:true ~expected_text:""
+          (try F.check_progress fixture ~running:true ~expected_text:"MASC_"
              ~expected:["native-command-1",Some 9,None; "native-mcp-1",None,Some safe_message]
            with
            | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -9414,11 +9409,11 @@ let () =
       , [ test_case "actual capacity refusal reduces whole memory on Codex wire" `Quick test_keeper_reprojects_memory_after_actual_codex_capacity_refusal
         ; test_case "keeper exact content boundaries" `Quick test_keeper_codex_content_boundaries
         ; test_case "late content delta is rejected" `Quick test_codex_content_delta_after_completion_is_rejected
-        ; test_case "later claim refusal preserves the earlier projection" `Quick
+        ; test_case "later claim auto-supersedes into a fresh anchor-only start" `Quick
             (test_production_last_projection ~http_predecessor:true ~reject_codex:true)
         ; test_case "a later projection replaces the earlier projection" `Quick
             (test_production_last_projection ~http_predecessor:true ~reject_codex:false)
-        ; test_case "no projection remains explicitly absent" `Quick
+        ; test_case "without a predecessor the claim still auto-supersedes" `Quick
             (test_production_last_projection ~http_predecessor:false ~reject_codex:true)
         ] )
     ; ( "native action", [ test_case "exact provider identity" `Quick test_native_action_observer_keeps_exact_provider_identity ] )

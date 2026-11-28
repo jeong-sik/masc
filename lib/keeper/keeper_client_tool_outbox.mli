@@ -122,7 +122,9 @@ val host_response :
 
     - An image, document or audio block with a [Base64] source becomes
       [{"type":_,"media_type":_,"artifact":_}]: the decoded bytes, under
-      {!Tool_output.normalized_artifact_ref_to_json}. A base64 payload inside
+      {!Tool_output.normalized_artifact_ref_to_json} with an empty preview,
+      because a text excerpt of media bytes tells a reader nothing and would
+      ride in every request that re-reads the receipt. A base64 payload inside
       text reaches the model as text, not as media. A payload that does not
       decode keeps its exact string under [undecodable_base64], with the
       decoder's [detail]. [Url] and [File_id] sources keep the provider

@@ -86,6 +86,8 @@ let test_screenshot_receipt_names_bytes_by_address () = with_workspace (fun base
   check bool "no base64 payload rides in the receipt" false (contains payload);
   check bool "no text body rides in the receipt" false (contains screen);
   check bool "the receipt names the image by its address" true (contains (address png));
+  check bool "no text excerpt of the image bytes rides in the receipt" false
+    (contains (Tool_blob_store.make_preview png));
   check (option string) "the store holds the image bytes" (Some png) (held store (address png));
   check (option string) "the store holds the text bytes" (Some screen) (held store (address screen)))
 
@@ -117,12 +119,17 @@ let test_host_response_names_each_payload () = with_workspace (fun base_path ->
      check bool "an undecodable payload names no media" true (member "artifact" undecodable = `Null);
      check (option string) "its exact string is held" (Some wrapped)
        (held store (blob (member "undecodable_base64" undecodable)).Tool_output.sha256);
+     check string "the undecodable string is text and keeps its preview"
+       (Tool_blob_store.make_preview wrapped)
+       (blob (member "undecodable_base64" undecodable)).Tool_output.preview;
      check bool "the decoder's reason is kept" true (member "detail" undecodable <> `Null);
      let reference = blob (member "artifact" named) in
      check string "media blobs never carry the tool's type" "application/octet-stream"
        reference.Tool_output.mime;
      check string "the block keeps the tool's type" Tool_output.artifact_manifest_mime
        (member "media_type" named |> to_string);
+     check string "decoded media is named without a preview" ""
+       reference.Tool_output.preview;
      check (option string) "the decoded bytes are held" (Some document)
        (held store reference.Tool_output.sha256)
    | _ -> fail "two media blocks are expected");

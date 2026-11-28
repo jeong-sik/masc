@@ -43,6 +43,9 @@ file, so merging one does not make the other conflict.
   `missing --strict`, which checks pre-fold fragment presence when
   `bump-version.sh` runs, `release-coverage` catches late post-cut merges whose
   fragments were not folded into `## [<ver>]` or that merged without a fragment.
+  It also fails while the tree of `--head` keeps any `changelog.d` file other
+  than `README.md` and valid `### Exempt` fragments, which catches a pull request
+  squash-merged just before the version cut.
 
 
 ## Fragment exemptions

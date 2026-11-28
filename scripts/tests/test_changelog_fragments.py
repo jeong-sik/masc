@@ -961,6 +961,81 @@ class ReleaseCoverageTests(unittest.TestCase):
         still_good = self._run_coverage()
         self.assertEqual(still_good.returncode, 0, still_good.stdout + still_good.stderr)
 
+    def _merge_before_cut(self, rel: str, text: str, subject: str) -> None:
+        """Replay the cut on top of one more merged change."""
+        self._git("reset", "--hard", "HEAD~1")
+        self._write(rel, text)
+        self._commit(subject)
+        self._git("cherry-pick", self.cut_sha)
+        self.cut_sha = self._git("rev-parse", "HEAD").strip()
+
+    def test_fails_on_fragment_merged_just_before_the_cut(self) -> None:
+        # v0.83.12: #55517 landed before the bump squash, so the cut tree kept
+        # its fragment and the post-cut range was empty.
+        self._merge_before_cut(
+            "changelog.d/54440.md",
+            "### Fixed\n\n- Copy every Pele module (#54440).\n",
+            "fix(install): copy every module (#54440)",
+        )
+
+        bad = self._run_coverage()
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertIn("1 unfolded file(s) remain", bad.stderr)
+        self.assertIn("changelog.d/54440.md", bad.stderr)
+        self.assertNotIn("post-cut pull request(s)", bad.stderr)
+
+        # Folding it, in a fold PR that carries its own exemption, passes.
+        subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS / "changelog-fragments.py"),
+                "assemble",
+                "--dir",
+                str(self.root / "changelog.d"),
+                "--changelog",
+                str(self.root / "CHANGELOG.md"),
+                "--into",
+                "0.81.0",
+            ],
+            cwd=self.root,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self._write(
+            "changelog.d/54441.md",
+            "### Exempt\n\n- Changelog-only fold of #54440 (#54441).\n",
+        )
+        self._commit("docs(changelog): fold #54440 into the 0.81.0 section (#54441)")
+
+        good = self._run_coverage()
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        self.assertIn("release-coverage OK", good.stdout)
+
+    def test_fails_on_leftover_file_even_when_the_section_cites_it(self) -> None:
+        self._write(
+            "changelog.d/54436.md",
+            "### Fixed\n\n- Initial 0.81.0 fix (#54436).\n",
+        )
+        self._write("changelog.d/notes.md", "scratch\n")
+        self._commit("chore(changelog): leave files behind (#54436)")
+
+        res = self._run_coverage()
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("2 unfolded file(s) remain", res.stderr)
+        self.assertIn("changelog.d/54436.md", res.stderr)
+        self.assertIn("changelog.d/notes.md", res.stderr)
+
+    def test_reads_the_head_commit_tree_not_the_working_directory(self) -> None:
+        self._write(
+            "changelog.d/54450.md",
+            "### Fixed\n\n- Not committed (#54450).\n",
+        )
+
+        res = self._run_coverage()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_fails_on_unfragmented_post_cut_pr(self) -> None:
         # Post-cut PR #54503 lands without any fragment and without CHANGELOG citation.
         self._write("test/test_wait.ml", "let () = ()\n")

@@ -1179,6 +1179,9 @@
   outline: 1px solid var(--info-fg);
   outline-offset: 2px;
 }
+.att-wave.is-inert {
+  cursor: default;
+}
 .att-wave-bar {
   flex: 1 1 0;
   min-width: 1px;

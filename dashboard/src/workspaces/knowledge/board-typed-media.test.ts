@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BoardTypedMediaList, WAVEFORM_BAR_COUNT, WAVEFORM_MAX_FILE_BYTES, waveformPeaks } from '../../components/attachments/board-typed-media'
+import { BoardTypedMediaList, WAVEFORM_BAR_COUNT, WAVEFORM_MAX_FILE_BYTES, WAVEFORM_MAX_SECONDS, waveformPeaks } from '../../components/attachments/board-typed-media'
 import { authSession } from '../../core/auth'
 import { decodeBoardPost } from './types'
 
@@ -26,22 +26,52 @@ const SECOND_HALF_PULSE = (() => {
   return data
 })()
 
-function stubOfflineAudioContext(channels: Float32Array[] | { reject: Error }) {
-  const decodeAudioData = 'reject' in channels
-    ? vi.fn().mockRejectedValue(channels.reject)
-    : vi.fn().mockResolvedValue({
-        numberOfChannels: channels.length,
-        getChannelData: (index: number) => channels[index]!,
-      })
+type DecodedAudio = {
+  duration: number
+  numberOfChannels: number
+  getChannelData: (index: number) => Float32Array
+}
+
+function decodedAudio(channels: Float32Array[], duration = channels[0]!.length / 44100): DecodedAudio {
+  return {
+    duration,
+    numberOfChannels: channels.length,
+    getChannelData: (index: number) => channels[index]!,
+  }
+}
+
+function installOfflineAudioContext(decodeAudioData: () => Promise<unknown>, throws?: Error) {
   class FakeOfflineAudioContext {
     decodeAudioData = decodeAudioData
+    constructor() {
+      if (throws) throw throws
+    }
   }
   vi.stubGlobal('OfflineAudioContext', FakeOfflineAudioContext)
   // The component resolves the constructor off `window`; stubGlobal covers
   // the global binding, this pins the window property both ways.
   ;(window as unknown as { OfflineAudioContext?: unknown }).OfflineAudioContext = FakeOfflineAudioContext
+}
+
+function stubOfflineAudioContext(channels: Float32Array[] | { reject: Error }, duration?: number) {
+  const decodeAudioData = 'reject' in channels
+    ? vi.fn().mockRejectedValue(channels.reject)
+    : vi.fn().mockResolvedValue(decodedAudio(channels, duration))
+  installOfflineAudioContext(decodeAudioData)
   return { decodeAudioData }
 }
+
+/** A decode that stays pending until the test calls `resolve`. */
+function stubPendingDecode() {
+  let resolve!: (audio: DecodedAudio) => void
+  const pending = new Promise<DecodedAudio>((done) => { resolve = done })
+  const decodeAudioData = vi.fn(() => pending)
+  installOfflineAudioContext(decodeAudioData)
+  return { decodeAudioData, resolve }
+}
+
+/** Lets every promise microtask queued so far run before the next line. */
+const settle = () => new Promise((done) => setTimeout(done, 0))
 
 async function loadStoredAudioView() {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Uint8Array(64))))
@@ -280,6 +310,81 @@ describe('Board stored audio waveform', () => {
     await waitFor(() => expect(decodeAudioData).toHaveBeenCalled())
     expect(view.queryByTestId('board-typed-waveform')).toBeNull()
     expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('is an inert image until a duration arrives, then a slider', async () => {
+    stubOfflineAudioContext([SECOND_HALF_PULSE])
+    const view = await loadStoredAudioView()
+    const wave = await waitFor(() => view.getByTestId('board-typed-waveform'))
+    // jsdom's media element reports no duration until metadata arrives.
+    expect(wave.getAttribute('role')).toBe('img')
+    expect(wave.hasAttribute('tabindex')).toBe(false)
+
+    const audio = view.container.querySelector('audio') as HTMLMediaElement
+    stubAudioClock(audio, 12)
+    await waitFor(() => expect(wave.getAttribute('role')).toBe('slider'))
+    expect(wave.getAttribute('tabindex')).toBe('0')
+
+    // A recording blob whose duration never arrives goes back to a picture.
+    stubAudioClock(audio, Number.NaN)
+    await waitFor(() => expect(wave.getAttribute('role')).toBe('img'))
+    expect(wave.hasAttribute('tabindex')).toBe(false)
+  })
+
+  it('keeps the plain player for audio longer than the waveform length budget', async () => {
+    const { decodeAudioData } = stubOfflineAudioContext([SECOND_HALF_PULSE], WAVEFORM_MAX_SECONDS + 1)
+    const view = await loadStoredAudioView()
+    await waitFor(() => expect(decodeAudioData).toHaveBeenCalled())
+    await settle()
+    expect(view.container.querySelector('audio')).not.toBeNull()
+    expect(view.queryByTestId('board-typed-waveform')).toBeNull()
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('still draws audio exactly at the waveform length budget', async () => {
+    stubOfflineAudioContext([SECOND_HALF_PULSE], WAVEFORM_MAX_SECONDS)
+    const view = await loadStoredAudioView()
+    await waitFor(() => expect(view.getByTestId('board-typed-waveform')).toBeTruthy())
+  })
+
+  it('keeps the plain player when the decode context cannot be created', async () => {
+    const decodeAudioData = vi.fn()
+    installOfflineAudioContext(decodeAudioData, new Error('no audio context'))
+    const view = await loadStoredAudioView()
+    await settle()
+    expect(view.container.querySelector('audio')).not.toBeNull()
+    expect(view.queryByTestId('board-typed-waveform')).toBeNull()
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(decodeAudioData).not.toHaveBeenCalled()
+  })
+
+  it('drops a decode that lands after the audio element failed', async () => {
+    const { resolve } = stubPendingDecode()
+    const view = await loadStoredAudioView()
+    fireEvent.error(view.container.querySelector('audio')!)
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('재생하지 못했습니다'))
+
+    resolve(decodedAudio([SECOND_HALF_PULSE]))
+    await settle()
+
+    // Bars under the error would picture a file the browser cannot play.
+    expect(view.queryByTestId('board-typed-waveform')).toBeNull()
+  })
+
+  it('drops the earlier decode when the load is tried again', async () => {
+    const { resolve } = stubPendingDecode()
+    const view = await loadStoredAudioView()
+    fireEvent.error(view.container.querySelector('audio')!)
+    await waitFor(() => expect(view.getByText('불러오기')).toBeTruthy())
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 403 })))
+    fireEvent.click(view.getByText('불러오기'))
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('관리자 로그인'))
+
+    resolve(decodedAudio([SECOND_HALF_PULSE]))
+    await settle()
+
+    expect(view.queryByTestId('board-typed-waveform')).toBeNull()
   })
 
   it('never draws a waveform for a stored MIDI attachment', async () => {

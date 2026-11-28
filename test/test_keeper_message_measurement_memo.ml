@@ -31,6 +31,16 @@ let tool_message ~id body : Types.message =
   }
 ;;
 
+let tool_use input : Types.message =
+  { origin = Llm_provider.Types.Conversation
+  ; role = Types.Assistant
+  ; content = [ Types.ToolUse { id = fresh "call-1"; name = fresh "Read"; input } ]
+  ; name = None
+  ; tool_call_id = None
+  ; metadata = []
+  }
+;;
+
 let history_bytes message = Masc.Keeper_context_core.message_measurer () message
 
 (* The production history encoder, counting the messages it really encodes
@@ -94,6 +104,95 @@ let keepers_and_encoders_keep_their_own_tables () =
   Alcotest.(check int) "an encoder does not answer for another" 1 !other_encoded
 ;;
 
+(* --- Keys ------------------------------------------------------------- *)
+
+(* [0.0] and [-0.0] are equal values that encode one byte apart: a table that
+   answered one for the other would move a window or a marker by a byte. *)
+let a_zero_float_is_measured_every_walk () =
+  let encoder, encoded =
+    counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
+  in
+  let keeper_name = "memo-zero-float" in
+  let negative () = tool_use (`Assoc [ "offset", `Float (-0.0) ]) in
+  let positive () = tool_use (`Assoc [ "offset", `Float 0.0 ]) in
+  Alcotest.(check int) "they encode one byte apart" 1
+    (history_bytes (negative ()) - history_bytes (positive ()));
+  let first = walk ~keeper_name encoder (negative ()) in
+  let second = walk ~keeper_name encoder (positive ()) in
+  Alcotest.(check int) "-0.0 answers its own size" (history_bytes (negative ())) first;
+  Alcotest.(check int) "0.0 answers its own size" (history_bytes (positive ())) second;
+  ignore (walk ~keeper_name encoder (positive ()) : int);
+  Alcotest.(check int) "neither is kept" 3 !encoded;
+  let ratio () = tool_use (`Assoc [ "ratio", `Float 2.5 ]) in
+  ignore (walk ~keeper_name encoder (ratio ()) : int);
+  ignore (walk ~keeper_name encoder (ratio ()) : int);
+  Alcotest.(check int) "another float is kept" 4 !encoded
+;;
+
+(* A zero anywhere a message holds JSON keeps the message out of the table. *)
+let a_zero_in_any_payload_is_measured_every_walk () =
+  let zero = `Assoc [ "offset", `Float (-0.0) ] in
+  let holding content : Types.message =
+    { origin = Llm_provider.Types.Conversation
+    ; role = Types.Tool
+    ; content
+    ; name = None
+    ; tool_call_id = None
+    ; metadata = []
+    }
+  in
+  let result ?json ?content_blocks () =
+    Types.ToolResult
+      { tool_use_id = fresh "r"
+      ; content = fresh "body"
+      ; outcome = Types.Tool_succeeded
+      ; json
+      ; content_blocks
+      }
+  in
+  let nested = Types.ToolUse { id = fresh "u"; name = fresh "Read"; input = zero } in
+  let detail : Types.reasoning_detail = { raw = zero; text = None } in
+  List.iter
+    (fun (label, message) ->
+       let encoder, encoded =
+         counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
+       in
+       let keeper_name = "memo-zero-in-" ^ label in
+       ignore (walk ~keeper_name encoder (message ()) : int);
+       ignore (walk ~keeper_name encoder (message ()) : int);
+       Alcotest.(check int) label 2 !encoded)
+    [ "a tool use input", (fun () -> tool_use zero)
+    ; "a result's JSON", (fun () -> holding [ result ~json:zero () ])
+    ; "a block of a result", (fun () -> holding [ result ~content_blocks:[ nested ] () ])
+    ; ( "a reasoning detail"
+      , fun () ->
+          holding [ Types.ReasoningDetails { reasoning_content = None; details = [ detail ] } ]
+      )
+    ; ( "metadata"
+      , fun () -> { (holding [ Types.Text (fresh "t") ]) with metadata = [ fresh "k", zero ] } )
+    ]
+;;
+
+(* Two NaNs are equal values too. The history encoder raises on a NaN, since
+   Yojson 3 writes standard JSON, so this table measures with a length of its
+   own. *)
+let a_nan_float_is_measured_every_walk () =
+  let encoded = ref 0 in
+  let encoder =
+    Memo.encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
+      (fun () (_ : Types.message) ->
+         incr encoded;
+         1)
+  in
+  let keeper_name = "memo-nan-float" in
+  let message () = tool_use (`List [ `Float Float.nan ]) in
+  ignore (walk ~keeper_name encoder (message ()) : int);
+  ignore (walk ~keeper_name encoder (message ()) : int);
+  Alcotest.(check int) "measured each walk" 2 !encoded
+;;
+
+(* --- Bounds ----------------------------------------------------------- *)
+
 let a_message_past_the_bound_is_measured_every_walk () =
   let message () = tool_message ~id:"d" large_body in
   let bytes = history_bytes (message ()) in
@@ -154,6 +253,14 @@ let () =
             a_different_message_is_measured
         ; Alcotest.test_case "Keepers and encoders keep their own tables" `Quick
             keepers_and_encoders_keep_their_own_tables
+        ] )
+    ; ( "keys"
+      , [ Alcotest.test_case "a zero float is measured every walk" `Quick
+            a_zero_float_is_measured_every_walk
+        ; Alcotest.test_case "a zero in any payload is measured every walk" `Quick
+            a_zero_in_any_payload_is_measured_every_walk
+        ; Alcotest.test_case "a NaN float is measured every walk" `Quick
+            a_nan_float_is_measured_every_walk
         ] )
     ; ( "bound"
       , [ Alcotest.test_case "a message past the bound is measured every walk" `Quick

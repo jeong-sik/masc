@@ -895,7 +895,7 @@ let test_actual_before_apply_authority_race () =
     let apply change =
       incr applies;ignore (operator_act config terminal);
       let refused=Host.apply_original ~config ~original:first ~judgment
-        ~authority:Publication.authority change in
+        ~authority:Publication.authority ~evidence_reads:`Null change in
       (match refused with
        | Error (W.Authority_refused {error=Host.Workspace_commit_refused
            (Masc_domain.Task (Masc_domain.Task_error.InvalidState _));_}) -> ()
@@ -1162,8 +1162,24 @@ let test_missing_observer_refuses_before_domain_mutation () =
       let apply ~config ~original ~judgment ~authority ~evidence_reads change =
         incr applications;
         Host.apply_original ~config ~original ~judgment ~authority ~evidence_reads change in
-      let commit ()=Host.commit_original_with_effects ~observe ~apply ~config ~task ~store ~attempt:0
-        ~installation_id:host_installation ~package_id:host_package ~verification_id ~notes in
+      (* The verdict event carries what the review read, read from the execution
+         journal at the commit. This fixture retained its judgment with no
+         execution, so the event names why it lists no reads. *)
+      let commit ()=
+        let payloads=ref [] in
+        let previous=Atomic.get Workspace_hooks.activity_emit_fn in
+        Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.activity_emit_fn previous) (fun () ->
+          Atomic.set Workspace_hooks.activity_emit_fn (fun config ~actor ?subject ~kind ~payload ~tags () ->
+            payloads:=(kind,payload)::!payloads;previous config ~actor ?subject ~kind ~payload ~tags ());
+          let result=Host.commit_original_with_effects ~observe ~apply ~config ~task ~store ~attempt:0
+            ~installation_id:host_installation ~package_id:host_package ~verification_id ~notes in
+          (match List.find_opt (fun (kind,_) -> String.equal kind "task.approved") !payloads with
+           | Some (_,payload) ->
+             Alcotest.(check bool) "the verdict event says why it lists no reads" true
+               (Yojson.Safe.equal (Yojson.Safe.Util.member "evidence_reads" payload)
+                  (`Assoc ["unavailable",`String "historical original has no durable execution locator"]))
+           | None -> ());
+          result) in
       let path=Filename.concat (Workspace_core.masc_dir config) "missing-observer-runs.jsonl" in
       let registry=R.replay path in
       let registry_bytes ()=if Fs_compat.file_exists path then Some (Fs_compat.load_file path) else None in

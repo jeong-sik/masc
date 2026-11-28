@@ -801,13 +801,20 @@ let test_verdict_activity_carries_what_the_evaluator_read () =
                  true
                  (Yojson.Safe.equal (member "evidence_reads" event.payload)
                     (Option.value reads ~default:`Null)));
-            Alcotest.(check bool) "the transition push names the verdict and not the reads" true
-              (List.exists
-                 (fun (event_type, _) -> String.equal event_type "masc/task_transition")
-                 !pushes
-               && List.for_all
-                    (fun (_, details) -> not (List.mem_assoc "evidence_reads" details))
-                    !pushes))))
+            let verdict_pushes =
+              List.filter
+                (fun (_, details) ->
+                   match List.assoc_opt "action" details with
+                   | Some (`String action) -> String.equal action "completion_verdict"
+                   | _ -> false)
+                !pushes
+            in
+            Alcotest.(check bool)
+              "the verdict was pushed once, and the push does not carry the reads"
+              true
+              (match verdict_pushes with
+               | [ (_, details) ] -> not (List.mem_assoc "evidence_reads" details)
+               | _ -> false))))
     [ Some no_reads; None ]
 ;;
 

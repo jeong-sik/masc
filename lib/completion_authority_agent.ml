@@ -910,13 +910,17 @@ let commit_verdict_with_effects ~observe_original ~apply_original
       | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
       | Commit_unknown _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> Ok () in
     (* What the review read before it reported is read from its execution
-       journal here, once, before the commit. A journal that cannot be read is
-       named on the verdict; it does not refuse the commit. *)
+       journal when the domain first applies the change, and once: a commit
+       that applies nothing, because the verdict is already published or the
+       observed state already equals it, reads no journal. A journal that
+       cannot be read is named on the verdict; it does not refuse the commit. *)
     let module E = Verification_evidence_reads in
     let evidence_reads =
-      E.of_attempt ~base_path:config.base_path ~original (O.progress retained) |> E.to_yojson in
+      Lazy.from_fun (fun () ->
+        E.of_attempt ~base_path:config.base_path ~original (O.progress retained) |> E.to_yojson) in
     let observe=observe_original ~config ~original ~judgment ~authority in
-    let apply=apply_original ~config ~original ~judgment ~authority ~evidence_reads in
+    let apply change =
+      apply_original ~config ~original ~judgment ~authority ~evidence_reads:(Lazy.force evidence_reads) change in
     match W.commit_attempt ~store ~verification_id ~attempt ~installation_id ~package_id
       ~change:{P.before;after} ~observe ~apply with
     | Ok () ->

@@ -34,6 +34,19 @@ type t
 type task_review
 (** A host-built read-only surface bound to one submitted verification. *)
 
+type tool =
+  | Read_file
+  | Search_files
+  | Web_fetch
+  | Board_source
+  | Fusion_source
+  | Task_source
+  | Artifact_source
+(** The tools a review surface may call. A call is matched to one of these at
+    the dispatch boundary; a call naming another reaches no implementation. *)
+
+val tool_name : tool -> string
+
 val create_task_review :
   config:Workspace.config -> verification_id:string -> task_id:string -> producer:string ->
   evidence_access:Workspace_verification_store.submitted_evidence_access ->

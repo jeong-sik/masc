@@ -28,7 +28,7 @@
 
 import { html } from 'htm/preact'
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks'
-import { apiGet, apiMutate, resourceCache, sessionEpoch, type ApiError } from '../../core'
+import { apiGet, apiMutate, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
 import type { Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
@@ -66,6 +66,9 @@ import { failureOutcome } from './write-outcome'
 
 export const PRESET_LISTING_CACHE_KEY = 'runtime:presets'
 
+/** Added to a success toast when a list read after the write failed. */
+const LISTS_UNREAD = ' 목록은 다시 읽지 못했어요.'
+
 function loadPresetListing(reason: 'mount' | 'manual') {
   return resourceCache.fetch<PresetListing>(
     PRESET_LISTING_CACHE_KEY,
@@ -79,7 +82,7 @@ export interface PresetsPanelProps {
   readonly canEdit: boolean
   readonly catalog: PromptCatalog | null
   /** Reads the prompt catalog again, after a restore changed overrides or on refresh. */
-  readonly onPromptsChanged: () => Promise<unknown>
+  readonly onPromptsChanged: () => Promise<Observed<PromptCatalog>>
 }
 
 export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPanelProps) {
@@ -108,17 +111,17 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   const trimmed = name.trim()
   const nameOk = isValidPresetName(trimmed)
 
-  /** Resolves to whether the preset list could be read again. */
+  /** Resolves to whether the lists could be read again: the presets, and the prompts when asked. */
   const reread = async (alsoPrompts: boolean): Promise<boolean> => {
     resourceCache.invalidateTopic('presets')
     const shown = shownPreset()
-    const [listingRead] = await Promise.all([
+    const [listingRead, promptsRead] = await Promise.all([
       // A read that a later one replaced answers with the cache; join the later one.
       loadPresetListing('manual').then(read => (read.kind === 'value' && read.stale ? loadPresetListing('mount') : read)),
-      shown === null ? null : loadPresetShow(shown, 'manual'),
       alsoPrompts ? onPromptsChanged() : null,
+      shown === null ? null : loadPresetShow(shown, 'manual'),
     ])
-    return listingRead.kind === 'value'
+    return listingRead.kind === 'value' && (promptsRead === null || promptsRead.kind === 'value')
   }
 
   /** A write ends when the lists read after it do, and says whether that read succeeded. */
@@ -127,7 +130,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     // A refusal changed nothing; any other answer may have.
     const read = failure === 'refused' ? null : await reread(alsoPrompts)
     const readNote = read === true ? '목록을 다시 읽었어요.' : '목록도 다시 읽지 못했어요.'
-    if (res.ok) return { kind: 'done', value: res.value }
+    if (res.ok) return { kind: 'done', value: res.value, listsRead: read === true }
     switch (failureOutcome(res.error.kind)) {
       case 'refused':
         return { kind: 'refused', why: `하지 못했어요: ${res.error.message}` }
@@ -151,7 +154,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     if (epoch !== sessionEpoch.peek()) return
     if (out.kind === 'done') {
       finishWrite(epoch)
-      pushShellToast(`${out.value.preset.name} 프리셋에 지금 상태를 ${replace ? '덮어썼어요' : '저장했어요'}.`, 'success')
+      pushShellToast(`${out.value.preset.name} 프리셋에 지금 상태를 ${replace ? '덮어썼어요' : '저장했어요'}.${out.listsRead ? '' : LISTS_UNREAD}`, 'success')
     } else {
       endUnsettled(epoch, { target: target.name, action: '저장' }, out)
       if (out.kind !== 'unreadable') return
@@ -175,7 +178,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     const report = out.value.report
     finishWrite(epoch, { report })
     const summary = restoreSummary(report)
-    pushShellToast(`${report.restored}: ${summary.text}. 이전 상태는 ${report.autosave} 에 있어요.`, summary.tone)
+    pushShellToast(`${report.restored}: ${summary.text}. 이전 상태는 ${report.autosave} 에 있어요.${out.listsRead ? '' : LISTS_UNREAD}`, summary.tone)
   }
 
   const remove = async (target: string) => {
@@ -187,7 +190,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     if (epoch !== sessionEpoch.peek()) return
     if (out.kind === 'done') {
       finishWrite(epoch)
-      pushShellToast(`${out.value.deleted} 프리셋을 지웠어요.`, 'success')
+      pushShellToast(`${out.value.deleted} 프리셋을 지웠어요.${out.listsRead ? '' : LISTS_UNREAD}`, 'success')
     } else {
       endUnsettled(epoch, { target, action: '삭제' }, out)
       if (out.kind !== 'unreadable') return

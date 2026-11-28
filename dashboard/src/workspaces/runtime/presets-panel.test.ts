@@ -77,6 +77,17 @@ function serve(options: Serve | Serve['answer']) {
   return { posts, reads: (url: string) => reads.filter(r => r === url).length }
 }
 
+/** Over `serve`: once a write was sent, every read of `url` fails with no answer. */
+function failReadsAfterWrite(url: string) {
+  const served = globalThis.fetch
+  let wrote = false
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') wrote = true
+    if (wrote && String(input) === url) throw new TypeError('Failed to fetch')
+    return served(input, init)
+  }) as typeof fetch
+}
+
 const SHOW_DEFAULT = '/api/v1/presets/show?name=default'
 
 describe('Runtime → Prompts → 프리셋', () => {
@@ -335,19 +346,36 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('says the list could not be read either when the read after an unknown outcome fails', async () => {
     serve(() => { throw new TypeError('Failed to fetch') })
-    const served = globalThis.fetch
-    let wrote = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') wrote = true
-      if (wrote && String(input) === '/api/v1/presets') throw new TypeError('Failed to fetch')
-      return served(input, init)
-    }) as typeof fetch
+    failReadsAfterWrite('/api/v1/presets')
     await open('default')
     click('[data-testid="preset-restore"]')
     await flushUi()
     click('[data-testid="preset-restore-go"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('목록도 다시 읽지 못했어요'))
     expect(shellToasts.value.at(-1)?.message).toContain('결과를 알 수 없어요')
+  })
+
+  it('says in the success toast when the prompt catalog read after a restore fails', async () => {
+    serve(() => jsonResponse(restored('default')))
+    failReadsAfterWrite('/api/v1/prompts')
+    await open('default')
+    click('[data-testid="preset-restore"]')
+    await flushUi()
+    click('[data-testid="preset-restore-go"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')).not.toBeNull())
+    await vi.waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('이전 상태는'))
+    expect(shellToasts.value.at(-1)?.message).toContain('목록은 다시 읽지 못했어요')
+  })
+
+  it('says in the success toast when the preset list read after a delete fails', async () => {
+    serve(() => jsonResponse({ ok: true, deleted: 'default' }))
+    failReadsAfterWrite('/api/v1/presets')
+    await open('default')
+    click('[data-testid="preset-delete"]')
+    await flushUi()
+    click('[data-testid="preset-delete-go"]')
+    await vi.waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('default 프리셋을 지웠어요'))
+    expect(shellToasts.value.at(-1)?.message).toContain('목록은 다시 읽지 못했어요')
   })
 
   it('restores only after the confirm, reports each surface and reads the prompts again', async () => {

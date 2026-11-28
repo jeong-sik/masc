@@ -67,7 +67,7 @@ export function finishWrite(epoch: number, result: Partial<Pick<WriteFeedback, '
 
 /** How a write ended: done with its answer, done with an answer that did not decode, refused, or not known. */
 export type Settled<T> =
-  | { readonly kind: 'done'; readonly value: T }
+  | { readonly kind: 'done'; readonly value: T; readonly listsRead: boolean }
   | { readonly kind: 'unreadable'; readonly why: string }
   | { readonly kind: 'refused'; readonly why: string }
   | { readonly kind: 'unknown'; readonly why: string }

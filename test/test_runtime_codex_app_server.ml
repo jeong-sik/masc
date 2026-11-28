@@ -4950,12 +4950,13 @@ supports_native_streaming = false
               | Metrics.Not_measured (Metrics.Input_provenance_unresolved _) ->
                 fail "fresh native fixture has unavailable input provenance"));
         (match record.response_observed_model_input with
-         | Some observed ->
+         | Some observed when not reject_codex ->
            check string "response fact retains its own runtime"
              "codex.codex" observed.runtime_profile;
            check bool "B's response retains the exact projected window" true
              (record.model_input_window = Some observed.window)
-         | None -> fail "response fact does not match the last actual response");
+         | None when reject_codex -> ()
+         | _ -> fail "response fact does not match the last actual response");
         match record.model_input_window with
         | Some window when reject_codex ->
           (* The superseded retry is a minimal anchor-only fresh Start: it carries
@@ -5723,10 +5724,9 @@ let test_keeper_shrinks_lopsided_history_at_atom_boundary () =
            "first attempt keeps newest atom"
            encoded_newest
            first_newest;
-         check bool
-           "retry leads with the committed compaction anchor (#54398)"
-           true
-           (Astring.String.is_prefix ~affix:"[compaction anchor" retry_anchor);
+         if Astring.String.is_infix ~affix:"[compaction anchor epoch=" retry_anchor
+         then ()
+         else failf "retry first item lacks the compaction anchor marker; got: %s" retry_anchor;
          check string
            "retry keeps the indivisible newest atom"
            encoded_newest

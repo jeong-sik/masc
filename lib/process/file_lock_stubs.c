@@ -7,10 +7,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <caml/alloc.h>
+#include <caml/fail.h>
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
 #include <caml/signals.h>
 #include <caml/unixsupport.h>
+
+/* An OCaml string is length-delimited but strdup is not: an embedded NUL
+   would silently truncate the lock path and lock the wrong file. The check
+   itself is the runtime's caml_string_is_c_safe (mlvalues.h). */
 
 /* flock(2) is tied to the open-file description. An independent inspection
  * open/close cannot release the live producer's lock, even in one process.
@@ -18,6 +23,8 @@
 static value try_open_private_lock(value path_value, int lock_mode) {
   CAMLparam1(path_value);
   CAMLlocal1(result);
+  if (!caml_string_is_c_safe(path_value))
+    caml_invalid_argument("liveness_flock: path holds a NUL byte");
   char *path = caml_stat_strdup(String_val(path_value));
   int fd = -1, failure = 0, held = 0;
   struct stat opened, named;

@@ -101,6 +101,9 @@ let test_observation_table_is_fully_read () =
   passes "jq filter" [ "jq"; "-r"; ".files[].path"; "pr.json" ];
   passes "id" [ "id"; "-un" ];
   passes "uptime" [ "uptime" ];
+  (* A NUL in an argv element is not expressible at the exec boundary. *)
+  requires_observation "argv element holds a NUL" [ "ls"; "a\000b" ];
+  requires_observation "command holds a NUL" [ "l\000s"; "-la" ];
   List.iter (fun command -> passes ("table entry " ^ command) [ command ]) Readonly.observation_commands;
   List.iter
     (fun sub -> passes ("git table entry " ^ sub) [ "git"; sub ])

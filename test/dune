@@ -4249,6 +4249,11 @@
  (libraries alcotest shim_fdpass unix))
 
 (test
+ (name test_c_ffi_nul_safety)
+ (modules test_c_ffi_nul_safety)
+ (libraries alcotest masc.masc_process unix))
+
+(test
  (name test_exec_shim_observe_drain)
  (modules test_exec_shim_observe_drain)
  (enabled_if (= %{system} linux))

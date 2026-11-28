@@ -363,7 +363,11 @@ let classify_git_argv argv =
    return a nonzero payload result without proof of a denied effect, so it
    cannot safely be replayed after judgment. *)
 let classify_argv argv =
-  match argv with
+  (* A NUL in an argv element is not expressible at the exec boundary; a
+     request carrying one has no static proof and takes the judge path. *)
+  if List.exists (fun element -> String.contains element '\000') argv
+  then Needs_observation Unproven_request
+  else match argv with
   | [] | "" :: _ -> Needs_observation Unproven_request
   | "file" :: _ -> Needs_judgment File
   | "uniq" :: _ -> Needs_judgment Uniq

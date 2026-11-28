@@ -21,9 +21,19 @@
 
 /* Like the shared-audit directory boundary: canonical root, then no-follow
    descriptor-relative components. Never resolve a replacement symlink. */
+
+/* An OCaml string is length-delimited but strdup is not: an embedded NUL
+   would silently truncate the path the descriptor boundary walks. The check
+   itself is the runtime's caml_string_is_c_safe (mlvalues.h). */
+static void require_c_safe(value s, const char *field)
+{
+  if (!caml_string_is_c_safe(s)) caml_invalid_argument(field);
+}
+
 CAMLprim value caml_masc_owned_directory_open(value v_parent, value v_path)
 {
   CAMLparam2(v_parent, v_path);
+  require_c_safe(v_path, "owned directory: path holds a NUL byte");
   char *path = caml_stat_strdup(String_val(v_path));
   int parent = Int_val(v_parent), result, saved_errno;
   caml_enter_blocking_section();
@@ -44,6 +54,7 @@ CAMLprim value caml_masc_owned_directory_root(value v_path)
 CAMLprim value caml_masc_owned_entry_open(value v_parent, value v_name)
 {
   CAMLparam2(v_parent, v_name);
+  require_c_safe(v_name, "owned entry: name holds a NUL byte");
   char *name = caml_stat_strdup(String_val(v_name));
   int parent = Int_val(v_parent), result, saved_errno;
   caml_enter_blocking_section();

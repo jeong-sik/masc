@@ -56,9 +56,21 @@ extern char **environ;
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #endif
 
+/* An OCaml string is length-delimited but strdup is not: an embedded NUL
+   would silently truncate the path or argument the child execs. Reject it
+   at the boundary instead of spawning a different program. The check itself
+   is the runtime's caml_string_is_c_safe (mlvalues.h). */
+static void require_c_safe(value s, const char *field)
+{
+  if (!caml_string_is_c_safe(s)) caml_invalid_argument(field);
+}
+
 static char **strings_of_array(value v_array)
 {
   mlsize_t n = Wosize_val(v_array);
+  /* Validate before allocating so a rejected element leaks nothing. */
+  for (mlsize_t i = 0; i < n; i++)
+    require_c_safe(Field(v_array, i), "posix_spawn: argument holds a NUL byte");
   char **out = caml_stat_alloc((n + 1) * sizeof(char *));
   for (mlsize_t i = 0; i < n; i++) {
     out[i] = caml_stat_strdup(String_val(Field(v_array, i)));
@@ -155,6 +167,9 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
   CAMLparam5(v_executable, v_argv, v_env, v_options, v_fds);
   value v_cwd = Field(v_options, 0);
   int own_group = Bool_val(Field(v_options, 1));
+  require_c_safe(v_executable, "posix_spawn: executable holds a NUL byte");
+  if (!search_path && Is_some(v_cwd))
+    require_c_safe(Some_val(v_cwd), "posix_spawn: cwd holds a NUL byte");
   char *executable = caml_stat_strdup(String_val(v_executable));
   char **argv = strings_of_array(v_argv);
   char **env = strings_of_array(v_env);
@@ -180,8 +195,15 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
 
   posix_spawn_file_actions_t actions;
   posix_spawnattr_t attr;
+  /* Destroying an uninitialised handle is undefined, so destroy is gated on
+     the init that created it. */
+  int actions_ready = 0, attr_ready = 0;
   int rc = posix_spawn_file_actions_init(&actions);
-  if (rc == 0) rc = posix_spawnattr_init(&attr);
+  if (rc == 0) actions_ready = 1;
+  if (rc == 0) {
+    rc = posix_spawnattr_init(&attr);
+    if (rc == 0) attr_ready = 1;
+  }
   /* A failed copy is reported like every other failure of this call, under
      the spawn's name with its errno (EMFILE when the table is full). */
   if (rc == 0) rc = promote_sources(fd_count, child_fds, parent_fds, copies);
@@ -270,8 +292,8 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
       : posix_spawn(&pid, executable, &actions, &attr, argv, env);
     caml_leave_blocking_section();
   }
-  posix_spawn_file_actions_destroy(&actions);
-  posix_spawnattr_destroy(&attr);
+  if (actions_ready) posix_spawn_file_actions_destroy(&actions);
+  if (attr_ready) posix_spawnattr_destroy(&attr);
   free_strings(argv);
   free_strings(env);
   for (int j = 0; j < fd_count; j++) {
@@ -309,6 +331,7 @@ CAMLprim value masc_open_process_directory(value v_path)
 {
   CAMLparam1(v_path);
   caml_unix_check_path(v_path, "open process cwd");
+  require_c_safe(v_path, "open process cwd: path holds a NUL byte");
   char *path = caml_stat_strdup(String_val(v_path));
   /* Directory traversal needs search permission, not read/list permission. */
 #if defined(O_PATH)

@@ -25,8 +25,15 @@
 #include <caml/unixsupport.h>
 #include <errno.h>
 #include <string.h>
+#include <unistd.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <fcntl.h>
+
+#ifndef MSG_CMSG_CLOEXEC
+/* XNU has no MSG_CMSG_CLOEXEC; fall back to 0 and set FD_CLOEXEC by hand. */
+#define MSG_CMSG_CLOEXEC 0
+#endif
 
 CAMLprim value ocaml_shim_send_fd(value vsock, value vfd)
 {
@@ -69,7 +76,9 @@ CAMLprim value ocaml_shim_recv_fd(value vsock)
   char payload;
   struct iovec iov;
   struct msghdr msg;
-  char control[CMSG_SPACE(sizeof(int))];
+  /* Room for several descriptors so surplus ones are visible to close
+     rather than silently truncated by a single-slot buffer. */
+  char control[CMSG_SPACE(sizeof(int) * 8)];
   struct cmsghdr *cmsg;
   ssize_t got;
   int fd;
@@ -83,8 +92,10 @@ CAMLprim value ocaml_shim_recv_fd(value vsock)
   msg.msg_control = control;
   msg.msg_controllen = sizeof(control);
 
+  /* MSG_CMSG_CLOEXEC keeps the received descriptor from leaking across a
+     later exec in the shim. */
   do {
-    got = recvmsg(sock, &msg, 0);
+    got = recvmsg(sock, &msg, MSG_CMSG_CLOEXEC);
   } while (got < 0 && errno == EINTR);
   if (got < 0)
     uerror("recvmsg", Nothing);
@@ -94,5 +105,17 @@ CAMLprim value ocaml_shim_recv_fd(value vsock)
       || cmsg->cmsg_len < CMSG_LEN(sizeof(int)))
     caml_failwith("recvmsg: no SCM_RIGHTS descriptor");
   memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
+  /* Portable FD_CLOEXEC: MSG_CMSG_CLOEXEC is a no-op where undefined (XNU). */
+  (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+  /* Close every descriptor past the first so a sender that attaches more
+     does not leak them into the shim. */
+  for (struct cmsghdr *extra = cmsg; extra; extra = CMSG_NXTHDR(&msg, extra)) {
+    if (extra->cmsg_level != SOL_SOCKET || extra->cmsg_type != SCM_RIGHTS)
+      continue;
+    int count = (int)((extra->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+    int *fds = (int *)CMSG_DATA(extra);
+    int first = (extra == cmsg) ? 1 : 0;
+    for (int i = first; i < count; i++) close(fds[i]);
+  }
   CAMLreturn(Val_int(fd));
 }

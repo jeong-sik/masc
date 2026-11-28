@@ -1227,6 +1227,19 @@ let run_keepalive_unified_turn
         None
       | Some _ | None -> deferred_runtime_lane
     in
+    (* A dropped suffix no longer names this turn's cause, so the wake is read
+       again from the periodic boundary alone. Kept, the label would skip the
+       proactive gate and run a scheduled turn for a suffix the turn no longer
+       has (#46120 review P2-3). *)
+    let wake =
+      match wake, deferred_runtime_lane with
+      | Keeper_world_observation.Deferred_runtime_lane { periodic_due }, None ->
+        cycle_wake ~periodic_due ~deferred_runtime_lane:None
+      | ( Keeper_world_observation.Deferred_runtime_lane _
+        | Keeper_world_observation.Periodic_tick
+        | Keeper_world_observation.Attention_wake )
+      , (Some _ | None) -> wake
+    in
     let source_batch = ref Keeper_heartbeat_source_batch.empty in
     let pulse_cause = ref None in
     let diagnostic_selection = ref None in

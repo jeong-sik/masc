@@ -194,7 +194,9 @@ CAMLprim value masc_file_change_drain(value raw) {
     if (event->flags & EV_ERROR) { errno = (int)event->data; uerror("file_change_drain", Nothing); }
     uintptr_t token = (uintptr_t)event->udata;
     if (!token || token > set->count || event->filter != EVFILT_VNODE) { loss = 3; continue; }
-    if (event->fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)) { loss = 2; continue; }
+    /* First recorded loss wins: a later retire does not erase an earlier
+       unknown-watch signal. */
+    if (event->fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)) { if (loss == 0) loss = 2; continue; }
     cell = caml_alloc(2, 0);
     Store_field(cell, 0, Val_long(token - 1)); Store_field(cell, 1, indices); indices = cell;
   }

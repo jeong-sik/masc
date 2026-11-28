@@ -16,6 +16,21 @@
 #include <caml/signals.h>
 #include <caml/unixsupport.h>
 
+/* An OCaml string is length-delimited but strdup is not: an embedded NUL
+   would silently truncate the path the descriptor chain walks. */
+static int caml_string_is_c_safe(value s)
+{
+  return memchr(String_val(s), '\0', String_len(s)) == NULL;
+}
+
+/* The chain walks descriptor-relative components, so every path after the
+   root must name a leaf component. NULL means the spelling has no '/'. */
+static const char *leaf_name(const char *path)
+{
+  const char *slash = strrchr(path, '/');
+  return slash == NULL ? NULL : slash + 1;
+}
+
 struct cleanup_directory {
   char *path;
   dev_t device;
@@ -44,13 +59,15 @@ static int validate_chain(struct cleanup_directory *chain, size_t count, int abs
     if (fstat(chain[i].fd, &actual) == -1) return -1;
     if (!matches(&chain[i], &actual)) { errno = ESTALE; return -1; }
     if (i > 0) {
-      const char *name = strrchr(chain[i].path, '/') + 1;
+      const char *name = leaf_name(chain[i].path);
+      if (name == NULL) { errno = EINVAL; return -1; }
       if (fstatat(chain[i-1].fd, name, &actual, AT_SYMLINK_NOFOLLOW) == -1) return -1;
       if (!matches(&chain[i], &actual)) { errno = ESTALE; return -1; }
     }
   }
   if (absent) {
-    const char *name = strrchr(chain[count-1].path, '/') + 1;
+    const char *name = leaf_name(chain[count-1].path);
+    if (name == NULL) { errno = EINVAL; return -1; }
     if (fstatat(chain[count-2].fd, name, &actual, AT_SYMLINK_NOFOLLOW) == 0) {
       errno = ESTALE; return -1;
     }
@@ -117,7 +134,9 @@ CAMLprim value caml_masc_owned_tree_remove(value v_chain)
     for (size_t i = 0; i < count; ++i) chain[i].fd = -1;
     for (size_t i = 0; i < count; ++i) {
       value expected = Field(v_chain, i);
-      chain[i].path = strdup(String_val(Field(expected, 0)));
+      value v_path = Field(expected, 0);
+      if (!caml_string_is_c_safe(v_path)) { saved = EINVAL; break; }
+      chain[i].path = strdup(String_val(v_path));
       if (chain[i].path == NULL) { saved = ENOMEM; break; }
       chain[i].device = Long_val(Field(expected, 1));
       chain[i].inode = Long_val(Field(expected, 2));
@@ -129,10 +148,14 @@ CAMLprim value caml_masc_owned_tree_remove(value v_chain)
   if (!saved) {
     int absent = 0;
     for (size_t i = 0; i < count; ++i) {
-      chain[i].fd = i == 0
-        ? open(chain[i].path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        : openat(chain[i-1].fd, strrchr(chain[i].path, '/') + 1,
+      if (i == 0) {
+        chain[i].fd = open(chain[i].path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      } else {
+        const char *leaf = leaf_name(chain[i].path);
+        if (leaf == NULL) { saved = EINVAL; break; }
+        chain[i].fd = openat(chain[i-1].fd, leaf,
                  O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      }
       if (chain[i].fd == -1) {
         if (i == count - 1 && errno == ENOENT) absent = 1;
         else saved = errno;
@@ -145,8 +168,11 @@ CAMLprim value caml_masc_owned_tree_remove(value v_chain)
     if (!saved && validate_chain(chain, count, absent) == -1) saved = errno;
     if (!saved && !absent && clear_directory(chain[count-1].fd, chain, count) == -1) saved = errno;
     if (!saved && !absent && validate_chain(chain, count, 0) == -1) saved = errno;
-    if (!saved && !absent && unlinkat(chain[count-2].fd,
-        strrchr(chain[count-1].path, '/') + 1, AT_REMOVEDIR) == -1) saved = errno;
+    if (!saved && !absent) {
+      const char *leaf = leaf_name(chain[count-1].path);
+      if (leaf == NULL) saved = EINVAL;
+      else if (unlinkat(chain[count-2].fd, leaf, AT_REMOVEDIR) == -1) saved = errno;
+    }
     if (!saved && fsync(chain[count-2].fd) == -1) saved = errno;
     if (!saved && validate_chain(chain, count, 1) == -1) saved = errno;
   }

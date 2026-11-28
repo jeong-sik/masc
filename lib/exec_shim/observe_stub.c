@@ -487,7 +487,9 @@ CAMLprim value ocaml_shim_observe_install(value vsock)
 /* The shim's drain loop: one RECV per recorded attempt, answer EPERM,
    return how many were seen.  Poll-free for now: the payload makes at
    most a handful of socket attempts and this is called after it exits —
-   a blocking select gate comes with the live-payload wiring. */
+   a blocking select gate comes with the live-payload wiring.
+   NOTE: production uses ocaml_shim_user_notif_drain_one; this blocking
+   variant is retained for test_exec_shim_observe_drain. */
 CAMLprim value ocaml_shim_user_notif_drain(value vlistener)
 {
   CAMLparam1(vlistener);
@@ -545,8 +547,12 @@ CAMLprim value ocaml_shim_restrict_self(value vscratch, value vdeny_fs,
 report:
   {
     size_t len = strlen(refusing_rule);
-    memcpy((char *)String_val(vrule_out), refusing_rule, len);
-    memset((char *)String_val(vrule_out) + len, 0, 1);
+    /* vrule_out is the caller's mutable bytes buffer; writing past its end
+       would corrupt the heap, so a short buffer is a caller error. */
+    if (String_len(vrule_out) < len + 1)
+      caml_invalid_argument("restrict_self: rule output buffer too small");
+    memcpy((char *)Bytes_val(vrule_out), refusing_rule, len);
+    memset((char *)Bytes_val(vrule_out) + len, 0, 1);
   }
   CAMLreturn(Val_int(-1));
 #else

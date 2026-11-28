@@ -1,5 +1,130 @@
 ## [Unreleased]
 
+## [0.83.13] - 2026-11-28
+
+### Upgrade notes
+
+- Building from source needs the `zipc` 0.2.0 and `xmlm` 1.4.0 opam packages (#55497).
+- After this install, a server started from the prefix reads `<prefix>/assets/dashboard` before `<base>/assets/dashboard`, so a bundle kept under a base path is no longer served and can be removed. A server with `MASC_ASSETS_DIR` still reads that directory first. Local installation updates the bundle beside the binary, so a custom directory needs its own update (#55524).
+- A `MASC_HTTP_BASE_URL` exported from a shell startup file reaches every server started from that shell and comes before the file. Move it into `http_base_url` of the `[transport]` table of each workspace's runtime.toml. The table already exists in a placed runtime.toml, and TOML refuses a second `[transport]` header (#55537).
+- Rerun `scripts/install-alphatex.sh` with this release. `keeper_music_render` now passes `--audio-max-bytes` to `masc-alphatex`, and an older `masc-alphatex` rejects the option, so audio renders fail until it is updated (#55553).
+
+### Added
+
+- `lib/keeper_chat_wire` declares the AG-UI frames of the Keeper chat stream in one ATD file, one record per frame kind with only that kind's wire fields; the server does not use it yet (#55395).
+- The dashboard has a Runtime → Prompts tab (`/runtime/prompts`). It lists the
+  shared prompts, including the Keeper world's value system
+  (`keeper.worldview`) and, behind a switch, the fragments such as the
+  `keeper.world.*` frame. Each prompt shows the text in force, its source and
+  a diff against the file. An admin session edits, saves and clears the
+  override in a multiline editor, and clears overrides the server holds back
+  (#55411).
+- The dashboard's Runtime → Prompts tab has a presets view. It lists the prompt
+  presets and shows what one would change by name: each override against the
+  text in force, the overrides a restore would clear, keeper instructions,
+  runtime assignments and exact-output lanes. An admin session saves the live
+  state as a preset (replacing one only after confirming), restores a preset
+  with a per-surface report, and deletes a preset (#55434).
+- **Discord**: a Keeper can attach stored files to a Discord post. `keeper_surface_post` takes `attachment_ids` (canonical `att_<64 hex>` ids, in order, at most 10, Discord only), such as the `attachment_id` `keeper_generate_image` returns. Discord shows images inline and plays audio in place; MIDI, PDF and other files appear as downloads. Before approval each file must be one the posting Keeper may read and becomes durable, so it cannot be evicted while the post waits; after approval the bytes go up with the last text chunk. A file that is missing then fails before anything is sent. The bot needs the Attach Files permission (#55486).
+- Attachments accept PDF, HWP, HWPX, DOC, DOCX, XLS, XLSX, PPT and PPTX, told apart by structure. An encrypted
+  document other than a PDF is refused at upload with 415 `encrypted_document` (#55499).
+- **Discord**: a Keeper can send a stored audio file as a Discord voice message, a playable waveform. `keeper_surface_post` takes `as_voice_message: true` with exactly one id in `attachment_ids`; the text goes first as its own message, because Discord allows no text on a voice message. `keeper_voice_speak` now also stores its clip as the Keeper's attachment and returns `attachment_id`, so a spoken reply can go to Discord as voice. MP3, WAV, Ogg, M4A and WebM are accepted; MIDI is refused before approval because it holds notes, not sound. The server needs `ffmpeg` on its `PATH`; without it the post fails before anything is sent. A Discord post's files now become durable only after every one of them passes the file check before approval, so a post refused for one of its files leaves the others as they were. A post with a voice message that fails after its text reports the text's message id, and the text goes into the Keeper's conversation, so the Keeper does not post the text twice (#55505).
+- **Music**: `keeper_music_render` turns a score written in alphaTex into files a Keeper can send: a PNG of the score (staff and tab), a Standard MIDI File and, when asked, WAV audio. Each is stored as the Keeper's attachment and returned as an `attachment_id`, ready for `keeper_surface_post` on Discord. alphaTex that does not parse is refused with alphaTab's diagnostics. A render whose files pass the attachment store's limits, 20 MiB a file and 20 MiB of the Keeper's temporary attachments together, is refused with nothing stored; the sizes are read from disk before any file is loaded. The tool runs the server host's `masc-alphatex`, which gains `--export-midi` and exits 65 for a source that does not parse; operators rerun `scripts/install-alphatex.sh` after this release, or the tool fails on the old viewer's unknown option (#55506).
+- **config**: `[transport] http_base_url` in `<base>/.masc/config/runtime.toml` names the public address of that workspace. Two servers started from one shell on two base paths each read their own, so an account server no longer takes the address a shell exported for the single-user server and stops with `redirect_uri_origin_mismatch`. `MASC_HTTP_BASE_URL` still wins over the file as a per-launch override. `masc auth bootstrap` and `masc auth invite` read the address the same way, so the invitation link carries the address the server compares its login clients with. A file value that is not an http(s) origin, or is empty, stops the load with the key named (#55537).
+
+### Changed
+
+- A Keeper reads a non-PDF document as text on every runtime, including one that takes documents, because a
+  provider document block carries PDF only. Until a reader exists it sees a `no_matching_reader` marker. Such a
+  document does not move a turn to a document-capable runtime, and one that reaches the provider check unread is
+  refused there (#55499).
+- A document without a file name gets its own extension (`.docx`, `.hwp`) instead of `.bin`, both when downloaded
+  and in a TUI attachment chip. TUI attachment chips name the document format (#55500).
+- **Keeper model input**: on the direct HTTP lane, the tool results and verified arguments of a turn that ended now go as markers from the next turn's first request, whether the carried window stayed or moved (RFC tool-results-age-out-of-context, 2026-11-24 decision J). A window the size signal watched used to keep them whole until the window moved, so a request carried every ended turn's results up to the declared limit. A window that stays now rewrites its prompt cache once a turn, from the first result of the turn that just ended. It still sends markers below the atom its last request did, so a dispatch that cannot name the turn boundary, or one that follows a size refusal inside the open turn, keeps that boundary. Results under 2,048 bytes stay whole below it, and a range that opens elsewhere reads the turn boundary alone (#55514).
+- **Keeper size signal**: the next turn's peak is read from the count that turn builds on. When its first request leaves the turn before it as markers, that is the count the turn before opened at, not the count it ended at, and a turn's growth is measured from the same count. The logged ledger reports `turn_opened_at` and `largest_turn_growth`; `next_turn_peak` is no longer a ledger field and stays on the line that reports a window move. A dispatch that takes up an open turn again sends the turn context a second time; the ledger now records the turn boundary each request ran under (`turn_boundary`) and reads such a request as part of the open turn, not as a new one (#55514).
+- `scripts/install-local-build.sh` prints how many seconds each step took
+  (build, preflight checks, exec shim check or rebuild, binary copy, Pele,
+  dashboard bundle, browser Add-on, Exact worker packages) and the total
+  (#55529).
+- **Keeper addressing**: a workspace broadcast mention now reaches a Keeper
+  that a Board post to the same name reaches. A Keeper whose `mention_targets`
+  leave its own name out no longer receives a broadcast by that name; another
+  Keeper that lists the name receives it. When none does, the broadcast fails
+  like one to an unknown name: the mention is rejected as
+  `Target_not_configured`, the sender gets that rejection, and the message is
+  not shown in other Keepers' windows. The broadcast path, the chat lanes and
+  the Board router now read one rule, `Keeper_lane_mentions.effective_target_ids`,
+  so the delivered row's mentions are that Keeper's addresses instead of its
+  name plus its list (#55533, #46853).
+- **Board**: the answer of `masc_board_post` and `masc_board_post_update` leaves out `body` and `meta`, as `masc_board_comment` has since #50620. Every other field of the post stays, with `unresolved`. Read the stored text with `masc_board_post_get` and the stored meta with the board REST read; `masc_board_post_get` does not show meta or attachments (#55563). The MCP runtime reads the stored post by the id the answer names for its SSE notification, activity record and mention. `Board_tool.post_of_write_data` is removed (#55556).
+- **Keeper**: the shared Keeper prompt says a Keeper can draw flows, states and structure in a `mermaid` code block and numbers in a `chart` code block, with one `chart` JSON example. The dashboard renders both blocks as diagrams. The TUI renders `graph`/`flowchart`, `sequenceDiagram` and `stateDiagram` blocks as text diagrams by itself; `chart` and the remaining `mermaid` kinds need the `masc-pele` runner and otherwise stay as source (#55567).
+
+### Removed
+
+- The Librarian's `not_committed` report and its `on_not_committed` callback are gone, together with `Keeper_exact_walk_failure.shows_range_size`. No production caller passed the callback, and nothing outside tests read the range-size verdict after #55222 (#55236).
+- The `turn_slot_released` registry wake and the Keeper Owner's slot-release notification are removed; the Owner now holds an autonomous offer that has input until its turn comes (#55307).
+- **Local install**: `scripts/install-local-build.sh --refresh-guest-shim` is removed, as RFC host-and-shim-share-one-build-identity decided, and the option is now refused as unknown. It downloaded the release shim of the version the build reports. A checkout build accepts that shim only when both declare the same source identity, which takes a clean checkout of the release's own commit; for such a build an old shim is now rebuilt from the checkout instead of downloaded. In five cases (unreadable `SHA256SUMS`, no such asset, a listed asset that cannot be downloaded, a sidecar without an asset name, a build that reports no release version) the option left the old shim in place after one WARN line and ended 0. The install without the option already rebuilds a shim of another source identity from the same checkout (#55481). To go back to a release shim, run the release installer: `scripts/install.sh --version vX.Y.Z --force --base-path <workspace>`. It also replaces the server in its prefix with that release's (#55518).
+- Claude Code, Antigravity and Codex no longer build a byte-count and SHA-256 receipt for each Keeper context write. Nothing read those receipts after #55225. The Codex callback now receives only the method of the frame it wrote, which the Keeper reads to tell whether a thread request went out (#55539, #55242).
+- Official-client Keeper context is built as plain text again. The source and omission evidence that rode along with it (`Keeper_context_submission_link`) and the module that matched it against written bytes (`Runtime_official_client_write`) are gone; nothing outside tests read them. Prompt bytes sent to Claude Code, Codex, ACP and Antigravity do not change (#55540, #55243).
+
+### Fixed
+
+- A Keeper's free turn slot alternates between chat and autonomous work. When both have input, the line that did not take the last turn gets the slot, so an autonomous turn offered while a chat turn runs starts when that turn ends instead of waiting behind every message queued meanwhile; a running turn is never ended for the other line (#55307, #46120).
+- A Board source (posts, comments, votes, reactions, sub-boards) refused for what its file was — a torn last line, a second hard link, a file that is not regular — or for a read that failed part-way stayed refused until the server restarted, also after the file was repaired. It is now read again at the next Board call once the file has changed since the server last read it, which one `lstat` without a lock decides; while the file stays as it is, it is not read. A read again that fails before it reaches the file is tried again at the next call instead of leaving the source refused until a restart (#55513).
+- MIDI attachments that name no instrument are now audible in the dashboard
+  player; they used to play as silence (#55519).
+- Dashboard: a wiki page whose header holds only a date (`updated: 2026-11-28`) reads as 오늘, 어제 or N일 전 in local days instead of hours counted from UTC midnight. The relative time formatter has one copy in `lib/format-time.ts`; an event time less than 45 seconds (or one calendar day) ahead of the local clock reads as now, one further ahead reads as ahead, and a schedule's next run reads ahead and behind. Wiki lint findings and the Lint tab's count chips show Korean names instead of wire names (#55520).
+- TUI: the wiki header counts broken image, page and artifact embeds as 깨짐, and reads `wiki-lint 정상` only when no finding stands, counting findings of a kind it does not know as 그 밖; a zero count is left out of the header. The page side card's lint rows name the kind and its target instead of the page slug, and the card shows loading while the page is read instead of 서버 미보고 (#55521).
+- **Board tests**: `test_board_delete_rewrite_requeue` failed on main after #55460. Its case for a posts file edited in place asserted that the read after the refused deletion still shows the row from before the edit. Every Board call now reads such a source again first, so the read shows the file's row; the assertion says that. No product code changes (#55523).
+- **install**: `scripts/install-local-build.sh` puts the dashboard bundle that `make build` made beside the binaries, in `<prefix>/assets/dashboard`. Every workspace started with that `masc` reads the same bundle, so an account server on its own base path no longer answers `/dashboard` with 503. A prefix with no bundle is given one, and an older one is kept as `dashboard-backup-<UTC time>`. The runtime install artifact now carries the script of this step (#55524, Refs #55405).
+- The first frame of the Keeper execute output stream
+  (`GET /api/v1/dashboard/execute-output/<keeper>`) now carries the newest
+  2,000 rows instead of every retained row (up to 5,000 rows of up to
+  4,096 B), and counts the older rows it leaves out in `lines_omitted`. The
+  field returns on the stream frame with the meaning it had on the removed
+  snapshot route (#47744). The dashboard terminal shows that count as its
+  head-dropped notice. The unused
+  `stdout_since` and `stderr_since` strings (up to 256 KiB each) are removed
+  from the snapshot (#55531).
+- **Keeper addressing**: a broadcast mention written with capitals (`@Alice`)
+  now finds the Keeper by its lower-case name, as the Board does. On a
+  case-sensitive filesystem it used to be rejected for a Keeper with no
+  `mention_targets`; on a case-insensitive one it was accepted under the
+  capitalised name and never reached the Keeper's queue (#55533).
+- A Board source cursor carries the comment arguments that selected its page. A verifier paging a long Board post no longer has to repeat them beside the cursor, and is no longer told the source changed when the request did (#55538).
+- TUI: a wiki page names an artifact embed without a label by the artifact's title instead of its id. The Wiki tab reads the artifact list when the selected page has such an embed of an artifact that is not missing and the list is not held fresh. The list needs a single-user admin token, so other sessions still see the id (#55548).
+- **Discord**: a Discord post refused by the channel binding, target or mention check now leaves its files ephemeral. A post's files become durable only after every check has passed, right before the post goes to approval (#55552).
+- **Music**: `keeper_music_render` stops a WAV while `masc-alphatex` makes it, at the largest file the attachment store could keep: 20 MiB, about two minutes of music, by default. A longer score no longer writes all its audio before being refused. The partial file is removed and nothing is stored. A WAV that fits alone but not beside the score and MIDI of the same call is still refused after rendering, with nothing stored. `masc-alphatex` gains `--audio-max-bytes N`, which exits 73 when the WAV would pass N bytes (#55553).
+- **Board**: `masc_board_post` and `masc_board_post_update` no longer report "tool output artifact storage failed" to a Keeper for a post the board stored. The answer carried the stored meta, where an attachment named by digest is a normalized artifact reference, and the Keeper projection asks a result that carries one for a manifest this answer never had. In the tool-call ledger of 2026-11 the eight calls that ended this way were all these two tools (#55556).
+- **Music**: with `MASC_ATTACHMENT_MAX_BYTES` raised above 20 MiB, `keeper_music_render` no longer lets a WAV grow past the Keeper's 20 MiB temporary budget before refusing it; `masc-alphatex` now stops at the smaller of the two limits (#55558).
+- **Keeper**: a retained tool receipt names decoded image, document and audio bytes with an empty preview. The preview was a text excerpt of the bytes, up to 4 KiB and mostly `?` for an image, and it rode in every request that re-read the receipt (#55568).
+
+### Performance
+
+- The server keeps its pinned working directory when the config resolver
+  resets during startup, so request paths stop calling `getcwd(3)` on the
+  main thread (#55526).
+- Pele builds the downscaled renderer of a too-wide svg, graph or chart
+  document from the first renderer's outlined tree, so one render reads
+  the installed fonts once instead of twice (#55527).
+
+### Internal
+
+- `Ag_ui` builds each AG-UI frame kind with its own constructor that takes only that kind's wire fields; `make_event` is no longer public. The wire is unchanged (#55408).
+- The dashboard reads the prompt catalog and the override answer through one
+  decoder that fails on an unknown source, operator surface or authoring code.
+  The unread prompt wrappers in `api/dashboard-tools-prompts.ts` are removed
+  (#55411).
+- `Ag_ui` encodes AG-UI frames with the writer generated from `lib/keeper_chat_wire/keeper_chat_wire.atd` instead of a hand-written encoder; frames keep the same JSON values and CUSTOM names are a closed enum (#55436).
+- `tools/atd-native-gen` reads an ATD file and writes Swift wire types for the native clients; ATD shapes and annotations it does not write are refused (#55454).
+- `apps/apple/MascWire`: Swift package generated from `lib/keeper_chat_wire/keeper_chat_wire.atd`, with fixture decode tests; `dune build @check` fails when the committed Swift differs from the generator output (#55456).
+- `tools/atd-native-gen` also writes Kotlin (kotlinx.serialization) wire types; records that are only inherited are no longer written, and names the Kotlin output cannot carry are refused (#55476).
+- `apps/android/wire`: Kotlin wire module generated from `lib/keeper_chat_wire/keeper_chat_wire.atd`, with fixture decode tests; `dune build @check` fails when the committed Kotlin differs from the generator output. The Gradle tests and the Kotlin compile run locally only; CI does not run them yet (#55477).
+- **Discord**: `Discord_rest_client.send_files` posts one Create Message request as `multipart/form-data` (`payload_json` and one `files[n]` part per file). A file name with a quote, backslash, CR, LF, NUL or slash, a media type outside RFC 6838's restricted-name grammar, or alt text over 1024 characters is refused before any request is built; a boundary that occurs inside a part is redrawn. Nothing calls it yet; #55486 does (#55485).
+- `masc.media_format` tells DOCX, XLSX, PPTX and HWPX apart by package structure, never by file name (#55497).
+- `masc.media_format` reads DOC, XLS, PPT and HWP, and whether each is encrypted, from Compound File streams (#55498).
+- **Discord**: `Discord_rest_client.send_voice_message` posts one Ogg Opus clip as a Discord voice message (the `IS_VOICE_MESSAGE` flag, no content, `duration_secs` and a base64 waveform of at most 256 points). A reply does not ping its author. `Discord_voice_clip.of_audio` makes the clip with one `ffmpeg` run, mono 48 kHz 32 kbps Opus as Discord's clients send, and reads the waveform from the same audio at one point per 100 ms. ffmpeg reads one temp file with a named demuxer and only the `file` protocol; the directory is removed even when the post is cancelled. Nothing calls it yet; #55505 does (#55504).
+
 ## [0.83.12] - 2026-11-28
 
 ### Added

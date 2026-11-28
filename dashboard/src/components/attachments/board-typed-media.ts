@@ -6,6 +6,10 @@
  *
  * - audio: `<audio controls>`. A URL is fetched by the browser only when the
  *   reader presses play (`preload="none"`).
+ * - stored audio: after the reader asks for the bytes, a bar waveform is
+ *   decoded with `decodeAudioData` (stored files only, size-capped) and drawn
+ *   over the native controls; pressing it seeks, and the played bars follow
+ *   the playback position.
  * - midi: `<MidiScorePlayer>`, after the reader asks for the bytes.
  * - stored bytes: `GET /api/v1/artifact-bytes/<sha256>`, which needs admin.
  *
@@ -21,6 +25,70 @@ import { buildAttachmentAuthHeaders } from '../../api/attachments'
 import { authSession, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { MidiScorePlayer } from '../common/alphatab-score'
 import { formatAttachmentBytes } from './validation'
+
+// Decoding draws the whole file into PCM memory, so stored audio above this
+// budget keeps the plain player. URL audio is never fetched by us, and MIDI
+// is a score with no waveform, so both stay as they are.
+export const WAVEFORM_MAX_FILE_BYTES = 20 * 1024 * 1024
+export const WAVEFORM_BAR_COUNT = 96
+
+/** Loudest absolute sample per bar, clamped to 0..1. NaN samples stay silent. */
+export function waveformPeaks(channels: readonly Float32Array[], barCount: number): number[] {
+  const peaks = new Array<number>(barCount).fill(0)
+  for (const data of channels) {
+    if (data.length === 0) continue
+    const step = data.length / barCount
+    for (let bar = 0; bar < barCount; bar++) {
+      const start = Math.floor(bar * step)
+      const end = Math.min(data.length, Math.max(start + 1, Math.floor((bar + 1) * step)))
+      let peak = 0
+      for (let i = start; i < end; i++) {
+        const sample = Math.abs(data[i] ?? 0)
+        // `NaN > peak` is false, so NaN samples leave the bar as it is.
+        if (sample > peak) peak = sample
+      }
+      if (peak > (peaks[bar] ?? 0)) peaks[bar] = peak
+    }
+  }
+  return peaks.map((peak) => (!Number.isFinite(peak)
+    ? peak > 0 ? 1 : 0
+    : Math.min(1, Math.max(0, peak))))
+}
+
+function resolveDecodeContextCtor(): (new (numberOfChannels: number, length: number, sampleRate: number) => OfflineAudioContext) | null {
+  if (typeof window === 'undefined') return null
+  const w = window as unknown as {
+    OfflineAudioContext?: new (numberOfChannels: number, length: number, sampleRate: number) => OfflineAudioContext
+    webkitOfflineAudioContext?: new (numberOfChannels: number, length: number, sampleRate: number) => OfflineAudioContext
+  }
+  return w.OfflineAudioContext ?? w.webkitOfflineAudioContext ?? null
+}
+
+async function decodeWaveformPeaks(buffer: ArrayBuffer): Promise<number[] | null> {
+  const Ctor = resolveDecodeContextCtor()
+  if (!Ctor) return null
+  // An offline context needs no user gesture; decoding resamples into it and
+  // the context itself is discarded right after.
+  const context = new Ctor(1, 1, 44100)
+  try {
+    const audio = await context.decodeAudioData(buffer)
+    const channels: Float32Array[] = []
+    for (let channel = 0; channel < audio.numberOfChannels; channel++) {
+      channels.push(audio.getChannelData(channel))
+    }
+    return waveformPeaks(channels, WAVEFORM_BAR_COUNT)
+  } catch {
+    // A file the browser cannot decode keeps the plain player, quietly.
+    return null
+  }
+}
+
+function formatWaveTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
+  const minutes = Math.floor(seconds / 60)
+  const rest = Math.floor(seconds % 60)
+  return `${minutes}:${String(rest).padStart(2, '0')}`
+}
 
 async function fetchMediaBytes(source: BoardTypedMedia['source'], signal: AbortSignal): Promise<ArrayBuffer> {
   // The workspace token goes only to this server, never to an external URL.
@@ -48,9 +116,12 @@ function BoardTypedMediaCard({
 }) {
   const [bytes, setBytes] = useState<Uint8Array | null>(null)
   const [objectUrl, setObjectUrl] = useState<string | null>(null)
+  const [wave, setWave] = useState<{ readonly peaks: readonly number[] } | null>(null)
+  const [playback, setPlayback] = useState<{ readonly current: number; readonly duration: number } | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const request = useRef<AbortController | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
 
   useEffect(() => () => request.current?.abort(), [])
   useEffect(() => () => {
@@ -64,16 +135,62 @@ function BoardTypedMediaCard({
   const directUrl = playable && kind === 'audio' && source.kind === 'url' ? source.url : null
   const audioSrc = playable ? directUrl ?? objectUrl : null
 
+  function syncPlayback() {
+    const audio = audioRef.current
+    if (!audio) return
+    const duration = audio.duration
+    setPlayback({
+      current: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+      duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+    })
+  }
+
+  function seekToRatio(ratio: number) {
+    const audio = audioRef.current
+    const duration = playback?.duration ?? 0
+    if (!audio || !Number.isFinite(ratio) || !(duration > 0)) return
+    audio.currentTime = Math.min(1, Math.max(0, ratio)) * duration
+  }
+
+  function onWaveClick(event: MouseEvent) {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    seekToRatio(rect.width > 0 ? (event.clientX - rect.left) / rect.width : Number.NaN)
+  }
+
+  function onWaveKeyDown(event: KeyboardEvent) {
+    const audio = audioRef.current
+    const duration = playback?.duration ?? 0
+    if (!audio || !(duration > 0)) return
+    const jump = event.key === 'Home' ? 0 : event.key === 'End' ? duration : null
+    const delta = event.key === 'ArrowLeft' ? -5 : event.key === 'ArrowRight' ? 5 : null
+    if (jump === null && delta === null) return
+    event.preventDefault()
+    const current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
+    const target = jump !== null ? jump : current + (delta ?? 0)
+    audio.currentTime = Math.min(duration, Math.max(0, target))
+  }
+
   async function load() {
     const controller = new AbortController()
     request.current = controller
     setLoading(true)
     setError(null)
+    setWave(null)
+    setPlayback(null)
     try {
       const buffer = await fetchMediaBytes(source, controller.signal)
       if (controller.signal.aborted) return
       if (kind === 'midi') setBytes(new Uint8Array(buffer))
-      else setObjectUrl(URL.createObjectURL(new Blob([buffer])))
+      else {
+        setObjectUrl(URL.createObjectURL(new Blob([buffer])))
+        // The bytes are already in memory, so the waveform adds no request.
+        // `slice(0)` keeps the blob's copy intact when decoding detaches it.
+        if (source.kind === 'artifact' && source.bytes <= WAVEFORM_MAX_FILE_BYTES) {
+          void decodeWaveformPeaks(buffer.slice(0)).then((peaks) => {
+            if (!controller.signal.aborted && peaks) setWave({ peaks })
+          })
+        }
+      }
     } catch (cause) {
       if (!controller.signal.aborted) {
         // `fetch` rejects with a TypeError when the request never got an answer (network or CORS).
@@ -87,6 +204,7 @@ function BoardTypedMediaCard({
   }
 
   const size = source.kind === 'artifact' ? formatAttachmentBytes(source.bytes) : null
+  const waveProgress = playback && playback.duration > 0 ? playback.current / playback.duration : 0
 
   return html`
     <div class="att-card att-audio-card" data-testid=${`board-typed-${kind}`}>
@@ -111,6 +229,7 @@ function BoardTypedMediaCard({
       ${error && html`<div class="ap-error" role="alert">${error}</div>`}
       ${audioSrc && html`
         <audio
+          ref=${audioRef}
           class="att-audio-player"
           controls
           src=${audioSrc}
@@ -119,9 +238,39 @@ function BoardTypedMediaCard({
             setError('브라우저가 이 오디오를 재생하지 못했습니다.')
             // Dropping the blob brings the load button back for another try.
             setObjectUrl(null)
+            setWave(null)
+            setPlayback(null)
           }}
           onPlaying=${() => setError(null)}
+          onTimeUpdate=${syncPlayback}
+          onDurationChange=${syncPlayback}
         />
+      `}
+      ${wave && html`
+        <div
+          class="att-wave"
+          role="slider"
+          tabindex="0"
+          aria-label="재생 파형"
+          aria-valuemin=${0}
+          aria-valuemax=${playback?.duration ?? 0}
+          aria-valuenow=${playback?.current ?? 0}
+          aria-valuetext=${playback && playback.duration > 0
+            ? `${formatWaveTime(playback.current)} / ${formatWaveTime(playback.duration)}`
+            : undefined}
+          data-testid="board-typed-waveform"
+          onClick=${onWaveClick}
+          onKeyDown=${onWaveKeyDown}
+        >
+          ${wave.peaks.map((peak, index) => html`<span
+            key=${index}
+            class=${(index + 0.5) / wave.peaks.length <= waveProgress ? 'att-wave-bar is-played' : 'att-wave-bar'}
+            style=${`height: ${Math.max(8, Math.round(peak * 100))}%`}
+          />`)}
+        </div>
+        ${playback && playback.duration > 0 && html`
+          <div class="att-wave-time mono">${formatWaveTime(playback.current)} / ${formatWaveTime(playback.duration)}</div>
+        `}
       `}
       ${playable && bytes && html`<${MidiScorePlayer} bytes=${bytes} title=${label} />`}
     </div>

@@ -914,9 +914,12 @@ let test_discord_attachments_held_before_approval () =
 
 (* The target and mention checks run after the file check. A post either of
    them refuses leaves its files ephemeral, because promotion is the last step
-   before the gate. Each case also checks the refusal came from that check,
-   not from an earlier one that would leave the file alone anyway. *)
-let test_post_refused_after_the_file_check_keeps_its_files () =
+   before the gate. Each refusal is also checked to come from that check, not
+   from an earlier one that would leave the file alone anyway. A post that
+   passes them all waits for an operator in Manual mode, and by then its file
+   is durable. The Keeper has no always_allow, so a check that stopped
+   refusing would end at the gate, not at Discord. *)
+let test_files_become_durable_only_at_the_gate () =
   let base_path = Filename.temp_dir "surface-post-refused-" "" in
   let bindings = Filename.concat base_path "discord-bindings.json" in
   Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
@@ -924,21 +927,30 @@ let test_post_refused_after_the_file_check_keeps_its_files () =
   Masc_test_deps.with_process_env "MASC_DISCORD_BINDING_STORE_PATH" (Some bindings)
   @@ fun () ->
   Eio_main.run @@ fun env ->
+  Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
   Fun.protect
-    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+    ~finally:(fun () ->
+      Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
+      Fs_compat.remove_tree base_path)
     (fun () ->
        if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
        let config = Masc.Workspace.default_config base_path in
        ignore (Masc.Workspace.init config ~agent_name:(Some "refused-post-test"));
        Fs_compat.save_file bindings {|{"123456789012345678":"alice"}|};
        let meta =
-         match
-           Masc_test_deps.meta_of_json_fixture
-             (`Assoc [ "name", `String "alice"; "always_allow", `Bool true ])
-         with
+         match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
          | Ok meta -> meta
          | Error detail -> fail detail
        in
+       (match Masc.Keeper_meta_store.replace_snapshot config meta with
+        | Ok () -> ()
+        | Error detail -> fail detail);
+       (match Masc.Keeper_approval_queue.install_persistence ~base_path with
+        | Ok (_ : Masc.Keeper_approval_queue_result.install_report) -> ()
+        | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
+       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
+        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+        | Error detail -> fail detail);
        let store = Attachment_store.create ~base_path in
        let id =
          match
@@ -950,37 +962,48 @@ let test_post_refused_after_the_file_check_keeps_its_files () =
          | Ok (meta : Attachment_store.meta) -> meta.id
          | Error error -> fail (Attachment_store.put_error_to_string error)
        in
+       let post fields =
+         Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
+           ~args:
+             (`Assoc
+                ([ "surface", `String "discord"
+                 ; "content", `String "그림이에요"
+                 ; "attachment_ids", `List [ `String id ]
+                 ]
+                 @ fields))
+           ()
+       in
+       let retention () =
+         match Attachment_store.get_meta store ~id with
+         | Ok (Some (stored : Attachment_store.meta)) -> stored.retention
+         | Ok None -> fail "the file vanished"
+         | Error error -> fail (Attachment_store.get_error_to_string error)
+       in
        let refused label ~reason fields =
-         let result =
-           Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
-             ~args:
-               (`Assoc
-                  ([ "surface", `String "discord"
-                   ; "content", `String "그림이에요"
-                   ; "attachment_ids", `List [ `String id ]
-                   ]
-                   @ fields))
-             ()
-         in
+         let result = post fields in
          (match result.disposition, result.failure_effect_disposition with
           | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
           | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
             failf "%s: not refused before any effect: %s" label result.raw_output);
          check bool (label ^ ": refused by that check") true
            (Astring.String.is_infix ~affix:reason result.raw_output);
-         match Attachment_store.get_meta store ~id with
-         | Ok (Some (stored : Attachment_store.meta)) ->
-           check bool (label ^ ": the file stays ephemeral") true
-             (stored.retention = Attachment_store.Ephemeral { keeper = "alice" })
-         | Ok None -> failf "%s: the file vanished" label
-         | Error error -> fail (Attachment_store.get_error_to_string error)
+         check bool (label ^ ": the file stays ephemeral") true
+           (retention () = Attachment_store.Ephemeral { keeper = "alice" })
        in
        refused "a channel not bound to the Keeper" ~reason:"is not bound to this keeper"
          [ "channel_id", `String "999999999999999999" ];
        refused "a mention outside the roster" ~reason:"not in the current participant roster"
          [ "channel_id", `String "123456789012345678"
          ; "mention_user_ids", `List [ `String "223456789012345678" ]
-         ])
+         ];
+       let waiting = post [ "channel_id", `String "123456789012345678" ] in
+       (match waiting.disposition with
+        | Tool_result.Deferred () -> ()
+        | Tool_result.Completed () | Tool_result.Failed _ ->
+          failf "a post that passed every check did not wait at the gate: %s"
+            waiting.raw_output);
+       check bool "a post waiting at the gate holds a durable file" true
+         (retention () = Attachment_store.Durable))
 
 (* keeper_voice_speak's clip becomes the Keeper's ephemeral attachment, and a
    voice post naming that id passes the check before approval. A clip that
@@ -1246,8 +1269,8 @@ let () =
             test_approved_discord_input_carries_files;
           test_case "attachments are held before approval" `Quick
             test_discord_attachments_held_before_approval;
-          test_case "a post refused after the file check keeps its files" `Quick
-            test_post_refused_after_the_file_check_keeps_its_files;
+          test_case "files become durable only at the gate" `Quick
+            test_files_become_durable_only_at_the_gate;
           test_case "a spoken clip is a voice message file" `Quick
             test_spoken_clip_is_a_voice_message_file;
           test_case "explicit thread_ts wins over continuation" `Quick

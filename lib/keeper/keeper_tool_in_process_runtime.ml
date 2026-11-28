@@ -1588,7 +1588,7 @@ let voice_source_format id bytes =
   | Some
       ( Attachment_store.Image_png | Attachment_store.Image_jpeg
       | Attachment_store.Image_webp | Attachment_store.Image_gif
-      | Attachment_store.Application_pdf | Attachment_store.Video_mp4
+      | Attachment_store.Document _ | Attachment_store.Video_mp4
       | Attachment_store.Video_webm | Attachment_store.Video_quicktime ) ->
     Error (Printf.sprintf "attachment %s is not audio, so it cannot be a voice message" id)
   | None ->

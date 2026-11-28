@@ -1165,6 +1165,35 @@
   max-width: 420px;
   height: 36px;
 }
+.att-wave {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  width: 100%;
+  max-width: 420px;
+  height: 40px;
+  margin-top: var(--sp-1);
+  cursor: pointer;
+}
+.att-wave:focus-visible {
+  outline: 1px solid var(--info-fg);
+  outline-offset: 2px;
+}
+.att-wave-bar {
+  flex: 1 1 0;
+  min-width: 1px;
+  background: var(--line-1);
+  border-radius: 1px;
+}
+.att-wave-bar.is-played {
+  background: var(--info-fg);
+}
+.att-wave-time {
+  max-width: 420px;
+  margin-top: 2px;
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+}
 .att-figcaption {
   display: flex;
   flex-wrap: wrap;

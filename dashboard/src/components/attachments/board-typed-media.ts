@@ -7,9 +7,10 @@
  * - audio: `<audio controls>`. A URL is fetched by the browser only when the
  *   reader presses play (`preload="none"`).
  * - stored audio: after the reader asks for the bytes, a bar waveform is
- *   decoded with `decodeAudioData` (stored files only, size-capped) and drawn
- *   over the native controls; pressing it seeks, and the played bars follow
- *   the playback position.
+ *   decoded with `decodeAudioData` (stored files only, capped by file size
+ *   and by listening time) and drawn over the native controls; once the
+ *   duration is known, pressing it seeks and the played bars follow the
+ *   playback position.
  * - midi: `<MidiScorePlayer>`, after the reader asks for the bytes.
  * - stored bytes: `GET /api/v1/artifact-bytes/<sha256>`, which needs admin.
  *
@@ -30,6 +31,10 @@ import { formatAttachmentBytes } from './validation'
 // budget keeps the plain player. URL audio is never fetched by us, and MIDI
 // is a score with no waveform, so both stay as they are.
 export const WAVEFORM_MAX_FILE_BYTES = 20 * 1024 * 1024
+// PCM memory and the peak walk grow with the listening time, not with the
+// compressed bytes (a 20 MB MP3 is about twenty minutes, hundreds of MB of
+// PCM), so a decoded file also has a time budget.
+export const WAVEFORM_MAX_SECONDS = 15 * 60
 export const WAVEFORM_BAR_COUNT = 96
 
 /** Loudest absolute sample per bar, clamped to 0..1. NaN samples stay silent. */
@@ -64,14 +69,19 @@ function resolveDecodeContextCtor(): (new (numberOfChannels: number, length: num
   return w.OfflineAudioContext ?? w.webkitOfflineAudioContext ?? null
 }
 
+// Never rejects: every step that can throw is inside the `try`, so a caller
+// may chain `.then` alone without leaving an unhandled rejection behind.
 async function decodeWaveformPeaks(buffer: ArrayBuffer): Promise<number[] | null> {
   const Ctor = resolveDecodeContextCtor()
   if (!Ctor) return null
-  // An offline context needs no user gesture; decoding resamples into it and
-  // the context itself is discarded right after.
-  const context = new Ctor(1, 1, 44100)
   try {
+    // An offline context needs no user gesture; decoding resamples into it and
+    // the context itself is discarded right after.
+    const context = new Ctor(1, 1, 44100)
     const audio = await context.decodeAudioData(buffer)
+    // The PCM is already in memory by now; this spares the main thread the
+    // walk over every sample.
+    if (!(audio.duration <= WAVEFORM_MAX_SECONDS)) return null
     const channels: Float32Array[] = []
     for (let channel = 0; channel < audio.numberOfChannels; channel++) {
       channels.push(audio.getChannelData(channel))
@@ -171,6 +181,9 @@ function BoardTypedMediaCard({
   }
 
   async function load() {
+    // Whatever an earlier load still has in flight belongs to that load; a
+    // late decode must not draw bars over this one's result or error.
+    request.current?.abort()
     const controller = new AbortController()
     request.current = controller
     setLoading(true)
@@ -184,9 +197,9 @@ function BoardTypedMediaCard({
       else {
         setObjectUrl(URL.createObjectURL(new Blob([buffer])))
         // The bytes are already in memory, so the waveform adds no request.
-        // `slice(0)` keeps the blob's copy intact when decoding detaches it.
+        // The Blob made its own copy, so decoding may detach `buffer`.
         if (source.kind === 'artifact' && source.bytes <= WAVEFORM_MAX_FILE_BYTES) {
-          void decodeWaveformPeaks(buffer.slice(0)).then((peaks) => {
+          void decodeWaveformPeaks(buffer).then((peaks) => {
             if (!controller.signal.aborted && peaks) setWave({ peaks })
           })
         }
@@ -205,6 +218,9 @@ function BoardTypedMediaCard({
 
   const size = source.kind === 'artifact' ? formatAttachmentBytes(source.bytes) : null
   const waveProgress = playback && playback.duration > 0 ? playback.current / playback.duration : 0
+  // Without a duration there is nowhere to seek to. A slider that cannot move
+  // lies to a screen reader, so until the duration arrives the bars are a picture.
+  const seekable = playback !== null && playback.duration > 0
 
   return html`
     <div class="att-card att-audio-card" data-testid=${`board-typed-${kind}`}>
@@ -235,6 +251,9 @@ function BoardTypedMediaCard({
           src=${audioSrc}
           preload=${directUrl ? 'none' : 'metadata'}
           onError=${() => {
+            // The load is over: a decode still running must not draw bars for
+            // a file the browser cannot play.
+            request.current?.abort()
             setError('브라우저가 이 오디오를 재생하지 못했습니다.')
             // Dropping the blob brings the load button back for another try.
             setObjectUrl(null)
@@ -248,19 +267,19 @@ function BoardTypedMediaCard({
       `}
       ${wave && html`
         <div
-          class="att-wave"
-          role="slider"
-          tabindex="0"
-          aria-label="재생 파형"
-          aria-valuemin=${0}
-          aria-valuemax=${playback?.duration ?? 0}
-          aria-valuenow=${playback?.current ?? 0}
-          aria-valuetext=${playback && playback.duration > 0
+          class=${seekable ? 'att-wave' : 'att-wave is-inert'}
+          role=${seekable ? 'slider' : 'img'}
+          tabindex=${seekable ? 0 : undefined}
+          aria-label=${seekable ? '재생 파형' : '재생 파형 (길이를 알 수 없어 파형으로 이동할 수 없음)'}
+          aria-valuemin=${seekable ? 0 : undefined}
+          aria-valuemax=${seekable ? (playback?.duration ?? 0) : undefined}
+          aria-valuenow=${seekable ? (playback?.current ?? 0) : undefined}
+          aria-valuetext=${seekable && playback
             ? `${formatWaveTime(playback.current)} / ${formatWaveTime(playback.duration)}`
             : undefined}
           data-testid="board-typed-waveform"
-          onClick=${onWaveClick}
-          onKeyDown=${onWaveKeyDown}
+          onClick=${seekable ? onWaveClick : undefined}
+          onKeyDown=${seekable ? onWaveKeyDown : undefined}
         >
           ${wave.peaks.map((peak, index) => html`<span
             key=${index}

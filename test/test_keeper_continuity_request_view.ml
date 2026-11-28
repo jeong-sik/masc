@@ -3,11 +3,12 @@ module Driver = Masc.Keeper_turn_driver_try_provider
 
 (* [Driver.For_testing.request_view] over a store that holds no media: these
    histories carry text and tool blocks only. *)
-let request_view ?continuity ?completed_arguments ?held_window ?tools ~provider_config
-    ~measure_message_bytes ~front ~accepted ~history_digest_at ~current_turn_results
-    ~base_path ~turn_boundary ~materialize messages =
+let request_view ?continuity ?compaction_anchor ?completed_arguments ?held_window ?tools
+    ~provider_config ~measure_message_bytes ~front ~accepted ~history_digest_at
+    ~current_turn_results ~base_path ~turn_boundary ~materialize messages =
   match
-    Driver.For_testing.request_view ?continuity ?completed_arguments ?held_window ?tools
+    Driver.For_testing.request_view ?continuity ?compaction_anchor ?completed_arguments
+      ?held_window ?tools
       ~prepare_request_media:(fun _selected -> Ok (fun messages -> Ok messages))
       ~provider_config ~measure_message_bytes
       ~measure_wire_bytes:(Masc.Keeper_model_input_wire_bytes.measurer ~config:provider_config)
@@ -393,8 +394,12 @@ let test_a_window_that_stays_keeps_its_working_state () =
          else None)
       (wire (view ?held_window messages))
   in
-  let held ~at working_state =
-    { Driver.window_opened_at = at; markers_before = 0; working_state }
+  let held ~at text =
+    { Driver.window_opened_at = at
+    ; markers_before = 0
+    ; working_state =
+        Option.map (fun text -> { Masc.Keeper_model_input_ledger.text; read_end = at }) text
+    }
   in
   let opened_with = "[Librarian working state: the summary the window opened with]" in
   let current = [ [ T.Text (Driver.working_state_text working_state) ] ] in
@@ -452,6 +457,118 @@ let test_a_start_past_the_read_end_keeps_the_working_state () =
     (seeded.composed.origin = projected.composed.origin);
   check string "and sends that range alone"
     (encode [pinned; accepted_atom; current]) (encode (without_preamble (wire seeded)))
+;;
+
+(* A compaction anchor over the leading atoms through [last]. The fixtures
+   name no turn, so every atom of theirs is a leading one. *)
+let anchor_through last : Masc.Keeper_compaction.compaction_anchor =
+  { epoch_id = 1
+  ; coverage =
+      { Masc.Keeper_compaction_atom.through =
+          Some (Masc.Keeper_compaction_atom.Through_leading last)
+      ; beyond = []
+      }
+  ; archived_epochs_through = None
+  ; active_intent = "Publish the patch once the user approves."
+  ; observations = []
+  }
+;;
+
+(* What rides ahead of a range, in order. *)
+let stand_ins (messages : T.message list) =
+  List.filter_map
+    (fun (m : T.message) ->
+       if Window.is_working_state m
+       then Some "working state"
+       else if Window.is_compaction_anchor m
+       then Some "anchor"
+       else None)
+    messages
+;;
+
+(* RFC tool-results-age-out-of-context, what to close before the turn
+   handover, 1: the atoms between the read end and a later accepted start are
+   in neither the working state nor the range. A compaction anchor that
+   covers one of them rides after the working state. One that stops before
+   the read end stands in for nothing the working state does not, and one
+   under a range that opens at the read end has no atom to stand in for:
+   both stay out, the second even when the anchor covers the range's own
+   first atom. An anchor that covers only the first of several skipped atoms
+   rides. A window that stays reads the read end its text was committed
+   with, not where the Librarian has read to since. *)
+let test_a_start_past_the_read_end_carries_the_anchor_over_the_gap () =
+  let skipped = text T.User "Fresh unsummarized work" in
+  let accepted_atom = text T.Assistant "The accepted range opens here." in
+  let current = text T.User "This turn's input." in
+  let messages = source @ [ skipped; accepted_atom; current ] in
+  let digest_at = Window.atom_opening_digest messages in
+  let accepted : Front.seed =
+    { first_atom = 3
+    ; front = Model_input_front.At_atom (Option.get (digest_at 3))
+    ; source = Front.Turn_record { turn = 5 }
+    }
+  in
+  let ahead ?held_window ?compaction_anchor ~read_to () =
+    let projected =
+      request_view ?held_window ?compaction_anchor ~continuity:(read_end read_to)
+        ~provider_config ~measure_message_bytes:measure ~accepted:(Some accepted) ~front:None
+        ~history_digest_at:digest_at ~current_turn_results:Driver.Current_turn_verbatim
+        ~base_path:(Filename.get_temp_dir_name ())
+        ~turn_boundary:(Front.Turn_boundary { end_atom = 4 })
+        ~materialize:(fun ~pending:_ messages -> messages) messages
+    in
+    let sent = projected.composed.projection.Window.messages in
+    check int "the range opens at the accepted start" 3
+      projected.composed.projection.Window.dropped_atoms;
+    check bool "the skipped atom is not sent" false (List.mem skipped sent);
+    check bool "the composed request says whether the anchor rode"
+      (List.mem "anchor" (stand_ins sent)) projected.composed.anchor_ahead;
+    stand_ins sent
+  in
+  let gap_end = source_end in
+  check (list string) "an anchor that covers the gap rides after the working state"
+    [ "working state"; "anchor" ]
+    (ahead ~compaction_anchor:(anchor_through gap_end) ~read_to:source_end ());
+  check (list string) "an anchor that stops before the read end stays out"
+    [ "working state" ]
+    (ahead ~compaction_anchor:(anchor_through (source_end - 1)) ~read_to:source_end ());
+  check (list string) "with no anchor the working state rides alone"
+    [ "working state" ]
+    (ahead ~read_to:source_end ());
+  check (list string) "a range that opens at the read end leaves the anchor nothing to stand in for"
+    [ "working state" ]
+    (ahead ~compaction_anchor:(anchor_through gap_end) ~read_to:3 ());
+  check (list string)
+    "an anchor that reaches the first sent atom stays out of a range that opens at the read end"
+    [ "working state" ]
+    (ahead ~compaction_anchor:(anchor_through 3) ~read_to:3 ());
+  check (list string) "an anchor that covers the first of two skipped atoms rides"
+    [ "working state"; "anchor" ]
+    (ahead ~compaction_anchor:(anchor_through (source_end - 1)) ~read_to:(source_end - 1) ());
+  let held ~committed_at =
+    { Driver.window_opened_at = 3
+    ; markers_before = 0
+    ; working_state =
+        Some
+          { Masc.Keeper_model_input_ledger.text = Driver.working_state_text working_state
+          ; read_end = committed_at
+          }
+    }
+  in
+  check (list string)
+    "a window that stays keeps the anchor after the Librarian reads past the window"
+    [ "working state"; "anchor" ]
+    (ahead ~held_window:(held ~committed_at:source_end)
+       ~compaction_anchor:(anchor_through gap_end) ~read_to:4 ());
+  check (list string) "a window that opened at its text's read end carries no anchor"
+    [ "working state" ]
+    (ahead ~held_window:(held ~committed_at:3)
+       ~compaction_anchor:(anchor_through gap_end) ~read_to:4 ());
+  check (list string)
+    "a window that opened at its text's read end carries no anchor that covers its first atom"
+    [ "working state" ]
+    (ahead ~held_window:(held ~committed_at:3)
+       ~compaction_anchor:(anchor_through 3) ~read_to:4 ())
 ;;
 
 let exchange id body =
@@ -573,5 +690,7 @@ let () = run "continuity request projection"
         test_case "the forecast takes the driver's start" `Quick test_the_forecast_takes_the_drivers_start;
         test_case "a start past the read end keeps the working state" `Quick
           test_a_start_past_the_read_end_keeps_the_working_state;
+        test_case "a start past the read end carries the anchor over the gap" `Quick
+          test_a_start_past_the_read_end_carries_the_anchor_over_the_gap;
         test_case "a window that stays keeps its working state" `Quick
           test_a_window_that_stays_keeps_its_working_state]]

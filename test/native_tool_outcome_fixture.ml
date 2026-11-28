@@ -111,7 +111,7 @@ let check_progress t ~expected ~expected_text ~running =
       match line.event with E.Text_delta { text; _ } -> Some text | _ -> None)
     |> String.concat ""
   in
-  check string "progress never enters assistant text" expected_text text;
+  check string "streamed delta text enters assistant text incrementally" expected_text text;
   check bool "progress never invents a receipt" false
     (List.exists (fun (line : Journal.journaled_event) ->
       match line.event with E.Tool_result_ready _ -> true | _ -> false) lines);

@@ -130,8 +130,9 @@ type turn_in_flight =
     that contend for a freed slot get it. The chat line and the autonomous
     line alternate: when both have a turn to start, the slot goes to the line
     that did not take the last turn. An operator who runs a message next
-    ({!run_next_operation}, or {!submit_interactive_operation} with a turn to
-    interrupt) gives the chat line the next turn instead, once. The Owner
+    ({!run_next_operation}, or {!submit_interactive_operation} that
+    interrupts the running turn) gives the chat line the next turn instead,
+    once; the chat line still claims in queue order. The Owner
     holds both lines' turns — the
     chat executor of {!operation_runner} and a parked
     {!run_autonomous_turn} offer — and starts the chosen one itself. A
@@ -625,8 +626,9 @@ val submit_interactive_operation : t -> operation_id:Chat_operation.Operation_id
     intent within the same mailbox command. Interactive admission itself does
     not reorder queued work; explicit queue-priority operations can do so.
     Replayed admissions and stale control tokens perform no control effects.
-    An applied intent with a [target] also gives the chat line the next turn
-    the two lines contend for (see {!turn_in_flight}). *)
+    An applied intent whose [target] interrupted the running turn
+    ([signalled]) also gives the chat line the next turn the two lines
+    contend for (see {!turn_in_flight}). *)
 val run_next_operation : ?priority_predecessors:Chat_operation.Operation_id.t list ->
   t -> operation_id:Chat_operation.Operation_id.t ->
   observed:interrupt_target option -> (run_next_result, error) result

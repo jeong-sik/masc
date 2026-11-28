@@ -7371,6 +7371,63 @@ let test_interrupting_message_gives_chat_the_next_turn () =
       (receipt.outcome = Owner.Applied && receipt.signalled))
 ;;
 
+(* A message that interrupts nothing only joins the queue, so the lines keep
+   alternating: the parked autonomous turn takes the slot when the running
+   chat turn ends, and the message runs after it. [target_of] is the message's
+   interrupt target: none (Enter), or the queued message itself, as the
+   dashboard's Steer sends it. *)
+let message_that_interrupts_nothing_keeps_alternation name target_of =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let order = ref [] in
+  let started = Eio.Stream.create 4 and release = Eio.Stream.create 4 in
+  let owner = start_alternation_owner ~sw ~order ~started ~release name in
+  submit_message owner "kmsg-running";
+  check string "the first message takes the free slot" "kmsg-running"
+    (next_started ~clock started);
+  let reached, resolve_reached = Eio.Promise.create () in
+  let autonomous = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Stream.add
+      autonomous
+      (Owner.run_autonomous_turn owner ~input:(input_waiting_after resolve_reached) (fun () ->
+         order := "autonomous" :: !order)));
+  within ~clock "the autonomous offer reaching the Owner" (fun () -> Eio.Promise.await reached);
+  let queued = operation_id "kmsg-queued" in
+  let _, receipt =
+    owner_ok
+      (Owner.submit_interactive_operation
+         owner
+         ~operation_id:queued
+         ~source:operation_source
+         ~input:(operation_input "kmsg-queued")
+         ~intent:{ control_token = Owner.chat_control_token owner; target = target_of queued })
+  in
+  check bool "the message is applied without interrupting" true
+    (receipt.outcome = Owner.Applied && not receipt.signalled);
+  Eio.Stream.add release ();
+  expect_autonomous_ran
+    "the parked autonomous turn"
+    (within ~clock "the parked autonomous turn" (fun () -> Eio.Stream.take autonomous));
+  check string "the message runs after the parked turn" "kmsg-queued"
+    (next_started ~clock started);
+  Eio.Stream.add release ();
+  ignore (await_terminal owner queued 1_000);
+  check (list string) "the lines keep alternating"
+    [ "chat:kmsg-running"; "autonomous"; "chat:kmsg-queued" ]
+    (List.rev !order)
+;;
+
+let test_message_without_target_keeps_alternation () =
+  message_that_interrupts_nothing_keeps_alternation "slot-enter" (fun _ -> None)
+;;
+
+let test_message_naming_itself_keeps_alternation () =
+  message_that_interrupts_nothing_keeps_alternation "slot-self-steer" (fun queued ->
+    Some (Owner.Direct_operation queued))
+;;
+
 (* A waiting user message must keep its place when the keepalive observes
    the same busy chat repeatedly with nothing of its own waiting. The live
    failure recorded four such observations, then gave the released slot to
@@ -8278,6 +8335,14 @@ let () =
             "interrupting message gives chat the next turn"
             `Quick
             test_interrupting_message_gives_chat_the_next_turn
+        ; test_case
+            "message without a target keeps alternation"
+            `Quick
+            test_message_without_target_keeps_alternation
+        ; test_case
+            "message naming itself keeps alternation"
+            `Quick
+            test_message_naming_itself_keeps_alternation
         ; test_case
             "operation lifecycle is durable and projected"
             `Quick

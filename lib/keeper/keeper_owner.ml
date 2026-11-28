@@ -109,8 +109,9 @@ type slot_line =
 
 (* Who a free slot goes to when both lines have a turn to start. An operator
    who runs a message next -- run-next, or a message that interrupts the
-   running turn -- chooses the chat line for the next turn. Otherwise the
-   lines alternate. The choice lasts until the next chat turn starts. *)
+   running turn -- chooses the chat line for the next turn. The chat line
+   claims in its own queue order, which only run-next changes. Otherwise the
+   lines alternate. The choice lasts until the next chat child starts. *)
 type contended_slot =
   | Lines_alternate
   | Operator_chose_chat
@@ -3098,11 +3099,14 @@ let start_impl
              let outcome = if existing then Replayed else if not current then Stale_control else if not permitted then Paused else Applied in
              let signalled, interrupt_error = if outcome <> Applied then false, None
                else signal_exact intent.target in
-             (* A message that interrupts the running turn is the operator
-                running it next; one without a target only joins the queue. *)
-             (match outcome, intent.target with
-              | Applied, Some _ -> contended_slot := Operator_chose_chat
-              | Applied, None | (Stale_control | Paused | Replayed), (Some _ | None) -> ());
+             (* A message that interrupted the running turn is the operator
+                ending that turn for chat. One that interrupted nothing -- no
+                target, or a target that is not the running turn, as the
+                dashboard's Steer names its own queued message -- only joins
+                the queue, which keeps its order. *)
+             (match outcome, signalled with
+              | Applied, true -> contended_slot := Operator_chose_chat
+              | Applied, false | (Stale_control | Paused | Replayed), (true | false) -> ());
              let receipt = {outcome; chat_control_token = chat_control_token t; signalled; resumed = false; interrupt_error} in
              Eio.Promise.resolve resolve (Ok (acceptance, receipt));
              start_next_turn state shutdown_operation_id;

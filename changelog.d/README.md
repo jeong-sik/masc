@@ -48,7 +48,10 @@ file, so merging one does not make the other conflict.
   squash-merged just before the version cut, as long as it brought a fragment;
   neither check sees one that merged in that window without a fragment. The tag
   already exists when this fails: re-fold on top of the main tip and move the
-  unpublished tag to the new merge commit.
+  unpublished tag to the new merge commit. If the release will not be re-cut,
+  the failure ends with the next version instead: fold the leftover fragments
+  in the next version's release pull request (or land a dedicated folding pull
+  request before it); `release-coverage` passes from that release on.
 
 
 ## Fragment exemptions

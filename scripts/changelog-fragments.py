@@ -698,7 +698,11 @@ def _refold_guidance(version: str) -> str:
         f"force-push and merge it, then move the tag to the new merge commit. A "
         f"pull request listed with no fragment needs one before the bump; the "
         f"bump removes a `### Exempt` file, so restore it afterwards. Move the "
-        f"tag only while v{version} is unpublished."
+        f"tag only while v{version} is unpublished. If v{version} will not be "
+        f"re-released, the failure ends with the next version instead: fold "
+        f"the leftover fragments in the next version's release pull request "
+        f"(or land a dedicated folding pull request before it), and "
+        f"release-coverage passes from that release on."
     )
 
 

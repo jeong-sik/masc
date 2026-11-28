@@ -24,7 +24,7 @@ PR 이 낡지 않으니 main 을 세울 일이 없다. 릴리즈를 자를 때�
 - D1: 워크플로가 main 의 최신 커밋에서 `scripts/bump-version.sh` 를 돌려, 릴리즈 PR 하나를 열거나 갱신한다.
 - D2: 컷은 릴리즈 PR 을 hold 하고, main tip 으로 rebase·re-bump 한 head 로 검사·승인을 받은 뒤 손으로 병합하는 일이다. 병합 커밋에 태그를 달고 RC 를 돌린다. 태그 커밋은 main 에 있으니 `check_tag_ancestor` 를 그대로 통과한다.
 - D3: 릴리즈 흐름은 `MASC_RELEASE_FREEZE` 를 읽지도 쓰지도 않는다. 이 변수는 운영자의 장애 브레이크로만 남는다.
-- D4: 릴리즈 범위는 언제 병합하느냐와 feature flag 로 정한다. 태그 트리에 접지 않은 조각이 남으면 RC 가 실패하고, 다시 접어 태그를 옮긴다.
+- D4: 릴리즈 범위는 언제 병합하느냐와 feature flag 로 정한다. 태그 트리에 접지 않은 조각이 남으면 RC 가 실패하고, 다시 접어 태그를 옮긴다. 같은 버전을 다시 내지 않기로 하면 다음 버전이 조각을 접을 때 실패가 끝난다(D2).
 
 ## 1. 지금 일어나는 일
 
@@ -107,6 +107,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
   4. 태그를 그 병합 커밋으로 옮기고 RC 를 다시 돌린다. 발행하지 않은 버전의 태그만 옮긴다. 이미 발행했으면 다음 patch 로 간다.
   - re-fold 병합은 `dune-project` 버전을 바꾸지 않으므로 태그 job 은 태그를 옮기지 않는다. 리더가 손으로 옮긴다. 그동안 `release-pr.yml` 이 만든 다음 버전 PR 은 병합하지 않는다.
   - 선례: `v0.83.6`(`faa6484d`)와 `v0.83.8`(`60f56a28`) 태그는 컷 뒤에 병합한 exempt·접기 커밋을 가리킨다.
+- 반복 실패의 끝: re-fold 로 같은 버전을 다시 내지 않으면, 남겨진 조각은 다음 버전 릴리스 PR 에서 접는다(또는 그 전에 전용 접기 PR 을 낸다). 그 시점부터 검사가 통과한다. 그때까지 `release-coverage` 의 실패는 "아직 다음 버전으로 안 접힌 조각이 있다"는 신호다.
 
 ### D3. 릴리즈 흐름에는 동결이 없다
 
@@ -119,7 +120,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
 - 릴리즈에 무엇이 들어가는지는 "언제 릴리즈 PR 을 병합하느냐"로 정한다.
 - 코드는 병합 시점의 main 전체가 들어간다. 노트(`## [X.Y.Z]`)는 릴리즈 PR 의 base 까지만 담는다.
   - hold 뒤에 main 에 들어온 PR 도 병합 직전 rebase 와 re-bump 로 이번 절에 접는다(D2).
-  - 태그 트리의 `changelog.d` 에는 `README.md` 와 형식이 맞는 `### Exempt` 조각만 남을 수 있다. 다른 파일이 남으면 `release-coverage` 가 실패하고 RC 는 실패다. 해소는 D2 의 re-fold 다.
+  - 태그 트리의 `changelog.d` 에는 `README.md` 와 형식이 맞는 `### Exempt` 조각만 남을 수 있다. 다른 파일이 남으면 `release-coverage` 가 실패하고 RC 는 실패다. 해소는 D2 의 re-fold(같은 버전을 다시 내는 길)이고, 다시 내지 않으면 다음 버전이 조각을 접을 때 실패가 끝난다(D2).
   - `release-coverage` 는 버전을 바꾼 커밋 뒤에 병합된 PR 이 `## [X.Y.Z]` 절에 적혔는지도 본다.
   - main ruleset 은 `strict_required_status_checks_policy=false` 라 GitHub 은 낡은 base 의 병합을 막지 않는다. 병합 스크립트의 확인과 `gh pr merge` 사이에 들어온 PR 은 이 확인으로 막지 못하고, RC 가 잡는다.
 - 아직 내보낼 수 없는 기능은 feature flag 나 opt-in 설정 뒤에 둔다. 지금 `docs/guides/RELEASE-FREEZE.md` 에 이미 있는 방침이다.

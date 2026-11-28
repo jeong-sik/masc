@@ -28,7 +28,14 @@ let entry
            so it must not be shown as if it did. *)
         if Config_boot_overrides.is_file_owned env_name
         then Env_config_snapshot_core.Runtime_file (Config_boot_overrides.get_opt env_name)
-        else Env_config_snapshot_core.Raw_environment (getenv env_name))
+        else
+          match getenv env_name with
+          (* A value the process wrote itself (the listener's bound address)
+             is not the shell's, so it is not shown as one. *)
+          | Some value when Config_boot_overrides.written_by_this_process env_name value ->
+            Env_config_snapshot_core.Applied_value
+              { value; source = Env_config_snapshot_core.Default }
+          | raw_env -> Env_config_snapshot_core.Raw_environment raw_env)
   }
 ;;
 

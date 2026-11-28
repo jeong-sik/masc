@@ -933,12 +933,15 @@ let test_compares_a_redirect_with_the_base_url_of_the_file () =
    as an export of the shell. *)
 let test_the_bound_address_is_written_by_the_process () =
   let key = Env_config_core.http_base_url_env_key in
+  let inherited = Sys.getenv_opt key in
   Unix.unsetenv key;
   Config_boot_overrides.reset_for_tests ();
   Fun.protect
     ~finally:(fun () ->
       Config_boot_overrides.reset_for_tests ();
-      Unix.putenv key "")
+      match inherited with
+      | Some value -> Unix.putenv key value
+      | None -> Unix.unsetenv key)
     (fun () ->
       let _http_config = Server_bootstrap_http.make_http_config ~address:loopback ~port:8935 in
       Alcotest.(check (option string))

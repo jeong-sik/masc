@@ -130,6 +130,10 @@ let source name =
   if is_file_owned name then boot_or_default ()
   else
     match Sys.getenv_opt name with
-    | Some value when not (written_by_this_process name value) -> Env
-    | Some _ | None -> boot_or_default ()
+    (* The getter reads the variable before the boot value, so the value in
+       effect is the one the process derived. A boot value, if one appeared
+       after the process wrote the variable, waits for a restart. *)
+    | Some value when written_by_this_process name value -> Default
+    | Some _ -> Env
+    | None -> boot_or_default ()
 ;;

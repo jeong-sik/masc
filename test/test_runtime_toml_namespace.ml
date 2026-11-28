@@ -689,13 +689,44 @@ let test_a_first_base_url_in_the_file_waits_for_a_restart () =
             | Some _ | None -> Alcotest.fail "the overlay has no status")
          | _ -> Alcotest.fail "the overlay is not an object"
        in
+       (* What [masc_config] shows for the variable: the listener's value is
+          not the shell's. *)
+       let snapshot_source () =
+         Env_config_snapshot.all_categories ()
+         |> List.concat_map (fun (_category, entries) ->
+           match entries with
+           | `List entries -> entries
+           | _ -> [])
+         |> List.find_map (function
+           | `Assoc fields ->
+             (match List.assoc_opt "env" fields, List.assoc_opt "source" fields with
+              | Some (`String name), Some (`String source) when String.equal name key ->
+                Some source
+              | _ -> None)
+           | _ -> None)
+       in
        Config_boot_overrides.put_process_env key "http://127.0.0.1:8935";
        Alcotest.(check string)
          "the bound address does not hide the file"
          "pending_restart"
          (status ());
+       Alcotest.(check (option string))
+         "the snapshot does not show the bound address as the shell's"
+         (Some "default")
+         (snapshot_source ());
+       (* The getter still reads the variable first, so a boot value that a
+          later load stored waits for a restart as well. *)
+       Config_boot_overrides.set key "https://masc.example.test";
+       Alcotest.(check string)
+         "a boot value stored after the listener wrote the variable waits"
+         "pending_restart"
+         (status ());
        Unix.putenv key "https://shell.example.test";
-       Alcotest.(check string) "an export of the shell does" "preempted_by_env" (status ()))
+       Alcotest.(check string) "an export of the shell does" "preempted_by_env" (status ());
+       Alcotest.(check (option string))
+         "the snapshot shows an export of the shell as the shell's"
+         (Some "env")
+         (snapshot_source ()))
 ;;
 
 let () =

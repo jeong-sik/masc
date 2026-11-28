@@ -4948,7 +4948,7 @@ supports_native_streaming = false
               | Metrics.Not_measured Metrics.Client_session_holds_input ->
                 fail "fresh native Start unexpectedly claims client-held input"
               | Metrics.Not_measured (Metrics.Input_provenance_unresolved _) ->
-                fail "fresh native fixture has unavailable input provenance");
+                fail "fresh native fixture has unavailable input provenance"));
         (match record.response_observed_model_input with
          | Some observed ->
            check string "response fact retains its own runtime"

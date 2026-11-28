@@ -49,6 +49,11 @@ let exit_source_unreadable = 65
    stops a WAV before it passes the limit; the partial file is already gone. *)
 let exit_audio_too_large = 73
 
+(* The largest WAV the store could keep: one attachment, and no more than the
+   Keeper's whole temporary budget. *)
+let audio_max_bytes () =
+  Int.min (Attachment_store.max_bytes ()) Attachment_store.default_ephemeral_max_bytes
+
 (* alphaTab's diagnostics name each error's line and column; this keeps a
    score with many errors from flooding the Keeper's context. *)
 let stderr_max_bytes = 4096
@@ -151,10 +156,15 @@ let render ~executable ~dir request =
   | exception Sys_error detail -> Error (Render_failed ("score write failed: " ^ detail))
   | () ->
     (* WAV grows with the music, so its limit goes to masc-alphatex, which
-       stops writing at it; the store would refuse a larger file anyway. *)
+       stops writing at it. A WAV alone must fit one attachment and the
+       Keeper's temporary budget, so the limit is the smaller of the two; the
+       store would refuse a larger file anyway. Whether it also fits beside
+       the PNG and MIDI of the same call is checked after rendering. The
+       option goes only with audio, so a score or MIDI render does not depend
+       on a masc-alphatex that knows it. *)
     let audio_limit =
       if List.mem Audio request.outputs then
-        [ "--audio-max-bytes"; string_of_int (Attachment_store.max_bytes ()) ]
+        [ "--audio-max-bytes"; string_of_int (audio_max_bytes ()) ]
       else []
     in
     let argv =

@@ -137,7 +137,10 @@ let test_rendered_files_are_stored () =
    | _source_path :: flags_and_paths ->
      check (list string) "one flag per output, in score, midi, audio order, then the WAV limit"
        [ "--render"; "score.png"; "--export-midi"; "score.mid"; "--audio"; "score.wav"
-       ; "--audio-max-bytes"; string_of_int (Attachment_store.max_bytes ())
+       ; "--audio-max-bytes"
+       ; string_of_int
+           (Int.min (Attachment_store.max_bytes ())
+              Attachment_store.default_ephemeral_max_bytes)
        ]
        (List.mapi (fun index arg -> if index mod 2 = 0 then arg else Filename.basename arg)
           flags_and_paths)
@@ -175,12 +178,17 @@ let test_failures_are_classified () =
    | Some (Tool_result.Runtime_failure, Tool_result.Proven_pre_effect) -> ()
    | Some _ | None -> fail "a crashed render is a Runtime_failure before any effect");
   (* Exit 0 without the MIDI file: nothing to send, so the call fails. *)
-  match
-    failure_of
-      (run_with ~base_path ~fixtures Summary {|{"source":":4 3.6","outputs":["score","midi"]}|})
-  with
-  | Some (Tool_result.Runtime_failure, _) -> ()
-  | Some _ | None -> fail "a missing output file fails the call"
+  (match
+     failure_of
+       (run_with ~base_path ~fixtures Summary {|{"source":":4 3.6","outputs":["score","midi"]}|})
+   with
+   | Some (Tool_result.Runtime_failure, _) -> ()
+   | Some _ | None -> fail "a missing output file fails the call");
+  (* The WAV limit goes only with audio, so a masc-alphatex that predates the
+     option still renders score and MIDI. *)
+  check bool "no WAV limit without audio" false
+    (List.mem "--audio-max-bytes"
+       (String.split_on_char '\n' (read_file (Filename.concat fixtures "argv"))))
 
 (* A sparse file: the size the store would see, without writing the bytes. *)
 let write_sized path ~header bytes =
@@ -239,6 +247,23 @@ let test_files_too_large_to_store_are_refused_before_storing () =
     (contains ~sub:"the audio passes" stopped.raw_output);
   check int "a WAV stopped at its limit: nothing stored" 0 (stored_for_alice ~base_path)
 
+(* A WAV alone must also fit the Keeper's temporary budget, so raising the
+   per-file limit does not let audio grow past what the store would keep. *)
+let test_wav_limit_is_the_smaller_store_limit () =
+  let raised = 2 * Attachment_store.default_ephemeral_max_bytes in
+  Masc_test_deps.with_process_env "MASC_ATTACHMENT_MAX_BYTES" (Some (string_of_int raised))
+  @@ fun () ->
+  with_render_env @@ fun ~base_path ~fixtures ->
+  ignore
+    (run_with ~base_path ~fixtures Audio_too_long {|{"source":":4 3.6","outputs":["audio"]}|}
+     : Masc.Keeper_tool_execution.t);
+  match List.rev (String.split_on_char '\n' (String.trim (read_file (Filename.concat fixtures "argv")))) with
+  | limit :: flag :: _ ->
+    check string "the last option is the WAV limit" "--audio-max-bytes" flag;
+    check string "the limit is the Keeper's temporary budget, not the raised file limit"
+      (string_of_int Attachment_store.default_ephemeral_max_bytes) limit
+  | [] | [ _ ] -> fail "masc-alphatex was given too few arguments"
+
 let test_absent_executable_is_a_missing_dependency () =
   let saved = Sys.getenv_opt "PATH" in
   Unix.putenv "PATH" (Filename.get_temp_dir_name ());
@@ -261,6 +286,8 @@ let () =
         ; test_case "failures are classified" `Quick test_failures_are_classified
         ; test_case "files too large to store" `Quick
             test_files_too_large_to_store_are_refused_before_storing
+        ; test_case "the WAV limit is the smaller store limit" `Quick
+            test_wav_limit_is_the_smaller_store_limit
         ; test_case "absent executable" `Quick test_absent_executable_is_a_missing_dependency
         ] )
     ]

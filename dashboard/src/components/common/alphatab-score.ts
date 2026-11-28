@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { ChatPreviewModal } from '../primitives/chat-preview-modal'
+import { sanitizeHtml } from '../../lib/dompurify'
 
 export type AlphaTabModule = typeof AlphaTabNs
 export type ScoreProfileChoice = 'score-tab' | 'tab' | 'score'
@@ -1063,7 +1064,9 @@ function ScoreSvgSurface({
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    host.innerHTML = chunks.join('')
+    // AlphaTab serializes user score text into SVG; shared scores must not
+    // carry script or event-handler markup into the host page.
+    host.innerHTML = sanitizeHtml(chunks.join(''))
   }, [chunks])
 
   if (renderError) {

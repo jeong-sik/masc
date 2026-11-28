@@ -224,42 +224,160 @@ let find_index pred xs =
   loop 0 xs
 ;;
 
+(* [parse_quoted_key] reads a dotted key whose first segment is a basic
+   string. Every later segment is joined with '.', so ["a".b] reads as the
+   path [a.b] instead of dropping everything after the first segment. *)
 let parse_quoted_key raw =
   let len = String.length raw in
   if len < 2 || not (Char.equal raw.[0] '"') then None
   else (
-    let buf = Buffer.create len in
-    let rec loop index =
-      if index >= len then None
-      else
-        match raw.[index] with
-        | '"' -> Some (Buffer.contents buf)
-        | '\\' when index + 1 < len ->
-          let escaped =
-            match raw.[index + 1] with
-            | '"' -> '"'
-            | '\\' -> '\\'
-            | 'n' -> '\n'
-            | 'r' -> '\r'
-            | 't' -> '\t'
-            | c -> c
-          in
-          Buffer.add_char buf escaped;
-          loop (index + 2)
-        | c ->
-          Buffer.add_char buf c;
-          loop (index + 1)
+    let hex_digit = function
+      | '0' .. '9' as c -> Some (Char.code c - Char.code '0')
+      | 'a' .. 'f' as c -> Some (Char.code c - Char.code 'a' + 10)
+      | 'A' .. 'F' as c -> Some (Char.code c - Char.code 'A' + 10)
+      | _ -> None
     in
-    loop 1)
+    let hex_at index count =
+      let rec loop i acc =
+        if i >= count then Some acc
+        else (
+          match hex_digit raw.[index + i] with
+          | Some d -> loop (i + 1) (acc * 16 + d)
+          | None -> None)
+      in
+      if index + count > len then None else loop 0 0
+    in
+    (* One basic-string segment at [start]; [(_, next)] is the index just
+       past its closing quote. *)
+    let segment start =
+      let buf = Buffer.create (len - start) in
+      let rec loop index =
+        if index >= len then None
+        else (
+          match raw.[index] with
+          | '"' -> Some (Buffer.contents buf, index + 1)
+          | '\\' when index + 1 < len ->
+            let next = index + 2 in
+            (match raw.[index + 1] with
+             | '"' -> Buffer.add_char buf '"'; loop next
+             | '\\' -> Buffer.add_char buf '\\'; loop next
+             | 'n' -> Buffer.add_char buf '\n'; loop next
+             | 'r' -> Buffer.add_char buf '\r'; loop next
+             | 't' -> Buffer.add_char buf '\t'; loop next
+             | 'u' ->
+               (match hex_at next 4 with
+                | Some code ->
+                  (try Buffer.add_utf_8_uchar buf (Uchar.of_int code)
+                   with Invalid_argument _ -> Buffer.add_char buf 'u');
+                  loop (index + 6)
+                | None -> Buffer.add_char buf 'u'; loop next)
+             | 'U' ->
+               (match hex_at next 8 with
+                | Some code ->
+                  (try Buffer.add_utf_8_uchar buf (Uchar.of_int code)
+                   with Invalid_argument _ -> Buffer.add_char buf 'U');
+                  loop (index + 10)
+                | None -> Buffer.add_char buf 'U'; loop next)
+             | c -> Buffer.add_char buf c; loop next)
+          | c -> Buffer.add_char buf c; loop (index + 1))
+      in
+      loop (start + 1)
+    in
+    let is_blank = function ' ' | '\t' -> true | _ -> false in
+    let skip_blank index =
+      let rec loop i = if i < len && is_blank raw.[i] then loop (i + 1) else i in
+      loop index
+    in
+    let rec dotted acc index =
+      match segment index with
+      | None -> None
+      | Some (seg, next) ->
+        let acc = match acc with None -> seg | Some acc -> acc ^ "." ^ seg in
+        let p = skip_blank next in
+        if p >= len then Some acc
+        else if not (Char.equal raw.[p] '.') then Some acc
+        else (
+          let p = skip_blank (p + 1) in
+          if p >= len then Some acc
+          else if Char.equal raw.[p] '"' then dotted (Some acc) p
+          else if Char.equal raw.[p] '\'' then (
+            match String.index_from_opt raw (p + 1) '\'' with
+            | None -> Some acc
+            | Some end_index ->
+              Some (acc ^ "." ^ String.sub raw (p + 1) (end_index - p - 1)))
+          else (
+            let end_index =
+              match String.index_from_opt raw p '.' with
+              | None -> len
+              | Some i -> i
+            in
+            Some (acc ^ "." ^ (String.sub raw p (end_index - p) |> String.trim))))
+    in
+    dotted None 0)
 ;;
 
+(* Literal counterpart of [parse_quoted_key], with the same dotted-path
+   joining for a leading ['a'.b] spelling. *)
 let parse_literal_key raw =
   let len = String.length raw in
   if len < 2 || not (Char.equal raw.[0] '\'') then None
   else (
-    match String.index_from_opt raw 1 '\'' with
-    | None -> None
-    | Some end_index -> Some (String.sub raw 1 (end_index - 1)))
+    let is_blank = function ' ' | '\t' -> true | _ -> false in
+    let skip_blank index =
+      let rec loop i = if i < len && is_blank raw.[i] then loop (i + 1) else i in
+      loop index
+    in
+    let rec dotted acc index =
+      match String.index_from_opt raw (index + 1) '\'' with
+      | None -> None
+      | Some end_index ->
+        let seg = String.sub raw (index + 1) (end_index - index - 1) in
+        let acc = match acc with None -> seg | Some acc -> acc ^ "." ^ seg in
+        let p = skip_blank (end_index + 1) in
+        if p >= len then Some acc
+        else if not (Char.equal raw.[p] '.') then Some acc
+        else (
+          let p = skip_blank (p + 1) in
+          if p >= len then Some acc
+          else if Char.equal raw.[p] '\'' then dotted (Some acc) p
+          else (
+            let end_index =
+              match String.index_from_opt raw p '.' with
+              | None -> len
+              | Some i -> i
+            in
+            Some (acc ^ "." ^ (String.sub raw p (end_index - p) |> String.trim))))
+    in
+    dotted None 0)
+;;
+
+(* The assignment separator is the first [=] outside a quoted key segment:
+   a key like ["a=b"] carries its own [=] and must not end the search. *)
+let find_assignment_eq line =
+  let len = String.length line in
+  let rec loop index =
+    if index >= len then None
+    else (
+      match line.[index] with
+      | '=' -> Some index
+      | '"' ->
+        let rec skip i =
+          if i >= len then i
+          else if Char.equal line.[i] '\\' then skip (i + 2)
+          else if Char.equal line.[i] '"' then i + 1
+          else skip (i + 1)
+        in
+        loop (skip (index + 1))
+      | '\'' ->
+        let rec skip i =
+          if i >= len then i
+          else if Char.equal line.[i] '\'' then i + 1
+          else skip (i + 1)
+        in
+        loop (skip (index + 1))
+      | _ -> loop (index + 1))
+  in
+  loop 0
 ;;
 
 (* [key_of_line line] is the bare key of a [key = value] line, or [None] for
@@ -270,7 +388,7 @@ let key_of_line line =
   if String.equal trimmed "" || Char.equal trimmed.[0] '#'
   then None
   else (
-    match String.index_opt trimmed '=' with
+    match find_assignment_eq trimmed with
     | None -> None
     | Some eq_index ->
       let key_part = String.sub trimmed 0 eq_index |> String.trim in

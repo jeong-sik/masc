@@ -4255,6 +4255,11 @@
  (libraries alcotest masc.masc_process unix))
 
 (test
+ (name test_toml_line_editor_edge)
+ (modules test_toml_line_editor_edge)
+ (libraries alcotest masc.toml_line_editor))
+
+(test
  (name test_exec_shim_observe_drain)
  (modules test_exec_shim_observe_drain)
  (enabled_if (= %{system} linux))

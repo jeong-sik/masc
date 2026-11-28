@@ -20,7 +20,8 @@
     - **Pipes are shell syntax**.  A pipeline is a line, so it is written as
       a [command]; no argv token is parsed or rewritten as shell syntax.
     - **Literal argv**.  [NUL] is the only rejected argument content because it
-      cannot be represented at the process boundary.  Standalone [|], [|&],
+      cannot be represented at the process boundary. The [command] text and
+      [cwd] are refused for the same reason. Standalone [|], [|&],
       redirection-looking tokens, wildcard characters, and repeated argument
       tokens remain caller-authored literal argv.
     - **Cwd is a string for now**.  Path SSOT does not yet expose a
@@ -88,6 +89,10 @@ type validation_error =
       index : int;
       token : string;
     }
+  | Command_contains_nul
+      (** The command text reaches its shell as one argument, so a NUL in it
+          would be cut short there the way one in an argv token would. *)
+  | Cwd_contains_nul
   | Cwd_not_absolute of string
 
 val of_json : Yojson.Safe.t -> (execute_input, string) result

@@ -115,6 +115,29 @@ let cases : case list =
         "NUL in argv token cannot survive process-boundary \
          serialization; typed schema rejects it as an objective boundary error"
     }
+  ; { name = "command_with_nul"
+    ; sample_cmd = "find . -delete"
+    ; typed =
+        { source = Command { shell = "sh"; text = "find . -delete\000" }
+        ; cwd = None
+        ; timeout_sec = None
+        ; intent = Auto
+        ; background = false
+        }
+    ; expect_typed = false
+    ; rationale =
+        "the shell receives the command text as one argument, so a NUL in it \
+         would be cut short at the process boundary the way one in an argv \
+         token is"
+    }
+  ; { name = "cwd_with_nul"
+    ; sample_cmd = "ls"
+    ; typed = mk_argv ~cwd:"/tmp\000/elsewhere" [ "ls" ]
+    ; expect_typed = false
+    ; rationale =
+        "the directory reaches the kernel as a path, so a NUL in cwd would be \
+         cut short at the process boundary too"
+    }
   ; { name = "argv_with_newlines"
     ; sample_cmd = "gh pr create --body '<multiline markdown>'"
     ; typed =

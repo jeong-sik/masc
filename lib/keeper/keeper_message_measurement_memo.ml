@@ -10,13 +10,16 @@ type entry =
   ; mutable last_walk : int
   }
 
-(* [swept_walk] is the newest walk that swept the table for room. *)
+(* [swept_walk] is the newest walk that swept the table for room. A released
+   table keeps nothing: a walk opened before the release still answers, from
+   its own measurer. *)
 type table =
   { lock : Mutex.t
   ; entries : entry Table.t
   ; mutable retained_bytes : int
   ; mutable walks : int
   ; mutable swept_walk : int
+  ; mutable released : bool
   }
 
 type encoder =
@@ -87,30 +90,43 @@ let has_one_encoding
 
 (* --- Tables ----------------------------------------------------------- *)
 
-(* One table per Keeper name and encoder. A Keeper's walks follow each other,
-   but each runs as a CPU-pool job that may land on any domain, and two
-   Keepers walk at the same time, so the registry and every table take a
-   lock. No lock is held across a measurement or an Eio operation. *)
-let tables : (string * int, table) Hashtbl.t = Hashtbl.create 32
+(* One Keeper registration's tables, one per encoder id. The registry entry
+   holds the owner, and every copy the registry makes of the entry holds the
+   same one. A Keeper's walks follow each other, but each runs as a CPU-pool
+   job that may land on any domain, so the owner and every table take a
+   lock. No lock is held across a measurement or an Eio operation, and no
+   lock is taken while another is held.
 
-let tables_lock = Mutex.create ()
+   A released owner keeps nothing from then on. A walk looks its owner up
+   in the registry and then opens; when the release falls between the two,
+   the walk would otherwise fill a table that nothing releases again. *)
+type owner =
+  { owner_lock : Mutex.t
+  ; mutable tables : (int * table) list
+  ; mutable released : bool
+  }
 
-let table_of ~keeper_name encoder =
-  Mutex.protect tables_lock (fun () ->
-    let key = keeper_name, encoder.id in
-    match Hashtbl.find_opt tables key with
-    | Some table -> table
-    | None ->
-      let table =
-        { lock = Mutex.create ()
-        ; entries = Table.create 1024
-        ; retained_bytes = 0
-        ; walks = 0
-        ; swept_walk = 0
-        }
-      in
-      Hashtbl.replace tables key table;
-      table)
+let owner () = { owner_lock = Mutex.create (); tables = []; released = false }
+
+let table_of owner encoder =
+  Mutex.protect owner.owner_lock (fun () ->
+    if owner.released
+    then None
+    else (
+      match List.find_opt (fun (id, _) -> Int.equal id encoder.id) owner.tables with
+      | Some (_, table) -> Some table
+      | None ->
+        let table =
+          { lock = Mutex.create ()
+          ; entries = Table.create 1024
+          ; retained_bytes = 0
+          ; walks = 0
+          ; swept_walk = 0
+          ; released = false
+          }
+        in
+        owner.tables <- (encoder.id, table) :: owner.tables;
+        Some table))
 ;;
 
 (* Entries that neither this walk nor the one before asked for: messages the
@@ -128,29 +144,31 @@ let drop_unasked table ~walk =
 ;;
 
 (* Called with the table locked. Another walk of the same Keeper may have
-   kept the message since this walk looked.
+   kept the message since this walk looked, or the registry may have released
+   the table.
 
    A walk sweeps at most once. An entry only ever gains walks, so after this
    walk's sweep every entry left was asked for by this walk or the one before,
    and a second sweep would scan the whole table to drop nothing. Without the
    guard, a history larger than the bound would scan the table once per
    message the walk could not keep. *)
-let admit table ~max_retained_bytes ~walk message bytes =
-  match Table.find_opt table.entries message with
-  | Some entry -> entry.last_walk <- Int.max entry.last_walk walk
-  | None ->
-    if table.retained_bytes + bytes > max_retained_bytes && table.swept_walk < walk
-    then (
-      table.swept_walk <- walk;
-      drop_unasked table ~walk);
-    if table.retained_bytes + bytes <= max_retained_bytes
-    then (
-      Table.add table.entries message { bytes; key = message; last_walk = walk };
-      table.retained_bytes <- table.retained_bytes + bytes)
+let admit (table : table) ~max_retained_bytes ~walk message bytes =
+  if not table.released
+  then (
+    match Table.find_opt table.entries message with
+    | Some entry -> entry.last_walk <- Int.max entry.last_walk walk
+    | None ->
+      if table.retained_bytes + bytes > max_retained_bytes && table.swept_walk < walk
+      then (
+        table.swept_walk <- walk;
+        drop_unasked table ~walk);
+      if table.retained_bytes + bytes <= max_retained_bytes
+      then (
+        Table.add table.entries message { bytes; key = message; last_walk = walk };
+        table.retained_bytes <- table.retained_bytes + bytes))
 ;;
 
-let measurer ~keeper_name encoder =
-  let table = table_of ~keeper_name encoder in
+let table_measurer table encoder =
   let walk =
     Mutex.protect table.lock (fun () ->
       table.walks <- table.walks + 1;
@@ -181,4 +199,31 @@ let measurer ~keeper_name encoder =
         Mutex.protect table.lock (fun () ->
           admit table ~max_retained_bytes:encoder.max_retained_bytes ~walk message bytes);
       bytes
+;;
+
+(* A walk of no registered Keeper, or of a released owner, keeps nothing,
+   so nothing outlives a registration unowned. *)
+let measurer owner encoder =
+  match Option.bind owner (fun owner -> table_of owner encoder) with
+  | None -> encoder.make_measurer ()
+  | Some table -> table_measurer table encoder
+;;
+
+(* A walk opened before the release holds its table and keeps answering
+   from its own measurer; the emptied table keeps nothing more. *)
+let release owner =
+  let released =
+    Mutex.protect owner.owner_lock (fun () ->
+      owner.released <- true;
+      let tables = owner.tables in
+      owner.tables <- [];
+      tables)
+  in
+  List.iter
+    (fun ((_ : int), table) ->
+       Mutex.protect table.lock (fun () ->
+         table.released <- true;
+         table.retained_bytes <- 0;
+         Table.reset table.entries))
+    released
 ;;

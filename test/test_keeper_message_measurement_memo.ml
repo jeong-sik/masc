@@ -56,17 +56,19 @@ let counting_encoder ~max_retained_bytes =
   Memo.encoder ~max_retained_bytes make, encoded
 ;;
 
-let walk ~keeper_name encoder message = Memo.measurer ~keeper_name encoder message
+(* One walk of the history of the Keeper whose registration holds [owner],
+   asking one message. *)
+let walk owner encoder message = Memo.measurer (Some owner) encoder message
 
 let a_later_walk_answers_without_encoding () =
   let encoder, encoded =
     counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
   in
-  let keeper_name = "memo-later-walk" in
+  let owner = Memo.owner () in
   let expected = history_bytes (tool_message ~id:"a" large_body) in
-  let first = walk ~keeper_name encoder (tool_message ~id:"a" large_body) in
-  let second = walk ~keeper_name encoder (tool_message ~id:"a" large_body) in
-  let third = walk ~keeper_name encoder (tool_message ~id:"a" large_body) in
+  let first = walk owner encoder (tool_message ~id:"a" large_body) in
+  let second = walk owner encoder (tool_message ~id:"a" large_body) in
+  let third = walk owner encoder (tool_message ~id:"a" large_body) in
   Alcotest.(check int) "first walk" expected first;
   Alcotest.(check int) "second walk" expected second;
   Alcotest.(check int) "third walk" expected third;
@@ -77,31 +79,48 @@ let a_different_message_is_measured () =
   let encoder, encoded =
     counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
   in
-  let keeper_name = "memo-different-message" in
+  let owner = Memo.owner () in
   let longer_body = large_body ^ "y" in
-  let first = walk ~keeper_name encoder (tool_message ~id:"b" large_body) in
-  let longer = walk ~keeper_name encoder (tool_message ~id:"b" longer_body) in
+  let first = walk owner encoder (tool_message ~id:"b" large_body) in
+  let longer = walk owner encoder (tool_message ~id:"b" longer_body) in
   Alcotest.(check int) "its own size" (history_bytes (tool_message ~id:"b" longer_body)) longer;
   Alcotest.(check bool) "not the first answer" true (longer <> first);
   Alcotest.(check int) "both encoded" 2 !encoded
 ;;
 
-let keepers_and_encoders_keep_their_own_tables () =
+let registrations_and_encoders_keep_their_own_tables () =
   let encoder, encoded =
     counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
   in
   let other_encoder, other_encoded =
     counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
   in
-  let ask ~keeper_name encoder =
-    ignore (walk ~keeper_name encoder (tool_message ~id:"c" large_body) : int)
+  let owner = Memo.owner () in
+  let other_owner = Memo.owner () in
+  let ask owner encoder =
+    ignore (walk owner encoder (tool_message ~id:"c" large_body) : int)
   in
-  ask ~keeper_name:"memo-own-table-a" encoder;
-  ask ~keeper_name:"memo-own-table-b" encoder;
-  ask ~keeper_name:"memo-own-table-a" other_encoder;
-  ask ~keeper_name:"memo-own-table-a" encoder;
-  Alcotest.(check int) "a Keeper does not answer for another" 2 !encoded;
+  ask owner encoder;
+  ask other_owner encoder;
+  ask owner other_encoder;
+  ask owner encoder;
+  Alcotest.(check int) "a registration does not answer for another" 2 !encoded;
   Alcotest.(check int) "an encoder does not answer for another" 1 !other_encoded
+;;
+
+(* A walk of no registered Keeper measures every message it asks, even one
+   it asked before. *)
+let a_walk_of_no_registration_keeps_nothing () =
+  let message () = tool_message ~id:"n" large_body in
+  let encoder, encoded =
+    counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
+  in
+  let measure = Memo.measurer None encoder in
+  let first = measure (message ()) in
+  ignore (measure (message ()) : int);
+  ignore (Memo.measurer None encoder (message ()) : int);
+  Alcotest.(check int) "its size" (history_bytes (message ())) first;
+  Alcotest.(check int) "measured every time" 3 !encoded
 ;;
 
 (* --- Keys ------------------------------------------------------------- *)
@@ -112,20 +131,20 @@ let a_zero_float_is_measured_every_walk () =
   let encoder, encoded =
     counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
   in
-  let keeper_name = "memo-zero-float" in
+  let owner = Memo.owner () in
   let negative () = tool_use (`Assoc [ "offset", `Float (-0.0) ]) in
   let positive () = tool_use (`Assoc [ "offset", `Float 0.0 ]) in
   Alcotest.(check int) "they encode one byte apart" 1
     (history_bytes (negative ()) - history_bytes (positive ()));
-  let first = walk ~keeper_name encoder (negative ()) in
-  let second = walk ~keeper_name encoder (positive ()) in
+  let first = walk owner encoder (negative ()) in
+  let second = walk owner encoder (positive ()) in
   Alcotest.(check int) "-0.0 answers its own size" (history_bytes (negative ())) first;
   Alcotest.(check int) "0.0 answers its own size" (history_bytes (positive ())) second;
-  ignore (walk ~keeper_name encoder (positive ()) : int);
+  ignore (walk owner encoder (positive ()) : int);
   Alcotest.(check int) "neither is kept" 3 !encoded;
   let ratio () = tool_use (`Assoc [ "ratio", `Float 2.5 ]) in
-  ignore (walk ~keeper_name encoder (ratio ()) : int);
-  ignore (walk ~keeper_name encoder (ratio ()) : int);
+  ignore (walk owner encoder (ratio ()) : int);
+  ignore (walk owner encoder (ratio ()) : int);
   Alcotest.(check int) "another float is kept" 4 !encoded
 ;;
 
@@ -157,9 +176,9 @@ let a_zero_in_any_payload_is_measured_every_walk () =
        let encoder, encoded =
          counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
        in
-       let keeper_name = "memo-zero-in-" ^ label in
-       ignore (walk ~keeper_name encoder (message ()) : int);
-       ignore (walk ~keeper_name encoder (message ()) : int);
+       let owner = Memo.owner () in
+       ignore (walk owner encoder (message ()) : int);
+       ignore (walk owner encoder (message ()) : int);
        Alcotest.(check int) label 2 !encoded)
     [ "a tool use input", (fun () -> tool_use zero)
     ; "a result's JSON", (fun () -> holding [ result ~json:zero () ])
@@ -184,10 +203,10 @@ let a_nan_float_is_measured_every_walk () =
          incr encoded;
          1)
   in
-  let keeper_name = "memo-nan-float" in
+  let owner = Memo.owner () in
   let message () = tool_use (`List [ `Float Float.nan ]) in
-  ignore (walk ~keeper_name encoder (message ()) : int);
-  ignore (walk ~keeper_name encoder (message ()) : int);
+  ignore (walk owner encoder (message ()) : int);
+  ignore (walk owner encoder (message ()) : int);
   Alcotest.(check int) "measured each walk" 2 !encoded
 ;;
 
@@ -197,9 +216,9 @@ let a_message_past_the_bound_is_measured_every_walk () =
   let message () = tool_message ~id:"d" large_body in
   let bytes = history_bytes (message ()) in
   let encoder, encoded = counting_encoder ~max_retained_bytes:(bytes - 1) in
-  let keeper_name = "memo-past-the-bound" in
-  let first = walk ~keeper_name encoder (message ()) in
-  let second = walk ~keeper_name encoder (message ()) in
+  let owner = Memo.owner () in
+  let first = walk owner encoder (message ()) in
+  let second = walk owner encoder (message ()) in
   Alcotest.(check int) "first answer" bytes first;
   Alcotest.(check int) "second answer" bytes second;
   Alcotest.(check int) "not kept" 2 !encoded
@@ -214,7 +233,8 @@ let an_entry_two_walks_skipped_makes_room () =
   let bytes = history_bytes (first_message ()) in
   Alcotest.(check int) "same size" bytes (history_bytes (second_message ()));
   let encoder, encoded = counting_encoder ~max_retained_bytes:bytes in
-  let ask message = ignore (walk ~keeper_name:"memo-room" encoder message : int) in
+  let owner = Memo.owner () in
+  let ask message = ignore (walk owner encoder message : int) in
   ask (first_message ());
   ask (second_message ());
   Alcotest.(check int) "the walk before still holds the table" 2 !encoded;
@@ -232,16 +252,70 @@ let one_walk_past_the_bound_answers_every_message () =
   let message index = tool_message ~id:(Printf.sprintf "f%d" index) large_body in
   let indices = [ 0; 1; 2; 3 ] in
   let encoder, encoded = counting_encoder ~max_retained_bytes:(history_bytes (message 0)) in
-  let keeper_name = "memo-one-walk" in
-  let measure = Memo.measurer ~keeper_name encoder in
+  let owner = Memo.owner () in
+  let measure = Memo.measurer (Some owner) encoder in
   let answers = List.map (fun index -> measure (message index)) indices in
   Alcotest.(check (list int))
     "every size"
     (List.map (fun index -> history_bytes (message index)) indices)
     answers;
   Alcotest.(check int) "each encoded" (List.length indices) !encoded;
-  ignore (walk ~keeper_name encoder (message 0) : int);
+  ignore (walk owner encoder (message 0) : int);
   Alcotest.(check int) "the first one was kept" (List.length indices) !encoded
+;;
+
+(* Two walks of one owner overlap: the earlier one asks after the later one
+   opened. The entry stays dated by the later walk, so the next walk's sweep
+   keeps it. *)
+let an_earlier_walk_does_not_age_an_entry () =
+  let message () = tool_message ~id:"h1" large_body in
+  let other () = tool_message ~id:"h2" large_body in
+  let encoder, encoded = counting_encoder ~max_retained_bytes:(history_bytes (message ())) in
+  let owner = Memo.owner () in
+  let earlier = Memo.measurer (Some owner) encoder in
+  let later = Memo.measurer (Some owner) encoder in
+  ignore (later (message ()) : int);
+  ignore (earlier (message ()) : int);
+  Alcotest.(check int) "the earlier walk hits" 1 !encoded;
+  ignore (walk owner encoder (other ()) : int);
+  ignore (walk owner encoder (message ()) : int);
+  Alcotest.(check int) "kept past the next sweep" 2 !encoded
+;;
+
+(* --- Release ---------------------------------------------------------- *)
+
+let a_released_owner_keeps_nothing () =
+  let message () = tool_message ~id:"r" large_body in
+  let encoder, encoded =
+    counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
+  in
+  let owner = Memo.owner () in
+  ignore (walk owner encoder (message ()) : int);
+  ignore (walk owner encoder (message ()) : int);
+  Alcotest.(check int) "kept before the release" 1 !encoded;
+  Memo.release owner;
+  ignore (walk owner encoder (message ()) : int);
+  ignore (walk owner encoder (message ()) : int);
+  Alcotest.(check int) "measured every walk after it" 3 !encoded;
+  Alcotest.(check int) "it holds no table"
+    (Obj.reachable_words (Obj.repr (Memo.owner ())))
+    (Obj.reachable_words (Obj.repr owner))
+;;
+
+(* The registry may release an owner while one of its walks runs. That walk
+   answers every message and keeps none: its table is emptied. *)
+let a_walk_open_at_release_keeps_nothing () =
+  let message () = tool_message ~id:"j" large_body in
+  let encoder, encoded =
+    counting_encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes
+  in
+  let owner = Memo.owner () in
+  let open_walk = Memo.measurer (Some owner) encoder in
+  ignore (open_walk (message ()) : int);
+  Memo.release owner;
+  Alcotest.(check int) "it still answers" (history_bytes (message ())) (open_walk (message ()));
+  ignore (open_walk (message ()) : int);
+  Alcotest.(check int) "and keeps nothing" 3 !encoded
 ;;
 
 let () =
@@ -251,8 +325,10 @@ let () =
             a_later_walk_answers_without_encoding
         ; Alcotest.test_case "a different message is measured" `Quick
             a_different_message_is_measured
-        ; Alcotest.test_case "Keepers and encoders keep their own tables" `Quick
-            keepers_and_encoders_keep_their_own_tables
+        ; Alcotest.test_case "registrations and encoders keep their own tables" `Quick
+            registrations_and_encoders_keep_their_own_tables
+        ; Alcotest.test_case "a walk of no registration keeps nothing" `Quick
+            a_walk_of_no_registration_keeps_nothing
         ] )
     ; ( "keys"
       , [ Alcotest.test_case "a zero float is measured every walk" `Quick
@@ -269,6 +345,14 @@ let () =
             an_entry_two_walks_skipped_makes_room
         ; Alcotest.test_case "one walk past the bound answers every message" `Quick
             one_walk_past_the_bound_answers_every_message
+        ; Alcotest.test_case "an earlier walk does not age an entry" `Quick
+            an_earlier_walk_does_not_age_an_entry
+        ] )
+    ; ( "release"
+      , [ Alcotest.test_case "a released owner keeps nothing" `Quick
+            a_released_owner_keeps_nothing
+        ; Alcotest.test_case "a walk open at release keeps nothing" `Quick
+            a_walk_open_at_release_keeps_nothing
         ] )
     ]
 ;;

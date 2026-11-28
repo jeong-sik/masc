@@ -136,7 +136,9 @@ type restore_entry_result =
 
 (** Restore a transaction's original registry snapshot only when the key is
     still absent and [token] owns the reservation. A newer lane is returned
-    untouched as [Entry_restore_occupied]. *)
+    untouched as [Entry_restore_occupied]. The restored entry gets a new
+    sizes owner ([message_sizes]): the snapshot's owner was released when the
+    entry left the registry. *)
 val restore_entry_if_absent_for_lifecycle :
   Keeper_lifecycle_reservation.token ->
   registry_entry ->
@@ -144,6 +146,12 @@ val restore_entry_if_absent_for_lifecycle :
 
 (** Look up a keeper by name. *)
 val get : base_path:string -> string -> registry_entry option
+
+(** The sizes owner of a registered keeper
+    ({!Keeper_message_measurement_memo.owner}). [None] when no entry is
+    registered under [name], or [base_path] names no workspace. *)
+val message_sizes :
+  base_path:string -> string -> Keeper_message_measurement_memo.owner option
 
 (** Return all registered keepers. *)
 val all : ?base_path:string -> unit -> registry_entry list

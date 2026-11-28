@@ -72,13 +72,17 @@ let source ?(seed=Some raw_seed)
 let projection ?(history_prefix=[]) ?tools source base_path =
   let tools = match tools with None -> [reader base_path] | Some tools -> tools in
   Option.bind source (fun source -> Host.argument_projection source ~tools ~history_prefix)
+(* An empty base path names no workspace, so these projections find no
+   registry entry and measure every message. *)
+let unregistered_base_path = ""
 let project ?argument_projection ?(capacity_bytes=max_int) ?carried_front_seed
     ?(librarian_front=progress) ?on_carried_front ?on_model_input_window_observation messages =
   Host.start_range_projection ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "official-arguments" }) ?argument_projection
     ~capacity_bytes ~unbounded_capacity_bytes:max_int ~reserved_bytes:0
     ?carried_front_seed ~librarian_front
     ?on_carried_front ?on_model_input_window_observation
-    ~turn_start ~keeper_name:"official-arguments" ~runtime_id:"official.sample"
+    ~turn_start ~base_path:unregistered_base_path ~keeper_name:"official-arguments"
+    ~runtime_id:"official.sample"
     ~finish:Result.ok messages
   |> Result.map_error Agent_core.Error.to_string |> require
 let inputs messages = List.concat_map (fun (message : T.message) ->
@@ -287,7 +291,8 @@ let test_finished_turn_results_leave_as_markers_from_the_floor () = with_base @@
       ?argument_projection
       ~capacity_bytes:max_int ~unbounded_capacity_bytes:max_int ~reserved_bytes:0
       ~librarian_front:progress
-      ~turn_start ~keeper_name:"official-results" ~runtime_id:"official.sample"
+      ~turn_start ~base_path:unregistered_base_path ~keeper_name:"official-results"
+      ~runtime_id:"official.sample"
       ~finish:Result.ok history
     |> Result.map_error Agent_core.Error.to_string |> require in
   let sent = project_with None in
@@ -357,7 +362,8 @@ let test_completion_review_preserves_the_full_evidence_without_history_reads () 
         ~librarian_front:summarized
         ~on_model_input_window_observation:(fun _ -> incr windows)
         ~on_carried_front:(fun _ ~transmitted_bytes:_ ~sends_from:_ -> incr carried_fronts)
-        ~turn_start:boundary ~keeper_name:"completion-evidence-fixture"
+        ~turn_start:boundary ~base_path:unregistered_base_path
+        ~keeper_name:"completion-evidence-fixture"
         ~runtime_id:"official.sample" ~finish:Result.ok evidence
       |> Result.map_error Agent_core.Error.to_string |> require
     in

@@ -334,6 +334,13 @@ type registry_entry = {
   current_turn_switch : Eio.Switch.t option Atomic.t;
       (** Live turn-scoped switch exposed for operator interrupt.
           [Some sw] while a turn is running; [None] otherwise. *)
+  message_sizes : Keeper_message_measurement_memo.owner;
+      (** The sizes this Keeper's walks measured of its history, one table
+          per encoder (RFC finished-turn-result-plans-are-computed-once D1).
+          Every update of the entry keeps the same owner. The registry
+          releases it when the entry leaves the registry, and when another
+          registration replaces the entry. A restored entry gets a new
+          owner. *)
   board_cursor_ts : float;
   board_cursor_post_id : string option;
   tool_usage : Keeper_types.tool_call_entry StringMap.t;

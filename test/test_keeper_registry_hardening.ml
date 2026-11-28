@@ -1136,6 +1136,123 @@ let test_tool_dispatch_preserves_exact_meta_after_replacement () =
               (Atomic.get provider_reads)))
 ;;
 
+(* --- Sizes owner (RFC finished-turn-result-plans-are-computed-once D1) -- *)
+
+module Memo = Masc.Keeper_message_measurement_memo
+
+(* A message built afresh for every walk, as a run that decoded its
+   checkpoint again asks it. *)
+let sized_message () : Agent_core.Types.message =
+  { origin = Llm_provider.Types.Conversation
+  ; role = Agent_core.Types.User
+  ; content = [ Agent_core.Types.Text (Bytes.to_string (Bytes.of_string "finished")) ]
+  ; name = None
+  ; tool_call_id = None
+  ; metadata = []
+  }
+;;
+
+(* The history encoder, counting the messages it really encodes. *)
+let counting_sizes_encoder () =
+  let encoded = ref 0 in
+  let encoder =
+    Memo.encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes (fun () ->
+      let measure = Masc.Keeper_context_core.message_measurer () in
+      fun message ->
+        incr encoded;
+        measure message)
+  in
+  encoder, encoded
+;;
+
+let sizes_owner name =
+  match KR.message_sizes ~base_path name with
+  | Some owner -> owner
+  | None -> fail (name ^ " has no sizes owner")
+;;
+
+let walk_sizes owner encoder =
+  ignore (Memo.measurer (Some owner) encoder (sized_message ()) : int)
+;;
+
+let test_unregistration_releases_the_sizes_owner () =
+  KR.For_testing.clear ();
+  ignore (register "alice" : KR.registry_entry);
+  let owner = sizes_owner "alice" in
+  let encoder, encoded = counting_sizes_encoder () in
+  walk_sizes owner encoder;
+  walk_sizes owner encoder;
+  check int "kept while registered" 1 !encoded;
+  KR.For_testing.unregister ~base_path "alice";
+  check bool "no owner once unregistered" true
+    (Option.is_none (KR.message_sizes ~base_path "alice"));
+  walk_sizes owner encoder;
+  walk_sizes owner encoder;
+  check int "the released owner keeps nothing" 3 !encoded
+;;
+
+let test_replacement_releases_the_replaced_sizes_owner () =
+  KR.For_testing.clear ();
+  ignore (register "alice" : KR.registry_entry);
+  let replaced = sizes_owner "alice" in
+  let encoder, encoded = counting_sizes_encoder () in
+  walk_sizes replaced encoder;
+  ignore (register "alice" : KR.registry_entry);
+  let current = sizes_owner "alice" in
+  check bool "the new registration has its own owner" true (current != replaced);
+  walk_sizes replaced encoder;
+  check int "the replaced owner keeps nothing" 2 !encoded;
+  walk_sizes current encoder;
+  walk_sizes current encoder;
+  check int "the new owner keeps what it measured" 3 !encoded
+;;
+
+let test_update_keeps_the_sizes_owner () =
+  KR.For_testing.clear ();
+  ignore (register "alice" : KR.registry_entry);
+  let owner = sizes_owner "alice" in
+  let encoder, encoded = counting_sizes_encoder () in
+  walk_sizes owner encoder;
+  (match
+     KR.update_entry ~base_path "alice" (fun entry ->
+       { entry with last_failure_reason = Some (KR.Exception "updated") })
+   with
+   | Ok () -> ()
+   | Error error -> fail (health_to_string error));
+  check bool "the update keeps the owner" true (sizes_owner "alice" == owner);
+  walk_sizes owner encoder;
+  check int "and what it kept" 1 !encoded
+;;
+
+let test_restore_gives_a_new_sizes_owner () =
+  KR.For_testing.clear ();
+  let entry = register "alice" in
+  let removed = sizes_owner "alice" in
+  (match KR.unregister_exact entry with
+   | KR.Exact_unregistered -> ()
+   | _ -> fail "the registration could not be removed");
+  let token =
+    match
+      Reservation.acquire ~base_path ~keeper_name:"alice"
+        ~purpose:Reservation.Keepalive_launch
+    with
+    | Ok token -> token
+    | Error _ -> fail "could not acquire lifecycle reservation"
+  in
+  Fun.protect
+    ~finally:(fun () -> ignore (Reservation.release token : Reservation.release_outcome))
+    (fun () ->
+      match KR.restore_entry_if_absent_for_lifecycle token entry with
+      | KR.Entry_restored -> ()
+      | _ -> fail "the entry could not be restored");
+  let restored = sizes_owner "alice" in
+  check bool "the restored entry has a new owner" true (restored != removed);
+  let encoder, encoded = counting_sizes_encoder () in
+  walk_sizes restored encoder;
+  walk_sizes restored encoder;
+  check int "and keeps what it measured" 1 !encoded
+;;
+
 let () =
   run
     "keeper_registry_hardening"
@@ -1241,6 +1358,15 @@ let () =
     ; ( "tool_dispatch_exact_resources"
       , [ test_case "preserves exact meta after healthy entry replacement" `Quick
             test_tool_dispatch_preserves_exact_meta_after_replacement
+        ] )
+    ; ( "message_sizes"
+      , [ test_case "unregistration releases the owner" `Quick
+            test_unregistration_releases_the_sizes_owner
+        ; test_case "replacement releases the replaced owner" `Quick
+            test_replacement_releases_the_replaced_sizes_owner
+        ; test_case "an update keeps the owner" `Quick test_update_keeps_the_sizes_owner
+        ; test_case "a restored entry gets a new owner" `Quick
+            test_restore_gives_a_new_sizes_owner
         ] )
     ]
 ;;

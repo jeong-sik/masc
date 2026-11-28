@@ -1772,6 +1772,10 @@ let plain_user_message text : Agent_core.Types.message =
   }
 ;;
 
+(* An empty base path names no workspace, so these projections find no
+   registry entry and measure every message. *)
+let unregistered_base_path = ""
+
 (* The Start range the lane composes, finished by the source projection, as
    [Keeper_antigravity_runtime] runs them. Capacity is unbounded so a test
    sees only where the range starts. *)
@@ -1789,6 +1793,7 @@ let carried_projection ?on_model_input_window_observation ?carried_front_seed ?l
     ?librarian_front
     ?on_carried_front
     ~turn_start
+    ~base_path:unregistered_base_path
     ~keeper_name:"alpha"
     ~runtime_id:"antigravity_subscription.gemini"
     ~finish:(Keeper_official_client_host.project_source source)
@@ -2595,6 +2600,7 @@ let test_projection_refusal_emits_no_carried_observations () =
         ~on_carried_front:(fun _ ~transmitted_bytes:_ ~sends_from:_ -> incr fronts)
         ~librarian_front:F.librarian_front
         ~turn_start:(F.boundary F.seed)
+        ~base_path:unregistered_base_path
         ~keeper_name:"refusal-fixture" ~runtime_id:"antigravity.gemini"
         ~finish:(fun messages -> incr finished; finish messages)
         F.history

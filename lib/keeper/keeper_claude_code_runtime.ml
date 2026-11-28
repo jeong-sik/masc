@@ -167,6 +167,7 @@ let model_input_projection_for_capacity ~input_source
     ?librarian_front
     ?on_carried_front
     ~turn_start
+    ~base_path
     ~keeper_name
     ~runtime_id
     source_projection
@@ -241,6 +242,7 @@ let model_input_projection_for_capacity ~input_source
       ?librarian_front
       ?on_carried_front
       ~turn_start
+      ~base_path
       ~keeper_name
       ~runtime_id
       ~finish
@@ -862,6 +864,11 @@ let completed_turn_response ~latency_ms ~turn_id ~model ~text ~turn_total
 ;;
 
 module For_testing = struct
+  (* An empty base path names no workspace, so these projections find no
+     registry entry and measure every message
+     ([Keeper_registry.message_sizes]). *)
+  let unregistered_base_path = ""
+
   let claude_error_to_core_error_for_account ~account error =
     claude_error_to_core_error ~account error
   let claude_error_to_core_error error = claude_error_to_core_error error
@@ -902,6 +909,7 @@ module For_testing = struct
       ?librarian_front
       ?on_carried_front
       ~turn_start
+      ~base_path:unregistered_base_path
       ~keeper_name
       ~runtime_id
       None
@@ -922,6 +930,7 @@ module For_testing = struct
         ~observed_next_shrink_capacity_bytes
         ~observed_floor_capacity_bytes
         ~turn_start
+        ~base_path:unregistered_base_path
         ~keeper_name
         ~runtime_id
         None
@@ -2222,6 +2231,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
                    ?librarian_front
                    ?on_carried_front:(observed on_carried_front)
                    ~turn_start
+                   ~base_path
                    ~keeper_name
                    ~runtime_id
                    model_input_projection))

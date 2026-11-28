@@ -168,7 +168,11 @@ let test_actual_deferred_worker_lifecycle () =
       |> Result.map_error Lane_addon_manifest.error_to_string |> get in
     let directory = R.configuration_directory config in
     let source = Filename.concat directory "actual-deferred.toml" in
+    (* The package is the repository's, outside this test workspace, so the
+       declaration carries the operator's line (RFC
+       lane-declaration-operator-authority 6.3). *)
     let declaration enabled = Printf.sprintf {|id = "actual-deferred"
+operator_authority = true
 enabled = %b
 run_id = "actual-deferred"
 manifest_path = %S

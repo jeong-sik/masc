@@ -14,6 +14,17 @@ let service_name = "masc.workspace.v1.MascWorkspace"
 (** Current timestamp in milliseconds. *)
 let now_ms () = Int64.of_float (Unix.gettimeofday () *. 1000.0)
 
+(** Epoch milliseconds for a stored RFC3339 agent timestamp. 0 is the wire
+    "unset" sentinel: an unparsable stored string is reported as unset and
+    logged, never dressed up as now. *)
+let ms_of_iso value =
+  match Time_codec.parse_rfc3339_opt value with
+  | Some seconds -> Int64.of_float (seconds *. 1000.0)
+  | None ->
+    Log.Transport.warn "gRPC GetStatus: unparsable agent timestamp %S" value;
+    0L
+;;
+
 (** Per-subscriber outbound buffer drop threshold.
 
     Reads [MASC_GRPC_STREAM_MAX_BUFFER] on each call so tests and
@@ -156,15 +167,18 @@ let handle_get_status (workspace_config : Workspace_utils_backend_setup.config) 
       ({ T.name = agent.name
        ; status = Masc_domain.agent_status_to_string agent.status
        ; capabilities = agent.capabilities
-       ; last_heartbeat_ms = now_ms ()
-       ; session_bound_at_ms = now_ms ()
+       ; last_heartbeat_ms = ms_of_iso agent.last_seen
+       ; session_bound_at_ms = ms_of_iso agent.session_bound_at
        ; current_task_id = Option.value ~default:"" agent.current_task
        }
        : T.agent_info))
   in
   let tasks = Workspace.get_tasks_safe workspace_config |> List.map task_info_of_task in
+  let message_count =
+    List.length (Workspace.get_all_messages_raw workspace_config ~since_seq:0)
+  in
   T.StatusResponse.(
-    to_bytes { agents; tasks; message_count = 0; workspace_path = workspace_config.base_path })
+    to_bytes { agents; tasks; message_count; workspace_path = workspace_config.base_path })
 ;;
 
 (** ToolCall handler: dispatch an MCP tool call via gRPC. *)

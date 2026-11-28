@@ -457,7 +457,22 @@ let test_get_status_projects_backlog_tasks () =
       Alcotest.(check string) "task title" "Fix stale projection" task.T.title;
       Alcotest.(check string) "task status" "claimed" task.T.status;
       Alcotest.(check string) "task assignee" stored.name task.T.assigned_to;
-      Alcotest.(check int) "task priority" 1 task.T.priority
+      Alcotest.(check int) "task priority" 1 task.T.priority;
+      (* Session/bind times come from the stored agent record, not from the
+         read instant. *)
+      let ms_of_iso value =
+        match Time_codec.parse_rfc3339_opt value with
+        | Some seconds -> Int64.of_float (seconds *. 1000.0)
+        | None -> 0L
+      in
+      Alcotest.(check int64)
+        "session bound projects the stored bind time"
+        (ms_of_iso stored.session_bound_at)
+        agent.T.session_bound_at_ms;
+      Alcotest.(check int)
+        "message count reaches the workspace"
+        (List.length (Masc.Workspace.get_all_messages_raw workspace_config ~since_seq:0))
+        resp.message_count
     | _ -> Alcotest.fail "GetStatus unary handler missing")
 ;;
 

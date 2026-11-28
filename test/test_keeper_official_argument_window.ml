@@ -76,12 +76,13 @@ let projection ?(history_prefix=[]) ?tools source base_path =
    registry entry and measure every message. *)
 let unregistered_base_path = ""
 let project ?argument_projection ?(capacity_bytes=max_int) ?carried_front_seed
-    ?(librarian_front=progress) ?on_carried_front ?on_model_input_window_observation messages =
+    ?(librarian_front=progress) ?on_carried_front ?on_model_input_window_observation
+    ?(base_path=unregistered_base_path) messages =
   Host.start_range_projection ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "official-arguments" }) ?argument_projection
     ~capacity_bytes ~unbounded_capacity_bytes:max_int ~reserved_bytes:0
     ?carried_front_seed ~librarian_front
     ?on_carried_front ?on_model_input_window_observation
-    ~turn_start ~base_path:unregistered_base_path ~keeper_name:"official-arguments"
+    ~turn_start ~base_path ~keeper_name:"official-arguments"
     ~runtime_id:"official.sample"
     ~finish:Result.ok messages
   |> Result.map_error Agent_core.Error.to_string |> require
@@ -380,6 +381,41 @@ let test_completion_review_preserves_the_full_evidence_without_history_reads () 
     ; Keeper_carried_front.Turn_boundary_unknown { reason = "no Keeper boundary owns completion evidence" }
     ]
 
+(* A Start projection of a registered Keeper measures through that Keeper's
+   registry entry ([Keeper_registry.message_sizes]), so the entry's sizes
+   owner holds what the projection measured. *)
+let test_a_registered_keeper_keeps_its_start_measurements () = with_base @@ fun base ->
+  let keeper_name = "official-arguments" in
+  Keeper_registry.For_testing.clear ();
+  Fun.protect ~finally:Keeper_registry.For_testing.clear @@ fun () ->
+  let meta =
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc
+        [ ("name", `String keeper_name)
+        ; ("trace_id", `String ("trace-" ^ keeper_name))
+        ; ("activation_mode", `String "manual")
+        ])
+    |> require
+  in
+  let (_ : Keeper_registry.registry_entry) =
+    Keeper_registry.For_testing.register ~base_path:base keeper_name meta
+  in
+  let owner =
+    match Keeper_registry.message_sizes ~base_path:base keeper_name with
+    | Some owner -> owner
+    | None -> fail "the registered Keeper has no sizes owner"
+  in
+  let held () = Obj.reachable_words (Obj.repr owner) in
+  let empty = held () in
+  (* With unbounded capacity and no argument plan, the projection measures
+     only what it sends, when it reports the carried front. *)
+  let (_ : T.message list) =
+    project ~base_path:base ~on_carried_front:(fun _ ~transmitted_bytes:_ ~sends_from:_ -> ())
+      raw_history
+  in
+  check bool "the Keeper's sizes owner holds the measurements" true (held () > empty);
+  Keeper_registry.For_testing.unregister ~base_path:base keeper_name
+
 let () = Alcotest.run "official argument window"
   ["source and transport",
     [test_case "completion evidence bypasses history projection" `Quick test_completion_review_preserves_the_full_evidence_without_history_reads;
@@ -390,4 +426,5 @@ let () = Alcotest.run "official argument window"
      test_case "storage failure and capacity" `Quick test_storage_failure_restores_raw_and_recuts_to_actual_capacity;
      test_case "storage failure repeats summary choice" `Quick test_failed_materialization_repeats_summary_choice_without_displacing_atoms;
      test_case "zero-history floor" `Quick test_zero_history_floor_does_not_write_dropped_slots;
-     test_case "finished-turn results leave as markers" `Quick test_finished_turn_results_leave_as_markers_from_the_floor]]
+     test_case "finished-turn results leave as markers" `Quick test_finished_turn_results_leave_as_markers_from_the_floor;
+     test_case "a registered Keeper keeps its Start measurements" `Quick test_a_registered_keeper_keeps_its_start_measurements]]

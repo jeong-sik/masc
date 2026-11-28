@@ -19,9 +19,10 @@ type budget =
   }
 
 (* [retained_bytes] adds up the [heap_bytes] of its entries. [swept_walk] is
-   the newest walk that swept the table for room. A released table keeps
-   nothing: a walk opened before the release still answers, from its own
-   measurer. *)
+   the newest walk that swept the table for room. [peak_entries] is the most
+   entries the table held, as of its last sweep, since it was last built. A
+   released table keeps nothing: a walk opened before the release still
+   answers, from its own measurer. *)
 type table =
   { lock : Mutex.t
   ; entries : entry Table.t
@@ -29,6 +30,7 @@ type table =
   ; mutable retained_bytes : int
   ; mutable walks : int
   ; mutable swept_walk : int
+  ; mutable peak_entries : int
   ; mutable released : bool
   }
 
@@ -68,11 +70,15 @@ let encoder ~budget ~max_retained_bytes make_measurer =
 (* --- What an entry holds --------------------------------------------- *)
 
 (* The blocks an entry adds to its key: the entry record (four fields), the
-   bucket cell [Hashtbl] links it with (key, data, next) and one slot of the
-   bucket array. [Hashtbl] doubles the array once it holds more than two
-   entries per slot, and a sweep rebuilds it ([drop_unasked]), so past its
-   first [table_initial_slots] a table has at most one slot per entry. *)
-let entry_overhead_words = Heap.block_words 4 + Heap.block_words 3 + 1
+   bucket cell [Hashtbl] links it with (key, data, next) and two slots of
+   the bucket array. [Hashtbl] doubles the array once it holds more than two
+   entries per slot and never shrinks it, so the array has fewer slots than
+   the most entries the table held since it was last built. A sweep builds
+   the table again once fewer than half that many are left
+   ([drop_unasked]), so past its first [table_initial_slots] the array holds
+   at most two slots per entry. *)
+let slots_per_entry = 2
+let entry_overhead_words = Heap.block_words 4 + Heap.block_words 3 + slots_per_entry
 
 let entry_heap_bytes message =
   (Heap.message_words message + entry_overhead_words) * Heap.word_bytes
@@ -169,6 +175,7 @@ let table_of owner encoder =
           ; retained_bytes = 0
           ; walks = 0
           ; swept_walk = 0
+          ; peak_entries = 0
           ; released = false
           }
         in
@@ -180,24 +187,32 @@ let table_of owner encoder =
    Keeper's history no longer holds, or a part of it the last two walks did
    not reach. A later walk that reaches them measures them again.
 
-   The sweep rebuilds the table from the entries it keeps. [Hashtbl] never
-   shrinks its bucket array as entries leave, while a charge counts one slot
-   per entry ([entry_overhead_words]). *)
+   The sweep drops in place, which rehashes nothing. A walk of a history
+   that moved on drops a few entries, and it keeps the bucket array, which
+   the charges of the entries left still cover ([entry_overhead_words]).
+   Once fewer than half the peak are left, the sweep builds the table again
+   from them. That rehashes fewer entries than were dropped since the
+   table was last built. *)
 let drop_unasked table ~walk =
-  let kept =
-    Table.fold
-      (fun message entry kept ->
-         if entry.last_walk >= walk - 1
-         then (message, entry) :: kept
-         else (
-           table.retained_bytes <- table.retained_bytes - entry.heap_bytes;
-           unreserve table.charged_to entry.heap_bytes;
-           kept))
-      table.entries
-      []
-  in
-  Table.reset table.entries;
-  List.iter (fun (message, entry) -> Table.add table.entries message entry) kept
+  table.peak_entries <- Int.max table.peak_entries (Table.length table.entries);
+  Table.filter_map_inplace
+    (fun (_ : Types.message) entry ->
+       if entry.last_walk >= walk - 1
+       then Some entry
+       else (
+         table.retained_bytes <- table.retained_bytes - entry.heap_bytes;
+         unreserve table.charged_to entry.heap_bytes;
+         None))
+    table.entries;
+  let kept = Table.length table.entries in
+  if kept * slots_per_entry < table.peak_entries
+  then (
+    let entries =
+      Table.fold (fun message entry entries -> (message, entry) :: entries) table.entries []
+    in
+    Table.reset table.entries;
+    List.iter (fun (message, entry) -> Table.add table.entries message entry) entries;
+    table.peak_entries <- kept)
 ;;
 
 (* Called with the table locked. Another walk of the same Keeper may have

@@ -1221,12 +1221,14 @@ let test_restart_registration_releases_the_replaced_sizes_owner () =
   KR.For_testing.clear ();
   let first = register "alice" in
   let replaced = sizes_owner "alice" in
-  let encoder, encoded = counting_sizes_encoder () in
+  let budget = unbounded_sizes_budget () in
+  let encoder, encoded = counting_sizes_encoder budget in
   walk_sizes replaced encoder;
   (match KR.register_restarting ~base_path "alice" first.meta with
    | Ok (_ : KR.registry_entry) -> ()
    | Error _ -> fail "restart registration failed");
   check bool "the restart has its own owner" true (sizes_owner "alice" != replaced);
+  check int "the replaced reservation is returned" 0 (Memo.reserved_bytes budget);
   walk_sizes replaced encoder;
   check int "the replaced owner keeps nothing" 2 !encoded
 ;;
@@ -1283,9 +1285,11 @@ let test_clear_releases_the_sizes_owners () =
   KR.For_testing.clear ();
   ignore (register "alice" : KR.registry_entry);
   let owner = sizes_owner "alice" in
-  let encoder, encoded = counting_sizes_encoder () in
+  let budget = unbounded_sizes_budget () in
+  let encoder, encoded = counting_sizes_encoder budget in
   walk_sizes owner encoder;
   KR.For_testing.clear ();
+  check int "the reservation is returned" 0 (Memo.reserved_bytes budget);
   walk_sizes owner encoder;
   check int "the cleared owner keeps nothing" 2 !encoded
 ;;
@@ -1303,7 +1307,7 @@ let test_the_registry_heap_root_leaves_the_size_tables_out () =
   ignore (register "alice" : KR.registry_entry);
   let registry_words () = KR.heap_root Obj.reachable_words in
   let before = registry_words () in
-  let encoder, encoded = counting_sizes_encoder () in
+  let encoder, encoded = counting_sizes_encoder (unbounded_sizes_budget ()) in
   walk_sizes (sizes_owner "alice") encoder;
   check int "a size was kept" 1 !encoded;
   check int "the registry reading is unchanged" before (registry_words ())

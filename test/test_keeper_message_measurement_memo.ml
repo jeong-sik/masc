@@ -518,6 +518,34 @@ let an_owner_holds_no_more_than_its_charges () =
     (held () <= Memo.reserved_bytes budget)
 ;;
 
+(* The table held 1,025 entries, so its bucket array has 1,024 slots. A
+   sweep that keeps 600 of them keeps that array, and the charges of the
+   entries left still cover it. *)
+let a_sweep_that_keeps_most_entries_stays_within_its_charges () =
+  let tiny index = tool_message ~id:(Printf.sprintf "t%d" index) "" in
+  let filling = 1_025 in
+  let asked_again = 600 in
+  let budget = unbounded () in
+  let encoder, (_ : int ref) =
+    counting_encoder ~budget ~max_retained_bytes:(filling * Memo.entry_heap_bytes (tiny 0)) ()
+  in
+  let with_empty_table = Memo.owner () in
+  ignore (Memo.measurer (Some with_empty_table) encoder : Types.message -> int);
+  let owner = Memo.owner () in
+  let ask_each count =
+    let measure = Memo.measurer (Some owner) encoder in
+    List.iter (fun index -> ignore (measure (tiny index) : int)) (List.init count Fun.id)
+  in
+  ask_each filling;
+  ask_each asked_again;
+  ignore (walk owner encoder (tiny filling) : int);
+  Alcotest.(check int) "the sweep kept the asked entries and the newcomer"
+    ((asked_again + 1) * Memo.entry_heap_bytes (tiny 0))
+    (Memo.reserved_bytes budget);
+  Alcotest.(check bool) "the heap it holds is within its charges" true
+    (reachable_bytes owner - reachable_bytes with_empty_table <= Memo.reserved_bytes budget)
+;;
+
 (* --- Release ---------------------------------------------------------- *)
 
 let a_released_owner_keeps_nothing () =
@@ -604,6 +632,8 @@ let () =
             a_full_budget_makes_room_from_the_tables_own_entries
         ; Alcotest.test_case "an owner holds no more than its charges" `Quick
             an_owner_holds_no_more_than_its_charges
+        ; Alcotest.test_case "a sweep that keeps most entries stays within its charges" `Quick
+            a_sweep_that_keeps_most_entries_stays_within_its_charges
         ] )
     ; ( "release"
       , [ Alcotest.test_case "a released owner keeps nothing" `Quick

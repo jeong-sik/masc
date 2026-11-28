@@ -58,12 +58,8 @@ extern char **environ;
 
 /* An OCaml string is length-delimited but strdup is not: an embedded NUL
    would silently truncate the path or argument the child execs. Reject it
-   at the boundary instead of spawning a different program. */
-static int caml_string_is_c_safe(value s)
-{
-  return memchr(String_val(s), '\0', String_len(s)) == NULL;
-}
-
+   at the boundary instead of spawning a different program. The check itself
+   is the runtime's caml_string_is_c_safe (mlvalues.h). */
 static void require_c_safe(value s, const char *field)
 {
   if (!caml_string_is_c_safe(s)) caml_invalid_argument(field);

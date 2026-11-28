@@ -14,11 +14,8 @@
 #include <caml/unixsupport.h>
 
 /* An OCaml string is length-delimited but strdup is not: an embedded NUL
-   would silently truncate the lock path and lock the wrong file. */
-static int caml_string_is_c_safe(value s)
-{
-  return memchr(String_val(s), '\0', String_len(s)) == NULL;
-}
+   would silently truncate the lock path and lock the wrong file. The check
+   itself is the runtime's caml_string_is_c_safe (mlvalues.h). */
 
 /* flock(2) is tied to the open-file description. An independent inspection
  * open/close cannot release the live producer's lock, even in one process.

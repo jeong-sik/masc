@@ -17,11 +17,8 @@
 #include <caml/unixsupport.h>
 
 /* An OCaml string is length-delimited but strdup is not: an embedded NUL
-   would silently truncate the path the descriptor chain walks. */
-static int caml_string_is_c_safe(value s)
-{
-  return memchr(String_val(s), '\0', String_len(s)) == NULL;
-}
+   would silently truncate the path the descriptor chain walks. The check
+   itself is the runtime's caml_string_is_c_safe (mlvalues.h). */
 
 /* The chain walks descriptor-relative components, so every path after the
    root must name a leaf component. NULL means the spelling has no '/'. */

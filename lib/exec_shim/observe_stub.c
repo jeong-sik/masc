@@ -549,7 +549,7 @@ report:
     size_t len = strlen(refusing_rule);
     /* vrule_out is the caller's mutable bytes buffer; writing past its end
        would corrupt the heap, so a short buffer is a caller error. */
-    if (String_len(vrule_out) < len + 1)
+    if (caml_string_length(vrule_out) < len + 1)
       caml_invalid_argument("restrict_self: rule output buffer too small");
     memcpy((char *)Bytes_val(vrule_out), refusing_rule, len);
     memset((char *)Bytes_val(vrule_out) + len, 0, 1);

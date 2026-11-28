@@ -23,12 +23,8 @@
    descriptor-relative components. Never resolve a replacement symlink. */
 
 /* An OCaml string is length-delimited but strdup is not: an embedded NUL
-   would silently truncate the path the descriptor boundary walks. */
-static int caml_string_is_c_safe(value s)
-{
-  return memchr(String_val(s), '\0', String_len(s)) == NULL;
-}
-
+   would silently truncate the path the descriptor boundary walks. The check
+   itself is the runtime's caml_string_is_c_safe (mlvalues.h). */
 static void require_c_safe(value s, const char *field)
 {
   if (!caml_string_is_c_safe(s)) caml_invalid_argument(field);

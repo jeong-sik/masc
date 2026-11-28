@@ -64,7 +64,9 @@ val reobserve :
     new write observation; a comments read that is not complete merges its
     rows and re-derives no counts. Persistence is taken only for a read, and
     once it is held the source is asked again from its fields, so a call that
-    waited behind another call's read does not read a second time.
+    waited behind another call's read does not read a second time, unless
+    that read left the source refused for a cause of the first case: then
+    each waiting call tries once.
 
     Returns the sources that were read and are still not readable, each with
     its cause. Posts are also returned while a write of unknown outcome needs

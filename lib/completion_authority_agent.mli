@@ -32,10 +32,12 @@ module For_testing : sig
   val apply_original :
     config:Workspace_utils_backend_setup.config -> original:Verifier_review_original.t ->
     judgment:Yojson.Safe.t -> authority:Masc_domain.completion_authority ->
+    evidence_reads:Yojson.Safe.t ->
     Lane_addon_request_progress.change ->
     (unit, commit_apply_error Verifier_review_worker.apply_failure) result
   (** The actual host observation/application boundaries, for deterministic
-      operator races between the worker's authoritative before-read and apply. *)
+      operator races between the worker's authoritative before-read and apply.
+      [evidence_reads] is what the review read, placed on the verdict event. *)
 
   val recover_original_publications :
     registry:Verification_run_registry.t -> config:Workspace_utils_backend_setup.config ->
@@ -61,6 +63,7 @@ module For_testing : sig
       Lane_addon_request_progress.change -> (Yojson.Safe.t, string) result) ->
     apply:(config:Workspace_utils_backend_setup.config -> original:Verifier_review_original.t ->
       judgment:Yojson.Safe.t -> authority:Masc_domain.completion_authority ->
+      evidence_reads:Yojson.Safe.t ->
       Lane_addon_request_progress.change ->
       (unit, commit_apply_error Verifier_review_worker.apply_failure) result) ->
     config:Workspace_utils_backend_setup.config -> task:Masc_domain.task ->

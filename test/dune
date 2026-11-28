@@ -2705,6 +2705,7 @@
  (modules test_verification_presentation)
  (libraries masc_test_deps))
 (include stanzas/test_verification_collaboration_evidence.inc)
+(include stanzas/test_verification_evidence_reads.inc)
 (include stanzas/test_verification_operator_evidence.inc)
 (include stanzas/test_keeper_microvm_backend.inc)
 (include stanzas/test_keeper_microvm_guest_size.inc)

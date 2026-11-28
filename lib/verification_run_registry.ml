@@ -439,6 +439,14 @@ let publish_terminal_confirmed t ~(expected : run) =
      | Error (Store.Publication_failed failure) -> Error (Publication_failed failure))
 ;;
 
+(* A tool call's input as an observation carries it: secrets are redacted and
+   long strings are previewed. *)
+let preview_input input =
+  input
+  |> Observability_redact.redact_json_value
+  |> Observability_redact.preview_json_strings ~max_len:512
+;;
+
 let observe_tool_result ~input ~finished_at (result : Tool_result.result) =
   let disposition =
     match result with
@@ -453,10 +461,7 @@ let observe_tool_result ~input ~finished_at (result : Tool_result.result) =
       redacted
   in
   { tool_name = Tool_result.tool_name result
-  ; input =
-      (input
-       |> Observability_redact.redact_json_value
-       |> Observability_redact.preview_json_strings ~max_len:512)
+  ; input = preview_input input
   ; disposition
   ; output_excerpt
   ; output_truncated

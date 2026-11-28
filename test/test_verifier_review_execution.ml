@@ -95,10 +95,22 @@ let reply calls =
     "usage",`Assoc ["prompt_tokens",`Int 1;"completion_tokens",`Int 1;"total_tokens",`Int 2]]
   |> Yojson.Safe.to_string
 
-let tool_call id input = `Assoc ["id",`String id;"type",`String "function";
-  "function",`Assoc ["name",`String "report_review_verdict";
+let call name id input = `Assoc ["id",`String id;"type",`String "function";
+  "function",`Assoc ["name",`String name;
     "arguments",`String (Yojson.Safe.to_string input)]]
+let tool_call id input = call "report_review_verdict" id input
 let valid = `Assoc ["verdict",`String "APPROVE";"reason",`String "checked exact evidence"]
+
+(* A read-only tool beside the report, for a review that reads before it
+   reports. *)
+let read_tool () =
+  let schema = Agent_core.Types.tool_schema_of_input_schema ~name:"fixture_read"
+    ~description:"Read one fixture"
+    ~input_schema:(`Assoc ["type",`String "object";"properties",`Assoc
+      ["path",`Assoc ["type",`String "string"]];"required",`List [`String "path"];
+      "additionalProperties",`Bool false]) () |> get in
+  Agent_core.Tool.of_schema schema (fun _ _ ->
+    Ok {Agent_core.Types.content="fixture bytes";content_blocks=None;_meta=None})
 
 (* Where a server shutdown interrupts the reviewer: while its provider request
    is open, before the report call of its first reply starts, while its report
@@ -119,10 +131,13 @@ type process_end = Before_any_report | Inside_the_report | Between_two_reports |
 let lost_writer_exit = 87
 
 (* The first provider reply carries [calls] and every later one [later_calls].
+   [after_later_calls], when given, is the reply from the third request on.
    [refuse_from]: the provider refuses the request with this ordinal and every
-   later one. [block_report]: the pre-execution gate refuses every tool call. *)
+   later one. [block_report]: the pre-execution gate refuses every tool call.
+   [extra_tools]: read-only tools offered beside the report. *)
 let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?(block_report=false)
-    ?(later_calls=[]) ?process_end ?(on_result=fun _ -> ()) ?(after_scope_ready=fun () -> ()) ?cancel_at
+    ?(later_calls=[]) ?after_later_calls ?(extra_tools=[]) ?process_end ?(on_result=fun _ -> ())
+    ?(after_scope_ready=fun () -> ()) ?cancel_at
     env sw ~base_path ~store ~original ~current calls =
   let provider_calls = ref 0 and handler_calls = ref 0 and gate_calls = ref 0 in
   let cancel_ready,cancel_now = Eio.Promise.create () in
@@ -143,7 +158,13 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?
         (match refuse_from with
          | Some ordinal when !provider_calls >= ordinal ->
            `Bad_request, {|{"error":{"message":"refused by the fixture","type":"invalid_request_error"}}|}
-         | Some _ | None -> `OK, reply (if !provider_calls=1 then calls else later_calls)))) in
+         | Some _ | None ->
+           let reply_calls =
+             if !provider_calls=1 then calls
+             else match after_later_calls, !provider_calls with
+               | Some later, ordinal when ordinal > 2 -> later
+               | _ -> later_calls in
+           `OK, reply reply_calls))) in
   let provider_cfg = Llm_provider.Provider_config.make
     ~kind:Llm_provider.Provider_config.OpenAI_compat ~provider_id:"fixture"
     ~model_id ~base_url:server.base_url ~request_path:"/v1/chat/completions" () in
@@ -169,7 +190,7 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?
     | Verdict_refused {detail} | Verdict_already_recorded {detail} ->
       Error {Agent_core.Types.message=detail;recoverable=false;error_class=None}) in
   let config = Runtime_agent.default_config ~media_store:(Agent_core.History.Memory_store.create ()) ~name:(X.keeper_name original |> get)
-    ~provider_cfg ~system_prompt:"Call the report tool." ~tools:[tool] in
+    ~provider_cfg ~system_prompt:"Call the report tool." ~tools:(extra_tools @ [tool]) in
   (* The gate runs after a call's invocation is recorded and before its
      attempt, so a cancellation here leaves a report call that never started. *)
   let gate _ =
@@ -723,6 +744,65 @@ let test_repair_under_an_earlier_answer_format_stays_a_repair () =
     | Awaiting | No_verdict _ | Verdict _ ->
       Alcotest.fail "an unsettled report under an earlier answer format authorized a retry")
 
+(* What the review read before it reported is read back from the execution's
+   journal: the read, then the report. The verdict's record lists the read and
+   leaves the report out. *)
+let test_settled_calls_carry_what_the_review_read () =
+  with_fixture (fun env sw base_path store original current ->
+    (match Verification_evidence_reads.of_attempt ~base_path ~original (O.progress !current) with
+     | Unavailable "historical original has no durable execution locator" -> ()
+     | Reads _ | Unavailable _ -> Alcotest.fail "an attempt without an execution has no reads to list");
+    ignore (run_native ~extra_tools:[read_tool ()] ~after_later_calls:[]
+      ~later_calls:[tool_call "verdict-1" valid] env sw ~base_path ~store ~original ~current
+      [call "fixture_read" "read-1" (`Assoc ["path",`String "evidence/run.log"])]);
+    (match X.observe ~base_path ~original (O.progress !current) with
+     | Ok (Verdict _) -> ()
+     | Ok (No_verdict _) -> Alcotest.fail "the reading review settled no verdict"
+     | Ok Awaiting -> Alcotest.fail "a finished review is awaited"
+     | Ok (Repair_required detail) | Error detail -> Alcotest.fail detail);
+    (match X.settled_calls ~base_path ~original (O.progress !current) with
+     | Ok { X.journaled = [[read; report]]; unjournaled = 0 } ->
+       Alcotest.(check string) "the review read before it reported" "fixture_read" read.tool_name;
+       Alcotest.(check bool) "the read succeeded" true (X.succeeded read);
+       Alcotest.(check string) "the report is a settled call too" "report_review_verdict" report.tool_name
+     | Ok calls ->
+       Alcotest.failf "one execution with two calls was expected, not %d executions"
+         (List.length calls.X.journaled)
+     | Error detail -> Alcotest.fail detail);
+    Alcotest.(check bool) "the verdict lists the read and leaves the report out" true
+      (Yojson.Safe.equal
+         (Verification_evidence_reads.to_yojson
+            (Verification_evidence_reads.of_attempt ~base_path ~original (O.progress !current)))
+         (`Assoc
+            [ "reads",
+              `List [`Assoc ["kind",`String "other";"tool",`String "fixture_read";
+                             "input",`Assoc ["path",`String "evidence/run.log"];"succeeded",`Bool true]]
+            ; "record",`Int 0;"live",`Int 0;"other",`Int 1;"unjournaled",`Int 0 ])))
+
+(* An official client's session keeps no call journal. The verdict counts
+   that execution and lists nothing for it. A journaled execution of the same
+   attempt is still listed. *)
+let test_an_official_session_is_counted_and_not_listed () =
+  with_fixture (fun env sw base_path store original current ->
+    let official =
+      X.capture ~original ~runtime_id:model_id ~execution:Types_core.Official_session |> get in
+    current:=O.advance ~store !current (P.Execution_observed (Waiting official)) |> owner;
+    Alcotest.(check bool) "a review run by a session alone lists nothing and counts one" true
+      (Yojson.Safe.equal
+         (Verification_evidence_reads.to_yojson
+            (Verification_evidence_reads.of_attempt ~base_path ~original (O.progress !current)))
+         (`Assoc [ "reads",`List [];"record",`Int 0;"live",`Int 0;"other",`Int 0;"unjournaled",`Int 1 ]));
+    ignore (run_native ~extra_tools:[read_tool ()] ~after_later_calls:[]
+      ~later_calls:[tool_call "verdict-1" valid] env sw ~base_path ~store ~original ~current
+      [call "fixture_read" "read-1" (`Assoc ["path",`String "evidence/run.log"])]);
+    (match X.settled_calls ~base_path ~original (O.progress !current) with
+     | Ok { X.journaled = [[read; _]]; unjournaled = 1 } ->
+       Alcotest.(check string) "the journaled execution's read is still listed" "fixture_read" read.tool_name
+     | Ok calls ->
+       Alcotest.failf "one journaled execution beside the session was expected, not %d"
+         (List.length calls.X.journaled)
+     | Error detail -> Alcotest.fail detail))
+
 let () =
   let prompts=Filename.concat (Masc_test_deps.find_project_root ()) "config/prompts" in
   Prompt_registry.set_markdown_dir prompts;Prompt_registry.load_prompts_from_directory prompts;
@@ -771,4 +851,6 @@ let () =
     Alcotest.test_case "earlier open call cannot be hidden by a later verdict" `Quick test_earlier_open_call_prevents_later_verdict_recovery;
     Alcotest.test_case "a report under an earlier answer format is not read" `Quick test_report_under_an_earlier_answer_format_is_not_read;
     Alcotest.test_case "an open call under an earlier answer format is awaited" `Quick test_open_call_under_an_earlier_answer_format_is_awaited;
-    Alcotest.test_case "a repair under an earlier answer format stays a repair" `Quick test_repair_under_an_earlier_answer_format_stays_a_repair]]
+    Alcotest.test_case "a repair under an earlier answer format stays a repair" `Quick test_repair_under_an_earlier_answer_format_stays_a_repair;
+    Alcotest.test_case "settled calls carry what the review read" `Quick test_settled_calls_carry_what_the_review_read;
+    Alcotest.test_case "an official session is counted and not listed" `Quick test_an_official_session_is_counted_and_not_listed]]

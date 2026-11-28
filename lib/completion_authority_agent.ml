@@ -840,9 +840,11 @@ let apply_original_change ~config ~original ~judgment ~authority ~evidence_reads
   match decode change with
   | Error detail -> Error (W.Outcome_unknown {error=Invalid_commit_intent detail; detail})
   | Ok (notes,_started_at,result,review_verdict) ->
+    (* A review verdict always carries its reads or the reason it has none;
+       the commit's argument is optional for a human verdict only. *)
     match Workspace.commit_verdict_r config ~authority
       ~verdict:(completion_verdict_of_review review_verdict) ~task_id:task_id ~verification_id
-      ~notes ~evaluator_runtime:result.AR.evaluator_runtime ?evidence_reads () with
+      ~notes ~evaluator_runtime:result.AR.evaluator_runtime ~evidence_reads () with
     | Ok _ -> Ok ()
     | Error error ->
       let failure = Workspace_commit_refused error in

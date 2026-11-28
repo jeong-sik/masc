@@ -169,24 +169,38 @@ let verdict_of_report (report : Agent.Execution_projection.settled_tool_invocati
     | _, (Verdict_refused _ | Verdict_already_recorded _) ->
       Error "settled report does not satisfy the original verdict protocol"
 
-(* What the attempt read before it reported: the settled calls of every
-   recorded execution, in the order the executions were recorded. An attempt
-   with no recorded execution, one that has not ended and one that needs
-   repair name their reason instead of a list: a verdict is not described by
-   the calls of a run that cannot be read whole. *)
+(* What an attempt recorded before it reported. An official client's session
+   keeps no call journal: what it read is not written anywhere, so it is
+   counted and not listed. *)
+type calls =
+  { journaled : Agent.Execution_projection.settled_tool_invocation list list
+      (** The settled calls of each recorded execution that keeps a journal, in
+          the order the executions were recorded and the calls settled. *)
+  ; unjournaled : int
+      (** Recorded executions that keep no call journal. *)
+  }
+
+(* What the attempt read before it reported. An attempt with no recorded
+   execution, one that has not ended and one that needs repair name their
+   reason instead: a verdict is not described by the calls of a run that
+   cannot be read whole. *)
 let settled_calls ~base_path ~original progress =
   let* references = references ~original progress in
   match references with
   | [] -> Error "historical original has no durable execution locator"
   | _ :: _ ->
     List.fold_left (fun acc reference ->
-      let* calls = acc in
-      match read_call ~base_path ~original reference with
-      | Ok (Call_ended call) -> Ok (call.settled :: calls)
-      | Ok Call_awaiting -> Error "original execution has not ended"
-      | Ok (Call_repair detail) -> Error detail
-      | Error detail -> Error detail) (Ok []) references
-    |> Result.map List.rev
+      let* journaled, unjournaled = acc in
+      match reference.execution with
+      | Types_core.Official_session -> Ok (journaled, unjournaled + 1)
+      | Native_execution _ ->
+        (match read_call ~base_path ~original reference with
+         | Ok (Call_ended call) -> Ok (call.settled :: journaled, unjournaled)
+         | Ok Call_awaiting -> Error "original execution has not ended"
+         | Ok (Call_repair detail) -> Error detail
+         | Error detail -> Error detail)) (Ok ([], 0)) references
+    |> Result.map (fun (journaled, unjournaled) ->
+      { journaled = List.rev journaled; unjournaled })
 
 let observe ~base_path ~original progress =
   let* references = references ~original progress in

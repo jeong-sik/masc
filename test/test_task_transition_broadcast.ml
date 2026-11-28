@@ -739,7 +739,9 @@ let test_verdict_activity_tracks_the_committed_terminal () =
    to task transitions is told the verdict alone, and a verdict that names no
    reads carries no member. *)
 let test_verdict_activity_carries_what_the_evaluator_read () =
-  let no_reads = `Assoc [ "reads", `List []; "record", `Int 0; "live", `Int 0; "other", `Int 0 ] in
+  let no_reads =
+    `Assoc [ "reads", `List []; "record", `Int 0; "live", `Int 0; "other", `Int 0; "unjournaled", `Int 0 ]
+  in
   List.iter
     (fun reads ->
       with_test_env (fun config ~baseline_seq:_ ->

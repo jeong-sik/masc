@@ -68,12 +68,21 @@ val succeeded : Agent_core.Agent.Execution_projection.settled_tool_invocation ->
 (** Whether a settled call ran its tool and the tool answered successfully. A
     call the pre-execution gate refused, or one whose tool failed, did not. *)
 
+type calls =
+  { journaled : Agent_core.Agent.Execution_projection.settled_tool_invocation list list
+        (** The settled calls of each recorded execution that keeps a call
+            journal, in the order the executions were recorded and the calls
+            settled. A report is a call like any other. *)
+  ; unjournaled : int
+        (** Recorded executions that keep no call journal: an official
+            client's session. What they read is written nowhere. *)
+  }
+
 val settled_calls
   :  base_path:string
   -> original:Verifier_review_original.t
   -> Lane_addon_request_progress.t
-  -> (Agent_core.Agent.Execution_projection.settled_tool_invocation list list, string) result
-(** The settled tool calls of every recorded execution, in the order the
-    executions were recorded and the calls settled. A report is a call like
-    any other. An execution that has not ended or needs repair is an error
-    naming its reason: nothing is read from a partial attempt. *)
+  -> (calls, string) result
+(** What the attempt recorded before it reported. An attempt with no recorded
+    execution, an execution that has not ended and one that needs repair are
+    an error naming the reason: nothing is read from a partial attempt. *)

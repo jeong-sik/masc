@@ -161,29 +161,6 @@
   --sp-6: calc(32px * var(--density-scale, 1));
 }
 
-/* ── Chat Typography, Measure & Compact Layout ───────────────────────── */
-
-.chat-bubble {
-  max-width: var(--chat-measure, 78ch);
-  font-size: var(--chat-font-size, 14px);
-}
-
-.chat-block-code,
-.chat-block-code pre,
-.chat-block-code code {
-  font-size: var(--code-font-size, 12px);
-}
-
-:root[data-chat-layout="compact"] .chat-transcript {
-  gap: var(--sp-1);
-  padding: var(--sp-2) var(--sp-3);
-}
-
-:root[data-chat-layout="compact"] .chat-bubble {
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-sm);
-}
-
 /* ── Explicit Reduce Motion ──────────────────────────────────────────── */
 
 :root[data-reduce-motion="on"] *,
@@ -507,7 +484,7 @@
   overflow-x: auto;
 }
 
-/* ── Audio & Notification Rows ───────────────────────────────────────── */
+/* ── Microphone controls ───────────────────────────────────────── */
 
 .up-toggle-list {
   display: flex;
@@ -542,13 +519,6 @@
 .up-toggle-hint {
   font-size: var(--fs-11);
   color: var(--fg-3);
-}
-
-.up-cue-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex: none;
 }
 
 .up-vu-wrap {

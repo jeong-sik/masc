@@ -28,6 +28,12 @@
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <fcntl.h>
+
+#ifndef MSG_CMSG_CLOEXEC
+/* XNU has no MSG_CMSG_CLOEXEC; fall back to 0 and set FD_CLOEXEC by hand. */
+#define MSG_CMSG_CLOEXEC 0
+#endif
 
 CAMLprim value ocaml_shim_send_fd(value vsock, value vfd)
 {
@@ -99,6 +105,8 @@ CAMLprim value ocaml_shim_recv_fd(value vsock)
       || cmsg->cmsg_len < CMSG_LEN(sizeof(int)))
     caml_failwith("recvmsg: no SCM_RIGHTS descriptor");
   memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
+  /* Portable FD_CLOEXEC: MSG_CMSG_CLOEXEC is a no-op where undefined (XNU). */
+  (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
   /* Close every descriptor past the first so a sender that attaches more
      does not leak them into the shim. */
   for (struct cmsghdr *extra = cmsg; extra; extra = CMSG_NXTHDR(&msg, extra)) {

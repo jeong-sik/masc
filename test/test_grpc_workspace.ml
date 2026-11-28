@@ -457,7 +457,23 @@ let test_get_status_projects_backlog_tasks () =
       Alcotest.(check string) "task title" "Fix stale projection" task.T.title;
       Alcotest.(check string) "task status" "claimed" task.T.status;
       Alcotest.(check string) "task assignee" stored.name task.T.assigned_to;
-      Alcotest.(check int) "task priority" 1 task.T.priority
+      Alcotest.(check int) "task priority" 1 task.T.priority;
+      (* Session/bind times come from the stored agent record, not from the
+         read instant. Ptime is in this batch's libraries; Time_codec (the
+         server's parser) is not, and both reduce to Ptime.to_float_s. *)
+      let ms_of_iso value =
+        match Ptime.of_rfc3339 ~strict:true value with
+        | Ok (instant, _, _) -> Int64.of_float (Ptime.to_float_s instant *. 1000.0)
+        | Error _ -> 0L
+      in
+      Alcotest.(check int64)
+        "session bound projects the stored bind time"
+        (ms_of_iso stored.session_bound_at)
+        agent.T.session_bound_at_ms;
+      Alcotest.(check int)
+        "message count reaches the workspace"
+        (List.length (Masc.Workspace.get_all_messages_raw workspace_config ~since_seq:0))
+        resp.message_count
     | _ -> Alcotest.fail "GetStatus unary handler missing")
 ;;
 

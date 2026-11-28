@@ -797,6 +797,7 @@ let memoize_message_measurement measure =
    config and keeps the attempt memo above. *)
 let history_measurement =
   Keeper_message_measurement_memo.encoder
+    ~budget:Keeper_message_measurement_memo.process_budget
     ~max_retained_bytes:Keeper_message_measurement_memo.per_keeper_retained_bytes
     Keeper_context_core.message_measurer
 ;;

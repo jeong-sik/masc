@@ -257,6 +257,7 @@ let measure_message_bytes message = String.length (encode_history_message messag
    ([Keeper_message_measurement_memo]). *)
 let history_measurement =
   Keeper_message_measurement_memo.encoder
+    ~budget:Keeper_message_measurement_memo.process_budget
     ~max_retained_bytes:Keeper_message_measurement_memo.per_keeper_retained_bytes
     (fun () -> measure_message_bytes)
 ;;

@@ -1,21 +1,31 @@
 module Types = Agent_core.Types
 module Table = Hashtbl.Make (Types.Message_value)
+module Heap = Keeper_message_heap_words
 
 (* [key] is the message the table holds as this entry's key, so a hit can
    tell whether that is the asked value itself or an equal copy. [last_walk]
-   is the newest walk that asked for it. *)
+   is the newest walk that asked for it. [heap_bytes] is what the entry
+   reserved from its table's bound and from its budget. *)
 type entry =
   { bytes : int
+  ; heap_bytes : int
   ; mutable key : Types.message
   ; mutable last_walk : int
   }
 
-(* [swept_walk] is the newest walk that swept the table for room. A released
-   table keeps nothing: a walk opened before the release still answers, from
-   its own measurer. *)
+type budget =
+  { max_bytes : int
+  ; reserved : int Atomic.t
+  }
+
+(* [retained_bytes] adds up the [heap_bytes] of its entries. [swept_walk] is
+   the newest walk that swept the table for room. A released table keeps
+   nothing: a walk opened before the release still answers, from its own
+   measurer. *)
 type table =
   { lock : Mutex.t
   ; entries : entry Table.t
+  ; charged_to : budget
   ; mutable retained_bytes : int
   ; mutable walks : int
   ; mutable swept_walk : int
@@ -26,14 +36,46 @@ type encoder =
   { id : int
   ; make_measurer : unit -> Types.message -> int
   ; max_retained_bytes : int
+  ; budget : budget
   }
 
-let per_keeper_retained_bytes = 64 * 1024 * 1024
+let mib = 1024 * 1024
+let per_keeper_retained_bytes = 64 * mib
+let process_retained_bytes = 512 * mib
+
+let budget ~max_bytes = { max_bytes; reserved = Atomic.make 0 }
+let reserved_bytes budget = Atomic.get budget.reserved
+let process_budget = budget ~max_bytes:process_retained_bytes
+
+(* Tables of different Keepers reserve from one budget without a shared
+   lock. A reservation that would pass [max_bytes] is refused; one that lost
+   a race tries again against the new total. *)
+let rec reserve budget bytes =
+  let reserved = Atomic.get budget.reserved in
+  reserved + bytes <= budget.max_bytes
+  && (Atomic.compare_and_set budget.reserved reserved (reserved + bytes)
+      || reserve budget bytes)
+;;
+
+let unreserve budget bytes = ignore (Atomic.fetch_and_add budget.reserved (-bytes) : int)
 
 let next_encoder_id = Atomic.make 0
 
-let encoder ~max_retained_bytes make_measurer =
-  { id = Atomic.fetch_and_add next_encoder_id 1; make_measurer; max_retained_bytes }
+let encoder ~budget ~max_retained_bytes make_measurer =
+  { id = Atomic.fetch_and_add next_encoder_id 1; make_measurer; max_retained_bytes; budget }
+;;
+
+(* --- What an entry holds --------------------------------------------- *)
+
+(* The blocks an entry adds to its key: the entry record (four fields), the
+   bucket cell [Hashtbl] links it with (key, data, next) and one slot of the
+   bucket array. [Hashtbl] doubles the array once it holds more than two
+   entries per slot, and a sweep rebuilds it ([drop_unasked]), so past its
+   first [table_initial_slots] a table has at most one slot per entry. *)
+let entry_overhead_words = Heap.block_words 4 + Heap.block_words 3 + 1
+
+let entry_heap_bytes message =
+  (Heap.message_words message + entry_overhead_words) * Heap.word_bytes
 ;;
 
 (* --- Which messages a table keeps -------------------------------------- *)
@@ -90,6 +132,10 @@ let has_one_encoding
 
 (* --- Tables ----------------------------------------------------------- *)
 
+(* A small first array: a table's own blocks are not charged, and each
+   Keeper has one table per encoder. *)
+let table_initial_slots = 16
+
 (* One Keeper registration's tables, one per encoder id. The registry entry
    holds the owner, and every copy the registry makes of the entry holds the
    same one. A Keeper's walks follow each other, but each runs as a CPU-pool
@@ -118,7 +164,8 @@ let table_of owner encoder =
       | None ->
         let table =
           { lock = Mutex.create ()
-          ; entries = Table.create 1024
+          ; entries = Table.create table_initial_slots
+          ; charged_to = encoder.budget
           ; retained_bytes = 0
           ; walks = 0
           ; swept_walk = 0
@@ -131,41 +178,63 @@ let table_of owner encoder =
 
 (* Entries that neither this walk nor the one before asked for: messages the
    Keeper's history no longer holds, or a part of it the last two walks did
-   not reach. A later walk that reaches them measures them again. *)
+   not reach. A later walk that reaches them measures them again.
+
+   The sweep rebuilds the table from the entries it keeps. [Hashtbl] never
+   shrinks its bucket array as entries leave, while a charge counts one slot
+   per entry ([entry_overhead_words]). *)
 let drop_unasked table ~walk =
-  Table.filter_map_inplace
-    (fun (_ : Types.message) entry ->
-       if entry.last_walk >= walk - 1
-       then Some entry
-       else (
-         table.retained_bytes <- table.retained_bytes - entry.bytes;
-         None))
-    table.entries
+  let kept =
+    Table.fold
+      (fun message entry kept ->
+         if entry.last_walk >= walk - 1
+         then (message, entry) :: kept
+         else (
+           table.retained_bytes <- table.retained_bytes - entry.heap_bytes;
+           unreserve table.charged_to entry.heap_bytes;
+           kept))
+      table.entries
+      []
+  in
+  Table.reset table.entries;
+  List.iter (fun (message, entry) -> Table.add table.entries message entry) kept
 ;;
 
 (* Called with the table locked. Another walk of the same Keeper may have
-   kept the message since this walk looked, or the registry may have released
-   the table.
+   kept the message since this walk looked; it then holds the one entry and
+   the one reservation. The registry may also have released the table.
 
-   A walk sweeps at most once. An entry only ever gains walks, so after this
-   walk's sweep every entry left was asked for by this walk or the one before,
-   and a second sweep would scan the whole table to drop nothing. Without the
-   guard, a history larger than the bound would scan the table once per
-   message the walk could not keep. *)
-let admit (table : table) ~max_retained_bytes ~walk message bytes =
+   The entry needs room in the table's bound and in the budget. Without it
+   the table drops what the last two walks did not ask for, at most once a
+   walk: an entry only ever gains walks, so after this walk's sweep every
+   entry left was asked for by this walk or the one before, and a second
+   sweep would scan the whole table to drop nothing. Still without room, the
+   message is not kept. A table makes room only from its own entries, so a
+   full budget leaves other Keepers' tables as they are. *)
+let admit (table : table) ~max_retained_bytes ~walk message ~bytes ~heap_bytes =
   if not table.released
   then (
     match Table.find_opt table.entries message with
     | Some entry -> entry.last_walk <- Int.max entry.last_walk walk
     | None ->
-      if table.retained_bytes + bytes > max_retained_bytes && table.swept_walk < walk
+      let reserve_room () =
+        table.retained_bytes + heap_bytes <= max_retained_bytes
+        && reserve table.charged_to heap_bytes
+      in
+      let reserved =
+        if reserve_room ()
+        then true
+        else if table.swept_walk < walk
+        then (
+          table.swept_walk <- walk;
+          drop_unasked table ~walk;
+          reserve_room ())
+        else false
+      in
+      if reserved
       then (
-        table.swept_walk <- walk;
-        drop_unasked table ~walk);
-      if table.retained_bytes + bytes <= max_retained_bytes
-      then (
-        Table.add table.entries message { bytes; key = message; last_walk = walk };
-        table.retained_bytes <- table.retained_bytes + bytes))
+        Table.add table.entries message { bytes; heap_bytes; key = message; last_walk = walk };
+        table.retained_bytes <- table.retained_bytes + heap_bytes))
 ;;
 
 let table_measurer table encoder =
@@ -185,7 +254,8 @@ let table_measurer table encoder =
           if entry.key != message
           then (
             (* The key an earlier run decoded holds that run's copy of the
-               message. Taking this walk's value lets the copy go. *)
+               message. Taking this walk's value lets the copy go, and the
+               entry's reservation bounds any equal copy. *)
             Table.replace table.entries message entry;
             entry.key <- message);
           Some entry.bytes)
@@ -195,9 +265,11 @@ let table_measurer table encoder =
     | None ->
       let bytes = measure message in
       if has_one_encoding message
-      then
+      then (
+        let heap_bytes = entry_heap_bytes message in
         Mutex.protect table.lock (fun () ->
-          admit table ~max_retained_bytes:encoder.max_retained_bytes ~walk message bytes);
+          admit table ~max_retained_bytes:encoder.max_retained_bytes ~walk message ~bytes
+            ~heap_bytes));
       bytes
 ;;
 
@@ -223,6 +295,7 @@ let release owner =
     (fun ((_ : int), table) ->
        Mutex.protect table.lock (fun () ->
          table.released <- true;
+         unreserve table.charged_to table.retained_bytes;
          table.retained_bytes <- 0;
          Table.reset table.entries))
     released

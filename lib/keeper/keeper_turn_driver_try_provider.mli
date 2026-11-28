@@ -176,7 +176,8 @@ type range_start =
           [accepted]. It lies past the point, or, while the window stays
           ({!held_window}), anywhere. The point's working state still rides
           ahead of it ({!carried_working_state}). The atoms from the point up
-          to a later [accepted] are not sent. The
+          to a later [accepted] are not sent; a compaction anchor that covers
+          one of them rides after the working state. The
           atoms from an earlier [accepted] up to the point are in memory and
           in the request both. *)
   | From_seed of Keeper_carried_front.seed
@@ -263,9 +264,9 @@ type held_window =
             turn boundary when that lies past it. The boundary is all that is
             kept: results under the marker threshold go whole below it, and
             a range that opens elsewhere reads the turn boundary alone. *)
-  ; working_state : string option
-        (** The working state that request carried; [None] when it carried
-            none. *)
+  ; working_state : Keeper_model_input_ledger.working_state option
+        (** The working state that request carried, with the read end it
+            stands in for the atoms before; [None] when it carried none. *)
   }
 
 val held_window :
@@ -336,25 +337,36 @@ val range_start_origin : range_start -> Keeper_carried_front.origin
     opens at: the origin names where the start came from, and whether a read
     end stands with it is the start's own constructor. *)
 
-val carried_working_state : held_window:held_window option -> range_start -> string option
+val carried_working_state :
+  held_window:held_window option ->
+  range_start ->
+  Keeper_model_input_ledger.working_state option
 (** The working state a range opened at [start] carries ahead of its atoms.
     A window that stays, opened where [held_window] says, carries the one it
     carried when it opened, or none when it opened with none: the front of
     the request changes only when the window moves. Any
     other start carries the working state of the read end it stands on
-    ({!working_state_text}), and none without one. *)
+    ({!working_state_text}), and none without one. Either way it stands in
+    for the atoms before the read end it was committed with, which a window
+    that stays keeps with the text. *)
 
 val project_range_start :
   ?compaction_anchor:Keeper_compaction.compaction_anchor ->
-  working_state:string option ->
+  working_state:Keeper_model_input_ledger.working_state option ->
   measure_message_bytes:(Agent_core.Types.message -> int) ->
   atom_count:int ->
   range_start ->
   Agent_core.Types.message list ->
   Runtime_model_input_tail_window.projection * int
 (** The range [start] opens over [messages] of [atom_count] atoms and its
-    bytes as [measure_message_bytes] counts them, with [working_state]
-    ({!carried_working_state}) ahead of the atoms it stands in for. *)
+    bytes as [measure_message_bytes] counts them. Ahead of it ride what
+    stands in for the atoms it leaves out: [working_state]
+    ({!carried_working_state}) for the atoms before its read end, then
+    [compaction_anchor] when the range leaves out an atom the working state
+    does not stand in for. Without a working state that is any atom left
+    out. With one it is an atom at or past its read end that the anchor
+    covers ({!Keeper_compaction_atom.covered_end}); an anchor whose boundary
+    [messages] does not hold covers none. *)
 
 type request_input =
   | Keeper_history of { trace_id : string; continuity : continuity }
@@ -913,7 +925,7 @@ type composed =
             with {!Finished_turns_verbatim} or with no store; under
             {!Finished_turns_as_markers} the last ended turn's end; the
             refused request's atom count under {!Current_turn_demoted}. *)
-  ; working_state : string option
+  ; working_state : Keeper_model_input_ledger.working_state option
         (** The working state the range carried ahead of its atoms
             ({!carried_working_state}). *)
   ; moved_at_max_context : Keeper_carried_front.seed option

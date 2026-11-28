@@ -949,7 +949,7 @@ type composed =
            demoted, the end of the last turn that ended (never the newest
            atom) when its results go as markers, the refused request's atom
            count after a size refusal. *)
-  ; working_state : string option
+  ; working_state : Keeper_model_input_ledger.working_state option
         (* The working state the range carried ahead of its atoms. *)
   ; moved_at_max_context : Keeper_carried_front.seed option
         (* The front the size signal moved this range to, which the rest of
@@ -1433,7 +1433,7 @@ let past_max_context
 type held_window =
   { window_opened_at : int
   ; markers_before : int
-  ; working_state : string option
+  ; working_state : Keeper_model_input_ledger.working_state option
   }
 
 (* At a turn's first request a window holds only while the size signal
@@ -1523,14 +1523,17 @@ let range_start_origin = function
     Keeper_carried_front.Turn_start_unknown { reason }
 ;;
 
-(* The working state that rides ahead of the atoms a start does not cover:
-   the one the writer committed with the read end the start stands on, and
-   none for any other start. The one place a request reads the Librarian's
-   working state. *)
+(* The working state that rides ahead of a start's range: the one the writer
+   committed with the read end the start stands on, which stands in for the
+   atoms before that read end, and none for any other start. The one place a
+   request reads the Librarian's working state. *)
 let current_working_state = function
-  | From_covered { working_state; end_atom = _ }
-  | Past_librarian_point { point = { working_state; end_atom = _ }; accepted = _ } ->
-    Option.map working_state_text working_state
+  | From_covered { working_state; end_atom }
+  | Past_librarian_point { point = { working_state; end_atom }; accepted = _ } ->
+    Option.map
+      (fun committed ->
+         { Keeper_model_input_ledger.text = working_state_text committed; read_end = end_atom })
+      working_state
   | From_seed _ | From_turn_boundary _ -> None
 ;;
 
@@ -1553,6 +1556,7 @@ let working_state_message text : Agent_core.Types.message =
   }
 ;;
 
+<<<<<<< HEAD
 (* The range [start] opens over [messages] of [atom_count] atoms, with
    [working_state] ahead of it when there is one, standing in for the atoms
    before it. Without one, the omission preamble says older turns are left
@@ -1572,6 +1576,48 @@ let projection_start ~atom_count = function
     Keeper_carried_front.newest_atom ~atom_count, false
 ;;
 
+=======
+(* Whether [anchor] covers an atom of [messages] at or past [read_end], one
+   a working state that ends at [read_end] does not stand in for. The
+   boundary is placed as it was written
+   ({!Keeper_compaction_atom.covered_end}): one this list does not hold
+   covers nothing here. *)
+let anchor_covers_past ~read_end (anchor : Keeper_compaction.compaction_anchor) messages =
+  match
+    Keeper_compaction_atom.covered_end
+      anchor.coverage.Keeper_compaction_atom.through
+      (Keeper_compaction_atom.atoms_of_messages messages)
+  with
+  | Keeper_compaction_atom.Covers_through last -> last >= read_end
+  | Keeper_compaction_atom.Covers_none | Keeper_compaction_atom.Not_in_list -> false
+;;
+
+(* Whether [anchor] stands in for an atom the request leaves out and
+   [working_state] does not stand in for. A working state stands in for the
+   atoms before its read end, so a range that opens past that read end
+   leaves the atoms between them to the anchor, when it covers one. No
+   working state stands in for a completed tool round the turn dropped from
+   its own atoms. Without a working state the anchor stands in for every
+   atom left out. *)
+let anchor_rides ~working_state ~first_atom ~has_dropped_current_turn_atoms anchor messages =
+  has_dropped_current_turn_atoms
+  ||
+  match (working_state : Keeper_model_input_ledger.working_state option) with
+  | None -> first_atom > 0
+  | Some { Keeper_model_input_ledger.read_end; text = _ } ->
+    first_atom > read_end && anchor_covers_past ~read_end anchor messages
+;;
+
+(* The range [start] opens over [messages] of [atom_count] atoms. Ahead of
+   it ride what stands in for the atoms it leaves out: [working_state] when
+   there is one, then the compaction anchor when it stands in for an atom
+   the working state does not ({!anchor_rides}). With neither, the omission
+   preamble says older turns are left out. A Librarian point may leave no
+   history atom at all: a Librarian that has read everything, which is the
+   only state a purge leaves it in. A seed or a turn boundary always carries
+   the newest atom ({!Keeper_carried_front.clamp}); an unknown boundary
+   carries that atom alone. *)
+>>>>>>> cd1f3c3d2b2 (fix(keeper): the anchor rides after a working state that ends before the range)
 let project_range_start_with_anchor
       ?compaction_anchor
       ~has_dropped_current_turn_atoms
@@ -1581,6 +1627,7 @@ let project_range_start_with_anchor
       start
       messages
   =
+<<<<<<< HEAD
   let first_atom, allow_empty_history = projection_start ~atom_count start in
   match working_state, compaction_anchor with
   | Some text, _ ->
@@ -1592,8 +1639,39 @@ let project_range_start_with_anchor
       ~allow_empty_history ~history_already_announced:true ~measure_message_bytes ~first_atom
       (Keeper_compaction.anchor_to_message anchor :: messages)
   | None, (Some _ | None) ->
+=======
+  let first_atom, allow_empty_history =
+    match start with
+    | From_covered { end_atom; working_state = _ } -> end_atom, true
+    | Past_librarian_point { accepted = seed; _ } | From_seed seed ->
+      ( Keeper_carried_front.clamp_seed ~atom_count seed
+      , Model_input_front.permits_empty seed.Keeper_carried_front.front )
+    | From_turn_boundary (Keeper_carried_front.Turn_boundary { end_atom }) ->
+      Keeper_carried_front.clamp ~atom_count end_atom, false
+    | From_turn_boundary (Keeper_carried_front.Turn_boundary_unknown _) ->
+      Keeper_carried_front.newest_atom ~atom_count, false
+  in
+  let anchor_ahead =
+    match compaction_anchor with
+    | Some anchor
+      when anchor_rides ~working_state ~first_atom ~has_dropped_current_turn_atoms anchor messages ->
+      [ Keeper_compaction.anchor_to_message anchor ]
+    | Some _ | None -> []
+  in
+  let working_state_ahead =
+    match (working_state : Keeper_model_input_ledger.working_state option) with
+    | Some { Keeper_model_input_ledger.text; read_end = _ } -> [ working_state_message text ]
+    | None -> []
+  in
+  match working_state_ahead @ anchor_ahead with
+  | [] ->
+>>>>>>> cd1f3c3d2b2 (fix(keeper): the anchor rides after a working state that ends before the range)
     Runtime_model_input_tail_window.project_from_atom
       ~allow_empty_history ~measure_message_bytes ~first_atom messages
+  | _ :: _ as ahead ->
+    Runtime_model_input_tail_window.project_from_atom
+      ~allow_empty_history ~history_already_announced:true ~measure_message_bytes ~first_atom
+      (ahead @ messages)
 ;;
 
 let project_range_start
@@ -1612,6 +1690,16 @@ let project_range_start
     ~atom_count
     start
     messages
+;;
+
+(* Whether a range that left [first_atom] atoms out left one out that
+   [working_state] does not stand in for: an anchor committed after the
+   range was composed belongs in it. *)
+let leaves_out_past_working_state
+      ~(working_state : Keeper_model_input_ledger.working_state option) ~first_atom =
+  match working_state with
+  | None -> first_atom > 0
+  | Some { Keeper_model_input_ledger.read_end; text = _ } -> first_atom > read_end
 ;;
 
 let drop_atoms_from_projection
@@ -2580,9 +2668,10 @@ let bounded_model_input_projection
     (* The rest of the turn opens at the front the signal moved: a Librarian
        point reads the accepted start from the held front, and a candidate
        whose ledger has not seen this request reads it too. When an
-       Explicit_hard_limit eviction commits a newer compaction anchor and no
-       Librarian working_state overrides it, re-project once so this request
-       transmits the freshly committed anchor instead of the pre-commit one. *)
+       Explicit_hard_limit eviction commits a newer compaction anchor and the
+       range left out an atom no Librarian working state stands in for,
+       re-project once so this request transmits the freshly committed anchor
+       instead of the pre-commit one. *)
     let* view =
       match past_max_context, view.composed.moved_at_max_context with
       | Some signal, Some moved ->
@@ -2609,7 +2698,10 @@ let bounded_model_input_projection
           (Llm_provider.Input_budget.to_int signal.input_limit)
           signal.window_first_atom
           (Yojson.Safe.to_string (Keeper_carried_front.seed_to_json moved));
-        if anchor_updated && Option.is_none view.composed.working_state
+        if anchor_updated
+           && leaves_out_past_working_state
+                ~working_state:view.composed.working_state
+                ~first_atom:view.composed.projection.Runtime_model_input_tail_window.dropped_atoms
         then build_view ()
         else Ok view
       | Some _, None | None, (Some _ | None) -> Ok view
@@ -2743,7 +2835,7 @@ let bounded_model_input_projection
         ~keeper_name:ctx.keeper_name
         "model input carried range runtime=%s origin=%s first_atom=%d atoms=%d/%d \
          transmitted_bytes=%d reserved_bytes=%d current_turn_results=%s \
-         finished_turn_results=%s"
+         finished_turn_results=%s working_state_read_end=%s compaction_anchor=%b"
         ctx.runtime_id
         (Keeper_carried_front.origin_to_string composed.origin)
         composed.projection.Runtime_model_input_tail_window.dropped_atoms
@@ -2752,7 +2844,13 @@ let bounded_model_input_projection
         transmitted_bytes
         reserved_bytes
         (current_turn_results_to_string current_turn_results)
-        (finished_turn_results_to_string finished_turn_results);
+        (finished_turn_results_to_string finished_turn_results)
+        (match composed.working_state with
+         | Some { Keeper_model_input_ledger.read_end; text = _ } -> string_of_int read_end
+         | None -> "none")
+        (List.exists
+           Runtime_model_input_tail_window.is_compaction_anchor
+           composed.projection.Runtime_model_input_tail_window.messages);
       (* The cold seed is read only when no ledger answered; when it was, the
          records it could not decode and a refused turn-boundary store are
          part of why the range started where it did. *)

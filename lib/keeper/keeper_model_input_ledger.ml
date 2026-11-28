@@ -1,5 +1,10 @@
 (** Keeper_model_input_ledger — see the interface for the contract. *)
 
+type working_state =
+  { text : string
+  ; read_end : int
+  }
+
 type carried_ends =
   | No_atom_carried
   | Carried_atoms of
@@ -21,7 +26,7 @@ type request =
   ; turn_boundary : int option
   ; finished_turn : finished_turn
   ; demote_before : int
-  ; working_state : string option
+  ; working_state : working_state option
   }
 
 type usage =

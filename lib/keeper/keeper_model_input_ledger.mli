@@ -61,6 +61,15 @@
     applies boundary/refusal moves to a candidate-local working value. An
     unaccepted narrower request never replaces the next turn's observation. *)
 
+(** The Librarian working state a request carried ahead of its atoms. *)
+type working_state =
+  { text : string  (** As the request carried it. *)
+  ; read_end : int
+        (** The atom the Librarian had read to when it committed the text.
+            The text stands in for the atoms before this one and for none
+            from it on. *)
+  }
+
 (** The positions a request carried, named by their opening messages. *)
 type carried_ends =
   | No_atom_carried
@@ -122,7 +131,7 @@ type request =
   ; demote_before : int
         (** Atoms below this index went out with their aged tool results as
             markers; 0 when nothing was demoted. *)
-  ; working_state : string option
+  ; working_state : working_state option
         (** The Librarian working state the request carried ahead of its
             atoms; [None] when it carried none. *)
   }

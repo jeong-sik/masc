@@ -144,12 +144,15 @@ export interface RoutingTargetCandidate {
  * What the default route and a Keeper assignment may name: a declared lane or
  * a runtime. The server looks a lane up first, so a lane id of the same
  * spelling wins over a runtime id (`Runtime.resolve_assignment_in`), and the
- * default route takes a lane too. Probe providers add runtime ids that have
- * no row in the runtime table yet.
+ * default route takes a lane too. The document also lists, as lanes not
+ * declared, the bare runtime ids that assignments resolve through: one of
+ * those is offered as the runtime it is. Probe providers come last. They
+ * report the same runtimes out of a 30-second cache, so one of them can name
+ * a runtime deleted since.
  */
 export function routingTargetCandidates(
   runtimes: readonly { readonly id?: string | null }[] | undefined,
-  lanes: readonly { readonly id: string }[] | undefined,
+  lanes: readonly { readonly id: string; readonly declared: boolean }[] | undefined,
   probeRuntimeIds: readonly (string | null | undefined)[] = [],
 ): readonly RoutingTargetCandidate[] {
   const seen = new Set<string>()
@@ -159,7 +162,7 @@ export function routingTargetCandidates(
     seen.add(id)
     candidates.push({ id, kind })
   }
-  for (const lane of lanes ?? []) add(lane.id, 'lane')
+  for (const lane of lanes ?? []) if (lane.declared) add(lane.id, 'lane')
   for (const rt of runtimes ?? []) if (rt.id) add(rt.id, 'runtime')
   for (const id of probeRuntimeIds) if (id) add(id, 'runtime')
   return candidates
@@ -1261,7 +1264,8 @@ export function LanesTab(props: WorkspaceViewProps) {
                 </datalist>
                 <datalist id="lane-routing-target-candidates">
                   ${routingTargets.map((target) => {
-                    const rt = runtimeById.get(target.id)
+                    // A lane's standing is not a same-named runtime's.
+                    const rt = target.kind === 'runtime' ? runtimeById.get(target.id) : undefined
                     const badge = rt ? runtimeStandingBadge(rt, nowUnix) : null
                     const text = target.kind === 'lane' ? `${target.id} (lane)` : target.id
                     return html`<option key=${target.id} value=${target.id} label=${badge ? `${text} (${badge.label})` : text} />`

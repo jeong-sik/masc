@@ -27,23 +27,51 @@ const runtime = (id: string, isDefault: boolean) => ({
   capabilities: { supports_image_input: true, supports_image_output: true },
 })
 
-const optionValuesOf = (container: HTMLElement, input: HTMLInputElement): readonly string[] =>
+const optionsOf = (container: HTMLElement, input: HTMLInputElement): readonly HTMLOptionElement[] =>
   [
     ...container.querySelectorAll(
       `datalist[id="${input.getAttribute('list')}"] option`,
     ),
-  ].map((option) => (option as HTMLOptionElement).value)
+  ].map((option) => option as HTMLOptionElement)
+
+const optionValuesOf = (container: HTMLElement, input: HTMLInputElement): readonly string[] =>
+  optionsOf(container, input).map((option) => option.value)
+
+const optionLabelsOf = (container: HTMLElement, input: HTMLInputElement): readonly string[] =>
+  optionsOf(container, input).map((option) => option.getAttribute('label') ?? '')
 
 describe('routingTargetCandidates', () => {
   it('names declared lanes and runtimes, a lane before a runtime of the same id, each once', () => {
     expect(
       routingTargetCandidates(
         [{ id: 'openai.gpt-4o' }, { id: 'team' }, { id: undefined }],
-        [{ id: 'team' }, { id: 'coding' }],
+        [
+          { id: 'team', declared: true },
+          { id: 'coding', declared: true },
+        ],
         ['anthropic.sonnet', 'openai.gpt-4o', undefined],
       ),
     ).toEqual([
       { id: 'team', kind: 'lane' },
+      { id: 'coding', kind: 'lane' },
+      { id: 'openai.gpt-4o', kind: 'runtime' },
+      { id: 'anthropic.sonnet', kind: 'runtime' },
+    ])
+  })
+
+  it('offers a lane the document reports as not declared as the runtime it is', () => {
+    // A Keeper assigned to a bare runtime id resolves through a lane that no
+    // table declares; the document lists it among the lanes, not declared.
+    expect(
+      routingTargetCandidates(
+        [{ id: 'openai.gpt-4o' }, { id: 'anthropic.sonnet' }],
+        [
+          { id: 'coding', declared: true },
+          { id: 'anthropic.sonnet', declared: false },
+        ],
+        [],
+      ),
+    ).toEqual([
       { id: 'coding', kind: 'lane' },
       { id: 'openai.gpt-4o', kind: 'runtime' },
       { id: 'anthropic.sonnet', kind: 'runtime' },
@@ -78,8 +106,18 @@ describe('LanesTab routing target candidates', () => {
           default_route: 'coding',
           default_runtime: runtime('openai.gpt-4o', true),
           runtimes: [runtime('openai.gpt-4o', true), runtime('anthropic.sonnet', false)],
-          lanes: [{ id: 'coding', declared: true, runtime_ids: ['anthropic.sonnet', 'openai.gpt-4o'] }],
-          assignments: [],
+          lanes: [
+            { id: 'coding', declared: true, runtime_ids: ['anthropic.sonnet', 'openai.gpt-4o'] },
+            // A Keeper assigned to the bare runtime id anthropic.sonnet.
+            { id: 'anthropic.sonnet', declared: false, runtime_ids: ['anthropic.sonnet'] },
+          ],
+          assignments: [
+            {
+              keeper: 'research-a',
+              assignment_source: 'explicit',
+              resolved: { kind: 'lane', id: 'anthropic.sonnet' },
+            },
+          ],
         })
       }
       if (url.pathname === '/api/v1/dashboard/runtime-probe') {
@@ -127,6 +165,13 @@ describe('LanesTab routing target candidates', () => {
       expect(optionValuesOf(container, defaultRoute).length).toBeGreaterThan(0)
     })
     expect(optionValuesOf(container, defaultRoute)).toEqual(['coding', 'openai.gpt-4o', 'anthropic.sonnet'])
+    // The declared lane says so; the bare runtime id an assignment resolves
+    // through does not pose as a lane.
+    expect(optionLabelsOf(container, defaultRoute)).toEqual([
+      'coding (lane)',
+      expect.stringMatching(/^openai\.gpt-4o( \(.+\))?$/),
+      expect.stringMatching(/^anthropic\.sonnet( \(.+\))?$/),
+    ])
 
     const assignment = view.getByLabelText('할당할 Runtime 또는 Lane ID') as HTMLInputElement
     expect(assignment.getAttribute('list')).toBe(defaultRoute.getAttribute('list'))

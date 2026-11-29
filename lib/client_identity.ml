@@ -170,9 +170,23 @@ let from_mcp_params params =
         if String.equal k "" then generate_session_key () else k
     | None -> generate_session_key ()
   in
+  (* HIGH-RISK-UNREVIEWED: this name is the identity the caller acts under.
+     A name that trims to nothing names no one. Read as supplied, it reached
+     the Board's caller check (Mcp_tool_runtime_board.enforce_caller_identity)
+     as an empty trusted name, and the check then kept whatever author, voter
+     or owner the caller wrote. A blank name reads as absent here, so the
+     next key or the system fallback names the caller. *)
+  let supplied key =
+    match get_opt key with
+    | None -> None
+    | Some name ->
+      (match String.trim name with
+       | "" -> None
+       | name -> Some name)
+  in
   let agent_name, agent_name_origin =
-    match get_opt "_agent_name", get_opt "agent_name" with
-    | Some n, _ | _, Some n -> (n, `Supplied)
+    match supplied "_agent_name", supplied "agent_name" with
+    | Some n, _ | None, Some n -> (n, `Supplied)
     | None, None -> (fallback_agent_name session_key, `System_fallback)
   in
   let channel = match get_opt "_channel" with

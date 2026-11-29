@@ -8,7 +8,7 @@
 open Alcotest
 
 module Class = Keeper_memory_recall_exn_class
-module Recall = Keeper_memory_recall
+module Recall = Masc.Keeper_memory_recall
 
 (* How long the parent gives a forked scenario. A refusal is a matter of
    milliseconds, and the suite's own budget is 600 seconds, so twenty

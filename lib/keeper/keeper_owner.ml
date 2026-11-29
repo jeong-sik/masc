@@ -648,7 +648,7 @@ let publish_turn_in_flight t next =
   if not (turn_in_flight_equal previous next)
   then (
     Atomic.set t.turn_in_flight next;
-    Keeper_turn_broadcast.changed ~base_path:t.base_path ~keeper_name:t.keeper_name;
+    Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
     notify_state_change_observer ~keeper_name:t.keeper_name)
 ;;
 
@@ -657,7 +657,7 @@ let publish_shutdown_operation_id t next =
   if not (shutdown_operation_id_equal previous next)
   then (
     Atomic.set t.shutdown_operation_id next;
-    Keeper_turn_broadcast.changed ~base_path:t.base_path ~keeper_name:t.keeper_name;
+    Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
     notify_state_change_observer ~keeper_name:t.keeper_name)
 ;;
 
@@ -976,7 +976,7 @@ let apply_transition t store old_state transition =
       Atomic.set t.chat_control_token (Random_id.uuid_v7 ());
     Atomic.set t.projection transition.projection;
     if token_rotated then
-      Keeper_turn_broadcast.changed ~base_path:t.base_path ~keeper_name:t.keeper_name;
+      Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
     (match transition.persistence with
      | Keeper_owner_reducer.No_persistence -> ()
      | Keeper_owner_reducer.Replace_snapshot _ | Keeper_owner_reducer.Remove_snapshot _ ->
@@ -1917,7 +1917,7 @@ let start_impl
                  match Atomic.get t.turn_in_flight with
                  | Some { lane = Chat_operation; started_at; _ } ->
                    let elapsed_ms = int_of_float (Float.max 0.0 (completed_at -. started_at) *. 1000.0) in
-                   Keeper_turn_broadcast.succeeded ~base_path:t.base_path
+                   Keeper_turn_broadcast.succeeded
                      ~keeper_name:t.keeper_name ~elapsed_ms
                  | Some { lane = Maintenance | Autonomous; _ } | None -> ())
           | Native_call_effect_unknown | Native_call_closed_without_disposition ->
@@ -3021,7 +3021,7 @@ let start_impl
                  as interrupt
                , _ ) ->
              Atomic.set t.chat_control_token (Random_id.uuid_v7 ());
-             Keeper_turn_broadcast.changed ~base_path:t.base_path ~keeper_name:t.keeper_name;
+             Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
              let result = match interrupt with
                | Interrupt_not_current -> Pending_admission_paused
                | Interrupt_settling -> Interrupt_result Operation_settling

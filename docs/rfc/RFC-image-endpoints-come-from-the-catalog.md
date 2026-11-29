@@ -110,7 +110,17 @@ sibling_targets(rt):
 ```
 
 - HTTPS origin 은 scheme, 정규화한 host, 유효 포트로 비교한다. 이 비교는 카탈로그 후보를 찾는다. 자격 증명은 원래 runtime 의 설정에 묶고, 카탈로그 행의 base URL 로 옮기지 않는다.
-- `request_path` 는 원래 runtime 의 base URL 에 이어 붙인다. 카탈로그 행의 경로를 재사용하려면 base URL 의 경로 접두사도 일치해야 한다. 예를 들어 xAI 카탈로그의 `/images/generations` 는 `/v1` 뒤에 붙는다. runtime base 에 접두사가 없으면 D2 의 기본 경로가 `/v1/images/generations` 를 만든다. 별도 접두사가 있는 기존 공급자 경로는 현재 요청 URL 을 시험으로 고정한 뒤 명시적인 카탈로그 규칙으로 옮긴다.
+- 이미지 endpoint 의 카탈로그 행은 정규화한 runtime base 경로별로 요청 경로를 제공한다. 카탈로그 행의 base 경로와 같으면 그 행의 `request_path` 를 사용한다. runtime base 에 경로가 없으면 카탈로그 base 경로와 `request_path` 를 합친 값을 사용한다. 그 외에는 명시된 경로 매핑만 사용한다. 마지막으로 원래 runtime base URL 에 이렇게 선택한 요청 경로를 한 번 붙인다.
+- Z.AI 의 기존 coding endpoint 는 이미지 카탈로그 행에 `/api/coding/paas/v4 → /images/generations` 매핑을 둬 같은 URL 을 요청한다. 기존 코드가 만드는 URL 의 보존은 시험으로 확인하고, 공급자가 그 URL 에 응답하는지는 별도로 검증한다.
+
+| runtime base URL | 요청 경로 | 최종 URL 의 경로 |
+|---|---|---|
+| `https://api.openai.com/v1` | `/images/generations` | `/v1/images/generations` |
+| `https://api.x.ai/v1` | `/images/generations` | `/v1/images/generations` |
+| `https://api.x.ai` | `/v1/images/generations` | `/v1/images/generations` |
+| `https://api.z.ai/api/paas/v4` | `/images/generations` | `/api/paas/v4/images/generations` |
+| `https://api.z.ai/api/coding/paas/v4` | `/images/generations` | `/api/coding/paas/v4/images/generations` |
+
 - 모델은 `default_model` 하나다. 회사마다 sibling 하나가 되고, 지금의 OpenAI·OpenRouter·Z.AI 개수와 같다.
 - `default_model` 행이 `task = image_generation` 이 아니거나 `image_output` 이 없으면 그 행은 sibling 을 만들지 않는다. 조용히 다른 값으로 채우지 않는다.
 - host 가 같은 이미지 provider 행이 둘 이상이면 선언 순서대로 모두 후보가 된다. 지금 카탈로그에는 host 마다 하나다.
@@ -128,7 +138,7 @@ sibling_targets(rt):
 | 응답 | `parse_openai_or_zai_data` 를 그대로 쓴다. `b64_json` 과 `mime_type` 을 읽는다 |
 
 - `response_format` 을 `b64_json` 으로 고정하는 이유: 기본값 `url` 은 임시 URL 이라 한 번 더 내려받아야 하고, 그 사이에 만료될 수 있다.
-- `quality` 는 `grok-imagine-image-2.0` 에서 `low`, `medium`, `auto` 를 지원한다. 도구는 공급자 공통 인자로 `high` 도 안내하므로, 선택한 모델에서 지원하지 않는 값은 전송하지 않고 `ignored_options` 에 기록한다. [공식 이미지 생성 문서](https://docs.x.ai/developers/model-capabilities/images/generation#quality)
+- `quality` 는 `grok-imagine-image-2.0` 에서 `low`, `medium`, `auto` 를 지원한다. 도구는 공급자 공통 인자로 `high` 도 안내하므로, 카탈로그 모델 행이 선언한 품질 값만 보내며, 그 밖의 값은 `ignored_options` 에 기록한다. [공식 이미지 생성 문서](https://docs.x.ai/developers/model-capabilities/images/generation#quality)
 - `n` 의 1–10 범위는 xAI 가 정한 한도다. 넘으면 API 가 거절하고, 그 오류를 그대로 보여 준다.
 - `resolution` 은 `keeper_generate_image` 에 맞는 인자가 없어 보내지 않는다. API 기본값을 쓴다.
 
@@ -191,6 +201,8 @@ image_output = "zai_images_v4"
 | Z.AI(`open.bigmodel.cn`) | `glm-image`, `Zai_images_v4` (코드) | D3 의 `zai-image-cn` 행으로 같다 |
 | Gemini·Glm `Provider_kind` 갈래 | 코드 리터럴 | §9 결정 3 |
 | host 가 다른 프록시(`my-openai-proxy.internal`) | sibling 없음 | 같다 |
+| 카탈로그와 host만 같고 scheme 또는 포트가 다른 endpoint | host로 sibling 후보 선택 | catalog와 HTTPS origin이 같을 때만 후보로 제공(§9 결정 4) |
+| 별도 지역 endpoint(`us.api.x.ai`) | xAI sibling 없음 | 해당 origin을 선언한 카탈로그 행이 있어야 제공 |
 | sibling 요청의 base URL | 원래 runtime 의 base URL | 같다 |
 
 ## 6. 고려한 대안
@@ -204,7 +216,7 @@ image_output = "zai_images_v4"
 
 - 기존 시험 `test/test_vision_attachments_overhaul.ml` 의 sibling 사례(`:459-469`, `:1092-1104`)가 그대로 통과한다. OpenAI 모델 이름은 §9 결정 2 에 따라 기대값을 바꾼다.
 - 새 사례: 같은 host 에서 HTTP 또는 별도 비기본 포트를 쓰는 runtime 은 HTTPS 카탈로그 후보로 연결하지 않는다. 기본 `443` 을 명시한 HTTPS 주소는 같은 origin 이다.
-- 새 사례: xAI base URL 에서 `/v1` 이 있거나 없을 때 실제 전송 경로가 모두 `/v1/images/generations` 가 된다.
+- D1 표의 각 base URL로 endpoint 후보를 만들고, 직렬화한 최종 URL 경로가 표와 일치하는지 확인한다.
 - 새 사례: `[providers.xai]` endpoint `https://api.x.ai/v1` 에 자격 증명이 있으면 `xai.<default_model>` sibling 이 `Xai_images_v1` 로 나온다. endpoint 가 `https://api.x.ai.example` 이면 나오지 않는다.
 - 새 사례: OpenAI 호환 runtime 의 endpoint 가 `https://open.bigmodel.cn/api/paas/v4` 면 `glm-image` sibling 이 `Zai_images_v4` 로 나온다. 지금 시험이 없는 갈래라 PR 1 이 옮기기 전에 먼저 넣는다.
 - 새 사례: `Xai_images_v1` 본문에 `response_format = "b64_json"` 이 있고 `size`·`output_format` 이 없으며, 두 값이 `ignored_options` 로 돌아온다. 2.0 요청에는 `quality=low` 를 싣고, `high` 와 1.0 요청의 명시적인 `quality` 는 무시한 옵션으로 기록한다.
@@ -222,3 +234,4 @@ Native stack 둘.
 - 결정 1(2026-11-30 정함). xAI 기본 이미지 모델은 `grok-imagine-image-2.0` 이다. 공식 문서의 권장 모델이며 `quality` 를 받는다. 1K·Low 출력은 장당 $0.04다. `grok-imagine-image`(장당 $0.02)는 카탈로그 행으로만 둔다.
 - 결정 2. OpenAI sibling 을 카탈로그 기본값 `gpt-image-2` 로 옮길지, 카탈로그 기본값을 `gpt-image-1` 로 되돌릴지.
 - 결정 3. `Gemini`·`Glm` 의 `Provider_kind` 갈래(모델 id 리터럴 셋)도 이 stack 에서 카탈로그로 옮길지, 다음 RFC 로 미룰지.
+- 결정 4. 같은 HTTPS origin 규칙을 표준으로 제안한다. host만 일치하는 HTTP 또는 별도 포트의 운영 설정이 있는지 확인하고, 계속 지원할 endpoint는 카탈로그에 origin과 경로를 명시한다.

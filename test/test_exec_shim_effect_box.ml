@@ -460,8 +460,10 @@ let trace_plans lines = List.map (between "plan=" " argv0=") lines
 (* A write root that is not on the host grants nothing and the request runs:
    a guest has its build volume on one backend and not on another, while the
    host's config names it for both (RFC effect-mode-stays-inside-the-keeper-root
-   D6). The read root above still refuses. The box is then smaller than the
-   config says, and the trace says by which entries: an operator who typed a
+   D6). The read root above still refuses. The directory is made while the
+   payload runs, since a missing directory fails a write whether or not the
+   box has a rule for it. The box is then smaller than the config says, and
+   the trace says by which entries: an operator who typed a
    volume's name wrong reads it there. A request whose box holds every entry
    leaves no such line. *)
 let test_a_write_root_that_is_not_there_grants_nothing () =
@@ -474,9 +476,58 @@ let test_a_write_root_that_is_not_there_grants_nothing () =
       let run = effect_a e "echo written > file-in-root && cat file-in-root" in
       check bool "the request ran with the box on" true (sandbox_applied run && run.exit = 0);
       check string "inside its own root" "written\n" run.out;
-      let outside = effect_a e ("echo x > " ^ Filename.quote (Filename.concat absent "x")) in
-      check bool "the root that is not there is not reached" true (outside.exit <> 0);
-      check bool "and nothing was made there" false (Sys.file_exists absent);
+      (* What is missing is the rule, not the directory. The directory is
+         made while the payload already runs in its box, after its rules were
+         added: a rule for the entry would let the payload write there now,
+         and the kernel refuses instead. Tried any earlier, the write would
+         fail for want of the directory whatever rules the box holds. *)
+      let started = Filename.concat e.a "started" in
+      let handshake marker command =
+        Printf.sprintf
+          "touch %s; i=0; while [ ! -e %s ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; %s"
+          (Filename.quote started) (Filename.quote marker) command
+      in
+      let wait_for_start () =
+        let deadline = Unix.gettimeofday () +. 10.0 in
+        while not (Sys.file_exists started) && Unix.gettimeofday () < deadline do
+          Unix.sleepf 0.01
+        done
+      in
+      let into = Filename.concat absent "x" in
+      let run =
+        run_shim
+          ~while_running:(fun _pid -> wait_for_start (); Unix.mkdir absent 0o755)
+          ~endpoint:e ~root:e.a
+          ~argv:(sh (handshake absent ("echo x > " ^ Filename.quote into)))
+          ()
+      in
+      check bool "the payload had started in its box before the directory was made" true
+        (Sys.file_exists started);
+      check bool "a write root made after the box was built still grants nothing" true
+        (not (Sys.file_exists into));
+      check bool "the command failed" true (run.exit <> 0);
+      check bool "and the kernel refused the write" true (contains "Permission denied" run.err);
+      Unix.rmdir absent;
+      check bool "and the directory is gone again for the rest of this case" false
+        (Sys.file_exists absent);
+      (* The control, with the same handshake: a write root that was on the
+         host when the box was built takes the write. *)
+      ignore (try Unix.unlink started with Unix.Unix_error _ -> ());
+      let target = Filename.concat e.granted "x" in
+      ignore
+        (write e.config
+           (config_text ~root:(Filename.dirname e.a) ~read_roots:[]
+              ~write_roots:[ e.granted ] ~path:[]));
+      let go = Filename.concat e.a "go" in
+      let run =
+        run_shim
+          ~while_running:(fun _pid -> wait_for_start (); ignore (write go "go"))
+          ~endpoint:e ~root:e.a
+          ~argv:(sh (handshake go ("echo x > " ^ Filename.quote target)))
+          ()
+      in
+      check bool "the control: a write root that is there takes the write" true
+        (run.exit = 0 && Sys.file_exists target);
       (* The write roots: the endpoint's granted directory, then one that is
          not on this host, then one more that is. *)
       Unix.mkdir (e.granted ^ "-again") 0o755;

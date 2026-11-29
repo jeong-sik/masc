@@ -34,6 +34,8 @@ val run :
   (* The declared [max-context] of the runtime this attempt runs on
      ({!Keeper_turn_driver_try_provider.input_limit_of_runtime}). *)
   input_source:Keeper_request_source.t ->
+  keeper_turn_ref:Ids.Turn_ref.t option ->
+  (* Only owned Keeper turns use this reference to publish canonical history. *)
   on_history_ready:(history_update -> unit) ->
   media_store:Agent_core.History.media_store ->
   ?argument_source:Keeper_official_client_host.argument_source ->
@@ -95,6 +97,19 @@ val run :
   Keeper_official_client_attempt.outcome
 
 module For_testing : sig
+  val prepare_history_update :
+    keepers_dir:string ->
+    keeper_name:string ->
+    runtime_id:string ->
+    turn_ref:Ids.Turn_ref.t ->
+    user_input:string ->
+    tool_calls_json:Yojson.Safe.t ->
+    assistant_output:string ->
+    usage_json:Yojson.Safe.t ->
+    created_at:float ->
+    after_append:(unit -> unit) ->
+    history_update
+
   val acp_error_to_core_error : Runtime_acp_client.error -> Agent_core.Error.t
   val should_evict_persistent_child_on_error : Runtime_acp_client.error -> bool
 

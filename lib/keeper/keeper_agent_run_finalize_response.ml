@@ -71,6 +71,7 @@ let record_errored_official_turn
 let finalize
     ~config
     ~meta
+    ~turn_ref
     ~manifest_keeper_turn_id
     ~session
     ~(append_manifest : Keeper_agent_run_turn_helpers.append_manifest_fn)
@@ -143,11 +144,6 @@ let finalize
   in
   let open Result.Syntax in
   receipt_response_text_present_ref := raw_response_text_present;
-  let turn_ref =
-    Ids.Turn_ref.make
-      ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-      ~absolute_turn:manifest_keeper_turn_id
-  in
   (* The assistant's line is this turn's record of what it said; the durable
      consumer reads it back by [turn_ref], so nothing here keeps it. *)
   let (_ : unit option) =
@@ -334,13 +330,8 @@ let finalize
     | Runtime_execution.Official_client, None -> Ok None
   in
   let* saved_checkpoint = saved_checkpoint_result in
-    (* Commit canonically into per-Keeper SQLite WAL for cross-runtime failover
-       continuity using [Ids.Turn_ref.to_string turn_ref] so Agent Core
-       checkpoints, [Keeper_turn_bridge], and [Keeper_canonical_turn_store]
-       share one structural turn identity. ACP turns commit natively inside
-       [Keeper_acp_runtime] and are rebound here to [turn_ref] (with
-       [suppress_visible_response] applied so suppressed terminal-effect prose
-       is never resurrected into replay). *)
+    (* ACP already published the accepted turn under this reference, before
+       rollover. Apply the final replay decision to that same row. *)
     let keepers_dir =
       Config_dir_resolver.keepers_dir_for_base_path
         ~base_path:config.Workspace.base_path
@@ -349,30 +340,22 @@ let finalize
       Ids.Turn_id.of_string (Ids.Turn_ref.to_string turn_ref)
     in
     (match official_client_settlement with
-     | Some
-         { Keeper_official_client_session_store.client_kind = Acp
-         ; phase =
-             Keeper_official_client_session_store.Settled
-               { Keeper_official_client_session_store.turn_id = acp_turn_id; _ }
-         ; _
-         } ->
-       (match
-          Keeper_canonical_turn_store.bind_turn_ref
-            ~keepers_dir
-            ~keeper_id:meta.name
-            ~from_turn_id:(Ids.Turn_id.of_string acp_turn_id)
-            ~to_turn_id:canonical_turn_id
-            ~suppress_assistant_output:suppress_visible_response
-            ()
-        with
-        | Ok () -> ()
-        | Error err ->
-          Log.Keeper.warn
-            ~keeper_name:meta.name
-            "canonical turn store ACP turn_ref bind skipped turn=%d: %s"
-            manifest_keeper_turn_id
-            (Keeper_canonical_turn_store.store_error_to_string err))
-     | Some { Keeper_official_client_session_store.client_kind = Acp; phase = (Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _); _ } -> ()
+     | Some { Keeper_official_client_session_store.client_kind = Acp; _ } ->
+       if suppress_visible_response
+       then (
+         match
+           Keeper_canonical_turn_store.suppress_assistant_output
+             ~keepers_dir
+             ~keeper_id:meta.name
+             ~turn_id:canonical_turn_id
+         with
+         | Ok () -> ()
+         | Error err ->
+           Log.Keeper.warn
+             ~keeper_name:meta.name
+             "canonical turn store ACP replay suppression skipped turn=%d: %s"
+             manifest_keeper_turn_id
+             (Keeper_canonical_turn_store.store_error_to_string err))
      | Some
          { Keeper_official_client_session_store.client_kind =
              Codex | Claude_code | Antigravity

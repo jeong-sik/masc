@@ -2323,7 +2323,7 @@ let prepare_history_update
       ~keepers_dir
       ~keeper_name
       ~runtime_id
-      ~turn_id
+      ~turn_ref
       ~user_input
       ~tool_calls_json
       ~assistant_output
@@ -2331,6 +2331,7 @@ let prepare_history_update
       ~created_at
       ~after_append
   =
+  let turn_id_text = Ids.Turn_ref.to_string turn_ref in
   History_update (fun () ->
     let compaction_epoch_id =
       match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:keeper_name with
@@ -2341,7 +2342,7 @@ let prepare_history_update
        Keeper_canonical_turn_store.commit_turn
          ~keepers_dir
          ~keeper_id:keeper_name
-         ~turn_id:(Ids.Turn_id.of_string turn_id)
+         ~turn_id:(Ids.Turn_id.of_string turn_id_text)
          ~runtime_kind:Keeper_canonical_turn_store.Acp_cli
          ~runtime_id
          ~user_input
@@ -2357,7 +2358,7 @@ let prepare_history_update
        Log.Keeper.warn
          ~keeper_name
          "canonical turn store commit skipped for ACP turn_id=%s: %s"
-         turn_id
+         turn_id_text
          (Keeper_canonical_turn_store.store_error_to_string err));
     after_append ())
 ;;
@@ -2612,6 +2613,7 @@ let run_without_lifecycle
       ~input_limit
       ~force_fresh_retry
       ~input_source
+      ~keeper_turn_ref
       ~media_store
       ~argument_source
       ~official_task_reference
@@ -3902,19 +3904,23 @@ let run_without_lifecycle
         in
         execute_with_entry entry ~persistent:false)
   in
-  let stage_history ~turn_id ~tool_calls_json ~assistant_output ~usage_json ~after_append =
-    on_history_ready
-      (prepare_history_update
-         ~keepers_dir
-         ~keeper_name
-         ~runtime_id
-         ~turn_id
-         ~user_input:goal
-         ~tool_calls_json
-         ~assistant_output
-         ~usage_json
-         ~created_at:(Time_compat.now ())
-         ~after_append)
+  let stage_history ~tool_calls_json ~assistant_output ~usage_json ~after_append =
+    match input_source, keeper_turn_ref with
+    | Keeper_request_source.Keeper_history _, Some turn_ref ->
+      on_history_ready
+        (prepare_history_update
+           ~keepers_dir
+           ~keeper_name
+           ~runtime_id
+           ~turn_ref
+           ~user_input:goal
+           ~tool_calls_json
+           ~assistant_output
+           ~usage_json
+           ~created_at:(Time_compat.now ())
+           ~after_append)
+    | Keeper_request_source.Keeper_history _, None
+    | Keeper_request_source.Completion_review, (Some _ | None) -> ()
   in
   let turn_result =
     try
@@ -4014,7 +4020,6 @@ let run_without_lifecycle
         (match projected with
          | Ok _ ->
            stage_history
-             ~turn_id
              ~tool_calls_json:acp_tool_calls_json
              ~assistant_output:""
              ~usage_json:(`Assoc [])
@@ -4203,7 +4208,6 @@ let run_without_lifecycle
              rollover
          in
          stage_history
-           ~turn_id
            ~tool_calls_json:acp_tool_calls_json
            ~assistant_output:prompt_res.text
            ~usage_json
@@ -4380,6 +4384,7 @@ let run
       ?(on_guidance_prepared = fun () -> Ok ())
       ~input_limit
       ~input_source
+      ~keeper_turn_ref
       ~on_history_ready
       ~media_store
       ?argument_source
@@ -4508,6 +4513,7 @@ let run
              ~input_limit
              ~force_fresh_retry:!force_fresh_retry
              ~input_source
+             ~keeper_turn_ref
              ~media_store
              ~argument_source
              ~official_task_reference
@@ -4561,6 +4567,7 @@ let run
 ;;
 
 module For_testing = struct
+  let prepare_history_update = prepare_history_update
   let acp_error_to_core_error = acp_error_to_core_error
   let should_evict_persistent_child_on_error = should_evict_persistent_child_on_error
   let native_cwd_of_posture = native_cwd_of_posture

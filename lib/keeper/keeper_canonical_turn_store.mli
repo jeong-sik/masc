@@ -199,18 +199,13 @@ val record_history_reset
   -> keeper_id:string
   -> (unit, store_error) result
 
-(** Rebind an already-committed ACP turn row ([from_turn_id]) to the canonical
-    turn reference ([to_turn_id], i.e. [<trace_id>#<absolute_turn>]) and
-    optionally clear [assistant_output] when a settled terminal effect
-    suppressed visible replay prose. Preserves commit order, parent link,
-    tool calls, and usage payloads. *)
-val bind_turn_ref
+(** Clear assistant text from an accepted row whose final replay decision
+    suppresses it. Preserves tool calls, usage, identity, and commit order.
+    An absent row is left absent. *)
+val suppress_assistant_output
   :  keepers_dir:string
   -> keeper_id:string
-  -> from_turn_id:Turn_id.t
-  -> to_turn_id:Turn_id.t
-  -> suppress_assistant_output:bool
-  -> unit
+  -> turn_id:Turn_id.t
   -> (unit, store_error) result
 
 (** Load the latest {!Keeper_compaction.latest_anchor} together with all

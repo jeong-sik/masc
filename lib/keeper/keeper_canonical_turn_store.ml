@@ -324,10 +324,14 @@ let set_journal db =
     Sqlite_error { operation = "pragma_wal"; detail = Sqlite_file.journal_error_to_string error })
 ;;
 
-let init_schema db ~path =
+let configure_writer db =
   let* () = exec_sql db "pragma_busy" "PRAGMA busy_timeout=5000;" in
   let* () = exec_sql db "pragma_fk" "PRAGMA foreign_keys=ON;" in
-  let* () = exec_sql db "pragma_sync" "PRAGMA synchronous=NORMAL;" in
+  exec_sql db "pragma_sync" "PRAGMA synchronous=NORMAL;"
+;;
+
+let init_schema db ~path =
+  let* () = configure_writer db in
   let* state = schema_state db ~path in
   match state with
   | `Current -> Ok ()
@@ -344,19 +348,25 @@ let init_schema db ~path =
 
 (* HIGH-RISK-UNREVIEWED: a read opens through Sqlite_file.open_reader with the
    journal the writer sets (#36195). *)
-let with_db ~create ~keepers_dir ~keeper_id f =
+type database_access = Read_existing | Write_existing | Write_or_create
+
+let with_db ~access ~keepers_dir ~keeper_id f =
   let path = db_path ~keepers_dir ~keeper_id in
+  let open_writer ?mode () =
+    try Ok (Sqlite3.db_open ?mode path) with
+    | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error detail
+  in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    if (not create) && not (Sys.file_exists path)
+    if access <> Write_or_create && not (Sys.file_exists path)
     then Ok None
     else (
-      if create then Fs_compat.mkdir_p keepers_dir;
       match
-        if create
-        then (
-          try Ok (Sqlite3.db_open path) with
-          | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error detail)
-        else Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path
+        match access with
+        | Read_existing -> Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path
+        | Write_existing -> open_writer ~mode:`NO_CREATE ()
+        | Write_or_create ->
+          Fs_compat.mkdir_p keepers_dir;
+          open_writer ()
       with
       | Error detail -> Error (Sqlite_error { operation = "db_open"; detail })
       | Ok db ->
@@ -366,9 +376,13 @@ let with_db ~create ~keepers_dir ~keeper_id f =
             | Sqlite3.Error _ | Sqlite3.SqliteError _ -> ())
           (fun () ->
              let* () =
-               if create
-               then init_schema db ~path
-               else
+               match access with
+               | Write_or_create -> init_schema db ~path
+               | Write_existing ->
+                 let* () = configure_writer db in
+                 let* (`Absent | `Current) = schema_state db ~path in
+                 Ok ()
+               | Read_existing ->
                  let* (`Absent | `Current) = schema_state db ~path in
                  Ok ()
              in
@@ -405,7 +419,7 @@ let decode_opt_int64_column ~context stmt col =
 
 let inspect_stats ~keepers_dir ~keeper_id =
   let* res =
-    with_db ~create:false ~keepers_dir ~keeper_id (fun db ->
+    with_db ~access:Read_existing ~keepers_dir ~keeper_id (fun db ->
       let* has_turns = table_exists db "canonical_turns" in
       let* turn_count, latest_turn_id, latest_runtime_kind, latest_runtime_id, latest_created_at =
         if not has_turns
@@ -842,7 +856,7 @@ let commit_turn
     in
     let* () = parent_valid in
     let* committed =
-      with_db ~create:true ~keepers_dir ~keeper_id (fun db ->
+      with_db ~access:Write_or_create ~keepers_dir ~keeper_id (fun db ->
         let* turn, pruned =
           with_transaction db ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
             let* existing = existing_parent_in_tx db turn_id in
@@ -951,7 +965,7 @@ let step_all_turns db operation stmt =
 
 let list_turns ~keepers_dir ~keeper_id =
   let* res =
-    with_db ~create:false ~keepers_dir ~keeper_id (fun db ->
+    with_db ~access:Read_existing ~keepers_dir ~keeper_id (fun db ->
       with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
         let* ready = table_exists db "canonical_turns" in
         if not ready
@@ -1333,7 +1347,7 @@ let record_history_reset ~keepers_dir ~keeper_id =
   then Ok ()
   else
     let* _ =
-      with_db ~create:true ~keepers_dir ~keeper_id (fun db ->
+      with_db ~access:Write_or_create ~keepers_dir ~keeper_id (fun db ->
         let* pruned =
           with_transaction db ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
             let* max_seq =
@@ -1384,121 +1398,24 @@ let record_history_reset ~keepers_dir ~keeper_id =
     Ok ()
 ;;
 
-let bind_turn_ref
-      ~keepers_dir
-      ~keeper_id
-      ~from_turn_id
-      ~to_turn_id
-      ~suppress_assistant_output
-      ()
-  =
-  let from_str = Turn_id.to_string from_turn_id in
-  let to_str = Turn_id.to_string to_turn_id in
-  if String.equal (String.trim from_str) "" || String.equal (String.trim to_str) ""
-  then
-    Error
-      (Corrupt_record
-         { context = "bind_turn_ref"; detail = "from_turn_id and to_turn_id must be non-blank" })
-  else (
-    let path = db_path ~keepers_dir ~keeper_id in
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      if not (Sys.file_exists path)
-      then Ok ()
-      else (
-        match Sqlite3.db_open path with
-        | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
-          Error (Sqlite_error { operation = "bind_turn_ref.db_open"; detail })
-        | db ->
-          Fun.protect
-            ~finally:(fun () ->
-              try ignore (Sqlite3.db_close db : bool) with
-              | Sqlite3.Error _ | Sqlite3.SqliteError _ -> ())
-            (fun () ->
-               let* () = init_schema db ~path in
-               with_transaction db ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
-                 let row_exists tid_str =
-                   with_stmt
-                     db
-                     "check_turn_exists"
-                     "SELECT 1 FROM canonical_turns WHERE turn_id = ?1 LIMIT 1"
-                     (fun stmt ->
-                        let* () =
-                          bind_values db "bind_check_turn" stmt [ Sqlite3.Data.TEXT tid_str ]
-                        in
-                        let rc = Sqlite3.step stmt in
-                        if rc = Sqlite3.Rc.ROW
-                        then Ok true
-                        else if rc = Sqlite3.Rc.DONE
-                        then Ok false
-                        else Error (sqlite_err db "check_turn_exists" rc))
-                 in
-                 let* from_present = row_exists from_str in
-                 if not from_present
-                 then Ok ()
-                 else (
-                   let suppress_flag = if suppress_assistant_output then 1L else 0L in
-                   if String.equal from_str to_str
-                   then
-                     if not suppress_assistant_output
-                     then Ok ()
-                     else
-                       with_stmt
-                         db
-                         "suppress_same_turn_output"
-                         "UPDATE canonical_turns SET assistant_output = '' WHERE turn_id = ?1"
-                         (fun stmt ->
-                            let* () =
-                              bind_values db "bind_suppress" stmt [ Sqlite3.Data.TEXT to_str ]
-                            in
-                            let rc = Sqlite3.step stmt in
-                            if rc = Sqlite3.Rc.DONE
-                            then Ok ()
-                            else Error (sqlite_err db "suppress_same_turn_output" rc))
-                   else (
-                     let* to_present = row_exists to_str in
-                     if to_present
-                     then Ok ()
-                     else (
-                       let* () =
-                         with_stmt
-                           db
-                           "rebind_turn_id"
-                           "UPDATE canonical_turns \
-                            SET turn_id = ?1, \
-                                assistant_output = CASE WHEN ?2 = 1 THEN '' ELSE assistant_output END \
-                            WHERE turn_id = ?3"
-                           (fun stmt ->
-                              let* () =
-                                bind_values
-                                  db
-                                  "bind_rebind_turn_id"
-                                  stmt
-                                  [ Sqlite3.Data.TEXT to_str
-                                  ; Sqlite3.Data.INT suppress_flag
-                                  ; Sqlite3.Data.TEXT from_str
-                                  ]
-                              in
-                              let rc = Sqlite3.step stmt in
-                              if rc = Sqlite3.Rc.DONE
-                              then Ok ()
-                              else Error (sqlite_err db "rebind_turn_id" rc))
-                       in
-                       with_stmt
-                         db
-                         "rebind_child_parent_turn_id"
-                         "UPDATE canonical_turns SET parent_turn_id = ?1 WHERE parent_turn_id = ?2"
-                         (fun stmt ->
-                            let* () =
-                              bind_values
-                                db
-                                "bind_rebind_child"
-                                stmt
-                                [ Sqlite3.Data.TEXT to_str; Sqlite3.Data.TEXT from_str ]
-                            in
-                            let rc = Sqlite3.step stmt in
-                            if rc = Sqlite3.Rc.DONE
-                            then Ok ()
-                            else Error (sqlite_err db "rebind_child_parent_turn_id" rc))))))))))
+let suppress_assistant_output ~keepers_dir ~keeper_id ~turn_id =
+  let* _ =
+    with_db ~access:Write_existing ~keepers_dir ~keeper_id (fun db ->
+      with_stmt
+        db
+        "suppress_assistant_output"
+        "UPDATE canonical_turns SET assistant_output = '' WHERE turn_id = ?1"
+        (fun stmt ->
+           let* () =
+             bind_values db "bind_suppress_assistant_output" stmt
+               [ Sqlite3.Data.TEXT (Turn_id.to_string turn_id) ]
+           in
+           let rc = Sqlite3.step stmt in
+           if rc = Sqlite3.Rc.DONE
+           then Ok (Some ())
+           else Error (sqlite_err db "suppress_assistant_output" rc)))
+  in
+  Ok ()
 ;;
 
 let () =
@@ -1523,7 +1440,7 @@ let load_handoff_context ~keepers_dir ~keeper_id =
     |> Result.map_error (fun err -> Compaction_store err)
   in
   let* db_snapshot =
-    with_db ~create:false ~keepers_dir ~keeper_id (fun db ->
+    with_db ~access:Read_existing ~keepers_dir ~keeper_id (fun db ->
       with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
         let* reset_after_seq, reset_after_anchor_epoch = lookup_history_reset_in_tx db in
         let effective_anchor =

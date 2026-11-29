@@ -196,8 +196,8 @@ val prefix_eviction_of_window
       progress ([eviction.later]) join the summary when dropped, so turns the
       window evicts afterwards follow them.
     - A latest boundary may name a turn [messages] does not hold
-      ({!Keeper_compaction_atom.Front_at_least}): a missing canonical row, or a
-      row that keeps its ACP turn id. The front is then a lower bound, and new
+      ({!Keeper_compaction_atom.Front_at_least}), such as when its canonical
+      row was not committed. The front is then a lower bound, and new
       atoms past it may belong to turns the summary holds. They join the
       observations again, but no atom at or before the last one whose turn an
       observation of the latest anchor names sets the active intent: its
@@ -207,9 +207,7 @@ val prefix_eviction_of_window
 
     When no atom of [messages] belongs to a turn an observation names, nothing
     holds the active intent back. A canonical turn list whose covered rows
-    were pruned holds only newer turns, but when every row the summary holds
-    still keeps its ACP turn id (#55026), an older request can become the
-    active intent.
+    were pruned holds only newer turns.
 
     The new atoms are secret-redacted and archived verbatim. The committed
     anchor is always bounded via {!bound_anchor_to_budget} (falling back to

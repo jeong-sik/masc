@@ -460,6 +460,7 @@ val run_named :
   ?goal_blocks:Agent_core.Types.content_block list ->
   ?goal_metadata:Agent_core.Types.metadata ->
   input_source:Keeper_request_source.t ->
+  ?keeper_turn_ref:Ids.Turn_ref.t ->
   system_prompt:string ->
   ?masc_enabled:bool ->
   ?tools:Agent_core.Tool.t list ->

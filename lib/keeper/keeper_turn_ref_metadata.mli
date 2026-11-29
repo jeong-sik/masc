@@ -10,10 +10,9 @@
     {!Ids.Turn_ref.to_string}), not a Keeper turn id; read as one, it names
     the turn for equality only.
 
-    Readers compare the value for equality only. The canonical turn store keeps
-    an ACP turn under a provisional [acp:<session>:<turn>] id until finalize
-    rebinds it to the Keeper turn, and a list rebuilt in between carries that
-    id. *)
+    Readers compare the value for equality only. ACP stores the Keeper turn
+    reference in its replay row. ACP session settlement retains the vendor's
+    turn identity separately. *)
 
 val canonical_key : string
 val bridged_key : string

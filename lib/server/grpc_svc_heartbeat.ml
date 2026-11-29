@@ -237,11 +237,17 @@ let handle_heartbeat
                   ~active_agents
                   ~tasks
               in
-              if not (((view.keeper_paused, view.task_directive) = Atomic.get last_sent))
+              let current = (view.keeper_paused, view.task_directive) in
+              if not (current = Atomic.get last_sent)
               then (
-                Atomic.set last_sent (view.keeper_paused, view.task_directive);
-                let bytes = ack_bytes_for ~agent_name view in
-                Grpc_eio.Stream.add response_stream bytes)
+                (* The ping fiber emits under its own path while we
+                   computed this view; re-read before adding so a view that
+                   is already stale never follows a fresher emission. *)
+                if current = Atomic.get last_sent then ()
+                else (
+                  Atomic.set last_sent current;
+                  let bytes = ack_bytes_for ~agent_name view in
+                  Grpc_eio.Stream.add response_stream bytes))
             with
             | Eio.Cancel.Cancelled _ as e -> raise e
             | exn ->

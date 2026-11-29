@@ -32,6 +32,8 @@ type validation_error =
       index : int;
       token : string;
     }
+  | Command_contains_nul
+  | Cwd_contains_nul
   | Cwd_not_absolute of string
 
 (* JSON Schema type names, which split integers from other numbers — the
@@ -232,8 +234,11 @@ let check_argv argv =
   loop 0 argv
 ;;
 
+(* The directory reaches the kernel as a path, so a NUL in it is cut short
+   the same way one in an argument is. *)
 let check_cwd = function
   | None -> Ok ()
+  | Some path when String.contains path '\000' -> Error Cwd_contains_nul
   | Some path when String.length path > 0 && path.[0] = '/' -> Ok ()
   | Some path -> Error (Cwd_not_absolute path)
 ;;
@@ -263,7 +268,10 @@ let validate { source; cwd; timeout_sec = _; intent = _; background = _ } =
   let open Result.Syntax in
   let* () = check_cwd cwd in
   match source with
-  | Command _ -> Ok ()
+  | Command { text; _ } ->
+      (* The shell receives the text as one argument of its own, so it crosses
+         the same process boundary an argv token does. *)
+      if String.contains text '\000' then Error Command_contains_nul else Ok ()
   | Argv argv -> check_exec ~argv ~cwd:None
 ;;
 
@@ -386,6 +394,13 @@ let pp_validation_error ppf = function
        cannot contain NUL bytes"
       index
       token
+  | Command_contains_nul ->
+      Format.pp_print_string ppf
+        "command contains NUL; typed Execute command text \
+         cannot contain NUL bytes"
+  | Cwd_contains_nul ->
+      Format.pp_print_string ppf
+        "cwd contains NUL; typed Execute cwd cannot contain NUL bytes"
   | Cwd_not_absolute path ->
     Format.fprintf ppf "cwd %S is not absolute" path
 ;;

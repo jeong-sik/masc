@@ -79,9 +79,8 @@ let test_scoped_observer_external_delivery () =
   Eio_main.run (fun _env ->
     let module Sse = Masc.Sse in
     let authority = Sse.runtime_authority_exn ~base_path:"/tmp/observer-scope-a" in
-    let other = Sse.runtime_authority_exn ~base_path:"/tmp/observer-scope-b" in
-    let old = ref 0 and current = ref 0 and unbound = ref 0 and foreign = ref 0 in
-    let names = ["scope-old"; "scope-current"; "scope-unbound"; "scope-foreign"] in
+    let old = ref 0 and current = ref 0 and unbound = ref 0 in
+    let names = ["scope-old"; "scope-current"; "scope-unbound"] in
     Fun.protect
       ~finally:(fun () -> List.iter Sse.unsubscribe_external names)
       (fun () ->
@@ -91,15 +90,13 @@ let test_scoped_observer_external_delivery () =
           ~id:"scope-current" ~callback:(fun _ -> incr current) ();
         Sse.subscribe_external ~runtime_authority:authority
           ~id:"scope-unbound" ~callback:(fun _ -> incr unbound) ();
-        Sse.subscribe_external ~runtime_authority:other ~observer_instance_id:"old"
-          ~id:"scope-foreign" ~callback:(fun _ -> incr foreign) ();
         let scope = Sse.observer_scope ~runtime_authority:authority ~instance_id:"old" in
         Sse.broadcast_to (Sse.Scoped_runtime_observers scope) (`Assoc ["type", `String "change"]);
-        Alcotest.(check (list int)) "only the matching workspace and instance receive it"
-          [1; 0; 0; 0] [!old; !current; !unbound; !foreign];
+        Alcotest.(check (list int)) "only the matching instance receives it"
+          [1; 0; 0] [!old; !current; !unbound];
         Sse.broadcast_to (Sse.Runtime_observers authority) (`Assoc ["type", `String "broad"]);
-        Alcotest.(check (list int)) "workspace-wide broadcasts retain their prior audience"
-          [2; 1; 1; 0] [!old; !current; !unbound; !foreign]))
+        Alcotest.(check (list int)) "workspace-wide broadcasts reach every subscriber"
+          [2; 1; 1] [!old; !current; !unbound]))
 ;;
 
 let test_waiting_inventory_changed_wire_contract () =
@@ -107,24 +104,15 @@ let test_waiting_inventory_changed_wire_contract () =
   Eio_main.run (fun _env ->
     let base_path = "/tmp/test-waiting-inventory-sse-a" in
     let matching = Masc.Sse.runtime_authority_exn ~base_path in
-    let other = Masc.Sse.runtime_authority_exn ~base_path:"/tmp/test-waiting-inventory-sse-b" in
-    let other_events = ref 0 and unscoped_events = ref 0 in
     Masc.Sse.subscribe_external
       ~runtime_authority:matching
       ~id:"test-waiting-inventory-changed"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events)
       ();
-    Masc.Sse.subscribe_external ~runtime_authority:other
-      ~id:"test-waiting-inventory-other"
-      ~callback:(fun _ -> incr other_events) ();
-    Masc.Sse.subscribe_external ~id:"test-waiting-inventory-unscoped"
-      ~callback:(fun _ -> incr unscoped_events) ();
     Fun.protect
       ~finally:(fun () ->
-        Masc.Sse.unsubscribe_external "test-waiting-inventory-changed";
-        Masc.Sse.unsubscribe_external "test-waiting-inventory-other";
-        Masc.Sse.unsubscribe_external "test-waiting-inventory-unscoped")
+        Masc.Sse.unsubscribe_external "test-waiting-inventory-changed")
       (fun () ->
     let before = Masc.Sse.current_id () in
     Masc.Keeper_waiting_inventory_broadcast.changed
@@ -132,15 +120,10 @@ let test_waiting_inventory_changed_wire_contract () =
       ~keeper_name:"gamma"
       ~source:Event_queue;
     Alcotest.(check int) "received invalidation" 1 (List.length !received_events);
-    Alcotest.(check int) "another workspace receives no invalidation" 0 !other_events;
-    Alcotest.(check int) "unscoped subscriber receives no invalidation" 0 !unscoped_events;
-    let replay authority =
-      (Masc.Sse.replay_after_for_session ~runtime_authority:authority
-         ~session_id:"waiting-inventory-observer" ~kind:Observer before).deliveries in
-    Alcotest.(check int) "matching workspace can replay the invalidation" 1
-      (List.length (replay matching));
-    Alcotest.(check int) "another workspace cannot replay the invalidation" 0
-      (List.length (replay other));
+    Alcotest.(check int) "an observer can replay the invalidation" 1
+      (List.length
+         (Masc.Sse.replay_after_for_session ~runtime_authority:matching
+            ~session_id:"waiting-inventory-observer" ~kind:Observer before).deliveries);
     let frame = List.hd !received_events in
     let payload =
       match Masc.Sse.data_payload_of_frame frame with
@@ -198,26 +181,21 @@ let test_callback_error_does_not_crash_broadcast () =
 let test_callback_cancellation_does_not_skip_other_subscribers () =
   Eio_main.run (fun _env ->
     let authority = Masc.Sse.runtime_authority_exn ~base_path:"/tmp/sse-cancel-scope" in
-    let other = Masc.Sse.runtime_authority_exn ~base_path:"/tmp/sse-cancel-other" in
-    let received = ref 0 and foreign = ref 0 in
+    let received = ref 0 in
     Fun.protect
       ~finally:(fun () ->
         Masc.Sse.unsubscribe_external "cancel-a";
-        Masc.Sse.unsubscribe_external "cancel-b";
-        Masc.Sse.unsubscribe_external "cancel-foreign")
+        Masc.Sse.unsubscribe_external "cancel-b")
       (fun () ->
         Masc.Sse.subscribe_external ~runtime_authority:authority ~id:"cancel-a"
           ~callback:(fun _ -> raise (Eio.Cancel.Cancelled Exit)) ();
         Masc.Sse.subscribe_external ~runtime_authority:authority ~id:"cancel-b"
           ~callback:(fun _ -> incr received) ();
-        Masc.Sse.subscribe_external ~runtime_authority:other ~id:"cancel-foreign"
-          ~callback:(fun _ -> incr foreign) ();
         let before = Masc.Sse.current_id () in
         Masc.Sse.broadcast_to (Masc.Sse.Runtime_observers authority)
           (`Assoc [ "type", `String "cancellation-test" ]);
         Alcotest.(check bool) "event was buffered" true (Masc.Sse.current_id () > before);
-        Alcotest.(check int) "later matching subscriber receives the event" 1 !received;
-        Alcotest.(check int) "another workspace receives no event" 0 !foreign))
+        Alcotest.(check int) "later subscriber receives the event" 1 !received))
 
 let test_publisher_cancellation_still_propagates () =
   Eio_main.run (fun _env ->

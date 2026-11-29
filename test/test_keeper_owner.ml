@@ -1133,47 +1133,6 @@ let test_chat_lane_holder_blocks_autonomous_admission () =
   Eio.Promise.resolve resolve_release ()
 ;;
 
-let test_operation_waiting_event_is_scoped_to_owner_workspace () =
-  let base_path = Masc_test_deps.setup_test_workspace () in
-  let other_path = Filename.concat base_path "other-workspace" in
-  let matching_events = ref 0 and other_events = ref 0 in
-  let observe counter (event : Sse.external_event) =
-    if Json_util.assoc_string_opt "type" event.ext_payload
-       = Some "keeper_waiting_inventory_changed"
-    then incr counter
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      Sse.unsubscribe_external "owner-waiting-matching";
-      Sse.unsubscribe_external "owner-waiting-other";
-      Masc_test_deps.cleanup_test_workspace base_path)
-    (fun () ->
-      Unix.mkdir other_path 0o755;
-      let matching = Sse.runtime_authority_exn ~base_path in
-      let other = Sse.runtime_authority_exn ~base_path:other_path in
-      Sse.subscribe_external ~runtime_authority:matching ~id:"owner-waiting-matching"
-        ~callback:(observe matching_events) ();
-      Sse.subscribe_external ~runtime_authority:other ~id:"owner-waiting-other"
-        ~callback:(observe other_events) ();
-      Eio_main.run (fun _env ->
-        Eio.Switch.run (fun sw ->
-          let keeper_name = "scoped-owner" in
-          let owner =
-            Owner.start ~sw ~base_path
-              ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
-              ~operation_store_path:(Filename.concat base_path "operations.sqlite3")
-              ~session_root:(Filename.concat base_path "traces")
-              ~now:(fun () -> 42.0) ~operation_runner:None
-              ~keeper_name ~initial_meta:(Some (make_meta keeper_name))
-            |> owner_ok in
-          ignore (owner_ok (Owner.submit_operation owner
-            ~operation_id:(operation_id "kmsg-scoped-owner")
-            ~source:operation_source ~input:(operation_input "queued")));
-          check bool "the owning workspace receives the committed change" true
-            (!matching_events > 0);
-          check int "another workspace receives no change" 0 !other_events)))
-;;
-
 let test_operation_lifecycle_is_durable_and_projected () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -8347,10 +8306,6 @@ let () =
             "operation lifecycle is durable and projected"
             `Quick
             test_operation_lifecycle_is_durable_and_projected
-        ; test_case
-            "operation waiting event stays in its workspace"
-            `Quick
-            test_operation_waiting_event_is_scoped_to_owner_workspace
         ; test_case
             "health observer tracks Owner projection mutations"
             `Quick

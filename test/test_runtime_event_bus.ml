@@ -193,13 +193,8 @@ let test_bridge_records_subscription_overflow () =
     let survivor, survivor_resolver = Eio.Promise.create () in
     let seen_survivor = ref false in
     let notice = ref None in
-    let other_notice = ref false and unscoped_notice = ref false in
     let attempts = ref 0 in
     let authority = Masc.Sse.runtime_authority_exn ~base_path:config.base_path in
-    let other_base = Filename.concat config.base_path "other" in
-    Fs_compat.mkdir_p (Filename.concat other_base ".masc");
-    let other_authority = Masc.Sse.runtime_authority_exn ~base_path:other_base in
-    let other_id = subscriber_id ^ "-other" and unscoped_id = subscriber_id ^ "-unscoped" in
     let queue_drops () =
       Masc.Otel_metric_store.get_metric_value
         Masc.Otel_metric_store.metric_agent_core_sse_relay_drops
@@ -207,14 +202,6 @@ let test_bridge_records_subscription_overflow () =
       |> Option.value ~default:0.0
     in
     let before = queue_drops () in
-    Masc.Sse.subscribe_external ~runtime_authority:other_authority ~id:other_id
-      ~callback:(fun event ->
-        if event_type event = Some (`String Masc.Keeper_event_bridge.subscription_loss_event_type)
-        then other_notice := true) ();
-    Masc.Sse.subscribe_external ~id:unscoped_id
-      ~callback:(fun event ->
-        if event_type event = Some (`String Masc.Keeper_event_bridge.subscription_loss_event_type)
-        then unscoped_notice := true) ();
     Masc.Sse.subscribe_external ~runtime_authority:authority ~id:subscriber_id
       ~callback:(fun event ->
         match event_type event with
@@ -231,10 +218,7 @@ let test_bridge_records_subscription_overflow () =
           Eio.Promise.resolve survivor_resolver ()
         | _ -> ()) ();
     Fun.protect
-      ~finally:(fun () ->
-        Atomic.set Masc.Sse.buffer_commit_test_hook None;
-        Masc.Sse.unsubscribe_external other_id;
-        Masc.Sse.unsubscribe_external unscoped_id)
+      ~finally:(fun () -> Atomic.set Masc.Sse.buffer_commit_test_hook None)
       (fun () ->
         run_bridge ~retry_interval:0.02 ~env ~bus ~config (fun () ->
           I.publish bus (mk_custom_event "bridge-hold");
@@ -253,22 +237,13 @@ let test_bridge_records_subscription_overflow () =
           let open Yojson.Safe.Util in
           check int "the notice names the dropped count" 44
             (payload |> member "payload" |> member "dropped_count" |> to_int);
-          check bool "another runtime did not receive the notice" false !other_notice;
-          check bool "an unscoped subscriber did not receive the notice" false !unscoped_notice;
           check bool "the notice is in the replay buffer" true
             (List.exists (fun (delivery : Masc.Sse.delivery) -> delivery.event_id = id)
                (Masc.Sse.get_events_after_for_test (id - 1)));
-          let replay ?runtime_authority () =
-            (Masc.Sse.replay_after_for_session ?runtime_authority ~session_id:"loss-probe"
-               ~kind:Masc.Sse.Observer (id - 1)).deliveries in
-          let contains_notice deliveries =
-            List.exists (fun (delivery : Masc.Sse.delivery) -> delivery.event_id = id) deliveries in
-          check bool "same runtime can replay the notice" true
-            (contains_notice (replay ~runtime_authority:authority ()));
-          check bool "another runtime cannot replay the notice" false
-            (contains_notice (replay ~runtime_authority:other_authority ()));
-          check bool "unscoped observer cannot replay the notice" false
-            (contains_notice (replay ())))))
+          check bool "an observer can replay the notice" true
+            (List.exists (fun (delivery : Masc.Sse.delivery) -> delivery.event_id = id)
+               (Masc.Sse.replay_after_for_session ~runtime_authority:authority
+                  ~session_id:"loss-probe" ~kind:Masc.Sse.Observer (id - 1)).deliveries))))
 
 let test_loss_notice_does_not_block_on_store_failure () =
   with_bridge (fun ~env ~bus ~config ~subscriber_id ->

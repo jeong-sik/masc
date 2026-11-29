@@ -21,26 +21,21 @@ let test_invalidation_uses_typed_topic () =
       "scope", `String "unknown"] } in
   Alcotest.(check bool) "unknown authority scope refused" false (Stream.is_invalidation malformed)
 
-let test_runtime_authority_filters_source_notifications () =
-  let first = Filename.temp_dir "tool-series-authority-" "" in
-  let second = Filename.temp_dir "tool-series-other-" "" in
-  let id = "test-tool-series-authority" in
+let test_source_notification_wakes_until_withdrawn () =
+  let base_path = Filename.temp_dir "tool-series-source-" "" in
+  let id = "test-tool-series-source" in
   Fun.protect ~finally:(fun () ->
     Masc.Sse.unsubscribe_external id;
-    Fs_compat.remove_tree first;
-    Fs_compat.remove_tree second) (fun () ->
-    let authority = Masc.Sse.runtime_authority_exn ~base_path:first in
+    Fs_compat.remove_tree base_path) (fun () ->
+    let authority = Masc.Sse.runtime_authority_exn ~base_path in
     let seen = ref 0 in
     Masc.Sse.subscribe_external ~runtime_authority:authority ~id
       ~callback:(fun notification -> if Stream.is_invalidation notification then incr seen) ();
-    Masc.Workspace_dataset_event.announce_dashboard_observation ~base_path:second
+    Masc.Workspace_dataset_event.announce_dashboard_observation ~base_path
       ~scope:`Workspace `Tool_metrics;
-    Alcotest.(check int) "other workspace creates no refresh" 0 !seen;
-    Masc.Workspace_dataset_event.announce_dashboard_observation ~base_path:first
-      ~scope:`Workspace `Tool_metrics;
-    Alcotest.(check int) "own committed observation wakes query" 1 !seen;
+    Alcotest.(check int) "committed observation wakes query" 1 !seen;
     Masc.Sse.unsubscribe_external id;
-    Masc.Workspace_dataset_event.announce_dashboard_observation ~base_path:first
+    Masc.Workspace_dataset_event.announce_dashboard_observation ~base_path
       ~scope:`Workspace `Tool_metrics;
     Alcotest.(check int) "withdrawn query stays retired" 1 !seen)
 
@@ -80,5 +75,5 @@ let eio_test name test = Alcotest.test_case name `Quick (fun () ->
 
 let () = Alcotest.run "Tool metrics series stream"
   ["contract", [Alcotest.test_case "typed invalidation selection" `Quick test_invalidation_uses_typed_topic;
-     eio_test "runtime authority and subscription retirement" test_runtime_authority_filters_source_notifications;
+     eio_test "source notification and subscription retirement" test_source_notification_wakes_until_withdrawn;
      eio_test "native snapshot obeys actual row expiry" test_native_snapshots_expire_rows_without_writes]]

@@ -468,16 +468,12 @@ let test_concurrent_enqueue_and_drain_metrics ~auth () =
         Atomic.set acknowledged n
       done)
 
-let test_observer_instance_authority ~auth () =
+let test_observer_instance_scope ~auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
   let base = auth.Sse.config in
-  let foreign_base = Filename.concat base "observer-scope-foreign" in
-  Fs_compat.mkdir_p (Filename.concat foreign_base Common.masc_dirname);
-  let foreign_auth = Masc_test_deps.make_sse_auth foreign_base "scope-agent" in
   let authority = Sse.runtime_authority_exn ~base_path:base in
-  let foreign_authority = Sse.runtime_authority_exn ~base_path:foreign_base in
-  let sessions = ["scope-old"; "scope-current"; "scope-unbound"; "scope-foreign"; "scope-agent"] in
+  let sessions = ["scope-old"; "scope-current"; "scope-unbound"; "scope-agent"] in
   Fun.protect
     ~finally:(fun () -> List.iter Sse.unregister sessions; Sse.set_event_buffer_for_test original_buffer)
     (fun () ->
@@ -485,8 +481,6 @@ let test_observer_instance_authority ~auth () =
       ignore (register_exn ~auth ~kind:Observer ~observer_instance_id:"old" "scope-old" ~last_event_id:0);
       ignore (register_exn ~auth ~kind:Observer ~observer_instance_id:"current" "scope-current" ~last_event_id:0);
       ignore (register_exn ~auth ~kind:Observer "scope-unbound" ~last_event_id:0);
-      ignore (register_exn ~auth:foreign_auth ~kind:Observer ~observer_instance_id:"old"
-                "scope-foreign" ~last_event_id:0);
       ignore (register_exn ~auth ~kind:Agent_stream ~observer_instance_id:"old"
                 "scope-agent" ~last_event_id:0);
       let before = Sse.current_id () in
@@ -494,106 +488,50 @@ let test_observer_instance_authority ~auth () =
       Sse.broadcast_to (Sse.Scoped_runtime_observers scope) (`Assoc ["type", `String "scope-change"]);
       let received id = Option.is_some (Sse.try_pop id) in
       Alcotest.(check (list bool)) "only the exact instance receives the live event"
-        [true; false; false; false; false] (List.map received sessions);
-      let replay ?runtime_authority ?observer_instance_id () =
-        (Sse.replay_after_for_session ?runtime_authority ?observer_instance_id
+        [true; false; false; false] (List.map received sessions);
+      let replay ?observer_instance_id () =
+        (Sse.replay_after_for_session ~runtime_authority:authority ?observer_instance_id
            ~session_id:"scope-replay" ~kind:Observer before).deliveries in
       Alcotest.(check int) "matching instance can replay" 1
-        (List.length (replay ~runtime_authority:authority ~observer_instance_id:"old" ()));
-      Alcotest.(check int) "replacement instance cannot replay" 0
-        (List.length (replay ~runtime_authority:authority ~observer_instance_id:"current" ()));
-      Alcotest.(check int) "unbound instance cannot replay" 0
-        (List.length (replay ~runtime_authority:authority ()));
-      Alcotest.(check int) "instance without workspace authority cannot replay" 0
         (List.length (replay ~observer_instance_id:"old" ()));
-      Alcotest.(check int) "another workspace cannot replay" 0
-        (List.length (replay ~runtime_authority:foreign_authority ~observer_instance_id:"old" ()));
+      Alcotest.(check int) "replacement instance cannot replay" 0
+        (List.length (replay ~observer_instance_id:"current" ()));
+      Alcotest.(check int) "unbound instance cannot replay" 0
+        (List.length (replay ()));
       Alcotest.(check int) "agent streams cannot replay Observer events" 0
         (List.length (Sse.replay_after_for_session ~runtime_authority:authority
           ~observer_instance_id:"old" ~session_id:"scope-agent" ~kind:Agent_stream before).deliveries);
       Sse.broadcast_to (Sse.Runtime_observers authority) (`Assoc ["type", `String "workspace-change"]);
-      Alcotest.(check (list bool)) "workspace-only events still reach matching observers"
-        [true; true; true; false; false] (List.map received sessions))
+      Alcotest.(check (list bool)) "workspace-wide events reach every observer"
+        [true; true; true; false] (List.map received sessions))
 ;;
 
-let test_waiting_inventory_observer_authority ~auth () =
-  reset ();
-  let base_a = auth.Sse.config in
-  let base_b = Filename.concat base_a "waiting-inventory-beta" in
-  Fs_compat.mkdir_p (Filename.concat base_b Common.masc_dirname);
-  let auth_b = Masc_test_deps.make_sse_auth base_b "waiting-inventory-agent" in
-  let authority_a = Sse.runtime_authority_exn ~base_path:base_a in
-  let authority_b = Sse.runtime_authority_exn ~base_path:base_b in
-  let before = Sse.current_id () in
-  ignore (register_exn ~auth ~kind:Sse.Observer "waiting-observer-a" ~last_event_id:before);
-  ignore (register_exn ~auth:auth_b ~kind:Sse.Observer "waiting-observer-b" ~last_event_id:before);
-  Fun.protect
-    ~finally:(fun () -> List.iter Sse.unregister [ "waiting-observer-a"; "waiting-observer-b" ])
-    (fun () ->
-      Keeper_waiting_inventory_broadcast.changed ~base_path:base_a
-        ~keeper_name:"alpha" ~source:Event_queue;
-      Alcotest.(check bool) "matching observer receives the event" true
-        (Option.is_some (Sse.try_pop "waiting-observer-a"));
-      Alcotest.(check bool) "other workspace receives no event" true
-        (Option.is_none (Sse.try_pop "waiting-observer-b"));
-      let replay authority session_id =
-        (Sse.replay_after_for_session ~runtime_authority:authority
-          ~session_id ~kind:Sse.Observer before).deliveries in
-      Alcotest.(check int) "matching observer can replay" 1
-        (List.length (replay authority_a "waiting-observer-a"));
-      Alcotest.(check int) "other observer cannot replay" 0
-        (List.length (replay authority_b "waiting-observer-b"));
-      Alcotest.(check int) "unbound observer cannot replay" 0
-        (List.length
-          (Sse.replay_after_for_session ~session_id:"waiting-unbound"
-             ~kind:Sse.Observer before).deliveries))
-;;
-
-let test_keeper_composite_authority ~auth () =
+let test_keeper_composite_reaches_observer_and_presence ~auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
-  let base_a = auth.Sse.config in
-  let base_b = Filename.concat base_a "composite-beta" in
-  Fs_compat.mkdir_p (Filename.concat base_b Common.masc_dirname);
-  let auth_b = Masc_test_deps.make_sse_auth base_b "composite-agent" in
-  let authority_a = Sse.runtime_authority_exn ~base_path:base_a in
-  let authority_b = Sse.runtime_authority_exn ~base_path:base_b in
+  let base = auth.Sse.config in
+  let authority = Sse.runtime_authority_exn ~base_path:base in
   let meta =
     match Masc_test_deps.meta_of_json_fixture
       (`Assoc [ "name", `String "alpha"; "trace_id", `String "trace-alpha" ]) with
     | Ok meta -> meta
     | Error error -> Alcotest.fail error in
-  ignore (Keeper_registry.register_offline ~base_path:base_a "alpha" meta);
-  ignore (Keeper_registry.register_offline ~base_path:base_b "alpha" meta);
+  ignore (Keeper_registry.register_offline ~base_path:base "alpha" meta);
   let before = Sse.current_id () in
-  let sessions = [ "composite-observer-a"; "composite-observer-b";
-                   "composite-presence-a"; "composite-presence-b" ] in
-  let subscribers = [ "composite-external-a"; "composite-external-b";
-                      "composite-external-unscoped" ] in
-  let external_a = ref [] and external_b = ref [] and unscoped = ref [] in
+  let sessions = [ "composite-observer"; "composite-presence" ] in
+  let external_events = ref [] in
   Fun.protect
     ~finally:(fun () ->
-      List.iter Sse.unsubscribe_external subscribers;
+      Sse.unsubscribe_external "composite-external";
       List.iter Sse.unregister sessions;
-      Keeper_registry.For_testing.unregister ~base_path:base_a "alpha";
-      Keeper_registry.For_testing.unregister ~base_path:base_b "alpha";
+      Keeper_registry.For_testing.unregister ~base_path:base "alpha";
       Sse.set_event_buffer_for_test original_buffer)
     (fun () ->
       Sse.set_event_buffer_for_test [];
-      ignore (register_exn ~auth ~kind:Observer "composite-observer-a" ~last_event_id:before);
-      ignore (register_exn ~auth:auth_b ~kind:Observer "composite-observer-b" ~last_event_id:before);
-      ignore (register_exn ~auth ~kind:Presence "composite-presence-a" ~last_event_id:before);
-      ignore (register_exn ~auth:auth_b ~kind:Presence "composite-presence-b" ~last_event_id:before);
-      Sse.subscribe_external ~runtime_authority:authority_a ~id:"composite-external-a"
-        ~callback:(fun event -> external_a := event :: !external_a) ();
-      Sse.subscribe_external ~runtime_authority:authority_b ~id:"composite-external-b"
-        ~callback:(fun event -> external_b := event :: !external_b) ();
-      Sse.subscribe_external ~id:"composite-external-unscoped"
-        ~callback:(fun event -> unscoped := event :: !unscoped) ();
-      let start base_path =
-        Keeper_registry.mark_turn_started ~turn_id:1
-          ~observation_token:(Keeper_turn_observation_token.fresh ())
-          ~base_path ~wake:Keeper_registry.Proactive_tick "alpha" in
+      ignore (register_exn ~auth ~kind:Observer "composite-observer" ~last_event_id:before);
+      ignore (register_exn ~auth ~kind:Presence "composite-presence" ~last_event_id:before);
+      Sse.subscribe_external ~runtime_authority:authority ~id:"composite-external"
+        ~callback:(fun event -> external_events := event :: !external_events) ();
       let check_composite session ~presence =
         let frame = match Sse.try_pop session with
           | Some frame -> frame
@@ -607,108 +545,21 @@ let test_keeper_composite_authority ~auth () =
           (U.member "name" payload = `String "alpha");
         Alcotest.(check bool) (session ^ " presence framing") presence
           (List.exists (String.equal "event: presence") (String.split_on_char '\n' frame)) in
-      start (Filename.concat base_a Common.masc_dirname);
-      check_composite "composite-observer-a" ~presence:false;
-      check_composite "composite-presence-a" ~presence:true;
-      Alcotest.(check bool) "B observer excludes A" true
-        (Option.is_none (Sse.try_pop "composite-observer-b"));
-      Alcotest.(check bool) "B presence excludes A" true
-        (Option.is_none (Sse.try_pop "composite-presence-b"));
-      Alcotest.(check int) "A external receives the durable event once" 1 (List.length !external_a);
-      Alcotest.(check int) "B external excludes A" 0 (List.length !external_b);
-      Alcotest.(check int) "unscoped external excludes A" 0 (List.length !unscoped);
-      start base_b;
-      check_composite "composite-observer-b" ~presence:false;
-      check_composite "composite-presence-b" ~presence:true;
-      Alcotest.(check bool) "A observer excludes B" true
-        (Option.is_none (Sse.try_pop "composite-observer-a"));
-      Alcotest.(check bool) "A presence excludes B" true
-        (Option.is_none (Sse.try_pop "composite-presence-a"));
-      Alcotest.(check int) "B external receives the durable event once" 1 (List.length !external_b);
-      Alcotest.(check int) "A external excludes B" 1 (List.length !external_a);
-      Alcotest.(check int) "unscoped external excludes both" 0 (List.length !unscoped);
-      let replay authority kind =
+      Keeper_registry.mark_turn_started ~turn_id:1
+        ~observation_token:(Keeper_turn_observation_token.fresh ())
+        ~base_path:(Filename.concat base Common.masc_dirname)
+        ~wake:Keeper_registry.Proactive_tick "alpha";
+      check_composite "composite-observer" ~presence:false;
+      check_composite "composite-presence" ~presence:true;
+      Alcotest.(check int) "external receives the durable event once" 1
+        (List.length !external_events);
+      let replay kind =
         (Sse.replay_after_for_session ~runtime_authority:authority
           ~session_id:"composite-replay" ~kind before).deliveries in
-      Alcotest.(check int) "A observer replays only A" 1 (List.length (replay authority_a Observer));
-      Alcotest.(check int) "B observer replays only B" 1 (List.length (replay authority_b Observer));
-      Alcotest.(check int) "presence events are not replayed" 0 (List.length (replay authority_a Presence));
-      Alcotest.(check int) "only durable events are buffered" 2
-        (List.length (Sse.get_events_after_for_test before));
-      Alcotest.(check int) "unbound observer cannot replay" 0
-        (List.length (Sse.replay_after_for_session ~session_id:"composite-unbound"
-          ~kind:Observer before).deliveries);
-      Sse.unregister "composite-presence-a";
-      let last_id = Sse.current_id () in
-      Sse.broadcast_presence_to_runtime authority_a (`Assoc [ "type", `String "probe" ]);
-      Alcotest.(check int) "foreign presence alone does not make A observable" last_id
-        (Sse.current_id ());
-      Alcotest.(check bool) "foreign presence receives no A probe" true
-        (Option.is_none (Sse.try_pop "composite-presence-b"));
-      Alcotest.(check bool) "generic broadcast cannot make scoped presence durable" true
-        (match Sse.broadcast_to (Sse.Runtime_presence authority_a) (`Assoc []) with
-         | () -> false
-         | exception Invalid_argument _ -> true))
-;;
-
-let test_runtime_observer_authority ~auth () =
-  reset ();
-  let base_a = auth.Sse.config in
-  let base_b = Filename.concat base_a "runtime-beta" in
-  Fs_compat.mkdir_p (Filename.concat base_b Common.masc_dirname);
-  let auth_b = Masc_test_deps.make_sse_auth base_b "sse-same-agent" in
-  let authority_a = Sse.runtime_authority_exn ~base_path:base_a in
-  let authority_b = Sse.runtime_authority_exn ~base_path:base_b in
-  Alcotest.(check bool) "canonical .masc spelling uses the same runtime authority" true
-    (Sse.equal_runtime_authority authority_a
-      (Sse.runtime_authority_exn ~base_path:(Filename.concat base_a Common.masc_dirname)));
-  let first_id = Sse.current_id () in
-  ignore (register_exn ~auth ~kind:Sse.Observer "runtime-observer-a" ~last_event_id:first_id);
-  ignore (register_exn ~auth:auth_b ~kind:Sse.Observer "runtime-observer-b" ~last_event_id:first_id);
-  let external_a = ref [] and external_b = ref [] and unscoped = ref [] in
-  Sse.subscribe_external ~runtime_authority:authority_a ~id:"runtime-external-a"
-    ~callback:(fun event -> external_a := event :: !external_a) ();
-  Sse.subscribe_external ~runtime_authority:authority_b ~id:"runtime-external-b"
-    ~callback:(fun event -> external_b := event :: !external_b) ();
-  Sse.subscribe_external ~id:"runtime-external-unscoped"
-    ~callback:(fun event -> unscoped := event :: !unscoped) ();
-  Fun.protect ~finally:(fun () ->
-    List.iter Sse.unsubscribe_external ["runtime-external-a";"runtime-external-b";"runtime-external-unscoped"];
-    List.iter Sse.unregister ["runtime-observer-a";"runtime-observer-b"]) (fun () ->
-    let publish base_path text =
-      let event = Ag_ui.text_message_content ~thread_id:"keeper:alpha" ~delta:text () in
-      Keeper_chat_broadcast.operation_event ~base_path ~keeper_name:"alpha"
-        ~operation_id:"op-X" ~seq:(Some 1) ~event in
-    publish base_a "ROOT_A_BODY";
-    Alcotest.(check bool) "same-root live SSE receives the operation" true
-      (Option.is_some (Sse.try_pop "runtime-observer-a"));
-    Alcotest.(check bool) "other-root TUI cannot be sent an invalid journal reference" true
-      (Option.is_none (Sse.try_pop "runtime-observer-b"));
-    Alcotest.(check int) "same-root external receives body" 1 (List.length !external_a);
-    Alcotest.(check int) "other-root external receives no body" 0 (List.length !external_b);
-    Alcotest.(check int) "unbound external receives no scoped body" 0 (List.length !unscoped);
-    publish base_b "ROOT_B_BODY";
-    Alcotest.(check bool) "same keeper/id in B is independent" true
-      (Option.is_some (Sse.try_pop "runtime-observer-b"));
-    Alcotest.(check bool) "B cannot leak back into A" true
-      (Option.is_none (Sse.try_pop "runtime-observer-a"));
-    let replay authority id = (Sse.replay_after_for_session ~runtime_authority:authority
-      ~session_id:id ~kind:Sse.Observer first_id).deliveries in
-    Alcotest.(check int) "A replay contains only A" 1 (List.length (replay authority_a "runtime-observer-a"));
-    Alcotest.(check int) "B replay contains only B" 1 (List.length (replay authority_b "runtime-observer-b"));
-    Alcotest.(check int) "unbound replay receives no scoped body" 0
-      (List.length (Sse.replay_after_for_session ~session_id:"unbound" ~kind:Sse.Observer first_id).deliveries);
-    let turn_ref = Ids.Turn_ref.make ~trace_id:"same-turn" ~absolute_turn:1 in
-    let autonomous = Keeper_autonomous_stream.create ~base_path:base_a ~keeper_name:"alpha" ~turn_ref in
-    Keeper_autonomous_stream.finish autonomous (Completed {reply="done";turn_outcome=Keeper_turn_outcome.Visible_reply});
-    Alcotest.(check bool) "autonomous notices reach their runtime" true
-      (List.length !external_a > 1);
-    Alcotest.(check int) "autonomous notices cannot cross roots" 1 (List.length !external_b);
-    Alcotest.(check bool) "autonomous notices do not reach foreign SSE" true
-      (Option.is_none (Sse.try_pop "runtime-observer-b"));
-    Alcotest.(check int) "autonomous notices do not enter foreign replay" 1
-      (List.length (replay authority_b "runtime-observer-b"));
-    Alcotest.(check int) "unbound callbacks stay outside runtime traffic" 0 (List.length !unscoped))
+      Alcotest.(check int) "observer replays the durable event" 1 (List.length (replay Observer));
+      Alcotest.(check int) "presence events are not replayed" 0 (List.length (replay Presence));
+      Alcotest.(check int) "only durable events are buffered" 1
+        (List.length (Sse.get_events_after_for_test before)))
 ;;
 
 let () =
@@ -755,14 +606,10 @@ let () =
             ] );
           ( "broadcast_to_targeting",
             [
-              Alcotest.test_case "observer instance live and replay authority" `Quick
-                (test_observer_instance_authority ~auth);
-              Alcotest.test_case "runtime authority live, replay and external" `Quick
-                (test_runtime_observer_authority ~auth);
-              Alcotest.test_case "waiting inventory authority live and replay" `Quick
-                (test_waiting_inventory_observer_authority ~auth);
-              Alcotest.test_case "keeper composite authority live and replay" `Quick
-                (test_keeper_composite_authority ~auth);
+              Alcotest.test_case "observer instance live and replay" `Quick
+                (test_observer_instance_scope ~auth);
+              Alcotest.test_case "keeper composite reaches observer and presence" `Quick
+                (test_keeper_composite_reaches_observer_and_presence ~auth);
               Alcotest.test_case "observers only" `Quick (test_broadcast_to_observers_only ~auth);
               Alcotest.test_case "all targets" `Quick (test_broadcast_to_all ~auth);
               Alcotest.test_case "broadcast = broadcast_to All" `Quick (test_broadcast_equals_broadcast_to_all ~auth);

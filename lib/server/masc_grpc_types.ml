@@ -375,11 +375,11 @@ module ToolCallChunk = struct
       | `Binary_chunk b -> `Binary_chunk b
       | `Final final ->
         `Final
-          { success = final.success
+          ({ success = final.success
           ; result_json = final.result_json
           ; error_message = final.error_message
           ; error_code = final.error_code
-          }
+          } : ToolCallResponse.t)
     in
     { seq = p.seq; payload }
   ;;
@@ -407,11 +407,11 @@ module ToolCallChunk = struct
            | `Binary_chunk b -> `Binary_chunk b
            | `Final final ->
              `Final
-               { success = final.success
+               ({ success = final.success
                ; result_json = final.result_json
                ; error_message = final.error_message
                ; error_code = final.error_code
-               })
+               } : P.ToolCallResponse.t))
       }
   ;;
 end

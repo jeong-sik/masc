@@ -274,6 +274,9 @@ val keeper_world_scheduled_automation_attention_note : string
 val keeper_world_scheduled_wake_heading_single : string
 val keeper_world_scheduled_wake_heading_multi : string
 val keeper_world_scheduled_wake_intro : string
+val keeper_world_scheduled_wake_redelivery_note : string
+val keeper_world_scheduled_wake_redelivery_attempt : string
+val keeper_world_scheduled_wake_redelivery_older : string
 val keeper_world_completion_authority_heading : string
 val keeper_world_completion_authority_intro : string
 val keeper_world_task_outcomes_heading : string

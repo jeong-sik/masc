@@ -198,6 +198,18 @@ val emit_prompt_metrics :
     message, not the pre-tool source placeholder. This observes prepared input,
     not provider delivery; omitted post-tool context does not replace it. *)
 
+val scheduled_wake_prior_attempts :
+  base_path:string ->
+  keeper_name:string ->
+  not_before:float ->
+  Keeper_world_observation.pending_board_event list ->
+  (string * Keeper_reaction_ledger.turn_attempt list) list
+(** Prior turn attempts of each scheduled-wake event, keyed by the event's
+    [post_id]. Reads the reaction ledger once per wake event and returns [[]]
+    for a turn without wake events. A failed read or refused ledger rows log
+    one warning and leave that event without attempts; see
+    {!prepare_prompt}'s [scheduled_wake_prior_attempts]. *)
+
 type prepared_prompt
 (** Complete immutable common world text/digests owned by one preparation call.
     A new turn or world snapshot requires a new product. *)
@@ -210,6 +222,7 @@ val prepare_prompt :
   ?workspace_memory:Workspace_memory_ledger.observation ->
   ?wiki_contents:Keeper_wiki_contents.t ->
   ?lane_updates:(Yojson.Safe.t, string) result ->
+  ?scheduled_wake_prior_attempts:(string * Keeper_reaction_ledger.turn_attempt list) list ->
   observation:Keeper_world_observation.world_observation ->
   unit -> prepared_prompt
 (** Render common layers, frame provenance and durable user input once from
@@ -245,6 +258,7 @@ val build_prompt :
   ?workspace_memory_access:Keeper_request_tool_access.t ->
   ?wiki_contents:Keeper_wiki_contents.t ->
   ?lane_updates:(Yojson.Safe.t, string) result ->
+  ?scheduled_wake_prior_attempts:(string * Keeper_reaction_ledger.turn_attempt list) list ->
   ?recent_work:Keeper_recent_work.transmission ->
   observation:Keeper_world_observation.world_observation ->
   unit ->

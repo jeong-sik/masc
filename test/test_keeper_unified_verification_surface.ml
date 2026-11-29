@@ -163,7 +163,7 @@ let make_meta name : Masc.Keeper_meta_contract.keeper_meta =
 
 let minimal_meta : Masc.Keeper_meta_contract.keeper_meta = make_meta "test-keeper"
 
-let build_prompt ?workspace_memory
+let build_prompt ?workspace_memory ?scheduled_wake_prior_attempts
     ?(current_task=Masc.Keeper_world_observation_inputs.No_current_task) ~meta observation =
   let turn_decision =
     Masc.Keeper_world_observation.keeper_cycle_decision ~meta observation
@@ -171,6 +171,7 @@ let build_prompt ?workspace_memory
   Masc.Keeper_unified_prompt.build_prompt
     ~turn_decision
     ?workspace_memory
+    ?scheduled_wake_prior_attempts
     ~current_task
     ~observation
     ()
@@ -683,6 +684,101 @@ let test_scheduled_wake_renders_schedule_pointer () =
     (contains_sub "message is the exact wake message" user_message);
   check bool "block still marks occurrence_id as correlation-only" true
     (contains_sub "never pass it to a Board tool" user_message)
+;;
+
+(* RFC redelivered-wake-shows-its-prior-attempts D4 / section 7. *)
+let prior_attempt ?disposition ?finished_at attempt started_at :
+    Masc.Keeper_reaction_ledger.turn_attempt =
+  { attempt; started_at; disposition; finished_at }
+;;
+
+let wake_message ?prior_attempts events =
+  Masc_test_deps.init_unified_tool_registry ();
+  init_runtime_default_for_tests ();
+  let obs = { base_observation with pending_board_events = events } in
+  let { Masc.Keeper_unified_prompt.user_message; _ } =
+    build_prompt
+      ?scheduled_wake_prior_attempts:prior_attempts
+      ~meta:minimal_meta
+      obs
+  in
+  user_message
+;;
+
+let test_wake_without_prior_attempts_renders_as_before () =
+  let plain = wake_message [ sample_scheduled_wake ] in
+  let empty =
+    wake_message
+      ~prior_attempts:[ sample_scheduled_wake.post_id, [] ]
+      [ sample_scheduled_wake ]
+  in
+  check string "an empty attempt list changes nothing" plain empty;
+  check bool "no redelivery note" false (contains_sub "redelivery" plain)
+;;
+
+let test_redelivered_wake_lists_prior_attempts () =
+  let attempts =
+    [ prior_attempt
+        ~disposition:Masc.Keeper_reaction_ledger.Turn_disposition.Failed
+        ~finished_at:120.0
+        1
+        100.0
+    ; prior_attempt 2 200.0
+    ]
+  in
+  let text =
+    wake_message
+      ~prior_attempts:[ sample_scheduled_wake.post_id, attempts ]
+      [ sample_scheduled_wake ]
+  in
+  check bool "note counts the attempts" true
+    (contains_sub "this occurrence reached 2 earlier turn(s)" text);
+  check bool "closed attempt names its boundary" true
+    (contains_sub "disposition=failed finished_at=" text);
+  check bool "unpaired attempt is none_recorded without finished_at" true
+    (contains_sub "disposition=none_recorded\n" text);
+  check bool "caution precedes any effect" true
+    (contains_sub "read the target first and skip what is already done" text)
+;;
+
+let test_redelivery_caps_at_five_with_older_count () =
+  let attempts = List.init 7 (fun i -> prior_attempt (i + 1) (float_of_int (100 * (i + 1)))) in
+  let text =
+    wake_message
+      ~prior_attempts:[ sample_scheduled_wake.post_id, attempts ]
+      [ sample_scheduled_wake ]
+  in
+  check bool "reports all seven" true (contains_sub "reached 7 earlier turn(s)" text);
+  check bool "oldest two are folded" false (contains_sub "attempt 2:" text);
+  check bool "newest five are shown" true
+    (contains_sub "attempt 3:" text && contains_sub "attempt 7:" text);
+  check bool "older count is stated" true (contains_sub "older_attempts=2" text)
+;;
+
+let test_merged_row_notes_only_the_occurrence_with_attempts () =
+  let base_wake =
+    match sample_scheduled_wake.event_kind with
+    | WO.Schedule_due wake -> wake
+    | _ -> fail "sample scheduled wake lost its typed payload"
+  in
+  let occurrence index due_at =
+    let occurrence_id = Printf.sprintf "schedule-occurrence:%d" index in
+    { sample_scheduled_wake with
+      post_id = occurrence_id
+    ; event_kind = WO.Schedule_due { base_wake with occurrence_id; due_at }
+    ; updated_at = due_at
+    }
+  in
+  let text =
+    wake_message
+      ~prior_attempts:[ "schedule-occurrence:2", [ prior_attempt 1 100.0 ] ]
+      [ occurrence 1 100.0; occurrence 2 200.0; occurrence 3 300.0 ]
+  in
+  check bool "the occurrence with attempts is named" true
+    (contains_sub "occurrence_id=\"schedule-occurrence:2\" reached 1 earlier turn(s)" text);
+  check bool "occurrences without attempts get no note" false
+    (contains_sub "schedule-occurrence:1\" reached" text
+     || contains_sub "schedule-occurrence:3\" reached" text)
 ;;
 
 let test_repeated_schedule_occurrences_render_as_one_derived_row () =
@@ -1682,6 +1778,18 @@ let () =
           test_case
             "prompt: scheduled wake renders the schedule_id pointer"
             `Quick test_scheduled_wake_renders_schedule_pointer;
+          test_case
+            "prompt: wake without prior attempts renders as before"
+            `Quick test_wake_without_prior_attempts_renders_as_before;
+          test_case
+            "prompt: redelivered wake lists its prior attempts"
+            `Quick test_redelivered_wake_lists_prior_attempts;
+          test_case
+            "prompt: redelivery shows the newest five and counts the rest"
+            `Quick test_redelivery_caps_at_five_with_older_count;
+          test_case
+            "prompt: merged row notes only the occurrence with attempts"
+            `Quick test_merged_row_notes_only_the_occurrence_with_attempts;
           test_case
             "prompt: repeated schedule occurrences collapse to one derived row"
             `Quick test_repeated_schedule_occurrences_render_as_one_derived_row;

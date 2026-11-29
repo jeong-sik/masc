@@ -652,6 +652,76 @@ let test_fleet_pending_uses_owner_and_exact_durable_queue () =
     ]
 ;;
 
+(* RFC redelivered-wake-shows-its-prior-attempts section 7.1-7.2: the pairing
+   rule on exact timestamps. *)
+let attempt_summary (attempts : Keeper_reaction_ledger.turn_attempt list) =
+  List.map
+    (fun (a : Keeper_reaction_ledger.turn_attempt) ->
+       ( a.attempt
+       , a.started_at
+       , Option.map Keeper_reaction_ledger.Turn_disposition.to_string a.disposition
+       , a.finished_at ))
+    attempts
+;;
+
+let attempts_testable =
+  Alcotest.(list (quad int (float 0.) (option string) (option (float 0.))))
+;;
+
+let test_turn_attempts_pair_each_boundary_with_its_start () =
+  let attempts =
+    Keeper_reaction_ledger.turn_attempts_of_rows
+      ~not_before:None
+      ~started_at:[ 1.; 3.; 5. ]
+      ~finished_at:
+        [ 2., Keeper_reaction_ledger.Turn_disposition.Failed
+        ; 6., Keeper_reaction_ledger.Turn_disposition.Completed
+        ]
+  in
+  check attempts_testable "a boundary closes the nearest earlier open start"
+    [ 1, 1., Some "failed", Some 2.
+    ; 2, 3., None, None
+    ; 3, 5., Some "completed", Some 6.
+    ]
+    (attempt_summary attempts)
+;;
+
+let test_turn_attempts_leave_unpaired_start_without_boundary () =
+  let attempts =
+    Keeper_reaction_ledger.turn_attempts_of_rows
+      ~not_before:None
+      ~started_at:[ 1.; 2. ]
+      ~finished_at:[]
+  in
+  check attempts_testable "no boundary is invented"
+    [ 1, 1., None, None; 2, 2., None, None ]
+    (attempt_summary attempts)
+;;
+
+let test_turn_attempts_boundary_never_precedes_its_start () =
+  let attempts =
+    Keeper_reaction_ledger.turn_attempts_of_rows
+      ~not_before:None
+      ~started_at:[ 5. ]
+      ~finished_at:[ 2., Keeper_reaction_ledger.Turn_disposition.Failed ]
+  in
+  check attempts_testable "a boundary earlier than the start does not pair"
+    [ 1, 5., None, None ]
+    (attempt_summary attempts)
+;;
+
+let test_turn_attempts_not_before_drops_the_calling_turn () =
+  let attempts =
+    Keeper_reaction_ledger.turn_attempts_of_rows
+      ~not_before:(Some 5.)
+      ~started_at:[ 1.; 5.; 9. ]
+      ~finished_at:[ 2., Keeper_reaction_ledger.Turn_disposition.Skipped ]
+  in
+  check attempts_testable "starts at or after the floor are left out"
+    [ 1, 1., Some "skipped", Some 2. ]
+    (attempt_summary attempts)
+;;
+
 let test_nonscheduled_collision_makes_schedule_witness_ambiguous () =
   with_temp_base @@ fun base_path ->
   let keeper_name = "collision-pending" in
@@ -2736,6 +2806,22 @@ let () =
             "repeated turn reactions advance recorded_at timestamps"
             `Quick
             test_repeated_turn_reactions_advance_recorded_at_timestamps
+        ; test_case
+            "turn attempts pair each boundary with its start"
+            `Quick
+            test_turn_attempts_pair_each_boundary_with_its_start
+        ; test_case
+            "turn attempts leave an unpaired start without a boundary"
+            `Quick
+            test_turn_attempts_leave_unpaired_start_without_boundary
+        ; test_case
+            "turn attempt boundary never precedes its start"
+            `Quick
+            test_turn_attempts_boundary_never_precedes_its_start
+        ; test_case
+            "turn attempts not_before drops the calling turn"
+            `Quick
+            test_turn_attempts_not_before_drops_the_calling_turn
         ; test_case
             "non-scheduled collision makes the schedule witness ambiguous"
             `Quick

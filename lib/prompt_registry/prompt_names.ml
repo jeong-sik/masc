@@ -361,6 +361,18 @@ let keeper_world_scheduled_wake_heading_multi =
 
 let keeper_world_scheduled_wake_intro = "keeper.world.scheduled_wake.intro"
 
+let keeper_world_scheduled_wake_redelivery_note =
+  "keeper.world.scheduled_wake.redelivery_note"
+;;
+
+let keeper_world_scheduled_wake_redelivery_attempt =
+  "keeper.world.scheduled_wake.redelivery_attempt"
+;;
+
+let keeper_world_scheduled_wake_redelivery_older =
+  "keeper.world.scheduled_wake.redelivery_older"
+;;
+
 let keeper_world_completion_authority_heading =
   "keeper.world.completion_authority.heading"
 ;;

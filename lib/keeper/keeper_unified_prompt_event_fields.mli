@@ -9,5 +9,10 @@ val format_scheduled_automation_item : Keeper_world_observation.scheduled_automa
 val scheduled_wake_fields : occurrence_id:string -> Keeper_event_queue.scheduled_wake -> (string * string) list
 
 type scheduled_wake_group
+(** Every occurrence of one series, in the order the events arrived. The
+    derived row names only the first and last occurrence ids. *)
 val group_scheduled_wake_events : Keeper_world_observation.pending_board_event list -> scheduled_wake_group list
 val scheduled_wake_group_fields : scheduled_wake_group -> (string * string) list
+val scheduled_wake_group_occurrence_ids : scheduled_wake_group -> string list
+(** Each occurrence's id ([event.post_id]), including the ones the derived
+    row's first/last ids leave out. *)

@@ -975,7 +975,55 @@ let format_scheduled_automation_summary
     Some (Buffer.contents ubuf))
 ;;
 
+(* RFC redelivered-wake-shows-its-prior-attempts D4: a wake the keeper already
+   opened a turn for is shown with those turns, newest [max] only. The ledger
+   read happens in the caller; this stays a pure rendering of what it found. *)
+let scheduled_wake_redelivery_max_attempts = 5
+
+let format_scheduled_wake_redelivery ~subject (attempts : Keeper_reaction_ledger.turn_attempt list) =
+  let total = List.length attempts in
+  let shown =
+    List.filteri (fun index _ -> index >= total - scheduled_wake_redelivery_max_attempts) attempts
+  in
+  let attempt_line (attempt : Keeper_reaction_ledger.turn_attempt) =
+    let disposition =
+      match attempt.disposition with
+      | None -> "none_recorded"
+      | Some disposition -> Keeper_reaction_ledger.Turn_disposition.to_string disposition
+    in
+    let finished_at =
+      match attempt.finished_at with
+      | None -> ""
+      | Some at -> " finished_at=" ^ Masc_domain.iso8601_of_unix_seconds at
+    in
+    "  " ^ render_fragment
+      Prompt_names.keeper_world_scheduled_wake_redelivery_attempt
+      [ "attempt", string_of_int attempt.attempt
+      ; "started_at", Masc_domain.iso8601_of_unix_seconds attempt.started_at
+      ; "disposition", disposition
+      ; "finished_at", finished_at
+      ]
+  in
+  let older =
+    if total > scheduled_wake_redelivery_max_attempts
+    then
+      [ "  "
+        ^ render_fragment
+            Prompt_names.keeper_world_scheduled_wake_redelivery_older
+            [ "count", string_of_int (total - scheduled_wake_redelivery_max_attempts) ]
+      ]
+    else []
+  in
+  render_fragment
+    Prompt_names.keeper_world_scheduled_wake_redelivery_note
+    [ "subject", subject
+    ; "count", string_of_int total
+    ; "attempts", String.concat "\n" (List.map attempt_line shown @ older)
+    ]
+;;
+
 let format_scheduled_wake_observations
+    ?(prior_attempts : (string * Keeper_reaction_ledger.turn_attempt list) list = [])
     (events : Keeper_world_observation.pending_board_event list) =
   if events = []
   then None
@@ -999,10 +1047,70 @@ let format_scheduled_wake_observations
       (fun group ->
          Buffer.add_string ubuf
            (format_prompt_row (scheduled_wake_group_fields group));
-         Buffer.add_char ubuf '\n')
+         Buffer.add_char ubuf '\n';
+         let ids = scheduled_wake_group_occurrence_ids group in
+         let merged = List.compare_length_with ids 1 > 0 in
+         List.iter
+           (fun id ->
+              match List.assoc_opt id prior_attempts with
+              | None | Some [] -> ()
+              | Some attempts ->
+                let subject =
+                  if merged
+                  then Printf.sprintf "occurrence_id=%S" id
+                  else "this occurrence"
+                in
+                Buffer.add_string ubuf (format_scheduled_wake_redelivery ~subject attempts);
+                Buffer.add_char ubuf '\n')
+           ids)
       groups;
     Buffer.add_char ubuf '\n';
     Some (Buffer.contents ubuf))
+;;
+
+(* The ledger read for [format_scheduled_wake_observations]: only a turn that
+   carries wake rows reads, once per occurrence. [not_before] is the clock
+   reading taken before the scan; the turn's own [turn_started] row is written
+   after prompt assembly, so it cannot be visible here, and the bound keeps it
+   out should that order ever change. A read that fails, or rows the decoder
+   refuses, leave the block as it renders without prior attempts and log one
+   warning; what was decoded before a quarantine is still shown. *)
+let scheduled_wake_prior_attempts ~base_path ~keeper_name ~not_before
+    (events : Keeper_world_observation.pending_board_event list) =
+  List.filter_map
+    (fun (event : Keeper_world_observation.pending_board_event) ->
+       if not (Keeper_world_observation.is_scheduled_automation_event event)
+       then None
+       else (
+         match
+           Keeper_reaction_ledger.event_queue_turn_attempts_result
+             ~not_before:(Some not_before)
+             ~base_path
+             ~keeper_name
+             ~stimulus_id:event.post_id
+         with
+         | Ok (Keeper_reaction_ledger.Attempts_complete attempts) ->
+           Some (event.post_id, attempts)
+         | Ok
+             (Keeper_reaction_ledger.Attempts_quarantined
+                { attempts; quarantined_record_count; first_reason }) ->
+           Log.Keeper.warn
+             "scheduled wake prior attempts: %d ledger row(s) refused keeper=%s \
+              stimulus=%s first=%s"
+             quarantined_record_count
+             keeper_name
+             event.post_id
+             (Keeper_reaction_ledger.row_quarantine_reason_to_string first_reason);
+           Some (event.post_id, attempts)
+         | Error error ->
+           Log.Keeper.warn
+             "scheduled wake prior attempts unreadable keeper=%s stimulus=%s: %s"
+             keeper_name
+             event.post_id
+             (Keeper_reaction_ledger.event_queue_reaction_evidence_error_to_string
+                error);
+           None))
+    events
 ;;
 
 let format_completion_authority_rejection_observations
@@ -1663,6 +1771,7 @@ let prepare_prompt_internal
     ?(lane_updates = Ok (`List []))
     ?(workspace_memory = Workspace_memory_ledger.Missing)
     ?(wiki_contents = Keeper_wiki_contents.Off)
+    ?scheduled_wake_prior_attempts
     ~(observation : Keeper_world_observation.world_observation)
     () : prepared_prompt
   =
@@ -2078,7 +2187,7 @@ let prepare_prompt_internal
   let scheduled_requests =
     observation.pending_board_events
     |> List.filter Keeper_world_observation.is_scheduled_automation_event
-    |> format_scheduled_wake_observations
+    |> format_scheduled_wake_observations ?prior_attempts:scheduled_wake_prior_attempts
     |> Option.to_list
   in
   let answered_asks =
@@ -2175,6 +2284,7 @@ let prepare_prompt
       ?workspace_memory
       ?wiki_contents
       ?lane_updates
+      ?scheduled_wake_prior_attempts
       ~observation
       ()
   =
@@ -2186,16 +2296,17 @@ let prepare_prompt
     ?workspace_memory
     ?wiki_contents
     ?lane_updates
+    ?scheduled_wake_prior_attempts
     ~observation
     ()
 ;;
 
 let build_prompt ~turn_decision ~current_task ?task_skill_surfaces
     ?active_goal_summaries ?workspace_memory ?workspace_memory_access ?wiki_contents
-    ?lane_updates ?recent_work ~observation () =
+    ?lane_updates ?recent_work ?scheduled_wake_prior_attempts ~observation () =
   let prepared = prepare_prompt ~turn_decision ~current_task
     ?task_skill_surfaces ?active_goal_summaries ?workspace_memory ?wiki_contents
-    ?lane_updates ~observation () in
+    ?lane_updates ?scheduled_wake_prior_attempts ~observation () in
   project_prompt prepared ?workspace_memory_access ?recent_work ()
 ;;
 

@@ -530,6 +530,13 @@ let run_keeper_cycle
                let {Keeper_turn_shared_inputs.lane_updates;workspace_memory;wiki_contents} =
                  Keeper_turn_shared_inputs.observe ~preview ~config ~keeper_name:meta.name () in
                let recent_work = Keeper_recent_work.collect ~config ~meta in
+               let scheduled_wake_prior_attempts =
+                 Keeper_unified_prompt.scheduled_wake_prior_attempts
+                   ~base_path:config.base_path
+                   ~keeper_name:meta.name
+                   ~not_before:(Time_compat.now ())
+                   observation.pending_board_events
+               in
                let render_prompt,prompt_parts =
                  Keeper_turn_preview.with_preparation ~writer:(Some preview)
                    ~turn_ref:(Some preparation_turn_ref) ~phase:Keeper_turn_preview.Prompt_preparation (fun () ->
@@ -542,6 +549,7 @@ let run_keeper_cycle
                      ~workspace_memory
                      ~wiki_contents
                      ~lane_updates
+                     ~scheduled_wake_prior_attempts
                      ~observation
                      () in
                  let render_prompt ?workspace_memory_access own_recent_actions tools =

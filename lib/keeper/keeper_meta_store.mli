@@ -92,6 +92,10 @@ val persisted_keeper_names_read_only_result :
   Workspace.config -> (string list, string) result
 (** Persisted metadata names without creating the store directory. An absent
     root is empty; an inaccessible or non-directory root is an error. *)
+val persisted_keeper_names_in_base_path_read_only_result :
+  base_path:string -> (string list, string) result
+(** {!persisted_keeper_names_read_only_result} for a caller that holds the
+    workspace's base path and no config. It lists the same directory. *)
 val retained_keeper_names_read_only_result :
   Workspace.config -> (string list, string) result
 (** Union of persisted metadata owners and typed retained Keeper runtime

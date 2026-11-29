@@ -155,14 +155,33 @@ type wake_reason =
     relatedness is intentionally absent: it must enter through an LLM/Judge
     attention boundary, not through board-publish keyword matching. *)
 
+val sender_kind_of_author :
+  registered:Keeper_registry.registry_entry list ->
+  persisted:string list ->
+  string ->
+  Keeper_stimulus_wake_policy.sender_kind
+(** Who wrote a Board event, for the wake table. [Keeper_sender] when the
+    author equals, ignoring case and surrounding blanks, the name of a row in
+    [registered] or a name in [persisted]; [Human_sender] otherwise. The shape
+    of the name is not read. *)
+
+val wake_policy :
+  sender_kind:Keeper_stimulus_wake_policy.sender_kind ->
+  wake_reason ->
+  Keeper_stimulus_wake_policy.stimulus_wake_policy
+(** The wake table's answer for a Board signal that woke a lane for this
+    reason: a broadcast, a mention or reply, or a reaction or vote. *)
+
 val board_signal_stimulus :
-  ?urgency:Keeper_event_queue.urgency ->
+  sender_kind:Keeper_stimulus_wake_policy.sender_kind ->
   arrived_at:float ->
   reason:wake_reason ->
   Board_dispatch.addressed_board_signal ->
   Keeper_event_queue.stimulus
-(** Shared live/catchup stimulus construction; identity remains identical and
-    callers that compute a producer-selected wake policy supply [~urgency]. *)
+(** The queue row of a Board signal, for the live hook and for the cursor read.
+    Its urgency is {!wake_policy}'s answer. Urgency is part of a row's
+    identity, so two producers that disagree about it queue the same Board
+    event twice. Neither can pass an urgency here. *)
 
 val wake_reason_label : wake_reason -> string
 (** Stable string label for logs/metrics. *)

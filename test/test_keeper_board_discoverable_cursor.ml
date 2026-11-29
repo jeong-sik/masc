@@ -408,6 +408,92 @@ let test_live_comment_and_catchup_share_identity_after_title_edit () =
   | _ -> fail "expected the original queued comment"
 ;;
 
+(* A queue row's urgency is part of its identity. The live hook and the cursor
+   read meet the same Board event, so they must give it the same urgency: the
+   wake table's answer for who wrote it. Otherwise the queue holds the event
+   twice. *)
+let queued_urgencies config keeper_name =
+  match
+    Keeper_registry_event_queue.snapshot_result
+      ~base_path:config.Workspace.base_path
+      keeper_name
+  with
+  | Error detail -> fail detail
+  | Ok queue ->
+    Keeper_event_queue.to_list queue
+    |> List.map (fun (stimulus : Keeper_event_queue.stimulus) ->
+      match stimulus.urgency with
+      | Keeper_event_queue.Immediate -> "immediate"
+      | Keeper_event_queue.Normal -> "normal"
+      | Keeper_event_queue.Low -> "low")
+    |> List.sort String.compare
+;;
+
+let thread_with_cursor_at_head config ~author ~meta =
+  let post = get_created (Board_dispatch.create_post ~author ~content:"body"
+      ~title:"thread" ~body:"body" ~visibility:Board.Internal ~post_kind:Board.Human_post ()) in
+  ignore (Keeper_world_observation.collect_board_events ~base_path:config.Workspace.base_path ~meta);
+  Board.Post_id.to_string post.id
+;;
+
+let add_comment_by ~post_id ~author content =
+  match Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+          ~post_id ~author ~content () with
+  | Ok _ -> ()
+  | Error error -> fail (Board.show_board_error error)
+;;
+
+let test_a_keeper_written_mention_is_queued_once () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let reader = keeper_meta config "mentionreader" in
+  register config reader;
+  register config (keeper_meta config "mentionwriter");
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:reader in
+  Board_dispatch.set_board_signal_hook (KKS.wakeup_relevant_keeper_for_board_signal ~config);
+  add_comment_by ~post_id ~author:"mentionwriter" "@mentionreader please look";
+  check (list string) "the live hook queues a Keeper's mention for the tick" [ "normal" ]
+    (queued_urgencies config reader.name);
+  ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta:reader);
+  check (list string) "the cursor read finds that row already present" [ "normal" ]
+    (queued_urgencies config reader.name)
+;;
+
+let test_a_reply_on_a_keepers_own_post_is_queued_once () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let owner = keeper_meta config "postowner" in
+  register config owner;
+  let post_id = thread_with_cursor_at_head config ~author:"postowner" ~meta:owner in
+  Board_dispatch.set_board_signal_hook (KKS.wakeup_relevant_keeper_for_board_signal ~config);
+  add_comment_by ~post_id ~author:"external" "an answer without a mention";
+  check (list string) "the live hook queues a person's reply to wake at once" [ "immediate" ]
+    (queued_urgencies config owner.name);
+  ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta:owner);
+  check (list string) "the cursor read finds that row already present" [ "immediate" ]
+    (queued_urgencies config owner.name)
+;;
+
+(* No live hook here: the cursor read is the only producer. The first writer
+   has stored metadata and no registry row, as a Keeper that stopped after it
+   wrote. *)
+let test_catchup_alone_reads_who_wrote () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let reader = keeper_meta config "mentionreader" in
+  register config reader;
+  ignore (keeper_meta config "storedwriter" : Keeper_meta_contract.keeper_meta);
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:reader in
+  add_comment_by ~post_id ~author:"storedwriter" "@mentionreader from a stopped Keeper";
+  ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta:reader);
+  check (list string) "a stored Keeper's mention waits for the tick" [ "normal" ]
+    (queued_urgencies config reader.name);
+  add_comment_by ~post_id ~author:"external" "@mentionreader from a person";
+  ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta:reader);
+  check (list string) "a person's mention wakes at once" [ "immediate"; "normal" ]
+    (queued_urgencies config reader.name)
+;;
+
 let test_queued_creation_keeps_content_and_audience_after_edit () =
   Eio_main.run @@ fun _env ->
   with_temp_workspace @@ fun config ->
@@ -874,6 +960,12 @@ let () =
             test_direct_readership_precedes_delivery_and_judgment
         ; test_case "live comment and catchup share identity after title edit" `Quick
             test_live_comment_and_catchup_share_identity_after_title_edit
+        ; test_case "a Keeper-written mention is queued once by live and catchup" `Quick
+            test_a_keeper_written_mention_is_queued_once
+        ; test_case "a reply on a Keeper's own post is queued once by live and catchup" `Quick
+            test_a_reply_on_a_keepers_own_post_is_queued_once
+        ; test_case "catchup alone reads who wrote" `Quick
+            test_catchup_alone_reads_who_wrote
         ; test_case "initialized cursor receives each discoverable edit" `Quick
             test_initialized_cursor_receives_each_discoverable_edit
         ; test_case "replayed comment discovery follows parent visibility" `Quick

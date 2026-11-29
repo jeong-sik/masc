@@ -344,8 +344,7 @@ let persisted_keeper_names_result config =
        |> List.sort String.compare)
 ;;
 
-let retained_root_entries_read_only_result config =
-  let dir = Workspace.keepers_runtime_dir config in
+let retained_root_entries_in_dir_read_only_result dir =
   match Unix.lstat dir with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok (dir, [])
   | exception Unix.Unix_error (cause, _, _) ->
@@ -397,14 +396,30 @@ let retained_root_entries_read_only_result config =
     Error (Printf.sprintf "keeper store is not a directory: %s" dir)
 ;;
 
+let retained_root_entries_read_only_result config =
+  retained_root_entries_in_dir_read_only_result (Workspace.keepers_runtime_dir config)
+;;
+
+let persisted_keeper_names_of_entries entries =
+  entries
+  |> List.filter_map Keeper_runtime_root_entry.metadata_keeper_name
+  |> List.filter validate_name
+  |> List.sort String.compare
+;;
+
 let persisted_keeper_names_read_only_result config =
   let open Result.Syntax in
   let* _, entries = retained_root_entries_read_only_result config in
-  Ok
-    (entries
-     |> List.filter_map Keeper_runtime_root_entry.metadata_keeper_name
-     |> List.filter validate_name
-     |> List.sort String.compare)
+  Ok (persisted_keeper_names_of_entries entries)
+;;
+
+let persisted_keeper_names_in_base_path_read_only_result ~base_path =
+  let open Result.Syntax in
+  let* _, entries =
+    retained_root_entries_in_dir_read_only_result
+      (Common.keepers_runtime_dir_of_base ~base_path)
+  in
+  Ok (persisted_keeper_names_of_entries entries)
 ;;
 
 let retained_keeper_names_read_only_result config =

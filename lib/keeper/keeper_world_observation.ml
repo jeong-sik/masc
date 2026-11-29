@@ -1369,6 +1369,26 @@ let collect_board_events_with_cursor_policy
     in
     let new_count = List.length posts in
     let mention_count = ref 0 in
+    (* Who wrote an event decides its row's urgency, here as in the live hook.
+       A Keeper that has left the registry since it wrote is still named by its
+       stored metadata. Both lists are read once per scan, and only when a
+       delivery asks. A list that cannot be read is a failed delivery: the
+       cursor stays and the next scan reads the post again. *)
+    let registered = lazy (Keeper_registry.all ~base_path ()) in
+    let persisted =
+      lazy
+        (Keeper_meta_store.persisted_keeper_names_in_base_path_read_only_result
+           ~base_path)
+    in
+    let sender_kind_of_author author =
+      Result.map
+        (fun persisted ->
+           Board_signal.sender_kind_of_author
+             ~registered:(Lazy.force registered)
+             ~persisted
+             author)
+        (Lazy.force persisted)
+    in
     (* A read that answers no row mid-scan names a post that was swept or an
        id that does not parse. Reading again gives the same answer, so the
        scan counts it, logs it and moves past that post. *)
@@ -1456,18 +1476,21 @@ let collect_board_events_with_cursor_policy
          | Board_signal.Available (Board_audience.Deliver reason) ->
            let result =
              if advance_cursor then (
-               let stimulus = Board_signal.board_signal_stimulus
-                   ~arrived_at:(Time_compat.now ()) ~reason addressed in
-               match Keeper_registry_event_queue.enqueue_stimulus_durable_result
-                       ~base_path meta.name stimulus with
-               | Keeper_registry_event_queue.Stimulus_enqueued
-               | Keeper_registry_event_queue.Stimulus_already_present -> Ok None
-               | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
-                 Error
-                   (Delivery_failed
-                      (Keeper_registry_event_queue.shutdown_reserved_detail operation_id))
-               | Keeper_registry_event_queue.Stimulus_storage_error detail ->
-                 Error (Delivery_failed detail))
+               match sender_kind_of_author signal.author with
+               | Error detail -> Error (Delivery_failed detail)
+               | Ok sender_kind ->
+                 let stimulus = Board_signal.board_signal_stimulus
+                     ~sender_kind ~arrived_at:(Time_compat.now ()) ~reason addressed in
+                 (match Keeper_registry_event_queue.enqueue_stimulus_durable_result
+                          ~base_path meta.name stimulus with
+                  | Keeper_registry_event_queue.Stimulus_enqueued
+                  | Keeper_registry_event_queue.Stimulus_already_present -> Ok None
+                  | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
+                    Error
+                      (Delivery_failed
+                         (Keeper_registry_event_queue.shutdown_reserved_detail operation_id))
+                  | Keeper_registry_event_queue.Stimulus_storage_error detail ->
+                    Error (Delivery_failed detail)))
              else
                Result.bind
                  (Board_signal.board_observation_of_board_stimulus

@@ -199,7 +199,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 |---|---|---|---|
 | `Board_signal` 글·댓글 | Board 쓰기 → `Board_wake`, Keeper 의 cursor 읽기 | 깨우기 칸을 따른다. `Now` 는 Immediate, `At_tick` 은 Normal, `Carry` 는 Low | 사람이 쓰면 `Now`, Keeper 가 쓰면 `At_tick` |
 | `Board_signal` 반응·투표 | Board 쓰기 → `Board_wake` | 같음 | `Carry` (결정) |
-| `Board_routing_pending` | Board 부모 읽기 실패 | 경로가 읽히면 될 `Board_signal` 행과 같다. audience 와 사건 종류가 어느 lane 에도 전달될 수 없는 것이면 Normal. 경로를 못 읽은 동안은 글쓴이를 뺀 모든 lane 이 이 행을 받는다 | `Carry` (지금도 깨우지 않음) |
+| `Board_routing_pending` | Board 부모 읽기 실패 | 경로가 읽히면 될 `Board_signal` 행과 같다. audience 와 사건 종류가 어느 lane 에도 전달될 수 없는 것이면 Normal. 이 행은 Board 읽기가 잠깐 실패한(`Read_source_unavailable`) lane 마다 남는다. 글이나 댓글이 없어서 실패하면 남지 않는다. 글을 못 읽으면 지목받았는지와 상관없이 글쓴이를 뺀 lane 모두가 받는다. 받는 이를 적지 않은 답글이나 반응에서 댓글 목록만 못 읽으면 글 주인은 정상으로 전달받고 나머지 lane 이 받는다. 받는 이를 적지 않은 Public·Internal 새 글은 예외다. 서버에서는 fan-out(`Keeper_board_attention_fanout`)이 이 글을 맡고 읽기 실패를 metric 과 경고 로그로만 남긴다. 이 행은 남지 않는다 | `Carry` (지금도 깨우지 않음) |
 | `Board_attention` | `keeper_board_attention_candidate` | Normal | `Carry` (결정) |
 | `Bootstrap` | `keeper_supervisor_launch` | Normal | `Now` |
 | `Schedule_due` | `server_schedule_consumers` | 예약 body 가 정함 | `Now` (예약이 시각을 정함) |

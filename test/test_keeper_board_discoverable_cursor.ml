@@ -632,6 +632,52 @@ let test_a_retained_reply_to_a_keepers_comment_is_the_row_the_cursor_read_finds 
     (queued_urgencies config commenter.name)
 ;;
 
+(* No live hook here either. The retained-row tests above end with one row
+   whether the cursor read found the retained row or passed the comment by.
+   These run the cursor read with nothing retained, so the one row is the
+   read's own delivery, at the urgency the retained row carries above. *)
+let test_the_cursor_read_alone_delivers_a_persons_reply_on_a_keepers_post () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let owner = keeper_meta config "postowner" in
+  register config owner;
+  let post_id = thread_with_cursor_at_head config ~author:"postowner" ~meta:owner in
+  add_comment_by ~post_id ~author:"external" "an answer without a mention";
+  check (list string) "nothing is queued before the cursor read" []
+    (queued_payload_kinds config owner.name);
+  check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config owner);
+  check (list string) "the cursor read delivers the reply" [ "delivered" ]
+    (queued_payload_kinds config owner.name);
+  check (list string) "at the urgency its retained row carries" [ "immediate" ]
+    (queued_urgencies config owner.name)
+;;
+
+let test_the_cursor_read_alone_delivers_a_persons_reply_to_a_keepers_comment () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let commenter = keeper_meta config "threadcommenter" in
+  register config commenter;
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:commenter in
+  let own_comment =
+    add_comment_returning_id ~post_id ~author:"threadcommenter" "a remark of its own"
+  in
+  ignore (posts_met_by_cursor_read config commenter : int);
+  check (list string) "its own comment queues nothing for it" []
+    (queued_payload_kinds config commenter.name);
+  ignore
+    (add_comment_returning_id ~parent_id:own_comment ~post_id ~author:"external"
+       "an answer to that remark"
+     : string);
+  check (list string) "nothing is queued before the cursor read" []
+    (queued_payload_kinds config commenter.name);
+  check int "the cursor read meets the commented post" 1
+    (posts_met_by_cursor_read config commenter);
+  check (list string) "the cursor read delivers the reply" [ "delivered" ]
+    (queued_payload_kinds config commenter.name);
+  check (list string) "at the urgency its retained row carries" [ "immediate" ]
+    (queued_urgencies config commenter.name)
+;;
+
 (* Listing a directory needs its read bit; reaching a path inside needs only
    the search bit. With the read bit off the stored Keeper names cannot be
    listed while each lane's queue still reads and writes. A superuser reads
@@ -1137,6 +1183,10 @@ let () =
             test_a_retained_reply_from_a_person_is_the_row_the_cursor_read_finds
         ; test_case "a retained reply to a Keeper's comment is the row catchup finds" `Quick
             test_a_retained_reply_to_a_keepers_comment_is_the_row_the_cursor_read_finds
+        ; test_case "catchup alone delivers a person's reply on a Keeper's post" `Quick
+            test_the_cursor_read_alone_delivers_a_persons_reply_on_a_keepers_post
+        ; test_case "catchup alone delivers a person's reply to a Keeper's comment" `Quick
+            test_the_cursor_read_alone_delivers_a_persons_reply_to_a_keepers_comment
         ; test_case "an unlistable Keeper store keeps the cursor" `Quick
             test_an_unlistable_keeper_store_keeps_the_cursor
         ; test_case "initialized cursor receives each discoverable edit" `Quick

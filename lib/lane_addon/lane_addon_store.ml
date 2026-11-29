@@ -1662,10 +1662,16 @@ let publish_for_keeper ~base_path t frozen = protect (fun () ->
     ^ "\nOriginal selected bundle SHA-256: " ^ bundle_artifact.Tool_output.sha256
     ^ "\nRead the bundle and retained artifacts with keeper_artifact_read using their SHA-256 values."
     ^ "\nRecord bodies preserve original sources separately from Add-on output; interpretations remain claims." in
+  (* The manifest is an index from a Lane URI to the address a Keeper reads.
+     A reference here carries no preview: a preview repeats up to
+     [Tool_blob_store.preview_max] bytes of each indexed body, and an index of
+     a few records then no longer fits one keeper_artifact_read page. *)
+  let address artifact =
+    Tool_output.normalized_artifact_ref_to_json (Tool_output.with_preview artifact "") in
   let structured_content = `Assoc [
-    "bundle", Tool_output.normalized_artifact_ref_to_json bundle_artifact;
+    "bundle", address bundle_artifact;
     "artifacts", `List (Published.bindings published |> List.map (fun (uri, artifact) ->
-      `Assoc ["lane_uri", `String uri; "artifact", Tool_output.normalized_artifact_ref_to_json artifact]))] in
+      `Assoc ["lane_uri", `String uri; "artifact", address artifact]))] in
   let manifest = Tool_output.artifact_manifest_to_json ~content ~structured_content in
   let artifact = Tool_blob_store.put_durable blobs ~bytes:(Yojson.Safe.to_string manifest)
     ~mime:Tool_output.artifact_manifest_mime

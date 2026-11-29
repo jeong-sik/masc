@@ -16,8 +16,11 @@ module Fresh_process = Masc_test_deps.Fresh_process
 
 (* How late an answer may be and still count as at once. A reader that gave up
    after a timeout would come back too, so the answers are bounded in time as
-   well. Two seconds is far past a refusal and far inside the watchdog. *)
-let prompt_seconds = 2.
+   well. Five seconds is far past a refusal, which takes milliseconds, and far
+   inside the watchdog. It is loose on purpose: a shared runner can be
+   seconds late with a thread hand-off, and a healthy child must not fail
+   for that. *)
+let prompt_seconds = 5.
 
 (* The alarm is a hang watchdog, not a timing oracle: a refusal takes
    milliseconds, and only an open that waits should fire it. Under a loaded
@@ -32,10 +35,14 @@ let parent_bound_seconds = 30.
 let nanoseconds_per_second = 1e9
 
 let with_temp_dir prefix f =
-  (* Filename.temp_dir makes the directory itself. *)
+  (* Filename.temp_dir makes the directory itself. A directory that cannot
+     be removed is said on stderr, not passed over in silence. *)
   let dir = Filename.temp_dir prefix "" in
   Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote dir)))
+    ~finally:(fun () ->
+      try Fs_compat.remove_tree dir with
+      | Sys_error reason | Unix.Unix_error (_, _, reason) ->
+        prerr_endline ("could not remove the test's directory " ^ dir ^ ": " ^ reason))
     (fun () -> f dir)
 
 let write path content =
@@ -81,20 +88,29 @@ let history_fifo () =
            Recall.read_file_tail_lines_with_completion fifo ~max_bytes:1_000_000 ~max_lines:10));
   demand "the FIFO is left as it was" ((Unix.lstat fifo).Unix.st_kind = Unix.S_FIFO)
 
-(* Asked for no lines, the reader answers without opening the path at all:
-   not even a FIFO there is looked at. Were it looked at, the open would wait
-   for this process's alarm. *)
+(* Asked for no lines, the reader answers at once without waiting on the
+   path, and without finding out what is there. A FIFO is not waited for. An
+   absent path is not reported missing and a directory is not refused, which
+   is how a reader that opened the path first would answer. (The open of a
+   FIFO there would not block, so the FIFO alone shows only that nothing
+   waits.) The directory is removed afterwards, like every other's. *)
 let no_lines_asked () =
-  let dir = Filename.temp_dir "memory_recall_no_lines" "" in
-  let fifo = Filename.concat dir "history.jsonl" in
-  Unix.mkfifo fifo 0o600;
-  (match
-     at_once "read_file_tail_lines_with_completion asked for no lines" (fun () ->
-         Recall.read_file_tail_lines_with_completion fifo ~max_bytes:100 ~max_lines:0)
-   with
-   | Ok { Recall.lines = []; completion = Recall.Complete; from_file_start = false } -> ()
-   | Ok _ -> fail "no lines asked, yet a tail came back"
-   | Error class_ -> failf "no lines asked, yet the path was refused: %s" (Class.to_label class_))
+  with_temp_dir "memory_recall_no_lines" (fun dir ->
+      let fifo = Filename.concat dir "history.jsonl" in
+      Unix.mkfifo fifo 0o600;
+      let empty_tail = { Recall.lines = []; completion = Recall.Complete; from_file_start = false } in
+      let answers_nothing label path =
+        match
+          at_once ("read_file_tail_lines_with_completion asked for no lines, " ^ label)
+            (fun () -> Recall.read_file_tail_lines_with_completion path ~max_bytes:100 ~max_lines:0)
+        with
+        | Ok tail -> demand (label ^ ": no lines asked, yet a tail came back") (tail = empty_tail)
+        | Error class_ ->
+          failf "%s: no lines asked, yet the path was refused: %s" label (Class.to_label class_)
+      in
+      answers_nothing "a FIFO" fifo;
+      answers_nothing "an absent path" (Filename.concat dir "absent.jsonl");
+      answers_nothing "a directory" dir)
 
 let descriptor_fifo () =
   let dir = Filename.temp_dir "fs_compat_fifo" "" in
@@ -328,7 +344,7 @@ let () =
         ; test_case "an absent path has no history" `Quick test_an_absent_path_has_no_history
         ; test_case "a link to a regular file is read" `Quick test_a_link_to_a_regular_file_is_read
         ; test_case "a directory is refused" `Quick test_a_directory_is_refused
-        ; test_case "no lines asked opens nothing" `Quick (fun () ->
+        ; test_case "no lines asked answers without reading the path" `Quick (fun () ->
               check_fresh No_lines_asked
                 "a reader asked for no lines waited on a FIFO or answered something else")
         ; test_case "a FIFO is refused without waiting" `Quick (fun () ->

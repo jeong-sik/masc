@@ -327,13 +327,13 @@ related: []
   - journal 을 접은 snapshot 은 클라이언트가 받은 답을 지울 수 있다. 클라이언트는 snapshot 에 없는 assistant·tool 메시지를 버린다(`state.md`).
     - journal 쓰기는 실패해도 턴을 멈추지 않는다(`keeper_chat_event_log.mli` `append`). 보존 기간이 지나면 지워진다(`server_runtime_startup_maintenance.ml`).
     - continuation 턴 하나의 쓰기가 통째로 빠지면 seq 는 이어지고 마지막 이벤트도 앞 턴의 경계라, journal 만 봐서는 빠진 것을 알 수 없다.
-  - 기록 행은 operation 이 그 delivery key 로 쓴다(`Server_keeper_operation_transcript.persist`). 턴의 답, tool call, trace block 이 행에 있다. 미뤄진 runtime 시도(`Runtime_deferred`)는 tool 행만 쓴다(`tools_only`).
-- 응답은 live 를 먼저 등록하고 operation 기록을 읽은 뒤, 기록 상태로 갈린다.
+  - 각 요청의 user 행은 그 요청의 operation id로 찾는다. 답·tool·reasoning 행은 `batch_membership.execution_id`의 delivery key로 찾고, 묶음이 없으면 요청의 operation id를 쓴다(`Server_keeper_operation_transcript.persist`). 턴의 답, tool call, trace block 이 행에 있다. 미뤄진 runtime 시도(`Runtime_deferred`)는 tool 행만 쓴다(`tools_only`).
+- 응답은 live를 먼저 등록하고 operation 기록을 읽은 뒤, 기록 상태로 갈린다. 처음 claim한 사실을 operation에 단조 증가하는 저장 사실로 남긴다. 이미 claim한 native call을 재시작 뒤 `Queued`로 돌려도 이 사실은 유지한다. 묶음 member는 실행 head의 claim 여부를 따른다. 이 사실이 혼재하는 기존 기록에서 첫 claim 전임을 확인할 수 없으면 이미 claim한 경로를 쓴다.
 
 | 기록 상태 | 응답 |
 |---|---|
-| `Queued`, 남은 continuation 없음(첫 턴 전) | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 U) → live frame → 끝. 등록한 뒤에 읽었으므로 이 operation 의 이벤트는 모두 live 로 온다 |
-| `Queued`, 남은 continuation 있음(`Operation_deferred`) | `RUN_STARTED` → SSE comment → operation 이 끝나면 끝난 상태의 행대로 보낸다. live frame 은 보내지 않는다 |
+| `Queued`, 한 번도 claim되지 않았음을 확인함 | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 U) → live frame → 끝. 등록한 뒤에 읽었으므로 이 operation 의 이벤트는 모두 live 로 온다 |
+| `Queued`, 이미 claim됨 또는 claim 이력 미확인 | `RUN_STARTED` → SSE comment → operation 이 끝나면 끝난 상태의 행대로 보낸다. live frame 은 보내지 않는다 |
 | `Running` | 위와 같다 |
 | `Succeeded`·`Failed`·`Cancelled` | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 이 operation 의 행) → 기록으로 만든 끝(D2 「run 의 끝」) |
 | 끝났는데 행 읽기가 `Error` | `RUN_STARTED` → `masc.KEEPER_RESTORE_FAILED` → 기록으로 만든 끝. snapshot 을 보내지 않으므로 클라이언트가 가진 메시지는 그대로다 |
@@ -342,13 +342,13 @@ related: []
 - 끝은 늘 기록에서 만든다. 붙은 응답이 run 을 실패로 알리는 것은 기록이 `Failed` 일 때뿐이다. 돌고 있거나 성공한 operation 에 복원 오류 `RUN_ERROR` 를 보내지 않는다.
 - 기다린 뒤 읽는 행은 이미 있다. 행은 턴 안에서 쓰고(`persist_operation_attempt`), settle hook 은 턴과 그 publisher 가 끝난 뒤 불린다(`:3395` 주석).
 - 기다리는 동안 run 은 열려 있고 SSE comment 만 온다. 큐 대기와 같은 모양이다(「못 하는 것」).
-- snapshot 은 masc 기록과 같다. 기록에 없는 것은 1.0 클라이언트 화면에서도 없어진다. 클라이언트 화면은 Dashboard 를 다시 열었을 때와 같아진다.
+- snapshot 은 masc 기록과 같다. 기록에 없는 것은 1.0 클라이언트 화면에서도 없어진다.
 - snapshot 범위: masc 기록의 마지막 N 행과 이 operation 의 행이다. user 행이 아직 없으면 operation source 의 메시지로 채운다.
   - N 은 단계 3 에서 응답 크기를 재고 정한다. 잘라 보내면 클라이언트 화면에서 그보다 앞 메시지가 지워진다. 다른 connector 에서 온 메시지도 masc 기록이라 들어간다.
   - reasoning: 행의 thinking block 을 reasoning 메시지로 넣는다. snapshot 에 reasoning 메시지가 하나라도 있으면 클라이언트는 snapshot 에 없는 reasoning 을 버리므로(`state.md`), 끊긴 응답의 조각이 남지 않는다.
 - snapshot 의 id:
   - user 메시지는 클라이언트 id 가 있으면 그것을, 없으면 masc 행 id 를 쓴다.
-  - assistant·tool·reasoning 메시지는 stream 이 쓴 id(D2)와 같다. 그래야 끊긴 응답에서 받은 메시지가 같은 자리에서 바뀐다.
+  - assistant·tool·reasoning 메시지 id의 operation 부분에는 접속한 요청의 id를 쓴다(D2). 묶음 member도 live와 snapshot에서 같은 id로 계산한다. 기록 행 검색에 쓰는 execution id와 구분한다. 그래야 끊긴 응답에서 받은 메시지가 같은 자리에서 바뀐다.
   - 기록 행과 stream message 가 1:1 로 맞는지는 단계 3 의 첫 확인이다.
 
 #### 첫 버전에서 1.0 클라이언트가 못 하는 것
@@ -399,7 +399,7 @@ related: []
    - 확인: 두 시험 통과, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**
    - 확인: 입력 해석 표의 행마다 시험, 중복 전송 표의 행마다 시험(붙은 응답의 최종 글이 한 번인지 포함), `MESSAGES_SNAPSHOT` 을 포함한 응답이 순서 시험을 통과.
-   - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
+   - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, active native call 중 재시작해 다시 대기하는 경우, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. 묶음의 실행 head가 아닌 member로 다시 붙었을 때 기존 live id와 답·tool·reasoning id가 일치하는지도 본다. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
 4. **외부 클라이언트 확인**(D4)
 
 ## 5. 열린 질문

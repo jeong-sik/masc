@@ -336,14 +336,16 @@ let parse_config content =
     | value when not (String.starts_with ~prefix:"/" value) ->
       err "%s must be an absolute path" key
     | value -> Ok value in
-  (* A [:-]separated list of directories: [path] replaces the payload PATH
-     outright, [read_roots] and [write_roots] are the endpoint's granted roots
-     (RFC effect-mode-stays-inside-the-keeper-root D2). Every entry has to
-     stand on its own: an empty entry would be the current directory to
-     execvp, and a relative one would resolve against the payload cwd -- the
-     jail's inside. Both are the kind of lookup the fixed default exists to
-     rule out. The config is endpoint-resident, so this is the endpoint
-     operator's statement, never the wire's. *)
+  (* A [:-]separated list of absolute directories: [path] replaces the
+     payload PATH outright, [read_roots] and [write_roots] are the endpoint's
+     granted roots (RFC effect-mode-stays-inside-the-keeper-root D2). A
+     [path] entry has to be absolute and non-empty on its own: an empty entry
+     would be the current directory to execvp, and a relative one would
+     resolve against the payload cwd -- the jail's inside, the kind of lookup
+     the fixed default exists to rule out. A granted root has to be absolute
+     because the overlap check below is defined on absolute paths. The
+     config is endpoint-resident, so it is the endpoint operator's statement,
+     never the wire's. *)
   let path_list key value =
     match String.split_on_char ':' value with
     | [] | [ "" ] -> err "%s must name at least one directory" key

@@ -276,11 +276,14 @@ val check_request_root_jail
 
     [read_roots] and [write_roots] are optional: [:]-separated lists of
     absolute directories, read like [path]. They are the endpoint operator's
-    extra roots for the Effect box; absent means none. An entry that is
-    [remote_root], holds it or lies inside it is rejected: a granted root
-    cannot be narrower than the jail it overlaps, so it would hand one
-    payload the jail or every Keeper's part of it. The two are compared as
-    spelled (repeated slashes, [.] and [..] folded), not resolved.
+    granted roots (RFC effect-mode-stays-inside-the-keeper-root D2); absent
+    means none. Nothing grants them yet: the Effect box that opens them is
+    the next layer of that RFC, and until it lands the keys are read,
+    checked and written back, nothing more. An entry that is [remote_root],
+    holds it or lies inside it is rejected: a granted root cannot be
+    narrower than the jail it overlaps, so it would hand one payload the
+    jail or every Keeper's part of it. The two are compared as spelled
+    (repeated slashes, [.] and [..] folded), not resolved.
 
     Unknown keys, duplicate keys, a missing/relative/empty [remote_root],
     a malformed [path], [read_roots] or [write_roots], a relative or empty
@@ -326,7 +329,9 @@ val render_config : config -> string
 (** Serialize a decoded config, including the endpoint-owned tool path,
     environment file, scratch root and the granted roots that are declared.
     Bootstrap replaces the declared root and allowlist without erasing these
-    independent host settings. *)
+    host settings. It does not read its result again: a granted root that
+    overlaps the root Bootstrap wrote is refused by the shim on every
+    request, when it reads the config. *)
 
 type endpoint_file_writers =
   | Its_group

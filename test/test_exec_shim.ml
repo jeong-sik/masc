@@ -520,36 +520,59 @@ let test_parse_config_rejects_bad_granted_roots () =
     ]
 
 (* A granted root cannot be narrower than the jail it overlaps, so every way
-   of spelling the jail, its parent or its inside is refused. The error names
-   the key and never the path. *)
+   of spelling the jail, its parent or its inside is refused: equal to it, a
+   dot or a climbing segment that folds into it, a trailing slash, a doubled
+   slash, and a parent, whether the filesystem root or one jail higher. Each
+   spelling has its own row, so folding ".", folding ".." and the parent
+   direction are each pinned. The error is the whole message, which names the
+   key and never prints the path. *)
 let test_parse_config_rejects_granted_roots_overlapping_the_jail () =
-  let jail = "remote_root=/masc-work\n" in
+  let refused ~jail label key line =
+    match Exec_shim.parse_config (jail ^ line ^ "\n") with
+    | Ok _ -> fail (label ^ " must be rejected")
+    | Error e ->
+      check string (label ^ ": the whole error")
+        (Exec_shim.config_error_code ^ ": " ^ key ^ " must not name, contain or lie inside remote_root")
+        e;
+      check bool (label ^ ": prints no path") false
+        (contains "/masc-work" e || contains "/srv/" e || contains "/opt/" e)
+  in
+  let work = "remote_root=/masc-work\n" in
+  let nested = "remote_root=/srv/masc/work\n" in
   List.iter
-    (fun (label, line) ->
-      match Exec_shim.parse_config (jail ^ line ^ "\n") with
-      | Ok _ -> fail (label ^ " must be rejected")
-      | Error e ->
-        check bool (label ^ " is a config error") true (is_config_error e);
-        check bool (label ^ ": the error names the key") true (contains "roots" e);
-        check bool (label ^ ": the error prints no path") false (contains "/masc-work" e))
-    [ "read_roots equal to remote_root", "read_roots=/masc-work"
-    ; "write_roots equal to remote_root", "write_roots=/masc-work"
-    ; "read_roots holding remote_root", "read_roots=/"
-    ; "write_roots holding remote_root", "write_roots=/masc-work/.."
-    ; "read_roots inside remote_root", "read_roots=/masc-work/keeper-a"
-    ; "write_roots deep inside remote_root", "write_roots=/masc-work/keeper-a/.config/gh"
-    ; "a trailing slash", "read_roots=/masc-work/"
-    ; "a dot segment", "write_roots=/masc-work/./keeper-a"
-    ; "a climbing segment", "read_roots=/masc-work/../masc-work/keeper-a"
-    ; "a doubled leading slash", "write_roots=//masc-work/keeper-a"
+    (fun (label, key, line) -> refused ~jail:work label key line)
+    [ "read_roots equal to remote_root", "read_roots", "read_roots=/masc-work"
+    ; "write_roots equal to remote_root", "write_roots", "write_roots=/masc-work"
+    ; "the filesystem root holds remote_root", "read_roots", "read_roots=/"
+    ; "a climbing segment that folds to the filesystem root", "write_roots", "write_roots=/masc-work/.."
+    ; "a climbing segment out of and back into the jail", "read_roots", "read_roots=/opt/../masc-work"
+    ; "a dot segment in front of the jail", "write_roots", "write_roots=/./masc-work"
+    ; "read_roots inside remote_root", "read_roots", "read_roots=/masc-work/keeper-a"
+    ; "write_roots deep inside remote_root", "write_roots", "write_roots=/masc-work/keeper-a/.config/gh"
+    ; "a dot segment inside the jail", "write_roots", "write_roots=/masc-work/./keeper-a"
+    ; "a climbing segment inside the jail", "read_roots", "read_roots=/masc-work/../masc-work/keeper-a"
+    ; "a trailing slash", "read_roots", "read_roots=/masc-work/"
+    ; "a doubled leading slash", "write_roots", "write_roots=//masc-work/keeper-a"
+    ];
+  List.iter
+    (fun (label, key, line) -> refused ~jail:nested label key line)
+    [ "a parent one level up holds the jail", "write_roots", "write_roots=/srv/masc"
+    ; "a grandparent holds the jail", "read_roots", "read_roots=/srv"
+    ; "a climbing segment that folds to the jail", "write_roots", "write_roots=/srv/masc/tools/../work"
     ];
   (* A neighbour that merely shares the jail's spelling as a prefix is a
      root of its own. *)
-  (match Exec_shim.parse_config (jail ^ "read_roots=/masc-workbench\nwrite_roots=/masc-work2\n") with
+  (match Exec_shim.parse_config (work ^ "read_roots=/masc-workbench\nwrite_roots=/masc-work2\n") with
    | Error e -> fail e
    | Ok c ->
      check (list string) "a sibling root is granted" [ "/masc-workbench" ] c.Exec_shim.read_roots;
-     check (list string) "another sibling root is granted" [ "/masc-work2" ] c.Exec_shim.write_roots);
+     check (list string) "another sibling root is granted" [ "/masc-work2" ] c.Exec_shim.write_roots;
+     match Exec_shim.parse_config (nested ^ "read_roots=/srv/masc/workbench\nwrite_roots=/srv/masc-work\n") with
+     | Error e -> fail e
+     | Ok c ->
+       check (list string) "a sibling of a nested jail is granted" [ "/srv/masc/workbench" ] c.Exec_shim.read_roots;
+       check (list string) "a sibling that shares the parent's spelling is granted" [ "/srv/masc-work" ]
+         c.Exec_shim.write_roots);
   (* The jail spelled with a slash to drop is the same jail. *)
   (match Exec_shim.parse_config "remote_root=/masc-work/\nread_roots=/masc-work/keeper-a\n" with
    | Ok _ -> fail "a jail with a trailing slash must still refuse an inside root"

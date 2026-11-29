@@ -56,10 +56,9 @@ let error_json ?field ?(extra = []) ~code message =
 
 let sha256_hex text = Auth.sha256_hash text
 
-let announce_v2_dataset ~base_path ~dataset ?(extra = []) () =
+let announce_v2_dataset ~dataset ?(extra = []) () =
   match
-    let authority = Sse.runtime_authority_exn ~base_path in
-    Sse.broadcast_to (Sse.Runtime_observers authority)
+    Sse.broadcast_to Sse.Observers
       (`Assoc
         ([ "type", `String "tui_v2_dataset_changed"
          ; "dataset", `String dataset

@@ -613,7 +613,7 @@ let test_subscribe_keeps_each_subscription_occurrence () =
         List.iter (fun stream -> ignore (Grpc_eio.Stream.take stream)) [first;sibling];
         let publish text =
           let event = Ag_ui.text_message_content ~thread_id:"keeper:alpha" ~delta:text () in
-          Masc.Keeper_chat_broadcast.operation_event ~base_path ~keeper_name:"alpha"
+          Masc.Keeper_chat_broadcast.operation_event ~keeper_name:"alpha"
             ~operation_id:"op-X" ~seq:(Some 1) ~event in
         publish "FIRST";
         Alcotest.(check int) "first same-agent subscription is not replaced" 1

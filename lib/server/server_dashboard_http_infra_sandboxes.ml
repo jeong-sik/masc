@@ -761,7 +761,7 @@ let run_background_probe ~base_path =
         ; measured_at = finished_at
         ; refreshing = false
         });
-  Env.announce_v2_dataset ~base_path ~dataset:"infra_sandboxes" ()
+  Env.announce_v2_dataset ~dataset:"infra_sandboxes" ()
 ;;
 
 let trigger_probe ~sw ~clock:_ ~base_path () =

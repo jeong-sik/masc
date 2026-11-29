@@ -220,9 +220,8 @@ let invalidate_with ~enqueue ~restore ~base_path =
 ;;
 
 let start ~sw ~clock ~mono_clock ~state =
-  let publish ~base_path =
-    let authority = Sse.runtime_authority_exn ~base_path in
-    Sse.broadcast_to_sse_runtime_observers authority Pending_confirm_invalidation_event.json in
+  let publish ~base_path:_ =
+    Sse.broadcast_to_sse_observers Pending_confirm_invalidation_event.json in
   let enqueue = Server_workspace_invalidation.start ~sw ~mono_clock ~publish in
   let restore = Server_routes_http_runtime.invalidate_full_health_snapshot_for_workspace in
   let invalidate ~base_path = invalidate_with ~enqueue ~restore ~base_path in

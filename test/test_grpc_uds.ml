@@ -36,7 +36,6 @@ let test_serve_binds_perms_connect () =
   let root = mk_ws () in
   let path = Grpc_uds.path ~base_path:root in
   let clock = Eio.Stdenv.clock env in
-  let net = Eio.Stdenv.net env in
   Eio.Switch.run @@ fun sw ->
   let server = Grpc_eio.Server.create () in
   let fiber =
@@ -50,8 +49,11 @@ let test_serve_binds_perms_connect () =
   Alcotest.(check int) "directory perms are owner-only" 0o700
     (mode_of (Filename.dirname path));
   Alcotest.(check int) "socket perms are owner-only" 0o600 (mode_of path);
-  (* A raw unix connect proves the listener accepts. *)
-  Eio.Net.connect net (`Unix_domain path);
+  (* A raw unix connect proves the listener accepts at the kernel level;
+     an h2 client over the socket does not exist yet. *)
+  (let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+   Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+     Unix.connect fd (Unix.ADDR_UNIX path)));
   (* A second server on the same path is refused while the first lives. *)
   (match Grpc_uds.serve ~env ~base_path:root server with
   | Error _ -> ()
@@ -80,7 +82,7 @@ let test_stale_socket_removed () =
   wait_for ~clock
     (fun () ->
       Sys.file_exists path
-      && (match Unix.file_kind (Unix.lstat path) with
+      && (match (Unix.lstat path).Unix.st_kind with
           | Unix.S_SOCK -> true
           | _ -> false))
     ~what:"stale file replaced by a socket";

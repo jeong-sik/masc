@@ -659,7 +659,7 @@ let start
     Log.Server.info "gRPC transport disabled (set MASC_GRPC_ENABLED=1 to enable)")
   else (
     let port = configured_port () in
-    try
+    (try
       (* Shared by both listeners; creation failures keep the previous
          fiber-body semantics (Failed state, no raise). *)
       let server = create_server ~port ~workspace_config ~tool_dispatcher in

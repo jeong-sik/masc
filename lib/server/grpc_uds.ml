@@ -27,7 +27,7 @@ let clear_stale ~path =
   match Sys.file_exists path with
   | false -> ()
   | true ->
-    (match Unix.file_kind (Unix.lstat path) with
+    (match (Unix.lstat path).Unix.st_kind with
     | Unix.S_SOCK ->
       if is_live path then raise (Unix.Unix_error (Unix.EADDRINUSE, "bind", path))
       else Sys.remove path

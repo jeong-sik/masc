@@ -1016,10 +1016,7 @@ let test_a_duplicated_id_addresses_every_match () =
    into nested tables. Written bare, [edgar.a.poe = "Yuna"] under
    [voice.tts.agent_voices] makes tables named edgar, a and poe, so the mapping
    written is not the mapping meant -- and a reader that asks for the agent
-   named "edgar.a.poe" does not find it.
-
-   [key_of_line] has always understood a quoted key. Only the writing side
-   never produced one, which is why such a key could not round-trip. *)
+   named "edgar.a.poe" does not find it. *)
 let test_a_key_that_is_not_bare_is_quoted () =
   let out =
     Toml_line_editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
@@ -1065,6 +1062,67 @@ let test_a_key_with_a_quote_is_escaped () =
   in
   Alcotest.(check bool) "the inner quotes are escaped" true
     (has_line out {|"say \"hi\"" = "Yuna"|})
+
+(* The reader has to find the key the writer wrote, or the second edit appends
+   a duplicate and the file stops loading. These keys are read by the grammar,
+   so a spelling the writer emits is read back the way the loader reads it. *)
+let check_set_twice_keeps_one_line ~key =
+  let source = "[voice.tts.agent_voices]\n" in
+  let set text value =
+    Toml_line_editor.edit_table_scalar text ~path:"voice.tts.agent_voices" ~key
+      ~value:(Some value)
+  in
+  let twice = set (set source "first") "second" in
+  check_loads "setting a quoted key twice" twice;
+  Alcotest.(check int) "one line holds the key" 2 (List.length (lines_of twice));
+  match Otoml.Parser.from_string_result twice with
+  | Error message -> Alcotest.fail message
+  | Ok document ->
+    Alcotest.(check (option string)) "the second value is the one read back" (Some "second")
+      (Otoml.find_opt document Otoml.get_string [ "voice"; "tts"; "agent_voices"; key ])
+
+let test_an_equals_sign_in_a_quoted_key_is_not_the_separator () =
+  check_set_twice_keeps_one_line ~key:"a=b";
+  let cleared =
+    Toml_line_editor.edit_table_scalar "[t]\n\"a=b\" = \"v\"\nother = 1\n" ~path:"t"
+      ~key:"a=b" ~value:None
+  in
+  Alcotest.(check string) "removing it finds the line" "[t]\nother = 1\n" cleared
+
+(* The writer escapes a control character as [\u0001]; the reader has to decode
+   that escape to the same key. *)
+let test_a_unicode_escape_in_a_key_reads_back_as_written () =
+  check_set_twice_keeps_one_line ~key:(Printf.sprintf "x%cy" (Char.chr 1));
+  Alcotest.(check (option (list string))) "the escape decodes"
+    (Some [ "A" ])
+    (Toml_line_editor.key_path_of_line {|"\u0041" = 1|})
+
+(* ["foo".bar] is the path foo, bar. Setting the key foo must not rewrite that
+   line: the editor would replace a table with a string and drop bar without a
+   word. Here foo is already a table, so a string for it is a conflict the
+   loader names; what must not happen is a file that loads with bar gone. *)
+let test_setting_a_key_leaves_a_dotted_path_under_it () =
+  let source = "[t]\n\"foo\".bar = 1\nother = 2\n" in
+  let out = Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"foo" ~value:(Some "z") in
+  Alcotest.(check bool) "the dotted line is not rewritten" true (has_line out {|"foo".bar = 1|});
+  Alcotest.(check bool) "the sibling is untouched" true (has_line out "other = 2");
+  match Otoml.Parser.from_string_result out with
+  | Error _foo_is_a_table -> ()
+  | Ok document ->
+    Alcotest.(check (option int)) "bar is still read" (Some 1)
+      (Otoml.find_opt document Otoml.get_integer [ "t"; "foo"; "bar" ])
+
+(* A multi-line basic string may end in one or two quotes before its closing
+   delimiter: four quotes after x close the string, and the string holds x and
+   one quote. The array goes on to a second element and its closing bracket on
+   the same line; missing that bracket leaves the rest of the table inside the
+   array, and the edit appends a second [k]. *)
+let test_an_array_closes_after_a_string_ending_in_a_quote () =
+  let source = "[t]\narr = [\"\"\"\nx\"\"\"\", \"y\"]\nk = \"old\"\n" in
+  check_loads "the source" source;
+  let out = Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new") in
+  Alcotest.(check string) "only k changes" "[t]\narr = [\"\"\"\nx\"\"\"\", \"y\"]\nk = \"new\"\n" out;
+  check_loads "the edit" out
 
 let test_bool_edits_preserve_inline_comments () =
   List.iter (fun (key, spelling) ->
@@ -1362,5 +1420,15 @@ let () =
             test_a_bare_key_is_left_alone
         ; Alcotest.test_case "a key with a quote is escaped" `Quick
             test_a_key_with_a_quote_is_escaped
+        ] )
+    ; ( "keys and values the grammar reads"
+      , [ Alcotest.test_case "an equals sign in a quoted key is not the separator" `Quick
+            test_an_equals_sign_in_a_quoted_key_is_not_the_separator
+        ; Alcotest.test_case "a unicode escape in a key reads back as written" `Quick
+            test_a_unicode_escape_in_a_key_reads_back_as_written
+        ; Alcotest.test_case "setting a key leaves a dotted path under it" `Quick
+            test_setting_a_key_leaves_a_dotted_path_under_it
+        ; Alcotest.test_case "an array closes after a string ending in a quote" `Quick
+            test_an_array_closes_after_a_string_ending_in_a_quote
         ] )
     ]

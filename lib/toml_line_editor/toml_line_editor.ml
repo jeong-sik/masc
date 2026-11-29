@@ -35,10 +35,8 @@ let escape_string s =
 (* A TOML bare key is letters, digits, underscore and dash. Anything else has
    to be quoted, and a dot most of all: [edgar.a.poe = "Yuna"] is not one key
    with dots in it, it is a path into nested tables, so the mapping written is
-   not the mapping meant and the read-back refuses it.
-
-   {!key_of_line} has always understood a quoted key. Only the writing side
-   never produced one, so a key that needed quotes could not round-trip. *)
+   not the mapping meant and the read-back refuses it. {!key_path_of_line}
+   reads the quoted spelling back as the same one key. *)
 let render_key key =
   let bare_char = function
     | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' -> true
@@ -224,178 +222,57 @@ let find_index pred xs =
   loop 0 xs
 ;;
 
-(* [parse_dotted_key raw] reads a dotted key into its path: every segment is
-   one basic string (["a"]), one literal string (['a']), or one bare key
-   ([a]), and a dot after a segment keeps the loop going, so ["a"].b.'c'] is
-   ["a"; "b"; "c"] while ["a.b"] stays the single segment ["a.b"]. *)
-let parse_dotted_key raw =
-  let len = String.length raw in
-  if len = 0 then None
-  else (
-    let hex_digit = function
-      | '0' .. '9' as c -> Some (Char.code c - Char.code '0')
-      | 'a' .. 'f' as c -> Some (Char.code c - Char.code 'a' + 10)
-      | 'A' .. 'F' as c -> Some (Char.code c - Char.code 'A' + 10)
-      | _ -> None
-    in
-    let hex_at index count =
-      let rec loop i acc =
-        if i >= count then Some acc
-        else (
-          match hex_digit raw.[index + i] with
-          | Some d -> loop (i + 1) (acc * 16 + d)
-          | None -> None)
-      in
-      if index + count > len then None else loop 0 0
-    in
-    (* One basic-string segment at [start]; [(_, next)] is the index just
-       past its closing quote. *)
-    let quoted_segment start =
-      let buf = Buffer.create (len - start) in
-      let rec loop index =
-        if index >= len then None
-        else (
-          match raw.[index] with
-          | '"' -> Some (Buffer.contents buf, index + 1)
-          | '\\' when index + 1 < len ->
-            let next = index + 2 in
-            (match raw.[index + 1] with
-             | '"' -> Buffer.add_char buf '"'; loop next
-             | '\\' -> Buffer.add_char buf '\\'; loop next
-             | 'n' -> Buffer.add_char buf '\n'; loop next
-             | 'r' -> Buffer.add_char buf '\r'; loop next
-             | 't' -> Buffer.add_char buf '\t'; loop next
-             | 'u' ->
-               (match hex_at next 4 with
-                | Some code ->
-                  (try Buffer.add_utf_8_uchar buf (Uchar.of_int code)
-                   with Invalid_argument _ -> Buffer.add_char buf 'u');
-                  loop (index + 6)
-                | None -> Buffer.add_char buf 'u'; loop next)
-             | 'U' ->
-               (match hex_at next 8 with
-                | Some code ->
-                  (try Buffer.add_utf_8_uchar buf (Uchar.of_int code)
-                   with Invalid_argument _ -> Buffer.add_char buf 'U');
-                  loop (index + 10)
-                | None -> Buffer.add_char buf 'U'; loop next)
-             | c -> Buffer.add_char buf c; loop next)
-          | c -> Buffer.add_char buf c; loop (index + 1))
-      in
-      loop (start + 1)
-    in
-    (* One literal-string segment at [start]. *)
-    let literal_segment start =
-      match String.index_from_opt raw (start + 1) '\'' with
-      | None -> None
-      | Some end_index ->
-        Some (String.sub raw (start + 1) (end_index - start - 1), end_index + 1)
-    in
-    (* One bare segment at [start], up to the next dot. *)
-    let bare_segment start =
-      let end_index =
-        match String.index_from_opt raw start '.' with
-        | None -> len
-        | Some i -> i
-      in
-      let seg = String.sub raw start (end_index - start) |> String.trim in
-      if String.equal seg "" then None else Some (seg, end_index)
-    in
-    let is_blank = function ' ' | '\t' -> true | _ -> false in
-    let skip_blank index =
-      let rec loop i = if i < len && is_blank raw.[i] then loop (i + 1) else i in
-      loop index
-    in
-    let segment index =
-      if index >= len then None
-      else if Char.equal raw.[index] '"' then quoted_segment index
-      else if Char.equal raw.[index] '\'' then literal_segment index
-      else bare_segment index
-    in
-    let rec dotted acc index =
-      match segment index with
-      | None -> None
-      | Some (seg, next) ->
-        let acc = seg :: acc in
-        let p = skip_blank next in
-        if p >= len || not (Char.equal raw.[p] '.') then Some (List.rev acc)
-        else dotted acc (skip_blank (p + 1))
-    in
-    dotted [] 0)
-;;
-
-(* [parse_quoted_key] reads a dotted key whose first segment is a basic
-   string, returning the key path: ["a"].b] is ["a"; "b"], and ["a.b"]
-   is the single segment ["a.b"], so the two never collide. *)
-let parse_quoted_key raw =
-  let len = String.length raw in
-  if len < 2 || not (Char.equal raw.[0] '"') then None
-  else parse_dotted_key raw
-;;
-
-(* Literal counterpart of [parse_quoted_key], for a leading ['a'].b]
-   spelling. *)
-let parse_literal_key raw =
-  let len = String.length raw in
-  if len < 2 || not (Char.equal raw.[0] '\'') then None
-  else parse_dotted_key raw
-;;
-
-
-(* The assignment separator is the first [=] outside a quoted key segment:
-   a key like ["a=b"] carries its own [=] and must not end the search. *)
-let find_assignment_eq line =
-  let len = String.length line in
-  let rec loop index =
-    if index >= len then None
-    else (
-      match line.[index] with
-      | '=' -> Some index
-      | '"' ->
-        let rec skip i =
-          if i >= len then i
-          else if Char.equal line.[i] '\\' then skip (i + 2)
-          else if Char.equal line.[i] '"' then i + 1
-          else skip (i + 1)
-        in
-        loop (skip (index + 1))
-      | '\'' ->
-        let rec skip i =
-          if i >= len then i
-          else if Char.equal line.[i] '\'' then i + 1
-          else skip (i + 1)
-        in
-        loop (skip (index + 1))
-      | _ -> loop (index + 1))
-  in
-  loop 0
-;;
-
 (* [key_path_of_line line] is the key path of a [key = value] line, or [None]
-   for comments, blanks, and non-assignment lines. Quoted/literal segments are
-   unescaped, and a bare dotted key splits into its path: [a.b] is ["a"; "b"]
-   while ["a.b"] is ["a.b"]. Comment and blank lines return [None], so
-   editors never match them. [key_of_line] flattens that path with ['.'] for
-   callers that want one display string. *)
+   for comments, blanks, headers and lines that are not an assignment. The
+   grammar reads the key, the way {!header_of_line} reads a header: the key is
+   the text before an [=] that parses as a key once a value follows it. An [=]
+   inside a quoted segment leaves the text before it an unclosed string, so the
+   first [=] that passes is the separator. [a.b] is ["a"; "b"], ["a.b"] is
+   ["a.b"], ["a=b"] is ["a=b"], and an escape decodes as the loader decodes it.
+   [key_of_line] flattens the path with ['.'] for callers that want one display
+   string. *)
 let key_path_of_line line =
-  let trimmed = String.trim line in
-  if String.equal trimmed "" || Char.equal trimmed.[0] '#'
-  then None
-  else (
-    match find_assignment_eq trimmed with
+  let line = String.trim line in
+  let rec path acc = function
+    | Otoml.TomlTable [ (key, child) ] ->
+      (match child with
+       | Otoml.TomlInteger _ -> Some (List.rev (key :: acc))
+       | Otoml.TomlTable [ _ ] -> path (key :: acc) child
+       | Otoml.TomlTable ([] | _ :: _ :: _)
+       | Otoml.TomlInlineTable _
+       | Otoml.TomlTableArray _
+       | Otoml.TomlArray _
+       | Otoml.TomlString _
+       | Otoml.TomlFloat _
+       | Otoml.TomlBoolean _
+       | Otoml.TomlOffsetDateTime _
+       | Otoml.TomlLocalDateTime _
+       | Otoml.TomlLocalDate _
+       | Otoml.TomlLocalTime _ -> None)
+    | Otoml.TomlTable ([] | _ :: _ :: _)
+    | Otoml.TomlInlineTable _
+    | Otoml.TomlTableArray _
+    | Otoml.TomlArray _
+    | Otoml.TomlString _
+    | Otoml.TomlInteger _
+    | Otoml.TomlFloat _
+    | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _
+    | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _ -> None
+  in
+  (* The value is a placeholder: only the key is read, and an integer is a
+     value no key spelling can be confused with. *)
+  let rec separator from =
+    match String.index_from_opt line from '=' with
     | None -> None
-    | Some eq_index ->
-      let key_part = String.sub trimmed 0 eq_index |> String.trim in
-      if String.equal key_part ""
-      then None
-      else if Char.equal key_part.[0] '"'
-      then parse_quoted_key key_part
-      else if Char.equal key_part.[0] '\''
-      then parse_literal_key key_part
-      else (
-        match parse_dotted_key key_part with
-        | Some path -> Some path
-        | None -> Some [ key_part ]))
+    | Some at ->
+      (match Otoml.Parser.from_string_result (String.sub line 0 at ^ "= 0") with
+       | Ok document -> path [] document
+       | Error _not_a_key_yet -> separator (at + 1))
+  in
+  separator 0
 ;;
 
 let key_of_line line =
@@ -427,90 +304,45 @@ let key_of_line line =
    so the setting reads as saved and does not take. Both were measured against
    this module before this scanner existed.
 
-   The scanner tracks only what it takes to answer one question: may this line
-   be read as structure. It is not a TOML parser and does not try to be one. *)
-
-type quote =
-  | Basic (* inside a triple-double-quoted string *)
-  | Literal (* inside a triple-single-quoted string *)
+   The grammar answers where a value ends, as it reads keys and headers. A
+   line that starts outside every value either parses on its own -- a blank, a
+   comment, a header, a whole assignment -- or opens a value that runs on. Such
+   a value ends at the first line where the text from its opening line on
+   parses: until its closing delimiter, that text is an unclosed string or
+   array. A closing [""""] (a quote, then the delimiter) or a bracket inside a
+   string element is the grammar's to read, not a quote count's. *)
 
 type scan =
-  { quote : quote option
-  ; depth : int (* open brackets of an array whose value continues *)
-  }
+  | Outside
+  | Inside_value of string list (* the open value's lines so far, last first *)
 
-let outside = { quote = None; depth = 0 }
+let outside = Outside
 
 (* A line may be read as structure when no value from an earlier line is still
    open across it. *)
-let is_structural state = Option.is_none state.quote && state.depth = 0
-
-let skip_basic_string line index =
-  let length = String.length line in
-  let rec loop index =
-    if index >= length
-    then index
-    else (
-      match line.[index] with
-      | '\\' -> loop (index + 2)
-      | '"' -> index + 1
-      | _ -> loop (index + 1))
-  in
-  loop index
+let is_structural = function
+  | Outside -> true
+  | Inside_value _ -> false
 ;;
 
-let skip_literal_string line index =
-  let length = String.length line in
-  let rec loop index =
-    if index >= length
-    then index
-    else if Char.equal line.[index] '\''
-    then index + 1
-    else loop (index + 1)
-  in
-  loop index
+(* Each line of a CRLF file keeps its [\r]. Between joined lines it reads as
+   part of the line ending, but the parser reads a [\r] that ends the text as a
+   stray character. *)
+let parses text =
+  match Otoml.Parser.from_string_result (String.trim text) with
+  | Ok _ -> true
+  | Error _ -> false
 ;;
 
-(* The state [line] leaves behind, given the state it started in. A header line
-   is returned unchanged: its brackets open a table, not an array, and counting
-   them as array depth would swallow the rest of the file. *)
+(* The state [line] leaves behind, given the state it started in. *)
 let scan_line state line =
-  if is_structural state && is_table_header line
-  then state
-  else (
-    let length = String.length line in
-    let at index needle =
-      index + String.length needle <= length
-      && String.equal (String.sub line index (String.length needle)) needle
-    in
-    let rec walk index state =
-      if index >= length
-      then state
-      else (
-        match state.quote with
-        | Some Basic ->
-          if at index {|"""|}
-          then walk (index + 3) { state with quote = None }
-          else if Char.equal line.[index] '\\'
-          then walk (index + 2) state
-          else walk (index + 1) state
-        | Some Literal ->
-          if at index "'''"
-          then walk (index + 3) { state with quote = None }
-          else walk (index + 1) state
-        | None ->
-          (match line.[index] with
-           (* A comment runs to the end of the line, inside an array too. *)
-           | '#' -> state
-           | '"' when at index {|"""|} -> walk (index + 3) { state with quote = Some Basic }
-           | '\'' when at index "'''" -> walk (index + 3) { state with quote = Some Literal }
-           | '"' -> walk (skip_basic_string line (index + 1)) state
-           | '\'' -> walk (skip_literal_string line (index + 1)) state
-           | '[' -> walk (index + 1) { state with depth = state.depth + 1 }
-           | ']' -> walk (index + 1) { state with depth = max 0 (state.depth - 1) }
-           | _ -> walk (index + 1) state))
-    in
-    walk 0 state)
+  match state with
+  | Outside -> if parses line then Outside else Inside_value [ line ]
+  | Inside_value rev_lines ->
+    let rev_lines = line :: rev_lines in
+    if parses (String.concat "\n" (List.rev rev_lines))
+    then Outside
+    else Inside_value rev_lines
 ;;
 
 let structural_lines lines =

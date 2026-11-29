@@ -4012,6 +4012,7 @@ let run_named
         , fence_if_streamed_user_text antigravity_attempt.effect_disposition
         , official_client_dispatch ~provider_config_transform antigravity_result )
       | Runtime_execution.Acp config ->
+        let pending_history = ref None in
         let ( reset_model_input_observation
             , on_model_input_window_observation
             , record_transmitted_model_input
@@ -4044,6 +4045,7 @@ let run_named
                 on_request_attribution
             in
             Keeper_acp_runtime.run ~on_guidance_prepared ~input_limit ~input_source ~media_store
+              ~on_history_ready:(fun update -> pending_history := Some update)
               ?on_native_tool_completion
               ~host
               ~configured_reasoning_effort:runtime.model.reasoning_effort
@@ -4138,6 +4140,7 @@ let run_named
         let acp_result = observe_official_result
           ~execution_result:acp_attempt.result acp_result in
         let acp_result = guidance_result acp_result in
+        Keeper_acp_runtime.publish_accepted_history ~update:!pending_history acp_result;
         (match acp_result with
          | Error error when Keeper_turn_driver_try_provider.is_size_refusal error ->
            record_refused_model_input Turn_record.Model_error_not_retryable

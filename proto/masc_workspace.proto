@@ -106,6 +106,10 @@ message ToolCallResponse {
 // ===== Broadcast =====
 
 message BroadcastRequest {
+  // The caller's own name. When the server's door resolves the call's bearer
+  // to a credential, the broadcast speaks as the agent that credential names,
+  // whatever this field says. With auth off no credential is resolved, and
+  // this field is used as given.
   string agent_name = 1;
   string message = 2;
   // Optional: mention specific agents.

@@ -6,6 +6,10 @@
 (** Full gRPC service name: "masc.workspace.v1.MascWorkspace". *)
 val service_name : string
 
+(** The unary method that speaks to the fleet: ["Broadcast"]. The door asks
+    its callers for [CanBroadcast] under this name. *)
+val broadcast_method : string
+
 (** Per-subscriber outbound buffer drop threshold.  Reads
     [MASC_GRPC_STREAM_MAX_BUFFER] on each call; defaults to 48.  When
     [Grpc_eio.Stream.length] reaches this value the subscriber

@@ -2144,6 +2144,7 @@
   masc.embedded_config
   masc.skill_config
   masc.skill_reference
+  h2
   ; test_mcp_server_eio supplies a controlled partial-output Eio sink
   cstruct
   ; test_mcp_server_eio_call_tool constructs an Add-on wire result

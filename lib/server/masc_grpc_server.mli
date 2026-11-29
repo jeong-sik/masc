@@ -7,6 +7,21 @@ val default_port : int
 (** Standard gRPC health service name. *)
 val health_service_name : string
 
+(** The permission a call to [target] must carry. Health answers anyone; a
+    broadcast is speech and asks for [CanBroadcast], as the HTTP route
+    /api/v1/broadcast does; every other call asks for [CanReadState]. *)
+val permission_of_target : string -> Masc_domain.permission
+
+(** The door a workspace call passes before any handler runs. It reads the
+    bearer once and refuses the call unless the caller carries what
+    {!permission_of_target} asks for. The identity it admits the call with
+    names the agent the bearer's credential resolved to, or no agent when it
+    resolved none. *)
+val authorize_grpc_request :
+  base_path:string ->
+  H2.Request.t ->
+  (Server_grpc_listener.rpc_auth_identity, string) result
+
 (** Read the configured gRPC port from MASC_GRPC_PORT env or use default. *)
 val configured_port : unit -> int
 

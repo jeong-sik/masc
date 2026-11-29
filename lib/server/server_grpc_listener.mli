@@ -20,10 +20,16 @@ val with_listener :
 type rpc_auth_identity = {
   auth_token : string option;
   internal_keeper : bool;
+  agent_name : string option;
+      (** The agent the door resolved the bearer's credential to. [None] when
+          the door resolved none: no bearer, a bearer it passed through
+          unread (auth off), or the internal Keeper token, which names no
+          workspace agent. *)
 }
 
 val current_auth_token : unit -> string option
 val current_internal_keeper : unit -> bool
+val current_agent_name : unit -> string option
 val with_rpc_auth_identity : rpc_auth_identity -> (unit -> 'a) -> 'a
 
 val serve_socket :

@@ -2386,8 +2386,8 @@ let test_exact_cli_replacement_preserves_declared_groups () =
         ~names:["codex.mini is already declared"] (fun () ->
           Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
             ~lane:Runtime.Board_attention ~slot:"codex.mini" ~replacement:"codex.mini" ());
-      lane_write_refused "an absent original still refuses the group replacement" ~path
-        ~names:["within its HTTP or CLI group"] (fun () ->
+      lane_write_refused "an original the lane does not declare is named as absent" ~path
+        ~names:["absent is not a slot of board_attention_exact"] (fun () ->
           Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
             ~lane:Runtime.Board_attention ~slot:"absent" ~replacement:"codex.codex" ()))
 ;;

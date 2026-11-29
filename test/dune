@@ -4218,6 +4218,16 @@
  (deps ../bin/masc_exec_shim.exe)
  (action (run %{test} %{dep:../bin/masc_exec_shim.exe})))
 
+; RFC effect-mode-stays-inside-the-keeper-root §9: the Effect box against the
+; real kernel. Landlock is Linux.
+(test
+ (name test_exec_shim_effect_box)
+ (modules test_exec_shim_effect_box)
+ (libraries alcotest exec_ssh_protocol exec_shim unix)
+ (enabled_if (= %{system} linux))
+ (deps ../bin/masc_exec_shim.exe)
+ (action (run %{test} %{dep:../bin/masc_exec_shim.exe})))
+
 (rule
  (alias runtest-test_shim_execution_receipts)
  (enabled_if (= %{system} linux))

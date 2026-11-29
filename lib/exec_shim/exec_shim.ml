@@ -31,7 +31,31 @@ external observe_support_abi : unit -> int = "ocaml_shim_observe_support"
 external restrict_self : string -> bool -> bool -> box_outcome
   = "ocaml_shim_restrict_self"
 
+(* The Effect box is a Landlock allowlist (RFC
+   effect-mode-stays-inside-the-keeper-root D1·D2). [effect_support_abi] is
+   the Landlock ABI alone: this box asks nothing of seccomp. The parent
+   creates the ruleset and grants every root before the fork, so a root that
+   cannot be granted is known while the request can still be refused with its
+   reason; the child only puts the box on, right before exec. See
+   observe_stub.c for what each primitive does. *)
+external effect_support_abi : unit -> int = "ocaml_shim_effect_support"
+external effect_ruleset : unit -> Unix.file_descr = "ocaml_shim_effect_ruleset"
+external effect_grant : Unix.file_descr -> string -> bool -> unit
+  = "ocaml_shim_effect_grant"
+
+external effect_grant_device : Unix.file_descr -> string -> bool -> int -> int -> unit
+  = "ocaml_shim_effect_grant_device"
+
+external restrict_self_fd : Unix.file_descr -> unit = "ocaml_shim_restrict_self_fd"
+
 let observe_supported () = observe_support_abi () >= 1
+
+(* Landlock ABI 3 added LANDLOCK_ACCESS_FS_TRUNCATE. On ABI 1 and 2 a direct
+   truncate(2) passes a ruleset that refuses writes, so one Keeper could
+   empty another Keeper's token file. *)
+let effect_box_minimum_abi = 3
+
+let effect_box_supported () = effect_support_abi () >= effect_box_minimum_abi
 
 (* Whether this kernel accepts SECCOMP_FILTER_FLAG_NEW_LISTENER. Observe
    selects the notification filter when supported; the transfer channel
@@ -51,6 +75,8 @@ external drain_one : Unix.file_descr -> int = "ocaml_shim_user_notif_drain_one"
 
 let observe_unsupported_code = "observe_unsupported"
 let observe_scratch_code = "observe_scratch_error"
+let effect_box_unsupported_code = "effect_box_unsupported"
+let effect_box_error_code = "effect_box_error"
 
 let jail_error_code = "remote_ssh_path_jail_violation"
 let config_error_code = "remote_ssh_shim_config_error"
@@ -325,6 +351,12 @@ let lexical_path path =
 let is_beneath ~ancestor ~path =
   path = ancestor || ancestor = "/" || String.starts_with ~prefix:(ancestor ^ "/") path
 
+(* What an Effect box opens besides the request root and /tmp, read-only (RFC
+   effect-mode-stays-inside-the-keeper-root D2). One list serves the box and
+   the config check, so the two cannot disagree. *)
+let effect_system_read_roots =
+  [ "/usr"; "/bin"; "/sbin"; "/lib"; "/lib64"; "/etc"; "/opt"; "/proc"; "/sys" ]
+
 (* An error names the key or the line number and says what is wrong, never
    text from the file: a line or a value in the wrong place may be a secret.
    The one key an error prints is a known one, a fixed name. *)
@@ -380,6 +412,22 @@ let parse_config content =
     match List.assoc_opt "remote_root" entries with
     | None -> err "missing required key \"remote_root\""
     | Some root -> absolute_path "remote_root" root in
+  (* RFC effect-mode-stays-inside-the-keeper-root D3. Landlock only grants, so
+     a granted root cannot be taken back below where it was given. A root that
+     is the jail, holds it or lies inside it would hand the payload the whole
+     jail or one Keeper's part of it; a jail under a system read root would
+     let every payload read every Keeper's tokens from there. Each overlap is
+     refused here, when the config is read. *)
+  let overlaps_jail root =
+    let root = lexical_path root in
+    let jail = lexical_path remote_root in
+    is_beneath ~ancestor:root ~path:jail || is_beneath ~ancestor:jail ~path:root
+  in
+  let* () =
+    match List.find_opt overlaps_jail effect_system_read_roots with
+    | Some _ -> err "remote_root must not be, contain or lie inside a system read root"
+    | None -> Ok ()
+  in
   let env_allowlist =
     match List.assoc_opt "env_allowlist" entries with
     | None -> []
@@ -399,27 +447,35 @@ let parse_config content =
     match List.assoc_opt "scratch_root" entries with
     | None -> Ok Exec_ssh_protocol.default_scratch_root
     | Some root -> absolute_path "scratch_root" root in
-  (* RFC effect-mode-stays-inside-the-keeper-root D3. A granted root that is
-     the jail, holds it or lies inside it hands the payload the whole jail or
-     one Keeper's part of it. Landlock only grants, so a granted root cannot be
-     taken back below where it was given: the overlap is refused here, when
-     the config is read. *)
   let granted_roots key =
     match List.assoc_opt key entries with
     | None -> Ok []
     | Some value ->
       let* roots = path_list key value in
-      let jail = lexical_path remote_root in
-      let overlaps root =
-        let root = lexical_path root in
-        is_beneath ~ancestor:root ~path:jail || is_beneath ~ancestor:jail ~path:root
-      in
-      (match List.find_opt overlaps roots with
+      (match List.find_opt overlaps_jail roots with
        | Some _ -> err "%s must not name, contain or lie inside remote_root" key
        | None -> Ok roots)
   in
   let* read_roots = granted_roots "read_roots" in
   let* write_roots = granted_roots "write_roots" in
+  (* RFC effect-mode-stays-inside-the-keeper-root D3. A program in [path] has
+     to be readable and executable inside the Effect box, or every request
+     fails with EACCES before it starts. Known here, when the config is read,
+     and by the entry's number. *)
+  let* () =
+    let granted entry =
+      let entry = lexical_path entry in
+      List.exists
+        (fun root -> is_beneath ~ancestor:(lexical_path root) ~path:entry)
+        (effect_system_read_roots @ read_roots @ write_roots)
+    in
+    match
+      List.find_mapi (fun index entry -> if granted entry then None else Some index) payload_path
+    with
+    | None -> Ok ()
+    | Some index ->
+      err "path entry %d is not under a system read root or a granted root" (index + 1)
+  in
   Ok { remote_root; env_allowlist; payload_path; env_file; scratch_root; read_roots; write_roots }
 
 let render_config (config : config) =
@@ -650,25 +706,31 @@ let rec write_all fd s off len =
 
 (* {1 Execution plan} *)
 
+(* The box a payload runs in. Observe may not write the filesystem or open a
+   socket; Guest_local may write and may not open a socket; Effect is an
+   allowlist that leaves sockets alone: the request root, /tmp and the granted
+   roots writable, the system read roots read-only (RFC
+   effect-mode-stays-inside-the-keeper-root D1·D2). *)
+type box =
+  | Observe_box
+  | Guest_local_box
+  | Effect_box
+
 type execution_plan =
-  | Run_effect
-  | Run_boxed of
-      { deny_fs : bool
-      ; deny_net : bool
-      }
+  | Run_boxed of box
   | Refuse_observe_unsupported
+  | Refuse_effect_unsupported
 
 (* Decided from the request's mode and this kernel's answer, and nowhere
    else: a box the kernel cannot build is a refusal, never a quiet fall
    back to running unboxed. *)
-let plan_for_mode ~supported = function
-  | Exec_ssh_protocol.Effect -> Run_effect
+let plan_for_mode ~supported ~effect_supported = function
+  | Exec_ssh_protocol.Effect ->
+    if effect_supported then Run_boxed Effect_box else Refuse_effect_unsupported
   | Exec_ssh_protocol.Observe ->
-    if supported then Run_boxed { deny_fs = true; deny_net = true }
-    else Refuse_observe_unsupported
+    if supported then Run_boxed Observe_box else Refuse_observe_unsupported
   | Exec_ssh_protocol.Guest_local ->
-    if supported then Run_boxed { deny_fs = false; deny_net = true }
-    else Refuse_observe_unsupported
+    if supported then Run_boxed Guest_local_box else Refuse_observe_unsupported
 
 (* One directory per boxed run, the only place a boxed payload may write.
    It is also the payload's HOME and TMPDIR so tools that cache (gh) or
@@ -777,6 +839,113 @@ let scratch_env ~scratch env =
    name, not as prose the parent would have to re-read out of stderr. *)
 exception Sandbox_refused_socket
 exception Sandbox_refused_write
+
+(* {1 Effect box} *)
+
+(* The one shared directory an Effect box opens for writing besides the
+   request root and the granted roots (RFC
+   effect-mode-stays-inside-the-keeper-root D2). *)
+let effect_shared_tmp = "/tmp"
+
+(* The character devices an Effect box opens, all of the memory driver
+   (major 1). What stands at the path must be exactly that device, not a
+   symlink or a file put in its place. /dev/null alone is writable. *)
+let effect_system_devices =
+  [ ("/dev/null", true, 1, 3)
+  ; ("/dev/zero", false, 1, 5)
+  ; ("/dev/urandom", false, 1, 9)
+  ; ("/dev/random", false, 1, 8) ]
+
+(* The directory an Effect payload gets as TMPDIR, under its own root (RFC
+   effect-mode-stays-inside-the-keeper-root D4). [None] when it is not there
+   and cannot be made: a request whose root the shim may not write, the
+   server's own endpoint-root requests, keeps the TMPDIR it brought. A file
+   or a symlink at the path is not used. *)
+let effect_tmp_directory root =
+  let directory = Filename.concat root ".tmp" in
+  let is_directory () =
+    match Unix.lstat directory with
+    | { Unix.st_kind = Unix.S_DIR; _ } -> true
+    | _ -> false
+    | exception Unix.Unix_error _ -> false
+  in
+  if is_directory () then Some directory
+  else
+    match Unix.mkdir directory 0o700 with
+    | () -> Some directory
+    | exception Unix.Unix_error (Unix.EEXIST, _, _) when is_directory () -> Some directory
+    | exception Unix.Unix_error _ -> None
+
+(* Effect's HOME is the request root (RFC ... D4). Keepers on one endpoint
+   share an account, and a HOME they all may write lets one Keeper's
+   ~/.gitconfig run a command inside another Keeper's box. *)
+let effect_env ~root ?tmpdir env =
+  let upsert (k, v) env = (k, v) :: List.remove_assoc k env in
+  let env = upsert ("HOME", root) env in
+  match tmpdir with
+  | Some tmpdir -> upsert ("TMPDIR", tmpdir) env
+  | None -> env
+
+(* Builds the Effect box and returns its ruleset descriptor, for the caller
+   to close once the child has put it on. A system path this host does not
+   have gets no rule: there is nothing to open. Every other failure is
+   [Error] naming the key and the entry's number, never the path (the config's
+   rule). *)
+let build_effect_box ~request_root ~read_roots ~write_roots =
+  let failure fmt = Printf.ksprintf (fun m -> Error (effect_box_error_code ^ ": " ^ m)) fmt in
+  let because call code = Printf.sprintf "%s(%s)" (Unix.error_message code) call in
+  let grant_system what grant =
+    match grant () with
+    | () -> Ok ()
+    | exception Unix.Unix_error (Unix.ENOENT, "open", _) -> Ok ()
+    | exception Unix.Unix_error (code, call, _) ->
+      failure "%s cannot be granted: %s" what (because call code)
+  in
+  let grant_declared what grant =
+    match grant () with
+    | () -> Ok ()
+    | exception Unix.Unix_error (code, call, _) ->
+      failure "%s cannot be granted: %s" what (because call code)
+  in
+  let sequence grants =
+    List.fold_left (fun acc grant -> Result.bind acc (fun () -> grant ())) (Ok ()) grants
+  in
+  match effect_ruleset () with
+  | exception Unix.Unix_error (code, call, _) ->
+    failure "the ruleset cannot be created: %s" (because call code)
+  | ruleset ->
+    let granted what roots writable =
+      List.mapi
+        (fun index root ->
+           fun () -> grant_declared (Printf.sprintf "%s entry %d" what (index + 1)) (fun () ->
+              effect_grant ruleset root writable))
+        roots
+    in
+    let built =
+      sequence
+        (List.map
+           (fun root -> fun () -> grant_system "a system read root" (fun () ->
+              effect_grant ruleset root false))
+           effect_system_read_roots
+         @ List.map
+             (fun (path, writable, major, minor) ->
+                fun () -> grant_system "a system device" (fun () ->
+                  effect_grant_device ruleset path writable major minor))
+             effect_system_devices
+         @ [ (fun () ->
+                grant_declared "the request root" (fun () ->
+                  effect_grant ruleset request_root true))
+          ; (fun () ->
+                grant_system effect_shared_tmp (fun () ->
+                  effect_grant ruleset effect_shared_tmp true)) ]
+         @ granted "write_roots" write_roots true
+         @ granted "read_roots" read_roots false)
+    in
+    (match built with
+     | Ok () -> Ok ruleset
+     | Error message ->
+       (try Unix.close ruleset with Unix.Unix_error _ -> ());
+       Error message)
 
 let spawn ?(before_exec = fun () -> ()) ?observe_sock
     ~program ~argv ~env ~cwd ()
@@ -1513,9 +1682,34 @@ let run () =
                | Exec_ssh_protocol.Observe -> user_notif_supported ()
                | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Guest_local -> false
              in
-             let box =
+             (* The two boxes that hand the payload one scratch directory,
+                which is also its HOME and TMPDIR. *)
+             let boxed ~deny_fs =
+               trace_request ~mode:req.Exec_ssh_protocol.mode ~plan:"boxed" argv;
+               let scratch =
+                 match make_scratch ~root:config.scratch_root with
+                   | Ok path -> path
+                   | Error message -> shim_fail message in
+               ( scratch_env ~scratch env
+               , (fun () ->
+                    (* The child knows which of its own rules refused
+                       from the step that failed -- the parent never
+                       guesses it back out of stderr. *)
+                    match
+                      restrict_self scratch deny_fs (not observe_notif_active)
+                    with
+                    | Box_applied -> ()
+                    | Box_refused_write -> raise Sandbox_refused_write
+                    | Box_refused_socket -> raise Sandbox_refused_socket
+                    | Box_refused_no_new_privs ->
+                      failwith "box setup refused: prctl(PR_SET_NO_NEW_PRIVS) failed")
+               , (fun () -> remove_tree scratch) )
+             in
+             let request_root = req.Exec_ssh_protocol.remote_root in
+             let env, before_exec, cleanup =
                match
                  plan_for_mode ~supported:(observe_supported ())
+                   ~effect_supported:(effect_box_supported ())
                    req.Exec_ssh_protocol.mode
                with
                | Refuse_observe_unsupported ->
@@ -1529,37 +1723,32 @@ let run () =
                        the request asked for %s"
                       observe_unsupported_code (observe_support_abi ())
                       (Exec_ssh_protocol.mode_to_string req.Exec_ssh_protocol.mode))
-               | Run_effect ->
-                 trace_request ~mode:req.Exec_ssh_protocol.mode ~plan:"effect" argv;
-                 None
-               | Run_boxed { deny_fs; deny_net } ->
-                 trace_request ~mode:req.Exec_ssh_protocol.mode ~plan:"boxed" argv;
-                 let scratch =
-                   match make_scratch ~root:config.scratch_root with
-                   | Ok path -> path
-                   | Error message -> shim_fail message in
-                 let deny_net = deny_net && not observe_notif_active in
-                 Some (deny_fs, deny_net, scratch) in
-             let env, before_exec, cleanup =
-               match box with
-               | None -> env, (fun () -> ()), (fun () -> ())
-               | Some (deny_fs, deny_net, scratch) ->
-                 ( scratch_env ~scratch env
-                 , (fun () ->
-                       (* The child knows which of its own rules refused
-                          from the step that failed -- the parent never
-                          guesses it back out of stderr. [spawn] sends the
-                          rule across the boundary pipe as its
-                          acknowledgement byte, "W" or "N". A refused
-                          no_new_privs comes before either rule, so it is
-                          the setup failure "S". *)
-                       match restrict_self scratch deny_fs deny_net with
-                       | Box_applied -> ()
-                       | Box_refused_write -> raise Sandbox_refused_write
-                       | Box_refused_socket -> raise Sandbox_refused_socket
-                       | Box_refused_no_new_privs ->
-                         failwith "box setup refused: prctl(PR_SET_NO_NEW_PRIVS) failed")
-                 , (fun () -> remove_tree scratch) ) in
+               | Refuse_effect_unsupported ->
+                 trace_request
+                   ~mode:req.Exec_ssh_protocol.mode
+                   ~plan:"refused_effect_unsupported"
+                   argv;
+                 shim_fail
+                   (Printf.sprintf
+                      "%s: this host cannot box an Effect payload (Landlock ABI %d); \
+                       the request asked for %s"
+                      effect_box_unsupported_code (effect_support_abi ())
+                      (Exec_ssh_protocol.mode_to_string req.Exec_ssh_protocol.mode))
+               | Run_boxed Observe_box -> boxed ~deny_fs:true
+               | Run_boxed Guest_local_box -> boxed ~deny_fs:false
+               | Run_boxed Effect_box ->
+                 trace_request ~mode:req.Exec_ssh_protocol.mode ~plan:"effect_boxed" argv;
+                 let ruleset =
+                   match
+                     build_effect_box ~request_root ~read_roots:config.read_roots
+                       ~write_roots:config.write_roots
+                   with
+                   | Ok ruleset -> ruleset
+                   | Error message -> shim_fail message
+                 in
+                 ( effect_env ~root:request_root ?tmpdir:(effect_tmp_directory request_root) env
+                 , (fun () -> restrict_self_fd ruleset)
+                 , (fun () -> try Unix.close ruleset with Unix.Unix_error _ -> ()) ) in
              let (pid, stdin_w, stdout_r, stderr_r, boundary_r, listener_fd) =
                (* A socketpair has two ends; [spawn] uses one in the child
                   (to hand the listener fd over) and the other in the
@@ -1658,6 +1847,7 @@ let probe () =
       Printf.sprintf "%d.0.0%s" protocol_version Shim_build_id.suffix
     ; capabilities =
       (if observe_supported () then [ observe_capability ] else [])
+      @ (if effect_box_supported () then [ Exec_ssh_protocol.effect_box_capability ] else [])
       @ (if user_notif_supported () then [ user_notif_capability ] else [])
       @ [ request_acceptance_capability; interactive_stdin_capability ]
     ; release = (if Shim_build_id.release = "" then None else Some Shim_build_id.release)

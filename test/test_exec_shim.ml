@@ -167,27 +167,36 @@ let has_code code message =
   scan 0
 
 let plan_label = function
-  | Exec_shim.Run_effect -> "effect"
-  | Exec_shim.Run_boxed { deny_fs = true; deny_net = true } -> "boxed:fs+net"
-  | Exec_shim.Run_boxed { deny_fs = false; deny_net = true } -> "boxed:net"
-  | Exec_shim.Run_boxed { deny_fs = true; deny_net = false } -> "boxed:fs"
-  | Exec_shim.Run_boxed { deny_fs = false; deny_net = false } -> "boxed:none"
-  | Exec_shim.Refuse_observe_unsupported -> "refuse"
+  | Exec_shim.Run_boxed Exec_shim.Observe_box -> "boxed:observe"
+  | Exec_shim.Run_boxed Exec_shim.Guest_local_box -> "boxed:guest_local"
+  | Exec_shim.Run_boxed Exec_shim.Effect_box -> "boxed:effect"
+  | Exec_shim.Refuse_observe_unsupported -> "refuse:observe_unsupported"
+  | Exec_shim.Refuse_effect_unsupported -> "refuse:effect_unsupported"
 
+(* There is no unboxed run: each mode gets its box or a refusal, and each box
+   asks its own question of the kernel. *)
 let test_plan_for_mode () =
-  let plan ~supported mode = plan_label (Exec_shim.plan_for_mode ~supported mode) in
-  check string "effect runs unboxed on a supporting host" "effect"
-    (plan ~supported:true Exec_ssh_protocol.Effect);
-  check string "effect runs unboxed on an unsupporting host too" "effect"
-    (plan ~supported:false Exec_ssh_protocol.Effect);
-  check string "observe denies writes and sockets" "boxed:fs+net"
-    (plan ~supported:true Exec_ssh_protocol.Observe);
-  check string "guest_local denies sockets only" "boxed:net"
-    (plan ~supported:true Exec_ssh_protocol.Guest_local);
-  check string "observe on an unsupporting host is refused, not unboxed" "refuse"
-    (plan ~supported:false Exec_ssh_protocol.Observe);
-  check string "guest_local on an unsupporting host is refused too" "refuse"
-    (plan ~supported:false Exec_ssh_protocol.Guest_local)
+  let plan ~supported ~effect_supported mode =
+    plan_label (Exec_shim.plan_for_mode ~supported ~effect_supported mode) in
+  check string "effect is boxed on a host that can build its box" "boxed:effect"
+    (plan ~supported:true ~effect_supported:true Exec_ssh_protocol.Effect);
+  check string "effect is boxed where the observe box cannot be built" "boxed:effect"
+    (plan ~supported:false ~effect_supported:true Exec_ssh_protocol.Effect);
+  check string "effect is refused, never unboxed, where its box cannot be built"
+    "refuse:effect_unsupported"
+    (plan ~supported:true ~effect_supported:false Exec_ssh_protocol.Effect);
+  check string "observe is boxed" "boxed:observe"
+    (plan ~supported:true ~effect_supported:true Exec_ssh_protocol.Observe);
+  check string "observe is refused where its box cannot be built" "refuse:observe_unsupported"
+    (plan ~supported:false ~effect_supported:true Exec_ssh_protocol.Observe);
+  check string "observe does not need the effect box" "boxed:observe"
+    (plan ~supported:true ~effect_supported:false Exec_ssh_protocol.Observe);
+  check string "guest_local is boxed" "boxed:guest_local"
+    (plan ~supported:true ~effect_supported:true Exec_ssh_protocol.Guest_local);
+  check string "guest_local is refused where its box cannot be built" "refuse:observe_unsupported"
+    (plan ~supported:false ~effect_supported:true Exec_ssh_protocol.Guest_local);
+  check string "guest_local does not need the effect box" "boxed:guest_local"
+    (plan ~supported:true ~effect_supported:false Exec_ssh_protocol.Guest_local)
 
 let test_scratch_env () =
   let env = Exec_shim.scratch_env ~scratch:"/tmp/masc-observe-1-abc"
@@ -244,8 +253,10 @@ let test_user_notif_support_is_consistent () =
     fail ("user_notif_supported raised: " ^ Printexc.to_string exn)
 
 let test_parse_config_path_ok () =
+  (* The toolchain is outside the system read roots, so the endpoint grants
+     it: the Effect box has to read and execute what [path] names. *)
   let content =
-    "remote_root=/masc-work\npath=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\n"
+    "remote_root=/masc-work\nread_roots=/home/opam/.opam\npath=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\n"
   in
   match Exec_shim.parse_config content with
   | Error e -> fail e
@@ -600,6 +611,158 @@ let test_render_config_round_trips_granted_roots () =
       (contains "read_roots=" rendered);
     check bool "no write_roots line when none are declared" false
       (contains "write_roots=" rendered)
+
+(* RFC effect-mode-stays-inside-the-keeper-root D3. The Effect box grants only
+   what is named: a program in [path] it cannot read and execute, and a jail
+   under a root every payload can read, are refused when the config is read.
+   The error names the entry's number, never the path. *)
+let test_parse_config_rejects_paths_the_effect_box_cannot_exec () =
+  let error_of content =
+    match Exec_shim.parse_config content with
+    | Error e -> e
+    | Ok _ -> ""
+  in
+  List.iter
+    (fun (label, content, expected) ->
+      let e = error_of content in
+      check string (label ^ ": the whole error")
+        (Exec_shim.config_error_code ^ ": " ^ expected) e;
+      check bool (label ^ ": prints no path") false (contains "/home/opam" e);
+      check bool (label ^ ": prints no second path") false (contains "/srv/" e))
+    [ "a toolchain outside the granted roots",
+      "remote_root=/masc-work\npath=/home/opam/.opam/5.5/bin\n",
+      "path entry 1 is not under a system read root or a granted root"
+    ; "the second entry only",
+      "remote_root=/masc-work\npath=/usr/bin:/srv/tools/bin\n",
+      "path entry 2 is not under a system read root or a granted root" ];
+  (match
+     Exec_shim.parse_config
+       "remote_root=/masc-work\nread_roots=/home/opam/.opam\npath=/home/opam/.opam/5.5/bin\n"
+   with
+   | Error e -> fail e
+   | Ok c ->
+     check (list string) "a read root grants the toolchain under it" [ "/home/opam/.opam/5.5/bin" ]
+       c.Exec_shim.payload_path);
+  (match Exec_shim.parse_config "remote_root=/masc-work\nwrite_roots=/srv/scratch\npath=/srv/scratch/bin\n" with
+   | Error e -> fail e
+   | Ok c ->
+     check (list string) "a write root grants it too" [ "/srv/scratch/bin" ] c.Exec_shim.payload_path);
+  (match Exec_shim.parse_config "remote_root=/masc-work\npath=/usr/bin:/tmp/tools\n" with
+   | Ok _ -> fail "/tmp is writable but does not grant programs to execute"
+   | Error e ->
+     check bool "an entry under /tmp alone is refused" true (contains "path entry 2 is not under" e));
+  match Exec_shim.parse_config "remote_root=/masc-work\n" with
+  | Error e -> fail e
+  | Ok c ->
+    check (list string) "the default path is under system read roots"
+      Exec_shim.default_payload_path c.Exec_shim.payload_path
+
+(* A system read root is opened read-only to every payload on the endpoint, so
+   a jail beneath one would let each Keeper read the others' tokens. *)
+let test_parse_config_rejects_a_jail_under_a_system_read_root () =
+  List.iter
+    (fun (label, content) ->
+      match Exec_shim.parse_config content with
+      | Ok _ -> fail (label ^ " must be rejected")
+      | Error e ->
+        check string (label ^ ": the whole error")
+          (Exec_shim.config_error_code ^ ": remote_root must not be, contain or lie inside a system read root")
+          e)
+    [ "under /opt", "remote_root=/opt/masc\n"
+    ; "the filesystem root", "remote_root=/\n"
+    ; "a system read root itself", "remote_root=/etc\n"
+    ; "spelled with a dot segment", "remote_root=/usr/./masc\n"
+    ; "spelled with a doubled slash", "remote_root=//opt/masc\n" ];
+  List.iter
+    (fun content ->
+      match Exec_shim.parse_config content with
+      | Error e -> fail ("an ordinary jail must be accepted: " ^ e)
+      | Ok _ -> ())
+    [ "remote_root=/masc-work\n"; "remote_root=/usr2/masc\n"; "remote_root=/etc-masc\n" ];
+  check (list string) "the system read roots are the ones the Effect box grants"
+    [ "/usr"; "/bin"; "/sbin"; "/lib"; "/lib64"; "/etc"; "/opt"; "/proc"; "/sys" ]
+    Exec_shim.effect_system_read_roots
+
+(* {1 the Effect box} *)
+
+let test_effect_env () =
+  let base = List.map (fun name -> (name, "/" ^ name)) [ "HOME"; "USER"; "TMPDIR"; "PATH" ] in
+  let open_env = Exec_shim.effect_env ~root:"/masc-work/keeper-a" base in
+  check (option string) "HOME is the request root" (Some "/masc-work/keeper-a")
+    (List.assoc_opt "HOME" open_env);
+  check (option string) "TMPDIR stays what the request brought when none was made"
+    (Some "/TMPDIR") (List.assoc_opt "TMPDIR" open_env);
+  check int "no name is added or dropped" (List.length base) (List.length open_env);
+  let boxed = Exec_shim.effect_env ~root:"/masc-work/keeper-a" ~tmpdir:"/masc-work/keeper-a/.tmp" base in
+  check (option string) "TMPDIR is the directory under the root"
+    (Some "/masc-work/keeper-a/.tmp") (List.assoc_opt "TMPDIR" boxed);
+  check int "still no duplicate names" (List.length base) (List.length boxed)
+
+let with_temp_root prefix f =
+  (* Filename.temp_dir makes the directory itself. *)
+  let root = Filename.temp_dir prefix "" in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root)))
+    (fun () -> f root)
+
+let test_effect_tmp_directory () =
+  with_temp_root "exec_shim_effect_tmp" (fun root ->
+      let tmp = Filename.concat root ".tmp" in
+      check (option string) "the directory sits under the root" (Some tmp)
+        (Exec_shim.effect_tmp_directory root);
+      check int "made 0700: the account is shared and the directory is the Keeper's"
+        0o700 ((Unix.stat tmp).Unix.st_perm land 0o777);
+      check (option string) "an existing directory is reused" (Some tmp)
+        (Exec_shim.effect_tmp_directory root);
+      let file_root = Filename.concat root "file" in
+      Unix.mkdir file_root 0o755;
+      write_endpoint_file (Filename.concat file_root ".tmp") "not a directory";
+      check (option string) "a file at the path is not used" None
+        (Exec_shim.effect_tmp_directory file_root);
+      let link_root = Filename.concat root "link" in
+      Unix.mkdir link_root 0o755;
+      Unix.symlink "/tmp" (Filename.concat link_root ".tmp");
+      check (option string) "a symlink at the path is not used" None
+        (Exec_shim.effect_tmp_directory link_root);
+      (* A file where the parent should be: mkdir fails for every account,
+         root included, so the check does not depend on who runs the test. *)
+      let blocked = Filename.concat root "blocked" in
+      write_endpoint_file blocked "a file, not a directory";
+      check (option string) "a root the shim cannot make keeps its TMPDIR" None
+        (Exec_shim.effect_tmp_directory blocked))
+
+(* Building the box touches the kernel, so this holds on every host: a box is
+   built exactly where the host can build one, and what cannot be granted is
+   an error that names the entry's number and never its path. *)
+let test_effect_box_is_built_or_refused () =
+  check int "the Effect box needs ABI 3, which added truncate" 3 Exec_shim.effect_box_minimum_abi;
+  with_temp_root "exec_shim_effect_box" (fun root ->
+      let built =
+        match Exec_shim.build_effect_box ~request_root:root ~read_roots:[] ~write_roots:[] with
+        | Ok ruleset ->
+          Unix.close ruleset;
+          true
+        | Error e ->
+          check bool "an unbuilt box carries the box error code" true
+            (has_code Exec_shim.effect_box_error_code e);
+          false
+      in
+      check bool "a box is built exactly where the host supports it"
+        (Exec_shim.effect_box_supported ()) built;
+      check bool "the probe says so exactly then too"
+        (List.mem Exec_ssh_protocol.effect_box_capability
+           (Exec_shim.probe ()).Exec_ssh_protocol.capabilities)
+        (Exec_shim.effect_box_supported ());
+      match
+        Exec_shim.build_effect_box ~request_root:root ~read_roots:[ root ^ "/no-such-root" ] ~write_roots:[]
+      with
+      | Ok ruleset ->
+        Unix.close ruleset;
+        fail "a granted root that is not there must refuse the box"
+      | Error e ->
+        check bool "the refusal carries the box error code" true
+          (has_code Exec_shim.effect_box_error_code e);
+        check bool "the refusal prints no path" false (contains "no-such-root" e))
 
 let test_read_env_file () =
   (match Exec_shim.read_env_file None with
@@ -1016,6 +1179,9 @@ let test_probe_identity () =
     "capabilities say exactly whether this host can box a payload and \
      whether it accepts a seccomp listener (task-1568)"
     ((if Exec_shim.observe_supported () then [ Exec_ssh_protocol.observe_capability ] else [])
+     @ (if Exec_shim.effect_box_supported ()
+        then [ Exec_ssh_protocol.effect_box_capability ]
+        else [])
      @ (if Exec_shim.user_notif_supported ()
         then [ Exec_ssh_protocol.user_notif_capability ]
         else [])
@@ -1154,6 +1320,10 @@ let () =
                     test_parse_config_rejects_granted_roots_overlapping_the_jail
                 ; test_case "render_config round-trips granted roots" `Quick
                     test_render_config_round_trips_granted_roots
+                ; test_case "rejects paths the Effect box cannot execute" `Quick
+                    test_parse_config_rejects_paths_the_effect_box_cannot_exec
+                ; test_case "rejects a jail under a system read root" `Quick
+                    test_parse_config_rejects_a_jail_under_a_system_read_root
                 ; test_case "synthesize_env takes the config path" `Quick
                     test_synthesize_env_takes_config_path ]
     ; "jail", [ test_case "allows root itself" `Quick test_jail_allows_root_itself
@@ -1182,4 +1352,8 @@ let () =
              ; test_case "scratch_root config" `Quick test_parse_config_scratch_root
              ; test_case "support is consistent" `Quick test_observe_support_is_consistent
              ; test_case "user_notif support is consistent" `Quick
-                 test_user_notif_support_is_consistent ] ]
+                 test_user_notif_support_is_consistent
+             ; test_case "effect env" `Quick test_effect_env
+             ; test_case "effect tmp directory" `Quick test_effect_tmp_directory
+             ; test_case "effect box is built or refused" `Quick
+                 test_effect_box_is_built_or_refused ] ]

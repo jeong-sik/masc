@@ -3,7 +3,7 @@ rfc: "effect-mode-stays-inside-the-keeper-root"
 title: "Effect 명령도 자기 Keeper root 밖을 읽지 못한다"
 status: Draft
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-11-29
 author: claude
 related: []
 ---
@@ -202,6 +202,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 - **Landlock 이 못 막는 호출.** `chdir`·`stat`·`flock`·`chmod`·`chown`·`setxattr`·`utime`·`fcntl`·`access` 다(kernel 문서 「Current limitations」). A 는 이웃 파일이 있는지 알고, 모드를 바꿀 수 있다. 내용은 읽지 못한다.
 - **신호.** 같은 uid 라 A 는 이웃 프로세스를 죽일 수 있다. 토큰 문제는 아니다. 열린 질문 3.
 - **이름이 같은 Keeper.** 다른 workspace 의 같은 이름 Keeper 가 한 endpoint 를 쓰면 Keeper root 가 같다. 이 RFC 는 그것을 나누지 않는다.
+- **`/tmp` 아래의 endpoint root.** 상자는 `/tmp` 를 모든 payload 에게 연다. `remote_root` 가 `/tmp` 아래면 Keeper root 들도 그 안이라 서로 읽고 쓴다. 운영 endpoint(`/masc-work`)는 해당하지 않는다. 설정 검사는 이 겹침을 막지 않는다. 막으면 시험 픽스처(remote root 를 임시 디렉터리로 둔다)가 전부 깨져서 따로 정한다. 시험 `test_exec_shim_effect_box` 는 endpoint root 를 home 아래에 둔다.
 
 ## 6. 층
 
@@ -227,6 +228,8 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 3. **ABI 6 의 범위 제한을 같이 걸지.** ABI 6 은 범위 제한 둘을 준다. 도메인 밖 프로세스에 보내는 신호와 abstract unix socket 연결을 막는다. ABI 6 미만 커널에서는 걸지 못한다.
 4. **Landlock 없는 호스트에 Keeper 하나만 둔 endpoint.** 이웃이 없어도 D5 는 거절한다. 예외를 두면 「이 endpoint 는 혼자다」라는 선언을 다시 믿어야 한다.
 5. **거절 영수증의 갈래 이름.** 지금 Landlock 실패는 `Refused_write` 로 온다. Effect 상자는 읽기도 막으므로 이름이 맞지 않는다. 새 갈래를 둘지 2층에서 정한다.
+   - **정했다(2026-11-29, 2층).** 새 갈래를 두지 않는다. 부모가 fork 전에 ruleset 을 만들고 규칙을 다 걸어서, 못 거는 경로는 요청을 아직 거절할 수 있을 때 안다. 그 거절은 `Refused` 에 `shim_error = effect_box_error: ...`(키와 항목 번호, 경로는 없음)로 온다. 자식이 상자를 쓰다 실패하면 지금의 `Setup_failed` 로 온다. wire 의 boundary 는 그대로라 3층 이전의 서버도 읽는다.
+   - 같은 이유로 영수증 `plan` 의 Effect 값은 `"unrestricted"` 그대로다. 옛 서버는 이 이름만 받는다. 상자가 바뀌었으니 이 이름은 이제 틀린 설명이고, 바꾸려면 요청 쪽 신호가 필요하다(프로토콜 다음 판).
 6. **서버 `allowed_paths` 와 shim `write_roots` 를 어떻게 이을지(#38895).** 선언 루트는 지금 두 군데에 따로 적힌다.
    - 서버: `runtime.toml` endpoint 의 `allowed_paths` 다. 경로 문자열로 판정한다(`keeper_sandbox_remote_lane.ml` `extra_root_match`). 운영 endpoint 하나가 `["/masc-shared/wkbl"]` 을 쓴다.
    - shim: D2 의 `write_roots=` 다. 커널이 판정한다.

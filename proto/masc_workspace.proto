@@ -24,6 +24,12 @@ service MascWorkspace {
   // Dispatches any MCP tool and returns the result.
   rpc ToolCall(ToolCallRequest) returns (ToolCallResponse);
 
+  // Server-streaming tool call: a stream of ToolCallChunk frames carrying
+  // progress or the final result. The current dispatcher is unary, so the
+  // server emits a single final frame; binary_chunk and progress_json are
+  // reserved for dispatches that produce intermediate output.
+  rpc ToolCallStream(ToolCallRequest) returns (stream ToolCallChunk);
+
   // Broadcast a message to all active agents.
   rpc Broadcast(BroadcastRequest) returns (BroadcastResponse);
 
@@ -101,6 +107,17 @@ message ToolCallResponse {
   string result_json = 2;
   string error_message = 3;
   int32 error_code = 4;
+}
+
+// ===== Tool Call Stream =====
+
+message ToolCallChunk {
+  int64 seq = 1;
+  oneof payload {
+    string progress_json = 2;
+    bytes binary_chunk = 3;
+    ToolCallResponse final = 4;
+  }
 }
 
 // ===== Broadcast =====

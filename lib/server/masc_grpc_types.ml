@@ -354,6 +354,68 @@ module ToolCallResponse = struct
   ;;
 end
 
+module ToolCallChunk = struct
+  type payload =
+    [ `not_set
+    | `Progress_json of string
+    | `Binary_chunk of bytes
+    | `Final of ToolCallResponse.t
+    ]
+
+  type t =
+    { seq : int64
+    ; payload : payload
+    }
+
+  let of_proto (p : P.ToolCallChunk.t) : t =
+    let payload =
+      match p.payload with
+      | `Not_set -> `not_set
+      | `Progress_json s -> `Progress_json s
+      | `Binary_chunk b -> `Binary_chunk b
+      | `Final final ->
+        `Final
+          { success = final.success
+          ; result_json = final.result_json
+          ; error_message = final.error_message
+          ; error_code = final.error_code
+          }
+    in
+    { seq = p.seq; payload }
+  ;;
+
+  let of_bytes_result bytes =
+    match decode_result ~type_name:"ToolCallChunk" P.ToolCallChunk.from_proto bytes with
+    | Ok p -> Ok (of_proto p)
+    | Error _ as err -> err
+  ;;
+
+  let of_bytes bytes =
+    match of_bytes_result bytes with
+    | Ok chunk -> chunk
+    | Error msg -> invalid_arg msg
+  ;;
+
+  let to_bytes (t : t) =
+    encode
+      P.ToolCallChunk.to_proto
+      { seq = t.seq
+      ; payload =
+          (match t.payload with
+           | `not_set -> `Not_set
+           | `Progress_json s -> `Progress_json s
+           | `Binary_chunk b -> `Binary_chunk b
+           | `Final final ->
+             `Final
+               { success = final.success
+               ; result_json = final.result_json
+               ; error_message = final.error_message
+               ; error_code = final.error_code
+               })
+      }
+  ;;
+end
+
 (** Failure a gRPC [ToolCall] dispatcher returns. [code] becomes the
     response's wire [error_code]; [message] its [error_message]. *)
 type tool_dispatch_error =

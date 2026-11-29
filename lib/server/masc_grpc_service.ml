@@ -624,6 +624,8 @@ let create_service
   |> Grpc_eio.Service.add_unary "Broadcast" (handle_broadcast workspace_config)
   |> Grpc_eio.Service.add_unary "GetStatus" (handle_get_status workspace_config)
   |> Grpc_eio.Service.add_unary "ToolCall" (handle_tool_call tool_dispatcher)
+  |> Grpc_eio.Service.add_server_streaming "ToolCallStream"
+       (Grpc_svc_stream_tools.handle_tool_call_stream ~tool_dispatcher)
   |> Grpc_eio.Service.add_server_streaming "Subscribe"
        (handle_subscribe ~runtime_authority:(Sse.runtime_authority_exn
           ~base_path:workspace_config.base_path))

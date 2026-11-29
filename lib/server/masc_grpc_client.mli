@@ -37,6 +37,20 @@ val create_from_env :
   env:Eio_unix.Stdenv.base ->
   t
 
+(** {1 Server-streaming RPCs} *)
+
+(** Call the server-streaming [ToolCallStream] RPC.
+
+    Returns [(recv, close)]: [recv] reads the next chunk (or [Error] at
+    stream end), [close] ends the call. *)
+val tool_call_stream :
+  t ->
+  sw:Eio.Switch.t ->
+  env:Eio_unix.Stdenv.base ->
+  Masc_grpc_types.ToolCallRequest.t ->
+  (unit -> (Masc_grpc_types.ToolCallChunk.t, string) result)
+  * (unit -> unit)
+
 (** {1 Streaming RPCs} *)
 
 (** Open a bidirectional heartbeat stream.

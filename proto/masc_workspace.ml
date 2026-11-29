@@ -338,6 +338,44 @@ client that sent it got a decode failure.</p>
 
       (**
 {%html:
+<p>===== Tool Call Stream =====</p>
+%}
+      *)
+      and ToolCallChunk : sig
+        type t = {
+          seq:int64;
+          payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ];
+        }
+        val make: ?seq:int64 -> ?payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ] -> unit -> t
+        (** Helper function to generate a message using default values *)
+
+        val to_proto: t -> Runtime'.Writer.t
+        (** Serialize the message to binary format *)
+
+        val from_proto: Runtime'.Reader.t -> (t, [> Runtime'.Result.error]) result
+        (** Deserialize from binary format *)
+
+        val to_json: Runtime'.Json_options.t -> t -> Runtime'.Json.t
+        (** Serialize to Json (compatible with Yojson.Basic.t) *)
+
+        val from_json: Runtime'.Json.t -> (t, [> Runtime'.Result.error]) result
+        (** Deserialize from Json (compatible with Yojson.Basic.t) *)
+
+        val name: unit -> string
+        (** Fully qualified protobuf name of this message *)
+
+        (**/**)
+        type make_t = ?seq:int64 -> ?payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ] -> unit -> t
+        val merge: t -> t -> t
+        val to_proto': Runtime'.Writer.t -> t -> unit
+        val from_proto_exn: Runtime'.Reader.t -> t
+        val from_json_exn: Runtime'.Json.t -> t
+        (**/**)
+      end
+
+
+      (**
+{%html:
 <p>===== Broadcast =====</p>
 %}
       *)
@@ -623,6 +661,17 @@ client that sent it got a decode failure.</p>
         end
 
         val toolCall : (module Runtime'.Spec.Message with type t = ToolCallRequest.t) * (module Runtime'.Spec.Message with type t = ToolCallResponse.t)
+        module ToolCallStream : sig
+          include Runtime'.Service.Rpc with type Request.t = ToolCallRequest.t and type Response.t = ToolCallChunk.t
+          module Request : Runtime'.Spec.Message with type t = ToolCallRequest.t and type make_t = ToolCallRequest.make_t
+          (** Module alias for the request message for this method call *)
+
+          module Response : Runtime'.Spec.Message with type t = ToolCallChunk.t and type make_t = ToolCallChunk.make_t
+          (** Module alias for the response message for this method call *)
+
+        end
+
+        val toolCallStream : (module Runtime'.Spec.Message with type t = ToolCallRequest.t) * (module Runtime'.Spec.Message with type t = ToolCallChunk.t)
         module Broadcast : sig
           include Runtime'.Service.Rpc with type Request.t = BroadcastRequest.t and type Response.t = BroadcastResponse.t
           module Request : Runtime'.Spec.Message with type t = BroadcastRequest.t and type make_t = BroadcastRequest.make_t
@@ -964,6 +1013,44 @@ client that sent it got a decode failure.</p>
 
       (**
 {%html:
+<p>===== Tool Call Stream =====</p>
+%}
+      *)
+      and ToolCallChunk : sig
+        type t = {
+          seq:int64;
+          payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ];
+        }
+        val make: ?seq:int64 -> ?payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ] -> unit -> t
+        (** Helper function to generate a message using default values *)
+
+        val to_proto: t -> Runtime'.Writer.t
+        (** Serialize the message to binary format *)
+
+        val from_proto: Runtime'.Reader.t -> (t, [> Runtime'.Result.error]) result
+        (** Deserialize from binary format *)
+
+        val to_json: Runtime'.Json_options.t -> t -> Runtime'.Json.t
+        (** Serialize to Json (compatible with Yojson.Basic.t) *)
+
+        val from_json: Runtime'.Json.t -> (t, [> Runtime'.Result.error]) result
+        (** Deserialize from Json (compatible with Yojson.Basic.t) *)
+
+        val name: unit -> string
+        (** Fully qualified protobuf name of this message *)
+
+        (**/**)
+        type make_t = ?seq:int64 -> ?payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ] -> unit -> t
+        val merge: t -> t -> t
+        val to_proto': Runtime'.Writer.t -> t -> unit
+        val from_proto_exn: Runtime'.Reader.t -> t
+        val from_json_exn: Runtime'.Json.t -> t
+        (**/**)
+      end
+
+
+      (**
+{%html:
 <p>===== Broadcast =====</p>
 %}
       *)
@@ -1249,6 +1336,17 @@ client that sent it got a decode failure.</p>
         end
 
         val toolCall : (module Runtime'.Spec.Message with type t = ToolCallRequest.t) * (module Runtime'.Spec.Message with type t = ToolCallResponse.t)
+        module ToolCallStream : sig
+          include Runtime'.Service.Rpc with type Request.t = ToolCallRequest.t and type Response.t = ToolCallChunk.t
+          module Request : Runtime'.Spec.Message with type t = ToolCallRequest.t and type make_t = ToolCallRequest.make_t
+          (** Module alias for the request message for this method call *)
+
+          module Response : Runtime'.Spec.Message with type t = ToolCallChunk.t and type make_t = ToolCallChunk.make_t
+          (** Module alias for the response message for this method call *)
+
+        end
+
+        val toolCallStream : (module Runtime'.Spec.Message with type t = ToolCallRequest.t) * (module Runtime'.Spec.Message with type t = ToolCallChunk.t)
         module Broadcast : sig
           include Runtime'.Service.Rpc with type Request.t = BroadcastRequest.t and type Response.t = BroadcastResponse.t
           module Request : Runtime'.Spec.Message with type t = BroadcastRequest.t and type make_t = BroadcastRequest.make_t
@@ -1588,6 +1686,44 @@ client that sent it got a decode failure.</p>
 
       (**
 {%html:
+<p>===== Tool Call Stream =====</p>
+%}
+      *)
+      and ToolCallChunk : sig
+        type t = {
+          seq:int64;
+          payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ];
+        }
+        val make: ?seq:int64 -> ?payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ] -> unit -> t
+        (** Helper function to generate a message using default values *)
+
+        val to_proto: t -> Runtime'.Writer.t
+        (** Serialize the message to binary format *)
+
+        val from_proto: Runtime'.Reader.t -> (t, [> Runtime'.Result.error]) result
+        (** Deserialize from binary format *)
+
+        val to_json: Runtime'.Json_options.t -> t -> Runtime'.Json.t
+        (** Serialize to Json (compatible with Yojson.Basic.t) *)
+
+        val from_json: Runtime'.Json.t -> (t, [> Runtime'.Result.error]) result
+        (** Deserialize from Json (compatible with Yojson.Basic.t) *)
+
+        val name: unit -> string
+        (** Fully qualified protobuf name of this message *)
+
+        (**/**)
+        type make_t = ?seq:int64 -> ?payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ] -> unit -> t
+        val merge: t -> t -> t
+        val to_proto': Runtime'.Writer.t -> t -> unit
+        val from_proto_exn: Runtime'.Reader.t -> t
+        val from_json_exn: Runtime'.Json.t -> t
+        (**/**)
+      end
+
+
+      (**
+{%html:
 <p>===== Broadcast =====</p>
 %}
       *)
@@ -1873,6 +2009,17 @@ client that sent it got a decode failure.</p>
         end
 
         val toolCall : (module Runtime'.Spec.Message with type t = ToolCallRequest.t) * (module Runtime'.Spec.Message with type t = ToolCallResponse.t)
+        module ToolCallStream : sig
+          include Runtime'.Service.Rpc with type Request.t = ToolCallRequest.t and type Response.t = ToolCallChunk.t
+          module Request : Runtime'.Spec.Message with type t = ToolCallRequest.t and type make_t = ToolCallRequest.make_t
+          (** Module alias for the request message for this method call *)
+
+          module Response : Runtime'.Spec.Message with type t = ToolCallChunk.t and type make_t = ToolCallChunk.make_t
+          (** Module alias for the response message for this method call *)
+
+        end
+
+        val toolCallStream : (module Runtime'.Spec.Message with type t = ToolCallRequest.t) * (module Runtime'.Spec.Message with type t = ToolCallChunk.t)
         module Broadcast : sig
           include Runtime'.Service.Rpc with type Request.t = BroadcastRequest.t and type Response.t = BroadcastResponse.t
           module Request : Runtime'.Spec.Message with type t = BroadcastRequest.t and type make_t = BroadcastRequest.make_t
@@ -2459,6 +2606,78 @@ client that sent it got a decode failure.</p>
         let from_json json = Runtime'.Result.catch (fun () -> from_json_exn json)
       end
 
+      and ToolCallChunk : sig
+        type t = {
+          seq:int64;
+          payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ];
+        }
+        val make: ?seq:int64 -> ?payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ] -> unit -> t
+        (** Helper function to generate a message using default values *)
+
+        val to_proto: t -> Runtime'.Writer.t
+        (** Serialize the message to binary format *)
+
+        val from_proto: Runtime'.Reader.t -> (t, [> Runtime'.Result.error]) result
+        (** Deserialize from binary format *)
+
+        val to_json: Runtime'.Json_options.t -> t -> Runtime'.Json.t
+        (** Serialize to Json (compatible with Yojson.Basic.t) *)
+
+        val from_json: Runtime'.Json.t -> (t, [> Runtime'.Result.error]) result
+        (** Deserialize from Json (compatible with Yojson.Basic.t) *)
+
+        val name: unit -> string
+        (** Fully qualified protobuf name of this message *)
+
+        (**/**)
+        type make_t = ?seq:int64 -> ?payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ] -> unit -> t
+        val merge: t -> t -> t
+        val to_proto': Runtime'.Writer.t -> t -> unit
+        val from_proto_exn: Runtime'.Reader.t -> t
+        val from_json_exn: Runtime'.Json.t -> t
+        (**/**)
+      end = struct
+        module This'_ = ToolCallChunk
+        let name () = ".masc.workspace.v1.ToolCallChunk"
+        type t = {
+          seq:int64;
+          payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ];
+        }
+        type make_t = ?seq:int64 -> ?payload:[ `not_set | `Progress_json of string | `Binary_chunk of bytes | `Final of ToolCallResponse.t ] -> unit -> t
+        let make ?(seq = 0L) ?(payload = `not_set) () = { seq; payload }
+        let merge =
+        let merge_seq = Runtime'.Merge.merge Runtime'.Spec.( basic ((1, "seq", "seq"), int64, (0L)) ) in
+        let merge_oneof_payload__Progress_json = Runtime'.Merge.merge Runtime'.Spec.( basic_req ((0, "", ""), string) ) in
+        let merge_oneof_payload__Binary_chunk = Runtime'.Merge.merge Runtime'.Spec.( basic_req ((0, "", ""), bytes) ) in
+        let merge_oneof_payload__Final = Runtime'.Merge.merge Runtime'.Spec.( basic_req ((0, "", ""), (message (module ToolCallResponse))) ) in
+        fun t1 t2 -> {
+        	seq = (merge_seq t1.seq t2.seq);
+        	payload = (match (t1.payload, t2.payload) with
+        	| (`Progress_json v1, `Progress_json v2) -> `Progress_json (merge_oneof_payload__Progress_json v1 v2)
+        	| (`Binary_chunk v1, `Binary_chunk v2) -> `Binary_chunk (merge_oneof_payload__Binary_chunk v1 v2)
+        	| (`Final v1, `Final v2) -> `Final (merge_oneof_payload__Final v1 v2)
+        	| (v1, `not_set) -> v1
+        	| (_, v2) -> v2);
+         }
+        let spec () = Runtime'.Spec.( basic ((1, "seq", "seq"), int64, (0L)) ^:: oneof (([ oneof_elem ((2, "progress_json", "progressJson"), string, ((fun v -> `Progress_json v), (function `Progress_json v -> v | _ -> raise (Invalid_argument "Cannot destruct given oneof")))); oneof_elem ((3, "binary_chunk", "binaryChunk"), bytes, ((fun v -> `Binary_chunk v), (function `Binary_chunk v -> v | _ -> raise (Invalid_argument "Cannot destruct given oneof")))); oneof_elem ((4, "final", "final"), (message (module ToolCallResponse)), ((fun v -> `Final v), (function `Final v -> v | _ -> raise (Invalid_argument "Cannot destruct given oneof")))) ], (function | `not_set -> failwith "Impossible case" | `Progress_json _ -> 0 | `Binary_chunk _ -> 1 | `Final _ -> 2))) ^:: nil )
+        let to_proto' =
+          let serialize = Runtime'.apply_lazy (fun () -> Runtime'.Serialize.serialize (spec ())) in
+          fun writer { seq; payload } -> serialize writer seq payload
+
+        let to_proto t = let writer = Runtime'.Writer.init () in to_proto' writer t; writer
+        let from_proto_exn =
+          let constructor seq payload = { seq; payload } in
+          Runtime'.apply_lazy (fun () -> Runtime'.Deserialize.deserialize (spec ()) constructor)
+        let from_proto writer = Runtime'.Result.catch (fun () -> from_proto_exn writer)
+        let to_json options =
+          let serialize = Runtime'.Serialize_json.serialize ~message_name:(name ()) (spec ()) options in
+          fun { seq; payload } -> serialize seq payload
+        let from_json_exn =
+          let constructor seq payload = { seq; payload } in
+          Runtime'.apply_lazy (fun () -> Runtime'.Deserialize_json.deserialize ~message_name:(name ()) (spec ()) constructor)
+        let from_json json = Runtime'.Result.catch (fun () -> from_json_exn json)
+      end
+
       and BroadcastRequest : sig
         type t = {
           agent_name:string;
@@ -2969,6 +3188,19 @@ client that sent it got a decode failure.</p>
         let toolCall =
           (module ToolCallRequest : Runtime'.Spec.Message with type t = ToolCallRequest.t ),
           (module ToolCallResponse : Runtime'.Spec.Message with type t = ToolCallResponse.t )
+
+        module ToolCallStream = struct
+          let package_name = Some "masc.workspace.v1"
+          let service_name = "MascWorkspace"
+          let method_name = "ToolCallStream"
+          let name = "/masc.workspace.v1.MascWorkspace/ToolCallStream"
+          module Request = ToolCallRequest
+          module Response = ToolCallChunk
+        end
+
+        let toolCallStream =
+          (module ToolCallRequest : Runtime'.Spec.Message with type t = ToolCallRequest.t ),
+          (module ToolCallChunk : Runtime'.Spec.Message with type t = ToolCallChunk.t )
 
         module Broadcast = struct
           let package_name = Some "masc.workspace.v1"

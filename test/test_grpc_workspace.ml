@@ -671,6 +671,41 @@ let test_subscribe_refuses_a_resume_it_cannot_serve () =
     | _ -> Alcotest.fail "Subscribe server-streaming handler missing")
 ;;
 
+(* The unary dispatcher means the ToolCallStream carries exactly one final
+   chunk. Its [seq] starts at 1 and its payload is the dispatcher result. *)
+let test_tool_call_stream_emits_final_chunk () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir "masc-grpc-tool-stream" (fun dir ->
+    let workspace_config = Workspace_utils.default_config dir in
+    let service =
+      Masc_grpc_service.create_service
+        ~workspace_config
+        ~tool_dispatcher:(fun _tool _payload -> Ok "{\"ok\":true}")
+    in
+    match Grpc_eio.Service.get_method service "ToolCallStream" with
+    | Some { handler = `ServerStreaming handler; _ } ->
+      let stream =
+        handler
+          (T.ToolCallRequest.to_bytes
+             T.ToolCallRequest.
+               { agent_name = "stream-probe"
+               ; session_id = "s1"
+               ; tool_name = "any_tool"
+               ; arguments_json = "{}"
+               })
+      in
+      let chunk = T.ToolCallChunk.of_bytes (Grpc_eio.Stream.take stream) in
+      Alcotest.(check int64) "first chunk seq" 1L chunk.seq;
+      (match chunk.payload with
+       | `Final response ->
+         Alcotest.(check bool) "final success" true response.success;
+         Alcotest.(check string) "final result" "{\"ok\":true}" response.result_json
+       | _ -> Alcotest.fail "payload must be Final")
+    | _ -> Alcotest.fail "ToolCallStream server-streaming handler missing")
+;;
+
 (* event_types filters server-side on the payload's ["type"]; an empty list
    keeps everything, and filtered events never consume a sequence number. *)
 let test_subscribe_filters_by_payload_type () =
@@ -1365,6 +1400,10 @@ let () =
             "broadcast binds wire name to token"
             `Quick
             test_broadcast_binds_wire_name_to_token
+        ; Alcotest.test_case
+            "tool call stream emits final chunk"
+            `Quick
+            test_tool_call_stream_emits_final_chunk
         ; Alcotest.test_case
             "heartbeat invalid bytes warn and continue"
             `Quick

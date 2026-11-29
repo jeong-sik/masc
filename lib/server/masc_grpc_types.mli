@@ -126,6 +126,26 @@ module ToolCallResponse : sig
   val to_bytes : t -> string
 end
 
+(** Server-streaming [ToolCallStream] chunk: a sequence-numbered frame
+    carrying progress text, a binary chunk, or the final response. *)
+module ToolCallChunk : sig
+  type payload =
+    [ `not_set
+    | `Progress_json of string
+    | `Binary_chunk of bytes
+    | `Final of ToolCallResponse.t
+    ]
+
+  type t =
+    { seq : int64
+    ; payload : payload
+    }
+
+  val of_bytes_result : string -> (t, string) result
+  val of_bytes : string -> t
+  val to_bytes : t -> string
+end
+
 (** Failure a gRPC [ToolCall] dispatcher returns. [code] becomes the
     response's wire [error_code]; [message] its [error_message]. *)
 type tool_dispatch_error =

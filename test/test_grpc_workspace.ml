@@ -753,7 +753,7 @@ let test_broadcast_binds_wire_name_to_token () =
                 T.BroadcastRequest.{ agent_name; message = "hi"; mentions = [] }))
       | _ -> Alcotest.fail "Broadcast unary handler missing"
     in
-    let reason response =
+    let reason (response : T.BroadcastResponse.t) =
       Option.value ~default:"" response.delivery_reason
     in
     let passes_binding response =

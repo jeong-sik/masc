@@ -2274,21 +2274,21 @@ let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments 
 (* An enabled browser declaration that stands for no installation, with what
    the last configuration pass recorded against it. *)
 type browser_unapplied = { unapplied_id : string; unapplied_issues : string list }
-type browser_reading = {
-  services : browser_service list;
-  unready : Lane_addon_unready.t list;
-  unapplied : browser_unapplied list;
-}
+type browser_reading = { services : browser_service list; unready : Lane_addon_unready.t list }
 (* The browser service a running entry offers, named by its installation,
    its export owner and the sources its package serves. *)
 let browser_service_of (e : entry) connection = match e.package.worker_service with
   | Mcp_tools -> None
   | Browser_service backend -> Some {instance_id=e.instance_id;owner=connection.export_owner;
       installation=installation_for ~instance_id:e.instance_id e.configuration;backend}
-(* A declaration with nothing recorded against it is left out: nothing says
-   why it holds no installation. One whose installation is ready or unready is
-   in the other two lists. The caller reads a declaration here exactly when
-   Inspect lists it for that caller. *)
+(* Only an issue the pass recorded under the declaration's own id counts. A
+   declaration with none is left out: nothing here says why it holds no
+   installation. That leaves out a pass that applied nothing because the
+   directory or a retained binding could not be read, whose issue names no
+   declaration, and a declaration that did not load, which is not in the
+   snapshot. One that an installation still stands for is left out too,
+   whether or not this caller reads that installation. [reads_declaration] is
+   the rule Inspect lists declarations by. *)
 let browser_unapplied m access =
   match m.configuration_status with
   | None -> []
@@ -2303,16 +2303,17 @@ let browser_unapplied m access =
            && recorded <> [] && reads_declaration m ~access d.id
         then Some { unapplied_id = d.id; unapplied_issues = recorded }
         else None)
-let browser_reading m access =
-  let reading = live_reading m access in
+let browser_reading (reading : live_reading) =
   let services = reading.ready |> List.filter_map (fun ((e : entry), connection) -> browser_service_of e connection) in
   let unready = reading.unready |> List.filter (fun (unready : Lane_addon_unready.t) ->
     match unready.service with Browser_service _ -> true | Mcp_tools -> false) in
-  { services; unready; unapplied = browser_unapplied m access }
+  { services; unready }
 let browser_service_reading ~config ~access = Eio_context.run_on_owner_domain (fun () ->
+  browser_reading (current_reading ~config ~access))
+let browser_unapplied_reading ~config ~access = Eio_context.run_on_owner_domain (fun () ->
   match Hashtbl.find_opt managers (store_directory config) with
-  | None -> { services = []; unready = []; unapplied = [] }
-  | Some m -> browser_reading m access)
+  | None -> []
+  | Some m -> browser_unapplied m access)
 let browser_services ~config ~access = (browser_service_reading ~config ~access).services
 let browser_export_reading ~config ~access = Eio_context.run_on_owner_domain (fun () ->
   browser_reading_exports (current_reading ~config ~access))
@@ -2457,7 +2458,7 @@ let named_browser_absence m (reading : browser_reading) ~installation_id =
       else "browser Add-on installation " ^ installation_id ^ " is not attached"
 let read_browser_document m ~access ~visibility ~installation_id ~route ~tab_id =
   with_tool_call_owner (fun () ->
-    let reading=browser_reading m access in
+    let reading=browser_reading (live_reading m access) in
     match document_services m reading route with
     | Error detail -> Error detail
     | Ok service ->

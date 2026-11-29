@@ -1301,9 +1301,24 @@ let test_document_reader_follows_its_named_browser () =
     reconcile config directory;
     await clock (fun () -> sequence reader >= 3))
 
+(* A host_process package that serves tools, not a browser. *)
+let host_tools_manifest root =
+  let path = Filename.concat root "host-tools.toml" in
+  write path {|id="host-tools"
+revision="1"
+title="Host tools"
+runtime="host_process"
+command=["not-executed"]
+contributions=["observe"]
+[resources]
+max_reply_bytes=16384
+|}; path
+
 (* A browser declaration the configuration pass does not apply holds no
    installation. "Nothing is attached" then carries what the pass recorded
-   against it, for the callers that read the declaration and for no one else.
+   under it, for the callers that read the declaration and for no one else.
+   A refused declaration that is not a browser's is not named, and neither is
+   a browser declaration that is switched off, whatever is recorded under it.
    The private declaration reads a Fusion run of its owner, so only that
    Keeper and the operator read it. *)
 let test_an_unapplied_browser_declaration_says_why () =
@@ -1322,17 +1337,46 @@ let test_an_unapplied_browser_declaration_says_why () =
       | Ok _ -> fail "this fixture attaches no browser service" in
     let operator = Lane_addon_sources.Operator_configuration in
     check string "nothing declared: the plain sentence" nothing (connect operator);
+    let refused = "host_process execution requires operator configuration; \
+                   only the operator allows it, with operator_authority = true" in
+    let issue_under id = List.exists (fun issue -> member "id" issue = `String id)
+        (inspect config |> member "configuration" |> list "issues") in
+    let tools = declare ~run:"tools" directory (host_tools_manifest root) "host-tools" "[]" in
+    reconcile config directory;
+    check bool "the pass recorded a refusal under the tools declaration" true (issue_under "host-tools");
+    check string "a refused declaration that is not a browser's: the plain sentence" nothing (connect operator);
     let shared = declare ~run:"browsers" directory (browser_manifest root) "browser" "[]" in
     reconcile config directory;
+    let why = Printf.sprintf
+        "%s. Add-on declaration \"browser\" is not applied: \"%s\". \
+         The server reads declarations again on its own schedule; no restart is involved"
+        nothing refused in
     List.iter (fun (who, access) ->
-      let told = connect access in
-      check bool (who ^ " reads why the shared declaration is not applied") true
-        (has nothing told && has "Add-on declaration browser is not applied" told
-         && has "host_process execution requires operator configuration" told
-         && has "operator_authority = true" told);
-      check string (who ^ ": the inventory says the same") told (inventory access))
+      check string (who ^ " reads why the shared declaration is not applied") why (connect access);
+      check string (who ^ ": the inventory says the same") why (inventory access))
       ["the operator", operator; "a Keeper", Lane_addon_sources.Keeper "anyone";
        "an unauthenticated caller", Lane_addon_sources.Unauthenticated];
+    Unix.unlink tools;
+    (* An entry that cannot be read leaves the directory reading incomplete,
+       and such a pass applies nothing: it records nothing under the enabled
+       declaration and its cleanup wait under the one that is switched off. *)
+    let off = Filename.concat directory "browser-off.toml" in
+    write off (Printf.sprintf {|id="browser-off"
+enabled=false
+run_id="browsers"
+manifest_path=%S
+[binding]
+value="initial"
+sources=[]
+|} (browser_manifest root));
+    let unreadable = Filename.concat directory "unreadable.toml" in
+    Unix.mkdir unreadable 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir unreadable) (fun () ->
+      reconcile config directory;
+      check bool "the incomplete pass recorded nothing under the enabled declaration" false (issue_under "browser");
+      check bool "and an issue under the switched-off one" true (issue_under "browser-off");
+      check string "neither is named: the plain sentence" nothing (connect operator));
+    Unix.unlink off;
     Unix.unlink shared;
     let owner = "fusion-owner" in
     ignore (declare ~run:"browsers" directory (browser_manifest root) "private-browser"
@@ -1340,7 +1384,7 @@ let test_an_unapplied_browser_declaration_says_why () =
     reconcile config directory;
     List.iter (fun (who, access) ->
       check bool (who ^ " reads why the private declaration is not applied") true
-        (has "Add-on declaration private-browser is not applied" (connect access)))
+        (has "Add-on declaration \"private-browser\" is not applied" (connect access)))
       ["the operator", operator; "its Keeper", Lane_addon_sources.Keeper owner];
     List.iter (fun (who, access) ->
       check string (who ^ " reads only the plain sentence") nothing (connect access);

@@ -260,23 +260,28 @@ type browser_service = private {instance_id:string;owner:Lane_addon_tool_export.
     run under, and the source its package serves. [installation] is the existing
     configured-declaration or manual-instance identity. It selects a durable
     binding; it does not replace the current instance/export-owner authority. *)
-type browser_unapplied = { unapplied_id : string; unapplied_issues : string list }
-(** An enabled browser declaration that stands for no installation, and what
-    the last configuration pass recorded against it. [unapplied_issues] is
-    never empty: a declaration with nothing recorded is not listed. *)
-type browser_reading = {
-  services : browser_service list;
-  unready : Lane_addon_unready.t list;
-  unapplied : browser_unapplied list;
-}
+type browser_reading = { services : browser_service list; unready : Lane_addon_unready.t list }
 val browser_service_reading : config:Workspace.config -> access:Lane_addon_sources.access -> browser_reading
 (** Usable browser services and, from the same read, the visible browser
-    installations that cannot serve now and the browser declarations that are
-    not applied. A caller reads a declaration here exactly when Inspect lists
-    it for that caller. The configuration pass runs on its own schedule, so
-    [unapplied] is as old as the last pass. *)
+    installations that cannot serve now. *)
 val browser_services : config:Workspace.config -> access:Lane_addon_sources.access -> browser_service list
 (** The services of {!browser_service_reading}. *)
+type browser_unapplied = { unapplied_id : string; unapplied_issues : string list }
+(** An enabled browser declaration that no installation stands for, and what
+    the last configuration pass recorded under that declaration's id.
+    [unapplied_issues] is never empty. *)
+val browser_unapplied_reading :
+  config:Workspace.config -> access:Lane_addon_sources.access -> browser_unapplied list
+(** The enabled browser declarations that hold no installation and have an
+    issue recorded under their own id, among the declarations [access] reads
+    by the rule Inspect lists declarations by. It is a read of its own, as
+    old as the last configuration pass, and is not taken together with
+    {!browser_service_reading}.
+
+    Not listed: a declaration with no issue under its id. That is the case
+    when the pass applied nothing because the directory or a retained binding
+    could not be read, when the declaration did not load, and before the first
+    pass after a restart has recorded anything. *)
 val browser_export_reading : config:Workspace.config -> access:Lane_addon_sources.access -> tool_export list
 (** The exports of the browser services the caller may read. They are not
     public tools: {!tool_export_snapshot} leaves them out, so several browser

@@ -14,10 +14,9 @@ val connect : config:Workspace.config -> access:Lane_addon_sources.access ->
     Add-on discovery. Visibility and name-collision checks remain authoritative.
     Only no serving browser service at all is refused here; a service that
     advertises no browser tool still counts for its sources and refuses the
-    calls that reach it. That refusal names the browser installations that
-    cannot serve now and, for the browser declarations that are not applied,
-    what the last configuration pass recorded against each one the caller
-    reads. *)
+    calls that reach it. The refusal for no serving service names the
+    browser installations that cannot serve now, then what
+    {!Lane_addon_runtime.browser_unapplied_reading} lists for [access]. *)
 val call : t -> backend:Browser_lane.Backend.t -> arguments:Yojson.Safe.t ->
   (Mcp_protocol.Mcp_types.tool_result, Lane_addon_runtime.tool_call_error) result
 (** Calls the service of [backend] through the ordinary exported-tool path,

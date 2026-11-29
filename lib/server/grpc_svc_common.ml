@@ -1,4 +1,4 @@
-(** Shared helpers for the MascWorkspace gRPC handlers (grpc_svc_*). *)
+(** Shared helpers for the MascWorkspace gRPC handlers. *)
 
 module T = Masc_grpc_types
 

@@ -48,49 +48,55 @@ let basis_rank = function
   | Types.Observed _ -> 1
 ;;
 
-let canonical_sort_facts (facts : Types.fact list) =
-  List.sort
-    (fun (a : Types.fact) (b : Types.fact) ->
-       let br = Int.compare (basis_rank a.basis) (basis_rank b.basis) in
-       if br <> 0
-       then br
-       else
-         let c =
-           String.compare (Types.category_to_string a.category) (Types.category_to_string b.category)
-         in
-         if c <> 0 then c else String.compare (Types.memory_id a) (Types.memory_id b))
-    (List.filter Types.is_ordinary facts)
+let format_version = 2
+
+let canonical_facts facts =
+  facts
+  |> List.filter Types.is_ordinary
+  |> List.map (fun fact -> Types.memory_id fact, fact)
+  |> List.sort (fun (a_id, (a : Types.fact)) (b_id, (b : Types.fact)) ->
+    let by_basis = Int.compare (basis_rank a.basis) (basis_rank b.basis) in
+    if by_basis <> 0
+    then by_basis
+    else
+      let by_category =
+        String.compare (Types.category_to_string a.category) (Types.category_to_string b.category)
+      in
+      if by_category <> 0 then by_category else String.compare a_id b_id)
 ;;
 
-let content_sha256 ~max_bytes ~keeper_id ~revision (sorted_facts : Types.fact list) =
+let content_sha256 ~max_bytes ~keeper_id ~revision facts =
   let ctx = Sha256.init () in
-  let ctx = Sha256.feed_string ctx (Printf.sprintf "%s\nrev=%d\nmax=%d\n" keeper_id revision max_bytes) in
+  let ctx =
+    Sha256.feed_string ctx
+      (Printf.sprintf "format=%d\n%s\nrev=%d\nmax=%d\n"
+         format_version keeper_id revision max_bytes)
+  in
   let ctx =
     List.fold_left
-      (fun ctx (fact : Types.fact) ->
-         let line =
-           Printf.sprintf "%s|%s|%s\n"
-             (Types.category_to_string fact.category)
-             (Types.memory_id fact)
-             (Yojson.Safe.to_string (Types.basis_to_json fact.basis))
-         in
-         Sha256.feed_string ctx line)
+      (fun ctx (id, (fact : Types.fact)) ->
+         Sha256.feed_string ctx
+           (Printf.sprintf "%s|%s|%s\n"
+              (Types.category_to_string fact.category)
+              id
+              (Yojson.Safe.to_string (Types.basis_to_json fact.basis))))
       ctx
-      sorted_facts
+      facts
   in
   Sha256.get ctx |> Sha256.to_hex
 ;;
 
-let render_bounded_lines ~header ~max_bytes (facts : Types.fact list) =
+let render_bounded_lines ~header ~max_bytes facts =
   let footer_reserve = 96 in
   let budget = max (String.length header + footer_reserve) max_bytes in
   let rec loop acc used remaining =
     match remaining with
     | [] -> List.rev acc
-    | (fact : Types.fact) :: rest ->
+    | (id, (fact : Types.fact)) :: rest ->
       let line =
-        Printf.sprintf "- [%s] %s%s"
+        Printf.sprintf "- [%s memory_id=%s] %s%s"
           (Types.category_to_string fact.category)
+          id
           fact.claim
           (provenance_tag fact.basis)
       in
@@ -111,19 +117,17 @@ let render_bounded_lines ~header ~max_bytes (facts : Types.fact list) =
   header ^ "\n" ^ String.concat "\n" lines
 ;;
 
-let compile_bounded ~max_bytes ~keeper_id ~revision ~facts =
-  let sorted = canonical_sort_facts facts in
+let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
   let fact_count = List.length sorted in
   let derived_count =
     List.fold_left
-      (fun acc (f : Types.fact) ->
+      (fun acc (_, (f : Types.fact)) ->
          match f.basis with
          | Derived _ -> acc + 1
          | Observed _ -> acc)
       0
       sorted
   in
-  let digest_sha256 = content_sha256 ~max_bytes ~keeper_id ~revision sorted in
   let short_hash =
     if String.length digest_sha256 >= 12 then String.sub digest_sha256 0 12 else digest_sha256
   in
@@ -148,13 +152,20 @@ let compile_bounded ~max_bytes ~keeper_id ~revision ~facts =
   }
 ;;
 
+let compile_bounded ~max_bytes ~keeper_id ~revision ~facts =
+  let canonical = canonical_facts facts in
+  let digest_sha256 = content_sha256 ~max_bytes ~keeper_id ~revision canonical in
+  compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 canonical
+;;
+
 let compile ~keeper_id ~revision ~facts =
   compile_bounded ~max_bytes:default_max_rendered_bytes ~keeper_id ~revision ~facts
 ;;
 
 let to_json (d : digest) =
   `Assoc
-    [ "keeper_id", `String d.keeper_id
+    [ "format_version", `Int format_version
+    ; "keeper_id", `String d.keeper_id
     ; "revision", `Int d.revision
     ; "digest_sha256", `String d.digest_sha256
     ; "fact_count", `Int d.fact_count
@@ -166,19 +177,21 @@ let to_json (d : digest) =
 let of_json = function
   | `Assoc fields ->
     (match
-       ( List.assoc_opt "keeper_id" fields
+       ( List.assoc_opt "format_version" fields
+       , List.assoc_opt "keeper_id" fields
        , List.assoc_opt "revision" fields
        , List.assoc_opt "digest_sha256" fields
        , List.assoc_opt "fact_count" fields
        , List.assoc_opt "derived_count" fields
        , List.assoc_opt "rendered" fields )
      with
-     | ( Some (`String keeper_id)
+     | ( Some (`Int version)
+       , Some (`String keeper_id)
        , Some (`Int revision)
        , Some (`String digest_sha256)
        , Some (`Int fact_count)
        , Some (`Int derived_count)
-       , Some (`String rendered) ) ->
+       , Some (`String rendered) ) when version = format_version ->
        Some { keeper_id; revision; digest_sha256; fact_count; derived_count; rendered }
      | _ -> None)
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
@@ -210,8 +223,8 @@ let save_cached_sync path (d : digest) =
 let load_or_compile ~keepers_dir ~keeper_id ~revision ~facts =
   let max_bytes = default_max_rendered_bytes in
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let sorted = canonical_sort_facts facts in
-  let expected_sha = content_sha256 ~max_bytes ~keeper_id ~revision sorted in
+  let canonical = canonical_facts facts in
+  let expected_sha = content_sha256 ~max_bytes ~keeper_id ~revision canonical in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     match load_cached_sync path with
     | Some cached
@@ -219,7 +232,9 @@ let load_or_compile ~keepers_dir ~keeper_id ~revision ~facts =
            && Int.equal cached.revision revision
            && String.equal cached.digest_sha256 expected_sha -> cached
     | Some _ | None ->
-      let fresh = compile_bounded ~max_bytes ~keeper_id ~revision ~facts in
+      let fresh =
+        compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256:expected_sha canonical
+      in
       save_cached_sync path fresh;
       fresh)
 ;;

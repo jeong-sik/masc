@@ -18,18 +18,24 @@ let basis_label fact =
   | Derived _ -> "derived"
 ;;
 
-let render_fact fact =
+let format_fact ~include_memory_ids fact =
+  let identity =
+    if include_memory_ids && is_ordinary fact then " memory_id=" ^ memory_id fact else ""
+  in
   Printf.sprintf
-    "- [category=%s recorded=%s origin=%s basis=%s] %s"
+    "- [category=%s recorded=%s origin=%s basis=%s%s] %s"
     (category_to_string fact.category)
     (recorded_at fact)
     (origin_kind_to_string fact.origin.kind)
     (basis_label fact)
+    identity
     fact.claim
 ;;
 
-let render_facts facts =
-  facts |> List.map render_fact |> String.concat "\n"
+let render_fact = format_fact ~include_memory_ids:false
+
+let render_facts ?(include_memory_ids = false) facts =
+  facts |> List.map (format_fact ~include_memory_ids) |> String.concat "\n"
 ;;
 
 let facts_payload_bytes ~ordinary_facts ~source_lines =

@@ -2,10 +2,9 @@
 
     Compiles a Keeper's current Memory OS snapshot into a deterministic,
     cache-stable Tier-1 digest block keyed by [(keeper_id, revision, sha256)].
-    Across turns [N..N+K] while the Librarian revision has not advanced, the
-    rendered digest bytes are strictly identical so prompt prefix caches remain
-    100% warm — eliminating the legacy ["bodies omitted"] recall notice without
-    breaking prompt cache stability.
+    The same snapshot and projection format produce byte-identical text.
+    Each rendered ordinary fact carries its exact [memory_id] for lookup or
+    revision.
 
     Disk reads and writes of the epoch cache file
     ([<keeper_id>.memory-digest.json]) run off the main Eio domain via
@@ -25,7 +24,7 @@ val default_max_rendered_bytes : int
 (** Deterministic structural byte ceiling for inline Tier-1 digest rendering
     (8 KiB). Facts beyond this budget are summarized with a deterministic
     overflow pointer to [keeper_memory_search] so Tier-1 prompt injection stays
-    strictly bounded while remaining 100% cache-stable within an epoch. *)
+    bounded and stable within an epoch. *)
 
 val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 
@@ -47,7 +46,7 @@ val compile_bounded
   -> digest
 
 (** Load the cached digest for [(keepers_dir, keeper_id)] if it matches
-    [(revision, digest_sha256)]; otherwise compile and atomically
+    the current projection format, revision and digest SHA; otherwise compile and atomically
     persist the new epoch digest off-domain via {!Domain_pool_ref}. *)
 val load_or_compile
   :  keepers_dir:string

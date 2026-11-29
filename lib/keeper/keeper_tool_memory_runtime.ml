@@ -59,8 +59,8 @@ let fact_store_to_string = function
 ;;
 
 (* [origin] and [last_seen] travel with the memory_id because only an
-   ordinary current fact has them. [origin] tells the keeper which matches
-   [supersedes] accepts; [last_seen] is when the same claim bytes were last
+   ordinary current fact has them. [origin] records provenance.
+   [last_seen] is when the same claim bytes were last
    observed again. A file-bound fact keeps no such time: every read checks it
    against its file. *)
 type fact_identity =

@@ -274,9 +274,12 @@ let test_checkpoint_compaction_and_digest_and_fts () =
   check bool "zero bodies omitted in digest" false
     (String_util.string_contains_substring ~needle:"bodies omitted" d1.rendered);
   (* Bounded Tier-1 digest enforces deterministic byte ceiling with overflow pointer *)
+  let max_bytes = 474 in
   let d_bounded =
-    Digest_mod.compile_bounded ~max_bytes:380 ~keeper_id ~revision:snap.revision ~facts:snap.facts
+    Digest_mod.compile_bounded ~max_bytes ~keeper_id ~revision:snap.revision ~facts:snap.facts
   in
+  check bool "bounded digest fits with exact fact identities" true
+    (String.length d_bounded.rendered <= max_bytes);
   check bool "bounded digest includes overflow search pointer" true
     (String_util.string_contains_substring ~needle:"keeper_memory_search" d_bounded.rendered);
   check bool "bounded digest prioritizes Derived fact first" true

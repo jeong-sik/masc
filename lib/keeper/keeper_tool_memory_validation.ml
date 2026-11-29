@@ -304,8 +304,8 @@ let memory_write_rejection_fields error_kind =
   | Supersedes_invalid ->
     at
       "supersedes"
-      ("supersedes is the memory identity of your own earlier fact this claim \
-        replaces. " ^ premise_id_expectation)
+      ("supersedes is the exact memory_id of the ordinary current fact this claim \
+        replaces in this Keeper's Memory. " ^ premise_id_expectation)
   | Supersedes_with_source_path_unsupported ->
     at
       "supersedes"

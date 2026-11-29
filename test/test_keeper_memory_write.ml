@@ -857,7 +857,7 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
   let meta = make_meta "demand-recall" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let claim = "Remember the deployment decision only when it is relevant." in
-  ignore (seed_current ~config ~meta claim);
+  let memory_id = seed_current ~config ~meta claim in
   let sandbox_root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
   Fs_compat.mkdir_p sandbox_root;
   let source_path = "deployment.txt" in
@@ -879,6 +879,7 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
   let prompt = render ~search:true ~reader:true ~now:100. in
   Alcotest.(check bool) "notice injects frozen-epoch Tier-1 ordinary digest" true
     (contains ~needle:"Current ordinary memory digest (epoch revision=1; 1 stored facts;" prompt
+     && contains ~needle:("memory_id=" ^ memory_id) prompt
      && contains ~needle:claim prompt
      && not (contains ~needle:"bodies omitted" prompt));
   List.iter (fun text -> Alcotest.(check bool) "notice omits deferred source claim bodies and paths" false
@@ -904,6 +905,20 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
      && contains ~needle:"this notice verifies no claim" no_tools);
   Alcotest.(check string) "notice is independent of wall clock" prompt
     (render ~search:true ~reader:true ~now:300.);
+  let cache_path =
+    Masc.Keeper_memory_digest.path_for_keepers_dir ~keepers_dir ~keeper_id:meta.name
+  in
+  let fields = match Yojson.Safe.from_string (Fs_compat.load_file cache_path) with
+    | `Assoc fields -> fields
+    | _ -> Alcotest.fail "expected a digest cache object"
+  in
+  let previous_format =
+    `Assoc (("rendered", `String "digest without fact identities")
+            :: List.remove_assoc "format_version" (List.remove_assoc "rendered" fields))
+  in
+  Fs_compat.save_file cache_path (Yojson.Safe.to_string previous_format);
+  Alcotest.(check string) "an old digest cache is rebuilt for the same snapshot" prompt
+    (render ~search:true ~reader:true ~now:400.);
   (* Construct request access from the offered surface: a deferred name alone
      cannot promise that selection can be loaded. None of these notice requests
      should inspect the changed source or materialize its stored claim. *)
@@ -987,7 +1002,15 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
     let reference = List.hd (List.rev (String.split_on_char '\n' artifact_notice))
         |> Yojson.Safe.from_string |> Tool_output.normalized_artifact_ref_of_json in
     match reference with
-    | Tool_output.Decoded_normalized_artifact_ref _ -> ()
+    | Tool_output.Decoded_normalized_artifact_ref artifact ->
+      let _, page = Masc.Keeper_artifact_read.handle_with_page
+        ~base_path ~args:(`Assoc ["sha256", `String artifact.sha256]) in
+      let body = match page with
+        | Some page -> page.Masc.Keeper_artifact_read.content
+        | None -> Alcotest.fail "expected readable memory recall artifact"
+      in
+      Alcotest.(check bool) "artifact shows the same ordinary identity" true
+        (contains ~needle:("memory_id=" ^ memory_id) body)
     | _ -> Alcotest.fail "artifact-only fallback must publish a real artifact reference")
 ;;
 
@@ -996,7 +1019,12 @@ let test_same_count_replacement_updates_notice_and_demand_search () =
   let config = Masc.Workspace.default_config base_path in
   let meta = make_meta "revision-demand-recall" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let old = fact "Deployment A17 remains under investigation." in
+  let old =
+    { (fact "Deployment A17 remains under investigation.") with
+      origin = { kind = Librarian; trace_id = "librarian-write" }
+    }
+  in
+  let old_id = Masc.Keeper_memory_os_types.memory_id old in
   let current = fact "Deployment A17 was investigated and is now resolved." in
   replace_current_facts ~keepers_dir ~keeper_id:meta.name [old];
   let read () = match Current.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with
@@ -1011,9 +1039,13 @@ let test_same_count_replacement_updates_notice_and_demand_search () =
   Alcotest.(check bool) "initial frozen-epoch digest includes prior claim only" true
     (contains ~needle:(Printf.sprintf "revision=%d" before.revision) first_notice
      && contains ~needle:old.claim first_notice
+     && contains ~needle:("memory_id=" ^ old_id) first_notice
      && not (contains ~needle:current.claim first_notice)
      && not (contains ~needle:"bodies omitted" first_notice));
-  replace_current_facts ~expected_revision:before.revision ~keepers_dir ~keeper_id:meta.name [current];
+  let execution = write_tool ~config ~meta
+    ~args:(`Assoc ["content", `String current.claim; "supersedes", `String old_id]) in
+  Alcotest.(check bool) "Keeper can supersede a Librarian fact using the recall ID" true
+    (json_field "ok" (Yojson.Safe.from_string execution.raw_output) = `Bool true);
   let after = read () in
   let next_notice = render 400. in
   Alcotest.(check int) "replacement preserves count" (List.length before.facts) (List.length after.facts);

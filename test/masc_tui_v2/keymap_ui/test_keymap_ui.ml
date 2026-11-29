@@ -323,7 +323,7 @@ let test_keymap_footer_width_budget () =
 (* --- 2. Slash Commands Tests --- *)
 
 let test_slash_37_commands () =
-  Alcotest.(check int) "exactly 43 slash commands" 43 (List.length Slash.all);
+  Alcotest.(check int) "exactly 44 slash commands" 44 (List.length Slash.all);
   let cases =
     [
       ("/account", Slash.Account);

@@ -19,6 +19,7 @@ type command_id =
   | Cmd_paste_image
   | Cmd_play
   | Cmd_stop
+  | Cmd_music
   | Cmd_btw
   | Cmd_discord_reply
   | Cmd_wake
@@ -174,8 +175,6 @@ type browser_action =
     }
   | Browser_command of string
 
-(* [Music] and [Score] are commands that [parse] accepts and [all] does not
-   list, so the slash popup and the help overlay never show them. *)
 type music_action =
   | Music_workbench
   | Music_import_midi of string
@@ -286,6 +285,7 @@ let command_id_rank = function
   | Cmd_paste_image -> 40
   | Cmd_play -> 41
   | Cmd_stop -> 42
+  | Cmd_music -> 43
 
 let equal_command_id a b = Int.equal (command_id_rank a) (command_id_rank b)
 
@@ -836,6 +836,11 @@ let all : spec list =
     mk Cmd_stop "/stop"
       ~ko:"재생 중인 오디오·MIDI 중지"
       ~en:"Stop active audio/MIDI playback" Slash_interaction;
+    mk Cmd_music "/music"
+      ~arg_hint:(Say.make ~ko:"[midi <경로>]" ~en:"[midi <path>]")
+      ~ko:"음악 작업대(시퀀서·편곡기) 열기 또는 MIDI 파일 가져오기"
+      ~en:"Open the music workbench (sequencer, arranger) or import a MIDI file"
+      Slash_interaction;
     mk Cmd_discord_reply "/discord-reply"
       ~ko:"키퍼 채팅에서 Discord 원본을 골라 답장"
       ~en:"Select a Discord message in Keeper chat and reply" Slash_interaction;
@@ -1035,10 +1040,9 @@ let split_command_and_arg trimmed =
 
 (* The commands [parse] accepts and [all] does not list. This is the one place
    that names them; [parse] and [filter] both go through it. *)
-type unlisted_word = Music_word | Score_word
+type unlisted_word = Score_word
 
 let unlisted_word_of_command = function
-  | "/music" -> Some Music_word
   | "/score" -> Some Score_word
   | _ -> None
 
@@ -2119,9 +2123,9 @@ let parse raw =
     | "/paste-image" | "/paste-img" -> no_arg cmd Paste_image arg
     | "/play" -> Ok (Play arg)
     | "/stop" -> no_arg cmd Stop arg
+    | "/music" -> parse_music ~cmd arg
     | other -> (
         match unlisted_word_of_command other with
-        | Some Music_word -> parse_music ~cmd arg
         | Some Score_word -> parse_score ~cmd arg
         | None -> Error (Unknown_command other))
 
@@ -2179,10 +2183,10 @@ let strip_leading_slash s =
     String.sub trimmed 1 (String.length trimmed - 1)
   else trimmed
 
-(* An exactly typed unlisted command must not fuzzy-match a listed one. In the
-   English UI "music" is a subsequence of the description "Open Model/Runtime
-   switcher", and Enter on that popup would run /model instead. Only the first
-   word names the command, so the arguments after it do not matter. *)
+(* An exactly typed unlisted command must not fuzzy-match a listed one. The
+   letters of "score" appear in order in the name "discord-reply", and Enter on
+   that popup would run /discord-reply instead. Only the first word names the
+   command, so the arguments after it do not matter. *)
 let names_unlisted_command text =
   let command, _ = split_command_and_arg (String.trim text) in
   Option.is_some (unlisted_word_of_command command)

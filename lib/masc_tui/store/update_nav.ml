@@ -174,6 +174,7 @@ let slash_spec_requires_arg (spec : Slash.spec) =
   | Slash.Cmd_paste_image
   | Slash.Cmd_play
   | Slash.Cmd_stop
+  | Slash.Cmd_music
   | Slash.Cmd_wake
   | Slash.Cmd_up
   | Slash.Cmd_resume
@@ -254,6 +255,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
         | Slash.Cmd_paste_image
         | Slash.Cmd_play
         | Slash.Cmd_stop
+        | Slash.Cmd_music
         | Slash.Cmd_btw
         | Slash.Cmd_queue
         | Slash.Cmd_context
@@ -377,6 +379,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
   | Slash.Cmd_paste_image
   | Slash.Cmd_play
   | Slash.Cmd_stop
+  | Slash.Cmd_music
   | Slash.Cmd_btw
   | Slash.Cmd_queue
   | Slash.Cmd_context

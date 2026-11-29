@@ -4118,6 +4118,7 @@ and submit_composer ~now ~mode (m : Model.t) =
             | Slash.Cmd_paste_image
             | Slash.Cmd_play
             | Slash.Cmd_stop
+            | Slash.Cmd_music
             | Slash.Cmd_btw
             | Slash.Cmd_discord_reply
             | Slash.Cmd_queue

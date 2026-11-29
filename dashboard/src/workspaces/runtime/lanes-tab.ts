@@ -32,13 +32,25 @@ import {
   subscribeObserverResync,
   type ApiError,
 } from '../../core'
+import { ApiRequestError } from '../../api/core'
+import {
+  patchRuntimeAssignment,
+  patchRuntimeRouting,
+  RuntimeTomlRevisionConflict,
+  RuntimeTomlSaveRejected,
+  saveRuntimeTomlConfig,
+  type CommittedRuntimeTomlConfig,
+  type RuntimeTomlRequestOptions,
+} from '../../api/dashboard-runtime'
 import { parseFusionRunsResponse, type DashboardFusionRunsResponse, type FusionRunRecord } from '../../api/dashboard-fusion'
 import type { LaneRunKind, LaneRunsResponse, LaneRunSummary } from '../../api/dashboard-exact-lane-runs'
 import { DataTable, VirtualList, type DataTableColumn } from '../../components/primitives'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatDuration } from '../../lib/format-time'
+import { announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
 import type { Result } from '../../lib/result'
+import type { KeeperRuntimeAssignmentRevision } from '../../types'
 import { currentRoute, isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -135,6 +147,22 @@ function isCurrentLaneSource(source: LaneConfigSource): boolean {
   return !source.signal.aborted && isEpochCurrent(source.epoch)
 }
 
+type ConfigWriteKind = 'lane-apply' | 'routing' | 'assignment'
+type ConfigWriteReceipt = Awaited<ReturnType<typeof patchRuntimeAssignment>>
+
+function configCommitWarnings(receipt: CommittedRuntimeTomlConfig, kind: ConfigWriteKind): string[] {
+  const { commit, application } = receipt
+  const warnings = commit.warnings.map(warning => warning.detail)
+  if (commit.durability === 'unconfirmed') warnings.push(`디스크 기록을 확인하지 못했어요: ${commit.durability_detail}`)
+  if (application.routing.requires_restart) warnings.push('라우팅 변경은 서버를 다시 시작해야 적용돼요.')
+  if (kind === 'lane-apply') {
+    const registry = application.exact_output_registry
+    if (registry.status === 'unpublished') warnings.push('Exact Output 레인은 서버를 다시 시작해야 적용돼요.')
+    if (registry.status === 'kept') warnings.push(`Exact Output 레인은 이전 설정으로 실행돼요: ${registry.reason}`)
+  }
+  return warnings
+}
+
 interface ProbePartitionRow extends RuntimeProbeProviderRow {
   readonly scopeBand: 'active_lane' | 'outside_lane'
 }
@@ -197,7 +225,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   const [probeFilter, setProbeFilter] = useState<'all' | 'active_lane' | 'outside_lane'>('all')
   const [laneConfigOpen, setLaneConfigOpen] = useState(false)
   const [nowUnix, setNowUnix] = useState(() => Date.now() / 1000)
-  const [banner, setBanner] = useState<{ kind: 'err' | 'lane-source-error'; text: string } | null>(null)
+  const [banner, setBanner] = useState<{ kind: 'err' | 'lane-source-error' | 'write-warning'; text: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
   // Failover inline routing/assignment & optional [runtime.media] override form state
@@ -212,6 +240,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   const sourceRead = useRef<AbortController | null>(null)
   const previewRequest = useRef<AbortController | null>(null)
   const inspectRequest = useRef<AbortController | null>(null)
+  const configWriteRef = useRef<{ readonly epoch: number } | null>(null)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -295,7 +324,6 @@ export function LanesTab(props: WorkspaceViewProps) {
       sourceRead.current?.abort()
       discardLanePreview()
       setRawConfig(null)
-      setBusy((action) => action === 'lane-apply' ? null : action)
     }
     if (!singleLocal && !multiSignedIn) {
       setBanner((previous) => previous?.kind === 'lane-source-error' ? null : previous)
@@ -809,68 +837,99 @@ export function LanesTab(props: WorkspaceViewProps) {
     await previewProposedLaneToml(updated.value, '[runtime.media] 오버라이드')
   }
 
-  const handleApplyLanePreview = async () => {
-    if (!hasLocalConfigAdmin() || !lanePreview?.canSave || !isCurrentLaneSource(lanePreview.source)) return
-    setBusy('lane-apply')
+  const runConfigWrite = async (
+    kind: ConfigWriteKind,
+    write: (options: RuntimeTomlRequestOptions) => Promise<ConfigWriteReceipt>,
+    successText: string,
+    afterCommit?: () => void,
+  ) => {
+    if (!hasLocalConfigAdmin()) return
+    const epoch = currentSessionEpoch()
+    if (configWriteRef.current?.epoch === epoch) return
+    const attempt = { epoch }
+    configWriteRef.current = attempt
+    const boundToScreen = () => mountedRef.current && isEpochCurrent(epoch) && hasLocalConfigAdmin()
+    let dispatched = false
+    setBusy(kind)
     setBanner(null)
     setLaneCasConflict(null)
-    const res = await apiMutate<unknown>('POST', '/api/v1/runtime/config/raw', {
-      source_text: lanePreview.nextToml,
-      expected_source_revision: lanePreview.source.sourceRevision,
-      expected_source_path: lanePreview.source.sourcePath,
-    })
-    if (!isCurrentLaneSource(lanePreview.source)) return
-    setBusy(null)
-    if (!res.ok) {
-      if (res.error.kind === 'conflict_cas') {
-        setLaneCasConflict(res.error.message || 'runtime.toml이 외부에서 변경되었습니다 (409 revision_conflict).')
-      } else {
-        setBanner({ kind: 'err', text: `runtime.toml 저장 실패: ${res.error.message}` })
+    try {
+      const receipt = await write({
+        beforeDispatch: () => {
+          if (!boundToScreen()) throw new Error('설정을 열었던 세션이 바뀌었어요.')
+          dispatched = true
+        },
+      })
+      if (!boundToScreen()) return
+      if ('applied' in receipt) {
+        pushShellToast('이미 요청한 값으로 배정되어 있어요.', 'info')
+        loadFailover(false, 'manual')
+        return
       }
-      return
+      const warnings = configCommitWarnings(receipt, kind)
+      if (warnings.length > 0) {
+        setBanner({ kind: 'write-warning', text: `runtime.toml 저장 응답: ${warnings.join(' ')}` })
+      } else {
+        pushShellToast(successText, 'success')
+      }
+      afterCommit?.()
+      loadFailover(false, 'manual')
+    } catch (error) {
+      const refusal = error instanceof RuntimeTomlSaveRejected || error instanceof RuntimeTomlRevisionConflict
+        || (error instanceof ApiRequestError && error.status === 409)
+      if (dispatched && !refusal && isEpochCurrent(epoch)) announceRuntimeTomlWriteUncertain()
+      if (!boundToScreen()) return
+      const detail = error instanceof Error ? error.message : '응답을 확인하지 못했어요.'
+      if (error instanceof RuntimeTomlRevisionConflict) {
+        setLaneCasConflict(detail)
+      } else if (!dispatched || refusal) {
+        setBanner({ kind: 'err', text: `runtime.toml 변경이 거절됐어요. ${detail}` })
+      } else {
+        setBanner({ kind: 'err', text: `runtime.toml의 저장 여부를 확인하지 못했어요. 현재 설정을 다시 읽어요. ${detail}` })
+        loadFailover(false, 'manual')
+      }
+    } finally {
+      if (configWriteRef.current === attempt) configWriteRef.current = null
+      if (boundToScreen()) setBusy((action) => action === kind ? null : action)
     }
-    setBanner(null)
-    pushShellToast(`레인 변경(${lanePreview.label})이 runtime.toml에 CAS 저장되었습니다.`, 'success')
-    discardLanePreview()
-    setLaneEditor(null)
-    setLaneDeleteConfirm(null)
-    mediaInputsDirty.current = false
-    loadFailover(false, 'manual')
+  }
+
+  const handleApplyLanePreview = async () => {
+    const preview = lanePreview
+    if (!preview?.canSave || !isCurrentLaneSource(preview.source)) return
+    await runConfigWrite('lane-apply', (options) => saveRuntimeTomlConfig(
+      preview.nextToml, preview.source.sourceRevision, {
+        ...options,
+        expectedSourcePath: preview.source.sourcePath,
+        beforeDispatch: () => {
+          if (!isCurrentLaneSource(preview.source)) throw new Error('미리보기의 원본이 바뀌었어요.')
+          options.beforeDispatch?.()
+        },
+      },
+    ), `레인 변경(${preview.label})이 runtime.toml에 저장됐어요.`, () => {
+      discardLanePreview()
+      setLaneEditor(null)
+      setLaneDeleteConfirm(null)
+      mediaInputsDirty.current = false
+    })
   }
 
   const handleSaveDefaultRoute = async (ev: Event) => {
     ev.preventDefault()
-    if (!hasLocalConfigAdmin() || !defaultRouteInput.trim()) return
-    const startEpoch = currentSessionEpoch()
     const targetRoute = defaultRouteInput.trim()
-    setBusy('routing')
-    setBanner(null)
-    const res = await apiMutate<unknown>('POST', '/api/v1/runtime/config/routing', {
-      lane: 'default',
-      runtime_id: targetRoute,
-    })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `기본 라우트 변경 실패: ${res.error.message}` })
-      return
-    }
-    setBanner(null)
-    pushShellToast(`기본 라우트가 ${targetRoute} 로 갱신되었습니다.`, 'success')
-    loadFailover(false, 'manual')
+    if (!targetRoute) return
+    await runConfigWrite('routing', (options) => patchRuntimeRouting('default', targetRoute, options),
+      `기본 라우트 ${targetRoute}를 runtime.toml에 저장했어요.`)
   }
 
   const handleSaveAssignment = async (ev: Event) => {
     ev.preventDefault()
-    if (!hasLocalConfigAdmin() || !assignKeeper.trim()) return
-    const startEpoch = currentSessionEpoch()
     const targetKeeper = assignKeeper.trim()
+    if (!targetKeeper) return
     const targetRuntime = assignRuntime.trim()
-    setBusy('assignment')
-    setBanner(null)
     const prev = resolvedData?.assignments?.find((a) => a.keeper === targetKeeper)
     const prevRuntimeId = prev && prev.assignment_source === 'explicit' ? prev.resolved.id : null
-    const expected_assignment_revision = sourceRevision
+    const expected: KeeperRuntimeAssignmentRevision = sourceRevision
       ? {
           state: 'runtime_config_present',
           source_revision: sourceRevision,
@@ -879,21 +938,9 @@ export function LanesTab(props: WorkspaceViewProps) {
             : { state: 'missing' },
         }
       : { state: 'runtime_config_missing' }
-
-    const res = await apiMutate<unknown>('POST', '/api/v1/runtime/config/assignment', {
-      keeper_name: targetKeeper,
-      runtime_id: targetRuntime ? targetRuntime : null,
-      expected_assignment_revision,
-    })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `Keeper 할당 실패: ${res.error.message}` })
-      return
-    }
-    setBanner(null)
-    pushShellToast(`${targetKeeper} 런타임 할당이 반영되었습니다.`, 'success')
-    loadFailover(false, 'manual')
+    await runConfigWrite('assignment', (options) =>
+      patchRuntimeAssignment(targetKeeper, targetRuntime || null, expected, options),
+    `${targetKeeper}의 런타임 배정을 runtime.toml에 저장했어요.`)
   }
 
   const handleInspectExactRun = async (row: LaneRunSummary) => {
@@ -1130,7 +1177,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       </header>
 
       ${banner && html`
-        <div role="alert" class="ap-error">
+        <div role=${banner.kind === 'write-warning' ? 'status' : 'alert'} class=${banner.kind === 'write-warning' ? 'ap-muted' : 'ap-error'}>
           ${banner.text}
         </div>
       `}

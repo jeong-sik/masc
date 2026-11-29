@@ -25,6 +25,8 @@ import {
   upsertLaneInToml,
 } from './runtime/lane-toml-editor'
 import { RuntimeWorkspace } from './runtime/index'
+import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
+import { runtimeTomlSourceGeneration } from '../lib/runtime-toml-source-generation'
 import {
   parseChatMessageBlocks,
   shouldRenderChatEntry,
@@ -70,6 +72,21 @@ function sseResponse(events: readonly { event: string; data: unknown }[]): Respo
     status: 200,
     headers: { 'Content-Type': 'text/event-stream' },
   })
+}
+
+function laneCommitResponse(path: string, text: string, revision: string, partial = false): Response {
+  const receipt = committedRuntimeTomlConfigFixture({
+    ok: true, path, file_name: 'runtime.toml', source_text: text,
+    provider_protocols: [{ protocol: 'openai-compatible-http', transport: 'endpoint',
+      semantics: 'http_provider', credential_policy: 'optional', requires_non_interactive: false,
+      provider_fields: [], required_provider_fields: [] }],
+  }, {
+    durability: partial ? 'unconfirmed' : 'durable',
+    exactOutputRegistry: partial ? { status: 'unpublished', requires_restart: true } : undefined,
+    skills: { state: 'unchanged', input_source_revision: revision,
+      snapshot_revision: 'snapshot', catalog_revision: 'catalog', config_state: 'configured' },
+  })
+  return jsonResponse({ ...receipt, source_revision: revision, commit: { ...receipt.commit, source_revision: revision } })
 }
 
 async function flushUi(ms = 35): Promise<void> {
@@ -197,6 +214,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
     const shaRev = 'a'.repeat(64)
     const previewBodies: unknown[] = []
     const saveBodies: unknown[] = []
+    const sourceGenerationBefore = runtimeTomlSourceGeneration.peek()
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -228,8 +246,9 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
         return jsonResponse({ ok: true, can_save: true, runtime_validation: null })
       }
       if (url === '/api/v1/runtime/config/raw' && init?.method === 'POST') {
-        saveBodies.push(JSON.parse(String(init.body)))
-        return jsonResponse({ ok: true, state: 'committed' })
+        const save = JSON.parse(String(init.body)) as { source_text: string; expected_source_path: string }
+        saveBodies.push(save)
+        return laneCommitResponse(save.expected_source_path, save.source_text, shaRev, saveBodies.length === 2)
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -318,6 +337,12 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
       'ollama_cloud.deepseek-flash',
       'glm-coding.glm-5',
     ])
+    await vi.waitFor(() => {
+      expect(runtimeTomlSourceGeneration.peek()).toBe(sourceGenerationBefore + 2)
+      const warning = container.querySelector('[role="status"]')?.textContent
+      expect(warning).toContain('디스크 기록을 확인하지 못했어요')
+      expect(warning).toContain('Exact Output 레인은 서버를 다시 시작해야 적용돼요')
+    })
   })
 
   it('(A-2) Quote-aware TOML scanner handles # and ] inside strings/comments and preview fails closed on validation.issues', async () => {
@@ -512,6 +537,8 @@ candidates = ["safe.model"]
       expected_source_revision: source.source_revision,
     }]))
 
+    await vi.waitFor(() => expect(container.textContent).toContain('저장 여부를 확인하지 못했어요'))
+    expect(saves).toHaveLength(1)
     readUnavailable = true
     button('강제 프로브').click()
     await vi.waitFor(() => expect(container.textContent).toContain('runtime.toml 원본 조회 실패'))

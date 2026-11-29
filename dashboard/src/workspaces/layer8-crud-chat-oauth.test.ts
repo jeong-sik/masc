@@ -25,6 +25,7 @@ import {
   upsertLaneInToml,
 } from './runtime/lane-toml-editor'
 import { RuntimeWorkspace } from './runtime/index'
+import { patchRuntimeRouting } from '../api/dashboard-runtime'
 import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
 import { runtimeTomlSourceGeneration } from '../lib/runtime-toml-source-generation'
 import {
@@ -598,6 +599,115 @@ candidates = ["safe.model"]
     button('강제 프로브').click()
     await vi.waitFor(() => expect(container.textContent).not.toContain('runtime.toml 원본 조회 실패'))
     expect(container.textContent).toContain(source.source_revision.slice(0, 12))
+  })
+
+  it('invalidates a lane preview and another editor’s revision when the runtime file changes', async () => {
+    const path = '/fixture/runtime.toml'
+    const originalRevision = 'a'.repeat(64)
+    const newRevision = 'b'.repeat(64)
+    let revision = originalRevision
+    const reads: string[] = []
+    const previews: { source_text: string }[] = []
+    const saves: unknown[] = []
+    const credentials: unknown[] = []
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/runtime/config/raw' && init?.method === 'POST') {
+        saves.push(JSON.parse(String(init.body)))
+        return jsonResponse({ error: 'stale write dispatched' }, 409)
+      }
+      if (url === '/api/v1/runtime/config/raw') {
+        reads.push(revision)
+        const source_text = revision === originalRevision
+          ? SAMPLE_RUNTIME_TOML : SAMPLE_RUNTIME_TOML + '# external change\n'
+        return jsonResponse({ path, source_revision: revision, source_text })
+      }
+      if (url === '/api/v1/runtime/config/raw/preview') {
+        previews.push(JSON.parse(String(init?.body)))
+        return jsonResponse({ can_save: true })
+      }
+      if (url === '/api/v1/runtime/config/routing') {
+        revision = newRevision
+        return laneCommitResponse(path, SAMPLE_RUNTIME_TOML + '# external change\n', revision)
+      }
+      if (url === '/api/v1/setup/credential' && init?.method === 'POST') {
+        credentials.push(JSON.parse(String(init.body)))
+        return jsonResponse({ ok: true })
+      }
+      if (url === '/api/v1/runtime/resolved') {
+        return jsonResponse({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
+        return jsonResponse({ probe: { providers: [] } })
+      }
+      return jsonResponse({})
+    })
+
+    const quota = document.createElement('div')
+    document.body.appendChild(quota)
+    try {
+      render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, quota)
+      await vi.waitFor(() => expect(reads).toContain(originalRevision))
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="lane-config-toggle"]')).not.toBeNull())
+      container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')!.click()
+      const edit = await vi.waitFor(() => {
+        const button = container.querySelector<HTMLButtonElement>('[data-lane-row="failover:coding"] button')
+        expect(button?.disabled).toBe(false)
+        return button!
+      })
+      edit.click()
+      const preview = await vi.waitFor(() => {
+        const button = [...container.querySelectorAll('button')].find(item => item.textContent?.includes('Diff 미리보기'))
+        expect(button?.disabled).toBe(false)
+        return button!
+      })
+      preview.click()
+      const oldApply = await vi.waitFor(() => {
+        const button = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="lane-diff-preview"] button')]
+          .find(item => item.textContent?.includes('변경 적용'))
+        expect(button?.disabled).toBe(false)
+        return button!
+      })
+
+      const openCredentials = await vi.waitFor(() => {
+        const button = [...quota.querySelectorAll('button')].find(item => item.textContent?.includes('+ API 키 등록'))
+        expect(button).toBeDefined()
+        return button!
+      })
+      openCredentials.click()
+      const secret = await vi.waitFor(() => {
+        const input = quota.querySelector<HTMLInputElement>('input[type="password"]')
+        expect(input).not.toBeNull()
+        return input!
+      })
+      secret.value = 'fixture-secret'
+      secret.dispatchEvent(new Event('input', { bubbles: true }))
+
+      await patchRuntimeRouting('default', 'coding')
+      oldApply.click()
+      await vi.waitFor(() => {
+        expect(reads).toContain(newRevision)
+        expect(container.textContent).toContain(newRevision.slice(0, 12))
+        expect(container.querySelector('[data-testid="lane-diff-preview"]')).toBeNull()
+      })
+      expect(saves).toEqual([])
+      expect(container.querySelector('[data-testid="lane-cas-conflict"]')?.textContent)
+        .toContain('다른 저장 요청이 원본에 영향을 줄 수 있어요')
+
+      preview.click()
+      await vi.waitFor(() => expect(previews).toHaveLength(2))
+      expect(previews[1]?.source_text).toContain('# external change')
+
+      secret.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await vi.waitFor(() => expect(credentials).toEqual([{
+        provider_id: 'openai', secret: 'fixture-secret', source_revision: newRevision,
+      }]))
+    } finally {
+      render(null, quota)
+      quota.remove()
+    }
   })
 
   it.each([

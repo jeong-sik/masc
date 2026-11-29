@@ -38,6 +38,7 @@ import {
 } from '../../core'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { isUtilizationSpent } from '../../lib/quota-window'
+import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -272,7 +273,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const [loginReceipt, setLoginReceipt] = useState<LoginReceiptState | null>(null)
   const [actionBusy, setActionBusy] = useState<string | null>(null)
   const [actionBanner, setActionBanner] = useState<{ kind: 'err'; text: string } | null>(null)
-  const [sourceRevision, setSourceRevision] = useState<string>('')
+  const [sourceRevision, setSourceRevision] = useState<{ revision: string; generation: number } | null>(null)
+  const sourceGeneration = runtimeTomlSourceGeneration.value
+  const observedSourceGeneration = useRef(sourceGeneration)
   const mountedRef = useRef(true)
   const rawConfigAbortRef = useRef<AbortController | null>(null)
 
@@ -287,6 +290,21 @@ export function QuotasTab(props: WorkspaceViewProps) {
       rawConfigAbortRef.current?.abort()
     }
   }, [])
+
+  const reloadSourceRevision = () => {
+    rawConfigAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    rawConfigAbortRef.current = ctrl
+    const readEpoch = currentSessionEpoch()
+    const generation = runtimeTomlSourceGeneration.peek()
+    void apiGet<{ readonly source_revision?: string }>('/api/v1/runtime/config/raw', { signal: ctrl.signal }).then((res) => {
+      if (!mountedRef.current || !isEpochCurrent(readEpoch) || ctrl.signal.aborted
+        || generation !== runtimeTomlSourceGeneration.peek()) return
+      if (res.ok && typeof res.value.source_revision === 'string' && res.value.source_revision.trim()) {
+        setSourceRevision({ revision: res.value.source_revision.trim(), generation })
+      }
+    })
+  }
 
   const loadAll = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
@@ -346,15 +364,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           { ttlMs: 30_000, topics: ['runtime_metrics', 'model_metrics', 'telemetry'], reason },
         ),
       )
-      rawConfigAbortRef.current?.abort()
-      const ctrl = new AbortController()
-      rawConfigAbortRef.current = ctrl
-      void apiGet<{ readonly source_revision?: string }>('/api/v1/runtime/config/raw', { signal: ctrl.signal }).then((res) => {
-        if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
-        if (res.ok && typeof res.value.source_revision === 'string' && res.value.source_revision.trim().length > 0) {
-          setSourceRevision(res.value.source_revision.trim())
-        }
-      })
+      reloadSourceRevision()
     } else {
       rawConfigAbortRef.current?.abort()
     }
@@ -365,7 +375,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   useEffect(() => {
-    setSourceRevision('')
+    setSourceRevision(null)
     setCredForm(null)
     setLoginReceipt(null)
     setActionBanner(null)
@@ -374,6 +384,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
   useEffect(() => {
     void loadAll('mount')
   }, [providerDays, session.kind, epoch, adminLocked])
+
+  useEffect(() => {
+    if (sourceGeneration === observedSourceGeneration.current) return
+    observedSourceGeneration.current = sourceGeneration
+    if (isSingleUserLocal && !adminLocked) reloadSourceRevision()
+  }, [sourceGeneration, isSingleUserLocal, adminLocked])
 
   useEffect(() => {
     const watchedTopics = new Set([
@@ -663,16 +679,16 @@ export function QuotasTab(props: WorkspaceViewProps) {
     }
 
     // Single-user CAS precondition: require real source_revision from /api/v1/runtime/config/raw (never 'latest')
-    let rev = sourceRevision.trim()
+    const generation = runtimeTomlSourceGeneration.peek()
+    let rev = sourceRevision?.generation === generation ? sourceRevision.revision : ''
     if (!rev) {
       const rawRes = await apiGet<{ readonly source_revision?: string }>('/api/v1/runtime/config/raw')
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (rawRes.ok && typeof rawRes.value.source_revision === 'string') {
         rev = rawRes.value.source_revision.trim()
-        if (rev) setSourceRevision(rev)
       }
     }
-    if (!rev) {
+    if (!rev || generation !== runtimeTomlSourceGeneration.peek()) {
       setActionBusy(null)
       setActionBanner({
         kind: 'err',
@@ -721,7 +737,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     setCredForm(null)
     setLoginInputText('')
     setCopiedDeviceCode(false)
-    setSourceRevision('')
+    setSourceRevision(null)
     setActionBusy(null)
   }, [epoch, session.kind, canManageProviders])
 

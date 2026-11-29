@@ -48,7 +48,7 @@ import { DataTable, VirtualList, type DataTableColumn } from '../../components/p
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatDuration } from '../../lib/format-time'
-import { announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
+import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import type { Result } from '../../lib/result'
 import type { KeeperRuntimeAssignmentRevision } from '../../types'
 import { currentRoute, isAdminLockedForSession } from '../../routes/router'
@@ -140,11 +140,14 @@ interface LaneConfigSource {
   readonly sourceRevision: string
   readonly sourcePath: string
   readonly epoch: number
+  readonly generation: number
   readonly signal: AbortSignal
 }
 
 function isCurrentLaneSource(source: LaneConfigSource): boolean {
-  return !source.signal.aborted && isEpochCurrent(source.epoch)
+  return !source.signal.aborted
+    && isEpochCurrent(source.epoch)
+    && source.generation === runtimeTomlSourceGeneration.peek()
 }
 
 type ConfigWriteKind = 'lane-apply' | 'routing' | 'assignment'
@@ -249,6 +252,8 @@ export function LanesTab(props: WorkspaceViewProps) {
     }
   }, [])
   const epoch = sessionEpoch.value
+  const sourceGeneration = runtimeTomlSourceGeneration.value
+  const observedSourceGeneration = useRef(sourceGeneration)
   const routeModeQuery = currentRoute.value.query.mode?.toLowerCase()
 
   useEffect(() => {
@@ -324,6 +329,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       sourceRead.current?.abort()
       discardLanePreview()
       setRawConfig(null)
+      setSourceRevision(null)
     }
     if (!singleLocal && !multiSignedIn) {
       setBanner((previous) => previous?.kind === 'lane-source-error' ? null : previous)
@@ -365,12 +371,14 @@ export function LanesTab(props: WorkspaceViewProps) {
     const read = new AbortController()
     sourceRead.current = read
     const readEpoch = currentSessionEpoch()
+    const readGeneration = runtimeTomlSourceGeneration.peek()
     void apiGet<{
       readonly source_revision?: string
       readonly source_text?: string
       readonly path?: string
     }>('/api/v1/runtime/config/raw', { signal: read.signal }).then((res) => {
-      if (read.signal.aborted || !isEpochCurrent(readEpoch)) return
+      if (read.signal.aborted || !isEpochCurrent(readEpoch)
+        || readGeneration !== runtimeTomlSourceGeneration.peek()) return
       if (!res.ok) {
         setBanner({ kind: 'lane-source-error', text: `runtime.toml 원본 조회 실패: ${res.error.message}` })
         return
@@ -383,6 +391,7 @@ export function LanesTab(props: WorkspaceViewProps) {
             sourceRevision: res.value.source_revision,
             sourcePath: res.value.path,
             epoch: readEpoch,
+            generation: readGeneration,
             signal: read.signal,
           })
           setBanner((previous) => previous?.kind === 'lane-source-error' ? null : previous)
@@ -449,6 +458,17 @@ export function LanesTab(props: WorkspaceViewProps) {
     if (mode === 'failover') loadFailover(false, 'mount')
     else if (mode === 'exact') loadExact('mount')
   }, [mode, runKindFilter, currentCursor, epoch, session.kind, adminLocked])
+
+  useEffect(() => {
+    if (observedSourceGeneration.current === sourceGeneration) return
+    observedSourceGeneration.current = sourceGeneration
+    if (mode !== 'failover' || !canAdminLocalConfig) return
+    const wasEditing = laneEditActiveRef.current
+    loadFailover(false, 'manual')
+    if (wasEditing) {
+      setLaneCasConflict('다른 저장 요청이 원본에 영향을 줄 수 있어요. 새 원본에서 미리보기를 다시 확인하세요.')
+    }
+  }, [sourceGeneration, mode, canAdminLocalConfig])
 
   useEffect(() => {
     if (mode === 'fusion') return
@@ -855,6 +875,10 @@ export function LanesTab(props: WorkspaceViewProps) {
     setLaneCasConflict(null)
     try {
       const receipt = await write({
+        onCommitted: () => {
+          // The sender reloads on its own response; other editors handle the generation.
+          if (boundToScreen()) observedSourceGeneration.current = runtimeTomlSourceGeneration.peek()
+        },
         beforeDispatch: () => {
           if (!boundToScreen()) throw new Error('설정을 열었던 세션이 바뀌었어요.')
           dispatched = true
@@ -877,7 +901,10 @@ export function LanesTab(props: WorkspaceViewProps) {
     } catch (error) {
       const refusal = error instanceof RuntimeTomlSaveRejected || error instanceof RuntimeTomlRevisionConflict
         || (error instanceof ApiRequestError && error.status === 409)
-      if (dispatched && !refusal && isEpochCurrent(epoch)) announceRuntimeTomlWriteUncertain()
+      if (dispatched && !refusal && isEpochCurrent(epoch)) {
+        announceRuntimeTomlWriteUncertain()
+        observedSourceGeneration.current = runtimeTomlSourceGeneration.peek()
+      }
       if (!boundToScreen()) return
       const detail = error instanceof Error ? error.message : '응답을 확인하지 못했어요.'
       if (error instanceof RuntimeTomlRevisionConflict) {

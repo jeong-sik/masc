@@ -99,7 +99,8 @@ let image_opam_root = "/home/opam/.opam"
 (** Roots the guest's Effect box opens beside the request root (RFC
     effect-mode-stays-inside-the-keeper-root, D6). The build volume takes
     what a build writes: a Keeper's [_build] is a link into it
-    ({!Keeper_microvm_build_plan.build_link_target}), so a boxed build fails
+    ([Keeper_microvm_build_plan.build_link_target], a module of this library
+   that stays private), so a boxed build fails
     at its first write without the grant. The opam directory is read and run,
     never written. Neither lies in the work volume, so neither opens another
     Keeper's root; the shim refuses a declared root that covers the jail

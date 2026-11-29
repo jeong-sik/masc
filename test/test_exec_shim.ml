@@ -272,7 +272,9 @@ let test_parse_config_path_ok () =
    a config refused here fails every request on every guest. *)
 let test_guest_config_is_accepted () =
   let module Host = Masc.Keeper_sandbox_microvm_shim in
-  let payload_path = Masc.Env_config_sandbox.Runtime.microvm_payload_path () in
+  (* The payload path is the host's statement about the image; it comes from
+     the config library, which masc_test_deps re-exports unqualified. *)
+  let payload_path = Env_config_sandbox.Runtime.microvm_payload_path () in
   match Exec_shim.parse_config (Host.shim_config_content ~payload_path) with
   | Error e -> fail ("the guest config was refused: " ^ e)
   | Ok c ->

@@ -124,3 +124,10 @@ read that stayed failed after `github-get.py`'s bounded retries); it is not a
 failed build or test run, and it does not rerun itself. Successful `merge`
 runs carry the same name, so read the job log before treating a red one as
 `main` red.
+
+A pull request that changes a file under `.github/workflows/` is never armed
+or submitted by the worker. The sweep's selection leaves it out, the worker
+reads every member's changed files before any mutation and drops a reservation
+made earlier, and an approved scope with such a file ends green with
+`workflow_merge_needs_human` in the run summary. Only the human merge path
+lands it (#51452, #55517).

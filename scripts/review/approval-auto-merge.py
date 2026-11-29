@@ -89,10 +89,16 @@ UNSETTLED = frozenset({'still_pending', 'observation_unavailable'})
 COMMIT_PAGE = 100  # commits GitHub lists on one page of a comparison
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 SHA = re.compile(r'[0-9a-f]{40}')
-# A pull request that touches workflow files cannot be merged by this token:
-# GitHub refuses the arming itself. The refusal names itself at the start of
-# its message (#51452 family 3).
+# Only the human merge path lands workflow files (#51452 family 3). This
+# token used to be refused the arming itself, and the refusal names itself at
+# the start of its message. On 2026-11-28 it was not: run 46136403859 armed
+# #55517, which adds .github/workflows/pele-install.yml, at 10:42:21Z and
+# GitHub merged it as github-actions at 10:42:25Z (bad78e9f). The changed
+# files are therefore read before any arming or submission below; the
+# refusal stays as the answer of a token that is refused.
 WORKFLOW_REFUSAL = re.compile(r'refusing to allow .+ to create or update workflow', re.I)
+WORKFLOW_DIRECTORY = '.github/workflows/'
+FILE_PAGE = 100  # files GitHub lists on one page of a pull request
 
 
 def registered(name, path):
@@ -116,6 +122,17 @@ CHECKS = registered('type_check_state', Path(__file__).with_name('type-check-sta
 
 class Hold(ValueError):
     """Known unmet merge condition; another review/event can recheck it."""
+
+
+class WorkflowFiles(Exception):
+    """A scope member changes a workflow file; only the human merge path
+    lands it. `pr` and `head` name the scope top, `number` and `files` the
+    member and the files it changes."""
+
+    def __init__(self, pr, head, number, files):
+        super().__init__(f'#{number} changes {", ".join(files)}; only the human '
+                         f'merge path lands workflow files')
+        self.pr, self.head, self.number, self.files = pr, head, number, files
 
 
 # A run started by an event ends at a quota instead of sleeping on a runner
@@ -204,6 +221,13 @@ def disable_reservation(repo, current):
                         '--disable-auto'], check=True)
 
 
+def workflow_files(repo, number):
+    """The workflow files pull request `number` changes, every page of them."""
+    changed = pages(f'repos/{repo}/pulls/{number}/files?per_page={FILE_PAGE}')
+    return [row['filename'] for row in changed
+            if (row.get('filename') or '').startswith(WORKFLOW_DIRECTORY)]
+
+
 def reservation_reads(repo, number, seen):
     """Plan a reservation using only reads, so a quota pause can restart it.
 
@@ -232,6 +256,12 @@ def reservation_reads(repo, number, seen):
         raise Hold('merge scope changed before enabling auto-merge')
     if scope_snapshot(repo, selected, head) != before:
         raise Hold('PR identity changed before enabling auto-merge')
+    # The token that arms a reservation can also land workflow files (#55517),
+    # so GitHub's refusal of the arming is not counted on. Never arm such a
+    # pull request, and drop a reservation made earlier; `prepare` then names
+    # the file for the human merge path.
+    if workflow_files(repo, selected):
+        return None, [current]
     # A reservation lets GitHub merge on the required checks alone, and a
     # skipped type-check satisfies them. Do not make one, and drop one made
     # earlier, unless the type-check lets this scope merge now; `prepare`
@@ -311,11 +341,12 @@ def auto_merge_default(repo, number, arm=True):
     if after.get('auto_merge') is None:
         if attempt is not None and attempt.returncode:
             reason = attempt.stderr.strip() or 'gh could not enable auto-merge'
-            # A workflow-file pull request cannot be merged by this token at
-            # all: GitHub refuses the arming itself. The refusal is final for
-            # a bot path — the human merge path owns the scope — so it is a
-            # distinct answer, not an exception the next sweep re-runs
-            # (#51452 family 3).
+            # A token without the workflows permission is refused the arming
+            # of a workflow-file pull request (#51452 family 3). The files are
+            # read before arming, so this is reached only by a change the
+            # listing did not show. The refusal is final for a bot path — the
+            # human merge path owns the scope — so it is a distinct answer,
+            # not an exception the next sweep re-runs.
             if WORKFLOW_REFUSAL.search(reason):
                 return {'status': 'workflow_merge_needs_human', 'pr': selected,
                         'head': head, 'reason': reason[:300]}
@@ -416,6 +447,11 @@ def prepare_reads(repo, number):
         if identity['state'] != 'open' or identity['draft'] is not False:
             raise Hold(f'#{member["number"]} is not open and ready')
         histories[member['number']] = review_evidence(repo, rows[member['number']])
+        # Every member is read, not only the top: the worker lands a native
+        # stack whole, and a lower layer can carry the workflow file.
+        files = workflow_files(repo, member['number'])
+        if files:
+            raise WorkflowFiles(selected, head, member['number'], files)
     hold = type_check_hold(repo, head, destination)
     if hold is not None:
         raise Hold(f'#{selected}: {hold}')
@@ -1012,6 +1048,13 @@ def main():
         result = {'pr': selected, 'head': head, 'scope': scope, 'result': outcome}
         if outcome.get('status') not in SUCCESS:
             exit_code = 1  # merged is the only success; everything else is visible red
+    except WorkflowFiles as error:
+        # Not a hold: no later review makes the bot path own a workflow file.
+        # It is the answer the refusal above gives, and the run stays green
+        # so that nothing reads it as a failed attempt to retry.
+        result = {'status': 'workflow_merge_needs_human', 'pr': error.pr,
+                  'head': error.head, 'workflow_pr': error.number,
+                  'files': error.files, 'reason': str(error)}
     except Hold as error:
         result = {'status': 'held', 'reason': str(error)}
         if _WAKE['enabled']:

@@ -669,7 +669,16 @@ let provision_keeper_identity ssh endpoint ~base_path (keeper, token_file) =
     let* () = write_atomic ~mode:0o600 redaction_file (token ^ "\n") in
     let* () = write_existing_private temp (token ^ "\n") in
     let* login = pinned_ssh ssh prepare in
-    run_with_file_stdin login temp
+    let* () = run_with_file_stdin login temp in
+    (* RFC effect-mode-stays-inside-the-keeper-root D4. A Keeper's Effect HOME
+       is its root, so git reads the config under that root from now on. *)
+    List.fold_left
+      (fun acc command ->
+         let* () = acc in
+         let* run = pinned_ssh ssh command in
+         run_inherited run)
+      (Ok ())
+      (Keeper_remote_git_config.commands ~keeper_root ~gh_dir)
 ;;
 
 let parse_keeper_token value =

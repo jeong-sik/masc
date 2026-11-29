@@ -152,7 +152,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 - `HOME` 을 읽기 전용으로 두면 `npm`(341건)과 `~/.cache` 를 쓰는 도구가 깨진다.
 - 그래서 Effect 의 `HOME` 은 요청 root 다. `TMPDIR` 은 `<요청 root>/.tmp` 다. shim 이 없으면 `0700` 으로 만든다.
 - gh 는 바뀌지 않는다. `GH_CONFIG_DIR` 은 이미 `<요청 root>/.config/gh` 이고, 이것이 새 `~/.config/gh` 다.
-- git 은 계정 `HOME` 의 `.gitconfig` 를 더 읽지 않는다. bootstrap 은 지금 `gh auth login` 만 한다(`bin/masc_exec_ssh_bootstrap.ml:624`). 같은 자리에서 `HOME=<keeper root>` 로 `gh auth setup-git` 을 돌려 credential helper 를 Keeper root 에 둔다.
+- git 은 계정 `HOME` 의 `.gitconfig` 를 더 읽지 않는다. bootstrap 이 로그인 뒤 두 줄을 더 돌린다(`lib/keeper/keeper_remote_git_config.ml`). `HOME=<keeper root>`·`GH_CONFIG_DIR=<keeper root>/.config/gh` 로 `gh auth setup-git` 을 돌려 credential helper 를 Keeper root 에 두고, 계정에 `user.email` 이 있으면 그것을 Keeper root 에 적는다. author 이름은 모든 lane 이 env 로 Keeper 이름을 넣는다. 계정의 `~/.npmrc`·`~/.netrc`·`~/.ssh` 는 이 문서가 옮기지 않는다. 쓰는 endpoint 는 운영자가 Keeper root 에 따로 둔다.
 - 캐시도 Keeper 마다 따로 생긴다. 디스크를 더 쓰고 첫 빌드가 느려진다. 대신 이웃이 캐시를 바꿔치기할 수 없다.
 
 ### D5. 상자를 못 만들면 Effect 를 거절한다
@@ -237,7 +237,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
   - 각 endpoint 에서 새 2층 shim 을 임시 경로에 띄워 그 probe `capabilities` 를 읽는다. `effect_box` 가 있으면 Landlock ABI 3 이상이고, `observe` 가 있으면 배포된 shim 도 관측 상자를 광고한다(§1.2). 교체 전의 배포된 shim 은 `effect_box` 를 광고하지 않으므로 그 probe 를 읽으면 항상 없음이다.
   - 운영 root 에서 2층 shim 으로 두 가지를 잰다. 자기 root 에 쓰기가 되는지, 이웃 root 읽기가 거절되는지. `effect_box` 광고는 ABI 번호만 보고 filesystem 은 보지 않는다. Docker Desktop 의 virtiofs bind mount 에서는 자기 root 규칙이 접근을 허용하지 않았다. 거기서는 영수증이 `sandbox_applied` 인데 Effect 명령이 자기 root 에서 `EACCES` 로 실패한다(2026-11-29 실측).
   - 컨테이너 B 에서 이웃 root 를 쓰던 toolchain 과 데이터를 Keeper root, `/tmp`, `write_roots` 밖으로 옮긴다(D2).
-  - **이미 있는 Keeper 마다 git 설정을 Keeper root 에 심는다.** D4 로 Effect 의 `HOME` 이 Keeper root 로 바뀌면 계정의 `~/.gitconfig`(credential helper)·`~/.npmrc`·`~/.netrc`·`~/.ssh` 를 더 읽지 못한다. OpenSSH lane 은 `GIT_CONFIG_GLOBAL` 을 넣지 않고 author 이름만 넣는다. 심지 않으면 사설 저장소의 `git fetch`·`git push` 가 helper 없이 실패한다. 3층의 bootstrap 이 로그인 뒤 이 일을 하므로, 토큰을 넘겨 다시 돌리면 된다.
+  - **이미 있는 Keeper 는 bootstrap 을 토큰과 함께 다시 돌린다.** D4 로 Effect 의 `HOME` 이 Keeper root 로 바뀌면 계정의 `~/.gitconfig`(credential helper)·`~/.npmrc`·`~/.netrc`·`~/.ssh` 를 더 읽지 못한다. OpenSSH lane 은 `GIT_CONFIG_GLOBAL` 을 넣지 않고 author 이름만 넣는다. bootstrap 이 로그인 뒤 helper 를 Keeper root 에 쓰고 계정의 `user.email` 을 복사한다. 새 Keeper 는 처음부터 받는다. 심지 않으면 사설 저장소의 `git fetch`·`git push` 가 helper 없이 실패한다.
 - 배포 순서: 서버는 바이너리 하나라 아래는 한 창에서 일어난다.
   1. 서버를 멈춘다. 떠 있는 microVM guest 도 host 의 shim 파일과 설정 파일을 요청마다 읽는다(D6).
   2. 서버와 shim 을 같은 창에 교체한다. OpenSSH endpoint 마다 shim 설정에 D2 의 `read_roots=`·`write_roots=` 를 넣는다. 옛 shim 이 키를 읽으면 모르는 키라 모든 요청을 거절하고, 새 shim 이 키 없는 설정을 읽으면 `path=` 의 opam 경로가 거절된다. Observe 경로를 고친 서버가 새 shim 보다 먼저 가야 한다. 반대면 새 shim 이 `observe` 를 광고하는 동안 공유 계정의 관측 명령이 judge 없이 Observe 상자로 간다.
@@ -298,6 +298,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
   - root 아닌 계정에서 payload 가 부모(`/proc/$PPID`)의 `environ`·`maps` 를 읽지 못한다(root 에서는 skip). 상자 밖의 같은 계정 프로세스, 시험 프로세스 자신도 부모의 `environ` 을 열지 못한다. payload 가 시작한 뒤에만 묻는다. 끝난 프로세스의 `/proc` 항목도 root 소유로 바뀌어 닫혀 보이기 때문이다.
 - shim 설정 시험(`test/test_exec_shim.ml`): `read_roots` 가 `remote_root` 와 겹치면 거절, `path=` 가 목록 밖이면 거절. host 가 microVM guest 에 쓰는 설정(`shim_config_content`)이 `parse_config` 를 통과하고 `read_roots`·`write_roots` 가 그대로 읽힌다. 풀린 경로의 규칙은 규칙만 따로 시험한다. 커널에 묻지 않아서 어느 호스트·계정에서나 돈다. 글자 검사와 풀린 경로 검사 둘 다에서 이름만 같게 시작하는 이웃 디렉터리(`/masc-shared/team` 와 `/masc-shared/team-sdk`)는 겹치지 않고, endpoint root 자체는 「안」으로 센다. 찾은 프로그램의 규칙도 규칙만 따로 시험한다(쓰기 root 로 가는 링크와 다른 Keeper root 로 가는 링크는 거절, 깨끗한 디렉터리의 프로그램은 통과, 찾았는데 풀리지 않는 프로그램은 거절).
 - 서버 시험: probe 에 `effect_box` 가 없으면 Effect 요청을 보내지 않고 typed 거절을 낸다. `private_home = true` 가 없는 OpenSSH endpoint 의 `Observe` 는 `No_box`(`test_keeper_sandbox_remote.ml`).
+- bootstrap 시험(`test_keeper_remote_git_config.ml`): 그 두 줄을 `/bin/sh` 가 계정 `HOME` 에서 돌린다. gh 와 git 은 진짜다. Keeper root 에 helper 와 계정의 email 이 생기고, 계정의 파일은 그대로다. root 이름에 작은따옴표와 공백을 넣어 따옴표를 본다. gh 나 git 이 없는 host 는 skip 한다. `test_exec_ssh_bootstrap.py` 는 bootstrap 이 그 줄을 ssh 로 보내는지를 본다.
 - 실측(운영자, 배포 뒤):
   - 같은 계정의 Keeper A 로 `cat <remote_root>/<B>/.config/gh/hosts.yml` 을 돌린다. tool call 결과에 `Permission denied` 가 남는다. 장부의 영수증 `plan` 은 Effect 를 `"unrestricted"` 로 적으므로(§7-5) 장부만으로 상자 안에서 돈 것인지는 알 수 없다.
   - A 의 `gh pr view`, `git fetch`, `git push`, `dune build`, `npm ci` 가 성공한다.

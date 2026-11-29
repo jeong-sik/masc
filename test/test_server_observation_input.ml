@@ -9,7 +9,6 @@ module Slices = Masc.Dashboard_event_slices
 module Telemetry = Dashboard_agent_core_bridge
 
 let root = "/tmp/masc-observation-input"
-let authority = Sse.runtime_authority_exn ~base_path:root
 
 let event payload : Sse.external_event =
   { ext_payload = payload; ext_frame = ""; ext_event_id = 1; ext_emitted_at = 1.0 }
@@ -234,7 +233,7 @@ let test_real_telemetry_sample_is_an_input () =
       ; throughput_tokens_per_s = None; cost_usd = None; cache_hit = None
       ; status = Success; retry_count = 0 } in
     let seen = ref [] and published = ref None in
-    let remove = Sse.subscribe_publication_inputs ~runtime_authority:authority
+    let remove = Sse.subscribe_publication_inputs
         (fun wire -> published := Some wire) in
     Telemetry.clear ();
     Fun.protect ~finally:(fun () -> remove (); Telemetry.clear ()) (fun () ->
@@ -268,7 +267,7 @@ let test_nonexternal_scope_and_release () =
   Eio_main.run (fun _env ->
     let current = ref [] and external_calls = ref 0 in
     let external_id = "observation-input-external-boundary" in
-    Sse.subscribe_external ~runtime_authority:authority ~id:external_id
+    Sse.subscribe_external ~id:external_id
       ~callback:(fun _ -> incr external_calls) ();
     Fun.protect ~finally:(fun () -> Sse.unsubscribe_external external_id) (fun () ->
       Eio.Switch.run (fun sw ->
@@ -277,7 +276,7 @@ let test_nonexternal_scope_and_release () =
         check bool "the original non-external Goal publisher reaches the input" true
           (!current = [Input.Store Input.Goals]);
         check int "non-external still bypasses transports" 0 !external_calls;
-        Sse.broadcast_to_sse_runtime_observers authority Schedules.json;
+        Sse.broadcast_to_sse_observers Schedules.json;
         check bool "the Schedule publication uses the same boundary" true
           (!current = [Input.Store Input.Schedule; Input.Store Input.Goals]));
       Goals.changed ();
@@ -287,19 +286,18 @@ let test_nonexternal_scope_and_release () =
 let test_internal_scope_and_presence_bypass () =
   Eio_main.run (fun _env ->
     let seen = ref 0 and old = ref 0 in
-    let remove_current = Sse.subscribe_publication_inputs ~runtime_authority:authority
+    let remove_current = Sse.subscribe_publication_inputs
         ~observer_instance_id:"current" (fun _ -> incr seen) in
-    let remove_old = Sse.subscribe_publication_inputs ~runtime_authority:authority
+    let remove_old = Sse.subscribe_publication_inputs
         ~observer_instance_id:"old" (fun _ -> incr old) in
     Fun.protect ~finally:(fun () -> remove_current (); remove_old ()) (fun () ->
-      let scope = Sse.observer_scope ~runtime_authority:authority ~instance_id:"current" in
-      Sse.broadcast_to (Sse.Scoped_runtime_observers scope) (`Assoc ["type", `String "change"]);
+      Sse.broadcast_to (Sse.Instance_observers "current") (`Assoc ["type", `String "change"]);
       check int "current workspace instance receives its publication" 1 !seen;
       check int "old instance receives none" 0 !old;
-      Sse.broadcast_presence_to_runtime authority (`Assoc ["type", `String "change"]);
+      Sse.broadcast_presence (`Assoc ["type", `String "change"]);
       check int "presence never calls observation inputs" 1 !seen;
       remove_current (); remove_current ();
-      Sse.broadcast_to_sse_runtime_observers authority Goals.(
+      Sse.broadcast_to_sse_observers Goals.(
         `Assoc ["type", `String changed_event]);
       check int "idempotent removal cannot retain the callback" 1 !seen;
       check int "removing one listener preserves another" 1 !old))
@@ -308,12 +306,12 @@ let test_internal_scope_and_presence_bypass () =
 let test_listener_failure_cannot_replace_publication () =
   Eio_main.run (fun _env ->
     let received = ref 0 and committed = ref false in
-    let remove_bad = Sse.subscribe_publication_inputs ~runtime_authority:authority
+    let remove_bad = Sse.subscribe_publication_inputs
         (fun _ -> raise (Eio.Cancel.Cancelled Exit)) in
-    let remove_good = Sse.subscribe_publication_inputs ~runtime_authority:authority
+    let remove_good = Sse.subscribe_publication_inputs
         (fun _ -> incr received) in
     Fun.protect ~finally:(fun () -> remove_good (); remove_bad ()) (fun () ->
-      Sse.broadcast_to_with_commit (Sse.Runtime_observers authority)
+      Sse.broadcast_to_with_commit Sse.Observers
         ~on_committed:(fun _ -> committed := true)
         (`Assoc ["type", `String "input"]);
       check bool "the publication keeps its original receipt" true !committed;
@@ -325,12 +323,12 @@ let test_listener_preserves_the_callers_actual_cancellation () =
     let published = ref false in
     let reason = Failure "cancel publication caller" in
     match Eio.Cancel.sub (fun cancellation ->
-      let remove = Sse.subscribe_publication_inputs ~runtime_authority:authority
+      let remove = Sse.subscribe_publication_inputs
           (fun _ ->
             Eio.Cancel.cancel cancellation reason;
             raise (Eio.Cancel.Cancelled Exit)) in
       Fun.protect ~finally:remove (fun () ->
-        Sse.broadcast_to_sse_runtime_observers authority Goals.(
+        Sse.broadcast_to_sse_observers Goals.(
           `Assoc ["type", `String changed_event]);
         published := true;
         Eio.Fiber.check ())) with
@@ -356,7 +354,7 @@ let test_source_to_change_worker_without_output_feedback () =
           ~config:(Proactive_refresh.default_config ~label:"source-to-reader" ~interval_s:60.0)
           ~compute:(fun () -> incr calls; !calls)
           ~on_result:(fun count ->
-            Sse.broadcast_to_sse_runtime_observers authority
+            Sse.broadcast_to_sse_observers
               (`Assoc ["type", `String "operator_snapshot"]);
             Dataset.announce_dashboard_observation
               ~scope:`Workspace `Health;
@@ -395,7 +393,7 @@ let test_transport_lifecycle_to_worker_without_delivery_feedback () =
           ~on_result:(fun json ->
             Sse.sync_transport_snapshot ();
             TM.observe_broadcast_duration 0.001;
-            Sse.broadcast_to_sse_runtime_observers authority
+            Sse.broadcast_to_sse_observers
               (`Assoc ["type", `String "transport_health_snapshot"; "payload", json]);
             Eio.Stream.add reads json);
         Eio.Promise.await never))

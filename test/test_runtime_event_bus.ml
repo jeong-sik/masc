@@ -194,7 +194,6 @@ let test_bridge_records_subscription_overflow () =
     let seen_survivor = ref false in
     let notice = ref None in
     let attempts = ref 0 in
-    let authority = Masc.Sse.runtime_authority_exn ~base_path:config.base_path in
     let queue_drops () =
       Masc.Otel_metric_store.get_metric_value
         Masc.Otel_metric_store.metric_agent_core_sse_relay_drops
@@ -202,7 +201,7 @@ let test_bridge_records_subscription_overflow () =
       |> Option.value ~default:0.0
     in
     let before = queue_drops () in
-    Masc.Sse.subscribe_external ~runtime_authority:authority ~id:subscriber_id
+    Masc.Sse.subscribe_external ~id:subscriber_id
       ~callback:(fun event ->
         match event_type event with
         | Some (`String "bridge-hold") ->
@@ -242,7 +241,7 @@ let test_bridge_records_subscription_overflow () =
                (Masc.Sse.get_events_after_for_test (id - 1)));
           check bool "an observer can replay the notice" true
             (List.exists (fun (delivery : Masc.Sse.delivery) -> delivery.event_id = id)
-               (Masc.Sse.replay_after_for_session ~runtime_authority:authority
+               (Masc.Sse.replay_after_for_session
                   ~session_id:"loss-probe" ~kind:Masc.Sse.Observer (id - 1)).deliveries))))
 
 let test_loss_notice_does_not_block_on_store_failure () =
@@ -259,7 +258,6 @@ let test_loss_notice_does_not_block_on_store_failure () =
       |> Option.value ~default:0.0 in
     let before = append_drops () in
     Masc.Sse.subscribe_external
-      ~runtime_authority:(Masc.Sse.runtime_authority_exn ~base_path:config.base_path)
       ~id:subscriber_id ~callback:(fun event ->
         match event_type event with
         | Some (`String "hold-store") ->
@@ -319,14 +317,13 @@ let test_loss_notice_survives_postcommit_external_failure () =
     let survivor, survivor_resolver = Eio.Promise.create () in
     let seen_survivor = ref false and armed = ref false and raised = ref false in
     let fail_id = "000-loss-postcommit" in
-    let authority = Masc.Sse.runtime_authority_exn ~base_path:config.base_path in
     let initial_id = Masc.Sse.current_id () in
-    Masc.Sse.subscribe_external ~runtime_authority:authority ~id:fail_id
+    Masc.Sse.subscribe_external ~id:fail_id
       ~is_alive:(fun () ->
         if !armed then (armed := false; raised := true; failwith "postcommit fanout failure");
         true)
       ~callback:(fun _ -> ()) ();
-    Masc.Sse.subscribe_external ~runtime_authority:authority ~id:subscriber_id
+    Masc.Sse.subscribe_external ~id:subscriber_id
       ~callback:(fun event ->
         match event_type event with
         | Some (`String "hold-postcommit") ->
@@ -368,8 +365,7 @@ let test_bridge_retries_then_drains_queued_events () =
         let attempts = ref 0 and received = ref [] in
         let loss_attempts = ref 0 in
         let before_id = Masc.Sse.current_id () in
-        let authority = Masc.Sse.runtime_authority_exn ~base_path:config.base_path in
-        Masc.Sse.subscribe_external ~runtime_authority:authority ~id:subscriber_id
+        Masc.Sse.subscribe_external ~id:subscriber_id
           ~callback:(fun event ->
             match event_type event with
             | Some (`String name) ->
@@ -427,7 +423,6 @@ let test_bridge_reports_loss_before_later_event_in_same_batch () =
     let armed = ref false and attempts = ref 0 and loss_attempts = ref 0 in
     let received = ref [] in
     Masc.Sse.subscribe_external
-      ~runtime_authority:(Masc.Sse.runtime_authority_exn ~base_path:config.base_path)
       ~id:subscriber_id ~callback:(fun event ->
         match event_type event with
         | Some (`String "batch-hold") ->
@@ -482,7 +477,6 @@ let test_bridge_reports_a_batch_that_cannot_be_prepared () =
     let before_prepare () =
       if !fail_next then (fail_next := false; failwith "injected preparation failure") in
     Masc.Sse.subscribe_external
-      ~runtime_authority:(Masc.Sse.runtime_authority_exn ~base_path:config.base_path)
       ~id:subscriber_id ~callback:(fun event ->
         match event_type event with
         | Some (`String "prepare-hold") ->

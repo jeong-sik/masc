@@ -48,7 +48,6 @@ let test_caches_are_empty_when_the_event_is_heard () =
             [ keeper_key; other_key; fleet_key ]);
        let heard = ref [] in
        Sse.subscribe_external
-         ~runtime_authority:(Sse.runtime_authority_exn ~base_path)
          ~id:subscriber_id
          ~callback:(fun (ev : Sse.external_event) ->
            if is_composite_changed ev.Sse.ext_frame

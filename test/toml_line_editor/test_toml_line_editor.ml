@@ -1074,7 +1074,9 @@ let check_set_twice_keeps_one_line ~key =
   in
   let twice = set (set source "first") "second" in
   check_loads "setting a quoted key twice" twice;
-  Alcotest.(check int) "one line holds the key" 2 (List.length (lines_of twice));
+  Alcotest.(check (list string)) "the header and one key line"
+    [ "[voice.tts.agent_voices]"; Toml_line_editor.scalar_line ~key ~value:"second" ]
+    (lines_of twice);
   match Otoml.Parser.from_string_result twice with
   | Error message -> Alcotest.fail message
   | Ok document ->
@@ -1099,18 +1101,16 @@ let test_a_unicode_escape_in_a_key_reads_back_as_written () =
 
 (* ["foo".bar] is the path foo, bar. Setting the key foo must not rewrite that
    line: the editor would replace a table with a string and drop bar without a
-   word. Here foo is already a table, so a string for it is a conflict the
-   loader names; what must not happen is a file that loads with bar gone. *)
+   word. Here foo is already a table, so a string for it is a conflict. The
+   result says so by not loading, which the callers check before they write;
+   a file that loads with bar gone would say nothing. *)
 let test_setting_a_key_leaves_a_dotted_path_under_it () =
   let source = "[t]\n\"foo\".bar = 1\nother = 2\n" in
   let out = Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"foo" ~value:(Some "z") in
   Alcotest.(check bool) "the dotted line is not rewritten" true (has_line out {|"foo".bar = 1|});
   Alcotest.(check bool) "the sibling is untouched" true (has_line out "other = 2");
-  match Otoml.Parser.from_string_result out with
-  | Error _foo_is_a_table -> ()
-  | Ok document ->
-    Alcotest.(check (option int)) "bar is still read" (Some 1)
-      (Otoml.find_opt document Otoml.get_integer [ "t"; "foo"; "bar" ])
+  Alcotest.(check bool) "the conflict does not load" true
+    (Result.is_error (Otoml.Parser.from_string_result out))
 
 (* A multi-line basic string may end in one or two quotes before its closing
    delimiter: four quotes after x close the string, and the string holds x and
@@ -1123,6 +1123,64 @@ let test_an_array_closes_after_a_string_ending_in_a_quote () =
   let out = Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new") in
   Alcotest.(check string) "only k changes" "[t]\narr = [\"\"\"\nx\"\"\"\", \"y\"]\nk = \"new\"\n" out;
   check_loads "the edit" out
+
+(* A line that does not parse is one line. Read as a value that never closes,
+   it took every later line with it, and setting a key there wrote the file
+   back without them. The operator who fixes a typo by setting the key is the
+   one who meets this. *)
+let test_a_broken_line_is_one_line () =
+  let source = "[t]\nk = \"old\nother = 1\n\n[u]\nx = 2\n" in
+  Alcotest.(check string) "setting the key replaces that line only"
+    "[t]\nk = \"new\"\nother = 1\n\n[u]\nx = 2\n"
+    (Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new"));
+  Alcotest.(check string) "removing it removes that line only"
+    "[t]\nother = 1\n\n[u]\nx = 2\n"
+    (Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:None);
+  match Toml_line_editor.remove_table "[b]\ny = tru\n\n[c]\nz = 1\n" ~path:"b" with
+  | Toml_line_editor.Table_removed out ->
+    Alcotest.(check bool) "removing its table leaves the next one" true (has_line out "[c]")
+  | Toml_line_editor.Table_absent -> Alcotest.fail "the table was not found"
+
+(* The scanner is a lexer; the loader's grammar is the judge. On a file the
+   loader reads, every structural line starts a block that parses alone, and
+   no block parses without its last line, so the scanner neither cuts a value
+   short nor runs past its end. *)
+let grammar_agreement_cases =
+  [ "string closed after a quote", "[t]\narr = [\"\"\"\nx\"\"\"\", \"y\"]\nk = \"old\"\n"
+  ; "string closed after two quotes", "[t]\ns = \"\"\"\nx\"\"\"\"\"\nk = 1\n"
+  ; "literal closed after a quote", "[t]\ns = \'\'\'\nx\'\'\'\'\nk = 1\n"
+  ; "quotes inside a string", "[t]\ns = \"\"\"\na \"\" b \\\"\"\" c\n\"\"\"\nk = 1\n"
+  ; "brackets inside strings", "[t]\na = [\n  \"]\",\n  \'[\',\n]\nk = 1\n"
+  ; "comment inside an array", "[t]\na = [ # ]\n  1,\n]\nk = 1\n"
+  ; "nested arrays", "[t]\na = [\n  [1, 2],\n  [\n    3,\n  ],\n]\nk = 1\n"
+  ; "header text inside a string", "[t]\ns = \'\'\'\n[u]\nk = 2\n\'\'\'\nk = 1\n"
+  ; "CRLF", "[t]\r\na = [\r\n  1,\r\n]\r\nk = 1\r\n"
+  ]
+
+let test_the_scanner_agrees_with_the_grammar () =
+  List.iter
+    (fun (name, source) ->
+       check_loads name source;
+       let lines = lines_of source in
+       let flags = Toml_line_editor.structural_lines lines in
+       let parses block =
+         Result.is_ok (Otoml.Parser.from_string_result (String.trim (String.concat "\n" block)))
+       in
+       let rec blocks acc current = function
+         | [] -> List.rev (List.rev current :: acc)
+         | (line, true) :: rest when current <> [] -> blocks (List.rev current :: acc) [ line ] rest
+         | (line, (true | false)) :: rest -> blocks acc (line :: current) rest
+       in
+       List.iter
+         (fun block ->
+            Alcotest.(check bool) (name ^ ": a block parses alone") true (parses block);
+            match List.rev block with
+            | _ :: (_ :: _ as shorter) ->
+              Alcotest.(check bool) (name ^ ": and not without its last line") false
+                (parses (List.rev shorter))
+            | [ _ ] | [] -> ())
+         (blocks [] [] (List.combine lines flags)))
+    grammar_agreement_cases
 
 let test_bool_edits_preserve_inline_comments () =
   List.iter (fun (key, spelling) ->
@@ -1430,5 +1488,8 @@ let () =
             test_setting_a_key_leaves_a_dotted_path_under_it
         ; Alcotest.test_case "an array closes after a string ending in a quote" `Quick
             test_an_array_closes_after_a_string_ending_in_a_quote
+        ; Alcotest.test_case "a broken line is one line" `Quick test_a_broken_line_is_one_line
+        ; Alcotest.test_case "the scanner agrees with the grammar" `Quick
+            test_the_scanner_agrees_with_the_grammar
         ] )
     ]

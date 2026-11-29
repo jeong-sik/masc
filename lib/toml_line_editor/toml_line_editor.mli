@@ -66,7 +66,8 @@ val key_path_of_line : string -> string list option
     grammar reads it. A bare dotted key splits into its segments ([a.b] is
     [["a"; "b"]]), while a quoted segment keeps its dots and [=] signs
     (["a.b"] is [["a.b"]]), and escapes decode as the loader decodes them.
-    Comments, blanks, headers and lines whose key does not parse are [None]. *)
+    Comments, blanks, headers and lines with no key before an [=] are [None].
+    Only the key is read: the value may continue on later lines. *)
 
 val key_of_line : string -> string option
 (** Return the assignment key in a [key = value] line, if present, with the

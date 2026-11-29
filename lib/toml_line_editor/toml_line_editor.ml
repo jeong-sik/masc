@@ -223,11 +223,12 @@ let find_index pred xs =
 ;;
 
 (* [key_path_of_line line] is the key path of a [key = value] line, or [None]
-   for comments, blanks, headers and lines that are not an assignment. The
+   for comments, blanks, headers and lines with no key before an [=]. The
    grammar reads the key, the way {!header_of_line} reads a header: the key is
    the text before an [=] that parses as a key once a value follows it. An [=]
    inside a quoted segment leaves the text before it an unclosed string, so the
-   first [=] that passes is the separator. [a.b] is ["a"; "b"], ["a.b"] is
+   first [=] that passes is the separator. Only the key is read; a value that
+   runs onto later lines still names its key. [a.b] is ["a"; "b"], ["a.b"] is
    ["a.b"], ["a=b"] is ["a=b"], and an escape decodes as the loader decodes it.
    [key_of_line] flattens the path with ['.'] for callers that want one display
    string. *)
@@ -304,45 +305,117 @@ let key_of_line line =
    so the setting reads as saved and does not take. Both were measured against
    this module before this scanner existed.
 
-   The grammar answers where a value ends, as it reads keys and headers. A
-   line that starts outside every value either parses on its own -- a blank, a
-   comment, a header, a whole assignment -- or opens a value that runs on. Such
-   a value ends at the first line where the text from its opening line on
-   parses: until its closing delimiter, that text is an unclosed string or
-   array. A closing [""""] (a quote, then the delimiter) or a bracket inside a
-   string element is the grammar's to read, not a quote count's. *)
+   The scanner tracks only what it takes to answer one question: may this line
+   be read as structure. The grammar cannot answer it. It judges complete text,
+   and the text here may be an unfinished value or a broken line; a broken line
+   has to stay one line, or every edit after it rewrites the rest of the file.
+   So this is a lexer for quotes, brackets and comments, not a TOML parser.
+   Where it decides where a string ends, it follows the TOML rule. *)
+
+type quote =
+  | Basic (* inside a triple-double-quoted string *)
+  | Literal (* inside a triple-single-quoted string *)
 
 type scan =
-  | Outside
-  | Inside_value of string list (* the open value's lines so far, last first *)
+  { quote : quote option
+  ; depth : int (* open brackets of an array whose value continues *)
+  }
 
-let outside = Outside
+let outside = { quote = None; depth = 0 }
 
 (* A line may be read as structure when no value from an earlier line is still
    open across it. *)
-let is_structural = function
-  | Outside -> true
-  | Inside_value _ -> false
+let is_structural state = Option.is_none state.quote && state.depth = 0
+
+(* A multi-line string opens and closes with three quotes. *)
+let delimiter_length = 3
+
+let skip_basic_string line index =
+  let length = String.length line in
+  let rec loop index =
+    if index >= length
+    then index
+    else (
+      match line.[index] with
+      | '\\' -> loop (index + 2)
+      | '"' -> index + 1
+      | _ -> loop (index + 1))
+  in
+  loop index
 ;;
 
-(* Each line of a CRLF file keeps its [\r]. Between joined lines it reads as
-   part of the line ending, but the parser reads a [\r] that ends the text as a
-   stray character. *)
-let parses text =
-  match Otoml.Parser.from_string_result (String.trim text) with
-  | Ok _ -> true
-  | Error _ -> false
+let skip_literal_string line index =
+  let length = String.length line in
+  let rec loop index =
+    if index >= length
+    then index
+    else if Char.equal line.[index] '\''
+    then index + 1
+    else loop (index + 1)
+  in
+  loop index
 ;;
 
-(* The state [line] leaves behind, given the state it started in. *)
+(* The state [line] leaves behind, given the state it started in. A header line
+   is returned unchanged: its brackets open a table, not an array, and counting
+   them as array depth would swallow the rest of the file. *)
 let scan_line state line =
-  match state with
-  | Outside -> if parses line then Outside else Inside_value [ line ]
-  | Inside_value rev_lines ->
-    let rev_lines = line :: rev_lines in
-    if parses (String.concat "\n" (List.rev rev_lines))
-    then Outside
-    else Inside_value rev_lines
+  if is_structural state && is_table_header line
+  then state
+  else (
+    let length = String.length line in
+    let at index needle =
+      index + String.length needle <= length
+      && String.equal (String.sub line index (String.length needle)) needle
+    in
+    let run_end index character =
+      let rec loop index =
+        if index < length && Char.equal line.[index] character then loop (index + 1) else index
+      in
+      loop index
+    in
+    (* TOML lets one or two quotes sit right before the closing delimiter: four
+       quotes after x are x and a quote, then the close. A run of three or more
+       quotes closes the string after the whole run, not after its first three;
+       a shorter run is content. *)
+    let rec walk index state =
+      if index >= length
+      then state
+      else (
+        match state.quote with
+        | Some Basic ->
+          if Char.equal line.[index] '"'
+          then (
+            let after = run_end index '"' in
+            if after - index >= delimiter_length
+            then walk after { state with quote = None }
+            else walk after state)
+          else if Char.equal line.[index] '\\'
+          then walk (index + 2) state
+          else walk (index + 1) state
+        | Some Literal ->
+          if Char.equal line.[index] '\''
+          then (
+            let after = run_end index '\'' in
+            if after - index >= delimiter_length
+            then walk after { state with quote = None }
+            else walk after state)
+          else walk (index + 1) state
+        | None ->
+          (match line.[index] with
+           (* A comment runs to the end of the line, inside an array too. *)
+           | '#' -> state
+           | '"' when at index {|"""|} ->
+             walk (index + delimiter_length) { state with quote = Some Basic }
+           | '\'' when at index "'''" ->
+             walk (index + delimiter_length) { state with quote = Some Literal }
+           | '"' -> walk (skip_basic_string line (index + 1)) state
+           | '\'' -> walk (skip_literal_string line (index + 1)) state
+           | '[' -> walk (index + 1) { state with depth = state.depth + 1 }
+           | ']' -> walk (index + 1) { state with depth = max 0 (state.depth - 1) }
+           | _ -> walk (index + 1) state))
+    in
+    walk 0 state)
 ;;
 
 let structural_lines lines =

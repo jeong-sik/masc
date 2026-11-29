@@ -1814,8 +1814,10 @@ let test_grpc_mux_hub_routes_by_type () =
   Alcotest.(check bool) "keeper heartbeat feeds observer and fleet" true
     (kinds_for_type "keeper_heartbeat"
      = [ Sse_hub.Stream_spec.Observer; Sse_hub.Stream_spec.Fleet ]);
-  Alcotest.(check bool) "unmapped type routes nowhere" true
-    (kinds_for_type "model_row" = []);
+  (* Unknown type strings decode as [Other] on the SSE path, so they feed
+     Observer here too (fleet rides its own hub). *)
+  Alcotest.(check bool) "unknown type feeds observer (SSE parity)" true
+    (kinds_for_type "totally_unknown_type" = [ Sse_hub.Stream_spec.Observer ]);
   let kinds_only text =
     match classify_event_text text with
     | Some (kinds, _) -> kinds

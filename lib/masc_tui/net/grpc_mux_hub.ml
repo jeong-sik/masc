@@ -108,6 +108,10 @@ let is_agent_core_type (t : string) : bool =
   String.starts_with ~prefix:"agent_core:" t
 ;;
 
+(** Any payload-type string the decoder would map to an observer-kind event
+    feeds Observer — including future/unknown types, which
+    [decode_typed_event] decodes as [Other] on the SSE path. (Fleet rides its
+    own hub, so an unknown broadcast type is never fleet.) *)
 let kinds_for_type (t : string) : kind list =
   let observer =
     List.mem t observer_types || is_lane_addon_type t || is_agent_core_type t
@@ -117,7 +121,7 @@ let kinds_for_type (t : string) : kind list =
   | true, true -> [ Spec.Observer; Spec.Fleet ]
   | true, false -> [ Spec.Observer ]
   | false, true -> [ Spec.Fleet ]
-  | false, false -> []
+  | false, false -> [ Spec.Observer ]
 ;;
 
 let route_payload (payload : Yojson.Safe.t) : kind list =

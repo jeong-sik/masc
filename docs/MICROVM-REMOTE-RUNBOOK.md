@@ -96,11 +96,10 @@ MASC_CONFIG_DIR`, `read_roots=<이미지의 toolchain root>`
 `read_roots` 없는 `path=` 때문에 guest 요청이 전부 거절된다. 이미 떠 있는 guest 도
 같은 설정 파일을 읽으므로 서버를 멈춘 뒤 둘을 바꾸고 시작한다. 서버는 첫 실행 전에
 shim 을 `--probe` 해서 그 shim 이 말하는 프로토콜 major(v2 또는 v3)로 프레임을
-보내고, shim 은 받은 major 로 답한다. 그래서 서버만 먼저 올려도, shim 만 먼저
-바꿔도 tool_execute 는 끊기지 않는다. 다만 v2 shim 은 관측 상자를
+보내고, shim 은 받은 major 로 답한다. 다만 v2 shim 은 관측 상자를
 만들 수 없어서 그 요청들은 예전처럼 judge 로 간다. shim 은 모르는 설정 키를
-거부하므로, 서버는 모든 shim 이 아는 키만 설정에 쓴다. 두 major 밖의 shim 만
-`remote_shim_version_skew` 로 거부된다.
+거부하므로, 서버가 설정에 쓰는 키를 늘리는 릴리즈는 이 줄 다섯처럼 같은 창에
+교체한다. 두 major 밖의 shim 만 `remote_shim_version_skew` 로 거부된다.
 microVM 게스트 agent 인 shim 에는 이 참음이 없다. shim 이 서버와 같은 소스에서
 빌드되지 않았으면 한 commit 차이여도 `microvm_shim_other_source` 로 거절된다(아래
 shim 설치 절, RFC host-and-shim-share-one-build-identity).

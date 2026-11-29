@@ -1152,11 +1152,12 @@ let sized_message () : Agent_core.Types.message =
   }
 ;;
 
-(* The history encoder, counting the messages it really encodes. *)
-let counting_sizes_encoder () =
+(* The history encoder, counting the messages it really encodes. Its
+   tables charge [budget]. *)
+let counting_sizes_encoder budget =
   let encoded = ref 0 in
   let encoder =
-    Memo.encoder ~max_retained_bytes:Memo.per_keeper_retained_bytes (fun () ->
+    Memo.encoder ~budget ~max_retained_bytes:Memo.per_keeper_retained_bytes (fun () ->
       let measure = Masc.Keeper_context_core.message_measurer () in
       fun message ->
         incr encoded;
@@ -1175,17 +1176,23 @@ let walk_sizes owner encoder =
   ignore (Memo.measurer (Some owner) encoder (sized_message ()) : int)
 ;;
 
+let unbounded_sizes_budget () = Memo.budget ~max_bytes:max_int
+let sized_charge () = Memo.entry_heap_bytes (sized_message ())
+
 let test_unregistration_releases_the_sizes_owner () =
   KR.For_testing.clear ();
   ignore (register "alice" : KR.registry_entry);
   let owner = sizes_owner "alice" in
-  let encoder, encoded = counting_sizes_encoder () in
+  let budget = unbounded_sizes_budget () in
+  let encoder, encoded = counting_sizes_encoder budget in
   walk_sizes owner encoder;
   walk_sizes owner encoder;
   check int "kept while registered" 1 !encoded;
+  check int "reserved while registered" (sized_charge ()) (Memo.reserved_bytes budget);
   KR.For_testing.unregister ~base_path "alice";
   check bool "no owner once unregistered" true
     (Option.is_none (KR.message_sizes ~base_path "alice"));
+  check int "the reservation is returned" 0 (Memo.reserved_bytes budget);
   walk_sizes owner encoder;
   walk_sizes owner encoder;
   check int "the released owner keeps nothing" 3 !encoded
@@ -1195,28 +1202,33 @@ let test_replacement_releases_the_replaced_sizes_owner () =
   KR.For_testing.clear ();
   ignore (register "alice" : KR.registry_entry);
   let replaced = sizes_owner "alice" in
-  let encoder, encoded = counting_sizes_encoder () in
+  let budget = unbounded_sizes_budget () in
+  let encoder, encoded = counting_sizes_encoder budget in
   walk_sizes replaced encoder;
   ignore (register "alice" : KR.registry_entry);
   let current = sizes_owner "alice" in
   check bool "the new registration has its own owner" true (current != replaced);
+  check int "the replaced reservation is returned" 0 (Memo.reserved_bytes budget);
   walk_sizes replaced encoder;
   check int "the replaced owner keeps nothing" 2 !encoded;
   walk_sizes current encoder;
   walk_sizes current encoder;
-  check int "the new owner keeps what it measured" 3 !encoded
+  check int "the new owner keeps what it measured" 3 !encoded;
+  check int "and reserves it" (sized_charge ()) (Memo.reserved_bytes budget)
 ;;
 
 let test_restart_registration_releases_the_replaced_sizes_owner () =
   KR.For_testing.clear ();
   let first = register "alice" in
   let replaced = sizes_owner "alice" in
-  let encoder, encoded = counting_sizes_encoder () in
+  let budget = unbounded_sizes_budget () in
+  let encoder, encoded = counting_sizes_encoder budget in
   walk_sizes replaced encoder;
   (match KR.register_restarting ~base_path "alice" first.meta with
    | Ok (_ : KR.registry_entry) -> ()
    | Error _ -> fail "restart registration failed");
   check bool "the restart has its own owner" true (sizes_owner "alice" != replaced);
+  check int "the replaced reservation is returned" 0 (Memo.reserved_bytes budget);
   walk_sizes replaced encoder;
   check int "the replaced owner keeps nothing" 2 !encoded
 ;;
@@ -1225,7 +1237,8 @@ let test_update_keeps_the_sizes_owner () =
   KR.For_testing.clear ();
   ignore (register "alice" : KR.registry_entry);
   let owner = sizes_owner "alice" in
-  let encoder, encoded = counting_sizes_encoder () in
+  let budget = unbounded_sizes_budget () in
+  let encoder, encoded = counting_sizes_encoder budget in
   walk_sizes owner encoder;
   (match
      KR.update_entry ~base_path "alice" (fun entry ->
@@ -1235,7 +1248,8 @@ let test_update_keeps_the_sizes_owner () =
    | Error error -> fail (health_to_string error));
   check bool "the update keeps the owner" true (sizes_owner "alice" == owner);
   walk_sizes owner encoder;
-  check int "and what it kept" 1 !encoded
+  check int "and what it kept" 1 !encoded;
+  check int "and its reservation" (sized_charge ()) (Memo.reserved_bytes budget)
 ;;
 
 let test_restore_gives_a_new_sizes_owner () =
@@ -1261,7 +1275,7 @@ let test_restore_gives_a_new_sizes_owner () =
       | _ -> fail "the entry could not be restored");
   let restored = sizes_owner "alice" in
   check bool "the restored entry has a new owner" true (restored != removed);
-  let encoder, encoded = counting_sizes_encoder () in
+  let encoder, encoded = counting_sizes_encoder (unbounded_sizes_budget ()) in
   walk_sizes restored encoder;
   walk_sizes restored encoder;
   check int "and keeps what it measured" 1 !encoded
@@ -1271,9 +1285,11 @@ let test_clear_releases_the_sizes_owners () =
   KR.For_testing.clear ();
   ignore (register "alice" : KR.registry_entry);
   let owner = sizes_owner "alice" in
-  let encoder, encoded = counting_sizes_encoder () in
+  let budget = unbounded_sizes_budget () in
+  let encoder, encoded = counting_sizes_encoder budget in
   walk_sizes owner encoder;
   KR.For_testing.clear ();
+  check int "the reservation is returned" 0 (Memo.reserved_bytes budget);
   walk_sizes owner encoder;
   check int "the cleared owner keeps nothing" 2 !encoded
 ;;
@@ -1291,7 +1307,7 @@ let test_the_registry_heap_root_leaves_the_size_tables_out () =
   ignore (register "alice" : KR.registry_entry);
   let registry_words () = KR.heap_root Obj.reachable_words in
   let before = registry_words () in
-  let encoder, encoded = counting_sizes_encoder () in
+  let encoder, encoded = counting_sizes_encoder (unbounded_sizes_budget ()) in
   walk_sizes (sizes_owner "alice") encoder;
   check int "a size was kept" 1 !encoded;
   check int "the registry reading is unchanged" before (registry_words ())

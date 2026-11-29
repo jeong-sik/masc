@@ -383,7 +383,8 @@ let test_completion_review_preserves_the_full_evidence_without_history_reads () 
 
 (* A Start projection of a registered Keeper measures through that Keeper's
    registry entry ([Keeper_registry.message_sizes]), so the entry's sizes
-   owner holds what the projection measured. *)
+   owner holds what the projection measured, and the process budget holds
+   their charges until the registration ends. *)
 let test_a_registered_keeper_keeps_its_start_measurements () = with_base @@ fun base ->
   let keeper_name = "official-arguments" in
   Keeper_registry.For_testing.clear ();
@@ -406,7 +407,10 @@ let test_a_registered_keeper_keeps_its_start_measurements () = with_base @@ fun 
     | None -> fail "the registered Keeper has no sizes owner"
   in
   let held () = Obj.reachable_words (Obj.repr owner) in
-  let empty = held () in
+  let reserved () =
+    Keeper_message_measurement_memo.reserved_bytes Keeper_message_measurement_memo.process_budget
+  in
+  let empty = held () and unreserved = reserved () in
   (* With unbounded capacity and no argument plan, the projection measures
      only what it sends, when it reports the carried front. *)
   let (_ : T.message list) =
@@ -414,7 +418,9 @@ let test_a_registered_keeper_keeps_its_start_measurements () = with_base @@ fun 
       raw_history
   in
   check bool "the Keeper's sizes owner holds the measurements" true (held () > empty);
-  Keeper_registry.For_testing.unregister ~base_path:base keeper_name
+  check bool "the process budget holds their charges" true (reserved () > unreserved);
+  Keeper_registry.For_testing.unregister ~base_path:base keeper_name;
+  check int "the charges come back when the registration ends" unreserved (reserved ())
 
 let () = Alcotest.run "official argument window"
   ["source and transport",

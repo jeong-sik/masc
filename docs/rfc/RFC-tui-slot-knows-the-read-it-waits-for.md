@@ -1,0 +1,345 @@
+---
+rfc: "tui-slot-knows-the-read-it-waits-for"
+title: "A TUI Slot Knows the Read It Waits For"
+status: Draft
+created: 2026-11-30
+updated: 2026-11-30
+author: vincent
+related: []
+---
+
+# RFC tui-slot-knows-the-read-it-waits-for: TUI 칸은 자기가 기다리는 읽기를 안다
+
+## 0. 요약
+
+TUI 에 고장이 두 가지 있어요.
+
+- 워크스페이스 불일치가 두 번 잇달아 오면 위키 문서 칸과 provider 계정 칸이 「불러오는 중」으로 남아요. 나가 있는 요청은 없어요(#55532).
+- 같은 GET 이 쓸데없이 다시 나가요(#55562).
+  - 새로고침(r) 한 번에 위키 문서와 아티팩트 목록을 두 번씩 읽어요.
+  - 값이 있는 칸을 다시 읽다 decode 오류가 나면, j/k 를 누를 때마다 다시 읽어요.
+
+둘 다 원인이 같아요.
+TUI 의 칸(`Observed.t`)이 「지금 읽기가 나가 있는지」를 담지 못해요.
+
+- `Loading` 에는 어느 epoch 의 읽기인지가 없어요. 요청 없이 「곧 읽을 것」을 뜻하는 `Loading` 도 있어요.
+- `Value` 는 「다시 읽는 중」과 「다시 읽다 실패함」을 `stale = true` 하나로 뭉개요.
+
+이 빈자리를 지금은 여러 장치가 메우고, 서로 맞지 않아요.
+
+1. planner 는 `Loading` 칸을 다시 요청하고, executor 가 그 요청을 뒤에 GET 한 번으로 보내요.
+2. epoch 가 바뀌면 `leave_old_epoch` 가 손으로 고른 칸만 되돌려요. 새 예약 둘이 이틀 사이에 이 목록을 빠뜨렸어요.
+3. 칸 몇 개는 자기 읽기 상태를 따로 기록해요(1.2).
+
+이 RFC 는 읽기를 `Observed.t` 에 넣어요.
+칸은 기다리는 읽기의 epoch 와 기한, 읽는 동안 데이터가 바뀌었는지, 마지막 다시 읽기가 실패했는지를 담아요.
+GET 을 보낼 때 그 칸을 예약하는 일은 GET 종류마다 빠짐없이 정해요.
+planner 는 칸에 담긴 읽기를 보고 다시 요청할지 정해요.
+
+## 1. 지금 (`a8faab256eb4f`)
+
+| 무엇 | 지금 동작 | 근거 |
+|---|---|---|
+| 칸 타입 | `Loading { since_ns }` · `Value { data; observed_at; stale }` · `Absent` · `Unreported` · `Failed { reason; retryable; at }` | `lib/masc_tui/core/observed.ml:1-7` |
+| 다시 읽기 실패 | `Value` 칸이면 `reason` 과 `retryable` 을 버리고 `stale = true` 만 남겨요 | `observed.ml:14-16` |
+| 바뀌었다는 알림 | `Loading` 칸은 그대로 둬요. 읽는 동안 온 알림은 칸에 흔적이 없어요 | `observed.ml:54-58` |
+| 다시 요청할지 | `needs_fetch` 는 `Loading`·stale 값·`Absent`·`Unreported`·다시 해 볼 실패에 참이에요. 부르는 곳은 `view_fetches.ml` 안의 160곳이에요 | `lib/masc_tui/store/view_fetches.ml:12-23` |
+| planner 의 다른 규칙 | `needs_fetch` 말고 `Observed.Loading` 을 직접 보는 줄이 `view_fetches.ml` 에 30줄 있어요. 네 곳은 `not (Observed.is_loading read)` 로 `Loading` 을 다시 요청하지 않아요 | `view_fetches.ml:323,510,676,819` |
+| 읽기 예약 | `step` 이 내보내는 GET 을 보고 일곱 함수가 칸을 바꿔요. 빈 칸은 `Loading`, 값이 있는 칸은 stale 값이 돼요. RBAC 필터를 지난 명령만 봐요 | `update.ml:814-975`, 호출은 `update.ml:1066-1085` |
+| 예약하지 않는 GET | GET 종류는 136가지예요. 일곱 함수가 보는 것은 그중 일부예요. 아티팩트 목록(`Get_artifacts`)도 예약하지 않아요 | `lib/masc_tui/store/cmd.ml`, `update.ml:932-953` |
+| 지난 epoch 의 답 | 버려요 | `update.ml:467-469` |
+| epoch 가 바뀔 때 | `leave_old_epoch` 가 손으로 고른 칸만 되돌려요 | `update.ml:705-809`, 호출은 `update.ml:982` |
+| 겹친 GET | executor 는 나가 있는 GET 과 같은 요청을 버리지 않아요. 앞의 GET 이 성공하면 한 번 더 보내요. 앞의 GET 이 예외로 끝나면 그 한 번도 버려요 | `lib/masc_tui/app/cmd_executor.ml:1327-1340,1362-1369` |
+| 겹치지 않는 GET | `Get_chat_queue`·`Get_chat_status`·저장 뒤가 아닌 `Get_keeper_operator_note` 는 겹침 처리를 받지 않고 매번 나가요 | `cmd_executor.ml:1160-1166,1177-1180` |
+| 답이 오지 않는 GET | executor 가 닫혔으면 답 없이 끝나요. 실행 중 예외는 칸이 아니라 토스트(`Reply_action_ack`)로만 알려요 | `cmd_executor.ml:1081-1104,1357-1360` |
+| timeout | GET 마다 timeout 이 있고, 넘기면 `Transport` 오류 답이 와요 | `cmd_executor.ml:109` |
+| 쉬는 동안 | tick 은 planner 를 돌리지 않아요. 쉬는 동안 HTTP 요청은 없어요 | `update.ml:367-370` |
+| 불일치 답 | `err_reply` 는 칸을 실패로 바꾸지 않아요 | `update_http.ml:1035-1041` |
+| 계속되는 불일치 | epoch 를 올리고 명령 없이 끝나요. 자동 재시도를 막는 장치예요 | `update_http.ml:51-77` |
+
+### 1.1 일곱 예약과 `leave_old_epoch`
+
+| 예약 함수 | 칸 | epoch 가 바뀔 때 되돌리나 | 근거 |
+|---|---|---|---|
+| `reserve_board_view_read` | Board 격리 목록 | 예. `Board_recovery.invalidate` | `update.ml:769` |
+| `reserve_sandbox_view_reads` | Keeper sandbox | 예. `detach_keeper_sandbox_reads` | `update.ml:785` |
+| `reserve_work_reads` | ask·tool 승인·gate·planning | 예. `clear_work_reads` 가 `Loading` 을 `Unreported` 로 | `update.ml:793` |
+| `reserve_workspace_file_read` | 코드 탭에서 연 파일 | 예. `Loading` 을 `Unreported` 로 | `update.ml:775-780` |
+| `reserve_file_peek_read` | File inspector | 예. `drop_file_peek_content` | `update.ml:786` |
+| `reserve_account_reads` | provider 계정·integration | **아니요** | 11-27 `fa8ac58`(#55063) 에 예약만 더함 |
+| `reserve_wiki_page_reads` | 위키 문서 | **아니요** | 11-28 #55521 에 예약만 더함 |
+
+새 예약을 더할 때 이 목록도 같이 고쳐야 해요. 이틀 사이에 두 번 빠뜨렸어요.
+
+### 1.2 칸마다 따로 만든 읽기 기록
+
+| 칸 | 기록 | 근거 |
+|---|---|---|
+| Keeper sandbox | `requested_at`(읽기가 나감), `retained`(실패 뒤 남긴 값), `invalidated_during_read`(읽는 중 알림) | `lib/masc_tui/store/infra_store.mli:91-99` |
+| 아티팩트 목록 | `artifact_list_generation`. 알림마다 올리고, 옛 generation 의 답은 stale 로 넣거나 버려요 | `knowledge_store.ml:1959-1962`, `update_http.ml:3786-3793` |
+| 운영자 메모 | `operator_note_read_after`. 저장보다 먼저 나간 읽기의 답은 버려요 | `keeper_context_store.ml:1682`, `update_http.ml:921-926` |
+| 도구 결과 | `tool_result_inflight` 집합 | `keeper_context_store.mli:115` |
+| Board 격리 목록 | Keeper 마다 generation | `board_recovery.ml:23-37` |
+| 검증 목록 | `verification_generation`. 지금 것이 아닌 답은 버려요 | `update.ml:851-857`, `update_http.ml:2747-2766` |
+
+### 1.3 `Loading` 을 만드는 29곳
+
+`Observed.loading` 을 부르는 코드는 29곳이에요(`rg -n 'Observed\.loading' lib`, 주석 한 줄 뺌). 뜻이 셋으로 갈려요.
+
+| 뜻 | 곳 |
+|---|---|
+| GET 을 보내며 예약 | `update.ml:834,906,940,963`, `board_recovery.ml:26`, `infra_store.ml:1824`, `knowledge_store.ml:1878`, `work_store.ml:914,1542`, `keeper_context_store.ml:1680`, `model.ml:318,361`, `update_input.ml:804,1297`, `update_http.ml:2231,5004`, `update_nav.ml:3551` |
+| 요청 없이 「곧 읽을 것」 | 시작 값 `fleet_store.ml:190,192`, 대화 탭에 들어갈 때 `fleet_store.ml:3329`, 설정 대상을 바꿀 때 `config_store.ml:945`, 저장소 활동 상수 `infra_store.ml:934`, 도구 결과 집합에서 만든 값 `keeper_context_store.ml:483`, 도구 목록 준비 `runtime_store.ml:786` |
+| GET 이 아닌 일을 기다림 | MCP 호출 결과 `update_actions.ml:2909`, `update_nav.ml:6683`, 브라우저 탭 `runtime_store.ml:1092` |
+| 화면이 그리려고 만듦 | `screen_knowledge.ml:150`, `overlays.ml:2958` |
+
+두 번째 줄의 칸들은 지금 `needs_fetch` 가 `Loading` 에 참이라서 planner 가 요청해요.
+
+## 2. 고장
+
+### 2.1 불일치 뒤 남은 「불러오는 중」(#55532)
+
+1. epoch 5 에서 위키 문서 읽기가 나가요. 예약이 칸을 `Loading` 으로 바꿔요.
+2. 답이 `Workspace_mismatch` 예요. `err_reply` 는 칸을 실패로 바꾸지 않아요. epoch 를 6 으로 올리고 다시 핸드셰이크해요.
+3. 핸드셰이크도 불일치예요. epoch 를 7 로 올리고 명령 없이 끝나요(`update_http.ml:51-77`). `Probing_health` 상태라 공개 GET 말고는 나가지 않아요.
+4. `leave_old_epoch` 는 위키 문서 칸을 모르므로, 그 칸은 `Loading` 그대로예요.
+5. 화면은 「불러오는 중」인데 기다릴 답이 없어요. r 을 누르면 다시 요청해서 풀려요.
+
+provider 계정·integration 칸도 같은 경로를 타요.
+
+### 2.2 같은 GET 을 두 번 보냄(#55562 첫째)
+
+1. 위키 탭에 라벨 없는 `![[artifact:…]]` 가 있는 문서가 열려 있고, 목록은 읽은 상태예요.
+2. r 을 누르면 모든 칸이 stale 이 되고, 색인·문서·목록을 한 번에 요청해요.
+3. 목록 답보다 색인 답이 먼저 와요. 그 답이 `selected_wiki_page_fetch` 를 불러요(`update_http.ml:3651-3654`).
+4. 문서 칸과 목록 칸이 stale 값이라 `needs_fetch` 가 참이에요. 둘을 다시 요청해요.
+5. executor 는 그 둘을 뒤에 한 번씩 더 보내요. 문서도 목록도 두 번 읽어요.
+
+문서 칸은 예약이 있어도 `Value` 를 stale 로만 바꿔서 「다시 읽는 중」을 담지 못해요. 목록 칸은 예약이 아예 없어요.
+
+### 2.3 실패한 다시 읽기를 계속 요청함(#55562 둘째)
+
+1. 목록 칸이 값을 가진 뒤 SSE 알림으로 stale 이 돼요.
+2. 다시 읽은 답이 decode 오류예요. `fetch_failed` 는 값을 지키고 `stale = true` 만 남겨요.
+3. `needs_fetch` 는 stale 값에 참이에요. 위키 커서를 옮길 때마다 목록을 다시 읽고, incident 가 하나씩 쌓여요.
+
+403·404·decode 오류처럼 다시 해도 안 될 실패도 같아요. `retryable` 이 버려졌기 때문이에요.
+
+### 2.4 장치들이 서로 맞지 않음
+
+- `needs_fetch` 가 `Loading` 을 다시 요청하는 데는 이유가 있어요.
+  - 읽는 동안 데이터가 바뀌어도 칸에 흔적이 남지 않아요(`observed.ml:54-58`).
+  - 요청 없이 `Loading` 으로 둔 칸(1.3 둘째 줄)은 planner 가 요청해야 읽혀요.
+- 그런데 네 planner 는 `Loading` 을 다시 요청하지 않아요. 그 칸들은 읽는 동안 온 알림을 잃어요.
+- 칸 몇 개는 generation 이나 따로 만든 기록으로 이 문제를 풀었어요(1.2). 칸마다 규칙이 달라서, 같은 상황에서 칸에 따라 결과가 달라요.
+
+## 3. 제안
+
+### 3.1 타입
+
+`Observed.t` 가 읽기를 담아요. 타입은 `private` 로 둬요.
+밖에서 패턴 매치는 할 수 있고, 값은 아래 함수로만 만들어요.
+
+```ocaml
+(* lib/masc_tui/core/observed.mli *)
+
+type read = {
+  epoch : Epoch.t;            (* 이 읽기를 보낸 epoch *)
+  since_ns : Clock.Mono.t;
+  deadline_ns : Clock.Mono.t; (* since_ns + 그 GET 의 timeout *)
+  invalidated : bool;         (* 읽기가 나간 뒤 데이터가 바뀌었다는 알림이 왔다 *)
+}
+
+type failure = { reason : string; retryable : bool; at : Clock.Mono.t }
+
+type freshness =
+  | Fresh
+  | Stale                     (* 바뀌었다는 알림을 받았고, 나간 읽기가 없다 *)
+  | Rereading of read         (* 값을 둔 채 다시 읽는 중 *)
+  | Reread_failed of failure  (* 값을 둔 채 마지막 다시 읽기가 실패했다 *)
+
+type 'a t = private
+  | Unreported
+  | Loading of read           (* 가진 값 없이 읽는 중. 늘 읽기가 있다 *)
+  | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
+  | Absent
+  | Failed of failure
+
+type 'a answer                (* 답 하나. [settle] 로만 칸에 넣는다 *)
+
+val reserve : read -> 'a t -> 'a t
+val settle : 'a answer -> 'a t -> 'a t
+val invalidate : 'a t -> 'a t
+
+val answer : observed_at:Clock.Mono.t -> 'a -> 'a answer
+val answer_absent : 'a answer
+val answer_failed : failure -> 'a answer
+
+val unreported : 'a t
+val decoded : observed_at:Clock.Mono.t -> 'a -> 'a t
+(** 응답 안의 필드를 읽은 값이에요. 칸의 답이 아니에요(protocol 의 decoder 용). *)
+```
+
+- `Epoch` 를 `lib/masc_tui/store` 에서 `lib/masc_tui/core` 로 옮겨요. 15줄이고 `Int` 만 써요. `core` 의 dune 은 `mtime.clock.os` 만 보고, `Epoch` 를 쓰는 21개 파일은 모두 `Masc_tui_core` 를 열거나 이름을 붙여 써요.
+- 지금의 `Observed.loading ~since_ns` 는 지워요. 1.3 의 29곳이 모두 컴파일에서 걸리고, 곳마다 셋 중 하나를 골라요.
+  - GET 을 보내는 곳은 `reserve` 로.
+  - 요청 없이 「곧 읽을 것」은 `unreported` 로. planner 가 `Unreported` 를 요청하고, 그 GET 이 예약하면서 `Loading` 이 돼요.
+  - GET 이 아닌 일을 기다리는 칸은 `Observed.t` 에서 빼서 그 일의 타입을 둬요.
+- 지금의 `Observed.value` 는 지워요. 답을 넣는 곳(lib 230곳, 그중 store 180곳)이 모두 컴파일에서 걸려요. 곳마다 `settle (answer …)`, protocol 의 `decoded`, 시험 fixture(`Observed.Fixture`) 중 하나를 골라요.
+- `private` 로 막히는 곳은 store 다섯 곳의 직접 생성(`config_store.ml:402,1028,1086`, `keeper_context_store.ml:488,520`)이에요. `Observed.map` 으로 바꿀 수 있어요. protocol 은 함수로만 만들고, 시험에는 직접 생성이 없어요.
+
+### 3.2 전이
+
+| 일 | `Unreported`·`Absent`·`Failed` | `Loading r` | `Value Fresh`·`Stale`·`Reread_failed` | `Value (Rereading r)` |
+|---|---|---|---|---|
+| `reserve r'` (GET 을 보냄) | `Loading r'` | `r` 가 살아 있으면 그대로, 아니면 `Loading r'` | `Rereading r'` | `r` 가 살아 있으면 그대로, 아니면 `Rereading r'` |
+| `settle (answer data)` | `Value Fresh` | `r.invalidated` 면 `Value Stale`, 아니면 `Value Fresh` | `Value Fresh` | `r.invalidated` 면 `Value Stale`, 아니면 `Value Fresh` |
+| `settle answer_absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` |
+| `settle (answer_failed f)` | `Failed f` | `Failed f`. `r.invalidated` 면 `retryable = true` | `Value (Reread_failed f)` | `Value (Reread_failed f)`. `r.invalidated` 면 `retryable = true` |
+| `invalidate` (바뀌었다는 알림) | `Failed` 는 `retryable = true` 로, 나머지는 그대로 | `Loading { r with invalidated = true }` | `Value Stale` | `Value (Rereading { r with invalidated = true })` |
+
+- 「살아 있음」은 3.3 이 정해요. `reserve` 는 새 읽기 `r'` 의 epoch 와 `since_ns` 로 옛 읽기 `r` 가 살아 있는지 봐요.
+- 읽는 동안 알림이 오면 답은 `Stale` 이나 `Unreported` 로 들어가요. 실패해도 다시 해 볼 실패로 남아요. 알림이 답에 덮여 사라지지 않아요.
+- `invalidate` 가 `Failed` 를 `retryable = true` 로 바꾸는 지금 동작(`observed.ml:57`)은 그대로예요.
+- `Absent` 답이 알림 뒤에 오면 `Unreported` 로 두는 것은 Keeper sandbox 가 지금 하는 일과 같아요(`infra_store.ml:450-454,470-478`).
+
+### 3.3 읽기가 살아 있음
+
+읽기 `r` 는 두 조건을 모두 만족할 때 살아 있어요.
+
+- `r.epoch` 가 지금 epoch 예요. 지난 epoch 의 답은 버려지니까요(`update.ml:467-469`).
+- 지금 시각이 `r.deadline_ns` 보다 앞이에요.
+
+`deadline_ns` 는 GET 을 보낸 시각에 그 GET 의 timeout 을 더한 값이에요.
+timeout 표(`timeout_sec_for_get`)는 지금 `app/cmd_executor.ml:109` 에 있어요. 이것을 `store` 의 `Cmd` 로 옮겨 executor 와 예약이 같은 표를 읽어요.
+
+기한을 두는 이유예요.
+
+- 답이 오지 않고 끝나는 GET 이 있어요. executor 가 닫혔을 때와 실행 중 예외가 났을 때예요(1절).
+- store 의 가드가 지금 epoch 의 답을 버리는 곳도 있어요(1.2 의 generation, 운영자 메모).
+- 기한이 없으면 이런 칸은 영영 「읽는 중」이에요. 지금은 planner 가 `Loading` 을 다시 요청해서 이것을 가려요.
+
+장점과 단점이에요.
+
+- 장점: 답을 잃는 길을 하나씩 찾아 막지 않아도 칸이 스스로 풀려요. 기한을 너무 짧게 잡아도 손해는 GET 한 번이에요. 나가 있는 GET 과 겹치면 executor 가 뒤에 한 번으로 보내요.
+- 단점: planner 가 지금 시각(`m.freshness.last_mono`)을 봐야 해요. 답이 timeout 보다 늦게 오면 GET 이 한 번 더 나가요.
+- 횟수 상한이나 cooldown 이 아니에요. 요청을 누르는 장치가 아니라, 나간 읽기를 얼마나 믿을지를 그 GET 의 timeout 으로 정해요.
+
+### 3.4 예약은 GET 종류마다 정한다
+
+일곱 예약 함수와 1.3 의 예약 자리를 함수 하나로 모아요.
+
+```ocaml
+(* lib/masc_tui/store/read_slot.mli *)
+type t =
+  | Wiki_page of string
+  | Artifact_list
+  | Provider_accounts
+  | (* … 칸마다 하나 *)
+  | Untracked
+
+val of_get : Cmd.get_request -> t      (* 136가지 GET 종류를 빠짐없이 match *)
+val reserve : t -> Observed.read -> Model.t -> Model.t   (* 칸마다 빠짐없이 match *)
+```
+
+- `step` 은 RBAC 필터를 지난 GET 마다 `of_get` 으로 칸을 찾아 `reserve` 해요. 지금 일곱 함수가 하는 자리예요(`update.ml:1066-1085`).
+- `Untracked` 는 GET 종류마다 이름을 적어서 골라요. `_ ->` 로 묶지 않아요. 새 GET 종류를 더하면 컴파일러가 칸을 정하라고 해요.
+- SSE 처리가 직접 내보내는 GET 도 `step` 을 지나므로 같이 예약돼요.
+- 2단계는 지금 예약하는 칸과 아티팩트 목록을 칸으로 두고, 나머지는 `Untracked` 로 시작해요. 3단계까지 영역별로 칸을 늘려요.
+
+### 3.5 다시 요청할지
+
+```ocaml
+val needs_fetch : force:bool -> epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> bool
+```
+
+| 칸 | `force = false` |
+|---|---|
+| `Loading r`, `Value (Rereading r)` | `r` 가 살아 있지 않을 때만 참 |
+| `Value Fresh` | 거짓 |
+| `Value Stale` | 참 |
+| `Value (Reread_failed f)`, `Failed f` | `f.retryable` |
+| `Absent`, `Unreported` | 참 (지금과 같음) |
+
+`force = true`(r 키 등)는 지금처럼 늘 참이에요.
+executor 가 겹친 GET 을 뒤에 한 번 더 보내는 동작도 그대로 둬요.
+`view_fetches.ml:510` 과 `keeper_sandbox_needed`(`infra_store.ml:503-511`)는 지금 force 여도 나가 있는 읽기를 다시 요청하지 않아요. 2단계에서 이 규칙을 따르게 해요.
+
+이 규칙으로 바뀌는 것이에요.
+
+- 2.2: 문서 칸과 목록 칸이 `Rereading` 이라 색인 답의 planner 가 다시 요청하지 않아요. 한 번씩만 읽어요.
+- 2.3: 다시 해도 안 될 실패는 `Reread_failed { retryable = false }` 라 j/k 가 다시 요청하지 않아요. 다음 알림이 `Stale` 로 바꾸면 다시 읽어요.
+- 2.1 의 planner 쪽: 지난 epoch 의 읽기는 살아 있지 않으니 다음 계획에서 다시 요청해요.
+- 1.3 둘째 줄의 칸은 `Unreported` 로 바뀌어 지금처럼 planner 가 요청해요.
+
+달라지는 것도 있어요.
+
+- 지금은 읽는 동안 planner 가 돌면 `Loading` 을 다시 요청하고, executor 가 뒤에 한 번 더 읽어요. 그래서 읽는 동안 온 알림이 곧바로 반영돼요.
+- 제안대로면 읽는 동안 다시 요청하지 않아요. 답은 `Stale` 로 들어가고, 다음 계획(이동·키 입력·SSE)에서 다시 읽어요. tick 은 planner 를 돌리지 않으므로 그 사이는 stale 값이 보여요.
+- 지금 `Loading` 칸에 온 알림은 아예 사라져요(`observed.ml:58`). 제안은 그것을 `Stale` 로 남기므로, 놓치는 경우는 줄어요.
+
+### 3.6 화면 쪽
+
+죽은 읽기를 「불러오는 중」으로 그리면 2.1 이 화면에 남아요.
+화면은 칸을 `shown` 으로 바꿔서 그려요.
+
+```ocaml
+type 'a shown =
+  | Shown_reading
+  | Shown_value of { data : 'a; observed_at : Clock.Mono.t; stale : bool; rereading : bool;
+                     last_failure : failure option }
+  | Shown_absent
+  | Shown_unreported
+  | Shown_failed of failure
+
+val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
+```
+
+- 살아 있는 읽기만 `Shown_reading` 이에요. 죽은 `Loading` 은 `Shown_unreported`, 죽은 `Rereading` 은 `stale = true` 값이에요.
+- 컴파일러는 화면 자리를 찾아 주지 못해요. `Loading _` 패턴은 바뀐 타입에서도 컴파일돼요.
+- 그 자리는 화면 모듈의 `Observed.Loading` 123줄(`screens_core` 36, `screens_domain` 56, `screens_ops` 31), `is_loading` 11곳, `Format_val.format_observed`(`lib/masc_tui/core/format_val.ml:77-79`)예요.
+
+### 3.7 바뀌지 않는 것
+
+- 서버, wire 형식, ledger 는 그대로예요. TUI 안의 상태만 바뀌어요.
+- RBAC 필터와 executor 의 겹침 처리는 그대로예요.
+- `leave_old_epoch` 에서 읽기와 상관없는 정리(로그 cursor, 채팅 stream, File inspector 본문)는 그대로예요. 다른 서버 프로세스를 가리킬 수 있어서 지우는 것이에요.
+- 1.2 의 generation 은 「옛 답을 버린다」는 다른 일도 해요. 이 RFC 는 generation 을 지우지 않아요.
+
+## 4. 대안
+
+| 대안 | 장점 | 단점 | 판단 |
+|---|---|---|---|
+| A. `leave_old_epoch` 에 빠진 두 칸을 더함 | 두 줄이에요 | 다음 예약이 또 빠뜨려요. 2.2·2.3 은 그대로예요 | 하지 않아요 |
+| B. 예약 칸만 닫힌 합타입으로 | 새 GET 을 컴파일러가 잡아요 | 2.2·2.3 은 그대로예요. 예약과 칸 상태가 따로 놀아요 | 3.4 에 넣어 같이 해요 |
+| C. `Observed.t` 를 `{ held; read : read option }` 레코드로 | 「아는 것」과 「하는 일」이 갈라져요. 화면 자리도 컴파일러가 찾아요 | 생성자를 쓰는 lib 1,091줄과 test 145줄을 한 번에 고쳐야 해요. 나눠 넣을 수 없어요 | 3단계에서 다시 봐요 |
+| D. planner 가 답마다 돈다 | 답 뒤의 계획을 처리기마다 적지 않아도 돼요 | `Absent`·다시 해 볼 실패에 참이라 답→요청→답이 쉬지 않고 돌아요 | 하지 않아요 |
+| **E. 3절 제안** | 1·2단계 자리는 컴파일러가 대부분 찾아요. 단계로 나눠 넣을 수 있어요 | 화면 자리는 컴파일러가 못 찾아서 시험으로 막아요. planner 가 시각을 봐야 해요 | **권해요** |
+
+## 5. 단계와 확인
+
+| 단계 | 바꾸는 것 | 컴파일러가 찾는 곳 | 확인 |
+|---|---|---|---|
+| 1 | `Epoch` 를 `core` 로. 3.1 타입과 3.2 전이. timeout 표를 `Cmd` 로. 1.3 의 29곳을 셋 중 하나로 | `Observed.loading` 29곳, `Observed.value` 230곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 전이 표의 모든 (칸, 일) 쌍을 `Observed` 단위 시험으로 |
+| 2 | 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`. `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외를 `needs_fetch` 로 | `needs_fetch` 160곳, `of_get` 의 136가지 | 아래 store 시험 1~4 |
+| 3 | 화면이 `shown` 을 그림. 그 뒤 `leave_old_epoch` 의 `Loading` 되돌림(`update.ml:688-702,775-780`)과 일곱 예약 함수를 지움. 영역별로 `Untracked` 를 칸으로 | 없음 | 화면 모듈과 `Format_val` 에 `Observed.t` 생성자 패턴과 `is_loading` 이 없는지 세는 시험 |
+
+되돌림은 3단계에서 화면이 `shown` 을 그린 뒤에 지워요. 먼저 지우면 불일치 상태에서 work 칸과 연 파일이 「서버 미보고」에서 「불러오는 중」으로 나빠져요.
+
+2단계 store 시험이에요. 보낸 요청과 칸 상태만 봐요(헌장 337행).
+
+1. 불일치가 두 번 잇달아 오면 위키 문서 칸과 provider 계정 칸의 읽기는 살아 있지 않고, `needs_fetch` 가 참이에요. r 을 누르면 칸마다 GET 이 하나씩 나가요.
+2. 아티팩트 임베드가 있는 문서를 연 채 r 을 누르면, 색인·문서·목록 답이 도착하는 동안 `Get_artifacts` 와 `Get_wiki_page` 는 한 번씩만 나가요.
+3. 값이 있는 목록 칸을 다시 읽다 decode 오류가 나면 j/k 는 `Get_artifacts` 를 보내지 않아요. SSE `Published_artifacts` 알림 뒤에는 한 번 보내요. 다시 해 볼 오류(503)면 j/k 가 보내요.
+4. 읽기가 나간 뒤 알림이 오고 답이 도착하면 칸은 `Stale` 이고, 다음 계획에서 한 번 더 읽어요. 실패 답이면 다시 해 볼 실패로 남아요.
+5. 기한이 지난 읽기는 살아 있지 않아요. 같은 epoch 라도 `now` 가 기한을 넘으면 `needs_fetch` 가 참이에요.
+
+시험 1~3 은 지금 main 에서 실패해야 해요. 먼저 실패하는 것을 확인하고 넣어요.
+1·2단계는 한 stack 으로 내요. 1단계만으로는 planner 가 바뀌지 않아요.
+
+## 6. 열린 질문
+
+- 3단계를 E 의 `shown` 으로 갈지, C 의 레코드로 바꿀지. 2단계가 들어간 뒤 화면 자리를 다시 세고 정해요.
+- 기한에 여유를 둘지. 지금 제안은 timeout 그대로예요. 늦은 답 때문에 GET 이 한 번 더 나가는 일이 잦으면 그때 재요.
+- `Get_chat_queue`·`Get_chat_status`·`Get_keeper_operator_note` 는 겹침 처리 없이 매번 나가요. 이들이 칸을 예약하면 살아 있는 읽기 동안 planner 가 다시 보내지 않게 돼요. 이 GET 들이 겹침 처리를 일부러 피한 이유(`cmd_executor.ml:1160-1163`)와 맞는지 2단계에서 봐요.
+- `Reread_failed { retryable = true }`(503·연결 끊김)는 지금처럼 다음 계획마다 다시 읽어요. 이 RFC 는 횟수 상한이나 cooldown 을 두지 않아요.

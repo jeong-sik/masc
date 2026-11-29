@@ -324,7 +324,7 @@ module Runtime = struct
      dune and ocaml live in its switch, off the shim's fixed default PATH. One
      fact that two settings state, so both read it here: the default
      {!microvm_payload_path} names its switch, and the guest's Effect box
-     reads and runs the directory itself ({!microvm_shim_read_roots}). *)
+     reads and runs the directory itself ({!guest_read_roots}). *)
   let keeper_image_opam_root = "/home/opam/.opam"
 
   let default_microvm_payload_path =
@@ -357,10 +357,10 @@ module Runtime = struct
     | None -> ""
   ;;
 
-  let microvm_shim_read_roots () =
+  (* What the setting states, [None] when it names nothing. *)
+  let stated_shim_read_roots () =
     let stated = get_string ~default:"" "MASC_KEEPER_MICROVM_SHIM_READ_ROOTS" in
-    guest_read_roots ~payload_path:(microvm_payload_path ())
-      ~stated:(if String.equal stated "" then None else Some stated)
+    if String.equal stated "" then None else Some stated
   ;;
 
   (** @category Sandbox

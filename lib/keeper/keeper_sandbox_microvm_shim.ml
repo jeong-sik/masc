@@ -106,12 +106,14 @@ let shim_mount_args ~host_dir =
 let shim_write_roots = [ Keeper_microvm_build_plan.build_volume_guest_root ]
 ;;
 
-(* Read when the config is written: it is the host's statement about the
-   image, like the payload path, and both can be set from the environment.
-   [:]-separated there; an empty list says the toolchain is all under the
-   system roots. *)
-let shim_read_roots () =
-  Env_config_sandbox.Runtime.microvm_shim_read_roots ()
+(* The read roots for a payload path: the setting's rule, applied to the path
+   the config is written for. Read when the config is written: the setting is
+   the host's statement about the image, like the payload path, and both can
+   be set from the environment. [:]-separated there; an empty list says the
+   toolchain is all under the system roots. *)
+let shim_read_roots ~payload_path =
+  Env_config_sandbox.Runtime.guest_read_roots ~payload_path
+    ~stated:(Env_config_sandbox.Runtime.stated_shim_read_roots ())
   |> String.split_on_char ':'
   |> List.filter (fun root -> root <> "")
 ;;
@@ -145,7 +147,7 @@ let shim_config_content ~payload_path =
     [ "remote_root=" ^ work_volume_guest_root
     ; "path=" ^ payload_path
     ; "env_allowlist=" ^ String.concat "," shim_env_allowlist
-    ; roots_line "read_roots" (shim_read_roots ())
+    ; roots_line "read_roots" (shim_read_roots ~payload_path)
     ; roots_line "write_roots" shim_write_roots
     ; ""
     ]

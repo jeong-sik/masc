@@ -5,8 +5,8 @@
     [GET /api/v1/gate/keepers?detailed=true&name=<keeper>] again; that read
     never uses the list cache, so no cache is dropped before the event. An
     answer with no row means the Keeper has none, and a name the reader has
-    not seen is a new row. It goes to the observers of [base_path]'s runtime
-    only, as [keeper_waiting_inventory_changed] does.
+    not seen is a new row. It goes to the observers, as
+    [keeper_waiting_inventory_changed] does.
 
     {!Keeper_registry_setup} sends it when a committed registry swap adds or
     removes the Keeper's entry, or changes its phase or its failure (reason or
@@ -23,13 +23,13 @@
 
     Every caller sends it after its write has committed (the Owner on its own
     fiber, the registry inside its lifecycle key lock), so the send must not
-    yield and must not fail the write. An exception from [Sse.broadcast_to] or
-    from resolving [base_path]'s runtime, a [Cancelled] included, is counted
-    on [keeper_sse_broadcast_failures] and logged at WARN. *)
+    yield and must not fail the write. An exception from [Sse.broadcast_to], a
+    [Cancelled] included, is counted on [keeper_sse_broadcast_failures] and
+    logged at WARN. *)
 
 val row_changed_event : string
 
-val changed : base_path:string -> keeper_name:string -> unit
+val changed : keeper_name:string -> unit
 
 val roster_changed_event : string
 

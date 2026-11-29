@@ -56,10 +56,10 @@ let swap_in ~current ~key (entry : registry_entry) =
   if Atomic.compare_and_set registry current (StringMap.add key entry current)
   then begin
     (match before with
-     | None -> Keeper_row_broadcast.changed ~base_path:entry.base_path ~keeper_name:entry.name
+     | None -> Keeper_row_broadcast.changed ~keeper_name:entry.name
      | Some before ->
        if row_fields_changed before entry
-       then Keeper_row_broadcast.changed ~base_path:entry.base_path ~keeper_name:entry.name);
+       then Keeper_row_broadcast.changed ~keeper_name:entry.name);
     true
   end
   else false
@@ -68,7 +68,7 @@ let swap_in ~current ~key (entry : registry_entry) =
 let swap_out ~current ~key (entry : registry_entry) =
   if Atomic.compare_and_set registry current (StringMap.remove key current)
   then begin
-    Keeper_row_broadcast.changed ~base_path:entry.base_path ~keeper_name:entry.name;
+    Keeper_row_broadcast.changed ~keeper_name:entry.name;
     true
   end
   else false

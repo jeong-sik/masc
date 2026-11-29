@@ -113,7 +113,7 @@ let install ~sw ~clock ~(config : Workspace.config) =
     let rec watch before standing_before next_change_before =
       let after, next_release = read ~before in
       List.iter
-        (fun keeper_name -> Keeper_row_broadcast.changed ~base_path:config.base_path ~keeper_name)
+        (fun keeper_name -> Keeper_row_broadcast.changed ~keeper_name)
         (moved ~before ~after);
       let standing, next_change =
         next_standing ~config ~now:(Eio.Time.now clock) ~next_change_before

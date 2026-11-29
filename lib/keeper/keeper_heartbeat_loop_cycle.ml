@@ -141,9 +141,7 @@ let run_keeper_cycle_admitted
         ~at:(Time_compat.now ())
         ~cause
         outcome;
-      Keeper_row_broadcast.changed
-        ~base_path:ctx.config.base_path
-        ~keeper_name:meta_after_triage.name
+      Keeper_row_broadcast.changed ~keeper_name:meta_after_triage.name
     | Some _ | None -> ()
   in
   match admitted_execution with

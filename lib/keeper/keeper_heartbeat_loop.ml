@@ -602,7 +602,7 @@ let record_crashed_cycle_failure
         ~at:(Time_compat.now ())
         ?cause
         Keeper_turn_pulse.Turn_failed;
-    Keeper_row_broadcast.changed ~base_path ~keeper_name);
+    Keeper_row_broadcast.changed ~keeper_name);
   Otel_metric_store.inc_counter
     Keeper_metrics.(to_string CycleExceptions)
     ~labels:[ "keeper", keeper_name ]

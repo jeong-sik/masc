@@ -24,9 +24,9 @@
 \* Operator commands, maintenance runs and restarts are bounded only so that a
 \* fair run cannot be made of them alone.
 \*
-\* The model abstracts chat admission gates, parked offers withdrawing, and
-\* starting a parked offer without event input. Restart retains event work
-\* as waiting, representing a requester making the offer again.
+\* The model abstracts chat admission gates and parked offers withdrawing.
+\* Restart retains event work as waiting, representing a requester making
+\* the offer again.
 \*
 \* [lastLine] is what the implementation remembers. [prevTurn] is a ghost: the
 \* line that really took the last turn in this Owner's life. The invariant is

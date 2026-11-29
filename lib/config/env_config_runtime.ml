@@ -252,6 +252,12 @@ module Transport = struct
       Accessor-shaped reader; listener lifecycle is still decided at boot. *)
   let grpc_enabled () = get_bool ~default:false "MASC_GRPC_ENABLED"
 
+  (** Whether the gRPC service also binds the workspace unix-domain socket
+      ([<base-path>/.masc/grpc.sock]) for separate-process workers
+      (browser/DOS addon lanes). Default: false until a client can dial it
+      (grpc-direct 0.2.6 is TCP-only). *)
+  let grpc_uds_enabled () = get_bool ~default:false "MASC_GRPC_UDS"
+
   (** gRPC client target address. Derived from grpc_port when unset. *)
   let grpc_target_opt () =
     Sys.getenv_opt "MASC_GRPC_TARGET" |> trim_opt

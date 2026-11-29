@@ -1984,6 +1984,7 @@
   test_grpc_workspace
   test_grpc_listener
   test_grpc_client
+  test_grpc_uds
   test_http_protocol_detect
   test_prompt_registry_defaults
   test_eval_calibration
@@ -2122,6 +2123,7 @@
   test_grpc_workspace
   test_grpc_listener
   test_grpc_client
+  test_grpc_uds
   test_http_protocol_detect
   test_prompt_registry_defaults
   test_eval_calibration

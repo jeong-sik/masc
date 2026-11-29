@@ -456,9 +456,8 @@ let test_schedule_publication_wakes_its_workspace () =
           | Error error -> fail (Masc.Sse.registration_error_to_string error)
         in
         let current_stream = register base_path current_session in
-        let authority = Masc.Sse.runtime_authority_exn ~base_path in
         let external_calls = ref 0 in
-        Masc.Sse.subscribe_external ~runtime_authority:authority ~id:external_id
+        Masc.Sse.subscribe_external ~id:external_id
           ~callback:(fun _ -> incr external_calls) ();
         Eio.Switch.run (fun sw ->
         Server_schedule_invalidation.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
@@ -487,7 +486,7 @@ let test_schedule_publication_wakes_its_workspace () =
         check bool "current observer receives its change" true
           (current_delivery.payload = Masc.Schedule_invalidation_event.json);
         check int "schedule writes do not invoke external callbacks" 0 !external_calls;
-        let replay = Masc.Sse.replay_after_for_session ~runtime_authority:authority
+        let replay = Masc.Sse.replay_after_for_session
           ~session_id:current_session ~kind:Observer before_id in
         check int "only the current workspace change is replayed" 1 (List.length replay.deliveries);
         (match replay.deliveries with

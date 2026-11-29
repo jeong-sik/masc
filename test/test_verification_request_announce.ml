@@ -17,7 +17,7 @@ let test_writes_and_removals_announce () =
     ignore (Workspace.init (Workspace.default_config base_path) ~agent_name:None);
     let heard = ref 0 in
     let id = "verification-request-announce" in
-    Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+    Sse.subscribe_external ~id
       ~callback:(fun (event : Sse.external_event) ->
         match Json_util.assoc_string_opt "type" event.ext_payload with
         | Some kind when String.equal kind Workspace_dataset_event.event_type ->

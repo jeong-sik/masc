@@ -37,10 +37,9 @@ let observation (event : Sse.external_event) =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
-let subscribe ~sw ~base_path callback =
+let subscribe ~sw callback =
   let id = "dashboard-commit-test:" ^ Random_id.uuid_v7 () in
-  Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path)
-    ~id ~callback ();
+  Sse.subscribe_external ~id ~callback ();
   Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id)
 ;;
 
@@ -53,7 +52,7 @@ let test_actual_leaf_commit_invalidates_before_notice () =
       (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `String "old series")));
     let delivered = Eio.Stream.create 1 in
     Eio.Switch.run (fun sw ->
-      subscribe ~sw ~base_path:config.base_path (fun event ->
+      subscribe ~sw (fun event ->
         match observation event with
         | Some { topic = `Tool_metrics; scope = `Workspace } ->
             check bool "REST cache is retired before the consumer wakes" true
@@ -68,12 +67,11 @@ let test_actual_leaf_commit_invalidates_before_notice () =
 
 let test_blocked_fanout_preserves_writer_and_trailing_change () =
   with_workspace (fun env state ->
-    let base_path = (Mcp_server.workspace_config state).base_path in
     let release, resolve = Eio.Promise.create () in
     let started = Eio.Stream.create 1 and other = Eio.Stream.create 1 in
     let metric_notices = ref 0 and attribution_notices = ref 0 in
     Eio.Switch.run (fun sw ->
-      subscribe ~sw ~base_path (fun event ->
+      subscribe ~sw (fun event ->
         match observation event with
         | Some { topic = `Tool_metrics; scope = `Workspace } ->
             incr metric_notices;
@@ -106,7 +104,7 @@ let test_actual_activity_and_runtime_sample_wake_their_readers () =
     let config = Mcp_server.workspace_config state in
     let notices = Eio.Stream.create 2 in
     Eio.Switch.run (fun sw ->
-      subscribe ~sw ~base_path:config.base_path (fun event ->
+      subscribe ~sw (fun event ->
         match observation event with
         | Some { topic = (`Activity | `Runtime_observables) as topic; scope = `Workspace } ->
             Eio.Stream.add notices topic
@@ -138,7 +136,7 @@ let test_canonical_keeper_commit_keeps_its_reader_scope () =
       (composite :: traces);
     let notices = Eio.Stream.create 2 in
     Eio.Switch.run (fun sw ->
-      subscribe ~sw ~base_path:config.base_path (fun event ->
+      subscribe ~sw (fun event ->
         match observation event with
         | Some { topic = (`Keeper_composite | `Keeper_runtime_trace) as topic; _ } as payload ->
             let keys = if topic = `Keeper_composite then [composite] else traces in

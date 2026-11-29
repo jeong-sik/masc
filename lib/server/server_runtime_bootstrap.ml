@@ -521,20 +521,16 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
      verdict store belongs to the workspace that wrote the record, so its
      base_path is the one announced; every cached window goes first because
      the readers are not per workspace. *)
-  Eval_calibration.install_written_observer (fun ~base_path ->
+  Eval_calibration.install_written_observer (fun ~base_path:_ ->
     Dashboard_cache.invalidate_prefix Dashboard_harness_health.cache_key_prefix;
-    Workspace_dataset_event.announce ~base_path
-      Workspace_dataset_event.Harness_verdicts);
-  Keeper_oauth_pending.install_change_observer (fun ~base_path ~keeper ->
-    Workspace_dataset_event.announce ~base_path
-      (Workspace_dataset_event.Keeper_oauth_attempts { keeper }));
+    Workspace_dataset_event.announce Workspace_dataset_event.Harness_verdicts);
+  Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper ->
+    Workspace_dataset_event.announce (Workspace_dataset_event.Keeper_oauth_attempts { keeper }));
   (* The Clients roster draws what an agent record says (listed, type,
      status, current Task, Keeper) and what the workspace state lists as
      active. A heartbeat that moves only last_seen changes neither. *)
-  Workspace_agent_record.install_rows_changed_observer (fun config ->
-    Workspace_dataset_event.announce
-      ~base_path:config.Workspace_utils_backend_setup.base_path
-      Workspace_dataset_event.Clients);
+  Workspace_agent_record.install_rows_changed_observer (fun _ ->
+    Workspace_dataset_event.announce Workspace_dataset_event.Clients);
   let path_diagnostics =
     Server_base_path_diagnostics.detect
       ?input_base_path

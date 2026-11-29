@@ -794,8 +794,7 @@ let announce_machine m e machine exported_tool =
         let previous = Hashtbl.find_opt m.machine_announced machine in
         if machine_live_changed ~previous ~current then begin
           Hashtbl.replace m.machine_announced machine current;
-          Workspace_dataset_event.announce ~base_path:m.base_path
-            (Workspace_dataset_event.Machine_live { machine })
+          Workspace_dataset_event.announce (Workspace_dataset_event.Machine_live { machine })
         end
     | [] | _ :: _ :: _ -> ()
 

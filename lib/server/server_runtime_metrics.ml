@@ -29,8 +29,7 @@ let next_change ~base_path ~after =
 
 let install ~sw ~clock ~(config : Workspace.config) =
   let announce () =
-    Workspace_dataset_event.announce ~base_path:config.base_path
-      Workspace_dataset_event.Runtime_metrics
+    Workspace_dataset_event.announce Workspace_dataset_event.Runtime_metrics
   in
   let own_masc_root = Common.masc_dir_from_base_path ~base_path:config.base_path in
   Cost_ledger_row_signal.install (fun ~masc_root ->

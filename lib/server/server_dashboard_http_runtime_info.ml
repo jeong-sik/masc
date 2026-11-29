@@ -1322,7 +1322,7 @@ let dashboard_runtime_probe_moved ~previous ~current =
     not (Yojson.Safe.equal (without_check_times previous) (without_check_times current))
 ;;
 
-let start_dashboard_runtime_probe_loop ~sw ~clock ~base_path =
+let start_dashboard_runtime_probe_loop ~sw ~clock =
   let await_request () =
     Eio.Condition.loop_no_mutex dashboard_runtime_probe_request (fun () ->
       if Atomic.exchange dashboard_runtime_probe_requested false then Some () else None)
@@ -1332,7 +1332,7 @@ let start_dashboard_runtime_probe_loop ~sw ~clock ~base_path =
     probe_dashboard_runtimes ();
     (match dashboard_runtime_probe_cached_value () with
      | Some (current, _) when requested || dashboard_runtime_probe_moved ~previous ~current ->
-       Workspace_dataset_event.announce ~base_path Workspace_dataset_event.Runtime_probe
+       Workspace_dataset_event.announce Workspace_dataset_event.Runtime_probe
      | Some _ | None -> ());
     let requested =
       Eio.Fiber.first

@@ -4,8 +4,8 @@
     [{"type":"workspace_dataset_changed","dataset":<name>,"ts_unix":...}],
     with the ["keeper"], ["machine"] or ["instance_id"] scope of a dataset that
     belongs to one such resource, or a Browser target and revision. It goes to
-    the observers of [base_path]'s runtime only and carries no dataset rows: a
-    reader that shows the named dataset reads it again from its own path.
+    the observers and carries no dataset rows: a reader that shows the named
+    dataset reads it again from its own path.
 
     The server announces and the TUI decodes through this one type, so a
     dataset added here is a match arm both sides must handle. *)
@@ -191,11 +191,10 @@ val of_fields : (string * Yojson.Safe.t) list -> (dataset, string) result
 (** Read the dataset an event's members name. A missing or unknown name is an
     error, as are a missing or empty resource scope and an unknown machine. *)
 
-val announce : base_path:string -> dataset -> unit
-(** Broadcast the event to [base_path]'s runtime observers. A store calls this
-    after its write, often under its own lock, so it must not yield and must
-    not raise. An exception from resolving the runtime or from
-    [Sse.broadcast_to], a [Cancelled] included, is counted on
+val announce : dataset -> unit
+(** Broadcast the event to the observers. A store calls this after its write,
+    often under its own lock, so it must not yield and must not raise. An
+    exception from [Sse.broadcast_to], a [Cancelled] included, is counted on
     [keeper_sse_broadcast_failures] under the site
     [workspace_dataset_changed:<name>] and logged at WARN; the caller's next
     suspension point still sees a cancellation. *)

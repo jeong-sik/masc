@@ -1221,8 +1221,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   (* The runtime probe runs on the server's clock from boot, so the first
      dashboard request finds a value rather than a [warming_up] placeholder
      (which reads as "runtime down" to an operator). *)
-  Server_dashboard_http_runtime_info.start_dashboard_runtime_probe_loop ~sw ~clock
-    ~base_path:(Mcp_server.workspace_config state).base_path;
+  Server_dashboard_http_runtime_info.start_dashboard_runtime_probe_loop ~sw ~clock;
   let resolved_base = (Mcp_server.workspace_config state).base_path in
   let masc_dir = Workspace.masc_dir (Mcp_server.workspace_config state) in
   resolved_base, masc_dir

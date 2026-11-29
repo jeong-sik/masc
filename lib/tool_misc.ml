@@ -346,8 +346,7 @@ let dispatch ?ask_source_turn_ref ?dos_admission ?(lane_access = Lane_addon_sour
         | Ok (snapshot, change) ->
             (match change with
              | Some change when change.message_committed || change.membership_changed ->
-               Workspace_dataset_event.announce ~base_path:ctx.config.base_path
-                 (Workspace_dataset_event.Play_room { machine = change.machine })
+               Workspace_dataset_event.announce (Workspace_dataset_event.Play_room { machine = change.machine })
              | Some _ | None -> ());
             Tool_result.make_ok ~tool_name:name ~start_time:start
               ~data:(Play_room.snapshot_json ~viewer:lane_caller snapshot) ()

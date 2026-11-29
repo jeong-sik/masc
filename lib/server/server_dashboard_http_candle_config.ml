@@ -3163,7 +3163,6 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                                  with
                                  | Ok _receipt ->
                                    Workspace_dataset_event.announce
-                                     ~base_path
                                      Workspace_dataset_event.Runtime_config;
                                    Ok ()
                                  | Error (Runtime.Config_commit_refused detail) ->
@@ -3248,7 +3247,6 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                                                     with
                                                     | Ok _ ->
                                                       Workspace_dataset_event.announce
-                                                        ~base_path
                                                         Workspace_dataset_event.Runtime_config;
                                                       Ok ()
                                                     | Error (Runtime.Config_commit_refused detail) ->

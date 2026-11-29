@@ -147,8 +147,7 @@ let start ~sw ~clock ~stop_promise ~scope ~config =
             | Ok None -> last_error := None
             | Ok (Some observation) ->
                 last_error := None;
-                Event.announce ~base_path:config.Workspace.base_path
-                  (Event.Browser_observation observation)
+                Event.announce (Event.Browser_observation observation)
             | Error detail ->
                 if not (Option.equal String.equal !last_error (Some detail)) then
                   Log.Server.warn "browser spectator observation failed: %s" detail;

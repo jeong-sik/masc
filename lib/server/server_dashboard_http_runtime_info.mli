@@ -94,8 +94,7 @@ val dashboard_runtime_probe_failure_envelope_of_exn :
     exception message in [errors]). Exposed so the failure-visibility contract
     is unit-testable independent of the cache/atomic plumbing. *)
 
-val start_dashboard_runtime_probe_loop :
-  sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> base_path:string -> unit
+val start_dashboard_runtime_probe_loop : sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit
 (** Probes the runtimes now, then every [dashboard_runtime_probe_cache_ttl_sec]
     and whenever a forced read asks, keeping the latest value for
     {!dashboard_runtime_probe_http_json}. A probe a read asked for is announced

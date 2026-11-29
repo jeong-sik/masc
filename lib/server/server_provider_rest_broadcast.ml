@@ -122,8 +122,7 @@ let install ~sw ~clock ~(config : Workspace.config) =
          changes the runtime document the Usage view reads. The history does
          not move with it, so this is announced apart from a usage report. *)
       if standing_moved ~before:standing_before ~after:standing then
-        Workspace_dataset_event.announce ~base_path:config.base_path
-          Workspace_dataset_event.Provider_standing;
+        Workspace_dataset_event.announce Workspace_dataset_event.Provider_standing;
       (match earliest (Option.to_list next_release @ Option.to_list next_change) with
        | None -> Eio.Stream.take wake
        | Some at ->

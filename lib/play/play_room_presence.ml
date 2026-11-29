@@ -37,11 +37,10 @@ let presence_action operation (scope : scope) =
 
 let with_lease_lock fn = Eio.Mutex.use_rw ~protect:true lease_mutex fn
 
-let announce_change ~base_path = function
+let announce_change = function
   | Some (change : Play_room.change)
     when change.message_committed || change.membership_changed ->
-    Workspace_dataset_event.announce ~base_path
-      (Workspace_dataset_event.Play_room { machine = change.machine })
+    Workspace_dataset_event.announce (Workspace_dataset_event.Play_room { machine = change.machine })
   | Some _ | None -> ()
 
 let perform_action ~base_path ~agent_name ~speaker action =
@@ -52,9 +51,9 @@ let current_snapshot ~base_path =
   Play_room.read ~base_path ~now:(Time_compat.now ()) ~before:None
   |> Result.map (fun snapshot -> snapshot, None)
 
-let finish result ~base_path =
+let finish result =
   Result.map (fun (snapshot, change) ->
-    announce_change ~base_path change;
+    announce_change change;
     snapshot) result
 
 let connect ~base_path ~agent_name ~role ~scope ~sse_client_id =
@@ -72,7 +71,7 @@ let connect ~base_path ~agent_name ~role ~scope ~sse_client_id =
         Hashtbl.replace leases key { sse_client_id; machine = scope.machine };
         Ok (change, Connected))
   |> Result.map (fun (change, outcome) ->
-    announce_change ~base_path change;
+    announce_change change;
     outcome)
 
 let renew ~base_path ~agent_name ~role ~scope ~sse_client_id =
@@ -90,7 +89,7 @@ let renew ~base_path ~agent_name ~role ~scope ~sse_client_id =
           | Ok (_, change) -> Ok change))
     | Some _ | None -> Ok None)
   |> Result.map (fun change ->
-    announce_change ~base_path change;
+    announce_change change;
     ())
 
 let disconnect ~base_path ~agent_name ~role ~scope ~sse_client_id =
@@ -110,7 +109,7 @@ let disconnect ~base_path ~agent_name ~role ~scope ~sse_client_id =
             | Ok (_, change) -> Ok change))
       | Some _ | None -> Ok None)
     |> Result.map (fun change ->
-      announce_change ~base_path change;
+      announce_change change;
       ())) in
   Eio.Fiber.check ();
   result
@@ -131,7 +130,7 @@ let perform_with_change ~base_path ~who ~speaker action =
 let perform_http ~base_path ~agent_name ~role action =
   let* () = permitted role in
   perform_with_change ~base_path ~who:agent_name ~speaker:Play_room.Participant action
-  |> finish ~base_path
+  |> finish
 
 module For_testing = struct
   let with_permission replacement fn =

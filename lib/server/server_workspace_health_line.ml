@@ -52,4 +52,4 @@ let observe ~base_path json =
         true)
   in
   if moved then
-    Workspace_dataset_event.announce ~base_path Workspace_dataset_event.Workspace_health
+    Workspace_dataset_event.announce Workspace_dataset_event.Workspace_health

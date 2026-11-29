@@ -259,21 +259,31 @@ The config is refused, with `remote_ssh_shim_config_error`, when:
 
 These rules compare the paths as written, and a link in a parent directory is
 not seen. So the shim reads them again on the resolved paths when a request
-runs, and refuses the request with `effect_box_error` when a granted root
-resolves inside `remote_root` or to a directory above it, or when a
-`read_roots` entry, a `path` entry or the `env_file` resolves under `/tmp` or
-a `write_roots` entry. A `read_roots` or `write_roots` entry that is itself a
-link is refused when the box is built. Check where the links in the paths the
-config names lead. The program a lookup in `path=` finds is read the same way, so a
-link standing in a clean directory cannot name a program in a place every
-Keeper can write or in another Keeper's root. A program the request names
-with a slash is the Keeper's own choice and is not read.
+runs, and refuses the request with `effect_box_error` when a granted root or
+a `path` entry resolves inside `remote_root` or to a directory above it, or
+when a `read_roots` entry, a `path` entry or the `env_file` resolves under
+`/tmp` or a `write_roots` entry. A `read_roots` or `write_roots` entry that
+is itself a link is refused when the box is built. Check where the links in
+the paths the config names lead.
+
+The program a lookup in `path=` finds for the name the request gives without
+a slash is read the same way, so for that name a link standing in a clean
+directory cannot lead to a program in a place every Keeper can write or in
+another Keeper's root. A program the request names with a slash is the
+Keeper's own choice and is not read. Neither is a program that a shell or an
+interpreter the request runs looks up later: `sh -c 'node build.js'` goes
+through the `path=` directories again, inside the payload. So keep no link in
+a `path=` directory that leads into a place a Keeper can write. Only an
+operator can put one there, since the box opens those directories read-only.
 
 The check and the command's `exec` are a moment apart, and the shim does not
 check who owns a directory. So no directory along a path the config names, the
 `read_roots` and `write_roots` entries included, may be writable by the
 endpoint account: that is where a link could be swapped in between. Keep
-those directories, like the config and the env file, owned by root.
+those directories, like the config and the env file, owned by root. A hard
+link is not seen either: a file in a `path=` directory that is also named in
+a place a Keeper can write can be changed through that name. Only an operator
+can make one.
 
 In a boxed run `HOME` and `TMPDIR` are the box's own whatever the env file
 declares: the run's scratch directory under `observe` and `guest_local`, the
@@ -484,7 +494,7 @@ sentence saying so is not.
 | `remote_shim_version_skew` | Remote shim major version is incompatible. | Build and bootstrap the shim from the same MASC revision. |
 | `remote_shim_outdated` (WARN, not a failure) | The endpoint's shim names a different MASC release than this server, or names none because it predates the stamp. The lane keeps running. | Reinstall the shim from this server's release with the same bootstrap command. |
 | `effect_box_unsupported` | The shim refused an Effect command: this endpoint's kernel cannot build the Effect box, because its Landlock ABI is below 3. The shim's `--probe` lists no `effect_box`. The shim does not run an Effect command unboxed. | Move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
-| `effect_box_error` | The shim refused an Effect command: the box could not be built, or the config breaks a rule read on the resolved path. For an entry the config declares, the detail names the key and the entry's number, never the entry's path. The shim's own fixed names (the system read roots, `/tmp`, the request root) it does print. | `<key> entry N cannot be granted`: the entry is a link, is not a directory, or is not on the host. `<key> entry N resolves inside remote_root` or `... resolves to remote_root or to a directory above it`: a link leads a `read_roots` or `write_roots` entry into the endpoint root or above it. `... resolves under a write_roots entry or the shared tmp directory`: a link leads a `read_roots` entry, a `path` entry or the `env_file` under `/tmp` or a `write_roots` entry. `the program found through path= resolves under ...`, `... inside remote_root` or `... above it`: the program a lookup in `path=` found is there. `the request root resolves under the system read root ...`: `remote_root` is kept under a system read root; move it. `the request root cannot be resolved` or `the ruleset cannot be created`: the endpoint's filesystem or kernel could not build the box; the reason follows the colon. Fix the config or the link. |
+| `effect_box_error` | The shim refused an Effect command: the box could not be built, or the config breaks a rule read on the resolved path. For an entry the config declares, the detail names the key and the entry's number, never the entry's path. The shim's own fixed names (the system read roots, `/tmp`, the request root) it does print. | `<key> entry N cannot be granted`: the entry is a link, is not a directory, or is not on the host. `<key> entry N resolves inside remote_root`, `path entry N resolves inside remote_root` or `... resolves to remote_root or to a directory above it`: a link leads a `read_roots` or `write_roots` entry, or a `path` directory, into the endpoint root or above it. `... resolves under a write_roots entry or the shared tmp directory`: a link leads a `read_roots` entry, a `path` entry or the `env_file` under `/tmp` or a `write_roots` entry. `the program found through path= resolves under ...` or `... resolves inside remote_root`: the program a lookup in `path=` found for the name the request gave without a slash is there. `the program found through path= cannot be resolved`: that program was removed or re-pointed between its lookup and its check; run the request again, and look for a link that is being changed. `the request root resolves under the system read root ...`: `remote_root` is kept under a system read root; move it. `the request root cannot be resolved` or `the ruleset cannot be created`: the endpoint's filesystem or kernel could not build the box; the reason follows the colon. Fix the config or the link. |
 | `remote_git_unavailable` | Remote `git --version` failed. | Install/fix git for the endpoint account. |
 | `remote_ssh_root_missing` | Declared `remote_root` is absent. | Rerun bootstrap or restore the declared root. |
 | `remote_ssh_keeper_root_missing` | `remote_root/<keeper>` is absent. | Bootstrap that keeper identity/root. |

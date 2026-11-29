@@ -1412,17 +1412,20 @@ let test_only_accepted_acp_history_uses_keeper_turn_identity () =
     (List.map
        (fun (row : Store.canonical_turn) -> row.assistant_output)
        (ok_store (Store.list_turns ~keepers_dir ~keeper_id)));
+  let rollover_observed = ref None in
   let after_append () =
-    check (list string) "the rollover sees the newly committed Keeper identifier"
-      [ "trace-p#1"; "trace-p#2"; "trace-p#3"; "trace-p#4" ]
-      (row_ids (ok_store (Store.list_turns ~keepers_dir ~keeper_id)));
+    let rows_before_rollover = row_ids (ok_store (Store.list_turns ~keepers_dir ~keeper_id)) in
     let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
     let messages, prefix = Keeper_acp_runtime.For_testing.split_older_for_rollover rebuilt in
     let anchor = committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix messages) in
-    check (option string) "rollover coverage names the accepted Keeper turn" (Some "trace-p#3")
-      (Option.map Ids.Turn_id.to_string (A.settled_turn anchor.coverage))
+    let settled_turn = Option.map Ids.Turn_id.to_string (A.settled_turn anchor.coverage) in
+    rollover_observed := Some (rows_before_rollover, settled_turn)
   in
   publish (prepare 4 "accepted rollover answer" after_append) (Ok ());
+  check (option (pair (list string) (option string)))
+    "rollover sees the new row and names the covered Keeper turn"
+    (Some ([ "trace-p#1"; "trace-p#2"; "trace-p#3"; "trace-p#4" ], Some "trace-p#3"))
+    !rollover_observed;
   check (list string) "only the live row remains" [ "trace-p#4" ]
     (row_ids (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).turns_after_anchor);
   let accepted = Ok () in

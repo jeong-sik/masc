@@ -109,7 +109,7 @@ let test_document_preview_transfer_budget () =
           let endpoint = Masc_tui_net.Http_client.make_endpoint ~host:"localhost" ~port:1 () in
           let prepare () =
             let ready, signal = Eio.Promise.create () in
-            let placements =
+            let { Document.placements; _ } =
               Document.prepare doc ~sw ~now:(Masc_tui_core.Clock.Mono.now ()) ~base_path
                 ~probe ~theme:Masc_tui_core.Theme.default
                 ~endpoint
@@ -180,8 +180,9 @@ let test_retained_preview_recovers () =
     else Ok png
   in
   let prepare_grid grid now on_ready =
-    Document.prepare doc ~sw ~now ~base_path:"" ~probe ~theme:Masc_tui_core.Theme.default
-      ~endpoint ~fetch_retained:fetch ~on_ready grid
+    (Document.prepare doc ~sw ~now ~base_path:"" ~probe ~theme:Masc_tui_core.Theme.default
+       ~endpoint ~fetch_retained:fetch ~on_ready grid)
+      .placements
   in
   let prepare = prepare_grid grid in
   let await_attempt now =
@@ -241,7 +242,7 @@ let test_retained_preview_recovers () =
   in
   run_one ();
   run_one ();
-  let placements =
+  let { Document.placements; _ } =
     Document.prepare doc2 ~sw ~now:(Mono.now ()) ~base_path:"" ~probe
       ~theme:Masc_tui_core.Theme.default ~endpoint ~fetch_retained:fetch_boom
       ~on_ready:(fun () -> fail "settled images should not trigger extra fetch")
@@ -249,6 +250,83 @@ let test_retained_preview_recovers () =
   in
   check int "subsequent image loads after earlier fetch exception" 1
     (List.length placements)
+
+(* A helper older than the protocol answers without the receipt. The chart
+   whose source stands in for it carries Pele's own answer as the reason it
+   is not drawn; a Mermaid text diagram stays as drawn and carries none. *)
+let test_unavailable_chart_carries_the_pele_reason () =
+  let module Document = Masc_tui_app.Document_graphics in
+  let module Grid = Masc_tui_term.Cell_grid in
+  let module Rect = Masc_tui_core.Rect in
+  let grid = Grid.create ~cols:40 ~rows:12 in
+  let register y count source =
+    let rows = { Grid.source; count } in
+    for index = 0 to count - 1 do
+      Grid.register_document_image_part grid
+        ~rect:(Rect.make ~x:0 ~y:(y + index) ~w:40 ~h:1)
+        { rows; index; left_inset = 0 }
+    done
+  in
+  register 0 8 (Grid.Pele_scene { format = Grid.Pele_chart; source = "bar\na 1\nb 2" });
+  register 8 4 (Grid.Mermaid "graph TD; A-->B");
+  with_cache (fun base_path ->
+      let script = Filename.concat base_path "masc-pele" in
+      let cache = Pele.cache_dir ~base_path in
+      let original_path = Sys.getenv_opt "PATH" in
+      Fun.protect
+        ~finally:(fun () ->
+          (match original_path with
+           | Some value -> Unix.putenv "PATH" value
+           | None -> Unix.unsetenv "PATH");
+          Sys.remove script;
+          Unix.rmdir cache;
+          Unix.rmdir (Filename.dirname cache);
+          Unix.rmdir (Filename.dirname (Filename.dirname cache)))
+        (fun () ->
+          write_file script "#!/bin/sh\nprintf 'masc-pele-protocol:1\\n'\nexit 0\n";
+          Unix.chmod script 0o700;
+          Unix.putenv "PATH"
+            (base_path ^ ":" ^ Option.value original_path ~default:"/usr/bin:/bin");
+          let expected =
+            match Pele.render ~cache_dir:cache sample_scene with
+            | Error reason -> reason
+            | Ok _ -> fail "the old helper fixture drew an image"
+          in
+          let probe =
+            { Probe.empty_observation with graphics = Some Probe.Graphics_supported;
+              cell_pixels = Some (8, 20) }
+          in
+          Eio_main.run @@ fun env ->
+          Eio.Switch.run @@ fun sw ->
+          let doc = Document.create () in
+          let endpoint = Masc_tui_net.Http_client.make_endpoint ~host:"localhost" ~port:1 () in
+          let prepare on_ready =
+            Document.prepare doc ~sw ~now:(Masc_tui_core.Clock.Mono.now ()) ~base_path
+              ~probe ~theme:Masc_tui_core.Theme.default ~endpoint
+              ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ ->
+                Error Masc_tui_net.Http_client.Unavailable)
+              ~on_ready grid
+          in
+          let await_one () =
+            let ready, signal = Eio.Promise.create () in
+            ignore (prepare (fun () -> Eio.Promise.resolve signal ()) : Document.prepared);
+            Eio.Time.with_timeout_exn env#clock 5.0 (fun () -> Eio.Promise.await ready)
+          in
+          await_one ();
+          await_one ();
+          let { Document.placements; unavailable } =
+            prepare (fun () -> fail "both requests already settled")
+          in
+          check int "nothing is drawn" 0 (List.length placements);
+          match unavailable with
+          | [ { Document.rect; reason } ] ->
+              check bool "the chart's space carries the reason" true
+                (Rect.equal rect (Rect.make ~x:0 ~y:0 ~w:40 ~h:8));
+              check string "the reason is Pele's answer" expected reason;
+              check bool "the answer names the install script" true
+                (String.ends_with ~suffix:"scripts/install-pele.sh" reason)
+          | other ->
+              fail (Printf.sprintf "expected one unavailable chart, got %d" (List.length other))))
 
 let test_pele_confirmed_protocol_v2 () =
   with_cache (fun cache_dir ->
@@ -864,6 +942,8 @@ let () =
             `Quick test_document_preview_transfer_budget;
           test_case "visible retained previews retry without occupying the fetch slot"
             `Quick test_retained_preview_recovers;
+          test_case "a chart Pele cannot draw carries Pele's reason" `Quick
+            test_unavailable_chart_carries_the_pele_reason;
           test_case "protocol v2 confirmed Mermaid/Svg/Graph + palette colors"
             `Quick test_pele_confirmed_protocol_v2;
           test_case "unconfirmed output, errors, deadline & cancellation" `Quick

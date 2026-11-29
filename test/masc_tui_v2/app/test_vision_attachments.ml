@@ -621,10 +621,11 @@ let test_document_graphics_all_protocols () =
   check (list string) "Kitty rewrites JPEG attachment to ?format=png"
     [ jpg_path ^ "?format=png" ] !kitty_paths;
   let kitty_pl =
-    Document_graphics.prepare kitty_doc ~sw ~now:t0 ~base_path:"" ~endpoint
-      ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
-      ~on_ready:(fun () -> ())
-      ~probe:kitty_probe ~theme:Theme.default g_kitty
+    (Document_graphics.prepare kitty_doc ~sw ~now:t0 ~base_path:"" ~endpoint
+       ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
+       ~on_ready:(fun () -> ())
+       ~probe:kitty_probe ~theme:Theme.default g_kitty)
+      .placements
   in
   let kitty_out =
     Document_graphics.after_present kitty_doc ~in_tmux:false ~full_repaint:true
@@ -693,11 +694,12 @@ let test_document_graphics_all_protocols () =
   check (list string) "iTerm2 fetches original attachment path" [ jpg_path ]
     !it2_paths;
   let it2_pl =
-    Document_graphics.prepare it2_doc ~sw ~now:t0 ~base_path:"" ~endpoint
-      ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
-      ~on_ready:(fun () -> ())
-      ~term_program:(Some "iTerm.app") ~in_tmux:false
-      ~probe:Probe.empty_observation ~theme:Theme.default g_it2
+    (Document_graphics.prepare it2_doc ~sw ~now:t0 ~base_path:"" ~endpoint
+       ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
+       ~on_ready:(fun () -> ())
+       ~term_program:(Some "iTerm.app") ~in_tmux:false
+       ~probe:Probe.empty_observation ~theme:Theme.default g_it2)
+      .placements
   in
   let it2_out =
     Document_graphics.after_present it2_doc ~in_tmux:false ~full_repaint:true
@@ -729,11 +731,12 @@ let test_document_graphics_all_protocols () =
       { Cell_grid.rows = moved_rows; index = i; left_inset = 0 }
   done;
   let it2_moved_pl =
-    Document_graphics.prepare it2_doc ~sw ~now:t0 ~base_path:"" ~endpoint
-      ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
-      ~on_ready:(fun () -> ())
-      ~term_program:(Some "iTerm.app") ~in_tmux:false
-      ~probe:Probe.empty_observation ~theme:Theme.default g_it2_moved
+    (Document_graphics.prepare it2_doc ~sw ~now:t0 ~base_path:"" ~endpoint
+       ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
+       ~on_ready:(fun () -> ())
+       ~term_program:(Some "iTerm.app") ~in_tmux:false
+       ~probe:Probe.empty_observation ~theme:Theme.default g_it2_moved)
+      .placements
   in
   let it2_move_eff =
     Document_graphics.before_present it2_doc ~in_tmux:false it2_moved_pl
@@ -771,11 +774,12 @@ let test_document_graphics_all_protocols () =
   check (list string) "Halfblock requests ?format=png&max_px=240"
     [ jpg_path ^ "?format=png&max_px=240" ] !hb_paths;
   let hb_pl =
-    Document_graphics.prepare hb_doc ~sw ~now:t0 ~base_path:"" ~endpoint
-      ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
-      ~on_ready:(fun () -> ())
-      ~term_program:None ~in_tmux:true ~probe:Probe.empty_observation
-      ~theme:Theme.default g_hb
+    (Document_graphics.prepare hb_doc ~sw ~now:t0 ~base_path:"" ~endpoint
+       ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
+       ~on_ready:(fun () -> ())
+       ~term_program:None ~in_tmux:true ~probe:Probe.empty_observation
+       ~theme:Theme.default g_hb)
+      .placements
   in
   List.iter
     (Document_graphics.mask_fallback ~bg_rgb:0x000000 g_hb

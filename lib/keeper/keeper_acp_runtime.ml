@@ -2328,7 +2328,6 @@ let publish_accepted_history ~update = function
            let bt = Printexc.get_raw_backtrace () in
            Llm_provider.Reserved_exn.reraise_if_reserved exn;
            if Keeper_owner_signals.is_owner_cancel_reason exn
-              || Keeper_operator_interrupt.is_operator_interrupt exn
            then Printexc.raise_with_backtrace exn bt;
            Log.Keeper.warn
              ~keeper_name

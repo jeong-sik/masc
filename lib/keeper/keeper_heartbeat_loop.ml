@@ -1901,8 +1901,9 @@ let run_heartbeat_loop
       (* A live lane evaluates every configured heartbeat tick. Busy/idle
          labels, observer count, and prior activity never suppress the cycle;
          an explicit wake atomically cuts the sleep for this Keeper only.
-         Presence, the snapshot and Gate reconciliation run on the chores
-         clock, so a cycle that waits for its turn does not hold them back. *)
+         Presence and the snapshot run on the chores clock, so a cycle that
+         waits for its turn does not hold them back. Gate reconciliation runs
+         at the head of the admitted cycle (see run_keepalive_unified_turn). *)
         let now_ts = Time_compat.now () in
         let t_board_start = now_ts in
         (* Compute warmup state BEFORE board collection so cursor
@@ -2254,9 +2255,9 @@ let run_heartbeat_loop
   Keeper_heartbeat_chores_clock.alongside
     ~clock:ctx.clock
     ~interval_sec:(fun () ->
-      (* An idle Keeper's cycles spread out on the adaptive ladder, and its
-         chores spread out with them, as they did when they ran at the head
-         of each cycle. *)
+      (* An idle Keeper's chores spread out on the adaptive ladder, as its
+         cycles do. A wake starts a cycle at once but does not bring the next
+         chores round forward. *)
       Keeper_keepalive_signal.adaptive_idle_interval
         ~base_interval_sec:(base_interval_sec ())
         (Keeper_keepalive_signal.adaptive_idle_stage !adaptive_idle))

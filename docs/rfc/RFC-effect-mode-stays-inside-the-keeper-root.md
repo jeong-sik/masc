@@ -126,7 +126,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 - 그 밖에는 허용 규칙이 없다. 이웃 Keeper root 는 읽기도 쓰기도 안 된다.
 - 호스트에 없는 내장 경로(예: `/lib64`)는 규칙을 만들지 않는다. 열 것이 없다.
 - 호스트에 없는 `write_roots` 항목도 규칙을 만들지 않고 요청은 돈다. 쓰기 root 는 접근을 더하기만 하므로, 없으면 더해지는 것이 없을 뿐이다. guest 의 build volume 은 backend 에 따라 있다(D6). 호스트에 없는 `read_roots` 항목은 요청을 거절한다. `path=` 가 그 아래의 toolchain 을 가리킬 수 있고, 거절이 몇 번째 항목인지 말한다.
-- 건너뛴 `write_roots` 항목은 어디에도 남지 않으면 운영자가 volume 이름을 틀리게 적은 것을 payload 의 실패로만 알게 된다. 상자를 만든 결과에 항목 번호가 남고(오름차순), shim 의 요청 trace 에 `plan=effect_boxed_without_write_roots=<번호,…>` 줄이 요청 줄 다음에 하나 더 적힌다. 모든 항목이 있으면 그 줄이 없다.
+- 건너뛴 `write_roots` 항목은 어디에도 남지 않으면 운영자가 volume 이름을 틀리게 적은 것을 payload 의 실패로만 알게 된다. 상자를 만든 결과에 항목 번호가 남고(오름차순), shim 의 요청 trace 에 `plan=effect_boxed_without_write_roots=<번호,…>` 줄이 요청 줄 다음에 하나 더 적힌다. 모든 항목이 있으면 그 줄이 없다. trace 는 shim 이 시작할 때의 `TMPDIR` 아래 `masc-shim-<uid>/requests.log` 다(보통 `/tmp`). build volume 이 없는 guest 에서는 이 줄이 요청마다 적힌다. 거기서는 이름을 틀렸다는 신호가 아니다.
 - 공유 `/tmp` 와 `write_roots` 는 그 계정의 모든 Keeper 가 쓴다. 거기 둔 프로그램을 다른 Keeper 가 바꾸면, 다음 payload 는 그것을 자기 토큰으로 돌린다. 그래서 `read_roots`·`write_roots` 의 항목이 `/tmp` 이거나 그 아래이고, `read_roots`·`path` 의 항목이 `write_roots` 항목이거나 그 아래이면 설정을 거절한다(D3). `write_roots` 항목이 시스템 읽기 root 아래에 있어도 `path` 는 그 아래를 가리킬 수 없다. 공유 toolchain 은 둘 다 아닌 곳에 둔다.
 - `env_file` 은 모든 payload 에게 주어진다. payload 가 쓸 수 있는 곳(`/tmp`, `write_roots` 항목 아래)에 있으면 다음 payload 에게 다른 환경을 줄 수 있어서 거절한다.
 - `/proc` 을 열어도 이웃 프로세스의 민감한 `/proc` 파일은 커널이 막는다. Landlock 은 도메인 밖 프로세스에 ptrace 계열 접근을 막는다(kernel 문서 「Ptrace restrictions」).
@@ -141,6 +141,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 - `path=` 의 항목이 시스템 읽기 root 나 `read_roots` 항목 아래가 아니면 거절한다. 실행 때 `EACCES` 로 알기 전에 설정을 읽을 때 안다. `write_roots` 는 프로그램을 허용하지 않는다(D2).
 - `read_roots`·`write_roots` 의 항목이 `/tmp` 이거나 그 아래면 거절한다. `read_roots` 의 항목이 `write_roots` 항목이거나 그 아래면 거절한다. `path` 의 항목이 `write_roots` 항목이거나 그 아래면 거절한다. `env_file` 이 `/tmp` 나 `write_roots` 항목 아래면 거절한다(D2). 글자를 접어(`.`·`..`) 본다.
 - 글자 검사는 경로 중간의 링크를 지나간다. 그래서 요청 때, 상자를 만들기 전에, 호스트에 있는 항목을 풀어서 다시 본다. `read_roots`·`write_roots` 항목이 `remote_root` 나 그 안, 또는 그 위의 디렉터리로 풀리면(글자 검사의 `overlaps_jail` 과 같은 둘 다의 방향), `read_roots`·`path` 항목이나 `env_file` 이 `/tmp` 나 `write_roots` 항목 아래로 풀리면 `effect_box_error` 로 거절한다. 오류는 키와 항목 번호를 말하고 경로는 말하지 않는다. 호스트에 없는 경로는 이 검사에 들어가지 않는다. 없는 `write_roots` 항목은 요청이 돈다(D2).
+- slash 를 써서 요청되지 않은 이름을 `path=` 에서 찾으면, 찾은 프로그램의 풀린 경로에 같은 규칙을 한 번 더 적용한다. `path=` 의 항목이 깨끗해도 그 안에 선 링크가 쓰기 root 나 다른 Keeper root 의 프로그램을 가리킬 수 있다. slash 를 써서 직접 가리킨 프로그램은 그 Keeper 의 자기 선택이고 상자 안에서 도니 보지 않는다. 거절은 payload 가 시작하기 전에 오고 `Refused` 영수증에 `effect_box_error` 로 적힌다. 거절된 요청은 trace 에 `plan=refused_effect_box` 로 적힌다.
 - 컨테이너 B 의 이웃 root 사용 5건은 이 규칙 때문에 설정으로 풀 수 없다. 공유할 것은 Keeper root, `/tmp`, `write_roots` 밖에 둔다.
 
 ### D4. Effect 의 `HOME` 은 자기 Keeper root 다
@@ -217,6 +218,9 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 - **`/proc`(2026-11-29 실측, Linux 6.18.35).** 같은 계정의 다른 프로세스에 대해 `environ`·`maps` 는 거절된다(다른 Landlock 도메인). `cmdline`·`stat` 은 읽힌다. 이웃 명령이 argv 에 토큰을 넣었다면 그 토큰이 `cmdline` 으로 읽힌다. `/proc/<pid>/fd` 의 이름도 읽힌다. 이름은 열면 그 파일로 풀려서 상자가 거절한다(`/proc/<pid>/fd/3` 으로 연 이웃 토큰, `/proc/<pid>/cwd/...` 의 경로 모두). `CAP_SYS_PTRACE` 가 있는 계정은 `environ`·`maps` 도 읽을 수 있다. 시험은 root 면 두 경우를 기록만 한다.
 - **shim 의 부모.** 부모는 상자 없이 파이프를 쥔다. shim 은 요청을 읽기 전에 dumpable 을 끈다(`PR_SET_DUMPABLE 0`, guest agent 과 같은 방식). root 아닌 계정에서 payload 가 부모의 `/proc/<ppid>/environ` 읽기·쓰기와 `maps` 읽기는 거절된다.
 - **링크.** 상자는 풀린 경로로 판정한다. 자기 root 안에서 이웃을 가리키는 링크를 만들어도 닿지 않는다. 설정이나 요청이 이름 붙인 root(`read_roots`·`write_roots`·요청 root)가 링크면 요청을 거절한다. 그 root 의 상위 디렉터리를 쓸 수 있는 payload 가 링크를 이웃 root 로 돌릴 수 있기 때문이다. 시스템 읽기 root 는 링크를 따라간다(merged-/usr). D3 의 `remote_root` 검사는 글자를 보므로, 요청 때 풀린 요청 root 가 시스템 읽기 root 아래면 거절한다. 설정이 이름 붙인 root 와 `path`·`env_file` 도 요청 때 풀어서 본다(D3). 경로 중간의 링크는 글자 검사를 지나가기 때문이다.
+  - **검사와 exec 사이의 창.** 검사는 링크를 한 순간 읽는다. 선언 경로가 지나는 디렉터리를 쓸 수 있는 Keeper 는 디렉터리를 잠깐 치워 검사를 건너뛰거나(다섯 번째 리뷰), 검사와 exec 사이에 링크를 돌릴 수 있다. 찾은 프로그램을 다시 읽으면 첫 길은 닫히고 둘째 창은 fork·restrict·exec 사이로 줄어든다. 닫지는 못 한다. 닫으려면 검사한 파일을 descriptor 로 exec 해야 하는데 shebang 스크립트가 그 길에서 깨진다. 올바른 설정에는 Keeper 가 쓸 수 있는 선언 경로의 디렉터리가 없다. 그래서 선언 경로의 상위 디렉터리와 설정 파일은 endpoint 계정이 쓸 수 없는 소유여야 한다(runbook).
+  - **bind mount.** `realpath` 는 mount 를 넘지 않는다. write root 를 다른 경로로 bind mount 해서 `path=` 에 쓰면 글자 검사도 풀린 경로 검사도 못 본다. bind mount 에는 root 권한이 필요하니 운영자의 설정이다.
+  - **Keeper root 안으로 풀리는 `env_file`(고치지 않음).** `env_file` 이 링크로 어떤 Keeper root 안의 파일을 가리키면 그 Keeper 의 payload 가 그 파일을 바꿔 다음 payload 의 환경을 자기 것으로 만들 수 있다. 글자 검사도 풀린 경로 검사도 `/tmp` 와 `write_roots` 만 본다. 고치면 `remote_root` 아래에 env 파일을 둔 기존 시험 픽스처(`test_exec_shim.ml` 둘)와 호스트 시험이 함께 바뀌어야 해서 이 stack 에서는 하지 않았다.
 - **장치의 ioctl(확인 필요).** Landlock ABI 5 부터 `IOCTL_DEV` 권한이 따로 있다(kernel 문서). 장치 규칙에는 넣지 않았다. 상자 안에서 새로 연 장치 fd 의 ioctl 은 ABI 5 이상에서 거절된다. 실측하지 않았다.
 - **설정 값의 NUL.** 커널은 NUL 에서 경로를 끝낸다. `read_roots=/masc\000-x` 는 글자로는 `/masc` 와 겹치지 않지만 커널에는 `/masc` 다. 설정 검사는 NUL 이 든 경로 값을 거절한다.
 
@@ -283,12 +287,13 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
   - `HOME` 과 `TMPDIR` 이 D4 대로 오는지 본다.
   - A 의 root 안에서 B 를 가리키는 링크를 만들고 그 링크로 토큰을 읽고 쓴다. 둘 다 실패한다.
   - `read_roots` 로 연 경로는 읽히고 실행되고, 거기에 쓰지 못한다. `write_roots` 로 연 경로에는 쓴다. 그 바깥에는 쓰지 못한다.
-  - `read_roots`·`write_roots` 의 항목이 링크면 요청이 `effect_box_error` 로 거절된다. 링크가 다른 Keeper root 로 가면 요청 때 풀린 경로로 거절되고, 다른 곳으로 가면 규칙을 걸 때 거절된다.
-  - `path` 항목이나 `read_roots` 항목이 중간의 링크를 지나 쓰기 root 나 `/tmp` 로 풀리면 요청이 거절된다. `write_roots` 항목이 링크를 지나 endpoint root 를 품는 디렉터리로 풀려도 거절된다. 같은 모양으로 무해한 곳으로 가는 링크는 돈다.
+  - `read_roots`·`write_roots` 의 항목이 링크면 요청이 `effect_box_error` 로 거절된다. 링크가 endpoint root 안이나 그 위로 가면, 그리고 읽기 root 가 `/tmp` 이나 쓰기 root 로 가면 요청 때 풀린 경로로 거절된다. 그 밖의 곳으로 가면 규칙을 걸 때 거절된다.
+  - `path` 항목이나 `read_roots` 항목이 중간의 링크를 지나 쓰기 root 나 `/tmp` 로 풀리면 요청이 거절된다. `write_roots` 항목이 링크를 지나 endpoint root 를 품는 디렉터리로 풀려도 거절된다. 같은 모양으로 무해한 곳으로 가는 링크는 돈다. 거절된 요청은 trace 에 `refused_effect_box` 로 적히고 `effect_boxed` 로는 적히지 않는다.
+  - `path=` 의 깨끗한 디렉터리에 선 링크가 쓰기 root 의 프로그램을 가리키면, 항목은 통과하고 찾은 프로그램이 거절된다. 심어 둔 프로그램은 돌지 않는다. 무해한 프로그램을 가리키는 같은 모양의 링크는 돈다.
   - 상자가 `write_roots` 항목을 건너뛰면 그 번호가 상자의 결과에 남고 trace 에 줄이 하나 더 적힌다. 모든 항목이 있으면 그 줄이 없다.
   - 시스템 읽기 root 아래의 요청 root 는 상자를 만들기 전에 거절된다(`test_exec_shim`. 커널에 묻기 전이라 어느 호스트·계정에서나 돈다).
   - root 아닌 계정에서 payload 가 부모(`/proc/$PPID`)의 `environ`·`maps` 를 읽지 못한다(root 에서는 skip). 상자 밖의 같은 계정 프로세스, 시험 프로세스 자신도 부모의 `environ` 을 열지 못한다. payload 가 시작한 뒤에만 묻는다. 끝난 프로세스의 `/proc` 항목도 root 소유로 바뀌어 닫혀 보이기 때문이다.
-- shim 설정 시험(`test/test_exec_shim.ml`): `read_roots` 가 `remote_root` 와 겹치면 거절, `path=` 가 목록 밖이면 거절. host 가 microVM guest 에 쓰는 설정(`shim_config_content`)이 `parse_config` 를 통과하고 `read_roots`·`write_roots` 가 그대로 읽힌다. 풀린 경로의 규칙은 규칙만 따로 시험한다. 커널에 묻지 않아서 어느 호스트·계정에서나 돈다. 이름만 같게 시작하는 이웃 디렉터리(`/masc-shared/team` 와 `/masc-shared/team-sdk`)는 겹치지 않는다.
+- shim 설정 시험(`test/test_exec_shim.ml`): `read_roots` 가 `remote_root` 와 겹치면 거절, `path=` 가 목록 밖이면 거절. host 가 microVM guest 에 쓰는 설정(`shim_config_content`)이 `parse_config` 를 통과하고 `read_roots`·`write_roots` 가 그대로 읽힌다. 풀린 경로의 규칙은 규칙만 따로 시험한다. 커널에 묻지 않아서 어느 호스트·계정에서나 돈다. 글자 검사와 풀린 경로 검사 둘 다에서 이름만 같게 시작하는 이웃 디렉터리(`/masc-shared/team` 와 `/masc-shared/team-sdk`)는 겹치지 않고, endpoint root 자체는 「안」으로 센다. 찾은 프로그램의 규칙도 규칙만 따로 시험한다(쓰기 root 로 가는 링크와 다른 Keeper root 로 가는 링크는 거절, 깨끗한 디렉터리의 프로그램과 호스트에 없는 프로그램은 통과).
 - 서버 시험: probe 에 `effect_box` 가 없으면 Effect 요청을 보내지 않고 typed 거절을 낸다. `private_home = true` 가 없는 OpenSSH endpoint 의 `Observe` 는 `No_box`(`test_keeper_sandbox_remote.ml`).
 - 실측(운영자, 배포 뒤):
   - 같은 계정의 Keeper A 로 `cat <remote_root>/<B>/.config/gh/hosts.yml` 을 돌린다. tool call 결과에 `Permission denied` 가 남는다. 장부의 영수증 `plan` 은 Effect 를 `"unrestricted"` 로 적으므로(§7-5) 장부만으로 상자 안에서 돈 것인지는 알 수 없다.

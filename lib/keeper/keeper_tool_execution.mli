@@ -8,9 +8,6 @@ type deferred_kind =
   | External_effect_deferred of { approval_id : string option }
   | Owned_job_result_wait of Keeper_owned_job_store.Job_id.t
 
-val deferred_kind_to_string : deferred_kind -> string
-(** Stable producer-owned wire label for deferred settlement evidence. *)
-
 type terminal_effect_receipt =
   | Surface_post_completed of Keeper_surface_post.post_target
   | Receipt_wait_requested of { first : string; later : string list }

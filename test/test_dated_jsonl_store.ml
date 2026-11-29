@@ -44,7 +44,6 @@ let expected_dir = function
   | Store.Keeper Memory_recall_artifacts ->
     "/ws/.masc/keepers/alice/memory-recall-artifacts"
   | Store.Keeper Crash_events -> "/ws/.masc/keepers/alice/crash-events"
-  | Store.Keeper Continuity_requests -> "/ws/.masc/keepers/alice/continuity-requests"
   | Store.Reaction_ledger -> "/ws/.masc/keepers/alice/reaction-ledger/v7"
   | Store.Decision_audit -> "/ws/.masc/decision_audit/alice"
 ;;
@@ -163,7 +162,6 @@ let expected_rule = function
   | Store.Keeper Provider_inputs -> Window
   | Store.Keeper Memory_recall_artifacts -> Window
   | Store.Keeper Crash_events -> Window
-  | Store.Keeper Continuity_requests -> Window
   | Store.Reaction_ledger -> Window
   | Store.Decision_audit -> Window
 ;;
@@ -385,10 +383,10 @@ let test_keeper_pass_visits_keepers_directory_once () =
     Out_channel.with_open_text path (fun oc -> output_string oc "{}\n");
     path
   in
-  let cr_fresh =
+  let idle_fresh =
     List.init 8 (fun i ->
-      let keeper = Printf.sprintf "completion-review-%02d" i in
-      write_future (Store.keeper root ~keeper Continuity_requests))
+      let keeper = Printf.sprintf "idle-%02d" i in
+      write_future (Store.keeper root ~keeper Crash_events))
   in
   let real_old =
     List.concat_map
@@ -421,7 +419,7 @@ let test_keeper_pass_visits_keepers_directory_once () =
   in
   check int "all six old keeper files pruned" 6 pruned;
   List.iter (fun path -> check bool path false (Sys.file_exists path)) real_old;
-  List.iter (fun path -> check bool path true (Sys.file_exists path)) cr_fresh;
+  List.iter (fun path -> check bool path true (Sys.file_exists path)) idle_fresh;
   check bool "stray file preserved" true (Sys.file_exists stray);
   check bool
     (Printf.sprintf "single-pass keeper prune uses <= 110 io calls (observed %d)" pass_io_calls)

@@ -290,57 +290,10 @@ let test_batched_remove_regular_files_chunks_and_errors () =
         | Some () -> ()
         | None -> Alcotest.fail "retry root disappeared"))
 
-let test_batched_remove_empty_children () =
-  let root = fresh () and outside = fresh () in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root; Fs_compat.remove_tree outside)
-    (fun () ->
-      let empty_names =
-        List.init 260 (fun i ->
-          let name = Printf.sprintf "empty-%03d" i in
-          Unix.mkdir (Filename.concat root name) 0o700;
-          name)
-      in
-      let nonempty = Filename.concat root "nonempty" in
-      Unix.mkdir nonempty 0o700;
-      write (Filename.concat nonempty "keep");
-      let target = Filename.concat outside "target" in
-      Unix.mkdir target 0o700;
-      let linked = Filename.concat root "linked" in
-      Unix.symlink target linked;
-      let candidates = empty_names @ [ "nonempty"; "linked" ] in
-      let io_calls = ref 0 in
-      let io : Directory.io = { run = (fun f -> incr io_calls; f ()) } in
-      let escaped = ref None in
-      (match Directory.with_root ~io root (fun held ->
-         escaped := Some held;
-         io_calls := 0;
-         Directory.remove_empty_children held candidates;
-         let batch_io_calls = !io_calls in
-         Alcotest.(check int) "262 names run in two 256-entry io batches" 2 batch_io_calls;
-         io_calls := 0;
-         Directory.remove_empty_children held [];
-         Alcotest.(check int) "empty list makes zero io calls" 0 !io_calls;
-         let kept_empty = Filename.concat root "kept-empty" in
-         Unix.mkdir kept_empty 0o700;
-         Alcotest.check_raises "invalid leaf fails before any rmdir in batch"
-           (Invalid_argument "retention directory requires one child name")
-           (fun () -> Directory.remove_empty_children held [ "kept-empty"; "a/b" ]);
-         check_exists "empty dir preserved when later leaf is invalid" true kept_empty) with
-       | Some () -> ()
-       | None -> Alcotest.fail "fixture root disappeared");
-      List.iter (fun name -> check_exists name false (Filename.concat root name)) empty_names;
-      List.iter (check_exists "non-empty dir and symlink target preserved" true)
-        [ Filename.concat nonempty "keep"; linked; target ];
-      let expired = Option.get !escaped in
-      Alcotest.check_raises "expired handle rejected even for empty child batch"
-        (Invalid_argument "expired retention directory")
-        (fun () -> Directory.remove_empty_children expired []))
-
 let () = Alcotest.run "physical retention containment"
   ["owned pruning", [
     Alcotest.test_case "checked removals acknowledge actual effects" `Quick test_checked_removals_acknowledge_only_actual_effects;
     Alcotest.test_case "batched remove_regular_files chunks and isolates errors" `Quick test_batched_remove_regular_files_chunks_and_errors;
-    Alcotest.test_case "batched remove_empty_children chunks and preserves links" `Quick test_batched_remove_empty_children;
     Alcotest.test_case "mtime, links and FIFO" `Quick test_regular_mtime_and_special_entries;
     Alcotest.test_case "child link skipped" `Quick test_child_link_is_skipped;
     Alcotest.test_case "fractional mtime retention" `Quick test_fractional_mtime_boundary;

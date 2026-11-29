@@ -20,7 +20,6 @@ module Retention_directory :
     val unlink_entry : t -> string -> bool
     val remove_empty_child_checked : t -> string -> bool
     val remove_empty_child : t -> string -> unit
-    val remove_empty_children : t -> string list -> unit
     val blocking_io : io
     val with_root : ?io:io -> string -> (t -> 'a) -> 'a option
   end

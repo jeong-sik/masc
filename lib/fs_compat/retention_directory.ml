@@ -160,17 +160,3 @@ let remove_empty_child_checked directory name =
 let remove_empty_child directory name =
   leaf name;
   directory.io.run (fun () -> remove_empty (descriptor directory) name)
-
-let remove_empty_children directory names =
-  List.iter leaf names;
-  ignore (descriptor directory : Unix.file_descr);
-  let rec loop = function
-    | [] -> ()
-    | remaining ->
-      let chunk, rest = take_chunk batch_size [] remaining in
-      directory.io.run (fun () ->
-        let fd = descriptor directory in
-        List.iter (remove_empty fd) chunk);
-      loop rest
-  in
-  loop names

@@ -187,13 +187,9 @@ let test_prune_shared_jsonl_stores_production_geometry () =
   let provider_usage_old = p [ "provider_usage_history"; "2020-01"; "01.jsonl" ] in
   let wire_capture_old = p [ "wire-capture"; "2020-01"; "01.jsonl" ] in
   (* Written under <base>/.masc and on no prune list until the store list
-     gave them rules: tool events and continuity requests follow the
-     window, verdicts are kept. *)
+     gave them rules: tool events follow the window, verdicts are kept. *)
   let tool_events_old = p [ "tool-events"; "2020-01"; "01.jsonl" ] in
   let verdicts_old = p [ "verdicts"; "2020-01"; "01.jsonl" ] in
-  let continuity_old =
-    p [ "keepers"; "keeper-a"; "continuity-requests"; "2020-01"; "01.jsonl" ]
-  in
   (* reaction-ledger: versioned generation dir between store and months. *)
   let reaction_old = p [ "keepers"; "keeper-a"; "reaction-ledger"; "v7"; "2020-01"; "01.jsonl" ] in
   let reaction_fresh = p [ "keepers"; "keeper-a"; "reaction-ledger"; "v7"; "2999-01"; "01.jsonl" ] in
@@ -222,13 +218,12 @@ let test_prune_shared_jsonl_stores_production_geometry () =
     ; wire_capture_old
     ; tool_events_old
     ; verdicts_old
-    ; continuity_old
     ];
   List.iter
     (fun f -> Unix.utimes f old_ts old_ts)
     [ logs_old; raw_old; manifest_old; message_old ];
   let n = SM.prune_shared_jsonl_stores ~days:30 ~masc_root in
-  Alcotest.(check int) "sixteen stale files pruned" 16 n;
+  Alcotest.(check int) "fifteen stale files pruned" 15 n;
   Alcotest.(check bool)
     "stale provider usage day removed" false (Sys.file_exists provider_usage_old);
   Alcotest.(check bool)
@@ -236,8 +231,6 @@ let test_prune_shared_jsonl_stores_production_geometry () =
   Alcotest.(check bool)
     "stale tool-events day removed" false (Sys.file_exists tool_events_old);
   Alcotest.(check bool) "kept verdicts day stays" true (Sys.file_exists verdicts_old);
-  Alcotest.(check bool)
-    "stale continuity-requests day removed" false (Sys.file_exists continuity_old);
   Alcotest.(check bool) "stale message removed" false (Sys.file_exists message_old);
   Alcotest.(check bool) "fresh message kept" true (Sys.file_exists message_fresh);
   Alcotest.(check bool) "stale tool_usage day removed" false (Sys.file_exists tool_usage_old);
@@ -297,28 +290,10 @@ let test_unknown_typesafeai_exclusions_come_from_declarations () =
     true
     (Result.is_error (SM.unknown_typesafeai_exclusions ~keepers_dir:missing))
 
-let test_prune_empty_completion_review_and_verifier_executions () =
-  let base_path = fresh_dir "masc_completion_review_prune" in
+(* Keep live-referenced and recent settled executions, remove aged settled. *)
+let test_prune_settled_verifier_executions () =
+  let base_path = fresh_dir "masc_verifier_execution_prune" in
   let masc_root = Common.masc_dir_from_base_path ~base_path in
-  let old_review_file =
-    List.fold_left Filename.concat masc_root
-      [ "keepers"; "completion-review-dead0001"; "continuity-requests"; "2020-01"; "01.jsonl" ]
-  in
-  let live_review_file =
-    List.fold_left Filename.concat masc_root
-      [ "keepers"; "completion-review-live0002"; "continuity-requests"; "2999-01"; "01.jsonl" ]
-  in
-  Fs_compat.mkdir_p (Filename.dirname old_review_file);
-  Fs_compat.mkdir_p (Filename.dirname live_review_file);
-  Fs_compat.save_file old_review_file "{}\n";
-  Fs_compat.save_file live_review_file "{}\n";
-  let pruned = SM.prune_shared_jsonl_stores ~days:30 ~masc_root in
-  Alcotest.(check int) "only old review day file counted" 1 pruned;
-  Alcotest.(check bool) "empty old completion-review dir removed" false
-    (Sys.file_exists (List.fold_left Filename.concat masc_root [ "keepers"; "completion-review-dead0001" ]));
-  Alcotest.(check bool) "active completion-review dir preserved" true
-    (Sys.file_exists live_review_file);
-  (* Verifier executions: keep live-referenced and recent settled, remove aged settled. *)
   let store =
     Masc.Lane_addon_store.create ~root:(Masc.Lane_addon_store.directory ~masc_dir:masc_root)
   in
@@ -1002,11 +977,6 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
        Fs_compat.mkdir_p traces_dir;
        let dead_trace_lock = Filename.concat traces_dir "raw-dead.checkpoint.lock" in
        Fs_compat.save_file dead_trace_lock "";
-       let empty_review_dir =
-         List.fold_left Filename.concat masc_root
-           [ "keepers"; "completion-review-raw0001"; "continuity-requests" ]
-       in
-       Fs_compat.mkdir_p empty_review_dir;
        let ops_root =
          Filename.concat
            (Masc.Workspace.keepers_runtime_dir config)
@@ -1063,7 +1033,6 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
                       ~older_than_seconds:(30.0 *. Masc_time_constants.day)
                       ()
                   in
-                  let review_dirs = SM.prune_empty_completion_review_dirs ~masc_root in
                   let verifier_res =
                     SM.prune_settled_verifier_executions ~now ~base_path ~days:30 ()
                   in
@@ -1075,7 +1044,7 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
                       ~now
                       ()
                   in
-                  Ok (atomic, locks, shutdown_res, review_dirs, verifier_res, temp)
+                  Ok (atomic, locks, shutdown_res, verifier_res, temp)
                 with
                 | Eio.Cancel.Cancelled _ as exn -> raise exn
                 | exn -> Error (Printexc.to_string exn)
@@ -1088,7 +1057,7 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
        | None -> Alcotest.fail "raw OS systhread did not record an outcome"
        | Some (Error detail) ->
          Alcotest.fail ("orphan hygiene raised inside raw OS systhread: " ^ detail)
-       | Some (Ok (atomic, locks, shutdown_res, review_dirs, verifier_res, temp)) ->
+       | Some (Ok (atomic, locks, shutdown_res, verifier_res, temp)) ->
          Alcotest.(check int) "atomic stage deleted" 1 atomic.deleted;
          Alcotest.(check int) "0 atomic failures" 0 (List.length atomic.failures);
          Alcotest.(check int) "2 stale locks removed (.prepare.lock + .checkpoint.lock)" 2 locks.removed;
@@ -1098,7 +1067,6 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
           | Ok report ->
             Alcotest.(check int) "1 aged shutdown op pruned" 1 report.pruned_operations;
             Alcotest.(check int) "2 empty shutdown dirs pruned" 2 report.pruned_empty_dirs);
-         Alcotest.(check int) "1 empty completion-review dir pruned" 1 review_dirs;
          (match verifier_res with
           | Error detail -> Alcotest.fail detail
           | Ok count -> Alcotest.(check int) "1 settled verifier execution pruned" 1 count);
@@ -1106,8 +1074,6 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
          Alcotest.(check bool) "dead stage gone" false (Sys.file_exists dead_stage);
          Alcotest.(check bool) "dead .prepare.lock gone" false (Sys.file_exists dead_agy_lock);
          Alcotest.(check bool) "dead .checkpoint.lock gone" false (Sys.file_exists dead_trace_lock);
-         Alcotest.(check bool) "empty completion-review dir gone" false
-           (Sys.file_exists (Filename.dirname empty_review_dir));
          Alcotest.(check bool) "settled shutdown op gone" false (Sys.file_exists settled_op_path);
          Alcotest.(check bool) "empty shutdown dir gone" false (Sys.file_exists empty_shutdown_dir);
          Alcotest.(check bool) "settled verifier dir gone" false (Sys.file_exists exec_dir);
@@ -1118,8 +1084,8 @@ let () =
     [
       ( "orphan hygiene",
         [
-          Alcotest.test_case "completion-review empty dirs and settled verifier executions" `Quick
-            test_prune_empty_completion_review_and_verifier_executions;
+          Alcotest.test_case "settled verifier executions" `Quick
+            test_prune_settled_verifier_executions;
           Alcotest.test_case "terminal shutdown operations and empty owner dirs" `Quick
             test_prune_terminal_shutdown_operations_and_empty_dirs;
           Alcotest.test_case "atomic orphan sweep unlinks dead stage and preserves flocked" `Quick

@@ -1806,7 +1806,9 @@ let test_config_snapshot_exposes_retrievable_recent_work () =
   let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
   let session = Masc.Keeper_context_core.create_session ~session_id:trace_id
       ~base_dir:(Masc.Keeper_fs.session_store_path config) in
-  let request = "Finish this review: " ^ String.make 2000 'x' in
+  (* The request must exceed Tool_blob_store.preview_max (4096 since #54361)
+     so the preview externalizes into a retrievable artifact. *)
+  let request = "Finish this review: " ^ String.make 5000 'x' in
   Masc.Keeper_context_core_history.persist_message ~keeper_name:name
     ~turn_ref:(Ids.Turn_ref.make ~trace_id ~absolute_turn:1) ~source:Masc.Keeper_types_support.Direct_user session
     { origin = Llm_provider.Types.Conversation; Agent_core.Types.role=User; content=[Text request]; name=None;tool_call_id=None;metadata=[]};
@@ -1834,7 +1836,10 @@ let test_config_snapshot_exposes_retrievable_recent_work () =
        | _ -> Alcotest.fail "preview artifact is not retrievable" in
      Alcotest.(check bool) "whole request can be inspected" true
        (String_util.contains_substring content request)
-   | Tool_output.Not_marker | Invalid_marker _ -> Alcotest.fail "long preview was not externalized");
+   | Tool_output.Not_marker | Invalid_marker _ ->
+     Alcotest.failf "long preview was not externalized: %d bytes, head %S"
+       (String.length expected)
+       (String.sub expected 0 (Int.min 400 (String.length expected))));
   match Masc.Keeper_recent_work.transmit ~base_path:base ~tools:[] work with
   | Unavailable _ -> ()
   | Absent | Evidence _ | Preview _ -> Alcotest.fail "preview granted a model tool capability"

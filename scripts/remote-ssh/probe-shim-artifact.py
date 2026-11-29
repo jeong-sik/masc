@@ -39,17 +39,42 @@ def source_identity(shim_bytes, source_commit):
     return f"{commit}/{state}"
 
 
-# A private directory for the probe's files, never under /tmp: the candidate's
-# Effect box opens /tmp to every payload, so its shim refuses a config that
-# keeps an env file there, and this probe writes one. The account's home comes
-# first; one that cannot be written to is passed over for the directory the
-# probe runs in.
+# The directory the candidate's Effect box opens to every payload. It is the
+# shim's own constant (effect_shared_tmp in lib/exec_shim/exec_shim.ml).
+SHARED_TMP = "/tmp"
+
+
+def outside_shared_tmp(path):
+    """False when [path] lies under the shared tmp, links followed."""
+    shared = Path(SHARED_TMP).resolve()
+    return not Path(path).resolve().is_relative_to(shared)
+
+
+# A private directory for the probe's files, outside the shared tmp: the
+# candidate's Effect box opens /tmp to every payload, so its shim refuses a
+# config that keeps an env file there, and this probe writes one. The
+# account's home comes first; one that cannot be written to is passed over
+# for the directory the probe runs in. A directory that lies under the shared
+# tmp after all (a home or a working directory kept there, or reached through
+# a link) is refused: there the probe would fail for a reason that is not the
+# shim's.
 def scratch_tree():
-    for parent in filter(None, (os.environ.get("HOME"), os.getcwd())):
+    try:
+        working = os.getcwd()
+    except OSError:
+        working = ""
+    for parent in filter(None, (os.environ.get("HOME"), working)):
         try:
-            return tempfile.TemporaryDirectory(prefix="masc-shim-artifact-", dir=parent)
+            tree = tempfile.TemporaryDirectory(prefix="masc-shim-artifact-", dir=parent)
         except OSError:
             continue
+        if not outside_shared_tmp(tree.name):
+            where = Path(SHARED_TMP).resolve()
+            tree.cleanup()
+            raise SystemExit(
+                f"the probe's files would lie under the shared tmp {where} ({tree.name}); "
+                "run it from a directory outside it, with a home directory outside it")
+        return tree
     raise SystemExit("neither the home directory nor the current directory can hold the probe's files")
 
 
@@ -73,11 +98,8 @@ def main():
     file_description = subprocess.check_output(["file", str(shim)], text=True).strip()
     if "statically linked" not in file_description:
         raise SystemExit("candidate shim is not statically linked")
-    # The tree goes under the account's home when there is one, not /tmp: the
-    # candidate's Effect box opens /tmp to every payload, so its shim refuses
-    # a config that keeps an env file there, and this probe writes one. A home
-    # that cannot be written to is passed over for the directory the probe
-    # runs in.
+    # The tree goes under the account's home when there is one, outside the
+    # shared tmp (scratch_tree says why).
     scratch = scratch_tree()
     with scratch as directory:
         root = Path(directory)

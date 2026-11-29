@@ -576,10 +576,14 @@ let contains needle haystack =
   scan 0
 
 (* A directory outside the shared tmp, under the account's home when there
-   is one and it can be written: the Effect box opens /tmp to every payload,
-   so a config keeps no env file there, and the resolved-path rules name it. *)
+   is one and it can be written, else under the working directory. The Effect
+   box opens /tmp to every payload, so a config keeps no env file there, and
+   the resolved-path rules name it: a tree under /tmp would be refused by
+   those rules for being there, so such a tree is an error and not a test
+   result. *)
 let with_home_root prefix f =
   let make parent = Filename.temp_dir ~temp_dir:parent prefix "" in
+  let remove dir = ignore (Sys.command ("rm -rf " ^ Filename.quote dir)) in
   let root =
     match Sys.getenv_opt "HOME" with
     | Some home when home <> "" && Sys.file_exists home ->
@@ -587,8 +591,21 @@ let with_home_root prefix f =
     | Some _ | None -> make (Unix.getcwd ())
   in
   Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root)))
-    (fun () -> f root)
+    ~finally:(fun () -> remove root)
+    (fun () ->
+       let resolved path = try Unix.realpath path with Unix.Unix_error _ -> path in
+       let tmp = resolved "/tmp" in
+       let under_tmp path =
+         let path = resolved path in
+         path = tmp || String.starts_with ~prefix:(tmp ^ "/") path
+       in
+       if under_tmp root then
+         fail
+           (Printf.sprintf
+              "the test's tree %s is under %s: these tests need a home directory, or a \
+               working directory, outside the shared tmp"
+              root tmp);
+       f root)
 
 (* The jail tree has a subdirectory in it. Two of the tests below write an
    env file into it. *)
@@ -1056,8 +1073,9 @@ let test_a_request_root_under_a_system_read_root_refuses_the_box () =
    declared root, a program or the env file inside a write root, the shared
    tmp or the jail, or a declared root that holds the jail, where the spelled
    check cannot see it; the box is built only after the resolved paths have
-   passed. This is the rule alone, on the
-   filesystem, so it holds on every host. *)
+   passed. Containment is by whole directories: a name that only starts like
+   a root's is not under it. This is the rule alone, on the filesystem, so it
+   holds on every host. *)
 let test_resolved_targets_refuse_what_a_link_hides () =
   let code = Exec_shim.effect_box_error_code ^ ": " in
   with_home_root "exec_shim_resolved" (fun base ->
@@ -1073,20 +1091,32 @@ let test_resolved_targets_refuse_what_a_link_hides () =
          of this tree, the place is the write root or the jail. *)
       Unix.mkdir (Filename.concat base "linked") 0o755;
       Unix.symlink write (Filename.concat base "linked/team");
+      Unix.symlink (Filename.concat jail "keeper-b") (Filename.concat base "linked/inside-jail");
       Unix.symlink jail (Filename.concat base "linked/jail");
       Unix.symlink base (Filename.concat base "linked/above");
       Unix.symlink (Filename.concat write "bin") (Filename.concat tools "bin");
       Unix.symlink (Filename.concat write "shim.env") (Filename.concat tools "shim.env");
+      (* Directories whose names only start like a write root's and like the
+         jail's. *)
+      List.iter (fun dir -> Unix.mkdir dir 0o755) [ base ^ "/team-sdk"; base ^ "/jail-share" ];
       let through_team = Filename.concat base "linked/team" in
+      let inside_jail = Filename.concat base "linked/inside-jail" in
       let through_jail = Filename.concat base "linked/jail" in
       let through_above = Filename.concat base "linked/above" in
       let rule ~read_roots ~write_roots ~payload_path ~env_file () =
-        Exec_shim.check_resolved_targets ~jail ~read_roots ~write_roots ~payload_path ~env_file
+        Exec_shim.check_resolved_targets
+          ~places:(Exec_shim.resolved_places ~jail ~write_roots)
+          ~write_roots ~read_roots ~payload_path ~env_file
       in
       let refused label expected ~read_roots ~write_roots ~payload_path ~env_file () =
         match rule ~read_roots ~write_roots ~payload_path ~env_file () with
         | Error e -> check string label (code ^ expected) e
         | Ok () -> fail (label ^ ": the link was followed")
+      in
+      let accepted label ~read_roots ~write_roots ~payload_path ~env_file =
+        match rule ~read_roots ~write_roots ~payload_path ~env_file () with
+        | Ok () -> ()
+        | Error e -> fail (label ^ ": " ^ e)
       in
       (match
          rule ~read_roots:[ tools ] ~write_roots:[ write ] ~payload_path:[ "/usr/bin" ]
@@ -1094,15 +1124,16 @@ let test_resolved_targets_refuse_what_a_link_hides () =
        with
        | Ok () -> ()
        | Error e -> fail ("spellings outside the write roots, and no link in them: " ^ e));
-      (match
-         rule
-           ~read_roots:[ tools ^ "/no-such-root"; write ^ "/no-such-root" ]
-           ~write_roots:[ write ^ "/no-such-root" ]
-           ~payload_path:[ "/no/such/dir" ]
-           ~env_file:(Some "/no/such/file") ()
-       with
-       | Ok () -> ()
-       | Error e -> fail ("a path that is not on the host takes no part: " ^ e));
+      accepted "a path that is not on the host takes no part"
+        ~read_roots:[ tools ^ "/no-such-root"; write ^ "/no-such-root" ]
+        ~write_roots:[ write ^ "/no-such-root" ]
+        ~payload_path:[ "/no/such/dir" ]
+        ~env_file:(Some "/no/such/file");
+      accepted "a read root whose name only starts like a write root's"
+        ~read_roots:[ base ^ "/team-sdk" ] ~write_roots:[ write ] ~payload_path:[ "/usr/bin" ]
+        ~env_file:None;
+      accepted "a write root whose name only starts like the jail's"
+        ~read_roots:[] ~write_roots:[ base ^ "/jail-share" ] ~payload_path:[] ~env_file:None;
       refused "a program reached through a link into a write root"
         "path entry 1 resolves under a write_roots entry or the shared tmp directory"
         ~read_roots:[ tools ] ~write_roots:[ write ]
@@ -1118,10 +1149,16 @@ let test_resolved_targets_refuse_what_a_link_hides () =
       refused "a read root reached through a link into a write root"
         "read_roots entry 1 resolves under a write_roots entry or the shared tmp directory"
         ~read_roots:[ through_team ] ~write_roots:[ write ] ~payload_path:[ "/usr/bin" ] ~env_file:None ();
-      refused "a read root reached through a link into the jail"
+      refused "a read root reached through a link to another Keeper's root"
+        "read_roots entry 1 resolves inside remote_root"
+        ~read_roots:[ inside_jail ] ~write_roots:[ write ] ~payload_path:[ "/usr/bin" ] ~env_file:None ();
+      refused "a read root reached through a link to the endpoint root itself"
         "read_roots entry 1 resolves inside remote_root"
         ~read_roots:[ through_jail ] ~write_roots:[ write ] ~payload_path:[ "/usr/bin" ] ~env_file:None ();
-      refused "a write root reached through a link into the jail"
+      refused "a write root reached through a link to another Keeper's root"
+        "write_roots entry 1 resolves inside remote_root"
+        ~read_roots:[ tools ] ~write_roots:[ inside_jail ] ~payload_path:[ "/usr/bin" ] ~env_file:None ();
+      refused "a write root reached through a link to the endpoint root itself"
         "write_roots entry 1 resolves inside remote_root"
         ~read_roots:[ tools ] ~write_roots:[ through_jail ] ~payload_path:[ "/usr/bin" ] ~env_file:None ();
       (* The tree that holds the jail holds every Keeper's root. *)
@@ -1139,15 +1176,56 @@ let test_resolved_targets_refuse_what_a_link_hides () =
        with_home_root "exec_shim_resolved_tmp" (fun base ->
            Unix.symlink tmp_dir (Filename.concat base "shared");
            match
-             Exec_shim.check_resolved_targets ~jail:(Filename.concat base "jail")
-               ~read_roots:[ Filename.concat base "shared" ]
-               ~write_roots:[] ~payload_path:[] ~env_file:None
+             Exec_shim.check_resolved_targets
+               ~places:
+                 (Exec_shim.resolved_places ~jail:(Filename.concat base "jail") ~write_roots:[])
+               ~write_roots:[] ~read_roots:[ Filename.concat base "shared" ]
+               ~payload_path:[] ~env_file:None
            with
            | Error e ->
              check string "a read root reached through a link into the shared tmp"
                (code ^ "read_roots entry 1 resolves under a write_roots entry or the shared tmp directory")
                e
            | Ok () -> fail "a read root reached through a link into the shared tmp was accepted"))
+
+(* The program a lookup has found is read again where it really is. The
+   entries of [path] can be clean while a link standing in one of them names
+   a program in a place every Keeper can write, or in another Keeper's root.
+   One Keeper would then hand the next one the program it runs with its own
+   token. *)
+let test_the_program_a_lookup_finds_is_read_where_it_is () =
+  let code = Exec_shim.effect_box_error_code ^ ": " in
+  with_home_root "exec_shim_program" (fun base ->
+      let jail = Filename.concat base "jail" in
+      let write = Filename.concat base "team" in
+      let bin = Filename.concat base "bin" in
+      let neighbour = Filename.concat jail "keeper-b/bin" in
+      List.iter (fun dir -> Unix.mkdir dir 0o755)
+        [ jail; write; bin; Filename.concat jail "keeper-b"; Filename.concat write "bin"; neighbour ];
+      write_endpoint_file (Filename.concat write "bin/planted") "#!/bin/sh\n";
+      write_endpoint_file (Filename.concat neighbour "neighbour") "#!/bin/sh\n";
+      write_endpoint_file (Filename.concat bin "clean") "#!/bin/sh\n";
+      Unix.symlink (Filename.concat write "bin/planted") (Filename.concat bin "to-write-root");
+      Unix.symlink (Filename.concat neighbour "neighbour") (Filename.concat bin "to-neighbour");
+      let places = Exec_shim.resolved_places ~jail ~write_roots:[ write ] in
+      let refused label expected program =
+        match Exec_shim.check_resolved_program ~places program with
+        | Error e -> check string label (code ^ expected) e
+        | Ok () -> fail (label ^ ": the link was followed")
+      in
+      let accepted label program =
+        match Exec_shim.check_resolved_program ~places program with
+        | Ok () -> ()
+        | Error e -> fail (label ^ ": " ^ e)
+      in
+      refused "a program that is a link into a write root"
+        "the program found through path= resolves under a write_roots entry or the shared tmp directory"
+        (Filename.concat bin "to-write-root");
+      refused "a program that is a link into another Keeper's root"
+        "the program found through path= resolves inside remote_root"
+        (Filename.concat bin "to-neighbour");
+      accepted "a program in a clean directory" (Filename.concat bin "clean");
+      accepted "a program that is not on this host" (Filename.concat bin "no-such-program"))
 
 let test_read_env_file () =
   (match Exec_shim.read_env_file None with
@@ -1753,5 +1831,7 @@ let () =
                  test_effect_box_is_built_or_refused
              ; test_case "a request root under a system read root refuses the box" `Quick
                  test_a_request_root_under_a_system_read_root_refuses_the_box
+             ; test_case "the program a lookup finds is read where it is" `Quick
+                 test_the_program_a_lookup_finds_is_read_where_it_is
              ; test_case "the resolved paths are checked again when the request runs" `Quick
                  test_resolved_targets_refuse_what_a_link_hides ] ]

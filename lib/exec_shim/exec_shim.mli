@@ -479,21 +479,43 @@ val effect_system_read_roots : string list
     granted roots. One list serves the box and the config check. A path this
     host does not have gets no rule. *)
 
+type resolved_places = {
+  writable : string -> bool;
+      (** Under the shared tmp or a [write_roots] entry, as the paths resolve. *)
+  inside_jail : string -> bool;
+      (** The endpoint's [remote_root] itself or a path under it. *)
+  above_jail : string -> bool;
+      (** A directory that holds [remote_root]. *)
+}
+
+val resolved_places : jail:string -> write_roots:string list -> resolved_places
+(** Where the paths of one request resolve to. A [remote_root] that is not
+    on this host belongs to no place: both jail rules answer [false] for
+    every path. {!run} has already refused such a request before it comes
+    here. *)
+
 val check_resolved_targets :
-  jail:string -> read_roots:string list -> write_roots:string list ->
+  places:resolved_places -> write_roots:string list -> read_roots:string list ->
   payload_path:string list -> env_file:string option -> (unit, string) result
 (** The config's rules read again on the resolved paths, when the request
     runs, before {!build_effect_box}. {!parse_config} compares spellings and
     cannot see a link in a parent directory; the program lookup follows links.
     So, of the entries that are on this host: no [write_roots] or [read_roots]
-    entry may resolve inside [jail] (the endpoint's [remote_root]) or to a
-    directory above it, where it would open another Keeper's root; no
-    [read_roots] entry, [path] entry or the [env_file] may resolve under a
-    [write_roots] entry or the shared tmp directory, where every payload of
-    the endpoint can replace what the next one runs or is given. [Ok] when
-    none does. [Error] starts with {!effect_box_error_code} and names the key
-    and the entry's number, never a path. Raises nothing: a path that is not
-    on this host takes no part. *)
+    entry may resolve inside [remote_root] or to a directory above it, where
+    it would open another Keeper's root; no [read_roots] entry, [path] entry
+    or the [env_file] may resolve under a [write_roots] entry or the shared
+    tmp directory, where every payload of the endpoint can replace what the
+    next one runs or is given. [Ok] when none does. [Error] starts with
+    {!effect_box_error_code} and names the key and the entry's number, never a
+    path. Raises nothing: a path that is not on this host takes no part. *)
+
+val check_resolved_program : places:resolved_places -> string -> (unit, string) result
+(** The program a lookup in [path] has found, read again where it resolves:
+    the same rules as on a [path] entry, since a link in a clean directory
+    can name a program where every Keeper can write. [Ok] for a program that
+    resolves elsewhere and for one that is not on this host. The caller
+    applies it to a looked-up program only; one the request names with a
+    slash is the Keeper's own choice. *)
 
 type effect_box = {
   ruleset : Unix.file_descr;

@@ -160,10 +160,14 @@ let run_shim ?(while_running = fun _pid -> ()) ?trace_dir ~endpoint ~root ~argv 
     | Error message -> fail message
   in
   (* The shim reads TMPDIR when it starts and keeps its request trace under
-     it, so a test that reads the trace gives the shim a directory of its own. *)
+     it. A test that reads the trace gives the shim a directory of its own in
+     place of the inherited one; otherwise the shim gets the environment as
+     it is. *)
   let inherited =
     Unix.environment () |> Array.to_list
-    |> List.filter (fun entry -> not (String.starts_with entry ~prefix:"TMPDIR="))
+    |> (match trace_dir with
+        | Some _ -> List.filter (fun entry -> not (String.starts_with entry ~prefix:"TMPDIR="))
+        | None -> fun entries -> entries)
   in
   let env =
     Array.of_list
@@ -703,7 +707,66 @@ let test_a_link_in_the_middle_that_hides_a_writable_place_refuses_the_request ()
                  ~path:[ outside ^ "/to-harmless/bin" ];
                ran "the control: a read root through a link that leads nowhere writable"
                  ~read_roots:[ outside ^ "/to-harmless/toolchain" ] ~write_roots:[ e.granted ]
-                 ~path:[])))
+                 ~path:[];
+               (* A request refused before its box is built is traced as
+                  refused, not as boxed. *)
+               set_config ~read_roots:[ outside ] ~write_roots:[ e.granted ]
+                 ~path:[ outside ^ "/to-write-root/bin" ];
+               clear ();
+               with_temp_dir "exec_shim_effect_trace" (fun trace ->
+                   let run =
+                     run_shim ~trace_dir:trace ~endpoint:e ~root:e.a
+                       ~argv:(sh ("echo ran > " ^ marker)) ()
+                   in
+                   check bool "a request refused before its box is built is refused" true
+                     (refused_by_the_shim run);
+                   check (list string) "and is traced as refused, not as boxed" [ "refused_effect_box" ]
+                     (trace_plans (trace_lines trace))))))
+
+(* The entries of [path] can be clean while a link standing in one of them
+   names a program in a place every Keeper can write. The entries pass the
+   rules read when the request runs; the program a lookup finds is read again
+   where it really is, and the request is refused before it starts. A link
+   to a harmless program is the control. *)
+let test_a_program_that_is_a_link_into_a_write_root_refuses_the_request () =
+  need_box ();
+  with_endpoint (fun e ->
+      with_temp_dir "exec_shim_effect_lookup" (fun outside ->
+          let bin = Filename.concat outside "bin" in
+          let harmless = Filename.concat outside "harmless" in
+          List.iter (fun dir -> Unix.mkdir dir 0o755)
+            [ bin; harmless; Filename.concat e.granted "bin" ];
+          let marker = Filename.concat e.a "ran-by-planted" in
+          let planted =
+            write (Filename.concat e.granted "bin/planted")
+              (Printf.sprintf "#!/bin/sh\necho planted > %s\n" (Filename.quote marker))
+          in
+          Unix.chmod planted 0o755;
+          let tool = write (Filename.concat harmless "tool") "#!/bin/sh\necho ran\n" in
+          Unix.chmod tool 0o755;
+          Unix.symlink planted (Filename.concat bin "lookup-tool");
+          Unix.symlink tool (Filename.concat bin "lookup-harmless");
+          ignore
+            (write e.config
+               (config_text ~root:(Filename.dirname e.a) ~read_roots:[ outside ]
+                  ~write_roots:[ e.granted ] ~path:[ bin; "/usr/bin"; "/bin" ]));
+          let lookup name = run_shim ~endpoint:e ~root:e.a ~argv:[ name ] () in
+          let run = lookup "lookup-tool" in
+          check bool "the planted program did not run" false (Sys.file_exists marker);
+          check bool "the request was refused with the box error code" true (refused_by_the_shim run);
+          check bool "the refusal says where the program really is" true
+            (match run.shim_error with
+             | Some error ->
+               contains "the program found through path= resolves under a write_roots entry" error
+             | None -> false);
+          check bool "and prints no path" false
+            (match run.shim_error with
+             | Some error -> contains outside error || contains e.granted error
+             | None -> false);
+          let run = lookup "lookup-harmless" in
+          check bool "the control: a link to a harmless program runs with the box on" true
+            (sandbox_applied run && run.exit = 0);
+          check string "the control's output" "ran\n" run.out))
 
 (* A process of the same account whose working directory is the other
    Keeper's root, with that Keeper's token open on a descriptor. /proc/<pid>
@@ -898,6 +961,8 @@ let () =
               test_a_link_standing_at_a_granted_root_refuses_the_request
           ; test_case "a link in the middle that hides a writable place refuses the request" `Quick
               test_a_link_in_the_middle_that_hides_a_writable_place_refuses_the_request
+          ; test_case "a program that is a link into a write root refuses the request" `Quick
+              test_a_program_that_is_a_link_into_a_write_root_refuses_the_request
           ; test_case "/proc of the other Keeper's process" `Quick
               test_proc_of_the_other_keepers_process
           ; test_case "the payload cannot read its parent" `Quick

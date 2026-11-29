@@ -228,8 +228,13 @@ let is_executable_file path =
   | { Unix.st_kind = Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } -> false
   | exception Unix.Unix_error _ -> false
 
+(* Whether the program is looked up in [path], as against named by the
+   request with a slash in it. A looked-up program is one every Keeper of
+   the endpoint runs, so where it really is is read again when it is found. *)
+let program_is_looked_up name = not (String.contains name '/')
+
 let resolve_program ~payload_path ~is_executable name =
-  if String.contains name '/'
+  if not (program_is_looked_up name)
   then Some name
   else
     List.find_map
@@ -828,7 +833,9 @@ let rec remove_tree path =
 
 (* Diagnostic trace: one line per request in a per-uid 0700 directory on tmpfs,
    so the mode a request was framed with and the plan it actually got are
-   readable without exposing a world-writable /tmp race or FIFO hang. *)
+   readable without exposing a world-writable /tmp race or FIFO hang. A
+   request whose Effect box left write roots out has a second line that says
+   which. *)
 let request_trace_byte_cap = 4 * 1024 * 1024
 
 let request_trace_path () =
@@ -888,7 +895,9 @@ let trace_request ~mode ~plan argv =
                   (int_of_float (Unix.time ()))
                   (string_of_int Exec_ssh_protocol.protocol_version ^ Shim_build_id.suffix)
                   (Exec_ssh_protocol.mode_to_string mode) plan
-                  (match argv with arg0 :: _ -> arg0 | [] -> "-")
+                  (* The request's text, escaped: an argument is not
+                     checked, and a newline in it would write a line here. *)
+                  (String.escaped (match argv with arg0 :: _ -> arg0 | [] -> "-"))
               in
               ignore (Unix.write_substring fd line 0 (String.length line))
             end)
@@ -966,22 +975,24 @@ let system_read_root_of path =
 let resolved_opt path =
   try Some (Unix.realpath path) with Unix.Unix_error _ -> None
 
-(* The config's rules read again on the resolved paths, when the request
-   runs. {!parse_config} compares spellings and cannot see a link in a parent
-   directory: a read root, a [path] entry or the env file spelled outside
-   the write roots and the shared tmp can resolve into one, and the program
-   lookup follows links. So a declared root may not resolve inside the jail or
-   to a directory above it, where it would open another Keeper's root to this
-   one; a read root, a [path] entry and the env file may not resolve under a
-   write root or the shared tmp. A path that is not on this host is left to
-   the steps that grant or use it. An error names the key and the entry's
-   number, never a path, and starts with {!effect_box_error_code}. *)
-let check_resolved_targets ~jail ~read_roots ~write_roots ~payload_path ~env_file =
-  let open Result.Syntax in
-  let failure fmt = Printf.ksprintf (fun m -> Error (effect_box_error_code ^ ": " ^ m)) fmt in
+(* The places of one request, read on the resolved paths: where every payload
+   of the endpoint can write, and the endpoint root. {!parse_config} compares
+   spellings and cannot see a link in a parent directory, and the program
+   lookup follows links. So the same rules are read again here, when the
+   request runs. A path that is not on this host belongs to none of the
+   places. *)
+type resolved_places = {
+  writable : string -> bool;
+      (** Under the shared tmp or a [write_roots] entry. *)
+  inside_jail : string -> bool;
+      (** [remote_root] itself or a path under it. *)
+  above_jail : string -> bool;
+      (** A directory that holds [remote_root]. *)
+}
+
+let resolved_places ~jail ~write_roots =
   let resolved_write_roots = List.filter_map resolved_opt write_roots in
   let resolved_jail = resolved_opt jail in
-  (* The places every payload of the endpoint can write. *)
   let writable path =
     beneath_any (Option.to_list (resolved_opt effect_shared_tmp) @ resolved_write_roots) path
   in
@@ -995,6 +1006,18 @@ let check_resolved_targets ~jail ~read_roots ~write_roots ~payload_path ~env_fil
     | Some jail -> is_beneath ~ancestor:path ~path:jail
     | None -> false
   in
+  { writable; inside_jail; above_jail }
+
+let effect_failure fmt = Printf.ksprintf (fun m -> Error (effect_box_error_code ^ ": " ^ m)) fmt
+
+(* The config's rules on the resolved places, before the box is built. A
+   granted root may not resolve inside the endpoint root or to a directory
+   above it, where it would open every Keeper's root to this one; a read
+   root, a [path] entry and the env file may not resolve where every payload
+   can write, since one could replace what the next one runs or is given. An
+   error names the key and the entry's number, never a path. *)
+let check_resolved_targets ~places ~write_roots ~read_roots ~payload_path ~env_file =
+  let open Result.Syntax in
   (* The number, from one, of the first entry that is on this host and
      resolves to a place [belongs]. *)
   let first_in entries belongs =
@@ -1006,45 +1029,69 @@ let check_resolved_targets ~jail ~read_roots ~write_roots ~payload_path ~env_fil
       entries
   in
   let* () =
-    match first_in write_roots inside_jail with
-    | Some entry -> failure "write_roots entry %d resolves inside remote_root" entry
+    match first_in write_roots places.inside_jail with
+    | Some entry -> effect_failure "write_roots entry %d resolves inside remote_root" entry
     | None -> Ok ()
   in
   let* () =
-    match first_in write_roots above_jail with
-    | Some entry -> failure "write_roots entry %d resolves to remote_root or to a directory above it" entry
-    | None -> Ok ()
-  in
-  let* () =
-    match first_in read_roots writable with
+    match first_in write_roots places.above_jail with
     | Some entry ->
-      failure "read_roots entry %d resolves under a write_roots entry or the shared tmp directory"
+      effect_failure "write_roots entry %d resolves to remote_root or to a directory above it" entry
+    | None -> Ok ()
+  in
+  let* () =
+    match first_in read_roots places.writable with
+    | Some entry ->
+      effect_failure "read_roots entry %d resolves under a write_roots entry or the shared tmp directory"
         entry
     | None -> Ok ()
   in
   let* () =
-    match first_in read_roots inside_jail with
-    | Some entry -> failure "read_roots entry %d resolves inside remote_root" entry
+    match first_in read_roots places.inside_jail with
+    | Some entry -> effect_failure "read_roots entry %d resolves inside remote_root" entry
     | None -> Ok ()
   in
   let* () =
-    match first_in read_roots above_jail with
-    | Some entry -> failure "read_roots entry %d resolves to remote_root or to a directory above it" entry
-    | None -> Ok ()
-  in
-  let* () =
-    match first_in payload_path writable with
+    match first_in read_roots places.above_jail with
     | Some entry ->
-      failure "path entry %d resolves under a write_roots entry or the shared tmp directory" entry
+      effect_failure "read_roots entry %d resolves to remote_root or to a directory above it" entry
+    | None -> Ok ()
+  in
+  let* () =
+    match first_in payload_path places.writable with
+    | Some entry ->
+      effect_failure "path entry %d resolves under a write_roots entry or the shared tmp directory"
+        entry
     | None -> Ok ()
   in
   match env_file with
   | None -> Ok ()
   | Some file ->
     (match resolved_opt file with
-     | Some resolved when writable resolved ->
-       failure "env_file resolves under a write_roots entry or the shared tmp directory"
+     | Some resolved when places.writable resolved ->
+       effect_failure "env_file resolves under a write_roots entry or the shared tmp directory"
      | Some _ | None -> Ok ())
+
+(* The program a lookup has just found, read again where it really is. The
+   entries of [path] were read a moment ago; this is the file itself. A link
+   standing in a clean directory can name a program in a place every Keeper
+   can write, and so can a directory that was not there when the entries were
+   read and is now: either way one Keeper would hand the next one the program
+   it runs with its own token. The moment between this read and the exec is
+   the one a Keeper that can write a directory along the program's path
+   could still use; a correct config has no such directory (RFC, section 5).
+   A program the request names with a slash is the Keeper's own choice, under
+   its own box, and is not read here. *)
+let check_resolved_program ~places program =
+  match resolved_opt program with
+  | None -> Ok ()
+  | Some resolved when places.writable resolved ->
+    effect_failure "the program found through path= resolves under a write_roots entry or the shared tmp directory"
+  | Some resolved when places.inside_jail resolved ->
+    effect_failure "the program found through path= resolves inside remote_root"
+  | Some resolved when places.above_jail resolved ->
+    effect_failure "the program found through path= resolves to remote_root or to a directory above it"
+  | Some _ -> Ok ()
 
 (* Builds the Effect box, for the caller to put on and close. A system path this host does not
    have gets no rule: there is nothing to open. Every other failure is
@@ -1069,7 +1116,7 @@ type effect_box = {
 }
 
 let build_effect_box ~request_root ~read_roots ~write_roots =
-  let failure fmt = Printf.ksprintf (fun m -> Error (effect_box_error_code ^ ": " ^ m)) fmt in
+  let failure = effect_failure in
   let because call code = Printf.sprintf "%s(%s)" (Unix.error_message code) call in
   let cannot_grant what call code =
     failure "%s cannot be granted: %s" what (because call code)
@@ -1915,12 +1962,16 @@ let run () =
                , (fun () -> remove_tree scratch) )
              in
              let request_root = req.Exec_ssh_protocol.remote_root in
-             let env, before_exec, cleanup =
-               match
-                 plan_for_mode ~supported:(observe_supported ())
-                   ~effect_supported:(effect_box_supported ())
-                   req.Exec_ssh_protocol.mode
-               with
+             let plan =
+               plan_for_mode ~supported:(observe_supported ())
+                 ~effect_supported:(effect_box_supported ())
+                 req.Exec_ssh_protocol.mode
+             in
+             (* The fourth is the numbers of the [write_roots] entries the box
+                could not grant, for the request trace once the request is
+                whole. *)
+             let env, before_exec, cleanup, absent_write_roots =
+               match plan with
                | Refuse_observe_unsupported ->
                  trace_request
                    ~mode:req.Exec_ssh_protocol.mode
@@ -1943,40 +1994,42 @@ let run () =
                        the request asked for %s"
                       effect_box_unsupported_code (effect_support_abi ())
                       (Exec_ssh_protocol.mode_to_string req.Exec_ssh_protocol.mode))
-               | Run_boxed Observe_box -> boxed ~deny_fs:true
-               | Run_boxed Guest_local_box -> boxed ~deny_fs:false
+               | Run_boxed Observe_box ->
+                 let env, before_exec, cleanup = boxed ~deny_fs:true in
+                 (env, before_exec, cleanup, [])
+               | Run_boxed Guest_local_box ->
+                 let env, before_exec, cleanup = boxed ~deny_fs:false in
+                 (env, before_exec, cleanup, [])
                | Run_boxed Effect_box ->
-                 trace_request ~mode:req.Exec_ssh_protocol.mode ~plan:"effect_boxed" argv;
+                 let refused message =
+                   trace_request
+                     ~mode:req.Exec_ssh_protocol.mode
+                     ~plan:"refused_effect_box" argv;
+                   shim_fail message
+                 in
+                 let places =
+                   resolved_places ~jail:config.remote_root ~write_roots:config.write_roots
+                 in
                  (match
-                    check_resolved_targets ~jail:config.remote_root ~read_roots:config.read_roots
-                      ~write_roots:config.write_roots ~payload_path:config.payload_path
+                    check_resolved_targets ~places ~write_roots:config.write_roots
+                      ~read_roots:config.read_roots ~payload_path:config.payload_path
                       ~env_file:config.env_file
                   with
                   | Ok () -> ()
-                  | Error message -> shim_fail message);
+                  | Error message -> refused message);
                  let box =
                    match
                      build_effect_box ~request_root ~read_roots:config.read_roots
                        ~write_roots:config.write_roots
                    with
                    | Ok box -> box
-                   | Error message -> shim_fail message
+                   | Error message -> refused message
                  in
-                 (match box.absent_write_roots with
-                  | [] -> ()
-                  | entries ->
-                    (* The box is smaller than the config says. The line is
-                       its own plan, so a count of [effect_boxed] lines stays
-                       a count of requests. *)
-                    trace_request
-                      ~mode:req.Exec_ssh_protocol.mode
-                      ~plan:
-                        (Printf.sprintf "effect_boxed_without_write_roots=%s"
-                           (String.concat "," (List.map string_of_int entries)))
-                      argv);
                  ( effect_env ~root:request_root ?tmpdir:(effect_tmp_directory request_root) env
                  , (fun () -> restrict_self_fd box.ruleset)
-                 , (fun () -> try Unix.close box.ruleset with Unix.Unix_error _ -> ()) ) in
+                 , (fun () -> try Unix.close box.ruleset with Unix.Unix_error _ -> ())
+                 , box.absent_write_roots )
+             in
              let (pid, stdin_w, stdout_r, stderr_r, boundary_r, listener_fd) =
                (* A socketpair has two ends; [spawn] uses one in the child
                   (to hand the listener fd over) and the other in the
@@ -2003,6 +2056,43 @@ let run () =
                  resolve_program ~payload_path:config.payload_path
                    ~is_executable:is_executable_file (List.hd argv)
                in
+               (* The request is traced once its box is whole: the entries
+                  read, the box built and the found program read. A refusal
+                  on the way is traced as one. *)
+               (match plan, program, argv with
+                | Run_boxed Effect_box, Some program, name :: _
+                  when program_is_looked_up name ->
+                  (match
+                     check_resolved_program
+                       ~places:
+                         (resolved_places ~jail:config.remote_root
+                            ~write_roots:config.write_roots)
+                       program
+                   with
+                   | Ok () -> ()
+                   | Error message ->
+                     trace_request
+                       ~mode:req.Exec_ssh_protocol.mode
+                       ~plan:"refused_effect_box" argv;
+                     cleanup ();
+                     shim_fail message)
+                | _ -> ());
+               (match plan with
+                | Run_boxed Effect_box ->
+                  trace_request ~mode:req.Exec_ssh_protocol.mode ~plan:"effect_boxed" argv;
+                  (* The box is smaller than the config says. The line is its
+                     own plan, so a count of [effect_boxed] lines stays a
+                     count of requests. *)
+                  (match absent_write_roots with
+                   | [] -> ()
+                   | entries ->
+                     trace_request
+                       ~mode:req.Exec_ssh_protocol.mode
+                       ~plan:
+                         (Printf.sprintf "effect_boxed_without_write_roots=%s"
+                            (String.concat "," (List.map string_of_int entries)))
+                       argv)
+                | _ -> ());
                try spawn ~before_exec ?observe_sock ~program ~argv ~env ~cwd () with
                (* In the parent, spawn runs Unix.pipe, Unix.fork and fd closes;
                   before_exec is invoked in the child after the fork. Catch

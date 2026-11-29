@@ -141,7 +141,7 @@ base_url = "https://api.x.ai/v1"
 request_path = "/images/generations"
 auth = "api-key"
 capabilities_base = "openai_chat_extended"
-default_model = "<§9 결정 1>"
+default_model = "grok-imagine-image-2.0"
 
 [[models]]
 model_id = "grok-imagine-image-2.0"
@@ -195,6 +195,7 @@ image_output = "zai_images_v4"
 1. **`api.x.ai` 갈래를 하나 더 쓴다.** 가장 작다. 저장소 규칙의 문자열 분류기 보강이라 거절했다. 코드와 카탈로그의 어긋남도 그대로다.
 2. **이미지 모델을 runtime binding 으로 직접 건다.** 문자열은 늘지 않지만 binding 마다 지어낸 context window 가 필요하다(§1.2 창 검사). 이미지 task 모델을 창 검사에서 빼는 일은 따로 다룰 수 있다. 이 RFC 범위 밖이다.
 3. **runtime.toml provider 마다 이미지 endpoint 를 운영자가 적는다.** 자동 유도가 사라져서, 지금 sibling 을 쓰는 운영자가 설정을 더 해야 한다. 카탈로그 유도 위에 덮어쓰기로 나중에 더할 수 있다.
+4. **구독으로 로그인한 Grok Build 를 ACP host 로 붙인다.** Grok Build(`grok`)는 `grok agent stdio` 로 ACP 에이전트가 되고, `/imagine`·`/imagine-video` 가 있다(docs.x.ai `build/cli/reference`, `build/modes-and-commands`, 2026-11-30 읽음). 구독 계정으로 로그인하면 Grok 과 Cursor 가 함께 쓰는 주간 사용량에서 빠지고, 장당 API 요금이 없다(`x-subscription/usage-limits`). 이 RFC 를 대신하지 않는다. API 키 경로와 별개인 runtime 이고, 새 ACP driver 가 필요하다. 그 결과 이미지가 ACP 로 어떻게 오는지는 아직 재지 않았다. 따로 다룬다.
 
 ## 7. 검증
 
@@ -213,6 +214,6 @@ Native stack 둘.
 
 ## 9. 운영자 결정
 
-- 결정 1. xAI 기본 이미지 모델: `grok-imagine-image-2.0`(장당 $0.04, 문서 권장, `quality` 지원) 또는 `grok-imagine-image`(장당 $0.02).
+- 결정 1(2026-11-30 정함). xAI 기본 이미지 모델은 `grok-imagine-image-2.0` 이다. 장당 $0.04 이고, 문서가 권하며, `quality` 를 받는다. `grok-imagine-image`(장당 $0.02)는 카탈로그 행으로만 둔다.
 - 결정 2. OpenAI sibling 을 카탈로그 기본값 `gpt-image-2` 로 옮길지, 카탈로그 기본값을 `gpt-image-1` 로 되돌릴지.
 - 결정 3. `Gemini`·`Glm` 의 `Provider_kind` 갈래(모델 id 리터럴 셋)도 이 stack 에서 카탈로그로 옮길지, 다음 RFC 로 미룰지.

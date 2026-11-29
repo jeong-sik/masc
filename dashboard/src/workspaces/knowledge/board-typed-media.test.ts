@@ -319,16 +319,32 @@ describe('Board stored audio waveform', () => {
     // jsdom's media element reports no duration until metadata arrives.
     expect(wave.getAttribute('role')).toBe('img')
     expect(wave.hasAttribute('tabindex')).toBe(false)
+    expect(wave.className).toContain('is-inert')
+    expect(wave.hasAttribute('aria-valuemin')).toBe(false)
+    expect(wave.hasAttribute('aria-valuemax')).toBe(false)
+    expect(wave.hasAttribute('aria-valuenow')).toBe(false)
+    expect(wave.hasAttribute('aria-valuetext')).toBe(false)
 
     const audio = view.container.querySelector('audio') as HTMLMediaElement
     stubAudioClock(audio, 12)
     await waitFor(() => expect(wave.getAttribute('role')).toBe('slider'))
     expect(wave.getAttribute('tabindex')).toBe('0')
 
-    // A recording blob whose duration never arrives goes back to a picture.
-    stubAudioClock(audio, Number.NaN)
+    // A recording blob whose duration never arrives goes back to a picture,
+    // and none of the seek interface stays behind.
+    const deadClock = stubAudioClock(audio, Number.NaN)
     await waitFor(() => expect(wave.getAttribute('role')).toBe('img'))
     expect(wave.hasAttribute('tabindex')).toBe(false)
+    expect(wave.className).toContain('is-inert')
+    expect(wave.hasAttribute('aria-valuemin')).toBe(false)
+    expect(wave.hasAttribute('aria-valuemax')).toBe(false)
+    expect(wave.hasAttribute('aria-valuenow')).toBe(false)
+    expect(wave.hasAttribute('aria-valuetext')).toBe(false)
+    // Preact itself removes the listener once the prop turns undefined, and
+    // the handlers still guard on `duration > 0`; either way keys must not
+    // move a picture.
+    fireEvent.keyDown(wave, { key: 'ArrowRight' })
+    expect(deadClock.currentTime).toBe(0)
   })
 
   it('keeps the plain player for audio longer than the waveform length budget', async () => {

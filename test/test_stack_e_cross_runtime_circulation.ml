@@ -1214,7 +1214,12 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
          (Lifecycle.Memory_growth_molt_requested { current_bytes = 950; threshold_bytes = 200 }))
   in
   check bool "Stopped state latched Synthesis_cycle_completed with precedence over growth molt" true
-    (m3.pending_molt = Some Lifecycle.Synthesis_cycle_completed);
+    (Masc.Pending_molt_lattice.primary m3.pending_molt = Some Lifecycle.Synthesis_cycle_completed);
+  check bool "Stopped state kept the largest growth request beside the synthesis" true
+    (Masc.Pending_molt_lattice.triggers m3.pending_molt
+     = [ Lifecycle.Synthesis_cycle_completed
+       ; Lifecycle.Memory_growth_molt_requested { current_bytes = 950; threshold_bytes = 200 }
+       ]);
   let resumed, ans =
     Masc.Librarian_machine.resume
       place
@@ -1223,7 +1228,7 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
       ~at:20.0
   in
   check bool "resume returns Done" true (ans = Masc.Librarian_machine.Done);
-  check bool "pending_molt cleared once dispatched on resume" true (Option.is_none resumed.pending_molt);
+  check bool "pending_molt cleared once dispatched on resume" true (Masc.Pending_molt_lattice.is_bottom resumed.pending_molt);
   match resumed.state with
   | Masc.Librarian_machine.Asking
       { asking = { asked = Masc.Librarian_machine.Room { molt_trigger = Some Lifecycle.Synthesis_cycle_completed; _ }; _ }; _ } ->

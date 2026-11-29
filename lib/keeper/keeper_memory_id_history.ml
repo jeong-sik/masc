@@ -34,17 +34,38 @@ let count_removal ~at acc (removal : Librarian_effects.removal) =
 
 let is_id ~memory_id fact = String.equal (Types.memory_id fact) memory_id
 
+(* The counters compaction kept cover every commit through their
+   [through_seq]. They replace the [Left] rows, which they already include,
+   and stay exact while they reach the folded boundary: a writer that folded
+   further without keeping them leaves them behind it. *)
+let of_counts ~memory_id ~unreadable ~(folded : Librarian_archive.folded option)
+    (counts : Memory_id_clset.t) =
+  let c = Memory_id_clset.find counts memory_id in
+  let folded_through = Option.fold ~none:0 ~some:(fun (f : Librarian_archive.folded) -> f.through_seq) folded in
+  { inserted = c.inserted
+  ; retracted = c.retracted
+  ; removed_otherwise = c.removed_otherwise
+  ; last_retracted_at = c.last_retracted_at
+  ; unreadable
+  ; folded = counts.lower_bound || counts.through_seq < folded_through
+  }
+;;
+
 let of_history ~memory_id (history : Librarian_archive.history) =
-  (* A sidecar [Left] row reads as [unsequenced] with [folded = None], but the
-     detail rows behind it are gone all the same. *)
-  let folded = Option.is_some history.folded || history.unsequenced <> [] in
-  let initial = empty ~unreadable:history.unreadable ~folded in
   let after_unsequenced =
-    List.fold_left
-      (fun acc (left : Librarian_archive.left) ->
-         if is_id ~memory_id left.fact then count_removal ~at:left.at acc left.removal else acc)
-      initial
-      history.unsequenced
+    match history.id_counts with
+    | Some counts ->
+      of_counts ~memory_id ~unreadable:history.unreadable ~folded:history.folded counts
+    | None ->
+      (* A sidecar [Left] row reads as [unsequenced] with [folded = None], but
+         the detail rows behind it are gone all the same. *)
+      let folded = Option.is_some history.folded || history.unsequenced <> [] in
+      let initial = empty ~unreadable:history.unreadable ~folded in
+      List.fold_left
+        (fun acc (left : Librarian_archive.left) ->
+           if is_id ~memory_id left.fact then count_removal ~at:left.at acc left.removal else acc)
+        initial
+        history.unsequenced
   in
   List.fold_left
     (fun acc (change : Librarian_memory_change.t) ->

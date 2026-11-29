@@ -144,7 +144,7 @@ let cold_row ~end_offset raw =
        && c.detail_rows <= bytes - c.unreadable_rows - c.unsequenced_rows
        && c.conflicting_sequences <= (bytes - c.unreadable_rows - c.unsequenced_rows - c.detail_rows) / 2
     then row else Archive.Invalid
-  | (Left _ | Detail _ | Folded _ | Opaque _ | Invalid) as row -> row
+  | (Left _ | Detail _ | Folded _ | Id_counts _ | Opaque _ | Invalid) as row -> row
 
 type observed_change =
   { fingerprint : string; change : Change.t; in_live : bool; in_archive : bool }
@@ -175,7 +175,7 @@ let read ~range ~max_bytes path =
       List.iter (fun (_, removal) -> need removal) c.removed
     | Folded boundary -> folded := Some boundary
     | Coverage c -> coverage := Some (index, c); folded := c.folded_detail
-    | Left _ | Detail _ | Invalid | Opaque _ -> ());
+    | Left _ | Detail _ | Id_counts _ | Invalid | Opaque _ -> ());
   let wanted f = Ids.mem (Types.memory_id f) !needed in
   let versions = ref Sequences.empty and old = ref [] in
   let archive_details = ref Seq_set.empty and archive_conflicts = ref Seq_set.empty in
@@ -192,7 +192,7 @@ let read ~range ~max_bytes path =
   each (fun origin index at raw row ->
     let head = match origin with `Live -> live_head | `Cold -> cold_head in
     match row with
-    | Archive.Folded _ | Coverage _ -> ()
+    | Archive.Folded _ | Coverage _ | Id_counts _ -> ()
     | Opaque damage -> (match origin, !coverage with
         | `Cold, Some (footer, _) when index < footer ->
           Hashtbl.replace archived_damage damage.encoded damage

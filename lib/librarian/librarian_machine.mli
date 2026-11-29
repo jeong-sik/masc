@@ -165,25 +165,28 @@ type t =
       it said is about the Memory before that read. *)
   ; read_alone : bool
   (** The last committed read was of an item alone, without Memory (W3). *)
-  ; pending_molt : Librarian_lifecycle.molt_trigger option
-  (** A structural molt request latched while an ask was in flight (or while
-      no lane was declared), dispatched as soon as the active ask settles
-      without ever spinning from [ended_molt] itself. *)
+  ; pending_molt : Pending_molt_lattice.t
+  (** Molt requests latched while an ask was in flight (or while no lane was
+      declared, or while the store was stopped), joined so that no reason
+      overwrites another. One molt ask labelled by
+      {!Pending_molt_lattice.primary} discharges them all as soon as the
+      active ask settles, without ever spinning from [ended_molt] itself. *)
   ; pending_molt_categories :
       (Librarian_lifecycle.molt_trigger option * Keeper_memory_os_types.category list) option
   (** Remaining per-category chunks to molt/consolidate after a full-memory
       room/molt ask hit [Fits_none] across all declared slots. *)
   }
 
-(** Structural molt trigger precedence latch: unconditional triggers
-    ([Compaction_epoch_advanced _], [Synthesis_cycle_completed]) are never
-    overwritten by a conditional [Memory_growth_molt_requested _]. Shared by
-    both the machine state latch and the writer's coalescing 1-slot molt
+(** [Pending_molt_lattice.latch]: the join of the held requests with one
+    more. Unconditional triggers ([Compaction_epoch_advanced _],
+    [Synthesis_cycle_completed]) are never overwritten by a conditional
+    [Memory_growth_molt_requested _], and two structural triggers are both
+    kept. Shared by the machine state latch and the writer's coalescing molt
     mailbox. *)
 val latch_pending_molt
-  :  Librarian_lifecycle.molt_trigger option
+  :  Pending_molt_lattice.t
   -> Librarian_lifecycle.molt_trigger
-  -> Librarian_lifecycle.molt_trigger option
+  -> Pending_molt_lattice.t
 
 (** A token for one slot's outcome, as the Keeper's log and the operator's
     row name it. *)
@@ -240,6 +243,9 @@ type event =
       advanced, triggering proactive declarative molting and cross-category
       synthesis when the store is open and idle/resting. *)
   | Molt_requested of Librarian_lifecycle.molt_trigger
+  | Molts_requested of Pending_molt_lattice.t
+      (** Every request the writer's mailbox coalesced since its last wake,
+          delivered as one event so one molt ask discharges them all. *)
   (** Non-blocking structural molt request (e.g., Memory OS growth crossing
       the soft consolidation threshold or completed synthesis cycle). *)
 

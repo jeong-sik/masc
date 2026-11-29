@@ -84,7 +84,7 @@ let declared ?(prompt = "memory prompt") () : Machine.declared =
 ;;
 
 let machine ?(lane = Some (declared ())) ?last_read ?last_room ?(read_alone = false)
-    ?(pending_molt = None) state
+    ?(pending_molt = Masc.Pending_molt_lattice.bottom) state
   : Machine.t
   =
   { state

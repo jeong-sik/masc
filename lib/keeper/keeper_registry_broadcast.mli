@@ -10,9 +10,9 @@
     {!Eio.Cancel.Cancelled} propagates. *)
 val install_before_composite_changed : (base_path:string -> name:string -> unit) -> unit
 
-(** Broadcast a signal-only [keeper_composite_changed] SSE event to observers
-    and presence sessions belonging to [base_path]. External subscribers must
-    carry the same runtime authority to receive the observer event.
+(** Broadcast a signal-only [keeper_composite_changed] SSE event to observer
+    and presence sessions and to external subscribers. [base_path] names the
+    workspace whose cached composite is dropped first.
 
     The payload is intentionally minimal: keeper [name] + wall-clock
     [ts_unix]. It is *not* the authoritative composite snapshot.

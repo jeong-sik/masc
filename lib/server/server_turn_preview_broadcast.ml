@@ -31,8 +31,7 @@ let announce ~base_path ~keeper_name =
   match
     observation ~base_path ~keeper_name
     |> Option.iter (fun observation ->
-      let authority = Sse.runtime_authority_exn ~base_path in
-      Sse.broadcast_to (Sse.Runtime_observers authority)
+      Sse.broadcast_to Sse.Observers
         (`Assoc
            [ "type", `String Keeper_turn_preview_signal.changed_event
            ; "name", `String keeper_name

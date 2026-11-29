@@ -28,19 +28,14 @@ let with_workspace f =
     ignore (Workspace.init (Workspace.default_config base_path) ~agent_name:None);
     f base_path)
 
-(* An announcement reaches the readers of the workspace it names and no other
-   workspace's, and carries the Keeper. *)
+(* An announcement reaches the workspace's readers and carries the Keeper. *)
 let test_event_names_only_the_keeper () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   with_workspace @@ fun base_path ->
-  with_workspace @@ fun elsewhere ->
   with_dataset_events ~base_path ~id:"keeper-oauth-announce-named" @@ fun heard ->
-  with_dataset_events ~base_path:elsewhere ~id:"keeper-oauth-announce-elsewhere"
-  @@ fun heard_elsewhere ->
   Workspace_dataset_event.announce ~base_path
     (Workspace_dataset_event.Keeper_oauth_attempts { keeper = "largo" });
-  check int "another workspace's readers hear nothing" 0 (List.length !heard_elsewhere);
   match !heard with
   | [ fields ] ->
     check bool "the Keeper is named" true

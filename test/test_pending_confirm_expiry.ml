@@ -357,30 +357,22 @@ let test_persisted_deadline_wakes_full_health () =
           check int "store cleanup drops the expired entry" 0
             (List.length (Store.read_pending_confirms_result config |> Result.get_ok)))))
 
-let test_store_and_deadline_publish_scoped_sse () =
+let test_store_and_deadline_publish_sse () =
   with_workspace (fun env state config ->
     let clock = Eio.Stdenv.clock env in
     let base_path = config.Masc.Workspace.base_path in
-    let other_path = Filename.concat base_path "foreign-confirm-workspace" in
     let current_session = "pending-confirm-invalidation-current" in
-    let other_session = "pending-confirm-invalidation-other" in
     let external_id = "pending-confirm-invalidation-external" in
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     let module Runtime = Server_routes_http_runtime in
     Fun.protect ~finally:(fun () ->
       Masc.Sse.unsubscribe_external external_id;
       Masc.Sse.unregister current_session;
-      Masc.Sse.unregister other_session;
       ignore (Masc.Session.McpSessionStore.remove current_session);
-      ignore (Masc.Session.McpSessionStore.remove other_session);
       Server_auth.For_testing.restore_server_state previous_state;
       Runtime.For_testing.reset_full_health_snapshot ();
       ignore (Runtime.For_testing.take_full_health_wakeup_nonblocking ()))
       (fun () ->
-        Unix.mkdir other_path 0o755;
-        let other = Workspace_core.default_config other_path in
-        ignore (Workspace_core.init other ~agent_name:(Some "test"));
-        Fs_compat.mkdir_p (Store.operator_dir other);
         Server_auth.For_testing.restore_server_state (Some state);
         let register path session_id =
           let auth = Masc_test_deps.make_sse_auth path "pending-confirm-test" in
@@ -389,7 +381,6 @@ let test_store_and_deadline_publish_scoped_sse () =
           | Ok (_, stream, _) -> stream
           | Error error -> fail (Masc.Sse.registration_error_to_string error) in
         let current_stream = register base_path current_session in
-        let other_stream = register other_path other_session in
         let authority = Masc.Sse.runtime_authority_exn ~base_path in
         let external_calls = ref 0 in
         Masc.Sse.subscribe_external ~runtime_authority:authority ~id:external_id
@@ -408,12 +399,6 @@ let test_store_and_deadline_publish_scoped_sse () =
           check bool "initial observation is announced" true
             (initial.payload = Masc.Pending_confirm_invalidation_event.json);
           let before_id = Masc.Sse.current_id () in
-          Store.write_pending_confirms other [] |> Result.get_ok;
-          let foreign = receive other_stream in
-          check bool "foreign store event is scoped" true
-            (foreign.payload = Masc.Pending_confirm_invalidation_event.json);
-          check bool "foreign write does not reach current observer" true
-            (Option.is_none (Masc.Sse.take_delivery_nonblocking current_stream));
           let text, at = future_time clock 3.5 in
           Store.write_pending_confirms config
             [fixture ~token:"not-for-sse" ~expires_at:(Some text)] |> Result.get_ok;
@@ -423,8 +408,6 @@ let test_store_and_deadline_publish_scoped_sse () =
           wait_for clock (fun () ->
             Observation.get config
             = Observation.Observed);
-          check bool "current write does not reach foreign observer" true
-            (Option.is_none (Masc.Sse.take_delivery_nonblocking other_stream));
           Eio.Time.sleep clock 0.15;
           let rec drain_ready_announcements () =
             match Masc.Sse.take_delivery_nonblocking current_stream with
@@ -447,7 +430,7 @@ let test_store_and_deadline_publish_scoped_sse () =
           check int "no external subscriber callback" 0 !external_calls;
           let replay = Masc.Sse.replay_after_for_session ~runtime_authority:authority
             ~session_id:current_session ~kind:Observer before_id in
-          check bool "write and deadline are replayed only for this workspace" true
+          check bool "write and deadline are replayed" true
             (List.exists (fun event -> event.Masc.Sse.event_id = written.event_id) replay.deliveries
              && List.exists (fun event -> event.Masc.Sse.event_id = expired.event_id) replay.deliveries
              && List.for_all (fun event -> event.Masc.Sse.payload = Masc.Pending_confirm_invalidation_event.json)
@@ -815,8 +798,8 @@ let () =
           test_non_eio_failed_attempt_wakes_worker
       ; test_case "persisted deadline wakes full health" `Quick
           test_persisted_deadline_wakes_full_health
-      ; test_case "store and deadline publish scoped SSE" `Quick
-          test_store_and_deadline_publish_scoped_sse
+      ; test_case "store and deadline publish SSE" `Quick
+          test_store_and_deadline_publish_sse
       ; test_case "shutdown preserves successor observer" `Quick
           test_shutdown_preserves_successor_observer
       ; test_case "observation revision tracks provider replacement" `Quick

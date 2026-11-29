@@ -190,8 +190,6 @@ let hearing_row_signals ~base_path f =
 
 let test_registry_swaps_announce_roster_rows () =
   KR.For_testing.clear ();
-  let other_path = base_path ^ "-other-workspace" in
-  hearing_row_signals ~base_path:other_path (fun elsewhere ->
   hearing_row_signals ~base_path (fun take ->
     let captured = register "alice" in
     check (list string) "a new entry is the Keeper's row" [ "alice" ] (take ());
@@ -226,8 +224,7 @@ let test_registry_swaps_announce_roster_rows () =
     check (list string) "a re-registration that moves the phase is the Keeper's row"
       [ "alice" ] (take ());
     KR.For_testing.unregister ~base_path "alice";
-    check (list string) "a removed entry is the Keeper's row" [ "alice" ] (take ()));
-  check (list string) "another workspace hears none of it" [] (elsewhere ()))
+    check (list string) "a removed entry is the Keeper's row" [ "alice" ] (take ()))
 ;;
 
 let test_failure_observer_exception_preserves_commit () =

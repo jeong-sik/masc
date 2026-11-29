@@ -33,8 +33,7 @@
   margin: var(--sp-2) 0;
 }
 
-/* Unified readable chat measure across messages, tool activity cards, and live turn cards */
-.kp-msg,
+/* Keep tool activity and live turn cards within the chat measure. */
 .kp-activity-single,
 .kp-activity-group,
 .kp-live-turn-card {

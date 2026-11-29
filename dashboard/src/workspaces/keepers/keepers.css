@@ -826,7 +826,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  max-width: 78ch;
+  max-width: var(--chat-measure, 78ch);
   padding: var(--sp-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
@@ -866,8 +866,26 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
   color: var(--fg-1);
-  font-size: var(--fs-13);
+  font-size: var(--chat-font-size, var(--fs-13));
   line-height: var(--lh-body);
+}
+
+.kp-msg-body pre,
+.kp-msg-body pre code {
+  font-size: var(--code-font-size, var(--fs-12));
+}
+
+:root[data-chat-layout="compact"] .kp-chat-list {
+  padding: var(--sp-2) var(--sp-3);
+}
+
+:root[data-chat-layout="compact"] .kp-chat-feed {
+  gap: var(--sp-1);
+}
+
+:root[data-chat-layout="compact"] .kp-msg {
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
 }
 
 .kp-discord-reply {

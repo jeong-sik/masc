@@ -1035,7 +1035,7 @@ let error_code reply =
   | _ -> Alcotest.failf "no error code in %S" reply.body
 ;;
 
-let wire = Masc.Mcp_error_code.to_wire_code
+let wire = Mcp_error_code.to_wire_code
 
 (* The text of a tool result, as the answer of the route it stands for. *)
 let tool_text (reply : reply) =
@@ -1151,20 +1151,20 @@ let a_person_calls_mcp () =
       (with_argument.status, Yojson.Safe.to_string (at [ "result"; "isError" ] with_argument));
     Alcotest.(check int)
       "a tool the endpoint does not have"
-      (wire Masc.Mcp_error_code.Invalid_params)
+      (wire Mcp_error_code.Invalid_params)
       (error_code (as_pat (rpc ~id:5 "tools/call" ~params:(`Assoc [ "name", `String "masc_keeper_up" ]))));
     let unknown = as_pat (rpc ~id:6 "resources/list") in
     Alcotest.(check (pair int int))
       "a method the endpoint does not have"
-      (200, wire Masc.Mcp_error_code.Method_not_found)
+      (200, wire Mcp_error_code.Method_not_found)
       (unknown.status, error_code unknown);
     (* What is no message. *)
     List.iter
       (fun (label, body, code) ->
         let reply = as_pat body in
         Alcotest.(check (pair int int)) (label ^ ": " ^ reply.body) (400, wire code) (reply.status, error_code reply))
-      [ "text that is not JSON", "{", Masc.Mcp_error_code.Parse_error
-      ; "a batch", "[]", Masc.Mcp_error_code.Invalid_request
+      [ "text that is not JSON", "{", Mcp_error_code.Parse_error
+      ; "a batch", "[]", Mcp_error_code.Invalid_request
       ];
     let only_json =
       send
@@ -1177,7 +1177,7 @@ let a_person_calls_mcp () =
     in
     Alcotest.(check (pair int int))
       ("an Accept without the event stream: " ^ only_json.body)
-      (400, wire Masc.Mcp_error_code.Invalid_request)
+      (400, wire Mcp_error_code.Invalid_request)
       (only_json.status, error_code only_json);
     Alcotest.(check int)
       "a message over the bound"
@@ -1216,7 +1216,7 @@ let a_person_calls_mcp () =
     let mismatched = as_pat ~headers:(routing "tools/list") (stateless ~id:9 ()) in
     Alcotest.(check (pair int int))
       ("a routing header that is not the method of the body: " ^ mismatched.body)
-      (400, wire Masc.Mcp_error_code.Header_mismatch)
+      (400, wire Mcp_error_code.Header_mismatch)
       (mismatched.status, error_code mismatched);
     let unsupported =
       as_pat
@@ -1225,7 +1225,7 @@ let a_person_calls_mcp () =
     in
     Alcotest.(check (pair int int))
       ("a revision the server does not have: " ^ unsupported.body)
-      (400, wire Masc.Mcp_error_code.Unsupported_protocol_version)
+      (400, wire Mcp_error_code.Unsupported_protocol_version)
       (unsupported.status, error_code unsupported);
     (* A browser session. *)
     let by_session = mcp ~headers:(changing ~csrf ()) admin router (call_whoami ~id:11 ()) in

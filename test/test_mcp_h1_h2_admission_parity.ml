@@ -373,7 +373,7 @@ let test_failed_initialize_does_not_start_session_duration_metric () =
   let response_json =
     Mcp_transport_protocol.make_error
       ~id:(`Int 1)
-      (Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_params)
+      (Mcp_error_code.to_wire_code Mcp_error_code.Invalid_params)
       "Missing clientInfo"
   in
   let count_metric =

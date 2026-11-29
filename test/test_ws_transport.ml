@@ -557,7 +557,7 @@ let test_dashboard_hello_keeps_upgrade_runtime_authority () =
       Masc_test_deps.cleanup_test_workspace parent) (fun () ->
       let foreign = hello auth_b 1 in
       Alcotest.(check int) "foreign hello is an invalid request"
-        (Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_request)
+        (Mcp_error_code.to_wire_code Mcp_error_code.Invalid_request)
         Yojson.Safe.Util.(foreign |> member "error" |> member "code" |> to_int);
       Alcotest.(check string) "another root cannot authorize this upgrade"
         "dashboard/hello belongs to a different runtime"

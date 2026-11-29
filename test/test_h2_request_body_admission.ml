@@ -21,7 +21,7 @@ let stream_end_of ~sw h2_reqd =
 let reqd_of_h2 ~sw h2_reqd =
   Masc.Http_reqd.of_h2 ~stream_end:(stream_end_of ~sw h2_reqd)
     ~ledger:(Masc.Http_h2_response_ledger.current_exn ()) h2_reqd
-module Mcp_error_code = Masc.Mcp_error_code
+module Mcp_error_code = Mcp_error_code
 
 (* The request's :authority and the gateway's trust policy name the same
    listener; a mismatch would make the gateway refuse every request as an

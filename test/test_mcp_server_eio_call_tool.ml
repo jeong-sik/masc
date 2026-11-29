@@ -201,7 +201,7 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
          check
            int
            "wire error is Invalid_params"
-           (Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_params)
+           (Mcp_error_code.to_wire_code Mcp_error_code.Invalid_params)
            U.(response |> member "error" |> member "code" |> to_int))
       [ `Assoc [ "name", `String "masc_status"; "arguments", `Null ]
       ; `Assoc [ "name", `String " " ]

@@ -4,7 +4,7 @@
     selection logic without requiring a running gRPC server. *)
 
 module T = Masc_grpc_types
-module Keeper_directive = Masc.Keeper_directive
+module Keeper_directive = Keeper_directive
 
 let task_id value =
   match Keeper_id.Task_id.of_string value with

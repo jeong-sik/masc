@@ -356,7 +356,7 @@ let test_actual_modern_admission_errors () =
       (* The shared ingress refuses an unsupported mcp-protocol-version header
          before it reads the body, with the HTTP/1.1 code and no request id. *)
       check_error "unsupported version" ~status:400
-        ~code:(Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_request) ~id:`Null
+        ~code:(Mcp_error_code.to_wire_code Mcp_error_code.Invalid_request) ~id:`Null
         (post ~header_version:"2099-01-01" ~method_:"server/discover"
            (discover (`Int 81) "2099-01-01"));
       (* A supported header that disagrees with the body's own stateless

@@ -117,8 +117,8 @@ let test_grpc_tool_arguments_fail_closed_before_dispatch () =
         error.Masc_grpc_types.message;
       Alcotest.(check int)
         (label ^ " invalid-params code")
-        (Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_params)
-        (Masc.Mcp_error_code.to_wire_code error.Masc_grpc_types.code)
+        (Mcp_error_code.to_wire_code Mcp_error_code.Invalid_params)
+        (Mcp_error_code.to_wire_code error.Masc_grpc_types.code)
     | Ok _ -> Alcotest.failf "%s arguments reached the dispatcher" label);
   Alcotest.(check int) "rejected dispatcher calls" 0 !dispatch_calls;
   (match

@@ -1206,7 +1206,10 @@
  ;; test_observability_redact calls the shared JSON redaction pass of the
  ;; unwrapped secret-pattern library directly.
  masc.secret_patterns
- masc.agent_core))
+ masc.agent_core
+ ;; MCP admission tests name the typed error codes of the unwrapped
+ ;; micro-library directly.
+ masc.mcp_error_code))
 
 
 (test
@@ -2143,6 +2146,7 @@
   masc.grpc_client
   masc.keeper_directive
   masc.mcp_error_code
+  masc.keeper_registry
   masc.config_dir_resolver
   masc.embedded_config
   masc.skill_config
@@ -2225,6 +2229,7 @@
   ; a boot whose port is not announced records no port
   masc.workspace_connection
   masc.grpc_client
+  masc.mcp_error_code
   bigstringaf)
  (deps ../bin/main_eio.exe)
   (action

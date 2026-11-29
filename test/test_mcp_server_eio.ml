@@ -4425,7 +4425,7 @@ let test_handle_request_keeper_memory_access_and_readership () =
           "masc://keepers/alpha/memory"
       in
       Alcotest.(check int) "undecodable keeper memory returns Internal_error"
-        (Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Internal_error)
+        (Mcp_error_code.to_wire_code Mcp_error_code.Internal_error)
         (error_code_exn bad_mem_resp);
       Alcotest.(check string) "undecodable keeper memory uses closed message"
         "keeper ordinary memory snapshot undecodable"

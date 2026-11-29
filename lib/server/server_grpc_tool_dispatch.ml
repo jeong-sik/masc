@@ -16,7 +16,7 @@ let dispatch ~dispatch arguments_json
   match parsed with
   | Error () ->
     Error
-      { Masc_grpc_types.code = Masc.Mcp_error_code.Invalid_params
+      { Masc_grpc_types.code = Mcp_error_code.Invalid_params
       ; message = "Invalid params: expected object"
       }
   | Ok arguments ->
@@ -24,5 +24,5 @@ let dispatch ~dispatch arguments_json
      | Ok _ as result -> result
      | Error message ->
        Error
-         { Masc_grpc_types.code = Masc.Mcp_error_code.Internal_error; message })
+         { Masc_grpc_types.code = Mcp_error_code.Internal_error; message })
 ;;

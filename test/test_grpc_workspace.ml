@@ -7,7 +7,7 @@
     serialization/deserialization via of_bytes/to_bytes. *)
 
 module T = Masc_grpc_types
-module Keeper_directive = Masc.Keeper_directive
+module Keeper_directive = Keeper_directive
 module Keeper_registry = Masc.Keeper_registry
 
 let keeper_meta ~name ~agent_name =

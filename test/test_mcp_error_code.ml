@@ -7,7 +7,7 @@
     that switch on the integer code. *)
 
 open Alcotest
-module C = Masc.Mcp_error_code
+module C = Mcp_error_code
 
 (* JSON-RPC 2.0 defines standard error codes and a server-error range. *)
 let in_jsonrpc_range code =

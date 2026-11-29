@@ -11,8 +11,10 @@
   mcp_protocol
   masc.mcp_error_code
   grpc-direct
+  grpc-direct-core
   eio
   eio.unix
   unix
   masc.config
-  masc.keeper_directive))
+  masc.keeper_directive
+  masc.keeper_registry))

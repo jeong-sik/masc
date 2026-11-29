@@ -124,7 +124,7 @@ default = "local.sample"
                   "name", `String "masc_dos_screen"; "arguments", `Assoc []])) in
                 check bool "unavailable seat tool is refused before dispatch" true
                   (Option.bind (member "error" call) (member "code") =
-                    Some (`Int (Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Method_not_found))) in
+                    Some (`Int (Mcp_error_code.to_wire_code Mcp_error_code.Method_not_found))) in
               check_unattached "before machine attachment the seat offers only the room";
               Machine_worker_fixture.with_dos ~clock ~sw ~base_path
                 (fun ~invoke:_ ~detach ->
@@ -140,7 +140,7 @@ let error_code response =
      | _ -> None)
   | None -> None
 
-let method_not_found = Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Method_not_found
+let method_not_found = Mcp_error_code.to_wire_code Mcp_error_code.Method_not_found
 
 let test_the_seat_lists_only_the_play_tools () =
   with_state (fun ~base_path:_ handle ->
@@ -234,8 +234,8 @@ let test_the_seat_refuses_a_tool_it_does_not_list () =
       (String_util.contains_substring (Yojson.Safe.to_string (call "masc_dos_screen"))
          "not available on this MCP endpoint"))
 
-let invalid_params = Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_params
-let auth_error = Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Auth_error
+let invalid_params = Mcp_error_code.to_wire_code Mcp_error_code.Invalid_params
+let auth_error = Mcp_error_code.to_wire_code Mcp_error_code.Auth_error
 
 let call_tool ?auth_token handle name =
   handle ?profile:None ?auth_token

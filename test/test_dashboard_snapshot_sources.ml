@@ -41,7 +41,7 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
             let id = "snapshot-sources:" ^ Random_id.uuid_v7 () in
-            Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path)
+            Sse.subscribe_external
               ~id ~callback:(fun event -> match event.Sse.ext_payload with
                 | `Assoc fields -> (match Workspace_dataset_event.of_fields fields with
                   | Ok (Dashboard_observation {topic = `Tools; scope = `Workspace}) ->

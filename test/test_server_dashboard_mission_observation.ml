@@ -185,7 +185,6 @@ let test_actual_worker_follows_store_and_policy_inputs () = Eio_main.run (fun en
           let frames = Eio.Stream.create 8 in
           let id = "actual-mission-source-observation" in
           Sse.subscribe_external ~id
-            ~runtime_authority:(Sse.runtime_authority_exn ~base_path)
             ~observer_instance_id:(Server_observer_scope.instance_id scope)
             ~callback:(fun event ->
               if Yojson.Safe.Util.member "type" event.Sse.ext_payload = `String "mission_snapshot" then
@@ -311,7 +310,6 @@ let test_source_burst_preserves_completed_read_and_one_trailing_read () = Eio_ma
           let frames = Eio.Stream.create 8 in
           let id = "mission-source-burst-observation" in
           Sse.subscribe_external ~id
-            ~runtime_authority:(Sse.runtime_authority_exn ~base_path)
             ~observer_instance_id:(Server_observer_scope.instance_id scope)
             ~callback:(fun event ->
               if Yojson.Safe.Util.member "type" event.Sse.ext_payload = `String "mission_snapshot" then

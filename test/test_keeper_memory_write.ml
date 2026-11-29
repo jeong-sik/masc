@@ -1021,7 +1021,7 @@ let test_same_count_replacement_updates_notice_and_demand_search () =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let old =
     { (fact "Deployment A17 remains under investigation.") with
-      origin = { kind = Librarian; trace_id = "librarian-write" }
+      origin = { kind = Injected; trace_id = "librarian-write" }
     }
   in
   let old_id = Masc.Keeper_memory_os_types.memory_id old in

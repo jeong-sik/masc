@@ -8,11 +8,6 @@ type t =
   ; category_counts : (string * int) list
   }
 
-val measure :
-  category_cap:int ->
-  facts_per_category_cap:int ->
-  Keeper_memory_os_types.fact list -> t
-
 val current : Keeper_memory_os_types.fact list -> t
 (** Measure with the operator's effective settings. *)
 

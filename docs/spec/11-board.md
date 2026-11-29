@@ -358,9 +358,8 @@ slug 중복 생성 시 `Already_exists` 에러.
 
 ### 11.5 대시보드 통합
 
-- `SubBoard` / `SubBoardAccess` 타입: `dashboard/src/types/core.ts`
-- API 함수: `fetchSubBoards()`, `fetchSubBoard(id)`, `createSubBoard(slug, name, description, access?, members?)` in `dashboard/src/api/board.ts`
-- 네비게이션: workspace 섹션에 `sub-boards` 항목 추가 (`dashboard/src/config/navigation.ts`)
+`dashboard/src/workspaces/knowledge/board-tab.ts`의 Board 탭은 싱글유저 모드에서
+`GET /api/v1/board/sub-boards`로 목록을 읽어 Hearth와 SubBoard 필터에 표시한다.
 
 ---
 

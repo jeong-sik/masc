@@ -526,6 +526,23 @@ describe('normalizeKeeperApprovalQueueItem', () => {
 })
 
 describe('normalizeBoardAttachments', () => {
+  it('decodes video and YouTube URLs and rejects an unknown kind', () => {
+    const video = { kind: 'video', url: 'https://cdn.example.com/b.mp4' }
+    const youtube = { kind: 'youtube', url: 'https://youtu.be/abc123def45' }
+    const unknown = { kind: 'hologram', url: 'https://cdn.example.com/a.png' }
+
+    expect(normalizeBoardAttachments([video, youtube, unknown])).toEqual([
+      { ok: true, attachment: { kind: 'video', source: { kind: 'url', url: video.url } } },
+      { ok: true, attachment: { kind: 'youtube', source: { kind: 'url', url: youtube.url } } },
+      { ok: false, raw: unknown },
+    ])
+  })
+
+  it('distinguishes a malformed attachments field from an absent one', () => {
+    expect(normalizeBoardAttachments('not-a-list')).toEqual([{ ok: false, raw: 'not-a-list' }])
+    expect(normalizeBoardAttachments(undefined)).toBeUndefined()
+  })
+
   it('decodes a typed HTTPS image and an artifact reference', () => {
     const sha256 = 'a'.repeat(64)
     expect(normalizeBoardAttachments([

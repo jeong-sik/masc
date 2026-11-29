@@ -1,6 +1,6 @@
 (** Regression guard for the dashboard board REST bridge (task-1647).
 
-    The dashboard board API client (dashboard/src/api/board.ts) posts to
+    The Board tab (dashboard/src/workspaces/knowledge/board-tab.ts) posts to
     [/api/v1/tools/masc_board_*] endpoints. Each MCP board tool the dashboard
     calls needs a matching REST route registered by
     {!Server_routes_http_routes_activity.add_routes}; a missing route makes the
@@ -14,7 +14,7 @@
     All [/api/v1/tools/*] routes are registered by this one module, so
     enumerating its [add_routes] output is exhaustive for this route family.
     The expected set mirrors the [/api/v1/tools/*] literals in
-    dashboard/src/api/board.ts; adding a dashboard board endpoint requires both
+    the Board tab; adding a dashboard board endpoint requires both
     a new route and an entry here, so drift fails the build. *)
 
 open Alcotest
@@ -92,7 +92,7 @@ let reaction_raw_auth_request header value =
     `GET
     "/api/v1/board/reactions"
 
-(* /api/v1/tools/* endpoints called by dashboard/src/api/board.ts, plus the
+(* /api/v1/tools/* endpoints called by the dashboard Board tab, plus the
    goal lifecycle routes and the schedule create and cancel routes the TUI
    consumes, plus the schedule replacement route and the Lane action schedule
    pair, which a credential holder calls directly. Kept in sync with those

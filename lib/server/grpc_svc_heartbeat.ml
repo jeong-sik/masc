@@ -130,7 +130,7 @@ let handle_heartbeat
   let last_agent = Atomic.make "" in
   (* (keeper_paused, task_directive) of the newest ack already emitted. *)
   let last_sent = Atomic.make (false, No_task_directive) in
-  let ack_bytes_for ~agent_name view =
+  let ack_bytes_for ~agent_name (view : heartbeat_workspace_view) =
     let ack =
       T.HeartbeatAck.
         { timestamp_ms = now_ms ()

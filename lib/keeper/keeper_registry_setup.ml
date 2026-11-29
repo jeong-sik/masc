@@ -58,6 +58,11 @@ let swap_in ~current ~key (entry : registry_entry) =
     (match before with
      | None -> Keeper_row_broadcast.changed ~base_path:entry.base_path ~keeper_name:entry.name
      | Some before ->
+       (* An update keeps the entry's sizes owner. A registration that
+          replaces the entry brings a fresh one, and nothing else would drop
+          what the replaced owner kept. *)
+       if before.message_sizes != entry.message_sizes
+       then Keeper_message_measurement_memo.release before.message_sizes;
        if row_fields_changed before entry
        then Keeper_row_broadcast.changed ~base_path:entry.base_path ~keeper_name:entry.name);
     true
@@ -549,6 +554,7 @@ let register_with_state_result
     ; turn_consecutive_failures = initial_turn_failure_streak
     ; turn_attempt_state = Atomic.make None
     ; current_turn_switch = Atomic.make None
+    ; message_sizes = Keeper_message_measurement_memo.owner ()
     ; board_cursor_ts = 0.0
     ; board_cursor_post_id = None
     ; tool_usage = StringMap.empty
@@ -859,6 +865,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; turn_consecutive_failures = initial_turn_failure_streak
     ; turn_attempt_state = Atomic.make None
     ; current_turn_switch = Atomic.make None
+    ; message_sizes = Keeper_message_measurement_memo.owner ()
     ; board_cursor_ts = 0.0
     ; board_cursor_post_id = None
     ; tool_usage = StringMap.empty
@@ -1017,6 +1024,10 @@ let finish_unregistration entry =
   Atomic.set entry.fiber_stop true;
   Atomic.set entry.fiber_wakeup true;
   if entry.phase = Running then decr_running_count_clamped ();
+  (* The sizes measured of the Keeper's history go with its registration. A
+     walk still running keeps answering and keeps nothing; an entry restored
+     after this gets a new owner and measures again. *)
+  Keeper_message_measurement_memo.release entry.message_sizes;
   (* The checkpoint store keeps each Keeper's last written or read history for
      its next turn; unregistering drops it. A save still running keeps its
      value again afterwards: the decode of the bytes it wrote, handed out only
@@ -1087,6 +1098,10 @@ type restore_entry_result =
   | Entry_restore_lifecycle_reserved of Keeper_lifecycle_reservation.snapshot
 
 let restore_entry_if_absent_for_lifecycle token (entry : registry_entry) =
+  (* The entry's sizes owner was released when the entry left the registry,
+     and a released owner keeps nothing. The restored entry measures with a
+     new one. *)
+  let entry = { entry with message_sizes = Keeper_message_measurement_memo.owner () } in
   let result = Keeper_lifecycle_reservation.with_key_lock
     ~base_path:entry.base_path
     ~keeper_name:entry.name
@@ -1159,6 +1174,27 @@ let get ~base_path name =
          | Name_mismatch _ ) as reason) ) ->
       record_invalid_registry_entry ~operation:"get" ~name reason;
       None
+;;
+
+(* A walk reads its Keeper's sizes owner here, under the key [get] reads.
+   A base path that names no workspace, or a name the registry refuses, has
+   no entry, so it answers [None] where [registry_key] raises. *)
+let message_sizes ~base_path name =
+  match registry_key ~base_path name with
+  | key ->
+    Option.map (fun entry -> entry.message_sizes) (StringMap.find_opt key (Atomic.get registry))
+  | exception Invalid_argument (_ : string) -> None
+;;
+
+(* The registry as [Heap_roots] walks it: every entry holds an empty sizes
+   owner in place of its own. A walk changes a size table under that
+   table's lock, and a heap root walks no state another domain changes
+   under a lock the root does not hold. *)
+let heap_root walk =
+  let no_sizes = Keeper_message_measurement_memo.owner () in
+  walk
+    (Obj.repr
+       (StringMap.map (fun entry -> { entry with message_sizes = no_sizes }) (Atomic.get registry)))
 ;;
 
 let all ?base_path () =

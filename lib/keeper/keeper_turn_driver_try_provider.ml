@@ -2389,9 +2389,11 @@ let bounded_model_input_projection
      The table is keyed by message value ([Agent_core.Types.Message_value]), so
      a record that projection rebuilt for this request, or that this run
      decoded again from the checkpoint, still hits the entry an earlier walk
-     measured. *)
+     measured. The Keeper's registry entry owns the table; a Keeper the
+     registry does not hold measures every message. *)
   let measure_message_bytes =
-    Keeper_message_measurement_memo.measurer ~keeper_name:ctx.keeper_name
+    Keeper_message_measurement_memo.measurer
+      (Keeper_registry.message_sizes ~base_path:ctx.base_path ctx.keeper_name)
       history_measurement
   in
   (* This attempt's own encoder, which decides whether a marker makes a

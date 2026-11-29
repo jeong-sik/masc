@@ -552,7 +552,10 @@ let cleanup_tracking_exact_for_lifecycle token (entry : registry_entry) =
 ;;
 
 let clear () =
-  Atomic.set registry StringMap.empty;
+  let entries = Atomic.exchange registry StringMap.empty in
+  StringMap.iter
+    (fun (_ : string) entry -> Keeper_message_measurement_memo.release entry.message_sizes)
+    entries;
   Atomic.set running_count_atomic 0
 ;;
 

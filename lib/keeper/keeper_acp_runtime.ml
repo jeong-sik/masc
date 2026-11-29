@@ -2858,6 +2858,7 @@ let run_without_lifecycle
         ?librarian_front
         ~on_carried_front
         ~turn_start
+        ~base_path
         ~keeper_name
         ~runtime_id
         ~finish

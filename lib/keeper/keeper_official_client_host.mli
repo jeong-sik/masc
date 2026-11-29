@@ -705,6 +705,7 @@ val start_range_projection :
   ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
   ?on_carried_front:carried_front_observer ->
   turn_start:Keeper_carried_front.turn_start ->
+  base_path:string ->
   keeper_name:string ->
   runtime_id:string ->
   finish:Keeper_history_projection.t ->
@@ -728,9 +729,10 @@ val start_range_projection :
     never becomes a front. A [Completion_review] input is [finish] alone.
 
     A [Keeper_history] input measures its messages with
-    {!measure_message_bytes} through [keeper_name]'s table
-    ({!Keeper_message_measurement_memo}), so a message an earlier projection
-    of that Keeper measured is not encoded again.
+    {!measure_message_bytes} through the table of the Keeper registered under
+    [base_path] and [keeper_name] ({!Keeper_registry.message_sizes}), so a
+    message an earlier projection of that Keeper measured is not encoded
+    again. A Keeper the registry does not hold measures every message.
 
     With [argument_projection], verified closed raw-seed arguments and
     finished-turn tool results are planned before measuring capacity. A result

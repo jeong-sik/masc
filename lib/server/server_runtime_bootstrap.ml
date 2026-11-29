@@ -2177,7 +2177,7 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
               ; ("sse_clients", fun walk -> walk (Some (Obj.repr (Atomic.get Sse.clients))))
               ; ("dashboard_snapshot", fun walk -> walk (Option.map Obj.repr (Dashboard_snapshot.current ())))
               ; ( "keeper_registry"
-                , fun walk -> walk (Some (Obj.repr (Atomic.get Keeper_registry_setup.registry))) )
+                , fun walk -> Keeper_registry.heap_root (fun value -> walk (Some value)) )
               ; ( "keeper_owner_pools"
                 , fun walk -> Keeper_owner_registry.heap_root (fun value -> walk (Some value)) )
               ; ( "board_attention_partition_caches"

@@ -1013,16 +1013,20 @@ type selected_start_range =
 let start_range_projection ~input_source ?argument_projection
     ~capacity_bytes ~unbounded_capacity_bytes
     ~reserved_bytes ?on_model_input_window_observation ?carried_front_seed
-    ?librarian_front ?on_carried_front ~turn_start ~keeper_name ~runtime_id
+    ?librarian_front ?on_carried_front ~turn_start ~base_path ~keeper_name ~runtime_id
     ~finish messages =
   let messages = Runtime_model_input_tail_window.for_compaction_replay messages in
   match input_source with
   | Keeper_request_source.Completion_review -> finish messages
   | Keeper_request_source.Keeper_history _ ->
-  (* One walk of [keeper_name]'s table per Start projection: the plan, the
-     capacity cut and the range's bytes below all measure through it. *)
+  (* One walk of the Keeper's table per Start projection: the plan, the
+     capacity cut and the range's bytes below all measure through it. The
+     Keeper's registry entry owns the table; a Keeper the registry does not
+     hold measures every message. *)
   let measure_message_bytes =
-    Keeper_message_measurement_memo.measurer ~keeper_name history_measurement
+    Keeper_message_measurement_memo.measurer
+      (Keeper_registry.message_sizes ~base_path keeper_name)
+      history_measurement
   in
   let librarian_front =
     Option.value librarian_front ~default:Keeper_turn_driver_try_provider.No_read_end

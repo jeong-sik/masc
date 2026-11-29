@@ -1,7 +1,5 @@
-(** Heartbeat snapshot persistence + stage-timing ring-buffer record,
-    extracted from [keeper_heartbeat_loop.ml] (godfile decomp).
-
-    Two side-effect helpers consumed by [run_heartbeat_loop]:
+(** Heartbeat snapshot persistence, extracted from
+    [keeper_heartbeat_loop.ml] (godfile decomp).
 
     - [maybe_write_heartbeat_snapshot] — TTL-gated wrapper around
       [Keeper_heartbeat_snapshot.write_heartbeat_snapshot]. Writes the
@@ -11,11 +9,6 @@
       [masc_keeper_snapshot_write_failures_total] and log ERROR.
       [last_snapshot_ts] is bumped to [now_ts] even on failure to
       avoid retry storms.
-
-    - [record_keepalive_stage_timing] — populates one ring-buffer slot
-      of stage-timing measurements (presence/snapshot/board/turn in ms)
-      and advances the cursor. [timing_filled] caps
-      at [ring_sz].
 
     Pure helpers (no callback injection). All references reach
     external modules (Keeper_heartbeat_snapshot, Keeper_keepalive_signal,
@@ -31,8 +24,7 @@ let maybe_write_heartbeat_snapshot
       ~(now_ts : float)
       ~(last_snapshot_ts : float ref)
       ~(snapshot_interval_sec : int)
-      ~(timing_ring : Keeper_keepalive_signal.stage_timing array)
-      ~(timing_filled : int)
+      ~(stage_timing : Keeper_keepalive_signal.stage_timing)
   : unit
   =
   if now_ts -. !last_snapshot_ts >= float_of_int snapshot_interval_sec
@@ -42,8 +34,7 @@ let maybe_write_heartbeat_snapshot
          ~ctx
          ~meta_current
          ~now_ts
-         ~timing_ring
-         ~timing_filled
+         ~stage_timing
      with
      | Eio.Cancel.Cancelled _ as e -> raise e
      | exn ->
@@ -53,32 +44,4 @@ let maybe_write_heartbeat_snapshot
          ();
        Log.Keeper.error "heartbeat snapshot write failed: %s" (Printexc.to_string exn));
     last_snapshot_ts := now_ts)
-;;
-
-let record_keepalive_stage_timing
-      ~(timing_ring : Keeper_keepalive_signal.stage_timing array)
-      ~(timing_cursor : int ref)
-      ~(timing_filled : int ref)
-      ~(ring_sz : int)
-      ~(t_presence_start : float)
-      ~(t_presence_end : float)
-      ~(t_snapshot_start : float)
-      ~(t_snapshot_end : float)
-      ~(t_board_start : float)
-      ~(t_board_end : float)
-      ~(t_turn_start : float)
-      ~(t_turn_end : float)
-  : unit
-  =
-  let timing : Keeper_keepalive_signal.stage_timing =
-    { Keeper_keepalive_signal.presence_ms =
-        (t_presence_end -. t_presence_start) *. 1000.0
-    ; snapshot_ms = (t_snapshot_end -. t_snapshot_start) *. 1000.0
-    ; board_ms = (t_board_end -. t_board_start) *. 1000.0
-    ; turn_ms = (t_turn_end -. t_turn_start) *. 1000.0
-    }
-  in
-  timing_ring.(!timing_cursor) <- timing;
-  timing_cursor := (!timing_cursor + 1) mod ring_sz;
-  if !timing_filled < ring_sz then incr timing_filled
 ;;

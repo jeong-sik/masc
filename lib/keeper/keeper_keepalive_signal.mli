@@ -158,26 +158,33 @@ val wakeup_relevant_keeper_for_board_signal :
     Without that callback, established owners use their cursor and only initial
     cursor fallbacks persist on the producer fiber. *)
 
-(** Per-stage timing accumulator for Phase 0 profiling. *)
+(** The last durations of one keepalive stage, in milliseconds. *)
+type stage_ring
+
+(** Per-stage timing for Phase 0 profiling. Presence and snapshot run on the
+    chores clock, board and turn on the event line requester, so each stage
+    keeps its own ring. *)
 type stage_timing = {
-  presence_ms : float;
-  snapshot_ms : float;
-  board_ms : float;
-  turn_ms : float;
+  presence : stage_ring;
+  snapshot : stage_ring;
+  board : stage_ring;
+  turn : stage_ring;
 }
 
 val stage_timing_ring_size : unit -> int
 
+val create_stage_timing : unit -> stage_timing
+(** Empty rings of [stage_timing_ring_size ()] samples each. The size is read
+    here, so a changed setting applies at the next lane start. *)
+
+val record_stage : stage_ring -> started:float -> finished:float -> unit
+(** Keep one run of a stage; a full ring drops its oldest sample. *)
+
 val percentile : float array -> float -> float
 
-val stage_timing_to_json :
-  ring:stage_timing array -> count:int ->
-  [> `Null
-  | `Assoc of
-      (string *
-       [> `Assoc of (string * [> `Float of float | `Int of int ]) list ])
-      list
-  ]
+val stage_timing_to_json : stage_timing -> Yojson.Safe.t
+(** p50, p95, max and sample count per stage. A stage with no sample is
+    [`Null], and so is the whole value before any stage has one. *)
 
 val format_since_last_scheduled_autonomous : int option -> string
 

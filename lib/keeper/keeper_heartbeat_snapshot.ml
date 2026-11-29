@@ -17,8 +17,7 @@ let write_heartbeat_snapshot
       ~(ctx : _ context)
       ~(meta_current : keeper_meta)
       ~(now_ts : float)
-      ~(timing_ring : Keeper_keepalive_signal.stage_timing array)
-      ~(timing_filled : int)
+      ~(stage_timing : Keeper_keepalive_signal.stage_timing)
   : unit
   =
   let base_dir = session_base_dir ctx.config in
@@ -68,7 +67,7 @@ let write_heartbeat_snapshot
         ; "trace_id", `String (Keeper_id.Trace_id.to_string meta_current.runtime.trace_id)
         ; ( "message_count"
           , Json_util.option_to_yojson (fun count -> `Int count) message_count )
-        ; "stage_timing", Keeper_keepalive_signal.stage_timing_to_json ~ring:timing_ring ~count:timing_filled
+        ; "stage_timing", Keeper_keepalive_signal.stage_timing_to_json stage_timing
         ])
     in
     Keeper_types_support.append_keeper_metrics ctx.config meta_current.name snapshot;

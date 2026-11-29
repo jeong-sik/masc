@@ -1117,18 +1117,40 @@ let wakeup_relevant_keeper_for_board_signal
   Option.iter (fun dispatch -> dispatch (List.rev !candidates)) dispatch_attention
 ;;
 
-(* Per-stage timing accumulator for Phase 0 profiling.
-   In-memory ring of last 100 cycles. Flushed as aggregate at snapshot cadence.
-   No additional file I/O — appended to existing snapshot JSON. *)
+(* Per-stage timing for Phase 0 profiling, kept in memory and flushed as an
+   aggregate at snapshot cadence inside the existing snapshot JSON. Each stage
+   has its own ring because the stages run on different fibers and at
+   different rates: presence and snapshot on the chores clock, board and turn
+   on the event line requester. One record per cycle would pair a stage with
+   another fiber's cycle. *)
+type stage_ring =
+  { samples : float array
+  ; mutable next : int
+  ; mutable filled : int
+  }
+
 type stage_timing =
-  { presence_ms : float
-  ; snapshot_ms : float
-  ; board_ms : float
-  ; turn_ms : float
+  { presence : stage_ring
+  ; snapshot : stage_ring
+  ; board : stage_ring
+  ; turn : stage_ring
   }
 
 let stage_timing_ring_size () =
   Runtime_params.get Runtime_settings.keeper_stage_timing_ring_size
+;;
+
+let create_stage_timing () =
+  let size = stage_timing_ring_size () in
+  let ring () = { samples = Array.make size 0.0; next = 0; filled = 0 } in
+  { presence = ring (); snapshot = ring (); board = ring (); turn = ring () }
+;;
+
+let record_stage ring ~started ~finished =
+  let size = Array.length ring.samples in
+  ring.samples.(ring.next) <- (finished -. started) *. 1000.0;
+  ring.next <- (ring.next + 1) mod size;
+  if ring.filled < size then ring.filled <- ring.filled + 1
 ;;
 
 let percentile arr p =
@@ -1142,26 +1164,28 @@ let percentile arr p =
     sorted.(min idx (n - 1)))
 ;;
 
-let stage_timing_to_json ~ring ~count =
-  let n = min count (Array.length ring) in
-  if n = 0
-  then `Null
-  else (
-    let extract field =
-      let arr = Array.init n (fun i -> field ring.(i)) in
+let stage_timing_to_json timing =
+  let stage ring =
+    match ring.filled with
+    | 0 -> `Null
+    | filled ->
+      let recorded = Array.sub ring.samples 0 filled in
       `Assoc
-        [ "p50", `Float (percentile arr 0.5)
-        ; "p95", `Float (percentile arr 0.95)
-        ; "max", `Float (percentile arr 1.0)
-        ; "samples", `Int n
+        [ "p50", `Float (percentile recorded 0.5)
+        ; "p95", `Float (percentile recorded 0.95)
+        ; "max", `Float (percentile recorded 1.0)
+        ; "samples", `Int filled
         ]
-    in
+  in
+  match timing.presence.filled, timing.snapshot.filled, timing.board.filled, timing.turn.filled with
+  | 0, 0, 0, 0 -> `Null
+  | _, _, _, _ ->
     `Assoc
-      [ "presence", extract (fun t -> t.presence_ms)
-      ; "snapshot", extract (fun t -> t.snapshot_ms)
-      ; "board", extract (fun t -> t.board_ms)
-      ; "turn", extract (fun t -> t.turn_ms)
-      ])
+      [ "presence", stage timing.presence
+      ; "snapshot", stage timing.snapshot
+      ; "board", stage timing.board
+      ; "turn", stage timing.turn
+      ]
 ;;
 
 let keepalive_entry_accepts_late_event ~(ctx : _ context) ~(keeper_name : string) =

@@ -33,6 +33,7 @@
   masc.wall_deadline
   masc.grpc_client
   masc.keeper_directive
+  masc.mcp_error_code
   ;; The server start logs whether Candle is on (RFC-goal-candle-ledger 3.9), and
   ;; POST /api/v1/goals/confirmation writes the confirmed pass's PayoutOwed row
   ;; (3.2). dune does not re-export it through masc.

@@ -136,6 +136,7 @@
   keeper_runtime_trust_snapshot_core)
  (libraries
   masc.keeper_directive
+  masc.mcp_error_code
   masc.sse_queue_inventory
   masc.artifact_document_engine
   masc.keeper_cost_coverage

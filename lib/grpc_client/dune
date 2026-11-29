@@ -9,6 +9,7 @@
   masc.proto
   ocaml-protoc-plugin
   mcp_protocol
+  masc.mcp_error_code
   grpc-direct
   eio
   eio.unix

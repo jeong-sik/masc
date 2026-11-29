@@ -1,0 +1,8 @@
+(include_subdirs no)
+
+(library
+ (name masc_mcp_error_code)
+ (public_name masc.mcp_error_code)
+ (wrapped false)
+ (modules mcp_error_code)
+ (libraries httpun yojson))

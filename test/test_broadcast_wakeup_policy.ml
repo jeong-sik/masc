@@ -957,7 +957,7 @@ let test_workspace_message_mutation_invalidates_workspace_and_health () =
           config ~from_agent:"source-writer" ~content with
         | Ok delivery -> delivery
         | Error _ -> fail "the original workspace message did not commit" in
-      check bool "actual durable broadcast reaches its scoped direct consumer" true
+      check bool "actual durable broadcast reaches its direct consumer" true
         (Eio.Stream.take received = Server_observation_input.Workspace_messages {
           request_id = delivery.request_id; mention_delivery = Masc_domain.Mention_passive });
       (match Workspace.find_broadcast ~request_id:delivery.request_id config

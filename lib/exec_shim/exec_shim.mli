@@ -285,7 +285,10 @@ val check_request_root_jail
     root ({!effect_system_read_roots}); and a [path] entry outside the system
     read roots and the granted roots, since a program the box cannot read and
     execute fails every request before it starts. Paths are compared as
-    spelled (repeated slashes, [.] and [..] folded), not resolved.
+    spelled (repeated slashes, [.] and [..] folded), not resolved. A request
+    root that a link resolves under a system read root is refused when the
+    request runs ({!build_effect_box}). A path value that holds a NUL byte is
+    rejected: the kernel ends a path there.
 
     Unknown keys, duplicate keys, a missing/relative/empty [remote_root],
     a malformed [path], [read_roots] or [write_roots], a relative or empty
@@ -395,8 +398,10 @@ val effect_box_minimum_abi : int
 
 val effect_box_supported : unit -> bool
 (** Whether this kernel lets the shim box an Effect payload: Landlock ABI >=
-    {!effect_box_minimum_abi}, nothing else, because that box is a Landlock
-    ruleset alone. Always [false] off Linux. *)
+    {!effect_box_minimum_abi}. The box is a Landlock ruleset alone and asks
+    nothing of seccomp. Whether this host lets the shim create the ruleset is
+    known when a request builds one ({!build_effect_box}). Always [false] off
+    Linux. *)
 
 val user_notif_supported : unit -> bool
 (** Whether this kernel accepts [SECCOMP_FILTER_FLAG_NEW_LISTENER] (Linux
@@ -462,9 +467,19 @@ val build_effect_box :
 (** The ruleset of one Effect request, with every rule added: the system read
     roots and character devices, the request root, /tmp, then [write_roots]
     writable and [read_roots] read-only. The caller closes the descriptor
-    once the child has put the box on. [Error] starts with
-    {!effect_box_error_code} and names the key and the entry's number, never
-    the path. Raises nothing else: a failed grant is an [Error]. *)
+    once the child has put the box on.
+
+    [Error] starts with {!effect_box_error_code}. A root the config declares
+    is named by its key and its entry's number, never its path. The system
+    roots, the devices and /tmp are fixed names of this shim, not config
+    text, and are named. Raises nothing else: a failed grant is an [Error].
+
+    The request root and the roots the config declares are opened without
+    following a link and must be directories: a link standing at one is
+    refused, not followed, because a payload that can write its directory
+    could point it at another Keeper's root. The system roots follow links,
+    as a merged-/usr host needs. The request root is also refused when it
+    resolves under a system read root, which the box opens to every payload. *)
 
 val effect_tmp_directory : string -> string option
 (** The directory an Effect payload gets as TMPDIR, [.tmp] under its root,

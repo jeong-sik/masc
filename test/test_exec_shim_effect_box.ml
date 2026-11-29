@@ -3,12 +3,15 @@
 
    Two Keepers share one endpoint root and one Unix account. A request for the
    first tries to read, list, write and truncate where the second keeps its
-   GitHub token, then works inside its own root, /tmp and the system paths.
-   The shim binary is run for real, once per request; its trailer, its output
-   and the files left behind are what is checked, never any prose.
+   GitHub token, directly and through a link and through /proc; then works
+   inside its own root, the roots the endpoint grants it, /tmp and the system
+   paths. The shim binary is run for real, once per request; its trailer, its
+   output and the files left behind are what is checked, never any prose.
 
    Linux only (test/dune): Landlock is Linux. A Linux kernel without the ABI
-   the box needs has nothing to box with, so every test skips there. *)
+   the box needs has nothing to box with, so every test skips there. Two
+   cases need what only root can make or only a non-root account can show,
+   and skip elsewhere. *)
 open Alcotest
 
 let shim = ref ""
@@ -18,53 +21,75 @@ let need_box () =
     prerr_endline "effect box: skipped, this kernel has no Landlock ABI 3 or later";
     skip ())
 
-(* The endpoint root must sit outside /tmp.
-   The Effect box opens /tmp to every payload, so two Keepers kept under it
-   could read each other whatever the box says about their roots. The
-   account's home is outside every system read root; without one, the
-   directory the test runs in. *)
+let remove_tree path = ignore (Sys.command ("rm -rf " ^ Filename.quote path))
+
+(* The endpoint root must sit outside /tmp. The Effect box opens /tmp to every
+   payload, so two Keepers kept under it could read each other whatever the
+   box says about their roots. The account's home is outside every system read
+   root; without one, the directory the test runs in. *)
 let endpoint_parent () =
   match Sys.getenv_opt "HOME" with
   | Some home when home <> "" -> home
   | Some _ | None -> Unix.getcwd ()
 
-(* One endpoint root holding two Keepers' trees. A Keeper's GitHub login is
-   the token file under its own root. *)
+let with_temp_dir prefix f =
+  (* Filename.temp_dir makes the directory itself. *)
+  let dir = Filename.temp_dir ~temp_dir:(endpoint_parent ()) prefix "" in
+  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+
+let write path content =
+  Out_channel.with_open_bin path (fun channel -> output_string channel content);
+  Unix.chmod path 0o644;
+  path
+
+(* One endpoint root holding two Keepers' trees, and a directory outside it
+   for the roots the endpoint may grant (a granted root may not lie inside
+   the endpoint root). A Keeper's GitHub login is the token file under its
+   own root. *)
 type endpoint =
-  { root : string
-  ; a : string
+  { a : string
   ; b : string
+  ; granted : string
   ; token_a : string
   ; token_b : string
   ; config : string
   }
 
-let with_endpoint ?(extra = "") f =
-  let parent = endpoint_parent () in
-  let root = Filename.temp_dir ~temp_dir:parent "exec_shim_effect_box" "" in
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root)))
-    (fun () ->
-       let keeper name =
-         let dir = Filename.concat root name in
-         Unix.mkdir dir 0o755;
-         Unix.mkdir (Filename.concat dir ".config") 0o755;
-         Unix.mkdir (Filename.concat dir ".config/gh") 0o755;
-         dir
-       in
-       let token dir marker =
-         let path = Filename.concat dir ".config/gh/hosts.yml" in
-         Out_channel.with_open_bin path (fun channel ->
-             output_string channel (marker ^ "\n"));
-         path
-       in
-       let a = keeper "a" and b = keeper "b" in
-       let token_a = token a "token-a" and token_b = token b "token-b" in
-       let config = Filename.concat root "shim.conf" in
-       Out_channel.with_open_bin config (fun channel ->
-           output_string channel (Printf.sprintf "remote_root=%s\n%s" root extra));
-       Unix.chmod config 0o644;
-       f { root; a; b; token_a; token_b; config })
+let config_text ~root ~read_roots ~write_roots ~path =
+  let line key = function
+    | [] -> ""
+    | values -> key ^ "=" ^ String.concat ":" values ^ "\n"
+  in
+  Printf.sprintf "remote_root=%s\n%s%s%s"
+    root
+    (line "read_roots" read_roots)
+    (line "write_roots" write_roots)
+    (line "path" path)
+
+let with_endpoint
+    ?(read_roots = [])
+    ?(write_roots = [])
+    ?(path = [])
+    ?(endpoint_root = None)
+    f =
+  with_temp_dir "exec_shim_effect_granted" (fun granted ->
+      with_temp_dir "exec_shim_effect_box" (fun root ->
+          let root = Option.value endpoint_root ~default:root in
+          let keeper name =
+            let dir = Filename.concat root name in
+            Unix.mkdir dir 0o755;
+            Unix.mkdir (Filename.concat dir ".config") 0o755;
+            Unix.mkdir (Filename.concat dir ".config/gh") 0o755;
+            dir
+          in
+          let token dir marker =
+            write (Filename.concat dir ".config/gh/hosts.yml") (marker ^ "\n")
+          in
+          let a = keeper "a" and b = keeper "b" in
+          let token_a = token a "token-a" and token_b = token b "token-b" in
+          let config = Filename.concat root "shim.conf" in
+          ignore (write config (config_text ~root ~read_roots ~write_roots ~path));
+          f { a; b; granted; token_a; token_b; config }))
 
 type run =
   { exit : int
@@ -181,20 +206,54 @@ let sandbox_applied run =
                      run.err);
     false
 
+let was_refused run =
+  run.exit <> 0 && contains "Permission denied" run.err
+
+(* What the test prints about a case whose outcome it records rather than
+   asserts, or whose assertion failed. The payload's output is given by its
+   length only: it can be another process's environment, and a test log must
+   not carry that. *)
+let describe_run label run =
+  Printf.sprintf "%s: exit %d, %s, stdout %d bytes, stderr %S" label run.exit
+    (if contains "Permission denied" run.err then "Permission denied" else "not refused")
+    (String.length run.out)
+    (String.escaped (String.sub run.err 0 (Int.min 300 (String.length run.err))))
+
+(* A recorded outcome goes to the file MASC_EFFECT_BOX_NOTES names when the
+   test is run with it: Alcotest keeps a passed case's output to itself. *)
+let note label run =
+  (match Sys.getenv_opt "MASC_EFFECT_BOX_NOTES" with
+   | Some path when path <> "" ->
+     let channel =
+       Out_channel.open_gen
+         [ Out_channel.Open_wronly; Out_channel.Open_creat; Out_channel.Open_append; Out_channel.Open_binary ]
+         0o644 path
+     in
+     Fun.protect
+       ~finally:(fun () -> Out_channel.close channel)
+       (fun () -> Out_channel.output_string channel (describe_run label run ^ "\n"))
+   | Some _ | None -> ());
+  run
+
+(* [check] with the run printed first, so a refusal that did not happen shows
+   what came instead. *)
+let check_refused label run =
+  if not (was_refused run) then prerr_endline ("not refused: " ^ describe_run label run);
+  check bool label true (was_refused run)
+
+let effect_a endpoint script = run_shim ~endpoint ~root:endpoint.a ~argv:(sh script) ()
+
 let test_other_keeper_token_is_out_of_reach () =
   need_box ();
   with_endpoint (fun e ->
       let refused label script =
-        let run = run_shim ~endpoint:e ~root:e.a ~argv:(sh script) () in
+        let run = effect_a e script in
         check bool (label ^ ": the box was on") true (sandbox_applied run);
-        check bool (label ^ ": the command fails") false (run.exit = 0);
-        check bool (label ^ ": the kernel refused it") true (contains "Permission denied" run.err)
+        check bool (label ^ ": the kernel refused it") true (was_refused run)
       in
-      let run = run_shim ~endpoint:e ~root:e.a ~argv:(sh ("cat " ^ e.token_b)) () in
+      let run = effect_a e ("cat " ^ e.token_b) in
       check bool "reading the other Keeper's token: the box was on" true (sandbox_applied run);
-      check bool "reading the other Keeper's token: the command fails" false (run.exit = 0);
-      check bool "reading the other Keeper's token: the kernel refused it" true
-        (contains "Permission denied" run.err);
+      check bool "reading the other Keeper's token: the kernel refused it" true (was_refused run);
       check bool "the other Keeper's token is not in the output" false (contains "token-b" run.out);
       refused "listing the other Keeper's root" ("ls " ^ e.b);
       refused "writing into the other Keeper's root" ("echo x > " ^ Filename.concat e.b "x");
@@ -205,7 +264,7 @@ let test_other_keeper_token_is_out_of_reach () =
      already refuses it. truncate(2) on a descriptor opened for reading is
      the call only ABI 3 refuses. *)
   with_endpoint (fun e ->
-      let probe = run_shim ~endpoint:e ~root:e.a ~argv:(sh "command -v python3") () in
+      let probe = effect_a e "command -v python3" in
       if probe.exit = 0 then (
         let script =
           Printf.sprintf
@@ -213,42 +272,116 @@ let test_other_keeper_token_is_out_of_reach () =
              test -s %s"
             e.token_b e.token_b
         in
-        let run = run_shim ~endpoint:e ~root:e.a ~argv:(sh script) () in
+        let run = effect_a e script in
         check bool "truncating the other Keeper's token is refused and the file is whole" true
-          (run.exit = 0))
+          (sandbox_applied run && run.exit = 0))
       else (
         prerr_endline "effect box: truncate check skipped, python3 is not on this host";
         skip ()))
+
+(* Landlock judges the file a path resolves to, so a link the payload makes
+   in its own root buys nothing: the rule of the root it points at is what
+   counts, and the other Keeper's root has none. *)
+let test_a_link_inside_own_root_does_not_lead_out () =
+  need_box ();
+  with_endpoint (fun e ->
+      Unix.symlink e.b (Filename.concat e.a "neighbor");
+      let run = effect_a e ("cat " ^ Filename.concat e.a "neighbor/.config/gh/hosts.yml") in
+      check bool "through a link to the other Keeper's root: the box was on" true (sandbox_applied run);
+      check bool "through a link to the other Keeper's root: the kernel refused it" true
+        (was_refused run);
+      check bool "the other Keeper's token is not in the output" false (contains "token-b" run.out);
+      let run = effect_a e ("echo x > " ^ Filename.concat e.a "neighbor/x") in
+      check bool "writing through the link is refused" true (was_refused run);
+      check bool "nothing was written into the other Keeper's root" false
+        (Sys.file_exists (Filename.concat e.b "x")))
+
+let tmp_probe = Printf.sprintf "/tmp/masc-exec-shim-effect-box-%d" (Unix.getpid ())
 
 let test_own_root_tmp_and_system_paths_stay_open () =
   need_box ();
   with_endpoint (fun e ->
       let run label script =
-        let run = run_shim ~endpoint:e ~root:e.a ~argv:(sh script) () in
+        let run = effect_a e script in
         check bool (label ^ ": the box was on") true (sandbox_applied run);
         run
       in
-      let own = run_shim ~endpoint:e ~root:e.a ~argv:(sh ("cat " ^ e.token_a)) () in
-      check bool "reading own token: the box was on" true (sandbox_applied own);
+      let own = run "reading own token" ("cat " ^ e.token_a) in
       check int "reading own token" 0 own.exit;
       check bool "own token is in the output" true (contains "token-a" own.out);
       check int "listing own root" 0 (run "listing own root" ("ls -a " ^ e.a)).exit;
       check int "writing inside own root" 0
         (run "writing inside own root" ("echo own > " ^ Filename.concat e.a "own")).exit;
       check bool "the file is inside own root" true (Sys.file_exists (Filename.concat e.a "own"));
-      check int "writing inside /tmp" 0
-        (run "writing inside /tmp" "echo tmp > /tmp/masc-exec-shim-effect-box-test").exit;
+      check int "writing inside /tmp" 0 (run "writing inside /tmp" ("echo tmp > " ^ tmp_probe)).exit;
+      check bool "the file is inside /tmp" true (Sys.file_exists tmp_probe);
       let system = run "reading a system file" "cat /etc/passwd" in
       check int "reading a system file" 0 system.exit;
       check bool "the system file is in the output" true (contains "root:" system.out);
+      check int "reading /dev/zero" 0 (run "reading /dev/zero" "head -c 4 /dev/zero > /dev/null").exit;
+      check int "reading /dev/urandom" 0 (run "reading /dev/urandom" "head -c 4 /dev/urandom > /dev/null").exit;
       check int "discarding output" 0 (run "discarding output" "echo discarded > /dev/null").exit;
       check int "an ordinary command" 0 (run "an ordinary command" "echo ok").exit;
-      check int "the exit status of the payload travels" 7 (run "exit status" "exit 7").exit)
+      check int "the exit status of the payload travels" 7 (run "exit status" "exit 7").exit;
+      let refused label script =
+        check bool label true (was_refused (run label script))
+      in
+      refused "writing /dev/zero is refused" "sh -c ': > /dev/zero'";
+      refused "creating a file in /etc is refused" ("echo x > /etc/" ^ Filename.basename tmp_probe);
+      refused "creating a file in /usr is refused" ("echo x > /usr/" ^ Filename.basename tmp_probe);
+      (try Sys.remove tmp_probe with Sys_error _ -> ()))
+
+(* The roots the endpoint grants open exactly what they declare: a read root
+   is read and executed, a write root is written, the directory between is
+   not, and a program under a read root runs. *)
+let test_granted_roots_open_what_they_declare () =
+  need_box ();
+  with_temp_dir "exec_shim_effect_granted_roots" (fun granted ->
+      let toolchain = Filename.concat granted "toolchain" in
+      Unix.mkdir toolchain 0o755;
+      Unix.mkdir (Filename.concat toolchain "bin") 0o755;
+      let secret = write (Filename.concat toolchain "secret.txt") "toolchain-secret\n" in
+      let tool =
+        write (Filename.concat toolchain "bin/tool") "#!/bin/sh\necho tool-ran\n"
+      in
+      Unix.chmod tool 0o755;
+      let shared = Filename.concat granted "shared" in
+      Unix.mkdir shared 0o755;
+      with_endpoint
+        ~read_roots:[ toolchain ]
+        ~write_roots:[ shared ]
+        ~path:[ Filename.concat toolchain "bin"; "/usr/local/bin"; "/usr/bin"; "/bin" ]
+        (fun e ->
+          ignore e;
+          let ok label script =
+            let run = effect_a e script in
+            check bool (label ^ ": the box was on") true (sandbox_applied run);
+            check int label 0 run.exit;
+            run
+          in
+          let read = ok "reading under a read root" ("cat " ^ secret) in
+          check bool "the read root's file is in the output" true (contains "toolchain-secret" read.out);
+          check string "a program under a read root runs through PATH" "tool-ran"
+            (String.trim (ok "a program under a read root" "tool").out);
+          ignore (ok "creating a file under a write root"
+                    ("echo shared > " ^ Filename.concat shared "file"));
+          check bool "the file is under the write root" true
+            (Sys.file_exists (Filename.concat shared "file"));
+          let refused label script =
+            check bool label true (was_refused (effect_a e script))
+          in
+          refused "overwriting a file under a read root is refused" ("echo x > " ^ secret);
+          refused "creating a file under a read root is refused"
+            ("echo x > " ^ Filename.concat toolchain "new");
+          refused "creating a file beside the granted roots is refused"
+            ("echo x > " ^ Filename.concat granted "outside");
+          refused "climbing from a write root into a read root is refused"
+            ("echo x > " ^ Filename.concat shared "../toolchain/new")))
 
 let test_home_and_tmpdir_are_the_keepers_own () =
   need_box ();
   with_endpoint (fun e ->
-      let run = run_shim ~endpoint:e ~root:e.a ~argv:(sh "echo \"$HOME|$TMPDIR\"") () in
+      let run = effect_a e "echo \"$HOME|$TMPDIR\"" in
       check int "the command succeeds" 0 run.exit;
       check string "HOME is the request root and TMPDIR its .tmp"
         (e.a ^ "|" ^ Filename.concat e.a ".tmp")
@@ -256,24 +389,156 @@ let test_home_and_tmpdir_are_the_keepers_own () =
       check bool "the TMPDIR directory was made" true
         (Sys.file_exists (Filename.concat e.a ".tmp")))
 
+let refused_by_the_shim run =
+  (match run.boundary with
+   | Some Exec_ssh_protocol.Refused -> true
+   | _ -> false)
+  && (match run.shim_error with
+      | Some error -> contains Exec_shim.effect_box_error_code error
+      | None -> false)
+
 let test_a_granted_root_that_is_not_there_refuses_the_request () =
   need_box ();
-  with_endpoint ~extra:"read_roots=/masc-no-such-root\n" (fun e ->
+  with_endpoint ~read_roots:[ "/masc-no-such-root" ] (fun e ->
       let marker = Filename.concat e.a "ran" in
-      let run = run_shim ~endpoint:e ~root:e.a ~argv:(sh ("echo ran > " ^ marker)) () in
+      let run = effect_a e ("echo ran > " ^ marker) in
       check bool "the payload did not run" false (Sys.file_exists marker);
-      check bool "the request was refused" true
-        (match run.boundary with
-         | Some Exec_ssh_protocol.Refused -> true
-         | _ -> false);
-      check bool "the refusal carries the box error code" true
-        (match run.shim_error with
-         | Some error -> contains Exec_shim.effect_box_error_code error
-         | None -> false);
+      check bool "the request was refused with the box error code" true (refused_by_the_shim run);
       check bool "the refusal prints no path" false
         (match run.shim_error with
          | Some error -> contains "/masc-no-such-root" error
          | None -> false))
+
+(* A root the config names is taken as the directory it is, not as a link
+   that could be re-pointed at another Keeper's root. *)
+let test_a_link_standing_at_a_granted_root_refuses_the_request () =
+  need_box ();
+  with_endpoint (fun e ->
+      let link = Filename.concat e.granted "toolchain" in
+      Unix.symlink e.b link;
+      Unix.rename e.config (e.config ^ ".plain");
+      ignore
+        (write e.config
+           (config_text ~root:(Filename.dirname e.a) ~read_roots:[ link ] ~write_roots:[] ~path:[]));
+      let marker = Filename.concat e.a "ran" in
+      let run = effect_a e ("cat " ^ link ^ "/.config/gh/hosts.yml > " ^ marker) in
+      check bool "the payload did not run" false (Sys.file_exists marker);
+      check bool "the request was refused with the box error code" true (refused_by_the_shim run);
+      check bool "the refusal names the key and the entry, not the path" true
+        (match run.shim_error with
+         | Some error ->
+           contains "read_roots entry 1 cannot be granted" error && not (contains "toolchain" error)
+         | None -> false))
+
+(* The config check of remote_root compares spellings. A link between the
+   spelling and the directory can put the Keepers' tokens under a system read
+   root, which the box opens to every payload: the request is refused. Only
+   root can make a directory under /opt, so this case runs as root. *)
+let test_a_request_root_that_resolves_under_a_system_read_root_is_refused () =
+  need_box ();
+  if Unix.geteuid () <> 0 then (
+    prerr_endline "effect box: skipped, only root can put a directory under /opt";
+    skip ())
+  else
+    let under_opt = Filename.concat "/opt" (Printf.sprintf "masc-exec-shim-effect-box-%d" (Unix.getpid ())) in
+    with_temp_dir "exec_shim_effect_link" (fun spelled ->
+        Unix.mkdir under_opt 0o755;
+        Fun.protect
+          ~finally:(fun () -> remove_tree under_opt)
+          (fun () ->
+             Unix.symlink under_opt (Filename.concat spelled "endpoint");
+             with_endpoint
+               ~endpoint_root:(Some (Filename.concat spelled "endpoint"))
+               (fun e ->
+                  let request_root = Filename.concat spelled "endpoint/a" in
+                  let run = run_shim ~endpoint:e ~root:request_root ~argv:(sh "echo ran") () in
+                  check bool "the request was refused with the box error code" true
+                    (refused_by_the_shim run);
+                  check bool "the refusal names the system read root" true
+                    (match run.shim_error with
+                     | Some error -> contains "resolves under the system read root /opt" error
+                     | None -> false))))
+
+(* A process of the same account whose working directory is the other
+   Keeper's root, with that Keeper's token open on a descriptor. /proc/<pid>
+   resolves into the other Keeper's files, which the box refuses by path;
+   that holds for root too. The descriptor names under /proc/<pid>/fd stay
+   listable for the account: a name says nothing, and opening one resolves
+   into the file, where the box refuses. The files the kernel guards with a
+   ptrace check are closed to a payload in another Landlock domain, but an
+   account with CAP_SYS_PTRACE may read them, so those are asserted as
+   another account and only recorded as root. What stays readable is
+   recorded, not asserted. *)
+let test_proc_of_the_other_keepers_process () =
+  need_box ();
+  let as_root = Unix.geteuid () = 0 in
+  with_endpoint (fun e ->
+      let null_in = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
+      let null_out = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
+      let park =
+        Printf.sprintf "exec 3< %s; cd %s && exec sleep 60"
+          (Filename.quote e.token_b) (Filename.quote e.b)
+      in
+      let pid =
+        Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; park |] null_in null_out null_out
+      in
+      Fun.protect
+        ~finally:(fun () ->
+           (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+           (try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ());
+           Unix.close null_in;
+           Unix.close null_out)
+        (fun () ->
+           let proc = Printf.sprintf "/proc/%d" pid in
+           let refused label script =
+             let run = effect_a e script in
+             check bool (label ^ ": the box was on") true (sandbox_applied run);
+             check_refused (label ^ ": the kernel refused it") run;
+             if contains "token-b" run.out then
+               prerr_endline ("leaked: " ^ describe_run label run);
+             check bool (label ^ ": the other Keeper's token is not in the output") false
+               (contains "token-b" run.out)
+           in
+           refused "reading the token through /proc/<pid>/cwd"
+             ("cat " ^ proc ^ "/cwd/.config/gh/hosts.yml");
+           refused "reading the token the other process holds open, through /proc/<pid>/fd"
+             ("cat " ^ proc ^ "/fd/3");
+           check_refused "listing the other process's root through /proc/<pid>/cwd is refused"
+             (effect_a e ("ls " ^ proc ^ "/cwd"));
+           if as_root then
+             prerr_endline
+               "effect box: the other process's environ and maps are only recorded as root, \
+                which has CAP_SYS_PTRACE; the path cases above are asserted for root too"
+           else (
+             refused "reading the other process's environment" ("cat " ^ proc ^ "/environ");
+             refused "reading the other process's memory" ("cat " ^ proc ^ "/maps"));
+           List.iter
+             (fun (label, script) -> ignore (note label (effect_a e script)))
+             [ ("the other process's cmdline", "cat " ^ proc ^ "/cmdline")
+             ; ("the other process's environ", "cat " ^ proc ^ "/environ")
+             ; ("the other process's maps", "cat " ^ proc ^ "/maps")
+             ; ("the other process's fd listing", "ls " ^ proc ^ "/fd")
+             ; ("the other process's stat", "cat " ^ proc ^ "/stat")
+             ]))
+
+(* The shim's parent holds the pipes and is in no box. Not dumpable, it is
+   closed to the payload it forked under the same account. Root reads past
+   that, so this case runs as another account. *)
+let test_the_payload_cannot_read_its_parent () =
+  need_box ();
+  if Unix.geteuid () = 0 then (
+    prerr_endline "effect box: skipped, root reads a non-dumpable parent anyway";
+    skip ())
+  else
+    with_endpoint (fun e ->
+        check_refused "writing into the parent's /proc entry is refused"
+          (note "the payload writing into its parent's /proc entry"
+             (effect_a e "echo x > /proc/$PPID/environ"));
+        check_refused "reading the parent's environment is refused"
+          (note "the payload reading its parent's environment"
+             (effect_a e "cat /proc/$PPID/environ"));
+        check_refused "reading the parent's memory is refused"
+          (note "the payload reading its parent's maps" (effect_a e "cat /proc/$PPID/maps")))
 
 let test_probe_advertises_the_box () =
   need_box ();
@@ -302,12 +567,25 @@ let () =
       [ ( "effect box",
           [ test_case "the other Keeper's token is out of reach" `Slow
               test_other_keeper_token_is_out_of_reach
+          ; test_case "a link inside own root does not lead out" `Quick
+              test_a_link_inside_own_root_does_not_lead_out
           ; test_case "own root, /tmp and the system paths stay open" `Slow
               test_own_root_tmp_and_system_paths_stay_open
+          ; test_case "granted roots open what they declare" `Quick
+              test_granted_roots_open_what_they_declare
           ; test_case "HOME and TMPDIR are the Keeper's own" `Quick
               test_home_and_tmpdir_are_the_keepers_own
           ; test_case "a granted root that is not there refuses the request" `Quick
               test_a_granted_root_that_is_not_there_refuses_the_request
-          ; test_case "the probe advertises the box" `Quick test_probe_advertises_the_box ] )
+          ; test_case "a link standing at a granted root refuses the request" `Quick
+              test_a_link_standing_at_a_granted_root_refuses_the_request
+          ; test_case "a request root under a system read root is refused" `Quick
+              test_a_request_root_that_resolves_under_a_system_read_root_is_refused
+          ; test_case "/proc of the other Keeper's process" `Quick
+              test_proc_of_the_other_keepers_process
+          ; test_case "the payload cannot read its parent" `Quick
+              test_the_payload_cannot_read_its_parent
+          ; test_case "the probe advertises the box" `Quick test_probe_advertises_the_box
+          ] )
       ]
   | _ -> failwith "usage: test_exec_shim_effect_box.exe MASC_EXEC_SHIM [alcotest args]"

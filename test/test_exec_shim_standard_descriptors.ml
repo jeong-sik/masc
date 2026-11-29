@@ -211,7 +211,14 @@ let shim_refuses closed () =
   check bool "the payload did not run" false payload_ran;
   check int "the shim exits without running" Exec_shim.closed_standard_descriptor_exit_code code
 
+(* The real shim runs a payload only where it can build the Effect box. On
+   another host it refuses the request with effect_box_unsupported, which is
+   the box working, not this transport failing. *)
+let need_effect_box () =
+  if not (Exec_shim.effect_box_supported ()) then skip ()
+
 let test_shim_runs_with_all_open () =
+  need_effect_box ();
   let code, payload_ran = shim_run [] in
   check int "the shim exits after the payload's trailer" 0 code;
   check bool "the payload ran" true payload_ran
@@ -225,6 +232,7 @@ let test_interactive_preserves_standard_descriptor_refusal () =
     Exec_shim.closed_standard_descriptor_exit_code code
 
 let test_interactive_runs_with_all_open () =
+  need_effect_box ();
   let code, payload_ran = shim_run ~stdin:Exec_ssh_protocol.Interactive [] in
   check int "the interactive shim exits after the payload" 0 code;
   check bool "a payload may finish while the interactive transport is open" true payload_ran

@@ -65,10 +65,14 @@
  *   LANDLOCK_ACCESS_FS_TRUNCATE, without which one Keeper could empty
  *   another Keeper's token file through a direct truncate(2).
  *
- * ocaml_shim_effect_grant : Unix.file_descr -> string -> bool -> unit
- *   grant fd path writable: one LANDLOCK_RULE_PATH_BENEATH rule under
- *   [path]. [writable] allows every right the ruleset handles; otherwise
- *   execute, read and list only.
+ * ocaml_shim_effect_grant : Unix.file_descr -> string -> bool -> bool -> unit
+ *   grant fd path writable nofollow: one LANDLOCK_RULE_PATH_BENEATH rule
+ *   under [path]. [writable] allows every right the ruleset handles;
+ *   otherwise execute, read and list only. [nofollow] refuses a link that
+ *   stands at [path] itself and requires a directory there; it is for the
+ *   roots a config or a request names, which a payload might otherwise
+ *   re-point through a link. Without it links are followed, as the system
+ *   roots need on a merged-/usr host.
  *
  * ocaml_shim_effect_grant_device : fd -> string -> bool -> major -> minor
  *   The same rule bound to the character device at [path], which must be
@@ -625,14 +629,25 @@ CAMLprim value ocaml_shim_user_notif_drain_one(value vlistener)
 /* One LANDLOCK_RULE_PATH_BENEATH rule. [failed] names the call that failed,
    so the OCaml side reports it rather than guessing it back from errno. The
    descriptor is closed with errno preserved: the rule keeps its own
-   reference. */
+   reference.
+
+   [nofollow] is for a root the endpoint's config names or the request
+   names: a link standing at that path is refused, and the entry must be a
+   directory. A payload that can write the link's directory could otherwise
+   point a granted root at another Keeper's root, and the rule would follow
+   it there. The system roots follow links, as a merged-/usr host needs. */
 static int grant_path(int ruleset_fd, const char *path, uint64_t allowed,
-                      const char **failed)
+                      int nofollow, const char **failed)
 {
   struct ll_path_beneath_attr attr;
-  int parent_fd = open(path, O_PATH | O_CLOEXEC);
+  struct stat status;
+  int parent_fd = open(path, O_PATH | O_CLOEXEC | (nofollow ? O_NOFOLLOW : 0));
   int rc, saved;
   if (parent_fd < 0) { *failed = "open"; return -1; }
+  if (nofollow) {
+    if (fstat(parent_fd, &status) != 0) { *failed = "fstat"; goto fail; }
+    if (!S_ISDIR(status.st_mode)) { errno = ENOTDIR; *failed = "kind"; goto fail; }
+  }
   attr.allowed_access = allowed;
   attr.parent_fd = parent_fd;
   rc = (int) syscall(SYS_landlock_add_rule, ruleset_fd, LL_RULE_PATH_BENEATH, &attr, 0);
@@ -641,6 +656,11 @@ static int grant_path(int ruleset_fd, const char *path, uint64_t allowed,
   errno = saved;
   if (rc != 0) { *failed = "landlock_add_rule"; return -1; }
   return 0;
+fail:
+  saved = errno;
+  close(parent_fd);
+  errno = saved;
+  return -1;
 }
 
 /* The same rule bound to one character device, identified by major:minor the
@@ -717,19 +737,20 @@ CAMLprim value ocaml_shim_effect_ruleset(value vunit)
 #endif
 }
 
-CAMLprim value ocaml_shim_effect_grant(value vfd, value vpath, value vwritable)
+CAMLprim value ocaml_shim_effect_grant(value vfd, value vpath, value vwritable,
+                                        value vnofollow)
 {
-  CAMLparam3(vfd, vpath, vwritable);
+  CAMLparam4(vfd, vpath, vwritable, vnofollow);
 #ifdef __linux__
   {
     long abi = landlock_abi();
     uint64_t allowed = Bool_val(vwritable) ? handled_fs_for_abi(abi) : LL_FS_READ_ONLY;
     const char *failed = "landlock_add_rule";
-    if (grant_path(Int_val(vfd), String_val(vpath), allowed, &failed) != 0)
+    if (grant_path(Int_val(vfd), String_val(vpath), allowed, Bool_val(vnofollow), &failed) != 0)
       uerror(failed, Nothing);
   }
 #else
-  (void) vfd; (void) vpath; (void) vwritable;
+  (void) vfd; (void) vpath; (void) vwritable; (void) vnofollow;
   unix_error(ENOSYS, "landlock_add_rule", Nothing);
 #endif
   CAMLreturn(Val_unit);

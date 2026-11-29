@@ -192,7 +192,16 @@ let observation_run_for ~base_path ~keeper_name =
    the keeper's alone only when
    the operator has said so in runtime.toml ([private_home = true]); without
    that declaration the request keeps the judge rather than writing where
-   someone else may also live. *)
+   someone else may also live.
+
+   [Observe] reads where it likes and writes nowhere, and what it reads
+   comes back as the request's result without the judge. On a disposable
+   guest that is the guest alone. On an OpenSSH endpoint the box reads the
+   whole account, and the Keepers of one endpoint share the account: the
+   token of the Keeper next door is a file like any other. So Observe asks
+   for [private_home = true] too. Without it the request keeps the judge and
+   runs as Effect once allowed, in the Effect box, which refuses the
+   neighbour by path (RFC effect-mode-stays-inside-the-keeper-root). *)
 let observe_route_for_endpoint ?on_receipt ~run ~timeout_sec ~target_of_runner endpoint =
   match run, Keeper_sandbox_remote.transport endpoint with
   | ( Keeper_types_profile_sandbox.Guest_local
@@ -204,6 +213,17 @@ let observe_route_for_endpoint ?on_receipt ~run ~timeout_sec ~target_of_runner e
           observation_run = \"guest_local\", but endpoint %s does not declare \
           private_home = true; a guest_local box writes inside the account, and \
           the operator has not said the account is this keeper's alone"
+         declared.Exec_ssh_endpoint.name)
+  | ( Keeper_types_profile_sandbox.Observe
+    , Keeper_sandbox_remote.Openssh { endpoint = declared; _ } )
+    when not declared.Exec_ssh_endpoint.private_home ->
+    No_box
+      (Printf.sprintf
+         "remote_ssh_observe_requires_private_home: the keeper asks \
+          observation_run = \"observe\", but endpoint %s does not declare \
+          private_home = true; an observe box reads the whole account and returns \
+          what it reads without the judge, and the operator has not said the \
+          account is this keeper's alone"
          declared.Exec_ssh_endpoint.name)
   | Keeper_types_profile_sandbox.Guest_local, Keeper_sandbox_remote.Docker_exec _ ->
     No_box "docker_guest_local_unavailable: Docker mounts may write through to the host; Observe is required"

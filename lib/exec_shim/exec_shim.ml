@@ -40,13 +40,22 @@ external restrict_self : string -> bool -> bool -> box_outcome
    observe_stub.c for what each primitive does. *)
 external effect_support_abi : unit -> int = "ocaml_shim_effect_support"
 external effect_ruleset : unit -> Unix.file_descr = "ocaml_shim_effect_ruleset"
-external effect_grant : Unix.file_descr -> string -> bool -> unit
+
+(* [nofollow] refuses a link standing at [path] itself and requires a
+   directory: for the roots a config or a request names. *)
+external effect_grant : Unix.file_descr -> string -> bool -> bool -> unit
   = "ocaml_shim_effect_grant"
 
 external effect_grant_device : Unix.file_descr -> string -> bool -> int -> int -> unit
   = "ocaml_shim_effect_grant_device"
 
 external restrict_self_fd : Unix.file_descr -> unit = "ocaml_shim_restrict_self_fd"
+
+(* The parent builds an Effect box without being in one, and the payload it
+   forks runs under the same account. Not dumpable, the parent cannot be
+   attached to with ptrace by that payload, and its /proc descriptors are
+   not theirs to open. *)
+external set_nondumpable : unit -> unit = "ocaml_prctl_set_nondumpable"
 
 let observe_supported () = observe_support_abi () >= 1
 
@@ -363,8 +372,12 @@ let effect_system_read_roots =
 let parse_config content =
   let open Result.Syntax in
   let err fmt = Printf.ksprintf (fun m -> Error (config_error_code ^ ": " ^ m)) fmt in
+  (* A NUL byte ends a path where the kernel reads it, so a value with one
+     could pass every check here and name another path there. *)
+  let holds_nul value = String.contains value '\000' in
   let absolute_path key = function
     | "" -> err "%s must not be empty" key
+    | value when holds_nul value -> err "%s must not hold a NUL byte" key
     | value when not (String.starts_with ~prefix:"/" value) ->
       err "%s must be an absolute path" key
     | value -> Ok value in
@@ -382,8 +395,13 @@ let parse_config content =
     match String.split_on_char ':' value with
     | [] | [ "" ] -> err "%s must name at least one directory" key
     | entries ->
-      (match List.find_opt (fun entry -> not (String.starts_with ~prefix:"/" entry)) entries with
+      (match
+         List.find_opt
+           (fun entry -> not (String.starts_with ~prefix:"/" entry) || holds_nul entry)
+           entries
+       with
        | Some "" -> err "%s has an empty entry" key
+       | Some entry when holds_nul entry -> err "%s has an entry with a NUL byte" key
        | Some _ -> err "%s entries must be absolute" key
        | None -> Ok entries) in
   (* A key is judged on its own line, so an unknown one is reported by that
@@ -866,7 +884,10 @@ let effect_tmp_directory root =
   let is_directory () =
     match Unix.lstat directory with
     | { Unix.st_kind = Unix.S_DIR; _ } -> true
-    | _ -> false
+    | { Unix.st_kind =
+          (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK); _
+      } ->
+      false
     | exception Unix.Unix_error _ -> false
   in
   if is_directory () then Some directory
@@ -886,11 +907,27 @@ let effect_env ~root ?tmpdir env =
   | Some tmpdir -> upsert ("TMPDIR", tmpdir) env
   | None -> env
 
+(* The system read root the request root resolves under, if any. The config
+   check of remote_root compares spellings; a link between the spelling and
+   the directory can still put every Keeper's token under /opt, which the box
+   opens to each of them. *)
+let system_read_root_of path =
+  let resolved = Unix.realpath path in
+  List.find_opt
+    (fun root ->
+       try is_beneath ~ancestor:(Unix.realpath root) ~path:resolved with
+       | Unix.Unix_error _ -> false)
+    effect_system_read_roots
+
 (* Builds the Effect box and returns its ruleset descriptor, for the caller
    to close once the child has put it on. A system path this host does not
    have gets no rule: there is nothing to open. Every other failure is
-   [Error] naming the key and the entry's number, never the path (the config's
-   rule). *)
+   [Error]. A root the config declares is named by its key and its entry's
+   number, never its path (the config's rule). The system roots, the devices
+   and /tmp are fixed names of this shim, not config text, so they are named.
+   A declared root and the request root are opened without following a link
+   and must be directories: a payload that can write the link's directory
+   could point one at another Keeper's root, and the rule would follow. *)
 let build_effect_box ~request_root ~read_roots ~write_roots =
   let failure fmt = Printf.ksprintf (fun m -> Error (effect_box_error_code ^ ": " ^ m)) fmt in
   let because call code = Printf.sprintf "%s(%s)" (Unix.error_message code) call in
@@ -910,42 +947,51 @@ let build_effect_box ~request_root ~read_roots ~write_roots =
   let sequence grants =
     List.fold_left (fun acc grant -> Result.bind acc (fun () -> grant ())) (Ok ()) grants
   in
-  match effect_ruleset () with
+  match system_read_root_of request_root with
   | exception Unix.Unix_error (code, call, _) ->
-    failure "the ruleset cannot be created: %s" (because call code)
-  | ruleset ->
-    let granted what roots writable =
-      List.mapi
-        (fun index root ->
-           fun () -> grant_declared (Printf.sprintf "%s entry %d" what (index + 1)) (fun () ->
-              effect_grant ruleset root writable))
-        roots
-    in
-    let built =
-      sequence
-        (List.map
-           (fun root -> fun () -> grant_system "a system read root" (fun () ->
-              effect_grant ruleset root false))
-           effect_system_read_roots
-         @ List.map
-             (fun (path, writable, major, minor) ->
-                fun () -> grant_system "a system device" (fun () ->
-                  effect_grant_device ruleset path writable major minor))
-             effect_system_devices
-         @ [ (fun () ->
-                grant_declared "the request root" (fun () ->
-                  effect_grant ruleset request_root true))
-          ; (fun () ->
-                grant_system effect_shared_tmp (fun () ->
-                  effect_grant ruleset effect_shared_tmp true)) ]
-         @ granted "write_roots" write_roots true
-         @ granted "read_roots" read_roots false)
-    in
-    (match built with
-     | Ok () -> Ok ruleset
-     | Error message ->
-       (try Unix.close ruleset with Unix.Unix_error _ -> ());
-       Error message)
+    failure "the request root cannot be resolved: %s" (because call code)
+  | Some root -> failure "the request root resolves under the system read root %s" root
+  | None -> (
+      match effect_ruleset () with
+      | exception Unix.Unix_error (code, call, _) ->
+        failure "the ruleset cannot be created: %s" (because call code)
+      | ruleset ->
+        let granted what roots writable =
+          List.mapi
+            (fun index root ->
+               fun () ->
+                 grant_declared (Printf.sprintf "%s entry %d" what (index + 1)) (fun () ->
+                     effect_grant ruleset root writable true))
+            roots
+        in
+        let built =
+          sequence
+            (List.map
+               (fun root ->
+                  fun () ->
+                    grant_system (Printf.sprintf "the system read root %s" root) (fun () ->
+                      effect_grant ruleset root false false))
+               effect_system_read_roots
+             @ List.map
+                 (fun (path, writable, major, minor) ->
+                    fun () ->
+                      grant_system (Printf.sprintf "the system device %s" path) (fun () ->
+                        effect_grant_device ruleset path writable major minor))
+                 effect_system_devices
+             @ [ (fun () ->
+                    grant_declared "the request root" (fun () ->
+                      effect_grant ruleset request_root true true))
+                ; (fun () ->
+                    grant_system effect_shared_tmp (fun () ->
+                      effect_grant ruleset effect_shared_tmp true false)) ]
+             @ granted "write_roots" write_roots true
+             @ granted "read_roots" read_roots false)
+        in
+        (match built with
+         | Ok () -> Ok ruleset
+         | Error message ->
+           (try Unix.close ruleset with Unix.Unix_error _ -> ());
+           Error message))
 
 let spawn ?(before_exec = fun () -> ()) ?observe_sock
     ~program ~argv ~env ~cwd ()
@@ -1639,6 +1685,11 @@ let jail_for_request ~(config : config) ~(request : Exec_ssh_protocol.request) =
 ;;
 
 let run () =
+  (* This parent forks the payload and holds its pipes, and for an Effect
+     request it builds the box without being in one: only the child puts it
+     on. The payload runs under the same account, so the parent must not be
+     something that account can attach to. *)
+  set_nondumpable ();
   match read_frame Unix.stdin with
   | Error e -> shim_fail e
   | Ok (req, stdin_payload) ->

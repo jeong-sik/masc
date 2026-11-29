@@ -716,6 +716,40 @@ let test_ssh_guest_local_still_requires_private_home () =
   check string "SSH still sends guest_local" "guest_local" (decoded_mode frame_path)
 ;;
 
+(* An observe box reads the whole account and returns what it reads without
+   the judge. The Keepers of one endpoint share the account, so the box is
+   for an account the operator has called this keeper's alone. *)
+let test_ssh_observe_requires_private_home () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir () in
+  let cli, _ = make_stub ~dir:base_path ~mode:"probe-observe" in
+  let endpoint private_home =
+    let openssh : Keeper_sandbox_remote.openssh =
+      { endpoint = { build_box with private_home }; ssh_bin = cli
+      ; identity_file = "key"; known_hosts_file = "hosts" }
+    in
+    Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" openssh
+  in
+  let route state =
+    Keeper_sandbox_shell_ir_target.observe_route_for_endpoint
+      ~run:Keeper_types_profile_sandbox.Observe ~timeout_sec:2.0
+      ~target_of_runner:(fun _ -> Masc_exec.Sandbox_target.host ()) state
+  in
+  (match route (endpoint false) with
+   | No_box reason ->
+     check bool "the reason names the route and the endpoint" true
+       (String.starts_with
+          ~prefix:
+            "remote_ssh_observe_requires_private_home: the keeper asks observation_run = \
+             \"observe\", but endpoint "
+          reason)
+   | Boxed _ -> fail "SSH without private_home must not hand an observe box to a shared account");
+  (match route (endpoint true) with
+   | Boxed { run = Keeper_types_profile_sandbox.Observe; _ } -> ()
+   | Boxed { run = Keeper_types_profile_sandbox.Guest_local; _ }
+   | No_box _ -> fail "SSH private_home with a capable shim must keep observe")
+;;
+
 let test_guest_target_refuses_guest_local_before_runtime_acquisition () =
   with_eio @@ fun () ->
   let base_path = temp_dir () in
@@ -1982,6 +2016,8 @@ let () =
               test_microvm_guest_local_is_never_sent
           ; test_case "SSH guest_local retains its private-home boundary" `Quick
               test_ssh_guest_local_still_requires_private_home
+          ; test_case "SSH observe keeps the judge on a shared account" `Quick
+              test_ssh_observe_requires_private_home
           ; test_case "guest target refuses before acquiring a microVM" `Quick
               test_guest_target_refuses_guest_local_before_runtime_acquisition
           ; test_case "unattached lanes name who acts by profile" `Quick

@@ -1,7 +1,7 @@
 ---
 rfc: "effect-mode-stays-inside-the-keeper-root"
 title: "Effect 명령도 자기 Keeper root 밖을 읽지 못한다"
-status: Draft
+status: Active
 created: 2026-11-27
 updated: 2026-11-29
 author: claude
@@ -10,7 +10,7 @@ related: []
 
 # RFC effect-mode-stays-inside-the-keeper-root: Effect 명령도 자기 Keeper root 밖을 읽지 못한다
 
-- 상태: **초안.** 방향은 운영자가 정했다(2026-11-27). #37324 의 11-05 댓글이 낸 세 길 가운데 (3) 「같은 endpoint 끼리는 믿고 닫는다」를 거절했다. 운영자 말은 「기계당 다른 계정일 수 있다고 본다」였다.
+- 상태: **구현 중**(2026-11-29, 1층·2층 PR 올림). 방향은 운영자가 정했다(2026-11-27). #37324 의 11-05 댓글이 낸 세 길 가운데 (3) 「같은 endpoint 끼리는 믿고 닫는다」를 거절했다. 운영자 말은 「기계당 다른 계정일 수 있다고 본다」였다.
 - 계기: #37324 의 남은 2층. 1층(요청 root 를 Keeper root 로 맞추기)은 #37325 로 병합됐다.
 - 코드 좌표는 `origin/main` `424198d565789` 에서 읽었다.
 - 운영 숫자는 운영 workspace 의 tool call 장부와 운영자가 만든 endpoint 설정을 2026-11-27 에 읽어 셌다. endpoint·Keeper·계정 이름은 이 문서에서 가린다.
@@ -132,7 +132,8 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 
 - Landlock 은 허용만 한다. 허용한 부모 아래의 경로 하나를 뺄 방법이 없다(kernel 문서). 그래서 겹침은 설정에서 막는다.
 - `read_roots`·`write_roots` 의 항목이 `remote_root` 와 같거나, 그 조상이거나, 그 안이면 `remote_ssh_shim_config_error` 다.
-- 내장 경로도 같은 검사를 받는다. 예를 들어 `remote_root` 가 `/opt` 아래면 설정을 거절한다.
+- 내장 경로도 같은 검사를 받는다. 예를 들어 `remote_root` 가 `/opt` 아래면 설정을 거절한다. 이 검사는 글자를 본다. 링크를 지나 시스템 읽기 root 아래로 풀리는 요청 root 는 요청 때 거절한다(§5). 설정의 `read_roots`·`write_roots` 항목과 요청 root 는 링크여서는 안 된다. shim 이 그 경로를 따라가지 않고 거절한다. 시스템 읽기 root 는 링크를 따라간다(merged-/usr).
+- 설정의 경로 값에 NUL 바이트가 있으면 거절한다. 커널은 NUL 에서 경로를 끝내므로, 글자로는 다른 경로가 커널에는 허용 목록 안의 경로가 될 수 있다.
 - `path=` 의 항목이 허용 목록 밖이면 거절한다. 실행 때 `EACCES` 로 알기 전에 설정을 읽을 때 안다.
 - 컨테이너 B 의 이웃 root 사용 5건은 이 규칙 때문에 설정으로 풀 수 없다. 공유할 것은 Keeper root 밖에 둔다.
 
@@ -203,20 +204,27 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 - **신호.** 같은 uid 라 A 는 이웃 프로세스를 죽일 수 있다. 토큰 문제는 아니다. 열린 질문 3.
 - **이름이 같은 Keeper.** 다른 workspace 의 같은 이름 Keeper 가 한 endpoint 를 쓰면 Keeper root 가 같다. 이 RFC 는 그것을 나누지 않는다.
 - **`/tmp` 아래의 endpoint root.** 상자는 `/tmp` 를 모든 payload 에게 연다. `remote_root` 가 `/tmp` 아래면 Keeper root 들도 그 안이라 서로 읽고 쓴다. 운영 endpoint(`/masc-work`)는 해당하지 않는다. 설정 검사는 이 겹침을 막지 않는다. 막으면 시험 픽스처(remote root 를 임시 디렉터리로 둔다)가 전부 깨져서 따로 정한다. 시험 `test_exec_shim_effect_box` 는 endpoint root 를 home 아래에 둔다.
+- **Observe 상자가 같은 길을 연다(2층에서 막았다).** `Observe` 상자는 `/` 를 읽기로 열고, 읽은 것을 judge 없이 요청 결과로 돌려준다. 새 shim 은 `observe` 도 광고한다(ABI 1 이상이면 된다). 공유 계정 endpoint 에서 관측 명령(`cat`)이 이 상자로 가면 이웃 토큰이 그대로 돌아온다. 그래서 서버는 `private_home = true` 가 없는 OpenSSH endpoint 의 `Observe` 를 `No_box` 로 보낸다(`lib/keeper/keeper_sandbox_shell_ir_target.ml` `observe_route_for_endpoint`, `Guest_local` 과 같은 규칙). 요청은 judge 를 거쳐 Effect 로 돌고 Effect 상자가 이웃을 거절한다. 운영 endpoint 는 `private_home` 을 선언하지 않고 지금 shim 도 `observe` 를 광고하지 않으므로, 지금과 같이 judge 를 거친다.
+- **`/proc`(2026-11-29 실측, Linux 6.18.35).** 같은 계정의 다른 프로세스에 대해 `environ`·`maps` 는 거절된다(다른 Landlock 도메인). `cmdline`·`stat` 은 읽힌다. `/proc/<pid>/fd` 의 이름도 읽힌다. 이름은 열면 그 파일로 풀려서 상자가 거절한다(`/proc/<pid>/fd/3` 으로 연 이웃 토큰, `/proc/<pid>/cwd/...` 의 경로 모두). `CAP_SYS_PTRACE` 가 있는 계정은 `environ`·`maps` 도 읽을 수 있다. 시험은 root 면 두 경우를 기록만 한다.
+- **shim 의 부모.** 부모는 상자 없이 파이프를 쥔다. shim 은 요청을 읽기 전에 dumpable 을 끈다(`PR_SET_DUMPABLE 0`, guest agent 과 같은 방식). root 아닌 계정에서 payload 가 부모의 `/proc/<ppid>/environ` 읽기·쓰기와 `maps` 읽기는 거절된다.
+- **링크.** 상자는 풀린 경로로 판정한다. 자기 root 안에서 이웃을 가리키는 링크를 만들어도 닿지 않는다. 설정이나 요청이 이름 붙인 root(`read_roots`·`write_roots`·요청 root)가 링크면 요청을 거절한다. 그 root 의 상위 디렉터리를 쓸 수 있는 payload 가 링크를 이웃 root 로 돌릴 수 있기 때문이다. 시스템 읽기 root 는 링크를 따라간다(merged-/usr). D3 의 `remote_root` 검사는 글자를 보므로, 요청 때 풀린 요청 root 가 시스템 읽기 root 아래면 거절한다.
+- **설정 값의 NUL.** 커널은 NUL 에서 경로를 끝낸다. `read_roots=/masc\000-x` 는 글자로는 `/masc` 와 겹치지 않지만 커널에는 `/masc` 다. 설정 검사는 NUL 이 든 경로 값을 거절한다.
 
 ## 6. 층
 
 - 한 native stack 에 쌓는다. 맨 아래 층만 `main` 을 base 로 삼는다. 한 층이 20k token 출력을 넘으면 더 나눈다.
 - 제안 순서:
   1. shim 설정이 `read_roots=`·`write_roots=` 를 읽고 D3 의 겹침을 거절한다. 아무도 이 키를 쓰지 않으므로 동작은 그대로다. `lib/exec_shim/exec_shim.ml` 의 `config`·`render_config`, `test/test_exec_shim.ml`.
-  2. shim 의 Effect 상자. `observe_stub.c` 에 허용 목록 ruleset, `plan_for_mode` 의 Effect 갈래, `effect_box_unsupported`, probe 의 `effect_box`, D4 의 `HOME`·`TMPDIR`, D3 의 `path=` 검사. Linux 전용 시험(§9).
-  3. 서버. probe 에 `effect_box` 가 없으면 Effect 를 거절한다(`runner_for_root`, interactive `prepare`, endpoint 점검 문구). microVM guest 설정에 D6 의 경로. bootstrap 의 `gh auth setup-git`.
+  2. shim 의 Effect 상자. `observe_stub.c` 에 허용 목록 ruleset, `plan_for_mode` 의 Effect 갈래, `effect_box_unsupported`, probe 의 `effect_box`, D4 의 `HOME`·`TMPDIR`, D3 의 `path=` 검사. Linux 전용 시험(§9). 같은 층에 서버의 Observe 경로(§5)와 shim 부모의 dumpable 끄기가 들어간다. Effect 만 상자에 넣고 Observe 길을 열어 두면 이웃 토큰을 읽는 길이 옮겨 갈 뿐이다.
+  3. 서버. probe 에 `effect_box` 가 없으면 Effect 를 거절한다(`runner_for_root`, interactive `prepare`, endpoint 점검 문구). microVM guest 설정에 D6 의 경로. bootstrap 의 `gh auth setup-git` 과 Keeper 마다 git 설정(§6). 영수증에 상자를 적는 멤버(§7-5).
   4. 문서(§10).
 - 배포 전 준비(운영자):
   - 각 endpoint 에서 새 2층 shim 을 임시 경로에 띄워 그 probe `capabilities` 의 `effect_box` 유무로 Landlock ABI 3 이상을 확인한다. 교체 전의 배포된 shim 은 `effect_box` 를 광고하지 않으므로 그 probe 를 읽으면 항상 없음이다.
   - 컨테이너 B 에서 이웃 root 를 쓰던 toolchain 과 데이터를 Keeper root 밖으로 옮긴다.
+  - **Keeper 마다 git 설정을 심는다.** D4 로 Effect 의 `HOME` 이 Keeper root 로 바뀌면 계정의 `~/.gitconfig`(`user.email`·credential helper)·`~/.npmrc`·`~/.netrc`·`~/.ssh` 를 더 읽지 못한다. OpenSSH lane 은 `GIT_CONFIG_GLOBAL` 을 넣지 않고 author 이름만 넣는다. 심지 않으면 기존 Keeper 의 `git commit` 이 「Author identity unknown」 으로, 사설 저장소의 `git fetch`·`git push` 는 helper 없이 실패한다. 3층 bootstrap 이 이 일을 하게 한다.
+  - **bootstrap 을 돌리기 전에 `read_roots` 를 넣는다.** `masc_exec_ssh_bootstrap` 은 endpoint 의 기존 설정을 읽어 `remote_root` 와 `env_allowlist` 만 바꿔 다시 쓴다. 2층 shim 은 `read_roots` 없는 `path=/home/opam/.opam/5.5/bin:…` 를 거절한다.
 - 배포 순서: 1층 shim 배포(설정 키를 읽고 D3 겹침만 거절한다. 아무도 안 쓰므로 동작은 그대로) → shim 설정에 D2 의 `read_roots=`·`write_roots=` 키 추가 → 2층 shim 교체 → 서버(3층). 키를 1층 shim 이전에 쓰면 모르는 키라서 모든 요청을 거절하고, 2층 shim 만 먼저 깔면 키가 없어 `path=` 의 opam 경로가 허용 목록 밖이라 역시 거절되므로 키 추가와 2층 교체는 같은 창에 묶는다. 서버가 먼저 가면 옛 shim 의 endpoint 에서 Effect 가 모두 거절된다. microVM guest 설정의 새 키는 그 설정을 읽는 서버(3층)와 같은 창에 넣고, 되돌릴 때 키를 지운다.
-- 2층 shim 만 깔려도 보호는 시작된다. shim 은 서버 버전과 상관없이 Effect 를 상자에 넣는다.
+- 2층의 서버(Observe 경로)는 2층 shim 보다 먼저 또는 같은 창에 가야 한다. 반대면 새 shim 이 `observe` 를 광고하는 동안 공유 계정의 관측 명령이 judge 없이 Observe 상자로 간다.
 
 ## 7. 열린 질문
 
@@ -229,7 +237,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 4. **Landlock 없는 호스트에 Keeper 하나만 둔 endpoint.** 이웃이 없어도 D5 는 거절한다. 예외를 두면 「이 endpoint 는 혼자다」라는 선언을 다시 믿어야 한다.
 5. **거절 영수증의 갈래 이름.** 지금 Landlock 실패는 `Refused_write` 로 온다. Effect 상자는 읽기도 막으므로 이름이 맞지 않는다. 새 갈래를 둘지 2층에서 정한다.
    - **정했다(2026-11-29, 2층).** 새 갈래를 두지 않는다. 부모가 fork 전에 ruleset 을 만들고 규칙을 다 걸어서, 못 거는 경로는 요청을 아직 거절할 수 있을 때 안다. 그 거절은 `Refused` 에 `shim_error = effect_box_error: ...`(키와 항목 번호, 경로는 없음)로 온다. 자식이 상자를 쓰다 실패하면 지금의 `Setup_failed` 로 온다. wire 의 boundary 는 그대로라 3층 이전의 서버도 읽는다.
-   - 같은 이유로 영수증 `plan` 의 Effect 값은 `"unrestricted"` 그대로다. 옛 서버는 이 이름만 받는다. 상자가 바뀌었으니 이 이름은 이제 틀린 설명이고, 바꾸려면 요청 쪽 신호가 필요하다(프로토콜 다음 판).
+   - 영수증 `plan` 의 Effect 값은 `"unrestricted"` 그대로다. 옛 서버는 이 이름만 받는다. 상자가 바뀌었으니 이 이름은 이제 틀린 설명이다. 이름을 바꾸지 않고 옆에 멤버를 하나 더하는 길은 열려 있다. 영수증 reader 는 찾는 키만 읽으므로 옛 서버는 모르는 멤버를 받는다(예: 상자를 적는 멤버). 장부가 그것을 남기게 할지는 3층에서 정한다.
 6. **서버 `allowed_paths` 와 shim `write_roots` 를 어떻게 이을지(#38895).** 선언 루트는 지금 두 군데에 따로 적힌다.
    - 서버: `runtime.toml` endpoint 의 `allowed_paths` 다. 경로 문자열로 판정한다(`keeper_sandbox_remote_lane.ml` `extra_root_match`). 운영 endpoint 하나가 `["/masc-shared/wkbl"]` 을 쓴다.
    - shim: D2 의 `write_roots=` 다. 커널이 판정한다.
@@ -238,7 +246,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
      - 서버가 probe 로 받은 `write_roots` 를 읽고, 두 목록이 다르면 endpoint 점검이 보여 준다.
      - 서버가 요청에 쓰기 루트를 실어 보낸다. shim 은 자기 목록 안의 것만 받는다.
      - `allowed_paths` 를 지우고 shim 설정을 하나뿐인 원본으로 둔다.
-   - 선언 루트 자체가 링크인 경우도 남는다. D3 은 Keeper root 와 겹치는지만 본다.
+   - 선언 루트가 링크면 2층 shim 이 그 root 를 거절한다(§5). D3 은 Keeper root 와 겹치는지만 본다.
 
 ## 8. 하지 않는 것
 
@@ -257,10 +265,15 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
   - 같은 요청의 `ls <root>/b` 와 `sh -c 'echo x > <root>/b/x'` 도 실패한다. `b/x` 는 생기지 않는다.
   - 같은 요청의 `cat <root>/a/.config/gh/hosts.yml`, `a` 와 `/tmp` 쓰기, `sh -c 'echo ok'` 는 성공한다.
   - 같은 요청에서 `python3 -c 'import os; os.truncate("<root>/b/.config/gh/hosts.yml", 0)'` 처럼 truncate(2) 를 직접 부르는 호출도 실패해야 한다. GNU `truncate -s 0` 이나 셸 리다이렉션(`sh -c ': > file'`)은 파일을 쓰기 모드로 먼저 열어 쓰기 권한에서 이미 막히므로 시험이 되지 않는다. ABI 1·2 커널에서는 직접 truncate(2) 호출이 성공한다.
-  - B 의 cwd 를 가진 프로세스를 띄우고 A 의 Effect 로 `cat /proc/<pid>/cwd/.config/gh/hosts.yml` 을 돌린다. 실패해야 한다. 이 결과는 시험이 정한다. 문서로 확인하지 못했다.
+  - B 의 cwd 에서 B 의 토큰을 연 descriptor 로 기다리는 프로세스를 띄우고 A 의 Effect 로 `cat /proc/<pid>/cwd/.config/gh/hosts.yml` 과 `cat /proc/<pid>/fd/3` 을 돌린다. 둘 다 실패한다(2026-11-29 실측, §5). root 아닌 계정에서는 `environ`·`maps` 도 실패한다.
   - `HOME` 과 `TMPDIR` 이 D4 대로 오는지 본다.
+  - A 의 root 안에서 B 를 가리키는 링크를 만들고 그 링크로 토큰을 읽고 쓴다. 둘 다 실패한다.
+  - `read_roots` 로 연 경로는 읽히고 실행되고, 거기에 쓰지 못한다. `write_roots` 로 연 경로에는 쓴다. 그 바깥에는 쓰지 못한다.
+  - `read_roots` 의 항목이 링크면 요청이 `effect_box_error` 로 거절된다.
+  - 요청 root 가 링크를 지나 시스템 읽기 root 아래로 풀리면 요청이 거절된다(root 에서만 돈다).
+  - root 아닌 계정에서 payload 가 부모(`/proc/$PPID`)의 `environ`·`maps` 를 읽지 못한다(root 에서는 skip).
 - shim 설정 시험(`test/test_exec_shim.ml`): `read_roots` 가 `remote_root` 와 겹치면 거절, `path=` 가 목록 밖이면 거절.
-- 서버 시험: probe 에 `effect_box` 가 없으면 Effect 요청을 보내지 않고 typed 거절을 낸다.
+- 서버 시험: probe 에 `effect_box` 가 없으면 Effect 요청을 보내지 않고 typed 거절을 낸다. `private_home = true` 가 없는 OpenSSH endpoint 의 `Observe` 는 `No_box`(`test_keeper_sandbox_remote.ml`).
 - 실측(운영자, 배포 뒤):
   - 같은 계정의 Keeper A 로 `cat <remote_root>/<B>/.config/gh/hosts.yml` 을 돌린다. tool call 장부에 `Permission denied` 와 상자 영수증이 남는다.
   - A 의 `gh pr view`, `git fetch`, `git push`, `dune build`, `npm ci` 가 성공한다.

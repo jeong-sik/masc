@@ -266,6 +266,25 @@ val browser_service_reading : config:Workspace.config -> access:Lane_addon_sourc
     installations that cannot serve now. *)
 val browser_services : config:Workspace.config -> access:Lane_addon_sources.access -> browser_service list
 (** The services of {!browser_service_reading}. *)
+type browser_unapplied = { unapplied_id : string; unapplied_issues : string list }
+(** An enabled browser declaration that no installation stands for, and what
+    the last configuration pass recorded under that declaration's id.
+    [unapplied_issues] is never empty. *)
+val browser_unapplied_reading :
+  config:Workspace.config -> access:Lane_addon_sources.access -> browser_unapplied list
+(** The enabled browser declarations that hold no installation and have an
+    issue recorded under their own id, among the declarations [access] reads
+    by the rule Inspect lists declarations by. It is a read of its own, as
+    old as the last configuration pass, and is not taken together with
+    {!browser_service_reading}.
+
+    Not listed: a declaration that is not in the last reading, which is one
+    that did not load or that shares its id with another, whatever is
+    recorded under its id; and a declaration with no issue under its id. The
+    second is the case when the pass applied nothing because the declaration
+    directory or one of its files could not be read or the retained bindings
+    could not be listed, and before the first pass after a restart has
+    recorded anything. *)
 val browser_export_reading : config:Workspace.config -> access:Lane_addon_sources.access -> tool_export list
 (** The exports of the browser services the caller may read. They are not
     public tools: {!tool_export_snapshot} leaves them out, so several browser

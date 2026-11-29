@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "note": "Ratchet for scripts/ci/check_runtime_invariants.py. Counts are legacy violations on main; the check fails when the scan finds more violations for a key than the count allows, so adding an occurrence of an already-known violation is blocked too. Regenerate with --write-baseline after a fix.",
+  "note": "Ratchet for scripts/ci/check_runtime_invariants.py. Counts are legacy violations on main. The check is exact in both directions: adding an occurrence beyond the count fails, and fixing a violation without regenerating in the same pull request fails too. Regenerate with --write-baseline.",
   "violations": [
     {
       "rule_id": "MASC-EIO-003",
@@ -18,19 +18,13 @@
       "rule_id": "MASC-EIO-003",
       "path": "bin/main_stdio_eio.ml",
       "signature": "arm:exn",
-      "count": 3
+      "count": 2
     },
     {
       "rule_id": "MASC-EIO-003",
       "path": "bin/masc_acp_probe.ml",
       "signature": "arm:n",
       "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "bin/masc_exec_ssh_bootstrap.ml",
-      "signature": "arm:exn",
-      "count": 2
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -52,12 +46,6 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/browser_lane/browser_upload_lease.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
       "path": "lib/core/runtime_params.ml",
       "signature": "arm:exn",
       "count": 1
@@ -66,18 +54,6 @@
       "rule_id": "MASC-EIO-003",
       "path": "lib/dated_jsonl/dated_jsonl.ml",
       "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/eio_context/eio_context.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/eval_harness.ml",
-      "signature": "arm:_",
       "count": 1
     },
     {
@@ -96,30 +72,12 @@
       "rule_id": "MASC-EIO-003",
       "path": "lib/fs_compat/atomic_replace.ml",
       "signature": "arm:exn",
-      "count": 6
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/fs_compat/fs_compat_owned_inventory.ml",
-      "signature": "arm:count",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/fs_compat/fs_compat_owned_inventory.ml",
-      "signature": "arm:stat",
       "count": 2
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/fs_compat/fs_compat_private_jsonl_read.ml",
-      "signature": "arm:count",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/fs_compat/fs_compat_private_jsonl_read.ml",
-      "signature": "arm:fd",
+      "path": "lib/fs_compat/atomic_write.ml",
+      "signature": "arm:kind",
       "count": 1
     },
     {
@@ -138,19 +96,13 @@
       "rule_id": "MASC-EIO-003",
       "path": "lib/gate/connector_ingress_lane.ml",
       "signature": "arm:exn",
-      "count": 3
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/gate/gate_protocol.ml",
-      "signature": "arm:_",
       "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
       "path": "lib/keeper/keeper_acp_runtime.ml",
       "signature": "arm:exn",
-      "count": 4
+      "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -166,21 +118,9 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_configuration_removal.ml",
-      "signature": "arm:_",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
       "path": "lib/keeper/keeper_fs_durable_directory.ml",
       "signature": "arm:exn",
       "count": 2
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_lane.ml",
-      "signature": "arm:exn",
-      "count": 3
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -190,56 +130,14 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_memory_lane.ml",
-      "signature": "arm:_exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_owned_job_completion_wake.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_owner.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_owner.ml",
-      "signature": "arm:pending",
-      "count": 1
+      "path": "lib/keeper/keeper_owned_job_invocation.ml",
+      "signature": "arm:_",
+      "count": 3
     },
     {
       "rule_id": "MASC-EIO-003",
       "path": "lib/keeper/keeper_owner_registry.ml",
       "signature": "arm:exn",
-      "count": 2
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_paused_work_cancellation_transaction.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_paused_work_transfer_transaction.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_playground_checkouts.ml",
-      "signature": "arm:_",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_sandbox_microvm_inventory.ml",
-      "signature": "arm:_",
       "count": 1
     },
     {
@@ -250,15 +148,9 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_supervisor_supervise_keepalive.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
       "path": "lib/keeper/keeper_tool_filesystem_runtime_created_directory.ml",
       "signature": "arm:exception_",
-      "count": 2
+      "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -268,15 +160,21 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper/keeper_unified_turn_event_bus.ml",
-      "signature": "arm:true",
-      "count": 2
+      "path": "lib/keeper/keeper_turn_sandbox_runtime_maintenance.ml",
+      "signature": "arm:_",
+      "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper_approval/audit.ml",
-      "signature": "arm:exn",
-      "count": 3
+      "path": "lib/keeper/keeper_unified_turn_event_bus.ml",
+      "signature": "arm:true",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_workspace_memory_host_recall.ml",
+      "signature": "arm:_",
+      "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -292,8 +190,8 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/keeper_tool_call_log.ml",
-      "signature": "arm:exn",
+      "path": "lib/lane_addon/lane_addon_subscription.ml",
+      "signature": "arm:_",
       "count": 1
     },
     {
@@ -312,7 +210,7 @@
       "rule_id": "MASC-EIO-003",
       "path": "lib/lsp_client/lsp_process_manager.ml",
       "signature": "arm:exn",
-      "count": 9
+      "count": 2
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -340,24 +238,6 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/masc_tui/term/terminal_out.ml",
-      "signature": "arm:chunks",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/mcp_server_eio_protocol.ml",
-      "signature": "arm:exn",
-      "count": 2
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/mcp_server_eio_resource.ml",
-      "signature": "arm:exn",
-      "count": 4
-    },
-    {
-      "rule_id": "MASC-EIO-003",
       "path": "lib/metrics_store_eio.ml",
       "signature": "arm:exn",
       "count": 1
@@ -370,8 +250,20 @@
     },
     {
       "rule_id": "MASC-EIO-003",
+      "path": "lib/msx_lane/msx_lane.ml",
+      "signature": "arm:value",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
       "path": "lib/operator/operator_judgment.ml",
       "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/operator/operator_judgment.ml",
+      "signature": "arm:value",
       "count": 1
     },
     {
@@ -382,24 +274,6 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/process/eio_process_capture.ml",
-      "signature": "arm:_",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/process/eio_process_capture.ml",
-      "signature": "arm:n",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/process/file_lock_eio.ml",
-      "signature": "arm:exn",
-      "count": 4
-    },
-    {
-      "rule_id": "MASC-EIO-003",
       "path": "lib/process/forked_map.ml",
       "signature": "arm:_",
       "count": 1
@@ -407,18 +281,6 @@
     {
       "rule_id": "MASC-EIO-003",
       "path": "lib/process/forked_map.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/process/process_eio.ml",
-      "signature": "arm:n",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/process/process_eio_detached.ml",
       "signature": "arm:exn",
       "count": 1
     },
@@ -430,15 +292,9 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/runtime/runtime_account_call.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
       "path": "lib/runtime/runtime_acp_client.ml",
-      "signature": "arm:line",
-      "count": 2
+      "signature": "arm:_",
+      "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -448,8 +304,8 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/runtime/runtime_cli_spawn_gate.ml",
-      "signature": "arm:exn",
+      "path": "lib/runtime/runtime_serving_context.ml",
+      "signature": "arm:_",
       "count": 1
     },
     {
@@ -457,18 +313,6 @@
       "path": "lib/runtime/runtime_verification.ml",
       "signature": "arm:_",
       "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/server/host_fd_pressure_poller.ml",
-      "signature": "arm:_",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/server/host_fd_pressure_poller.ml",
-      "signature": "arm:exn",
-      "count": 2
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -497,12 +341,6 @@
     {
       "rule_id": "MASC-EIO-003",
       "path": "lib/server/server_dashboard_http_delete_actions.ml",
-      "signature": "arm:dir",
-      "count": 2
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/server/server_dashboard_http_delete_actions.ml",
       "signature": "arm:exn",
       "count": 1
     },
@@ -520,9 +358,9 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/server/server_dashboard_http_keeper_api_post.ml",
+      "path": "lib/server/server_dashboard_http_keeper_chat_operations.ml",
       "signature": "arm:_",
-      "count": 2
+      "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -556,14 +394,8 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/server/server_routes_http_keeper_stream.ml",
+      "path": "lib/server/server_routes_http_routes_lane_addons.ml",
       "signature": "arm:_",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/server/server_routes_http_routes_msx.ml",
-      "signature": "arm:other",
       "count": 1
     },
     {
@@ -574,39 +406,27 @@
     },
     {
       "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_runtime_setup_actions.ml",
+      "signature": "arm:_",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
       "path": "lib/server/server_runtime_startup_maintenance.ml",
       "signature": "arm:_",
       "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/server/server_transition_outbox_recovery.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
       "path": "lib/sse.ml",
       "signature": "arm:exn",
-      "count": 2
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/task/anti_rationalization.ml",
-      "signature": "arm:_",
       "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
       "path": "lib/task/planning_eio.ml",
       "signature": "arm:_",
-      "count": 2
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/tool_blob_store/tool_blob_store.ml",
-      "signature": "arm:value",
-      "count": 2
+      "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -616,7 +436,7 @@
     },
     {
       "rule_id": "MASC-EIO-003",
-      "path": "lib/trajectory/trajectory.ml",
+      "path": "lib/voice/voice_speak.ml",
       "signature": "arm:_",
       "count": 1
     },
@@ -625,12 +445,6 @@
       "path": "lib/workspace/workspace_utils_paths_backend.ml",
       "signature": "arm:_",
       "count": 3
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "lib/workspace_metric_hooks.ml",
-      "signature": "arm:exn",
-      "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -654,13 +468,7 @@
       "rule_id": "MASC-EIO-003",
       "path": "packages/agent_core/lib/agent/agent_tools.ml",
       "signature": "arm:exception_",
-      "count": 6
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "packages/agent_core/lib/agent/agent_tools.ml",
-      "signature": "arm:exn",
-      "count": 3
+      "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -678,13 +486,7 @@
       "rule_id": "MASC-EIO-003",
       "path": "packages/agent_core/lib/execution_event_store.ml",
       "signature": "arm:exn",
-      "count": 5
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "packages/agent_core/lib/execution_event_store.ml",
-      "signature": "arm:reserved",
-      "count": 2
+      "count": 4
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -707,44 +509,14 @@
     {
       "rule_id": "MASC-EIO-003",
       "path": "packages/agent_core/lib/llm_provider/exact_output_flow_admission.ml",
-      "signature": "arm:callback_exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "packages/agent_core/lib/llm_provider/exact_output_flow_admission.ml",
       "signature": "arm:cleanup_exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "packages/agent_core/lib/llm_provider/exact_output_flow_admission.ml",
-      "signature": "arm:exn",
-      "count": 2
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "packages/agent_core/lib/llm_provider/exact_output_measurement_transport.ml",
-      "signature": "arm:exn",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "packages/agent_core/lib/llm_provider/http_client.ml",
-      "signature": "arm:caught",
-      "count": 4
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "packages/agent_core/lib/llm_provider/http_client.ml",
-      "signature": "arm:exn",
       "count": 1
     },
     {
       "rule_id": "MASC-EIO-003",
       "path": "packages/agent_core/lib/llm_provider/metrics.ml",
       "signature": "arm:exn",
-      "count": 6
+      "count": 4
     },
     {
       "rule_id": "MASC-EIO-003",
@@ -762,7 +534,7 @@
       "rule_id": "MASC-EIO-003",
       "path": "packages/agent_core/lib/protocol/mcp.ml",
       "signature": "arm:exn",
-      "count": 9
+      "count": 1
     },
     {
       "rule_id": "MASC-ENV-002",

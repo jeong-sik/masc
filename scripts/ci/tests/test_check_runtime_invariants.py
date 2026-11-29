@@ -222,15 +222,59 @@ CAMLprim value ml_bar(value v) {
         self.assertEqual(code, 1)
         self.assertIn("found 2, baseline allows 1", err)
 
-    def test_fixing_a_violation_keeps_the_check_green(self):
+    def test_shrinking_without_baseline_regen_fails(self):
+        # Fixing a violation without regenerating the baseline fails:
+        # the ratchet is exact in both directions.
         self.write("lib/example/bad_stubs.c", BAD_STUB)
         code, _, _ = self.exit_code(
             "--root", str(self.root), "--write-baseline"
         )
         self.assertEqual(code, 0)
         self.write("lib/example/bad_stubs.c", CLEAN_STUB)
+        code, _, err = self.exit_code("--root", str(self.root))
+        self.assertEqual(code, 1)
+        self.assertIn("stale", err)
+
+    def test_shrink_then_regen_passes(self):
+        self.write("lib/example/bad_stubs.c", BAD_STUB)
+        code, _, _ = self.exit_code(
+            "--root", str(self.root), "--write-baseline"
+        )
+        self.assertEqual(code, 0)
+        self.write("lib/example/bad_stubs.c", CLEAN_STUB)
+        code, _, _ = self.exit_code(
+            "--root", str(self.root), "--write-baseline"
+        )
+        self.assertEqual(code, 0)
         code, out, _ = self.exit_code("--root", str(self.root))
         self.assertEqual(code, 0, out)
+
+    def test_status_cancelled_swallow_is_flagged(self):
+        # `Status.Cancelled` is not Eio cancellation and must not excuse.
+        self.write("lib/fiber/run.ml", """
+let run () =
+  try Eio.Fiber.run (fun () -> f ()) with exn ->
+    Status.Cancelled
+""")
+        self.assertEqual(self.rules(self.scan()), ["MASC-EIO-003"])
+
+    def test_raise_prefixed_helper_name_is_not_excused(self):
+        # `raise_label` only has a `raise` prefix; it is not a re-raise.
+        self.write("lib/fiber/run.ml", """
+let run () =
+  try Eio.Fiber.run (fun () -> f ()) with exn ->
+    Error (raise_label exn)
+""")
+        self.assertEqual(self.rules(self.scan()), ["MASC-EIO-003"])
+
+    def test_raise_with_backtrace_is_excused(self):
+        self.write("lib/fiber/run.ml", """
+let run () =
+  try Eio.Fiber.run (fun () -> f ()) with exn ->
+    let bt = Printexc.get_raw_backtrace () in
+    Printexc.raise_with_backtrace exn bt
+""")
+        self.assertEqual(self.scan(), [])
 
     def test_clean_tree_passes_with_empty_baseline(self):
         self.write("lib/example/clean_stubs.c", CLEAN_STUB)

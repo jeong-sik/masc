@@ -19,11 +19,12 @@ Enforces three repository-wide rules on new/modified code:
 
 Legacy violations already present on ``main`` are recorded in
 ``config/runtime-invariants-baseline.json`` as per-key counts (a ratchet).
-The check fails when the scan finds more violations for a key
-``(rule_id, path, signature)`` than the baseline allows, so existing code
-keeps building while every *new* violation — including a second
-occurrence of an already-known key — is blocked. Fixing a violation
-lowers its count, and ``--write-baseline`` then shrinks the baseline.
+The check fails when the scan's count for a key ``(rule_id, path,
+signature)`` differs from the baseline: either above (a new violation,
+including a second occurrence of an already-known key) or below (a fix
+whose baseline was not regenerated). Regenerating with
+``--write-baseline`` in the same pull request that fixes violations is
+therefore mandatory, keeping the ratchet exact in both directions.
 
 An explicit escape hatch for a deliberate, reviewed exception is a
 comment marker on the violation line (or the line directly above or
@@ -35,10 +36,17 @@ below it). Two markers are honored:
   cancellation cannot arrive here," guarded by a reason after the colon
   (e.g. ``cancel-guard-ok: Unix.close performs no Eio operation``).
 
-This script is a heuristic lint, not a proof. It may miss bugs (for
-example a blocking call inside a helper function called by a CAMLprim
-entry point), so review remains required; the goal is to make the known
-recurrence classes impossible to reintroduce silently.
+This script is a heuristic lint, not a proof. It may miss bugs, and
+the known limits are: a blocking call inside a helper function called
+by a CAMLprim entry point is not traced; one ``caml_enter_blocking_section()``
+anywhere in a function body excuses every blocking call in that body,
+even under a conditional branch; a ``try`` whose span contains a
+``match`` is skipped for Pattern B, and a try nested inside a match arm
+can misattribute that match's value arms to the try span (see
+``check_ocaml_cancelled_swallow``); and ``cancel-guard-ok`` is honored
+as an allow marker for every rule, not only EIO-003. Review remains
+required; the goal is to make the known recurrence classes impossible
+to reintroduce silently.
 """
 
 from __future__ import annotations
@@ -324,12 +332,15 @@ ARM_HEAD_RE = re.compile(r"\|\s*([A-Za-z_][A-Za-z0-9_']*)\s*->")
 FIRST_ARM_RE = re.compile(
     r"^\s*(?:\|\s*)?([a-z_][A-Za-z0-9_']*|_)\s*->"
 )
+# A `try` arm body can itself contain indented `let` bindings, so the
+# span only ends at a column-0 top-level definition keyword.
 TRY_BLOCK_END_RE = re.compile(
-    r"\n\s*(?:let\s+rec\s+|let\s+|and\s+|rec\s+|type\s+|module\s+|"
+    r"\n(?:let\s+rec\s+|let\s+|and\s+|rec\s+|type\s+|module\s+|"
     r"include\s+|open\s+|exception\s+|val\s+)"
 )
 TRY_SPAN_LIMIT = 3000
-RE_RAISE_RE = re.compile(r"\braise\b|raise_|reraise")
+RE_RAISE_RE = re.compile(r"\braise\b|raise_with_backtrace|reraise")
+CANCELLED_RE = re.compile(r"Cancel\.Cancelled")
 MATCH_RE = re.compile(r"\bmatch\b")
 
 
@@ -389,12 +400,18 @@ def check_ocaml_cancelled_swallow(
     findings: list[Violation] = []
 
     def excused(pos: int, body: str) -> bool:
-        if "Cancelled" in body:
+        # Deliberately narrowed (review feedback): a bare `Cancelled`
+        # substring would also match unrelated state/outcome types such
+        # as `Status.Cancelled`, excusing a real swallow. Only the
+        # Eio cancellation type excuses.
+        if CANCELLED_RE.search(body):
             return True
         if RE_RAISE_RE.search(body):
             return True
         with_pos = _enclosing_with(cleaned, pos)
-        if with_pos is not None and "Cancelled" in cleaned[with_pos:pos]:
+        if with_pos is not None and CANCELLED_RE.search(
+            cleaned[with_pos:pos]
+        ):
             return True
         lineno = cleaned.count("\n", 0, pos) + 1
         return _is_allowed_line(original_lines, lineno)
@@ -428,6 +445,14 @@ def check_ocaml_cancelled_swallow(
         tail = TRY_BLOCK_END_RE.search(cleaned, with_end)
         if tail is not None:
             end = min(end, tail.start())
+        # Arms of a later `with` block (e.g. the outer `with` of
+        # `match (try ... with ...) with ...`, or a `try` nested in an arm
+        # body) are attributed to their own spans, not this one; arm
+        # collection therefore stops at the first interior `with`. The
+        # span for body evidence keeps the full window so a `raise` after
+        # a nested `with` still excuses.
+        nested = WITH_RE.search(cleaned, with_end)
+        arm_limit = nested.start() if nested is not None else end
         span = cleaned[with_end:end]
         # A `try` wrapping a `match` makes the counting stack attribute
         # the match's arms to the try span (value patterns like
@@ -437,9 +462,10 @@ def check_ocaml_cancelled_swallow(
         # covers `| exception VAR ->` arms anywhere in the file.
         if MATCH_RE.search(span):
             continue
-        arms = list(ARM_HEAD_RE.finditer(span))
+        arm_span = cleaned[with_end:arm_limit]
+        arms = list(ARM_HEAD_RE.finditer(arm_span))
         heads: list[tuple[int, int, str]] = []
-        first = FIRST_ARM_RE.search(span)
+        first = FIRST_ARM_RE.search(arm_span)
         if first is not None:
             heads.append((with_end + first.start(), with_end + first.end(),
                           first.group(1)))
@@ -512,10 +538,10 @@ def write_baseline(path: pathlib.Path, violations: list[Violation]) -> None:
         "version": 2,
         "note": (
             "Ratchet for scripts/ci/check_runtime_invariants.py. Counts are "
-            "legacy violations on main; the check fails when the scan finds "
-            "more violations for a key than the count allows, so adding an "
-            "occurrence of an already-known violation is blocked too. "
-            "Regenerate with --write-baseline after a fix."
+            "legacy violations on main. The check is exact in both "
+            "directions: adding an occurrence beyond the count fails, and "
+            "fixing a violation without regenerating in the same pull "
+            "request fails too. Regenerate with --write-baseline."
         ),
         "violations": [
             {"rule_id": r, "path": p, "signature": s, "count": c}
@@ -565,36 +591,60 @@ def main() -> int:
     for v in violations:
         key = (v.rule_id, v.path, v.signature)
         found[key] = found.get(key, 0) + 1
-    over = {
-        key: (found.get(key, 0), count)
-        for key, count in allowed.items()
-        if found.get(key, 0) > count
-    }
-    over.update(
-        {key: (n, 0) for key, n in found.items() if key not in allowed}
-    )
-    if over:
-        print(
-            "runtime invariants: NEW violations beyond the baseline:",
-            file=sys.stderr,
-        )
-        for key in sorted(over):
-            rule_id, path, signature = key
-            actual, limit = over[key]
-            print(
-                f"  [{rule_id}] {path} ({signature}): "
-                f"found {actual}, baseline allows {limit}",
-                file=sys.stderr,
-            )
-            for v in violations:
-                if (v.rule_id, v.path, v.signature) == key:
-                    print(f"    {v.path}:{v.line}: {v.message}",
-                          file=sys.stderr)
-        print(
-            "Fix them, or mark a deliberate exception with "
-            "`masc-invariant: allow`, or regenerate the baseline.",
-            file=sys.stderr,
-        )
+    # Exact ratchet in both directions: a count above the baseline is a
+    # new violation; a count below it is a fix whose baseline was not
+    # regenerated in the same pull request.
+    kinds: dict[tuple[str, str, str], str] = {}
+    for key, count in allowed.items():
+        if found.get(key, 0) > count:
+            kinds[key] = "new"
+        elif found.get(key, 0) < count:
+            kinds[key] = "stale"
+    for key in found:
+        if key not in allowed:
+            kinds[key] = "new"
+    if kinds:
+        for label, hint in (
+            ("new", "fix them or mark `masc-invariant: allow`"),
+            ("stale", "regenerate the baseline with --write-baseline"),
+        ):
+            subset = [k for k, v in kinds.items() if v == label]
+            if not subset:
+                continue
+            if label == "stale":
+                print(
+                    "runtime invariants: baseline is stale "
+                    "(counts below baseline):",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    "runtime invariants: new violations beyond the "
+                    "baseline:",
+                    file=sys.stderr,
+                )
+            for key in sorted(subset):
+                rule_id, path, signature = key
+                if label == "new":
+                    print(
+                        f"  [{rule_id}] {path} ({signature}): "
+                        f"found {found.get(key, 0)}, "
+                        f"baseline allows {allowed.get(key, 0)}",
+                        file=sys.stderr,
+                    )
+                    for v in violations:
+                        if (v.rule_id, v.path, v.signature) == key:
+                            print(
+                                f"    {v.path}:{v.line}: {v.message}",
+                                file=sys.stderr,
+                            )
+                else:
+                    print(
+                        f"  [{rule_id}] {path} ({signature}): "
+                        f"found {found.get(key, 0)}, "
+                        f"baseline allows {allowed[key]} — {hint}",
+                        file=sys.stderr,
+                    )
         return 1
     print(
         f"runtime invariants: ok ({len(violations)} legacy violations "

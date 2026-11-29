@@ -23968,11 +23968,15 @@ let test_music_command () =
       (Msg.Key_event (key Keymap.Input.Tab))
   in
   Alcotest.(check string) "Tab on the /mus word keeps the MIDI path"
-    "/music midi /tmp/a.mid" (Drafts.current_draft tabbed.drafts).text
+    "/music midi /tmp/a.mid" (Drafts.current_draft tabbed.drafts).text;
+  (* After "/m" the popup ranks /model first, but the draft spells /music. *)
+  Alcotest.(check bool) "Enter after /m in a typed /music requests the workbench"
+    true
+    (requests_workbench (cursor_on_word "/music" ~cursor:2))
 
-(* The slash popup completes the command word the cursor is in. Enter on it
-   used to submit the bare command, so "/down alpha" stopped the targeted
-   keeper instead of alpha. *)
+(* The slash popup ranks commands by the text before the cursor. Enter on it
+   used to submit the bare highlighted command, so "/down alpha" with the
+   cursor on "down" stopped the targeted keeper instead of alpha. *)
 let test_slash_popup_keeps_draft_arguments () =
   let m = Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en () in
   let at_word : Model.t =
@@ -24002,7 +24006,57 @@ let test_slash_popup_keeps_draft_arguments () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten cmds))
+       (Cmd.flatten cmds));
+  let sends_lifecycle_or_directive cmds =
+    List.exists
+      (function
+        | Cmd.Http_post
+            { req = Cmd.Post_keeper_lifecycle _ | Cmd.Post_keeper_directive _; _ }
+          ->
+            true
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  (* After "/c" the popup ranks /ctl first. The draft spells /config, so Enter
+     opens Settings with the query instead of sending "/ctl pause". *)
+  let config_at_c : Model.t =
+    {
+      m with
+      drafts =
+        m.drafts |> Drafts.set_focus true
+        |> Drafts.set_current_text_and_cursor ~text:"/config pause" ~cursor:2;
+    }
+  in
+  let config_m, config_cmds =
+    Update.step ~now:t0 config_at_c (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "Enter after /c in /config pause sends no keeper request"
+    false
+    (sends_lifecycle_or_directive config_cmds);
+  Alcotest.(check bool) "Enter after /c in /config pause opens Settings" true
+    (match config_m.nav.overlay with Some (Nav.Settings _) -> true | _ -> false);
+  (* A highlight the user moved to names another command for the arguments.
+     Enter writes it in and sends nothing until the next Enter. *)
+  let moved, _ =
+    Update.step ~now:t0 at_word (Msg.Key_event (key Keymap.Input.Down))
+  in
+  let second_name =
+    match Update_nav.resolve_composer_popup moved with
+    | Update_nav.Composer_popup_slash { items; selected; _ } -> (
+        match List.nth_opt items selected with
+        | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> spec.name
+        | Some _ | None -> Alcotest.fail "Down highlights a command")
+    | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
+        Alcotest.fail "the command popup stays open after Down"
+  in
+  let completed, completed_cmds =
+    Update.step ~now:t0 moved (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "Enter on a moved highlight sends no keeper request"
+    false
+    (sends_lifecycle_or_directive completed_cmds);
+  Alcotest.(check string) "Enter on a moved highlight writes it before the arguments"
+    (second_name ^ " alpha") (Drafts.current_draft completed.drafts).text
 
 let test_alphatex_fences () =
   let check label expected text =
@@ -25333,7 +25387,7 @@ let () =
       ( "hidden_music_command"
       , [ Alcotest.test_case "listed /music parses and Enter requests the workbench or the import" `Quick
             test_music_command;
-          Alcotest.test_case "slash popup Tab and Enter keep the draft's arguments" `Quick
+          Alcotest.test_case "slash popup Enter submits the draft it spells; Tab keeps arguments" `Quick
             test_slash_popup_keeps_draft_arguments;
           Alcotest.test_case "closed alphaTex blocks of a message" `Quick
             test_alphatex_fences;

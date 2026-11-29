@@ -163,6 +163,27 @@ let slash_draft_arguments trimmed =
       let rest = String.trim (String.sub trimmed i (len - i)) in
       if String.equal rest "" then None else Some rest
 
+(* Enter on the command popup. The popup ranks commands by the text before
+   the cursor, so with the cursor inside the draft's first word its highlight
+   can name another command than the word the draft already spells. *)
+type command_popup_enter =
+  | Submit_draft
+  | Complete_word of string
+  | Use_choice
+
+let command_popup_enter ~navigated trimmed =
+  match (slash_draft_arguments trimmed, navigated) with
+  (* Arguments follow the word: send what is written. A word that is not a
+     command, or arguments it refuses, end in a warning and keep the draft. *)
+  | Some _, false -> Submit_draft
+  (* The user picked another command for these arguments: write it in and
+     let the next Enter send it. *)
+  | Some args, true -> Complete_word args
+  (* The draft spells a whole command: run that one, not the highlight. *)
+  | None, false -> (
+      match Slash.parse trimmed with Ok _ -> Submit_draft | Error _ -> Use_choice)
+  | None, true -> Use_choice
+
 let slash_spec_requires_arg (spec : Slash.spec) =
   match spec.id with
   | Slash.Cmd_btw | Slash.Cmd_attach | Slash.Cmd_ctl | Slash.Cmd_gate

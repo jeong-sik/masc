@@ -4082,13 +4082,19 @@ and submit_composer ~now ~mode (m : Model.t) =
   | Update_nav.Composer_popup_slash { query; items; selected } -> (
       match List.nth_opt items selected with
       | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> (
-          (* This popup completes the command word the cursor is in. What
-             follows that word in the draft is the command's argument, so
-             Enter keeps it: "/down alpha" with the cursor on "down" stops
-             alpha, not the targeted keeper. *)
-          match Update_nav.slash_draft_arguments trimmed with
-          | Some args -> submit_slash_text ~now m (spec.name ^ " " ^ args)
-          | None ->
+          match
+            Update_nav.command_popup_enter
+              ~navigated:m.drafts.popup_navigated trimmed
+          with
+          | Update_nav.Submit_draft -> submit_slash_text ~now m trimmed
+          | Update_nav.Complete_word args ->
+              ( {
+                  m with
+                  drafts =
+                    Drafts.set_current_text (spec.name ^ " " ^ args) m.drafts;
+                }
+              , [] )
+          | Update_nav.Use_choice ->
               if Update_nav.slash_spec_requires_arg spec then
                 ( {
                     m with

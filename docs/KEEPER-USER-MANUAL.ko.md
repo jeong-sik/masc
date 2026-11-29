@@ -446,6 +446,14 @@ remote_ssh Keeper 폴더(`remote_root/<keeper>`)에는 엔드포인트 사용자
 폴더를 직접 만들 때도 같은 권한으로 둔다. 자세한 내용은
 [SSH endpoint runbook](operations/ssh-endpoints-runbook.md#keeper-directory-mode)에 있다.
 
+`remote_ssh` endpoint에서 Effect 명령은 Effect 상자 안에서 돈다. 자기 root,
+`/tmp`, endpoint의 `read_roots`·`write_roots`에는 닿고 시스템 경로는 읽는다. 이때
+`HOME`은 Keeper 자기 root라서 계정의 `~/.gitconfig`·`~/.ssh`는 읽지 않는다.
+bootstrap이 Keeper의 git 설정을 자기 root에 쓴다. 읽기 전용 명령(`cat`, `ls`)은
+endpoint가 `private_home = true`를 선언하지 않으면 먼저 judge를 거친다. 설정
+키와 배포 순서는
+[SSH endpoint runbook](operations/ssh-endpoints-runbook.md#tools-and-environment-the-host-declares)에 있다.
+
 microVM에서 `observation_run = "guest_local"`을 설정해도 관측 단계는 볼륨의
 독점 소유권을 확인할 수 없어 이 상자를 실행하지 않고 judge로 넘긴다. 다른 허가
 경로나 승인된 실행에서 공유 볼륨에 쓰는 것은 이 제한만으로 막지 못한다. 현재
@@ -485,7 +493,7 @@ Keeper 수가 아닙니다. 기본값은 `lib/config/env_config_sandbox.ml`과
 | `microvm` + `nerdctl_kata` | 같은 CPU·메모리 설정을 쓰는 Keeper별 게스트입니다. | 나가는 트래픽이 실제로 막히는지 확인하지 못해서 `policy`는 거부합니다. |
 | `microvm` + `microsandbox` | backend 어댑터는 있지만, MASC가 이 backend로 게스트를 끝까지 띄우고 정리하는 흐름은 아직 완성되지 않았습니다. | `policy`는 거부합니다. 여러 Keeper를 운영하는 구성의 예시로 쓰지 마세요. |
 | `docker` | Keeper마다 컨테이너가 하나씩 계속 떠 있습니다. 모든 컨테이너에 같은 기본 제한이 걸립니다(메모리 2 GiB, pids 128, nofile 245760, tmpfs 256m). Keeper TOML 필드가 아니라 workspace 공통 설정입니다. | `none`, `inherit`만 지원하고 `policy`는 거부합니다. 컨테이너는 Keeper마다 따로 있습니다. |
-| `remote_ssh` | MASC가 게스트를 만들지 않고, Keeper별 CPU·메모리 제한도 없습니다. endpoint 하나의 기본 동시 세션은 8개이고, 그 endpoint를 쓰는 모든 Keeper가 나눠 씁니다. | 네트워크는 endpoint 호스트의 정책을 따릅니다. 같은 endpoint의 Keeper는 Unix 계정과 동시 세션 한도를 함께 씁니다. Keeper를 가르는 건 자기 디렉터리 밖 경로를 쓰지 못하게 검사하는 jail뿐이고, OS가 격리해 주지는 않습니다. |
+| `remote_ssh` | MASC가 게스트를 만들지 않고, Keeper별 CPU·메모리 제한도 없습니다. endpoint 하나의 기본 동시 세션은 8개이고, 그 endpoint를 쓰는 모든 Keeper가 나눠 씁니다. | 네트워크는 endpoint 호스트의 정책을 따릅니다. 같은 endpoint의 Keeper는 Unix 계정과 동시 세션 한도를 함께 씁니다. Keeper의 명령은 Effect 상자 안에서 도는데, 자기 root만 열고 옆 Keeper의 root는 커널이 거절합니다. `/tmp`와 endpoint의 `write_roots`는 함께 쓰고, 계정이 OS 격리 경계는 아닙니다. |
 
 전체 용량은 이렇게 계산합니다. 동시에 뜰 수 있는 게스트가 설정 최대치까지 쓴다고
 보고 모두 더한 다음, 공유하는 SSH·컨테이너 한도와 MASC 서버가 쓰는 만큼을

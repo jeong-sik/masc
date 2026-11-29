@@ -205,9 +205,66 @@ env_file=/etc/masc-exec-shim.env
   as its own GitHub login and commits under its own name. Request values admitted by
   `env_allowlist` replace the file's values.
 
-In a boxed run (`observe`, `guest_local`) `HOME` and `TMPDIR` are the run's
-scratch directory whatever the env file declares. Other directories the file
-names are outside the box, so under `observe` a payload's writes there are
+A host whose tools live outside the system read roots also declares
+`read_roots=`:
+
+```text
+path=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin
+env_file=/etc/masc-exec-shim.env
+read_roots=/home/opam/.opam
+write_roots=/srv/masc/team
+```
+
+- `read_roots=`: directories the Effect box reads and runs besides the
+  system read roots, `:`-separated. Every `path=` entry has to lie under a
+  system read root or a `read_roots` entry, so a host whose tools live under
+  an account's home, such as an opam switch, names that directory here. An
+  entry that is not on the host refuses every request, since `path=` may
+  name the toolchain under it.
+- `write_roots=`: directories every Effect command of the endpoint may
+  write, besides its own root and `/tmp`, such as a team share. An entry that
+  is not on the host grants nothing and the request runs. The request trace
+  (`requests.log` under `/tmp/masc-shim-<uid>`) then has a second line,
+  `plan=effect_boxed_without_write_roots=<entry numbers>`.
+
+Every Effect command runs in the Effect box. The box opens the Keeper's own
+root and `/tmp` read-write; `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`,
+`/opt`, `/proc` and `/sys` read-only; `/dev/null` read-write and `/dev/zero`,
+`/dev/urandom`, `/dev/random` read-only; then `read_roots` read-only and
+`write_roots` read-write. Network is not restricted. Another Keeper's root on
+the same endpoint is refused by the kernel, however the path to it is spelled.
+`HOME` is the Keeper's root and `TMPDIR` a `.tmp` directory under it, whatever
+the env file declares, so a Keeper no longer reads the account's
+`~/.gitconfig`, `~/.npmrc`, `~/.netrc` or `~/.ssh`. The bootstrap writes each
+Keeper's git config (the `gh` credential helper, `user.email`) under its own
+root.
+
+The config is refused, with `remote_ssh_shim_config_error`, when:
+
+- a `read_roots` or `write_roots` entry is `remote_root`, lies inside it or
+  covers it. The box would open every Keeper's root;
+- a `read_roots` or `write_roots` entry is `/tmp` or lies under it, a
+  `read_roots` entry lies under a `write_roots` entry, or a `path` entry lies
+  under a `write_roots` entry. Every Keeper on the account can write there,
+  so one could replace what the next payload runs or reads;
+- a `path` entry lies outside the system read roots and `read_roots`;
+- the `env_file` lies under `/tmp` or a `write_roots` entry;
+- `remote_root` lies under a system read root, or a path value holds a NUL
+  byte.
+
+These rules compare the paths as written, and a link in a parent directory is
+not seen. So the shim reads them again on the resolved paths when a request
+runs, and refuses the request with `effect_box_error` when a granted root
+resolves inside `remote_root` or to a directory above it, or when a
+`read_roots` entry, a `path` entry or the `env_file` resolves under `/tmp` or
+a `write_roots` entry. A `read_roots` or `write_roots` entry that is itself a
+link is refused when the box is built. Check where the links of a declared
+path lead.
+
+In a boxed run `HOME` and `TMPDIR` are the box's own whatever the env file
+declares: the run's scratch directory under `observe` and `guest_local`, the
+Keeper's root and its `.tmp` under Effect. Other directories the file names
+are outside the `observe` box, so under `observe` a payload's writes there are
 refused.
 
 Keep the config and the env file regular files, root-owned and `0644`; the
@@ -239,7 +296,8 @@ When a line is malformed the shim reports the file and the line number, not
 the line itself, since a line in the wrong place may be a secret.
 
 Bootstrap updates `remote_root` and `env_allowlist` from the endpoint
-declaration and preserves the existing `path`, `env_file`, and `scratch_root`.
+declaration and preserves the existing `path`, `env_file`, `scratch_root`,
+`read_roots` and `write_roots`.
 It parses the existing config before installing anything; an invalid config
 is reported rather than silently replaced. The replacement config is installed
 atomically at `0644`, owned by the non-interactive sudo account (root).
@@ -280,11 +338,26 @@ the source copies it works in on the endpoint itself.
 
 ### What one endpoint separates, and what it does not
 
-Every keeper on an endpoint logs in as the same unix account. The boundary
-between two keepers there is the directory jail under `remote_root`, not an OS
-boundary: a keeper that escapes the jail reaches its neighbours. Use one
-endpoint per trust domain, and when keepers must not reach each other, give each
-its own unix account and declare a separate endpoint per account.
+Every keeper on an endpoint logs in as the same unix account. A keeper's
+Effect command runs in the Effect box, which opens its own root and refuses a
+neighbour's root by the kernel. The account still shares these, so the
+endpoint is not an OS boundary:
+
+- `/tmp` and the endpoint's `write_roots`. Every keeper can write there, so a
+  keeper that runs a file another one put there runs it with its own token.
+  The shim config therefore refuses a `read_roots` entry, a `path` entry and
+  an `env_file` under either.
+- signals and metadata. A keeper can still signal its neighbours' processes
+  and change the mode of their files. Landlock does not restrict those calls.
+  It cannot read or write their contents.
+- an observation command (`cat`, `ls`). The Observe box reads the whole
+  account, so it is used only on an endpoint that declares
+  `private_home = true`. Elsewhere the request is judged first and then runs
+  in the Effect box.
+
+Use one endpoint per trust domain, and when keepers must not reach each other
+at all, give each its own unix account and declare a separate endpoint per
+account.
 
 The endpoint's `max_concurrent_sessions` semaphore is also shared by every
 keeper pointed at it. Raising a keeper's throughput lowers its neighbours'.
@@ -333,6 +406,28 @@ major and keep running one release apart. A keeper can read the same fact for
 its own lane with the `keeper_lane_status` tool, which reports `shim_release`
 beside `server_release`.
 
+The build that adds the Effect box is the exception. Its shim reads two config
+keys that the shim before it refuses as unknown, and it refuses a config
+without `read_roots=` whose `path=` names a directory outside the system read
+roots. Upgrade a `remote_ssh` endpoint in one window:
+
+1. Stop the server. A running microVM guest reads the host's shim binary and
+   its config file on every request.
+2. Replace the server and the shim together, and put `read_roots=` into each
+   endpoint's `/etc/masc-exec-shim.conf`. Until the pair matches, every
+   request fails with `remote_ssh_shim_config_error`. A server older than the
+   shim must not stay: under the new shim an observation command would run in
+   the Observe box without the judge.
+3. Start the server and rerun the bootstrap for each Keeper with its token.
+   The bootstrap reads the existing config, keeps `path`, `env_file`,
+   `read_roots` and `write_roots`, and writes each Keeper's git config under
+   its own root, since Effect's `HOME` is that root from now on.
+
+Before the switch, run the new shim's `--probe` on the endpoint.
+`effect_box` in `capabilities` means the kernel can build the box (Landlock
+ABI 3 or later). Without it every Effect command is refused with
+`effect_box_unsupported`, and the shim does not run it unboxed.
+
 ### Reading the evidence instead of the report
 
 A keeper's own account of a remote command is not evidence. Read the ledger:
@@ -361,6 +456,8 @@ sentence saying so is not.
 | `remote_ssh_probe_invalid` | `--probe` did not return the typed probe JSON. | Verify the installed binary and remote PATH; reinstall the shim. |
 | `remote_shim_version_skew` | Remote shim major version is incompatible. | Build and bootstrap the shim from the same MASC revision. |
 | `remote_shim_outdated` (WARN, not a failure) | The endpoint's shim names a different MASC release than this server, or names none because it predates the stamp. The lane keeps running. | Reinstall the shim from this server's release with the same bootstrap command. |
+| `effect_box_unsupported` | The shim refused an Effect command: this endpoint's kernel cannot build the Effect box, because its Landlock ABI is below 3. The shim's `--probe` lists no `effect_box`. The shim does not run an Effect command unboxed. | Move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
+| `effect_box_error` | The shim refused an Effect command: the box could not be built, or the config breaks a rule on the resolved path. The detail names the key and the entry's number, never a path. | `<key> entry N cannot be granted`: the entry is a link or is not a directory. `<key> entry N resolves inside remote_root` or `... resolves to remote_root or to a directory above it`: a link leads a granted root into the endpoint root or above it. `... resolves under a write_roots entry or the shared tmp directory`: a link leads a `read_roots` entry, a `path` entry or the `env_file` under `/tmp` or a `write_roots` entry. `the request root resolves under the system read root ...`: `remote_root` is kept under a system read root; move it. Fix the config or the link. |
 | `remote_git_unavailable` | Remote `git --version` failed. | Install/fix git for the endpoint account. |
 | `remote_ssh_root_missing` | Declared `remote_root` is absent. | Rerun bootstrap or restore the declared root. |
 | `remote_ssh_keeper_root_missing` | `remote_root/<keeper>` is absent. | Bootstrap that keeper identity/root. |
@@ -376,12 +473,16 @@ sentence saying so is not.
 | `remote_ssh_remote_timeout` | The shim's payload timer expired. | Reduce the operation or deliberately increase its typed timeout. |
 | `remote_ssh_transport_error` | Frame/trailer/channel integrity failed. | Inspect sshd/shim logs and revision identity; do not treat it as payload exit. |
 | `remote_ssh_version_error` | A request or result frame has an unsupported protocol version. | Align MASC and shim revisions. |
-| `remote_ssh_shim_config_error` | `/etc/masc-exec-shim.conf` is missing, invalid, owned by neither root nor the shim's account, or may be written by its group or every user; or the `env_file=` it names is not a regular file, cannot be read, has a malformed line, or fails the same owner and mode rule. | A detail that names the env file's path (`cannot read env_file <path>`, `env_file <path> is not a regular file`, `env_file <path> line N: ...`, `env_file <path> is owned by uid N`, `env_file <path> is writable by ...`): fix that file and do not rerun bootstrap, which rewrites the config without `env_file=`. `config file <path> is owned by uid N` or `config file <path> is writable by ...`: make the config root-owned `0644` with `sudo chown root:root` and `sudo chmod 0644`; rerunning bootstrap resets the mode but keeps the owner of an existing file. Any other detail is about the config file, including `env_file must not be empty` and `env_file must be an absolute path` (the `env_file=` line itself is wrong): rerun bootstrap and inspect the strict config keys, then add `path=`/`env_file=` again (masc#36918). |
+| `remote_ssh_shim_config_error` | `/etc/masc-exec-shim.conf` is missing, invalid, owned by neither root nor the shim's account, or may be written by its group or every user; or the `env_file=` it names is not a regular file, cannot be read, has a malformed line, or fails the same owner and mode rule. | A detail that names the env file's path (`cannot read env_file <path>`, `env_file <path> is not a regular file`, `env_file <path> line N: ...`, `env_file <path> is owned by uid N`, `env_file <path> is writable by ...`): fix that file and do not rerun bootstrap, which rewrites the config without `env_file=`. `config file <path> is owned by uid N` or `config file <path> is writable by ...`: make the config root-owned `0644` with `sudo chown root:root` and `sudo chmod 0644`; rerunning bootstrap resets the mode but keeps the owner of an existing file. Any other detail is about the config file, including `env_file must not be empty` and `env_file must be an absolute path` (the `env_file=` line itself is wrong): rerun bootstrap and inspect the strict config keys, then add `path=`/`env_file=` again (masc#36918). Or the config breaks an Effect box rule and the detail says which: `read_roots and write_roots must not lie inside the shared tmp directory`, `read_roots must not lie inside a write_roots entry`, `path entry N lies under a write_roots entry`, `path entry N is not under a system read root or a read_roots entry`, `env_file must not lie inside the shared tmp directory` or `... a write_roots entry`. Add `read_roots=` for the directory `path=` names outside the system roots, and move what Keepers must not share out of `/tmp` and `write_roots`. |
 | `remote_ssh_shim_error` | The shim failed before producing a payload result. | Inspect the named shim detail and remote system state. |
 | `remote_ssh_dispatch_unavailable` | An SSH profile reached a non-SSH dispatch arm. | Treat as a wiring regression; capture the exact source head and file an issue. |
 | `remote_ssh_read_failed` | A remote read command exited nonzero. | Inspect the returned exit/stderr and remote path. |
 | `remote_ssh_read_signaled` | A remote read command died by signal. | Inspect remote resource/kill evidence. |
 | `remote_ssh_read_stopped` | A remote read command reported a stopped status. | Treat as an execution anomaly and inspect the endpoint. |
+
+A shim refusal (`remote_ssh_shim_config_error`, `effect_box_unsupported`,
+`effect_box_error`) reaches a Keeper as a failed lane whose detail is the
+shim's text. `keeper_lane_status` shows it as `shim_refused`.
 
 When reporting an incident, include timestamp, endpoint, keeper, exact error,
 MASC source revision, shim probe/version, retryability, and observed recovery.

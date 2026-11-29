@@ -56,7 +56,8 @@ val measurer : keeper_name:string -> encoder -> Agent_core.Types.message -> int
     message with itself. The table is locked around each lookup and update;
     the measurement runs outside the lock.
 
-    The answer is the bytes the encoder measured for an equal message. Equal
-    raw JSON payloads that differ only in [0.0] and [-0.0] share an entry
-    while encoding one byte apart, the tolerance the attempt memo already
-    accepted (keeper_turn_driver_try_provider.ml). *)
+    [Message_value.equal] finds [0.0] and [-0.0] equal, and any two NaNs,
+    while the encoder may print them apart. A table keeps no message whose
+    JSON payloads ([ToolUse.input], [ToolResult.json], [reasoning_detail.raw],
+    the blocks of a result and [metadata]) hold a zero or a NaN float, so
+    every answer is the length the asked message encodes to. *)

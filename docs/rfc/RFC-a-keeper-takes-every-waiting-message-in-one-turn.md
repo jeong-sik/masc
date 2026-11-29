@@ -192,9 +192,13 @@ related: ["0377", "backlog-never-preempts-a-running-turn", "arrived-stimuli-reac
    - 그래서 이렇게 다시 짓는다(운영자 결정 2026-11-28: 안 A 를 X′ 로).
      - 이벤트 줄의 입력은 heartbeat 주기가 맡긴 요청이다. 요청이 있으면 이벤트 줄에 입력이 있다. owner fiber 에서 이벤트 큐를 읽는 함수는 두지 않는다.
      - heartbeat 를 fiber 둘로 나눈다.
-       - 잡일 시계: 자기 간격으로 자면서 presence 와 지표, snapshot, Gate 정리를 한다. 이벤트 요청이나 슬롯을 건드리지 않는다.
+       - 잡일 시계: adaptive idle 간격으로 자면서 presence 와 지표, snapshot 을 한다. 이벤트 요청, 슬롯, Gate 정리는 건드리지 않는다.
        - 이벤트 줄 요청자: 지금의 주기 본문이다. 요청 하나를 owner 에게 맡기고 그 턴이 끝날 때까지 기다린다. 맡긴 요청은 늘 하나다. cadence handshake 를 맡고 `wakeup` 과 `at_tick` 을 이 fiber 에서만 소비한다. keepalive 간격이 짧아지면 이 fiber 의 잠을 깨운다.
      - warmup, lifecycle admission, provider 쉼(#34653), adaptive idle, 연속 실패 수와 실패 뒤 간격은 요청자에 남는다. 요청을 맡기기 전이나 warmup 또는 쉼 중에 생긴 이벤트는 다음 요청에 실린다. 맡긴 요청이 없는 동안은 채팅이 연달아 슬롯을 받을 수 있다.
+     - Gate 정리는 요청자가 admission 을 지난 주기의 첫머리에서, 요청을 맡기기 전에 한다(#55659 리뷰).
+       - 승인은 registry 의 깨움 플래그로 Keeper 를 깨운다. 이 플래그는 요청자만 소비한다. 그래서 깨움이 시작한 주기가 Gate 를 바로 푼다. 잡일 시계에 두면 다음 차례(기본 300초)까지 기다린다.
+       - Gate 정리는 session checkpoint 를 읽는다. 요청자에서 하면 이 Keeper 의 자율 턴과 겹치지 않는다. 잡일 시계에서 하면 겹칠 수 있다.
+       - 요청이 채팅 턴 뒤에서 기다리는 동안 온 승인은, 그 요청의 턴이 끝난 뒤 정리된다. 풀린 continuation 은 채팅 줄 작업이다. 채팅 턴이 끝나면 기다리던 자율 요청이 먼저 슬롯을 받으므로, 더 일찍 정리해도 continuation 이 먼저 돌지 않는다. 다른 점은 그사이 들어온 채팅과의 줄 순서뿐이다.
      - 요청자는 주기마다 보드 사건을 모아 요청에 싣는다. 맡긴 턴이 끝날 때까지 다음 보드 수집도 기다린다. 보드 커서는 모을 때 넘어간다.
      - work-health lease 는 요청자가 `decide_keepalive_cycle_action` 으로 주기 결과를 분류해 갱신한다. 성공, 실패, 턴 없음, 쉼은 갱신하고 crash, 중단, busy, admission 거절은 이전 값을 유지한다. 잡일 시계의 presence 발행은 이 lease 를 갱신하지 않는다.
      - meta 와 주기 경계(주기 tick, deferred runtime suffix)는 턴이 시작할 때 다시 읽는다. 요청이 기다리는 동안 바뀐 값을 쓴다. suffix 를 버리면 깨움 이유도 다시 정한다.

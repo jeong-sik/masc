@@ -12,15 +12,21 @@
 \* Input on either line can arrive at any step, without bound: a chat stream
 \* that never runs dry is the case that starved the event line (#46120).
 \*
-\* Three things are not the alternation and keep their own rules:
-\* - An operator's run-next or interactive interrupt names a chat operation
-\*   that must run next. That chat start is operator-directed.
+\* Operator commands, maintenance, and restart also affect slot selection:
+\* - Applied run-next or an interactive submit that actually interrupts a
+\*   running turn gives the next turn to chat when chat is claimable.
+\*   Interactive submit preserves the queue order.
 \* - A maintenance run takes a free slot for an internal transaction. It
 \*   belongs to neither line and does not change whose turn is next.
 \* - The line that went last lives in Owner memory. A restart forgets it, and
-\*   after a restart no line is owed a turn; chat goes first on a tie.
+\*   after a restart no line is owed a turn. The baseline Pick chooses chat
+\*   on a tie. The properties cover alternation, operator choice and progress.
 \* Operator commands, maintenance runs and restarts are bounded only so that a
 \* fair run cannot be made of them alone.
+\*
+\* The model abstracts chat admission gates, parked offers withdrawing, and
+\* starting a parked offer without event input. Restart retains event work
+\* as waiting, representing a requester making the offer again.
 \*
 \* [lastLine] is what the implementation remembers. [prevTurn] is a ghost: the
 \* line that really took the last turn in this Owner's life. The invariant is
@@ -47,13 +53,13 @@ NoLine == "none"
 SlotStates == {"free", "chat", "event", "maintenance"}
 
 NoStart == [ line |-> NoLine, prevTurn |-> NoLine, prevLast |-> NoLine,
-             otherWaiting |-> FALSE, operatorDirected |-> FALSE ]
+             otherWaiting |-> FALSE, operatorPending |-> FALSE ]
 
 VARIABLES
     slot,           \* who holds the slot
     lastLine,       \* Owner memory: the line the last turn went to
     prevTurn,       \* ghost: the line that took the last turn since the last restart
-    operatorNext,   \* an operator command named the next chat operation
+    operatorNext,   \* the operator directed the next turn to chat
     chatWaiting,    \* a chat operation is claimable
     eventWaiting,   \* the event line has input
     operatorCount,
@@ -78,13 +84,15 @@ TypeOK ==
                    , prevTurn : Lines \cup {NoLine}
                    , prevLast : Lines \cup {NoLine}
                    , otherWaiting : BOOLEAN
-                   , operatorDirected : BOOLEAN ]
+                   , operatorPending : BOOLEAN ]
 
 \* The same line takes two turns in a row only when the other line had nothing
-\* to start at the second choice, or an operator named that chat operation.
+\* to start at the second choice, or the operator directed this turn to chat.
 Alternation ==
     started.line = started.prevTurn
-        => (~started.otherWaiting \/ started.operatorDirected)
+        => (~started.otherWaiting \/ (started.operatorPending /\ started.line = "chat"))
+
+OperatorGetsNext == started.operatorPending => started.line = "chat"
 
 \* Progress (RFC §8): input on a line is eventually started.
 EventProgress == eventWaiting ~> (slot = "event")
@@ -114,9 +122,9 @@ EventArrives ==
     /\ UNCHANGED << slot, lastLine, prevTurn, operatorNext, chatWaiting,
                     operatorCount, maintenanceCount, restarts, started >>
 
-\* Run-next or an interactive submit with an interrupt target names a waiting
-\* chat operation. The running turn, if any, is interrupted elsewhere; here
-\* only the claim that chat goes next matters.
+\* Applied run-next or an interactive submit that actually interrupted a
+\* running turn sets the chat preference. The model abstracts the interruption
+\* and checks the next slot selection when chat is claimable.
 OperatorNamesNext ==
     /\ chatWaiting
     /\ ~operatorNext
@@ -148,7 +156,7 @@ StartTurnAs(line) ==
                   , prevLast |-> lastLine
                   , otherWaiting |-> IF line = "chat" THEN eventWaiting
                                      ELSE chatWaiting
-                  , operatorDirected |-> line = "chat" /\ operatorNext ]
+                  , operatorPending |-> operatorNext /\ chatWaiting ]
     /\ IF line = "chat"
        THEN /\ chatWaiting' \in BOOLEAN
             /\ UNCHANGED eventWaiting
@@ -233,7 +241,15 @@ Fairness ==
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 \* ---------------------------------------------------------------------------
-\* Bug models. Each must violate Alternation or a progress property.
+\* Bug models. Each must violate its configured safety or progress property.
+
+\* Ignore operator priority when ordinary alternation would select the event.
+EventStartsDespiteOperator ==
+    /\ operatorNext /\ chatWaiting /\ eventWaiting /\ lastLine = "chat"
+    /\ StartTurnAs("event")
+
+SpecOperatorIgnored ==
+    Init /\ [][Next \/ EventStartsDespiteOperator]_vars /\ Fairness
 
 \* main before #46120: a free slot goes to claimable chat first, whatever went
 \* last. The event line is offered only what chat leaves.

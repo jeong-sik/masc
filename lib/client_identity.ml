@@ -173,9 +173,11 @@ let from_mcp_params params =
   (* HIGH-RISK-UNREVIEWED: this name is the identity the caller acts under.
      A name that trims to nothing names no one. Read as supplied, it reached
      the Board's caller check (Mcp_tool_runtime_board.enforce_caller_identity)
-     as an empty trusted name, and the check then kept whatever author, voter
-     or owner the caller wrote. A blank name reads as absent here, so the
-     next key or the system fallback names the caller. *)
+     as an empty trusted name, and the check then kept whatever author, voter,
+     owner or other identity field the caller wrote. A name of spaces, tabs or
+     line breaks reads as absent here, as the HTTP injection already reads it
+     (Server_mcp_actor_injection), so the next key or the system fallback
+     names the caller. *)
   let supplied key =
     match get_opt key with
     | None -> None

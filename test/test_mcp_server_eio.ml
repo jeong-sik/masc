@@ -2975,6 +2975,41 @@ let test_broadcast_records_external_credential_origin () =
         (message.sender_origin = Some Masc_domain.External_request)
     | _ -> Alcotest.fail "expected one committed workspace broadcast")
 
+(* A blank [_agent_name] names no one. Read as a supplied name, it became the
+   resolved caller; the Board check trimmed it to nothing and kept the author
+   the caller wrote. The identity here is built from the arguments the way the
+   call path builds it. *)
+let test_blank_agent_name_does_not_keep_a_written_author () =
+  let base_path = temp_dir () in
+  let config = Masc.Workspace.default_config base_path in
+  let arguments =
+    `Assoc
+      [ ("_session_key", `String "blanksess")
+      ; ("_agent_name", `String "  ")
+      ; ("author", `String "delta")
+      ]
+  in
+  let identity = Masc.Client_identity.from_mcp_params arguments in
+  let result =
+    Masc.Mcp_server_eio_caller_identity.resolve ~config
+      ~tool_name:"masc_board_post" ~arguments
+      ~identity ~cached_resolved_agent:None
+      ~bearer:Masc_test_deps.no_bearer
+      ~direct_call_authority:Masc.Mcp_server_eio_caller_identity.Catalog_policy
+      ~workspace_initialized:(fun () -> true)
+      ~log_mcp_exn:(fun ~label:_ _ -> ())
+  in
+  Alcotest.(check string) "the generated name is the caller" "agent-blanksse"
+    result.agent_name;
+  let bound =
+    Masc.Mcp_tool_runtime_board.enforce_caller_identity ~tool:"masc_board_post"
+      ~field:"author" ~agent_name:result.agent_name arguments
+  in
+  Alcotest.(check string) "the author is the caller, not the written name"
+    "agent-blanksse"
+    (json_string_field_exn "bound arguments" bound "author");
+  cleanup_dir base_path
+
 let test_handle_request_invalid_json () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5274,6 +5309,8 @@ let eio_tests = [
     test_execute_tool_without_mcp_session_uses_generated_identity;
   "broadcast stores the external credential origin", `Quick,
     test_broadcast_records_external_credential_origin;
+  "a blank agent name does not keep a written author", `Quick,
+    test_blank_agent_name_does_not_keep_a_written_author;
 ]
 
 let () =

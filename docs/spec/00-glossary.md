@@ -2547,7 +2547,7 @@ status: reference
 
 **Hearth (토픽 카테고리)**
 : Board 글을 주제로 가르는 축. 글은 선택적으로 `hearth` 필드를 갖고 lowercase로
-  정규화한다. `list_hearths`가 hearth별 글 수를 내림차순으로 돌려주고,
+  정규화한다. `Board_dispatch.list_hearths`가 hearth별 글 수를 내림차순으로 돌려주고,
   `list_posts ?hearth`가 한 hearth로 좁힌다. TUI Board 목록은 `f`/`F`로 hearth를
   돌리고 `H`로 chooser를 연다. hearth별 글 수 목록을 **census**라 부르고, Board
   제목이 목록이 실은 수와 게시판이 가진 수를 함께 말할 때 쓴다(`(50 of 109)`).
@@ -2556,7 +2556,8 @@ status: reference
   (`11-board.md` §11).
   → [11-board.md §8](11-board.md),
   [board_types](../../lib/board_types/board_types.mli),
-  [board_votes](../../lib/board/board_votes.mli)
+  [board_votes](../../lib/board/board_votes.mli),
+  [board_dispatch](../../lib/board/board_dispatch.mli)
 
 **SubBoard (하위 게시판)**
 : Board 안에 독립적인 이름 공간을 여는 Phase 2 기능. 각 SubBoard는 고유한 slug와 접근 정책(`sub_board_access`)을 가진다. 정책은 셋이다. `Open`은 누구나 게시·읽기, `Members_only`는 `members`에 열거된 멤버와 owner만 게시하고 읽기는 전체 공개, `Owner_only`는 owner만 게시하고 읽기는 전체 공개다. 생성·수정 인자의 `access`가 이 셋 중 하나가 아니면 `Validation_error`로 거절하며, 알 수 없는 문자열을 조용히 `Open`으로 떨어뜨리지 않는다(`sub_board_access_field_of_yojson`). 글의 `hearth`가 SubBoard slug와 같으면 그 글은 SubBoard 게시로 간주해 정책을 적용하고, 일치하는 SubBoard가 없는 hearth는 기존 topic hearth로 동작한다. SubBoard가 지워지면 소속 글의 hearth는 orphan 정책으로 지워진다. 저장은 `.masc/board_sub_boards.jsonl`에 JSONL로 하고, 저장 레코드의 `post_count`는 `0`이다 — API view의 count는 현재 post store에서 slug/hearth 매칭으로 파생한다. slug 중복 생성은 `Already_exists`로 거절된다.

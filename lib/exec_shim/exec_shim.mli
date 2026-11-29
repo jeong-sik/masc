@@ -505,17 +505,22 @@ val check_resolved_targets :
     it would open another Keeper's root; no [read_roots] entry, [path] entry
     or the [env_file] may resolve under a [write_roots] entry or the shared
     tmp directory, where every payload of the endpoint can replace what the
-    next one runs or is given. [Ok] when none does. [Error] starts with
+    next one runs or is given; no [path] entry may resolve inside
+    [remote_root] or to a directory above it, where every Keeper of the
+    endpoint could plant a program. [Ok] when none does. [Error] starts with
     {!effect_box_error_code} and names the key and the entry's number, never a
     path. Raises nothing: a path that is not on this host takes no part. *)
 
 val check_resolved_program : places:resolved_places -> string -> (unit, string) result
-(** The program a lookup in [path] has found, read again where it resolves:
-    the same rules as on a [path] entry, since a link in a clean directory
-    can name a program where every Keeper can write. [Ok] for a program that
-    resolves elsewhere and for one that is not on this host. The caller
-    applies it to a looked-up program only; one the request names with a
-    slash is the Keeper's own choice. *)
+(** The program a lookup in [path] has found for the name the request gives
+    without a slash, read again where it resolves: the rules on a [path]
+    entry, since a link in a clean directory can name a program where every
+    Keeper can write or in another Keeper's root. [Ok] for a program that
+    resolves elsewhere; [Error] for one that does not resolve at all, as the
+    lookup has just found it. The caller applies it to a looked-up program
+    only: one the request names with a slash is the Keeper's own choice, and
+    one that a shell or an interpreter the request runs looks up later is not
+    read. *)
 
 type effect_box = {
   ruleset : Unix.file_descr;

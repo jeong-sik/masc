@@ -10,6 +10,7 @@ import platform
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 
 
@@ -46,8 +47,9 @@ SHARED_TMP = "/tmp"
 
 def outside_shared_tmp(path):
     """False when [path] lies under the shared tmp, links followed."""
-    shared = Path(SHARED_TMP).resolve()
-    return not Path(path).resolve().is_relative_to(shared)
+    shared = os.path.realpath(SHARED_TMP)
+    target = os.path.realpath(path)
+    return not (target == shared or target.startswith(shared + os.sep))
 
 
 # A private directory for the probe's files, outside the shared tmp: the
@@ -56,8 +58,8 @@ def outside_shared_tmp(path):
 # account's home comes first; one that cannot be written to is passed over
 # for the directory the probe runs in. A directory that lies under the shared
 # tmp after all (a home or a working directory kept there, or reached through
-# a link) is refused: there the probe would fail for a reason that is not the
-# shim's.
+# a link) is passed over for the next place: there the probe would fail for a
+# reason that is not the shim's.
 def scratch_tree():
     try:
         working = os.getcwd()
@@ -68,13 +70,17 @@ def scratch_tree():
             tree = tempfile.TemporaryDirectory(prefix="masc-shim-artifact-", dir=parent)
         except OSError:
             continue
-        if not outside_shared_tmp(tree.name):
-            where = Path(SHARED_TMP).resolve()
-            tree.cleanup()
-            raise SystemExit(
-                f"the probe's files would lie under the shared tmp {where} ({tree.name}); "
-                "run it from a directory outside it, with a home directory outside it")
-        return tree
+        if outside_shared_tmp(tree.name):
+            return tree
+        # A home kept under the shared tmp is passed over for the working
+        # directory; the message below says so when that is under it too.
+        where = Path(SHARED_TMP).resolve()
+        tree.cleanup()
+        print(f"the home directory's trees lie under the shared tmp {where}; "
+              "trying the working directory", file=sys.stderr)
+    raise SystemExit("neither the home directory nor the current directory can hold "
+                     "the probe's files outside the shared tmp: run it from a directory "
+                     "outside it, with a home directory outside it")
     raise SystemExit("neither the home directory nor the current directory can hold the probe's files")
 
 

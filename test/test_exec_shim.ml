@@ -575,37 +575,44 @@ let contains needle haystack =
   let rec scan i = i + n <= h && (String.sub haystack i n = needle || scan (i + 1)) in
   scan 0
 
-(* A directory outside the shared tmp, under the account's home when there
-   is one and it can be written, else under the working directory. The Effect
-   box opens /tmp to every payload, so a config keeps no env file there, and
-   the resolved-path rules name it: a tree under /tmp would be refused by
-   those rules for being there, so such a tree is an error and not a test
-   result. *)
+(* A directory outside the shared tmp, under the account's home when its
+   trees fall outside it, else under the working directory. The Effect box
+   opens /tmp to every payload, so a config keeps no env file there, and the
+   resolved-path rules name it: a tree under /tmp would be refused by those
+   rules for being there. So a place whose trees fall under /tmp is passed
+   over for the next one, and a host that has no other is an error, not a
+   test result. *)
 let with_home_root prefix f =
   let make parent = Filename.temp_dir ~temp_dir:parent prefix "" in
   let remove dir = ignore (Sys.command ("rm -rf " ^ Filename.quote dir)) in
-  let root =
-    match Sys.getenv_opt "HOME" with
-    | Some home when home <> "" && Sys.file_exists home ->
-      (try make home with Sys_error _ | Unix.Unix_error _ -> make (Unix.getcwd ()))
-    | Some _ | None -> make (Unix.getcwd ())
+  let resolved path = try Unix.realpath path with Unix.Unix_error _ -> path in
+  let shared_tmp = resolved "/tmp" in
+  let under_shared_tmp path =
+    let path = resolved path in
+    path = shared_tmp || String.starts_with ~prefix:(shared_tmp ^ "/") path
   in
+  let places =
+    match Sys.getenv_opt "HOME" with
+    | Some home when home <> "" && Sys.file_exists home -> [ home; Unix.getcwd () ]
+    | Some _ | None -> [ Unix.getcwd () ]
+  in
+  let rec pick = function
+    | [] ->
+      fail
+        "these tests need a directory outside /tmp: the home directory and the \
+         working directory both have their trees under it"
+    | place :: rest ->
+      (match make place with
+       | exception (Sys_error _ | Unix.Unix_error _) -> pick rest
+       | root when under_shared_tmp root ->
+         remove root;
+         pick rest
+       | root -> root)
+  in
+  let root = pick places in
   Fun.protect
     ~finally:(fun () -> remove root)
-    (fun () ->
-       let resolved path = try Unix.realpath path with Unix.Unix_error _ -> path in
-       let tmp = resolved "/tmp" in
-       let under_tmp path =
-         let path = resolved path in
-         path = tmp || String.starts_with ~prefix:(tmp ^ "/") path
-       in
-       if under_tmp root then
-         fail
-           (Printf.sprintf
-              "the test's tree %s is under %s: these tests need a home directory, or a \
-               working directory, outside the shared tmp"
-              root tmp);
-       f root)
+    (fun () -> f root)
 
 (* The jail tree has a subdirectory in it. Two of the tests below write an
    env file into it. *)
@@ -1087,6 +1094,7 @@ let test_resolved_targets_refuse_what_a_link_hides () =
       Unix.mkdir (Filename.concat jail "keeper-b") 0o755;
       Unix.mkdir (Filename.concat write "bin") 0o755;
       write_endpoint_file (Filename.concat write "shim.env") "VIRTUAL_ENV=/opt/venv\n";
+      Unix.mkdir (Filename.concat jail "keeper-b/bin") 0o755;
       (* A link in the middle of the spelling: the spelling names a directory
          of this tree, the place is the write root or the jail. *)
       Unix.mkdir (Filename.concat base "linked") 0o755;
@@ -1149,6 +1157,16 @@ let test_resolved_targets_refuse_what_a_link_hides () =
       refused "a read root reached through a link into a write root"
         "read_roots entry 1 resolves under a write_roots entry or the shared tmp directory"
         ~read_roots:[ through_team ] ~write_roots:[ write ] ~payload_path:[ "/usr/bin" ] ~env_file:None ();
+      refused "a program directory reached through a link into another Keeper's root"
+        "path entry 1 resolves inside remote_root"
+        ~read_roots:[ tools ] ~write_roots:[ write ]
+        ~payload_path:[ inside_jail ^ "/bin"; "/usr/bin" ] ~env_file:None ();
+      refused "a program directory reached through a link to the endpoint root itself"
+        "path entry 1 resolves inside remote_root"
+        ~read_roots:[ tools ] ~write_roots:[ write ] ~payload_path:[ through_jail ] ~env_file:None ();
+      refused "a program directory reached through a link to the tree above the jail"
+        "path entry 1 resolves to remote_root or to a directory above it"
+        ~read_roots:[ tools ] ~write_roots:[ write ] ~payload_path:[ through_above ] ~env_file:None ();
       refused "a read root reached through a link to another Keeper's root"
         "read_roots entry 1 resolves inside remote_root"
         ~read_roots:[ inside_jail ] ~write_roots:[ write ] ~payload_path:[ "/usr/bin" ] ~env_file:None ();
@@ -1225,7 +1243,9 @@ let test_the_program_a_lookup_finds_is_read_where_it_is () =
         "the program found through path= resolves inside remote_root"
         (Filename.concat bin "to-neighbour");
       accepted "a program in a clean directory" (Filename.concat bin "clean");
-      accepted "a program that is not on this host" (Filename.concat bin "no-such-program"))
+      refused "a program the lookup found and that does not resolve any more"
+        "the program found through path= cannot be resolved"
+        (Filename.concat bin "no-such-program"))
 
 let test_read_env_file () =
   (match Exec_shim.read_env_file None with

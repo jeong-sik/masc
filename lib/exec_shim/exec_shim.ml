@@ -1064,6 +1064,17 @@ let check_resolved_targets ~places ~write_roots ~read_roots ~payload_path ~env_f
         entry
     | None -> Ok ()
   in
+  let* () =
+    match first_in payload_path places.inside_jail with
+    | Some entry -> effect_failure "path entry %d resolves inside remote_root" entry
+    | None -> Ok ()
+  in
+  let* () =
+    match first_in payload_path places.above_jail with
+    | Some entry ->
+      effect_failure "path entry %d resolves to remote_root or to a directory above it" entry
+    | None -> Ok ()
+  in
   match env_file with
   | None -> Ok ()
   | Some file ->
@@ -1077,20 +1088,20 @@ let check_resolved_targets ~places ~write_roots ~read_roots ~payload_path ~env_f
    standing in a clean directory can name a program in a place every Keeper
    can write, and so can a directory that was not there when the entries were
    read and is now: either way one Keeper would hand the next one the program
-   it runs with its own token. The moment between this read and the exec is
-   the one a Keeper that can write a directory along the program's path
-   could still use; a correct config has no such directory (RFC, section 5).
-   A program the request names with a slash is the Keeper's own choice, under
-   its own box, and is not read here. *)
+   it runs with its own token. The lookup has just found the file, so a path
+   that does not resolve now was changed in between, and is refused rather
+   than run unread. What is left open is the moment between this read and the
+   exec, and the programs a shell or an interpreter that the request runs
+   looks up later: those get the payload's [path] and no read. The RFC's
+   section 5 has both. A program the request names with a slash is the
+   Keeper's own choice, under its own box, and is not read here. *)
 let check_resolved_program ~places program =
   match resolved_opt program with
-  | None -> Ok ()
+  | None -> effect_failure "the program found through path= cannot be resolved"
   | Some resolved when places.writable resolved ->
     effect_failure "the program found through path= resolves under a write_roots entry or the shared tmp directory"
   | Some resolved when places.inside_jail resolved ->
     effect_failure "the program found through path= resolves inside remote_root"
-  | Some resolved when places.above_jail resolved ->
-    effect_failure "the program found through path= resolves to remote_root or to a directory above it"
   | Some _ -> Ok ()
 
 (* Builds the Effect box, for the caller to put on and close. A system path this host does not

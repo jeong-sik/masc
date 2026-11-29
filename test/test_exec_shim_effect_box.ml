@@ -721,7 +721,23 @@ let test_a_link_in_the_middle_that_hides_a_writable_place_refuses_the_request ()
                    check bool "a request refused before its box is built is refused" true
                      (refused_by_the_shim run);
                    check (list string) "and is traced as refused, not as boxed" [ "refused_effect_box" ]
-                     (trace_plans (trace_lines trace))))))
+                     (trace_plans (trace_lines trace)));
+               (* Without a directory of its own the shim keeps the TMPDIR it
+                  inherited and keeps its trace there. *)
+               set_config ~read_roots:[ outside ] ~write_roots:[ e.granted ]
+                 ~path:[ outside ^ "/to-harmless/bin" ];
+               with_temp_dir "exec_shim_effect_trace" (fun inherited ->
+                   let before = Sys.getenv_opt "TMPDIR" in
+                   Unix.putenv "TMPDIR" inherited;
+                   let restore () =
+                     match before with
+                     | Some value -> Unix.putenv "TMPDIR" value
+                     | None -> Unix.unsetenv "TMPDIR"
+                   in
+                   Fun.protect ~finally:restore (fun () ->
+                       ignore (effect_a e "echo ran");
+                       check (list string) "the trace went under the inherited TMPDIR" [ "effect_boxed" ]
+                         (trace_plans (trace_lines inherited)))))))
 
 (* The entries of [path] can be clean while a link standing in one of them
    names a program in a place every Keeper can write. The entries pass the
@@ -754,6 +770,12 @@ let test_a_program_that_is_a_link_into_a_write_root_refuses_the_request () =
           let run = lookup "lookup-tool" in
           check bool "the planted program did not run" false (Sys.file_exists marker);
           check bool "the request was refused with the box error code" true (refused_by_the_shim run);
+          with_temp_dir "exec_shim_effect_trace" (fun trace ->
+              let run = run_shim ~trace_dir:trace ~endpoint:e ~root:e.a ~argv:[ "lookup-tool" ] () in
+              check bool "the request was refused again" true (refused_by_the_shim run);
+              check (list string)
+                "a request refused for the program a lookup found is traced as refused, not as boxed"
+                [ "refused_effect_box" ] (trace_plans (trace_lines trace)));
           check bool "the refusal says where the program really is" true
             (match run.shim_error with
              | Some error ->
@@ -766,7 +788,13 @@ let test_a_program_that_is_a_link_into_a_write_root_refuses_the_request () =
           let run = lookup "lookup-harmless" in
           check bool "the control: a link to a harmless program runs with the box on" true
             (sandbox_applied run && run.exit = 0);
-          check string "the control's output" "ran\n" run.out))
+          check string "the control's output" "ran\n" run.out;
+          (* A program the request names with a slash is the Keeper's own
+             choice: the same planted file, named by its path, is not read. *)
+          ignore (try Unix.unlink marker with Unix.Unix_error _ -> ());
+          let run = run_shim ~endpoint:e ~root:e.a ~argv:(sh (Filename.quote planted)) () in
+          check bool "the same program, named with its path, runs with the box on" true
+            (sandbox_applied run && run.exit = 0 && Sys.file_exists marker)))
 
 (* A process of the same account whose working directory is the other
    Keeper's root, with that Keeper's token open on a descriptor. /proc/<pid>

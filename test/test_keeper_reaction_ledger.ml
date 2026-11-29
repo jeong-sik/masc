@@ -657,16 +657,20 @@ let test_fleet_pending_uses_owner_and_exact_durable_queue () =
 let attempt_summary (attempts : Keeper_reaction_ledger.turn_attempt list) =
   List.map
     (fun (a : Keeper_reaction_ledger.turn_attempt) ->
-       ( a.attempt
-       , a.started_at
-       , Option.map Keeper_reaction_ledger.Turn_disposition.to_string a.disposition
-       , a.finished_at ))
+       Printf.sprintf
+         "%d|%g|%s|%s"
+         a.attempt
+         a.started_at
+         (match a.disposition with
+          | None -> "none"
+          | Some d -> Keeper_reaction_ledger.Turn_disposition.to_string d)
+         (match a.finished_at with
+          | None -> "none"
+          | Some at -> Printf.sprintf "%g" at))
     attempts
 ;;
 
-let attempts_testable =
-  Alcotest.(list (quad int (float 0.) (option string) (option (float 0.))))
-;;
+let attempts_testable = Alcotest.(list string)
 
 let test_turn_attempts_pair_each_boundary_with_its_start () =
   let attempts =
@@ -679,10 +683,7 @@ let test_turn_attempts_pair_each_boundary_with_its_start () =
         ]
   in
   check attempts_testable "a boundary closes the nearest earlier open start"
-    [ 1, 1., Some "failed", Some 2.
-    ; 2, 3., None, None
-    ; 3, 5., Some "completed", Some 6.
-    ]
+    [ "1|1|failed|2"; "2|3|none|none"; "3|5|completed|6" ]
     (attempt_summary attempts)
 ;;
 
@@ -694,7 +695,7 @@ let test_turn_attempts_leave_unpaired_start_without_boundary () =
       ~finished_at:[]
   in
   check attempts_testable "no boundary is invented"
-    [ 1, 1., None, None; 2, 2., None, None ]
+    [ "1|1|none|none"; "2|2|none|none" ]
     (attempt_summary attempts)
 ;;
 
@@ -706,7 +707,7 @@ let test_turn_attempts_boundary_never_precedes_its_start () =
       ~finished_at:[ 2., Keeper_reaction_ledger.Turn_disposition.Failed ]
   in
   check attempts_testable "a boundary earlier than the start does not pair"
-    [ 1, 5., None, None ]
+    [ "1|5|none|none" ]
     (attempt_summary attempts)
 ;;
 
@@ -718,7 +719,7 @@ let test_turn_attempts_not_before_drops_the_calling_turn () =
       ~finished_at:[ 2., Keeper_reaction_ledger.Turn_disposition.Skipped ]
   in
   check attempts_testable "starts at or after the floor are left out"
-    [ 1, 1., Some "skipped", Some 2. ]
+    [ "1|1|skipped|2" ]
     (attempt_summary attempts)
 ;;
 

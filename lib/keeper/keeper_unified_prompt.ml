@@ -2303,7 +2303,7 @@ let prepare_prompt
 
 let build_prompt ~turn_decision ~current_task ?task_skill_surfaces
     ?active_goal_summaries ?workspace_memory ?workspace_memory_access ?wiki_contents
-    ?lane_updates ?recent_work ?scheduled_wake_prior_attempts ~observation () =
+    ?lane_updates ?scheduled_wake_prior_attempts ?recent_work ~observation () =
   let prepared = prepare_prompt ~turn_decision ~current_task
     ?task_skill_surfaces ?active_goal_summaries ?workspace_memory ?wiki_contents
     ?lane_updates ?scheduled_wake_prior_attempts ~observation () in

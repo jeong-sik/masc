@@ -1,0 +1,6 @@
+; The heartbeat's audio cleanup and its size cap, with a file that refuses
+; removal. The removal is passed in, so no permission trick is needed.
+
+(test
+ (name test_voice_audio_sweep)
+ (libraries alcotest masc))

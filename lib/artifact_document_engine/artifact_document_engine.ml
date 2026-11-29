@@ -47,8 +47,17 @@ let selection_of_json json =
 let default_runner ?(executable = "masc-artifact-document") input =
   try Eio.Switch.run (fun sw ->
     let output_path = Filename.temp_file "masc-artifact-document-" ".json" in
+    (* The result is decided before this runs, so a refused removal is logged
+       rather than raised: raising here turns a finished result into an error,
+       and with a failed body Eio reports both as one exception that no handler
+       below expects. A file already gone is what removal wanted. *)
     Eio.Switch.on_release sw (fun () ->
-      try Sys.remove output_path with Sys_error _ -> ());
+      match Unix.unlink output_path with
+      | () -> ()
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+      | exception Unix.Unix_error (error, operation, _) ->
+        Log.Misc.warn "[Artifact_document_engine] temporary output %s was not removed: %s: %s"
+          output_path operation (Unix.error_message error));
     (* No provider credentials or NODE_OPTIONS enter this pure transformer.
        stdout is a complete private file, never the process runner's preview. *)
     let env = [|"PATH=" ^ Option.value ~default:"" (Sys.getenv_opt "PATH")|] in

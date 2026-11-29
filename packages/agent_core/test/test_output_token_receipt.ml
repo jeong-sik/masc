@@ -562,6 +562,25 @@ let test_final_body_matches_the_reparsed_body () =
     ; user_msg "다시 한 번."
     ]
   in
+  (* The declaration shape test_snapshot_provider_serialization hands every
+     builder, with a float the writer must reproduce. *)
+  let tools =
+    [ `Assoc
+        [ "name", `String "get_weather"
+        ; "description", `String "Get weather for a city"
+        ; ( "input_schema"
+          , `Assoc
+              [ "type", `String "object"
+              ; ( "properties"
+                , `Assoc
+                    [ "city", `Assoc [ "type", `String "string" ]
+                    ; "low_c", `Assoc [ "type", `String "number"; "minimum", `Float (-0.5) ]
+                    ] )
+              ; "required", `List [ `String "city" ]
+              ] )
+        ]
+    ]
+  in
   let as_built body = Ok body in
   let cases
     : (PC.provider_kind
@@ -583,11 +602,13 @@ let test_final_body_matches_the_reparsed_body () =
         ~base_url:"https://provider.invalid" ~max_tokens:200
         ~model_capabilities_override:(declared_capabilities 100) () in
     List.iter (fun stream ->
-      let label = Printf.sprintf "%s stream=%b" request_path stream in
+      let label =
+        Printf.sprintf "%s %s stream=%b" (PC.string_of_provider_kind kind) request_path stream
+      in
       match
         ( Complete_common.serialize_final_http_request_unadmitted
-            ~stream ~config ~messages ~tools:[]
-        , Complete_common.serialize_http_request_body ~stream ~config ~messages ~tools:[] )
+            ~stream ~config ~messages ~tools
+        , Complete_common.serialize_http_request_body ~stream ~config ~messages ~tools )
       with
       | Ok serialized, Ok unfinalized ->
         (match if stream then reparse unfinalized else Ok unfinalized with

@@ -907,25 +907,30 @@ let encode_final_body ~stream ~http_codec json =
 
 (* The codec module is private to this library. Exercise the actual encoder
    here, while the external tests keep checking the public injectors. *)
-let%test "stream encoding refuses a request tree that is not an object" =
+let%test "stream encoding refuses a tree that is not an object or not JSON" =
   List.for_all
-    (fun kind ->
+    (fun (kind, json) ->
        let http_codec =
          Provider_http_codec.of_config
            (Provider_config.make
               ~kind ~model_id:"model" ~base_url:"https://example.invalid" ())
        in
-       match encode_final_body ~stream:true ~http_codec (`List []) with
+       match encode_final_body ~stream:true ~http_codec json with
        | Error (Http_client.AcceptRejected _) -> true
        | Ok _
        | Error
            (Http_client.HttpError _ | NetworkError _ | Connect_failed _ | TimeoutError _
             | ProviderTerminal _ | ProviderFailure _) -> false)
-    [ Provider_config.Anthropic
-    ; Provider_config.Ollama
-    ; Provider_config.OpenAI_compat
-    ; Provider_config.Glm
-    ]
+    (List.concat_map
+       (fun kind ->
+          (* [`List []] is not an object. The raw literal takes the textual
+             path, whose parse refuses it as not JSON. *)
+          [ kind, `List []; kind, `Assoc [ "n", `Intlit "1x" ] ])
+       [ Provider_config.Anthropic
+       ; Provider_config.Ollama
+       ; Provider_config.OpenAI_compat
+       ; Provider_config.Glm
+       ])
 ;;
 
 (* Serialize the exact body shape used by the built-in HTTP transport. The

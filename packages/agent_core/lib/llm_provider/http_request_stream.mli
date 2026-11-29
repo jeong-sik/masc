@@ -12,7 +12,9 @@ val encode
 (** Byte/error equivalent to encoding the input with [Yojson.Safe.to_string]
     and applying [Http_client.inject_stream_param] or
     [Http_client.inject_stream_and_options]. Existing top-level streaming
-    fields are replaced in the same order.
+    fields are replaced in the same order. One difference: a tree nested
+    deeper than [Json_util.max_json_nesting_depth] is encoded here, while the
+    textual injectors refuse it as [Body_not_json].
 
     [Intlit] contains unchecked source text rather than a parsed number. If
     the tree contains one, retain the textual injector's validation and

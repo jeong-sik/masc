@@ -1,0 +1,6 @@
+unknown type: not an Event
+  type "NOPE" names no event definition
+no type: not an Event
+  no string type
+
+frames 3, invalid against Event 2

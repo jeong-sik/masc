@@ -1,0 +1,1 @@
+agui_schema_check: ./no_fetched.SOURCE: needs url, fetched and sha256 once each, has [sha256, url]

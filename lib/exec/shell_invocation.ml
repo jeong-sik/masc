@@ -1,5 +1,10 @@
 (* HIGH-RISK-UNREVIEWED: see the note at the top of [shell_invocation.mli]. *)
 
+type candidate =
+  { command_string : string
+  ; command_line : string Lazy.t option
+  }
+
 type reading =
   | Not_a_shell
   | Script of
@@ -8,7 +13,7 @@ type reading =
       }
   | Unread of
       { shell : string
-      ; may_run : string list
+      ; may_run : candidate list
       }
 
 let shells = [ "sh"; "bash"; "zsh"; "dash"; "ksh" ]
@@ -73,15 +78,23 @@ let starts_an_option token = String.length token >= 1 && (token.[0] = '-' || tok
    the command string of a [-c], and as a first operand that names no file.
    ksh 93u+ runs such an operand as a command line with the arguments behind
    it appended as words: [ksh 'echo a' b] prints [a b]. The other shells exit
-   with an error there. *)
+   with an error there. The last argument has nothing behind it, so its
+   command line is its command string.
+
+   A command line is built when a caller asks for it. Together the lines are
+   as long as the square of the argument count, and most callers read none. *)
 let may_run_of args =
-  let rec lines = function
+  let rec candidates = function
     | [] -> []
-    | [ last ] -> [ last ]
+    | [ last ] -> [ { command_string = last; command_line = None } ]
     | text :: (_ :: _ as behind) ->
-      text :: String.concat " " (text :: List.map Filename.quote behind) :: lines behind
+      { command_string = text
+      ; command_line =
+          Some (lazy (String.concat " " (text :: List.map Filename.quote behind)))
+      }
+      :: candidates behind
   in
-  lines (List.filter_map Fun.id args)
+  candidates (List.filter_map Fun.id args)
 ;;
 
 let read ~program args =
@@ -89,18 +102,18 @@ let read ~program args =
   then Not_a_shell
   else (
     let shell = Filename.basename program in
-    let unread = Unread { shell; may_run = may_run_of args } in
+    let unread () = Unread { shell; may_run = may_run_of args } in
     let operand ~command = function
       | Some script :: _ when command -> Script { shell; script }
-      | Some _ :: _ | None :: _ | [] -> unread
+      | Some _ :: _ | None :: _ | [] -> unread ()
     in
     let rec options ~command = function
-      | [] | None :: _ -> unread
+      | [] | None :: _ -> unread ()
       | Some ("--" | "-") :: rest -> operand ~command rest
       | Some token :: rest when standalone_long_flag token -> options ~command rest
       | Some token :: rest when starts_an_option token ->
         (match cluster_of token with
-         | None -> unread
+         | None -> unread ()
          | Some cluster ->
            let command = command || cluster.command in
            if not cluster.takes_name
@@ -108,13 +121,13 @@ let read ~program args =
            else (
              match rest with
              | Some name :: rest when named_option name -> options ~command rest
-             | Some _ :: _ | None :: _ | [] -> unread))
+             | Some _ :: _ | None :: _ | [] -> unread ()))
       | Some _ :: _ as rest -> operand ~command rest
     in
     (* A program written with a directory is whatever file sits at that path,
        so its arguments are not read as a shell's. The Gate's argv table takes
        bare program names for the same reason. *)
-    if is_shell_name program then options ~command:false args else unread)
+    if is_shell_name program then options ~command:false args else unread ())
 ;;
 
 let of_argv = function

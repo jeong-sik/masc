@@ -291,6 +291,77 @@ let coupling_suite =
   ]
 ;;
 
+(* An unread shell lists every text it may run from its arguments. When an
+   argument is a shell again, its command line opens the texts behind it, and
+   those are texts the enclosing shell listed already. *)
+let counting_judge calls ~requires_existing_dir path =
+  incr calls;
+  fake_judge ~allowed_prefix:"/tmp/" ~requires_existing_dir path
+;;
+
+let unread_shell_suite =
+  let shells = List.init 40 (fun _ -> "bash") in
+  let judge_argv ?(judge = fake_judge ~allowed_prefix:"/tmp/") bin args =
+    Execute_script_paths.judge_operands ~judge ~limit:8 (argv_ir bin args)
+  in
+  [ Alcotest.test_case
+      "a text behind repeated shell names is judged once for each depth it is reached at"
+      `Quick
+      (fun () ->
+        let calls = ref 0 in
+        match judge_argv ~judge:(counting_judge calls) "bash" (shells @ [ "mkdir /tmp/x" ]) with
+        | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail
+        | Ok () ->
+          Alcotest.(check bool)
+            (Printf.sprintf "%d judgments of the one destination" !calls)
+            true
+            (!calls >= 1 && !calls <= Execute_script_paths.max_nested_script_depth))
+  ; Alcotest.test_case
+      "a destination behind repeated shell names is still refused"
+      `Quick
+      (fun () ->
+        match judge_argv "bash" (shells @ [ "mkdir /etc/x" ]) with
+        | Error _ -> ()
+        | Ok () -> Alcotest.fail "mkdir /etc/x must be refused")
+  ; Alcotest.test_case
+      "command lines are opened up to the budget"
+      `Quick
+      (fun () ->
+        (* [ksh /tmp/rm /tmp/a /tmp/rm /tmp/a ...]: read as a command line,
+           every [/tmp/rm] names all the words behind it as destinations. *)
+        let args = List.concat (List.init 2_000 (fun _ -> [ "/tmp/rm"; "/tmp/a" ])) in
+        let calls = ref 0 in
+        (match judge_argv ~judge:(counting_judge calls) "ksh" args with
+         | Ok () -> ()
+         | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail);
+        (* A destination is a quoted word of an opened line, four bytes or
+           more of it. The line that crosses the budget is opened whole. *)
+        let longest_line =
+          String.length (String.concat " " (List.map Filename.quote args))
+        in
+        Alcotest.(check bool)
+          (Printf.sprintf "%d judgments" !calls)
+          true
+          (!calls >= 1
+           && !calls <= (Execute_script_paths.command_line_budget + longest_line) / 4))
+  ; Alcotest.test_case
+      "a command string is judged whatever the budget"
+      `Quick
+      (fun () ->
+        (* No line of these names a destination: [note] is no program this
+           pass knows. The lines in front use the budget up, and the last
+           argument is refused as a command string. *)
+        let args = List.init 4_000 (fun _ -> "note") in
+        Alcotest.(check bool)
+          "the lines alone pass"
+          true
+          (Result.is_ok (judge_argv "ksh" (args @ [ "mkdir /tmp/x" ])));
+        match judge_argv "ksh" (args @ [ "mkdir /etc/x" ]) with
+        | Error _ -> ()
+        | Ok () -> Alcotest.fail "mkdir /etc/x must be refused")
+  ]
+;;
+
 let scratch_suite =
   [ Alcotest.test_case
       "cd to a suite-created /tmp directory passes the existence half"
@@ -319,6 +390,7 @@ let () =
     [ "destinations", suite
     ; "judge_operands", judge_suite
     ; "coupling", coupling_suite
+    ; "unread shells", unread_shell_suite
     ; "tmp scratch", scratch_suite
     ]
 ;;

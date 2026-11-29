@@ -122,10 +122,16 @@ let test_the_reading_tells_a_shell_it_cannot_read_from_a_program () =
 (* A caller that refuses on what a script does gets every text the shell might
    run, where the Gate gets a script only when every shell runs that one. *)
 let test_an_unread_shell_lists_what_it_may_run () =
+  let texts (candidate : Invocation.candidate) =
+    candidate.command_string
+    :: (match candidate.command_line with
+        | None -> []
+        | Some line -> [ Lazy.force line ])
+  in
   let lists label expected reading =
     match reading with
     | Invocation.Unread { may_run; shell = _ } ->
-      Alcotest.(check (list string)) label expected may_run
+      Alcotest.(check (list string)) label expected (List.concat_map texts may_run)
     | Invocation.Not_a_shell | Invocation.Script _ ->
       Alcotest.failf "%s: expected an unread shell" label
   in

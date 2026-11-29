@@ -21,6 +21,20 @@
     shell this module cannot read it is handed every text the shell might
     run: [may_run] of {!Unread}. *)
 
+type candidate =
+  { command_string : string
+      (** One argument, read as the command string of a [-c]. *)
+  ; command_line : string Lazy.t option
+      (** The same argument read as a first operand that names no file, which
+          ksh 93u+ runs as a command line with the arguments behind it
+          appended: the argument, then each known argument behind it as a
+          quoted word. [None] for the last argument, whose command line is
+          its command string. Lazy because the lines of one argument list
+          are together as long as the square of its length. *)
+  }
+(** One argument of a shell this module does not read, as the texts the shell
+    may run from it. *)
+
 type reading =
   | Not_a_shell  (** the base name of the program is not one of {!shells} *)
   | Script of
@@ -36,21 +50,17 @@ type reading =
           shell's profile). *)
   | Unread of
       { shell : string  (** the base name of the program *)
-      ; may_run : string list
+      ; may_run : candidate list
       }
       (** A shell by its base name, and no one script this module vouches for:
           a program written with a directory, which is whatever file sits
           there; no [-c]; a script file; an option outside the table; or an
           argument whose text is not known.
 
-          [may_run] holds, for every argument whose text is known, that
-          argument, and that argument followed by the known arguments behind
-          it as quoted words. A command line that one of the shells takes
-          from these arguments is among them, under either of two readings:
-          the argument is the command string of a [-c], or it is a first
-          operand that names no file, which ksh 93u+ runs as a command line
-          with the arguments behind it appended. Most entries are texts no
-          shell runs. *)
+          [may_run] holds one {!candidate} for every argument whose text is
+          known, in order. A command line that one of the shells takes from
+          these arguments is among their texts, under either reading. Most of
+          the texts are ones no shell runs. *)
 
 val shells : string list
 (** [sh], [bash], [zsh], [dash], [ksh]. The one list: a caller that has to name

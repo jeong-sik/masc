@@ -420,11 +420,13 @@ let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : destination
    reads it. The Gate reads an argv through the same module, so the two cannot
    name different texts. A shell it reads gives the one script it runs. A
    shell it does not read gives every text it might run from its arguments:
-   this pass refuses on what a script does, so it looks inside each of them
-   instead of none. A text no shell runs is most often a single word, which
-   parses to a command with no destination. The empty list is a program that
-   is not a shell, or a shell with no argument to look inside. *)
-let sh_scripts_of_stage (stage : Masc_exec.Shell_ir.simple) : string list =
+   this pass refuses on what a script does, so it looks inside them instead
+   of none. A text no shell runs is most often a single word, which parses to
+   a command with no destination. The empty list is a program that is not a
+   shell, or a shell with no argument to look inside. *)
+let sh_scripts_of_stage (stage : Masc_exec.Shell_ir.simple)
+  : Masc_exec.Shell_invocation.candidate list
+  =
   let literal arg =
     match classify_arg arg with
     | `Lit text -> Some text
@@ -433,12 +435,28 @@ let sh_scripts_of_stage (stage : Masc_exec.Shell_ir.simple) : string list =
   match
     Masc_exec.Shell_invocation.read ~program:(bin_name stage.bin) (List.map literal stage.args)
   with
-  | Masc_exec.Shell_invocation.Script { script; shell = _ } -> [ script ]
+  | Masc_exec.Shell_invocation.Script { script; shell = _ } ->
+    [ { Masc_exec.Shell_invocation.command_string = script; command_line = None } ]
   | Masc_exec.Shell_invocation.Unread { may_run; shell = _ } -> may_run
   | Masc_exec.Shell_invocation.Not_a_shell -> []
 ;;
 
 let max_nested_script_depth = 8
+
+(* How many bytes of command lines ([Shell_invocation.candidate.command_line])
+   one call of [judge_operands] builds. The lines of one unread shell are
+   together as long as the square of its argument count. A line that is
+   itself an unread shell lists the lines behind it again, under a working
+   directory an earlier command of the line may have changed, so the number
+   of distinct texts grows with every level of nesting. Command strings are
+   not counted: they are the arguments themselves, and all of them together
+   are no longer than the command.
+
+   The line that crosses the budget is still built and judged. After it a
+   command line is left unopened, as a script nested deeper than
+   [max_nested_script_depth] is. The same rule as the rest of this pass: it
+   names what it can and refuses on that. *)
+let command_line_budget = 65_536
 
 let script_destinations ~(limit : int) (script : string) : named =
   let rec parse_at_depth depth text =
@@ -483,7 +501,14 @@ let script_destinations ~(limit : int) (script : string) : named =
                   | [] -> argv_stage_destinations s
                   | _ :: _ as nested ->
                     List.fold_left
-                      (fun named text -> combine named (parse_at_depth (depth + 1) text))
+                      (fun named (candidate : Masc_exec.Shell_invocation.candidate) ->
+                         let named =
+                           combine named (parse_at_depth (depth + 1) candidate.command_string)
+                         in
+                         match candidate.command_line with
+                         | None -> named
+                         | Some line ->
+                           combine named (parse_at_depth (depth + 1) (Lazy.force line)))
                       (Destinations [])
                       nested
                 in
@@ -564,6 +589,19 @@ let judge_operands
         })
       ds
   in
+  (* The shallowest depth each nested text passed at, under the working
+     directory and mkdir state it started from. The same text comes up again
+     when a command line is itself a shell: the texts behind it are the texts
+     the enclosing shell already listed. It is judged again only at a
+     shallower depth, where more of what it nests is opened.
+
+     A judgment that passed stands for a later one no shallower, because it
+     looked at everything the later one would. Command strings are opened
+     whatever the budget. For command lines: if budget is left now, the
+     earlier judgment never ran out of it; if none is left, the later one
+     would open no line at all. *)
+  let passed : (string * string option * bool, int) Hashtbl.t = Hashtbl.create 16 in
+  let command_line_bytes_left = ref command_line_budget in
   let rec walk ~depth ~(effective_cwd : string option ref) ~(mkdir_seen : bool ref)
       (node : Masc_exec.Shell_ir.t)
     : (unit, string) result
@@ -648,7 +686,30 @@ let judge_operands
      what one shell runs, not steps that follow each other. *)
   and walk_scripts ~depth ~parent_cwd ~parent_mkdir = function
     | [] -> Ok ()
-    | script :: rest ->
+    | (candidate : Masc_exec.Shell_invocation.candidate) :: rest ->
+      (match walk_script ~depth ~parent_cwd ~parent_mkdir candidate.command_string with
+       | Error _ as err -> err
+       | Ok () ->
+         let line =
+           match candidate.command_line with
+           | Some line when !command_line_bytes_left > 0 ->
+             let line = Lazy.force line in
+             command_line_bytes_left := !command_line_bytes_left - String.length line;
+             Some line
+           | Some _ | None -> None
+         in
+         (match
+            match line with
+            | Some line -> walk_script ~depth ~parent_cwd ~parent_mkdir line
+            | None -> Ok ()
+          with
+          | Ok () -> walk_scripts ~depth ~parent_cwd ~parent_mkdir rest
+          | Error _ as err -> err))
+  and walk_script ~depth ~parent_cwd ~parent_mkdir script =
+    let key = script, parent_cwd, parent_mkdir in
+    match Hashtbl.find_opt passed key with
+    | Some shallowest when shallowest <= depth -> Ok ()
+    | Some _ | None ->
       (match
          match Masc_exec_bash_parser.Bash.parse_string script with
          | Masc_exec.Parsed.Parsed sub_ir ->
@@ -661,7 +722,9 @@ let judge_operands
          | Masc_exec.Parsed.Parse_error _
          | Masc_exec.Parsed.Parse_aborted _ -> Ok ()
        with
-       | Ok () -> walk_scripts ~depth ~parent_cwd ~parent_mkdir rest
+       | Ok () ->
+         Hashtbl.replace passed key depth;
+         Ok ()
        | Error _ as err -> err)
   and walk_subshells ~depth ~parent_cwd ~parent_mkdir = function
     | [] -> Ok ()

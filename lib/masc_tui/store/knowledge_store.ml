@@ -2157,6 +2157,14 @@ let wiki_page_links t (detail : Wire_knowledge.wiki_page_detail) =
 (* Rows a retained image takes under its label, as in the chat transcript. *)
 let wiki_image_rows = 6
 
+let artifact_by_id t id =
+  match Observed.to_option t.artifacts with
+  | Some items ->
+      List.find_opt
+        (fun (a : Wire_knowledge.artifact_entry) -> String.equal a.id id)
+        items
+  | None -> None
+
 (* An embed without its own label is named by the artifact's title. A missing
    artifact is not in the list, so its title cannot be read there. *)
 let wiki_page_names_artifacts_by_title (detail : Wire_knowledge.wiki_page_detail) =
@@ -2184,13 +2192,6 @@ let wiki_markdown_embeds ~lang t (detail : Wire_knowledge.wiki_page_detail) =
             if String.equal p.slug slug then Some p.title else None)
           idx.pages)
   in
-  let artifact_title_of id =
-    Option.bind (Observed.to_option t.artifacts) (fun entries ->
-        List.find_map
-          (fun (entry : Wire_knowledge.artifact_entry) ->
-            if String.equal entry.id id then Some entry.title else None)
-          entries)
-  in
   let graphics =
     match (Masc_tui_term.Probe.current_observation ()).graphics with
     | Some Masc_tui_term.Probe.Graphics_supported -> true
@@ -2215,7 +2216,9 @@ let wiki_markdown_embeds ~lang t (detail : Wire_knowledge.wiki_page_detail) =
             let name =
               match embed.label with
               | Some label -> label
-              | None -> Option.value (artifact_title_of id) ~default:id
+              | None ->
+                  Option.fold (artifact_by_id t id) ~none:id
+                    ~some:(fun (entry : Wire_knowledge.artifact_entry) -> entry.title)
             in
             Some
               (Embed_note
@@ -2346,14 +2349,6 @@ let select_artifact_by_id ~id_or_sha t =
     artifact_search_query = "";
     artifact_search_match_idx = 0;
   }
-
-let artifact_by_id t id =
-  match Observed.to_option t.artifacts with
-  | Some items ->
-      List.find_opt
-        (fun (a : Wire_knowledge.artifact_entry) -> String.equal a.id id)
-        items
-  | None -> None
 
 let artifact_detail_for_entry (a : Wire_knowledge.artifact_entry) t =
   match Observed.to_option t.active_artifact_detail with

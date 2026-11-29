@@ -9489,7 +9489,8 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
 (* An artifact embed with no label is named by the artifact's title, which
    only the artifact list carries. A page with one asks for that list when it
    lands, unless the list is held fresh. An embed with its own label, or of a
-   missing artifact, does not need the list. *)
+   missing artifact, does not need the list; one the store could not check
+   does. *)
 let test_wiki_artifact_embed_reads_the_artifact_list () =
   let artifact_id = "artifact-0123456789abcdef0123456789abcdef" in
   let summary : Wire_knowledge.wiki_page_summary =
@@ -9638,6 +9639,10 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
   in
   Alcotest.(check bool) "an embed of a missing artifact does not" false
     (asks_for_artifacts cmds_missing);
+  let unchecked = detail [ artifact_embed ~exists:None None ] in
+  let _, cmds_unchecked = page_lands on_wiki_tab unchecked in
+  Alcotest.(check bool) "an embed the store could not check still does" true
+    (asks_for_artifacts cmds_unchecked);
   let _, cmds_plain = page_lands on_wiki_tab (detail []) in
   Alcotest.(check bool) "a page without an artifact embed does not" false
     (asks_for_artifacts cmds_plain);
@@ -9666,6 +9671,9 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
   let named = note listed.knowledge with_artifact in
   Alcotest.(check bool) "with the list the embed is named by its title" true
     (mentions named "System Benchmark" && not (mentions named artifact_id));
+  Alcotest.(check bool) "an embed the store could not check is named by its title too"
+    true
+    (mentions (note listed.knowledge unchecked) "System Benchmark");
   Alcotest.(check bool) "a label the page writes still wins" true
     (mentions (note listed.knowledge (detail [ artifact_embed (Some "bench") ])) "bench")
 

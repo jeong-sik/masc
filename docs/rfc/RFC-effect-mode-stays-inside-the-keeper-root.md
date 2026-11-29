@@ -10,7 +10,7 @@ related: []
 
 # RFC effect-mode-stays-inside-the-keeper-root: Effect 명령도 자기 Keeper root 밖을 읽지 못한다
 
-- 상태: **Active**. 방향은 운영자가 정했다(2026-11-27). 이 문서는 구현과 같은 stack 으로 병합된다. 2026-11-29 에 1층·2층과 3층의 (a)가 native stack 의 PR 로 올라가 있다. 3층의 (b)·(c)와 문서는 아직 올라가지 않았다. #37324 의 11-05 댓글이 낸 세 길 가운데 (3) 「같은 endpoint 끼리는 믿고 닫는다」를 거절했다. 운영자 말은 「기계당 다른 계정일 수 있다고 본다」였다.
+- 상태: **Active**. 방향은 운영자가 정했다(2026-11-27). 이 문서는 구현과 같은 stack 으로 병합된다. 2026-11-29 에 1층·2층과 3층의 (a)가 native stack 의 PR 로 올라가 있다. 문서는 #55614 에 올라가 있고 3층의 (b)·(c)는 아직 올라가지 않았다. #37324 의 11-05 댓글이 낸 세 길 가운데 (3) 「같은 endpoint 끼리는 믿고 닫는다」를 거절했다. 운영자 말은 「기계당 다른 계정일 수 있다고 본다」였다.
 - 계기: #37324 의 남은 2층. 1층(요청 root 를 Keeper root 로 맞추기)은 #37325 로 병합됐다.
 - 코드 좌표는 `origin/main` `424198d565789` 에서 읽었다.
 - 운영 숫자는 운영 workspace 의 tool call 장부와 운영자가 만든 endpoint 설정을 2026-11-27 에 읽어 셌다. endpoint·Keeper·계정 이름은 이 문서에서 가린다.
@@ -232,7 +232,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
   1. shim 설정이 `read_roots=`·`write_roots=` 를 읽고 D3 의 겹침을 거절한다. 아무도 이 키를 쓰지 않으므로 동작은 그대로다. `lib/exec_shim/exec_shim.ml` 의 `config`·`render_config`, `test/test_exec_shim.ml`.
   2. shim 의 Effect 상자. `observe_stub.c` 에 허용 목록 ruleset, `plan_for_mode` 의 Effect 갈래, `effect_box_unsupported`, probe 의 `effect_box`, D4 의 `HOME`·`TMPDIR`, D3 의 `path=` 검사. Linux 전용 시험(§9). Effect 만 상자에 넣고 Observe 길을 열어 두면 이웃 토큰을 읽는 길이 옮겨 갈 뿐이므로, 같은 층에 서버의 Observe 경로(§5)와 shim 부모의 dumpable 끄기가 들어간다. microVM guest 설정의 두 root(D6)도 이 층이다. 이 층의 `path=` 검사가 `read_roots` 없는 guest 설정을 거절하므로 떼면 guest 의 모든 요청이 `remote_ssh_shim_config_error` 로 끝난다(2026-11-29 실측, keeper 이미지). 요청 때 풀린 경로로 다시 보는 검사(D3)와 건너뛴 `write_roots` 항목의 기록(D2)도 이 층이다.
   3. 서버. 셋이다. (a) bootstrap 이 Keeper 마다 git 설정을 심는다(D4). (b) probe 에 `effect_box` 가 없으면 Effect 를 거절한다(`runner_for_root`, interactive `prepare`, endpoint 점검 문구). (c) 영수증에 상자를 적는 멤버(§7-5).
-  4. 문서(§10).
+  4. 문서(§10, #55614).
 - 배포 전 준비(운영자):
   - 각 endpoint 에서 새 2층 shim 을 임시 경로에 띄워 그 probe `capabilities` 를 읽는다. `effect_box` 가 있으면 Landlock ABI 3 이상이고, `observe` 가 있으면 배포된 shim 도 관측 상자를 광고한다(§1.2). 교체 전의 배포된 shim 은 `effect_box` 를 광고하지 않으므로 그 probe 를 읽으면 항상 없음이다.
   - 운영 root 에서 2층 shim 으로 두 가지를 잰다. 자기 root 에 쓰기가 되는지, 이웃 root 읽기가 거절되는지. `effect_box` 광고는 ABI 번호만 보고 filesystem 은 보지 않는다. Docker Desktop 의 virtiofs bind mount 에서는 자기 root 규칙이 접근을 허용하지 않았다. 거기서는 영수증이 `sandbox_applied` 인데 Effect 명령이 자기 root 에서 `EACCES` 로 실패한다(2026-11-29 실측).
@@ -306,10 +306,10 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 
 ## 10. 바뀌는 문서
 
-이 PR 은 문서를 고치지 않는다. 구현 층에서 같이 고친다.
+문서는 stack 의 문서 층(#55614)에서 고쳤다. 3층의 (b)·(c)가 들어가면 그때 runbook 의 서버 쪽 거절을 더 적는다.
 
-- `docs/operations/ssh-endpoints-runbook.md`: 「What one endpoint separates, and what it does not」(`:279`), 「Tools and environment the host declares」의 `HOME`·`TMPDIR`·`read_roots`·`write_roots`, 오류 표에 `effect_box_unsupported`.
-- `docs/KEEPER-USER-MANUAL.md`·`.ko.md`: `remote_ssh` 절의 같은 내용.
+- `docs/operations/ssh-endpoints-runbook.md`: 「What one endpoint separates, and what it does not」(계정이 여전히 함께 쓰는 것의 목록), 「Tools and environment the host declares」의 `HOME`·`TMPDIR`·`read_roots`·`write_roots`·설정 거절·풀린 경로 검사, 「Verify and upgrade」의 한 창 배포, 오류 표에 `effect_box_unsupported`·`effect_box_error`.
+- `docs/KEEPER-USER-MANUAL.md`·`.ko.md`: `remote_ssh` 행과 문단 하나에 같은 내용.
 
 ## 출처
 

@@ -652,9 +652,13 @@ let test_keeper_sensitive_get_permissions_are_exact () =
      = Some Masc_domain.CanReadState);
   check bool "turn records route rejects trailing segment" true
     (permission "/api/v1/keepers/fixture-keeper/turn-records/extra" = None);
-  check bool "ordinary keeper read stays public" true
-    (permission "/api/v1/keepers/fixture-keeper/trajectory" = None);
-  check bool "trajectory with hidden reasoning needs the raw-trace gate" true
+  (* #55030 folded trajectory into the raw-bytes gate: the include_thinking
+     query no longer selects a weaker public door onto reasoning that
+     raw-trace already holds, so the route is always [CanAdmin]. *)
+  check bool "trajectory raw bytes need the raw-trace gate" true
+    (permission "/api/v1/keepers/fixture-keeper/trajectory"
+     = Some Masc_domain.CanAdmin);
+  check bool "trajectory gate ignores the include_thinking query" true
     (Server_dashboard_http_keeper_api.keeper_get_permission
        ~include_thinking:true "/api/v1/keepers/fixture-keeper/trajectory"
      = Some Masc_domain.CanAdmin);
@@ -4746,11 +4750,17 @@ let test_cached_dashboard_reads_send_the_kept_bytes () =
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect ~finally:(fun () ->
     Server_auth.For_testing.restore_server_state previous_state;
+    Masc.Keeper_tool_call_log.reset_for_testing ();
     Dashboard_cache.invalidate_all ()) (fun () ->
     let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
     let config = Lib.Mcp_server.workspace_config state in
     ignore (Workspace.init config ~agent_name:None);
     Server_auth.For_testing.restore_server_state (Some state);
+    (* The tool-quality cached read aggregates the per-base-path tool-call
+       log index. Open an empty index so the aggregate answers 200 with zero
+       calls instead of the log-unavailable 503 (audit F397 keeps that 503
+       for real index failures). *)
+    Masc.Keeper_tool_call_log.init ~base_path:config.base_path ();
     Unix.mkdir (Filename.concat config.base_path "fixture-dir") 0o755;
     (* The absent auth file is the secure default (require_token), so the
        fixture states its own config and reads with a real token: what is

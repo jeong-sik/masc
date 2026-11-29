@@ -29,7 +29,31 @@ let speaker = Keeper_input_speaker.Person Keeper_input_speaker.Owner
 let require label = function Ok value -> value | Error _ -> fail (label ^ " failed")
 let operation_id = Keeper_chat_operation.Operation_id.of_string "ingress-native-operation"
   |> require "operation ID"
-let source = `Assoc ["kind", `String "fixture"; "submitted_by", `String "original-owner"]
+let source =
+  let sender_keeper = Keeper_identity.Keeper_id.of_string keeper_name in
+  let continuation_channel =
+    match Keeper_continuation_channel.keeper ~keeper_name with
+    | Ok route -> route | Error detail -> fail detail in
+  (* The admission decoder (#55194) requires the v3 source schema with every
+     strict field present, so the fixture uses the payload encoder itself. *)
+  match Keeper_chat_operation_payload.source_to_json
+          ~submitted_by:"original-owner"
+          ~thread_id:("keeper:" ^ keeper_name) ~continuation_channel
+          ~surface:Surface_ref.Agent ~channel:"agent" ~channel_user_id:""
+          ~channel_user_name:"" ~channel_workspace_id:"" ~conversation_id:None
+          ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
+          ~sender_keeper ~user_row_origin:Keeper_chat_store.Needs_append with
+  | Ok source -> source | Error detail -> fail detail
+(* Admission (#55194) stores the source as canonical JSON (object keys
+   sorted), so the Owner's claimed source matches the submitted source only
+   in that canonical form. *)
+let canonical_source =
+  match Keeper_chat_operation.canonical_json_string source with
+  | Ok encoded ->
+    (match Yojson.Safe.from_string encoded with
+     | decoded -> decoded
+     | exception Yojson.Json_error detail -> fail detail)
+  | Error detail -> fail detail
 let original_input () =
   Keeper_chat_operation_payload.input_to_json ~message:goal ~user_blocks:[]
     ~turn_instructions:(Some "Preserve this original task.") ~surface_context:None ~attachments:[]
@@ -336,7 +360,8 @@ is-default = true
     if not fresh && cut = Returned_turn then fail "Owner redispatched a terminal native operation";
     let operation : Keeper_chat_operation.t = claim () |> require "claim" |> Option.get in
     check bool "Owner claims the original input" true (operation.input = Some (original_input ()));
-    check bool "Owner preserves original source" true (operation.source = source);
+    check bool "Owner preserves original source" true
+      (operation.source = canonical_source);
     check bool "Owner preserves original ID" true
       (Keeper_chat_operation.Operation_id.equal operation_id operation.operation_id);
     let digest_path = Filename.concat root "original-execution-digest" in
@@ -541,7 +566,8 @@ let test_empty_terminal_completes_message_without_replay () =
         (match operation.state with
          | Keeper_chat_operation.Succeeded {outcome_ref; _} -> outcome_ref = "real-ingress-native-recovered"
          | Queued | Running _ | Failed _ | Cancelled _ -> false);
-      check bool "original caller identity survives settlement" true (operation.source = source)))
+      check bool "original caller identity survives settlement" true
+        (operation.source = canonical_source)))
 
 let () = match Array.to_list Sys.argv with
   | [_; "--read-completed-native-history"; root] -> read_completed_history_in_new_process root

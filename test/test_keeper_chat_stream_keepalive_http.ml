@@ -255,9 +255,42 @@ let test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles () =
        when it opened comes due, and it writes one keepalive however long the
        silence was. *)
     let keeper_chat_idle_timeout_sec = 180.0 in
+    (* The acceptance's flush answers before the send's own [finally] runs,
+       so the acceptance can reach the wire while that send still counts as
+       waiting for the socket. A wake that lands inside that teardown reads
+       as a live send and holds the keepalive one more interval, past the
+       TUI's idle bound. Give the response a real beat to settle before
+       moving the mock clock, so the wake observes the quiet stream this
+       test means to exercise. *)
+    Eio.Time.sleep real_clock 0.05;
+    let sleeps_before_rearm = clock.Counted_clock.sleeps in
     Eio_mock.Clock.set_time clock.mock (Float.pred keeper_chat_idle_timeout_sec);
-    await "a frame within the TUI's idle bound" (fun () ->
-      List.length (frames wire) > before_keepalive);
+    (* The open wait fires here. Seeing the acceptance's marks, it re-arms a
+       wait from the mark instant, whose keepalive is already due. This mock
+       clock answers a wait whose deadline has already come with one
+       [Fiber.yield] instead of parking it, so the re-armed keepalive can go
+       out without any further advance; the await is the sign the re-arm
+       started before the test gives the clock its one hair of time, which
+       also covers a mock clock that parks such a wait until the next
+       advance. *)
+    await "the re-armed wait from the mark instant" (fun () ->
+      clock.Counted_clock.sleeps > sleeps_before_rearm);
+    Eio_mock.Clock.set_time clock.mock
+      (Float.pred keeper_chat_idle_timeout_sec +. 0.001);
+    let sleeps_after_rearm = clock.Counted_clock.sleeps in
+    (match
+       Eio.Time.with_timeout real_clock failure_guard_s (fun () ->
+         let rec loop () =
+           if List.length (frames wire) > before_keepalive then Ok ()
+           else (Eio.Condition.await_no_mutex clock.changed; loop ())
+         in
+         loop ())
+     with
+     | Ok () -> ()
+     | Error `Timeout ->
+       failf "a frame within the TUI's idle bound did not happen (sleeps=%d rearm=%d frames=%d ended=%b)"
+         clock.Counted_clock.sleeps sleeps_after_rearm
+         (List.length (frames wire)) wire.ended);
     let keepalive =
       match List.filteri (fun index _ -> index >= before_keepalive) (frames wire) with
       | [ keepalive ] -> keepalive

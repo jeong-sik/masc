@@ -896,8 +896,12 @@ let test_write_that_raised_sends_readers_to_the_file () =
          check_the_owner_answers config name;
          answer := Some (Owner.apply_meta owner task_taken)))
    with
-   | () -> Alcotest.fail "the store's exception did not leave the Owner"
-   | exception exn when carries raised exn -> ());
+   (* A metadata persistence failure fences the Owner's fault slot (#36203)
+      instead of unwinding its switch: the store's exception stays inside,
+      the wake refuses further writes, and readers keep their fallback. *)
+   | () -> ()
+   | exception exn when carries raised exn ->
+     Alcotest.fail "the Owner leaked the store's exception");
   (match !answer with
    | Some (Ok _) -> Alcotest.fail "the write that raised was accepted"
    | Some (Error _) | None -> ());

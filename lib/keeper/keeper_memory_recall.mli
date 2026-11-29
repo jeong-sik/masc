@@ -46,7 +46,13 @@ val read_file_tail_lines_with_completion :
     when that first byte is a line's first, the whole line goes. Blank lines
     are passed over after the drop, so a line is in [lines] whenever the
     newline before it is among the bytes read and the line is one of the
-    last [max_lines] that are not blank. *)
+    last [max_lines] that are not blank.
+
+    The path is opened without waiting and read on a system thread, as one
+    job, so the calling fiber's domain is not held by the read. A path that
+    is not a regular file (a directory, a FIFO, a device, a socket) is
+    [Error Io_error] and is not read: a FIFO there once made the open wait
+    for a writer that never came, on the calling fiber's domain. *)
 
 val tail_chunk_bytes : int
 (** How many bytes a tail read goes back at a time. A read that stops before
@@ -61,9 +67,10 @@ val read_tail_of_file :
   -> (tail_of_file, Keeper_memory_recall_exn_class.t) result
 (** The tail of a file as {!read_file_tail_lines_with_completion} reads it,
     for a caller that keeps the answer. [No_file] is answered only when
-    opening the path says there is no such file ([ENOENT]); a path that
-    cannot be opened for any other reason is an [Error], where
-    {!read_file_tail_lines_with_completion} answers with no lines.
+    opening the path says there is no such file ([ENOENT]). A path that
+    cannot be opened for any other reason, or that is not a regular file,
+    is [Error Io_error]; {!read_file_tail_lines_with_completion} answers
+    [Error Io_error] for the same paths.
     [max_lines] is positive. *)
 
 val read_file_tail_lines_result :

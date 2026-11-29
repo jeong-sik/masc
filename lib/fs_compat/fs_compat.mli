@@ -569,6 +569,17 @@ val regular_file_read_error_to_string : regular_file_read_error -> string
 val load_regular_file_opt :
   string -> (string option, regular_file_read_error) result
 
+(** Read through a regular file with [use], for a reader that wants the
+    descriptor: a tail reader, which walks back from the end. [Ok None] when
+    the path is absent at open, and the same errors as
+    {!load_regular_file_opt}, which is this function around a whole-file
+    read. The descriptor is back in blocking mode. [use] must not close it:
+    it is closed afterwards, also when [use] raises, and what [use] raises
+    is re-raised. Open, [use] and close are one blocking job, as in
+    {!load_file_opt}. *)
+val with_regular_file_opt :
+  string -> (Unix.file_descr -> 'a) -> ('a option, regular_file_read_error) result
+
 (** Save string to file (overwrite). A write, flush or close error is raised
     as [Sys_error], on the Eio branch and the inline branch alike: both run
     one writer. *)

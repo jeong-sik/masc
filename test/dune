@@ -3996,6 +3996,8 @@
 
 (include stanzas/test_keeper_memory_left.inc)
 
+(include stanzas/test_keeper_memory_recall_tail.inc)
+
 (include stanzas/test_review_prompt_sections_reach_the_model.inc)
 (include stanzas/test_prompt_templates_render.inc)
 

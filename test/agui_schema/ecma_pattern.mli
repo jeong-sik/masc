@@ -11,10 +11,16 @@
     meaning ECMA-262 does not give it.
 
     {!search} answers whether the pattern matches anywhere in the string
-    (patterns are not anchored implicitly). The string is read as UTF-8; a
-    byte that does not begin a valid sequence reads as U+FFFD. Matching
-    backtracks, so a pattern with nested unbounded repetition can take time
-    exponential in the string length. *)
+    (patterns are not anchored implicitly). The string is read as UTF-8,
+    except that the three bytes Yojson writes for an escaped lone surrogate
+    (ED A0 80 to ED BF BF for [\uD800] to [\uDFFF]) read as that surrogate,
+    the code point ECMA-262 sees. Any other byte that does not begin a valid
+    sequence reads as U+FFFD.
+
+    A pattern compiles to an automaton that {!search} runs over the string
+    once, so time grows with the string length times the automaton's size.
+    {!compile} refuses a pattern whose counted repetitions expand it past
+    100 000 states. *)
 
 type t
 

@@ -19,12 +19,22 @@ type t =
   | Object of (string * t) list
 
 type parse_error =
+  | Not_utf_8 of { offset : int }
+  | Unescaped_control of { offset : int }
+  | Comment of { offset : int }
+  | Syntax of string
   | Non_finite_number of { pointer : string }
   | Duplicate_member of { pointer : string; name : string }
 
 let parse_error_to_string = function
+  | Not_utf_8 { offset } -> Printf.sprintf "byte %d: JSON text is UTF-8 (RFC 8259 section 8.1)" offset
+  | Unescaped_control { offset } ->
+    Printf.sprintf "byte %d: a string escapes every character below U+0020 (RFC 8259 section 7)" offset
+  | Comment { offset } -> Printf.sprintf "byte %d: JSON has no comments" offset
+  | Syntax message -> message
   | Non_finite_number { pointer } ->
-    Printf.sprintf "%S: NaN, Infinity and numbers beyond binary64 are not JSON numbers" pointer
+    Printf.sprintf "%S: NaN, Infinity and fraction or exponent literals beyond binary64 are refused"
+      pointer
   | Duplicate_member { pointer; name } ->
     Printf.sprintf "%S: member %S appears more than once" pointer name
 
@@ -64,9 +74,15 @@ let map_result f items =
   in
   go [] items
 
-let rec first_repeat seen = function
-  | [] -> None
-  | (name, _) :: rest -> if List.mem name seen then Some name else first_repeat (name :: seen) rest
+let first_repeat members =
+  let seen = Hashtbl.create (List.length members) in
+  List.find_map (fun (name, _) ->
+    if Hashtbl.mem seen name then Some name
+    else begin
+      Hashtbl.replace seen name ();
+      None
+    end)
+    members
 
 let rec of_yojson_at pointer (json : Yojson.Safe.t) =
   match json with
@@ -84,7 +100,7 @@ let rec of_yojson_at pointer (json : Yojson.Safe.t) =
       of_yojson_at (pointer_append pointer (string_of_int index)) item)
     |> Result.map (fun values -> Array values)
   | `Assoc members ->
-    (match first_repeat [] members with
+    (match first_repeat members with
      | Some name -> Error (Duplicate_member { pointer; name })
      | None ->
        members
@@ -93,7 +109,48 @@ let rec of_yojson_at pointer (json : Yojson.Safe.t) =
          |> Result.map (fun value -> (name, value)))
        |> Result.map (fun members -> Object members))
 
-let of_yojson json = of_yojson_at "" json
+let first_invalid_utf_8 text =
+  let rec go i =
+    if i >= String.length text then None
+    else
+      let decoded = String.get_utf_8_uchar text i in
+      if Uchar.utf_decode_is_valid decoded then go (i + Uchar.utf_decode_length decoded)
+      else Some (Not_utf_8 { offset = i })
+  in
+  go 0
+
+(* Yojson reads raw control characters in strings, and comments; neither is
+   JSON. Outside a string, '/' can only begin a comment. *)
+let first_lenient_byte text =
+  let n = String.length text in
+  let rec outside i =
+    if i >= n then None
+    else
+      match text.[i] with
+      | '"' -> inside (i + 1)
+      | '/' -> Some (Comment { offset = i })
+      | _ -> outside (i + 1)
+  and inside i =
+    if i >= n then None
+    else
+      match text.[i] with
+      | '"' -> outside (i + 1)
+      | '\\' -> inside (i + 2)
+      | c when Char.code c < 0x20 -> Some (Unescaped_control { offset = i })
+      | _ -> inside (i + 1)
+  in
+  outside 0
+
+let parse text =
+  match first_invalid_utf_8 text with
+  | Some error -> Error error
+  | None ->
+    (match first_lenient_byte text with
+     | Some error -> Error error
+     | None ->
+       (match Yojson.Safe.from_string text with
+        | json -> of_yojson_at "" json
+        | exception Yojson.Json_error message -> Error (Syntax message)))
 
 let is_integer = function Int _ | Big _ -> true | Fraction _ -> false
 let to_int = function Int i -> Some i | Big _ | Fraction _ -> None

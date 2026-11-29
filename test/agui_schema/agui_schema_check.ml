@@ -49,9 +49,8 @@ let source_sha256 path =
     errorf "%s: needs url, fetched and sha256 once each, has [%s]" path (String.concat ", " names)
 
 let parse_json ~path contents =
-  match Yojson.Safe.from_string ~fname:path contents with
-  | json -> Json_value.of_yojson json |> Result.map_error Json_value.parse_error_to_string
-  | exception Yojson.Json_error message -> Error message
+  Json_value.parse contents
+  |> Result.map_error (fun error -> Printf.sprintf "%s: %s" path (Json_value.parse_error_to_string error))
 
 let member name : Json_value.t -> Json_value.t option = function
   | Object members -> List.assoc_opt name members

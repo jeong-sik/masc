@@ -1,25 +1,44 @@
 type node =
   | Set of { negated : bool; ranges : (int * int) list }
   | Seq of node list
-  | Alt of node list
+  | Alt of node * node list
   | Repeat of { body : node; min : int; max : int option }
   | Input_start
   | Input_end
 
-type t = node
+(* The automaton a pattern compiles to. A [Code_point] state reads one code
+   point; the others move without reading. *)
+type state =
+  | Code_point of { negated : bool; ranges : (int * int) list; next : int }
+  | Split of int * int
+  | At_start of int
+  | At_end of int
+  | Accept
+
+type t = { states : state array; start : int }
 
 let ( let* ) = Result.bind
+
+(* The code point at byte [i] and its length in bytes. Yojson writes an
+   escaped lone surrogate such as \uDC00 as ED B0 80, which UTF-8 forbids;
+   those three bytes read as the surrogate, the code point ECMA-262 sees. *)
+let decode text i =
+  let byte k = Char.code text.[k] in
+  if i + 2 < String.length text && byte i = 0xED && byte (i + 1) land 0xE0 = 0xA0
+     && byte (i + 2) land 0xC0 = 0x80
+  then (0xD000 lor ((byte (i + 1) land 0x3F) lsl 6) lor (byte (i + 2) land 0x3F), 3)
+  else
+    let decoded = String.get_utf_8_uchar text i in
+    ( (if Uchar.utf_decode_is_valid decoded then Uchar.to_int (Uchar.utf_decode_uchar decoded)
+       else 0xFFFD),
+      Uchar.utf_decode_length decoded )
 
 let code_points text =
   let rec go i acc =
     if i >= String.length text then Array.of_list (List.rev acc)
     else
-      let decoded = String.get_utf_8_uchar text i in
-      let cp =
-        if Uchar.utf_decode_is_valid decoded then Uchar.to_int (Uchar.utf_decode_uchar decoded)
-        else 0xFFFD
-      in
-      go (i + Uchar.utf_decode_length decoded) (cp :: acc)
+      let cp, length = decode text i in
+      go (i + length) (cp :: acc)
   in
   go 0 []
 
@@ -31,6 +50,61 @@ let literal cp = Set { negated = false; ranges = [ (cp, cp) ] }
 
 (* '.' matches any code point but a LineTerminator (ECMA-262 §22.2.2.7). *)
 let dot = Set { negated = true; ranges = [ (0x0A, 0x0A); (0x0D, 0x0D); (0x2028, 0x2029) ] }
+
+(* compile refuses a pattern whose counted repetitions expand it past this
+   many states, so the automaton and one pass over a string stay small. *)
+let max_states = 100_000
+
+(* The states [node] expands to, capped just past [max_states] so a count
+   cannot overflow. *)
+let rec size node =
+  let cap x = Int.min x (max_states + 1) in
+  match node with
+  | Set _ | Input_start | Input_end -> 1
+  | Seq nodes -> cap (List.fold_left (fun acc node -> acc + size node) 0 nodes)
+  | Alt (first, rest) -> cap (List.fold_left (fun acc node -> acc + size node + 1) (size first) rest)
+  | Repeat { body; min; max } ->
+    let body = size body in
+    let optional = match max with None -> body + 1 | Some max -> (body + 1) * (max - min) in
+    cap ((body * min) + optional)
+
+(* [emit node next] adds the states of [node], whose paths go on to state
+   [next], and returns the state they start from. Past [min], an iteration
+   is optional; ECMA-262 also refuses an iteration there that reads nothing,
+   but such an iteration ends where skipping it does, so the strings that
+   match are the same. *)
+let program root =
+  let states = Dynarray.create () in
+  let add state =
+    Dynarray.add_last states state;
+    Dynarray.length states - 1
+  in
+  let rec emit node next =
+    match node with
+    | Set { negated; ranges } -> add (Code_point { negated; ranges; next })
+    | Seq nodes -> List.fold_right emit nodes next
+    | Alt (first, rest) ->
+      List.fold_left (fun entry node -> add (Split (emit node next, entry))) (emit first next) rest
+    | Repeat { body; min; max } ->
+      let optional =
+        match max with
+        | None ->
+          (* The loop state is set once its body, which returns to it, exists. *)
+          let loop = add Accept in
+          Dynarray.set states loop (Split (emit body loop, next));
+          loop
+        | Some max ->
+          let rec copies k entry = if k = 0 then entry else copies (k - 1) (add (Split (emit body entry, next))) in
+          copies (max - min) next
+      in
+      let rec required k entry = if k = 0 then entry else required (k - 1) (emit body entry) in
+      required min optional
+    | Input_start -> add (At_start next)
+    | Input_end -> add (At_end next)
+  in
+  let accept = add Accept in
+  let start = emit root accept in
+  { states = Dynarray.to_array states; start }
 
 let compile source =
   let cps = code_points source in
@@ -95,13 +169,13 @@ let compile source =
   in
   let rec alternation i =
     let* first, j = sequence i [] in
-    let rec more j acc =
+    let rec more j rest =
       if is j '|' then
         let* next, k = sequence (j + 1) [] in
-        more k (next :: acc)
-      else Ok ((match acc with [ single ] -> single | _ :: _ | [] -> Alt (List.rev acc)), j)
+        more k (next :: rest)
+      else Ok ((match rest with [] -> first | _ :: _ -> Alt (first, List.rev rest)), j)
     in
-    more j [ first ]
+    more j []
   and sequence i acc =
     match at i with
     | None | Some 0x7C | Some 0x29 -> Ok (Seq (List.rev acc), i)
@@ -134,34 +208,60 @@ let compile source =
     | None -> fail i "unexpected end"
   in
   let* root, j = alternation 0 in
-  if j = n then Ok root else fail j "unbalanced )"
+  if j <> n then fail j "unbalanced )"
+  else if size root > max_states then
+    Error (Printf.sprintf "expands to more than %d states" max_states)
+  else Ok (program root)
 
 let in_set ~negated ranges cp =
   List.exists (fun (low, high) -> cp >= low && cp <= high) ranges <> negated
 
-let search pattern text =
-  let cps = code_points text in
-  let n = Array.length cps in
-  let rec go node i k =
-    match node with
-    | Set { negated; ranges } -> i < n && in_set ~negated ranges cps.(i) && k (i + 1)
-    | Seq nodes -> sequence nodes i k
-    | Alt nodes -> List.exists (fun node -> go node i k) nodes
-    | Repeat { body; min; max } -> repeat body min max i k
-    | Input_start -> i = 0 && k i
-    | Input_end -> i = n && k i
-  and sequence nodes i k =
-    match nodes with [] -> k i | node :: rest -> go node i (fun j -> sequence rest j k)
-  (* Past [min], an iteration must consume input: an empty one leaves the
-     position where stopping already leaves it, and allowing it would loop. *)
-  and repeat body min max i k =
-    let remaining = Option.map (fun max -> max - 1) max in
-    if min > 0 then go body i (fun j -> repeat body (min - 1) remaining j k)
-    else
-      (match max with
-       | Some 0 -> false
-       | Some _ | None -> go body i (fun j -> j > i && repeat body 0 remaining j k))
-      || k i
+(* Runs every path of the automaton at once (Thompson's construction), so
+   each code point costs at most one visit per state. [seen.(s) = at] marks
+   state [s] as already live at byte [at]. *)
+let search { states; start } text =
+  let length = String.length text in
+  let seen = Array.make (Array.length states) (-1) in
+  let pending = Stack.create () in
+  (* Adds to [live] the reading states [state] reaches at byte [at] without
+     reading; true when one of the paths accepts. *)
+  let reach live at state =
+    let accepted = ref false in
+    Stack.push state pending;
+    while not (Stack.is_empty pending) do
+      let s = Stack.pop pending in
+      if seen.(s) <> at then begin
+        seen.(s) <- at;
+        match states.(s) with
+        | Split (first, second) ->
+          Stack.push second pending;
+          Stack.push first pending
+        | At_start next -> if at = 0 then Stack.push next pending
+        | At_end next -> if at = length then Stack.push next pending
+        | Code_point _ -> Dynarray.add_last live s
+        | Accept -> accepted := true
+      end
+    done;
+    !accepted
   in
-  let rec from start = start <= n && (go pattern start (fun _ -> true) || from (start + 1)) in
-  from 0
+  (* [live] holds the reading states live at byte [at]; [spare] is empty. A
+     match may begin at any byte, so each one also starts a path. *)
+  let rec scan at live spare =
+    if reach live at start then true
+    else if at >= length then false
+    else begin
+      let cp, width = decode text at in
+      let next_at = at + width in
+      let accepted =
+        Dynarray.fold_left (fun accepted s ->
+          match states.(s) with
+          | Code_point { negated; ranges; next } when in_set ~negated ranges cp ->
+            reach spare next_at next || accepted
+          | Code_point _ | Split _ | At_start _ | At_end _ | Accept -> accepted)
+          false live
+      in
+      Dynarray.clear live;
+      accepted || scan next_at spare live
+    end
+  in
+  scan 0 (Dynarray.create ()) (Dynarray.create ())

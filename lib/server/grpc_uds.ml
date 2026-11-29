@@ -33,7 +33,7 @@ let clear_stale ~path =
       else Sys.remove path
     | _ -> Sys.remove path)
 
-let bind ~sw ~env ~path =
+let bind ~sw ~(env : Eio_unix.Stdenv.base) ~path =
   ensure_parent ~path;
   clear_stale ~path;
   (* Eio removes the unix socket file when the socket closes. *)

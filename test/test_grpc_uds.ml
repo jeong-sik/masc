@@ -95,12 +95,14 @@ let test_serve_refuses_a_live_socket () =
         (failure.kind = TM.Address_in_use)
   | Ok () -> Alcotest.fail "second serve on a live socket succeeded")
 
-let _ =
+let () =
   Alcotest.run "MASC gRPC UDS binding"
     [
-      ("path layout", `Quick, test_path_layout);
-      ("bind, perms, accept, cleanup", `Quick, test_bind_perms_accept_cleanup);
-      ("close removes the socket file", `Quick, test_bind_cleanup_on_close);
-      ("stale regular file is replaced", `Quick, test_stale_regular_file_replaced);
-      ("serve refuses a live socket", `Quick, test_serve_refuses_a_live_socket);
+      ("layout", [ Alcotest.test_case "path layout" `Quick test_path_layout ]);
+      ("binding", [
+        Alcotest.test_case "bind, perms, accept, cleanup" `Quick test_bind_perms_accept_cleanup;
+        Alcotest.test_case "close removes the socket file" `Quick test_bind_cleanup_on_close;
+        Alcotest.test_case "stale regular file is replaced" `Quick test_stale_regular_file_replaced;
+        Alcotest.test_case "serve refuses a live socket" `Quick test_serve_refuses_a_live_socket;
+      ]);
     ]

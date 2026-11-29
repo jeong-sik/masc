@@ -20,7 +20,8 @@ let basis_label fact =
 
 let render_fact fact =
   Printf.sprintf
-    "- [category=%s recorded=%s origin=%s basis=%s] %s"
+    "- [id=%s category=%s recorded=%s origin=%s basis=%s] %s"
+    (memory_id fact)
     (category_to_string fact.category)
     (recorded_at fact)
     (origin_kind_to_string fact.origin.kind)

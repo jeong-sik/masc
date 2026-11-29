@@ -5606,6 +5606,8 @@
 
 (include stanzas/test_stack_e_cross_runtime_circulation.inc)
 
+(include stanzas/test_keeper_memory_os_render.inc)
+
 (include stanzas/rbac_live_e2e_seed.inc)
 
 (include stanzas/test_attachment_store.inc)

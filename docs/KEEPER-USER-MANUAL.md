@@ -544,9 +544,10 @@ has the details.
 On a `remote_ssh` endpoint an Effect command runs in the Effect box: it
 reaches its own root, `/tmp`, the endpoint's `read_roots` and `write_roots`,
 and reads the system paths. `HOME` is the Keeper's own root there, so the
-account's `~/.gitconfig` and `~/.ssh` are not read, and the bootstrap writes
-the Keeper's git config under its root. A read-only command (`cat`, `ls`) is
-judged first unless the endpoint declares `private_home = true`. The
+account's `~/.gitconfig` and `~/.ssh` are not read as its own, and the
+bootstrap writes the Keeper's git config under its root. A read-only command
+(`cat`, `ls`) is judged, unless the endpoint declares `private_home = true`
+and the Keeper's `observation_run` asks for a box. The
 [SSH endpoint runbook](operations/ssh-endpoints-runbook.md#tools-and-environment-the-host-declares)
 has the config keys and the upgrade steps.
 
@@ -595,7 +596,7 @@ memory budget.
 | `microvm` + `nerdctl_kata` | One guest per Keeper with the same CPU/memory settings. | `policy` is refused because its egress boundary is unmeasured. |
 | `microvm` + `microsandbox` | Backend adapters exist, but this is not a working boot lifecycle under MASC today. | `policy` is refused. Do not use it in a fleet example. |
 | `docker` | One persistent container per Keeper. Shared hardening defaults: 2 GiB memory, 128 pids, 245760 nofile, and 256m tmpfs. These are workspace settings, not per-Keeper TOML fields. | `none` and `inherit`; `policy` is refused. Each Keeper has its own container. |
-| `remote_ssh` | No guest is created by MASC and there is no per-Keeper CPU/memory limit. The endpoint defaults to 8 concurrent sessions, shared by every Keeper assigned to it. | Networking is the endpoint host's policy. Keepers on one endpoint share its Unix account and concurrency semaphore; a Keeper's command runs in the Effect box, which opens its own root and refuses a neighbour's by the kernel; `/tmp` and the endpoint's `write_roots` stay shared, and the account is not an OS boundary between them. |
+| `remote_ssh` | No guest is created by MASC and there is no per-Keeper CPU/memory limit. The endpoint defaults to 8 concurrent sessions, shared by every Keeper assigned to it. | Networking is the endpoint host's policy. Keepers on one endpoint share its Unix account and concurrency semaphore; a Keeper's Effect command runs in the Effect box, which opens its own root and refuses a neighbour's by the kernel; `/tmp` and the endpoint's `write_roots` stay shared, and the account is not an OS boundary between them. |
 
 For fleet capacity, add the configured ceilings of the guests that can be
 running together, then include shared SSH/container limits and the MASC server.

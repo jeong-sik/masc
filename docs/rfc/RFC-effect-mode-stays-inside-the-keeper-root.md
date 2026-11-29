@@ -309,7 +309,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 문서는 stack 의 문서 층(#55614)에서 고쳤다. 3층의 (b)·(c)가 들어가면 그때 runbook 의 서버 쪽 거절을 더 적는다.
 
 - `docs/operations/ssh-endpoints-runbook.md`: 「What one endpoint separates, and what it does not」(계정이 여전히 함께 쓰는 것의 목록), 「Tools and environment the host declares」의 `HOME`·`TMPDIR`·`read_roots`·`write_roots`·설정 거절·풀린 경로 검사, 「Verify and upgrade」의 한 창 배포, 오류 표에 `effect_box_unsupported`·`effect_box_error`.
-- `docs/KEEPER-USER-MANUAL.md`·`.ko.md`: `remote_ssh` 행과 문단 하나에 같은 내용.
+- `docs/KEEPER-USER-MANUAL.md`·`.ko.md`: `remote_ssh` 행과 문단 하나에 요약. 세부는 runbook 으로 링크한다.
 
 ## 출처
 

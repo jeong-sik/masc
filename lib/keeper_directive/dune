@@ -1,0 +1,8 @@
+(include_subdirs no)
+
+(library
+ (name masc_keeper_directive)
+ (public_name masc.keeper_directive)
+ (wrapped false)
+ (modules keeper_directive)
+ (libraries masc.keeper_registry))

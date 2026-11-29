@@ -13,4 +13,5 @@
   eio
   eio.unix
   unix
-  masc.config))
+  masc.config
+  masc.keeper_directive))

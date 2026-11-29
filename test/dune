@@ -2141,6 +2141,7 @@
  masc_test_deps
   masc.server
   masc.grpc_client
+  masc.keeper_directive
   masc.config_dir_resolver
   masc.embedded_config
   masc.skill_config

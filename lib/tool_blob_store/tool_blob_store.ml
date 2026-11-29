@@ -938,8 +938,6 @@ let put_file_durable_blocking =
 let put_file_durable = put_file_durable_with ~after_hash:(fun () -> ())
 
 module For_testing = struct
-  let address_prepared t ~payload ~mime =
-    address_prepared_with ~operation:"put_prepared_durable_reuse" t ~payload ~mime
   let put_file_durable = put_file_durable_with
   let fetch_range = fetch_range_with
 

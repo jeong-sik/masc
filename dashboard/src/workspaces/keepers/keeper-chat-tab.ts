@@ -2173,6 +2173,25 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     }
     const currentAttachments = [...readyAttachments]
 
+    // Resolve the Steer control token BEFORE touching the stream slot. Without
+    // a token a Steer is only a queued message, and it must not abort the
+    // running turn's live stream or take over its slot bookkeeping. While a
+    // turn runs, refuse and keep the draft; with nothing running it is an
+    // ordinary send.
+    let steerToken: string | null = null
+    if (intent === 'steer') {
+      steerToken = controlToken ?? (await fetchKeeperControlToken(targetKeeper))
+      if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
+        return
+      }
+      if (steerToken) {
+        setControlToken(steerToken)
+      } else if (sendingRef.current) {
+        setHistoryError('실행 중인 턴을 Steer 하려면 control token 이 필요합니다. 잠시 뒤 다시 시도하거나 Enter 로 대기열에 보내세요.')
+        return
+      }
+    }
+
     // While a turn is already streaming on the Layer 3 view-stream slot:
     // - Queue submits via a short-lived acceptance request so the active stream is NOT aborted.
     // - Steer preempts the active stream cleanly (after fetching controlToken) and hands off
@@ -2328,15 +2347,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         } = {
         kind: 'queue',
       }
-      if (intent === 'steer') {
-        const token = controlToken ?? (await fetchKeeperControlToken(targetKeeper))
-        if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch) || streamRunIdRef.current !== runId) {
-          return
-        }
-        if (token) {
-          setControlToken(token)
-          submitMode = { kind: 'steer', controlToken: token, interruptTargetOperationId: steerInterruptTarget }
-        }
+      if (steerToken) {
+        submitMode = { kind: 'steer', controlToken: steerToken, interruptTargetOperationId: steerInterruptTarget }
       }
 
       if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch) || streamRunIdRef.current !== runId) {

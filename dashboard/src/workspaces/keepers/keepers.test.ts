@@ -1530,6 +1530,75 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(container.textContent).toContain('Steered!'))
   })
 
+  it('steer (⌘↵) without a control token leaves the running stream and its slot alone', async () => {
+    const streamBodies: Record<string, unknown>[] = []
+    const json = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    let firstController: ReadableStreamDefaultController<Uint8Array> | undefined
+    let firstSignal: AbortSignal | null | undefined
+    const frame = (event: object) => `data: ${JSON.stringify(event)}\n\n`
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) {
+        return json({ messages: [], has_more: false, next_cursor: null })
+      }
+      if (url.includes('/chat/operations')) {
+        return json(queuedOperations())
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        streamBodies.push(parsed)
+        firstSignal = init?.signal
+        const firstSse =
+          frame({
+            type: 'CUSTOM',
+            name: 'KEEPER_CHAT_BATCH_BOUND',
+            value: { operation_id: parsed.request_id, execution_id: 'exec-live-1' },
+          }) + frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Still working' })
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start: (controller) => {
+              firstController = controller
+              controller.enqueue(new TextEncoder().encode(firstSse))
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        )
+      }
+      // /api/v1/keepers/turns: the roster carries no control token for this keeper.
+      return json({ keepers: [], messages: [], operations: [] })
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const { container, getByLabelText } = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper({ chat_control_token: null })} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+
+    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'First question' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(streamBodies.length).toBe(1))
+    await waitFor(() => expect(container.textContent).toContain('Still working'))
+    const runningSignal = firstSignal
+
+    fireEvent.input(input, { target: { value: 'Urgent pivot' } })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+
+    // The token lookup fails: the Steer is refused with its draft kept, and the
+    // running turn's stream is neither aborted nor replaced by a second POST.
+    await waitFor(() => expect(container.textContent).toContain('control token'))
+    expect(streamBodies.length).toBe(1)
+    expect(runningSignal?.aborted).toBe(false)
+    expect((input as HTMLTextAreaElement).value).toBe('Urgent pivot')
+    expect(container.textContent).toContain('Still working')
+
+    try {
+      firstController?.close()
+    } catch {
+      // stream already closed
+    }
+  })
+
   it('loads Debug Companion traces only when opened, even in a wide chat', async ({ onTestFinished }) => {
     const originalWidth = window.innerWidth
     vi.stubGlobal('innerWidth', 1365)

@@ -197,9 +197,9 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 | 입력 | 만드는 쪽 | 지금 urgency | 깨우기 |
 |---|---|---|---|
-| `Board_signal` 글·댓글 | Board 쓰기 → `Board_wake` | `Explicit_mention`·`Broadcast` Immediate, 그 밖 Normal | 사람이 쓰면 `Now`, Keeper 가 쓰면 `At_tick` |
-| `Board_signal` 반응·투표 | 같음 | 같음 | `Carry` (결정) |
-| `Board_routing_pending` | Board 부모 읽기 실패 | `Targets`·`Broadcast` Immediate, 그 밖 Normal | `Carry` (지금도 깨우지 않음) |
+| `Board_signal` 글·댓글 | Board 쓰기 → `Board_wake`, Keeper 의 cursor 읽기 | 깨우기 칸을 따른다. `Now` 는 Immediate, `At_tick` 은 Normal, `Carry` 는 Low | 사람이 쓰면 `Now`, Keeper 가 쓰면 `At_tick` |
+| `Board_signal` 반응·투표 | Board 쓰기 → `Board_wake` | 같음 | `Carry` (결정) |
+| `Board_routing_pending` | Board 부모 읽기 실패 | 경로가 읽히면 될 `Board_signal` 행과 같다. 전달될 수 없는 행은 Normal | `Carry` (지금도 깨우지 않음) |
 | `Board_attention` | `keeper_board_attention_candidate` | Normal | `Carry` (결정) |
 | `Bootstrap` | `keeper_supervisor_launch` | Normal | `Now` |
 | `Schedule_due` | `server_schedule_consumers` | 예약 body 가 정함 | `Now` (예약이 시각을 정함) |

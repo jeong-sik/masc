@@ -300,21 +300,6 @@ let addressed_signal_of_observation (observation : board_observation)
   }
 ;;
 
-let board_routing_pending_stimulus ~arrived_at
-      (addressed : Board_dispatch.addressed_board_signal)
-  =
-  { Keeper_event_queue.post_id = addressed.signal.post_id
-  ; urgency =
-      (* Preserve the existing audience's delivery priority without guessing
-         a recipient or a wake reason. This row alone never requests a wake. *)
-      (match addressed.audience with
-       | Board.Targets _ | Board.Broadcast -> Keeper_event_queue.Immediate
-       | Board.Thread_participants | Board.Discoverable -> Keeper_event_queue.Normal)
-  ; arrived_at
-  ; payload = Keeper_event_queue.Board_routing_pending (board_stimulus_of_board_signal addressed)
-  }
-;;
-
 let compare_cursor_token (ts_a, post_id_a) (ts_b, post_id_b) =
   let order = Float.compare ts_a ts_b in
   if order <> 0 then order else String.compare post_id_a post_id_b
@@ -566,6 +551,66 @@ let board_signal_stimulus
   ; arrived_at
   ; payload
   }
+;;
+
+let routing_pending_stimulus ~urgency ~arrived_at
+      (addressed : Board_dispatch.addressed_board_signal)
+  =
+  { Keeper_event_queue.post_id = addressed.signal.post_id
+  ; urgency
+  ; arrived_at
+  ; payload = Keeper_event_queue.Board_routing_pending (board_stimulus_of_board_signal addressed)
+  }
+;;
+
+(* A [Discoverable] audience is judged for attention and never delivered, so
+   no [Board_signal] row shares this row's identity and who wrote the post
+   decides nothing. The audience is set here: the caller cannot hand in a
+   signal some lane is addressed by. *)
+let board_discoverable_routing_pending_stimulus ~arrived_at
+      (signal : Board_dispatch.board_signal)
+  =
+  routing_pending_stimulus
+    ~urgency:Keeper_event_queue.Normal
+    ~arrived_at
+    { Board_dispatch.signal; audience = Board.Discoverable }
+;;
+
+(* The row of an event whose route could not be read. It has the queue
+   identity of the [Board_signal] row the event becomes once the route reads,
+   so it carries that row's urgency: the cursor read then finds this row
+   already present. The route is unread, but the audience recorded at write
+   time and the event kind fix the reason a delivery would have. A comment to
+   thread participants is one of two reasons, and {!wake_policy} answers both
+   from one row of the wake table. *)
+let board_routing_pending_stimulus ~sender_kind ~arrived_at
+      (addressed : Board_dispatch.addressed_board_signal)
+  =
+  let delivered (reason : wake_reason) =
+    Keeper_stimulus_wake_policy.urgency_of_stimulus_wake_policy
+      (wake_policy ~sender_kind reason)
+  in
+  let urgency =
+    match addressed.audience, addressed.signal.kind with
+    | Board.Targets _, _ -> delivered Explicit_mention
+    | Board.Broadcast, _ -> delivered Broadcast
+    | Board.Thread_participants, Board_dispatch.Board_comment_added _ ->
+      delivered Comment_on_self_post
+    | Board.Thread_participants, Board_dispatch.Board_reaction_changed _ ->
+      delivered Reaction_after_self_activity
+    | Board.Thread_participants, Board_dispatch.Board_vote_cast vote ->
+      delivered
+        (match vote.target with
+         | Board_dispatch.Vote_on_post _ -> Vote_on_self_post
+         | Board_dispatch.Vote_on_comment _ -> Vote_on_self_comment)
+    | ( Board.Thread_participants
+      , (Board_dispatch.Board_post_created | Board_dispatch.Board_post_updated _) )
+    | Board.Discoverable, _ ->
+      (* No lane is delivered these: a new or edited post addresses no thread
+         participant, and a [Discoverable] audience is judged. *)
+      Keeper_event_queue.Normal
+  in
+  routing_pending_stimulus ~urgency ~arrived_at addressed
 ;;
 
 let self_authored_post ~self_ids ~(post_id : string) =

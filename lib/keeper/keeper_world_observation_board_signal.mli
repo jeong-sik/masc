@@ -93,11 +93,6 @@ val addressed_signal_of_observation : board_observation -> Board_dispatch.addres
 (** Reconstruct the exact producer signal after the durable queue has parsed
     its identities and audience. No current post content is substituted. *)
 
-val board_routing_pending_stimulus
-  : arrived_at:float -> Board_dispatch.addressed_board_signal -> Keeper_event_queue.stimulus
-(** Retain an event whose routing evidence is temporarily unavailable. This
-    creates no wake or model input; intake must resolve its original audience. *)
-
 val queue_audience_of_board : Board.audience -> Keeper_event_queue.board_audience
 (** Mirror a Board audience into the queue leaf DTO. *)
 
@@ -182,6 +177,24 @@ val board_signal_stimulus :
     Its urgency is {!wake_policy}'s answer. Urgency is part of a row's
     identity, so two producers that disagree about it queue the same Board
     event twice. Neither can pass an urgency here. *)
+
+val board_routing_pending_stimulus :
+  sender_kind:Keeper_stimulus_wake_policy.sender_kind ->
+  arrived_at:float ->
+  Board_dispatch.addressed_board_signal ->
+  Keeper_event_queue.stimulus
+(** Retain an event whose routing evidence is temporarily unavailable. This
+    creates no wake or model input; intake must resolve its original audience.
+    The row has the identity of the {!board_signal_stimulus} row the event
+    becomes once its route reads, and the same urgency: the audience and the
+    event kind fix the reason a delivery would have. A row no lane can be
+    delivered is [Normal]. *)
+
+val board_discoverable_routing_pending_stimulus :
+  arrived_at:float -> Board_dispatch.board_signal -> Keeper_event_queue.stimulus
+(** {!board_routing_pending_stimulus} for a signal whose audience is
+    [Discoverable]. Such a signal is judged for attention and never delivered,
+    so the row needs no writer. *)
 
 val wake_reason_label : wake_reason -> string
 (** Stable string label for logs/metrics. *)

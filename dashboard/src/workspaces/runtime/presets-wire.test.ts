@@ -39,9 +39,19 @@ describe('presets at the wire boundary', () => {
     expect(plain.report.instructions.skipped).toEqual([{ key: 'muse', reason: 'keeper TOML not found' }])
     const committed = decodePresetRestored(restored('default', committedRuntime)).report.runtime
     if (committed.status !== 'committed') throw new Error(`expected committed, got ${committed.status}`)
-    expect(committed.commit.durability).toBe('unconfirmed')
+    expect(committed.commit).toEqual(committedRuntime.commit)
     expect(committed.commit.warnings).toEqual([{ code: 'lock_release_unconfirmed', detail: 'flock release returned EIO' }])
     expect(committed.exact_output_registry.status).toBe('unpublished')
+  })
+
+  it('rejects an incomplete commit and a contradictory runtime application receipt', () => {
+    const { source_revision: _revision, ...withoutRevision } = committedRuntime.commit
+    expect(() => decodePresetRestored(restored('default', {
+      ...committedRuntime, commit: withoutRevision,
+    }))).toThrow('report.runtime.commit')
+    expect(() => decodePresetRestored(restored('default', {
+      ...committedRuntime, exact_output_registry: { status: 'unpublished', requires_restart: false },
+    }))).toThrow('report.runtime.exact_output_registry')
   })
 
   it('reads the save and delete answers and refuses ok:false', () => {

@@ -529,7 +529,16 @@ let test_an_unknown_shell_is_refused () =
     Alcotest.(check bool)
       "the message names what is allowed"
       true
-      (Astring.String.is_infix ~affix:"sh, bash, zsh, dash, ksh" message)
+      (Astring.String.is_infix ~affix:"sh, bash, zsh, dash, ksh" message);
+    (* The Gate classifies [command] and never looks at [shell], so a shell
+       name behind a directory would run whatever file sits there on a text
+       the Gate read as a script. *)
+    (match
+       Execute_input.of_json
+         (`Assoc [ "command", `String "true"; "shell", `String "/tmp/bash" ])
+     with
+     | Ok _ -> Alcotest.fail "a shell is named without a directory"
+     | Error _ -> ())
 ;;
 
 let test_command_carries_cwd_to_the_shell () =

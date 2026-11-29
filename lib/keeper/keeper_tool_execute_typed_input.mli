@@ -28,9 +28,8 @@
 
 type command = {
   shell : string;
-      (** the shell that runs [text], as one of the names
-          {!Masc_exec.Shell_invocation.names_a_shell} recognises, with any
-          directory stripped. *)
+      (** the shell that runs [text]: one of
+          {!Masc_exec.Shell_invocation.shells}, written with no directory. *)
   text : string;  (** handed to that shell after [-c] *)
 }
 (** A command line and the shell that runs it.

@@ -173,11 +173,13 @@ let source_of_fields ~path fields =
          (* DET-OK: an omitted shell is the schema's declared default
             ([shell] in config/tools/tool_execute.toml), not a guess. *)
          let shell = Option.value shell ~default:default_command_shell in
-         (* A closed list, and the same one [Masc_exec.Shell_invocation] reads
-            an argv by, because an argv-shaped shell normalises into this field
-            and the two have to agree on what a shell is. An arbitrary string
-            here would be an arbitrary program name. *)
-         if not (Masc_exec.Shell_invocation.names_a_shell shell)
+         (* A closed list of bare names, the same one
+            [Masc_exec.Shell_invocation] reads an argv's program by. The Gate
+            classifies [command] as the script and does not look at this
+            field, so a string outside the list would run an arbitrary
+            program on that text, and a name written with a directory an
+            arbitrary file. *)
+         if not (Masc_exec.Shell_invocation.is_shell_name shell)
          then
            result_errorf
              "%s.shell is %S; a command runs under one of: %s"

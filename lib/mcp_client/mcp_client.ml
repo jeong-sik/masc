@@ -14,12 +14,6 @@ type tool_result = {
   structured_content : Yojson.Safe.t option;
 }
 
-let model_text result =
-  match result.text, result.structured_content with
-  | "", Some value -> Yojson.Safe.to_string value
-  | text, Some value -> text ^ "\nstructuredContent: " ^ Yojson.Safe.to_string value
-  | text, None -> text
-
 type error =
   | Transport of string
   | Unauthorized of { resource_metadata : string option }

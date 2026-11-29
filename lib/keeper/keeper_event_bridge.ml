@@ -766,7 +766,7 @@ let rec process_pending ?store_ref ~next_loss acc = function
            ~pending
            ~attempts:attempt;
          (* The diagnostic marker is best effort and is not the observer's
-            continuity contract. Queue the scoped loss notice ahead of later
+            continuity contract. Queue the loss notice ahead of later
             source events; it retries until SSE has committed it. *)
          process_pending ?store_ref ~next_loss acc
            (next_loss 1 :: rest))

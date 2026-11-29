@@ -1,4 +1,4 @@
-(** SSE broadcast helpers for keeper lifecycle events: scoped SSE broadcasts
+(** SSE broadcast helpers for keeper lifecycle events: Observer broadcasts
     with an Otel_metric_store counter and a log line on failure. No registry
     state touched. *)
 

@@ -33,15 +33,30 @@ let refuses name raw =
 
 let refusals =
   [ refuses "TEXT_MESSAGE_CONTENT without delta"
-      {|{"type":"TEXT_MESSAGE_CONTENT","threadId":"t","timestamp":1.0,"messageId":"m"}|}
+      {|{"type":"TEXT_MESSAGE_CONTENT","threadId":"t","timestamp":1,"messageId":"m"}|}
   ; refuses "TOOL_CALL_START without toolCallName"
-      {|{"type":"TOOL_CALL_START","threadId":"t","timestamp":1.0,"toolStreamScope":1,"toolCallBlockIndex":0}|}
+      {|{"type":"TOOL_CALL_START","threadId":"t","timestamp":1,"toolStreamScope":1,"toolCallBlockIndex":0}|}
   ; refuses "RUN_ERROR without message"
-      {|{"type":"RUN_ERROR","threadId":"t","timestamp":1.0}|}
+      {|{"type":"RUN_ERROR","threadId":"t","timestamp":1}|}
+  ; refuses "a timestamp with a fraction of a millisecond"
+      {|{"type":"RUN_STARTED","threadId":"t","timestamp":1.5,"runId":"r"}|}
   ; refuses "a frame kind the server does not write"
-      {|{"type":"STATE_SNAPSHOT","threadId":"t","timestamp":1.0}|}
+      {|{"type":"STATE_SNAPSHOT","threadId":"t","timestamp":1}|}
   ]
+
+(* Frames carry whole milliseconds; a whole-millisecond time read back as
+   seconds gives the same value. *)
+let timestamp_ms =
+  Alcotest.test_case "seconds to whole milliseconds" `Quick (fun () ->
+    List.iter (fun (seconds, ms) ->
+      Alcotest.(check int) (Printf.sprintf "%.6f" seconds) ms (Ag_ui.timestamp_ms seconds))
+      [ 0., 0; 13., 13_000; 1795821563.25, 1795821563250; 1795821563.2504, 1795821563250;
+        1795821563.2506, 1795821563251 ];
+    List.iter (fun ms ->
+      Alcotest.(check int) (string_of_int ms) ms (Ag_ui.timestamp_ms (Float.of_int ms /. 1000.)))
+      [ 1; 999; 1795821563123; 1795821563999; 9007199254740 ])
 
 let () =
   Alcotest.run "keeper_chat_wire_ag_ui"
-    [ "server frames decode", List.map test_case cases; "refused frames", refusals ]
+    [ "server frames decode", List.map test_case cases; "refused frames", refusals;
+      "timestamp", [ timestamp_ms ] ]

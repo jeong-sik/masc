@@ -26,10 +26,10 @@ val WireJson: Json = Json { ignoreUnknownKeys = true }
 
 @Serializable
 enum class Role {
-    @SerialName("user") User,
-    @SerialName("assistant") Assistant,
+    @SerialName("developer") Developer,
     @SerialName("system") System,
-    @SerialName("tool") Tool,
+    @SerialName("assistant") Assistant,
+    @SerialName("user") User,
 }
 
 @Serializable
@@ -41,21 +41,21 @@ data class ResponseIdentity(
 @Serializable
 data class RunStarted(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("runId") val runId: String,
 )
 
 @Serializable
 data class RunFinished(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("runId") val runId: String,
 )
 
 @Serializable
 data class RunError(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("runId") val runId: String? = null,
     @SerialName("message") val message: String,
     @SerialName("code") val code: String? = null,
@@ -64,7 +64,7 @@ data class RunError(
 @Serializable
 data class TextMessageStart(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("runId") val runId: String? = null,
     @SerialName("messageId") val messageId: String,
     @SerialName("role") val role: Role,
@@ -73,7 +73,7 @@ data class TextMessageStart(
 @Serializable
 data class TextMessageContent(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("runId") val runId: String? = null,
     @SerialName("messageId") val messageId: String? = null,
     @SerialName("delta") val delta: String,
@@ -84,7 +84,7 @@ data class TextMessageContent(
 @Serializable
 data class TextMessageEnd(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("runId") val runId: String? = null,
     @SerialName("messageId") val messageId: String? = null,
 )
@@ -92,7 +92,7 @@ data class TextMessageEnd(
 @Serializable
 data class ToolCallStart(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("toolCallId") val toolCallId: String? = null,
     @SerialName("toolStreamScope") val toolStreamScope: Long,
     @SerialName("providerMessageId") val providerMessageId: String? = null,
@@ -104,7 +104,7 @@ data class ToolCallStart(
 @Serializable
 data class ToolCallArgs(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("toolCallId") val toolCallId: String? = null,
     @SerialName("toolStreamScope") val toolStreamScope: Long,
     @SerialName("providerMessageId") val providerMessageId: String? = null,
@@ -117,7 +117,7 @@ data class ToolCallArgs(
 @Serializable
 data class ToolCallEnd(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("toolCallId") val toolCallId: String? = null,
     @SerialName("toolStreamScope") val toolStreamScope: Long,
     @SerialName("providerMessageId") val providerMessageId: String? = null,
@@ -301,7 +301,7 @@ object CustomNameSerializer : KSerializer<CustomName> {
 @Serializable
 data class Custom(
     @SerialName("threadId") val threadId: String,
-    @SerialName("timestamp") val timestamp: Double,
+    @SerialName("timestamp") val timestamp: Long,
     @SerialName("runId") val runId: String? = null,
     @SerialName("name") val name: CustomName,
     @SerialName("value") val value: JsonElement,

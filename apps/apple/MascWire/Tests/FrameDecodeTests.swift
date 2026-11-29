@@ -88,11 +88,13 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     guard case .runFinished(let whole) = try frame(cases, "run_finished at a whole-second timestamp") else {
         Issue.record("not RUN_FINISHED"); return
     }
-    #expect(whole.timestamp == 13)
+    #expect(whole.timestamp == 13_000)
 
     guard case .textMessageStart(let start) = try frame(cases, "text_message_start") else {
         Issue.record("not TEXT_MESSAGE_START"); return
     }
+    // Milliseconds since the epoch, past what 32 bits hold.
+    #expect(start.timestamp == 1_795_821_563_250)
     #expect(start.role == .assistant)
 
     guard case .textMessageContent(let observed) = try frame(cases, "text_message_content, response observed")

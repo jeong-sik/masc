@@ -428,7 +428,9 @@ let key_of_line line =
    this module before this scanner existed.
 
    The scanner tracks only what it takes to answer one question: may this line
-   be read as structure. It is not a TOML parser and does not try to be one. *)
+   be read as structure. It is not a TOML parser and does not try to be one.
+   Where it decides that a multi-line string ends, it follows the TOML rule:
+   up to two quotes may sit right before the closing delimiter. *)
 
 type quote =
   | Basic (* inside a triple-double-quoted string *)
@@ -444,6 +446,9 @@ let outside = { quote = None; depth = 0 }
 (* A line may be read as structure when no value from an earlier line is still
    open across it. *)
 let is_structural state = Option.is_none state.quote && state.depth = 0
+
+(* A multi-line string opens and closes with three quotes. *)
+let delimiter_length = 3
 
 let skip_basic_string line index =
   let length = String.length line in
@@ -483,27 +488,46 @@ let scan_line state line =
       index + String.length needle <= length
       && String.equal (String.sub line index (String.length needle)) needle
     in
+    let run_end index character =
+      let rec loop index =
+        if index < length && Char.equal line.[index] character then loop (index + 1) else index
+      in
+      loop index
+    in
+    (* Four quotes after x are x and a quote, then the close. A run of three or
+       more quotes closes the string after the whole run, not after its first
+       three; a shorter run is content. *)
     let rec walk index state =
       if index >= length
       then state
       else (
         match state.quote with
         | Some Basic ->
-          if at index {|"""|}
-          then walk (index + 3) { state with quote = None }
+          if Char.equal line.[index] '"'
+          then (
+            let after = run_end index '"' in
+            if after - index >= delimiter_length
+            then walk after { state with quote = None }
+            else walk after state)
           else if Char.equal line.[index] '\\'
           then walk (index + 2) state
           else walk (index + 1) state
         | Some Literal ->
-          if at index "'''"
-          then walk (index + 3) { state with quote = None }
+          if Char.equal line.[index] '\''
+          then (
+            let after = run_end index '\'' in
+            if after - index >= delimiter_length
+            then walk after { state with quote = None }
+            else walk after state)
           else walk (index + 1) state
         | None ->
           (match line.[index] with
            (* A comment runs to the end of the line, inside an array too. *)
            | '#' -> state
-           | '"' when at index {|"""|} -> walk (index + 3) { state with quote = Some Basic }
-           | '\'' when at index "'''" -> walk (index + 3) { state with quote = Some Literal }
+           | '"' when at index {|"""|} ->
+             walk (index + delimiter_length) { state with quote = Some Basic }
+           | '\'' when at index "'''" ->
+             walk (index + delimiter_length) { state with quote = Some Literal }
            | '"' -> walk (skip_basic_string line (index + 1)) state
            | '\'' -> walk (skip_literal_string line (index + 1)) state
            | '[' -> walk (index + 1) { state with depth = state.depth + 1 }

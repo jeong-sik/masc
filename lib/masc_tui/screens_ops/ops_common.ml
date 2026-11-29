@@ -200,10 +200,10 @@ let observed_read_notice ~lang obs =
   let notice ~ko ~en = Some (Say.resolve lang (Say.make ~ko ~en)) in
   match obs with
   | Observed.Failed _ -> notice ~ko:"조회 실패" ~en:"unavailable"
-  | Observed.Value { stale = true; _ } -> notice ~ko:"마지막 조회" ~en:"last read"
+  | Observed.Value { freshness = Observed.Stale; _ } -> notice ~ko:"마지막 조회" ~en:"last read"
   | Observed.Loading _ -> notice ~ko:"불러오는 중" ~en:"loading"
   | Observed.Unreported | Observed.Absent -> notice ~ko:"미관측" ~en:"unobserved"
-  | Observed.Value { stale = false; _ } -> None
+  | Observed.Value { freshness = Observed.Fresh; _ } -> None
 
 let draw_verification_read_notices grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
     (work : Work_store.t) =

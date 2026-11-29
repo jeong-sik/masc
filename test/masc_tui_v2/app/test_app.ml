@@ -1777,8 +1777,8 @@ let test_artifact_list_respects_invalidation_during_read () =
   in
   let list_state (m : Model.t) =
     match m.knowledge.artifacts with
-    | Observed.Value { data = [ (row : Wire.artifact_entry) ]; stale; _ } ->
-        Some (row.revision, stale)
+    | Observed.Value { data = [ (row : Wire.artifact_entry) ]; _ } as obs ->
+        Some (row.revision, Observed.is_stale obs)
     | _ -> None
   in
   let initial = Model.initial ~auth_session:Rbac.single_user_local_admin () in

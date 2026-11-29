@@ -487,7 +487,7 @@ val invalidate_artifacts : t -> t
 (** Reads admitted before this change can only provide a prior observation. *)
 
 val apply_artifacts :
-  ?stale:bool -> observed_at:Clock.Mono.t -> Wire_knowledge.artifact_entry list -> t -> t
+  ?freshness:Observed.freshness -> observed_at:Clock.Mono.t -> Wire_knowledge.artifact_entry list -> t -> t
 val apply_artifact_detail :
   observed_at:Clock.Mono.t ->
   Wire_knowledge.published_artifact_detail ->

@@ -662,9 +662,9 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                     crit_st )
                 else
                   match company_count with
-                  | Observed.Value { data = n; stale; _ } ->
+                  | Observed.Value { data = n; _ } as obs ->
                       let glyph, style =
-                        if stale then Glyph.Transport_stale, whisper_st
+                        if Observed.is_stale obs then Glyph.Transport_stale, whisper_st
                         else Glyph.Live_healthy, ok_st
                       in
                       let icon = Glyph.to_utf8 glyph in
@@ -1920,11 +1920,11 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
       match goals_read with
       | Observed.Loading _ -> text ~ko:"목표 불러오는 중" ~en:"Loading goals"
       | Observed.Failed _ -> text ~ko:"목표 조회 실패" ~en:"Goals unavailable"
-      | Observed.Value { stale = true; _ } ->
+      | Observed.Value { freshness = Observed.Stale; _ } ->
           text ~ko:"목표 마지막 조회" ~en:"Last goal read"
       | Observed.Unreported | Observed.Absent ->
           text ~ko:"목표 미관측" ~en:"Goals not observed"
-      | Observed.Value { stale = false; _ } -> None
+      | Observed.Value { freshness = Observed.Fresh; _ } -> None
     in
     let pane_focused =
       Model.body_has_focus model
@@ -1972,8 +1972,8 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
       in
       let planning_fresh =
         match model.work.planning with
-        | Observed.Value { stale = false; _ } -> true
-        | Observed.Value _ | Observed.Failed _ | Observed.Loading _
+        | Observed.Value { freshness = Observed.Fresh; _ } -> true
+        | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
         | Observed.Unreported | Observed.Absent -> false
       in
       let goal_completion_tbl =

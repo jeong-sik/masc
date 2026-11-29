@@ -2294,7 +2294,8 @@ let render_board_recovery grid ~(rect : Rect.t) ~theme ~(model : Model.t) ~name 
       line detail (say ~ko:"격리 원장 조회 중…" ~en:"Reading quarantine ledger…")
   | Observed.Failed { reason; _ } ->
       line error (say ~ko:"격리 원장 조회 실패" ~en:"Quarantine read failed" ^ " · " ^ reason)
-  | Observed.Value { data; stale; _ } ->
+  | Observed.Value { data; _ } as obs ->
+      let stale = Observed.is_stale obs in
       List.iter (fun (failure : Q.inventory_error) ->
         line error (Q.inventory_error_kind_to_string failure.kind)) data.errors;
       if data.items = [] && data.errors = [] then line detail (say ~ko:"격리 기록 없음" ~en:"No quarantine records");

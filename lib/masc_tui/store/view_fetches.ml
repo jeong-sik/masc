@@ -13,10 +13,10 @@ let needs_fetch ~force obs =
   if force then true
   else
     match obs with
-    | Observed.Value { stale = false; _ } -> false
+    | Observed.Value { freshness = Observed.Fresh; _ } -> false
     | Observed.Failed { retryable = false; _ } -> false
     | Observed.Loading _
-    | Observed.Value { stale = true; _ }
+    | Observed.Value { freshness = Observed.Stale; _ }
     | Observed.Absent
     | Observed.Unreported
     | Observed.Failed { retryable = true; _ } ->
@@ -177,10 +177,10 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
       in
       let matches_ref obs =
         match obs with
-        | Observed.Value { data = r, _; stale = false; _ } ->
+        | Observed.Value { data = r, _; freshness = Observed.Fresh; _ } ->
             String.equal r turn_ref && not force
         | Observed.Loading _
-        | Observed.Value { stale = true; _ }
+        | Observed.Value { freshness = Observed.Stale; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ->
@@ -416,10 +416,10 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       | Keeper_context_store.Trace_runtime ->
           let trace_needed =
             match m.infra.runtime_trace with
-            | Observed.Value { data = k, _; stale = false; _ } ->
+            | Observed.Value { data = k, _; freshness = Observed.Fresh; _ } ->
                 force || not (String.equal k name)
             | Observed.Loading _
-            | Observed.Value { stale = true; _ }
+            | Observed.Value { freshness = Observed.Stale; _ }
             | Observed.Absent
             | Observed.Unreported
             | Observed.Failed _ ->
@@ -457,10 +457,10 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
                  m.knowledge.keeper_memory_journal_auth_denied))
         &&
         match m.knowledge.keeper_memory_journal with
-        | Observed.Value { data = k, _; stale = false; _ } ->
+        | Observed.Value { data = k, _; freshness = Observed.Fresh; _ } ->
             force || not (String.equal k name)
         | Observed.Loading _
-        | Observed.Value { stale = true; _ }
+        | Observed.Value { freshness = Observed.Stale; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ->
@@ -471,10 +471,10 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       in
       let keeper_health_needed =
         match m.knowledge.memory_health_keeper with
-        | Observed.Value { data = k, _; stale = false; _ } ->
+        | Observed.Value { data = k, _; freshness = Observed.Fresh; _ } ->
             force || not (String.equal k name)
         | Observed.Loading _
-        | Observed.Value { stale = true; _ }
+        | Observed.Value { freshness = Observed.Stale; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ->
@@ -554,11 +554,11 @@ let fetches_for_keeper_tab ~force ~name ~tab (m : Model.t) =
             m.runtime))
     &&
     match m.runtime.keeper_waiting_inventory with
-    | Observed.Value { data = prev_k, _; stale = false; _ } ->
+    | Observed.Value { data = prev_k, _; freshness = Observed.Fresh; _ } ->
         force || not (String.equal prev_k name)
     | Observed.Absent -> true
     | Observed.Loading _
-    | Observed.Value { stale = true; _ }
+    | Observed.Value { freshness = Observed.Stale; _ }
     | Observed.Unreported
     | Observed.Failed _ ->
         needs_fetch ~force m.runtime.keeper_waiting_inventory
@@ -577,10 +577,10 @@ let fetches_for_inspector ~force (m : Model.t) =
           else
             let needed =
               match m.work.verification_evidence with
-              | Observed.Value { data = vid, _; stale = false; _ } ->
+              | Observed.Value { data = vid, _; freshness = Observed.Fresh; _ } ->
                   force || not (String.equal vid req_id)
               | Observed.Loading _
-              | Observed.Value { stale = true; _ }
+              | Observed.Value { freshness = Observed.Stale; _ }
               | Observed.Absent
               | Observed.Unreported
               | Observed.Failed _ ->
@@ -624,10 +624,10 @@ let fetches_for_inspector ~force (m : Model.t) =
       in
       let series_needed =
         match m.runtime.tool_detail_series with
-        | Observed.Value { data = t_name, _; stale = false; _ } ->
+        | Observed.Value { data = t_name, _; freshness = Observed.Fresh; _ } ->
             force || not (String.equal t_name tool_name)
         | Observed.Loading _
-        | Observed.Value { stale = true; _ }
+        | Observed.Value { freshness = Observed.Stale; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ->
@@ -658,10 +658,10 @@ let fetches_for_inspector ~force (m : Model.t) =
   | Some (Nav.Exact_run_inspector run_id) ->
       let detail_needed =
         match m.runtime.exact_run_detail with
-        | Observed.Value { data = rid, _; stale = false; _ } ->
+        | Observed.Value { data = rid, _; freshness = Observed.Fresh; _ } ->
             force || not (String.equal rid run_id)
         | Observed.Loading _
-        | Observed.Value { stale = true; _ }
+        | Observed.Value { freshness = Observed.Stale; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ->
@@ -828,7 +828,7 @@ let fetches_for_workspace ~force (m : Model.t) =
             | Some post_id ->
                 let thread_matches =
                   match m.knowledge.active_thread with
-                  | Observed.Value { data = tp, _; stale = false; _ } ->
+                  | Observed.Value { data = tp, _; freshness = Observed.Fresh; _ } ->
                       String.equal tp.id post_id && not force
                   | Observed.Failed { retryable = false; _ }
                   | Observed.Loading _
@@ -836,7 +836,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                       Option.equal String.equal m.knowledge.active_thread_target
                         (Some post_id)
                   | Observed.Loading _
-                  | Observed.Value { stale = true; _ }
+                  | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed _ ->
@@ -881,7 +881,7 @@ let fetches_for_workspace ~force (m : Model.t) =
             | Some a ->
                 let detail_matches =
                   match m.knowledge.active_artifact_detail with
-                  | Observed.Value { data; stale = false; _ } ->
+                  | Observed.Value { data; freshness = Observed.Fresh; _ } ->
                       (String.equal data.artifact.id a.id
                        || String.equal data.artifact.body.sha256 a.body.sha256)
                       && not force
@@ -892,7 +892,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                           || String.equal failed_id a.body.sha256
                       | None -> false)
                   | Observed.Loading _
-                  | Observed.Value { stale = true; _ }
+                  | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed _ ->
@@ -1010,7 +1010,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                   (not force)
                   &&
                   match pk.conversation with
-                  | Observed.Value { data = k, snap; stale = false; _ } ->
+                  | Observed.Value { data = k, snap; freshness = Observed.Fresh; _ } ->
                       String.equal k keeper_id
                       &&
                       (match req_cid with
@@ -1022,7 +1022,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                             (Some wanted))
                   | Observed.Failed { retryable = false; _ } -> true
                   | Observed.Loading _
-                  | Observed.Value { stale = true; _ }
+                  | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed { retryable = true; _ } ->
@@ -1145,10 +1145,10 @@ let fetches_for_workspace ~force (m : Model.t) =
                 if Runtime_store.is_retained_fusion_run ~run_id:run.run_id m.runtime then
                   let needed =
                     match m.runtime.fusion_detail with
-                    | Observed.Value { data = rid, _; stale = false; _ } ->
+                    | Observed.Value { data = rid, _; freshness = Observed.Fresh; _ } ->
                         force || not (String.equal rid run.run_id)
                     | Observed.Loading _
-                    | Observed.Value { stale = true; _ }
+                    | Observed.Value { freshness = Observed.Stale; _ }
                     | Observed.Absent
                     | Observed.Unreported
                     | Observed.Failed _ ->
@@ -1164,10 +1164,10 @@ let fetches_for_workspace ~force (m : Model.t) =
                   | Some hist ->
                       let ev_needed =
                         match m.runtime.fusion_board_evidence with
-                        | Observed.Value { data = pid, _; stale = false; _ } ->
+                        | Observed.Value { data = pid, _; freshness = Observed.Fresh; _ } ->
                             force || not (String.equal pid hist.post_id)
                         | Observed.Loading _
-                        | Observed.Value { stale = true; _ }
+                        | Observed.Value { freshness = Observed.Stale; _ }
                         | Observed.Absent
                         | Observed.Unreported
                         | Observed.Failed _ ->
@@ -1225,11 +1225,11 @@ let fetches_for_workspace ~force (m : Model.t) =
                                 ~keeper m.runtime))
                         &&
                         match m.runtime.keeper_waiting_inventory with
-                        | Observed.Value { data = k, _; stale = false; _ } ->
+                        | Observed.Value { data = k, _; freshness = Observed.Fresh; _ } ->
                             force || not (String.equal k keeper)
                         | Observed.Absent -> true
                         | Observed.Loading _
-                        | Observed.Value { stale = true; _ }
+                        | Observed.Value { freshness = Observed.Stale; _ }
                         | Observed.Unreported
                         | Observed.Failed _ ->
                             needs_fetch ~force m.runtime.keeper_waiting_inventory
@@ -1280,11 +1280,11 @@ let fetches_for_workspace ~force (m : Model.t) =
                         | Some p ->
                             let needed =
                               match m.runtime.preset_detail with
-                              | Observed.Value { data = n, _; stale = false; _ }
+                              | Observed.Value { data = n, _; freshness = Observed.Fresh; _ }
                                 ->
                                   force || not (String.equal n p.name)
                               | Observed.Loading _
-                              | Observed.Value { stale = true; _ }
+                              | Observed.Value { freshness = Observed.Stale; _ }
                               | Observed.Absent
                               | Observed.Unreported
                               | Observed.Failed _ ->
@@ -1361,10 +1361,10 @@ let fetches_for_workspace ~force (m : Model.t) =
                 | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
                     let needed =
                       match m.runtime.addon_package_preview with
-                      | Observed.Value { data = mp, _; stale = false; _ } ->
+                      | Observed.Value { data = mp, _; freshness = Observed.Fresh; _ } ->
                           force || not (String.equal mp manifest_path)
                       | Observed.Loading _
-                      | Observed.Value { stale = true; _ }
+                      | Observed.Value { freshness = Observed.Stale; _ }
                       | Observed.Absent
                       | Observed.Unreported
                       | Observed.Failed _ ->
@@ -1437,10 +1437,10 @@ let fetches_for_workspace ~force (m : Model.t) =
           let git_status_reqs =
             let needed =
               match m.infra.code.git_status with
-              | Observed.Value { data = s, _; stale = false; _ } ->
+              | Observed.Value { data = s, _; freshness = Observed.Fresh; _ } ->
                   force || not (Wire_infra.equal_workspace_scope s sc)
               | Observed.Loading _
-              | Observed.Value { stale = true; _ }
+              | Observed.Value { freshness = Observed.Stale; _ }
               | Observed.Absent
               | Observed.Unreported
               | Observed.Failed _ ->
@@ -1455,10 +1455,10 @@ let fetches_for_workspace ~force (m : Model.t) =
             | Infra_store.Code_git_branches ->
                 let needed =
                   match m.infra.code.git_branches with
-                  | Observed.Value { data = s, _; stale = false; _ } ->
+                  | Observed.Value { data = s, _; freshness = Observed.Fresh; _ } ->
                       force || not (Wire_infra.equal_workspace_scope s sc)
                   | Observed.Loading _
-                  | Observed.Value { stale = true; _ }
+                  | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed _ ->
@@ -1468,10 +1468,10 @@ let fetches_for_workspace ~force (m : Model.t) =
             | Infra_store.Code_git_worktrees ->
                 let needed =
                   match m.infra.code.git_worktrees with
-                  | Observed.Value { data = s, _; stale = false; _ } ->
+                  | Observed.Value { data = s, _; freshness = Observed.Fresh; _ } ->
                       force || not (Wire_infra.equal_workspace_scope s sc)
                   | Observed.Loading _
-                  | Observed.Value { stale = true; _ }
+                  | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed _ ->
@@ -1485,13 +1485,13 @@ let fetches_for_workspace ~force (m : Model.t) =
                 | Some path ->
                     let needed =
                       match m.infra.code.git_blame with
-                      | Observed.Value { data = s, p, _; stale = false; _ } ->
+                      | Observed.Value { data = s, p, _; freshness = Observed.Fresh; _ } ->
                           force
                           || not
                                (Wire_infra.equal_workspace_scope s sc
                                 && String.equal p path)
                       | Observed.Loading _
-                      | Observed.Value { stale = true; _ }
+                      | Observed.Value { freshness = Observed.Stale; _ }
                       | Observed.Absent
                       | Observed.Unreported
                       | Observed.Failed _ ->
@@ -1505,13 +1505,13 @@ let fetches_for_workspace ~force (m : Model.t) =
                 | Some path ->
                     let needed =
                       match m.infra.code.git_log with
-                      | Observed.Value { data = s, p, _; stale = false; _ } ->
+                      | Observed.Value { data = s, p, _; freshness = Observed.Fresh; _ } ->
                           force
                           || not
                                (Wire_infra.equal_workspace_scope s sc
                                 && String.equal p path)
                       | Observed.Loading _
-                      | Observed.Value { stale = true; _ }
+                      | Observed.Value { freshness = Observed.Stale; _ }
                       | Observed.Absent
                       | Observed.Unreported
                       | Observed.Failed _ ->
@@ -1533,13 +1533,13 @@ let fetches_for_workspace ~force (m : Model.t) =
                 | Some { Wire_infra.path; _ } ->
                     let needed =
                       match m.infra.code.git_diff with
-                      | Observed.Value { data = s, p, _; stale = false; _ } ->
+                      | Observed.Value { data = s, p, _; freshness = Observed.Fresh; _ } ->
                           force
                           || not
                                (Wire_infra.equal_workspace_scope s sc
                                 && String.equal p path)
                       | Observed.Loading _
-                      | Observed.Value { stale = true; _ }
+                      | Observed.Value { freshness = Observed.Stale; _ }
                       | Observed.Absent
                       | Observed.Unreported
                       | Observed.Failed _ ->
@@ -1585,11 +1585,11 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
             match
               Runtime_store.browser_tabs_for ~client_id:cl.client_id m.runtime
             with
-            | Observed.Value { stale = false; _ }
+            | Observed.Value { freshness = Observed.Fresh; _ }
             | Observed.Failed { retryable = false; _ } ->
                 not force
             | Observed.Loading _
-            | Observed.Value { stale = true; _ }
+            | Observed.Value { freshness = Observed.Stale; _ }
             | Observed.Absent
             | Observed.Unreported
             | Observed.Failed { retryable = true; _ } ->
@@ -1624,11 +1624,11 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
       on_tool_surface
       &&
       match m.runtime.mcp_tools_list with
-      | Observed.Value { stale = false; _ }
+      | Observed.Value { freshness = Observed.Fresh; _ }
       | Observed.Loading _
       | Observed.Failed { retryable = false; _ } ->
           force
-      | Observed.Value { stale = true; _ }
+      | Observed.Value { freshness = Observed.Stale; _ }
       | Observed.Absent
       | Observed.Unreported
       | Observed.Failed { retryable = true; _ } ->
@@ -1651,8 +1651,8 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
            post-Save reload never sends a stale content_revision (HTTP 409). *)
         let skills_fresh =
           match m.runtime.skills with
-          | Observed.Value { stale = false; _ } -> true
-          | Observed.Value { stale = true; _ }
+          | Observed.Value { freshness = Observed.Fresh; _ } -> true
+          | Observed.Value { freshness = Observed.Stale; _ }
           | Observed.Loading _
           | Observed.Absent
           | Observed.Unreported
@@ -1663,12 +1663,12 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
           skills_fresh
           &&
           match m.runtime.skill_editor_loaded with
-          | Observed.Value { data = r, _; stale = false; _ }
+          | Observed.Value { data = r, _; freshness = Observed.Fresh; _ }
             when String.equal r ref_s ->
               force
           | Observed.Loading _ | Observed.Failed { retryable = false; _ } ->
               force
-          | Observed.Value _
+          | Observed.Value { freshness = Observed.Fresh | Observed.Stale; _ }
           | Observed.Absent
           | Observed.Unreported
           | Observed.Failed { retryable = true; _ } ->

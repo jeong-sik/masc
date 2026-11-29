@@ -463,9 +463,9 @@ let verifications_list t =
 let verification_read_allows_verdict t =
   match t.verifications with
   | Observed.Value
-      { stale = false; data = { coverage = { backlog_issue = Some (Backlog_recovered _); _ }; _ }; _ } ->
+      { freshness = Observed.Fresh; data = { coverage = { backlog_issue = Some (Backlog_recovered _); _ }; _ }; _ } ->
       Error (Say.make ~ko:"복구본은 읽기 전용입니다" ~en:"Recovered verification rows are read-only")
-  | Observed.Value { stale = false; data = { coverage = { backlog_issue = None; awaiting_unresolved_total; _ }; _ }; _ } ->
+  | Observed.Value { freshness = Observed.Fresh; data = { coverage = { backlog_issue = None; awaiting_unresolved_total; _ }; _ }; _ } ->
       (match t.verification_view, awaiting_unresolved_total with
       | `Pending, Some _ -> Ok ()
       | `All, _ | `Pending, None ->
@@ -473,7 +473,7 @@ let verification_read_allows_verdict t =
                    ~en:"Confirm the current request in the awaiting queue before submitting a verdict"))
   | Observed.Value
       { data = { coverage = { backlog_issue = Some (Backlog_unreadable _); _ }; _ }; _ }
-  | Observed.Value { stale = true; _ } | Observed.Loading _
+  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _
   | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
       Error (Say.make ~ko:"최신 검증 목록을 읽은 뒤 판정할 수 있습니다"
                ~en:"Read the current verification list before submitting a verdict")
@@ -501,8 +501,8 @@ let verification_read_notices t =
             Some (Say.make ~ko:"검증 조회 실패" ~en:"Verification read failed"), None, Some (Say.literal reason)
         | Observed.Absent | Observed.Unreported ->
             Some (Say.make ~ko:"검증 미관측" ~en:"Verifications unobserved"), None, None
-        | Observed.Value { data; stale; _ } ->
-            let status = if stale then
+        | Observed.Value { data; _ } as obs ->
+            let status = if Observed.is_stale obs then
               Some (Say.make ~ko:"마지막 검증 조회" ~en:"Last verification read") else None in
             status, Some data.coverage, None)
   in
@@ -680,8 +680,8 @@ let task_completion_counts (linked : Wire_work.task list) =
 
 let linked_task_completion t linked =
   match t.planning with
-  | Observed.Value { stale = false; _ } -> task_completion_counts linked
-  | Observed.Value _ | Observed.Failed _ | Observed.Loading _
+  | Observed.Value { freshness = Observed.Fresh; _ } -> task_completion_counts linked
+  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
   | Observed.Unreported | Observed.Absent -> None
 
 let goal_recency_key (g : Wire_work.goal) =
@@ -1614,8 +1614,8 @@ let inbox_queue_reads t =
 let inbox_queue_rects (rect : Rect.t) t =
   let current (_, observed) =
     match observed with
-    | Observed.Value { stale = false; _ } | Observed.Absent -> true
-    | Observed.Loading _ | Observed.Value _ | Observed.Unreported
+    | Observed.Value { freshness = Observed.Fresh; _ } | Observed.Absent -> true
+    | Observed.Loading _ | Observed.Value { freshness = Observed.Stale; _ } | Observed.Unreported
     | Observed.Failed _ -> false
   in
   if List.for_all current (inbox_queue_reads t) then (Rect.empty, rect)

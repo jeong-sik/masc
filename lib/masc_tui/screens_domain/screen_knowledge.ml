@@ -72,9 +72,9 @@ let format_karma_badge ~lang (p : Wire_knowledge.board_post) =
   in
   let karma_part =
     match p.author_karma with
-    | Observed.Value { data; stale; observed_at = _ } ->
+    | Observed.Value { data; freshness = _; observed_at = _ } as obs ->
         let prefix =
-          if stale then Glyph.to_utf8 Glyph.Transport_stale ^ " " else ""
+          if Observed.is_stale obs then Glyph.to_utf8 Glyph.Transport_stale ^ " " else ""
         in
         Printf.sprintf "%sKarma %s%d" prefix (if data >= 0 then "+" else "") data
     | Observed.Loading _ -> "Karma " ^ Glyph.to_utf8 Glyph.Ellipsis

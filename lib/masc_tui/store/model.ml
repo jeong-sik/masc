@@ -5639,9 +5639,9 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
               in
               if is_rej then acc + 1 else acc)
           0 (match m.work.verifications with
-             | Observed.Value { stale = false; data = { requests; coverage = { backlog_issue = None; _ } }; _ } ->
+             | Observed.Value { freshness = Observed.Fresh; data = { requests; coverage = { backlog_issue = None; _ } }; _ } ->
                  requests
-             | Observed.Value _ | Observed.Loading _ | Observed.Absent
+             | Observed.Value { freshness = Observed.Fresh | Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
              | Observed.Unreported | Observed.Failed _ -> [])
       in
       match (rejected_n, awaiting_n) with

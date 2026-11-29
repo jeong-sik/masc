@@ -1056,13 +1056,13 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
   let config = Config_store.cancel_edit_field m.config in
   let already_fresh_thread =
     match m.knowledge.active_thread with
-    | Observed.Value { data = tp, _; stale = false; _ } ->
+    | Observed.Value { data = tp, _; freshness = Observed.Fresh; _ } ->
         String.equal tp.id post_id
     | Observed.Failed { retryable = false; _ } ->
         Option.equal String.equal m.knowledge.active_thread_target
           (Some post_id)
     | Observed.Loading _
-    | Observed.Value { stale = true; _ }
+    | Observed.Value { freshness = Observed.Stale; _ }
     | Observed.Absent
     | Observed.Unreported
     | Observed.Failed _ ->
@@ -1164,11 +1164,11 @@ let jump_to_knowledge_wiki ?zoomed ?return_from (m : Model.t) (slug : string) =
       |> Knowledge_store.select_wiki_slug ~slug
     in
     match (k0.pending_wiki_jump_slug, k0.wiki_index) with
-    | Some _, Observed.Value { stale = false; _ } ->
+    | Some _, Observed.Value { freshness = Observed.Fresh; _ } ->
         { k0 with wiki_index = Observed.mark_stale k0.wiki_index }
     | ( Some _
       , ( Observed.Loading _
-        | Observed.Value { stale = true; _ }
+        | Observed.Value { freshness = Observed.Stale; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ) )
@@ -2071,9 +2071,9 @@ let open_palette (m : Model.t) mode =
     | Model.Palette_models ->
         let resolved_cmd =
           match m.runtime.runtime_resolved with
-          | Observed.Value { stale = false; _ } -> []
+          | Observed.Value { freshness = Observed.Fresh; _ } -> []
           | Observed.Loading _
-          | Observed.Value { stale = true; _ }
+          | Observed.Value { freshness = Observed.Stale; _ }
           | Observed.Absent
           | Observed.Unreported
           | Observed.Failed _ ->
@@ -2081,9 +2081,9 @@ let open_palette (m : Model.t) mode =
         in
         let raw_cmd =
           match m.runtime.runtime_config_raw with
-          | Observed.Value { stale = false; _ } -> []
+          | Observed.Value { freshness = Observed.Fresh; _ } -> []
           | Observed.Loading _
-          | Observed.Value { stale = true; _ }
+          | Observed.Value { freshness = Observed.Stale; _ }
           | Observed.Absent
           | Observed.Unreported
           | Observed.Failed _ ->
@@ -7858,7 +7858,7 @@ let queue_run_next_target (m : Model.t) =
       let queue_header = if Option.is_some queue.running_batch then 2 else 1 in
       (* The convenience key applies exclusively to a confirmed queued row. *)
       (match queue.read, queue.operations with
-       | Observed.Value { stale = false; _ },
+       | Observed.Value { freshness = Observed.Fresh; _ },
          { id; state = Keeper_chat_operation.State_name.Queued; message = Some body; _ } :: _
          when queue_intro_rows m ~keeper + queue_header < body_height
               && not (String.equal (String.trim body) "") ->
@@ -7878,7 +7878,7 @@ let queue_run_next_target (m : Model.t) =
            else
              let interrupt_token =
                match m.fleet.turns with
-               | Observed.Value { stale = false; data; _ } ->
+               | Observed.Value { freshness = Observed.Fresh; data; _ } ->
                    List.find_map (fun (row : Wire_fleet.keeper_turn_row) ->
                      if not (String.equal keeper row.keeper_name) then None
                      else match row.state with
@@ -7889,7 +7889,7 @@ let queue_run_next_target (m : Model.t) =
                            else Some turn.interrupt_token
                        | Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _ -> None)
                      data
-               | Observed.Value { stale = true; _ } | Observed.Loading _
+               | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _
                | Observed.Absent | Observed.Unreported | Observed.Failed _ -> None
              in
              Some { keeper; request_id; body; interrupt_token }
@@ -11713,7 +11713,8 @@ let hidden_verif_toast_msg (m : Model.t) =
   | None, Observed.Unreported ->
       Say.make ~ko:"아직 검증 목록을 읽지 않았습니다" ~en:"Verifications not yet observed"
   | None, Observed.Absent -> Say.make ~ko:"표시할 검증 항목이 없습니다" ~en:"No verification rows"
-  | None, Observed.Value { data = { coverage; _ }; stale; _ } ->
+  | None, (Observed.Value { data = { coverage; _ }; _ } as obs) ->
+      let stale = Observed.is_stale obs in
       (match coverage.backlog_issue with
       | Some (Backlog_recovered _) ->
           Say.make ~ko:"복구한 검증 기록입니다 · 읽기 전용" ~en:"Recovered verification records · read-only"
@@ -14059,13 +14060,13 @@ let apply_move (m : Model.t) dir =
                           | Some post_id ->
                               let thread_matches =
                                 match knowledge.active_thread with
-                                | Observed.Value { data = tp, _; stale = false; _ } ->
+                                | Observed.Value { data = tp, _; freshness = Observed.Fresh; _ } ->
                                     String.equal tp.id post_id
                                 | Observed.Failed { retryable = false; _ }
                                 | Observed.Loading _ ->
                                     Option.equal String.equal
                                       knowledge.active_thread_target (Some post_id)
-                                | Observed.Value { stale = true; _ }
+                                | Observed.Value { freshness = Observed.Stale; _ }
                                 | Observed.Absent
                                 | Observed.Unreported
                                 | Observed.Failed { retryable = true; _ } ->
@@ -14492,11 +14493,11 @@ let apply_move (m : Model.t) dir =
                               Runtime_store.browser_tabs_for
                                 ~client_id:cl.client_id next_rt
                             with
-                            | Observed.Value { stale = false; _ }
+                            | Observed.Value { freshness = Observed.Fresh; _ }
                             | Observed.Failed { retryable = false; _ } ->
                                 []
                             | Observed.Loading _
-                            | Observed.Value { stale = true; _ }
+                            | Observed.Value { freshness = Observed.Stale; _ }
                             | Observed.Absent
                             | Observed.Unreported
                             | Observed.Failed { retryable = true; _ } ->

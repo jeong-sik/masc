@@ -1800,8 +1800,8 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         in
         let planning_fresh =
           match model.work.planning with
-          | Observed.Value { stale = false; _ } -> true
-          | Observed.Value _ | Observed.Failed _ | Observed.Loading _
+          | Observed.Value { freshness = Observed.Fresh; _ } -> true
+          | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
           | Observed.Unreported | Observed.Absent -> false
         in
         let sec_fg = Color.of_rgb theme.text_secondary in
@@ -3497,13 +3497,13 @@ let inbox_queue_status (model : Model.t) =
   let status = function
     | Observed.Failed _ ->
         Some (0, Theme.Status_critical, Glyph.Live_failing, say ~ko:"조회 불가" ~en:"unavailable")
-    | Observed.Value { stale = true; _ } ->
+    | Observed.Value { freshness = Observed.Stale; _ } ->
         Some (1, Theme.Status_attention, Glyph.Transport_stale, say ~ko:"마지막 조회" ~en:"last read")
     | Observed.Loading _ ->
         Some (2, Theme.Status_active, Glyph.Live_working, say ~ko:"불러오는 중" ~en:"loading")
     | Observed.Unreported ->
         Some (3, Theme.Status_historical, Glyph.Missing_unreported, say ~ko:"미관측" ~en:"unobserved")
-    | Observed.Value _ | Observed.Absent -> None
+    | Observed.Value { freshness = Observed.Fresh; _ } | Observed.Absent -> None
   in
   let notices =
     Work_store.inbox_queue_reads model.work

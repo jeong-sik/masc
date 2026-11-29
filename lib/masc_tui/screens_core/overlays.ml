@@ -2921,11 +2921,11 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
    is no measured fill. *)
 let context_gauge_reading (k : Wire_fleet.keeper_summary) =
   match k.context with
-  | Observed.Value { data; observed_at; stale } ->
+  | Observed.Value { data; observed_at; freshness } ->
       let used, estimated =
         match Fleet_store.context_display data with
         | Fleet_store.Context_fill { ratio; estimated } ->
-            (Observed.value ~observed_at ~stale (ratio *. 100.0), estimated)
+            (Observed.value ~observed_at ~freshness (ratio *. 100.0), estimated)
         | Fleet_store.Context_tokens_only _ | Fleet_store.Context_unavailable _
           ->
             (Observed.absent, false)
@@ -3156,9 +3156,9 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (fun (batch : Wire_fleet.running_chat_batch) ->
                 let label =
                   match queue.read with
-                  | Observed.Value { stale = false; _ } ->
+                  | Observed.Value { freshness = Observed.Fresh; _ } ->
                       Say.make ~ko:"실행 중인 묶음" ~en:"Running batch"
-                  | Observed.Value { stale = true; _ } | Observed.Failed _
+                  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _
                   | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
                       Say.make ~ko:"마지막 확인 묶음" ~en:"Last observed batch"
                 in
@@ -3171,9 +3171,9 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Say.concat ~sep:Typography.sep_dot [ label; size; Say.literal id ])))
               queue.running_batch;
             (match queue.read with
-             | Observed.Value { stale; _ } ->
+             | Observed.Value _ as obs ->
                  let label =
-                   if stale then Say.make ~ko:"서버 대기열 · 마지막 조회" ~en:"Server queue · last read"
+                   if Observed.is_stale obs then Say.make ~ko:"서버 대기열 · 마지막 조회" ~en:"Server queue · last read"
                    else Say.make ~ko:"서버 대기열" ~en:"Server queue"
                  in
                  push (Typography.anchor ~bg theme)

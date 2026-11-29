@@ -483,9 +483,9 @@ let tool_result_for_execution ~execution_id ks =
         Observed.loading ~since_ns:Clock.Mono.zero
       else
         match ks.tool_result with
-        | Observed.Value { data = stored_eid, res; observed_at; stale }
+        | Observed.Value { data = stored_eid, res; observed_at; freshness }
           when String.equal stored_eid execution_id ->
-            Observed.Value { data = res; observed_at; stale }
+            Observed.Value { data = res; observed_at; freshness }
         | Observed.Value _
         | Observed.Loading _
         | Observed.Absent
@@ -515,9 +515,9 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
           | Some obs -> Some obs
           | None -> (
               match ks.tool_result with
-              | Observed.Value { data = stored_eid, res; observed_at; stale }
+              | Observed.Value { data = stored_eid, res; observed_at; freshness }
                 when String.equal stored_eid execution_id ->
-                  Some (Observed.Value { data = res; observed_at; stale })
+                  Some (Observed.Value { data = res; observed_at; freshness })
               | Observed.Value _
               | Observed.Loading _
               | Observed.Absent
@@ -537,7 +537,7 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
             (Observed.Value
                {
                  data = Wire_keeper_context.Tool_result_page p;
-                 stale = false;
+                 freshness = Observed.Fresh;
                  _;
                }) ->
             if is_binary_encoding p.encoding then None
@@ -556,7 +556,7 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
             (Observed.Value
                {
                  data = Wire_keeper_context.Tool_result_unavailable _;
-                 stale = false;
+                 freshness = Observed.Fresh;
                  _;
                })
         | Some Observed.Absent ->
@@ -570,7 +570,7 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
                    ( Wire_keeper_context.Tool_result_page _
                    | Wire_keeper_context.Tool_result_pending
                    | Wire_keeper_context.Tool_result_unavailable _ );
-                 stale = true;
+                 freshness = Observed.Stale;
                  _;
                }) ->
             if can_retry_page_err then page0 else None
@@ -581,7 +581,7 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
             (Observed.Value
                {
                  data = Wire_keeper_context.Tool_result_pending;
-                 stale = false;
+                 freshness = Observed.Fresh;
                  _;
                })
         | Some (Observed.Failed { retryable = true; _ }) ->

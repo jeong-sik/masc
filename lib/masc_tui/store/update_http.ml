@@ -3034,13 +3034,13 @@ let apply_http_reply ~now (m : Model.t) reply =
           | Some post_id ->
               let already_settled =
                 match next0.knowledge.active_thread with
-                | Observed.Value { data = tp, _; stale = false; _ } ->
+                | Observed.Value { data = tp, _; freshness = Observed.Fresh; _ } ->
                     String.equal tp.id post_id
                 | Observed.Failed { retryable = false; _ }
                 | Observed.Loading _ ->
                     Option.equal String.equal
                       next0.knowledge.active_thread_target (Some post_id)
-                | Observed.Value { stale = true; _ }
+                | Observed.Value { freshness = Observed.Stale; _ }
                 | Observed.Absent
                 | Observed.Unreported
                 | Observed.Failed { retryable = true; _ } ->
@@ -3789,7 +3789,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Observed.Value _ | Observed.Failed _ -> (m, [])
       | Observed.Unreported | Observed.Absent | Observed.Loading _ ->
           let knowledge =
-            Knowledge_store.apply_artifacts ~stale:true ~observed_at:now items m.knowledge
+            Knowledge_store.apply_artifacts ~freshness:Observed.Stale ~observed_at:now items m.knowledge
           in
           ({ m with knowledge }, []))
   | Msg.Reply_artifacts { result = Ok items; _ } ->
@@ -6234,11 +6234,11 @@ let apply_http_reply ~now (m : Model.t) reply =
                   Runtime_store.browser_tabs_for ~client_id:cl.client_id
                     next.runtime
                 with
-                | Observed.Value { stale = false; _ }
+                | Observed.Value { freshness = Observed.Fresh; _ }
                 | Observed.Failed { retryable = false; _ } ->
                     true
                 | Observed.Loading _
-                | Observed.Value { stale = true; _ }
+                | Observed.Value { freshness = Observed.Stale; _ }
                 | Observed.Absent
                 | Observed.Unreported
                 | Observed.Failed { retryable = true; _ } ->
@@ -9736,11 +9736,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           match Runtime_store.selected_preset_manifest next.runtime with
           | Some p -> (
               match next.runtime.preset_detail with
-              | Observed.Value { data = n, _; stale = false; _ }
+              | Observed.Value { data = n, _; freshness = Observed.Fresh; _ }
                 when String.equal n p.name ->
                   []
               | Observed.Loading _ -> []
-              | Observed.Value _
+              | Observed.Value { freshness = Observed.Fresh | Observed.Stale; _ }
               | Observed.Absent
               | Observed.Unreported
               | Observed.Failed _ ->

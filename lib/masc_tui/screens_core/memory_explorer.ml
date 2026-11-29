@@ -555,8 +555,9 @@ let render_evolution_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
   if Rect.is_empty rect then ()
   else
     match Knowledge_store.keeper_memory_activity_for ~keeper k with
-    | Observed.Value { data = act; stale; _ } ->
+    | Observed.Value { data = act; _ } as obs ->
         begin
+          let stale = Observed.is_stale obs in
           let y = ref rect.y in
           let bottom = Rect.bottom rect in
           let events = Knowledge_store.filtered_memory_activity_events ~keeper k in
@@ -747,8 +748,9 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
   if Rect.is_empty rect then ()
   else
     match Knowledge_store.keeper_memory_facts_for ~keeper k with
-    | Observed.Value { data = mf; stale; _ } ->
+    | Observed.Value { data = mf; _ } as obs ->
         begin
+          let stale = Observed.is_stale obs in
           let y = ref rect.y in
           let bottom = Rect.bottom rect in
           (* Status header + partial error disclosure *)

@@ -1,7 +1,7 @@
-(* The heartbeat's audio cleanup keeps the audio directory within its cap. A
-   file the cleanup cannot remove still holds its bytes. Taking them off the
-   total anyway left the directory over the cap while the cleanup counted it
-   as within, so the files that should have gone stayed. *)
+(* The audio cleanup keeps the audio directory within its cap. A file the
+   cleanup cannot remove still holds its bytes. Taking them off the total
+   anyway left the directory over the cap while the cleanup counted it as
+   within, so the files that should have gone stayed. *)
 
 module Voice_player = Masc.Voice_player
 
@@ -45,6 +45,26 @@ let test_a_young_file_that_stays_is_not_subtracted () =
     ]
   |> check_sweep "young file refuses" ~removed:2 ~asked:[ "a"; "b"; "c" ]
 
+(* Two old files go. Their bytes leave the total, so the young file within
+   the cap stays. *)
+let test_old_files_that_go_leave_the_total () =
+  sweep ~unremovable:[]
+    [ file "old-a" ~mtime:10. ~size:400
+    ; file "young" ~mtime:200. ~size:400
+    ; file "old-b" ~mtime:20. ~size:400
+    ]
+  |> check_sweep "old files go" ~removed:2 ~asked:[ "old-a"; "old-b" ]
+
+(* An old file that stays holds 600, past the cap of 500 on its own. No
+   removal brings the total within the cap, so the young files stay. *)
+let test_young_files_stay_when_stuck_bytes_pass_the_cap () =
+  sweep ~unremovable:[ "old" ]
+    [ file "old" ~mtime:10. ~size:600
+    ; file "young-a" ~mtime:200. ~size:100
+    ; file "young-b" ~mtime:300. ~size:100
+    ]
+  |> check_sweep "stuck past the cap" ~removed:0 ~asked:[ "old" ]
+
 (* Within the cap and younger than the cutoff, nothing is touched. *)
 let test_within_the_cap_nothing_is_removed () =
   sweep ~unremovable:[]
@@ -60,5 +80,9 @@ let () =
             test_a_young_file_that_stays_is_not_subtracted
         ; Alcotest.test_case "within the cap nothing is removed" `Quick
             test_within_the_cap_nothing_is_removed
+        ; Alcotest.test_case "old files that go leave the total" `Quick
+            test_old_files_that_go_leave_the_total
+        ; Alcotest.test_case "young files stay when stuck bytes pass the cap" `Quick
+            test_young_files_stay_when_stuck_bytes_pass_the_cap
         ] )
     ]

@@ -4,4 +4,4 @@
  (public_name masc.artifact_document_engine)
  (wrapped false)
  (modules artifact_document_engine)
- (libraries masc_process masc_log yojson base64 eio eio.unix unix))
+ (libraries masc_process yojson base64 eio eio.unix unix))

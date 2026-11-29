@@ -1,6 +1,6 @@
 (* Voice_player — local playback side effects and audio-file housekeeping.
    Extracted from Voice_bridge (E09 Phase 2b, task-2526): the tone the test
-   command plays and the heartbeat's audio-directory cleanup move behind an
+   command plays and the audio-directory cleanup move behind an
    explicit outcome so a cleanup that removes nothing is told, not guessed.
 
    Design: reports/e09-voice-addon-boundary-design-20261023.md *)
@@ -21,9 +21,11 @@ let audio_dir_cap_bytes = 500 * 1024 * 1024
 (** [sweep_audio_files ~cutoff ~max_size_bytes ~remove files] removes every
     file older than [cutoff], then the oldest of the rest until their total is
     within [max_size_bytes], and returns how many [remove] took. [remove path]
-    is [true] only when the file is gone. An old file it could not remove
-    still holds its bytes: the cap counts them and removes younger files in
-    their place. *)
+    is [true] only when the file is gone. A file it could not remove still
+    holds its bytes, so the total keeps them and younger files go in their
+    place. When the old files that stayed already hold more than the cap, no
+    removal brings the total within it, and the young files stay: they are the
+    clips the dashboard may still fetch. *)
 let sweep_audio_files ~cutoff ~max_size_bytes ~remove files =
   let by_age = List.stable_sort (fun a b -> Float.compare a.mtime b.mtime) files in
   let old_removed, stuck, young =
@@ -38,22 +40,29 @@ let sweep_audio_files ~cutoff ~max_size_bytes ~remove files =
       by_age
   in
   let total_of = List.fold_left (fun acc file -> acc + file.size) 0 in
-  let _, cap_removed =
-    List.fold_left
-      (fun (total, removed) file ->
-         if total <= max_size_bytes
-         then total, removed
-         else if remove file.path
-         then total - file.size, removed + 1
-         else total, removed)
-      (total_of stuck + total_of young, 0)
-      (List.rev young)
+  let stuck_bytes = total_of stuck in
+  let cap_removed =
+    if stuck_bytes > max_size_bytes
+    then 0
+    else (
+      let _, removed =
+        List.fold_left
+          (fun (total, removed) file ->
+             if total <= max_size_bytes
+             then total, removed
+             else if remove file.path
+             then total - file.size, removed + 1
+             else total, removed)
+          (stuck_bytes + total_of young, 0)
+          (List.rev young)
+      in
+      removed)
   in
   old_removed + cap_removed
 ;;
 
-(** Clean up old audio files (>24 hours) and enforce a size cap.
-    Call from heartbeat. *)
+(** Clean up old audio files (>24 hours) and enforce a size cap. Runs before
+    each spoken clip is synthesized. *)
 let cleanup_old_audio_files () =
   let dir = Filename.concat (masc_base_dir ()) "audio" in
   if Fs_compat.is_directory dir
@@ -76,12 +85,13 @@ let cleanup_old_audio_files () =
            with
            | Unix.Unix_error _ | Sys_error _ -> None)
     in
+    (* A file already gone has given its bytes back: another cleanup running
+       beside this one removed it. *)
     let remove path =
-      try
-        Sys.remove path;
-        true
-      with
-      | Sys_error _ -> false
+      match Unix.unlink path with
+      | () -> true
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+      | exception Unix.Unix_error (_, _, _) -> false
     in
     let removed =
       sweep_audio_files ~cutoff ~max_size_bytes:audio_dir_cap_bytes ~remove files

@@ -505,7 +505,10 @@ let test_catchup_alone_reads_who_wrote () =
 
 (* The live hook meets the event while the posts source cannot be read. It
    cannot route, so it retains the event instead of delivering it. The source
-   reads again before [f] returns. *)
+   is read again before this returns, by the read a Board operation runs when
+   its posts observation is stale: the posts file is a snapshot that can
+   predate the comment, and that read restores each post's activity time from
+   its comments, which is what puts the post after the cursor. *)
 let with_posts_source_away_during_the_live_hook config f =
   let store = Board.global () in
   let posts = Board.persist_path store in
@@ -524,9 +527,9 @@ let with_posts_source_away_during_the_live_hook config f =
        f ();
        Board_dispatch.set_board_signal_hook (fun _ -> ());
        Unix.rename held posts;
-       match Masc_board_handlers.Board_votes_json.load_persisted_posts store with
-       | Ok _ -> ()
-       | Error (_, error) -> fail (Printexc.to_string error))
+       match Board.reobserve_posts store with
+       | Ok () -> ()
+       | Error error -> fail (Board.show_board_error error))
 ;;
 
 let queued_payload_kinds config keeper_name =

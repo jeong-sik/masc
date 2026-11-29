@@ -1796,7 +1796,15 @@ let test_grpc_mux_hub_routes_by_type () =
   Alcotest.(check bool)
     "observer carries agent telemetry"
     true
+    (List.mem "agent_core:tool_called" (event_types_for_kind Sse_hub.Stream_spec.Observer));
+  Alcotest.(check bool)
+    "bare suffix is not a wire type"
+    false
     (List.mem "tool_called" (event_types_for_kind Sse_hub.Stream_spec.Observer));
+  Alcotest.(check bool) "enumerated agent-core type routes" true
+    (kinds_for_type "agent_core:tool_called" = [ Sse_hub.Stream_spec.Observer ]);
+  Alcotest.(check bool) "unenumerated agent-core suffix still routes" true
+    (kinds_for_type "agent_core:handoff_requested" = [ Sse_hub.Stream_spec.Observer ]);
   Alcotest.(check bool)
     "fetch kinds map to no broadcast types"
     true

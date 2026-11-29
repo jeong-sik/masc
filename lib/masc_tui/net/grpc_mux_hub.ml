@@ -5,16 +5,19 @@ type kind = Sse_hub.Stream_spec.kind
 module Spec = Sse_hub.Stream_spec
 
 (* Keep in sync with the observer wire decoder ([wire_observer.ml]): every
-   arm of [decode_agent_core_kind] and the typed-event match, except the two
-   open prefix families ([is_lane_addon_event_type]), which the server's
-   equality filter cannot express. *)
+   arm of [decode_agent_core_kind] (listed in their wire form, under the
+   [agent_core:] payload-type prefix) and the typed-event match, except the
+   open prefix families ([is_lane_addon_event_type] and the [agent_core:]
+   suffixes not enumerated), which the server's equality filter cannot
+   express. Unfiltered subscriptions (empty filter) still route those via
+   [kinds_for_type]. *)
 let observer_types =
-  [ "agent_cancelled"
-  ; "agent_completed"
-  ; "agent_failed"
-  ; "agent_input_required"
-  ; "agent_started"
-  ; "agent_yielded"
+  [ "agent_core:agent_cancelled"
+  ; "agent_core:agent_completed"
+  ; "agent_core:agent_failed"
+  ; "agent_core:agent_input_required"
+  ; "agent_core:agent_started"
+  ; "agent_core:agent_yielded"
   ; "approval:pending"
   ; "approval:resolved"
   ; "approval:summary_updated"
@@ -42,19 +45,19 @@ let observer_types =
   ; "keeper_waiting_inventory_changed"
   ; "operator_pending_confirm_invalidated"
   ; "pending_confirms_changed"
-  ; "relay_subscription_loss"
+  ; "agent_core:relay_subscription_loss"
   ; "runtime_config_changed"
   ; "schedule_store_changed"
   ; "schedule_store_invalidated"
   ; "scheduled_automation_changed"
-  ; "telemetry_event"
-  ; "tool_approval_completed"
-  ; "tool_called"
-  ; "tool_completed"
+  ; "agent_core:telemetry_event"
+  ; "agent_core:tool_approval_completed"
+  ; "agent_core:tool_called"
+  ; "agent_core:tool_completed"
   ; "transport_health_snapshot"
-  ; "turn_completed"
-  ; "turn_ready"
-  ; "turn_started"
+  ; "agent_core:turn_completed"
+  ; "agent_core:turn_ready"
+  ; "agent_core:turn_started"
   ; "tui_v2_dataset_changed"
   ; "workspace_dataset_changed"
   ]
@@ -98,8 +101,17 @@ let is_lane_addon_type (t : string) : bool =
   || String.starts_with ~prefix:"masc:lane:" t
 ;;
 
+(* Agent-core events ride the [agent_core:] payload-type prefix; the decoder
+   matches the suffix after it ([decode_agent_core_kind]), so route the
+   whole family to Observer even for suffixes not enumerated above. *)
+let is_agent_core_type (t : string) : bool =
+  String.starts_with ~prefix:"agent_core:" t
+;;
+
 let kinds_for_type (t : string) : kind list =
-  let observer = List.mem t observer_types || is_lane_addon_type t in
+  let observer =
+    List.mem t observer_types || is_lane_addon_type t || is_agent_core_type t
+  in
   let fleet = List.mem t fleet_types in
   match observer, fleet with
   | true, true -> [ Spec.Observer; Spec.Fleet ]

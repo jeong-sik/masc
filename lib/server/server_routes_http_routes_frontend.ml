@@ -130,7 +130,6 @@ let websocket_handler ?clock ~upgrade request reqd =
             Server_mcp_transport_ws.upgrade_connection
               ?mcp_auth_token
               ~mcp_internal_keeper
-              ~runtime_authority:(Sse.runtime_authority_exn ~base_path)
               ?clock
               ~on_message:Server_mcp_transport_ws.dispatch_inbound_message
               ~upgrade

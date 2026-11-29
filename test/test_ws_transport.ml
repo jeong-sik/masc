@@ -496,8 +496,7 @@ let test_backpressure_gate_stale_ack_throttles_delivery () =
   let before = read_counter name in
   Ws.__test_reset_env_caches ();
   with_env_var "MASC_WS_ACK_STALE_THRESHOLD_SEC" "0.001" (fun () ->
-    let session = Ws.new_session ~runtime_authority:(Sse.runtime_authority_exn
-      ~base_path:(Filename.get_temp_dir_name ())) ~id:"stale-ack" () in
+    let session = Ws.new_session ~id:"stale-ack" () in
     Atomic.set session.dashboard_auth (Ws.Authenticated { agent = None });
     Atomic.set session.dashboard_last_delta_seq 1;
     Atomic.set session.dashboard_last_delta_at (Unix.gettimeofday () -. 10.0);
@@ -547,8 +546,7 @@ let test_dashboard_hello_internal_token_held_by_a_static_credential () =
      | Ok _ -> ()
      | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e));
     let id = "ws-internal-token-held-by-static" in
-    let session = Ws.new_session ~id
-      ~runtime_authority:(Sse.runtime_authority_exn ~base_path:base) () in
+    let session = Ws.new_session ~id () in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path:base in
     let request = Yojson.Safe.to_string (`Assoc [
       "jsonrpc", `String "2.0"; "id", `Int 1;
@@ -571,8 +569,7 @@ let test_dashboard_hello_internal_token_held_by_a_static_credential () =
 ;;
 
 let with_registered_test_session sid f =
-  let session = Ws.new_session ~runtime_authority:(Sse.runtime_authority_exn
-      ~base_path:(Filename.get_temp_dir_name ())) ~id:sid () in
+  let session = Ws.new_session ~id:sid () in
   Ws.with_sessions_rw (fun () -> Hashtbl.replace Ws.sessions sid session);
   Fun.protect
     ~finally:(fun () ->
@@ -591,8 +588,6 @@ let attach_session ~scope =
     Ws_direct_core.Endpoint.create
       Ws_direct_core.Endpoint.Server
       (Ws.mcp_websocket_handler
-         ~runtime_authority:
-           (Sse.runtime_authority_exn ~base_path:(Filename.get_temp_dir_name ()))
          ~scope
          ~on_message:(fun _session_id _text -> ())
          ~origin_label:"test")
@@ -852,8 +847,6 @@ let test_scope_that_cannot_start_the_writer_leaves_no_session () =
         Ws_direct_core.Endpoint.create
           Ws_direct_core.Endpoint.Server
           (Ws.mcp_websocket_handler
-             ~runtime_authority:
-               (Sse.runtime_authority_exn ~base_path:(Filename.get_temp_dir_name ()))
              ~scope:finished
              ~on_message:(fun _session_id _text -> ())
              ~origin_label:"test")
@@ -1172,8 +1165,7 @@ let test_dashboard_auth_authenticated_tokenless () =
 (* ====== Cross-fiber scalar state (Atomic.t) ====== *)
 
 let test_new_session_initializes_pong_state () =
-  let session = Ws.new_session ~runtime_authority:(Sse.runtime_authority_exn
-      ~base_path:(Filename.get_temp_dir_name ())) ~id:"pong-state-init" () in
+  let session = Ws.new_session ~id:"pong-state-init" () in
   Alcotest.(check bool) "closed starts false" false (Atomic.get session.closed);
   Alcotest.(check bool) "last_pong_at is in the recent past"
     true
@@ -1197,7 +1189,6 @@ let test_session_mcp_auth_and_outbound_cap () =
     Ws.new_session
       ~mcp_auth_token:"tok-worker-1"
       ~mcp_internal_keeper:true
-      ~runtime_authority:(Sse.runtime_authority_exn ~base_path:(Filename.get_temp_dir_name ()))
       ~id ()
   in
   Ws.with_sessions_rw (fun () -> Hashtbl.replace Ws.sessions id session);
@@ -1219,8 +1210,7 @@ let test_session_mcp_auth_and_outbound_cap () =
         (Atomic.get session.closed))
 
 let test_record_pong_refreshes_last_pong_at () =
-  let session = Ws.new_session ~runtime_authority:(Sse.runtime_authority_exn
-      ~base_path:(Filename.get_temp_dir_name ())) ~id:"pong-refresh" () in
+  let session = Ws.new_session ~id:"pong-refresh" () in
   let before = Atomic.get session.last_pong_at in
   Unix.sleepf 0.005;
   Ws.record_pong session;
@@ -1301,8 +1291,7 @@ let test_dashboard_seq_no_lost_updates_across_domains () =
      meaningless.  Skip rather than assert a vacuous green. *)
   if Domain.recommended_domain_count () < 2 then ()
   else
-  let session = Ws.new_session ~runtime_authority:(Sse.runtime_authority_exn
-      ~base_path:(Filename.get_temp_dir_name ())) ~id:"seq-xdomain" () in
+  let session = Ws.new_session ~id:"seq-xdomain" () in
   let iters = 1_000_000 in
   (* Two-way start barrier: each domain announces arrival and spins until both
      are present, so the increment loops run in true overlap.  Without it the

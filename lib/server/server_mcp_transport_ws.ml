@@ -67,7 +67,6 @@ type outbound =
 (** Active WebSocket session state. *)
 type ws_session = {
   id: string;
-  runtime_authority: Sse.runtime_authority;
   (** Frames for the client, in the order they were sent, from any domain.
       The connection's fiber takes them ({!serve_outbound}). Once that fiber
       has ended a send is refused, which is how a sender learns the
@@ -240,13 +239,12 @@ let log_ws_delivery_dropped ~context session_id =
 
 let max_outbound_frames_per_session = 4096
 
-let new_session ?mcp_auth_token ?(mcp_internal_keeper = false) ~runtime_authority ~id () =
+let new_session ?mcp_auth_token ?(mcp_internal_keeper = false) ~id () =
   (* NDT-OK: session creation stamps wall-clock liveness/ACK metadata only;
      message ordering and protocol output still come from explicit sequence IDs. *)
   let now = Unix.gettimeofday () in
   {
     id;
-    runtime_authority;
     outbound = Domain_mailbox.create ();
     closed = Atomic.make false;
     last_pong_at = Atomic.make now;
@@ -522,9 +520,6 @@ let dashboard_hello ~base_path ~session_id ?token () =
   let result =
     match find_session session_id with
     | None -> Error "WebSocket session not found"
-    | Some session when not (Sse.equal_runtime_authority session.runtime_authority
-        (Sse.runtime_authority_exn ~base_path)) ->
-        Error "dashboard/hello belongs to a different runtime"
     | Some session -> (
         match verify_dashboard_token ~base_path token with
         | Error msg -> Error msg
@@ -1187,7 +1182,6 @@ let start_upgrade_heartbeat ~scope ?clock session_id session =
 let mcp_websocket_handler
     ?mcp_auth_token
     ?(mcp_internal_keeper = false)
-    ~runtime_authority
     ~scope
     ?clock
     ?(on_close_log = fun ~session_id:_ ~code:_ ~reason:_ -> ())
@@ -1198,7 +1192,7 @@ let mcp_websocket_handler
   : Ws_endpoint.handlers =
   let session_id = next_id () in
   let session =
-    new_session ?mcp_auth_token ~mcp_internal_keeper ~runtime_authority ~id:session_id ()
+    new_session ?mcp_auth_token ~mcp_internal_keeper ~id:session_id ()
   in
   (* The writer fiber starts first, so a session that is registered always
      has one taking its frames. Were it started after, a start that raised or
@@ -1210,7 +1204,7 @@ let mcp_websocket_handler
     Transport_metrics.set_ws_sessions
       (with_sessions_rw (fun () -> Hashtbl.length sessions));
     (* Register as SSE external subscriber for broadcast events. *)
-    Sse.subscribe_external ~runtime_authority ~id:session_id
+    Sse.subscribe_external ~id:session_id
       ~is_alive:(fun () -> not (is_session_closed session))
       ~callback:(fun sse_event ->
         if not (is_session_closed session)
@@ -1322,7 +1316,6 @@ let respond_and_drive_upgrade
 let upgrade_connection
     ?mcp_auth_token
     ?(mcp_internal_keeper = false)
-    ~runtime_authority
     ?clock
     ?(on_message = fun _session_id _text -> ())
     ~(upgrade : Http_reqd.upgrade)
@@ -1338,7 +1331,6 @@ let upgrade_connection
         (mcp_websocket_handler
            ?mcp_auth_token
            ~mcp_internal_keeper
-           ~runtime_authority
            ~scope
            ?clock
            ~on_message

@@ -1,0 +1,22 @@
+; A JSON Schema 2020-12 validator for the keywords the AG-UI 1.0 schema in
+; apps/fixtures/agui-1.0 uses (RFC-agui-1-0-conformance D1). Its own tests
+; run under runtest, not on every pull request. The library needs only
+; yojson, so nothing that links it needs a system library.
+
+; test/dune turns fragile-match warning 4 off for assertions; this is
+; library code, so a new constructor must reach every match here.
+(env
+ (_
+  (flags
+   (:standard -w @4))))
+
+(library
+ (name agui_json_schema)
+ (modules json_value ecma_pattern json_schema)
+ (libraries yojson))
+
+(test
+ (name test_json_schema)
+ (modules test_json_schema)
+ (deps %{workspace_root}/apps/fixtures/agui-1.0/schema.json)
+ (libraries agui_json_schema alcotest yojson))

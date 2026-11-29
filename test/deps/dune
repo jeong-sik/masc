@@ -169,6 +169,8 @@
   (re_export masc.operator)
   (re_export masc.lsp_client)
   (re_export masc.server)
+  (re_export masc.grpc_client)
+  (re_export masc.mcp_error_code)
   (re_export masc.runtime)
   (re_export masc.pool_metrics)
   (re_export masc.auth)

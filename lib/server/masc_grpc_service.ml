@@ -74,14 +74,21 @@ let handle_broadcast (workspace_config : Workspace_utils_backend_setup.config) (
   (* A bearer names exactly one agent: with a token-backed identity a wire
      name that disagrees is spoofing, and a role without broadcast rights
      cannot speak at all. An empty wire name takes the authenticated name.
-     Tokenless callers have no name to bind against and keep wire behavior. *)
+     The broadcast-rights check applies to ANY token-backed identity —
+     including internal keepers (no single resolved name, so they bind no
+     wire name but still need CanBroadcast). Tokenless callers have no name
+     to bind against and keep wire behavior. *)
   let auth_rejection =
     match Server_grpc_listener.current_auth_identity () with
     | Some
-        ({ auth_token = Some _; resolved_agent_name = Some expected; _ } as identity) ->
-      if String.equal req.agent_name expected || String.equal req.agent_name ""
-      then if identity.can_broadcast then None else Some "missing_can_broadcast"
-      else Some "agent_identity_mismatch"
+        ({ auth_token = Some _
+         ; resolved_agent_name = resolved
+         ; can_broadcast
+         } as _identity) ->
+      (match resolved with
+      | Some expected when not (String.equal req.agent_name expected || String.equal req.agent_name "") ->
+        Some "agent_identity_mismatch"
+      | _ -> if can_broadcast then None else Some "missing_can_broadcast")
     | _ -> None
   in
   let req =

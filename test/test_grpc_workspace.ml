@@ -769,6 +769,14 @@ let test_broadcast_binds_wire_name_to_token () =
         ; can_broadcast
         }
     in
+    let as_internal_keeper ~can_broadcast =
+      Server_grpc_listener.with_rpc_auth_identity
+        { auth_token = Some "token"
+        ; internal_keeper = true
+        ; resolved_agent_name = None
+        ; can_broadcast
+        }
+    in
     (* A name the bearer does not resolve to is spoofing. *)
     let response =
       as_identity ~resolved:alice ~can_broadcast:true
@@ -795,7 +803,21 @@ let test_broadcast_binds_wire_name_to_token () =
     let response =
       as_identity ~resolved:alice ~can_broadcast:true (fun () -> broadcast ~agent_name:"")
     in
-    Alcotest.(check bool) "empty wire name passes binding" true (passes_binding response))
+    Alcotest.(check bool) "empty wire name passes binding" true (passes_binding response);
+    (* Internal keepers carry no single resolved name, so they bind no wire
+       name, but the broadcast-rights check still applies. *)
+    let response =
+      as_internal_keeper ~can_broadcast:true
+        (fun () -> broadcast ~agent_name:"somebody")
+    in
+    Alcotest.(check bool) "internal keeper with rights passes" true (passes_binding response);
+    let response =
+      as_internal_keeper ~can_broadcast:false
+        (fun () -> broadcast ~agent_name:"somebody")
+    in
+    Alcotest.(check bool) "right-less internal keeper is refused" false response.success;
+    Alcotest.(check string) "internal keeper rights reason"
+      "missing_can_broadcast" (reason response))
 
 let test_heartbeat_handler_invalid_bytes_warns_and_continues () =
   Eio_main.run

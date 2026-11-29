@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tinker" / "librarian"))
 
 import admission_request as R
+import memory_variables as V
 import yojson_wire as W
 
 from tinker_librarian_fixtures import (
@@ -84,9 +85,9 @@ class PromptRoundTripTest(unittest.TestCase):
     def test_derived_sections(self) -> None:
         prompt = make_prompt()
         lines = (
-            f"- [category=release_schedule recorded=2026-11-01T09:00:00Z origin=injected basis=observed] {M1}",
-            f"- [category=process recorded=2026-11-01T09:00:00Z origin=injected basis=observed board=p-release comment={COMMENT}] {M2}",
-            f"- [category=process recorded=2026-11-03T10:30:00Z origin=authored basis=derived] {M3}",
+            f"- [id={V.memory_id_of_claim(M1)} category=release_schedule recorded=2026-11-01T09:00:00Z origin=injected basis=observed] {M1}",
+            f"- [id={V.memory_id_of_claim(M2)} category=process recorded=2026-11-01T09:00:00Z origin=injected basis=observed board=p-release comment={COMMENT}] {M2}",
+            f"- [id={V.memory_id_of_claim(M3)} category=process recorded=2026-11-03T10:30:00Z origin=authored basis=derived] {M3}",
         )
         size = len("\n".join(lines).encode("utf-8"))
         self.assertEqual(prompt.facts_budget, f"max=524288 bytes; current ordinary={size} bytes")

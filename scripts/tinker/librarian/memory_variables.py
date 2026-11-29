@@ -10,6 +10,7 @@ Pure: no I/O.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 from typing import assert_never
@@ -49,12 +50,17 @@ def utf8_length(text: str) -> int:
     return len(text.encode("utf-8", "surrogatepass"))
 
 
+def memory_id_of_claim(claim: str) -> str:
+    """keeper_memory_os_types.ml `memory_id_of_claim`: sha256 of the claim bytes."""
+    return "sha256:" + hashlib.sha256(claim.encode("utf-8", "surrogatepass")).hexdigest()
+
+
 def facts_budget_for(facts_max_bytes: int, memory: CurrentMemory | None) -> str:
     """keeper_librarian.ml:368-383 with keeper_memory_os_render.ml:20-37 (no source lines)."""
     current = 0
     if memory is not None:
         lines = (
-            f"- [category={fact.category} recorded={fact.first_seen} origin={fact.origin_kind}"
+            f"- [id={memory_id_of_claim(fact.claim)} category={fact.category} recorded={fact.first_seen} origin={fact.origin_kind}"
             f" basis={_basis_label(fact.basis)}] {fact.claim}"
             for fact in memory.facts
         )

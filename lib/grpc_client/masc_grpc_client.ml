@@ -5,7 +5,9 @@
 
 module T = Masc_grpc_types
 
-let service = Masc_grpc_service.service_name
+(* Keep in sync with proto/masc_workspace.proto (package.service). Inline
+   so this library does not link masc.server. *)
+let service = "masc.workspace.v1.MascWorkspace"
 
 (** {1 Connection} *)
 
@@ -23,7 +25,7 @@ let create_from_env ~sw ~env =
     match Env_config.Transport.grpc_target_opt () with
     | Some t -> t
     | None ->
-      let port = Masc_grpc_server.configured_port () in
+      let port = Env_config.Transport.grpc_port in
       Printf.sprintf "http://%s:%d" Masc_network_defaults.masc_http_default_host port
   in
   create ~sw ~env target

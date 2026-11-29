@@ -1,0 +1,16 @@
+(include_subdirs no)
+
+(library
+ (name masc_grpc_client)
+ (public_name masc.grpc_client)
+ (wrapped false)
+ (modules masc_grpc_types masc_grpc_client)
+ (libraries
+  masc.proto
+  ocaml-protoc-plugin
+  mcp_protocol
+  grpc-direct
+  eio
+  eio.unix
+  unix
+  masc.config))

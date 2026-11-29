@@ -2140,6 +2140,7 @@
   ipaddr
  masc_test_deps
   masc.server
+  masc.grpc_client
   masc.config_dir_resolver
   masc.embedded_config
   masc.skill_config
@@ -2221,6 +2222,7 @@
   masc.embedded_config
   ; a boot whose port is not announced records no port
   masc.workspace_connection
+  masc.grpc_client
   bigstringaf)
  (deps ../bin/main_eio.exe)
   (action

@@ -669,6 +669,13 @@ let test_observation_scripts_pass_the_table () =
     true
     (executes ~operation:"tool_execute" ~sandbox_profile:microvm [ "bash"; "-c"; "-e"; "ls -la repos" ]);
   check bool
+    "a shell name behind a directory is a file at that path, so its script is not what is classified"
+    false
+    (executes
+       ~operation:"tool_execute"
+       ~sandbox_profile:microvm
+       [ "./bash"; "-c"; "ls -la repos" ]);
+  check bool
     "pipeline script under remote_ssh still faces the judge"
     false
     (executes_script ~operation:"tool_execute" ~sandbox_profile:remote_ssh "cd repos && git log | head");

@@ -6,17 +6,22 @@ type reading =
       { shell : string
       ; script : string
       }
-  | Unread of { shell : string }
-  | Unread_command_string of { shell : string }
+  | Unread of
+      { shell : string
+      ; may_run : string list
+      }
 
 let shells = [ "sh"; "bash"; "zsh"; "dash"; "ksh" ]
-let names_a_shell program = List.exists (String.equal (Filename.basename program)) shells
+let is_shell_name name = List.exists (String.equal name) shells
+let names_a_shell program = is_shell_name (Filename.basename program)
 
-(* Letters that leave the command string and the way its words are read as
-   they are: allexport, errexit, noglob (zsh: no startup files), interactive,
-   login, nounset, verbose, xtrace. Two are absent on purpose. Under [s] dash
-   runs the command string and then standard input as well. Under [k] an
-   argument of the form NAME=value becomes an environment assignment. *)
+(* Letters under which the shell still runs the command string and nothing
+   else: allexport, errexit, noglob (pattern words stay as written; zsh also
+   skips its startup files), interactive, login, nounset, verbose, xtrace.
+   They change how the script behaves, not which text is the script. Two are
+   absent on purpose. Under [s] dash runs the command string and then standard
+   input as well. Under [k] an argument of the form NAME=value becomes an
+   environment assignment. *)
 let plain_letter = function
   | 'a' | 'e' | 'f' | 'i' | 'l' | 'u' | 'v' | 'x' -> true
   | _ -> false
@@ -63,16 +68,20 @@ let cluster_of token =
 
 let starts_an_option token = String.length token >= 1 && (token.[0] = '-' || token.[0] = '+')
 
-(* After an unsupported option, later operands might be option values.
-   A possible command flag is enough for path judgment to require a
-   readable script, but cannot identify the script for the Gate. *)
-let possible_command_flag = function
-  | None -> true
-  | Some token ->
-    String.length token > 1
-    && token.[0] = '-'
-    && token.[1] <> '-'
-    && String.contains token 'c'
+(* What a shell may run from arguments this module does not read. An argument
+   is taken two ways, because which one is the operand is not known here: as
+   the command string of a [-c], and as a first operand that names no file.
+   ksh 93u+ runs such an operand as a command line with the arguments behind
+   it appended as words: [ksh 'echo a' b] prints [a b]. The other shells exit
+   with an error there. *)
+let may_run_of args =
+  let rec lines = function
+    | [] -> []
+    | [ last ] -> [ last ]
+    | text :: (_ :: _ as behind) ->
+      text :: String.concat " " (text :: List.map Filename.quote behind) :: lines behind
+  in
+  lines (List.filter_map Fun.id args)
 ;;
 
 let read ~program args =
@@ -80,22 +89,18 @@ let read ~program args =
   then Not_a_shell
   else (
     let shell = Filename.basename program in
-    let unread ~command remaining =
-      if command || List.exists possible_command_flag remaining
-      then Unread_command_string { shell }
-      else Unread { shell }
-    in
+    let unread = Unread { shell; may_run = may_run_of args } in
     let operand ~command = function
       | Some script :: _ when command -> Script { shell; script }
-      | Some _ :: _ | None :: _ | [] -> unread ~command []
+      | Some _ :: _ | None :: _ | [] -> unread
     in
     let rec options ~command = function
-      | [] | None :: _ as remaining -> unread ~command remaining
+      | [] | None :: _ -> unread
       | Some ("--" | "-") :: rest -> operand ~command rest
       | Some token :: rest when standalone_long_flag token -> options ~command rest
       | Some token :: rest when starts_an_option token ->
         (match cluster_of token with
-         | None -> unread ~command (Some token :: rest)
+         | None -> unread
          | Some cluster ->
            let command = command || cluster.command in
            if not cluster.takes_name
@@ -103,11 +108,13 @@ let read ~program args =
            else (
              match rest with
              | Some name :: rest when named_option name -> options ~command rest
-             | Some _ :: remaining -> unread ~command remaining
-             | None :: _ | [] -> unread ~command rest))
+             | Some _ :: _ | None :: _ | [] -> unread))
       | Some _ :: _ as rest -> operand ~command rest
     in
-    options ~command:false args)
+    (* A program written with a directory is whatever file sits at that path,
+       so its arguments are not read as a shell's. The Gate's argv table takes
+       bare program names for the same reason. *)
+    if is_shell_name program then options ~command:false args else unread)
 ;;
 
 let of_argv = function

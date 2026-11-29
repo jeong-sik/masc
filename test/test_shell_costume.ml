@@ -33,8 +33,6 @@ let hides argv =
 
 let test_recognises_the_costume () =
   shows [ "sh"; "-c"; "echo hi" ] "echo hi";
-  (* the path is stripped: /bin/bash and bash are the same shell *)
-  shows [ "/bin/bash"; "-c"; "echo hi" ] "echo hi";
   (* bundled flags reach for the same thing *)
   shows [ "bash"; "-ec"; "echo hi" ] "echo hi";
   shows [ "zsh"; "-lc"; "echo hi" ] "echo hi";
@@ -60,11 +58,14 @@ let test_leaves_everything_else_alone () =
   hides [ "sh"; "script.sh" ];
   (* not a shell, even though it took a -c flag *)
   hides [ "gcc"; "-c"; "main.c" ];
+  (* a shell name behind a directory is whatever file sits at that path *)
+  hides [ "/bin/bash"; "-c"; "echo hi" ];
+  hides [ "./bash"; "-c"; "echo hi" ];
   (* -- ends option parsing, so this -c is an argument *)
   hides [ "sh"; "--"; "-c"; "echo hi" ];
-  (* an option that takes a value is not [-c] because its name has a c in it:
-     the word after it is that value, and the shell runs the script behind the
-     real [-c] *)
+  (* an option outside the table that takes a value: the word after it is
+     that value, and the shell runs the script behind the [-c]. Reading past
+     such an option would have to know every option of every shell. *)
   hides [ "bash"; "--rcfile"; "ls"; "-c"; "echo hi" ];
   hides [ "bash"; "--init-file"; "ls"; "-c"; "echo hi" ];
   hides [ "bash"; "-O"; "extglob"; "-c"; "echo hi" ];
@@ -85,8 +86,7 @@ module Invocation = Masc_exec.Shell_invocation
 let reading_name = function
   | Invocation.Not_a_shell -> "not a shell"
   | Invocation.Script { script; shell } -> Printf.sprintf "%s runs %S" shell script
-  | Invocation.Unread { shell } -> shell ^ ", unread"
-  | Invocation.Unread_command_string { shell } -> shell ^ ", unread command string"
+  | Invocation.Unread { shell; may_run = _ } -> shell ^ ", unread"
 ;;
 
 let test_the_reading_tells_a_shell_it_cannot_read_from_a_program () =
@@ -94,27 +94,61 @@ let test_the_reading_tells_a_shell_it_cannot_read_from_a_program () =
     Alcotest.(check string) label expected (reading_name reading)
   in
   reads "a program" "not a shell" (Invocation.of_argv [ "gcc"; "-c"; "main.c" ]);
-  reads "a shell running a file" "bash, unread" (Invocation.of_argv [ "/bin/bash"; "build.sh" ]);
+  reads "a shell running a file" "bash, unread" (Invocation.of_argv [ "bash"; "build.sh" ]);
   reads
     "an argument whose text is not known, in front of the script"
-    "sh, unread command string"
+    "sh, unread"
     (Invocation.read ~program:"sh" [ None; Some "-c"; Some "echo hi" ]);
   reads
     "a script whose text is not known"
-    "sh, unread command string"
+    "sh, unread"
     (Invocation.read ~program:"sh" [ Some "-c"; None ]);
   reads
-    "unknown option name before a command string"
-    "bash, unread command string"
+    "an option name outside the table in front of the command string"
+    "bash, unread"
     (Invocation.of_argv [ "bash"; "-o"; "posix"; "-c"; "echo hi" ]);
   reads
-    "a command flag after the script file belongs to the file"
-    "bash, unread"
-    (Invocation.of_argv [ "bash"; "build.sh"; "-c" ]);
+    "a shell name behind a directory"
+    "sh, unread"
+    (Invocation.of_argv [ "/bin/sh"; "-c"; "echo hi" ]);
+  Alcotest.(check bool) "a bare name" true (Invocation.is_shell_name "zsh");
+  Alcotest.(check bool) "a name behind a directory" false (Invocation.is_shell_name "/bin/zsh");
   reads
     "arguments behind the script may be anything"
     {|sh runs "echo hi"|}
     (Invocation.read ~program:"sh" [ Some "-c"; Some "echo hi"; None ])
+;;
+
+(* A caller that refuses on what a script does gets every text the shell might
+   run, where the Gate gets a script only when every shell runs that one. *)
+let test_an_unread_shell_lists_what_it_may_run () =
+  let lists label expected reading =
+    match reading with
+    | Invocation.Unread { may_run; shell = _ } ->
+      Alcotest.(check (list string)) label expected may_run
+    | Invocation.Not_a_shell | Invocation.Script _ ->
+      Alcotest.failf "%s: expected an unread shell" label
+  in
+  lists "a script file" [ "build.sh" ] (Invocation.of_argv [ "bash"; "build.sh" ]);
+  (* bash and dash run B of [-oc A B], ksh runs A *)
+  lists
+    "the shells disagree about which argument is the script"
+    [ "-oc"; "-oc 'echo hi' 'echo there'"; "echo hi"; "echo hi 'echo there'"; "echo there" ]
+    (Invocation.of_argv [ "ksh"; "-oc"; "echo hi"; "echo there" ]);
+  (* ksh 93u+ runs a first operand that names no file as a command line, with
+     the arguments behind it appended as words *)
+  lists
+    "an operand and the arguments behind it"
+    [ "rm -rf"; "rm -rf '/etc/x'"; "/etc/x" ]
+    (Invocation.of_argv [ "ksh"; "rm -rf"; "/etc/x" ]);
+  lists
+    "a shell name behind a directory"
+    [ "-c"; "-c 'echo hi'"; "echo hi" ]
+    (Invocation.of_argv [ "/bin/sh"; "-c"; "echo hi" ]);
+  lists
+    "an argument whose text is not known is left out"
+    [ "-c" ]
+    (Invocation.read ~program:"sh" [ Some "-c"; None ])
 ;;
 
 let tag_of script =
@@ -265,6 +299,10 @@ let () =
             "the reading tells a shell it cannot read from a program"
             `Quick
             test_the_reading_tells_a_shell_it_cannot_read_from_a_program
+        ; Alcotest.test_case
+            "an unread shell lists what it may run"
+            `Quick
+            test_an_unread_shell_lists_what_it_may_run
         ] )
     ; ( "tags name the refused lexeme"
       , [ Alcotest.test_case

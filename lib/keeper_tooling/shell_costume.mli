@@ -10,7 +10,7 @@
     the text underneath.  It does not change what runs. *)
 
 type t = private {
-  shell : string;  (** [argv\[0\]] with any directory stripped, e.g. ["sh"] *)
+  shell : string;  (** [argv\[0\]], a bare shell name, e.g. ["sh"] *)
   script : string;  (** the command string the shell runs *)
 }
 

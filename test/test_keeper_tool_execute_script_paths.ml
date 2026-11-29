@@ -138,11 +138,24 @@ let judge_suite =
       "bash -ec 'rm -rf /etc/shadow'"
   ; judge_test "bash -ec nested script inside prefix passes" ~expect_ok:true
       "bash -ec 'mkdir -p /tmp/ok && cd /tmp/ok && ls'"
-  ; judge_test "an unread command string is rejected" ~expect_ok:false
+  ; (* A shell call the reader names no single script for. Every argument a
+       shell may run is judged on what it does; the call is not refused for
+       being unread. *)
+    judge_test "an unread shell's script is judged: an escape is rejected" ~expect_ok:false
+      "bash -o posix -c 'rm -rf /etc/shadow'"
+  ; judge_test "an unread shell's script is judged: inside the prefix passes" ~expect_ok:true
       "bash -o posix -c 'echo hi'"
-  ; judge_test "an unread command string in a nested shell is rejected" ~expect_ok:false
-      {|sh -c "bash -sc 'echo hi'"|}
-  ; judge_test "the path judge leaves a shell script file opaque" ~expect_ok:true
+  ; judge_test "an unread nested shell's script is judged" ~expect_ok:false
+      {|sh -c "bash -sc 'rm -rf /etc/shadow'"|}
+  ; judge_test "-k in front of -c does not hide the script" ~expect_ok:false
+      "bash -k -c 'rm -rf /etc/shadow'"
+  ; (* ksh 93u+ runs a first operand that names no file as a command line,
+       with the arguments behind it appended as words. *)
+    judge_test "a first operand that is a command line is judged" ~expect_ok:false
+      "ksh 'rm -rf /etc/shadow'"
+  ; judge_test "a first operand is judged with the arguments behind it" ~expect_ok:false
+      "ksh 'rm -rf' /etc/shadow"
+  ; judge_test "a shell script file with a -c of its own passes" ~expect_ok:true
       "bash build.sh -c"
   ; judge_test "git attached -C/etc is rejected" ~expect_ok:false
       "git -C/etc status"
@@ -258,6 +271,23 @@ let coupling_suite =
   ; coupling_test "ksh is opened like the other shells"
       ~expect_ok:false
       (argv_ir "ksh" [ "-c"; "cd /tmp && rm ../etc/passwd" ])
+  ; (* Argument lists the reader names no single script for. A shell still
+       runs one of the arguments, so each is looked inside. *)
+    coupling_test "+c: the argument a shell may run is still judged"
+      ~expect_ok:false
+      (argv_ir "sh" [ "+c"; "cd /tmp && rm ../etc/passwd" ])
+  ; coupling_test "-s -c: the argument a shell may run is still judged"
+      ~expect_ok:false
+      (argv_ir "sh" [ "-s"; "-c"; "cd /tmp && rm ../etc/passwd" ])
+  ; coupling_test "-oc A B: both arguments are judged, whichever the shell runs"
+      ~expect_ok:false
+      (argv_ir "ksh" [ "-oc"; "cd /tmp && rm ../etc/passwd"; "echo hi" ])
+  ; coupling_test "a shell name behind a directory is still looked inside"
+      ~expect_ok:false
+      (argv_ir "/bin/sh" [ "-c"; "cd /tmp && rm ../etc/passwd" ])
+  ; coupling_test "a shell running a script file with plain arguments passes"
+      ~expect_ok:true
+      (argv_ir "bash" [ "build.sh"; "--check"; "release notes" ])
   ]
 ;;
 

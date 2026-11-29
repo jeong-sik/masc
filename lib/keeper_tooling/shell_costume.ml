@@ -24,9 +24,7 @@ let rec ir_keeps_a_shell (ir : Masc_exec.Shell_ir.t) =
 let of_argv argv =
   match Masc_exec.Shell_invocation.of_argv argv with
   | Masc_exec.Shell_invocation.Script { shell; script } -> Some { shell; script }
-  | Masc_exec.Shell_invocation.Not_a_shell
-  | Masc_exec.Shell_invocation.Unread _
-  | Masc_exec.Shell_invocation.Unread_command_string _ -> None
+  | Masc_exec.Shell_invocation.Not_a_shell | Masc_exec.Shell_invocation.Unread _ -> None
 ;;
 
 type finding =

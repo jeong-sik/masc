@@ -13,32 +13,55 @@
     its own rule, and each rule named a text the shell does not run for some
     argument lists: an option that takes a value was read as [-c], and a word
     after [-c] was taken for the script while the shell was still reading
-    options. This module is the one reading both use. *)
+    options. This module is the one reading both use.
+
+    The two judges are wrong in opposite directions. The Gate allows on what
+    the script is, so it is told a script only when every shell runs that
+    text: {!Script}. The path judgment refuses on what a script does, so for a
+    shell this module cannot read it is handed every text the shell might
+    run: [may_run] of {!Unread}. *)
 
 type reading =
-  | Not_a_shell  (** the program is not one of {!shells} *)
+  | Not_a_shell  (** the base name of the program is not one of {!shells} *)
   | Script of
-      { shell : string  (** the program with any directory stripped *)
+      { shell : string  (** the program, one of {!shells} *)
       ; script : string
       }
-      (** Every shell in {!shells}, given these arguments, runs [script] as its
-          command string under the option settings of the table below, or
-          exits without running a command string. Files a login or interactive
-          shell reads at startup are outside this claim. *)
-  | Unread of { shell : string }
-      (** An opaque shell invocation with no indication of a command string. *)
-  | Unread_command_string of { shell : string }
-      (** A command flag was seen or may be present, but the reader cannot
-          identify its script. The path judge requires a readable command
-          string for this case. *)
+      (** The program is written as a bare name from {!shells}, and every one
+          of those shells, given these arguments, runs [script] as its command
+          string under the option settings of the table below, or exits
+          without running a command string. What a shell reads before the
+          command string is outside this claim: the files its environment and
+          options select ([$BASH_ENV], [$ENV], zsh's [.zshenv], a login
+          shell's profile). *)
+  | Unread of
+      { shell : string  (** the base name of the program *)
+      ; may_run : string list
+      }
+      (** A shell by its base name, and no one script this module vouches for:
+          a program written with a directory, which is whatever file sits
+          there; no [-c]; a script file; an option outside the table; or an
+          argument whose text is not known.
+
+          [may_run] holds, for every argument whose text is known, that
+          argument, and that argument followed by the known arguments behind
+          it as quoted words. A command line that one of the shells takes
+          from these arguments is among them, under either of two readings:
+          the argument is the command string of a [-c], or it is a first
+          operand that names no file, which ksh 93u+ runs as a command line
+          with the arguments behind it appended. Most entries are texts no
+          shell runs. *)
 
 val shells : string list
 (** [sh], [bash], [zsh], [dash], [ksh]. The one list: a caller that has to name
     the shells in a message or an enum reads it from here. *)
 
+val is_shell_name : string -> bool
+(** Whether a name is one of {!shells} exactly, with no directory. *)
+
 val names_a_shell : string -> bool
-(** Whether a program, written with or without a directory, is one of
-    {!shells}. *)
+(** Whether the base name of a program is one of {!shells}. A program written
+    with a directory passes this and is still never read as a {!Script}. *)
 
 val read : program:string -> string option list -> reading
 (** [read ~program args]. An argument is [None] when its text is not known
@@ -55,7 +78,8 @@ val read : program:string -> string option list -> reading
     - [--] or [-], which ends the options.
 
     The first operand is the script when a [c] was seen. Anything else before
-    it is [Unread] or [Unread_command_string]. *)
+    it is [Unread], and so is every argument list of a program that is not a
+    bare name from {!shells}. *)
 
 val of_argv : string list -> reading
 (** {!read} on a literal argv. The empty list is [Not_a_shell]. *)

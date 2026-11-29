@@ -67,6 +67,8 @@ class FakeGitHub:
         self.type_checks, self.compared = {}, {}
         # Lower head -> how many of its commits the heads above do not hold.
         self.behind = {}
+        # Pull request -> the files its listing returns, `file_page_size` a page.
+        self.files, self.file_page_size = {}, 100
         self.commit_page_size = 100
         self.mutations = []
         # task-4046: the freeze skip leaves its reason as a pull request comment.
@@ -132,6 +134,18 @@ class FakeGitHub:
             start = (int(query['page']) - 1) * self.commit_page_size
             value = {'behind_by': self.behind.get(lower, 0), 'total_commits': len(added),
                      'commits': added[start:start + self.commit_page_size]}
+        elif path.startswith(PREFIX + '/pulls/') and '/files?' in path:
+            number, paging = path.removeprefix(PREFIX + '/pulls/').split('/files?', 1)
+            query = dict(part.split('=') for part in paging.split('&'))
+            assert query['per_page'] == '100', path
+            page = int(query.get('page', '1'))
+            files = [{'filename': name} if isinstance(name, str) else name
+                     for name in self.files.get(int(number), [])]
+            start = (page - 1) * self.file_page_size
+            value = files[start:start + self.file_page_size]
+            if start + self.file_page_size < len(files):
+                link = ('\nLink: <https://api.github.com/' + PREFIX + f'/pulls/{number}/files'
+                        f'?per_page=100&page={page + 1}>; rel="next"')
         elif path.startswith(PREFIX + '/pulls?'):
             query = dict(part.split('=') for part in path.split('?', 1)[1].split('&'))
             assert query['state'] == 'open' and query['per_page'] == '100', path
@@ -835,6 +849,71 @@ class DefaultAutoMergeReservation(unittest.TestCase):
         self.assertEqual(result['status'], 'workflow_merge_needs_human')
         self.assertIn('create or update workflow', result['reason'])
         self.assertEqual(result['pr'], 101)
+
+    def test_a_workflow_file_pull_request_is_never_armed(self):
+        # #55517 adds .github/workflows/pele-install.yml and run 46136403859
+        # armed it: the files are read before the arming, not after a refusal.
+        with FakeGitHub() as github, redirect_stdout(io.StringIO()):
+            github.files[101] = ['README.md', '.github/workflows/pele-install.yml']
+            github.reviews[101] = []
+            self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
+        self.assertEqual(github.mutations, [])
+        self.assertEqual(github.counts[f'{PREFIX}/pulls/101/files?per_page=100'], 1)
+
+    def test_a_workflow_file_pull_request_drops_its_existing_reservation(self):
+        with FakeGitHub() as github, redirect_stdout(io.StringIO()):
+            github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
+            github.files[101] = ['.github/workflows/pele-install.yml']
+            self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
+            self.assertIsNone(github.pulls[101]['auto_merge'])
+        self.assertEqual(github.mutations, [
+            ['gh', 'pr', 'merge', '101', '--repo', REPO, '--disable-auto']])
+
+
+class WorkflowFileScopes(unittest.TestCase):
+    """Only the human merge path lands workflow files: the sweep's selection
+    leaves them out, and the worker answers before any mutation."""
+
+    def test_an_approved_workflow_file_pull_request_needs_the_human_path(self):
+        with FakeGitHub() as github:
+            github.files[101] = ['scripts/review/README.md', '.github/workflows/pele-install.yml']
+            with self.assertRaises(MERGE.WorkflowFiles) as caught:
+                MERGE.prepare(REPO, 101)
+        self.assertEqual((caught.exception.pr, caught.exception.number), (101, 101))
+        self.assertEqual(caught.exception.files, ['.github/workflows/pele-install.yml'])
+        self.assertEqual(github.mutations, [])
+
+    def test_a_lower_layer_workflow_file_holds_the_whole_native_stack(self):
+        with FakeGitHub(['open', 'open']) as github:
+            github.files[101] = ['.github/workflows/ci.yml']
+            with self.assertRaises(MERGE.WorkflowFiles) as caught:
+                MERGE.prepare(REPO, 101)
+        # The scope top is named together with the member that carries the file.
+        self.assertEqual((caught.exception.pr, caught.exception.number), (102, 101))
+        self.assertEqual(github.mutations, [])
+
+    def test_every_page_of_a_long_file_list_is_read(self):
+        with FakeGitHub() as github:
+            github.files[101] = ['a', 'b', '.github/workflows/late.yml']
+            github.file_page_size = 2
+            with self.assertRaises(MERGE.WorkflowFiles):
+                MERGE.prepare(REPO, 101)
+        self.assertEqual(github.counts[f'{PREFIX}/pulls/101/files?per_page=100&page=2'], 1)
+
+    def test_main_reports_the_distinct_answer_and_writes_nothing(self):
+        stdout = io.StringIO()
+        env = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+               'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': ''}
+        with FakeGitHub() as github, patch.dict(os.environ, env, clear=False),              patch.object(sys, 'argv', ['approval-auto-merge.py']),              redirect_stdout(stdout):
+            github.files[101] = ['.github/workflows/ci.yml']
+            code = MERGE.main()
+        self.assertEqual(code, 0)
+        self.assertEqual(github.mutations, [])
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload['status'], 'workflow_merge_needs_human')
+        self.assertEqual((payload['pr'], payload['workflow_pr']), (101, 101))
+        self.assertEqual(payload['files'], ['.github/workflows/ci.yml'])
+        self.assertIn('only the human merge path', payload['reason'])
 
 
 class AutomaticMergeReceipts(unittest.TestCase):

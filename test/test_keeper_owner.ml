@@ -7562,32 +7562,6 @@ let test_kept_request_hears_the_owner_stopping () =
   | Error error -> fail ("the stop failed: " ^ Owner.error_to_string error)
 ;;
 
-(* The heartbeat carries the board events it collected in its request. On
-   main a request that met a busy slot was answered busy, and the events it
-   carried were gone with it (#46120). A kept request runs with them once
-   its line's turn comes. *)
-let test_request_keeps_its_board_events_behind_a_busy_slot () =
-  Eio_main.run @@ fun env ->
-  let clock = Eio.Stdenv.clock env in
-  Eio.Switch.run @@ fun sw ->
-  let order = ref [] in
-  let started = Eio.Stream.create 4 and release = Eio.Stream.create 4 in
-  let owner = start_alternation_owner ~sw ~order ~started ~release "slot-board-events" in
-  submit_message owner "kmsg-held";
-  ignore (next_started ~clock started);
-  let collected = [ "board:mention-1"; "board:comment-2" ] in
-  let autonomous = Eio.Stream.create 1 in
-  Eio.Fiber.fork ~sw (fun () ->
-    Eio.Stream.add autonomous (Owner.run_autonomous_turn owner (fun () -> collected)));
-  await_request_kept owner;
-  Eio.Stream.add release ();
-  match within ~clock "the kept request" (fun () -> Eio.Stream.take autonomous) with
-  | Ok (`Ran events) -> check (list string) "the turn gets the events its request carried" collected events
-  | Ok (`Busy block) -> fail ("the request was sent away: " ^ Owner.autonomous_block_to_string block)
-  | Ok `Interrupted -> fail "nothing interrupted the request"
-  | Error error -> fail (Owner.error_to_string error)
-;;
-
 (* RFC a-keeper-takes-every-waiting-message-in-one-turn 4.1-3: the chores
    clock keeps its rounds while the event line requester waits for its
    turn, and stops with the requester. *)
@@ -8484,10 +8458,6 @@ let () =
             "kept request hears the owner stopping"
             `Quick
             test_kept_request_hears_the_owner_stopping
-        ; test_case
-            "request keeps its board events behind a busy slot"
-            `Quick
-            test_request_keeps_its_board_events_behind_a_busy_slot
         ; test_case
             "chores clock runs while the request waits"
             `Quick

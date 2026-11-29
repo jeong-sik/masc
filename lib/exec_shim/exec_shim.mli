@@ -329,6 +329,15 @@ val jail_for_request
     directory read as an escape. *)
 
 val parse_config : string -> (config, string) result
+(** The config text as the shim reads it, or [remote_ssh_shim_config_error]
+    with what is wrong. Besides a malformed line or value, it refuses what the
+    Effect box could not keep to one Keeper (RFC
+    effect-mode-stays-inside-the-keeper-root D3): a granted root that is
+    [remote_root], holds it or lies inside it; a [remote_root] inside a system
+    read root ({!effect_system_read_roots}); a granted root under the shared
+    tmp directory; a [read_roots] entry under a [write_roots] entry; and a
+    [path] entry outside the system read roots and [read_roots]. An error names
+    a key, a line or an entry's number, never a path from the file. *)
 
 val render_config : config -> string
 (** Serialize a decoded config, including the endpoint-owned tool path,

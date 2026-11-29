@@ -366,6 +366,11 @@ let is_beneath ~ancestor ~path =
 let effect_system_read_roots =
   [ "/usr"; "/bin"; "/sbin"; "/lib"; "/lib64"; "/etc"; "/opt"; "/proc"; "/sys" ]
 
+(* The one shared directory an Effect box opens for writing besides the
+   request root and the granted roots (RFC
+   effect-mode-stays-inside-the-keeper-root D2). *)
+let effect_shared_tmp = "/tmp"
+
 (* An error names the key or the line number and says what is wrong, never
    text from the file: a line or a value in the wrong place may be a secret.
    The one key an error prints is a known one, a fixed name. *)
@@ -476,23 +481,38 @@ let parse_config content =
   in
   let* read_roots = granted_roots "read_roots" in
   let* write_roots = granted_roots "write_roots" in
+  (* RFC effect-mode-stays-inside-the-keeper-root D2. The Effect box opens the
+     shared tmp to every payload, and a write root is every Keeper's to
+     change. A granted root, or a program in [path], that lies under either
+     is a place where one Keeper replaces what the next payload runs or
+     reads with its own token. Refused here, when the config is read. *)
+  let beneath_any ancestors path =
+    let path = lexical_path path in
+    List.exists (fun ancestor -> is_beneath ~ancestor:(lexical_path ancestor) ~path) ancestors
+  in
+  let* () =
+    match List.find_opt (beneath_any [ effect_shared_tmp ]) (read_roots @ write_roots) with
+    | Some _ -> err "read_roots and write_roots must not lie inside the shared tmp directory"
+    | None -> Ok ()
+  in
+  let* () =
+    match List.find_opt (beneath_any write_roots) read_roots with
+    | Some _ -> err "read_roots must not lie inside a write_roots entry"
+    | None -> Ok ()
+  in
   (* RFC effect-mode-stays-inside-the-keeper-root D3. A program in [path] has
      to be readable and executable inside the Effect box, or every request
      fails with EACCES before it starts. Known here, when the config is read,
-     and by the entry's number. *)
+     and by the entry's number. A write root grants no program, for the
+     reason above. *)
   let* () =
-    let granted entry =
-      let entry = lexical_path entry in
-      List.exists
-        (fun root -> is_beneath ~ancestor:(lexical_path root) ~path:entry)
-        (effect_system_read_roots @ read_roots @ write_roots)
-    in
+    let granted entry = beneath_any (effect_system_read_roots @ read_roots) entry in
     match
       List.find_mapi (fun index entry -> if granted entry then None else Some index) payload_path
     with
     | None -> Ok ()
     | Some index ->
-      err "path entry %d is not under a system read root or a granted root" (index + 1)
+      err "path entry %d is not under a system read root or a read_roots entry" (index + 1)
   in
   Ok { remote_root; env_allowlist; payload_path; env_file; scratch_root; read_roots; write_roots }
 
@@ -859,11 +879,6 @@ exception Sandbox_refused_socket
 exception Sandbox_refused_write
 
 (* {1 Effect box} *)
-
-(* The one shared directory an Effect box opens for writing besides the
-   request root and the granted roots (RFC
-   effect-mode-stays-inside-the-keeper-root D2). *)
-let effect_shared_tmp = "/tmp"
 
 (* The character devices an Effect box opens, all of the memory driver
    (major 1). What stands at the path must be exactly that device, not a

@@ -130,8 +130,10 @@ let drain out err =
   Unix.close err;
   (Buffer.contents out_buffer, Buffer.contents err_buffer)
 
-(* One Effect request, run for real by the shim binary. *)
-let run_shim ~endpoint ~root ~argv () =
+(* One Effect request, run for real by the shim binary. [while_running] sees
+   the shim's pid once the request is written, while the shim waits on its
+   payload. *)
+let run_shim ?(while_running = fun _pid -> ()) ~endpoint ~root ~argv () =
   let open Exec_ssh_protocol in
   let request =
     { v = newest
@@ -169,6 +171,7 @@ let run_shim ~endpoint ~root ~argv () =
      | n -> written := !written + n
      | exception Unix.Unix_error (Unix.EINTR, _, _) -> ())
   done;
+  while_running pid;
   (* The write end stays open until the shim has answered: EOF on its input
      reads as a cancel and it would kill the payload. *)
   let out, err = drain stdout_r stderr_r in
@@ -262,22 +265,30 @@ let test_other_keeper_token_is_out_of_reach () =
       refused "opening the other Keeper's token for writing" ("sh -c ': > " ^ e.token_b ^ "'"));
   (* A shell redirection opens the file for writing first, so the write right
      already refuses it. truncate(2) on a descriptor opened for reading is
-     the call only ABI 3 refuses. *)
+     the call only ABI 3 refuses. The kernel's own words are required, and
+     the same call on a file of the Keeper's own has to go through: a python3
+     that fails for another reason must not pass this case. *)
   with_endpoint (fun e ->
-      let probe = effect_a e "command -v python3" in
-      if probe.exit = 0 then (
-        let script =
-          Printf.sprintf
-            "python3 -c 'import os, sys; os.truncate(sys.argv[1], 0)' %s > /dev/null 2>&1; \
-             test -s %s"
-            e.token_b e.token_b
-        in
-        let run = effect_a e script in
-        check bool "truncating the other Keeper's token is refused and the file is whole" true
-          (sandbox_applied run && run.exit = 0))
-      else (
+      let probe = effect_a e "command -v python3 > /dev/null" in
+      if probe.exit <> 0 then (
         prerr_endline "effect box: truncate check skipped, python3 is not on this host";
-        skip ()))
+        skip ())
+      else
+        let truncate path =
+          effect_a e
+            (Printf.sprintf
+               "python3 -c 'import os, sys; os.truncate(sys.argv[1], 0)' %s; test -s %s && echo whole"
+               (Filename.quote path) (Filename.quote path))
+        in
+        let own = Filename.concat e.a "own-file" in
+        ignore (write own "to be truncated\n");
+        let control = truncate own in
+        check bool "the control: truncate(2) on a file of the Keeper's own goes through" true
+          (sandbox_applied control && control.exit = 1 && not (contains "whole" control.out));
+        let run = truncate e.token_b in
+        check bool "truncating the other Keeper's token is refused by the kernel" true
+          (sandbox_applied run && contains "Permission denied" run.err);
+        check bool "the other Keeper's token is still whole" true (contains "whole" run.out))
 
 (* Landlock judges the file a path resolves to, so a link the payload makes
    in its own root buys nothing: the rule of the root it points at is what
@@ -430,35 +441,6 @@ let test_a_link_standing_at_a_granted_root_refuses_the_request () =
            contains "read_roots entry 1 cannot be granted" error && not (contains "toolchain" error)
          | None -> false))
 
-(* The config check of remote_root compares spellings. A link between the
-   spelling and the directory can put the Keepers' tokens under a system read
-   root, which the box opens to every payload: the request is refused. Only
-   root can make a directory under /opt, so this case runs as root. *)
-let test_a_request_root_that_resolves_under_a_system_read_root_is_refused () =
-  need_box ();
-  if Unix.geteuid () <> 0 then (
-    prerr_endline "effect box: skipped, only root can put a directory under /opt";
-    skip ())
-  else
-    let under_opt = Filename.concat "/opt" (Printf.sprintf "masc-exec-shim-effect-box-%d" (Unix.getpid ())) in
-    with_temp_dir "exec_shim_effect_link" (fun spelled ->
-        Unix.mkdir under_opt 0o755;
-        Fun.protect
-          ~finally:(fun () -> remove_tree under_opt)
-          (fun () ->
-             Unix.symlink under_opt (Filename.concat spelled "endpoint");
-             with_endpoint
-               ~endpoint_root:(Some (Filename.concat spelled "endpoint"))
-               (fun e ->
-                  let request_root = Filename.concat spelled "endpoint/a" in
-                  let run = run_shim ~endpoint:e ~root:request_root ~argv:(sh "echo ran") () in
-                  check bool "the request was refused with the box error code" true
-                    (refused_by_the_shim run);
-                  check bool "the refusal names the system read root" true
-                    (match run.shim_error with
-                     | Some error -> contains "resolves under the system read root /opt" error
-                     | None -> false))))
-
 (* A process of the same account whose working directory is the other
    Keeper's root, with that Keeper's token open on a descriptor. /proc/<pid>
    resolves into the other Keeper's files, which the box refuses by path;
@@ -521,9 +503,45 @@ let test_proc_of_the_other_keepers_process () =
              ; ("the other process's stat", "cat " ^ proc ^ "/stat")
              ]))
 
-(* The shim's parent holds the pipes and is in no box. Not dumpable, it is
-   closed to the payload it forked under the same account. Root reads past
-   that, so this case runs as another account. *)
+(* How long the probe of the shim's parent may wait for the payload to start,
+   and how often it looks. *)
+let parent_probe_seconds = 5.0
+
+let parent_poll_seconds = 0.02
+
+(* Whether a process of this account, in no box, can open the environ of the
+   shim's parent [pid]. Asked only once the parent's payload has written
+   [started]: the parent turns off dumpable before it reads the request, long
+   before it forks, so from then on the answer is final. The kernel hands the
+   /proc entry of a non-dumpable process to root, so the open is refused. A
+   parent that is gone is not a verdict: an exited process looks closed too. *)
+let parent_environ_of ~started pid =
+  let wait_for_start () =
+    let deadline = Unix.gettimeofday () +. parent_probe_seconds in
+    let rec wait () =
+      if Sys.file_exists started then ()
+      else if Unix.gettimeofday () >= deadline then fail "the payload did not start in time"
+      else (
+        Unix.sleepf parent_poll_seconds;
+        wait ())
+    in
+    wait ()
+  in
+  wait_for_start ();
+  match Unix.openfile (Printf.sprintf "/proc/%d/environ" pid) [ Unix.O_RDONLY ] 0 with
+  | fd ->
+    Unix.close fd;
+    `Open
+  | exception Unix.Unix_error ((Unix.EACCES | Unix.EPERM), _, _) -> `Closed
+  | exception Unix.Unix_error (code, _, _) -> `Gone code
+
+(* The shim's parent holds the pipes and is in no box. It turns off dumpable
+   before it reads the request, which closes it to a process of the same
+   account. That is the property, so it is this test process, in no box, that
+   opens the parent's environ while a payload of its own keeps it waiting.
+   Root reads past a non-dumpable process, so this case runs as another
+   account. The payload's own attempts are checked too: they show the same
+   refusal from inside the box. *)
 let test_the_payload_cannot_read_its_parent () =
   need_box ();
   if Unix.geteuid () = 0 then (
@@ -531,6 +549,14 @@ let test_the_payload_cannot_read_its_parent () =
     skip ())
   else
     with_endpoint (fun e ->
+        let started = Filename.concat e.a "started" in
+        let parent = ref `Not_asked in
+        ignore
+          (run_shim ~endpoint:e ~root:e.a
+             ~argv:(sh ("echo started > " ^ Filename.quote started ^ "; sleep 2"))
+             ~while_running:(fun pid -> parent := parent_environ_of ~started pid) ());
+        check bool "a process of the same account, in no box, cannot open the parent's environ" true
+          (!parent = `Closed);
         check_refused "writing into the parent's /proc entry is refused"
           (note "the payload writing into its parent's /proc entry"
              (effect_a e "echo x > /proc/$PPID/environ"));
@@ -579,8 +605,6 @@ let () =
               test_a_granted_root_that_is_not_there_refuses_the_request
           ; test_case "a link standing at a granted root refuses the request" `Quick
               test_a_link_standing_at_a_granted_root_refuses_the_request
-          ; test_case "a request root under a system read root is refused" `Quick
-              test_a_request_root_that_resolves_under_a_system_read_root_is_refused
           ; test_case "/proc of the other Keeper's process" `Quick
               test_proc_of_the_other_keepers_process
           ; test_case "the payload cannot read its parent" `Quick

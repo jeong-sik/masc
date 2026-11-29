@@ -34,8 +34,9 @@ type network_mode =
     only and permits endpoint writes. MicroVM may hold this setting, but its
     observation route does not run that box while named-volume ownership is
     unverified; the request keeps the judge. A remote_ssh observation route
-    uses [Guest_local] only when its operator declared the
-    account home private ({!Exec_ssh_endpoint.t.private_home}). *)
+    runs [Observe] or [Guest_local] in a box only when its operator declared
+    the account the keeper's alone ({!Exec_ssh_endpoint.t.private_home});
+    otherwise the request keeps the judge. *)
 type observation_run =
   | Observe
   | Guest_local

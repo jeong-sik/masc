@@ -92,28 +92,56 @@ let shim_mount_args ~host_dir =
   [ "--volume"; host_dir ^ ":" ^ shim_guest_dir ^ ":ro" ]
 ;;
 
+(** The image's opam directory, where the default [payload_path] finds the
+    toolchain ({!Env_config_sandbox.Runtime.microvm_payload_path}). *)
+let image_opam_root = "/home/opam/.opam"
+
+(** Roots the guest's Effect box opens beside the request root (RFC
+    effect-mode-stays-inside-the-keeper-root, D6). The build volume takes
+    what a build writes: a Keeper's [_build] is a link into it
+    ({!Keeper_microvm_build_plan.build_link_target}), so a boxed build fails
+    at its first write without the grant. The opam directory is read and run,
+    never written. Neither lies in the work volume, so neither opens another
+    Keeper's root; the shim refuses a declared root that covers the jail
+    root. *)
+let shim_read_roots = [ image_opam_root ]
+
+let shim_write_roots = [ Keeper_microvm_build_plan.build_volume_guest_root ]
+;;
+
 (** The config the host writes for the guest's shim: the jail root is the
     work volume, the payload PATH is the image's, and the env allowlist
     names the config env the endpoint injects with every request
     ({!Keeper_sandbox_runtime.config_env_names}) -- the shim drops any
     request env it was not told to accept, and the guest is given the
-    config mount, so it must be told the names that point at it. No
-    [scratch_root] line: the boot mounts the guest's in-memory filesystem at
-    the shim's own default ({!Backend.scratch_guest_root} is that constant),
-    and a shim one release behind refuses a key it does not know, which
-    would fail every request on the guest. The host writes only the keys
-    every spoken shim reads. *)
+    config mount, so it must be told the names that point at it.
+    [read_roots] and [write_roots] are {!shim_read_roots} and
+    {!shim_write_roots}. The shim checks every [path] entry against them and
+    the system's read roots, so the toolchain the [payload_path] names has to
+    lie in one of the two. No [scratch_root] line: the boot mounts the
+    guest's in-memory filesystem at the shim's own default
+    ({!Backend.scratch_guest_root} is that constant), and a shim one release
+    behind refuses a key it does not know, which would fail every request on
+    the guest. That holds for [read_roots] and [write_roots] too: a guest
+    runs only the shim built from this server's own source
+    ({!Keeper_microvm_shim_readiness.verify}), so it reads the keys this
+    source reads. *)
 let shim_env_allowlist =
   Keeper_sandbox_runtime.config_env_names
   @ [ Keeper_github_identity.git_config_global_env_name ]
 ;;
 
+let roots_line key roots = key ^ "=" ^ String.concat ":" roots
+
 let shim_config_content ~payload_path =
-  Printf.sprintf
-    "remote_root=%s\npath=%s\nenv_allowlist=%s\n"
-    work_volume_guest_root
-    payload_path
-    (String.concat "," shim_env_allowlist)
+  String.concat "\n"
+    [ "remote_root=" ^ work_volume_guest_root
+    ; "path=" ^ payload_path
+    ; "env_allowlist=" ^ String.concat "," shim_env_allowlist
+    ; roots_line "read_roots" shim_read_roots
+    ; roots_line "write_roots" shim_write_roots
+    ; ""
+    ]
 ;;
 
 (** What the guest endpoint declares to the remote runner. No caller env

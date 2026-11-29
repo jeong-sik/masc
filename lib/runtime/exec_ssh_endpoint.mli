@@ -67,11 +67,12 @@ type t =
     (** Reserved Phase 2 markers ({!known_capabilities}); unknown values are
         warned about and ignored at parse time. Default [[]]. *)
   ; private_home : bool
-    (** The operator's declaration that this account's home is the keeper's
-        alone: nothing else reads or writes there. Required before a keeper
-        on this endpoint may run its box as [guest_local], which lets writes
-        land inside the account without the judge. Default
-        [false]: a shared account keeps the judge for every write. *)
+    (** The operator's declaration that this account is the keeper's alone:
+        nothing of another keeper reads or writes there. Required before a
+        keeper on this endpoint may run [Observe] or [guest_local] without the
+        judge: [guest_local] lets writes land inside the account, and the
+        [Observe] box reads the whole account and returns what it reads.
+        Default [false]: a shared account keeps the judge for both. *)
   ; allowed_paths : string list
     (** Extra endpoint-side roots an Execute command on this endpoint may
         name, beyond the keeper workdir and [/tmp] (for example [/app] on a

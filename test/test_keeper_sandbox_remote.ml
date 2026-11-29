@@ -740,8 +740,10 @@ let test_ssh_observe_requires_private_home () =
      check bool "the reason names the route and the endpoint" true
        (String.starts_with
           ~prefix:
-            "remote_ssh_observe_requires_private_home: the keeper asks observation_run = \
-             \"observe\", but endpoint "
+            ("remote_ssh_observe_requires_private_home: the keeper asks observation_run = \
+              \"observe\", but endpoint "
+             ^ build_box.Exec_ssh_endpoint.name
+             ^ " does not declare private_home = true")
           reason)
    | Boxed _ -> fail "SSH without private_home must not hand an observe box to a shared account");
   (match route (endpoint true) with

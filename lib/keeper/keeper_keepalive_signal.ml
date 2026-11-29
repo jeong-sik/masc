@@ -226,20 +226,6 @@ type adaptive_idle_state =
   }
 
 let default_stagger_tick_sec = 5.0 *. Masc_time_constants.minute
-let adaptive_idle_30m_sec = 0.5 *. Masc_time_constants.hour
-let adaptive_idle_1h_sec = Masc_time_constants.hour
-let adaptive_idle_2h_sec = 2.0 *. Masc_time_constants.hour
-
-let inbound_queue_mode_of ~turn_running ~wake_policy ~sender_kind =
-  match turn_running, wake_policy, sender_kind with
-  | true, Now, (Human_sender | Connector_sender) -> Steer
-  | true, Now, (Own_async_sender | System_sender | Keeper_sender) -> FollowUp
-  | false, Now, (Human_sender | Connector_sender | Own_async_sender | System_sender | Keeper_sender) ->
-    FollowUp
-  | (true | false), (At_tick | Carry),
-    (Human_sender | Connector_sender | Own_async_sender | System_sender | Keeper_sender) ->
-    Coalesce
-;;
 
 let stagger_offset_sec ~keeper_name ~tick_interval_sec =
   if not (Float.is_finite tick_interval_sec) || tick_interval_sec <= 0.0
@@ -305,12 +291,6 @@ let at_tick_due ~base_path ~keeper_name ~now =
 let clear_at_tick_pending ~base_path ~keeper_name =
   let key = base_path, keeper_name in
   with_at_tick_lock (fun () -> Hashtbl.remove pending_at_tick_deadlines key)
-;;
-
-let idle_backoff_duration = function
-  | Idle_30m -> adaptive_idle_30m_sec
-  | Idle_1h -> adaptive_idle_1h_sec
-  | Idle_2h -> adaptive_idle_2h_sec
 ;;
 
 let adaptive_idle_interval ~base_interval_sec stage =
@@ -386,36 +366,6 @@ let adaptive_idle_remaining ~now ~base_interval_sec state =
 
 let adaptive_idle_is_due ~now ~base_interval_sec state =
   now >= adaptive_idle_due_at ~base_interval_sec state
-;;
-
-let input_kind_of_stimulus_payload = function
-  | Keeper_event_queue.Workspace_message _ -> Direct_message
-  | Keeper_event_queue.Connector_attention _ -> Direct_message
-  | Keeper_event_queue.Board_signal bs ->
-    (match bs.kind with
-     | Keeper_event_queue.Reaction_changed _ | Keeper_event_queue.Vote_cast _ ->
-       Board_reaction_or_vote
-     | Keeper_event_queue.Post_created | Keeper_event_queue.Post_updated _
-     | Keeper_event_queue.Comment_added _ ->
-       (match bs.audience with
-        | Keeper_event_queue.Audience_broadcast -> Board_broadcast
-        | Keeper_event_queue.Audience_targets _
-        | Keeper_event_queue.Audience_thread_participants -> Board_mention_or_reply
-        | Keeper_event_queue.Audience_discoverable -> Board_attention_ambient))
-  | Keeper_event_queue.Board_routing_pending _
-  | Keeper_event_queue.Board_attention _ -> Board_attention_ambient
-  | Keeper_event_queue.Delegate_completed _ -> Delegate_completion
-  | Keeper_event_queue.Tool_result_ready _
-  | Keeper_event_queue.Hitl_resolved _
-  | Keeper_event_queue.Ask_answered _
-  | Keeper_event_queue.Fusion_completed _
-  | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Owned_job_completed _
-  | Keeper_event_queue.Bootstrap -> Own_async_completion
-  | Keeper_event_queue.Task_cancelled _
-  | Keeper_event_queue.Completion_authority_rejected _ -> Task_cancelled_or_rejected
-  | Keeper_event_queue.Task_outcome _ -> Task_outcome_approved
-  | Keeper_event_queue.Schedule_due _ -> Scheduled_wake
 ;;
 
 type sleep_outcome =

@@ -1835,22 +1835,6 @@ let test_typed_wake_policy_and_inbound_queue_modes () =
     ~input_kind:KKS.Board_attention_ambient ~sender_kind:KKS.System_sender;
   check_policy "approved task outcome Carries" KKS.Carry
     ~input_kind:KKS.Task_outcome_approved ~sender_kind:KKS.System_sender;
-  (* Inbound queue modes: Steer | FollowUp | Coalesce *)
-  check bool "human Now during active turn steers" true
-    (KKS.inbound_queue_mode_of ~turn_running:true ~wake_policy:KKS.Now
-       ~sender_kind:KKS.Human_sender = KKS.Steer);
-  check bool "connector Now during active turn steers" true
-    (KKS.inbound_queue_mode_of ~turn_running:true ~wake_policy:KKS.Now
-       ~sender_kind:KKS.Connector_sender = KKS.Steer);
-  check bool "own-async Now during active turn follows up" true
-    (KKS.inbound_queue_mode_of ~turn_running:true ~wake_policy:KKS.Now
-       ~sender_kind:KKS.Own_async_sender = KKS.FollowUp);
-  check bool "At_tick coalesces during active turn" true
-    (KKS.inbound_queue_mode_of ~turn_running:true ~wake_policy:KKS.At_tick
-       ~sender_kind:KKS.Keeper_sender = KKS.Coalesce);
-  check bool "Carry coalesces while idle" true
-    (KKS.inbound_queue_mode_of ~turn_running:false ~wake_policy:KKS.Carry
-       ~sender_kind:KKS.Human_sender = KKS.Coalesce);
   (* Arrived stimuli mid-turn ordering prioritizes Steer > FollowUp > Coalesce *)
   let make_sel ~arrival ~arrived_at ~urgency payload
     : Keeper_event_queue_state.pending_selection =
@@ -1883,7 +1867,7 @@ let test_typed_wake_policy_and_inbound_queue_modes () =
     (order = [ 3L, KKS.Steer; 2L, KKS.FollowUp; 1L, KKS.Coalesce ])
 ;;
 
-let adaptive_due_at = KKS.adaptive_idle_due_at ~base_interval_sec:KKS.adaptive_idle_30m_sec
+let adaptive_due_at = KKS.adaptive_idle_due_at ~base_interval_sec:1800.0
 
 let test_staggered_tick_and_adaptive_pull_in_backoff () =
   let tick_a =

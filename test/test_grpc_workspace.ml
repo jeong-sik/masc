@@ -564,6 +564,9 @@ let test_tool_call_handler_invalid_bytes_raise_grpc_status () =
 ;;
 
 let test_subscribe_handler_invalid_bytes_raise_grpc_status () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
   with_temp_dir "masc-grpc-invalid-subscribe" (fun dir ->
     let workspace_config = Workspace_utils.default_config dir in
     let service =

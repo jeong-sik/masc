@@ -39,6 +39,20 @@ def source_identity(shim_bytes, source_commit):
     return f"{commit}/{state}"
 
 
+# A private directory for the probe's files, never under /tmp: the candidate's
+# Effect box opens /tmp to every payload, so its shim refuses a config that
+# keeps an env file there, and this probe writes one. The account's home comes
+# first; one that cannot be written to is passed over for the directory the
+# probe runs in.
+def scratch_tree():
+    for parent in filter(None, (os.environ.get("HOME"), os.getcwd())):
+        try:
+            return tempfile.TemporaryDirectory(prefix="masc-shim-artifact-", dir=parent)
+        except OSError:
+            continue
+    raise SystemExit("neither the home directory nor the current directory can hold the probe's files")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shim", type=Path, required=True)
@@ -61,9 +75,11 @@ def main():
         raise SystemExit("candidate shim is not statically linked")
     # The tree goes under the account's home when there is one, not /tmp: the
     # candidate's Effect box opens /tmp to every payload, so its shim refuses
-    # a config that keeps an env file there, and this probe writes one.
-    scratch_parent = os.environ.get("HOME") or os.getcwd()
-    with tempfile.TemporaryDirectory(prefix="masc-shim-artifact-", dir=scratch_parent) as directory:
+    # a config that keeps an env file there, and this probe writes one. A home
+    # that cannot be written to is passed over for the directory the probe
+    # runs in.
+    scratch = scratch_tree()
+    with scratch as directory:
         root = Path(directory)
         workspace = root / "workspace with spaces"
         workspace.mkdir()

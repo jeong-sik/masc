@@ -127,7 +127,10 @@ let shim_read_roots ~payload_path =
     [read_roots] and [write_roots] are {!shim_read_roots} and
     {!shim_write_roots}. The shim checks every [path] entry against them and
     the system's read roots, so the toolchain the [payload_path] names has to
-    lie in one of the two. No [scratch_root] line: the boot mounts the
+    lie in one of the two. An image whose toolchain is all under the system
+    roots has no read root, and then there is no [read_roots] line: the shim
+    refuses an empty value, as it refuses every list that names nothing. No
+    [scratch_root] line: the boot mounts the
     guest's in-memory filesystem at the shim's own default
     ({!Backend.scratch_guest_root} is that constant), and a shim one release
     behind refuses a key it does not know, which would fail every request on
@@ -140,17 +143,23 @@ let shim_env_allowlist =
   @ [ Keeper_github_identity.git_config_global_env_name ]
 ;;
 
-let roots_line key roots = key ^ "=" ^ String.concat ":" roots
+(* One line for a list that names something, none for one that names
+   nothing. *)
+let roots_line key roots =
+  match roots with
+  | [] -> []
+  | _ -> [ key ^ "=" ^ String.concat ":" roots ]
+;;
 
 let shim_config_content ~payload_path =
   String.concat "\n"
-    [ "remote_root=" ^ work_volume_guest_root
-    ; "path=" ^ payload_path
-    ; "env_allowlist=" ^ String.concat "," shim_env_allowlist
-    ; roots_line "read_roots" (shim_read_roots ~payload_path)
-    ; roots_line "write_roots" shim_write_roots
-    ; ""
-    ]
+    ( [ "remote_root=" ^ work_volume_guest_root
+      ; "path=" ^ payload_path
+      ; "env_allowlist=" ^ String.concat "," shim_env_allowlist
+      ]
+    @ roots_line "read_roots" (shim_read_roots ~payload_path)
+    @ roots_line "write_roots" shim_write_roots
+    @ [ "" ] )
 ;;
 
 (** What the guest endpoint declares to the remote runner. No caller env

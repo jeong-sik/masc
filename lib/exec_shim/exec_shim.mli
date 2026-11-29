@@ -479,13 +479,38 @@ val effect_system_read_roots : string list
     granted roots. One list serves the box and the config check. A path this
     host does not have gets no rule. *)
 
+val check_resolved_targets :
+  jail:string -> read_roots:string list -> write_roots:string list ->
+  payload_path:string list -> env_file:string option -> (unit, string) result
+(** The config's rules read again on the resolved paths, when the request
+    runs, before {!build_effect_box}. {!parse_config} compares spellings and
+    cannot see a link in a parent directory; the program lookup follows links.
+    So, of the entries that are on this host: no [write_roots] or [read_roots]
+    entry may resolve inside [jail] (the endpoint's [remote_root]) or to a
+    directory above it, where it would open another Keeper's root; no
+    [read_roots] entry, [path] entry or the [env_file] may resolve under a
+    [write_roots] entry or the shared tmp directory, where every payload of
+    the endpoint can replace what the next one runs or is given. [Ok] when
+    none does. [Error] starts with {!effect_box_error_code} and names the key
+    and the entry's number, never a path. Raises nothing: a path that is not
+    on this host takes no part. *)
+
+type effect_box = {
+  ruleset : Unix.file_descr;
+  absent_write_roots : int list;
+}
+(** One Effect request's box. [ruleset] is put on by the child and closed by
+    the caller. [absent_write_roots] are the numbers, ascending, of the
+    [write_roots] entries that are not on this host and so got no rule; []
+    when the box holds every entry the config declares. *)
+
 val build_effect_box :
   request_root:string -> read_roots:string list -> write_roots:string list ->
-  (Unix.file_descr, string) result
+  (effect_box, string) result
 (** The ruleset of one Effect request, with every rule added: the system read
     roots and character devices, the request root, /tmp, then [write_roots]
-    writable and [read_roots] read-only. The caller closes the descriptor
-    once the child has put the box on.
+    writable and [read_roots] read-only. The caller closes
+    [effect_box.ruleset] once the child has put the box on.
 
     [Error] starts with {!effect_box_error_code}. A root the config declares
     is named by its key and its entry's number, never its path. The system
@@ -499,11 +524,12 @@ val build_effect_box :
     as a merged-/usr host needs. The request root is also refused when it
     resolves under a system read root, which the box opens to every payload.
 
-    A [write_roots] entry that is not on this host gets no rule and the box is
-    still built: a guest has its build volume on one backend and not on
-    another, while the host's config names it for both, and a write root only
-    adds access. A [read_roots] entry that is not there is an [Error], since
-    [path] may name the toolchain under it. *)
+    A [write_roots] entry that is not on this host gets no rule, is listed in
+    {!effect_box.absent_write_roots}, and the box is still built: a guest has
+    its build volume on one backend and not on another, while the host's
+    config names it for both, and a write root only adds access. A [read_roots]
+    entry that is not there is an [Error], since [path] may name the toolchain
+    under it. *)
 
 val effect_tmp_directory : string -> string option
 (** The directory an Effect payload gets as TMPDIR, [.tmp] under its root,

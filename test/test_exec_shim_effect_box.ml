@@ -99,10 +99,17 @@ type run =
   ; shim_error : string option
   }
 
-let contains needle haystack =
+(* Where [needle] starts in [haystack], when it is there. *)
+let index_of needle haystack =
   let n = String.length needle and h = String.length haystack in
-  let rec scan i = i + n <= h && (String.sub haystack i n = needle || scan (i + 1)) in
+  let rec scan i =
+    if i + n > h then None
+    else if String.sub haystack i n = needle then Some i
+    else scan (i + 1)
+  in
   scan 0
+
+let contains needle haystack = Option.is_some (index_of needle haystack)
 
 (* Both pipes are read as they fill, so a chatty payload cannot block on the
    one not being read. *)
@@ -133,7 +140,7 @@ let drain out err =
 (* One Effect request, run for real by the shim binary. [while_running] sees
    the shim's pid once the request is written, while the shim waits on its
    payload. *)
-let run_shim ?(while_running = fun _pid -> ()) ~endpoint ~root ~argv () =
+let run_shim ?(while_running = fun _pid -> ()) ?trace_dir ~endpoint ~root ~argv () =
   let open Exec_ssh_protocol in
   let request =
     { v = newest
@@ -152,10 +159,17 @@ let run_shim ?(while_running = fun _pid -> ()) ~endpoint ~root ~argv () =
     | Ok frame -> frame
     | Error message -> fail message
   in
+  (* The shim reads TMPDIR when it starts and keeps its request trace under
+     it, so a test that reads the trace gives the shim a directory of its own. *)
+  let inherited =
+    Unix.environment () |> Array.to_list
+    |> List.filter (fun entry -> not (String.starts_with entry ~prefix:"TMPDIR="))
+  in
   let env =
-    Array.append
-      [| Printf.sprintf "%s=%s" shim_config_env_var endpoint.config |]
-      (Unix.environment ())
+    Array.of_list
+      ( Printf.sprintf "%s=%s" shim_config_env_var endpoint.config
+      :: (match trace_dir with Some dir -> [ "TMPDIR=" ^ dir ] | None -> [])
+      @ inherited )
   in
   let (stdin_r, stdin_w) = Unix.pipe () in
   let (stdout_r, stdout_w) = Unix.pipe () in
@@ -244,7 +258,9 @@ let check_refused label run =
   if not (was_refused run) then prerr_endline ("not refused: " ^ describe_run label run);
   check bool label true (was_refused run)
 
-let effect_a endpoint script = run_shim ~endpoint ~root:endpoint.a ~argv:(sh script) ()
+let effect_a ?trace_dir endpoint script =
+  run_shim ?trace_dir ~endpoint ~root:endpoint.a ~argv:(sh script) ()
+
 
 let test_other_keeper_token_is_out_of_reach () =
   need_box ();
@@ -420,10 +436,34 @@ let test_a_granted_root_that_is_not_there_refuses_the_request () =
          | Some error -> contains "/masc-no-such-root" error
          | None -> false))
 
+(* The request trace the shim keeps under the TMPDIR it was started with:
+     one line per request, and the lines of nothing else. *)
+let trace_lines dir =
+  let path =
+    Filename.concat dir (Printf.sprintf "masc-shim-%d/requests.log" (Unix.geteuid ()))
+  in
+  if Sys.file_exists path then
+    In_channel.with_open_text path (fun channel ->
+        List.filter (fun line -> line <> "") (In_channel.input_lines channel))
+  else []
+
+(* The text of a line between two markers, or the whole line when it has not
+   both, so that a line of another shape is printed as it is. *)
+let between opening closing line =
+  match (index_of opening line, index_of closing line) with
+  | Some a, Some b when a < b ->
+    String.sub line (a + String.length opening) (b - a - String.length opening)
+  | Some _, Some _ | Some _, None | None, Some _ | None, None -> line
+
+let trace_plans lines = List.map (between "plan=" " argv0=") lines
+
 (* A write root that is not on the host grants nothing and the request runs:
    a guest has its build volume on one backend and not on another, while the
    host's config names it for both (RFC effect-mode-stays-inside-the-keeper-root
-   D6). The read root above still refuses. *)
+   D6). The read root above still refuses. The box is then smaller than the
+   config says, and the trace says by which entries: an operator who typed a
+   volume's name wrong reads it there. A request whose box holds every entry
+   leaves no such line. *)
 let test_a_write_root_that_is_not_there_grants_nothing () =
   need_box ();
   let absent =
@@ -436,10 +476,39 @@ let test_a_write_root_that_is_not_there_grants_nothing () =
       check string "inside its own root" "written\n" run.out;
       let outside = effect_a e ("echo x > " ^ Filename.quote (Filename.concat absent "x")) in
       check bool "the root that is not there is not reached" true (outside.exit <> 0);
-      check bool "and nothing was made there" false (Sys.file_exists absent))
+      check bool "and nothing was made there" false (Sys.file_exists absent);
+      (* The write roots: the endpoint's granted directory, then one that is
+         not on this host, then one more that is. *)
+      Unix.mkdir (e.granted ^ "-again") 0o755;
+      ignore
+        (write e.config
+           (config_text ~root:(Filename.dirname e.a) ~read_roots:[]
+              ~write_roots:[ e.granted; absent; e.granted ^ "-again" ] ~path:[]));
+      with_temp_dir "exec_shim_effect_trace" (fun trace ->
+          ignore (effect_a ~trace_dir:trace e "echo written > file-in-root");
+          check (list string)
+            "a request whose box left a write root out traces the request, then the entries \
+             it left out"
+            [ "effect_boxed"; "effect_boxed_without_write_roots=2" ]
+            (trace_plans (trace_lines trace));
+          (* Every entry on this host: the request's one line and no other. *)
+          ignore
+            (write e.config
+               (config_text ~root:(Filename.dirname e.a) ~read_roots:[]
+                  ~write_roots:[ e.granted; e.granted ^ "-again" ] ~path:[]));
+          with_temp_dir "exec_shim_effect_trace" (fun trace ->
+              let run = effect_a ~trace_dir:trace e "echo written > file-in-root" in
+              check bool "the request ran with the box on" true
+                (sandbox_applied run && run.exit = 0);
+              check (list string) "a request whose box holds every write root leaves no second line"
+                [ "effect_boxed" ]
+                (trace_plans (trace_lines trace)))))
 
 (* A root the config names is taken as the directory it is, not as a link
-   that could be re-pointed at another Keeper's root. *)
+   that could be re-pointed at another Keeper's root. This one points into
+   the jail, so the request is refused when it runs, on the resolved path,
+   before a ruleset is asked for. A link that leads somewhere harmless is
+   refused one step later, when the root is granted. *)
 let test_a_link_standing_at_a_granted_root_refuses_the_request () =
   need_box ();
   with_endpoint (fun e ->
@@ -450,14 +519,140 @@ let test_a_link_standing_at_a_granted_root_refuses_the_request () =
         (write e.config
            (config_text ~root:(Filename.dirname e.a) ~read_roots:[ link ] ~write_roots:[] ~path:[]));
       let marker = Filename.concat e.a "ran" in
+      let clear_marker () = try Unix.unlink marker with Unix.Unix_error _ -> () in
+      clear_marker ();
       let run = effect_a e ("cat " ^ link ^ "/.config/gh/hosts.yml > " ^ marker) in
       check bool "the payload did not run" false (Sys.file_exists marker);
       check bool "the request was refused with the box error code" true (refused_by_the_shim run);
       check bool "the refusal names the key and the entry, not the path" true
         (match run.shim_error with
          | Some error ->
-           contains "read_roots entry 1 cannot be granted" error && not (contains "toolchain" error)
-         | None -> false))
+           contains "read_roots entry 1 resolves inside remote_root" error
+           && not (contains "toolchain" error)
+         | None -> false);
+      (* The same shape with a link that leads outside the jail and outside
+         every write root: the link standing at the root still refuses. *)
+      ignore
+        (write e.config
+           (config_text ~root:(Filename.dirname e.a) ~read_roots:[ link ^ "-harmless" ]
+              ~write_roots:[] ~path:[]));
+      Unix.symlink e.granted (link ^ "-harmless");
+      clear_marker ();
+      let run = effect_a e ("cat " ^ link ^ "-harmless > /dev/null") in
+      check bool "a link that leads nowhere forbidden is refused all the same" true
+        (refused_by_the_shim run);
+      check bool "when the root is granted" true
+        (match run.shim_error with
+         | Some error -> contains "read_roots entry 1 cannot be granted" error
+         | None -> false);
+      (* The same for a write root, in both cases. *)
+      let write_root_link name leading =
+        let at = link ^ "-w-" ^ name in
+        ignore
+          (write e.config
+             (config_text ~root:(Filename.dirname e.a) ~read_roots:[]
+                ~write_roots:[ at ] ~path:[]));
+        Unix.symlink leading at;
+        clear_marker ();
+        let run = effect_a e ("echo ran > " ^ marker) in
+        check bool "a link standing at a write root: the payload did not run" false
+          (Sys.file_exists marker);
+        check bool "a link standing at a write root: the request was refused with the box error code"
+          true (refused_by_the_shim run);
+        match run.shim_error with
+        | Some error -> error
+        | None -> fail "a refused request carries no shim error"
+      in
+      check bool "a write root that leads into the jail is refused on the resolved path" true
+        (contains "write_roots entry 1 resolves inside remote_root" (write_root_link "jail" e.b));
+      check bool "a write root that leads anywhere else is refused when it is granted" true
+        (contains "write_roots entry 1 cannot be granted"
+           (write_root_link "plain" e.granted)))
+
+(* A link in the middle of a spelled path hides where it leads. The config is
+   clean as spelled: its roots and its [path] entry lie outside the endpoint
+   root, outside the shared tmp and outside the write root. The link leads
+   the program lookup into the write root, or a read root into the shared tmp,
+   where another Keeper's payload can replace what this one runs or reads, or
+   a write root to the endpoint root itself, which holds every Keeper's root.
+   The kernel follows the link when the path is used, so the request is
+   refused when it runs, on the resolved paths. The control is the same shape
+   with a link that leads somewhere harmless: it is where the link leads that
+   refuses. *)
+let test_a_link_in_the_middle_that_hides_a_writable_place_refuses_the_request () =
+  need_box ();
+  with_endpoint (fun e ->
+      with_temp_dir "exec_shim_effect_outside" (fun outside ->
+          let harmless = Filename.concat outside "harmless" in
+          List.iter (fun dir -> Unix.mkdir dir 0o755)
+            [ Filename.concat e.granted "bin"; harmless; Filename.concat harmless "bin";
+              Filename.concat harmless "toolchain" ];
+          let tmp = Filename.temp_dir ~temp_dir:"/tmp" "masc-exec-shim-effect-link" "" in
+          Fun.protect
+            ~finally:(fun () -> remove_tree tmp)
+            (fun () ->
+               Unix.mkdir (Filename.concat tmp "toolchain") 0o755;
+               let link name target = Unix.symlink target (Filename.concat outside name) in
+               link "to-write-root" e.granted;
+               link "to-tmp" tmp;
+               link "to-harmless" harmless;
+               (* The directory the endpoint root lies in, so the resolved
+                  root is above the jail and not the jail itself. *)
+               link "above-the-endpoint-root" (Filename.dirname (Filename.dirname e.a));
+               let set_config ~read_roots ~write_roots ~path =
+                 ignore
+                   (write e.config
+                      (config_text ~root:(Filename.dirname e.a) ~read_roots ~write_roots ~path))
+               in
+               let marker = Filename.concat e.a "ran" in
+               let clear () = try Unix.unlink marker with Unix.Unix_error _ -> () in
+               let prints_a_path error =
+                 contains outside error || contains tmp error
+                 || contains e.granted error
+               in
+               let refused label expected ~read_roots ~write_roots ~path =
+                 set_config ~read_roots ~write_roots ~path;
+                 clear ();
+                 let run = effect_a e ("echo ran > " ^ marker) in
+                 check bool (label ^ ": the payload did not run") false (Sys.file_exists marker);
+                 check bool (label ^ ": the request was refused with the box error code") true
+                   (refused_by_the_shim run);
+                 check bool (label ^ ": the refusal names the key and the entry") true
+                   (match run.shim_error with
+                    | Some error -> contains expected error
+                    | None -> false);
+                 check bool (label ^ ": the refusal prints no path") false
+                   (match run.shim_error with
+                    | Some error -> prints_a_path error
+                    | None -> false)
+               in
+               let ran label ~read_roots ~write_roots ~path =
+                 set_config ~read_roots ~write_roots ~path;
+                 clear ();
+                 let run = effect_a e "echo ran" in
+                 check bool (label ^ ": the request ran with the box on") true
+                   (sandbox_applied run && run.exit = 0);
+                 check string (label ^ ": the payload's output") "ran\n" run.out
+               in
+               refused "the program lookup through a link into the write root"
+                 "path entry 1 resolves under a write_roots entry or the shared tmp directory"
+                 ~read_roots:[ outside ] ~write_roots:[ e.granted ]
+                 ~path:[ outside ^ "/to-write-root/bin" ];
+               refused "a read root through a link into the shared tmp"
+                 "read_roots entry 1 resolves under a write_roots entry or the shared tmp \
+                  directory"
+                 ~read_roots:[ outside ^ "/to-tmp/toolchain" ] ~write_roots:[] ~path:[];
+               refused "a write root through a link to the tree above the endpoint root"
+                 "write_roots entry 1 resolves to remote_root or to a directory above it"
+                 ~read_roots:[] ~write_roots:[ outside ^ "/above-the-endpoint-root" ] ~path:[];
+               ran "the control: a write root through a link that leads nowhere forbidden"
+                 ~read_roots:[] ~write_roots:[ outside ^ "/to-harmless/toolchain" ] ~path:[];
+               ran "the control: the program lookup through a link that leads nowhere writable"
+                 ~read_roots:[ outside ] ~write_roots:[ e.granted ]
+                 ~path:[ outside ^ "/to-harmless/bin" ];
+               ran "the control: a read root through a link that leads nowhere writable"
+                 ~read_roots:[ outside ^ "/to-harmless/toolchain" ] ~write_roots:[ e.granted ]
+                 ~path:[])))
 
 (* A process of the same account whose working directory is the other
    Keeper's root, with that Keeper's token open on a descriptor. /proc/<pid>
@@ -650,6 +845,8 @@ let () =
               test_a_write_root_that_is_not_there_grants_nothing
           ; test_case "a link standing at a granted root refuses the request" `Quick
               test_a_link_standing_at_a_granted_root_refuses_the_request
+          ; test_case "a link in the middle that hides a writable place refuses the request" `Quick
+              test_a_link_in_the_middle_that_hides_a_writable_place_refuses_the_request
           ; test_case "/proc of the other Keeper's process" `Quick
               test_proc_of_the_other_keepers_process
           ; test_case "the payload cannot read its parent" `Quick

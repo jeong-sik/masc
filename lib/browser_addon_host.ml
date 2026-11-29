@@ -11,6 +11,22 @@ type t = {
   services : served list;
 }
 open Result.Syntax
+(* "Nothing is attached", followed by what the last configuration pass
+   recorded against the browser declarations that hold no installation. The
+   same call gets the same answer until a pass applies one. The pass runs on
+   the server's own schedule, so the answer says no restart is part of it. *)
+let absent ~otherwise (reading:R.browser_reading) =
+  let attached=match Lane_addon_unready.summary reading.unready with
+    | Some reason -> reason
+    | None -> otherwise in
+  match reading.unapplied with
+  | [] -> attached
+  | _::_ as unapplied -> Printf.sprintf
+      "%s. %s. The server reads declarations again on its own schedule; no restart is involved"
+      attached (String.concat ". " (List.map (fun (declaration:R.browser_unapplied) ->
+        Printf.sprintf "Add-on declaration %s is not applied: %s" declaration.unapplied_id
+          (String.concat "; " declaration.unapplied_issues)) unapplied))
+let nothing_attached="no browser Add-on is attached"
 (* Every browser service that serves now, each with its own export matched
    by instance and owner. No service at all is the only refusal here. *)
 let connect ~config ~access ~principal ~reserved =
@@ -24,9 +40,7 @@ let connect ~config ~access ~principal ~reserved =
     export.instance_id=service.instance_id && export.tool.name=Browser_addon_tool.definition.name
     && Lane_addon_tool_export.equal_owner export.owner service.owner) exports in
   match browser.services with
-  | [] -> Error (R.Unavailable (match Lane_addon_unready.summary browser.unready with
-      | Some reason -> reason
-      | None -> "no browser Add-on is attached"))
+  | [] -> Error (R.Unavailable (absent ~otherwise:nothing_attached browser))
   | _::_ ->
     let services=List.map (fun service -> {service;export=match own service with
       | [export] -> Some export
@@ -80,7 +94,7 @@ type snapshot_failure = Snapshot_unavailable of string | Snapshot_unreadable of 
 let connection_inventory ~config ~access =
   let reading=R.browser_service_reading ~config ~access in
   match reading.services,reading.unready with
-  | [],[] -> Error (Snapshot_unavailable "no browser Add-on is attached")
+  | [],[] -> Error (Snapshot_unavailable (absent ~otherwise:nothing_attached reading))
   | (_::_),_|[],(_::_) ->
     let module I=Browser_connection_inventory in
     let issues=List.map (fun (unready:Lane_addon_unready.t) ->

@@ -260,10 +260,21 @@ type browser_service = private {instance_id:string;owner:Lane_addon_tool_export.
     run under, and the source its package serves. [installation] is the existing
     configured-declaration or manual-instance identity. It selects a durable
     binding; it does not replace the current instance/export-owner authority. *)
-type browser_reading = { services : browser_service list; unready : Lane_addon_unready.t list }
+type browser_unapplied = { unapplied_id : string; unapplied_issues : string list }
+(** An enabled browser declaration that stands for no installation, and what
+    the last configuration pass recorded against it. [unapplied_issues] is
+    never empty: a declaration with nothing recorded is not listed. *)
+type browser_reading = {
+  services : browser_service list;
+  unready : Lane_addon_unready.t list;
+  unapplied : browser_unapplied list;
+}
 val browser_service_reading : config:Workspace.config -> access:Lane_addon_sources.access -> browser_reading
 (** Usable browser services and, from the same read, the visible browser
-    installations that cannot serve now. *)
+    installations that cannot serve now and the browser declarations that are
+    not applied. A caller reads a declaration here exactly when Inspect lists
+    it for that caller. The configuration pass runs on its own schedule, so
+    [unapplied] is as old as the last pass. *)
 val browser_services : config:Workspace.config -> access:Lane_addon_sources.access -> browser_service list
 (** The services of {!browser_service_reading}. *)
 val browser_export_reading : config:Workspace.config -> access:Lane_addon_sources.access -> tool_export list

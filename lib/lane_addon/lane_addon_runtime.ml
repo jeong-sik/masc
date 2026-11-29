@@ -638,6 +638,14 @@ let live_reading m access =
       | Gone -> (ready, unready)) ([], []) (entries m) in
   { ready = List.rev ready; unready = List.rev unready }
 
+(* Whether this caller reads a declaration: the operator reads every one,
+   another caller the ones whose desired visibility admits it. *)
+let reads_declaration m ~access id =
+  (match access with
+   | Lane_addon_sources.Operator_configuration -> true
+   | Keeper _ | Unauthenticated -> false)
+  || List.exists (fun (known, visibility) -> known = id && can_read access visibility) m.configuration_visibility
+
 let authorize_captured_exact_dispatch ~store ~declaration_id ~package_id ~configuration_revision =
   let not_now detail = Error (Lane_addon_exact.Not_now { detail }) in
   Eio_context.run_on_owner_domain (fun () ->
@@ -2263,20 +2271,48 @@ let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments 
           Eio.Cancel.protect retire;
           raise exn))
 
-type browser_reading = { services : browser_service list; unready : Lane_addon_unready.t list }
+(* An enabled browser declaration that stands for no installation, with what
+   the last configuration pass recorded against it. *)
+type browser_unapplied = { unapplied_id : string; unapplied_issues : string list }
+type browser_reading = {
+  services : browser_service list;
+  unready : Lane_addon_unready.t list;
+  unapplied : browser_unapplied list;
+}
 (* The browser service a running entry offers, named by its installation,
    its export owner and the sources its package serves. *)
 let browser_service_of (e : entry) connection = match e.package.worker_service with
   | Mcp_tools -> None
   | Browser_service backend -> Some {instance_id=e.instance_id;owner=connection.export_owner;
       installation=installation_for ~instance_id:e.instance_id e.configuration;backend}
-let browser_reading (reading : live_reading) =
+(* A declaration with nothing recorded against it is left out: nothing says
+   why it holds no installation. One whose installation is ready or unready is
+   in the other two lists. The caller reads a declaration here exactly when
+   Inspect lists it for that caller. *)
+let browser_unapplied m access =
+  match m.configuration_status with
+  | None -> []
+  | Some reading ->
+      reading.snapshot.declarations |> List.filter_map (fun (d : Lane_addon_config.declaration) ->
+        let installed = List.exists (fun (e : entry) ->
+          (match e.configuration with Some owner -> String.equal owner.id d.id | None -> false)
+          && (match readiness e with Ready _ | Unready _ -> true | Gone -> false)) (entries m) in
+        let recorded = List.filter_map (fun (issue : Lane_addon_config.issue) ->
+          if issue.id = Some d.id then Some issue.message else None) reading.issues in
+        if d.enabled && Option.is_some (Lane_addon_config.browser_source d) && not installed
+           && recorded <> [] && reads_declaration m ~access d.id
+        then Some { unapplied_id = d.id; unapplied_issues = recorded }
+        else None)
+let browser_reading m access =
+  let reading = live_reading m access in
   let services = reading.ready |> List.filter_map (fun ((e : entry), connection) -> browser_service_of e connection) in
   let unready = reading.unready |> List.filter (fun (unready : Lane_addon_unready.t) ->
     match unready.service with Browser_service _ -> true | Mcp_tools -> false) in
-  { services; unready }
+  { services; unready; unapplied = browser_unapplied m access }
 let browser_service_reading ~config ~access = Eio_context.run_on_owner_domain (fun () ->
-  browser_reading (current_reading ~config ~access))
+  match Hashtbl.find_opt managers (store_directory config) with
+  | None -> { services = []; unready = []; unapplied = [] }
+  | Some m -> browser_reading m access)
 let browser_services ~config ~access = (browser_service_reading ~config ~access).services
 let browser_export_reading ~config ~access = Eio_context.run_on_owner_domain (fun () ->
   browser_reading_exports (current_reading ~config ~access))
@@ -2421,7 +2457,7 @@ let named_browser_absence m (reading : browser_reading) ~installation_id =
       else "browser Add-on installation " ^ installation_id ^ " is not attached"
 let read_browser_document m ~access ~visibility ~installation_id ~route ~tab_id =
   with_tool_call_owner (fun () ->
-    let reading=browser_reading (live_reading m access) in
+    let reading=browser_reading m access in
     match document_services m reading route with
     | Error detail -> Error detail
     | Ok service ->
@@ -3222,8 +3258,7 @@ let configuration_json m ~access =
       let operator = match access with
         | Lane_addon_sources.Operator_configuration -> true
         | Keeper _ | Unauthenticated -> false in
-      let visible id = operator || List.exists (fun (known, visibility) ->
-        known = id && can_read access visibility) m.configuration_visibility in
+      let visible = reads_declaration m ~access in
       (* This read observes durable cleanup and current live owners. It never
          reconciles or nudges a retry. Read after the filesystem offload so that
          live state is captured back on its owner domain. *)

@@ -14,7 +14,10 @@ val connect : config:Workspace.config -> access:Lane_addon_sources.access ->
     Add-on discovery. Visibility and name-collision checks remain authoritative.
     Only no serving browser service at all is refused here; a service that
     advertises no browser tool still counts for its sources and refuses the
-    calls that reach it. *)
+    calls that reach it. That refusal names the browser installations that
+    cannot serve now and, for the browser declarations that are not applied,
+    what the last configuration pass recorded against each one the caller
+    reads. *)
 val call : t -> backend:Browser_lane.Backend.t -> arguments:Yojson.Safe.t ->
   (Mcp_protocol.Mcp_types.tool_result, Lane_addon_runtime.tool_call_error) result
 (** Calls the service of [backend] through the ordinary exported-tool path,
@@ -38,7 +41,8 @@ val connection_inventory : config:Workspace.config -> access:Lane_addon_sources.
   (Browser_connection_inventory.t, snapshot_failure) result
 (** Read all caller-visible ready services without selecting an export or
     issuing a browser command. Preserve worker failures and unready services
-    as inventory issues. No attached service at all is an unavailable result. *)
+    as inventory issues. No attached service at all is an unavailable result
+    with the same words as {!connect}'s refusal. *)
 val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, string) result
 (** Whether a Page action may run on [preference]. Control actions name their
     observed client, and so does open_tab on lane=live; open_tab without a

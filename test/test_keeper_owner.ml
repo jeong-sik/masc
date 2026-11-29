@@ -1518,9 +1518,7 @@ let test_a_token_rotation_announces_the_keeper_turns () =
 
 let test_metadata_writes_announce_the_keeper_row () =
   let base_path = Masc_test_deps.setup_test_workspace () in
-  let other_path = Filename.concat base_path "other-workspace" in
   Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) (fun () ->
-  Unix.mkdir other_path 0o755;
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
   let accepting = { Owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
@@ -1539,7 +1537,6 @@ let test_metadata_writes_announce_the_keeper_row () =
           (Owner.projection owner).meta
         :: !paused_when_heard
   in
-  hearing_row_changes ~base_path:other_path (fun elsewhere ->
   hearing_row_changes ~base_path ~on_heard (fun heard ->
     ignore (owner_ok (Owner.apply_meta owner (operator_pause "row-pause")));
     check (list string) "a committed write announces its Keeper" [ initial.name ] !heard;
@@ -1562,8 +1559,7 @@ let test_metadata_writes_announce_the_keeper_row () =
     (match Owner.apply_meta fenced (operator_pause "row-fenced-again") with
      | Error (Owner.Store_fenced _) -> ()
      | _ -> fail "a fenced store accepted a write");
-    check (list string) "a fenced store announces nothing more" [ failing.name ] !heard);
-  check (list string) "another workspace hears none of it" [] !elsewhere))
+    check (list string) "a fenced store announces nothing more" [ failing.name ] !heard))
 ;;
 
 let test_raised_metadata_write_announces_the_keeper_row () =

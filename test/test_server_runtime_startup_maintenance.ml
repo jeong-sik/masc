@@ -294,6 +294,7 @@ let test_unknown_typesafeai_exclusions_come_from_declarations () =
 let test_prune_settled_verifier_executions () =
   let base_path = fresh_dir "masc_verifier_execution_prune" in
   let masc_root = Common.masc_dir_from_base_path ~base_path in
+  Fs_compat.mkdir_p masc_root;
   let store =
     Masc.Lane_addon_store.create ~root:(Masc.Lane_addon_store.directory ~masc_dir:masc_root)
   in

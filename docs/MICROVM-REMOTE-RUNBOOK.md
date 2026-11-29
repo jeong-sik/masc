@@ -82,10 +82,19 @@ shim 설정(`masc-exec-shim.conf`)은 서버가 시작할 때 같은 디렉터�
 소유한, 다른 사용자에게 쓰기 권한이 없는 디렉터리와 단일 링크 설정 파일을 요구한다.
 내용은 `remote_root=/masc-work`, `path=<이미지의 PATH>`
 (`MASC_KEEPER_MICROVM_PAYLOAD_PATH`), `env_allowlist=MASC_BASE_PATH,
-MASC_CONFIG_DIR`. `scratch_root=` 는
+MASC_CONFIG_DIR`, `read_roots=<이미지의 toolchain root>`
+(`MASC_KEEPER_MICROVM_SHIM_READ_ROOTS`, `path=` 가 기본값일 때는
+`/home/opam/.opam`), `write_roots=/masc-build` 다. 두 root 는 guest 의 Effect
+상자가 work root 밖에 여는 것이다. `read_roots=` 가 없으면 shim 이 `path=` 의 opam
+경로를 거절한다. `write_roots=` 는 build volume 이 없는 backend 에서는 열 것이 없어
+요청을 막지 않는다. `scratch_root=` 는
 쓰지 않는다. shim 은 그 줄이 없으면 `/tmp` 를 쓰고, 부팅은 거기에 tmpfs 를 올린다.
 한 상수를 양쪽이 같이 읽는다.
-서버와 shim 은 따로 배포되므로 한 버전 차이는 서로 참는다. 서버는 첫 실행 전에
+서버와 shim 은 따로 배포되므로 한 버전 차이는 서로 참는다. 단, 이 줄 다섯을
+읽는 shim(`read_roots`·`write_roots` 를 아는 것)과 그 줄을 쓰는 서버는 같은 창에
+교체한다. 새 서버와 옛 shim 이면 shim 이 모르는 키 때문에, 옛 서버와 새 shim 이면
+`read_roots` 없는 `path=` 때문에 guest 요청이 전부 거절된다. 이미 떠 있는 guest 도
+같은 설정 파일을 읽으므로 서버를 멈춘 뒤 둘을 바꾸고 시작한다. 서버는 첫 실행 전에
 shim 을 `--probe` 해서 그 shim 이 말하는 프로토콜 major(v2 또는 v3)로 프레임을
 보내고, shim 은 받은 major 로 답한다. 그래서 서버만 먼저 올려도, shim 만 먼저
 바꿔도 tool_execute 는 끊기지 않는다. 다만 v2 shim 은 관측 상자를

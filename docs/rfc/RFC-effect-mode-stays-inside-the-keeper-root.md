@@ -1,7 +1,7 @@
 ---
 rfc: "effect-mode-stays-inside-the-keeper-root"
 title: "Effect 명령도 자기 Keeper root 밖을 읽지 못한다"
-status: Draft
+status: Active
 created: 2026-11-27
 updated: 2026-11-29
 author: claude
@@ -10,7 +10,7 @@ related: []
 
 # RFC effect-mode-stays-inside-the-keeper-root: Effect 명령도 자기 Keeper root 밖을 읽지 못한다
 
-- 상태: **초안**. 구현은 native stack 의 PR 로 올라가 있다(2026-11-29, 1층·2층). 방향은 운영자가 정했다(2026-11-27). #37324 의 11-05 댓글이 낸 세 길 가운데 (3) 「같은 endpoint 끼리는 믿고 닫는다」를 거절했다. 운영자 말은 「기계당 다른 계정일 수 있다고 본다」였다.
+- 상태: **구현 중**. 이 문서는 구현과 같은 stack 으로 병합된다. 2026-11-29 에 1층·2층과 3층의 bootstrap 이 native stack 의 PR 로 올라가 있다. 방향은 운영자가 정했다(2026-11-27). #37324 의 11-05 댓글이 낸 세 길 가운데 (3) 「같은 endpoint 끼리는 믿고 닫는다」를 거절했다. 운영자 말은 「기계당 다른 계정일 수 있다고 본다」였다.
 - 계기: #37324 의 남은 2층. 1층(요청 root 를 Keeper root 로 맞추기)은 #37325 로 병합됐다.
 - 코드 좌표는 `origin/main` `424198d565789` 에서 읽었다.
 - 운영 숫자는 운영 workspace 의 tool call 장부와 운영자가 만든 endpoint 설정을 2026-11-27 에 읽어 셌다. endpoint·Keeper·계정 이름은 이 문서에서 가린다.
@@ -125,7 +125,9 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 
 - 그 밖에는 허용 규칙이 없다. 이웃 Keeper root 는 읽기도 쓰기도 안 된다.
 - 호스트에 없는 내장 경로(예: `/lib64`)는 규칙을 만들지 않는다. 열 것이 없다.
-- 공유 `/tmp` 와 `write_roots` 는 그 계정의 모든 Keeper 가 쓴다. 거기 둔 프로그램을 다른 Keeper 가 바꾸면, 다음 payload 는 그것을 자기 토큰으로 돌린다. 그래서 `read_roots`·`write_roots` 의 항목이 `/tmp` 이거나 그 아래이고, `read_roots`·`path` 의 항목이 `write_roots` 항목이거나 그 아래이면 설정을 거절한다(D3). 공유 toolchain 은 둘 다 아닌 곳에 둔다.
+- 호스트에 없는 `write_roots` 항목도 규칙을 만들지 않고 요청은 돈다. 쓰기 root 는 접근을 더하기만 하므로, 없으면 더해지는 것이 없을 뿐이다. guest 의 build volume 은 backend 에 따라 있다(D6). 호스트에 없는 `read_roots` 항목은 요청을 거절한다. `path=` 가 그 아래의 toolchain 을 가리킬 수 있고, 거절이 몇 번째 항목인지 말한다.
+- 공유 `/tmp` 와 `write_roots` 는 그 계정의 모든 Keeper 가 쓴다. 거기 둔 프로그램을 다른 Keeper 가 바꾸면, 다음 payload 는 그것을 자기 토큰으로 돌린다. 그래서 `read_roots`·`write_roots` 의 항목이 `/tmp` 이거나 그 아래이고, `read_roots`·`path` 의 항목이 `write_roots` 항목이거나 그 아래이면 설정을 거절한다(D3). `write_roots` 항목이 시스템 읽기 root 아래에 있어도 `path` 는 그 아래를 가리킬 수 없다. 공유 toolchain 은 둘 다 아닌 곳에 둔다.
+- `env_file` 은 모든 payload 에게 주어진다. payload 가 쓸 수 있는 곳(`/tmp`, `write_roots` 항목 아래)에 있으면 다음 payload 에게 다른 환경을 줄 수 있어서 거절한다.
 - `/proc` 을 열어도 이웃 프로세스의 민감한 `/proc` 파일은 커널이 막는다. Landlock 은 도메인 밖 프로세스에 ptrace 계열 접근을 막는다(kernel 문서 「Ptrace restrictions」).
 - 운영 컨테이너 둘은 `read_roots=/home/opam/.opam` 을 적는다. 컨테이너 B 는 `write_roots=/masc-shared/<team>` 을 적는다.
 
@@ -136,7 +138,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 - 내장 경로도 같은 검사를 받는다. 예를 들어 `remote_root` 가 `/opt` 아래면 설정을 거절한다. 이 검사는 글자를 본다. 링크를 지나 시스템 읽기 root 아래로 풀리는 요청 root 는 요청 때 거절한다(§5). 설정의 `read_roots`·`write_roots` 항목과 요청 root 는 링크여서는 안 된다. shim 이 그 경로를 따라가지 않고 거절한다. 시스템 읽기 root 는 링크를 따라간다(merged-/usr).
 - 설정의 경로 값에 NUL 바이트가 있으면 거절한다. 커널은 NUL 에서 경로를 끝내므로, 글자로는 다른 경로가 커널에는 허용 목록 안의 경로가 될 수 있다.
 - `path=` 의 항목이 시스템 읽기 root 나 `read_roots` 항목 아래가 아니면 거절한다. 실행 때 `EACCES` 로 알기 전에 설정을 읽을 때 안다. `write_roots` 는 프로그램을 허용하지 않는다(D2).
-- `read_roots`·`write_roots` 의 항목이 `/tmp` 이거나 그 아래면 거절한다. `read_roots` 의 항목이 `write_roots` 항목이거나 그 아래면 거절한다(D2). 글자를 접어(`.`·`..`) 본다.
+- `read_roots`·`write_roots` 의 항목이 `/tmp` 이거나 그 아래면 거절한다. `read_roots` 의 항목이 `write_roots` 항목이거나 그 아래면 거절한다. `path` 의 항목이 `write_roots` 항목이거나 그 아래면 거절한다. `env_file` 이 `/tmp` 나 `write_roots` 항목 아래면 거절한다(D2). 글자를 접어(`.`·`..`) 본다.
 - 컨테이너 B 의 이웃 root 사용 5건은 이 규칙 때문에 설정으로 풀 수 없다. 공유할 것은 Keeper root, `/tmp`, `write_roots` 밖에 둔다.
 
 ### D4. Effect 의 `HOME` 은 자기 Keeper root 다
@@ -163,8 +165,10 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 
 - shim 은 요청의 mode 와 커널의 답으로만 정한다. Effect 는 어디서 돌든 상자 안이다.
 - microVM guest 는 이웃이 없어도 같은 규칙을 탄다. 규칙이 둘이면 둘째 규칙이 어느 날 remote_ssh 로 샌다.
-- guest shim 설정은 masc 가 쓴다(`lib/keeper/keeper_sandbox_microvm_shim.ml` `shim_config_content`). 그 설정에 build volume `/masc-build` 을 `write_roots` 로, 이미지의 opam 디렉터리 `/home/opam/.opam` 을 `read_roots` 로 적는다. Keeper 의 `_build` 는 build volume 으로 가는 링크다(`keeper_microvm_build_plan.build_link_target`). 쓰기 권한이 없으면 boxed 빌드가 첫 쓰기에서 실패한다. `path=` 는 그 opam 디렉터리 아래를 가리킨다. 그래서 `read_roots` 없이는 shim 이 설정을 거절하고 guest 의 모든 요청이 `remote_ssh_shim_config_error` 로 끝난다(2026-11-29 실측, keeper 이미지·Linux 6.18.35). 다른 이미지가 다른 `MASC_KEEPER_MICROVM_PAYLOAD_PATH` 를 정하면 `image_opam_root` 도 그 toolchain 을 덮어야 한다.
-- guest 의 shim 은 server 와 같은 source 여야 한다(`keeper_microvm_shim_readiness.verify`). 그래서 host 가 쓰는 키를 읽지 못하는 옛 shim 이 그 설정을 읽는 일은 없다.
+- guest shim 설정은 masc 가 쓴다(`lib/keeper/keeper_sandbox_microvm_shim.ml` `shim_config_content`). 그 설정에 build volume `/masc-build` 을 `write_roots` 로, 이미지의 toolchain root 를 `read_roots` 로 적는다.
+  - `write_roots=/masc-build`: Apple guest 에서 Keeper 의 `_build` 는 build volume 으로 가는 링크다(`keeper_microvm_build_plan.build_link_target`). 쓰기 권한이 없으면 boxed 빌드가 첫 쓰기에서 실패한다. Nerdctl_kata·Microsandbox guest 는 build volume 을 마운트하지 않는다(`keeper_turn_sandbox_runtime_work_volume.ml` `microvm_build_volume`). 거기에는 `/masc-build` 이 없고 항목은 규칙을 만들지 않는다(D2).
+  - `read_roots`: `MASC_KEEPER_MICROVM_SHIM_READ_ROOTS`(`:` 로 구분). `path=` 가 기본값이면 기본 root `/home/opam/.opam` 이다. 둘은 keeper 이미지에서 같이 쟀다(`env_config_sandbox.ml` `guest_read_roots`). `path=` 의 항목은 시스템 읽기 root 나 이 root 아래여야 한다. 그래서 `read_roots` 없이 기본 `path=` 를 쓰면 shim 이 설정을 거절하고 guest 의 모든 요청이 `remote_ssh_shim_config_error` 로 끝난다(2026-11-29 실측, keeper 이미지·Linux 6.18.35). toolchain 이 다른 곳에 있는 이미지는 `path=` 와 이 root 를 같이 정한다. toolchain 이 시스템 읽기 root 아래에만 있는 이미지는 `path=` 만 정한다.
+  - 떠 있는 guest 도 같은 파일을 요청마다 읽는다. 이 줄을 쓰는 서버와 이 줄을 읽는 shim 은 같은 창에 교체한다(§6).
 - Docker 는 지금처럼 Effect 를 거절한다.
 
 ### 헌법과의 관계
@@ -216,23 +220,23 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 
 ## 6. 층
 
-- 한 native stack 에 쌓는다. 맨 아래 층만 `main` 을 base 로 삼는다. 한 층이 20k token 출력을 넘으면 더 나눈다.
-- 층(한 native stack 에 쌓는다. 맨 아래 층만 `main` 을 base 로 삼는다. 한 층이 20k token 출력을 넘으면 더 나눈다):
+- 층: 한 native stack 에 쌓는다. 맨 아래 층만 `main` 을 base 로 삼는다. 한 층이 20k token 출력을 넘으면 더 나눈다.
   1. shim 설정이 `read_roots=`·`write_roots=` 를 읽고 D3 의 겹침을 거절한다. 아무도 이 키를 쓰지 않으므로 동작은 그대로다. `lib/exec_shim/exec_shim.ml` 의 `config`·`render_config`, `test/test_exec_shim.ml`.
-  2. shim 의 Effect 상자. `observe_stub.c` 에 허용 목록 ruleset, `plan_for_mode` 의 Effect 갈래, `effect_box_unsupported`, probe 의 `effect_box`, D4 의 `HOME`·`TMPDIR`, D3 의 `path=` 검사. Linux 전용 시험(§9). Effect 만 상자에 넣고 Observe 길을 열어 두면 이웃 토큰을 읽는 길이 옮겨 갈 뿐이므로, 같은 층에 서버의 Observe 경로(§5)와 shim 부모의 dumpable 끄기가 들어간다. microVM guest 설정의 두 키(D6)도 이 층이다. 이 층의 `path=` 검사가 키 없는 guest 설정을 거절하므로 떼면 guest 의 모든 요청이 `remote_ssh_shim_config_error` 로 끝난다(2026-11-29 실측, keeper 이미지).
-  3. 서버. probe 에 `effect_box` 가 없으면 Effect 를 거절한다(`runner_for_root`, interactive `prepare`, endpoint 점검 문구). bootstrap 이 Keeper 마다 git 설정을 심는다(아래). 영수증에 상자를 적는 멤버(§7-5).
+  2. shim 의 Effect 상자. `observe_stub.c` 에 허용 목록 ruleset, `plan_for_mode` 의 Effect 갈래, `effect_box_unsupported`, probe 의 `effect_box`, D4 의 `HOME`·`TMPDIR`, D3 의 `path=` 검사. Linux 전용 시험(§9). Effect 만 상자에 넣고 Observe 길을 열어 두면 이웃 토큰을 읽는 길이 옮겨 갈 뿐이므로, 같은 층에 서버의 Observe 경로(§5)와 shim 부모의 dumpable 끄기가 들어간다. microVM guest 설정의 두 root(D6)도 이 층이다. 이 층의 `path=` 검사가 `read_roots` 없는 guest 설정을 거절하므로 떼면 guest 의 모든 요청이 `remote_ssh_shim_config_error` 로 끝난다(2026-11-29 실측, keeper 이미지).
+  3. 서버. 셋이다. (a) bootstrap 이 Keeper 마다 git 설정을 심는다(D4). (b) probe 에 `effect_box` 가 없으면 Effect 를 거절한다(`runner_for_root`, interactive `prepare`, endpoint 점검 문구). (c) 영수증에 상자를 적는 멤버(§7-5).
   4. 문서(§10).
 - 배포 전 준비(운영자):
   - 각 endpoint 에서 새 2층 shim 을 임시 경로에 띄워 그 probe `capabilities` 를 읽는다. `effect_box` 가 있으면 Landlock ABI 3 이상이고, `observe` 가 있으면 배포된 shim 도 관측 상자를 광고한다(§1.2). 교체 전의 배포된 shim 은 `effect_box` 를 광고하지 않으므로 그 probe 를 읽으면 항상 없음이다.
   - 운영 root 에서 2층 shim 으로 두 가지를 잰다. 자기 root 에 쓰기가 되는지, 이웃 root 읽기가 거절되는지. `effect_box` 광고는 ABI 번호만 보고 filesystem 은 보지 않는다. Docker Desktop 의 virtiofs bind mount 에서는 자기 root 규칙이 접근을 허용하지 않았다. 거기서는 영수증이 `sandbox_applied` 인데 Effect 명령이 자기 root 에서 `EACCES` 로 실패한다(2026-11-29 실측).
   - 컨테이너 B 에서 이웃 root 를 쓰던 toolchain 과 데이터를 Keeper root, `/tmp`, `write_roots` 밖으로 옮긴다(D2).
-  - **Keeper 마다 git 설정을 심는다.** D4 로 Effect 의 `HOME` 이 Keeper root 로 바뀌면 계정의 `~/.gitconfig`(credential helper)·`~/.npmrc`·`~/.netrc`·`~/.ssh` 를 더 읽지 못한다. OpenSSH lane 은 `GIT_CONFIG_GLOBAL` 을 넣지 않고 author 이름만 넣는다. 심지 않으면 사설 저장소의 `git fetch`·`git push` 가 helper 없이 실패한다. 3층 bootstrap 이 이 일을 하게 한다.
-- 배포 순서:
-  1. **서버(2층의 Observe 경로)가 새 shim 보다 먼저, 또는 같은 창에 간다.** 반대면 새 shim 이 `observe` 를 광고하는 동안 공유 계정의 관측 명령이 judge 없이 Observe 상자로 간다.
-  2. OpenSSH endpoint 마다 shim 설정에 D2 의 `read_roots=`·`write_roots=` 를 넣고 같은 창에 2층 shim 으로 교체한다. 옛 shim 이 키를 읽으면 모르는 키라 모든 요청을 거절하고, 새 shim 이 키 없는 설정을 읽으면 `path=` 의 opam 경로가 거절된다.
-  3. 그 뒤 3층 서버. 먼저 가면 옛 shim 의 endpoint 에서 Effect 가 모두 거절된다.
+  - **이미 있는 Keeper 마다 git 설정을 Keeper root 에 심는다.** D4 로 Effect 의 `HOME` 이 Keeper root 로 바뀌면 계정의 `~/.gitconfig`(credential helper)·`~/.npmrc`·`~/.netrc`·`~/.ssh` 를 더 읽지 못한다. OpenSSH lane 은 `GIT_CONFIG_GLOBAL` 을 넣지 않고 author 이름만 넣는다. 심지 않으면 사설 저장소의 `git fetch`·`git push` 가 helper 없이 실패한다. 3층의 bootstrap 이 로그인 뒤 이 일을 하므로, 토큰을 넘겨 다시 돌리면 된다.
+- 배포 순서: 서버는 바이너리 하나라 아래는 한 창에서 일어난다.
+  1. 서버를 멈춘다. 떠 있는 microVM guest 도 host 의 shim 파일과 설정 파일을 요청마다 읽는다(D6).
+  2. 서버와 shim 을 같은 창에 교체한다. OpenSSH endpoint 마다 shim 설정에 D2 의 `read_roots=`·`write_roots=` 를 넣는다. 옛 shim 이 키를 읽으면 모르는 키라 모든 요청을 거절하고, 새 shim 이 키 없는 설정을 읽으면 `path=` 의 opam 경로가 거절된다. Observe 경로를 고친 서버가 새 shim 보다 먼저 가야 한다. 반대면 새 shim 이 `observe` 를 광고하는 동안 공유 계정의 관측 명령이 judge 없이 Observe 상자로 간다.
+  3. 서버를 시작한다.
+  4. OpenSSH endpoint 마다 bootstrap 을 각 Keeper 의 토큰과 함께 다시 돌린다. bootstrap 은 endpoint 의 기존 설정을 읽으므로 `read_roots` 가 없으면 거기서 멈춘다. 2에서 넣었다.
   - 1층 shim 은 따로 갈 것이 없다. stack 이 한 번에 병합되고 2층 shim 이 그 설정 검사를 품는다.
-  - microVM 은 순서가 없다. host 가 guest 설정을 쓰고, guest 의 shim 은 host 와 같은 source 여야 한다(`keeper_microvm_shim_readiness.verify`).
+  - 3층의 (b)가 들어가도 같은 규칙이다. 서버가 shim 보다 먼저 가면 그 사이에 옛 shim 의 endpoint 에서 Effect 가 모두 거절된다.
 
 ## 7. 열린 질문
 

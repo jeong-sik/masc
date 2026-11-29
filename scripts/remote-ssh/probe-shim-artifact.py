@@ -59,7 +59,11 @@ def main():
     file_description = subprocess.check_output(["file", str(shim)], text=True).strip()
     if "statically linked" not in file_description:
         raise SystemExit("candidate shim is not statically linked")
-    with tempfile.TemporaryDirectory(prefix="masc-shim-artifact-") as directory:
+    # The tree goes under the account's home when there is one, not /tmp: the
+    # candidate's Effect box opens /tmp to every payload, so its shim refuses
+    # a config that keeps an env file there, and this probe writes one.
+    scratch_parent = os.environ.get("HOME") or os.getcwd()
+    with tempfile.TemporaryDirectory(prefix="masc-shim-artifact-", dir=scratch_parent) as directory:
         root = Path(directory)
         workspace = root / "workspace with spaces"
         workspace.mkdir()

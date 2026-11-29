@@ -140,13 +140,6 @@ val commit_turn
   -> unit
   -> (canonical_turn, store_error) result
 
-(** Return the latest committed canonical turn for [keeper_id], or [Ok None]
-    when no turns have been committed yet. *)
-val latest_turn
-  :  keepers_dir:string
-  -> keeper_id:string
-  -> (canonical_turn option, store_error) result
-
 (** List all canonical turns for [keeper_id] in monotonic commit sequence order. *)
 val list_turns
   :  keepers_dir:string

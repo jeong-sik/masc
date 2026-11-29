@@ -949,28 +949,6 @@ let step_all_turns db operation stmt =
   loop []
 ;;
 
-let latest_turn ~keepers_dir ~keeper_id =
-  with_db ~create:false ~keepers_dir ~keeper_id (fun db ->
-    with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
-      let* ready = table_exists db "canonical_turns" in
-      if not ready
-      then Ok None
-      else
-        with_stmt
-          db
-          "select_latest_turn"
-          ("SELECT " ^ select_columns ^ " FROM canonical_turns ORDER BY seq DESC LIMIT 1")
-          (fun stmt ->
-             let rc = Sqlite3.step stmt in
-             if rc = Sqlite3.Rc.ROW
-             then (
-               let* turn = decode_row stmt in
-               Ok (Some turn))
-             else if rc = Sqlite3.Rc.DONE
-             then Ok None
-             else Error (sqlite_err db "select_latest_turn" rc))))
-;;
-
 let list_turns ~keepers_dir ~keeper_id =
   let* res =
     with_db ~create:false ~keepers_dir ~keeper_id (fun db ->

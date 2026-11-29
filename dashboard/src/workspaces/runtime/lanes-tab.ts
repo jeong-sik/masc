@@ -172,14 +172,11 @@ export interface RoutingTargetCandidate {
  * spelling wins over a runtime id (`Runtime.resolve_assignment_in`), and the
  * default route takes a lane too. The document also lists, as lanes not
  * declared, the bare runtime ids that assignments resolve through: one of
- * those is offered as the runtime it is. Probe providers come last. They
- * report the same runtimes out of a 30-second cache, so one of them can name
- * a runtime deleted since.
+ * those is offered as the runtime it is.
  */
 export function routingTargetCandidates(
-  runtimes: readonly { readonly id?: string | null }[] | undefined,
+  runtimeIds: readonly string[],
   lanes: readonly { readonly id: string; readonly declared: boolean }[] | undefined,
-  probeRuntimeIds: readonly (string | null | undefined)[] = [],
 ): readonly RoutingTargetCandidate[] {
   const seen = new Set<string>()
   const candidates: RoutingTargetCandidate[] = []
@@ -189,8 +186,7 @@ export function routingTargetCandidates(
     candidates.push({ id, kind })
   }
   for (const lane of lanes ?? []) if (lane.declared) add(lane.id, 'lane')
-  for (const rt of runtimes ?? []) if (rt.id) add(rt.id, 'runtime')
-  for (const id of probeRuntimeIds) if (id) add(id, 'runtime')
+  for (const id of runtimeIds) add(id, 'runtime')
   return candidates
 }
 
@@ -718,23 +714,17 @@ export function LanesTab(props: WorkspaceViewProps) {
   }, [rawConfig, resolvedData])
 
   const availableRuntimeIds = useMemo<readonly string[]>(() => {
-    const ids = new Set<string>()
-    for (const rt of resolvedData?.runtimes ?? []) {
-      if (rt.id) ids.add(rt.id)
-    }
-    for (const p of probeData?.probe?.providers ?? []) {
-      if (p.runtime_id) ids.add(p.runtime_id)
-    }
-    return [...ids]
+    // Probe rows provide a fallback while the resolved configuration is
+    // unavailable. A cached probe can still contain a deleted runtime.
+    const ids = resolvedData
+      ? (resolvedData.runtimes ?? []).map((runtime) => runtime.id)
+      : (probeData?.probe?.providers ?? []).map((provider) => provider.runtime_id)
+    return [...new Set(ids.filter(Boolean))]
   }, [resolvedData, probeData])
 
-  const probeRuntimeIds = useMemo(
-    () => probeData?.probe?.providers?.map((p) => p.runtime_id) ?? [],
-    [probeData],
-  )
   const routingTargets = useMemo(
-    () => routingTargetCandidates(resolvedData?.runtimes, resolvedData?.lanes, probeRuntimeIds),
-    [resolvedData, probeRuntimeIds],
+    () => routingTargetCandidates(availableRuntimeIds, resolvedData?.lanes),
+    [availableRuntimeIds, resolvedData?.lanes],
   )
 
   const previewProposedLaneToml = async (nextToml: string, label: string) => {
@@ -1121,6 +1111,11 @@ export function LanesTab(props: WorkspaceViewProps) {
     `
   }
 
+  const renderRoutingTargetBadge = (id: string, testId: string) =>
+    routingTargets.some((target) => target.id === id && target.kind === 'lane')
+      ? null
+      : renderRuntimeBadge(id, testId)
+
   return html`
     <div class="ov" data-testid="runtime-lanes-tab">
       <header class="ov-head">
@@ -1277,7 +1272,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   <form class="wka-card" onSubmit=${handleSaveDefaultRoute} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>기본 라우트 설정 (/runtime/config/routing)</h3>
-                      ${renderRuntimeBadge(defaultRouteInput.trim(), 'default-route-liveness-badge')}
+                      ${renderRoutingTargetBadge(defaultRouteInput.trim(), 'default-route-liveness-badge')}
                     </div>
                     <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
                       <input
@@ -1296,7 +1291,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   <form class="wka-card" onSubmit=${handleSaveAssignment} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>Keeper 런타임 할당 (/runtime/config/assignment)</h3>
-                      ${renderRuntimeBadge(assignRuntime.trim(), 'assign-runtime-liveness-badge')}
+                      ${renderRoutingTargetBadge(assignRuntime.trim(), 'assign-runtime-liveness-badge')}
                     </div>
                     <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <input

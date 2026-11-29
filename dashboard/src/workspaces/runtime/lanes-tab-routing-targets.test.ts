@@ -44,12 +44,11 @@ describe('routingTargetCandidates', () => {
   it('names declared lanes and runtimes, a lane before a runtime of the same id, each once', () => {
     expect(
       routingTargetCandidates(
-        [{ id: 'openai.gpt-4o' }, { id: 'team' }, { id: undefined }],
+        ['openai.gpt-4o', 'team', 'anthropic.sonnet', 'openai.gpt-4o', ''],
         [
           { id: 'team', declared: true },
           { id: 'coding', declared: true },
         ],
-        ['anthropic.sonnet', 'openai.gpt-4o', undefined],
       ),
     ).toEqual([
       { id: 'team', kind: 'lane' },
@@ -64,12 +63,11 @@ describe('routingTargetCandidates', () => {
     // table declares; the document lists it among the lanes, not declared.
     expect(
       routingTargetCandidates(
-        [{ id: 'openai.gpt-4o' }, { id: 'anthropic.sonnet' }],
+        ['openai.gpt-4o', 'anthropic.sonnet'],
         [
           { id: 'coding', declared: true },
           { id: 'anthropic.sonnet', declared: false },
         ],
-        [],
       ),
     ).toEqual([
       { id: 'coding', kind: 'lane' },
@@ -79,7 +77,7 @@ describe('routingTargetCandidates', () => {
   })
 
   it('is empty before anything resolved', () => {
-    expect(routingTargetCandidates(undefined, undefined)).toEqual([])
+    expect(routingTargetCandidates([], undefined)).toEqual([])
   })
 })
 
@@ -96,7 +94,7 @@ describe('LanesTab routing target candidates', () => {
     }
     bumpSessionEpoch()
 
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), window.location.origin)
       const json = (body: unknown) =>
         new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
@@ -105,7 +103,11 @@ describe('LanesTab routing target candidates', () => {
           config_path: '/cfg/runtime.toml',
           default_route: 'coding',
           default_runtime: runtime('openai.gpt-4o', true),
-          runtimes: [runtime('openai.gpt-4o', true), runtime('anthropic.sonnet', false)],
+          runtimes: [
+            runtime('openai.gpt-4o', true),
+            runtime('anthropic.sonnet', false),
+            { ...runtime('openai.gpt-4o', false), id: 'coding', credential_refused_at: 123 },
+          ],
           lanes: [
             { id: 'coding', declared: true, runtime_ids: ['anthropic.sonnet', 'openai.gpt-4o'] },
             // A Keeper assigned to the bare runtime id anthropic.sonnet.
@@ -128,11 +130,35 @@ describe('LanesTab routing target candidates', () => {
           cache_hit: false,
           refresh_state: 'fresh',
           probe: {
+            source: 'runtime.toml',
             status: 'ok',
             probe_ok: true,
             checked_at: '2026-11-29T00:00:00Z',
-            summary: { runtimes: 2, probed: 2, reachable: 2, failed: 0, skipped: 0, default_runtime_id: 'openai.gpt-4o' },
-            providers: [],
+            summary: { runtimes: 1, probed: 1, reachable: 1, failed: 0, skipped: 0, default_runtime_id: 'openai.retired' },
+            providers: [{
+              runtime_id: 'openai.retired',
+              provider_id: 'openai',
+              provider_display_name: 'OpenAI',
+              model_id: 'retired',
+              model_api_name: 'retired',
+              protocol: 'openai',
+              runtime_kind: 'http',
+              transport: 'http',
+              auth_kind: 'bearer',
+              credential_required: true,
+              auth_present: true,
+              status: 'reachable',
+              reachable: true,
+              http_status: 200,
+              latency_ms: 50,
+              model_count: null,
+              content_type: null,
+              downloaded_bytes: null,
+              endpoint_url: null,
+              probe_url: null,
+              error: null,
+              checked_at: '2026-11-29T00:00:00Z',
+            }],
             errors: [],
             observations: [],
             limitations: [],
@@ -147,7 +173,8 @@ describe('LanesTab routing target candidates', () => {
         })
       }
       return json({})
-    }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
 
     const view = render(html`
       <${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
@@ -162,7 +189,8 @@ describe('LanesTab routing target candidates', () => {
     const defaultRoute = view.getByLabelText('기본 라우트 ID') as HTMLInputElement
     // The inputs are drawn before the resolved and probe answers arrive.
     await waitFor(() => {
-      expect(optionValuesOf(container, defaultRoute).length).toBeGreaterThan(0)
+      expect(resourceCache.observe('runtime:probe').value.kind).toBe('value')
+      expect(optionValuesOf(container, defaultRoute)).toContain('coding')
     })
     expect(optionValuesOf(container, defaultRoute)).toEqual(['coding', 'openai.gpt-4o', 'anthropic.sonnet'])
     // The declared lane says so; the bare runtime id an assignment resolves
@@ -178,6 +206,10 @@ describe('LanesTab routing target candidates', () => {
 
     const media = view.getByLabelText('Vision Reader 오버라이드') as HTMLInputElement
     expect(media.getAttribute('list')).not.toBe(defaultRoute.getAttribute('list'))
-    expect(optionValuesOf(container, media)).toEqual(['openai.gpt-4o', 'anthropic.sonnet'])
+    expect(optionValuesOf(container, media)).toEqual(['openai.gpt-4o', 'anthropic.sonnet', 'coding'])
+    expect(optionLabelsOf(container, media)).toContain('coding (인증 거부)')
+    expect(view.queryByTestId('default-route-liveness-badge')).toBeNull()
+    fireEvent.input(assignment, { target: { value: 'coding' } })
+    expect(view.queryByTestId('assign-runtime-liveness-badge')).toBeNull()
   })
 })

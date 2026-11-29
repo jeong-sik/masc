@@ -252,10 +252,9 @@ let of_event (event : Sse.external_event) =
 ;;
 
 let subscribe ~sw ~base_path ?observer_instance_id notify =
-  let runtime_authority = Sse.runtime_authority_exn ~base_path in
   let canonical_masc_root =
     Fs_compat.realpath_lenient (Common.masc_dir_from_base_path ~base_path) in
-  let unsubscribe = Sse.subscribe_publication_inputs ~runtime_authority
+  let unsubscribe = Sse.subscribe_publication_inputs
       ?observer_instance_id (fun event -> Option.iter notify (of_event event)) in
   let unsubscribe_transport = Transport_metrics.subscribe_source_changed
       (fun () -> notify Transport_state) in

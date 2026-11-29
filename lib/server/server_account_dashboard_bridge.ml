@@ -366,7 +366,7 @@ let resync_gap_frame ~last_event_id ~missed_through =
        ])
 ;;
 
-let handle_observer_events ~sw ~clock ~login ~base_path ~engine_state request reqd =
+let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
   with_authorized
     ~forbid_query_token:true
     ~login
@@ -383,7 +383,6 @@ let handle_observer_events ~sw ~clock ~login ~base_path ~engine_state request re
                 Login_routes.Bad_request_400
                 (Server_mcp_transport_http_headers.last_event_id_error_to_string err))
          | Ok last_event_id_opt ->
-           let runtime_authority = Sse.runtime_authority_exn ~base_path in
            let observer_instance_id =
              Server_observer_scope.instance_id (Mcp_server.workspace_scope state)
            in
@@ -432,7 +431,6 @@ let handle_observer_events ~sw ~clock ~login ~base_path ~engine_state request re
               by [seen_replay_ids]. *)
            let unsubscribe =
              Sse.subscribe_publication_inputs
-               ~runtime_authority
                ~observer_instance_id
                (Server_sse_pump.Queue.push queue)
            in
@@ -441,7 +439,6 @@ let handle_observer_events ~sw ~clock ~login ~base_path ~engine_state request re
                (fun last_event_id ->
                  let replay =
                    Sse.replay_after_for_session
-                     ~runtime_authority
                      ~observer_instance_id
                      ~session_id:("ma-observer-" ^ string_of_int (Sse.fresh_client_id ()))
                      ~kind:Sse.Observer
@@ -1298,13 +1295,13 @@ let handle_schedule_prune ~login ~engine_state req reqd =
           reqd))
 ;;
 
-let add_routes ~sw ~clock ~login ~base_path ~engine_state router =
+let add_routes ~sw ~clock ~login ~engine_state router =
   router
   (* Cookie-authenticated Observer SSE *)
   |> Server_route.get
        dashboard_access
        observer_events_path
-       (handle_observer_events ~sw ~clock ~login ~base_path ~engine_state)
+       (handle_observer_events ~sw ~clock ~login ~engine_state)
   (* Workspace Read routes (Admin + Worker; Keeper-scoped routes check ownership) *)
   |> Server_route.get dashboard_access "/api/v1/dashboard/shell" (handle_shell ~login ~engine_state)
   |> Server_route.get

@@ -36,7 +36,7 @@
       Requires a live engine state (returns 503 [{"error":"engine_starting"}]
       while [engine_state ()] is [None]) so every subscription binds the
       admitted workspace's [observer_instance_id] and never opens a stream that
-      silently misses [Scoped_runtime_observers] events. Every replayed and
+      silently misses [Instance_observers] events. Every replayed and
       live frame passes through {!project_observer_event} against a fresh
       trusted {!Authz_zone.read} snapshot so private Keeper chat/turn streams
       never leak to non-owners, raw [notifications/board] payloads (which carry
@@ -145,7 +145,6 @@ val add_routes
   :  sw:Eio.Switch.t
   -> clock:float Eio.Time.clock_ty Eio.Resource.t
   -> login:Login_routes.t
-  -> base_path:string
   -> engine_state:(unit -> Mcp_server.server_state option)
   -> Http_server_eio.Router.t
   -> Http_server_eio.Router.t

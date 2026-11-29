@@ -2397,7 +2397,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
           ~sw
           ~clock:(Eio.Stdenv.clock t.env)
           ~login:t.routes
-          ~base_path:t.base
           ~engine_state:(fun () -> None)
           t.router
       in
@@ -3044,7 +3043,6 @@ let dashboard_bridge_live_engine_regressions () =
           ~sw
           ~clock:(Eio.Stdenv.clock t.env)
           ~login:t.routes
-          ~base_path:t.base
           ~engine_state:(fun () -> Some state)
           t.router
       in

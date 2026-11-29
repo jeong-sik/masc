@@ -137,7 +137,6 @@ let handle_ag_ui_events ~deps request reqd =
                                 (* No AG-UI client reads a replay gap yet, so
                                    only the deliveries are sent. *)
                                 (Sse.replay_after_for_session
-                                   ~runtime_authority:(Sse.runtime_authority_exn ~base_path)
                                    ~client_id ~session_id ~kind:Sse.Observer last_id).Sse.deliveries
                               | None -> []
                             in

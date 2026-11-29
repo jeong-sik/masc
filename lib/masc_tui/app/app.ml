@@ -1767,7 +1767,10 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     in
                     let probe_obs = Probe.current_observation () in
                     let theme = Theme.of_preset !model.theme_preset in
-                    let desired_document =
+                    let {
+                          Document_graphics.placements = desired_document;
+                          unavailable = document_unavailable;
+                        } =
                       Document_graphics.prepare document_graphics ~sw:work_sw ~now:now_after
                         ~base_path:cli.base_path
                         ~endpoint:(Cmd_executor.current_endpoint executor)
@@ -1781,6 +1784,12 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                       (Document_graphics.mask_fallback ~bg_rgb:theme.surface_0 grid
                          ~style:(Typography.primary ~bg:(Color.of_rgb theme.surface_0) theme))
                       desired_document;
+                    List.iter
+                      (Document_graphics.paint_unavailable grid
+                         ~style:
+                           (Typography.status ~bg:(Color.of_rgb theme.surface_0) theme
+                              Theme.Status_attention))
+                      document_unavailable;
                     let {
                           Document_graphics.escape_bytes = document_pre;
                           invalidate_screen = document_invalidate;

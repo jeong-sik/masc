@@ -11,6 +11,21 @@
 type t
 type placement
 
+type unavailable = {
+  rect : Masc_tui_core.Rect.t;
+  reason : string;
+      (** Why the image is not drawn, as its source answered: for a Pele
+          diagram, the helper's diagnostic, which names the install script
+          when the helper is missing or too old. *)
+}
+(** An image in view that will not be drawn. A Mermaid text diagram is left
+    as drawn and has none. *)
+
+type prepared = {
+  placements : placement list;
+  unavailable : unavailable list;
+}
+
 val create : unit -> t
 val next_retry_deadline : t -> Masc_tui_core.Clock.Mono.t option
 val take_dirty : t -> now:Masc_tui_core.Clock.Mono.t -> bool
@@ -29,7 +44,16 @@ val prepare :
   probe:Masc_tui_term.Probe.observation ->
   theme:Masc_tui_core.Theme.t ->
   Masc_tui_term.Cell_grid.t ->
-  placement list
+  prepared
+
+val paint_unavailable :
+  Masc_tui_term.Cell_grid.t ->
+  style:Masc_tui_term.Style.t ->
+  unavailable ->
+  unit
+(** Write the reason on the last rows of the image's space, wrapped to its
+    width. The first row is never covered, so a chart keeps its first source
+    line in view. A reason longer than the remaining rows keeps its start. *)
 
 val mask_fallback :
   ?bg_rgb:int ->

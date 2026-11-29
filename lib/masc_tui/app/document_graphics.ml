@@ -57,7 +57,7 @@ type preview_result =
   | Preview_ready of raster
   | Budget_limited
   | Retry_at of Clock.Mono.t
-  | Unavailable
+  | Unavailable of string
 
 type placement = {
   image_id : int;
@@ -65,6 +65,23 @@ type placement = {
   raster : raster;
   rect : Rect.t;
   cells : int * int;
+}
+
+(* The text the Markdown renderer left under an image: Mermaid's text diagram,
+   or a stand-in (the source of a chart, the rows held for an image). A failed
+   image says why over a stand-in and leaves a text diagram as drawn. *)
+type text_under =
+  | Text_diagram
+  | Stand_in
+
+type unavailable = {
+  rect : Rect.t;
+  reason : string;
+}
+
+type prepared = {
+  placements : placement list;
+  unavailable : unavailable list;
 }
 
 type cached_preview = {
@@ -157,6 +174,26 @@ let within_document_pixel_budget (w, h) =
   w > 0 && h > 0 && w <= 4096 && h <= 4096
   && w * h <= Graphics.document_png_pixel_budget
 
+(* What a Pele answer gives the preview: the PNG as the mode draws it, or the
+   reason it is not drawn. A helper too old for the protocol answers with the
+   install hint, so the hint is the reason. *)
+let pele_preview ~mode ~pixel_width ~pixel_height = function
+  | Error reason -> Unavailable reason
+  | Ok png -> (
+      match mode with
+      | Mode_halfblock -> (
+          match Png_decode.decode_rgba ~max_pixels:halfblock_max_pixels png with
+          | Ok rgba ->
+              Preview_ready (Halfblock_raster { rgba; raw_bytes = String.length png })
+          | Error reason -> Unavailable reason)
+      | Mode_kitty | Mode_iterm2 -> (
+          match Graphics.png_dimensions png with
+          | Some ((width, height) as pixels)
+            when width <= pixel_width && height <= pixel_height ->
+              Preview_ready (Raw_raster { bytes = png; pixels; mode })
+          | Some _ -> Unavailable "Pele returned an image larger than the requested size"
+          | None -> Unavailable "Pele returned an unreadable PNG"))
+
 let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
     ~on_ready request =
   let token = ref () in
@@ -186,25 +223,11 @@ let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
       Pele.render ~cache_dir:(Pele.cache_dir ~base_path) ~raster
         ~cancelled:(fun () -> Atomic.get cancelled) scene
     with
-    | Ok png -> (
-        match mode with
-        | Mode_halfblock -> (
-            match Png_decode.decode_rgba ~max_pixels:halfblock_max_pixels png with
-            | Ok rgba ->
-                Some (Halfblock_raster { rgba; raw_bytes = String.length png })
-            | Error _ -> None)
-        | Mode_kitty | Mode_iterm2 -> (
-            match Graphics.png_dimensions png with
-            | Some ((width, height) as pixels)
-              when width <= req.pixel_width && height <= req.pixel_height ->
-                Some (Raw_raster { bytes = png; pixels; mode })
-            | _ -> None))
-    | Error _ -> None
-    | exception (Sys_error _ | Unix.Unix_error _) -> None
-  in
-  let preview_of_raster = function
-    | Some raster -> Preview_ready raster
-    | None -> Unavailable
+    | rendered ->
+        pele_preview ~mode ~pixel_width:req.pixel_width
+          ~pixel_height:req.pixel_height rendered
+    | exception Sys_error reason -> Unavailable reason
+    | exception Unix.Unix_error (error, _, _) -> Unavailable (Unix.error_message error)
   in
   let decode_for_mode ~mode ~pixels_left body =
     match mode with
@@ -213,14 +236,15 @@ let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
         | Some ((width, height) as pixels) when width * height <= pixels_left ->
             Preview_ready (Raw_raster { bytes = body; pixels; mode })
         | Some _ -> Budget_limited
-        | None -> Unavailable)
+        | None -> Unavailable "The image is not a complete PNG")
     | Mode_iterm2 -> (
         match Png_decode.image_dimensions body with
         | Some ((width, height) as pixels) when within_document_pixel_budget pixels ->
             if width * height <= pixels_left then
               Preview_ready (Raw_raster { bytes = body; pixels; mode })
             else Budget_limited
-        | Some _ | None -> Unavailable)
+        | Some _ -> Unavailable "The image exceeds the document image size limit"
+        | None -> Unavailable "The image format is not readable")
     | Mode_halfblock -> (
         match Png_decode.decode_rgba ~max_pixels:halfblock_max_pixels body with
         | Ok rgba ->
@@ -228,17 +252,16 @@ let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
               Preview_ready
                 (Halfblock_raster { rgba; raw_bytes = String.length body })
             else Budget_limited
-        | Error _ -> Unavailable)
+        | Error reason -> Unavailable reason)
   in
   let work () =
     match request with
     | Pele (req, mode) ->
-        Eio_unix.run_in_systhread (fun () ->
-            preview_of_raster (raster_pele req mode))
+        Eio_unix.run_in_systhread (fun () -> raster_pele req mode)
     | Embedded (image, mode) ->
         Eio_unix.run_in_systhread (fun () ->
             match Graphics.decode_embedded_png image with
-            | None -> Unavailable
+            | None -> Unavailable "The embedded PNG is not readable"
             | Some png -> (
                 match mode with
                 | Mode_kitty | Mode_iterm2 ->
@@ -250,7 +273,7 @@ let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
                     | Ok rgba ->
                         Preview_ready
                           (Halfblock_raster { rgba; raw_bytes = String.length png })
-                    | Error _ -> Unavailable)))
+                    | Error reason -> Unavailable reason)))
     | Retained { endpoint; fetch_path; mode } -> (
         let max_body_bytes = (bytes_left / 4) * 3 in
         let fetched =
@@ -264,8 +287,8 @@ let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
         | Error Http_client.Limit_exceeded -> Budget_limited
         | Error (Http_client.Retry_after delay) ->
             Retry_at (Clock.Mono.after_s (Clock.Mono.now ()) delay)
-        | Error Http_client.Unavailable -> Unavailable
-        | Ok _ when Atomic.get cancelled -> Unavailable
+        | Error Http_client.Unavailable -> Unavailable "The image could not be fetched"
+        | Ok _ when Atomic.get cancelled -> Unavailable "The image request was cancelled"
         | Ok body ->
             Eio_unix.run_in_systhread (fun () ->
                 decode_for_mode ~mode ~pixels_left body))
@@ -277,7 +300,7 @@ let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
         | Some _ | None -> ()
       in
       let done_p, done_u = Eio.Promise.create () in
-      let result = ref Unavailable in
+      let result = ref (Unavailable "The preview did not finish") in
       Fun.protect ~finally:clear_own_pending (fun () ->
           Eio.Fiber.both
             (fun () ->
@@ -293,7 +316,7 @@ let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
                   result :=
                     try work () with
                     | Eio.Cancel.Cancelled _ as ex -> raise ex
-                    | _ -> Unavailable)));
+                    | ex -> Unavailable ("The preview raised " ^ Printexc.exn_slot_name ex))));
       if not (Atomic.get cancelled) then
         t.cached <-
           {
@@ -330,7 +353,7 @@ let with_pixel_budget ~cached visible =
               | Some { result = Preview_ready r; _ } ->
                   let w, h = raster_pixels r in
                   w * h
-              | Some { result = (Budget_limited | Retry_at _ | Unavailable); _ }
+              | Some { result = (Budget_limited | Retry_at _ | Unavailable _); _ }
               | None ->
                   0)
         in
@@ -386,7 +409,7 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
     | Cell_grid.Pele_svg -> Pele.Svg
     | Cell_grid.Pele_graph -> Pele.Graph
   in
-  let visible =
+  let candidates =
     Cell_grid.document_placements grid
     |> List.filter_map (fun ({ image; rect } : Cell_grid.document_placement) ->
            match image, mode with
@@ -396,6 +419,7 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
            | Mermaid source, (Mode_kitty | Mode_iterm2) ->
                Some
                  ( rect
+                 , Text_diagram
                  , Pele
                      ( {
                          format = Pele.Mermaid;
@@ -408,6 +432,7 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
            | Pele_scene { format; source }, _ ->
                Some
                  ( rect
+                 , Stand_in
                  , Pele
                      ( {
                          format = pele_format_of_grid format;
@@ -417,21 +442,24 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
                          colors;
                        }
                      , mode ) )
-           | Embedded_png image, _ -> Some (rect, Embedded (image, mode))
+           | Embedded_png image, _ -> Some (rect, Stand_in, Embedded (image, mode))
            | Retained_png path, _ ->
                let fetch_path =
                  fetch_path_for_mode ~mode ~path ~mime_type:(Some "image/png")
                in
-               Some (rect, Retained { endpoint; fetch_path; mode })
+               Some (rect, Stand_in, Retained { endpoint; fetch_path; mode })
            | Retained_image { path; mime_type }, _ ->
                let fetch_path = fetch_path_for_mode ~mode ~path ~mime_type in
-               Some (rect, Retained { endpoint; fetch_path; mode }))
-    |> List.mapi (fun index (rect, request) ->
-           (Graphics.resource_image_id index, rect, request))
+               Some (rect, Stand_in, Retained { endpoint; fetch_path; mode }))
+  in
+  let visible =
+    List.mapi
+      (fun index (rect, _, request) -> (Graphics.resource_image_id index, rect, request))
+      candidates
   in
   if visible = [] then begin
     cancel_pending t;
-    []
+    { placements = []; unavailable = [] }
   end
   else
     let cached request =
@@ -443,7 +471,7 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
         (fun (bytes, placements) (image_id, (rect : Rect.t), request) ->
           match cached request with
           | None
-          | Some { result = (Budget_limited | Retry_at _ | Unavailable); _ } ->
+          | Some { result = (Budget_limited | Retry_at _ | Unavailable _); _ } ->
               (bytes, placements)
           | Some { result = Preview_ready raster; _ } ->
               let byte_cost = raster_transfer_cost raster in
@@ -476,7 +504,7 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
           ||
           match entry.result with
           | Retry_at retry_at -> Clock.Mono.compare now retry_at < 0
-          | Preview_ready _ | Budget_limited | Unavailable -> visible = [])
+          | Preview_ready _ | Budget_limited | Unavailable _ -> visible = [])
         t.cached;
     (match t.pending with
     | Some (_, request, _) when not (is_visible request) -> cancel_pending t
@@ -494,7 +522,7 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
               retained_fits && Clock.Mono.compare now retry_at >= 0
           | (Pele _ | Embedded _), None -> true
           | (Pele _ | Embedded _), Some _
-          | Retained _, Some { result = (Preview_ready _ | Unavailable); _ } ->
+          | Retained _, Some { result = (Preview_ready _ | Unavailable _); _ } ->
               false
         in
         match List.find_opt ready visible with
@@ -512,16 +540,43 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
                            (Option.value earliest ~default:retry_at))
                   | Some
                       {
-                        result = Preview_ready _ | Budget_limited | Unavailable;
+                        result = Preview_ready _ | Budget_limited | Unavailable _;
                         _;
                       }
                   | None ->
                       earliest)
                 None visible
         | None -> ());
-    List.rev placements
+    let unavailable =
+      List.filter_map
+        (fun (rect, under, request) ->
+          match under, cached request with
+          | Stand_in, Some { result = Unavailable reason; _ } -> Some { rect; reason }
+          | ( Stand_in
+            , ( Some { result = Preview_ready _ | Budget_limited | Retry_at _; _ }
+              | None ) )
+          | Text_diagram, (Some _ | None) ->
+              None)
+        candidates
+    in
+    { placements = List.rev placements; unavailable }
 
-let mask_fallback ?(bg_rgb = 0x111111) grid ~style p =
+(* The reason takes the last rows of the image's space and never its first.
+   That row holds a chart's first source line, an embedded image's size or a
+   retained image's fallback. A reason longer than the rest keeps its start,
+   which names the install script, and gives up its tail. *)
+let paint_unavailable grid ~style { rect; reason } =
+  let lines = Masc_tui_store.Chat_transcript.wrap_plain_lines ~width:rect.w reason in
+  let shown = List.filteri (fun index _ -> index < rect.h - 1) lines in
+  let top = rect.y + rect.h - List.length shown in
+  List.iteri
+    (fun index line ->
+      let row = Rect.make ~x:rect.x ~y:(top + index) ~w:rect.w ~h:1 in
+      Cell_grid.fill_rect grid ~rect:row ~style ();
+      ignore (Cell_grid.put_text ~clip:row grid ~x:row.x ~y:row.y ~style line : int))
+    shown
+
+let mask_fallback ?(bg_rgb = 0x111111) grid ~style (p : placement) =
   Cell_grid.fill_rect grid ~rect:p.rect ~style ();
   match p.raster with
   | Halfblock_raster { rgba; _ } ->

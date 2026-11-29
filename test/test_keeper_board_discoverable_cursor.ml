@@ -632,10 +632,6 @@ let test_a_retained_reply_to_a_keepers_comment_is_the_row_the_cursor_read_finds 
     (queued_urgencies config commenter.name)
 ;;
 
-(* Listing a directory needs its read bit; reaching a path inside needs only
-   the search bit. With the read bit off the stored Keeper names cannot be
-   listed while each lane's queue still reads and writes. A superuser reads
-   the directory anyway. *)
 (* No live hook here either. The retained-row tests above end with one row
    whether the cursor read found the retained row or passed the comment by.
    These run the cursor read with nothing retained, so the one row is the
@@ -682,6 +678,10 @@ let test_the_cursor_read_alone_delivers_a_persons_reply_to_a_keepers_comment () 
     (queued_urgencies config commenter.name)
 ;;
 
+(* Listing a directory needs its read bit; reaching a path inside needs only
+   the search bit. With the read bit off the stored Keeper names cannot be
+   listed while each lane's queue still reads and writes. A superuser reads
+   the directory anyway. *)
 let test_an_unlistable_keeper_store_keeps_the_cursor () =
   if Unix.geteuid () = 0 then Alcotest.skip ();
   Eio_main.run @@ fun _env ->

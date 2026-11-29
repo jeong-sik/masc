@@ -513,8 +513,9 @@ val check_resolved_targets :
 
 val check_resolved_program : places:resolved_places -> string -> (unit, string) result
 (** The program a lookup in [path] has found for the name the request gives
-    without a slash, read again where it resolves: the rules on a [path]
-    entry, since a link in a clean directory can name a program where every
+    without a slash, read again where it resolves. It may not resolve under a
+    [write_roots] entry or the shared tmp directory, nor inside
+    [remote_root]: a link in a clean directory can name a program where every
     Keeper can write or in another Keeper's root. [Ok] for a program that
     resolves elsewhere; [Error] for one that does not resolve at all, as the
     lookup has just found it. The caller applies it to a looked-up program

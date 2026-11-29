@@ -581,7 +581,7 @@ let contains needle haystack =
    resolved-path rules name it: a tree under /tmp would be refused by those
    rules for being there. So a place whose trees fall under /tmp is passed
    over for the next one, and a host that has no other is an error, not a
-   test result. *)
+   test result. The error names each place and why it was not used. *)
 let with_home_root prefix f =
   let make parent = Filename.temp_dir ~temp_dir:parent prefix "" in
   let remove dir = ignore (Sys.command ("rm -rf " ^ Filename.quote dir)) in
@@ -591,25 +591,38 @@ let with_home_root prefix f =
     let path = resolved path in
     path = shared_tmp || String.starts_with ~prefix:(shared_tmp ^ "/") path
   in
-  let places =
+  (* The working directory is read here, inside a [try]: a deleted one
+     raises, and that must not end the search before the home is tried. *)
+  let home =
     match Sys.getenv_opt "HOME" with
-    | Some home when home <> "" && Sys.file_exists home -> [ home; Unix.getcwd () ]
-    | Some _ | None -> [ Unix.getcwd () ]
+    | Some home when home <> "" -> Ok home
+    | Some _ -> Error "is empty"
+    | None -> Error "is not set"
   in
+  let working =
+    try Ok (Unix.getcwd ()) with Unix.Unix_error _ -> Error "cannot be read"
+  in
+  let set_aside = ref [] in
   let rec pick = function
     | [] ->
       fail
-        "these tests need a directory outside /tmp: the home directory and the \
-         working directory both have their trees under it"
-    | place :: rest ->
-      (match make place with
-       | exception (Sys_error _ | Unix.Unix_error _) -> pick rest
-       | root when under_shared_tmp root ->
-         remove root;
-         pick rest
-       | root -> root)
+        (Printf.sprintf "these tests need a directory outside %s and found none: %s"
+           shared_tmp (String.concat "; " (List.rev !set_aside)))
+    | (name, Error why) :: rest ->
+      set_aside := Printf.sprintf "%s %s" name why :: !set_aside;
+      pick rest
+    | (name, Ok place) :: rest -> (
+        match make place with
+        | exception (Sys_error _ | Unix.Unix_error _) ->
+          set_aside := Printf.sprintf "%s cannot hold a directory" name :: !set_aside;
+          pick rest
+        | root when under_shared_tmp root ->
+          remove root;
+          set_aside := Printf.sprintf "%s has its trees under %s" name shared_tmp :: !set_aside;
+          pick rest
+        | root -> root)
   in
-  let root = pick places in
+  let root = pick [ ("the home directory", home); ("the working directory", working) ] in
   Fun.protect
     ~finally:(fun () -> remove root)
     (fun () -> f root)

@@ -10,7 +10,6 @@ import platform
 import re
 import struct
 import subprocess
-import sys
 import tempfile
 
 
@@ -55,33 +54,37 @@ def outside_shared_tmp(path):
 # A private directory for the probe's files, outside the shared tmp: the
 # candidate's Effect box opens /tmp to every payload, so its shim refuses a
 # config that keeps an env file there, and this probe writes one. The
-# account's home comes first; one that cannot be written to is passed over
-# for the directory the probe runs in. A directory that lies under the shared
-# tmp after all (a home or a working directory kept there, or reached through
-# a link) is passed over for the next place: there the probe would fail for a
-# reason that is not the shim's.
+# account's home comes first; one that cannot hold the directory, or whose
+# directory lies under the shared tmp after all (kept there, or reached
+# through a link), is passed over for the directory the probe runs in. When
+# that one is not used either the process stops, naming each place and why.
 def scratch_tree():
     try:
         working = os.getcwd()
     except OSError:
         working = ""
-    for parent in filter(None, (os.environ.get("HOME"), working)):
+    home = os.environ.get("HOME")
+    places = (
+        ("the home directory", home, "is not set" if home is None else "is empty"),
+        ("the current directory", working, "cannot be read"),
+    )
+    set_aside = []
+    for name, parent, missing in places:
+        if not parent:
+            set_aside.append(f"{name} {missing}")
+            continue
         try:
             tree = tempfile.TemporaryDirectory(prefix="masc-shim-artifact-", dir=parent)
         except OSError:
+            set_aside.append(f"{name} cannot hold a directory")
             continue
         if outside_shared_tmp(tree.name):
             return tree
-        # A home kept under the shared tmp is passed over for the working
-        # directory; the message below says so when that is under it too.
-        where = Path(SHARED_TMP).resolve()
         tree.cleanup()
-        print(f"the home directory's trees lie under the shared tmp {where}; "
-              "trying the working directory", file=sys.stderr)
-    raise SystemExit("neither the home directory nor the current directory can hold "
-                     "the probe's files outside the shared tmp: run it from a directory "
-                     "outside it, with a home directory outside it")
-    raise SystemExit("neither the home directory nor the current directory can hold the probe's files")
+        set_aside.append(f"{name} keeps its files under {Path(SHARED_TMP).resolve()}")
+    raise SystemExit("the probe's files need a directory outside the shared tmp and none "
+                     "was found: run it from a directory outside it, with a home directory "
+                     "outside it. " + "; ".join(set_aside))
 
 
 def main():

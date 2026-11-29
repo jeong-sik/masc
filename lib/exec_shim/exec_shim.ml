@@ -1090,9 +1090,12 @@ let check_resolved_targets ~places ~write_roots ~read_roots ~payload_path ~env_f
    read and is now: either way one Keeper would hand the next one the program
    it runs with its own token. The lookup has just found the file, so a path
    that does not resolve now was changed in between, and is refused rather
-   than run unread. What is left open is the moment between this read and the
-   exec, and the programs a shell or an interpreter that the request runs
-   looks up later: those get the payload's [path] and no read. The RFC's
+   than run unread. Resolving asks of the directories on the way what the
+   exec asks, search permission, and nothing of the program: one the account
+   may execute but not read still resolves, on glibc and on the musl the
+   release shim is built with. What is left open is the moment between this
+   read and the exec, and the programs a shell or an interpreter that the
+   request runs looks up later: those get the payload's [path] and no read. The RFC's
    section 5 has both. A program the request names with a slash is the
    Keeper's own choice, under its own box, and is not read here. *)
 let check_resolved_program ~places program =

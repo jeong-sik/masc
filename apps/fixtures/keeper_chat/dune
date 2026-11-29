@@ -1,6 +1,8 @@
 ; AG-UI frames the server encoder writes, for native client decode tests
-; (RFC-native-keeper-chat-clients D1). `dune runtest` fails when the encoder's
-; output differs from the committed files; `dune promote` accepts a change.
+; (RFC-native-keeper-chat-clients D1). `dune build @check` fails when the
+; encoder's output differs from the committed files, so every pull request
+; that changes the encoder carries the new fixtures (RFC-agui-1-0-conformance
+; D1); `dune promote` accepts a change.
 
 (rule
  (with-stdout-to
@@ -13,7 +15,7 @@
   (run %{exe:../../../test/keeper_chat_wire/emit_agui_fixtures.exe} sse)))
 
 (rule
- (alias runtest)
+ (alias check)
  (action
   (progn
    (diff agui_frames.json agui_frames.json.gen)

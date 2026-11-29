@@ -2,8 +2,11 @@
 
     Separate-process workers (browser/DOS addon lanes) connect to the
     workspace over [<base-path>/.masc/grpc.sock] instead of the loopback
-    TCP port. The socket file is owner-only (0600) inside a 0700 directory;
-    a stale file from a dead server is removed before binding.
+    TCP port. The socket file is owner-only (0600); the parent directory
+    is created 0700 when missing (an existing directory keeps its own
+    permissions). A stale file from a dead server is removed after the
+    kernel refuses the bind, never before — a live listener keeps its
+    path.
 
     Client-side dialing is not served yet: grpc-direct 0.2.6's
     [Client.connect] is TCP-only ([Eio.Net.getaddrinfo_stream]), so
@@ -19,10 +22,12 @@ val bind :
   env:Eio_unix.Stdenv.base ->
   path:string ->
   [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t
-(** Ensure the socket's parent directory (0700), remove a stale file at
-    [path] (raising [EADDRINUSE] when the socket is live), bind the
-    unix-domain listener, and set the socket file to 0600. (Eio removes
-    the socket file when the switch closes.) *)
+(** Ensure the socket's parent directory (creating it 0700 when missing —
+    an existing directory keeps its own permissions), bind the unix-domain
+    listener, and set the socket file to 0600. When the kernel refuses the
+    bind with EADDRINUSE, a file proven stale (dead socket or non-socket)
+    is removed and the bind retried once; a live listener is never
+    unlinked. (Eio removes the socket file when the switch closes.) *)
 
 val serve :
   ?authorize_request:

@@ -80,6 +80,25 @@ let test_stale_regular_file_replaced () =
   Alcotest.(check int) "replacement socket perms" 0o600 (mode_of path);
   raw_connect path
 
+let test_dead_socket_replaced () =
+  Eio_main.run @@ fun env ->
+  let root = mk_ws () in
+  let path = Grpc_uds.path ~base_path:root in
+  (* A dead listener's file: bind a raw socket, listen, then close without
+     unlinking — the file remains but refuses connections. *)
+  Unix.mkdir (Filename.concat root ".masc") 0o700;
+  let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+    Unix.bind fd (Unix.ADDR_UNIX path);
+    Unix.listen fd 128);
+  Alcotest.(check bool) "stale socket file remains" true
+    ((Unix.lstat path).Unix.st_kind = Unix.S_SOCK);
+  Eio.Switch.run @@ fun sw ->
+  let _socket = Grpc_uds.bind ~sw ~env ~path in
+  Alcotest.(check int) "dead socket replaced" 0o600 (mode_of path);
+  (* The replacement listener is live: a raw connect succeeds. *)
+  raw_connect path
+
 let test_serve_refuses_a_live_socket () =
   Eio_main.run @@ fun env ->
   let root = mk_ws () in
@@ -101,6 +120,7 @@ let () =
         Alcotest.test_case "bind, perms, accept, cleanup" `Quick test_bind_perms_accept_cleanup;
         Alcotest.test_case "close removes the socket file" `Quick test_bind_cleanup_on_close;
         Alcotest.test_case "stale regular file is replaced" `Quick test_stale_regular_file_replaced;
+        Alcotest.test_case "dead socket is replaced" `Quick test_dead_socket_replaced;
         Alcotest.test_case "serve refuses a live socket" `Quick test_serve_refuses_a_live_socket;
       ]);
     ]

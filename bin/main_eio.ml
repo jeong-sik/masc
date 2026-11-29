@@ -4528,8 +4528,7 @@ let setup_cmd_exit base_path port no_tui sandbox_profile microvm_backend network
        later commands; a scripted `setup --no-tui` does not change the machine's
        default. *)
     ~initialize:(fun () ->
-      Masc_cli_init.init_cmd_exit_with ~report:Masc_cli_init.Summary base_path false
-        Masc_cli_init.All (stdio_is_a_terminal ()))
+      Masc_cli_init.init_for_setup ~base_path ~record_default:(stdio_is_a_terminal ()))
     ~validate_runtime:(fun () -> setup_validate_runtime base_path)
     ~prepare_image:(fun ~selection ->
       let runtime = Masc.Sandbox_readiness.microvm_backend selection.Masc.Sandbox_readiness.backend in

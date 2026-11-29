@@ -203,6 +203,9 @@ let init_cmd_exit_with ~report base_path force scope record_default =
 
 let init_cmd_exit = init_cmd_exit_with ~report:Every_line
 
+let init_for_setup ~base_path ~record_default =
+  init_cmd_exit_with ~report:Summary base_path false All record_default
+
 let init_cmd ~base_path =
   let doc =
     "Seed default .masc/config/ from binary-embedded assets. Writes runtime \

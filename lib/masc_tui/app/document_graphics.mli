@@ -52,7 +52,8 @@ val paint_unavailable :
   unavailable ->
   unit
 (** Write the reason on the last rows of the image's space, wrapped to its
-    width. A chart keeps the start of its source in view. *)
+    width. The first row is never covered, so a chart keeps its first source
+    line in view. A reason longer than the remaining rows keeps its start. *)
 
 val mask_fallback :
   ?bg_rgb:int ->

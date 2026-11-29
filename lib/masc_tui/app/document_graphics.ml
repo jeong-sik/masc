@@ -561,11 +561,13 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
     in
     { placements = List.rev placements; unavailable }
 
-(* The reason takes the last rows of the image's space. A short chart source
-   and an image leave held rows there; a long source gives up its last lines. *)
+(* The reason takes the last rows of the image's space and never its first.
+   That row holds a chart's first source line, an embedded image's size or a
+   retained image's fallback. A reason longer than the rest keeps its start,
+   which names the install script, and gives up its tail. *)
 let paint_unavailable grid ~style { rect; reason } =
   let lines = Masc_tui_store.Chat_transcript.wrap_plain_lines ~width:rect.w reason in
-  let shown = List.filteri (fun index _ -> index < rect.h) lines in
+  let shown = List.filteri (fun index _ -> index < rect.h - 1) lines in
   let top = rect.y + rect.h - List.length shown in
   List.iteri
     (fun index line ->

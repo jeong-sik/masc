@@ -1234,17 +1234,19 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
          (Chat_operation.Operation_id.to_string operation_id)
          (Chat_operation.Operation_id.to_string claimed_operation_id);
        check int "supervisor wake starts exactly one operation child" 1 !execution_count;
-       (match
-          Masc.Keeper_owner_registry.run_autonomous_turn ~input:(fun () -> Masc.Keeper_owner.No_autonomous_input)
-            ~base_path:config.base_path
-            ~keeper_name:name
-            (fun () -> ())
-        with
-        | Ok (`Busy _) -> ()
-        | Ok `Interrupted -> fail "nothing interrupted the refused autonomous lane"
-        | Ok (`Ran ()) -> fail "autonomous work overtook the ready operation drain"
-       | Error error ->
-          fail (Masc.Keeper_owner_registry.command_error_to_string error));
+       (* An autonomous request made while the operation runs waits for that
+          turn to end; it does not overtake the drain. *)
+       let autonomous_ran = ref false in
+       let autonomous = Eio.Stream.create 1 in
+       Eio.Fiber.fork ~sw (fun () ->
+         Eio.Stream.add
+           autonomous
+           (Masc.Keeper_owner_registry.run_autonomous_turn
+              ~base_path:config.base_path
+              ~keeper_name:name
+              (fun () -> autonomous_ran := true)));
+       Eio.Fiber.yield ();
+       check bool "autonomous work waits behind the running operation" false !autonomous_ran;
        Eio.Promise.resolve resolve_release_executor ();
        let completed =
          wait_until
@@ -1262,6 +1264,14 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
               | Error _ -> false)
        in
        check bool "supervisor-woken operation reaches terminal state" true completed;
+       (match Eio.Stream.take autonomous with
+        | Ok (`Ran ()) -> ()
+        | Ok (`Busy block) ->
+          fail
+            ("the waiting autonomous request was sent away: "
+             ^ Masc.Keeper_owner.autonomous_block_to_string block)
+        | Ok `Interrupted -> fail "nothing interrupted the waiting autonomous request"
+        | Error error -> fail (Masc.Keeper_owner_registry.command_error_to_string error));
        Eio.Fiber.yield ();
        check int "completed drain was not duplicated" 1 !execution_count)
 

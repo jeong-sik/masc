@@ -1321,7 +1321,7 @@ let with_input_wait_inventory ?(install_owner=true) ?(prior_unavailable=false) f
     | Keeper_chat_operation_store.Input_observed reference -> reference
     | Input_unobserved | Prior_input_unavailable -> fail "fixture has no owned input" in
   let publish checkpoint =
-    let result=Keeper_owner_registry.run_autonomous_turn ~input:(fun () -> Keeper_owner.No_autonomous_input) ~base_path:dir ~keeper_name (fun () ->
+    let result=Keeper_owner_registry.run_autonomous_turn ~base_path:dir ~keeper_name (fun () ->
       let producer=Keeper_input_checkpoint_producer.prepare ~base_path:dir ~keeper_name ~session_dir
         ~trace_id:meta.runtime.trace_id ~source:!current
         |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> ok in

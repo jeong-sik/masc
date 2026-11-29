@@ -1,5 +1,18 @@
 ## [Unreleased]
 
+## [0.83.16] - 2026-11-29
+
+### Added
+
+- Add browser-local dashboard preferences for themes, accent colors, UI and Keeper chat font sizes, and layout density. The Account profile includes a microphone input test, and the command palette provides appearance shortcuts (#55333).
+- Board dashboard audio attachments for stored files draw a bar waveform over the native player after loading, with the playhead, click-to-seek and arrow keys; files over 20 MB, URL audio and MIDI keep the plain player (#55589).
+
+### Fixed
+
+- The Board stored-audio waveform no longer appears under the player error or over a retried load when an earlier decode finishes late; a decode context that cannot be created is handled without an unhandled rejection in the console (#55590).
+- Stored audio longer than 15 minutes keeps the plain player, like files over 20 MB: decoding has already materialized the PCM, and the cap spares the main thread the walk over every sample (#55590).
+- The waveform bars stay a picture without slider role, focus or keyboard handlers until the audio duration is known; a duration of 0, NaN or Infinity used to leave a slider that could not move (#55590).
+
 ## [0.83.15] - 2026-11-28
 
 ### Upgrade notes

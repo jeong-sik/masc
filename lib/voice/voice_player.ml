@@ -25,7 +25,8 @@ let audio_dir_cap_bytes = 500 * 1024 * 1024
     holds its bytes, so the total keeps them and younger files go in their
     place. When the old files that stayed already hold more than the cap, no
     removal brings the total within it, and the young files stay: they are the
-    clips the dashboard may still fetch. *)
+    clips the dashboard may still fetch. A young file that refuses is found
+    only by trying it, so it does not stop the younger ones from going. *)
 let sweep_audio_files ~cutoff ~max_size_bytes ~remove files =
   let by_age = List.stable_sort (fun a b -> Float.compare a.mtime b.mtime) files in
   let old_removed, stuck, young =
@@ -61,6 +62,16 @@ let sweep_audio_files ~cutoff ~max_size_bytes ~remove files =
   old_removed + cap_removed
 ;;
 
+(** [remove_audio_file path] is [true] when [path] is gone afterwards. A file
+    already gone has given its bytes back: another cleanup running beside this
+    one removed it. *)
+let remove_audio_file path =
+  match Unix.unlink path with
+  | () -> true
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+  | exception Unix.Unix_error (_, _, _) -> false
+;;
+
 (** Clean up old audio files (>24 hours) and enforce a size cap. Runs before
     each spoken clip is synthesized. *)
 let cleanup_old_audio_files () =
@@ -85,16 +96,12 @@ let cleanup_old_audio_files () =
            with
            | Unix.Unix_error _ | Sys_error _ -> None)
     in
-    (* A file already gone has given its bytes back: another cleanup running
-       beside this one removed it. *)
-    let remove path =
-      match Unix.unlink path with
-      | () -> true
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
-      | exception Unix.Unix_error (_, _, _) -> false
-    in
     let removed =
-      sweep_audio_files ~cutoff ~max_size_bytes:audio_dir_cap_bytes ~remove files
+      sweep_audio_files
+        ~cutoff
+        ~max_size_bytes:audio_dir_cap_bytes
+        ~remove:remove_audio_file
+        files
     in
     if removed > 0
     then log_info (Printf.sprintf "Cleaned up %d old audio files" removed))

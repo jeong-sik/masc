@@ -65,6 +65,35 @@ let test_young_files_stay_when_stuck_bytes_pass_the_cap () =
     ]
   |> check_sweep "stuck past the cap" ~removed:0 ~asked:[ "old" ]
 
+(* Stuck bytes equal to the cap can still be met: the young file goes. *)
+let test_stuck_bytes_at_the_cap_still_remove_young_files () =
+  sweep ~unremovable:[ "old" ]
+    [ file "old" ~mtime:10. ~size:500; file "young" ~mtime:200. ~size:100 ]
+  |> check_sweep "stuck at the cap" ~removed:1 ~asked:[ "old"; "young" ]
+
+(* A file exactly at the cutoff is young: only the cap may take it. *)
+let test_a_file_at_the_cutoff_is_young () =
+  sweep ~unremovable:[] [ file "edge" ~mtime:cutoff ~size:100 ]
+  |> check_sweep "at the cutoff" ~removed:0 ~asked:[]
+
+(* The remover the cleanup uses. A file that is already gone counts as
+   removed; a path it cannot unlink does not. *)
+let test_the_remover_counts_a_missing_file_as_removed () =
+  let dir = Filename.temp_dir "voice-audio-sweep-" "" in
+  let present = Filename.concat dir "present.mp3" in
+  Out_channel.with_open_bin present (fun channel -> Out_channel.output_string channel "x");
+  Alcotest.(check bool) "a present file is removed" true
+    (Voice_player.remove_audio_file present);
+  Alcotest.(check bool) "and is gone" false (Sys.file_exists present);
+  Alcotest.(check bool) "a missing file counts as removed" true
+    (Voice_player.remove_audio_file present);
+  let child = Filename.concat dir "child" in
+  Sys.mkdir child 0o755;
+  Alcotest.(check bool) "a directory is not removed" false
+    (Voice_player.remove_audio_file child);
+  Sys.rmdir child;
+  Sys.rmdir dir
+
 (* Within the cap and younger than the cutoff, nothing is touched. *)
 let test_within_the_cap_nothing_is_removed () =
   sweep ~unremovable:[]
@@ -84,5 +113,11 @@ let () =
             test_old_files_that_go_leave_the_total
         ; Alcotest.test_case "young files stay when stuck bytes pass the cap" `Quick
             test_young_files_stay_when_stuck_bytes_pass_the_cap
+        ; Alcotest.test_case "stuck bytes at the cap still remove young files" `Quick
+            test_stuck_bytes_at_the_cap_still_remove_young_files
+        ; Alcotest.test_case "a file at the cutoff is young" `Quick
+            test_a_file_at_the_cutoff_is_young
+        ; Alcotest.test_case "the remover counts a missing file as removed" `Quick
+            test_the_remover_counts_a_missing_file_as_removed
         ] )
     ]

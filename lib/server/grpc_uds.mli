@@ -16,9 +16,9 @@ val path : base_path:string -> string
 
 val bind :
   sw:Eio.Switch.t ->
-  net:Eio.Net.ty Eio.Resource.t ->
+  env:Eio_unix.Stdenv.base ->
   path:string ->
-  [> `Unix] Eio.Net.listening_socket_ty Eio.Resource.t
+  [> [> `Generic | `Unix ] Eio.Net.listening_socket_ty ] Eio.Resource.t
 (** Ensure the socket's parent directory (0700), remove a stale file at
     [path] (raising [EADDRINUSE] when the socket is live), bind the
     unix-domain listener, and set the socket file to 0600. (Eio removes

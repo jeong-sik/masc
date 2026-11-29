@@ -717,5 +717,5 @@ let start
           raise exn
       | exn ->
           Transport_metrics.set_grpc_listener_state (Failed Initialization_failed);
-          Log.Server.error "gRPC server initialization failed: %s" (Printexc.to_string exn)))
+          Log.Server.error "gRPC server initialization failed: %s" (Printexc.to_string exn))))
 ;;

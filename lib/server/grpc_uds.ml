@@ -33,19 +33,18 @@ let clear_stale ~path =
       else Sys.remove path
     | _ -> Sys.remove path)
 
-let bind ~sw ~net ~path =
+let bind ~sw ~env ~path =
   ensure_parent ~path;
   clear_stale ~path;
   (* Eio removes the unix socket file when the socket closes. *)
-  let socket = Eio.Net.listen net ~sw ~backlog:128 (`Unix path) in
+  let socket = Eio.Net.listen (Eio.Stdenv.net env) ~sw ~backlog:128 (`Unix path) in
   Unix.chmod path 0o600;
   socket
 
 let serve ?authorize_request ~env ~base_path server =
   let path = path ~base_path in
-  let net = Eio.Stdenv.net env in
   let clock = Eio.Stdenv.clock env in
   Server_grpc_listener.with_listener
-    ~listen:(fun ~sw -> bind ~sw ~net ~path)
+    ~listen:(fun ~sw -> bind ~sw ~env ~path)
     ~serve:(fun ~sw socket ->
       Server_grpc_listener.serve_socket ?authorize_request ~sw ~clock ~socket server)

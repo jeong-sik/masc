@@ -33,9 +33,8 @@ let test_bind_perms_accept_cleanup () =
   Eio_main.run @@ fun env ->
   let root = mk_ws () in
   let path = Grpc_uds.path ~base_path:root in
-  let net = Eio.Stdenv.net env in
   Eio.Switch.run @@ fun sw ->
-  let _socket = Grpc_uds.bind ~sw ~net ~path in
+  let _socket = Grpc_uds.bind ~sw ~env ~path in
   Alcotest.(check bool) "socket file exists" true (Sys.file_exists path);
   (* The parent .masc directory is owner-only too. *)
   Alcotest.(check int) "directory perms are owner-only" 0o700
@@ -46,7 +45,7 @@ let test_bind_perms_accept_cleanup () =
   raw_connect path;
   (* The second bind in the same switch is refused while the first lives. *)
   (try
-    let _second = Grpc_uds.bind ~sw ~net ~path in
+    let _second = Grpc_uds.bind ~sw ~env ~path in
     Alcotest.fail "second bind on a live socket succeeded"
    with Unix.Unix_error (Unix.EADDRINUSE, _, _) -> ());
   Alcotest.(check bool) "socket still there after failed rebind" true
@@ -56,12 +55,11 @@ let test_bind_cleanup_on_close () =
   Eio_main.run @@ fun env ->
   let root = mk_ws () in
   let path = Grpc_uds.path ~base_path:root in
-  let net = Eio.Stdenv.net env in
   (* The switch closes when the callback returns; Eio unlinks the socket
      file with it. *)
   let () =
     Eio.Switch.run @@ fun sw ->
-    let _socket = Grpc_uds.bind ~sw ~net ~path in
+    let _socket = Grpc_uds.bind ~sw ~env ~path in
     Alcotest.(check bool) "bound inside the switch" true (Sys.file_exists path)
   in
   Alcotest.(check bool) "socket file removed on close" false (Sys.file_exists path)
@@ -70,14 +68,13 @@ let test_stale_regular_file_replaced () =
   Eio_main.run @@ fun env ->
   let root = mk_ws () in
   let path = Grpc_uds.path ~base_path:root in
-  let net = Eio.Stdenv.net env in
   (* Plant a stale regular file where the socket will go. *)
   Unix.mkdir (Filename.concat root ".masc") 0o700;
   let oc = open_out_bin path in
   output_string oc "stale";
   close_out oc;
   Eio.Switch.run @@ fun sw ->
-  let _socket = Grpc_uds.bind ~sw ~net ~path in
+  let _socket = Grpc_uds.bind ~sw ~env ~path in
   Alcotest.(check bool) "stale file replaced by a socket" true
     (match (Unix.lstat path).Unix.st_kind with
     | Unix.S_SOCK -> true
@@ -89,9 +86,8 @@ let test_serve_refuses_a_live_socket () =
   Eio_main.run @@ fun env ->
   let root = mk_ws () in
   let path = Grpc_uds.path ~base_path:root in
-  let net = Eio.Stdenv.net env in
   Eio.Switch.run @@ fun sw ->
-  let _live = Grpc_uds.bind ~sw ~net ~path in
+  let _live = Grpc_uds.bind ~sw ~env ~path in
   let server = Grpc_eio.Server.create () in
   (match Grpc_uds.serve ~env ~base_path:root server with
   | Error failure ->

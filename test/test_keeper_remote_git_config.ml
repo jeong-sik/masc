@@ -148,7 +148,26 @@ let test_the_root_gets_the_helper_and_the_account_email () =
         check (option string) "the account's own config has no helper" None
           (git_output ~home:account "--get-all credential.https://github.com.helper");
         check string "the account's file is as it was" account_gitconfig_before
-          (read account_gitconfig))
+          (read account_gitconfig);
+        (* Bootstrap runs again, for a new token. Its line puts the account's
+           email in place of one the root already had, and an account without
+           an email leaves the root's file as it is. *)
+        ignore (git_output ~home:keeper_root "user.email own-choice@example.invalid");
+        let again = Git_config.copy_email_command ~keeper_root in
+        let exit, _, err = run_line ~env:(session_of account) again in
+        check bool ("the email line ran again: " ^ String.escaped err) true (exit = 0);
+        check (option string) "a run again puts the account's email in place of the root's own"
+          (Some "account@example.invalid")
+          (git_output ~home:keeper_root "--get user.email");
+        ignore (write account_gitconfig "[user]\n\tname = account\n");
+        ignore (git_output ~home:keeper_root "user.email own-choice@example.invalid");
+        let root_gitconfig = Filename.concat keeper_root ".gitconfig" in
+        let root_gitconfig_before = read root_gitconfig in
+        let exit, _, err = run_line ~env:(session_of account) again in
+        check bool ("the email line ran for an account without one: " ^ String.escaped err) true
+          (exit = 0);
+        check string "an account without an email leaves the root's file as it was"
+          root_gitconfig_before (read root_gitconfig))
 ;;
 
 let () =

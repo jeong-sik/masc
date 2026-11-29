@@ -157,7 +157,11 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command]).returncode)
         account_gitconfig.write_text("[user]\n\tname = account\n\temail = account@example.invalid\n")
         self.env["HOME"] = str(account)
         # gh is not run: it would log in against GitHub. It answers these two
-        # calls the way the real one does. git is the real one.
+        # calls as the real one does in what matters here, where it writes: the
+        # real gh (2.101.0) writes the helper as "!<its own path> auth
+        # git-credential" and a section for gist.github.com as well; the fake
+        # writes one section and the bare name, which is what is read below.
+        # git is the real one.
         self.make_command("gh", r'''case "$1 $2" in
     "auth login") cat > /dev/null; exit 0 ;;
     "auth setup-git") printf '[credential "https://github.com"]\n\thelper = \n\thelper = !gh auth git-credential\n' >> "$HOME/.gitconfig"; exit 0 ;;

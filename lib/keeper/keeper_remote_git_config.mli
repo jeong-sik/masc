@@ -10,8 +10,8 @@ val setup_git_command : keeper_root:string -> gh_dir:string -> string
 
 val copy_email_command : keeper_root:string -> string
 (** The author's email of the account whose session runs the line, when the
-    account has one, written under [keeper_root]. A session without one leaves
-    the file as it was. *)
+    account has one, written under [keeper_root]. It replaces an email the
+    root already had. A session without one leaves the file as it was. *)
 
 val commands : keeper_root:string -> gh_dir:string -> string list
 (** Both lines, the helper first. *)

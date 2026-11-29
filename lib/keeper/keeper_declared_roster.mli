@@ -5,7 +5,6 @@ type requirement = Runtime_check_required | Sandbox_check_required | Declaration
 type t = { name : string; requirements : requirement list }
 
 val missing : base_path:string -> persisted_names:string list -> t list
-val requirement_label : requirement -> string
 val to_json : t -> Yojson.Safe.t
 
 (** Which of the two row shapes a keeper list entry is. A [Declaration_row] is

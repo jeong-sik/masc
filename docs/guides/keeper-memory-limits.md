@@ -15,30 +15,14 @@ regardless of its sentence or token count. Source-bound facts have no category
 and are outside these two counts. Archived originals and conversation history
 are also outside the current working set.
 
-The Librarian receives the limits, each category's count and its excess. It
-chooses what to retain, merge with lineage, correct, or remove with a reason.
-An excess is a request to make room, not permission to silently delete facts.
-If safe consolidation is unavailable, the excess stays visible. Rare constraints
-and personal knowledge have no age-based eviction rule.
-
-`keeper_context_status.memory_limits` exposes the same report. During this
-rollout, `enforcement=advisory` means the store accepts temporary excess; these
-two settings do not reject writes. The existing aggregate rendered-byte commit
-boundary is separate. There is no new token injection budget.
-
-The existing Librarian lane checks for count overflow after boot catch-up,
-post-turn and intake wakes. It can review current memory even with no unread
-conversation. A successful decision on the same facts, current Goal context,
-Keeper instructions, limits and prompt is not repeated on every wake; failures
-remain retryable on the next wake.
-Restart clears that observation and rechecks persisted Keepers, including ones
-that did not launch. A committed partial consolidation requests another pass on
-the same serialized lane when it reduces category excess or total per-category
-item excess without increasing the other. Sleeping Keepers therefore continue
-making room without needing another turn. Unchanged counts, mere rewrites and
-failed decisions wait for a later wake; they do not trigger repeated cleanup.
-The cleanup uses the regular disposition and absorption checks; it leaves
-working contexts and history cursors untouched.
+These two settings are reported, not enforced.
+`keeper_context_status.memory_limits` shows the limits, each occupied category's
+count and how far each is over. `enforcement=advisory` means the store accepts
+an excess; the settings do not reject writes. No code compares a count with its
+limit to start a cleanup. Apart from the settings registry, which displays them,
+nothing else reads the two settings, so the Librarian does not receive them. An
+excess stays until facts are removed. The existing aggregate rendered-byte
+commit boundary is separate. There is no new token injection budget.
 
 The settings registry seeds these keys at process startup. Restart after editing
 this TOML; saving the file alone does not reload these values.
@@ -46,9 +30,8 @@ The process environment is not read for `memory.category_cap` and
 `memory.facts_per_category_cap`; only the TOML values apply.
 
 The current memory recall path already supplies a discovery notice and on-demand
-retrieval, rather than injecting all stored facts. Lower counts can reduce the
-memory presented to the Librarian; they do not by themselves prove fewer model
-tokens. Measure actual inputs and recall quality before claiming a saving.
+retrieval, rather than injecting all stored facts. Changing these two settings
+changes the report only.
 
 Historical lookup uses `keeper_memory_search(source="dropped")` for journaled
 removals, or `source="absorbed"` for originals merged into newer claims.

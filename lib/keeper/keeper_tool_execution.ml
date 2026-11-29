@@ -3,12 +3,6 @@ type deferred_kind =
   | External_effect_deferred of { approval_id : string option }
   | Owned_job_result_wait of Keeper_owned_job_store.Job_id.t
 
-let deferred_kind_to_string = function
-  | Generic_deferred -> "generic_deferred"
-  | External_effect_deferred _ -> "external_effect_deferred"
-  | Owned_job_result_wait _ -> "owned_job_result_wait"
-;;
-
 type terminal_effect_receipt =
   | Surface_post_completed of Keeper_surface_post.post_target
   | Receipt_wait_requested of { first : string; later : string list }

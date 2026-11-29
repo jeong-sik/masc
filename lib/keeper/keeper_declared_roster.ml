@@ -2,11 +2,6 @@ type requirement = Runtime_check_required | Sandbox_check_required | Declaration
 
 type t = { name : string; requirements : requirement list }
 
-let requirement_label = function
-  | Runtime_check_required -> "모델 연결 확인 필요"
-  | Sandbox_check_required -> "샌드박스 확인 필요"
-  | Declaration_invalid -> "Keeper 선언 수정 필요"
-
 let requirement_code = function
   | Runtime_check_required -> "runtime_check_required"
   | Sandbox_check_required -> "sandbox_check_required"

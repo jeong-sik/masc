@@ -2,6 +2,15 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { source, type TokenBase, type Tier, type Kind } from './source'
+// Side-effect imports keep the checked stylesheets on this file's module
+// graph, so a CSS-only change still selects this test under `vitest related`;
+// readFileSync alone leaves CSS changes unrelated and the off-grid check
+// silently skipped. The test body reads the source text with readFileSync.
+import '../../src/styles/shell.css'
+import '../../src/styles/primitives.css'
+import '../../src/styles/charts.css'
+import '../../src/styles/chat.css'
+import '../../src/styles/surfaces.css'
 
 const RAW: readonly TokenBase[] = source.raw
 const SEMANTIC: readonly TokenBase[] = source.semantic

@@ -1168,7 +1168,7 @@
 .att-wave {
   display: flex;
   align-items: flex-end;
-  gap: 1px;
+  gap: var(--sp-0);
   width: 100%;
   max-width: 420px;
   height: 40px;

@@ -158,7 +158,21 @@ let escape_applescript s =
     match c with
     | '"' -> Buffer.add_string buf "\\\""
     | '\\' -> Buffer.add_string buf "\\\\"
-    | '\n' -> Buffer.add_string buf " "
+    | '\n' | '\r' -> Buffer.add_char buf ' '
+    | c when Char.code c < 0x20 -> Buffer.add_char buf ' '
+    | _ -> Buffer.add_char buf c
+  ) s;
+  Buffer.contents buf
+
+(** Remove control characters from text passed as an argv value. Unlike
+    [escape_applescript], this does not quote characters: argv values are
+    already outside AppleScript source and must arrive unchanged. *)
+let sanitize_notification_text s =
+  let buf = Buffer.create (String.length s) in
+  String.iter (fun c ->
+    match c with
+    | '\n' | '\r' -> Buffer.add_char buf ' '
+    | c when Char.code c < 0x20 -> Buffer.add_char buf ' '
     | _ -> Buffer.add_char buf c
   ) s;
   Buffer.contents buf
@@ -202,14 +216,20 @@ let send_via_terminal_notifier ~title ~subtitle ~message ~sound ~focus_cmd =
 
 (** Send notification via osascript (fallback) *)
 let send_via_osascript ~title ~subtitle ~message =
-  let title = escape_applescript title in
-  let subtitle = escape_applescript subtitle in
-  let message = escape_applescript message in
-  let script = Printf.sprintf
-    "display notification \"%s\" with title \"%s\" subtitle \"%s\""
-    message title subtitle
+  let script =
+    "on run argv\n\
+    \  display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)\n\
+     end run"
   in
-  run_notifier ["osascript"; "-e"; script]
+  run_notifier
+    [ "osascript"
+    ; "-e"
+    ; script
+    ; "--"
+    ; sanitize_notification_text message
+    ; sanitize_notification_text title
+    ; sanitize_notification_text subtitle
+    ]
 
 (** Post the notification through whichever notifier this host has. *)
 let send_notification ~sound ~focus_cmd ~title ~subtitle ~message =

@@ -920,8 +920,18 @@ let save_credential base_path ~agent_name ~raw_token =
       Alcotest.failf "save_raw_token_credential failed: %s" (Masc_domain.masc_error_to_string err)
 ;;
 
-let speakers config =
-  Masc.Workspace.get_messages_raw config ~since_seq:0 ~limit:10
+(* The last sequence number the message store holds. *)
+let last_seq config =
+  Masc.Workspace.get_all_messages_raw config ~since_seq:0
+  |> List.fold_left
+       (fun highest (message : Masc_domain.message) -> Int.max highest message.seq)
+       0
+;;
+
+(* The senders of the messages stored after [since]. Initializing a workspace
+   stores messages of its own, so a test reads from the last of those. *)
+let speakers config ~since =
+  Masc.Workspace.get_messages_raw config ~since_seq:since ~limit:10
   |> List.map (fun (message : Masc_domain.message) -> message.from_agent)
   |> List.sort String.compare
 ;;
@@ -983,6 +993,7 @@ let test_broadcast_handler_speaks_as_its_bearer () =
   with_temp_dir "masc-grpc-broadcast-bearer" (fun base_path ->
       let workspace_config = Workspace_utils.default_config base_path in
       ignore (Masc.Workspace.init workspace_config ~agent_name:(Some "alpha"));
+      let before = last_seq workspace_config in
       save_credential base_path ~agent_name:"credential-owner" ~raw_token:"owner-token";
       let service =
         Masc_grpc_service.create_service
@@ -1019,7 +1030,7 @@ let test_broadcast_handler_speaks_as_its_bearer () =
       Alcotest.(check (list string))
         "who spoke"
         [ "credential-owner"; "local-caller" ]
-        (speakers workspace_config))
+        (speakers workspace_config ~since:before))
 ;;
 
 (* ====== Test suite ====== *)

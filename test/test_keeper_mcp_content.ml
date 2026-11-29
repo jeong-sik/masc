@@ -195,6 +195,55 @@ let test_structured_only_result_and_hidden_text () =
   check (list string) "structured output is authoritative content too"
     [ "[1,\"two\"]" ] (text_blocks (blocks projected))
 
+let test_a_text_that_is_the_structured_value_is_read_once () =
+  let structured = `Assoc [ "answer", `Int 42; "items", `List [ `String "a" ] ] in
+  (* Key order and spacing differ from the value's own serialization. *)
+  let copy = "{ \"items\": [\"a\"],\n  \"answer\": 42 }" in
+  let projected = project (result ~structured [ text copy ]) in
+  check (list string) "the value does not follow its own text" [ copy ]
+    (text_blocks (blocks projected));
+  check string "the fallback holds it once" copy projected.content;
+  let beside = project (result ~structured [ text "Found 1 item"; text copy ]) in
+  check (list string) "other text stays beside the one copy" [ "Found 1 item"; copy ]
+    (text_blocks (blocks beside))
+
+let test_a_text_that_is_another_value_keeps_the_structured_one () =
+  let structured = `Assoc [ "answer", `Int 42 ] in
+  List.iter (fun other ->
+    let projected = project (result ~structured [ text other ]) in
+    check (list string) ("the structured value follows " ^ other)
+      [ other; "structuredContent: {\"answer\":42}" ]
+      (text_blocks (blocks projected)))
+    [ "{\"answer\":43}"
+    ; "{\"answer\":42.0}"
+    ; "{\"answer\":42,\"more\":true}"
+    ; "{\"answer\":42} and a remark"
+    (* Yojson reads past a comment; its words are in no value. *)
+    ; "{\"answer\":42} // checked by hand"
+    ; "{\"answer\":42} /* was 43 */"
+    ; "the answer is 42" ]
+
+let test_slashes_and_brackets_inside_a_string_are_text () =
+  (* A URL, an escaped quote, opening brackets and comment marks, all inside
+     strings. *)
+  let structured =
+    `Assoc
+      [ "url", `String "https://example.com/a/b"
+      ; "note", `String "say \"hi\" [{ // /* */"
+      ]
+  in
+  let copy = Yojson.Safe.to_string structured in
+  let projected = project (result ~structured [ text copy ]) in
+  check (list string) "the value does not follow its own text" [ copy ]
+    (text_blocks (blocks projected))
+
+let test_a_copy_hidden_from_the_assistant_does_not_stand_in () =
+  let structured = `Assoc [ "answer", `Int 42 ] in
+  let projected = project (result ~structured
+    [ annotated (audience [ "user" ]) (text "{\"answer\":42}") ]) in
+  check (list string) "the assistant still reads the value" [ "{\"answer\":42}" ]
+    (text_blocks (blocks projected))
+
 let () = run "Keeper MCP content"
   [ "projection",
     [ test_case "mixed content and structured output" `Quick test_mixed_content_keeps_order_and_structured_output
@@ -205,4 +254,12 @@ let () = run "Keeper MCP content"
     ; test_case "resource ambiguity and shape" `Quick test_ambiguous_and_malformed_resources_are_refused
     ; test_case "invalid media and safe diagnostics" `Quick test_invalid_media_and_unknown_items_do_not_echo_source
     ; test_case "structured-only after audience filtering" `Quick test_structured_only_result_and_hidden_text
+    ; test_case "a text that is the structured value is read once" `Quick
+        test_a_text_that_is_the_structured_value_is_read_once
+    ; test_case "a text that is another value keeps the structured one" `Quick
+        test_a_text_that_is_another_value_keeps_the_structured_one
+    ; test_case "slashes and brackets inside a string are text" `Quick
+        test_slashes_and_brackets_inside_a_string_are_text
+    ; test_case "a copy hidden from the assistant does not stand in" `Quick
+        test_a_copy_hidden_from_the_assistant_does_not_stand_in
     ] ]

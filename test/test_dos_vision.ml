@@ -75,6 +75,16 @@ let test_keeper_screen_carries_the_frame () =
                 check int "height is the captured frame's" frame.height (json |> member "height" |> to_int);
                 check bool "text observation survives the dynamic boundary" true
                   (String.length (json |> member "screen_text" |> to_string) > 0);
+                (* The worker sends the observation as structuredContent and once
+                   more as text. The data keeps the first; the text stays a block. *)
+                check (list string) "the data holds the observation once" [ "image" ]
+                  (data |> member "content" |> to_list
+                   |> List.map (fun block -> block |> member "type" |> to_string));
+                check bool "a model still reads the observation as text" true
+                  (match result.content_blocks with
+                   | Some blocks ->
+                       List.exists (function Llm_provider.Types.Text _ -> true | _ -> false) blocks
+                   | None -> false);
                 let png = match result.content_blocks with
                   | Some blocks ->
                       (match List.find_map (function
@@ -127,6 +137,7 @@ let test_media_bytes_stay_out_of_the_structured_copy () =
   let reply =
     worker_reply
       [ text_block "{\"steps\":7}"
+      ; text_block "seven steps ran"
       ; Mcp_protocol.Mcp_types.ImageContent
           { type_ = "image"; data = base64; mime_type = "image/png"; annotations = None }
       ; Mcp_protocol.Mcp_types.AudioContent
@@ -136,26 +147,55 @@ let test_media_bytes_stay_out_of_the_structured_copy () =
   let data = Keeper_lane_addon_runtime.data_of_worker_result reply in
   check bool "no base64 survives in the structured copy" true
     (String.length (Yojson.Safe.to_string data) < 1_000);
-  check (list string) "the blocks keep their order and types" [ "text"; "image"; "audio" ]
+  check (list string) "the value's text copy is left out; the rest keep their order and types"
+    [ "text"; "image"; "audio" ]
     (data |> member "content" |> to_list |> List.map (fun block -> block |> member "type" |> to_string));
   let media index = List.nth (data |> member "content" |> to_list) index in
   check string "the image keeps its MIME type" "image/png" (media 1 |> member "mimeType" |> to_string);
   check int "the image keeps its size" (String.length base64)
     (media 1 |> member "base64_chars" |> to_int);
   check string "the audio keeps its MIME type" "audio/wav" (media 2 |> member "mimeType" |> to_string);
-  check bool "the text block is unchanged" true
-    (media 0 = Mcp_protocol.Mcp_types.tool_content_to_yojson (text_block "{\"steps\":7}"));
+  check bool "the other text block is unchanged" true
+    (media 0 = Mcp_protocol.Mcp_types.tool_content_to_yojson (text_block "seven steps ran"));
   check bool "structuredContent is unchanged" true
     (member "structuredContent" data = `Assoc [ "steps", `Int 7 ]);
   check bool "_meta is unchanged" true (member "_meta" data = `Assoc [ "marker", `String "kept" ]);
   check bool "isError is unchanged" true (member "isError" data = `Bool false)
 ;;
 
-let test_a_reply_without_media_is_unchanged () =
-  let reply = worker_reply [ text_block "{\"steps\":7}"; text_block "second" ] in
-  check bool "the structured copy is the reply's own JSON" true
-    (Keeper_lane_addon_runtime.data_of_worker_result reply
-     = Mcp_protocol.Mcp_types.tool_result_to_yojson reply)
+let test_the_data_holds_the_value_once () =
+  let own_json reply = Mcp_protocol.Mcp_types.tool_result_to_yojson reply in
+  (* Spacing differs from the value's own serialization; the value is the same. *)
+  let restated = worker_reply [ text_block "{ \"steps\": 7 }"; text_block "second" ] in
+  check bool "a text that serializes structuredContent is left out" true
+    (Keeper_lane_addon_runtime.data_of_worker_result restated
+     = own_json (worker_reply [ text_block "second" ]));
+  let another = worker_reply [ text_block "{\"steps\":8}"; text_block "second" ] in
+  check bool "a text holding another value stays" true
+    (Keeper_lane_addon_runtime.data_of_worker_result another = own_json another);
+  let text_only =
+    { (worker_reply [ text_block "{\"steps\":7}" ]) with structured_content = None }
+  in
+  check bool "without structuredContent the text is the only copy and stays" true
+    (Keeper_lane_addon_runtime.data_of_worker_result text_only = own_json text_only);
+  let alone = worker_reply [ text_block "{\"steps\":7}" ] in
+  check bool "a reply that was only the copy keeps the value and no content" true
+    (Keeper_lane_addon_runtime.data_of_worker_result alone = own_json (worker_reply []));
+  let failed = { alone with is_error = Some true } in
+  check bool "a failed reply is read the same way" true
+    (Keeper_lane_addon_runtime.data_of_worker_result failed
+     = own_json { failed with content = [] });
+  let annotated =
+    worker_reply
+      [ Mcp_protocol.Mcp_types.TextContent
+          { type_ = "text"
+          ; text = "{\"steps\":7}"
+          ; annotations = Some { audience = None; priority = Some 1.0 }
+          }
+      ]
+  in
+  check bool "a copy with annotations stays, because they are not in the value" true
+    (Keeper_lane_addon_runtime.data_of_worker_result annotated = own_json annotated)
 ;;
 
 let () =
@@ -165,8 +205,8 @@ let () =
             test_keeper_screen_carries_the_frame
         ; test_case "media bytes stay out of the structured copy" `Quick
             test_media_bytes_stay_out_of_the_structured_copy
-        ; test_case "a reply without media is unchanged" `Quick
-            test_a_reply_without_media_is_unchanged
+        ; test_case "the data holds the value once" `Quick
+            test_the_data_holds_the_value_once
         ] )
     ]
 ;;

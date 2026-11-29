@@ -32,8 +32,19 @@ type projection = private
         references. Never includes base64 payloads or user-only content. *)
   ; content_blocks : block list option
     (** The complete assistant-visible sequence, with native media and the
-        separate structuredContent value. [None] means no visible blocks. *)
+        structuredContent value. The value follows the items as its own text
+        unless a visible text item already is that value
+        ({!restates_structured}), so it is read once. [None] means no visible
+        blocks. *)
   }
+
+val restates_structured : structured:Yojson.Safe.t -> string -> bool
+(** Whether a text is the JSON serialization of [structured]: the copy MCP
+    asks a server to put in a text item beside [structuredContent]. The text
+    is read as [Yojson.Safe] reads JSON and the values are compared, so
+    spacing and key order do not matter. [false] for a text that does not
+    parse, that holds a comment, or that nests deeper than [structured]; a
+    text that nests deeper is not parsed. Does not raise. *)
 
 val project : Mcp_client.tool_result -> (projection, string) result
 (** Media uses canonical padded base64. Embedded resources must contain

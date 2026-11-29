@@ -79,11 +79,28 @@ let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_t
     | AudioContent { type_; data; mime_type; _ } -> media ~type_ ~mime_type ~data
     | TextContent _ | ResourceContent _ | ResourceLinkContent _ ->
         Mcp_protocol.Mcp_types.tool_content_to_yojson content in
+  (* A worker returns its value as [structuredContent] and, as MCP asks, once
+     more serialized in a text block. [data] holds the value once: with both,
+     it was twice the reply's size wherever it is stored or sent as the
+     result's string. A text block with annotations stays, because they are
+     not part of the value. *)
+  let restates_structured (content : Mcp_protocol.Mcp_types.tool_content) =
+    match content with
+    | TextContent { text; annotations = None; _ } ->
+      (match result.structured_content with
+       | Some structured -> Keeper_mcp_content.restates_structured ~structured text
+       | None -> false)
+    | TextContent { annotations = Some _; _ }
+    | ImageContent _ | AudioContent _ | ResourceContent _ | ResourceLinkContent _ -> false
+  in
   match Mcp_protocol.Mcp_types.tool_result_to_yojson result with
   | `Assoc fields ->
+      let kept =
+        List.filter (fun content -> not (restates_structured content)) result.content
+      in
       let updated =
         List.map (function
-          | "content", _ -> "content", `List (List.map block result.content)
+          | "content", _ -> "content", `List (List.map block kept)
           | field -> field) fields
       in
       let attachment_fields =

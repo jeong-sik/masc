@@ -7172,7 +7172,9 @@ let submit_message owner id =
    2026-11-20..27, 101 of 8,106 reservations waited more than 30 minutes.
    The lines now alternate: an autonomous turn offered while a chat turn
    holds the slot stays with the Owner and takes the slot when that turn
-   ends, ahead of a message queued in the meantime. *)
+   ends, ahead of a message queued in the meantime. The same scenario,
+   written against main's busy answer and re-offer, failed on main
+   (evidence commit 8bb051fda7510, Test run 46029100359). *)
 let test_waiting_autonomous_turn_takes_the_slot_after_one_chat_turn () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
@@ -7203,21 +7205,22 @@ let test_waiting_autonomous_turn_takes_the_slot_after_one_chat_turn () =
     (List.rev !order)
 ;;
 
-(* An autonomous turn that admits nothing is still its line's turn, and a
-   maintenance run belongs to neither line. After one autonomous turn and a
-   maintenance run, a message and an autonomous offer that both wait get the
-   slot chat first. *)
-let test_autonomous_turn_that_admits_nothing_is_still_its_lines_turn () =
+(* A maintenance run belongs to neither line, so it leaves the last line as
+   it was. After a chat turn and a maintenance run, a message and an
+   autonomous request that both wait give the slot to the autonomous line.
+   Starting from chat tells this apart from a maintenance run that forgets
+   the last line: with no last line, chat would go first. *)
+let test_maintenance_keeps_the_last_line () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
   Eio.Switch.run @@ fun sw ->
   let order = ref [] in
   let started = Eio.Stream.create 4 and release = Eio.Stream.create 4 in
-  let owner = start_alternation_owner ~sw ~order ~started ~release "slot-empty-turn" in
-  expect_autonomous_ran
-    "the autonomous turn with nothing to admit"
-    (Owner.run_autonomous_turn owner (fun () ->
-       order := "autonomous:empty" :: !order));
+  let owner = start_alternation_owner ~sw ~order ~started ~release "slot-maintenance" in
+  submit_message owner "kmsg-first";
+  check string "the first message takes the free slot" "kmsg-first" (next_started ~clock started);
+  Eio.Stream.add release ();
+  ignore (await_terminal owner (operation_id "kmsg-first") 1_000);
   let maintenance_started, resolve_maintenance_started = Eio.Promise.create () in
   let release_maintenance, resolve_release_maintenance = Eio.Promise.create () in
   let maintenance = Eio.Stream.create 1 in
@@ -7228,27 +7231,77 @@ let test_autonomous_turn_that_admits_nothing_is_still_its_lines_turn () =
          Eio.Promise.resolve resolve_maintenance_started ();
          Eio.Promise.await release_maintenance)));
   within ~clock "the maintenance run" (fun () -> Eio.Promise.await maintenance_started);
-  submit_message owner "kmsg-after-maintenance";
+  submit_message owner "kmsg-second";
   let autonomous = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner (fun () ->
-         order := "autonomous:second" :: !order)));
+      (Owner.run_autonomous_turn owner (fun () -> order := "autonomous" :: !order)));
   await_request_kept owner;
   Eio.Promise.resolve resolve_release_maintenance ();
   (match within ~clock "the maintenance result" (fun () -> Eio.Stream.take maintenance) with
    | Ok (`Ran ()) -> ()
    | Ok (`Busy block) -> fail ("maintenance was sent away: " ^ Owner.autonomous_block_to_string block)
    | Error error -> fail (Owner.error_to_string error));
-  check string "the message takes the slot after the autonomous line's turn"
-    "kmsg-after-maintenance" (next_started ~clock started);
+  expect_autonomous_ran
+    "the waiting autonomous turn"
+    (within ~clock "the waiting autonomous turn" (fun () -> Eio.Stream.take autonomous));
+  check string "the message runs after the autonomous turn" "kmsg-second"
+    (next_started ~clock started);
+  Eio.Stream.add release ();
+  ignore (await_terminal owner (operation_id "kmsg-second") 1_000);
+  check (list string) "maintenance did not reset whose turn it is"
+    [ "chat:kmsg-first"; "autonomous"; "chat:kmsg-second" ]
+    (List.rev !order)
+;;
+
+(* An autonomous turn that admits nothing is still its line's turn. After a
+   chat turn and such an autonomous turn, a message and a second autonomous
+   request that both wait give the slot to chat. Starting from chat tells
+   this apart from an empty turn left uncounted: chat would stay the last
+   line and the second request would go first. *)
+let test_autonomous_turn_that_admits_nothing_is_still_its_lines_turn () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let order = ref [] in
+  let started = Eio.Stream.create 4 and release = Eio.Stream.create 4 in
+  let owner = start_alternation_owner ~sw ~order ~started ~release "slot-empty-turn" in
+  submit_message owner "kmsg-first";
+  check string "the first message takes the free slot" "kmsg-first" (next_started ~clock started);
+  let empty_started, resolve_empty_started = Eio.Promise.create () in
+  let release_empty, resolve_release_empty = Eio.Promise.create () in
+  let empty = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Stream.add
+      empty
+      (Owner.run_autonomous_turn owner (fun () ->
+         order := "autonomous:empty" :: !order;
+         Eio.Promise.resolve resolve_empty_started ();
+         Eio.Promise.await release_empty)));
+  await_request_kept owner;
+  Eio.Stream.add release ();
+  within ~clock "the autonomous turn with nothing to admit" (fun () ->
+    Eio.Promise.await empty_started);
+  submit_message owner "kmsg-second";
+  let second = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Stream.add
+      second
+      (Owner.run_autonomous_turn owner (fun () -> order := "autonomous:second" :: !order)));
+  await_request_kept owner;
+  Eio.Promise.resolve resolve_release_empty ();
+  expect_autonomous_ran
+    "the autonomous turn with nothing to admit"
+    (within ~clock "the empty turn's result" (fun () -> Eio.Stream.take empty));
+  check string "the message takes the slot after the empty autonomous turn" "kmsg-second"
+    (next_started ~clock started);
   Eio.Stream.add release ();
   expect_autonomous_ran
     "the second autonomous turn"
-    (within ~clock "the second autonomous turn" (fun () -> Eio.Stream.take autonomous));
+    (within ~clock "the second autonomous turn" (fun () -> Eio.Stream.take second));
   check (list string) "neither line takes two turns in a row"
-    [ "autonomous:empty"; "chat:kmsg-after-maintenance"; "autonomous:second" ]
+    [ "chat:kmsg-first"; "autonomous:empty"; "chat:kmsg-second"; "autonomous:second" ]
     (List.rev !order)
 ;;
 
@@ -7444,6 +7497,171 @@ let test_message_without_target_keeps_alternation () =
 let test_message_naming_itself_keeps_alternation () =
   message_that_interrupts_nothing_keeps_alternation "slot-self-steer" (fun queued ->
     Some (Owner.Direct_operation queued))
+;;
+
+(* A request the Owner keeps behind a busy slot hears an operator pause at
+   once, while the running chat turn goes on. *)
+let test_kept_request_hears_an_operator_pause () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let order = ref [] in
+  let started = Eio.Stream.create 4 and release = Eio.Stream.create 4 in
+  let owner = start_alternation_owner ~sw ~order ~started ~release "slot-pause" in
+  submit_message owner "kmsg-held";
+  ignore (next_started ~clock started);
+  let autonomous = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Stream.add
+      autonomous
+      (Owner.run_autonomous_turn owner (fun () ->
+         fail "an autonomous turn started under an operator pause")));
+  await_request_kept owner;
+  ignore (owner_ok (Owner.apply_meta owner
+    (Pause { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }; updated_at = "manual" })));
+  (match within ~clock "the request's answer" (fun () -> Eio.Stream.take autonomous) with
+   | Ok (`Busy Owner.Admission_paused) -> ()
+   | Ok (`Busy block) -> fail ("the request heard the wrong block: " ^ Owner.autonomous_block_to_string block)
+   | Ok (`Ran ()) -> fail "the request ran under an operator pause"
+   | Ok `Interrupted -> fail "nothing interrupted the request"
+   | Error error -> fail (Owner.error_to_string error));
+  (match Owner.turn_in_flight owner with
+   | Some { lane = Owner.Chat_operation; _ } -> ()
+   | Some _ | None -> fail "the pause ended the running chat turn");
+  Eio.Stream.add release ()
+;;
+
+(* A kept request hears that the Owner is stopping as soon as the stop
+   begins, before the running turn has ended. *)
+let test_kept_request_hears_the_owner_stopping () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let order = ref [] in
+  let started = Eio.Stream.create 4 and release = Eio.Stream.create 4 in
+  let owner = start_alternation_owner ~sw ~order ~started ~release "slot-stopping" in
+  submit_message owner "kmsg-held";
+  ignore (next_started ~clock started);
+  let autonomous = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Stream.add
+      autonomous
+      (Owner.run_autonomous_turn owner (fun () ->
+         fail "an autonomous turn started on a stopping Owner")));
+  await_request_kept owner;
+  let stopped = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () -> Eio.Stream.add stopped (Owner.begin_stopping owner));
+  (match within ~clock "the request's answer" (fun () -> Eio.Stream.take autonomous) with
+   | Error Owner.Owner_stopping -> ()
+   | Error error -> fail ("the request heard the wrong error: " ^ Owner.error_to_string error)
+   | Ok (`Busy block) -> fail ("the request heard a block: " ^ Owner.autonomous_block_to_string block)
+   | Ok (`Ran ()) -> fail "the request ran on a stopping Owner"
+   | Ok `Interrupted -> fail "nothing interrupted the request");
+  match within ~clock "the stop" (fun () -> Eio.Stream.take stopped) with
+  | Ok () -> ()
+  | Error error -> fail ("the stop failed: " ^ Owner.error_to_string error)
+;;
+
+(* The heartbeat carries the board events it collected in its request. On
+   main a request that met a busy slot was answered busy, and the events it
+   carried were gone with it (#46120). A kept request runs with them once
+   its line's turn comes. *)
+let test_request_keeps_its_board_events_behind_a_busy_slot () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let order = ref [] in
+  let started = Eio.Stream.create 4 and release = Eio.Stream.create 4 in
+  let owner = start_alternation_owner ~sw ~order ~started ~release "slot-board-events" in
+  submit_message owner "kmsg-held";
+  ignore (next_started ~clock started);
+  let collected = [ "board:mention-1"; "board:comment-2" ] in
+  let autonomous = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Stream.add autonomous (Owner.run_autonomous_turn owner (fun () -> collected)));
+  await_request_kept owner;
+  Eio.Stream.add release ();
+  match within ~clock "the kept request" (fun () -> Eio.Stream.take autonomous) with
+  | Ok (`Ran events) -> check (list string) "the turn gets the events its request carried" collected events
+  | Ok (`Busy block) -> fail ("the request was sent away: " ^ Owner.autonomous_block_to_string block)
+  | Ok `Interrupted -> fail "nothing interrupted the request"
+  | Error error -> fail (Owner.error_to_string error)
+;;
+
+(* RFC a-keeper-takes-every-waiting-message-in-one-turn 4.1-3: the chores
+   clock keeps its rounds while the event line requester waits for its
+   turn, and stops with the requester. *)
+let test_chores_clock_runs_while_the_request_waits () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let order = ref [] in
+  let started = Eio.Stream.create 4 and release = Eio.Stream.create 4 in
+  let owner = start_alternation_owner ~sw ~order ~started ~release "chores-clock" in
+  submit_message owner "kmsg-held";
+  ignore (next_started ~clock started);
+  let rounds = ref 0 in
+  let three_rounds, resolve_three_rounds = Eio.Promise.create () in
+  let chores () =
+    incr rounds;
+    if !rounds = 3 then Eio.Promise.resolve resolve_three_rounds ()
+  in
+  let requested = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Stream.add
+      requested
+      (Keeper_heartbeat_chores_clock.alongside
+         ~clock
+         ~interval_sec:(fun () -> 0.001)
+         ~stop:(Atomic.make false)
+         ~chores
+         (fun () ->
+            Owner.run_autonomous_turn owner (fun () -> order := "autonomous" :: !order))));
+  within ~clock "three chores rounds while the request waits" (fun () ->
+    Eio.Promise.await three_rounds);
+  check (list string) "the request is still waiting" [ "chat:kmsg-held" ] (List.rev !order);
+  Eio.Stream.add release ();
+  expect_autonomous_ran
+    "the waiting request"
+    (within ~clock "the waiting request" (fun () -> Eio.Stream.take requested));
+  let rounds_at_return = !rounds in
+  Eio.Time.sleep clock 0.01;
+  check int "the chores clock stops with the requester" rounds_at_return !rounds
+;;
+
+(* Either fiber of the pair ends the other: an exception the chores do not
+   recover from ends the requester, and a crash the requester raises stops
+   the chores clock. Both reach the lane. *)
+let test_chores_clock_and_requester_end_together () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let never, _ = Eio.Promise.create () in
+  (match
+     Keeper_heartbeat_chores_clock.alongside
+       ~clock
+       ~interval_sec:(fun () -> 0.001)
+       ~stop:(Atomic.make false)
+       ~chores:(fun () -> failwith "chores broke")
+       (fun () -> Eio.Promise.await never)
+   with
+   | () -> fail "the requester outlived a broken chores clock"
+   | exception Failure message -> check string "the chores exception reaches the lane" "chores broke" message);
+  let rounds = ref 0 in
+  (match
+     Keeper_heartbeat_chores_clock.alongside
+       ~clock
+       ~interval_sec:(fun () -> 0.001)
+       ~stop:(Atomic.make false)
+       ~chores:(fun () -> incr rounds)
+       (fun () ->
+          Eio.Time.sleep clock 0.005;
+          raise Keeper_registry.Keeper_fiber_crash)
+   with
+   | () -> fail "the requester's crash did not reach the lane"
+   | exception Keeper_registry.Keeper_fiber_crash -> ());
+  let rounds_at_crash = !rounds in
+  Eio.Time.sleep clock 0.01;
+  check int "the crash stops the chores clock" rounds_at_crash !rounds
 ;;
 
 let test_input_writer_is_bound_to_child_and_predecessor () =
@@ -8254,6 +8472,30 @@ let () =
             "autonomous turn that admits nothing is still its line's turn"
             `Quick
             test_autonomous_turn_that_admits_nothing_is_still_its_lines_turn
+        ; test_case
+            "maintenance keeps the last line"
+            `Quick
+            test_maintenance_keeps_the_last_line
+        ; test_case
+            "kept request hears an operator pause"
+            `Quick
+            test_kept_request_hears_an_operator_pause
+        ; test_case
+            "kept request hears the owner stopping"
+            `Quick
+            test_kept_request_hears_the_owner_stopping
+        ; test_case
+            "request keeps its board events behind a busy slot"
+            `Quick
+            test_request_keeps_its_board_events_behind_a_busy_slot
+        ; test_case
+            "chores clock runs while the request waits"
+            `Quick
+            test_chores_clock_runs_while_the_request_waits
+        ; test_case
+            "chores clock and requester end together"
+            `Quick
+            test_chores_clock_and_requester_end_together
         ; test_case
             "held autonomous offer hears a shutdown reservation"
             `Quick

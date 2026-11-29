@@ -67,6 +67,26 @@ let test_durable_attention_remains_immediate () =
     [ WO.Scheduled_automation_stimulus; WO.Workspace_message_stimulus
     ; WO.Hitl_resolved_stimulus; WO.Ask_answered_stimulus; WO.Bootstrap_stimulus ]
 
+(* #46120 review P2-3. A heartbeat request can wait behind a chat turn while
+   the runtime assignment changes, and the suffix kept for the old one is
+   dropped. The turn reads its wake again when it starts. For a Keeper whose
+   proactive turns are off, the suffix label would pass the proactive gate
+   and run a scheduled turn the turn has no cause for; the wake read without
+   the suffix runs none. *)
+let test_a_dropped_suffix_passes_no_proactive_gate () =
+  let meta = { (meta ()) with activation_mode = Keeper_activation_mode.On_demand } in
+  let decide_for wake =
+    Keeper_heartbeat_loop.decide_keepalive_scheduling ~wake ~event_queue_triggers:[]
+      ~stop:(Atomic.make false) ~meta base_obs
+  in
+  let wake_for deferred_runtime_lane =
+    Keeper_heartbeat_loop.For_testing.cycle_wake ~periodic_due:true ~deferred_runtime_lane
+  in
+  check bool "the suffix label passes the proactive gate" true
+    (decide_for (wake_for (Some deferred_lane))).should_run_turn;
+  check bool "the wake read without the suffix runs no turn" false
+    (decide_for (wake_for None)).should_run_turn
+
 let test_deferred_lane_authorizes_empty_intake () =
   let wake =
     Keeper_heartbeat_loop.For_testing.cycle_wake
@@ -262,6 +282,7 @@ let () =
     [ "authority", [ test_case "empty hints neither run nor starve" `Quick test_empty_hints_keep_periodic_boundary
     ; test_case "durable attention remains immediate" `Quick test_durable_attention_remains_immediate
     ; test_case "deferred lane authorizes empty intake" `Quick test_deferred_lane_authorizes_empty_intake
+    ; test_case "a dropped suffix passes no proactive gate" `Quick test_a_dropped_suffix_passes_no_proactive_gate
     ; test_case "deferred lane remains visible with reactive input" `Quick test_deferred_lane_remains_visible_with_reactive_input
     ; test_case "a reaction carries exactly the due and deferred duties" `Quick test_reaction_carries_exactly_its_due_work
     ; test_case "deferred lane consumes a simultaneously due cadence" `Quick

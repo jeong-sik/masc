@@ -7,6 +7,7 @@ type reading =
       ; script : string
       }
   | Unread of { shell : string }
+  | Unread_command_string of { shell : string }
 
 let shells = [ "sh"; "bash"; "zsh"; "dash"; "ksh" ]
 let names_a_shell program = List.exists (String.equal (Filename.basename program)) shells
@@ -62,23 +63,39 @@ let cluster_of token =
 
 let starts_an_option token = String.length token >= 1 && (token.[0] = '-' || token.[0] = '+')
 
+(* After an unsupported option, later operands might be option values.
+   A possible command flag is enough for path judgment to require a
+   readable script, but cannot identify the script for the Gate. *)
+let possible_command_flag = function
+  | None -> true
+  | Some token ->
+    String.length token > 1
+    && token.[0] = '-'
+    && token.[1] <> '-'
+    && String.contains token 'c'
+;;
+
 let read ~program args =
   if not (names_a_shell program)
   then Not_a_shell
   else (
     let shell = Filename.basename program in
-    let unread = Unread { shell } in
+    let unread ~command remaining =
+      if command || List.exists possible_command_flag remaining
+      then Unread_command_string { shell }
+      else Unread { shell }
+    in
     let operand ~command = function
       | Some script :: _ when command -> Script { shell; script }
-      | Some _ :: _ | None :: _ | [] -> unread
+      | Some _ :: _ | None :: _ | [] -> unread ~command []
     in
     let rec options ~command = function
-      | [] | None :: _ -> unread
+      | [] | None :: _ as remaining -> unread ~command remaining
       | Some ("--" | "-") :: rest -> operand ~command rest
       | Some token :: rest when standalone_long_flag token -> options ~command rest
       | Some token :: rest when starts_an_option token ->
         (match cluster_of token with
-         | None -> unread
+         | None -> unread ~command (Some token :: rest)
          | Some cluster ->
            let command = command || cluster.command in
            if not cluster.takes_name
@@ -86,7 +103,8 @@ let read ~program args =
            else (
              match rest with
              | Some name :: rest when named_option name -> options ~command rest
-             | Some _ :: _ | None :: _ | [] -> unread))
+             | Some _ :: remaining -> unread ~command remaining
+             | None :: _ | [] -> unread ~command rest))
       | Some _ :: _ as rest -> operand ~command rest
     in
     options ~command:false args)

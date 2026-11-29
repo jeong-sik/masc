@@ -138,6 +138,12 @@ let judge_suite =
       "bash -ec 'rm -rf /etc/shadow'"
   ; judge_test "bash -ec nested script inside prefix passes" ~expect_ok:true
       "bash -ec 'mkdir -p /tmp/ok && cd /tmp/ok && ls'"
+  ; judge_test "an unread command string is rejected" ~expect_ok:false
+      "bash -o posix -c 'echo hi'"
+  ; judge_test "an unread command string in a nested shell is rejected" ~expect_ok:false
+      {|sh -c "bash -sc 'echo hi'"|}
+  ; judge_test "the path judge leaves a shell script file opaque" ~expect_ok:true
+      "bash build.sh -c"
   ; judge_test "git attached -C/etc is rejected" ~expect_ok:false
       "git -C/etc status"
   ; judge_test "git --work-tree=/etc is rejected" ~expect_ok:false

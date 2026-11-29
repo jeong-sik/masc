@@ -86,6 +86,7 @@ let reading_name = function
   | Invocation.Not_a_shell -> "not a shell"
   | Invocation.Script { script; shell } -> Printf.sprintf "%s runs %S" shell script
   | Invocation.Unread { shell } -> shell ^ ", unread"
+  | Invocation.Unread_command_string { shell } -> shell ^ ", unread command string"
 ;;
 
 let test_the_reading_tells_a_shell_it_cannot_read_from_a_program () =
@@ -96,12 +97,20 @@ let test_the_reading_tells_a_shell_it_cannot_read_from_a_program () =
   reads "a shell running a file" "bash, unread" (Invocation.of_argv [ "/bin/bash"; "build.sh" ]);
   reads
     "an argument whose text is not known, in front of the script"
-    "sh, unread"
+    "sh, unread command string"
     (Invocation.read ~program:"sh" [ None; Some "-c"; Some "echo hi" ]);
   reads
     "a script whose text is not known"
-    "sh, unread"
+    "sh, unread command string"
     (Invocation.read ~program:"sh" [ Some "-c"; None ]);
+  reads
+    "unknown option name before a command string"
+    "bash, unread command string"
+    (Invocation.of_argv [ "bash"; "-o"; "posix"; "-c"; "echo hi" ]);
+  reads
+    "a command flag after the script file belongs to the file"
+    "bash, unread"
+    (Invocation.of_argv [ "bash"; "build.sh"; "-c" ]);
   reads
     "arguments behind the script may be anything"
     {|sh runs "echo hi"|}

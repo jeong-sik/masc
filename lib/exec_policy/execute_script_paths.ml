@@ -416,21 +416,15 @@ let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : destination
 (* Script pass (operator: cd_promote): re-open the [sh -c] subscript.  *)
 (* ------------------------------------------------------------------ *)
 
-(* The script a shell stage runs, as [Masc_exec.Shell_invocation] reads it.
-   The Gate reads an argv through the same module, so the two cannot name
-   different texts. A shell this answers [None] for stays an opaque program
-   here, as a shell that runs a script file always was. *)
-let sh_script_of_stage (stage : Masc_exec.Shell_ir.simple) : string option =
+(* Read the same command string as the Gate and preserve uncertainty
+   about a possible command string for the path judge. *)
+let shell_reading_of_stage (stage : Masc_exec.Shell_ir.simple) =
   let literal arg =
     match classify_arg arg with
     | `Lit text -> Some text
     | `Glob_or_dynamic -> None
   in
-  match
-    Masc_exec.Shell_invocation.read ~program:(bin_name stage.bin) (List.map literal stage.args)
-  with
-  | Masc_exec.Shell_invocation.Script { script; shell = _ } -> Some script
-  | Masc_exec.Shell_invocation.Not_a_shell | Masc_exec.Shell_invocation.Unread _ -> None
+  Masc_exec.Shell_invocation.read ~program:(bin_name stage.bin) (List.map literal stage.args)
 ;;
 
 let max_nested_script_depth = 8
@@ -474,9 +468,10 @@ let script_destinations ~(limit : int) (script : string) : named =
                 in
                 let subst_named = list_destinations subst_children in
                 let stage_named =
-                  match sh_script_of_stage s with
-                  | Some nested -> parse_at_depth (depth + 1) nested
-                  | None -> argv_stage_destinations s
+                  match shell_reading_of_stage s with
+                  | Script { script; _ } -> parse_at_depth (depth + 1) script
+                  | Unread_command_string _ -> Outside_vocabulary
+                  | Not_a_shell | Unread _ -> argv_stage_destinations s
                 in
                 combine extras (combine subst_named stage_named)
               | Masc_exec.Shell_ir.Pipeline stages -> list_destinations stages
@@ -585,8 +580,8 @@ let judge_operands
           with
           | Error _ as err -> err
           | Ok () ->
-            (match sh_script_of_stage stage with
-             | Some script ->
+            (match shell_reading_of_stage stage with
+             | Script { script; _ } ->
                if depth >= max_nested_script_depth
                then Ok ()
                else (
@@ -600,7 +595,12 @@ let judge_operands
                  | Masc_exec.Parsed.Too_complex _
                  | Masc_exec.Parsed.Parse_error _
                  | Masc_exec.Parsed.Parse_aborted _ -> Ok ())
-             | None ->
+             | Unread_command_string { shell } ->
+               Error
+                 (Printf.sprintf
+                    "Cannot check paths in %s: use a literal command string and supported options"
+                    shell)
+             | Not_a_shell | Unread _ ->
                let raw_named = argv_stage_destinations stage in
                let named, check_named =
                  match raw_named with

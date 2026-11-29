@@ -26,9 +26,11 @@ type reading =
           exits without running a command string. Files a login or interactive
           shell reads at startup are outside this claim. *)
   | Unread of { shell : string }
-      (** A shell, and no script this module vouches for: no [-c], a script
-          file, an option outside the table, or an argument whose text is not
-          known. A caller treats it as a program it cannot see into. *)
+      (** An opaque shell invocation with no indication of a command string. *)
+  | Unread_command_string of { shell : string }
+      (** A command flag was seen or may be present, but the reader cannot
+          identify its script. The path judge requires a readable command
+          string for this case. *)
 
 val shells : string list
 (** [sh], [bash], [zsh], [dash], [ksh]. The one list: a caller that has to name
@@ -53,7 +55,7 @@ val read : program:string -> string option list -> reading
     - [--] or [-], which ends the options.
 
     The first operand is the script when a [c] was seen. Anything else before
-    it is [Unread]. *)
+    it is [Unread] or [Unread_command_string]. *)
 
 val of_argv : string list -> reading
 (** {!read} on a literal argv. The empty list is [Not_a_shell]. *)

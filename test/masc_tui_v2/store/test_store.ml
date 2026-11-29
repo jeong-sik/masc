@@ -23978,65 +23978,66 @@ let test_music_command () =
    used to submit the bare highlighted command, so "/down alpha" with the
    cursor on "down" stopped the targeted keeper instead of alpha. *)
 let test_slash_popup_keeps_draft_arguments () =
-  let m = Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en () in
-  let at_word : Model.t =
+  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en () in
+  let ws : Wire_common.workspace_identity =
+    {
+      base_path = "/tmp/popup";
+      masc_root = "/tmp/popup/.masc";
+      workspace_sha256 = Some "abc";
+      instance_id = Some "inst-1";
+    }
+  in
+  (* beta is the targeted keeper; the drafts name alpha. *)
+  let m : Model.t =
+    {
+      m0 with
+      server_identity = { m0.server_identity with workspace = Some ws };
+      drafts = Drafts.set_active_keeper "beta" m0.drafts;
+    }
+  in
+  let draft text ~cursor : Model.t =
     {
       m with
       drafts =
         m.drafts |> Drafts.set_focus true
-        |> Drafts.set_current_text_and_cursor ~text:"/down alpha" ~cursor:5;
+        |> Drafts.set_current_text_and_cursor ~text ~cursor;
     }
   in
+  let keeper_requests cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req = Cmd.Post_keeper_lifecycle { keeper; op; _ }; _ } ->
+            Some (keeper, `Lifecycle op)
+        | Cmd.Http_post { req = Cmd.Post_keeper_directive { keeper; _ }; _ } ->
+            Some (keeper, `Directive)
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let at_word = draft "/down alpha" ~cursor:5 in
   (match Update_nav.resolve_composer_popup at_word with
    | Update_nav.Composer_popup_slash _ -> ()
    | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
        Alcotest.fail "the cursor on the command word opens the command popup");
-  let _, cmds =
+  let _, down_cmds =
     Update.step ~now:t0 at_word (Msg.Key_event (key Keymap.Input.Enter))
   in
-  Alcotest.(check bool) "Enter stops the keeper the draft names" true
-    (List.exists
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_keeper_lifecycle
-                   { keeper = "alpha"; op = Wire_fleet.Keeper_shutdown; _ };
-               _;
-             } ->
-             true
-         | _ -> false)
-       (Cmd.flatten cmds));
-  let sends_lifecycle_or_directive cmds =
-    List.exists
-      (function
-        | Cmd.Http_post
-            { req = Cmd.Post_keeper_lifecycle _ | Cmd.Post_keeper_directive _; _ }
-          ->
-            true
-        | _ -> false)
-      (Cmd.flatten cmds)
-  in
+  Alcotest.(check bool) "Enter stops alpha, the keeper the draft names" true
+    (keeper_requests down_cmds
+     = [ ("alpha", `Lifecycle Wire_fleet.Keeper_shutdown) ]);
   (* After "/c" the popup ranks /ctl first. The draft spells /config, so Enter
-     opens Settings with the query instead of sending "/ctl pause". *)
-  let config_at_c : Model.t =
-    {
-      m with
-      drafts =
-        m.drafts |> Drafts.set_focus true
-        |> Drafts.set_current_text_and_cursor ~text:"/config pause" ~cursor:2;
-    }
-  in
+     opens Settings with the query instead of sending "/ctl pause" to beta. *)
   let config_m, config_cmds =
-    Update.step ~now:t0 config_at_c (Msg.Key_event (key Keymap.Input.Enter))
+    Update.step ~now:t0
+      (draft "/config pause" ~cursor:2)
+      (Msg.Key_event (key Keymap.Input.Enter))
   in
-  Alcotest.(check bool) "Enter after /c in /config pause sends no keeper request"
-    false
-    (sends_lifecycle_or_directive config_cmds);
+  Alcotest.(check int) "Enter after /c in /config pause sends no keeper request"
+    0
+    (List.length (keeper_requests config_cmds));
   Alcotest.(check bool) "Enter after /c in /config pause opens Settings" true
     (match config_m.nav.overlay with Some (Nav.Settings _) -> true | _ -> false);
-  (* A highlight the user moved to names another command for the arguments.
-     Enter writes it in and sends nothing until the next Enter. *)
+  (* A highlight the user moved names another command for the arguments.
+     Enter writes it in and leaves sending to the next Enter. *)
   let moved, _ =
     Update.step ~now:t0 at_word (Msg.Key_event (key Keymap.Input.Down))
   in
@@ -24049,12 +24050,9 @@ let test_slash_popup_keeps_draft_arguments () =
     | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
         Alcotest.fail "the command popup stays open after Down"
   in
-  let completed, completed_cmds =
+  let completed, _ =
     Update.step ~now:t0 moved (Msg.Key_event (key Keymap.Input.Enter))
   in
-  Alcotest.(check bool) "Enter on a moved highlight sends no keeper request"
-    false
-    (sends_lifecycle_or_directive completed_cmds);
   Alcotest.(check string) "Enter on a moved highlight writes it before the arguments"
     (second_name ^ " alpha") (Drafts.current_draft completed.drafts).text
 

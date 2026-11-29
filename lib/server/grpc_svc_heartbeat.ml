@@ -213,7 +213,7 @@ let handle_heartbeat
       Log.Transport.error
         "gRPC heartbeat fiber died outside iteration: %s"
         (Printexc.to_string exn);
-      cleanup ()));
+      cleanup ());
   (* Push fiber: a Pause or Assign arriving between pings currently waits
      up to 30s for the next ping. Poll the directive state once a second
      and push only on change (see [last_sent]). This fiber owns no stream

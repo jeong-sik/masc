@@ -23942,12 +23942,67 @@ let test_music_command () =
       drafts = Drafts.set_current_text "/music midi /tmp/a.mid" focused.drafts;
     }
   in
+  let requests_import model =
+    List.exists
+      (function
+        | Cmd.Open_terminal_program (Cmd.Music_import_midi "/tmp/a.mid") -> true
+        | _ -> false)
+      (enter_requests model)
+  in
   Alcotest.(check bool) "Enter on /music midi PATH requests the import" true
+    (requests_import with_midi);
+  (* With the cursor on the command word the popup lists commands. Tab and
+     Enter on it still keep the path after the word. *)
+  let cursor_on_word text ~cursor : Model.t =
+    {
+      focused with
+      drafts = Drafts.set_current_text_and_cursor ~text ~cursor focused.drafts;
+    }
+  in
+  Alcotest.(check bool)
+    "Enter with the cursor on the /music word keeps the MIDI path" true
+    (requests_import (cursor_on_word "/music midi /tmp/a.mid" ~cursor:6));
+  let tabbed, _ =
+    Update.step ~now:t0
+      (cursor_on_word "/mus midi /tmp/a.mid" ~cursor:4)
+      (Msg.Key_event (key Keymap.Input.Tab))
+  in
+  Alcotest.(check string) "Tab on the /mus word keeps the MIDI path"
+    "/music midi /tmp/a.mid" (Drafts.current_draft tabbed.drafts).text
+
+(* The slash popup completes the command word the cursor is in. Enter on it
+   used to submit the bare command, so "/down alpha" stopped the targeted
+   keeper instead of alpha. *)
+let test_slash_popup_keeps_draft_arguments () =
+  let m = Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en () in
+  let at_word : Model.t =
+    {
+      m with
+      drafts =
+        m.drafts |> Drafts.set_focus true
+        |> Drafts.set_current_text_and_cursor ~text:"/down alpha" ~cursor:5;
+    }
+  in
+  (match Update_nav.resolve_composer_popup at_word with
+   | Update_nav.Composer_popup_slash _ -> ()
+   | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
+       Alcotest.fail "the cursor on the command word opens the command popup");
+  let _, cmds =
+    Update.step ~now:t0 at_word (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "Enter stops the keeper the draft names" true
     (List.exists
        (function
-         | Cmd.Open_terminal_program (Cmd.Music_import_midi "/tmp/a.mid") -> true
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_keeper_lifecycle
+                   { keeper = "alpha"; op = Wire_fleet.Keeper_shutdown; _ };
+               _;
+             } ->
+             true
          | _ -> false)
-       (enter_requests with_midi))
+       (Cmd.flatten cmds))
 
 let test_alphatex_fences () =
   let check label expected text =
@@ -25278,6 +25333,8 @@ let () =
       ( "hidden_music_command"
       , [ Alcotest.test_case "listed /music parses and Enter requests the workbench or the import" `Quick
             test_music_command;
+          Alcotest.test_case "slash popup Tab and Enter keep the draft's arguments" `Quick
+            test_slash_popup_keeps_draft_arguments;
           Alcotest.test_case "closed alphaTex blocks of a message" `Quick
             test_alphatex_fences;
           Alcotest.test_case "unlisted /score opens the newest alphaTex blocks" `Quick

@@ -53,6 +53,11 @@ type composer_popup =
 val slash_spec_takes_arg : Slash.spec -> bool
 val slash_spec_requires_arg : Slash.spec -> bool
 
+val slash_draft_arguments : string -> string option
+(** The text after the first word of a trimmed slash draft, or [None] when
+    nothing follows that word. A slash popup completes the command word the
+    cursor is in; Tab and Enter on it keep these arguments. *)
+
 type queue_run_next = {
   keeper : string;
   request_id : string;

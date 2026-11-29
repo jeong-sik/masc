@@ -151,6 +151,18 @@ type composer_popup =
 
 let slash_spec_takes_arg (spec : Slash.spec) = Option.is_some spec.arg_hint
 
+let slash_draft_arguments trimmed =
+  let len = String.length trimmed in
+  let rec first_blank i =
+    if i >= len then None
+    else match trimmed.[i] with ' ' | '\t' -> Some i | _ -> first_blank (i + 1)
+  in
+  match first_blank 0 with
+  | None -> None
+  | Some i ->
+      let rest = String.trim (String.sub trimmed i (len - i)) in
+      if String.equal rest "" then None else Some rest
+
 let slash_spec_requires_arg (spec : Slash.spec) =
   match spec.id with
   | Slash.Cmd_btw | Slash.Cmd_attach | Slash.Cmd_ctl | Slash.Cmd_gate
@@ -518,8 +530,11 @@ let resolve_composer_popup (m : Model.t) : composer_popup =
 let apply_popup_completion (cand : popup_candidate) (m : Model.t) : Model.t =
   match cand.kind with
   | Popup_slash_cmd spec ->
+      let draft_text = String.trim (Drafts.current_draft m.drafts).text in
       let completed =
-        if slash_spec_takes_arg spec then spec.name ^ " " else spec.name
+        match slash_draft_arguments draft_text with
+        | Some args -> spec.name ^ " " ^ args
+        | None -> if slash_spec_takes_arg spec then spec.name ^ " " else spec.name
       in
       { m with drafts = Drafts.set_current_text completed m.drafts }
   | Popup_slash_arg { full_text; _ } ->

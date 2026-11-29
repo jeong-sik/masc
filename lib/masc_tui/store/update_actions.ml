@@ -4081,14 +4081,21 @@ and submit_composer ~now ~mode (m : Model.t) =
   match Update_nav.resolve_composer_popup m with
   | Update_nav.Composer_popup_slash { query; items; selected } -> (
       match List.nth_opt items selected with
-      | Some { kind = Update_nav.Popup_slash_cmd spec; _ } ->
-          if Update_nav.slash_spec_requires_arg spec then
-            ( {
-                m with
-                drafts = Drafts.set_current_text (spec.name ^ " ") m.drafts;
-              }
-            , [] )
-          else submit_slash_text ~now m spec.name
+      | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> (
+          (* This popup completes the command word the cursor is in. What
+             follows that word in the draft is the command's argument, so
+             Enter keeps it: "/down alpha" with the cursor on "down" stops
+             alpha, not the targeted keeper. *)
+          match Update_nav.slash_draft_arguments trimmed with
+          | Some args -> submit_slash_text ~now m (spec.name ^ " " ^ args)
+          | None ->
+              if Update_nav.slash_spec_requires_arg spec then
+                ( {
+                    m with
+                    drafts = Drafts.set_current_text (spec.name ^ " ") m.drafts;
+                  }
+                , [] )
+              else submit_slash_text ~now m spec.name)
       | Some { kind = Update_nav.Popup_slash_arg { spec; full_text; _ }; _ } ->
           let keep_bare_optional_arg =
             String.equal (String.trim query) ""

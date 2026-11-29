@@ -2,19 +2,25 @@
    they stand on.
 
    A path that is not a regular file is refused without being read and
-   without waiting. Before this the readers opened the path themselves with a
-   blocking open, so a FIFO there waited for a writer that never came, on the
-   calling fiber's Eio domain: one such file stopped every turn that reads
-   history, and the dashboard request that reads it.
-
-   A read that blocks must fail the test, not hang the suite, so the FIFO
-   cases run in a forked child under a hang guard. *)
+   without waiting: a blocking open of a FIFO waits for a writer that may
+   never come. A read that blocks must fail the test, not hang the suite, so
+   the FIFO cases run in a forked child under a hang guard. *)
 open Alcotest
 
 module Class = Keeper_memory_recall_exn_class
 module Recall = Keeper_memory_recall
 
+(* How long the parent gives a forked scenario. A refusal is a matter of
+   milliseconds, and the suite's own budget is 600 seconds, so twenty
+   seconds is far past any legitimate answer and far inside that budget. *)
 let hang_guard_seconds = 20.0
+
+(* How often the parent looks for the forked scenario's exit. *)
+let poll_seconds = 0.05
+
+(* A reader that gave up after a timeout would come back too. The answers
+   are therefore bounded in time as well. *)
+let prompt_seconds = 2.0
 
 let with_temp_dir prefix f =
   (* Filename.temp_dir makes the directory itself. *)
@@ -38,6 +44,14 @@ let closed fd =
   match Unix.fstat fd with
   | _ -> false
   | exception Unix.Unix_error (Unix.EBADF, _, _) -> true
+
+(* [read] is timed: an answer that is right but late is still a wait. *)
+let at_once label read =
+  let started = Unix.gettimeofday () in
+  let answer = read () in
+  check bool (label ^ ": the answer came at once") true
+    (Unix.gettimeofday () -. started < prompt_seconds);
+  answer
 
 (* Run [scenario] in a forked child and fail when it has not exited after
    [hang_guard_seconds]. The child's exit code is its verdict: a failed check
@@ -69,7 +83,7 @@ let under_hang_guard label scenario =
           reap ();
           fail (label ^ ": the read did not return within the hang guard, so the open waited"))
         else (
-          (try ignore (Unix.select [] [] [] 0.05) with Unix.Unix_error (Unix.EINTR, _, _) -> ());
+          (try ignore (Unix.select [] [] [] poll_seconds) with Unix.Unix_error (Unix.EINTR, _, _) -> ());
           wait ())
       | _, Unix.WEXITED 0 -> ()
       | _, Unix.WEXITED code ->
@@ -163,16 +177,51 @@ let fifo_scenario dir =
   let fifo = Filename.concat dir "history.jsonl" in
   Unix.mkfifo fifo 0o600;
   check bool "read_tail_of_file answers Io_error for a FIFO" true
-    (refused_as_io_error (Recall.read_tail_of_file fifo ~max_bytes:1_000_000 ~max_lines:10));
+    (refused_as_io_error
+       (at_once "read_tail_of_file behind a FIFO" (fun () ->
+            Recall.read_tail_of_file fifo ~max_bytes:1_000_000 ~max_lines:10)));
   check bool "read_file_tail_lines_with_completion answers Io_error for a FIFO" true
     (refused_as_io_error
-       (Recall.read_file_tail_lines_with_completion fifo ~max_bytes:1_000_000 ~max_lines:10));
+       (at_once "read_file_tail_lines_with_completion behind a FIFO" (fun () ->
+            Recall.read_file_tail_lines_with_completion fifo ~max_bytes:1_000_000 ~max_lines:10)));
   check bool "the FIFO is left as it was" true
     ((Unix.lstat fifo).Unix.st_kind = Unix.S_FIFO)
 
 let test_a_fifo_is_refused_without_waiting () =
   under_hang_guard "history tail behind a FIFO" (fun () ->
       with_temp_dir "memory_recall_fifo" fifo_scenario)
+
+(* From an Eio fiber, with the filesystem installed: the read is handed to a
+   system thread there, and the answers are the same as outside Eio. *)
+let inside_eio () =
+  Eio_main.run (fun env ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Fun.protect
+        ~finally:Fs_compat.clear_fs
+        (fun () ->
+           with_temp_dir "memory_recall_eio" (fun dir ->
+               let regular = write (Filename.concat dir "history.jsonl") "one\ntwo\n" in
+               (match Recall.read_tail_of_file regular ~max_bytes:1_000 ~max_lines:10 with
+                | Ok (Recall.Tail { Recall.lines = [ "one"; "two" ]; _ }) -> ()
+                | Ok Recall.No_file -> fail "inside Eio a regular file was answered as absent"
+                | Ok (Recall.Tail { lines; _ }) ->
+                  fail ("inside Eio other lines came back: " ^ String.concat "," lines)
+                | Error class_ ->
+                  fail ("inside Eio a regular file was refused: " ^ Class.to_label class_));
+               (match
+                  Recall.read_tail_of_file (Filename.concat dir "absent") ~max_bytes:1_000 ~max_lines:10
+                with
+                | Ok Recall.No_file -> ()
+                | _ -> fail "inside Eio an absent path was not answered as absent");
+               let fifo = Filename.concat dir "fifo" in
+               Unix.mkfifo fifo 0o600;
+               check bool "inside Eio a FIFO is refused at once" true
+                 (refused_as_io_error
+                    (at_once "inside Eio, read_tail_of_file behind a FIFO" (fun () ->
+                         Recall.read_tail_of_file fifo ~max_bytes:1_000 ~max_lines:10))))))
+
+let test_inside_eio_the_answers_are_the_same () =
+  under_hang_guard "history tail inside Eio" inside_eio
 
 (* The Fs_compat read the tail readers stand on. *)
 let test_with_regular_file_opt_hands_the_descriptor_to_use () =
@@ -207,12 +256,20 @@ let test_with_regular_file_opt_hands_the_descriptor_to_use () =
        | _ -> fail "an absent path was not answered as absent");
       (match Fs_compat.with_regular_file_opt dir (fun _ -> fail "use ran on a directory") with
        | Error (Fs_compat.Not_a_regular_file Unix.S_DIR) -> ()
-       | _ -> fail "a directory was not refused as not a regular file"))
+       | _ -> fail "a directory was not refused as not a regular file");
+      (* /dev/null reads as empty and has no lines: without the kind check it
+         would be taken for an empty history. *)
+      (match Fs_compat.with_regular_file_opt "/dev/null" (fun _ -> fail "use ran on a device") with
+       | Error (Fs_compat.Not_a_regular_file Unix.S_CHR) -> ()
+       | _ -> fail "a character device was not refused as not a regular file"))
 
 let fs_compat_fifo_scenario dir =
   let fifo = Filename.concat dir "fifo" in
   Unix.mkfifo fifo 0o600;
-  match Fs_compat.with_regular_file_opt fifo (fun _ -> fail "use ran on a FIFO") with
+  match
+    at_once "Fs_compat with_regular_file_opt behind a FIFO" (fun () ->
+        Fs_compat.with_regular_file_opt fifo (fun _ -> fail "use ran on a FIFO"))
+  with
   | Error (Fs_compat.Not_a_regular_file Unix.S_FIFO) -> ()
   | _ -> fail "a FIFO was not refused as not a regular file"
 
@@ -230,6 +287,8 @@ let () =
         ; test_case "a link to a regular file is read" `Quick test_a_link_to_a_regular_file_is_read
         ; test_case "a directory is refused" `Quick test_a_directory_is_refused
         ; test_case "a FIFO is refused without waiting" `Quick test_a_fifo_is_refused_without_waiting
+        ; test_case "from an Eio fiber the answers are the same" `Quick
+            test_inside_eio_the_answers_are_the_same
         ] )
     ; ( "fs_compat with_regular_file_opt",
         [ test_case "hands the descriptor to use and closes it" `Quick

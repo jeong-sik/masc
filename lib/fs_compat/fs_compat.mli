@@ -572,11 +572,10 @@ val load_regular_file_opt :
 (** Read through a regular file with [use], for a reader that wants the
     descriptor: a tail reader, which walks back from the end. [Ok None] when
     the path is absent at open, and the same errors as
-    {!load_regular_file_opt}, which is this function around a whole-file
-    read. The descriptor is back in blocking mode. [use] must not close it:
-    it is closed afterwards, also when [use] raises, and what [use] raises
-    is re-raised. Open, [use] and close are one blocking job, as in
-    {!load_file_opt}. *)
+    {!load_regular_file_opt}; the two share one open. The descriptor is back
+    in blocking mode. [use] must not close it: it is closed afterwards, also
+    when [use] raises, and what [use] raises is re-raised. Open, [use] and
+    close are one blocking job, as in {!load_file_opt}. *)
 val with_regular_file_opt :
   string -> (Unix.file_descr -> 'a) -> ('a option, regular_file_read_error) result
 

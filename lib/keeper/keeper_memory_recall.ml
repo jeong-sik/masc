@@ -92,13 +92,13 @@ type tail_of_file =
   | No_file
   | Tail of tail_lines
 
-(* One read of the last lines of [path], opened without waiting and read on a
-   system thread as one job: the calling fiber's Eio domain is not held by a
-   history file that is large or slow, and a path that is not a regular file
-   is refused instead of waited for. The two readers used to open the path
-   themselves with a blocking open, so a FIFO there waited for a writer that
-   never came, on the calling domain: one such file stopped every turn that
-   reads history, and the dashboard request that reads it. *)
+(* One read of the last lines of [path], opened, read and closed as one
+   job. The open does not wait: a blocking open of a FIFO waits for a writer
+   that may never come, and it would wait on the calling fiber's domain. A
+   path that is not a regular file is refused, not read. Under Eio, with the
+   filesystem installed ({!Fs_compat.set_fs}), the job runs on a system
+   thread, so a history file that is large or slow does not hold that domain
+   either. *)
 let read_tail_of_file path ~max_bytes ~max_lines :
     (tail_of_file, Keeper_memory_recall_exn_class.t) result =
   try
@@ -108,7 +108,13 @@ let read_tail_of_file path ~max_bytes ~max_lines :
     with
     | Ok None -> Ok No_file
     | Ok (Some tail) -> Ok (Tail tail)
-    | Error _ -> Error Keeper_memory_recall_exn_class.Io_error
+    | Error error ->
+      (* The closed sum has one class for every read fault. The reason is in
+         the log line, so "not a regular file" and "cannot be read" can be
+         told apart there. *)
+      Log.Keeper.warn "history tail not read: %s: %s" path
+        (Fs_compat.regular_file_read_error_to_string error);
+      Error Keeper_memory_recall_exn_class.Io_error
   with
   | (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
       Error (Keeper_memory_recall_exn_class.classify exn)

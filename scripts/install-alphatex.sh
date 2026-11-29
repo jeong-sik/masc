@@ -16,7 +16,18 @@ command -v pnpm >/dev/null 2>&1 || { printf '%s\n' 'pnpm is required to install 
 node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)'
 mkdir -p "$prefix"
 prefix=$(CDPATH= cd -- "$prefix" && pwd)
-runtime_files='midi-clip-player.mjs midi-clip-playback.mjs native/MidiClipTransport.swift midi-import.mjs midi-clip-editor.mjs midi-clip-files.mjs midi-clip-tui.mjs ump-packets.mjs midi-clip-source.mjs ump-source.mjs ump-editor.mjs ump-tui.mjs capture-midi.mjs synth-stream.mjs soundfont-stream.mjs soundfont_stream.py soundfont.mjs soundfont_host.py ump-region-midi.mjs practice-midi.mjs practice-passes.mjs practice-sound.mjs practice-source.mjs practice-source-files.mjs practice-take.mjs render-midi-clock.mjs phrase-backing.mjs step-monitor-session.mjs step-monitor-worker.mjs step-monitor.mjs pcm-output.mjs native/PcmRing.swift native/PcmOutput.swift vst-stream.mjs vst-host.mjs vst-session.mjs midi-source-picker.mjs step-input.mjs midi-input.mjs native/MidiInput.swift arrangement-sound.mjs source-audio-clock.mjs native/SourceAudioClock.swift exact-time.mjs project-sound.mjs project-sound-files.mjs score-handoff.mjs native/WaveLoopClock.swift arrangement-loop.mjs midi-expression.mjs music-library-info.mjs music-library-worker.mjs music-workbench.mjs phrase-arrangement.mjs arrangement-practice.mjs native/PulseAudioClock.swift native/PulseLoopClock.swift recording-correction.mjs calibration-profile.mjs calibration-files.mjs capture-placement.mjs audio-calibration.mjs live-midi.mjs package.json pnpm-lock.yaml engine.mjs audio.mjs diagnostics.mjs worker.mjs terminal.mjs terminal-style.mjs meter-bars.mjs viewer.mjs capture.mjs session-data.mjs capture-time.mjs captured-source.mjs captured-source-files.mjs capture-playback.mjs music-session.mjs wave-file.mjs sequencer-project.mjs arrangement.mjs arrangement-files.mjs arrangement-editor.mjs arrangement-worker.mjs arrangement-tui.mjs arrangement-playback.mjs arrangement-recording.mjs sequencer-files.mjs sequencer-audio.mjs sequencer-midi.mjs midi-source.mjs midi-source-editor.mjs note-selection.mjs tick-units.mjs note-quantize.mjs note-overlap.mjs midi-source-playback.mjs sequencer-editor.mjs sequencer-vst.mjs sequencer-worker.mjs sequencer-tui.mjs playback.mjs native/MusicSession.swift native/MusicTransport.swift native/MidiTransport.swift native/WaveArrangement.swift native/CaptureAudioClock.swift native/UmpTransport.swift native/UmpOutput.swift native/UmpRegions.swift native/HybridMidiTransport.swift native/UmpLoopTransport.swift native/UmpState.swift native/Info.plist native/UmpLiveInput.swift native/LiveMidiMain.swift native/LiveMidiReservations.swift vst.mjs instruments.mjs status-reader.mjs arrangement-vst.mjs native/MidiRenderProjection.swift arrangement-export.mjs arrangement-midi-export.mjs'
+# Every module at the top of tools/alphatex ships, with every Swift source in
+# native/ except the test-* harnesses that alphatex-native.yml runs. A
+# hand-kept list leaves a new module behind, as install-pele.sh did with
+# chart.mjs (#55344, #55516).
+runtime_files='package.json pnpm-lock.yaml native/Info.plist'
+for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift; do
+  name=${path#"$repo_root/tools/alphatex/"}
+  case $name in
+    native/test-*) ;;
+    *) runtime_files="$runtime_files $name" ;;
+  esac
+done
 # The VST host is part of this runtime, so its source and lock enter the revision.
 vst_files='../vst/host.py ../vst/requirements.lock'
 revision=$(node --input-type=module - "$repo_root/tools/alphatex" $runtime_files $vst_files <<'FINGERPRINT'

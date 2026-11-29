@@ -76,9 +76,7 @@ let test_stale_regular_file_replaced () =
   Eio.Switch.run @@ fun sw ->
   let _socket = Grpc_uds.bind ~sw ~env ~path in
   Alcotest.(check bool) "stale file replaced by a socket" true
-    (match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_SOCK -> true
-    | _ -> false);
+    ((Unix.lstat path).Unix.st_kind = Unix.S_SOCK);
   Alcotest.(check int) "replacement socket perms" 0o600 (mode_of path);
   raw_connect path
 

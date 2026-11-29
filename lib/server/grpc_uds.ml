@@ -27,11 +27,11 @@ let clear_stale ~path =
   match Sys.file_exists path with
   | false -> ()
   | true ->
-    (match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_SOCK ->
-      if is_live path then raise (Unix.Unix_error (Unix.EADDRINUSE, "bind", path))
-      else Sys.remove path
-    | _ -> Sys.remove path)
+    (* A refused connect means the listener is gone, so the socket file is
+       stale. A non-socket file at the path is stale too. *)
+    let is_socket = (Unix.lstat path).Unix.st_kind = Unix.S_SOCK in
+    if is_socket && is_live path then raise (Unix.Unix_error (Unix.EADDRINUSE, "bind", path))
+    else Sys.remove path
 
 let bind ~sw ~(env : Eio_unix.Stdenv.base) ~path =
   ensure_parent ~path;

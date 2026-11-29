@@ -1,7 +1,6 @@
-let announce ~base_path connector_id =
+let announce connector_id =
   match
-    let authority = Sse.runtime_authority_exn ~base_path in
-    Sse.broadcast_to (Sse.Runtime_observers authority)
+    Sse.broadcast_to Sse.Observers
       (Gate_connector_changed_event.json ~connector:connector_id ~ts_unix:(Time_compat.now ()))
   with
   | () -> ()
@@ -16,7 +15,7 @@ let announce ~base_path connector_id =
       connector_id (Printexc.to_string exn)
 ;;
 
-let install ~sw ~base_path =
+let install ~sw =
   let wake = Eio.Stream.create 1 in
   let pending_mu = Stdlib.Mutex.create () in
   let pending : (string, unit) Hashtbl.t = Hashtbl.create 4 in
@@ -34,7 +33,7 @@ let install ~sw ~base_path =
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
       Eio.Stream.take wake;
-      List.iter (announce ~base_path) (take_pending ());
+      List.iter announce (take_pending ());
       loop ()
     in
     loop ());

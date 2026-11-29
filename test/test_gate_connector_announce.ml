@@ -27,7 +27,7 @@ let with_workspace f =
             Server_auth.For_testing.restore_server_state (Some state);
             let config = Masc.Mcp_server.workspace_config state in
             ignore (Workspace_core.init config ~agent_name:(Some "test"));
-            Server_gate_connector_broadcast.install ~sw ~base_path:config.base_path;
+            Server_gate_connector_broadcast.install ~sw;
             f config))))
 
 (* The writer only records which connector changed; the announcing fiber

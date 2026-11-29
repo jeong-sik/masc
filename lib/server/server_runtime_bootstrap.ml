@@ -475,7 +475,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
       Server_routes_http_runtime.invalidate_full_health_snapshot
     ();
   Server_dashboard_http.install_goal_projection_observer ();
-  Server_gate_connector_broadcast.install ~sw ~base_path;
+  Server_gate_connector_broadcast.install ~sw;
   Keeper_registry.install_state_change_observer
     Server_routes_http_runtime.invalidate_full_health_snapshot_for_registry_change;
   Keeper_registry_broadcast.install_before_composite_changed
@@ -486,7 +486,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     Server_routes_http_runtime.invalidate_full_health_snapshot_for_workspace;
   Server_schedule_invalidation.start ~sw ~mono_clock;
   Server_runtime_assignment_broadcast.install ~sw ~base_path;
-  Server_runtime_config_broadcast.install ~sw ~base_path;
+  Server_runtime_config_broadcast.install ~sw;
   Server_candle_broadcast.install ();
   Operator_pending_confirm.install_change_observer
     Server_routes_http_runtime.invalidate_full_health_snapshot_for_workspace;
@@ -494,7 +494,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     Server_routes_http_runtime.invalidate_full_health_snapshot;
   Server_keeper_event_queue_broadcast.install ~sw;
   Skill_catalog_snapshot_service.install_publication_observer
-    (Server_skill_catalog_broadcast.publication_observer ~base_path
+    (Server_skill_catalog_broadcast.publication_observer
        ~invalidate_full_health:Server_routes_http_runtime.invalidate_full_health_snapshot);
   let state =
     Mcp_eio.create_state_eio ~sw ~proc_mgr ~fs ~clock

@@ -59,7 +59,7 @@ let test_committed_text_announces_and_publications_do_not () =
   let path = Filename.concat root "runtime.toml" in
   let heard = Eio.Stream.create max_int in
   let id = "runtime-config-announce" in
-  Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path:root) ~id
+  Sse.subscribe_external ~id
     ~callback:(fun (event : Sse.external_event) ->
       match Json_util.assoc_string_opt "type" event.ext_payload with
       | Some kind when String.equal kind Runtime_config_changed_event.event_type ->
@@ -68,7 +68,7 @@ let test_committed_text_announces_and_publications_do_not () =
     ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) @@ fun () ->
   Eio.Switch.run @@ fun sw ->
-  Server_runtime_config_broadcast.install ~sw ~base_path:root;
+  Server_runtime_config_broadcast.install ~sw;
   let expect_change label =
     match Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (Eio.Stream.take heard)) with
     | Ok () -> ()

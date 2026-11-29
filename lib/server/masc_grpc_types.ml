@@ -370,7 +370,7 @@ module ToolCallChunk = struct
   let of_proto (p : P.ToolCallChunk.t) : t =
     let payload =
       match p.payload with
-      | `Not_set -> `not_set
+      | `not_set -> `not_set
       | `Progress_json s -> `Progress_json s
       | `Binary_chunk b -> `Binary_chunk b
       | `Final final ->
@@ -402,7 +402,7 @@ module ToolCallChunk = struct
       { seq = t.seq
       ; payload =
           (match t.payload with
-           | `not_set -> `Not_set
+           | `not_set -> `not_set
            | `Progress_json s -> `Progress_json s
            | `Binary_chunk b -> `Binary_chunk b
            | `Final final ->

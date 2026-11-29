@@ -1,8 +1,18 @@
 (** ToolCallStream server-streaming handler. *)
 
-open Grpc_svc_common
-
 module T = Masc_grpc_types
+
+(* Mirrors the shared decoder other handlers use; kept local so this module
+   does not depend on the grpc_svc split. *)
+let decode_request_or_raise ~rpc decode bytes =
+  match decode bytes with
+  | Ok req -> req
+  | Error msg ->
+    Log.Transport.warn "gRPC %s decode failed: %s" rpc msg;
+    Grpc_core.Status.raise_error
+      Grpc_core.Status.Invalid_argument
+      (Printf.sprintf "%s request decode failed: %s" rpc msg)
+;;
 
 (** Streaming tool call: the dispatcher is unary, so the stream carries a
     single [Final] chunk. Sequence numbers start at 1. Progress and

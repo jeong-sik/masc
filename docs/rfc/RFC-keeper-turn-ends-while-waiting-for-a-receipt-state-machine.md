@@ -49,7 +49,7 @@ implementation_prs: []
 ### 2.1 슬롯
 
 - **[사실]** Keeper 마다 도는 턴의 칸이 하나예요. `turn_in_flight` 이고 lane 은 `Autonomous | Chat_operation | Maintenance` 예요(`keeper_owner.ml:84-93`, 필드 `:451`).
-- **[사실]** 채팅 작업 child 는 문이 열려 있고, claim 할 작업이 있고, 도는 작업이 없을 때만 시작해요(`keeper_owner.ml:1802-1829`, 문 `:1805-1813`, claim 조건 `:1820-1823`). 턴이 끝나면 칸을 비우고 `start_next_turn` 을 불러요(`:3046`, `:3056`).
+- **[사실]** 채팅 작업 child 는 문이 열려 있고, claim 할 작업이 있고, 도는 작업이 없을 때만 시작해요(`keeper_owner.ml:1802-1829`, 문 `:1805-1813`, claim 조건 `:1820-1823`). 턴이 끝나면 `keeper_owner.ml` 의 child 종료 처리에서 칸을 비우고 `start_next_turn` 을 불러요.
 - **[사실]** 저장소도 같은 것을 막아요. `running` 행은 하나(`operations_single_running`, `keeper_chat_operation_store.ml:128-129`)이고 실행 기록의 `running` 도 하나(`semantic_single_running`, `:97`)예요. `claim_next` 는 `running` 이 있으면 claim 하지 않아요(`:1890-1895`).
 
 ### 2.2 작업

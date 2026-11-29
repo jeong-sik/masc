@@ -9,8 +9,11 @@
  *   Receives exactly one SCM_RIGHTS descriptor over [sock], close-on-exec.
  *   Raises Unix.Unix_error on failure, or Failure when the message carried
  *   anything but one descriptor in one SCM_RIGHTS block: none, more than
- *   one, or more than the control buffer holds (MSG_CTRUNC). Every
- *   descriptor such a message delivered is closed before the Failure.
+ *   one, or more than the control buffer holds (MSG_CTRUNC). On Linux
+ *   every descriptor such a message delivered is closed before the
+ *   Failure. XNU installs descriptors past the control buffer that
+ *   recvmsg does not report, and those stay open; the shim's only
+ *   receiver runs on Linux.
  *
  * Why a stub: OCaml's Unix module does not expose sendmsg/recvmsg ancillary
  * data, and a seccomp SECCOMP_FILTER_FLAG_NEW_LISTENER fd is created inside
@@ -43,19 +46,25 @@
 #endif
 
 /* Room for several descriptors, so the extra ones a sender attaches arrive
-   where close_received can close them. Past this many the kernel drops the
-   rest itself and sets MSG_CTRUNC. */
+   where close_received can close them. Past this many Linux does not
+   install the rest and sets MSG_CTRUNC. */
 #define SHIM_RECV_FD_SLOTS 8
 
-/* Closes every descriptor [msg] delivered, in every SCM_RIGHTS block. */
+/* Closes every descriptor [msg] delivered, in every SCM_RIGHTS block. A
+   truncated block can claim more than the buffer holds (XNU sets cmsg_len
+   from what it installed), so only the descriptors inside msg_controllen
+   are read. */
 static void close_received(struct msghdr *msg)
 {
+  unsigned char *end = (unsigned char *)msg->msg_control + msg->msg_controllen;
   for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(msg); cmsg != NULL;
        cmsg = CMSG_NXTHDR(msg, cmsg)) {
     if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS
-        || cmsg->cmsg_len < CMSG_LEN(0))
+        || cmsg->cmsg_len < CMSG_LEN(0) || CMSG_DATA(cmsg) >= end)
       continue;
     size_t count = (cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+    size_t room = (size_t)(end - CMSG_DATA(cmsg)) / sizeof(int);
+    if (count > room) count = room;
     for (size_t i = 0; i < count; i++) {
       int fd;
       memcpy(&fd, CMSG_DATA(cmsg) + i * sizeof(int), sizeof(int));

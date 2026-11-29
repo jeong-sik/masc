@@ -8,7 +8,7 @@ This is the level the task-1571 C-stub test
 fd-passing primitives directly,
 bypassing Exec_shim.spawn/supervise (private, not in exec_shim.mli) and the
 plan_for_mode() box decision entirely. Three real bugs lived exactly in
-that gap and none of the C-stub-level tests could have caught any of them:
+that gap and the C-stub-level test could not have caught any of them:
 
   1. readfds built with the observe/not-observe branches swapped, so the
      supervise select loop never watched the listener fd while observing

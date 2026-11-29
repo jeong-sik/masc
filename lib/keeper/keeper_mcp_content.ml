@@ -175,19 +175,64 @@ let project_item = function
      | Some _, Some _ -> Error "embedded resource has both text and blob"
      | None, None -> Error "embedded resource has no body")
 
+(* How deeply a value nests: 0 for a scalar, 1 for a list or an object of
+   scalars. *)
+let rec nesting : Yojson.Safe.t -> int = function
+  | `List items -> 1 + List.fold_left (fun deepest item -> max deepest (nesting item)) 0 items
+  | `Assoc fields ->
+    1 + List.fold_left (fun deepest (_, value) -> max deepest (nesting value)) 0 fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> 0
+
+(* How deeply the brackets of a text nest outside its strings, read as JSON
+   reads them. [None] when a [/] stands outside a string: JSON has none
+   there, and Yojson would take it for a comment, whose words are no part of
+   a value. One pass, no stack. *)
+let text_nesting text =
+  let length = String.length text in
+  let rec outside index depth deepest =
+    if index >= length
+    then Some deepest
+    else (
+      match text.[index] with
+      | '[' | '{' -> outside (index + 1) (depth + 1) (max deepest (depth + 1))
+      | ']' | '}' -> outside (index + 1) (depth - 1) deepest
+      | '"' -> inside (index + 1) depth deepest
+      | '/' -> None
+      | _ -> outside (index + 1) depth deepest)
+  and inside index depth deepest =
+    if index >= length
+    then Some deepest
+    else (
+      match text.[index] with
+      | '"' -> outside (index + 1) depth deepest
+      | '\\' -> inside (index + 2) depth deepest
+      | _ -> inside (index + 1) depth deepest)
+  in
+  outside 0 0 0
+
 (* MCP asks a server that returns structuredContent to return the same value
    once more, serialized, in a text item, for clients that read only
    [content] ("Structured Content",
    https://modelcontextprotocol.io/specification/2025-11-25/server/tools). A
    reader that was shown such an item has the value already. The comparison
    is between parsed values, so spacing and the order of an object's keys do
-   not matter, and an integer never equals a float. A text that is not one
-   JSON value, or is another value, restates nothing. Neither does a text
-   nested too deeply to parse: [structured] was parsed. *)
+   not matter, and an integer never equals a float. A text that does not
+   parse, holds a comment, or is another value restates nothing.
+
+   The parser and the comparison recurse once for each level of nesting, and
+   before this a text item was never parsed. So a text is parsed only when it
+   nests no deeper than the value it would have to equal, which the response
+   was already parsed to. *)
 let restates_structured ~structured text =
-  match Yojson.Safe.from_string text with
-  | value -> Yojson.Safe.equal value structured
-  | exception (Yojson.Json_error _ | Stack_overflow) -> false
+  match text_nesting text with
+  | None -> false
+  | Some deepest ->
+    (match
+       deepest <= nesting structured
+       && Yojson.Safe.equal (Yojson.Safe.from_string text) structured
+     with
+     | same -> same
+     | exception (Yojson.Json_error _ | Stack_overflow) -> false)
 
 let project (result : Mcp_client.tool_result) =
   let* items = match result.content with

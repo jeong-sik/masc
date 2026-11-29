@@ -177,7 +177,25 @@ let test_the_data_holds_the_value_once () =
     { (worker_reply [ text_block "{\"steps\":7}" ]) with structured_content = None }
   in
   check bool "without structuredContent the text is the only copy and stays" true
-    (Keeper_lane_addon_runtime.data_of_worker_result text_only = own_json text_only)
+    (Keeper_lane_addon_runtime.data_of_worker_result text_only = own_json text_only);
+  let alone = worker_reply [ text_block "{\"steps\":7}" ] in
+  check bool "a reply that was only the copy keeps the value and no content" true
+    (Keeper_lane_addon_runtime.data_of_worker_result alone = own_json (worker_reply []));
+  let failed = { alone with is_error = Some true } in
+  check bool "a failed reply is read the same way" true
+    (Keeper_lane_addon_runtime.data_of_worker_result failed
+     = own_json { failed with content = [] });
+  let annotated =
+    worker_reply
+      [ Mcp_protocol.Mcp_types.TextContent
+          { type_ = "text"
+          ; text = "{\"steps\":7}"
+          ; annotations = Some { audience = None; priority = Some 1.0 }
+          }
+      ]
+  in
+  check bool "a copy with annotations stays, because they are not in the value" true
+    (Keeper_lane_addon_runtime.data_of_worker_result annotated = own_json annotated)
 ;;
 
 let () =

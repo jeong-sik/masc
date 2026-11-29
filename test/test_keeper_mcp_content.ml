@@ -218,7 +218,24 @@ let test_a_text_that_is_another_value_keeps_the_structured_one () =
     ; "{\"answer\":42.0}"
     ; "{\"answer\":42,\"more\":true}"
     ; "{\"answer\":42} and a remark"
+    (* Yojson reads past a comment; its words are in no value. *)
+    ; "{\"answer\":42} // checked by hand"
+    ; "{\"answer\":42} /* was 43 */"
     ; "the answer is 42" ]
+
+let test_slashes_and_brackets_inside_a_string_are_text () =
+  (* A URL, an escaped quote, opening brackets and comment marks, all inside
+     strings. *)
+  let structured =
+    `Assoc
+      [ "url", `String "https://example.com/a/b"
+      ; "note", `String "say \"hi\" [{ // /* */"
+      ]
+  in
+  let copy = Yojson.Safe.to_string structured in
+  let projected = project (result ~structured [ text copy ]) in
+  check (list string) "the value does not follow its own text" [ copy ]
+    (text_blocks (blocks projected))
 
 let test_a_copy_hidden_from_the_assistant_does_not_stand_in () =
   let structured = `Assoc [ "answer", `Int 42 ] in
@@ -241,6 +258,8 @@ let () = run "Keeper MCP content"
         test_a_text_that_is_the_structured_value_is_read_once
     ; test_case "a text that is another value keeps the structured one" `Quick
         test_a_text_that_is_another_value_keeps_the_structured_one
+    ; test_case "slashes and brackets inside a string are text" `Quick
+        test_slashes_and_brackets_inside_a_string_are_text
     ; test_case "a copy hidden from the assistant does not stand in" `Quick
         test_a_copy_hidden_from_the_assistant_does_not_stand_in
     ] ]

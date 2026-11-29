@@ -26,13 +26,7 @@ let content_block (content : Mcp_protocol.Mcp_types.tool_content) =
    for the others), so every read wrote the same PNG to the blob store again.
    [data] keeps each media block's type, MIME type and size and drops its
    bytes. A failed result has no [content_blocks]; the DOS and MSX workers
-   attach images to successful replies only.
-
-   The same holds for the value itself. A worker returns it as
-   [structuredContent] and, as MCP asks, once more serialized in a text
-   block. [data] keeps the value under [structuredContent] and leaves that
-   text block out; with both, [data] was twice the reply's size wherever it
-   is stored or sent as the result's string. *)
+   attach images to successful replies only. *)
 let persist_media_block ~base_path ~keeper_name ~mime_type ~data =
   match Base64.decode data with
   | Error (`Msg _) -> None
@@ -85,12 +79,18 @@ let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_t
     | AudioContent { type_; data; mime_type; _ } -> media ~type_ ~mime_type ~data
     | TextContent _ | ResourceContent _ | ResourceLinkContent _ ->
         Mcp_protocol.Mcp_types.tool_content_to_yojson content in
+  (* A worker returns its value as [structuredContent] and, as MCP asks, once
+     more serialized in a text block. [data] holds the value once: with both,
+     it was twice the reply's size wherever it is stored or sent as the
+     result's string. A text block with annotations stays, because they are
+     not part of the value. *)
   let restates_structured (content : Mcp_protocol.Mcp_types.tool_content) =
     match content with
-    | TextContent { text; _ } ->
+    | TextContent { text; annotations = None; _ } ->
       (match result.structured_content with
        | Some structured -> Keeper_mcp_content.restates_structured ~structured text
        | None -> false)
+    | TextContent { annotations = Some _; _ }
     | ImageContent _ | AudioContent _ | ResourceContent _ | ResourceLinkContent _ -> false
   in
   match Mcp_protocol.Mcp_types.tool_result_to_yojson result with

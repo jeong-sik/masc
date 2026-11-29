@@ -37,12 +37,15 @@ let setup_git_command ~keeper_root ~gh_dir =
     ; "gh auth setup-git --hostname " ^ hostname ]
 ;;
 
-(* The account's email is read the way the account's own git reads it, with
-   the session's environment. It is written into the file the Keeper's git
-   reads. *)
+(* The account's email is read from the file the Keeper's git read before
+   this: the one under the account's HOME. A profile's GIT_CONFIG_GLOBAL is
+   left out of the read, as the shim leaves it out of the payload's
+   environment: an email that only the file it names holds was never the
+   Keeper's. The write names the file the Keeper's git reads from now on. *)
 let copy_email_command ~keeper_root =
   String.concat " "
-    [ "email=\"$(git config --global --get user.email 2>/dev/null || true)\";"
+    [ "email=\"$(env -u GIT_CONFIG_GLOBAL git config --global --get user.email \
+       2>/dev/null || true)\";"
     ; "test -z \"$email\" || env HOME=" ^ quote keeper_root
     ; "GIT_CONFIG_GLOBAL=" ^ quote (Filename.concat keeper_root ".gitconfig")
     ; "git config --global user.email \"$email\"" ]

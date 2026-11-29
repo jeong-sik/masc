@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -108,6 +109,9 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command]).returncode)
         # Resolve the explicitly supplied base instead of an operator override.
         self.env.pop("MASC_CONFIG_DIR", None)
         self.env.pop("MASC_BASE_PATH", None)
+        # A profile variable of the host running the test would send the
+        # bootstrap's read of the account's email to another file.
+        self.env.pop("GIT_CONFIG_GLOBAL", None)
 
     def make_command(self, name, body):
         path = self.bin / name
@@ -148,6 +152,8 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command]).returncode)
         self.assertEqual(self.config.stat().st_mode & 0o777, 0o644)
 
     def test_keeper_identity_plants_git_config_under_the_keeper_root(self):
+        if shutil.which("git") is None:
+            self.skipTest("git is not installed; the email line runs it")
         # The account's own git identity. The pinned ssh session runs with this
         # HOME, as it does on an endpoint; an Effect command's HOME is the
         # Keeper's root and reads the config under it instead.

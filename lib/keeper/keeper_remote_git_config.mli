@@ -14,9 +14,11 @@ val setup_git_command : keeper_root:string -> gh_dir:string -> string
 
 val copy_email_command : keeper_root:string -> string
 (** The author's email of the account whose session runs the line, when the
-    account has one, read as the account's own git reads it, and written under
-    [keeper_root]. It replaces an email the root already had. A session
-    without one leaves the file as it was. *)
+    account's own git configuration under its HOME has one, and written under
+    [keeper_root]. It replaces an email the root already had, and only then:
+    a session without one leaves the file as it was. A profile's
+    GIT_CONFIG_GLOBAL is left out of the read, as it is out of the payload's
+    environment. *)
 
 val commands : keeper_root:string -> gh_dir:string -> string list
 (** Both lines, the helper first. *)

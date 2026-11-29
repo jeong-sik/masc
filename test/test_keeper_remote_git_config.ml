@@ -39,7 +39,8 @@ let test_the_lines_say_what_they_do () =
       gh auth setup-git --hostname github.com")
     (Git_config.setup_git_command ~keeper_root:root ~gh_dir);
   check string "the email line reads the account and writes the root's config file"
-    ("email=\"$(git config --global --get user.email 2>/dev/null || true)\"; \
+    ("email=\"$(env -u GIT_CONFIG_GLOBAL git config --global --get user.email 2>/dev/null \
+       || true)\"; \
       test -z \"$email\" || env HOME='/masc-work/keeper'\\''s work' \
       GIT_CONFIG_GLOBAL='/masc-work/keeper'\\''s work/.gitconfig' \
       git config --global user.email \"$email\"")
@@ -115,13 +116,16 @@ let git_output ~env args =
    Keeper's root has gh's login, as Bootstrap has just written it, and nothing
    else. gh needs no network to write its helper.
 
-   The lines run in two sessions. In a plain one the account's global config
-   is the file under its HOME. In the other the account's profile exports
-   GIT_CONFIG_GLOBAL and names another file: the account's git writes there,
-   while the Keeper's git, which gets no such variable, reads the file under
-   its root. The lines name the file they write, so both sessions end with
-   the helper and the email under the root and the other file as it was. *)
-let the_root_gets_the_helper_and_the_account_email ~exported () =
+   The account's identity is the file under its HOME: that is what the
+   Keeper's git read before, since the shim passes no profile variable on. In
+   a plain session it is the account's global config too. In the other
+   sessions the profile exports GIT_CONFIG_GLOBAL and names another file,
+   which holds another email or none: the account's git would read and write
+   there, while the Keeper's git reads the file under its root. The lines
+   write the file they name and read the one under HOME, so every session
+   ends with the helper and the account's email under the root and the named
+   file as it was. [named_email] is what the named file holds. *)
+let the_root_gets_the_helper_and_the_account_email ~exported ~named_email () =
   with_temp_dir "masc_remote_git" (fun base ->
       let account = Filename.concat base "account home's" in
       let keeper_root = Filename.concat base "keeper's work" in
@@ -130,21 +134,20 @@ let the_root_gets_the_helper_and_the_account_email ~exported () =
       List.iter
         (fun dir -> Unix.mkdir dir 0o700)
         [ account; keeper_root; gh_config; gh_dir ];
-      let under_home = Filename.concat account ".gitconfig" in
+      let account_gitconfig = Filename.concat account ".gitconfig" in
       let named = Filename.concat account "named-by-the-profile.gitconfig" in
-      (* The file the account's git reads in this session, and the one it
-         does not. *)
-      let account_gitconfig, other_file =
-        if exported then named, under_home else under_home, named
-      in
       ignore
         (write account_gitconfig
            "[user]\n\tname = account\n\temail = account@example.invalid\n");
-      ignore (write other_file "");
-      let other_file_before = read other_file in
+      ignore
+        (write named
+           (match named_email with
+           | Some email -> "[user]\n\temail = " ^ email ^ "\n"
+           | None -> ""));
+      let named_before = read named in
       let session =
         session_of account
-          ~more:(if exported then [ "GIT_CONFIG_GLOBAL=" ^ account_gitconfig ] else [])
+          ~more:(if exported then [ "GIT_CONFIG_GLOBAL=" ^ named ] else [])
       in
       (* The Keeper's git: the root as its HOME and nothing of the session. *)
       let keeper_git = session_of keeper_root in
@@ -173,8 +176,7 @@ let the_root_gets_the_helper_and_the_account_email ~exported () =
         (git_output ~env:keeper_git "--get user.email");
       check (option string) "the account's own config has no helper" None
         (git_output ~env:session "--get-all credential.https://github.com.helper");
-      check string "the file the lines were not meant to write is as it was" other_file_before
-        (read other_file);
+      check string "the file the profile names is as it was" named_before (read named);
       (* Bootstrap runs again, for a new token. Its email line puts the
          account's email in place of one the root already had, and an account
          without an email leaves the root's file as it is. *)
@@ -211,8 +213,12 @@ let () =
     ; ( "with gh and git",
         [ test_case "the root gets the helper and the account's email" `Quick
             (with_gh_and_git (fun () ->
-                 the_root_gets_the_helper_and_the_account_email ~exported:false ()))
-        ; test_case "the same when the account's profile names another global config file" `Quick
+                 the_root_gets_the_helper_and_the_account_email ~exported:false ~named_email:None ()))
+        ; test_case "the same when the account's profile names a file with another email" `Quick
             (with_gh_and_git (fun () ->
-                 the_root_gets_the_helper_and_the_account_email ~exported:true ())) ] ) ]
+                 the_root_gets_the_helper_and_the_account_email ~exported:true
+                   ~named_email:(Some "named-by-the-profile@example.invalid") ()))
+        ; test_case "the same when the account's profile names a file without an email" `Quick
+            (with_gh_and_git (fun () ->
+                 the_root_gets_the_helper_and_the_account_email ~exported:true ~named_email:None ())) ] ) ]
 ;;

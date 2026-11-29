@@ -223,13 +223,15 @@ let pinned_schema () =
     | Error e -> Alcotest.fail (Json_schema.compile_error_to_string e)
   in
   let against name frame =
-    Option.map (List.map label) (Json_schema.validate_def schema name (json frame))
+    match Json_schema.find_def schema name with
+    | Some def -> List.map label (Json_schema.validate_def schema def (json frame))
+    | None -> Alcotest.failf "$defs has no %s" name
   in
   let check frame own event =
-    Alcotest.(check (option (list string))) frame (Some own) (against "RunStartedEvent" frame);
-    Alcotest.(check (option (list string))) frame (Some event) (against "Event" frame)
+    Alcotest.(check (list string)) frame own (against "RunStartedEvent" frame);
+    Alcotest.(check (list string)) frame event (against "Event" frame)
   in
-  Alcotest.(check (option (list string))) "unknown def" None (against "NoSuchEvent" "{}");
+  Alcotest.(check bool) "unknown def" true (Option.is_none (Json_schema.find_def schema "NoSuchEvent"));
   check {|{"type": "RUN_STARTED", "threadId": "t", "runId": "r", "timestamp": 1795821563250}|} [] [];
   check {|{"type": "RUN_STARTED", "threadId": "t", "runId": "r", "timestamp": 1795821563.25}|}
     [ "type@/timestamp"; "unevaluatedProperties(timestamp)@" ]

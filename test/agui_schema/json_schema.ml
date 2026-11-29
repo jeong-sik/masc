@@ -56,7 +56,9 @@ and node = {
 
 type t = { root : schema; defs : schema String_map.t }
 
-let has_def t name = String_map.mem name t.defs
+type def = schema
+
+let find_def t name = String_map.find_opt name t.defs
 
 let empty_node = {
   types = None; const = None; enum = None; minimum = None; maximum = None;
@@ -391,8 +393,7 @@ and eval_node t node ~at (value : Json_value.t) =
 
 let validate t value = (eval t t.root ~at:"" value).violations
 
-let validate_def t name value =
-  Option.map (fun schema -> (eval t schema ~at:"" value).violations) (String_map.find_opt name t.defs)
+let validate_def t def value = (eval t def ~at:"" value).violations
 
 let type_name = function
   | Null -> "null"

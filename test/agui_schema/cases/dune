@@ -2,6 +2,9 @@
 ; a frame fails, 0 when every frame passes. Each case writes stdout and
 ; stderr to <case>.out; runtest compares it with <case>.expected.
 
+; The hash is checked before SCHEMA is read as a schema, so this case hashes
+; passing.json: its expected text then names no hash of the AG-UI copy, and
+; replacing the copy leaves it as it is.
 (rule
  (with-outputs-to
   wrong_sha256.out
@@ -9,7 +12,7 @@
    2
    (run
     %{exe:../agui_schema_check.exe}
-    %{dep:../../../apps/fixtures/agui-1.0/schema.json}
+    %{dep:passing.json}
     %{dep:wrong_sha256.SOURCE}
     %{dep:passing.json}))))
 

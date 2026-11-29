@@ -450,9 +450,12 @@ data: [DONE]
       ~wakeup:(Atomic.make false) ~cadence_sleeping:(Atomic.make false);
     Eio.Promise.resolve signal_loop_done ());
   (* The Owner keeps one request; a probe is answered busy once it holds
-     the loop's. A probe kept first is withdrawn by its timeout. *)
+     the loop's. A probe kept first is withdrawn by its short timeout, and
+     the pause before each probe leaves the loop room to ask: a probe that
+     never paused would hold the place and send every loop request away. *)
   let rec await_loop_request attempts =
-    match Eio.Time.with_timeout env#clock 0.5 (fun () ->
+    Eio.Time.sleep env#clock 1.0;
+    match Eio.Time.with_timeout env#clock 0.2 (fun () ->
       Ok (Keeper_owner_registry.run_autonomous_turn ~base_path ~keeper_name
         (fun () -> failwith "the probe request ran"))) with
     | Ok (Ok (`Busy _)) -> ()
@@ -460,7 +463,7 @@ data: [DONE]
     | Error `Timeout -> failwith "the loop's request never reached the Owner"
     | Ok (Ok (`Ran _ | `Interrupted)) -> failwith "the probe request was not answered busy"
     | Ok (Error error) -> failwith (Keeper_owner_registry.command_error_to_string error) in
-  await_loop_request 20;
+  await_loop_request 10;
   let presence_while_waiting = presence () in
   Eio.Time.sleep env#clock 3.5;
   require (presence () -. presence_while_waiting >= 2.0)

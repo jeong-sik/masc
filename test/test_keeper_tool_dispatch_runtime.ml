@@ -7535,6 +7535,13 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
           | Some env -> env | None -> fail "the native fixture binds the Eio env" in
         let registry_entry = match Masc.Keeper_registry.get ~base_path keeper_name with
           | Some entry -> entry | None -> fail "the fixture registers its Keeper" in
+        (* The cycle names its wake from the meta's runtime assignment, so the
+           default runtime is installed as at server start. *)
+        let saved = Runtime.For_testing.snapshot () in
+        Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+        (match Runtime.init_default
+                 ~config_path:(Filename.concat config.base_path "native-gate-runtime.toml") with
+         | Ok () -> () | Error detail -> fail detail);
         Eio.Switch.run @@ fun sw ->
         let ctx : _ Masc.Keeper_types_profile.context =
           { config; agent_name = "operator"; sw; clock = Eio.Stdenv.clock env

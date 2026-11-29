@@ -200,6 +200,38 @@ let run () =
         self.assertEqual(code, 1)
         self.assertIn("MASC-ENV-002", err)
 
+    def test_same_key_addition_is_blocked_by_the_count_ratchet(self):
+        # A second occurrence of an already-known (rule, path, signature)
+        # must fail: the baseline ratchets counts, not mere keys.
+        self.write("lib/example/bad_stubs.c", BAD_STUB)
+        code, _, _ = self.exit_code(
+            "--root", str(self.root), "--write-baseline"
+        )
+        self.assertEqual(code, 0)
+        # Add another identical statvfs call to the same stub function.
+        self.write("lib/example/bad_stubs.c", """
+#include <sys/vfs.h>
+CAMLprim value ml_bar(value v) {
+  struct statvfs st;
+  int rc = statvfs("/", &st);
+  rc += statvfs("/tmp", &st);
+  return Val_int(rc);
+}
+""")
+        code, _, err = self.exit_code("--root", str(self.root))
+        self.assertEqual(code, 1)
+        self.assertIn("found 2, baseline allows 1", err)
+
+    def test_fixing_a_violation_keeps_the_check_green(self):
+        self.write("lib/example/bad_stubs.c", BAD_STUB)
+        code, _, _ = self.exit_code(
+            "--root", str(self.root), "--write-baseline"
+        )
+        self.assertEqual(code, 0)
+        self.write("lib/example/bad_stubs.c", CLEAN_STUB)
+        code, out, _ = self.exit_code("--root", str(self.root))
+        self.assertEqual(code, 0, out)
+
     def test_clean_tree_passes_with_empty_baseline(self):
         self.write("lib/example/clean_stubs.c", CLEAN_STUB)
         self.write("lib/feature/flag.ml", CLEAN_PUTENV)

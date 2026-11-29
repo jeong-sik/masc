@@ -18,10 +18,12 @@ Enforces three repository-wide rules on new/modified code:
     cancellation breaks cooperative shutdown.
 
 Legacy violations already present on ``main`` are recorded in
-``config/runtime-invariants-baseline.json`` (a ratchet). The check fails
-only on violations that are *not* in the baseline, so existing code keeps
-building while every new violation is blocked. Regenerate the baseline
-after a deliberate fix with ``--write-baseline``.
+``config/runtime-invariants-baseline.json`` as per-key counts (a ratchet).
+The check fails when the scan finds more violations for a key
+``(rule_id, path, signature)`` than the baseline allows, so existing code
+keeps building while every *new* violation — including a second
+occurrence of an already-known key — is blocked. Fixing a violation
+lowers its count, and ``--write-baseline`` then shrinks the baseline.
 
 An explicit escape hatch for a deliberate, reviewed exception is a
 comment marker on the violation line (or the line directly above or
@@ -487,31 +489,37 @@ def scan_repo(root: pathlib.Path) -> list[Violation]:
     return found
 
 
-def load_baseline(path: pathlib.Path) -> set[tuple[str, str, str]]:
+def load_baseline(path: pathlib.Path) -> dict[tuple[str, str, str], int]:
+    """Per-key allowed violation counts from the ratchet baseline."""
     if not path.exists():
         print(f"warning: baseline {path} not found; treating as empty",
               file=sys.stderr)
-        return set()
+        return {}
     data = json.loads(path.read_text(encoding="utf-8"))
-    return {
-        (entry["rule_id"], entry["path"], entry["signature"])
-        for entry in data.get("violations", [])
-    }
+    counts: dict[tuple[str, str, str], int] = {}
+    for entry in data.get("violations", []):
+        key = (entry["rule_id"], entry["path"], entry["signature"])
+        counts[key] = counts.get(key, 0) + int(entry.get("count", 1))
+    return counts
 
 
 def write_baseline(path: pathlib.Path, violations: list[Violation]) -> None:
-    keys = sorted(
-        {(v.rule_id, v.path, v.signature) for v in violations}
-    )
+    counts: dict[tuple[str, str, str], int] = {}
+    for v in violations:
+        key = (v.rule_id, v.path, v.signature)
+        counts[key] = counts.get(key, 0) + 1
     payload = {
-        "version": 1,
+        "version": 2,
         "note": (
-            "Ratchet for scripts/ci/check_runtime_invariants.py. Entries are "
-            "legacy violations on main; the check fails only on unlisted "
-            "violations. Regenerate with --write-baseline after a fix."
+            "Ratchet for scripts/ci/check_runtime_invariants.py. Counts are "
+            "legacy violations on main; the check fails when the scan finds "
+            "more violations for a key than the count allows, so adding an "
+            "occurrence of an already-known violation is blocked too. "
+            "Regenerate with --write-baseline after a fix."
         ),
         "violations": [
-            {"rule_id": r, "path": p, "signature": s} for (r, p, s) in keys
+            {"rule_id": r, "path": p, "signature": s, "count": c}
+            for (r, p, s), c in sorted(counts.items())
         ],
     }
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -552,20 +560,36 @@ def main() -> int:
         ) or "none"
         print(f"baseline written to {baseline_path} ({detail})")
         return 0
-    known = load_baseline(baseline_path)
-    unknown = [
-        v
-        for v in violations
-        if (v.rule_id, v.path, v.signature) not in known
-    ]
-    if unknown:
+    allowed = load_baseline(baseline_path)
+    found: dict[tuple[str, str, str], int] = {}
+    for v in violations:
+        key = (v.rule_id, v.path, v.signature)
+        found[key] = found.get(key, 0) + 1
+    over = {
+        key: (found.get(key, 0), count)
+        for key, count in allowed.items()
+        if found.get(key, 0) > count
+    }
+    over.update(
+        {key: (n, 0) for key, n in found.items() if key not in allowed}
+    )
+    if over:
         print(
-            "runtime invariants: NEW violations not in baseline:",
+            "runtime invariants: NEW violations beyond the baseline:",
             file=sys.stderr,
         )
-        for v in unknown:
-            print(f"  [{v.rule_id}] {v.path}:{v.line}: {v.message}",
-                  file=sys.stderr)
+        for key in sorted(over):
+            rule_id, path, signature = key
+            actual, limit = over[key]
+            print(
+                f"  [{rule_id}] {path} ({signature}): "
+                f"found {actual}, baseline allows {limit}",
+                file=sys.stderr,
+            )
+            for v in violations:
+                if (v.rule_id, v.path, v.signature) == key:
+                    print(f"    {v.path}:{v.line}: {v.message}",
+                          file=sys.stderr)
         print(
             "Fix them, or mark a deliberate exception with "
             "`masc-invariant: allow`, or regenerate the baseline.",

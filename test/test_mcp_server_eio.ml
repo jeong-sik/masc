@@ -2984,7 +2984,7 @@ let test_blank_agent_name_does_not_keep_a_written_author () =
   let config = Masc.Workspace.default_config base_path in
   let arguments =
     `Assoc
-      [ ("_session_key", `String "blanksess")
+      [ ("_session_key", `String "blank001")
       ; ("_agent_name", `String "  ")
       ; ("author", `String "delta")
       ]
@@ -2999,14 +2999,14 @@ let test_blank_agent_name_does_not_keep_a_written_author () =
       ~workspace_initialized:(fun () -> true)
       ~log_mcp_exn:(fun ~label:_ _ -> ())
   in
-  Alcotest.(check string) "the generated name is the caller" "agent-blanksse"
+  Alcotest.(check string) "the generated name is the caller" "agent-blank001"
     result.agent_name;
   let bound =
     Masc.Mcp_tool_runtime_board.enforce_caller_identity ~tool:"masc_board_post"
       ~field:"author" ~agent_name:result.agent_name arguments
   in
   Alcotest.(check string) "the author is the caller, not the written name"
-    "agent-blanksse"
+    "agent-blank001"
     (json_string_field_exn "bound arguments" bound "author");
   cleanup_dir base_path
 

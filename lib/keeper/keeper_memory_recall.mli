@@ -53,8 +53,8 @@ val read_file_tail_lines_with_completion :
     socket) is [Error Io_error] and is not read. Under Eio, with the
     filesystem installed ({!Fs_compat.set_fs}), the job runs on a system
     thread and the calling fiber's domain is not held by the read; without it
-    the job runs where it is called. The reason of a refusal is in the log
-    line, not in the class. *)
+    the job runs where it is called. Every such path is refused under the one
+    class; which kind it was is not reported. *)
 
 val tail_chunk_bytes : int
 (** How many bytes a tail read goes back at a time. A read that stops before

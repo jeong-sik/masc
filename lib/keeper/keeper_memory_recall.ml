@@ -108,13 +108,9 @@ let read_tail_of_file path ~max_bytes ~max_lines :
     with
     | Ok None -> Ok No_file
     | Ok (Some tail) -> Ok (Tail tail)
-    | Error error ->
-      (* The closed sum has one class for every read fault. The reason is in
-         the log line, so "not a regular file" and "cannot be read" can be
-         told apart there. *)
-      Log.Keeper.warn "history tail not read: %s: %s" path
-        (Fs_compat.regular_file_read_error_to_string error);
-      Error Keeper_memory_recall_exn_class.Io_error
+    (* Every caller of the readers below reports the refusal through
+       {!record_memory_recall_read_error}, so nothing is logged here. *)
+    | Error _error -> Error Keeper_memory_recall_exn_class.Io_error
   with
   | (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
       Error (Keeper_memory_recall_exn_class.classify exn)

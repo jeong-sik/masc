@@ -11,8 +11,9 @@ type caller =
 
 (** Run a generic AGENT_CORE operation without imposing a MASC wall-clock budget.
     A genuine inner [Eio.Time.Timeout] becomes a typed agent-core timeout;
-    [Eio.Cancel.Cancelled] is always re-raised with its backtrace. When the
-    current domain has a captured Eio clock, elapsed wall time is observed;
+    [Eio.Cancel.Cancelled] and other reserved exceptions propagate with their
+    backtrace, including when carried by a cleanup or parallel failure. When
+    the current domain has a captured Eio clock, elapsed wall time is observed;
     clock absence never refuses execution. *)
 val run_safe
   :  caller:caller

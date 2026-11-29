@@ -79,6 +79,7 @@ let run_safe ~caller fn =
          caller inner_str);
     Printexc.raise_with_backtrace exn bt
   | exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
     let bt = Printexc.get_backtrace () in
     Log.Misc.error "masc_agent_core_bridge: AGENT_CORE execution error (caller=%s): %s\n%s"
       caller (Printexc.to_string exn) bt;

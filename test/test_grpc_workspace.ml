@@ -754,7 +754,7 @@ let test_broadcast_binds_wire_name_to_token () =
       | _ -> Alcotest.fail "Broadcast unary handler missing"
     in
     let reason response =
-      Option.value ~default:"" response.T.delivery_reason
+      Option.value ~default:"" response.delivery_reason
     in
     let passes_binding response =
       let r = reason response in
@@ -774,7 +774,7 @@ let test_broadcast_binds_wire_name_to_token () =
       as_identity ~resolved:alice ~can_broadcast:true
         (fun () -> broadcast ~agent_name:"mallory")
     in
-    Alcotest.(check bool) "spoofed broadcast is refused" false response.T.success;
+    Alcotest.(check bool) "spoofed broadcast is refused" false response.success;
     Alcotest.(check string) "spoofing reason"
       "agent_identity_mismatch" (reason response);
     (* A matching name without broadcast rights is refused for rights, not
@@ -783,7 +783,7 @@ let test_broadcast_binds_wire_name_to_token () =
       as_identity ~resolved:alice ~can_broadcast:false
         (fun () -> broadcast ~agent_name:alice)
     in
-    Alcotest.(check bool) "right-less broadcast is refused" false response.T.success;
+    Alcotest.(check bool) "right-less broadcast is refused" false response.success;
     Alcotest.(check string) "rights reason" "missing_can_broadcast" (reason response);
     (* Matching name with rights passes binding; an empty wire name takes
        the authenticated name. *)

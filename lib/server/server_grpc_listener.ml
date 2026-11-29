@@ -42,6 +42,7 @@ let listener_tag = "grpc"
 type rpc_auth_identity = {
   auth_token : string option;
   internal_keeper : bool;
+  agent_name : string option;
 }
 
 let rpc_auth_key : rpc_auth_identity Eio.Fiber.key = Eio.Fiber.create_key ()
@@ -55,6 +56,11 @@ let current_internal_keeper () =
   match Eio.Fiber.get rpc_auth_key with
   | Some { internal_keeper; _ } -> internal_keeper
   | None -> false
+
+let current_agent_name () =
+  match Eio.Fiber.get rpc_auth_key with
+  | Some { agent_name; _ } -> agent_name
+  | None -> None
 
 let with_rpc_auth_identity identity f =
   Eio.Fiber.with_binding rpc_auth_key identity f
@@ -114,7 +120,12 @@ let serve_socket ?authorize_request ~sw ~clock ~socket server =
                     ~h2_request_handler:(fun ~stream_end _peer reqd ->
                       let auth_decision =
                         match authorize_request with
-                        | None -> Ok { auth_token = None; internal_keeper = false }
+                        | None ->
+                          Ok
+                            { auth_token = None
+                            ; internal_keeper = false
+                            ; agent_name = None
+                            }
                         | Some check -> check (H2.Reqd.request reqd)
                       in
                       match auth_decision with

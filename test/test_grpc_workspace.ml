@@ -936,54 +936,173 @@ let speakers config ~since =
   |> List.sort String.compare
 ;;
 
-(* The Broadcast unary handler under one bearer. *)
-let broadcast_as service ~auth_token ~internal_keeper ~agent_name =
+(* The Broadcast unary handler under the identity a door answer admits the
+   call with. [agent_name] is that answer; [claimed] is what the request
+   says. *)
+let broadcast_as service ~auth_token ~internal_keeper ~agent_name ~claimed =
   match Grpc_eio.Service.get_method service "Broadcast" with
   | Some { handler = `Unary handler; _ } ->
       Server_grpc_listener.with_rpc_auth_identity
-        { Server_grpc_listener.auth_token; internal_keeper }
+        { Server_grpc_listener.auth_token; internal_keeper; agent_name }
         (fun () ->
            T.BroadcastRequest.
-             { agent_name; message = "hello from " ^ agent_name; mentions = [] }
+             { agent_name = claimed; message = "hello from " ^ claimed; mentions = [] }
            |> T.BroadcastRequest.to_bytes
            |> handler
            |> T.BroadcastResponse.of_bytes)
   | _ -> Alcotest.fail "Broadcast unary handler missing"
 ;;
 
-let test_broadcast_plan_speaks_as_the_credential () =
+(* A workspace call as the door sees it: a base path, a target and at most one
+   bearer header. *)
+type door_call = { base_path : string; request : H2.Request.t }
+
+let door_call ~base_path ?bearer ?internal_token target =
+  let headers =
+    List.filter_map
+      (fun (name, value) -> Option.map (fun value -> (name, value)) value)
+      [ ("authorization", Option.map (fun token -> "Bearer " ^ token) bearer)
+      ; ("x-masc-internal-token", internal_token)
+      ]
+  in
+  { base_path
+  ; request =
+      H2.Request.create
+        ~scheme:"http"
+        ~headers:(H2.Headers.of_list headers)
+        `POST
+        (workspace_rpc target)
+  }
+;;
+
+(* The identity the door admits a call with. *)
+let admitted call =
+  match Masc_grpc_server.authorize_grpc_request ~base_path:call.base_path call.request with
+  | Ok identity -> identity
+  | Error message -> Alcotest.failf "the door refused the call: %s" message
+;;
+
+(* That the door refuses a call. *)
+let refused label call =
+  match Masc_grpc_server.authorize_grpc_request ~base_path:call.base_path call.request with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.failf "%s: the door admitted the call" label
+;;
+
+(* The door reads the bearer once. A stored credential is named. A bearer that
+   arrives while auth is off is passed on unread, because nothing is required
+   of it, and names nothing. *)
+let test_door_names_only_the_credential_it_read () =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  with_temp_dir "masc-grpc-broadcast-plan" (fun base_path ->
+  with_temp_dir "masc-grpc-door" (fun base_path ->
       save_credential base_path ~agent_name:"credential-owner" ~raw_token:"owner-token";
-      let plan = Masc_grpc_service.broadcast_plan ~base_path in
-      let speaks label ~expected_from ~expected_named request =
-        match request with
-        | Masc_grpc_service.Speak_as { from_agent; request_named } ->
-            Alcotest.(check string) (label ^ ": from_agent") expected_from from_agent;
-            Alcotest.(check (option string))
-              (label ^ ": the name the request claimed")
-              expected_named
-              request_named
-        | Masc_grpc_service.Refused _ -> Alcotest.failf "%s: refused" label
+      let call ?bearer ?internal_token () =
+        door_call ~base_path ?bearer ?internal_token Masc_grpc_service.broadcast_method
       in
-      speaks "no token" ~expected_from:"local-caller" ~expected_named:None
-        (plan ~auth_token:None ~internal_keeper:false ~claimed:"local-caller");
-      speaks "the bearer" ~expected_from:"credential-owner"
-        ~expected_named:(Some "forged-actor")
-        (plan ~auth_token:(Some "owner-token") ~internal_keeper:false ~claimed:"forged-actor");
-      speaks "the bearer naming itself" ~expected_from:"credential-owner" ~expected_named:None
-        (plan ~auth_token:(Some "owner-token") ~internal_keeper:false
-           ~claimed:"credential-owner");
-      speaks "the internal Keeper token" ~expected_from:"keeper-runtime" ~expected_named:None
-        (plan ~auth_token:(Some "owner-token") ~internal_keeper:true ~claimed:"keeper-runtime");
-      (match
-         plan ~auth_token:(Some "no-such-token") ~internal_keeper:false ~claimed:"forged-actor"
-       with
-      | Masc_grpc_service.Refused _ -> ()
-      | Masc_grpc_service.Speak_as _ ->
-          Alcotest.fail "a token no credential answers for was not refused"))
+      let names label call expected =
+        Alcotest.(check (option string))
+          (label ^ ": the agent the door resolved")
+          expected
+          (admitted call).Server_grpc_listener.agent_name
+      in
+      (* Auth on: the credential behind a bearer is read. A call that carries
+         no bearer, or a bearer that is no credential, is refused. *)
+      Auth.save_auth_config
+        base_path
+        { Masc_domain.default_auth_config with enabled = true; require_token = true };
+      names "auth on, a stored credential"
+        (call ~bearer:"owner-token" ())
+        (Some "credential-owner");
+      refused "auth on, a bearer that is no credential" (call ~bearer:"no-such-token" ());
+      refused "auth on, no bearer" (call ());
+      (* Auth off: nothing is required of a bearer, so none is read. *)
+      Auth.save_auth_config base_path { Masc_domain.default_auth_config with enabled = false };
+      if Server_auth.http_auth_strict_enabled () then
+        (* Strict mode refuses a workspace with auth off, at the door. *)
+        refused "strict mode, a workspace with auth off" (call ~bearer:"owner-token" ())
+      else (
+        names "auth off, a stored credential" (call ~bearer:"owner-token" ()) None;
+        names "auth off, a bearer that is no credential"
+          (call ~bearer:"no-such-token" ())
+          None;
+        names "auth off, the internal token header"
+          (call ~internal_token:"no-such-token" ())
+          None;
+        names "auth off, no bearer" (call ()) None))
+;;
+
+(* The server binds an identity anew for its handlers, from the call's
+   headers. The door's answer has to survive that: behind the server's own
+   interceptor chain, a handler reads the agent the door resolved. *)
+let test_interceptor_carries_the_door_answer () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir "masc-grpc-interceptor" (fun base_path ->
+      let workspace_config = Workspace_utils.default_config base_path in
+      ignore (Masc.Workspace.init workspace_config ~agent_name:(Some "alpha"));
+      let server =
+        Masc_grpc_server.create_server
+          ~port:Masc_grpc_server.default_port
+          ~workspace_config
+          ~tool_dispatcher:(fun _tool _payload -> Ok "{}")
+      in
+      (* What a handler reads once the interceptors have run. The chain is
+         the server's own, whose handlers answer with bytes, so the answer
+         travels as bytes. *)
+      let base_handler _ctx =
+        Grpc_eio.Interceptor.
+          { value =
+              Marshal.to_string
+                ( Server_grpc_listener.current_auth_token ()
+                , Server_grpc_listener.current_internal_keeper ()
+                , Server_grpc_listener.current_agent_name () )
+                []
+          ; trailers = []
+          }
+      in
+      let handler =
+        Grpc_eio.Interceptor.chain (Grpc_eio.Server.interceptors server) base_handler
+      in
+      let through_door ?bearer identity =
+        let metadata =
+          ("content-type", "application/grpc")
+          :: (match bearer with
+              | Some token -> [ ("authorization", "Bearer " ^ token) ]
+              | None -> [])
+        in
+        let ctx =
+          Grpc_eio.Interceptor.context_with_metadata
+            ~method_:(workspace_rpc Masc_grpc_service.broadcast_method)
+            ~metadata
+            ()
+        in
+        let response =
+          Server_grpc_listener.with_rpc_auth_identity identity (fun () -> handler ctx)
+        in
+        (Marshal.from_string response.Grpc_eio.Interceptor.value 0
+          : string option * bool * string option)
+      in
+      let seen = Alcotest.(triple (option string) bool (option string)) in
+      Alcotest.check seen
+        "a handler reads the agent the door resolved"
+        (Some "owner-token", false, Some "credential-owner")
+        (through_door
+           ~bearer:"owner-token"
+           { auth_token = Some "owner-token"; internal_keeper = false
+           ; agent_name = Some "credential-owner" });
+      Alcotest.check seen
+        "a bearer the door passed on unread names no agent"
+        (Some "no-such-token", false, None)
+        (through_door
+           ~bearer:"no-such-token"
+           { auth_token = Some "no-such-token"; internal_keeper = false; agent_name = None });
+      Alcotest.check seen
+        "a call without a bearer names no agent"
+        (None, false, None)
+        (through_door { auth_token = None; internal_keeper = false; agent_name = None }))
 ;;
 
 let test_broadcast_handler_speaks_as_its_bearer () =
@@ -994,42 +1113,41 @@ let test_broadcast_handler_speaks_as_its_bearer () =
       let workspace_config = Workspace_utils.default_config base_path in
       ignore (Masc.Workspace.init workspace_config ~agent_name:(Some "alpha"));
       let before = last_seq workspace_config in
-      save_credential base_path ~agent_name:"credential-owner" ~raw_token:"owner-token";
       let service =
         Masc_grpc_service.create_service
           ~workspace_config
           ~tool_dispatcher:(fun _tool _payload -> Ok "{}")
       in
-      let forged =
-        broadcast_as
-          service
-          ~auth_token:(Some "owner-token")
-          ~internal_keeper:false
-          ~agent_name:"forged-actor"
+      let sent ?auth_token ?(internal_keeper = false) ?agent_name claimed =
+        broadcast_as service ~auth_token ~internal_keeper ~agent_name ~claimed
       in
-      Alcotest.(check bool) "the request succeeds under its bearer" true forged.success;
-      let local =
-        broadcast_as service ~auth_token:None ~internal_keeper:false ~agent_name:"local-caller"
-      in
-      Alcotest.(check bool) "a request without a token speaks as it claims" true local.success;
-      let unanswered =
-        broadcast_as
-          service
-          ~auth_token:(Some "no-such-token")
-          ~internal_keeper:false
-          ~agent_name:"forged-actor"
-      in
+      let bound = sent ~auth_token:"owner-token" ~agent_name:"credential-owner" "forged-actor" in
+      Alcotest.(check bool) "a bound bearer's request succeeds" true bound.success;
+      let self_named = sent ~auth_token:"owner-token" ~agent_name:"credential-owner" "" in
       Alcotest.(check bool)
-        "a token no credential answers for is refused"
-        false
-        unanswered.success;
-      Alcotest.(check (option string))
-        "the refusal names its reason"
-        (Some "bearer_credential_unresolved")
-        unanswered.delivery_reason;
+        "a bound bearer that names itself succeeds"
+        true
+        self_named.success;
+      (* What the door admits without having read a credential: the bearer
+         arrived while auth was off, or it is the internal Keeper token. *)
+      let unread = sent ~auth_token:"no-such-token" "local-caller" in
+      Alcotest.(check bool)
+        "a bearer the door did not read speaks as it claims"
+        true
+        unread.success;
+      let internal = sent ~auth_token:"owner-token" ~internal_keeper:true "keeper-runtime" in
+      Alcotest.(check bool)
+        "the internal Keeper token speaks as it claims"
+        true
+        internal.success;
+      let tokenless = sent "local-caller" in
+      Alcotest.(check bool)
+        "a request without a bearer speaks as it claims"
+        true
+        tokenless.success;
       Alcotest.(check (list string))
         "who spoke"
-        [ "credential-owner"; "local-caller" ]
+        [ "credential-owner"; "credential-owner"; "keeper-runtime"; "local-caller"; "local-caller" ]
         (speakers workspace_config ~since:before))
 ;;
 
@@ -1112,9 +1230,13 @@ let () =
             `Quick
             test_broadcast_handler_speaks_as_its_bearer
         ; Alcotest.test_case
-            "broadcast plan names the credential"
+            "the door names only the credential it read"
             `Quick
-            test_broadcast_plan_speaks_as_the_credential
+            test_door_names_only_the_credential_it_read
+        ; Alcotest.test_case
+            "the interceptor carries the door's answer"
+            `Quick
+            test_interceptor_carries_the_door_answer
         ] )
     ; ( "server_config"
       , [ Alcotest.test_case "default_port" `Quick test_grpc_default_port

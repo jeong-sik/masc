@@ -455,15 +455,25 @@ let create_server
                 if tok = "" then None else Some tok
               | None -> None)
          in
+         (* The door may have resolved this bearer to a credential. Its answer
+            is the one the handlers read, so it is carried into the identity
+            bound here; the token read again above only fills the two fields
+            that follow it. *)
+         let agent_name =
+           Option.bind
+             (Eio.Fiber.get Server_grpc_listener.rpc_auth_key)
+             (fun (identity : Server_grpc_listener.rpc_auth_identity) -> identity.agent_name)
+         in
          let identity =
            match raw_token_opt with
-           | None -> { Server_grpc_listener.auth_token = None; internal_keeper = false }
+           | None ->
+               { Server_grpc_listener.auth_token = None; internal_keeper = false; agent_name }
            | Some tok ->
-             let internal_keeper =
-               Option.is_some
-                 (Auth.internal_keeper_bearer workspace_config.base_path ~token:tok)
-             in
-             { Server_grpc_listener.auth_token = Some tok; internal_keeper }
+               let internal_keeper =
+                 Option.is_some
+                   (Auth.internal_keeper_bearer workspace_config.base_path ~token:tok)
+               in
+               { Server_grpc_listener.auth_token = Some tok; internal_keeper; agent_name }
          in
          Server_grpc_listener.with_rpc_auth_identity identity (fun () -> next ctx))
   in
@@ -517,11 +527,20 @@ let permission_of_target target =
   else Masc_domain.CanReadState
 ;;
 
+(* The door. It reads the bearer once and its answer travels with the call.
+
+   [agent_name] is the agent the bearer's credential names, and is set only
+   where the credential was read here: a token that passed [CanReadState] or
+   [CanBroadcast] as a stored credential. It is [None] for every other caller,
+   and those are the callers a handler has nothing to bind to: no bearer at
+   all; a bearer arriving while auth is off, which is passed on unread because
+   nothing is required of it; and the internal Keeper token, which names a
+   runtime and no workspace agent. *)
 let authorize_grpc_request ~base_path (req : H2.Request.t)
   : (Server_grpc_listener.rpc_auth_identity, string) result
   =
   if String.starts_with ~prefix:("/" ^ health_service_name ^ "/") req.target
-  then Ok { Server_grpc_listener.auth_token = None; internal_keeper = false }
+  then Ok { Server_grpc_listener.auth_token = None; internal_keeper = false; agent_name = None }
   else
     let permission = permission_of_target req.target in
     let raw_auth_cfg = Auth.load_auth_config base_path in
@@ -536,7 +555,7 @@ let authorize_grpc_request ~base_path (req : H2.Request.t)
     | Error msg -> Error msg
     | Ok None ->
       if not auth_cfg.Masc_domain.enabled
-      then Ok { auth_token = None; internal_keeper = false }
+      then Ok { auth_token = None; internal_keeper = false; agent_name = None }
       else if (not auth_cfg.require_token) && not (Server_auth.http_auth_strict_enabled ())
       then (
         match
@@ -546,12 +565,12 @@ let authorize_grpc_request ~base_path (req : H2.Request.t)
             ~token:None
             ~permission
         with
-        | Ok () -> Ok { auth_token = None; internal_keeper = false }
+        | Ok () -> Ok { auth_token = None; internal_keeper = false; agent_name = None }
         | Error err -> Error (Masc_domain.masc_error_to_string err))
       else Error "Unauthorized: bearer token required for gRPC workspace RPCs"
     | Ok (Some (raw_token, via_internal_header)) ->
       if not auth_cfg.Masc_domain.enabled
-      then Ok { auth_token = Some raw_token; internal_keeper = false }
+      then Ok { auth_token = Some raw_token; internal_keeper = false; agent_name = None }
       else (
         match Auth.internal_keeper_bearer base_path ~token:raw_token with
         | Some internal ->
@@ -563,7 +582,7 @@ let authorize_grpc_request ~base_path (req : H2.Request.t)
                internal
            with
            | Ok role when Masc_domain.has_permission role permission ->
-             Ok { auth_token = Some raw_token; internal_keeper = true }
+             Ok { auth_token = Some raw_token; internal_keeper = true; agent_name = None }
            | Ok _ ->
              Error
                (Printf.sprintf
@@ -593,7 +612,12 @@ let authorize_grpc_request ~base_path (req : H2.Request.t)
                       ~role
                       ~permission)
               with
-              | Ok () -> Ok { auth_token = Some raw_token; internal_keeper = false }
+              | Ok () ->
+                Ok
+                  { auth_token = Some raw_token
+                  ; internal_keeper = false
+                  ; agent_name = Some agent_name
+                  }
               | Error err -> Error (Masc_domain.masc_error_to_string err))))
 ;;
 

@@ -70,40 +70,23 @@ let task_info_of_task (task : Masc_domain.task) : T.task_info =
 
 (** {2 Who a broadcast speaks as}
 
-    A request that carried a token speaks as the agent that token's
-    credential names, the way HTTP and ToolCall bind a caller: the
-    [agent_name] in the request is then only a claim. The token is resolved
-    here rather than read back from the door, because the identity a handler
-    sees is the raw token the server's interceptor binds. Without a token
-    there is no credential to bind the caller to, and the internal Keeper
-    token names no workspace agent, so the claimed name stands for both. A
-    carried token that no credential answers for refuses the broadcast
-    rather than fall back to the claim. *)
+    A caller whose bearer the door resolved to a credential speaks as the
+    agent that credential names, the way HTTP and ToolCall bind a caller: the
+    [agent_name] in the request is then only a claim. The door reads the
+    bearer once and its answer travels with the call
+    {!Server_grpc_listener.current_agent_name}; nothing here looks a token up
+    again. With no resolved credential there is nothing to bind the caller
+    to, and the claimed name stands. Those are the calls the door admits
+    without one: no bearer, a bearer that arrived while auth was off, and the
+    internal Keeper token. *)
 
-type broadcast_plan =
-  | Speak_as of
-      { from_agent : string
-      ; request_named : string option
-          (** The agent the request named, when it named another one. *)
-      }
-  | Refused of Masc_domain.masc_error
-
-let broadcast_plan ~base_path ~auth_token ~internal_keeper ~claimed =
-  match auth_token, internal_keeper with
-  | None, _ | Some _, true -> Speak_as { from_agent = claimed; request_named = None }
-  | Some token, false ->
-      (match Auth.find_token_credential base_path ~token with
-       | Error error -> Refused error
-       | Ok credential ->
-           let from_agent =
-             (Auth.token_credential_agent_credential credential).Masc_domain.agent_name
-           in
-           Speak_as
-             { from_agent
-             ; request_named =
-                 (if claimed <> "" && not (String.equal claimed from_agent) then Some claimed
-                  else None)
-             })
+(* Who speaks, and the other agent the request named when it named one. *)
+let speaker ~bound ~claimed =
+  match bound with
+  | None -> (claimed, None)
+  | Some from_agent ->
+      ( from_agent
+      , if claimed <> "" && not (String.equal claimed from_agent) then Some claimed else None )
 ;;
 
 (* The answer of a broadcast that stored nothing. *)
@@ -199,32 +182,22 @@ let handle_broadcast (workspace_config : Workspace_utils_backend_setup.config) (
   let req =
     decode_request_or_raise ~rpc:"Broadcast" T.BroadcastRequest.of_bytes_result bytes
   in
-  match
-    broadcast_plan
-      ~base_path:workspace_config.base_path
-      ~auth_token:(Server_grpc_listener.current_auth_token ())
-      ~internal_keeper:(Server_grpc_listener.current_internal_keeper ())
-      ~claimed:req.agent_name
-  with
-  | Refused error ->
+  let from_agent, request_named =
+    speaker ~bound:(Server_grpc_listener.current_agent_name ()) ~claimed:req.agent_name
+  in
+  Option.iter
+    (fun named ->
       Log.Transport.warn
-        "gRPC broadcast refused: the credential of its bearer could not be read: %s"
-        (Masc_domain.masc_error_to_string error);
-      T.BroadcastResponse.to_bytes (not_persisted "bearer_credential_unresolved")
-  | Speak_as { from_agent; request_named } ->
-      Option.iter
-        (fun named ->
-          Log.Transport.warn
-            "gRPC broadcast: the bearer speaks as %s; the request named %s"
-            from_agent
-            named)
-        request_named;
-      T.BroadcastResponse.to_bytes
-        (deliver_broadcast
-           workspace_config
-           ~mentions:req.mentions
-           ~message:req.message
-           ~from_agent)
+        "gRPC broadcast: the bearer speaks as %s; the request named %s"
+        from_agent
+        named)
+    request_named;
+  T.BroadcastResponse.to_bytes
+    (deliver_broadcast
+       workspace_config
+       ~mentions:req.mentions
+       ~message:req.message
+       ~from_agent)
 ;;
 
 (** GetStatus handler: return current workspace state. *)

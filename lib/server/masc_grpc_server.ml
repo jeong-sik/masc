@@ -392,6 +392,7 @@ module Reflection_bridge = struct
 end
 
 let create_server
+      ~(clock : [> float Eio.Time.clock_ty] Eio.Resource.t)
       ~(port : int)
       ~(workspace_config : Workspace_utils_backend_setup.config)
       ~(tool_dispatcher :
@@ -401,7 +402,7 @@ let create_server
   : Grpc_eio.Server.t
   =
   let service =
-    Masc_grpc_service.create_service ~workspace_config ~tool_dispatcher
+    Masc_grpc_service.create_service ~clock ~workspace_config ~tool_dispatcher
   in
   let health = Grpc_eio.Health.create ~default_status:Grpc_eio.Health.Serving () in
   Grpc_eio.Health.register_service health ~service:Masc_grpc_service.service_name;
@@ -644,7 +645,9 @@ let start
     Eio.Fiber.fork ~sw (fun () ->
       try
         Transport_metrics.set_grpc_listener_state Binding;
-        let server = create_server ~port ~workspace_config ~tool_dispatcher in
+        let server =
+          create_server ~clock:(Eio.Stdenv.clock env) ~port ~workspace_config ~tool_dispatcher
+        in
         Log.Server.info
           "gRPC workspace server binding loopback port %d (health + reflection enabled)"
           port;

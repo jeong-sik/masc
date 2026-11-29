@@ -52,9 +52,11 @@ let handle_tool_call
 
 (** Create the gRPC service with all handlers wired to the given workspace config.
 
+    @param clock Clock for the heartbeat directive push fiber.
     @param workspace_config The MASC workspace configuration.
     @param tool_dispatcher Function that dispatches typed tool calls. *)
 let create_service
+      ~(clock : [> float Eio.Time.clock_ty] Eio.Resource.t)
       ~(workspace_config : Workspace_utils_backend_setup.config)
       ~(tool_dispatcher :
          string ->
@@ -69,5 +71,6 @@ let create_service
   |> Grpc_eio.Service.add_server_streaming "Subscribe"
        (Grpc_svc_subscribe.handle_subscribe ~runtime_authority:(Sse.runtime_authority_exn
           ~base_path:workspace_config.base_path))
-  |> Grpc_eio.Service.add_bidi_streaming "Heartbeat" (Grpc_svc_heartbeat.handle_heartbeat workspace_config)
+  |> Grpc_eio.Service.add_bidi_streaming "Heartbeat"
+       (Grpc_svc_heartbeat.handle_heartbeat workspace_config ~clock)
 ;;

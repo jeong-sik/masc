@@ -20,9 +20,11 @@ val stream_max_buffer : unit -> int
 
 (** Create the gRPC service with all handlers wired to the given workspace config.
 
+    @param clock Clock for the heartbeat directive push fiber.
     @param workspace_config The MASC workspace configuration.
     @param tool_dispatcher Function that dispatches typed tool calls. *)
 val create_service :
+  clock:[> float Eio.Time.clock_ty] Eio.Resource.t ->
   workspace_config:Workspace_utils_backend_setup.config ->
   tool_dispatcher:
     (string ->

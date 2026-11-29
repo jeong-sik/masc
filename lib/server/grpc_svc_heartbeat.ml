@@ -108,9 +108,16 @@ let directives_of_view ~agent_name view =
   else task_directives
 ;;
 
-(** Heartbeat bidi handler: receive pings, respond with acks. *)
+(** Poll interval for directive pushes. The ping-driven path only speaks
+    every 30s, so a Pause would idle that long; polling once a second keeps
+    directive freshness near a second without an event hook. *)
+let push_interval_sec = 1.0
+
+(** Heartbeat bidi handler: receive pings, respond with acks, and push
+    unsolicited acks when the directive state changes between pings. *)
 let handle_heartbeat
       (workspace_config : Workspace_utils_backend_setup.config)
+      ~(clock : [> float Eio.Time.clock_ty] Eio.Resource.t)
       ~(sw : Eio.Switch.t)
       (request_stream : string Grpc_eio.Stream.t)
   : string Grpc_eio.Stream.t
@@ -118,6 +125,24 @@ let handle_heartbeat
   let response_stream = Grpc_eio.Stream.create 16 in
   Atomic.incr active_heartbeat_streams;
   Transport_metrics.set_grpc_active_streams (Atomic.get active_heartbeat_streams);
+  (* Learned from pings; empty means no ping yet, so there is no agent to
+     address a push to. *)
+  let last_agent = Atomic.make "" in
+  (* (keeper_paused, task_directive) of the newest ack already emitted. *)
+  let last_sent = Atomic.make (false, No_task_directive) in
+  let ack_bytes_for ~agent_name view =
+    let ack =
+      T.HeartbeatAck.
+        { timestamp_ms = now_ms ()
+        ; active_agent_count = view.active_agent_count
+        ; pending_task_count = view.pending_task_count
+        ; directives = directives_of_view ~agent_name view
+        }
+    in
+    let ack_bytes = T.HeartbeatAck.to_bytes ack in
+    Transport_metrics.inc_grpc_bytes_sent ~bytes:(String.length ack_bytes);
+    ack_bytes
+  in
   Eio.Fiber.fork ~sw (fun () ->
     let cleanup () =
       Atomic.decr active_heartbeat_streams;
@@ -162,17 +187,11 @@ let handle_heartbeat
                   ~active_agents
                   ~tasks
               in
-              let directives = directives_of_view ~agent_name:ping.agent_name view in
-              let ack =
-                T.HeartbeatAck.
-                  { timestamp_ms = now_ms ()
-                  ; active_agent_count = view.active_agent_count
-                  ; pending_task_count = view.pending_task_count
-                  ; directives
-                  }
-              in
-              let ack_bytes = T.HeartbeatAck.to_bytes ack in
-              Transport_metrics.inc_grpc_bytes_sent ~bytes:(String.length ack_bytes);
+              (* Remember what we just emitted, so the push loop only speaks
+                 on change. *)
+              Atomic.set last_agent ping.agent_name;
+              Atomic.set last_sent (view.keeper_paused, view.task_directive);
+              let ack_bytes = ack_bytes_for ~agent_name:ping.agent_name view in
               Grpc_eio.Stream.add response_stream ack_bytes;
               (* Record heartbeat latency *)
               let latency = Unix.gettimeofday () -. t0 in
@@ -194,6 +213,46 @@ let handle_heartbeat
       Log.Transport.error
         "gRPC heartbeat fiber died outside iteration: %s"
         (Printexc.to_string exn);
-      cleanup ());
+      cleanup ()));
+  (* Push fiber: a Pause or Assign arriving between pings currently waits
+     up to 30s for the next ping. Poll the directive state once a second
+     and push only on change (see [last_sent]). This fiber owns no stream
+     accounting, so the ping fiber's [cleanup] stays the single teardown. *)
+  Eio.Fiber.fork ~sw (fun () ->
+    let rec push_loop () =
+      Eio.Time.sleep clock push_interval_sec;
+      if not (Grpc_eio.Stream.is_closed response_stream)
+      then (
+        (match Atomic.get last_agent with
+         | "" -> ()
+         | agent_name ->
+           (try
+              let active_agents = Workspace.get_active_agents workspace_config in
+              let tasks = Workspace.get_tasks_safe workspace_config in
+              let view =
+                heartbeat_workspace_view
+                  ~keeper_paused:
+                    (keeper_paused_for_heartbeat
+                       ~base_path:workspace_config.base_path ~agent_name)
+                  ~active_agents
+                  ~tasks
+              in
+              if not (((view.keeper_paused, view.task_directive) = Atomic.get last_sent))
+              then (
+                Atomic.set last_sent (view.keeper_paused, view.task_directive);
+                let bytes = ack_bytes_for ~agent_name view in
+                Grpc_eio.Stream.add response_stream bytes)
+            with
+            | Eio.Cancel.Cancelled _ as e -> raise e
+            | exn ->
+              Log.Transport.error
+                "gRPC heartbeat push crashed: %s" (Printexc.to_string exn)));
+        push_loop ())
+    in
+    (try push_loop () with
+     | Eio.Cancel.Cancelled _ -> ()
+     | exn ->
+       Log.Transport.error
+         "gRPC heartbeat push fiber died: %s" (Printexc.to_string exn)));
   response_stream
 ;;

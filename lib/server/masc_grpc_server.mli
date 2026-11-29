@@ -31,6 +31,7 @@ val is_enabled : unit -> bool
 (** Build a gRPC server preloaded with reflection, health, and workspace
     services. Exposed for tests and local transport wiring checks. *)
 val create_server :
+  clock:[> float Eio.Time.clock_ty] Eio.Resource.t ->
   port:int ->
   workspace_config:Workspace_utils_backend_setup.config ->
   tool_dispatcher:

@@ -292,40 +292,6 @@ let refused_for_input_size = function
   | Held _ -> false
 ;;
 
-type refused_slot =
-  { slot : string
-  ; refusal : Runtime.refusal
-  }
-
-type admitted_cli_slots =
-  { cli_slots : string list
-  ; refused_cli_slots : refused_slot list
-  }
-
-let partition_cli_slots
-    ~(lane : Runtime.lane_requirement)
-    ?(capability_of = Runtime.capability_of_runtime_id)
-    (slots : string list)
-  : admitted_cli_slots
-  =
-  let cli_slots_rev, refused_rev =
-    List.fold_left
-      (fun (admitted, refused) slot ->
-         match capability_of slot with
-         | None ->
-           admitted, { slot; refusal = Runtime.Runtime_unknown } :: refused
-         | Some runtime ->
-           (match Runtime.admits ~lane ~runtime with
-            | Ok () -> slot :: admitted, refused
-            | Error refusal -> admitted, { slot; refusal } :: refused))
-      ([], [])
-      slots
-  in
-  { cli_slots = List.rev cli_slots_rev
-  ; refused_cli_slots = List.rev refused_rev
-  }
-;;
-
 let output_schema_for_api_format
     (api_format : Runtime_schema.api_format)
     (output_schema : Yojson.Safe.t)

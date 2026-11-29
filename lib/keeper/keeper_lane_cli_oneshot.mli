@@ -80,25 +80,6 @@ val refused_for_input_size : failure -> bool
     message longer than its host keeps whole (Antigravity or ACP
     [Message_over_client_limit], #41906). *)
 
-type refused_slot =
-  { slot : string
-  ; refusal : Runtime.refusal
-  }
-
-type admitted_cli_slots =
-  { cli_slots : string list
-  ; refused_cli_slots : refused_slot list
-  }
-
-val partition_cli_slots
-  :  lane:Runtime.lane_requirement
-  -> ?capability_of:(string -> Runtime.runtime_capability option)
-  -> string list
-  -> admitted_cli_slots
-(** Partition declared [cli_slots] through {!Runtime.admits}, preserving both
-    admitted [cli_slots] and [refused_cli_slots] with their typed
-    {!Runtime.refusal} reason in declaration order. *)
-
 val output_schema_for_api_format
   :  Runtime_schema.api_format
   -> Yojson.Safe.t
@@ -137,7 +118,7 @@ type runner =
     Antigravity, [outputSchema] on the Codex v2 [turn/start] request. Muse
     Code has none ([No_output_schema_channel]), so the default runner omits
     [?output_schema] on Muse Code and relies on the prompt schema instruction
-    plus strict JSON parsing when admitted for a [Json_syntax] lane. *)
+    plus strict JSON parsing. *)
 
 val run
   :  ?runner:runner

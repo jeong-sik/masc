@@ -259,6 +259,8 @@ let published_evidence_is_readable_by_keeper () = with_store (fun root store ->
   (match Tool_output.artifact_manifest_of_json manifest with
    | Tool_output.Decoded_artifact_manifest { structured_content; artifact_refs; _ } ->
        check int "manifest retains bundle, record, and original source" 3 (List.length artifact_refs);
+       check (list string) "manifest names addresses and repeats no body text" ["";"";""]
+         (List.map (fun (reference : Tool_output.artifact_ref) -> reference.preview) artifact_refs);
        let original_bundle = artifact_of_json (structured_content |> member "bundle") in
        check string "original bundle is readable after Lane files disappear" bundle_bytes
          (read_as_keeper ~base_path:root original_bundle);

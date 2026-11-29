@@ -425,7 +425,9 @@ val publish_for_keeper : base_path:string -> t -> Yojson.Safe.t ->
     through their typed previous references, with every digest and count checked.
     The returned [message] is an exact retained artifact marker, and
     [keeper_artifact] names the manifest whose child references retain all
-    published bytes for [keeper_artifact_read]. No message is sent here. *)
+    published bytes for [keeper_artifact_read]. A child reference is an
+    address: its preview is empty, so the manifest grows by one address per
+    published body and not by that body's text. No message is sent here. *)
 
 module For_testing : sig
   val tool_request_owner_inventory :

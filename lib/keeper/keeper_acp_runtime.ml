@@ -2312,11 +2312,29 @@ let compact_for_rollover
       (Keeper_compaction.store_error_to_string err)
 ;;
 
-type history_update = History_update of (unit -> unit)
+type history_update =
+  { keeper_name : string
+  ; publish : unit -> unit
+  }
 
 let publish_accepted_history ~update = function
   | Error _ -> ()
-  | Ok _ -> Option.iter (fun (History_update publish) -> publish ()) update
+  | Ok _ ->
+    Option.iter
+      (fun { keeper_name; publish } ->
+         match publish () with
+         | () -> ()
+         | exception exn ->
+           let bt = Printexc.get_raw_backtrace () in
+           Llm_provider.Reserved_exn.reraise_if_reserved exn;
+           if Keeper_owner_signals.is_owner_cancel_reason exn
+              || Keeper_operator_interrupt.is_operator_interrupt exn
+           then Printexc.raise_with_backtrace exn bt;
+           Log.Keeper.warn
+             ~keeper_name
+             "ACP accepted history publication failed: %s"
+             (Printexc.to_string exn))
+      update
 ;;
 
 let prepare_history_update
@@ -2332,7 +2350,7 @@ let prepare_history_update
       ~after_append
   =
   let turn_id_text = Ids.Turn_ref.to_string turn_ref in
-  History_update (fun () ->
+  let publish () =
     let compaction_epoch_id =
       match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:keeper_name with
       | Ok (Some anchor) -> Some anchor.Keeper_compaction.epoch_id
@@ -2359,7 +2377,9 @@ let prepare_history_update
          ~keeper_name
          "canonical turn store commit skipped for ACP turn_id=%s: %s"
          turn_id_text
-         (Keeper_canonical_turn_store.store_error_to_string err))
+         (Keeper_canonical_turn_store.store_error_to_string err)
+  in
+  { keeper_name; publish }
 ;;
 
 let effective_held_for_resume ~resume_system_notice previously_held =

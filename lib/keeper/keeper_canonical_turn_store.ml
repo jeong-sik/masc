@@ -375,18 +375,20 @@ let with_db ~access ~keepers_dir ~keeper_id f =
             try ignore (Sqlite3.db_close db : bool) with
             | Sqlite3.Error _ | Sqlite3.SqliteError _ -> ())
           (fun () ->
-             let* () =
-               match access with
-               | Write_or_create -> init_schema db ~path
-               | Write_existing ->
-                 let* () = configure_writer db in
-                 let* (`Absent | `Current) = schema_state db ~path in
-                 Ok ()
-               | Read_existing ->
-                 let* (`Absent | `Current) = schema_state db ~path in
-                 Ok ()
-             in
-             f db)))
+             match access with
+             | Write_or_create ->
+               let* () = init_schema db ~path in
+               f db
+             | Write_existing ->
+               let* state = schema_state db ~path in
+               (match state with
+                | `Absent -> Ok None
+                | `Current ->
+                  let* () = configure_writer db in
+                  f db)
+             | Read_existing ->
+               let* (`Absent | `Current) = schema_state db ~path in
+               f db)))
 ;;
 
 let decode_json_column ~context raw =

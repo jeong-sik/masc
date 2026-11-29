@@ -26,7 +26,9 @@ type history_update
 val publish_accepted_history :
   update:history_update option -> ('a, 'error) result -> unit
 (** Commit the staged history only when the host accepted the result and
-    settled its result receipts. [None] means the candidate staged no row. *)
+    settled its result receipts. [None] means the candidate staged no row.
+    Ordinary publication failures are reported without changing the accepted
+    outcome. Reserved exceptions and Keeper interrupts propagate. *)
 
 val run :
   ?on_guidance_prepared:(unit -> (unit, Agent_core.Error.t) result) ->

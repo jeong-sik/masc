@@ -1389,21 +1389,24 @@ let test_only_accepted_acp_history_uses_keeper_turn_identity () =
   let publish update result =
     Keeper_acp_runtime.publish_accepted_history ~update:(Some update) result
   in
+  let compacted = ref false in
+  let mark_compacted () = compacted := true in
   let unwritable_keeper = "acp-unwritable-history" in
   exec_all (Store.db_path ~keepers_dir ~keeper_id:unwritable_keeper)
     [ "PRAGMA user_version = 999;" ];
   publish
-    (prepare ~keeper_name:unwritable_keeper 1 "accepted but not saved"
-       (fun () -> fail "a failed history write triggered compaction"))
+    (prepare ~keeper_name:unwritable_keeper 1 "accepted but not saved" mark_compacted)
     (Ok ());
-  let rejected = prepare 1 "refused answer" (fun () -> fail "refused result triggered compaction") in
-  publish rejected (Error ());
+  check bool "an unsuccessful write cannot compact" false !compacted;
+  publish (prepare 1 "refused answer" mark_compacted) (Error ());
+  check bool "a refused response cannot compact" false !compacted;
   check (list string) "rejecting a candidate leaves history empty" []
     (row_ids (ok_store (Store.list_turns ~keepers_dir ~keeper_id)));
   List.iter
     (fun absolute_turn -> publish (prepare absolute_turn "accepted answer" ignore) (Ok ()))
     [ 1; 2; 3 ];
-  publish (prepare 3 "refused retry" (fun () -> fail "refused retry triggered compaction")) (Error ());
+  publish (prepare 3 "refused retry" mark_compacted) (Error ());
+  check bool "a refused retry cannot compact" false !compacted;
   check (list string) "a refused retry cannot overwrite the accepted row"
     [ "accepted answer"; "accepted answer"; "accepted answer" ]
     (List.map
@@ -1422,6 +1425,15 @@ let test_only_accepted_acp_history_uses_keeper_turn_identity () =
   publish (prepare 4 "accepted rollover answer" after_append) (Ok ());
   check (list string) "only the live row remains" [ "trace-p#4" ]
     (row_ids (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).turns_after_anchor);
+  let accepted = Ok () in
+  publish (prepare 5 "accepted without compaction" (fun () -> raise (Sys_error "fixture unavailable")))
+    accepted;
+  check (list string) "a compaction exception preserves the accepted row"
+    [ "trace-p#4"; "trace-p#5" ]
+    (row_ids (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).turns_after_anchor);
+  let cancelled = Eio.Cancel.Cancelled (Failure "publication cancelled") in
+  Alcotest.check_raises "publication propagates cancellation" cancelled (fun () ->
+    publish (prepare 6 "accepted before cancellation" (fun () -> raise cancelled)) accepted);
   let checkpoint =
     List.concat_map
       (fun turn -> agent_core_turn ~turn ~prompt:turn ~answer:"done" ())
@@ -2091,6 +2103,11 @@ let test_canonical_turn_hydration_edge_cases () =
       List.filter_map (function Agent_core.Types.Text s -> Some s | _ -> None) m.content)
     |> String.concat "\n"
   in
+  let k_empty = "keeper-empty-store" in
+  exec_all (Store.db_path ~keepers_dir ~keeper_id:k_empty) [];
+  ok_store
+    (Store.suppress_assistant_output ~keepers_dir ~keeper_id:k_empty
+       ~turn_id:(Ids.Turn_id.of_string "trace-empty#1"));
   let k_sup = "keeper-suppressed" in
   ignore
     (Store.commit_turn ~keepers_dir ~keeper_id:k_sup ~turn_id:(Ids.Turn_id.of_string "trace-sup#1")

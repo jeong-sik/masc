@@ -1344,6 +1344,9 @@ let test_an_unapplied_browser_declaration_says_why () =
     let tools = declare ~run:"tools" directory (host_tools_manifest root) "host-tools" "[]" in
     reconcile config directory;
     check bool "the pass recorded a refusal under the tools declaration" true (issue_under "host-tools");
+    check bool "and that declaration loaded, so it is one the pass could name" true
+      (List.exists (fun declaration -> text "id" declaration = "host-tools")
+         (inspect config |> member "configuration" |> list "declarations"));
     check string "a refused declaration that is not a browser's: the plain sentence" nothing (connect operator);
     let shared = declare ~run:"browsers" directory (browser_manifest root) "browser" "[]" in
     reconcile config directory;
@@ -1392,6 +1395,30 @@ sources=[]
       ["another Keeper", Lane_addon_sources.Keeper "foreign";
        "an unauthenticated caller", Lane_addon_sources.Unauthenticated])
 
+(* A browser declaration that an installation still stands for is not named,
+   whatever is recorded under it: a caller is told that installation's own
+   state. The worker starts with the operator's line. The line is then taken
+   away while the stop is refused, so the pass records the refusal under the
+   declaration's id and the installation stays, failed. *)
+let test_a_declaration_with_an_installation_is_not_named () =
+  let allow_stop = ref true and attempts = ref [] in
+  with_fixture ~allow_stop ~stop_attempts:attempts (fun clock config root directory _received _stopped ->
+    let manifest = browser_manifest root in
+    ignore (declare ~operator_authority:true ~run:"browsers" directory manifest "browser" "[]");
+    reconcile config directory;
+    let browser = active config "browser" |> text "instance_id" in
+    allow_stop := false;
+    ignore (declare ~run:"browsers" directory manifest "browser" "[]");
+    reconcile config directory;
+    await clock (fun () -> List.mem browser !attempts
+      && text "kind" (member "phase" (instance config browser)) = "failed");
+    check bool "the pass recorded the refusal under the declaration's id" true
+      (List.exists (fun issue -> member "id" issue = `String "browser")
+         (inspect config |> member "configuration" |> list "issues"));
+    check int "a declaration an installation stands for is not named" 0
+      (List.length (Runtime.browser_unapplied_reading ~config
+         ~access:Lane_addon_sources.Operator_configuration)))
+
 let () = run "TOML cross-Lane composition" ["world inputs",[
   test_case "snapshot_file and PostToolUse agree on one supplied capture" `Quick
     test_snapshot_file_and_post_tool_use_agree;
@@ -1401,6 +1428,8 @@ let () = run "TOML cross-Lane composition" ["world inputs",[
     test_document_reader_follows_its_named_browser;
   test_case "an unapplied browser declaration says why, to those who read it" `Quick
     test_an_unapplied_browser_declaration_says_why;
+  test_case "a browser declaration an installation stands for is not named" `Quick
+    test_a_declaration_with_an_installation_is_not_named;
   test_case "native Fusion report crosses packages and remains Keeper-readable" `Quick
     test_native_fusion_report_is_readable_after_detach;
   test_case "namespaced output and oversized worker replies honor declared capacity" `Quick

@@ -2284,11 +2284,15 @@ let browser_service_of (e : entry) connection = match e.package.worker_service w
 (* Only an issue the pass recorded under the declaration's own id counts. A
    declaration with none is left out: nothing here says why it holds no
    installation. That leaves out a pass that applied nothing because the
-   directory or a retained binding could not be read, whose issue names no
-   declaration, and a declaration that did not load, which is not in the
-   snapshot. One that an installation still stands for is left out too,
-   whether or not this caller reads that installation. [reads_declaration] is
-   the rule Inspect lists declarations by. *)
+   declaration directory or one of its files could not be read, or because
+   the retained bindings could not be listed: its issue names the directory
+   or the file, not a declaration. One binding record that cannot be read is
+   different: it is recorded under each declaration it may belong to, so
+   that declaration is named. A declaration that did not load, or that shares
+   its id with another, is not in the snapshot and is left out. One that an
+   installation still stands for is left out too, whether or not this caller
+   reads that installation. [reads_declaration] is the rule Inspect lists
+   declarations by. *)
 let browser_unapplied m access =
   match m.configuration_status with
   | None -> []

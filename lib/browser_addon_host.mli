@@ -40,8 +40,11 @@ val connection_inventory : config:Workspace.config -> access:Lane_addon_sources.
   (Browser_connection_inventory.t, snapshot_failure) result
 (** Read all caller-visible ready services without selecting an export or
     issuing a browser command. Preserve worker failures and unready services
-    as inventory issues. No attached service at all is an unavailable result
-    with the same words as {!connect}'s refusal. *)
+    as inventory issues. With no serving service and no installation that
+    cannot serve, the result is unavailable and says what {!connect}'s refusal
+    says in that state. With only installations that cannot serve, this
+    returns the inventory with their issues and names no declaration, where
+    {!connect} refuses and names them. *)
 val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, string) result
 (** Whether a Page action may run on [preference]. Control actions name their
     observed client, and so does open_tab on lane=live; open_tab without a

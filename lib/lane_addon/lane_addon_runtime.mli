@@ -278,10 +278,13 @@ val browser_unapplied_reading :
     old as the last configuration pass, and is not taken together with
     {!browser_service_reading}.
 
-    Not listed: a declaration with no issue under its id. That is the case
-    when the pass applied nothing because the directory or a retained binding
-    could not be read, when the declaration did not load, and before the first
-    pass after a restart has recorded anything. *)
+    Not listed: a declaration that is not in the last reading, which is one
+    that did not load or that shares its id with another, whatever is
+    recorded under its id; and a declaration with no issue under its id. The
+    second is the case when the pass applied nothing because the declaration
+    directory or one of its files could not be read or the retained bindings
+    could not be listed, and before the first pass after a restart has
+    recorded anything. *)
 val browser_export_reading : config:Workspace.config -> access:Lane_addon_sources.access -> tool_export list
 (** The exports of the browser services the caller may read. They are not
     public tools: {!tool_export_snapshot} leaves them out, so several browser

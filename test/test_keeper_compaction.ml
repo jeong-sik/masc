@@ -1373,10 +1373,10 @@ let test_only_accepted_acp_history_uses_keeper_turn_identity () =
   with_keepers_dir
   @@ fun keepers_dir ->
   let keeper_id = "acp-canonical" in
-  let prepare absolute_turn assistant_output after_append =
+  let prepare ?(keeper_name = keeper_id) absolute_turn assistant_output after_append =
     Keeper_acp_runtime.For_testing.prepare_history_update
       ~keepers_dir
-      ~keeper_name:keeper_id
+      ~keeper_name
       ~runtime_id:"acp-fixture"
       ~turn_ref:(Ids.Turn_ref.make ~trace_id:"trace-p" ~absolute_turn)
       ~user_input:("request " ^ string_of_int absolute_turn)
@@ -1389,6 +1389,13 @@ let test_only_accepted_acp_history_uses_keeper_turn_identity () =
   let publish update result =
     Keeper_acp_runtime.publish_accepted_history ~update:(Some update) result
   in
+  let unwritable_keeper = "acp-unwritable-history" in
+  exec_all (Store.db_path ~keepers_dir ~keeper_id:unwritable_keeper)
+    [ "PRAGMA user_version = 999;" ];
+  publish
+    (prepare ~keeper_name:unwritable_keeper 1 "accepted but not saved"
+       (fun () -> fail "a failed history write triggered compaction"))
+    (Ok ());
   let rejected = prepare 1 "refused answer" (fun () -> fail "refused result triggered compaction") in
   publish rejected (Error ());
   check (list string) "rejecting a candidate leaves history empty" []

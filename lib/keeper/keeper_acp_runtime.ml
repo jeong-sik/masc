@@ -2338,7 +2338,7 @@ let prepare_history_update
       | Ok (Some anchor) -> Some anchor.Keeper_compaction.epoch_id
       | Ok None | Error _ -> None
     in
-    (match
+    match
        Keeper_canonical_turn_store.commit_turn
          ~keepers_dir
          ~keeper_id:keeper_name
@@ -2353,14 +2353,13 @@ let prepare_history_update
          ~created_at
          ()
      with
-     | Ok _ -> ()
+     | Ok _ -> after_append ()
      | Error err ->
        Log.Keeper.warn
          ~keeper_name
          "canonical turn store commit skipped for ACP turn_id=%s: %s"
          turn_id_text
-         (Keeper_canonical_turn_store.store_error_to_string err));
-    after_append ())
+         (Keeper_canonical_turn_store.store_error_to_string err))
 ;;
 
 let effective_held_for_resume ~resume_system_notice previously_held =

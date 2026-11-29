@@ -101,13 +101,14 @@ let successful id tool input = match execute id tool input with
 let agent_tool agent name = match Agent_core.Tool_set.find name (Agent_core.Agent.tools agent) with
   | Some tool -> tool | None -> fail ("tool not callable in the actual Agent: " ^ name)
 
-let with_bundle ~config ~meta ~net ~export ~deny f =
+let with_bundle ~config ~meta ~net ~export ?(extra_exports=[]) ~deny f =
   let skill_config = match Skill_source_config.parse_text "" with
     | Ok config -> config | Error _ -> fail "empty Skill configuration is invalid" in
   let snapshot = match Skill_catalog_snapshot.configured ~config:skill_config [] with
     | Ok snapshot -> snapshot | Error _ -> fail "empty frozen Skill snapshot is invalid" in
   let surface = Keeper_capability_surface.create_with_descriptors
-    ~tool_descriptors:[Keeper_lane_addon_descriptor.create export]
+    ~tool_descriptors:(Keeper_lane_addon_descriptor.create export
+      :: List.map Keeper_lane_addon_descriptor.create extra_exports)
     ~tool_deny:deny ~sandbox_profile:Keeper_types_profile.Docker ~skill_names:None
     ~global_skill_catalog:Keeper_skill_catalog.empty
     ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) ~task_skills:[] in
@@ -177,6 +178,19 @@ sources = []
 |} enabled (Filename.concat package.directory "lane.toml") in
     let reconcile () = R.reconcile_configuration ~config ~directory |> get |> ignore in
     let enabled value = io (fun () -> write source (declaration value));reconcile () in
+    (* A second, admitted addon export keeps the deferred listing non-empty,
+       so the denied bundle below still carries the discovery loader. *)
+    let second_package = Lane_addon_manifest.load ~path:"../addons/hitl-auto-judge/lane.toml"
+      |> Result.map_error Lane_addon_manifest.error_to_string |> get in
+    let second_source = Filename.concat directory "actual-deferred-companion.toml" in
+    let second_declaration enabled = Printf.sprintf {|id = "actual-deferred-companion"
+enabled = %b
+run_id = "actual-deferred-companion"
+manifest_path = %S
+[binding]
+sources = []
+|} enabled (Filename.concat second_package.directory "lane.toml") in
+    io (fun () -> write second_source (second_declaration true));
     let calls = ref [] in
     R.For_testing.with_backend (backend env base_path calls) (fun () ->
       enabled true;
@@ -238,12 +252,19 @@ sources = []
         (match execute "old-handler-replacement" loaded read with
          | Error _ -> () | Ok _ -> fail "old Agent handler followed replacement");
         check int "stale export refusal does not reach the new worker" count (List.length !calls);
-        with_bundle ~config ~meta ~net:(Eio.Stdenv.net env) ~export:replacement ~deny:["addon:" ^ tool_name]
+        let companion_export = match List.filter
+            (fun (export:R.tool_export) -> export.tool.name <> tool_name)
+            (exports config).exports with
+          | [export] -> export
+          | _ -> fail "the admitted companion addon export is not unique" in
+        with_bundle ~config ~meta ~net:(Eio.Stdenv.net env) ~export:replacement
+          ~extra_exports:[companion_export] ~deny:["addon:" ^ tool_name]
           (fun denied_bundle denied_agent ->
             (* Denying this export does not remove unrelated composition
-               controls, including recovery of retained work. Exercise the
-               loader's exact denied name instead of assuming it has no
-               other admitted tools to offer. *)
+               controls, including recovery of retained work. The companion
+               export above stays admitted, so the loader is installed and
+               the test exercises the loader's exact denied name instead of
+               assuming it has no other admitted tools to offer. *)
             check bool "denied export is absent from deferred discovery" false
               (List.mem tool_name denied_bundle.on_demand_tool_names);
             let loader = agent_tool denied_agent Keeper_identity_tool_search.tool_name in
@@ -264,6 +285,11 @@ sources = []
             check json "replacement retains the same original request identity"
               (`String (Candle_appraisal_intent.request_id intent)) (Json.member "request_id" (payload calls))));
       enabled false;
+      (* The companion was admitted only to keep the denied bundle's deferred
+         listing non-empty; it must leave with the original, so the final
+         reconcile detaches every Live instance this test created. *)
+      io (fun () -> write second_source (second_declaration false));
+      reconcile ();
       ignore (await (Eio.Stdenv.clock env) (fun () -> reconcile ();
         if List.exists (fun (item:R.inventory_instance) -> item.presence=R.Live)
           (R.inventory ~config).instances then None else Some ()))))))))))

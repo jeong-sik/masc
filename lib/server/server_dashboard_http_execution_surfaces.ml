@@ -248,9 +248,7 @@ let create_execution_owner binding =
     | None -> "fixture:" ^ string_of_int (Atomic.fetch_and_add unbound_owner_sequence 1) in
   let target = match binding with
     | None -> Sse.Observers
-    | Some (_, scope) -> Sse.Scoped_runtime_observers (Sse.observer_scope
-        ~runtime_authority:(Sse.runtime_authority_exn ~base_path:scope.config.base_path)
-        ~instance_id:(Server_observer_scope.instance_id scope)) in
+    | Some (_, scope) -> Sse.Instance_observers (Server_observer_scope.instance_id scope) in
   { cache = create_execution_cache (); binding; target;
     stream_epoch = execution_publication_epoch;
     cache_identity = execution_publication_epoch ^ ":" ^ identity;

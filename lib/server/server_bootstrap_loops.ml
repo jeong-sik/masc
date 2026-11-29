@@ -1582,8 +1582,7 @@ let run_keeper_lifecycle_listener ~clock ~subscription ~retry_interval_s
 ;;
 
 module Workspace_message_change = struct
-  type t = {base_path : string; request_id : string;
-    mention_delivery : Masc_domain.message_mention_delivery}
+  type t = {request_id : string; mention_delivery : Masc_domain.message_mention_delivery}
   let compare = Stdlib.compare
 end
 
@@ -1596,19 +1595,15 @@ let install_workspace_message_mutation_invalidation
         (* This is a committed store hint, not an operation's response. Keep
            the one after-write hook installed for the whole server switch;
            replacing it between epochs could lose a commit after a new
-           worker's initial read. The worker binds the actual store owner to
-           the current observer instance after resolving both authorities. *)
+           worker's initial read. The worker sends to the observer instance
+           that is current when it drains. *)
         let scope = Mcp_server.workspace_scope state in
-        let authority = Sse.runtime_authority_exn ~base_path:scope.config.base_path in
-        let writer = Sse.runtime_authority_exn ~base_path:change.Workspace_message_change.base_path in
-        let target = Sse.Scoped_runtime_observers (Sse.observer_scope
-          ~runtime_authority:authority ~instance_id:(Server_observer_scope.instance_id scope)) in
-        if Sse.equal_runtime_authority authority writer
-           && Mcp_server.Workspace_scope_epoch.equal scope.epoch
-                (Mcp_server.workspace_scope state).epoch then
+        let target = Sse.Instance_observers (Server_observer_scope.instance_id scope) in
+        if Mcp_server.Workspace_scope_epoch.equal scope.epoch
+             (Mcp_server.workspace_scope state).epoch then
           Sse.broadcast_to target (`Assoc [
             "type", `String "workspace_message_delivery_changed";
-            "request_id", `String change.request_id;
+            "request_id", `String change.Workspace_message_change.request_id;
             "mention_delivery", `String (Masc_domain.message_mention_delivery_to_string
               change.mention_delivery)])) in
   let callback config ~request_id ~mention_delivery =
@@ -1617,7 +1612,7 @@ let install_workspace_message_mutation_invalidation
       (Printf.sprintf "dashboard.workspace:%s;" config.Workspace.base_path);
     Dashboard_cache.invalidate_prefix
       (Printf.sprintf "workspace:%s:" config.base_path);
-    enqueue {Workspace_message_change.base_path = config.base_path; request_id; mention_delivery};
+    enqueue {Workspace_message_change.request_id; mention_delivery};
     try invalidate_full_health_snapshot () with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn -> Log.Keeper.warn "workspace message full-health invalidation failed: %s"

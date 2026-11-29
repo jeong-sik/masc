@@ -420,9 +420,7 @@ let broadcast_namespace_truth_snapshot (state : Mcp_server.server_state) : unit 
   | Some publication ->
       let snapshot = publication.json in
       let is_current () = scope_is_current () && namespace_publication_is_current ~state publication in
-      let target = Sse.Scoped_runtime_observers (Sse.observer_scope
-        ~runtime_authority:(Sse.runtime_authority_exn ~base_path:scope.config.base_path)
-        ~instance_id:(Server_observer_scope.instance_id scope)) in
+      let target = Sse.Instance_observers (Server_observer_scope.instance_id scope) in
       let hash = hash_namespace_truth_snapshot snapshot in
       let changed = Stdlib.Mutex.protect namespace_truth_snapshot_hash_mu (fun () ->
         is_current () && not (

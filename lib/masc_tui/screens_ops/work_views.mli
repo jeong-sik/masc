@@ -98,3 +98,24 @@ val render_harness :
   rect:Rect.t ->
   Cell_grid.t ->
   unit
+
+val evidence_matches_required : required:string -> string -> bool
+(** Decide whether one submitted evidence line [ev] names the required
+    artifact token [required]: either an exact match or a boundary-delimited
+    occurrence after lowercasing and trimming both sides. Left boundaries are
+    '/', ':', space, tab, '(' and '['; right boundaries are '/', ':', space,
+    tab, ')', ']', ',', ';' and '('. An empty or over-long requirement never
+    matches. Exported for the [test_work_views_pure] deterministic suite. *)
+
+val json_of_goal : Wire_work.goal -> Yojson.Safe.t
+(** Project a [Wire_work.goal] onto the raw JSON card: id, title, phase,
+    priority, due_date, measure, procedure, criterion_revision,
+    criterion_verdict (pending/valid as plain strings, invalid/unavailable as
+    single-key assocs carrying the reason) and last_review_note. Exported for
+    the [test_work_views_pure] deterministic suite. *)
+
+val json_of_task : Wire_work.task -> Yojson.Safe.t
+(** Project a [Wire_work.task] onto the raw JSON card, including the full
+    [status] variant (state, assignee, timestamps, verification id, completion
+    notes) and the goal link as [goal_id] (null when unlinked). Exported for
+    the [test_work_views_pure] deterministic suite. *)

@@ -57,3 +57,11 @@ let bind ~sw ~(env : Eio_unix.Stdenv.base) ~path =
   in
   Unix.chmod path 0o600;
   socket
+
+let serve ?authorize_request ~env ~base_path server =
+  let path = path ~base_path in
+  let clock = Eio.Stdenv.clock env in
+  Server_grpc_listener.with_listener
+    ~listen:(fun ~sw -> bind ~sw ~env ~path)
+    ~serve:(fun ~sw socket ->
+      Server_grpc_listener.serve_socket ?authorize_request ~sw ~clock ~socket server)

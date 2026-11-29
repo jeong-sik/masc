@@ -6,6 +6,6 @@
     {!Keeper_row_broadcast.roster_changed}; otherwise each touched Keeper gets
     {!Keeper_row_broadcast.changed}. *)
 
-val announce : base_path:string -> Candle_event.t list -> unit
+val announce : Candle_event.t list -> unit
 
 val install : unit -> unit

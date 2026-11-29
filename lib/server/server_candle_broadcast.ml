@@ -1,4 +1,4 @@
-let announce ~base_path:_ events =
+let announce events =
   match Candle_observe.keepers_touched events with
   | Candle_observe.Every_keeper -> Keeper_row_broadcast.roster_changed ()
   | Candle_observe.Keepers keepers ->

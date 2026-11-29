@@ -290,8 +290,7 @@ let encode ~preceding events =
 
 type 'a update_attempt = Updated of 'a | Changed
 
-let append_observer : (base_path:string -> Candle_event.t list -> unit) Atomic.t =
-  Atomic.make (fun ~base_path:_ _ -> ())
+let append_observer : (Candle_event.t list -> unit) Atomic.t = Atomic.make (fun _ -> ())
 let install_append_observer observer = Atomic.set append_observer observer
 
 let update_once ~base_path decide =
@@ -309,7 +308,7 @@ let update_once ~base_path decide =
           (* A failed durable append can still have reached the file, so its
              readers are told as for a committed one. Another writer's append
              and a held lock wrote nothing of these events. *)
-          let observe () = (Atomic.get append_observer) ~base_path events in
+          let observe () = (Atomic.get append_observer) events in
           (match append ~path view.cursor suffix with
            | Appended -> observe (); Ok (Updated result)
            | Appended_after_another_writer -> Ok Changed

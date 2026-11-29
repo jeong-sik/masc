@@ -58,7 +58,7 @@ let test_ledger_appends_announce_their_keepers () =
     Fun.protect
       ~finally:(fun () ->
         Sse.unsubscribe_external id;
-        Candle_ledger.install_append_observer (fun ~base_path:_ _ -> ()))
+        Candle_ledger.install_append_observer (fun _ -> ()))
       (fun () ->
         let append events =
           match Candle_ledger.update ~base_path (fun _ -> Ok (events, ())) with

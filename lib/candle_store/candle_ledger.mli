@@ -70,7 +70,7 @@ val update_error_to_string : ('error -> string) -> 'error update_error -> string
 
 type 'a update_attempt = Updated of 'a | Changed
 
-val install_append_observer : (base_path:string -> Candle_event.t list -> unit) -> unit
+val install_append_observer : (Candle_event.t list -> unit) -> unit
 (** Called with the events {!update_once} appended, once the append returns
     and the ledger's lock is released. A failed append is reported too,
     because a failed durable write can still have reached the file; another

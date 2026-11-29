@@ -11,24 +11,8 @@
 
 type t = private {
   shell : string;  (** [argv\[0\]] with any directory stripped, e.g. ["sh"] *)
-  script : string;  (** the argument after the [-c] flag *)
+  script : string;  (** the command string the shell runs *)
 }
-
-val shells : string list
-(** The shells this module recognises, for a caller that has to name them in a
-    message or an enum. {!names_a_shell} is the predicate over the same list;
-    a second copy of it would drift. *)
-
-val names_a_shell : string -> bool
-(** Whether a program is one of the shells this module recognises.  The
-    argument is the program as written, with or without a directory:
-    ["/bin/zsh"] and ["zsh"] both answer true.
-
-    Exposed so a reader asking "did this call end up lowered, or is it still a
-    shell?" answers with the same list {!of_argv} recognises by. Two copies of
-    that list drift, and the number the second one prints would then be about
-    itself. The directory is stripped here for the same reason -- a caller that
-    had to remember to strip it was the caller that did not. *)
 
 val ir_keeps_a_shell : Masc_exec.Shell_ir.t -> bool
 (** Whether any stage of [ir] still invokes a shell.
@@ -43,12 +27,13 @@ val ir_keeps_a_shell : Masc_exec.Shell_ir.t -> bool
     by this module's own tests. *)
 
 val of_argv : string list -> t option
-(** [Some t] when [argv] is a shell invoked with [-c] and a script argument.
+(** [Some t] when {!Masc_exec.Shell_invocation.of_argv} reads [argv] as a shell
+    running a command string.
 
-    [None] covers three different things on purpose -- not a shell, a shell with
-    no [-c] (an interactive or script-file invocation, which has no text to
-    classify), and [-c] with nothing after it.  None of them carries a hidden
-    script, so none of them is this module's concern. *)
+    [None] covers two different things on purpose -- not a shell, and a shell
+    whose arguments name no script that reading vouches for: no [-c], a script
+    file, [-c] with nothing after it, or an option outside its table. A caller
+    treats both as an ordinary program. *)
 
 type finding =
   | Representable

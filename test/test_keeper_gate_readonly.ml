@@ -651,6 +651,24 @@ let test_observation_scripts_pass_the_table () =
     false
     (executes ~operation:"tool_execute" ~sandbox_profile:microvm [ "bash"; "-c"; "ls && rm -rf repos" ]);
   check bool
+    "an option that takes a value is not -c: the script behind the real -c faces the judge"
+    false
+    (executes
+       ~operation:"tool_execute"
+       ~sandbox_profile:microvm
+       [ "bash"; "--rcfile"; "ls"; "-c"; "rm -rf repos" ]);
+  check bool
+    "an option name outside the table faces the judge"
+    false
+    (executes
+       ~operation:"tool_execute"
+       ~sandbox_profile:microvm
+       [ "bash"; "-o"; "keyword"; "-c"; "ls -la repos" ]);
+  check bool
+    "an option behind -c is not the script: the observation still reads without judgment"
+    true
+    (executes ~operation:"tool_execute" ~sandbox_profile:microvm [ "bash"; "-c"; "-e"; "ls -la repos" ]);
+  check bool
     "pipeline script under remote_ssh still faces the judge"
     false
     (executes_script ~operation:"tool_execute" ~sandbox_profile:remote_ssh "cd repos && git log | head");

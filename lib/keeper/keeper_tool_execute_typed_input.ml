@@ -173,17 +173,17 @@ let source_of_fields ~path fields =
          (* DET-OK: an omitted shell is the schema's declared default
             ([shell] in config/tools/tool_execute.toml), not a guess. *)
          let shell = Option.value shell ~default:default_command_shell in
-         (* A closed list, and the same one [Shell_costume.of_argv] recognises,
-            because an argv-shaped shell normalises into this field and the two
-            have to agree on what a shell is. An arbitrary string here would be
-            an arbitrary program name. *)
-         if not (Keeper_tooling.Shell_costume.names_a_shell shell)
+         (* A closed list, and the same one [Masc_exec.Shell_invocation] reads
+            an argv by, because an argv-shaped shell normalises into this field
+            and the two have to agree on what a shell is. An arbitrary string
+            here would be an arbitrary program name. *)
+         if not (Masc_exec.Shell_invocation.names_a_shell shell)
          then
            result_errorf
              "%s.shell is %S; a command runs under one of: %s"
              path
              shell
-             (String.concat ", " Keeper_tooling.Shell_costume.shells)
+             (String.concat ", " Masc_exec.Shell_invocation.shells)
          else Ok (Command { shell; text = command }))
   | false, true ->
     let* argv = required_string_list ~path fields "argv" in

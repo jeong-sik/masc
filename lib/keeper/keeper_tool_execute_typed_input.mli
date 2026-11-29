@@ -29,7 +29,7 @@
 type command = {
   shell : string;
       (** the shell that runs [text], as one of the names
-          {!Keeper_tooling.Shell_costume.names_a_shell} recognises, with any
+          {!Masc_exec.Shell_invocation.names_a_shell} recognises, with any
           directory stripped. *)
   text : string;  (** handed to that shell after [-c] *)
 }

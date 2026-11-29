@@ -37,7 +37,18 @@ let test_recognises_the_costume () =
   shows [ "/bin/bash"; "-c"; "echo hi" ] "echo hi";
   (* bundled flags reach for the same thing *)
   shows [ "bash"; "-ec"; "echo hi" ] "echo hi";
-  shows [ "zsh"; "-lc"; "echo hi" ] "echo hi"
+  shows [ "zsh"; "-lc"; "echo hi" ] "echo hi";
+  (* the shell keeps reading options after [-c]: the script is the first
+     operand, not the word that follows the flag *)
+  shows [ "sh"; "-c"; "-x"; "echo hi" ] "echo hi";
+  shows [ "sh"; "-c"; "--"; "echo hi" ] "echo hi";
+  (* [-o] takes the next word as an option name *)
+  shows [ "bash"; "-o"; "pipefail"; "-c"; "echo hi" ] "echo hi";
+  shows [ "bash"; "-euo"; "pipefail"; "-c"; "echo hi" ] "echo hi";
+  shows [ "bash"; "-co"; "errexit"; "echo hi" ] "echo hi";
+  shows [ "bash"; "--login"; "-c"; "echo hi" ] "echo hi";
+  (* what follows the script is its $0 and its arguments *)
+  shows [ "sh"; "-c"; "echo hi"; "-x" ] "echo hi"
 ;;
 
 let test_leaves_everything_else_alone () =
@@ -50,7 +61,51 @@ let test_leaves_everything_else_alone () =
   (* not a shell, even though it took a -c flag *)
   hides [ "gcc"; "-c"; "main.c" ];
   (* -- ends option parsing, so this -c is an argument *)
-  hides [ "sh"; "--"; "-c"; "echo hi" ]
+  hides [ "sh"; "--"; "-c"; "echo hi" ];
+  (* an option that takes a value is not [-c] because its name has a c in it:
+     the word after it is that value, and the shell runs the script behind the
+     real [-c] *)
+  hides [ "bash"; "--rcfile"; "ls"; "-c"; "echo hi" ];
+  hides [ "bash"; "--init-file"; "ls"; "-c"; "echo hi" ];
+  hides [ "bash"; "-O"; "extglob"; "-c"; "echo hi" ];
+  hides [ "zsh"; "--emulate"; "sh"; "-c"; "echo hi" ];
+  (* given [-oc A B], ksh runs A, bash and dash run B *)
+  hides [ "ksh"; "-oc"; "echo hi"; "echo there" ];
+  (* an option outside the table may change how the script's words are read *)
+  hides [ "bash"; "-o"; "keyword"; "-c"; "echo hi" ];
+  hides [ "bash"; "-k"; "-c"; "echo hi" ];
+  (* under -s dash runs the script and then standard input *)
+  hides [ "dash"; "-s"; "-c"; "echo hi" ];
+  (* -n checks the script and runs nothing *)
+  hides [ "sh"; "-n"; "-c"; "echo hi" ]
+;;
+
+module Invocation = Masc_exec.Shell_invocation
+
+let reading_name = function
+  | Invocation.Not_a_shell -> "not a shell"
+  | Invocation.Script { script; shell } -> Printf.sprintf "%s runs %S" shell script
+  | Invocation.Unread { shell } -> shell ^ ", unread"
+;;
+
+let test_the_reading_tells_a_shell_it_cannot_read_from_a_program () =
+  let reads label expected reading =
+    Alcotest.(check string) label expected (reading_name reading)
+  in
+  reads "a program" "not a shell" (Invocation.of_argv [ "gcc"; "-c"; "main.c" ]);
+  reads "a shell running a file" "bash, unread" (Invocation.of_argv [ "/bin/bash"; "build.sh" ]);
+  reads
+    "an argument whose text is not known, in front of the script"
+    "sh, unread"
+    (Invocation.read ~program:"sh" [ None; Some "-c"; Some "echo hi" ]);
+  reads
+    "a script whose text is not known"
+    "sh, unread"
+    (Invocation.read ~program:"sh" [ Some "-c"; None ]);
+  reads
+    "arguments behind the script may be anything"
+    {|sh runs "echo hi"|}
+    (Invocation.read ~program:"sh" [ Some "-c"; Some "echo hi"; None ])
 ;;
 
 let tag_of script =
@@ -158,10 +213,10 @@ let simple bin =
 ;;
 
 let test_a_shell_by_path_is_still_a_shell () =
-  Alcotest.(check bool) "zsh" true (Costume.names_a_shell "zsh");
-  Alcotest.(check bool) "/bin/zsh" true (Costume.names_a_shell "/bin/zsh");
-  Alcotest.(check bool) "/usr/local/bin/bash" true (Costume.names_a_shell "/usr/local/bin/bash");
-  Alcotest.(check bool) "/usr/bin/git" false (Costume.names_a_shell "/usr/bin/git")
+  Alcotest.(check bool) "zsh" true (Invocation.names_a_shell "zsh");
+  Alcotest.(check bool) "/bin/zsh" true (Invocation.names_a_shell "/bin/zsh");
+  Alcotest.(check bool) "/usr/local/bin/bash" true (Invocation.names_a_shell "/usr/local/bin/bash");
+  Alcotest.(check bool) "/usr/bin/git" false (Invocation.names_a_shell "/usr/bin/git")
 ;;
 
 let test_one_lowered_stage_does_not_lower_its_sibling () =
@@ -197,6 +252,10 @@ let () =
             "leaves everything else alone"
             `Quick
             test_leaves_everything_else_alone
+        ; Alcotest.test_case
+            "the reading tells a shell it cannot read from a program"
+            `Quick
+            test_the_reading_tells_a_shell_it_cannot_read_from_a_program
         ] )
     ; ( "tags name the refused lexeme"
       , [ Alcotest.test_case

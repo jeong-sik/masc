@@ -416,59 +416,21 @@ let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : destination
 (* Script pass (operator: cd_promote): re-open the [sh -c] subscript.  *)
 (* ------------------------------------------------------------------ *)
 
-let is_sh_short_cluster (s : string) : bool =
-  String.length s >= 2
-  && (s.[0] = '-' || s.[0] = '+')
-  && s.[1] <> s.[0]
-  && String.for_all
-       (function
-         | '-' | '+' | 'c' | 'e' | 'u' | 'x' | 'l' | 'i' | 's' | 'f' | 'v' | 'a' | 'o' -> true
-         | _ -> false)
-       s
-;;
-
-let sh_cluster_has ch (s : string) : bool =
-  let n = String.length s in
-  let rec loop i = i < n && (s.[i] = ch || loop (i + 1)) in
-  loop 1
-;;
-
-let is_shell_long_standalone_flag = function
-  | "--login" | "--norc" | "--noprofile" | "--posix" -> true
-  | _ -> false
-;;
-
+(* The script a shell stage runs, as [Masc_exec.Shell_invocation] reads it.
+   The Gate reads an argv through the same module, so the two cannot name
+   different texts. A shell this answers [None] for stays an opaque program
+   here, as a shell that runs a script file always was. *)
 let sh_script_of_stage (stage : Masc_exec.Shell_ir.simple) : string option =
-  match bin_base stage.bin with
-  | "sh" | "bash" | "dash" | "zsh" ->
-    let rec scan = function
-      | [] -> None
-      | flag_arg :: rest ->
-        (match classify_arg flag_arg with
-         | `Glob_or_dynamic -> None
-         | `Lit "--" -> None
-         | `Lit flag when is_sh_short_cluster flag && sh_cluster_has 'c' flag ->
-           let after_o =
-             if sh_cluster_has 'o' flag
-             then (match rest with _opt :: tail -> tail | [] -> [])
-             else rest
-           in
-           (match after_o with
-            | script_arg :: _ ->
-              (match classify_arg script_arg with
-               | `Lit script -> Some script
-               | `Glob_or_dynamic -> None)
-            | [] -> None)
-         | `Lit flag when is_sh_short_cluster flag && sh_cluster_has 'o' flag ->
-           (match rest with
-            | _opt :: tail -> scan tail
-            | [] -> None)
-         | `Lit flag when is_sh_short_cluster flag || is_shell_long_standalone_flag flag ->
-           scan rest
-         | `Lit _ -> None)
-    in
-    scan stage.args
-  | _ -> None
+  let literal arg =
+    match classify_arg arg with
+    | `Lit text -> Some text
+    | `Glob_or_dynamic -> None
+  in
+  match
+    Masc_exec.Shell_invocation.read ~program:(bin_name stage.bin) (List.map literal stage.args)
+  with
+  | Masc_exec.Shell_invocation.Script { script; shell = _ } -> Some script
+  | Masc_exec.Shell_invocation.Not_a_shell | Masc_exec.Shell_invocation.Unread _ -> None
 ;;
 
 let max_nested_script_depth = 8

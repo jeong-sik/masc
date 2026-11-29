@@ -241,6 +241,17 @@ let coupling_suite =
   ; coupling_test "sh -c cd /tmp followed by relative parent escape is rejected"
       ~expect_ok:false
       (argv_ir "sh" [ "-c"; "cd /tmp && rm ../etc/passwd" ])
+  ; (* The shell keeps reading options after -c, so the script is the first
+       operand. The word right behind the flag used to be opened instead. *)
+    coupling_test "an option behind -c does not hide the script"
+      ~expect_ok:false
+      (argv_ir "sh" [ "-c"; "-e"; "cd /tmp && rm ../etc/passwd" ])
+  ; coupling_test "-- behind -c does not hide the script"
+      ~expect_ok:false
+      (argv_ir "sh" [ "-c"; "--"; "cd /tmp && rm ../etc/passwd" ])
+  ; coupling_test "ksh is opened like the other shells"
+      ~expect_ok:false
+      (argv_ir "ksh" [ "-c"; "cd /tmp && rm ../etc/passwd" ])
   ]
 ;;
 

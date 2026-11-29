@@ -24,7 +24,7 @@ let is_conversation = function
   | Types.Outside_context -> false
 ;;
 
-let starts_turn (message : Types.message) =
+let starts_unnamed_turn (message : Types.message) =
   is_user message.role && is_conversation message.origin
 ;;
 
@@ -116,19 +116,25 @@ let stub_message ~enabled ~min_bytes ~names ~first (message : Types.message) =
 ;;
 
 let apply ?(is_transmitted = fun (_ : int) -> true) ~enabled ~min_bytes messages =
-  let (_index, _names, _first, changed), stubbed =
+  let (_index, _turn, _names, _first, changed), stubbed =
     List.fold_left_map
-      (fun (index, names, first, changed) (message : Types.message) ->
-         let first = if starts_turn message then String_map.empty else first in
+      (fun (index, turn, names, first, changed) (message : Types.message) ->
+         let turn, reset =
+           match Keeper_turn_ref_metadata.turn_of_message message with
+           | Some _ as named -> named, not (Option.equal Ids.Turn_id.equal named turn)
+           | None when starts_unnamed_turn message -> None, true
+           | None -> turn, false
+         in
+         let names, first = if reset then String_map.empty, String_map.empty else names, first in
          let names = record_tool_names names message in
          let index_after = index + 1 in
          if is_transmitted index
          then (
            match stub_message ~enabled ~min_bytes ~names ~first message with
-           | first, None -> (index_after, names, first, changed), message
-           | first, Some message -> (index_after, names, first, true), message)
-         else (index_after, names, first, changed), message)
-      (0, String_map.empty, String_map.empty, false)
+           | first, None -> (index_after, turn, names, first, changed), message
+           | first, Some message -> (index_after, turn, names, first, true), message)
+         else (index_after, turn, names, first, changed), message)
+      (0, None, String_map.empty, String_map.empty, false)
       messages
   in
   if changed then stubbed else messages

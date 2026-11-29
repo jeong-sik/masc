@@ -31,9 +31,9 @@ val apply
   -> Agent_core.Types.message list
 (** Walk the messages once, front to back.
 
-    A turn starts at each [User] message whose origin is [Conversation]; the
-    messages before the first such message are one turn of their own. Within
-    a turn, the first result with a given text stays as it is and every later
+    A new Keeper turn identity starts a turn, including when the opening
+    message is not a conversational [User] message. An unstamped [User]
+    message of origin [Conversation] opens an unnamed turn. Within a turn, the first result with a given text stays as it is and every later
     result with byte-equal text has its [content] replaced by {!encode}
     pointing at that first result. [is_transmitted], when provided, selects
     candidate results by their zero-based message index. Only selected results

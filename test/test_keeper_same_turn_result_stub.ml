@@ -113,6 +113,39 @@ let earlier_turn_is_not_named () =
   check bool "the input list is returned" true (apply messages == messages)
 ;;
 
+let autonomous_turn_is_not_named () =
+  let a = body 'a' in
+  let metadata_key = Masc.Keeper_turn_ref_metadata.canonical_key in
+  let open_turn identity =
+    Types.make_message ~origin:Types.Agent_instruction ~role:Types.User
+      ~metadata:[ metadata_key, `String identity ] [ Types.text_block "Run the scheduled work." ]
+  in
+  check_contents
+    "the first result in the new Keeper turn stays whole"
+    [ a; a; stub_of ~first:"t2" a ]
+    (apply
+       [ open_turn "keeper#10"; call "t1"; result "t1" a
+       ; open_turn "keeper#11"; call "t2"; result "t2" a
+       ; call "t3"; result "t3" a
+       ])
+;;
+
+let bridged_turn_is_not_named () =
+  let a = body 'a' in
+  let metadata_key = Masc.Keeper_turn_ref_metadata.bridged_key in
+  let open_turn identity id =
+    { (call id) with metadata = [ metadata_key, `String identity ] }
+  in
+  check_contents
+    "the bridged identity separates turns without a user message"
+    [ a; a; stub_of ~first:"t2" a ]
+    (apply
+       [ open_turn "keeper#10" "t1"; result "t1" a
+       ; open_turn "keeper#11" "t2"; result "t2" a
+       ; open_turn "keeper#11" "t3"; result "t3" a
+       ])
+;;
+
 let two_blocks_in_one_message () =
   let a = body 'a' in
   let both : Types.message =
@@ -234,6 +267,8 @@ let () =
         ; test_case "one byte differs" `Quick one_byte_differs
         ; test_case "under the floor" `Quick under_the_floor
         ; test_case "same text in the earlier turn" `Quick earlier_turn_is_not_named
+        ; test_case "autonomous turns have separate targets" `Quick autonomous_turn_is_not_named
+        ; test_case "bridged turns have separate targets" `Quick bridged_turn_is_not_named
         ; test_case "two blocks of one message" `Quick two_blocks_in_one_message
         ; test_case "tool is off" `Quick tool_is_off
         ; test_case "tool is unknown" `Quick unknown_tool

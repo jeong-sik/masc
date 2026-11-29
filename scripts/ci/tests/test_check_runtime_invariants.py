@@ -276,6 +276,19 @@ let run () =
 """)
         self.assertEqual(self.scan(), [])
 
+    def test_exception_arm_does_not_see_raise_in_next_definition(self):
+        # Pattern A must stop at the next top-level definition. A later
+        # `raise` is unrelated to this catch-all arm and cannot excuse it.
+        self.write("lib/fiber/run.ml", """
+let run value =
+  match Eio.Fiber.run (fun () -> value) with
+  | exception exn -> Log.warn "failed: %s" (Printexc.to_string exn)
+
+let unrelated () = raise (Failure "later")
+""")
+        found = self.scan()
+        self.assertEqual(self.rules(found), ["MASC-EIO-003"])
+
     def test_clean_tree_passes_with_empty_baseline(self):
         self.write("lib/example/clean_stubs.c", CLEAN_STUB)
         self.write("lib/feature/flag.ml", CLEAN_PUTENV)

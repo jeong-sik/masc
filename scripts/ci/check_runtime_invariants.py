@@ -374,6 +374,39 @@ def _enclosing_with(cleaned: str, pos: int) -> int | None:
     return prev
 
 
+def _exception_arm_body(cleaned: str, arm_end: int) -> str:
+    """Return one exception arm's body, stopping at its next arm/definition.
+
+    Pattern A handles ``| exception VAR ->`` arms, which do not have a
+    ``try`` span to provide a boundary.  A fixed lookahead could see a later
+    top-level ``raise`` and incorrectly excuse the catch-all.  Line
+    indentation is sufficient for this lexical check: nested match arms are
+    deeper than the current arm, while a sibling arm or top-level definition
+    is at the same or a shallower level.
+    """
+    line_start = cleaned.rfind("\n", 0, arm_end) + 1
+    line_prefix = cleaned[line_start:]
+    indent = len(line_prefix) - len(line_prefix.lstrip(" \t"))
+    limit = min(len(cleaned), arm_end + 1500)
+    cursor = cleaned.find("\n", arm_end)
+    while cursor >= 0 and cursor + 1 < limit:
+        next_start = cursor + 1
+        next_end = cleaned.find("\n", next_start)
+        if next_end < 0 or next_end > limit:
+            next_end = limit
+        line = cleaned[next_start:next_end]
+        line_indent = len(line) - len(line.lstrip(" \t"))
+        stripped = line.lstrip(" \t")
+        if line_indent <= indent and (
+            stripped.startswith("|")
+            or re.match(r"(?:let|and|type|module|include|open|exception|val)\b", stripped)
+        ):
+            limit = next_start
+            break
+        cursor = cleaned.find("\n", next_start)
+    return cleaned[arm_end:limit]
+
+
 def check_ocaml_cancelled_swallow(
     rel_path: str, content: str
 ) -> list[Violation]:
@@ -435,7 +468,7 @@ def check_ocaml_cancelled_swallow(
     # Pattern A: `| exception VAR ->` (match-with exception catch-all).
     for m in EXCEPTION_VAR_RE.finditer(cleaned):
         var = m.group(1)
-        body = cleaned[m.end() : m.end() + 1500]
+        body = _exception_arm_body(cleaned, m.end())
         if not excused(m.start(), body):
             add(m.start(), var)
 

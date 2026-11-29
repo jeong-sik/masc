@@ -1790,6 +1790,41 @@ let test_sse_hub_and_http_client () =
   | Ok _ ->
       Alcotest.fail "expected Workspace_mismatch with observed_workspace_sha256"
 
+(* 10b. Grpc_mux_hub: kind/type mapping, SSE-text parsing, per-kind routing *)
+let test_grpc_mux_hub_routes_by_type () =
+  open Grpc_mux_hub in
+  Alcotest.(check bool)
+    "observer carries agent telemetry"
+    true
+    (List.mem "tool_called" (event_types_for_kind Sse_hub.Stream_spec.Observer));
+  Alcotest.(check bool)
+    "fetch kinds map to no broadcast types"
+    true
+    (event_types_for_kind Sse_hub.Stream_spec.Model_metrics = []
+     && event_types_for_kind Sse_hub.Stream_spec.Tool_metrics_series = []
+     && event_types_for_kind Sse_hub.Stream_spec.Logs = []);
+  Alcotest.(check (list string))
+    "keeper heartbeat feeds observer and fleet"
+    [ Sse_hub.Stream_spec.Observer; Sse_hub.Stream_spec.Fleet ]
+    (kinds_for_type "keeper_heartbeat");
+  Alcotest.(check (list string)) "unmapped type routes nowhere" []
+    (kinds_for_type "model_row");
+  let kinds_only text =
+    match classify_event_text text with
+    | Some (kinds, _) -> kinds
+    | None -> Alcotest.fail "expected a payload"
+  in
+  Alcotest.(check (list string)) " SSE text routes by the data type"
+    [ Sse_hub.Stream_spec.Observer; Sse_hub.Stream_spec.Fleet ]
+    (kinds_only "data: {\"type\":\"keeper_heartbeat\"}\n\n");
+  Alcotest.(check bool) "non-JSON data is unparseable"
+    true
+    (parse_event_text "data: {not json}\n\n" = None);
+  Alcotest.(check bool) "control lines alone are unparseable"
+    true
+    (parse_event_text ": keepalive\n\n" = None);
+;;
+
 (* 11. Io_domain stream exception isolation + shutdown queue drain *)
 let test_io_domain_isolation_and_shutdown () =
   Eio_main.run @@ fun env ->
@@ -8450,6 +8485,8 @@ let () =
             test_ui_bus_concurrent_no_lost_wakeup;
           Alcotest.test_case "sse_hub_diff_and_http_409" `Quick
             test_sse_hub_and_http_client;
+          Alcotest.test_case "grpc_mux_hub_routes_by_type" `Quick
+            test_grpc_mux_hub_routes_by_type;
           Alcotest.test_case "timeout_diagnostics_and_sanitization" `Quick
             test_timeout_diagnostics_and_sanitization;
           Alcotest.test_case "io_domain_isolation_and_shutdown" `Quick

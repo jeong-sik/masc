@@ -164,6 +164,19 @@ let escape_applescript s =
   ) s;
   Buffer.contents buf
 
+(** Remove control characters from text passed as an argv value. Unlike
+    [escape_applescript], this does not quote characters: argv values are
+    already outside AppleScript source and must arrive unchanged. *)
+let sanitize_notification_text s =
+  let buf = Buffer.create (String.length s) in
+  String.iter (fun c ->
+    match c with
+    | '\n' | '\r' -> Buffer.add_char buf ' '
+    | c when Char.code c < 0x20 -> Buffer.add_char buf ' '
+    | _ -> Buffer.add_char buf c
+  ) s;
+  Buffer.contents buf
+
 (** Agent emoji mapping for visual distinction.
     The table starts with only ["system"]; operator code registers
     per-agent emoji via {!register_agent_emoji} during init. The
@@ -213,9 +226,9 @@ let send_via_osascript ~title ~subtitle ~message =
     ; "-e"
     ; script
     ; "--"
-    ; escape_applescript message
-    ; escape_applescript title
-    ; escape_applescript subtitle
+    ; sanitize_notification_text message
+    ; sanitize_notification_text title
+    ; sanitize_notification_text subtitle
     ]
 
 (** Post the notification through whichever notifier this host has. *)

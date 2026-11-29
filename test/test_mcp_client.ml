@@ -966,19 +966,20 @@ let test_structured_only_tool_result_is_preserved () =
   | Ok result ->
       check (Alcotest.option Alcotest.string) "the exact value is retained"
         (Some {|[1,"two"]|})
-        (Option.map Yojson.Safe.to_string result.structured_content);
-      check str "a structured-only result is visible to the model" {|[1,"two"]|} (Mcp_client.model_text result)
+        (Option.map Yojson.Safe.to_string result.structured_content)
   | Error error -> Alcotest.failf "call failed: %s" (Mcp_client.error_to_string error)
 
-let test_structured_content_with_text_reaches_the_model () =
+let test_text_and_structured_content_stay_in_their_own_fields () =
   let post, _, answer = recording () in
   let client = connect_or_fail post answer in
   answer := (fun _ -> response
       {|{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Found users"}],"structuredContent":[{"id":1}]}}|});
   match Mcp_client.call_tool ~post client ~name:"x" ~arguments:(`Assoc []) with
-  | Ok result -> check str "both forms remain visible"
-      "Found users\nstructuredContent: [{\"id\":1}]" (Mcp_client.model_text result);
-      check str "original text remains machine-readable" "Found users" result.text
+  | Ok result ->
+      check str "the text is the text blocks alone" "Found users" result.text;
+      check (Alcotest.option Alcotest.string) "the structured value is beside it"
+        (Some {|[{"id":1}]|})
+        (Option.map Yojson.Safe.to_string result.structured_content)
   | Error error -> Alcotest.failf "call failed: %s" (Mcp_client.error_to_string error)
 
 let () =
@@ -1066,7 +1067,7 @@ let () =
             test_input_required_is_not_reported_as_success;
           Alcotest.test_case "structured-only result is retained" `Quick
             test_structured_only_tool_result_is_preserved;
-          Alcotest.test_case "structured content with text is visible" `Quick
-            test_structured_content_with_text_reaches_the_model;
+          Alcotest.test_case "text and structured content stay in their own fields" `Quick
+            test_text_and_structured_content_stay_in_their_own_fields;
         ] );
     ]

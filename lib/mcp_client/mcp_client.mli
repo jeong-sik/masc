@@ -38,10 +38,6 @@ type tool_result = {
           have any shape; it is not necessarily an object. *)
 }
 
-val model_text : tool_result -> string
-(** Content for a model, including structured output when present. [text]
-    itself remains the original text blocks for machine consumers. *)
-
 type error =
   | Transport of string
   | Unauthorized of { resource_metadata : string option }

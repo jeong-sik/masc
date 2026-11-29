@@ -151,6 +151,39 @@ type composer_popup =
 
 let slash_spec_takes_arg (spec : Slash.spec) = Option.is_some spec.arg_hint
 
+let slash_draft_arguments trimmed =
+  let len = String.length trimmed in
+  let rec first_blank i =
+    if i >= len then None
+    else match trimmed.[i] with ' ' | '\t' -> Some i | _ -> first_blank (i + 1)
+  in
+  match first_blank 0 with
+  | None -> None
+  | Some i ->
+      let rest = String.trim (String.sub trimmed i (len - i)) in
+      if String.equal rest "" then None else Some rest
+
+(* Enter on the command popup. The popup ranks commands by the text before
+   the cursor, so with the cursor inside the draft's first word its highlight
+   can name another command than the word the draft already spells. *)
+type command_popup_enter =
+  | Submit_draft
+  | Complete_word of string
+  | Use_choice
+
+let command_popup_enter ~navigated trimmed =
+  match (slash_draft_arguments trimmed, navigated) with
+  (* Arguments follow the word: send what is written. A word that is not a
+     command, or arguments it refuses, end in a warning and keep the draft. *)
+  | Some _, false -> Submit_draft
+  (* The user picked another command for these arguments: write it in and
+     let the next Enter send it. *)
+  | Some args, true -> Complete_word args
+  (* The draft spells a whole command: run that one, not the highlight. *)
+  | None, false -> (
+      match Slash.parse trimmed with Ok _ -> Submit_draft | Error _ -> Use_choice)
+  | None, true -> Use_choice
+
 let slash_spec_requires_arg (spec : Slash.spec) =
   match spec.id with
   | Slash.Cmd_btw | Slash.Cmd_attach | Slash.Cmd_ctl | Slash.Cmd_gate
@@ -174,6 +207,7 @@ let slash_spec_requires_arg (spec : Slash.spec) =
   | Slash.Cmd_paste_image
   | Slash.Cmd_play
   | Slash.Cmd_stop
+  | Slash.Cmd_music
   | Slash.Cmd_wake
   | Slash.Cmd_up
   | Slash.Cmd_resume
@@ -254,6 +288,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
         | Slash.Cmd_paste_image
         | Slash.Cmd_play
         | Slash.Cmd_stop
+        | Slash.Cmd_music
         | Slash.Cmd_btw
         | Slash.Cmd_queue
         | Slash.Cmd_context
@@ -377,6 +412,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
   | Slash.Cmd_paste_image
   | Slash.Cmd_play
   | Slash.Cmd_stop
+  | Slash.Cmd_music
   | Slash.Cmd_btw
   | Slash.Cmd_queue
   | Slash.Cmd_context
@@ -515,8 +551,11 @@ let resolve_composer_popup (m : Model.t) : composer_popup =
 let apply_popup_completion (cand : popup_candidate) (m : Model.t) : Model.t =
   match cand.kind with
   | Popup_slash_cmd spec ->
+      let draft_text = String.trim (Drafts.current_draft m.drafts).text in
       let completed =
-        if slash_spec_takes_arg spec then spec.name ^ " " else spec.name
+        match slash_draft_arguments draft_text with
+        | Some args -> spec.name ^ " " ^ args
+        | None -> if slash_spec_takes_arg spec then spec.name ^ " " else spec.name
       in
       { m with drafts = Drafts.set_current_text completed m.drafts }
   | Popup_slash_arg { full_text; _ } ->

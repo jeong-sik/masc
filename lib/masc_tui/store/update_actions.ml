@@ -4081,14 +4081,27 @@ and submit_composer ~now ~mode (m : Model.t) =
   match Update_nav.resolve_composer_popup m with
   | Update_nav.Composer_popup_slash { query; items; selected } -> (
       match List.nth_opt items selected with
-      | Some { kind = Update_nav.Popup_slash_cmd spec; _ } ->
-          if Update_nav.slash_spec_requires_arg spec then
-            ( {
-                m with
-                drafts = Drafts.set_current_text (spec.name ^ " ") m.drafts;
-              }
-            , [] )
-          else submit_slash_text ~now m spec.name
+      | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> (
+          match
+            Update_nav.command_popup_enter
+              ~navigated:m.drafts.popup_navigated trimmed
+          with
+          | Update_nav.Submit_draft -> submit_slash_text ~now m trimmed
+          | Update_nav.Complete_word args ->
+              ( {
+                  m with
+                  drafts =
+                    Drafts.set_current_text (spec.name ^ " " ^ args) m.drafts;
+                }
+              , [] )
+          | Update_nav.Use_choice ->
+              if Update_nav.slash_spec_requires_arg spec then
+                ( {
+                    m with
+                    drafts = Drafts.set_current_text (spec.name ^ " ") m.drafts;
+                  }
+                , [] )
+              else submit_slash_text ~now m spec.name)
       | Some { kind = Update_nav.Popup_slash_arg { spec; full_text; _ }; _ } ->
           let keep_bare_optional_arg =
             String.equal (String.trim query) ""
@@ -4118,6 +4131,7 @@ and submit_composer ~now ~mode (m : Model.t) =
             | Slash.Cmd_paste_image
             | Slash.Cmd_play
             | Slash.Cmd_stop
+            | Slash.Cmd_music
             | Slash.Cmd_btw
             | Slash.Cmd_discord_reply
             | Slash.Cmd_queue

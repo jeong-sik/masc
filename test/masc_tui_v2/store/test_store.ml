@@ -23882,7 +23882,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (Option.is_none m_match_ok.inline_modal
     && Option.is_none m_match_ok.nav.overlay)
 
-let test_hidden_music_command () =
+let test_music_command () =
   let rejected raw =
     match Slash.parse raw with
     | Error (Slash.Invalid_argument { command; _ }) ->
@@ -23898,32 +23898,15 @@ let test_hidden_music_command () =
    | Ok _ | Error _ -> Alcotest.fail "/music midi PATH imports the file");
   rejected "/music midi";
   rejected "/music play";
-  Alcotest.(check bool) "the registry does not list /music" false
+  Alcotest.(check bool) "the registry lists /music" true
     (List.exists
-       (fun (spec : Slash.spec) -> String.equal spec.name "/music")
+       (fun (spec : Slash.spec) ->
+         String.equal spec.name "/music"
+         && Slash.equal_command_id spec.id Slash.Cmd_music)
        Slash.all);
-  List.iter
-    (fun query ->
-      Alcotest.(check int) (query ^ " matches no listed command") 0
-        (List.length (Slash.filter ~query ~lang:Say.Lang_en)))
-    [ "/music"; "/music play"; "/music midi /tmp/a.mid" ];
-  Alcotest.(check bool) "a partial word still filters the listed commands" true
-    (Slash.filter ~query:"/mod" ~lang:Say.Lang_en <> []);
   (* English UI: the description of /model holds the letters of "music" in
-     order. The default Korean UI has no such match, so it would pass even
-     without the Slash.filter guard. *)
+     order, and "/musi" also matches /pulse there. Enter has to pick /music. *)
   let m = Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en () in
-  let requested raw =
-    match Slash.parse raw with
-    | Ok parsed -> snd (Update.execute_slash ~now:t0 m parsed)
-    | Error _ -> Alcotest.fail ("failed to parse " ^ raw)
-  in
-  (match requested "/music" with
-   | [ Cmd.Open_terminal_program Cmd.Music_workbench ] -> ()
-   | _ -> Alcotest.fail "/music requests the workbench");
-  (match requested "/music midi /tmp/a.mid" with
-   | [ Cmd.Open_terminal_program (Cmd.Music_import_midi "/tmp/a.mid") ] -> ()
-   | _ -> Alcotest.fail "/music midi PATH requests the import");
   let focused : Model.t = { m with drafts = Drafts.set_focus true m.drafts } in
   let typed text =
     String.fold_left
@@ -23931,46 +23914,147 @@ let test_hidden_music_command () =
         fst (Update.step ~now:t0 acc (Msg.Key_event (char_key (String.make 1 ch)))))
       focused text
   in
-  (match Update_nav.resolve_composer_popup (typed "/music") with
-   | Update_nav.Composer_popup_none -> ()
-   | Update_nav.Composer_popup_slash _ | Update_nav.Composer_popup_mention _ ->
-       Alcotest.fail "a typed /music must not open a popup of listed commands");
-  let _, enter_cmds =
-    Update.step ~now:t0 (typed "/music") (Msg.Key_event (key Keymap.Input.Enter))
+  let enter_requests (model : Model.t) =
+    let _, cmds =
+      Update.step ~now:t0 model (Msg.Key_event (key Keymap.Input.Enter))
+    in
+    Cmd.flatten cmds
   in
-  Alcotest.(check bool)
-    "Enter on a typed /music requests the workbench instead of a listed command"
-    true
-    (List.exists
-       (function
-         | Cmd.Open_terminal_program Cmd.Music_workbench -> true
-         | _ -> false)
-       (Cmd.flatten enter_cmds));
-  (* With the cursor inside the word the text before it reads "/musi", which
-     fuzzy-matches /pulse and /model in the English UI. The whole draft
-     decides, so no popup opens and Enter still submits /music. *)
+  let requests_workbench model =
+    List.exists
+      (function
+        | Cmd.Open_terminal_program Cmd.Music_workbench -> true
+        | _ -> false)
+      (enter_requests model)
+  in
+  Alcotest.(check bool) "Enter on a typed /music requests the workbench" true
+    (requests_workbench (typed "/music"));
   let typed_music = typed "/music" in
   let mid_word : Model.t =
     { typed_music with drafts = Drafts.move_cursor `Left typed_music.drafts }
   in
-  (match Update_nav.resolve_composer_popup mid_word with
-   | Update_nav.Composer_popup_none -> ()
-   | Update_nav.Composer_popup_slash _ | Update_nav.Composer_popup_mention _ ->
-       Alcotest.fail "a cursor inside /music must not open a popup of listed commands");
-  let _, mid_word_cmds =
-    Update.step ~now:t0 mid_word (Msg.Key_event (key Keymap.Input.Enter))
-  in
   Alcotest.(check bool)
     "Enter with the cursor inside /music still requests the workbench" true
-    (List.exists
-       (function
-         | Cmd.Open_terminal_program Cmd.Music_workbench -> true
-         | _ -> false)
-       (Cmd.flatten mid_word_cmds));
-  match Update_nav.resolve_composer_popup (typed "/mod") with
-  | Update_nav.Composer_popup_slash _ -> ()
-  | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
-      Alcotest.fail "a partial listed command keeps its popup"
+    (requests_workbench mid_word);
+  let with_midi : Model.t =
+    {
+      focused with
+      drafts = Drafts.set_current_text "/music midi /tmp/a.mid" focused.drafts;
+    }
+  in
+  let requests_import model =
+    List.exists
+      (function
+        | Cmd.Open_terminal_program (Cmd.Music_import_midi "/tmp/a.mid") -> true
+        | _ -> false)
+      (enter_requests model)
+  in
+  Alcotest.(check bool) "Enter on /music midi PATH requests the import" true
+    (requests_import with_midi);
+  (* With the cursor on the command word the popup lists commands. Tab and
+     Enter on it still keep the path after the word. *)
+  let cursor_on_word text ~cursor : Model.t =
+    {
+      focused with
+      drafts = Drafts.set_current_text_and_cursor ~text ~cursor focused.drafts;
+    }
+  in
+  Alcotest.(check bool)
+    "Enter with the cursor on the /music word keeps the MIDI path" true
+    (requests_import (cursor_on_word "/music midi /tmp/a.mid" ~cursor:6));
+  let tabbed, _ =
+    Update.step ~now:t0
+      (cursor_on_word "/mus midi /tmp/a.mid" ~cursor:4)
+      (Msg.Key_event (key Keymap.Input.Tab))
+  in
+  Alcotest.(check string) "Tab on the /mus word keeps the MIDI path"
+    "/music midi /tmp/a.mid" (Drafts.current_draft tabbed.drafts).text;
+  (* After "/m" the popup ranks /model first, but the draft spells /music. *)
+  Alcotest.(check bool) "Enter after /m in a typed /music requests the workbench"
+    true
+    (requests_workbench (cursor_on_word "/music" ~cursor:2))
+
+(* The slash popup ranks commands by the text before the cursor. Enter on it
+   used to submit the bare highlighted command, so "/down alpha" with the
+   cursor on "down" stopped the targeted keeper instead of alpha. *)
+let test_slash_popup_keeps_draft_arguments () =
+  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en () in
+  let ws : Wire_common.workspace_identity =
+    {
+      base_path = "/tmp/popup";
+      masc_root = "/tmp/popup/.masc";
+      workspace_sha256 = Some "abc";
+      instance_id = Some "inst-1";
+    }
+  in
+  (* beta is the targeted keeper; the drafts name alpha. *)
+  let m : Model.t =
+    {
+      m0 with
+      server_identity = { m0.server_identity with workspace = Some ws };
+      drafts = Drafts.set_active_keeper "beta" m0.drafts;
+    }
+  in
+  let draft text ~cursor : Model.t =
+    {
+      m with
+      drafts =
+        m.drafts |> Drafts.set_focus true
+        |> Drafts.set_current_text_and_cursor ~text ~cursor;
+    }
+  in
+  let keeper_requests cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req = Cmd.Post_keeper_lifecycle { keeper; op; _ }; _ } ->
+            Some (keeper, `Lifecycle op)
+        | Cmd.Http_post { req = Cmd.Post_keeper_directive { keeper; _ }; _ } ->
+            Some (keeper, `Directive)
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let at_word = draft "/down alpha" ~cursor:5 in
+  (match Update_nav.resolve_composer_popup at_word with
+   | Update_nav.Composer_popup_slash _ -> ()
+   | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
+       Alcotest.fail "the cursor on the command word opens the command popup");
+  let _, down_cmds =
+    Update.step ~now:t0 at_word (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "Enter stops alpha, the keeper the draft names" true
+    (keeper_requests down_cmds
+     = [ ("alpha", `Lifecycle Wire_fleet.Keeper_shutdown) ]);
+  (* After "/c" the popup ranks /ctl first. The draft spells /config, so Enter
+     opens Settings with the query instead of sending "/ctl pause" to beta. *)
+  let config_m, config_cmds =
+    Update.step ~now:t0
+      (draft "/config pause" ~cursor:2)
+      (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check int) "Enter after /c in /config pause sends no keeper request"
+    0
+    (List.length (keeper_requests config_cmds));
+  Alcotest.(check bool) "Enter after /c in /config pause opens Settings" true
+    (match config_m.nav.overlay with Some (Nav.Settings _) -> true | _ -> false);
+  (* A highlight the user moved names another command for the arguments.
+     Enter writes it in and leaves sending to the next Enter. *)
+  let moved, _ =
+    Update.step ~now:t0 at_word (Msg.Key_event (key Keymap.Input.Down))
+  in
+  let second_name =
+    match Update_nav.resolve_composer_popup moved with
+    | Update_nav.Composer_popup_slash { items; selected; _ } -> (
+        match List.nth_opt items selected with
+        | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> spec.name
+        | Some _ | None -> Alcotest.fail "Down highlights a command")
+    | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
+        Alcotest.fail "the command popup stays open after Down"
+  in
+  let completed, _ =
+    Update.step ~now:t0 moved (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check string) "Enter on a moved highlight writes it before the arguments"
+    (second_name ^ " alpha") (Drafts.current_draft completed.drafts).text
 
 let test_alphatex_fences () =
   let check label expected text =
@@ -25299,8 +25383,10 @@ let () =
       , [ Alcotest.test_case "select a body link, follow it with Enter, return with Esc"
             `Quick test_wiki_body_link_follow_and_back ] );
       ( "hidden_music_command"
-      , [ Alcotest.test_case "unlisted /music parses, requests the handoff and keeps the popup out" `Quick
-            test_hidden_music_command;
+      , [ Alcotest.test_case "listed /music parses and Enter requests the workbench or the import" `Quick
+            test_music_command;
+          Alcotest.test_case "slash popup Enter submits the draft it spells; Tab keeps arguments" `Quick
+            test_slash_popup_keeps_draft_arguments;
           Alcotest.test_case "closed alphaTex blocks of a message" `Quick
             test_alphatex_fences;
           Alcotest.test_case "unlisted /score opens the newest alphaTex blocks" `Quick

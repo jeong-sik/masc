@@ -471,6 +471,7 @@ let route_access_of_slash_command_id : Slash.command_id -> Rbac.route_access =
   | Slash.Cmd_lang
   | Slash.Cmd_help
   | Slash.Cmd_stop
+  | Slash.Cmd_music
   | Slash.Cmd_restart
   | Slash.Cmd_quit ->
       Rbac.Always_public
@@ -562,7 +563,8 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
   | Slash.Help -> route_access_of_slash_command_id Slash.Cmd_help
   | Slash.Restart -> route_access_of_slash_command_id Slash.Cmd_restart
   | Slash.Quit -> route_access_of_slash_command_id Slash.Cmd_quit
-  | Slash.Music _ | Slash.Score _ -> Rbac.Always_public
+  | Slash.Music _ -> route_access_of_slash_command_id Slash.Cmd_music
+  | Slash.Score _ -> Rbac.Always_public
 
 let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   function
@@ -1404,6 +1406,7 @@ let decide_slash_command_id session id =
   | Slash.Cmd_help
   | Slash.Cmd_play
   | Slash.Cmd_stop
+  | Slash.Cmd_music
   | Slash.Cmd_restart
   | Slash.Cmd_quit ->
       Rbac.decide session (route_access_of_slash_command_id id)

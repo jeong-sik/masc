@@ -26,6 +26,7 @@ type command_id =
   | Cmd_paste_image
   | Cmd_play
   | Cmd_stop
+  | Cmd_music
   | Cmd_btw
   | Cmd_discord_reply
   | Cmd_wake
@@ -181,8 +182,8 @@ type browser_action =
     }
   | Browser_command of string
 
-(** Arguments of the unlisted [/music] command: [parse] accepts it, but
-    {!all}, the slash popup and the help overlay do not list it. *)
+(** Arguments of [/music]: no argument opens the music workbench, and
+    [midi <path>] imports a MIDI file into it. *)
 type music_action =
   | Music_workbench
   | Music_import_midi of string  (** path of a Standard MIDI File *)

@@ -53,6 +53,26 @@ type composer_popup =
 val slash_spec_takes_arg : Slash.spec -> bool
 val slash_spec_requires_arg : Slash.spec -> bool
 
+val slash_draft_arguments : string -> string option
+(** The text after the first word of a trimmed slash draft, or [None] when
+    nothing follows that word. A slash popup completes the command word the
+    cursor is in; Tab on it keeps these arguments. *)
+
+(** What Enter does on a highlighted command popup item. *)
+type command_popup_enter =
+  | Submit_draft  (** submit the draft as written *)
+  | Complete_word of string
+      (** put the highlighted command before these arguments and submit
+          nothing *)
+  | Use_choice
+      (** run the highlighted command, or start its required argument *)
+
+val command_popup_enter : navigated:bool -> string -> command_popup_enter
+(** [command_popup_enter ~navigated trimmed] decides Enter for the trimmed
+    draft. [navigated] says the user moved the popup highlight. Unless the
+    user picked an item, a draft with arguments, or one that parses as a
+    whole command, is submitted as written. *)
+
 type queue_run_next = {
   keeper : string;
   request_id : string;

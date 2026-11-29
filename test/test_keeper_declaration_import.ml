@@ -74,7 +74,7 @@ names = []
 attached_allow = []
 deny = []
 [keeper.agent_core_env]
-PORTABLE_VALUE = "retained"
+AGENT_CORE_OPENAI_PORTABLE_VALUE = "retained"
 |}
 
 let omitted = {|[keeper]
@@ -114,7 +114,7 @@ let test_create_preserves_complete_source () = with_receiver (fun config ->
     loaded.attached_tool_allow;
   Alcotest.(check (option bool)) "false remains authored false" (Some false) loaded.always_allow;
   Alcotest.(check (list (pair string string))) "complete environment survives"
-    ["PORTABLE_VALUE", "retained"] loaded.agent_core_env)
+    ["AGENT_CORE_OPENAI_PORTABLE_VALUE", "retained"] loaded.agent_core_env)
 
 let test_replace_preserves_receiver_runtime_and_pause () = with_receiver (fun config ->
   ignore (observe config "alpha");

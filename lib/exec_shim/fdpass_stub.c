@@ -6,9 +6,11 @@
  *   failure.
  *
  * ocaml_shim_recv_fd : Unix.file_descr -> Unix.file_descr
- *   Receives one SCM_RIGHTS descriptor over [sock].  Raises Unix.Unix_error
- *   on failure, or Failure when the message carried no SCM_RIGHTS control
- *   data.
+ *   Receives exactly one SCM_RIGHTS descriptor over [sock], close-on-exec.
+ *   Raises Unix.Unix_error on failure, or Failure when the message carried
+ *   anything but one descriptor in one SCM_RIGHTS block: none, more than
+ *   one, or more than the control buffer holds (MSG_CTRUNC). Every
+ *   descriptor such a message delivered is closed before the Failure.
  *
  * Why a stub: OCaml's Unix module does not expose sendmsg/recvmsg ancillary
  * data, and a seccomp SECCOMP_FILTER_FLAG_NEW_LISTENER fd is created inside
@@ -30,10 +32,37 @@
 #include <sys/uio.h>
 #include <fcntl.h>
 
-#ifndef MSG_CMSG_CLOEXEC
-/* XNU has no MSG_CMSG_CLOEXEC; fall back to 0 and set FD_CLOEXEC by hand. */
-#define MSG_CMSG_CLOEXEC 0
+/* Linux marks received descriptors close-on-exec as it installs them
+   (MSG_CMSG_CLOEXEC). XNU has no such flag, so there the one descriptor
+   kept gets FD_CLOEXEC right after recvmsg. The shim's only receiver runs
+   on Linux; the macOS build compiles this file and never calls it. */
+#ifdef MSG_CMSG_CLOEXEC
+#define SHIM_RECV_FLAGS MSG_CMSG_CLOEXEC
+#else
+#define SHIM_RECV_FLAGS 0
 #endif
+
+/* Room for several descriptors, so the extra ones a sender attaches arrive
+   where close_received can close them. Past this many the kernel drops the
+   rest itself and sets MSG_CTRUNC. */
+#define SHIM_RECV_FD_SLOTS 8
+
+/* Closes every descriptor [msg] delivered, in every SCM_RIGHTS block. */
+static void close_received(struct msghdr *msg)
+{
+  for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(msg); cmsg != NULL;
+       cmsg = CMSG_NXTHDR(msg, cmsg)) {
+    if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS
+        || cmsg->cmsg_len < CMSG_LEN(0))
+      continue;
+    size_t count = (cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+    for (size_t i = 0; i < count; i++) {
+      int fd;
+      memcpy(&fd, CMSG_DATA(cmsg) + i * sizeof(int), sizeof(int));
+      close(fd);
+    }
+  }
+}
 
 CAMLprim value ocaml_shim_send_fd(value vsock, value vfd)
 {
@@ -76,9 +105,7 @@ CAMLprim value ocaml_shim_recv_fd(value vsock)
   char payload;
   struct iovec iov;
   struct msghdr msg;
-  /* Room for several descriptors so surplus ones are visible to close
-     rather than silently truncated by a single-slot buffer. */
-  char control[CMSG_SPACE(sizeof(int) * 8)];
+  char control[CMSG_SPACE(sizeof(int) * SHIM_RECV_FD_SLOTS)];
   struct cmsghdr *cmsg;
   ssize_t got;
   int fd;
@@ -92,30 +119,33 @@ CAMLprim value ocaml_shim_recv_fd(value vsock)
   msg.msg_control = control;
   msg.msg_controllen = sizeof(control);
 
-  /* MSG_CMSG_CLOEXEC keeps the received descriptor from leaking across a
-     later exec in the shim. */
+  /* Close-on-exec keeps the received descriptor out of anything the shim
+     execs later. */
   do {
-    got = recvmsg(sock, &msg, MSG_CMSG_CLOEXEC);
+    got = recvmsg(sock, &msg, SHIM_RECV_FLAGS);
   } while (got < 0 && errno == EINTR);
   if (got < 0)
     uerror("recvmsg", Nothing);
+  /* HIGH-RISK-UNREVIEWED: the listener fd that decides what an Observe
+     payload may do crosses here. One message carries one descriptor; a
+     message holding more, or one the kernel truncated, is refused whole
+     rather than kept in part. */
   cmsg = CMSG_FIRSTHDR(&msg);
-  if (cmsg == NULL || cmsg->cmsg_level != SOL_SOCKET
-      || cmsg->cmsg_type != SCM_RIGHTS
-      || cmsg->cmsg_len < CMSG_LEN(sizeof(int)))
-    caml_failwith("recvmsg: no SCM_RIGHTS descriptor");
-  memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
-  /* Portable FD_CLOEXEC: MSG_CMSG_CLOEXEC is a no-op where undefined (XNU). */
-  (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
-  /* Close every descriptor past the first so a sender that attaches more
-     does not leak them into the shim. */
-  for (struct cmsghdr *extra = cmsg; extra; extra = CMSG_NXTHDR(&msg, extra)) {
-    if (extra->cmsg_level != SOL_SOCKET || extra->cmsg_type != SCM_RIGHTS)
-      continue;
-    int count = (int)((extra->cmsg_len - CMSG_LEN(0)) / sizeof(int));
-    int *fds = (int *)CMSG_DATA(extra);
-    int first = (extra == cmsg) ? 1 : 0;
-    for (int i = first; i < count; i++) close(fds[i]);
+  if ((msg.msg_flags & MSG_CTRUNC) != 0 || cmsg == NULL
+      || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS
+      || cmsg->cmsg_len != CMSG_LEN(sizeof(int))
+      || CMSG_NXTHDR(&msg, cmsg) != NULL) {
+    close_received(&msg);
+    caml_failwith("recvmsg: expected exactly one SCM_RIGHTS descriptor");
   }
+  memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
+#ifndef MSG_CMSG_CLOEXEC
+  if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    uerror("fcntl", Nothing);
+  }
+#endif
   CAMLreturn(Val_int(fd));
 }

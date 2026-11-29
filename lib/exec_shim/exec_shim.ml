@@ -2056,43 +2056,51 @@ let run () =
                  resolve_program ~payload_path:config.payload_path
                    ~is_executable:is_executable_file (List.hd argv)
                in
+               (* Every plan is named: one added later must say here whether it
+                  reads its program and what it traces. *)
+               let effect_plan =
+                 match plan with
+                 | Run_boxed Effect_box -> true
+                 | Run_boxed (Observe_box | Guest_local_box)
+                 | Refuse_observe_unsupported
+                 | Refuse_effect_unsupported ->
+                   false
+               in
                (* The request is traced once its box is whole: the entries
                   read, the box built and the found program read. A refusal
                   on the way is traced as one. *)
-               (match plan, program, argv with
-                | Run_boxed Effect_box, Some program, name :: _
-                  when program_is_looked_up name ->
-                  (match
-                     check_resolved_program
-                       ~places:
-                         (resolved_places ~jail:config.remote_root
-                            ~write_roots:config.write_roots)
-                       program
-                   with
-                   | Ok () -> ()
-                   | Error message ->
-                     trace_request
-                       ~mode:req.Exec_ssh_protocol.mode
-                       ~plan:"refused_effect_box" argv;
-                     cleanup ();
-                     shim_fail message)
-                | _ -> ());
-               (match plan with
-                | Run_boxed Effect_box ->
-                  trace_request ~mode:req.Exec_ssh_protocol.mode ~plan:"effect_boxed" argv;
-                  (* The box is smaller than the config says. The line is its
-                     own plan, so a count of [effect_boxed] lines stays a
-                     count of requests. *)
-                  (match absent_write_roots with
-                   | [] -> ()
-                   | entries ->
-                     trace_request
-                       ~mode:req.Exec_ssh_protocol.mode
-                       ~plan:
-                         (Printf.sprintf "effect_boxed_without_write_roots=%s"
-                            (String.concat "," (List.map string_of_int entries)))
-                       argv)
-                | _ -> ());
+               (if effect_plan then
+                  match program, argv with
+                  | Some program, name :: _ when program_is_looked_up name ->
+                    (match
+                       check_resolved_program
+                         ~places:
+                           (resolved_places ~jail:config.remote_root
+                              ~write_roots:config.write_roots)
+                         program
+                     with
+                     | Ok () -> ()
+                     | Error message ->
+                       trace_request
+                         ~mode:req.Exec_ssh_protocol.mode
+                         ~plan:"refused_effect_box" argv;
+                       cleanup ();
+                       shim_fail message)
+                  | Some _, _ | None, _ -> ());
+               if effect_plan then (
+                 trace_request ~mode:req.Exec_ssh_protocol.mode ~plan:"effect_boxed" argv;
+                 (* The box is smaller than the config says. The line is its
+                    own plan, so a count of lines whose plan is exactly
+                    [effect_boxed] stays a count of requests. *)
+                 match absent_write_roots with
+                 | [] -> ()
+                 | _ :: _ as entries ->
+                   trace_request
+                     ~mode:req.Exec_ssh_protocol.mode
+                     ~plan:
+                       (Printf.sprintf "effect_boxed_without_write_roots=%s"
+                          (String.concat "," (List.map string_of_int entries)))
+                     argv);
                try spawn ~before_exec ?observe_sock ~program ~argv ~env ~cwd () with
                (* In the parent, spawn runs Unix.pipe, Unix.fork and fd closes;
                   before_exec is invoked in the child after the fork. Catch

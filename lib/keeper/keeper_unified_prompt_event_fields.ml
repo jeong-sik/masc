@@ -285,7 +285,15 @@ type scheduled_wake_group =
   ; last_occurrence_id : string
   ; last_due_at : float
   ; occurrence_count : int
+  ; occurrence_ids : string list
   }
+
+(* The derived row shows only the first and last occurrence ids; a note that
+   is about one occurrence of a merged row has to name it, so the ids of the
+   middle occurrences are kept here rather than dropped at the merge. *)
+let scheduled_wake_group_occurrence_ids (group : scheduled_wake_group) =
+  group.occurrence_ids
+;;
 
 let same_scheduled_wake_series
       (left : Keeper_event_queue.scheduled_wake)
@@ -310,6 +318,7 @@ let group_scheduled_wake_events events =
               ; last_occurrence_id = event.post_id
               ; last_due_at = wake.due_at
               ; occurrence_count = 1
+              ; occurrence_ids = [ event.post_id ]
               }
             ]
         | group :: rest when same_scheduled_wake_series group.wake wake ->
@@ -331,6 +340,7 @@ let group_scheduled_wake_events events =
              ; last_occurrence_id
              ; last_due_at
              ; occurrence_count = group.occurrence_count + 1
+             ; occurrence_ids = group.occurrence_ids @ [ event.post_id ]
              }
              :: rest)
         | group :: rest -> update (group :: prefix) rest

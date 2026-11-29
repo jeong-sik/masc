@@ -932,6 +932,140 @@ let event_queue_reaction_evidence_result ~base_path ~keeper_name ~stimulus_id =
   | Ok _ -> Error Evidence_invalid_stimulus_id
 ;;
 
+(* RFC redelivered-wake-shows-its-prior-attempts D3. The projection above
+   folds a stimulus's [turn_finished] rows into the latest disposition,
+   because a consumption verdict only needs the last word. A redelivered
+   wake needs the opposite: every attempt, in order, each with the boundary
+   that closed it. The rows are already durable - every attempt appends
+   under the same deterministic event id - so this is a read, and the only
+   thing that tells two attempts apart is [recorded_at]. *)
+type turn_attempt =
+  { attempt : int
+  ; started_at : float
+  ; disposition : Turn_disposition.t option
+  ; finished_at : float option
+  }
+
+type turn_attempts_outcome =
+  | Attempts_complete of turn_attempt list
+  | Attempts_quarantined of
+      { attempts : turn_attempt list
+      ; quarantined_record_count : int
+      ; first_reason : row_quarantine_reason
+      }
+
+(* Pure pairing over two timestamp lists, each in [recorded_at] order. A
+   finished row takes the nearest earlier start that is still open: the last
+   open entry at or before it. A start later than the boundary is skipped,
+   not paired - a boundary cannot precede the turn it closes. [not_before] is
+   applied before pairing, so the calling turn's own entry row is left out
+   and has no boundary to mispair. *)
+let turn_attempts_of_rows ~not_before ~started_at ~finished_at =
+  let kept =
+    List.filter
+      (fun started_at ->
+         match not_before with
+         | None -> true
+         | Some floor -> Float.compare started_at floor < 0)
+      started_at
+  in
+  let open_starts = List.map (fun started_at -> (started_at, ref None)) kept in
+  let open_starts = Array.of_list open_starts in
+  let pair (finished_at, disposition) =
+    let rec find index =
+      if index < 0
+      then ()
+      else
+        let started_at, boundary = open_starts.(index) in
+        let is_open = match !boundary with None -> true | Some _ -> false in
+        if is_open && Float.compare started_at finished_at <= 0
+        then boundary := Some (disposition, finished_at)
+        else find (index - 1)
+    in
+    find (Array.length open_starts - 1)
+  in
+  List.iter pair finished_at;
+  List.mapi
+    (fun index (started_at, boundary) ->
+       let disposition, finished_at =
+         match !boundary with
+         | None -> None, None
+         | Some (disposition, finished_at) -> Some disposition, Some finished_at
+       in
+       { attempt = index + 1; started_at; disposition; finished_at })
+    (Array.to_list open_starts)
+;;
+
+let event_queue_turn_attempts_result
+      ~not_before
+      ~base_path
+      ~keeper_name
+      ~stimulus_id
+  =
+  if String.equal stimulus_id ""
+  then Error Evidence_invalid_stimulus_id
+  else
+    let started_at = ref [] in
+    let finished_at = ref [] in
+    let quarantined_record_count = ref 0 in
+    let first_reason : row_quarantine_reason option ref = ref None in
+    let note_parsed_row row =
+      match string_field "stimulus_id" row with
+      | Some candidate when String.equal candidate stimulus_id ->
+        (match decode_current_row ~keeper_name row with
+         | Ok (Current_reaction { metadata; reaction = Turn_started_reaction }) ->
+           started_at := metadata.recorded_at :: !started_at
+         | Ok
+             ( Current_reaction
+                 { metadata; reaction = Turn_finished_reaction disposition }
+             ) ->
+           finished_at := (metadata.recorded_at, disposition) :: !finished_at
+         | Ok (Current_stimulus _)
+         | Ok (Current_reaction { reaction = Event_queue_ack_reaction _; _ })
+         | Ok (Current_reaction { reaction = Event_queue_cancelled_reaction _; _ })
+           ->
+           ()
+         | Error reason ->
+           incr quarantined_record_count;
+           (match !first_reason with
+            | Some _ -> ()
+            | None -> first_reason := Some reason))
+      | _ -> ()
+    in
+    (* The scan covers the whole ledger, as the evidence projection does: a
+       stimulus's rows can sit in any day partition, and bounding the read
+       by a time the caller guesses is how #33798 showed "no evidence" for a
+       reaction that happened. *)
+    let scan () =
+      Dated_jsonl.iter_all_entries_result
+        (store_for_base_path ~base_path ~keeper_name)
+        (function
+          | Dated_jsonl.Parsed row -> note_parsed_row row
+          | Dated_jsonl.Malformed_json _ -> ())
+    in
+    match Eio_guard.run_in_systhread ~label:"keeper-turn-attempts" scan with
+    | Error error -> Error (Evidence_read_error error)
+    | Ok () ->
+      let attempts =
+        turn_attempts_of_rows
+          ~not_before
+          ~started_at:(List.sort Float.compare !started_at)
+          ~finished_at:
+            (List.sort
+               (fun (left, _) (right, _) -> Float.compare left right)
+               !finished_at)
+      in
+      (match !first_reason with
+       | None -> Ok (Attempts_complete attempts)
+       | Some first_reason ->
+         Ok
+           (Attempts_quarantined
+              { attempts
+              ; quarantined_record_count = !quarantined_record_count
+              ; first_reason
+              }))
+;;
+
 let current_row_matches_source_reaction ~reaction_matches ~post_id ~expected_stimulus_kind = function
   | Current_reaction { metadata; reaction }
     when reaction_matches

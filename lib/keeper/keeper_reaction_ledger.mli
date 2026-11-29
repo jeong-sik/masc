@@ -225,6 +225,64 @@ val event_queue_reaction_evidence_batch_result :
     callers; non-Eio callers retain direct execution. The worker path uses
     the native incremental reader, without Eio filesystem operations. *)
 
+type turn_attempt =
+  { attempt : int
+      (** Oldest [turn_started] first, numbered from 1. *)
+  ; started_at : float
+      (** [recorded_at] of this attempt's [turn_started] row. *)
+  ; disposition : Turn_disposition.t option
+      (** [None]: no [turn_finished] row paired with this attempt, so the
+          attempt's outcome is not recorded. The reason is not inferred. *)
+  ; finished_at : float option
+      (** [recorded_at] of the paired [turn_finished] row; [None] exactly
+          when [disposition] is. *) }
+
+val turn_attempts_of_rows :
+  not_before:float option ->
+  started_at:float list ->
+  finished_at:(float * Turn_disposition.t) list ->
+  turn_attempt list
+(** The pairing rule of {!event_queue_turn_attempts_result} as a pure
+    function over the two [recorded_at] lists, each in ascending order.
+    [not_before] drops starts at or after it before pairing; [None] drops
+    nothing. Exposed so the rule is tested on exact timestamps, which the
+    writers' own clock cannot be told to produce. *)
+
+type turn_attempts_outcome =
+  | Attempts_complete of turn_attempt list
+  | Attempts_quarantined of
+      { attempts : turn_attempt list
+      ; quarantined_record_count : int
+      ; first_reason : row_quarantine_reason
+      }
+
+val event_queue_turn_attempts_result :
+  not_before:float option ->
+  base_path:string ->
+  keeper_name:string ->
+  stimulus_id:string ->
+  (turn_attempts_outcome, event_queue_reaction_evidence_error) result
+(** Every turn attempt one stimulus opened, unfolded. The evidence projection
+    above folds a stimulus's [turn_finished] rows into the latest disposition;
+    a redelivered wake needs the opposite - each attempt with the boundary
+    that closed it, or none - because every attempt appends under the same
+    deterministic event id and only [recorded_at] tells them apart.
+
+    Each [turn_finished] row pairs with the nearest earlier [turn_started] row
+    that is still unpaired. An unpaired [turn_started] row is an attempt whose
+    boundary was not reached ([disposition = None]). Rows are read in
+    [recorded_at] order; nothing is collapsed.
+
+    [not_before] leaves out the calling turn's own entry row: attempts whose
+    [started_at] is at or after it are not returned. [None] excludes nothing,
+    for a caller whose entry row is not written yet when it reads. Rows the
+    decoder refuses are not this stimulus's evidence and produce
+    {!Attempts_quarantined} rather than an error, as in the projection. A
+    line that is not JSON cannot be attributed to any stimulus and is
+    skipped. Empty identities and storage failures are typed errors. The
+    read covers the whole ledger and writes nothing. The file read runs in
+    a system thread for Eio callers. *)
+
 val event_queue_delivery_seen_for_source_result :
   base_path:string ->
   keeper_name:string ->

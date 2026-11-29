@@ -60,9 +60,3 @@ val remove_empty_child_checked : t -> string -> bool
 
 val remove_empty_child : t -> string -> unit
 (** Best-effort [unlinkat(AT_REMOVEDIR)]; never follows a replacement link. *)
-
-val remove_empty_children : t -> string list -> unit
-(** Batched counterpart of {!remove_empty_child}. Validates every leaf name
-    and handle liveness up front, then performs best-effort
-    [unlinkat(AT_REMOVEDIR)] in bounded chunks (one [io.run] call per chunk);
-    never follows a replacement link. *)

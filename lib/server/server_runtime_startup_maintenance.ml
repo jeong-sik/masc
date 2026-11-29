@@ -57,54 +57,8 @@ let pruned_store ~masc_root location =
       ( _
       , Dated_jsonl.Store.Keeper.(
           ( Metrics | Execution_receipts | Provider_inputs | Memory_recall_artifacts
-          | Crash_events | Continuity_requests )) )
+          | Crash_events )) )
   | None -> ()
-;;
-
-let completion_review_prefix = "completion-review-"
-
-let completion_review_empty_subdirs =
-  [ "continuity-requests"
-  ; "turn-records"
-  ; "metrics"
-  ; "execution-receipts"
-  ; "provider-inputs"
-  ; "memory-recall-artifacts"
-  ; "crash-events"
-  ; "raw-traces"
-  ; "runtime-manifests"
-  ]
-;;
-
-let prune_empty_completion_review_dirs_bound held =
-  Retention_directory.descend held [ Common.keepers_runtime_dirname ] (fun keepers ->
-    let candidates =
-      Retention_directory.names keepers
-      |> List.filter (String.starts_with ~prefix:completion_review_prefix)
-    in
-    if candidates = [] then 0
-    else (
-      List.iter
-        (fun name ->
-           ignore
-             (Retention_directory.with_child keepers name (fun review_dir ->
-                Retention_directory.remove_empty_children
-                  review_dir
-                  completion_review_empty_subdirs)))
-        candidates;
-      Retention_directory.remove_empty_children keepers candidates;
-      let remaining =
-        Retention_directory.names keepers
-        |> List.filter (String.starts_with ~prefix:completion_review_prefix)
-      in
-      max 0 (List.length candidates - List.length remaining)))
-;;
-
-let prune_empty_completion_review_dirs ~masc_root =
-  let root = Dated_jsonl.Store.root_of_masc_dir masc_root in
-  match Dated_jsonl.Store.with_retention_root root prune_empty_completion_review_dirs_bound with
-  | None -> 0
-  | Some count -> count
 ;;
 
 (* Both startup and the periodic pass share one admitted physical root and
@@ -116,42 +70,19 @@ let prune_shared_jsonl_stores ~days ~masc_root =
       Retention_directory.descend held components (fun parent ->
         Retention_directory.fold_children parent ~init:0
           ~f:(fun count _name child -> count + prune_flat_jsonl_in ~days child)) in
-    let prune_keepers_flat_and_empty_reviews () =
-      if days <= 0 then (
-        ignore (prune_empty_completion_review_dirs_bound held : int);
-        0)
+    let prune_keepers_flat () =
+      if days <= 0 then 0
       else
         Retention_directory.descend held [ Common.keepers_runtime_dirname ] (fun keepers ->
-          let review_candidates = ref [] in
-          let count =
-            Retention_directory.fold_children keepers ~init:0
-              ~f:(fun count name keeper ->
-                let child_names = Retention_directory.names keeper in
-                let count =
-                  List.fold_left (fun count store ->
-                    if List.mem store child_names
-                    then count + Retention_directory.descend keeper [ store ] (prune_flat_jsonl_in ~days)
-                    else count)
-                    count keeper_scoped_flat_stores
-                in
-                if String.starts_with ~prefix:completion_review_prefix name then (
-                  review_candidates := name :: !review_candidates;
-                  let present_empty_subdirs =
-                    List.filter
-                      (fun sub -> List.mem sub child_names)
-                      completion_review_empty_subdirs
-                  in
-                  if present_empty_subdirs <> [] then
-                    Retention_directory.remove_empty_children keeper present_empty_subdirs);
-                count)
-          in
-          if !review_candidates <> [] then
-            Retention_directory.remove_empty_children keepers (List.rev !review_candidates);
-          count)
+          Retention_directory.fold_children keepers ~init:0
+            ~f:(fun count _name keeper ->
+              let child_names = Retention_directory.names keeper in
+              List.fold_left (fun count store ->
+                if List.mem store child_names
+                then count + Retention_directory.descend keeper [ store ] (prune_flat_jsonl_in ~days)
+                else count)
+                count keeper_scoped_flat_stores))
     in
-    (* Explicit sequencing: OCaml evaluates [+] right-to-left, and empty
-       [completion-review-*] cleanup must run only after [Dated_jsonl] has
-       pruned aged day-files and empty month directories under [keepers/]. *)
     let dated_removed =
       Dated_jsonl.prune_listed_stores_bound root held ~operator_window_days:days
         ~on_pruned:(pruned_store ~masc_root)
@@ -166,7 +97,7 @@ let prune_shared_jsonl_stores ~days ~masc_root =
         + Retention_directory.descend held [ "messages" ]
             (prune_flat_files_in ~matches:(fun name -> Filename.check_suffix name ".json") ~days)
     in
-    let flat_keepers_removed = prune_keepers_flat_and_empty_reviews () in
+    let flat_keepers_removed = prune_keepers_flat () in
     dated_removed + flat_other_removed + flat_keepers_removed) with
   | None -> 0
   | Some count -> count

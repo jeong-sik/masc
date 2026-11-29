@@ -49,11 +49,10 @@ module Keeper = struct
     | Provider_inputs
     | Memory_recall_artifacts
     | Crash_events
-    | Continuity_requests
   [@@deriving enumerate]
 
-  (* Six of these are also [Common.keeper_runtime_store] entries; their names
-     are read from there so the two cannot drift. *)
+  (* Each of these is also a [Common.keeper_runtime_store] entry; its name is
+     read from there so the two cannot drift. *)
   let dirname = function
     | Metrics -> Common.keeper_runtime_store_dirname Common.Keeper_metrics
     | Execution_receipts ->
@@ -64,7 +63,6 @@ module Keeper = struct
     | Memory_recall_artifacts ->
       Common.keeper_runtime_store_dirname Common.Keeper_memory_recall_artifacts
     | Crash_events -> Common.keeper_runtime_store_dirname Common.Keeper_crash_events
-    | Continuity_requests -> "continuity-requests"
 end
 
 type t =
@@ -162,8 +160,7 @@ let keeper_retention = function
   | Keeper.Turn_records
   | Keeper.Provider_inputs
   | Keeper.Memory_recall_artifacts
-  | Keeper.Crash_events
-  | Keeper.Continuity_requests -> Operator_window
+  | Keeper.Crash_events -> Operator_window
 
 let retention = function
   | Root store -> root_retention store
@@ -223,8 +220,7 @@ let keeper_facts = function
   | Keeper.Metrics -> Kept_by_the_lease_holder
   | Keeper.Provider_inputs
   | Keeper.Memory_recall_artifacts
-  | Keeper.Crash_events
-  | Keeper.Continuity_requests -> Read_from_the_files
+  | Keeper.Crash_events -> Read_from_the_files
 
 let facts = function
   | Root store -> root_facts store
@@ -265,8 +261,7 @@ let keeper_side_file store (_ : string) =
   | Keeper.Turn_records
   | Keeper.Provider_inputs
   | Keeper.Memory_recall_artifacts
-  | Keeper.Crash_events
-  | Keeper.Continuity_requests -> false
+  | Keeper.Crash_events -> false
 
 let is_side_file store name =
   match store with

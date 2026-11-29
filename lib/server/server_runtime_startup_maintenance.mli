@@ -54,11 +54,6 @@ val startup_count_superseded_lanes : Mcp_server.server_state -> unit
     of the ones it keeps, and of [observations]. Sizes are read on a worker
     domain. Moves and deletes nothing. *)
 
-val prune_empty_completion_review_dirs : masc_root:string -> int
-(** Remove empty [completion-review-*] directories under [<masc_root>/keepers]
-    (and their empty dated/flat store subdirectories) without following
-    symlinks. Non-empty or active review directories are preserved. *)
-
 val prune_settled_verifier_executions :
   ?now:float ->
   base_path:string ->

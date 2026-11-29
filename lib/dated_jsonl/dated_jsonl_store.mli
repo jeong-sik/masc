@@ -41,7 +41,6 @@ module Keeper : sig
     | Provider_inputs
     | Memory_recall_artifacts
     | Crash_events
-    | Continuity_requests
 
   val all : t list
 

@@ -367,7 +367,7 @@ let never_stops () : (unit, no_stop) result = Ok ()
    such runtime, and a runtime that is not an official client), so every
    cli-slot refusal read "is not an official-client runtime" even when the id
    was a plain typo. Load-time validation (RFC: [runtime.ml]
-   [exact_lane_cli_slot_references] / [validate_exact_lane_cli_slot_official_clients])
+   [exact_lane_cli_slot_references] / [validate_exact_lane_cli_slots])
    now refuses an unresolved or non-official cli_slots id before a lane
    publishes, so [Unknown_runtime] should be unreachable through a loaded
    config; it stays a distinct, correctly-labeled case rather than folding

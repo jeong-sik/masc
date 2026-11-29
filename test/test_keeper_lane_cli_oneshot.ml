@@ -1206,10 +1206,6 @@ let () =
             `Quick
             test_codex_session_budget_and_acp_antigravity_quota_refusal
         ; test_case
-            "Claude Code holds the output schema channel"
-            `Quick
-            test_claude_code_holds_the_output_schema_channel
-        ; test_case
             "input-size refusal classification"
             `Quick
             test_input_size_refusal_classification
@@ -1246,6 +1242,10 @@ let () =
             "the runner receives the caller's own schema"
             `Quick
             test_the_runner_receives_the_callers_own_schema
+        ; test_case
+            "Claude Code holds the output schema channel"
+            `Quick
+            test_claude_code_holds_the_output_schema_channel
         ; test_case
             "the prompt keeps its instruction alongside the schema"
             `Quick

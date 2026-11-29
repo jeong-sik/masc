@@ -240,7 +240,10 @@ type spawn_refusal =
           fallback's [posix_spawnp] refusing the program ([EACCES], [E2BIG],
           [ENOEXEC], ...), pipe, fork or capture-file setup failing on
           either path, or the eio path's cwd open failing with an errno eio
-          does not map to [Eio.Fs.E] ([ENOTDIR], [ELOOP], [EMFILE], ...). *)
+          does not map to [Eio.Fs.E] ([ENOTDIR], [ELOOP], [EMFILE], ...).
+          On both paths the posix_spawn stub refuses an executable,
+          argument, environment entry or cwd that holds a NUL with
+          [EINVAL]. *)
   | Child_setup_failed of
       { executable : string
       ; detail : string

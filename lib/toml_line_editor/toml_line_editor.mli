@@ -62,12 +62,9 @@ val skip_value : opening:string -> string list -> string list
     returning the remaining lines starting at the next structural line. *)
 
 val key_path_of_line : string -> string list option
-(** Return the key path of a [key = value] line, if present, as the TOML
-    grammar reads it. A bare dotted key splits into its segments ([a.b] is
-    [["a"; "b"]]), while a quoted segment keeps its dots and [=] signs
-    (["a.b"] is [["a.b"]]), and escapes decode as the loader decodes them.
-    Comments, blanks, headers and lines with no key before an [=] are [None].
-    Only the key is read: the value may continue on later lines. *)
+(** Return the key path of a [key = value] line, if present. A bare dotted key
+    splits into its segments ([a.b] is [["a"; "b"]]), while a quoted segment
+    keeps its dots (["a.b"] is [["a.b"]]), so the two spellings never collide. *)
 
 val key_of_line : string -> string option
 (** Return the assignment key in a [key = value] line, if present, with the

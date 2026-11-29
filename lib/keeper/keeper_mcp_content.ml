@@ -175,6 +175,20 @@ let project_item = function
      | Some _, Some _ -> Error "embedded resource has both text and blob"
      | None, None -> Error "embedded resource has no body")
 
+(* MCP asks a server that returns structuredContent to return the same value
+   once more, serialized, in a text item, for clients that read only
+   [content] ("Structured Content",
+   https://modelcontextprotocol.io/specification/2025-11-25/server/tools). A
+   reader that was shown such an item has the value already. The comparison
+   is between parsed values, so spacing and the order of an object's keys do
+   not matter, and an integer never equals a float. A text that is not one
+   JSON value, or is another value, restates nothing. Neither does a text
+   nested too deeply to parse: [structured] was parsed. *)
+let restates_structured ~structured text =
+  match Yojson.Safe.from_string text with
+  | value -> Yojson.Safe.equal value structured
+  | exception (Yojson.Json_error _ | Stack_overflow) -> false
+
 let project (result : Mcp_client.tool_result) =
   let* items = match result.content with
     | `List items -> Ok items
@@ -200,6 +214,10 @@ let project (result : Mcp_client.tool_result) =
   let* texts, blocks = collect 0 [] [] items in
   let texts, blocks = match result.structured_content with
     | None -> texts, blocks
+    (* [texts] holds only what the assistant may read, so a copy addressed to
+       the user alone does not stand in for the value. *)
+    | Some structured when List.exists (restates_structured ~structured) texts ->
+      texts, blocks
     | Some structured ->
       let text = (if blocks = [] then "" else "structuredContent: ")
                  ^ Yojson.Safe.to_string structured in

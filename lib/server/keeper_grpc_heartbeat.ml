@@ -35,6 +35,7 @@ let handle_grpc_heartbeat_ack ~base_path ~agent_name (ack : Masc_grpc_types.Hear
 ;;
 
 let run_grpc_heartbeat_stream
+      ~sw
       ~stop
       ~close_ref
       ~clock
@@ -45,21 +46,43 @@ let run_grpc_heartbeat_stream
       send
       recv
   =
+  (* Server pushes may arrive between pings. Keep a dedicated reader so
+     unsolicited acknowledgements are handled immediately and cannot queue
+     behind the next ping's receive. *)
+  let reader_error : exn option Atomic.t = Atomic.make None in
+  let read_responses () =
+    try
+      while not (Atomic.get stop || Atomic.get close_ref) do
+        match recv () with
+        | Ok ack ->
+          handle_grpc_heartbeat_ack ~base_path:config.Workspace.base_path ~agent_name ack
+        | Error err ->
+          Otel_metric_store.inc_counter
+            Keeper_metrics.(to_string HeartbeatFailures)
+            ~labels:[ "keeper", agent_name; "site", "grpc_recv" ]
+            ();
+          Log.Keeper.warn "gRPC heartbeat recv: %s" err;
+          raise (Stream_recv_error err)
+      done
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | End_of_file as exn -> Atomic.set reader_error (Some exn)
+    | exn -> Atomic.set reader_error (Some exn)
+  in
+  Eio.Fiber.fork ~sw read_responses;
+  let raise_reader_error () =
+    match Atomic.get reader_error with
+    | None -> ()
+    | Some exn -> raise exn
+  in
   let rec tick () =
     if Atomic.get stop || Atomic.get close_ref
     then ()
     else (
+      raise_reader_error ();
       (try
          send (make_grpc_heartbeat_ping ~config ~agent_name ~session_id);
-         match recv () with
-         | Ok ack -> handle_grpc_heartbeat_ack ~base_path:config.Workspace.base_path ~agent_name ack
-         | Error err ->
-           Otel_metric_store.inc_counter
-             Keeper_metrics.(to_string HeartbeatFailures)
-             ~labels:[ "keeper", agent_name; "site", "grpc_recv" ]
-             ();
-           Log.Keeper.warn "gRPC heartbeat recv: %s" err;
-           raise (Stream_recv_error err)
+         raise_reader_error ()
        with
        | Eio.Cancel.Cancelled _ as e -> raise e
        | End_of_file -> raise End_of_file
@@ -81,6 +104,7 @@ let run_grpc_heartbeat_stream
              ~interrupt_when:(fun () -> Atomic.get close_ref)
              (fun () -> interval_sec)
            : Keeper_keepalive_signal.sleep_outcome);
+        raise_reader_error ();
         tick ()))
   in
   tick ()
@@ -176,6 +200,7 @@ let run_grpc_heartbeat_fiber
                            | exn -> Error exn)))
                   (fun () ->
                     run_grpc_heartbeat_stream
+                      ~sw:attempt_sw
                       ~stop
                       ~close_ref
                       ~clock

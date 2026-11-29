@@ -89,7 +89,7 @@ ZIP 의 목차는 파일 끝에 있으므로, TUI 는 최대 크기 안에서 �
 | HWP | CFB | `FileHeader` stream 이 `HWP Document File` 로 시작 |
 
 - ZIP 안에서 위 기준이 정확히 하나만 맞아야 한다. 하나도 없거나 둘 이상이면 `Unsupported_or_unknown_format` 이다.
-  `mimetype` 과 `[Content_Types].xml` 이 함께 있거나 main part 가 둘이면 여기에 걸린다.
+  `mimetype`이 HWPX를 선언하면서 `_rels/.rels`에 `officeDocument` 관계가 있으면 충돌로 거절한다. OOXML에서는 패키지 내부를 가리키는 main part 후보가 둘 이상이면 거절한다.
 - 공개 HWPX 표본 521개 중 61개는 `mimetype` 이 첫 항목이 아니거나 압축되어 있었다. 그래서 HWPX 는 위치와 압축을 보지 않는다.
 - 매크로가 든 OOXML(`…macroEnabled.main+xml`)은 닫힌 집합 밖이라 `Unsupported_or_unknown_format` 이다.
 - XML 은 `xmlm`(ISC, 순수 OCaml)으로 한 번에 읽는다. 부분 문자열로 찾지 않는다.
@@ -104,7 +104,7 @@ ZIP 의 목차는 파일 끝에 있으므로, TUI 는 최대 크기 안에서 �
   한 업로드가 읽는 XML 은 `_rels/.rels` 와 256 KiB part 하나, 합쳐 320 KiB 를 넘지 않는다.
   재 본 모양 가운데 가장 비싼 것(속성 3만 개짜리 시작 태그, 3만 7천 겹 중첩)도 256 KiB 에 CPU 0.03초였다(`Sys.time`, M3 Max).
   central directory 의 항목 수가 서로 다른 이름 수보다 많으면, 곧 같은 이름이 두 번 적혀 있으면 깨진 컨테이너다. 읽는 쪽마다 다른 사본을 고를 수 있어서다.
-  main part 는 패키지 안을 가리키는 `officeDocument` 관계로 고른다. `TargetMode="External"` 관계는 세지 않는다.
+  main part를 고를 때는 패키지 내부를 가리키는 `officeDocument` 관계만 센다. HWPX와의 충돌 판정에서는 `TargetMode="External"`인 `officeDocument` 관계도 센다.
   Target 은 패키지 루트에서 RFC 3986 §5.2.4 대로 `.`·`..` 를 지운 이름이다.
   OPC 이름(`_rels/.rels`·`[Content_Types].xml`·주 part)은 대소문자를 가리지 않고 찾는다. 대소문자만 다른 항목이 둘이면 깨진 컨테이너다. HWPX 의 두 항목은 이름이 정확히 같아야 한다.
   zipc 0.2.0 의 inflate 는 깨진 Deflate 에서 `Invalid_argument` 를 던진다(dbuenzli/zipc#13, 고침 dbuenzli/zipc#14). 판별은 그 호출에서만 이 예외를 깨진 항목으로 바꾼다. decompress 1.6.1 도 같은 종류의 예외를 던져서 inflate 를 바꾸지 않았다.
@@ -347,7 +347,7 @@ L5 의 reader 가 생기기 전까지 여덟 형식은 `no_matching_reader` 로 
 
 - 여덟 형식은 입력 modality 를 요구하지 않는다. 그래서 이 문서 때문에 턴을 다른 runtime 으로 옮기지 않는다.
 - Keeper 의 두 입구(`project_input_for_attempt`, `prepare_request_media`)는 이 문서가 있으면 runtime 과 상관없이 투영한다. goal·history·checkpoint 와 도구 결과 안이 모두 대상이다.
-- provider 호출 직전의 capability 검사는 아직 읽지 않은 이 문서 블록을 거절한다. 투영을 거치지 않은 호출도 provider 400 대신 그 자리에서 끝난다.
+- 실행을 시작할 때 입력 블록과 모델 입력 투영 결과를 capability 검사한다. 아직 읽지 않은 문서 블록은 이 검사에서 거절한다.
 
 ### 3.6 클라이언트
 

@@ -92,17 +92,14 @@ val encode_json_pretty : Yojson.Safe.t -> encoded_json
     Yojson's Unicode scalar widths and default line breaks; ASCII prefixes do
     not need UTF-8 decoding. Each encoding owns its formatter. *)
 
-val encode_json_compact : Yojson.Safe.t -> (encoded_json, string) result
-(** Compact encoding. [Error] when the document holds a float compact JSON has
-    no spelling for (NaN, an infinity); the pretty writer behind
-    {!write_json_result} spells those, this one refuses them. *)
-
 val encode_json_compact_with_value :
   Yojson.Safe.t -> (encoded_json * Yojson.Safe.t, string) result
 (** Compact bytes and the UTF-8 repaired value supplied to the same writer.
     A caller that decodes the value for a written-state cache need not sanitize
-    it again. Encoding and errors are the same as {!encode_json_compact}; this
-    does not write, read back or validate the caller's domain value. *)
+    it again. [Error] when the document holds a float compact JSON has no
+    spelling for (NaN, an infinity); the pretty writer behind
+    {!write_json_result} spells those, this one refuses them. This does not
+    write, read back or validate the caller's domain value. *)
 
 (** {!write_json_result} for a document already encoded: the same backend
     routing and local mirror. *)

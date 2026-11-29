@@ -949,28 +949,6 @@ let step_all_turns db operation stmt =
   loop []
 ;;
 
-let latest_turn ~keepers_dir ~keeper_id =
-  with_db ~create:false ~keepers_dir ~keeper_id (fun db ->
-    with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
-      let* ready = table_exists db "canonical_turns" in
-      if not ready
-      then Ok None
-      else
-        with_stmt
-          db
-          "select_latest_turn"
-          ("SELECT " ^ select_columns ^ " FROM canonical_turns ORDER BY seq DESC LIMIT 1")
-          (fun stmt ->
-             let rc = Sqlite3.step stmt in
-             if rc = Sqlite3.Rc.ROW
-             then (
-               let* turn = decode_row stmt in
-               Ok (Some turn))
-             else if rc = Sqlite3.Rc.DONE
-             then Ok None
-             else Error (sqlite_err db "select_latest_turn" rc))))
-;;
-
 let list_turns ~keepers_dir ~keeper_id =
   let* res =
     with_db ~create:false ~keepers_dir ~keeper_id (fun db ->
@@ -986,60 +964,6 @@ let list_turns ~keepers_dir ~keeper_id =
             (fun stmt ->
                let* rows = step_all_turns db "list_turns" stmt in
                Ok (Some rows))))
-  in
-  Ok (Option.value ~default:[] res)
-;;
-
-let load_turns_after ~keepers_dir ~keeper_id ~after_turn_id =
-  let* res =
-    with_db ~create:false ~keepers_dir ~keeper_id (fun db ->
-      with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
-        let* ready = table_exists db "canonical_turns" in
-        if not ready
-        then Ok (Some [])
-        else
-          let* cutoff_seq =
-            with_stmt
-              db
-              "find_cutoff_seq"
-              "SELECT seq FROM canonical_turns WHERE turn_id = ?1 LIMIT 1"
-              (fun stmt ->
-                 let* () =
-                   bind_values
-                     db
-                     "bind_after_turn_id"
-                     stmt
-                     [ Sqlite3.Data.TEXT (Turn_id.to_string after_turn_id) ]
-                 in
-                 let rc = Sqlite3.step stmt in
-                 if rc = Sqlite3.Rc.ROW
-                 then (
-                   let* seq = decode_int64_column ~context:"canonical_turns.seq" stmt 0 in
-                   Ok (Some seq))
-                 else if rc = Sqlite3.Rc.DONE
-                 then Ok None
-                 else Error (sqlite_err db "find_cutoff_seq" rc))
-          in
-          match cutoff_seq with
-          | None ->
-            with_stmt
-              db
-              "list_all_turns_after_missing_anchor"
-              ("SELECT " ^ select_columns ^ " FROM canonical_turns ORDER BY seq ASC")
-              (fun stmt ->
-                 let* rows = step_all_turns db "list_all_turns_after_missing_anchor" stmt in
-                 Ok (Some rows))
-          | Some seq ->
-            with_stmt
-              db
-              "load_turns_after_seq"
-              ("SELECT "
-               ^ select_columns
-               ^ " FROM canonical_turns WHERE seq > ?1 ORDER BY seq ASC")
-              (fun stmt ->
-                 let* () = bind_values db "bind_cutoff_seq" stmt [ Sqlite3.Data.INT seq ] in
-                 let* rows = step_all_turns db "load_turns_after_seq" stmt in
-                 Ok (Some rows))))
   in
   Ok (Option.value ~default:[] res)
 ;;

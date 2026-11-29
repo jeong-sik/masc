@@ -140,13 +140,6 @@ val commit_turn
   -> unit
   -> (canonical_turn, store_error) result
 
-(** Return the latest committed canonical turn for [keeper_id], or [Ok None]
-    when no turns have been committed yet. *)
-val latest_turn
-  :  keepers_dir:string
-  -> keeper_id:string
-  -> (canonical_turn option, store_error) result
-
 (** List all canonical turns for [keeper_id] in monotonic commit sequence order. *)
 val list_turns
   :  keepers_dir:string
@@ -173,16 +166,6 @@ val inspect_stats
   :  keepers_dir:string
   -> keeper_id:string
   -> (stats, store_error) result
-
-(** Load canonical turns strictly after [after_turn_id] in commit sequence
-    order. If [after_turn_id] is not present in the canonical store (for
-    example, when an anchor covers turns recorded before canonical persistence),
-    returns all canonical turns in sequence order so no recent turn is lost. *)
-val load_turns_after
-  :  keepers_dir:string
-  -> keeper_id:string
-  -> after_turn_id:Turn_id.t
-  -> (canonical_turn list, store_error) result
 
 (** Metadata key stamped on messages projected by {!messages_of_canonical_turn}
     ({!Keeper_turn_ref_metadata.canonical_key}), so deduplication and

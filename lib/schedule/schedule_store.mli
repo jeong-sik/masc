@@ -464,8 +464,6 @@ type notes_read_error =
   | Corrupt_notes_log of string
   | Corrupt_notes_ledger of read_error
 
-val notes_read_error_to_string : notes_read_error -> string
-
 val read_notes_for_schedule_result :
   Workspace_utils.config ->
   schedule_id:string ->

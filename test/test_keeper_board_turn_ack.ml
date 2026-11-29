@@ -455,28 +455,23 @@ data: [DONE]
   let presence () = Otel_metric_store.metric_value_or_zero
     Keeper_metrics.(to_string HeartbeatSuccesses) ~labels:[ "keeper", keeper_name ] () in
   let stop = Atomic.make false in
+  let cadence_sleeping = Atomic.make false in
   let loop_done, signal_loop_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
     Keeper_heartbeat_loop.run_heartbeat_loop ~proactive_warmup_sec:0 ~registry_entry ctx kept.meta stop
-      ~wakeup:(Atomic.make false) ~cadence_sleeping:(Atomic.make false);
+      ~wakeup:(Atomic.make false) ~cadence_sleeping;
     Eio.Promise.resolve signal_loop_done ());
-  (* The Owner keeps one request; a probe is answered busy once it holds
-     the loop's. A probe kept first is withdrawn by its short timeout, and
-     the pause before each probe leaves the loop room to ask: a probe that
-     never paused would hold the place and send every loop request away. *)
-  let rec await_loop_request attempts =
-    Eio.Time.sleep env#clock 1.0;
-    match Eio.Time.with_timeout env#clock 0.2 (fun () ->
-      Ok (Keeper_owner_registry.run_autonomous_turn ~base_path ~keeper_name
-        (fun () -> failwith "the probe request ran"))) with
-    | Ok (Ok (`Busy _)) -> ()
-    | Error `Timeout when attempts > 0 -> await_loop_request (attempts - 1)
-    | Error `Timeout -> failwith "the loop's request never reached the Owner"
-    | Ok (Ok (`Ran _ | `Interrupted)) -> failwith "the probe request was not answered busy"
-    | Ok (Error error) -> failwith (Keeper_owner_registry.command_error_to_string error) in
-  await_loop_request 10;
+  (* The loop's first cycle asks for its turn at once. A loop whose request
+     the Owner keeps never reaches its sleep; one sent away busy would sleep
+     and raise [cadence_sleeping]. *)
+  Eio.Time.sleep env#clock 1.0;
   let presence_while_waiting = presence () in
-  Eio.Time.sleep env#clock 3.5;
+  let slept = ref false in
+  for _ = 1 to 70 do
+    if Atomic.get cadence_sleeping then slept := true;
+    Eio.Time.sleep env#clock 0.05
+  done;
+  require (not !slept) "the loop slept instead of waiting for its turn";
   require (presence () -. presence_while_waiting >= 2.0)
     "the chores clock stopped while the loop's request waited";
   require (Exact_output_fixture.post_count server = 2) "the loop's request ran before the chat turn ended";
@@ -487,7 +482,8 @@ data: [DONE]
     ["post_id", `String post_id; "keeper", `String keeper_name
     ; "model_response", `String "synthetic loopback protocol"
     ; "completed_ack", `Bool true
-    ; "next_tick_duplicate", `Bool false; "http_requests", `Int 1] in
+    ; "next_tick_duplicate", `Bool false
+    ; "http_requests", `Int (Exact_output_fixture.post_count server)] in
   json (Filename.concat base_path "probe-result.json") summary;
   print_endline (Yojson.Safe.to_string summary)
 

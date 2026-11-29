@@ -8260,7 +8260,7 @@ let () =
         (test_direct_gate_current_history_resume ~native:true ~native_blocks:true Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "official-client Gate resumes original native session and exact replay" `Quick
         (test_direct_gate_current_history_resume ~native:true Keeper_approval_queue_rules_types.Decision.Approve);
-      test_case "approval wake resolves the Gate in the heartbeat cycle it starts" `Quick
+      test_case "a heartbeat cycle resolves an approved Gate before its turn" `Quick
         (test_direct_gate_current_history_resume ~through_cycle:true ~native:true Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "official-client Gate preserves authoritative denial" `Quick
         (test_direct_gate_current_history_resume ~native:true (Keeper_approval_queue_rules_types.Decision.Reject "declined by authority"));

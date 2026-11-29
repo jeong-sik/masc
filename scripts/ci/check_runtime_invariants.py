@@ -43,7 +43,8 @@ anywhere in a function body excuses every blocking call in that body,
 even under a conditional branch; a ``try`` whose span contains a
 ``match`` is skipped for Pattern B, and a try nested inside a match arm
 can misattribute that match's value arms to the try span (see
-``check_ocaml_cancelled_swallow``); and ``cancel-guard-ok`` is honored
+``check_ocaml_cancelled_swallow``); any ``raise`` in an arm body excuses
+that arm, even one unrelated to the caught exception; and ``cancel-guard-ok`` is honored
 as an allow marker for every rule, not only EIO-003. Review remains
 required; the goal is to make the known recurrence classes impossible
 to reintroduce silently.

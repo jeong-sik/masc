@@ -135,6 +135,32 @@ function isCurrentLaneSource(source: LaneConfigSource): boolean {
   return !source.signal.aborted && isEpochCurrent(source.epoch)
 }
 
+interface ProbePartitionRow extends RuntimeProbeProviderRow {
+  readonly scopeBand: 'active_lane' | 'outside_lane'
+}
+
+export function partitionProbeRows(
+  resolved: RuntimeResolvedPayload | null,
+  probe: RuntimeProbePayload | null,
+): { readonly active: readonly ProbePartitionRow[]; readonly outside: readonly ProbePartitionRow[]; readonly all: readonly ProbePartitionRow[] } {
+  const activeRuntimeIds = new Set<string>()
+  if (resolved) {
+    if (resolved.default_runtime) activeRuntimeIds.add(resolved.default_runtime.id)
+    for (const lane of resolved.lanes ?? []) {
+      for (const id of lane.runtime_ids ?? []) activeRuntimeIds.add(id)
+    }
+  }
+  const active: ProbePartitionRow[] = []
+  const outside: ProbePartitionRow[] = []
+  for (const row of probe?.probe?.providers ?? []) {
+    const band = activeRuntimeIds.has(row.runtime_id) ? 'active_lane' : 'outside_lane'
+    const tagged: ProbePartitionRow = { ...row, scopeBand: band }
+    if (band === 'active_lane') active.push(tagged)
+    else outside.push(tagged)
+  }
+  return { active, outside, all: [...active, ...outside] }
+}
+
 export interface RoutingTargetCandidate {
   readonly id: string
   readonly kind: 'runtime' | 'lane'
@@ -166,32 +192,6 @@ export function routingTargetCandidates(
   for (const rt of runtimes ?? []) if (rt.id) add(rt.id, 'runtime')
   for (const id of probeRuntimeIds) if (id) add(id, 'runtime')
   return candidates
-}
-
-interface ProbePartitionRow extends RuntimeProbeProviderRow {
-  readonly scopeBand: 'active_lane' | 'outside_lane'
-}
-
-export function partitionProbeRows(
-  resolved: RuntimeResolvedPayload | null,
-  probe: RuntimeProbePayload | null,
-): { readonly active: readonly ProbePartitionRow[]; readonly outside: readonly ProbePartitionRow[]; readonly all: readonly ProbePartitionRow[] } {
-  const activeRuntimeIds = new Set<string>()
-  if (resolved) {
-    if (resolved.default_runtime) activeRuntimeIds.add(resolved.default_runtime.id)
-    for (const lane of resolved.lanes ?? []) {
-      for (const id of lane.runtime_ids ?? []) activeRuntimeIds.add(id)
-    }
-  }
-  const active: ProbePartitionRow[] = []
-  const outside: ProbePartitionRow[] = []
-  for (const row of probe?.probe?.providers ?? []) {
-    const band = activeRuntimeIds.has(row.runtime_id) ? 'active_lane' : 'outside_lane'
-    const tagged: ProbePartitionRow = { ...row, scopeBand: band }
-    if (band === 'active_lane') active.push(tagged)
-    else outside.push(tagged)
-  }
-  return { active, outside, all: [...active, ...outside] }
 }
 
 function resolveInitialMode(entityTab?: string): LanesMode {

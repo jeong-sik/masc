@@ -329,11 +329,10 @@ let of_fields fields =
           (browser_observation_of_fields fields))
   | Some _ | None -> Error (event_type ^ " carries no dataset name")
 
-let announce_with_fields ~base_path fields dataset =
+let announce_with_fields sse_target fields dataset =
   let name = dataset_name dataset in
   match
-    let authority = Sse.runtime_authority_exn ~base_path in
-    Sse.broadcast_to (Sse.Runtime_observers authority)
+    Sse.broadcast_to (sse_target ())
       (`Assoc
         ([ "type", `String event_type; "dataset", `String name ]
          @ keeper_field dataset @ fields
@@ -348,14 +347,17 @@ let announce_with_fields ~base_path fields dataset =
     Log.Keeper.warn "workspace_dataset_event: %s %s failed: %s" event_type name
       (Printexc.to_string exn)
 
-let announce ~base_path dataset = announce_with_fields ~base_path [] dataset
+let announce ~base_path dataset =
+  announce_with_fields
+    (fun () -> Sse.Runtime_observers (Sse.runtime_authority_exn ~base_path)) [] dataset
 
-let announce_dashboard_observation ~base_path ~scope topic =
-  announce ~base_path
-    (Dashboard_observation { topic; scope })
+let every_observer () = Sse.Observers
 
-let announce_lane_addon ~base_path ~instance_id ~visibility =
-  announce_with_fields ~base_path [ "visibility", visibility ]
+let announce_dashboard_observation ~scope topic =
+  announce_with_fields every_observer [] (Dashboard_observation { topic; scope })
+
+let announce_lane_addon ~instance_id ~visibility =
+  announce_with_fields every_observer [ "visibility", visibility ]
     (Lane_addons { instance_id })
 
 let install_store_observers () =

@@ -358,7 +358,7 @@ let test_source_to_change_worker_without_output_feedback () =
           ~on_result:(fun count ->
             Sse.broadcast_to_sse_runtime_observers authority
               (`Assoc ["type", `String "operator_snapshot"]);
-            Dataset.announce_dashboard_observation ~base_path:root
+            Dataset.announce_dashboard_observation
               ~scope:`Workspace `Health;
             Eio.Stream.add read count);
         Eio.Promise.await never))

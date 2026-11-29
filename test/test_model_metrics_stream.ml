@@ -106,7 +106,7 @@ let test_subscribe_read_and_retirement () = with_workspace (fun config ->
     let kept, initial = read config ~now Kept.empty in
     append config (row ~id:"after-first-read" ~at:now);
     Masc.Workspace_dataset_event.announce_dashboard_observation
-      ~base_path:config.base_path ~scope:`Workspace `Model_metrics;
+      ~scope:`Workspace `Model_metrics;
     Alcotest.(check int) "initial read was actually empty" 0 (count initial);
     Alcotest.(check bool) "commit after the initial read retains trailing debt" true !owed;
     let _, latest = read config ~now kept in
@@ -114,7 +114,7 @@ let test_subscribe_read_and_retirement () = with_workspace (fun config ->
     owed := false;
     Masc.Sse.unsubscribe_external id;
     Masc.Workspace_dataset_event.announce_dashboard_observation
-      ~base_path:config.base_path ~scope:`Workspace `Model_metrics;
+      ~scope:`Workspace `Model_metrics;
     Alcotest.(check bool) "retired query receives no work" false !owed))
 
 let test_cached_snapshot_reuses_kept_and_caps_windows () = with_workspace (fun config ->

@@ -167,7 +167,7 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
         ~observer_instance_id:(Server_observer_scope.instance_id scope)
         (fun input -> List.iter signal (components_of_input input));
       let announce topic = if is_current () then
-        Workspace_dataset_event.announce_dashboard_observation ~base_path ~scope:`Workspace topic in
+        Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace topic in
       (* Shell reacts quickly to agent/runtime presence changes; Tools and
          Telemetry receive per-tool-call / per-trajectory invalidations and
          coalesce bursts over a wider spacing so high-frequency tool activity

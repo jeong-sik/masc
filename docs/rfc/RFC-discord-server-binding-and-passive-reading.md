@@ -101,13 +101,19 @@ binding's stance changes. At the append boundary use
 `Keeper_chat_store.Passive_context` as the mention policy, so even literal
 `@names` and explicit mention hints produce an empty persisted mention list.
 Record external-attention evidence without calling
-`Server_connector_attention_delivery.deliver`. The record creates no queue entry and no pending mention. A standalone Keeper cycle may read the rows
-through `keeper_surface_read` under the same binding checks.
+`Server_connector_attention_delivery.deliver`. The record creates no queue entry and no pending mention. Filter out
+`Passive_context` rows before applying the limit to the owner-direct recent
+conversation preview. A standalone Keeper cycle may explicitly read those
+rows through `keeper_surface_read` under the same binding checks.
 
 **Read interval and budget.** Select only rows from the exact Discord
-conversation and Keeper resolved for the trigger. Read in durable transcript
-order strictly after that conversation's last consumed position and before the
-trigger's accepted chat row. Parent channels and sibling threads stay separate.
+conversation and Keeper resolved for the trigger. At ingress acceptance,
+record the conversation's durable passive-row upper bound on the submitted
+operation. Capture it in the same ingress ordering that persists passive
+rows. Read in durable transcript order after that conversation's last consumed
+position and through the recorded upper bound. Rows recorded after acceptance
+are ineligible for this trigger, even if its user row is written when execution
+starts. Parent channels and sibling threads stay separate.
 On the first trigger, start at the beginning of the eligible passive rows.
 Reuse the transcript preview limits already applied by
 `Keeper_world_observation_message_scope` (`default_recent_direct_limit`, eight
@@ -210,8 +216,12 @@ Each layer stays within the constitution's work unit.
    reject it after the binding moves.
 4. Triggered-turn context. Check that a channel and a thread each include
    their own earlier passive rows as quoted context, without parent or sibling
-   rows. Check that a second trigger includes only new rows, that a failed
-   first turn leaves its rows eligible, and that caps are visible as omissions
+   rows. Check that the owner-direct recent conversation preview excludes passive
+   rows. Queue two triggers with passive messages arriving before and between
+   their acceptance points. Check that the first trigger reads and consumes
+   only rows through its own upper bound and the second gets the remaining
+   eligible rows. Check that a failed first turn leaves its rows eligible and
+   that caps are visible as omissions
    and truncation while source order is preserved. Enable the passive default
    only when this layer lands with the others.
 

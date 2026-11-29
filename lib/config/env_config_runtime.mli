@@ -97,6 +97,7 @@ module Transport : sig
 
   val grpc_port : int
   val grpc_enabled : unit -> bool
+  val grpc_uds_enabled : unit -> bool
   val grpc_target_opt : unit -> string option
   val ws_enabled : unit -> bool
 

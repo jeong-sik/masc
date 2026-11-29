@@ -659,36 +659,41 @@ let start
     Log.Server.info "gRPC transport disabled (set MASC_GRPC_ENABLED=1 to enable)")
   else (
     let port = configured_port () in
-    (try
-      (* Shared by both listeners; creation failures keep the previous
-         fiber-body semantics (Failed state, no raise). *)
-      let server = create_server ~port ~workspace_config ~tool_dispatcher in
-      (* Optional second listener: the workspace unix-domain socket for
-         separate-process workers. Shares the handler and the TCP server's
-         auth identity; disabled until a client can dial it. *)
-      (if Env_config.Transport.grpc_uds_enabled ()
-       then
-         Eio.Fiber.fork ~sw (fun () ->
-           match
-             Grpc_uds.serve
-               ~authorize_request:
-                 (authorize_grpc_request ~base_path:workspace_config.base_path)
-               ~env
-               ~base_path:workspace_config.base_path
-               server
-           with
-           | Ok () -> ()
-           | Error failure ->
-               Log.Server.error "gRPC workspace transport unavailable on unix socket: %s"
-                 (Printexc.to_string failure.cause)));
-    with
-    | Eio.Cancel.Cancelled _ as exn ->
-        Transport_metrics.set_grpc_listener_state Stopped;
-        raise exn
-    | exn ->
-        Transport_metrics.set_grpc_listener_state (Failed Initialization_failed);
-        Log.Server.error "gRPC server initialization failed: %s" (Printexc.to_string exn));
-    Eio.Fiber.fork ~sw (fun () ->
+    (* Shared by both listeners; creation failures keep the previous
+       fiber-body semantics (Failed state, no fork). *)
+    let server =
+      try Some (create_server ~port ~workspace_config ~tool_dispatcher)
+      with
+      | Eio.Cancel.Cancelled _ as exn ->
+          Transport_metrics.set_grpc_listener_state Stopped;
+          raise exn
+      | exn ->
+          Transport_metrics.set_grpc_listener_state (Failed Initialization_failed);
+          Log.Server.error "gRPC server initialization failed: %s" (Printexc.to_string exn);
+          None
+    in
+    (match server with
+    | None -> ()
+    | Some server ->
+        (* Optional second listener: the workspace unix-domain socket for
+           separate-process workers. Shares the handler and the TCP
+           server's auth identity; disabled until a client can dial it. *)
+        (if Env_config.Transport.grpc_uds_enabled ()
+         then
+           Eio.Fiber.fork ~sw (fun () ->
+             match
+               Grpc_uds.serve
+                 ~authorize_request:
+                   (authorize_grpc_request ~base_path:workspace_config.base_path)
+                 ~env
+                 ~base_path:workspace_config.base_path
+                 server
+             with
+             | Ok () -> ()
+             | Error failure ->
+                 Log.Server.error "gRPC workspace transport unavailable on unix socket: %s"
+                   (Printexc.to_string failure.cause)));
+        Eio.Fiber.fork ~sw (fun () ->
       try
         Transport_metrics.set_grpc_listener_state Binding;
         Log.Server.info

@@ -36,11 +36,9 @@ let clear_stale ~path =
 let bind ~sw ~net ~path =
   ensure_parent ~path;
   clear_stale ~path;
-  (* Eio does not unlink the socket file; do it when the scope ends so a
-     later server does not inherit a stale path. *)
-  let socket = Eio.Net.listen net ~sw ~backlog:128 (`Unix_domain path) in
+  (* Eio removes the unix socket file when the socket closes. *)
+  let socket = Eio.Net.listen net ~sw ~backlog:128 (`Unix path) in
   Unix.chmod path 0o600;
-  Eio.Switch.on_release sw (fun () -> Sys.remove path);
   socket
 
 let serve ?authorize_request ~env ~base_path server =

@@ -14,6 +14,16 @@
 val path : base_path:string -> string
 (** [<base-path>/.masc/grpc.sock]. *)
 
+val bind :
+  sw:Eio.Switch.t ->
+  net:Eio.Net.ty Eio.Resource.t ->
+  path:string ->
+  [> `Unix] Eio.Net.listening_socket_ty Eio.Resource.t
+(** Ensure the socket's parent directory (0700), remove a stale file at
+    [path] (raising [EADDRINUSE] when the socket is live), bind the
+    unix-domain listener, and set the socket file to 0600. (Eio removes
+    the socket file when the switch closes.) *)
+
 val serve :
   ?authorize_request:
     (H2.Request.t ->

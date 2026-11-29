@@ -17,9 +17,10 @@ Current results are paged: when truncated=true, pass next_cursor as cursor \
 with the same query and source=current to read the rest. A changed current \
 corpus or query rejects the cursor; restart without it. Historical scopes \
 do not accept cursors. Fact results name their store and \
-original basis; current facts include exact memory_id, category and origin \
-(authored is yours to supersede). Current facts carry first_seen and \
-ordinary ones last_seen (latest re-observation), in UTC ISO 8601. \
+original basis. Ordinary current facts include exact memory_id, category, \
+origin and last_seen (latest re-observation). Use that ID to supersede an \
+ordinary current claim regardless of its origin. Source-bound facts carry \
+their file identity. Current facts carry first_seen in UTC ISO 8601. \
 Use a memory_id as a derived \
 conclusion's premise_id only for store='current_memory_snapshot'. \
 source='absorbed' finds facts that left for another fact (how: merged, revised \

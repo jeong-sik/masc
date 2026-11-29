@@ -1803,20 +1803,19 @@ let test_grpc_mux_hub_routes_by_type () =
     (event_types_for_kind Sse_hub.Stream_spec.Model_metrics = []
      && event_types_for_kind Sse_hub.Stream_spec.Tool_metrics_series = []
      && event_types_for_kind (Sse_hub.Stream_spec.Logs { since_seq = None }) = []);
-  Alcotest.(check (list string))
-    "keeper heartbeat feeds observer and fleet"
-    [ Sse_hub.Stream_spec.Observer; Sse_hub.Stream_spec.Fleet ]
-    (kinds_for_type "keeper_heartbeat");
-  Alcotest.(check (list string)) "unmapped type routes nowhere" []
-    (kinds_for_type "model_row");
+  Alcotest.(check bool) "keeper heartbeat feeds observer and fleet" true
+    (kinds_for_type "keeper_heartbeat"
+     = [ Sse_hub.Stream_spec.Observer; Sse_hub.Stream_spec.Fleet ]);
+  Alcotest.(check bool) "unmapped type routes nowhere" true
+    (kinds_for_type "model_row" = []);
   let kinds_only text =
     match classify_event_text text with
     | Some (kinds, _) -> kinds
     | None -> Alcotest.fail "expected a payload"
   in
-  Alcotest.(check (list string)) " SSE text routes by the data type"
-    [ Sse_hub.Stream_spec.Observer; Sse_hub.Stream_spec.Fleet ]
-    (kinds_only "data: {\"type\":\"keeper_heartbeat\"}\n\n");
+  Alcotest.(check bool) "SSE text routes by the data type" true
+    (kinds_only "data: {\"type\":\"keeper_heartbeat\"}\n\n"
+     = [ Sse_hub.Stream_spec.Observer; Sse_hub.Stream_spec.Fleet ]);
   Alcotest.(check bool) "non-JSON data is unparseable"
     true
     (parse_event_text "data: {not json}\n\n" = None);

@@ -73,7 +73,7 @@ let event_types_for_desired (desired : Spec.t list) : string list =
   let seen = Hashtbl.create 64 in
   let out = ref [] in
   List.iter
-    (fun spec ->
+    (fun (spec : Spec.t) ->
        List.iter
          (fun t ->
             if not (Hashtbl.mem seen t) then (

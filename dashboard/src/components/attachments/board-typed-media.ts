@@ -199,6 +199,8 @@ function BoardTypedMediaCard({
         // The bytes are already in memory, so the waveform adds no request.
         // The Blob made its own copy, so decoding may detach `buffer`.
         if (source.kind === 'artifact' && source.bytes <= WAVEFORM_MAX_FILE_BYTES) {
+          // `decodeAudioData` is not cancellable: aborting the load only
+          // drops the draw below, the decode itself still runs to completion.
           void decodeWaveformPeaks(buffer).then((peaks) => {
             if (!controller.signal.aborted && peaks) setWave({ peaks })
           })

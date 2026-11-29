@@ -35,6 +35,7 @@ let handle_grpc_heartbeat_ack ~base_path ~agent_name (ack : Masc_grpc_types.Hear
 ;;
 
 let run_grpc_heartbeat_stream
+      ~sw
       ~stop
       ~close_ref
       ~clock
@@ -70,7 +71,7 @@ let run_grpc_heartbeat_stream
     | End_of_file as exn -> Atomic.set reader_error (Some exn)
     | exn -> Atomic.set reader_error (Some exn)
   in
-  Eio.Fiber.fork read_responses;
+  Eio.Fiber.fork ~sw read_responses;
   let raise_reader_error () =
     match Atomic.get reader_error with
     | None -> ()
@@ -201,6 +202,7 @@ let run_grpc_heartbeat_fiber
                            | exn -> Error exn)))
                   (fun () ->
                     run_grpc_heartbeat_stream
+                      ~sw:attempt_sw
                       ~stop
                       ~close_ref
                       ~clock

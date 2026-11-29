@@ -67,7 +67,7 @@ let event_types_for_kind (kind : kind) : string list =
   match kind with
   | Spec.Observer -> observer_types
   | Spec.Fleet -> fleet_types
-  | Spec.Model_metrics | Spec.Tool_metrics_series | Spec.Logs -> []
+  | Spec.Model_metrics | Spec.Tool_metrics_series | Spec.Logs _ -> []
 
 let event_types_for_desired (desired : Spec.t list) : string list =
   let seen = Hashtbl.create 64 in

@@ -1792,7 +1792,7 @@ let test_sse_hub_and_http_client () =
 
 (* 10b. Grpc_mux_hub: kind/type mapping, SSE-text parsing, per-kind routing *)
 let test_grpc_mux_hub_routes_by_type () =
-  open Grpc_mux_hub in
+  let open Grpc_mux_hub in
   Alcotest.(check bool)
     "observer carries agent telemetry"
     true
@@ -1802,7 +1802,7 @@ let test_grpc_mux_hub_routes_by_type () =
     true
     (event_types_for_kind Sse_hub.Stream_spec.Model_metrics = []
      && event_types_for_kind Sse_hub.Stream_spec.Tool_metrics_series = []
-     && event_types_for_kind Sse_hub.Stream_spec.Logs = []);
+     && event_types_for_kind (Sse_hub.Stream_spec.Logs { since_seq = None }) = []);
   Alcotest.(check (list string))
     "keeper heartbeat feeds observer and fleet"
     [ Sse_hub.Stream_spec.Observer; Sse_hub.Stream_spec.Fleet ]

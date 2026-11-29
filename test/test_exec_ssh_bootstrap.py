@@ -182,6 +182,7 @@ exit 1
         self.assertEqual(len(setup), 1)
         self.assertIn("HOME=" + shlex.quote(str(keeper_root)), setup[0])
         self.assertIn("GH_CONFIG_DIR=" + shlex.quote(str(keeper_root / ".config/gh")), setup[0])
+        self.assertIn("GIT_CONFIG_GLOBAL=" + shlex.quote(str(keeper_root / ".gitconfig")), setup[0])
         self.assertEqual(account_gitconfig.read_text(),
                          "[user]\n\tname = account\n\temail = account@example.invalid\n")
 

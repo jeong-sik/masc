@@ -16,7 +16,12 @@
 
    Each command is one line for the endpoint's shell, as Bootstrap sends it
    over ssh. That session runs with the account's HOME; [keeper_root] is the
-   HOME each command writes under. *)
+   HOME each command writes under. The file written is named as well: a
+   session whose profile exports GIT_CONFIG_GLOBAL names another file for
+   every "global" write of git, and gh's too, while the Keeper's git, which
+   gets no such variable, reads the file under its root. Measured on
+   2026-11-29: with the variable set the lines ended well and left the root
+   without the helper. *)
 
 let hostname = "github.com"
 
@@ -27,14 +32,19 @@ let setup_git_command ~keeper_root ~gh_dir =
   String.concat " "
     [ "env"
     ; "HOME=" ^ quote keeper_root
+    ; "GIT_CONFIG_GLOBAL=" ^ quote (Filename.concat keeper_root ".gitconfig")
     ; "GH_CONFIG_DIR=" ^ quote gh_dir
     ; "gh auth setup-git --hostname " ^ hostname ]
 ;;
 
+(* The account's email is read the way the account's own git reads it, with
+   the session's environment. It is written into the file the Keeper's git
+   reads. *)
 let copy_email_command ~keeper_root =
   String.concat " "
     [ "email=\"$(git config --global --get user.email 2>/dev/null || true)\";"
     ; "test -z \"$email\" || env HOME=" ^ quote keeper_root
+    ; "GIT_CONFIG_GLOBAL=" ^ quote (Filename.concat keeper_root ".gitconfig")
     ; "git config --global user.email \"$email\"" ]
 ;;
 

@@ -3,7 +3,7 @@ rfc: "agui-1-0-conformance"
 title: "Keeper 대화 스트림을 AG-UI 1.0 에 맞추고 외부 AG-UI 클라이언트가 붙는 길을 연다"
 status: Draft
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-11-30
 author: claude
 related: []
 ---
@@ -194,7 +194,8 @@ related: []
 - 끝을 보내는 길은 셋이다. 셋 다 operation 기록을 읽는다.
   - live: settle hook(`on_operation_execution_settled`)이 `Succeeded`·`Failed` 끝을, 큐 취소 길이 `Cancelled` 끝을 보낸다. 받는 곳은 `chat/stream` 응답의 live sink(`publish_operation_live_event`)와 observer 길(`Keeper_chat_broadcast.operation_event`) 둘이다. 지금 settle 이 `Failed` 의 `Event_error` 를 두 곳에 보내는 길을 쓴다. 큐 취소는 HTTP cancel 길과 도구 길 모두 `cancel_queued` 가 성공한 뒤다. 묶음 실행은 `cancel_queued` 가 member 까지 정산하므로 member operation 마다 보낸다.
     - settle hook 은 기록이 commit 된 뒤 불린다. 그래서 failure projection(`Keeper_chat_failure_projection.persist`)이나 journal 쓰기가 `Error` 여도 기록의 끝을 보낸다. 지금은 `on_operation_execution_settled` 가 두 `Error` 에서 `drop_wire` 만 하고, `synthesize_wire_terminal_on_settle` 은 journal `Error` 면 방송을 건너뛴다(#41687). 건너뛴 이유는 seq 없는 끝이 live 와 재생을 어긋나게 해서였다. 이제 끝은 늘 seq 없이 기록에서 나오고, 재생 뒤 보충도 같은 끝을 만든다.
-    - settle 이 journal 에 새로 쓴 `Event_error`(`Recorded_terminal_error`)는 그 seq 로 `masc.KEEPER_TURN_FAILED` 를 live·observer 에 보낸 뒤 끝을 보낸다. 재생에 있는 frame 이 live 에도 있게 하려는 것이다.
+    - settle 이 journal 에 새로 쓴 `Event_error`(`Recorded_terminal_error`)는 그 seq 로 `masc.KEEPER_TURN_FAILED` 를 live·observer 에 보낸 뒤 끝을 보낸다. settle hook 이 끝을 먼저 보낸 응답에서는 재생에 있는 이 frame 이 live 에도 있다.
+      - 기록 commit 뒤 settle hook 보다 heartbeat 가 먼저 끝을 보내 응답을 닫으면, 그 응답의 live 에는 이 frame 이 없고 재생에만 있다. 끝은 같다.
     - `Existing_terminal_error` 는 턴이 그 seq 로 이미 publish 했으므로 다시 보내지 않는다. 다시 보내도 소비자가 위치로 버린다.
   - heartbeat: 기록이 끝 상태면 그 끝을 live queue 에 넣고, pump 가 보내고 닫는다. 지금은 frame 없이 닫는다. heartbeat 는 pump 와 다른 fiber 라서 직접 쓰면 queue 에 남은 frame 보다 끝이 앞설 수 있다. 그래서 `Server_sse_response.idle` 에 frame 을 queue 로 넘기는 갈래를 더한다.
   - 재생 뒤 보충: `operation_terminal_after_replay` 를 `Succeeded`·`Cancelled` 로 넓힌다.
@@ -402,8 +403,9 @@ related: []
    - 층 2-a: timestamp, `metadata.masc`, id, role.
    - 층 2-b: 응답 머리, 턴 CUSTOM, 기록으로 만드는 끝과 그 세 길, CUSTOM 이름과 생성기의 `.`, thinking, 두 SSE reader 와 observer 위치의 동시 전환, smoke 스크립트.
    - 층 2-c: fixture 를 생성자마다 채우고 frame 시험과 순서 시험을 켠다.
-   - 확인: 두 시험 통과, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험, Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
+   - 확인: 두 시험 통과, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**
+   - 먼저 정할 것: 첫 claim 사실(「이벤트 순서」)을 어디에 둘지와, 그 사실이 없는 기존 기록을 어떻게 읽을지. 기존 기록에서 첫 claim 전임을 확인할 수 없으면 이미 claim 한 경로를 쓴다는 규칙은 그대로다.
    - 확인: 입력 해석 표의 행마다 시험, 중복 전송 표의 행마다 시험(붙은 응답의 최종 글이 한 번인지 포함), `MESSAGES_SNAPSHOT` 을 포함한 응답이 순서 시험을 통과.
    - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, active native call 중 재시작해 다시 대기하는 경우, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. 묶음의 실행 head가 아닌 member로 다시 붙었을 때 기존 live id와 답·tool·reasoning id가 일치하는지도 본다. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
 4. **외부 클라이언트 확인**(D4)

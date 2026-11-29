@@ -78,23 +78,21 @@ let test_broadcast_notifies_external () =
 let test_scoped_observer_external_delivery () =
   Eio_main.run (fun _env ->
     let module Sse = Masc.Sse in
-    let authority = Sse.runtime_authority_exn ~base_path:"/tmp/observer-scope-a" in
     let old = ref 0 and current = ref 0 and unbound = ref 0 in
     let names = ["scope-old"; "scope-current"; "scope-unbound"] in
     Fun.protect
       ~finally:(fun () -> List.iter Sse.unsubscribe_external names)
       (fun () ->
-        Sse.subscribe_external ~runtime_authority:authority ~observer_instance_id:"old"
+        Sse.subscribe_external ~observer_instance_id:"old"
           ~id:"scope-old" ~callback:(fun _ -> incr old) ();
-        Sse.subscribe_external ~runtime_authority:authority ~observer_instance_id:"current"
+        Sse.subscribe_external ~observer_instance_id:"current"
           ~id:"scope-current" ~callback:(fun _ -> incr current) ();
-        Sse.subscribe_external ~runtime_authority:authority
+        Sse.subscribe_external
           ~id:"scope-unbound" ~callback:(fun _ -> incr unbound) ();
-        let scope = Sse.observer_scope ~runtime_authority:authority ~instance_id:"old" in
-        Sse.broadcast_to (Sse.Scoped_runtime_observers scope) (`Assoc ["type", `String "change"]);
+        Sse.broadcast_to (Sse.Instance_observers "old") (`Assoc ["type", `String "change"]);
         Alcotest.(check (list int)) "only the matching instance receives it"
           [1; 0; 0] [!old; !current; !unbound];
-        Sse.broadcast_to (Sse.Runtime_observers authority) (`Assoc ["type", `String "broad"]);
+        Sse.broadcast_to Sse.Observers (`Assoc ["type", `String "broad"]);
         Alcotest.(check (list int)) "workspace-wide broadcasts reach every subscriber"
           [2; 1; 1] [!old; !current; !unbound]))
 ;;
@@ -103,9 +101,7 @@ let test_waiting_inventory_changed_wire_contract () =
   setup ();
   Eio_main.run (fun _env ->
     let base_path = "/tmp/test-waiting-inventory-sse-a" in
-    let matching = Masc.Sse.runtime_authority_exn ~base_path in
     Masc.Sse.subscribe_external
-      ~runtime_authority:matching
       ~id:"test-waiting-inventory-changed"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events)
@@ -122,7 +118,7 @@ let test_waiting_inventory_changed_wire_contract () =
     Alcotest.(check int) "received invalidation" 1 (List.length !received_events);
     Alcotest.(check int) "an observer can replay the invalidation" 1
       (List.length
-         (Masc.Sse.replay_after_for_session ~runtime_authority:matching
+         (Masc.Sse.replay_after_for_session
             ~session_id:"waiting-inventory-observer" ~kind:Observer before).deliveries);
     let frame = List.hd !received_events in
     let payload =
@@ -180,19 +176,18 @@ let test_callback_error_does_not_crash_broadcast () =
 
 let test_callback_cancellation_does_not_skip_other_subscribers () =
   Eio_main.run (fun _env ->
-    let authority = Masc.Sse.runtime_authority_exn ~base_path:"/tmp/sse-cancel-scope" in
     let received = ref 0 in
     Fun.protect
       ~finally:(fun () ->
         Masc.Sse.unsubscribe_external "cancel-a";
         Masc.Sse.unsubscribe_external "cancel-b")
       (fun () ->
-        Masc.Sse.subscribe_external ~runtime_authority:authority ~id:"cancel-a"
+        Masc.Sse.subscribe_external ~id:"cancel-a"
           ~callback:(fun _ -> raise (Eio.Cancel.Cancelled Exit)) ();
-        Masc.Sse.subscribe_external ~runtime_authority:authority ~id:"cancel-b"
+        Masc.Sse.subscribe_external ~id:"cancel-b"
           ~callback:(fun _ -> incr received) ();
         let before = Masc.Sse.current_id () in
-        Masc.Sse.broadcast_to (Masc.Sse.Runtime_observers authority)
+        Masc.Sse.broadcast_to Masc.Sse.Observers
           (`Assoc [ "type", `String "cancellation-test" ]);
         Alcotest.(check bool) "event was buffered" true (Masc.Sse.current_id () > before);
         Alcotest.(check int) "later subscriber receives the event" 1 !received))
@@ -218,8 +213,6 @@ let test_publisher_cancellation_still_propagates () =
 
 let test_liveness_failure_does_not_skip_other_subscribers () =
   Eio_main.run (fun _env ->
-    let authority = Masc.Sse.runtime_authority_exn ~base_path:"/tmp/sse-liveness-scope" in
-    let other = Masc.Sse.runtime_authority_exn ~base_path:"/tmp/sse-liveness-other" in
     let failure = ref (Failure "liveness failed" : exn) in
     let received = ref 0 in
     Fun.protect
@@ -227,14 +220,14 @@ let test_liveness_failure_does_not_skip_other_subscribers () =
         Masc.Sse.unsubscribe_external "liveness-a";
         Masc.Sse.unsubscribe_external "liveness-b")
       (fun () ->
-        Masc.Sse.subscribe_external ~runtime_authority:other ~id:"liveness-a"
+        Masc.Sse.subscribe_external ~id:"liveness-a"
           ~is_alive:(fun () -> raise !failure) ~callback:(fun _ -> ()) ();
-        Masc.Sse.subscribe_external ~runtime_authority:authority ~id:"liveness-b"
+        Masc.Sse.subscribe_external ~id:"liveness-b"
           ~callback:(fun _ -> incr received) ();
-        Masc.Sse.broadcast_to (Masc.Sse.Runtime_observers authority)
+        Masc.Sse.broadcast_to Masc.Sse.Observers
           (`Assoc [ "type", `String "liveness-exception" ]);
         failure := Eio.Cancel.Cancelled Exit;
-        Masc.Sse.broadcast_to (Masc.Sse.Runtime_observers authority)
+        Masc.Sse.broadcast_to Masc.Sse.Observers
           (`Assoc [ "type", `String "liveness-cancellation" ]);
         Alcotest.(check int) "later subscriber receives both events" 2 !received))
 

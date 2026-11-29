@@ -6,11 +6,10 @@ open Masc
 
 let check = Alcotest.check
 
-(* The dataset events a subscriber of [base_path]'s runtime hears, newest
-   first, as their fields. *)
-let with_dataset_events ~base_path ~id f =
+(* The dataset events a subscriber hears, newest first, as their fields. *)
+let with_dataset_events ~id f =
   let heard = ref [] in
-  Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+  Sse.subscribe_external ~id
     ~callback:(fun (event : Sse.external_event) ->
       match event.ext_payload with
       | `Assoc fields
@@ -32,8 +31,8 @@ let with_workspace f =
 let test_event_names_only_the_keeper () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  with_workspace @@ fun base_path ->
-  with_dataset_events ~base_path ~id:"keeper-oauth-announce-named" @@ fun heard ->
+  with_workspace @@ fun _ ->
+  with_dataset_events ~id:"keeper-oauth-announce-named" @@ fun heard ->
   Workspace_dataset_event.announce (Workspace_dataset_event.Keeper_oauth_attempts { keeper = "largo" });
   match !heard with
   | [ fields ] ->
@@ -72,7 +71,7 @@ let test_an_attempt_change_announces_only_its_keeper () =
     Workspace_dataset_event.install_store_observers ();
     let heard = ref [] in
     let id = "keeper-oauth-attempts-announce" in
-    Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+    Sse.subscribe_external ~id
       ~callback:(fun (event : Sse.external_event) ->
         match event.ext_payload with
         | `Assoc fields

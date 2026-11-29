@@ -76,7 +76,7 @@ let test_only_a_moved_line_is_announced () =
     let heard = ref 0 in
     let id = "workspace-health-line" in
     let name = Workspace_dataset_event.dataset_name Workspace_dataset_event.Workspace_health in
-    Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+    Sse.subscribe_external ~id
       ~callback:(fun (event : Sse.external_event) ->
         match
           ( Json_util.assoc_string_opt "type" event.ext_payload

@@ -97,11 +97,10 @@ let test_empty_cost_file_does_not_make_a_clock_deadline () = with_workspace (fun
 
 let test_subscribe_read_and_retirement () = with_workspace (fun config ->
   let now = Unix.gettimeofday () in
-  let authority = Masc.Sse.runtime_authority_exn ~base_path:config.Masc.Workspace.base_path in
   let id = "test-model-query-debt" in
   let owed = ref false in
   Fun.protect ~finally:(fun () -> Masc.Sse.unsubscribe_external id) (fun () ->
-    Masc.Sse.subscribe_external ~runtime_authority:authority ~id
+    Masc.Sse.subscribe_external ~id
       ~callback:(fun event -> if Stream.is_invalidation event then owed := true) ();
     let kept, initial = read config ~now Kept.empty in
     append config (row ~id:"after-first-read" ~at:now);

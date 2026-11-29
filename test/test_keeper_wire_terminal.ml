@@ -1133,10 +1133,9 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   let journal =
     Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_str ()
   in
-  let authority = Sse.runtime_authority_exn ~base_path in
   let sse_received = ref [] in
   let sub_id = "test-connector-observer-live" in
-  Sse.subscribe_external ~runtime_authority:authority ~id:sub_id
+  Sse.subscribe_external ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   let sink_received = ref [] in
   let unregister_sink =
@@ -1243,10 +1242,9 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
     ; op_b, Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_b_str ()
     ]
   in
-  let authority = Sse.runtime_authority_exn ~base_path in
   let sse_received = ref [] in
   let sub_id = "test-connector-batch-observer" in
-  Sse.subscribe_external ~runtime_authority:authority ~id:sub_id
+  Sse.subscribe_external ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () ->
     Sse.unsubscribe_external sub_id;
@@ -1301,10 +1299,9 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
 let test_dashboard_and_unrouted_buses_skip_on_publish_projection () =
   with_workspace @@ fun base_path ->
   let keeper_name = "no-on-publish" in
-  let authority = Sse.runtime_authority_exn ~base_path in
   let sse_received = ref [] in
   let sub_id = "test-no-on-publish-observer" in
-  Sse.subscribe_external ~runtime_authority:authority ~id:sub_id
+  Sse.subscribe_external ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
   List.iter (fun (label, channel) ->
@@ -1338,10 +1335,9 @@ let test_connector_bus_masks_internal_event_error_detail () =
   let op_str = "op-discord-err" in
   let op_id = Keeper_chat_operation.Operation_id.of_string op_str |> ok_or_fail in
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_str () in
-  let authority = Sse.runtime_authority_exn ~base_path in
   let sse_received = ref [] in
   let sub_id = "test-connector-error-mask" in
-  Sse.subscribe_external ~runtime_authority:authority ~id:sub_id
+  Sse.subscribe_external ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () ->
     Sse.unsubscribe_external sub_id;
@@ -1375,10 +1371,9 @@ let test_connector_delivery_failure_emits_run_error_after_run_finished () =
   let op_str = "op-discord-delivery-fail" in
   let op_id = Keeper_chat_operation.Operation_id.of_string op_str |> ok_or_fail in
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_str () in
-  let authority = Sse.runtime_authority_exn ~base_path in
   let sse_received = ref [] in
   let sub_id = "test-connector-delivery-fail" in
-  Sse.subscribe_external ~runtime_authority:authority ~id:sub_id
+  Sse.subscribe_external ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   let sink_received = ref [] in
   let unregister_sink =

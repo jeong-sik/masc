@@ -103,10 +103,8 @@ let with_fixture env ?(ready = fun () -> true) fn =
         } in
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:workspace in
       let scope = Masc.Mcp_server.workspace_scope state in
-      let previous_authority = Masc.Sse.runtime_authority_exn ~base_path:scope.config.base_path in
       let instance_id = Masc.Build_identity.runtime_instance_id ^ "."
         ^ Masc.Mcp_server.Workspace_scope_epoch.to_string scope.epoch in
-      ignore (Masc.Sse.observer_scope ~runtime_authority:previous_authority ~instance_id);
       let deps : Transport.deps =
         { get_origin = (fun _ -> "")
         ; cors_headers = (fun _ -> [])

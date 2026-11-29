@@ -56,7 +56,7 @@ let with_workspace f =
       let heard = ref [] in
       let notices = Eio.Stream.create 1 in
       let id = "memory-health-input-announce" in
-      Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+      Sse.subscribe_external ~id
         ~callback:(fun (event : Sse.external_event) ->
           Option.iter
             (fun keeper ->
@@ -224,7 +224,7 @@ let test_world_writes_invalidate_before_announcing () =
        | Error _ -> false)
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
   in
-  Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+  Sse.subscribe_external ~id
     ~callback:(fun event ->
       if is_world event then (
         seen := (Option.is_some (Dashboard_cache.peek key),
@@ -314,7 +314,7 @@ let test_briefing_prompt_changes_invalidate_without_a_curator () =
     let seen = ref 0 in
     let waiting = ref None in
     let id = "world-memory-prompt-contract" in
-    Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path)
+    Sse.subscribe_external
       ~id ~callback:(fun (event : Sse.external_event) ->
         let world = match event.ext_payload with
           | `Assoc fields ->
@@ -413,7 +413,7 @@ let test_world_writer_never_waits_for_sse_fanout () =
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
   in
   let id = "world-memory-suspended-fanout" in
-  Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+  Sse.subscribe_external ~id
     ~callback:(fun event ->
       if is_world event then (
         if not (Eio.Promise.is_resolved started) then Eio.Promise.resolve mark_started ();

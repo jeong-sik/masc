@@ -3,11 +3,11 @@
 
     A Keeper lane's heartbeat runs on two fibers. The event line requester
     asks the Owner for one autonomous turn and waits until that turn ends. The
-    chores clock publishes presence and its metric, writes the heartbeat
-    snapshot and reconciles Gate continuations on its own interval, so a turn
-    the requester waits for does not stop them. The clock never touches the
-    event line request, the turn slot, [wakeup], [at_tick] or the cadence
-    handshake; those belong to the requester. *)
+    chores clock publishes presence and its metric and writes the heartbeat
+    snapshot on its own interval, so a turn the requester waits for does not
+    stop them. The clock never touches the event line request, the turn
+    slot, [wakeup], [at_tick], the cadence handshake or Gate continuations;
+    those belong to the requester. *)
 
 val tick :
   ctx:'a Keeper_types_profile.context ->
@@ -17,9 +17,8 @@ val tick :
   last_snapshot_ts:float ref ->
   stage_timing:Keeper_keepalive_signal.stage_timing ->
   unit
-(** One round of chores: presence and its failure reason, the snapshot when
-    its interval has passed, then Gate reconciliation when lifecycle
-    admission lets the Keeper work. It records the presence and snapshot
+(** One round of chores: presence and its failure reason, then the snapshot
+    when its interval has passed. It records the presence and snapshot
     stages.
 
     [consecutive_failures] is the lane's presence failure count. Presence

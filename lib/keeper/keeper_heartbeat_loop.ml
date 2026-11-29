@@ -564,15 +564,6 @@ let record_replay_owned_turn_started_reactions ~ctx ~keeper_name stimuli =
    crash); the bug being fixed is that the crash was invisible to the
    scheduling/observation layer. Incrementing the registry counter routes the
    crash through the same [Turn_failed] telemetry channel as other failures. *)
-let set_failure_reason_exact registry_entry ~site reason =
-  Keeper_registry.update_entry_exact registry_entry (fun latest ->
-    { latest with
-      last_failure_reason = reason
-    ; last_failure_at = Option.map (fun _ -> Time_compat.now ()) reason
-    })
-  |> Keeper_registry.exact_update_succeeded registry_entry ~site
-;;
-
 let record_crashed_cycle_failure
       ?(record_pulse = true)
       ~(registry_entry : Keeper_registry.registry_entry)
@@ -585,7 +576,7 @@ let record_crashed_cycle_failure
   let keeper_name = registry_entry.name in
   let detail = Keeper_types_profile.short_preview (Printexc.to_string exn) in
   let current_lane =
-    set_failure_reason_exact
+    Keeper_registry.set_failure_reason_exact
       registry_entry
       ~site:"crashed_cycle_failure"
       (Some (Keeper_registry.Exception detail))
@@ -1194,6 +1185,14 @@ let run_keepalive_unified_turn
           Keeper_turn_driver.deferred_runtime_lane option -> unit)
   : keepalive_turn_outcome
   =
+  (* Gate continuations are reconciled here, at the head of a cycle that
+     lifecycle admission let through, and not on the chores clock. A wake
+     such as an approval lands on this fiber, so the cycle it starts resolves
+     the Gate at once. Reconciliation also reads the session checkpoint, and
+     here it never overlaps this Keeper's own autonomous turn. *)
+  (match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta:meta_after_triage with
+   | Ok () -> ()
+   | Error detail -> Log.Keeper.warn "Gate continuation reconciliation: %s" detail);
   (* Why the cycle runs, from the periodic boundary and the suffix kept for
      [meta]'s runtime assignment as they stand now. *)
   let wake_now (meta : keeper_meta) =
@@ -2254,7 +2253,13 @@ let run_heartbeat_loop
   in
   Keeper_heartbeat_chores_clock.alongside
     ~clock:ctx.clock
-    ~interval_sec:base_interval_sec
+    ~interval_sec:(fun () ->
+      (* An idle Keeper's cycles spread out on the adaptive ladder, and its
+         chores spread out with them, as they did when they ran at the head
+         of each cycle. *)
+      Keeper_keepalive_signal.adaptive_idle_interval
+        ~base_interval_sec:(base_interval_sec ())
+        (Keeper_keepalive_signal.adaptive_idle_stage !adaptive_idle))
     ~stop
     ~chores:(fun () ->
       Keeper_heartbeat_chores_clock.tick

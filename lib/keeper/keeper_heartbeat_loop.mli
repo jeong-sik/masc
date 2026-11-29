@@ -333,6 +333,9 @@ val refresh_failure_reason_after_turn :
     function must not re-add inline admission gates: doing so would reinstate
     the consume-before-gate churn that hoisting the decision removed.
 
+    It first reconciles Gate continuations, before it asks for a turn, so a
+    wake such as an approval resolves the Gate in the cycle it starts.
+
     The cycle is the event line's request (RFC
     a-keeper-takes-every-waiting-message-in-one-turn 4.1-3): it may wait for
     the Owner while a chat turn holds the slot. So the turn reads what can

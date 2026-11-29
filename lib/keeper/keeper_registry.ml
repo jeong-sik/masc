@@ -290,6 +290,15 @@ let exact_update_succeeded entry ~site = function
     false
 ;;
 
+let set_failure_reason_exact entry ~site reason =
+  update_entry_exact entry (fun latest ->
+    { latest with
+      last_failure_reason = reason
+    ; last_failure_at = Option.map (fun _ -> Time_compat.now ()) reason
+    })
+  |> exact_update_succeeded entry ~site
+;;
+
 let replace_heartbeat_failure_reason expected replacement =
   let replaced = ref false in
   let result =

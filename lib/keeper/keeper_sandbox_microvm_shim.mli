@@ -41,6 +41,14 @@ val shim_mount_args : host_dir:string -> string list
 
 val shim_config_content : payload_path:string -> string
 
+(** The roots the guest's Effect box opens beside the request root, both in
+    the config {!shim_config_content} writes (RFC
+    effect-mode-stays-inside-the-keeper-root D6): the image's opam directory,
+    read and run, and the build volume, written. *)
+val shim_read_roots : string list
+
+val shim_write_roots : string list
+
 val remote_env_allowlist : string list
 
 val remote_connect_timeout_sec : int

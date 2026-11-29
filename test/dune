@@ -5410,7 +5410,7 @@
 (test
  (name test_keeper_addon_deferred_runtime)
  (modules test_keeper_addon_deferred_runtime)
- (deps (source_tree ../addons/candle-appraiser) ../addons/protocol.py ../addons/exact_worker.py)
+ (deps (source_tree ../addons/candle-appraiser) (source_tree ../addons/hitl-auto-judge) ../addons/protocol.py ../addons/exact_worker.py)
  (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc_candle masc_candle_runtime mcp_protocol masc.skill_config))
 
 ; Completion review keeps the original lookup through actual provider refusal.

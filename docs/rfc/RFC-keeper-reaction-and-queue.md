@@ -161,7 +161,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 - `Keeper_keepalive_signal.wakeup_keeper ?stimulus` 는 입력을 먼저 durable 하게 적고 깨운다.
 - `specs/keeper-state-machine/KeeperEventQueue.tla` 의 SafetyInvariant 가 이 계약을 모델링한다.
 - urgency(`Immediate | Normal | Low`)는 큐 안 순서만 정한다.
-- 예외가 하나 있다. Board 읽기가 잠깐 실패하면 `retain_unavailable_board_routing`(`keeper_keepalive_signal.ml`)이 `Board_routing_pending` 행을 깨우지 않고 넣는다. 주석은 「This row alone never requests a wake」다. 사이클이 읽을 때 경로를 다시 정한다. `Carry` 의 선례다.
+- 예외가 하나 있다. Board 읽기가 잠깐 실패하면 `retain_unavailable_board_routing`(`keeper_keepalive_signal.ml`)이 `Board_routing_pending` 행을 깨우지 않고 넣는다. `board_routing_pending_stimulus` 의 문서 주석이 「This creates no wake or model input」이라고 적는다. 사이클이 읽을 때 경로를 다시 정한다. `Carry` 의 선례다.
 
 ### 3.2 깨운 뒤
 
@@ -199,7 +199,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 |---|---|---|---|
 | `Board_signal` 글·댓글 | Board 쓰기 → `Board_wake`, Keeper 의 cursor 읽기 | 깨우기 칸을 따른다. `Now` 는 Immediate, `At_tick` 은 Normal, `Carry` 는 Low | 사람이 쓰면 `Now`, Keeper 가 쓰면 `At_tick` |
 | `Board_signal` 반응·투표 | Board 쓰기 → `Board_wake` | 같음 | `Carry` (결정) |
-| `Board_routing_pending` | Board 부모 읽기 실패 | 경로가 읽히면 될 `Board_signal` 행과 같다. 전달될 수 없는 행은 Normal | `Carry` (지금도 깨우지 않음) |
+| `Board_routing_pending` | Board 부모 읽기 실패 | 경로가 읽히면 될 `Board_signal` 행과 같다. audience 와 사건 종류가 어느 lane 에도 전달될 수 없는 것이면 Normal. 경로를 못 읽은 동안은 글쓴이를 뺀 모든 lane 이 이 행을 받는다 | `Carry` (지금도 깨우지 않음) |
 | `Board_attention` | `keeper_board_attention_candidate` | Normal | `Carry` (결정) |
 | `Bootstrap` | `keeper_supervisor_launch` | Normal | `Now` |
 | `Schedule_due` | `server_schedule_consumers` | 예약 body 가 정함 | `Now` (예약이 시각을 정함) |

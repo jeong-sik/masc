@@ -436,11 +436,15 @@ let thread_with_cursor_at_head config ~author ~meta =
   Board.Post_id.to_string post.id
 ;;
 
-let add_comment_by ~post_id ~author content =
+let add_comment_returning_id ?parent_id ~post_id ~author content =
   match Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
-          ~post_id ~author ~content () with
-  | Ok _ -> ()
+          ~post_id ~author ~content ?parent_id () with
+  | Ok (comment : Board.comment) -> Board.Comment_id.to_string comment.id
   | Error error -> fail (Board.show_board_error error)
+;;
+
+let add_comment_by ~post_id ~author content =
+  ignore (add_comment_returning_id ~post_id ~author content : string)
 ;;
 
 let posts_met_by_cursor_read config meta =
@@ -513,6 +517,9 @@ let with_posts_source_away_during_the_live_hook config f =
   let store = Board.global () in
   let posts = Board.persist_path store in
   let held = posts ^ ".test-held" in
+  (* The dispatcher logs and drops what a hook raises, so the hook records
+     what it saw and the check runs after [f]. *)
+  let read_while_away = ref false in
   Fun.protect
     ~finally:(fun () ->
       Board_dispatch.set_board_signal_hook (fun _ -> ());
@@ -522,10 +529,12 @@ let with_posts_source_away_during_the_live_hook config f =
          if Sys.file_exists posts then Unix.rename posts held;
          (match Masc_board_handlers.Board_votes_json.load_persisted_posts store with
           | Error _ -> ()
-          | Ok _ -> fail "the posts source was read while its file was away");
+          | Ok _ -> read_while_away := true);
          KKS.wakeup_relevant_keeper_for_board_signal ~config addressed);
        f ();
        Board_dispatch.set_board_signal_hook (fun _ -> ());
+       check bool "the posts source was unreadable while its file was away" false
+         !read_while_away;
        Unix.rename held posts;
        match Board.reobserve_posts store with
        | Ok () -> ()
@@ -588,6 +597,39 @@ let test_a_retained_reply_from_a_person_is_the_row_the_cursor_read_finds () =
   check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config owner);
   check (list string) "the cursor read finds the retained row already present" [ "immediate" ]
     (queued_urgencies config owner.name)
+;;
+
+(* A reply to a Keeper's own comment is delivered for another reason than a
+   comment on its post. The retained row is built before the route can say
+   which of the two it is, so this is the row that would split if the two
+   reasons ever took different rows of the wake table. *)
+let test_a_retained_reply_to_a_keepers_comment_is_the_row_the_cursor_read_finds () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let commenter = keeper_meta config "threadcommenter" in
+  register config commenter;
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:commenter in
+  let own_comment =
+    add_comment_returning_id ~post_id ~author:"threadcommenter" "a remark of its own"
+  in
+  ignore (posts_met_by_cursor_read config commenter : int);
+  check (list string) "its own comment queues nothing for it" []
+    (queued_urgencies config commenter.name);
+  with_posts_source_away_during_the_live_hook config (fun () ->
+    ignore
+      (add_comment_returning_id ~parent_id:own_comment ~post_id ~author:"external"
+         "an answer to that remark"
+       : string));
+  check (list string) "the live hook retains the route" [ "routing pending" ]
+    (queued_payload_kinds config commenter.name);
+  check (list string) "a person's reply to its comment is retained to wake at once"
+    [ "immediate" ]
+    (queued_urgencies config commenter.name);
+  check int "the cursor read meets the commented post" 1
+    (posts_met_by_cursor_read config commenter);
+  check (list string) "the cursor read finds the retained row already present"
+    [ "immediate" ]
+    (queued_urgencies config commenter.name)
 ;;
 
 (* Listing a directory needs its read bit; reaching a path inside needs only
@@ -1093,6 +1135,8 @@ let () =
             test_a_retained_keeper_mention_is_the_row_the_cursor_read_finds
         ; test_case "a retained reply from a person is the row catchup finds" `Quick
             test_a_retained_reply_from_a_person_is_the_row_the_cursor_read_finds
+        ; test_case "a retained reply to a Keeper's comment is the row catchup finds" `Quick
+            test_a_retained_reply_to_a_keepers_comment_is_the_row_the_cursor_read_finds
         ; test_case "an unlistable Keeper store keeps the cursor" `Quick
             test_an_unlistable_keeper_store_keeps_the_cursor
         ; test_case "initialized cursor receives each discoverable edit" `Quick

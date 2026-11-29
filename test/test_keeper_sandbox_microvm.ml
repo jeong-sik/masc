@@ -4823,10 +4823,14 @@ let test_shim_travels_read_only_with_its_config () =
   Alcotest.(check string) "shim path" "/opt/masc-exec-shim/masc-exec-shim" M.shim_guest_path;
   (* The allowlist names the config env the endpoint injects: the shim drops
      request env it was not told to accept, and the guest was given the
-     config mount, so the names that point at it must get through. *)
+     config mount, so the names that point at it must get through. The two
+     roots are what the guest's Effect box opens besides the work root: the
+     image's toolchain, read and run, and the build volume, written (RFC
+     effect-mode-stays-inside-the-keeper-root D6). *)
   Alcotest.(check string)
-    "config names the work root, the image's PATH and the config and git credential env, and no scratch_root a v2 shim would refuse"
-    "remote_root=/masc-work\npath=/home/opam/.opam/5.5/bin:/usr/bin\nenv_allowlist=MASC_BASE_PATH,MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n"
+    "config names the work root, the image's PATH, the config and git credential env, the toolchain and build roots, and no scratch_root a v2 shim would refuse"
+    "remote_root=/masc-work\npath=/home/opam/.opam/5.5/bin:/usr/bin\nenv_allowlist=MASC_BASE_PATH,MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n\
+     read_roots=/home/opam/.opam\nwrite_roots=/masc-build\n"
     (M.shim_config_content ~payload_path:"/home/opam/.opam/5.5/bin:/usr/bin");
   (* The boot mounts the scratch at the shim's default scratch root: the
      same constant on both sides, so the box the shim builds has a place to

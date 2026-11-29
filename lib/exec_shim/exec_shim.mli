@@ -277,22 +277,29 @@ val check_request_root_jail
     [read_roots] and [write_roots] are optional: [:]-separated lists of
     absolute directories, read like [path]. They are the endpoint operator's
     granted roots for the Effect box ({!build_effect_box}); absent means none.
-    The Effect box grants only what is named, so three overlaps are rejected
-    when the config is read (RFC effect-mode-stays-inside-the-keeper-root D3):
+    The Effect box grants only what is named, and it must keep every Keeper
+    to its own root, so the config is refused when it is read for any of these
+    (RFC effect-mode-stays-inside-the-keeper-root D2 and D3; {!parse_config}
+    lists them with the rest):
     a [read_roots] or [write_roots] entry that is [remote_root], holds it or
     lies inside it, which would hand one payload the whole jail or a Keeper's
     part of it; a [remote_root] that is, holds or lies inside a system read
-    root ({!effect_system_read_roots}); and a [path] entry outside the system
-    read roots and the granted roots, since a program the box cannot read and
-    execute fails every request before it starts. Paths are compared as
-    spelled (repeated slashes, [.] and [..] folded), not resolved. A request
+    root ({!effect_system_read_roots}); a granted root under the shared tmp
+    directory, or a [read_roots] entry under a [write_roots] entry, since
+    every payload of the endpoint can write there; a [path] entry under a
+    [write_roots] entry, for the same reason; a [path] entry outside the
+    system read roots and [read_roots], since a program the box cannot read
+    and execute fails every request before it starts; and an [env_file] under
+    the shared tmp directory or a [write_roots] entry, since a payload could
+    rewrite what the next one is given as its environment. Paths are compared
+    as spelled (repeated slashes, [.] and [..] folded), not resolved. A request
     root that a link resolves under a system read root is refused when the
     request runs ({!build_effect_box}). A path value that holds a NUL byte is
     rejected: the kernel ends a path there.
 
     Unknown keys, duplicate keys, a missing/relative/empty [remote_root],
     a malformed [path], [read_roots] or [write_roots], a relative or empty
-    [env_file] or [scratch_root], any of those three overlaps, or a config
+    [env_file] or [scratch_root], any of the refusals above, or a config
     path that is not a regular file, fails {!refuse_endpoint_file} or cannot
     be read are all rejected with [remote_ssh_shim_config_error] and the shim
     refuses to execute.  Only a
@@ -332,12 +339,14 @@ val parse_config : string -> (config, string) result
 (** The config text as the shim reads it, or [remote_ssh_shim_config_error]
     with what is wrong. Besides a malformed line or value, it refuses what the
     Effect box could not keep to one Keeper (RFC
-    effect-mode-stays-inside-the-keeper-root D3): a granted root that is
+    effect-mode-stays-inside-the-keeper-root D2 and D3): a granted root that is
     [remote_root], holds it or lies inside it; a [remote_root] inside a system
     read root ({!effect_system_read_roots}); a granted root under the shared
-    tmp directory; a [read_roots] entry under a [write_roots] entry; and a
-    [path] entry outside the system read roots and [read_roots]. An error names
-    a key, a line or an entry's number, never a path from the file. *)
+    tmp directory; a [read_roots] entry under a [write_roots] entry; a [path]
+    entry under a [write_roots] entry; a [path] entry outside the system read
+    roots and [read_roots]; and an [env_file] under the shared tmp directory or
+    a [write_roots] entry. An error names a key, a line or an entry's number,
+    never a path from the file. *)
 
 val render_config : config -> string
 (** Serialize a decoded config, including the endpoint-owned tool path,
@@ -488,7 +497,13 @@ val build_effect_box :
     refused, not followed, because a payload that can write its directory
     could point it at another Keeper's root. The system roots follow links,
     as a merged-/usr host needs. The request root is also refused when it
-    resolves under a system read root, which the box opens to every payload. *)
+    resolves under a system read root, which the box opens to every payload.
+
+    A [write_roots] entry that is not on this host gets no rule and the box is
+    still built: a guest has its build volume on one backend and not on
+    another, while the host's config names it for both, and a write root only
+    adds access. A [read_roots] entry that is not there is an [Error], since
+    [path] may name the toolchain under it. *)
 
 val effect_tmp_directory : string -> string option
 (** The directory an Effect payload gets as TMPDIR, [.tmp] under its root,

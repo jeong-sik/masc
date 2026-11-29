@@ -92,22 +92,28 @@ let shim_mount_args ~host_dir =
   [ "--volume"; host_dir ^ ":" ^ shim_guest_dir ^ ":ro" ]
 ;;
 
-(** The image's opam directory, where the default [payload_path] finds the
-    toolchain ({!Env_config_sandbox.Runtime.microvm_payload_path}). *)
-let image_opam_root = "/home/opam/.opam"
-
 (** Roots the guest's Effect box opens beside the request root (RFC
     effect-mode-stays-inside-the-keeper-root, D6). The build volume takes
-    what a build writes: a Keeper's [_build] is a link into it
-    ([Keeper_microvm_build_plan.build_link_target], a module of this library
-   that stays private), so a boxed build fails
-    at its first write without the grant. The opam directory is read and run,
+    what a build writes on an Apple guest: a Keeper's [_build] is a link into
+    it ([Keeper_microvm_build_plan.build_link_target], a module of this
+    library that stays private), so a boxed build fails at its first write
+    without the grant. The other backends mount no build volume and keep
+    [_build] as a directory of the work volume; there the entry is not on the
+    host, and the shim gives it no rule. The toolchain root is read and run,
     never written. Neither lies in the work volume, so neither opens another
     Keeper's root; the shim refuses a declared root that covers the jail
     root. *)
-let shim_read_roots = [ image_opam_root ]
-
 let shim_write_roots = [ Keeper_microvm_build_plan.build_volume_guest_root ]
+;;
+
+(* Read when the config is written: it is the host's statement about the
+   image, like the payload path, and both can be set from the environment.
+   [:]-separated there; an empty list says the toolchain is all under the
+   system roots. *)
+let shim_read_roots () =
+  Env_config_sandbox.Runtime.microvm_shim_read_roots ()
+  |> String.split_on_char ':'
+  |> List.filter (fun root -> root <> "")
 ;;
 
 (** The config the host writes for the guest's shim: the jail root is the
@@ -139,7 +145,7 @@ let shim_config_content ~payload_path =
     [ "remote_root=" ^ work_volume_guest_root
     ; "path=" ^ payload_path
     ; "env_allowlist=" ^ String.concat "," shim_env_allowlist
-    ; roots_line "read_roots" shim_read_roots
+    ; roots_line "read_roots" (shim_read_roots ())
     ; roots_line "write_roots" shim_write_roots
     ; ""
     ]

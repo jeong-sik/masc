@@ -420,6 +420,24 @@ let test_a_granted_root_that_is_not_there_refuses_the_request () =
          | Some error -> contains "/masc-no-such-root" error
          | None -> false))
 
+(* A write root that is not on the host grants nothing and the request runs:
+   a guest has its build volume on one backend and not on another, while the
+   host's config names it for both (RFC effect-mode-stays-inside-the-keeper-root
+   D6). The read root above still refuses. *)
+let test_a_write_root_that_is_not_there_grants_nothing () =
+  need_box ();
+  let absent =
+    Filename.concat (endpoint_parent ()) (Printf.sprintf "no-such-build-volume-%d" (Unix.getpid ()))
+  in
+  check bool "the root is not on this host to begin with" false (Sys.file_exists absent);
+  with_endpoint ~write_roots:[ absent ] (fun e ->
+      let run = effect_a e "echo written > file-in-root && cat file-in-root" in
+      check bool "the request ran with the box on" true (sandbox_applied run && run.exit = 0);
+      check string "inside its own root" "written\n" run.out;
+      let outside = effect_a e ("echo x > " ^ Filename.quote (Filename.concat absent "x")) in
+      check bool "the root that is not there is not reached" true (outside.exit <> 0);
+      check bool "and nothing was made there" false (Sys.file_exists absent))
+
 (* A root the config names is taken as the directory it is, not as a link
    that could be re-pointed at another Keeper's root. *)
 let test_a_link_standing_at_a_granted_root_refuses_the_request () =
@@ -535,6 +553,29 @@ let parent_environ_of ~started pid =
   | exception Unix.Unix_error ((Unix.EACCES | Unix.EPERM), _, _) -> `Closed
   | exception Unix.Unix_error (code, _, _) -> `Gone code
 
+(* The control of the probe: a process of this account that never turned its
+   dumpable off. The probe must open that one's environ, or a host where the
+   account cannot read its own environ would pass the case with the shim
+   doing nothing. *)
+let dumpable_child_environ_opens () =
+  let null = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0 in
+  let pid = Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "sleep 10" |] null null null in
+  let opened =
+    match Unix.openfile (Printf.sprintf "/proc/%d/environ" pid) [ Unix.O_RDONLY ] 0 with
+    | fd ->
+      Unix.close fd;
+      true
+    | exception Unix.Unix_error (code, _, _) ->
+      prerr_endline
+        ("the probe could not open the environ of a dumpable process of this account: "
+       ^ Unix.error_message code);
+      false
+  in
+  (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+  ignore (Unix.waitpid [] pid);
+  Unix.close null;
+  opened
+
 (* The shim's parent holds the pipes and is in no box. It turns off dumpable
    before it reads the request, which closes it to a process of the same
    account. That is the property, so it is this test process, in no box, that
@@ -549,6 +590,8 @@ let test_the_payload_cannot_read_its_parent () =
     skip ())
   else
     with_endpoint (fun e ->
+        check bool "the control: the probe opens the environ of a process that kept dumpable" true
+          (dumpable_child_environ_opens ());
         let started = Filename.concat e.a "started" in
         let parent = ref `Not_asked in
         ignore
@@ -601,8 +644,10 @@ let () =
               test_granted_roots_open_what_they_declare
           ; test_case "HOME and TMPDIR are the Keeper's own" `Quick
               test_home_and_tmpdir_are_the_keepers_own
-          ; test_case "a granted root that is not there refuses the request" `Quick
+          ; test_case "a read root that is not there refuses the request" `Quick
               test_a_granted_root_that_is_not_there_refuses_the_request
+          ; test_case "a write root that is not there grants nothing" `Quick
+              test_a_write_root_that_is_not_there_grants_nothing
           ; test_case "a link standing at a granted root refuses the request" `Quick
               test_a_link_standing_at_a_granted_root_refuses_the_request
           ; test_case "/proc of the other Keeper's process" `Quick

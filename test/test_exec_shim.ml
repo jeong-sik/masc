@@ -269,19 +269,92 @@ let test_parse_config_path_ok () =
    effect-mode-stays-inside-the-keeper-root, D6). A guest runs the shim built
    from the host's own source, so every key it writes is a key this shim
    reads, and the toolchain its [path] names has to lie in what it declares:
-   a config refused here fails every request on every guest. *)
+   a config refused here fails every request on every guest. The lines are
+   written out, so the image's paths are read here and not looked up from the
+   module that writes them. A host that states its own payload path or read
+   roots in the environment is only required to write a config this shim
+   takes. *)
 let test_guest_config_is_accepted () =
   let module Host = Masc.Keeper_sandbox_microvm_shim in
-  (* The payload path is the host's statement about the image; it comes from
-     the config library, which masc_test_deps re-exports unqualified. *)
+  let stated name =
+    Array.exists
+      (fun binding -> String.starts_with ~prefix:(name ^ "=") binding)
+      (Unix.environment ())
+  in
   let payload_path = Env_config_sandbox.Runtime.microvm_payload_path () in
-  match Exec_shim.parse_config (Host.shim_config_content ~payload_path) with
-  | Error e -> fail ("the guest config was refused: " ^ e)
-  | Ok c ->
-    check (list string) "the guest's read roots" Host.shim_read_roots c.Exec_shim.read_roots;
-    check (list string) "the guest's write roots" Host.shim_write_roots c.Exec_shim.write_roots;
-    check string "the jail root is the work volume"
-      Masc.Keeper_sandbox_microvm_base.work_volume_guest_root c.Exec_shim.remote_root
+  let content = Host.shim_config_content ~payload_path in
+  if stated "MASC_KEEPER_MICROVM_PAYLOAD_PATH" || stated "MASC_KEEPER_MICROVM_SHIM_READ_ROOTS"
+  then
+    (match Exec_shim.parse_config content with
+     | Error e -> fail ("the guest config this environment asks for was refused: " ^ e)
+     | Ok _ -> ())
+  else (
+    check bool "the guest's config starts with the jail root and the image's payload path"
+      true
+      (String.starts_with
+         ~prefix:
+           "remote_root=/masc-work\npath=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\n"
+         content);
+    check bool "and ends with the image's toolchain root and the build volume" true
+      (String.ends_with
+         ~suffix:"\nread_roots=/home/opam/.opam\nwrite_roots=/masc-build\n"
+         content);
+    match Exec_shim.parse_config content with
+    | Error e -> fail ("the guest config was refused: " ^ e)
+    | Ok c ->
+      check (list string) "the guest's read roots" [ "/home/opam/.opam" ] c.Exec_shim.read_roots;
+      check (list string) "the guest's write roots" [ "/masc-build" ] c.Exec_shim.write_roots;
+      check string "the jail root is the work volume" "/masc-work" c.Exec_shim.remote_root)
+
+(* The read roots follow the payload path: the default pair was measured
+   together on the keeper image, and an image that states another payload
+   path states the read roots its toolchain needs, or nothing when all of it
+   is under the system roots. Each shape the host can write is one the shim
+   takes. *)
+let test_guest_read_roots_follow_the_payload_path () =
+  let module Runtime = Env_config_sandbox.Runtime in
+  let default_path = "/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin" in
+  let roots_of ~payload_path ~stated =
+    Runtime.guest_read_roots ~payload_path ~stated
+    |> String.split_on_char ':'
+    |> List.filter (fun root -> root <> "")
+  in
+  check (list string) "the default pair"
+    [ "/home/opam/.opam" ]
+    (roots_of ~payload_path:default_path ~stated:None);
+  check (list string) "another payload path, nothing stated: no read root" []
+    (roots_of ~payload_path:"/usr/local/bin:/usr/bin:/bin" ~stated:None);
+  check (list string) "another payload path with its toolchain root stated"
+    [ "/opt/sdk"; "/opt/tools" ]
+    (roots_of ~payload_path:"/opt/sdk/bin:/opt/tools/bin:/usr/bin"
+       ~stated:(Some "/opt/sdk:/opt/tools"));
+  check (list string) "roots stated beside the default payload path" [ "/opt/sdk" ]
+    (roots_of ~payload_path:default_path ~stated:(Some "/opt/sdk"));
+  let guest_config ~payload_path ~read_roots =
+    let line key roots =
+      if roots = [] then "" else key ^ "=" ^ String.concat ":" roots ^ "\n"
+    in
+    "remote_root=/masc-work\npath=" ^ payload_path ^ "\n" ^ line "read_roots" read_roots
+    ^ "write_roots=/masc-build\n"
+  in
+  List.iter
+    (fun (label, payload_path, stated) ->
+       let read_roots = roots_of ~payload_path ~stated in
+       match Exec_shim.parse_config (guest_config ~payload_path ~read_roots) with
+       | Error e -> fail (label ^ ": the shim refused the config the host writes: " ^ e)
+       | Ok c ->
+         check bool (label ^ ": every program the path names is granted") true
+           (List.for_all
+              (fun entry ->
+                 List.exists
+                    (fun root -> entry = root || String.starts_with ~prefix:(root ^ "/") entry)
+                    (Exec_shim.effect_system_read_roots @ read_roots))
+              c.Exec_shim.payload_path))
+    [ "the keeper image", default_path, None
+    ; "an image whose toolchain is all under the system roots", "/usr/local/bin:/usr/bin:/bin", None
+    ; "an image with its toolchain elsewhere", "/opt/sdk/bin:/opt/tools/bin:/usr/bin",
+      Some "/opt/sdk:/opt/tools"
+    ]
 
 let test_parse_config_rejects_bad_path () =
   List.iter
@@ -455,8 +528,16 @@ let contains needle haystack =
   let rec scan i = i + n <= h && (String.sub haystack i n = needle || scan (i + 1)) in
   scan 0
 
+(* The tree sits under the account's home, outside /tmp, when there is one.
+   The Effect box opens /tmp to every payload, so a config keeps no env file
+   there, and two of the tests below write one into this tree. *)
 let with_tmp_tree f =
-  let root = Filename.temp_dir "exec_shim_jail" "" in
+  let parent =
+    match Sys.getenv_opt "HOME" with
+    | Some home when home <> "" && Sys.file_exists home -> home
+    | Some _ | None -> Unix.getcwd ()
+  in
+  let root = Filename.temp_dir ~temp_dir:parent "exec_shim_jail" "" in
   Unix.mkdir (Filename.concat root "sub") 0o755;
   Fun.protect
     ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root)))
@@ -686,7 +767,9 @@ let test_parse_config_rejects_roots_any_keeper_can_change () =
   in
   let shared = "read_roots and write_roots must not lie inside the shared tmp directory" in
   let under_write = "read_roots must not lie inside a write_roots entry" in
-  let no_program = "path entry 1 is not under a system read root or a read_roots entry" in
+  let program_under_write = "path entry 1 lies under a write_roots entry" in
+  let env_in_tmp = "env_file must not lie inside the shared tmp directory" in
+  let env_under_write = "env_file must not lie inside a write_roots entry" in
   List.iter
     (fun (label, content, expected) -> whole_error label content expected)
     [ "a read root under the shared tmp", "remote_root=/masc-work\nread_roots=/tmp/team-tools\n", shared
@@ -697,7 +780,17 @@ let test_parse_config_rejects_roots_any_keeper_can_change () =
     ; "the second read root only", "remote_root=/masc-work\nread_roots=/opt/sdk:/tmp/team-tools\n", shared
     ; "a read root under a write root", "remote_root=/masc-work\nwrite_roots=/masc-shared/team\nread_roots=/masc-shared/team/sdk\n", under_write
     ; "a read root spelled past a write root and back", "remote_root=/masc-work\nwrite_roots=/masc-shared/team\nread_roots=/opt/../masc-shared/team/sdk\n", under_write
-    ; "a program under a write root", "remote_root=/masc-work\nwrite_roots=/masc-shared/team\npath=/masc-shared/team/bin\n", no_program
+    ; "a program under a write root", "remote_root=/masc-work\nwrite_roots=/masc-shared/team\npath=/masc-shared/team/bin\n", program_under_write
+    ; (* A system read root above the write root would take the program for
+         granted. *)
+      "a program under a write root that lies under a system read root",
+      "remote_root=/masc-work\nwrite_roots=/opt/sdk\npath=/opt/sdk/bin\n", program_under_write
+    ; "the second program only, under a write root",
+      "remote_root=/masc-work\nwrite_roots=/masc-shared/team\npath=/usr/bin:/masc-shared/team/bin\n",
+      "path entry 2 lies under a write_roots entry"
+    ; "an env file under the shared tmp", "remote_root=/masc-work\nenv_file=/tmp/team.env\n", env_in_tmp
+    ; "an env file under a write root",
+      "remote_root=/masc-work\nwrite_roots=/masc-shared/team\nenv_file=/masc-shared/team/shim.env\n", env_under_write
     ];
   List.iter
     (fun (label, content) ->
@@ -708,6 +801,9 @@ let test_parse_config_rejects_roots_any_keeper_can_change () =
     ; "a write root beside it", "remote_root=/masc-work\nwrite_roots=/masc-shared/team\n"
     ; "a write root inside a read root",
       "remote_root=/masc-work\nread_roots=/srv\nwrite_roots=/srv/scratch\n"
+    ; "a read root under a system read root", "remote_root=/masc-work\nread_roots=/opt/sdk\n"
+    ; "an env file beside the write roots",
+      "remote_root=/masc-work\nwrite_roots=/masc-shared/team\nenv_file=/etc/masc-exec-shim.env\n"
     ];
   (match
      Exec_shim.parse_config
@@ -843,7 +939,20 @@ let test_effect_box_is_built_or_refused () =
       | Error e ->
         check bool "the refusal carries the box error code" true
           (has_code Exec_shim.effect_box_error_code e);
-        check bool "the refusal prints no path" false (contains "no-such-root" e))
+        check bool "the refusal prints no path" false (contains "no-such-root" e);
+      (* A write root that is not there grants nothing: a guest has its build
+         volume on one backend and not on another. *)
+      (match
+         Exec_shim.build_effect_box ~request_root:root ~read_roots:[]
+           ~write_roots:[ root ^ "/no-such-write-root" ]
+       with
+       | Ok ruleset ->
+         Unix.close ruleset;
+         check bool "an absent write root leaves the box built, where a box can be built" true
+           (Exec_shim.effect_box_supported ())
+       | Error e ->
+         check bool "an absent write root is an error only where no box can be built at all" true
+           (not (Exec_shim.effect_box_supported ()) && has_code Exec_shim.effect_box_error_code e)))
 
 (* A request root that resolves under a system read root would hand the
    payload every Keeper's tokens kept there. The box is refused before the
@@ -1412,6 +1521,8 @@ let () =
                 ; test_case "path entries" `Quick test_parse_config_path_ok
                 ; test_case "the microVM guest config is accepted" `Quick
                     test_guest_config_is_accepted
+                ; test_case "the guest's read roots follow the payload path" `Quick
+                    test_guest_read_roots_follow_the_payload_path
                 ; test_case "rejects a bad path" `Quick test_parse_config_rejects_bad_path
                 ; test_case "env_file" `Quick test_parse_config_env_file
                 ; test_case "granted roots" `Quick test_parse_config_granted_roots

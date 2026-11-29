@@ -500,11 +500,37 @@ let parse_config content =
     | Some _ -> err "read_roots must not lie inside a write_roots entry"
     | None -> Ok ()
   in
+  (* RFC effect-mode-stays-inside-the-keeper-root D2. A program in [path] is
+     run by every payload of the endpoint with its own token, so it may not
+     lie under a write root, wherever that root lies: a system read root
+     above it would otherwise take the entry for granted. The env file is
+     read for every payload, so one kept where a payload can write would let
+     it hand the next payload its own environment. Refused when the config is
+     read, by the entry's number; the env file's place is the operator's, so
+     its message names no path. *)
+  let* () =
+    match
+      List.find_mapi
+        (fun index entry -> if beneath_any write_roots entry then Some index else None)
+        payload_path
+    with
+    | None -> Ok ()
+    | Some index -> err "path entry %d lies under a write_roots entry" (index + 1)
+  in
+  let* () =
+    match env_file with
+    | None -> Ok ()
+    | Some file ->
+      let beneath_tmp = beneath_any [ effect_shared_tmp ] file in
+      let beneath_write = beneath_any write_roots file in
+      if beneath_tmp then err "env_file must not lie inside the shared tmp directory"
+      else if beneath_write then err "env_file must not lie inside a write_roots entry"
+      else Ok ()
+  in
   (* RFC effect-mode-stays-inside-the-keeper-root D3. A program in [path] has
      to be readable and executable inside the Effect box, or every request
      fails with EACCES before it starts. Known here, when the config is read,
-     and by the entry's number. A write root grants no program, for the
-     reason above. *)
+     and by the entry's number. *)
   let* () =
     let granted entry = beneath_any (effect_system_read_roots @ read_roots) entry in
     match
@@ -942,7 +968,14 @@ let system_read_root_of path =
    and /tmp are fixed names of this shim, not config text, so they are named.
    A declared root and the request root are opened without following a link
    and must be directories: a payload that can write the link's directory
-   could point one at another Keeper's root, and the rule would follow. *)
+   could point one at another Keeper's root, and the rule would follow.
+
+   A write root that is not on this host grants nothing and the request runs:
+   a guest has its build volume on one backend and not on another, while the
+   host's config names it for both (RFC effect-mode-stays-inside-the-keeper-root
+   D6). A write root only adds access, so one that is missing takes none away.
+   A read root that is not there refuses the request: [path] may name the
+   toolchain under it, and the refusal says which entry. *)
 let build_effect_box ~request_root ~read_roots ~write_roots =
   let failure fmt = Printf.ksprintf (fun m -> Error (effect_box_error_code ^ ": " ^ m)) fmt in
   let because call code = Printf.sprintf "%s(%s)" (Unix.error_message code) call in
@@ -959,6 +992,13 @@ let build_effect_box ~request_root ~read_roots ~write_roots =
     | exception Unix.Unix_error (code, call, _) ->
       failure "%s cannot be granted: %s" what (because call code)
   in
+  let grant_write_root what grant =
+    match grant () with
+    | () -> Ok ()
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+    | exception Unix.Unix_error (code, call, _) ->
+      failure "%s cannot be granted: %s" what (because call code)
+  in
   let sequence grants =
     List.fold_left (fun acc grant -> Result.bind acc (fun () -> grant ())) (Ok ()) grants
   in
@@ -971,11 +1011,11 @@ let build_effect_box ~request_root ~read_roots ~write_roots =
       | exception Unix.Unix_error (code, call, _) ->
         failure "the ruleset cannot be created: %s" (because call code)
       | ruleset ->
-        let granted what roots writable =
+        let granted grant what roots writable =
           List.mapi
             (fun index root ->
                fun () ->
-                 grant_declared (Printf.sprintf "%s entry %d" what (index + 1)) (fun () ->
+                 grant (Printf.sprintf "%s entry %d" what (index + 1)) (fun () ->
                      effect_grant ruleset root writable true))
             roots
         in
@@ -999,8 +1039,8 @@ let build_effect_box ~request_root ~read_roots ~write_roots =
                 ; (fun () ->
                     grant_system effect_shared_tmp (fun () ->
                       effect_grant ruleset effect_shared_tmp true false)) ]
-             @ granted "write_roots" write_roots true
-             @ granted "read_roots" read_roots false)
+             @ granted grant_write_root "write_roots" write_roots true
+             @ granted grant_declared "read_roots" read_roots false)
         in
         (match built with
          | Ok () -> Ok ruleset

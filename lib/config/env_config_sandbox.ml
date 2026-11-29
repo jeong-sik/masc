@@ -320,14 +320,47 @@ module Runtime = struct
     get_string ~default:"128g" "MASC_KEEPER_MICROVM_BUILD_VOLUME_SIZE"
   ;;
 
-  (* Measured 2026-09-02 on the keeper image: dune and ocaml live in the opam
-     switch, off the shim's fixed default PATH. The value is written into the
-     guest's shim config as [path=], so it is the host's statement about the
-     image it boots; another image states another value here. *)
+  (* The keeper image's opam directory. Measured 2026-09-02 on that image:
+     dune and ocaml live in its switch, off the shim's fixed default PATH. One
+     fact that two settings state, so both read it here: the default
+     {!microvm_payload_path} names its switch, and the guest's Effect box
+     reads and runs the directory itself ({!microvm_shim_read_roots}). *)
+  let keeper_image_opam_root = "/home/opam/.opam"
+
+  let default_microvm_payload_path =
+    keeper_image_opam_root ^ "/5.5/bin:/usr/local/bin:/usr/bin:/bin"
+  ;;
+
+  (* The value is written into the guest's shim config as [path=], so it is
+     the host's statement about the image it boots; another image states
+     another value here. *)
   let microvm_payload_path () =
-    get_string
-      ~default:"/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin"
-      "MASC_KEEPER_MICROVM_PAYLOAD_PATH"
+    get_string ~default:default_microvm_payload_path "MASC_KEEPER_MICROVM_PAYLOAD_PATH"
+  ;;
+
+  (* The roots besides the system's that the guest's Effect box reads and
+     runs, [:]-separated like the payload path and written into the guest's
+     shim config as [read_roots=]. The shim refuses a [path=] entry outside
+     them and the system roots, and a root that is not in the image refuses
+     every Effect request.
+
+     The default belongs to the default payload path: the two were measured
+     together on the keeper image. An image that states its own payload path
+     states the read roots it needs, and states none when its toolchain is
+     all under the system roots. *)
+  (* The rule, apart from the environment, so it can be read and tested as
+     it is. [stated] is what the setting names, [None] when it names nothing. *)
+  let guest_read_roots ~payload_path ~stated =
+    match stated with
+    | Some roots -> roots
+    | None when String.equal payload_path default_microvm_payload_path -> keeper_image_opam_root
+    | None -> ""
+  ;;
+
+  let microvm_shim_read_roots () =
+    let stated = get_string ~default:"" "MASC_KEEPER_MICROVM_SHIM_READ_ROOTS" in
+    guest_read_roots ~payload_path:(microvm_payload_path ())
+      ~stated:(if String.equal stated "" then None else Some stated)
   ;;
 
   (** @category Sandbox

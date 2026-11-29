@@ -173,11 +173,31 @@ module Runtime : sig
       output,
       `Apple_container` only; the image is sparse. *)
 
+  val keeper_image_opam_root : string
+  (** The keeper image's opam directory: what {!microvm_payload_path} names
+      by default and the one root besides the system's that the guest's Effect
+      box reads and runs by default. *)
+
   val microvm_payload_path : unit -> string
   (** [MASC_KEEPER_MICROVM_PAYLOAD_PATH]. The PATH the guest's shim hands
       every payload, written into the guest's shim config as [path=].
       Default names the keeper image's opam switch ahead of the system
       directories. *)
+
+  val guest_read_roots : payload_path:string -> stated:string option -> string
+  (** The rule of {!microvm_shim_read_roots} apart from the environment: what
+      the setting states when it states something; the default when it states
+      nothing and the payload path is at its own; nothing when it states
+      nothing and the payload path states another. *)
+
+  val microvm_shim_read_roots : unit -> string
+  (** [MASC_KEEPER_MICROVM_SHIM_READ_ROOTS]. The roots besides the system's
+      that the guest's Effect box reads and runs, [:]-separated, written into
+      the guest's shim config as [read_roots=]. The shim refuses a [path=]
+      entry outside them and the system roots. The default is
+      {!keeper_image_opam_root} while {!microvm_payload_path} is at its own
+      default; an image that states another payload path states the read roots
+      it needs, and none when its toolchain is all under the system roots. *)
 
   val docker_playground_container_root : unit -> string
   (** Container-side root under which keeper playground bundles are

@@ -347,7 +347,9 @@ L5 의 reader 가 생기기 전까지 여덟 형식은 `no_matching_reader` 로 
 
 - 여덟 형식은 입력 modality 를 요구하지 않는다. 그래서 이 문서 때문에 턴을 다른 runtime 으로 옮기지 않는다.
 - Keeper 의 두 입구(`project_input_for_attempt`, `prepare_request_media`)는 이 문서가 있으면 runtime 과 상관없이 투영한다. goal·history·checkpoint 와 도구 결과 안이 모두 대상이다.
-- 실행을 시작할 때 입력 블록과 모델 입력 투영 결과를 capability 검사한다. 아직 읽지 않은 문서 블록은 이 검사에서 거절한다.
+- capability 검사는 provider 로 보내는 쪽을 본다.
+  모델 입력 투영이 있으면 턴마다 투영 결과를, 없으면 실행을 시작할 때 입력 블록을 검사한다.
+  아직 읽지 않은 문서 블록은 이 검사에서 거절한다.
 
 ### 3.6 클라이언트
 

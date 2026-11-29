@@ -50,10 +50,12 @@ let run_grpc_heartbeat_stream
      unsolicited acknowledgements are handled immediately and cannot queue
      behind the next ping's receive. *)
   let reader_error : exn option Atomic.t = Atomic.make None in
+  let shutting_down () = Atomic.get stop || Atomic.get close_ref in
   let read_responses () =
     try
-      while not (Atomic.get stop || Atomic.get close_ref) do
+      while not (shutting_down ()) do
         match recv () with
+        | Ok _ when shutting_down () -> ()
         | Ok ack ->
           handle_grpc_heartbeat_ack ~base_path:config.Workspace.base_path ~agent_name ack
         | Error err ->
@@ -66,7 +68,6 @@ let run_grpc_heartbeat_stream
       done
     with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | End_of_file as exn -> Atomic.set reader_error (Some exn)
     | exn -> Atomic.set reader_error (Some exn)
   in
   Eio.Fiber.fork ~sw read_responses;
@@ -76,7 +77,7 @@ let run_grpc_heartbeat_stream
     | Some exn -> raise exn
   in
   let rec tick () =
-    if Atomic.get stop || Atomic.get close_ref
+    if shutting_down ()
     then ()
     else (
       raise_reader_error ();
@@ -93,7 +94,7 @@ let run_grpc_heartbeat_stream
            ~labels:[ "keeper", agent_name; "site", "grpc_tick" ]
            ();
          Log.Keeper.error "gRPC heartbeat tick error: %s" (Printexc.to_string exn));
-      if not (Atomic.get stop || Atomic.get close_ref)
+      if not (shutting_down ())
       then (
         let no_wakeup = Atomic.make false in
         ignore
@@ -101,10 +102,10 @@ let run_grpc_heartbeat_stream
              ~clock
              ~stop
              ~wakeup:no_wakeup
-             ~interrupt_when:(fun () -> Atomic.get close_ref)
+             ~interrupt_when:(fun () ->
+               Atomic.get close_ref || Option.is_some (Atomic.get reader_error))
              (fun () -> interval_sec)
            : Keeper_keepalive_signal.sleep_outcome);
-        raise_reader_error ();
         tick ()))
   in
   tick ()

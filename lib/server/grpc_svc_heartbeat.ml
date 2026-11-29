@@ -51,7 +51,7 @@ let decide_task_directive tasks =
 ;;
 
 (** Pure projection from authoritative Workspace and Keeper snapshots. *)
-let heartbeat_workspace_view ~keeper_paused ~active_agents ~tasks =
+let heartbeat_workspace_view ~keeper_paused ~task_directive ~active_agents ~tasks =
   { keeper_paused
   ; active_agent_count = List.length active_agents
   ; pending_task_count =
@@ -59,7 +59,7 @@ let heartbeat_workspace_view ~keeper_paused ~active_agents ~tasks =
         (fun count task -> if task_is_pending task then count + 1 else count)
         0
         tasks
-  ; task_directive = decide_task_directive tasks
+  ; task_directive
   }
 ;;
 
@@ -108,13 +108,10 @@ let directives_of_view ~agent_name view =
   else task_directives
 ;;
 
-(** Poll interval for directive pushes. The ping-driven path only speaks
-    every 30s, so a Pause would idle that long; polling once a second keeps
-    directive freshness near a second without an event hook. *)
+(** Poll the addressed Keeper's pause state between pings. *)
 let push_interval_sec = 1.0
 
-(** Heartbeat bidi handler: receive pings, respond with acks, and push
-    unsolicited acks when the directive state changes between pings. *)
+(** Heartbeat bidi handler: respond to pings and push pause-state changes. *)
 let handle_heartbeat
       (workspace_config : Workspace_utils_backend_setup.config)
       ~(clock : [> float Eio.Time.clock_ty] Eio.Resource.t)
@@ -125,11 +122,8 @@ let handle_heartbeat
   let response_stream = Grpc_eio.Stream.create 16 in
   Atomic.incr active_heartbeat_streams;
   Transport_metrics.set_grpc_active_streams (Atomic.get active_heartbeat_streams);
-  (* Learned from pings; empty means no ping yet, so there is no agent to
-     address a push to. *)
-  let last_agent = Atomic.make "" in
-  (* (keeper_paused, task_directive) of the newest ack already emitted. *)
-  let last_sent = Atomic.make (false, No_task_directive) in
+  (* Address and pause state published by the most recent ACK. *)
+  let last_observation = Atomic.make None in
   let ack_bytes_for ~agent_name (view : heartbeat_workspace_view) =
     let ack =
       T.HeartbeatAck.
@@ -184,13 +178,11 @@ let handle_heartbeat
                     (keeper_paused_for_heartbeat
                        ~base_path:workspace_config.base_path
                        ~agent_name:ping.agent_name)
+                  ~task_directive:(decide_task_directive tasks)
                   ~active_agents
                   ~tasks
               in
-              (* Remember what we just emitted, so the push loop only speaks
-                 on change. *)
-              Atomic.set last_agent ping.agent_name;
-              Atomic.set last_sent (view.keeper_paused, view.task_directive);
+              Atomic.set last_observation (Some (ping.agent_name, view.keeper_paused));
               let ack_bytes = ack_bytes_for ~agent_name:ping.agent_name view in
               Grpc_eio.Stream.add response_stream ack_bytes;
               (* Record heartbeat latency *)
@@ -214,40 +206,37 @@ let handle_heartbeat
         "gRPC heartbeat fiber died outside iteration: %s"
         (Printexc.to_string exn);
       cleanup ());
-  (* Push fiber: a Pause or Assign arriving between pings currently waits
-     up to 30s for the next ping. Poll the directive state once a second
-     and push only on change (see [last_sent]). This fiber owns no stream
-     accounting, so the ping fiber's [cleanup] stays the single teardown. *)
+  (* Task offers name the first global Todo, with no assignee. Keep them
+     on the existing ping cadence. A pause is already scoped to one Keeper
+     and can be delivered between pings without broadcasting a task. *)
   Eio.Fiber.fork ~sw (fun () ->
     let rec push_loop () =
       Eio.Time.sleep clock push_interval_sec;
       if not (Grpc_eio.Stream.is_closed response_stream)
       then (
-        (match Atomic.get last_agent with
-         | "" -> ()
-         | agent_name ->
+        (match Atomic.get last_observation with
+         | None -> ()
+         | Some (agent_name, was_paused) as previous ->
            (try
-              let active_agents = Workspace.get_active_agents workspace_config in
-              let tasks = Workspace.get_tasks_safe workspace_config in
-              let view =
-                heartbeat_workspace_view
-                  ~keeper_paused:
-                    (keeper_paused_for_heartbeat
-                       ~base_path:workspace_config.base_path ~agent_name)
-                  ~active_agents
-                  ~tasks
+              let keeper_paused =
+                keeper_paused_for_heartbeat ~base_path:workspace_config.base_path ~agent_name
               in
-              let current = (view.keeper_paused, view.task_directive) in
-              if not (current = Atomic.get last_sent)
+              if keeper_paused <> was_paused
               then (
-                (* The ping fiber emits under its own path while we
-                   computed this view; re-read before adding so a view that
-                   is already stale never follows a fresher emission. *)
-                if current = Atomic.get last_sent then ()
-                else (
-                  Atomic.set last_sent current;
-                  let bytes = ack_bytes_for ~agent_name view in
-                  Grpc_eio.Stream.add response_stream bytes))
+                let active_agents = Workspace.get_active_agents workspace_config in
+                let tasks = Workspace.get_tasks_safe workspace_config in
+                let view =
+                  heartbeat_workspace_view
+                    ~keeper_paused
+                    ~task_directive:No_task_directive
+                    ~active_agents
+                    ~tasks
+                in
+                (* Leave a newer ping observation in place if one arrived
+                   while the push gathered the counts. *)
+                let current = Some (agent_name, keeper_paused) in
+                if Atomic.compare_and_set last_observation previous current
+                then Grpc_eio.Stream.add response_stream (ack_bytes_for ~agent_name view))
             with
             | Eio.Cancel.Cancelled _ as e -> raise e
             | exn ->

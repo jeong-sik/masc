@@ -42,10 +42,11 @@ let ( let* ) = Result.bind
 
 let same_digest (a : Digest.digest) (b : Digest.digest) = String.equal (a :> string) (b :> string)
 
-(* Two reads of the tail give one line when the codec writes them alike. The
-   store compares the lines it appends through the codec too. *)
+(* The live writer returns its immutable tail value on both reads until it
+   commits another line. Distinct values still compare through the codec, as
+   the store compares the lines it appends. *)
 let same_line a b =
-  Yojson.Safe.equal (Librarian_log_codec.to_json a) (Librarian_log_codec.to_json b)
+  a == b || Yojson.Safe.equal (Librarian_log_codec.to_json a) (Librarian_log_codec.to_json b)
 ;;
 
 let not_open = Failed (Flow_stopped, "the writer is no longer open")

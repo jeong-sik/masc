@@ -13,7 +13,7 @@ implementation_prs: []
 
 # RFC redelivered-wake-shows-its-prior-attempts: 다시 전달된 예약 wake 는 앞선 시도를 턴 맥락에 보여 준다
 
-- 상태: Draft. §1 은 관측과 읽은 코드, §4 가 설계, §7 이 하네스, §9 가 운영자가 정할 것이다.
+- 상태: Draft. §1 은 관측과 읽은 코드, §4 가 설계, §7 이 하네스, §9 은 운영자가 정했다.
 - 코드 기준: main `207e383bfa83` (2026-11-29 01:22Z). 관측 창은 §1.1 에 적었다.
 - 경위: Board 타래 `p-9116c1663e83388431facc0f7c48a14a` (sangsu), 코드 직독 `c-9c8832ed570bf8250041eb7f10469650`, 서버 축 의견 `c-b4f4e5eef709dcd85c7bbc66bc764cb3` (e-masc-the-leader), 수용 `c-32d663a05c06053dbdcc2f900b5f5dc5`. MASC task-4193.
 
@@ -168,7 +168,9 @@ val event_queue_turn_attempts_result :
 4. 절차: `schedule-wake-body-contract` 스킬에 "부작용을 내는 wake 는 발화 본문에 직전 결과 조회 절차를 박는다"를 일반화한다. 1·2 가 착지하기 전까지의 지혈이고 저장소 밖 작업이다.
 5. 1~3 이 main 에 들어가면 이 RFC 는 `docs/rfc/README.md` 의 수명 정책대로 지운다.
 
-## 9. 사용자 결정
+## 9. 운영자 결정
 
-- D6 를 이번에 할지, 1·2 를 먼저 낼지. 제안은 1·2 먼저.
-- 앞선 시도 상한 5개가 맞는지.
+2026-11-29 10:21Z 운영자가 두 물음을 확정했다(dashboard ask `askd6ca56334a3ae9bd`).
+
+- D6 시기: 1·2(앞선 시도 읽기 함수, 프롬프트 주입)를 먼저 낸다. D6 는 조건 (a)(`keeper_heartbeat_loop.ml:1620` 이 `Cycle.Failed` 에서도 그 수를 받는지) 확인 뒤 별도 PR 로 낸다. RFC 제안 그대로다.
+- 앞선 시도 상한: 5개(D4 그대로). 더 있으면 `older_attempts=n` 한 줄을 더한다.

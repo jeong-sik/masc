@@ -404,7 +404,10 @@ data: [DONE]
   let suffix = Keeper_turn_driver.For_testing.make_deferred_runtime_lane
     ~assignment_id:"board-ack" ~failed_runtime_id:"lane-a" ~next_runtime_id:"lane-b"
     ~later_runtime_ids:[] ~failure:(Agent_core.Error.Internal "test failure") in
-  let suffix_kept = ref true in
+  (* The cycle reads the suffix when it begins and again when its turn
+     starts. The first read finds the suffix; by the second it was dropped. *)
+  let suffix_reads = ref 0 in
+  let first_read, signal_first_read = Eio.Promise.create () in
   let kept_done, signal_kept_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Promise.resolve signal_kept_done
@@ -412,11 +415,18 @@ data: [DONE]
         ~periodic_due:(fun () -> false) ~ctx ~registry_entry ~meta_after_triage:second.meta
         ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
         ~reactive_wake:true ~shared_context
-        ~deferred_runtime_lane:(fun ~assignment_id:_ -> if !suffix_kept then Some suffix else None)
+        ~deferred_runtime_lane:(fun ~assignment_id:_ ->
+          incr suffix_reads;
+          if !suffix_reads = 1
+          then (Eio.Promise.resolve signal_first_read (); Some suffix)
+          else None)
         ~on_deferred_runtime_consumed:(fun _ -> ())
         ~settle_deferred_runtime_lane:(fun _ -> ())));
+  (* The cycle offers its request right after the first read, before it
+     yields, so a read sent once the first read is seen returns after the
+     Owner holds the request. *)
+  within (fun () -> Eio.Promise.await first_read);
   await_request_kept ();
-  suffix_kept := false;
   let late = "@" ^ keeper_name ^ " Atlas production uses PostgreSQL 16." in
   ignore (Board_dispatch.create_post ~author:"synthetic-user" ~content:late
     ~post_kind:Board.Human_post ~visibility:Board.Internal () |> get Board.Post_publication_failure.to_string);
@@ -425,6 +435,7 @@ data: [DONE]
   require (Exact_output_fixture.post_count server = 1) "the kept request ran before the chat turn ended";
   Eio.Promise.resolve release_held ();
   let kept = within (fun () -> Eio.Promise.await kept_done) in
+  require (!suffix_reads = 2) "the cycle did not read the suffix again when its turn started";
   require (kept.wake = Keeper_world_observation.Attention_wake)
     "the kept turn used the wake read before it waited";
   require (Exact_output_fixture.post_count server = 2) "the kept request did not run its own turn";

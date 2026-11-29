@@ -459,11 +459,7 @@ let create_server
             is the one the handlers read, so it is carried into the identity
             bound here; the token read again above only fills the two fields
             that follow it. *)
-         let agent_name =
-           Option.bind
-             (Eio.Fiber.get Server_grpc_listener.rpc_auth_key)
-             (fun (identity : Server_grpc_listener.rpc_auth_identity) -> identity.agent_name)
-         in
+         let agent_name = Server_grpc_listener.current_agent_name () in
          let identity =
            match raw_token_opt with
            | None ->

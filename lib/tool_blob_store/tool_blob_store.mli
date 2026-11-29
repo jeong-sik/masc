@@ -240,10 +240,6 @@ val fetch_range :
     filesystem failures remain typed. Cancellation propagates. *)
 
 module For_testing : sig
-  val address_prepared : t -> payload:prepared_payload -> mime:string -> addressed
-  (** The actual pure addressing step of [put_prepared_durable_reuse], without
-      any publication or file read, for allocation/cost comparisons. *)
-
   val put_file_durable
     :  after_hash:(unit -> unit)
     -> t

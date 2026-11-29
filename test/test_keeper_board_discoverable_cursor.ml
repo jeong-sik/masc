@@ -408,6 +408,257 @@ let test_live_comment_and_catchup_share_identity_after_title_edit () =
   | _ -> fail "expected the original queued comment"
 ;;
 
+(* A queue row's urgency is part of its identity. The live hook and the cursor
+   read meet the same Board event, so they must give it the same urgency: the
+   wake table's answer for who wrote it. Otherwise the queue holds the event
+   twice. *)
+let queued_urgencies config keeper_name =
+  match
+    Keeper_registry_event_queue.snapshot_result
+      ~base_path:config.Workspace.base_path
+      keeper_name
+  with
+  | Error detail -> fail detail
+  | Ok queue ->
+    Keeper_event_queue.to_list queue
+    |> List.map (fun (stimulus : Keeper_event_queue.stimulus) ->
+      match stimulus.urgency with
+      | Keeper_event_queue.Immediate -> "immediate"
+      | Keeper_event_queue.Normal -> "normal"
+      | Keeper_event_queue.Low -> "low")
+    |> List.sort String.compare
+;;
+
+let thread_with_cursor_at_head config ~author ~meta =
+  let post = get_created (Board_dispatch.create_post ~author ~content:"body"
+      ~title:"thread" ~body:"body" ~visibility:Board.Internal ~post_kind:Board.Human_post ()) in
+  ignore (Keeper_world_observation.collect_board_events ~base_path:config.Workspace.base_path ~meta);
+  Board.Post_id.to_string post.id
+;;
+
+let add_comment_returning_id ?parent_id ~post_id ~author content =
+  match Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+          ~post_id ~author ~content ?parent_id () with
+  | Ok (comment : Board.comment) -> Board.Comment_id.to_string comment.id
+  | Error error -> fail (Board.show_board_error error)
+;;
+
+let add_comment_by ~post_id ~author content =
+  ignore (add_comment_returning_id ~post_id ~author content : string)
+;;
+
+let posts_met_by_cursor_read config meta =
+  let _, posts_after_cursor, _ =
+    Keeper_world_observation.collect_board_events
+      ~base_path:config.Workspace.base_path
+      ~meta
+  in
+  posts_after_cursor
+;;
+
+let test_a_keeper_written_mention_is_queued_once () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let reader = keeper_meta config "mentionreader" in
+  register config reader;
+  register config (keeper_meta config "mentionwriter");
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:reader in
+  Board_dispatch.set_board_signal_hook (KKS.wakeup_relevant_keeper_for_board_signal ~config);
+  add_comment_by ~post_id ~author:"mentionwriter" "@mentionreader please look";
+  check (list string) "the live hook queues a Keeper's mention for the tick" [ "normal" ]
+    (queued_urgencies config reader.name);
+  check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config reader);
+  check (list string) "the cursor read finds that row already present" [ "normal" ]
+    (queued_urgencies config reader.name)
+;;
+
+let test_a_reply_on_a_keepers_own_post_is_queued_once () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let owner = keeper_meta config "postowner" in
+  register config owner;
+  let post_id = thread_with_cursor_at_head config ~author:"postowner" ~meta:owner in
+  Board_dispatch.set_board_signal_hook (KKS.wakeup_relevant_keeper_for_board_signal ~config);
+  add_comment_by ~post_id ~author:"external" "an answer without a mention";
+  check (list string) "the live hook queues a person's reply to wake at once" [ "immediate" ]
+    (queued_urgencies config owner.name);
+  check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config owner);
+  check (list string) "the cursor read finds that row already present" [ "immediate" ]
+    (queued_urgencies config owner.name)
+;;
+
+(* No live hook here: the cursor read is the only producer. The first writer
+   has stored metadata and no registry row, as a Keeper that stopped after it
+   wrote. *)
+let test_catchup_alone_reads_who_wrote () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let reader = keeper_meta config "mentionreader" in
+  register config reader;
+  ignore (keeper_meta config "storedwriter" : Keeper_meta_contract.keeper_meta);
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:reader in
+  add_comment_by ~post_id ~author:"storedwriter" "@mentionreader from a stopped Keeper";
+  ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta:reader);
+  check (list string) "a stored Keeper's mention waits for the tick" [ "normal" ]
+    (queued_urgencies config reader.name);
+  add_comment_by ~post_id ~author:"external" "@mentionreader from a person";
+  ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta:reader);
+  check (list string) "a person's mention wakes at once" [ "immediate"; "normal" ]
+    (queued_urgencies config reader.name)
+;;
+
+(* The live hook meets the event while the posts source cannot be read. It
+   cannot route, so it retains the event instead of delivering it. The source
+   is read again before this returns, by the read a Board operation runs when
+   its posts observation is stale: the posts file is a snapshot that can
+   predate the comment, and that read restores each post's activity time from
+   its comments, which is what puts the post after the cursor. *)
+let with_posts_source_away_during_the_live_hook config f =
+  let store = Board.global () in
+  let posts = Board.persist_path store in
+  let held = posts ^ ".test-held" in
+  (* The dispatcher logs and drops what a hook raises, so the hook records
+     what it saw and the check runs after [f]. *)
+  let read_while_away = ref false in
+  Fun.protect
+    ~finally:(fun () ->
+      Board_dispatch.set_board_signal_hook (fun _ -> ());
+      if Sys.file_exists held then Unix.rename held posts)
+    (fun () ->
+       Board_dispatch.set_board_signal_hook (fun addressed ->
+         if Sys.file_exists posts then Unix.rename posts held;
+         (match Masc_board_handlers.Board_votes_json.load_persisted_posts store with
+          | Error _ -> ()
+          | Ok _ -> read_while_away := true);
+         KKS.wakeup_relevant_keeper_for_board_signal ~config addressed);
+       f ();
+       Board_dispatch.set_board_signal_hook (fun _ -> ());
+       check bool "the posts source was unreadable while its file was away" false
+         !read_while_away;
+       Unix.rename held posts;
+       match Board.reobserve_posts store with
+       | Ok () -> ()
+       | Error error -> fail (Board.show_board_error error))
+;;
+
+let queued_payload_kinds config keeper_name =
+  match
+    Keeper_registry_event_queue.snapshot_result
+      ~base_path:config.Workspace.base_path
+      keeper_name
+  with
+  | Error detail -> fail detail
+  | Ok queue ->
+    Keeper_event_queue.to_list queue
+    |> List.map (fun (stimulus : Keeper_event_queue.stimulus) ->
+      match stimulus.payload with
+      | Keeper_event_queue.Board_routing_pending _ -> "routing pending"
+      | Keeper_event_queue.Board_signal _ -> "delivered"
+      | Keeper_event_queue.Board_attention _ | Bootstrap | Fusion_completed _
+      | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
+      | Tool_result_ready _ | Completion_authority_rejected _ | Task_outcome _
+      | Task_cancelled _ | Workspace_message _ | Delegate_completed _
+      | Composition_completed _ | Owned_job_completed _ -> "other")
+;;
+
+(* A retained route and the delivered row are one queue identity. The retained
+   row carries the urgency the delivery will have, so the cursor read that
+   later routes the same event finds it already queued. *)
+let test_a_retained_keeper_mention_is_the_row_the_cursor_read_finds () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let reader = keeper_meta config "mentionreader" in
+  register config reader;
+  register config (keeper_meta config "mentionwriter");
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:reader in
+  with_posts_source_away_during_the_live_hook config (fun () ->
+    add_comment_by ~post_id ~author:"mentionwriter" "@mentionreader please look");
+  check (list string) "the live hook retains the route" [ "routing pending" ]
+    (queued_payload_kinds config reader.name);
+  check (list string) "a Keeper's mention is retained for the tick" [ "normal" ]
+    (queued_urgencies config reader.name);
+  check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config reader);
+  check (list string) "the cursor read finds the retained row already present" [ "normal" ]
+    (queued_urgencies config reader.name)
+;;
+
+let test_a_retained_reply_from_a_person_is_the_row_the_cursor_read_finds () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let owner = keeper_meta config "postowner" in
+  register config owner;
+  let post_id = thread_with_cursor_at_head config ~author:"postowner" ~meta:owner in
+  with_posts_source_away_during_the_live_hook config (fun () ->
+    add_comment_by ~post_id ~author:"external" "an answer without a mention");
+  check (list string) "the live hook retains the route" [ "routing pending" ]
+    (queued_payload_kinds config owner.name);
+  check (list string) "a person's reply is retained to wake at once" [ "immediate" ]
+    (queued_urgencies config owner.name);
+  check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config owner);
+  check (list string) "the cursor read finds the retained row already present" [ "immediate" ]
+    (queued_urgencies config owner.name)
+;;
+
+(* A reply to a Keeper's own comment is delivered for another reason than a
+   comment on its post. The retained row is built before the route can say
+   which of the two it is, so this is the row that would split if the two
+   reasons ever took different rows of the wake table. *)
+let test_a_retained_reply_to_a_keepers_comment_is_the_row_the_cursor_read_finds () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let commenter = keeper_meta config "threadcommenter" in
+  register config commenter;
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:commenter in
+  let own_comment =
+    add_comment_returning_id ~post_id ~author:"threadcommenter" "a remark of its own"
+  in
+  ignore (posts_met_by_cursor_read config commenter : int);
+  check (list string) "its own comment queues nothing for it" []
+    (queued_urgencies config commenter.name);
+  with_posts_source_away_during_the_live_hook config (fun () ->
+    ignore
+      (add_comment_returning_id ~parent_id:own_comment ~post_id ~author:"external"
+         "an answer to that remark"
+       : string));
+  check (list string) "the live hook retains the route" [ "routing pending" ]
+    (queued_payload_kinds config commenter.name);
+  check (list string) "a person's reply to its comment is retained to wake at once"
+    [ "immediate" ]
+    (queued_urgencies config commenter.name);
+  check int "the cursor read meets the commented post" 1
+    (posts_met_by_cursor_read config commenter);
+  check (list string) "the cursor read finds the retained row already present"
+    [ "immediate" ]
+    (queued_urgencies config commenter.name)
+;;
+
+(* Listing a directory needs its read bit; reaching a path inside needs only
+   the search bit. With the read bit off the stored Keeper names cannot be
+   listed while each lane's queue still reads and writes. A superuser reads
+   the directory anyway. *)
+let test_an_unlistable_keeper_store_keeps_the_cursor () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let reader = keeper_meta config "mentionreader" in
+  register config reader;
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:reader in
+  add_comment_by ~post_id ~author:"external" "@mentionreader from a person";
+  let keepers = Workspace.keepers_runtime_dir config in
+  let listable = (Unix.stat keepers).Unix.st_perm in
+  Fun.protect
+    ~finally:(fun () -> Unix.chmod keepers listable)
+    (fun () ->
+       Unix.chmod keepers 0o300;
+       check int "the cursor read meets the commented post" 1
+         (posts_met_by_cursor_read config reader));
+  check (list string) "who wrote it could not be read, so nothing was queued" []
+    (queued_urgencies config reader.name);
+  check int "the cursor stayed before that post" 1 (posts_met_by_cursor_read config reader);
+  check (list string) "the mention is queued once the names read" [ "immediate" ]
+    (queued_urgencies config reader.name)
+;;
+
 let test_queued_creation_keeps_content_and_audience_after_edit () =
   Eio_main.run @@ fun _env ->
   with_temp_workspace @@ fun config ->
@@ -874,6 +1125,20 @@ let () =
             test_direct_readership_precedes_delivery_and_judgment
         ; test_case "live comment and catchup share identity after title edit" `Quick
             test_live_comment_and_catchup_share_identity_after_title_edit
+        ; test_case "a Keeper-written mention is queued once by live and catchup" `Quick
+            test_a_keeper_written_mention_is_queued_once
+        ; test_case "a reply on a Keeper's own post is queued once by live and catchup" `Quick
+            test_a_reply_on_a_keepers_own_post_is_queued_once
+        ; test_case "catchup alone reads who wrote" `Quick
+            test_catchup_alone_reads_who_wrote
+        ; test_case "a retained Keeper mention is the row catchup finds" `Quick
+            test_a_retained_keeper_mention_is_the_row_the_cursor_read_finds
+        ; test_case "a retained reply from a person is the row catchup finds" `Quick
+            test_a_retained_reply_from_a_person_is_the_row_the_cursor_read_finds
+        ; test_case "a retained reply to a Keeper's comment is the row catchup finds" `Quick
+            test_a_retained_reply_to_a_keepers_comment_is_the_row_the_cursor_read_finds
+        ; test_case "an unlistable Keeper store keeps the cursor" `Quick
+            test_an_unlistable_keeper_store_keeps_the_cursor
         ; test_case "initialized cursor receives each discoverable edit" `Quick
             test_initialized_cursor_receives_each_discoverable_edit
         ; test_case "replayed comment discovery follows parent visibility" `Quick

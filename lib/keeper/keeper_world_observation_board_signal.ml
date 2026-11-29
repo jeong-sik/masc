@@ -300,21 +300,6 @@ let addressed_signal_of_observation (observation : board_observation)
   }
 ;;
 
-let board_routing_pending_stimulus ~arrived_at
-      (addressed : Board_dispatch.addressed_board_signal)
-  =
-  { Keeper_event_queue.post_id = addressed.signal.post_id
-  ; urgency =
-      (* Preserve the existing audience's delivery priority without guessing
-         a recipient or a wake reason. This row alone never requests a wake. *)
-      (match addressed.audience with
-       | Board.Targets _ | Board.Broadcast -> Keeper_event_queue.Immediate
-       | Board.Thread_participants | Board.Discoverable -> Keeper_event_queue.Normal)
-  ; arrived_at
-  ; payload = Keeper_event_queue.Board_routing_pending (board_stimulus_of_board_signal addressed)
-  }
-;;
-
 let compare_cursor_token (ts_a, post_id_a) (ts_b, post_id_b) =
   let order = Float.compare ts_a ts_b in
   if order <> 0 then order else String.compare post_id_a post_id_b
@@ -516,35 +501,116 @@ let wake_reason_label = function
   | Vote_on_self_comment -> "vote_on_self_comment"
 ;;
 
+(* A registry row or stored metadata of this workspace names a Keeper. The
+   shape of a name decides nothing. *)
+let sender_kind_of_author
+      ~(registered : Keeper_registry.registry_entry list)
+      ~persisted
+      author
+  =
+  let author = String.lowercase_ascii (String.trim author) in
+  let names name = String.equal (String.lowercase_ascii name) author in
+  if List.exists
+       (fun (entry : Keeper_registry.registry_entry) ->
+          names entry.name || names entry.meta.name)
+       registered
+     || List.exists names persisted
+  then Keeper_stimulus_wake_policy.Keeper_sender
+  else Keeper_stimulus_wake_policy.Human_sender
+;;
+
+let wake_policy ~sender_kind (reason : wake_reason) =
+  let input_kind : Keeper_stimulus_wake_policy.input_kind =
+    match reason with
+    | Broadcast -> Board_broadcast
+    | Explicit_mention | Comment_on_self_post | Reply_to_self_comment ->
+      Board_mention_or_reply
+    | Reaction_after_self_activity | Vote_on_self_post | Vote_on_self_comment ->
+      Board_reaction_or_vote
+  in
+  Keeper_stimulus_wake_policy.stimulus_wake_policy_of ~input_kind ~sender_kind
+;;
+
+(* The urgency is part of a queue row's identity. The live hook and the cursor
+   read both build the row here from the same two facts, so the row one of
+   them queued is the row the other finds already present. *)
 let board_signal_stimulus
-      ?urgency
+      ~sender_kind
       ~arrived_at
       ~(reason : wake_reason)
       (addressed : Board_dispatch.addressed_board_signal)
   =
-  let default_urgency =
-    match reason with
-    | Explicit_mention | Broadcast ->
-      Keeper_event_queue.Immediate
-    (* A comment on the keeper's own post is a thread event, so it keeps
-       the thread priority. This change's subject is that it wakes at all;
-       raising it to Immediate would be a separate queue decision. *)
-    | Comment_on_self_post
-    | Reply_to_self_comment
-    | Reaction_after_self_activity
-    | Vote_on_self_post
-    | Vote_on_self_comment ->
-      Keeper_event_queue.Normal
-  in
   let payload : Keeper_event_queue.stimulus_payload =
     Keeper_event_queue.Board_signal
       (board_stimulus_of_board_signal addressed)
   in
   { Keeper_event_queue.post_id = addressed.signal.post_id
-  ; urgency = Option.value urgency ~default:default_urgency
+  ; urgency =
+      Keeper_stimulus_wake_policy.urgency_of_stimulus_wake_policy
+        (wake_policy ~sender_kind reason)
   ; arrived_at
   ; payload
   }
+;;
+
+let routing_pending_stimulus ~urgency ~arrived_at
+      (addressed : Board_dispatch.addressed_board_signal)
+  =
+  { Keeper_event_queue.post_id = addressed.signal.post_id
+  ; urgency
+  ; arrived_at
+  ; payload = Keeper_event_queue.Board_routing_pending (board_stimulus_of_board_signal addressed)
+  }
+;;
+
+(* A [Discoverable] audience is judged for attention and never delivered, so
+   no [Board_signal] row shares this row's identity and who wrote the post
+   decides nothing. The audience is set here: the caller cannot hand in a
+   signal some lane is addressed by. *)
+let board_discoverable_routing_pending_stimulus ~arrived_at
+      (signal : Board_dispatch.board_signal)
+  =
+  routing_pending_stimulus
+    ~urgency:Keeper_event_queue.Normal
+    ~arrived_at
+    { Board_dispatch.signal; audience = Board.Discoverable }
+;;
+
+(* The row of an event whose route could not be read. It has the queue
+   identity of the [Board_signal] row the event becomes once the route reads,
+   so it carries that row's urgency: the cursor read then finds this row
+   already present. The route is unread, but the audience recorded at write
+   time and the event kind fix the reason a delivery would have. A comment to
+   thread participants is one of two reasons, and {!wake_policy} answers both
+   from one row of the wake table. *)
+let board_routing_pending_stimulus ~sender_kind ~arrived_at
+      (addressed : Board_dispatch.addressed_board_signal)
+  =
+  let delivered (reason : wake_reason) =
+    Keeper_stimulus_wake_policy.urgency_of_stimulus_wake_policy
+      (wake_policy ~sender_kind reason)
+  in
+  let urgency =
+    match addressed.audience, addressed.signal.kind with
+    | Board.Targets _, _ -> delivered Explicit_mention
+    | Board.Broadcast, _ -> delivered Broadcast
+    | Board.Thread_participants, Board_dispatch.Board_comment_added _ ->
+      delivered Comment_on_self_post
+    | Board.Thread_participants, Board_dispatch.Board_reaction_changed _ ->
+      delivered Reaction_after_self_activity
+    | Board.Thread_participants, Board_dispatch.Board_vote_cast vote ->
+      delivered
+        (match vote.target with
+         | Board_dispatch.Vote_on_post _ -> Vote_on_self_post
+         | Board_dispatch.Vote_on_comment _ -> Vote_on_self_comment)
+    | ( Board.Thread_participants
+      , (Board_dispatch.Board_post_created | Board_dispatch.Board_post_updated _) )
+    | Board.Discoverable, _ ->
+      (* No lane is delivered these: a new or edited post addresses no thread
+         participant, and a [Discoverable] audience is judged. *)
+      Keeper_event_queue.Normal
+  in
+  routing_pending_stimulus ~urgency ~arrived_at addressed
 ;;
 
 let self_authored_post ~self_ids ~(post_id : string) =

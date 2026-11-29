@@ -583,17 +583,17 @@ let wakeup_keeper ?base_path ?stimulus name =
 ;;
 
 (* The board signal is enqueued as a typed [stimulus_payload].
-   [reason] is the typed {!Board_wake.wake_reason} that selected this keeper;
-   here it only picks urgency (explicit targets and broadcasts are [Immediate]). It is not
-   carried in the payload — the next prompt re-derives board context from the
-   typed [Board_signal] payload, not from a wake-reason string. *)
+   [reason] is the typed {!Board_wake.wake_reason} that selected this keeper.
+   With [sender_kind] it picks the row's urgency through the wake table. It is
+   not carried in the payload — the next prompt re-derives board context from
+   the typed [Board_signal] payload, not from a wake-reason string. *)
 let board_signal_stimulus
-      ?urgency
+      ~sender_kind
       ~reason
       (addressed : Board_dispatch.addressed_board_signal)
   =
   Board_wake.board_signal_stimulus
-    ?urgency
+    ~sender_kind
     ~arrived_at:(Time_compat.now ())
     ~reason
     addressed
@@ -651,11 +651,11 @@ let record_board_attention_candidate
 let deliver_addressed_board_signal
       ~(config : Workspace.config)
       ~(reason : Board_wake.wake_reason)
-      ~urgency
+      ~sender_kind
       ~(addressed : Board_dispatch.addressed_board_signal)
       (meta : keeper_meta)
   =
-  let stimulus = board_signal_stimulus ~urgency ~reason addressed in
+  let stimulus = board_signal_stimulus ~sender_kind ~reason addressed in
   match
     Keeper_registry_event_queue.enqueue_stimulus_durable_result
       ~base_path:config.base_path
@@ -670,23 +670,21 @@ let deliver_addressed_board_signal
 ;;
 
 let retain_unavailable_board_routing ~(config : Workspace.config)
-      ~(meta : keeper_meta) (addressed : Board_dispatch.addressed_board_signal)
+      ~(meta : keeper_meta) ~(pending : Keeper_event_queue.stimulus)
       (unavailable : Board_wake.board_unavailable)
   =
   match unavailable.error with
   | Board.Read_invalid_id _ | Board.Read_post_not_found _ | Board.Read_comment_not_found _ -> ()
   | Board.Read_source_unavailable _ ->
-    let stimulus = Board_wake.board_routing_pending_stimulus
-      ~arrived_at:(Time_compat.now ()) addressed in
     (* No owner signal or model input is authorized by unavailable evidence.
        The existing owner intake retries the exact original audience later. *)
     let retention_failed detail =
       Log.Keeper.warn
         "board routing retention failed: keeper=%s post=%s error=%s"
-        meta.name addressed.signal.post_id detail
+        meta.name pending.post_id detail
     in
     (match Keeper_registry_event_queue.enqueue_stimulus_durable_result
-       ~base_path:config.base_path meta.name stimulus with
+       ~base_path:config.base_path meta.name pending with
      | Keeper_registry_event_queue.Stimulus_enqueued
      | Keeper_registry_event_queue.Stimulus_already_present -> ()
      | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
@@ -830,7 +828,14 @@ let wakeup_relevant_keeper_for_board_signal
                     meta.name
                     signal.post_id
                 | Keeper_world_observation_board_signal.Unavailable unavailable ->
-                  retain_unavailable_board_routing ~config ~meta addressed unavailable;
+                  retain_unavailable_board_routing
+                    ~config
+                    ~meta
+                    ~pending:
+                      (Board_wake.board_discoverable_routing_pending_stimulus
+                         ~arrived_at:(Time_compat.now ())
+                         signal)
+                    unavailable;
                   Otel_metric_store.inc_counter
                     Keeper_metrics.(to_string KeepaliveSignalFailures)
                     ~labels:
@@ -900,18 +905,10 @@ let wakeup_relevant_keeper_for_board_signal
          @ List.map (fun name -> name, None) unregistered_persisted_names
        in
        let sender_kind =
-         let author_norm = String.lowercase_ascii (String.trim signal.author) in
-         let sender_is_keeper =
-           List.exists
-             (fun (entry : Keeper_registry.registry_entry) ->
-                String.equal (String.lowercase_ascii entry.name) author_norm
-                || String.equal (String.lowercase_ascii entry.meta.name) author_norm)
-             all_registry_entries
-           || List.exists
-                (fun name -> String.equal (String.lowercase_ascii name) author_norm)
-                unregistered_persisted_names
-         in
-         if sender_is_keeper then Keeper_sender else Human_sender
+         Board_wake.sender_kind_of_author
+           ~registered:all_registry_entries
+           ~persisted:unregistered_persisted_names
+           signal.author
        in
        (* Every addressed lane is independent: persist and signal it without
           a fleet-wide cap, ordering dependency, or content debounce. *)
@@ -940,7 +937,15 @@ let wakeup_relevant_keeper_for_board_signal
         | Ok (Some meta) ->
           (match Keeper_board_audience.route_for_keeper ~audience ~meta ~signal with
            | Keeper_world_observation_board_signal.Unavailable unavailable ->
-             retain_unavailable_board_routing ~config ~meta addressed unavailable;
+             retain_unavailable_board_routing
+               ~config
+               ~meta
+               ~pending:
+                 (Board_wake.board_routing_pending_stimulus
+                    ~sender_kind
+                    ~arrived_at:(Time_compat.now ())
+                    addressed)
+               unavailable;
              Otel_metric_store.inc_counter
                Keeper_metrics.(to_string KeepaliveSignalFailures)
                ~labels:[ ("keeper", meta.name); ("phase", "board_signal_read") ]
@@ -995,22 +1000,9 @@ let wakeup_relevant_keeper_for_board_signal
                    signal.post_id)
            | Keeper_world_observation_board_signal.Available
                (Keeper_board_audience.Deliver reason) ->
-             let input_kind =
-               match reason with
-               | Board_wake.Broadcast -> Board_broadcast
-               | Board_wake.Explicit_mention
-               | Board_wake.Comment_on_self_post
-               | Board_wake.Reply_to_self_comment ->
-                 Board_mention_or_reply
-               | Board_wake.Reaction_after_self_activity
-               | Board_wake.Vote_on_self_post
-               | Board_wake.Vote_on_self_comment ->
-                 Board_reaction_or_vote
-             in
-             let wake_policy = stimulus_wake_policy_of ~input_kind ~sender_kind in
-             let urgency = urgency_of_stimulus_wake_policy wake_policy in
+             let wake_policy = Board_wake.wake_policy ~sender_kind reason in
              (match
-                deliver_addressed_board_signal ~config ~reason ~urgency ~addressed meta
+                deliver_addressed_board_signal ~config ~reason ~sender_kind ~addressed meta
               with
               | Error detail ->
                 Otel_metric_store.inc_counter

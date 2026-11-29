@@ -93,11 +93,6 @@ val addressed_signal_of_observation : board_observation -> Board_dispatch.addres
 (** Reconstruct the exact producer signal after the durable queue has parsed
     its identities and audience. No current post content is substituted. *)
 
-val board_routing_pending_stimulus
-  : arrived_at:float -> Board_dispatch.addressed_board_signal -> Keeper_event_queue.stimulus
-(** Retain an event whose routing evidence is temporarily unavailable. This
-    creates no wake or model input; intake must resolve its original audience. *)
-
 val queue_audience_of_board : Board.audience -> Keeper_event_queue.board_audience
 (** Mirror a Board audience into the queue leaf DTO. *)
 
@@ -155,14 +150,51 @@ type wake_reason =
     relatedness is intentionally absent: it must enter through an LLM/Judge
     attention boundary, not through board-publish keyword matching. *)
 
+val sender_kind_of_author :
+  registered:Keeper_registry.registry_entry list ->
+  persisted:string list ->
+  string ->
+  Keeper_stimulus_wake_policy.sender_kind
+(** Who wrote a Board event, for the wake table. [Keeper_sender] when the
+    author equals, ignoring case and surrounding blanks, the name of a row in
+    [registered] or a name in [persisted]; [Human_sender] otherwise. The shape
+    of the name is not read. *)
+
+val wake_policy :
+  sender_kind:Keeper_stimulus_wake_policy.sender_kind ->
+  wake_reason ->
+  Keeper_stimulus_wake_policy.stimulus_wake_policy
+(** The wake table's answer for a Board signal that woke a lane for this
+    reason: a broadcast, a mention or reply, or a reaction or vote. *)
+
 val board_signal_stimulus :
-  ?urgency:Keeper_event_queue.urgency ->
+  sender_kind:Keeper_stimulus_wake_policy.sender_kind ->
   arrived_at:float ->
   reason:wake_reason ->
   Board_dispatch.addressed_board_signal ->
   Keeper_event_queue.stimulus
-(** Shared live/catchup stimulus construction; identity remains identical and
-    callers that compute a producer-selected wake policy supply [~urgency]. *)
+(** The queue row of a Board signal, for the live hook and for the cursor read.
+    Its urgency is {!wake_policy}'s answer. Urgency is part of a row's
+    identity, so two producers that disagree about it queue the same Board
+    event twice. Neither can pass an urgency here. *)
+
+val board_routing_pending_stimulus :
+  sender_kind:Keeper_stimulus_wake_policy.sender_kind ->
+  arrived_at:float ->
+  Board_dispatch.addressed_board_signal ->
+  Keeper_event_queue.stimulus
+(** Retain an event whose routing evidence is temporarily unavailable. This
+    creates no wake or model input; intake must resolve its original audience.
+    The row has the identity of the {!board_signal_stimulus} row the event
+    becomes once its route reads, and the same urgency: the audience and the
+    event kind fix the reason a delivery would have. A row no lane can be
+    delivered is [Normal]. *)
+
+val board_discoverable_routing_pending_stimulus :
+  arrived_at:float -> Board_dispatch.board_signal -> Keeper_event_queue.stimulus
+(** {!board_routing_pending_stimulus} for a signal whose audience is
+    [Discoverable]. Such a signal is judged for attention and never delivered,
+    so the row needs no writer. *)
 
 val wake_reason_label : wake_reason -> string
 (** Stable string label for logs/metrics. *)

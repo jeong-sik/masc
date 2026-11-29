@@ -1788,6 +1788,8 @@ let test_committed_board_action_retains_unavailable_routing action () =
      check bool "original kind/content/audience retained" true
        (bs = KWOBS.board_stimulus_of_board_signal addressed)
    | _ -> fail "unavailable routing was admitted as a delivery");
+  check bool "the retained row carries what its delivery would: a vote or reaction rides the next turn" true
+    (selection.source.urgency = Keeper_event_queue.Low);
   let entry = Option.get (Keeper_registry.get ~base_path:config.base_path meta.name) in
   check bool "unavailable routing requests no owner wake" false (Atomic.get entry.fiber_wakeup);
   (match Keeper_world_observation.pending_board_event_of_stimulus

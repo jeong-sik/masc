@@ -306,15 +306,22 @@
 - Keeper: a Keeper's provider requests no longer encode every finished
   message again after each new provider attempt. The history JSON sizes the
   window and the aged-result plan measure are kept per Keeper for the life of
-  the server, in a table of at most 64 MiB of measured messages; past that it
-  drops entries the last two attempts did not ask for and keeps no new ones.
-  The provider wire measure still lives one attempt. Requests are unchanged
-  (#55268).
+  the server, in a table of at most 64 MiB of measured bytes (the sum of
+  serialization lengths the encoder measured, not a heap bound); past that
+  it drops entries the last two attempts did not ask for and keeps no new
+  ones. The provider wire measure still lives one attempt. Requests are
+  unchanged except when raw JSON payloads that differ only in `0.0` and
+  `-0.0` share a table entry: structural equality treats them as one
+  message while their encodings are one byte apart, so a message
+  straddling the 2,048-byte or window boundary can pick a different marker
+  or window (#55268).
 - Keeper: the official-client lanes (Claude Code, Codex, Antigravity, ACP)
   no longer encode every finished message of the Start range again on each
   turn. The Start projection now measures through the Keeper's table for
   the history envelope, bounded like the Agent Core lane's table at 64 MiB
-  of measured messages per Keeper and encoder. Requests are unchanged
+  of measured bytes per Keeper and encoder (a sum of serialization lengths,
+  not a heap bound). Requests are unchanged except for the `0.0`/`-0.0`
+  case described under #55268, where a marker or window can differ
   (#55397).
 
 ### Internal

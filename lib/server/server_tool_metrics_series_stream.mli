@@ -19,7 +19,7 @@ val read_snapshot :
 
 val is_invalidation : Masc.Sse.external_event -> bool
 (** Pure recognition of the typed, workspace-admitted metric invalidation.
-    Runtime authority filtering belongs to {!Masc.Sse.subscribe_external}. *)
+    Instance selection belongs to {!Masc.Sse.subscribe_external}. *)
 
 val add_routes :
   sw:Eio.Switch.t ->

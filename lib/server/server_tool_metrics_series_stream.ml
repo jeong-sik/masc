@@ -42,7 +42,6 @@ let data_frame json = "data: " ^ Yojson.Safe.to_string json ^ "\n\n"
 let serve ~sw ~clock ~owner ~request reqd =
   let config = Server_observer_scope.stream_config owner in
   let current () = Server_observer_scope.stream_is_current owner in
-  let authority = Sse.runtime_authority_exn ~base_path:config.Workspace.base_path in
   let response = Httpun.Response.create ~headers:(response_headers owner) `OK in
   let output = Server_sse_response.respond ~sw ~clock
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
@@ -61,7 +60,7 @@ let serve ~sw ~clock ~owner ~request reqd =
         [ (fun () -> Atomic.set active false; Sse.unsubscribe_external id) ];
       (* Register before the pool read. A write during that read retains
          one wake, so the first snapshot cannot swallow the newest commit. *)
-      Sse.subscribe_external ~runtime_authority:authority ~id ~callback
+      Sse.subscribe_external ~id ~callback
         ~observer_instance_id:(Server_observer_scope.stream_instance owner)
         ~is_alive:(fun () -> Atomic.get active && current ()) ();
       let send frame = current () && (match Server_sse_response.send output frame with

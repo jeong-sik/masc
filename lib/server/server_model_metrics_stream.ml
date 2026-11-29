@@ -267,7 +267,6 @@ let data_frame json = "data: " ^ Yojson.Safe.to_string json ^ "\n\n"
 let serve ~sw ~clock ~owner ~request reqd =
   let base_path = (Server_observer_scope.stream_config owner).base_path in
   let current () = Server_observer_scope.stream_is_current owner in
-  let authority = Sse.runtime_authority_exn ~base_path in
   let response = Httpun.Response.create ~headers:(response_headers owner) `OK in
   let output = Server_sse_response.respond ~sw ~clock
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
@@ -293,7 +292,7 @@ let serve ~sw ~clock ~owner ~request reqd =
         [ (fun () -> Atomic.set active false; Sse.unsubscribe_external id) ];
       (* Subscribe before the first pool read. A concurrent committed source
          retains one trailing read, including while the first answer is sent. *)
-      Sse.subscribe_external ~runtime_authority:authority ~id ~callback
+      Sse.subscribe_external ~id ~callback
         ~observer_instance_id:(Server_observer_scope.stream_instance owner)
         ~is_alive:(fun () -> Atomic.get active && current ()) ();
       let send frame = current () && (match Server_sse_response.send output frame with

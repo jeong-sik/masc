@@ -153,7 +153,11 @@ let test_set_current_task_reports_masc_dir_that_is_a_file () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = make_isolated_config "masc-dir-is-a-file" in
-  Fs_compat.save_file (Workspace_utils.masc_dir config) "not a directory";
+  (* [Workspace.default_config] may already have created the masc directory;
+     replace it with a regular file so the store has nowhere to write. *)
+  let masc_dir = Workspace_utils.masc_dir config in
+  if Sys.file_exists masc_dir then rm_rf masc_dir;
+  Fs_compat.save_file masc_dir "not a directory";
   expect_store_failure config ~task_id:"blocked-task";
   check (option string) "nothing was written" None
     (Planning_eio.get_current_task config)
@@ -172,6 +176,26 @@ let test_set_current_task_reports_trash_that_is_a_file () =
   check bool "the directory stays in place" true (Sys.is_directory path);
   check (option string) "nothing was written over it" None
     (Planning_eio.get_current_task config)
+
+(* [Fs_compat.save_file] documents [Sys_error] for every I/O failure. Opening a
+   directory for writing fails with EISDIR, which used to escape as
+   [Unix.Unix_error] (task-3741). Both the Eio branch and the inline branch run
+   the same writer, so both are checked. *)
+let save_file_on_directory_raises_sys_error ~label dir =
+  match Fs_compat.save_file dir "content" with
+  | () -> fail (label ^ ": expected save_file on a directory to raise")
+  | exception Sys_error msg ->
+    check bool (label ^ ": message names the path") true
+      (String.starts_with ~prefix:dir msg)
+
+let test_save_file_on_directory_raises_sys_error () =
+  let dir = Filename.concat !temp_dir "save-file-target-is-a-dir" in
+  Unix.mkdir dir 0o755;
+  Eio_main.run (fun env ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      save_file_on_directory_raises_sys_error ~label:"eio fiber" dir);
+  save_file_on_directory_raises_sys_error ~label:"outside eio" dir;
+  check bool "the directory stays a directory" true (Sys.is_directory dir)
 
 let () =
   setup ();
@@ -193,5 +217,7 @@ let () =
             test_set_current_task_reports_trash_that_is_a_file;
           test_case "clear_current_task removes empty dir" `Quick
             test_clear_current_task_removes_empty_dir;
+          test_case "save_file on a directory raises Sys_error" `Quick
+            test_save_file_on_directory_raises_sys_error;
         ] );
     ]

@@ -467,23 +467,15 @@ val sort_by_urgency : t -> t
     same urgency keep insertion order, so urgency reordering does
     not invalidate per-bucket FIFO. *)
 
-val preferred_non_immediate_urgency :
-  last_non_immediate_served:urgency option -> urgency
-(** Preference for a single selection between non-immediate lanes:
-    - [Some Normal -> Low]
-    - [None | Some (Low | Immediate) -> Normal]
-    The preference uses the supplied state and no wall-clock aging threshold.
-    It does not bound an individual item's wait behind others in its lane. *)
-
-val selection_urgency_rank :
-  last_non_immediate_served:urgency option -> urgency -> int
-(** Selection rank under deterministic [Normal]/[Low] alternation:
-    - [Immediate] -> [0] (strictly preempts both [Normal] and [Low])
-    - preferred non-immediate lane -> [1]
-    - other non-immediate lane -> [2] *)
-
 val compare_selection_urgency :
   last_non_immediate_served:urgency option -> urgency -> urgency -> int
+(** Order of two urgencies for a single selection; the smaller is served
+    first. [Immediate] strictly precedes both [Normal] and [Low]. Between
+    those two, the lane opposite the one served last comes first: [Low] after
+    [Some Normal], and [Normal] after [None], [Some Low] or [Some Immediate].
+    The order uses the supplied state and no wall-clock aging threshold. It
+    bounds neither how long [Normal] and [Low] wait behind [Immediate] nor an
+    item's wait behind others in its own lane. *)
 
 val summary : t -> string
 (** Short human-readable description for log lines. *)

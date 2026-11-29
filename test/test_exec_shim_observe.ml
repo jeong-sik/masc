@@ -1,8 +1,15 @@
 open Alcotest
 
-(* Exercise the actual pre-exec boundary in a disposable child. The external
-   is the same one Exec_shim uses; the parent never enters the sandbox. *)
-external restrict_self : string -> bool -> bool -> unit = "ocaml_shim_restrict_self"
+(* Exercise the actual pre-exec boundary in a disposable child, through the
+   same Exec_shim.restrict_self the shim calls; the parent never enters the
+   sandbox. *)
+let apply_box scratch =
+  match Exec_shim.restrict_self scratch true true with
+  | Exec_shim.Box_applied -> ()
+  | Exec_shim.Box_refused_no_new_privs | Exec_shim.Box_refused_write
+  | Exec_shim.Box_refused_socket ->
+    failwith "the Observe box did not apply"
+;;
 
 let with_fd path flags f =
   let fd = Unix.openfile path flags 0o600 in
@@ -52,7 +59,7 @@ let test_observe_discard_without_persistent_effects () =
        then (
          let status =
            try
-             restrict_self scratch true true;
+             apply_box scratch;
              with_fd "/dev/null" [ Unix.O_RDWR ] (fun fd ->
                let discarded = "ordinary observer output" in
                check
@@ -186,7 +193,7 @@ let test_git_status_fsmonitor_is_confined () =
   let pid = Unix.fork () in
   if pid = 0 then (
     let exit_code = try
-      restrict_self scratch true true;
+      apply_box scratch;
       git_ok ["status"; "--short"];
       0
     with error -> prerr_endline (Printexc.to_string error); 1 in
@@ -197,10 +204,51 @@ let test_git_status_fsmonitor_is_confined () =
   check bool "Observe prevents fsmonitor persistent write" false (Sys.file_exists marker)
 ;;
 
+(* The answer names the step that refused, and no step after it applies. A
+   scratch that does not exist refuses the Landlock step, so the socket
+   filter that would follow it is never installed and a socket still opens.
+   Exit 2 is a box that answered anything but [Box_refused_write]. *)
+let test_refused_write_step_is_named_and_ends_the_box () =
+  check bool "Observe boundary available" true (Exec_shim.observe_supported ());
+  let missing = Filename.temp_file "masc-observe-missing-scratch-" "" in
+  Sys.remove missing;
+  flush_all ();
+  let pid = Unix.fork () in
+  if pid = 0
+  then (
+    let status =
+      try
+        match Exec_shim.restrict_self missing true true with
+        | Exec_shim.Box_refused_write ->
+          Unix.close (Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0);
+          0
+        | Exec_shim.Box_applied | Exec_shim.Box_refused_no_new_privs
+        | Exec_shim.Box_refused_socket ->
+          2
+      with
+      | exn ->
+        prerr_endline (Printexc.to_string exn);
+        1
+    in
+    flush_all ();
+    Unix._exit status);
+  check
+    bool
+    "the refused write step is named and the socket filter after it is not applied"
+    true
+    (snd (Unix.waitpid [] pid) = Unix.WEXITED 0)
+;;
+
 let () =
   run
     "exec shim Observe"
     [ ( "Git repository hooks", [test_case "status fsmonitor effects stay confined" `Quick test_git_status_fsmonitor_is_confined] )
+    ; ( "box outcome"
+      , [ test_case
+            "a refused write step is named and ends the box"
+            `Quick
+            test_refused_write_step_is_named_and_ends_the_box
+        ] )
     ; ( "discard device"
       , [ test_case
             "discard output without persistent effects"

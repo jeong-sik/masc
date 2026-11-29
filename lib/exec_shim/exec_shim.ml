@@ -13,12 +13,22 @@ external set_pdeathsig : unit -> unit = "ocaml_prctl_set_pdeathsig"
    runtime's own table. *)
 external host_signal_number : int -> int = "ocaml_shim_host_signal_number"
 
+type box_outcome =
+  | Box_applied
+  | Box_refused_no_new_privs
+  | Box_refused_write
+  | Box_refused_socket
+
 (* The box. [observe_support_abi] is the Landlock ABI the kernel
    enforces, 0 where the shim cannot box a payload (no Landlock, no seccomp,
    or not Linux). [restrict_self scratch deny_fs deny_net] is applied in the
-   child right before exec; see observe_stub.c for what each flag denies. *)
+   child right before exec; see observe_stub.c for what each flag denies.
+   HIGH-RISK-UNREVIEWED: the stub returns [box_outcome]'s constant
+   constructors as the integers 0..3 in the order declared above (enum
+   shim_box_outcome in observe_stub.c); reordering either list without the
+   other swaps which refusal the parent is told about. *)
 external observe_support_abi : unit -> int = "ocaml_shim_observe_support"
-external restrict_self : string -> bool -> bool -> bytes -> int
+external restrict_self : string -> bool -> bool -> box_outcome
   = "ocaml_shim_restrict_self"
 
 let observe_supported () = observe_support_abi () >= 1
@@ -717,24 +727,6 @@ let scratch_env ~scratch env =
    name, not as prose the parent would have to re-read out of stderr. *)
 exception Sandbox_refused_socket
 exception Sandbox_refused_write
-
-(* The C stub writes the rule name into a fixed 8-byte buffer and leaves the
-   rest zeroed, so the raw bytes are never equal to the bare tag. Trim the
-   NUL padding by content -- a hardcoded length is exactly how the "N"/"W"
-   path went dead once (review 5192723206). Pure, so the emission mapping is
-   testable without a real seccomp/Landlock refusal. *)
-let refusal_of_rule_bytes (rule : bytes) =
-  let n = Bytes.length rule in
-  let rec last_non_nul i =
-    if i < 0 then 0
-    else if Bytes.get rule i = '\000' then last_non_nul (i - 1)
-    else i + 1
-  in
-  match Bytes.sub_string rule 0 (last_non_nul (n - 1)) with
-  | "socket" -> Sandbox_refused_socket
-  | "write" -> Sandbox_refused_write
-  | padded -> failwith ("box setup refused by unknown rule: " ^ padded)
-;;
 
 let spawn ?(before_exec = fun () -> ()) ?observe_sock
     ~program ~argv ~env ~cwd ()
@@ -1502,20 +1494,21 @@ let run () =
                match box with
                | None -> env, (fun () -> ()), (fun () -> ())
                | Some (deny_fs, deny_net, scratch) ->
-                 let refusing_rule = Bytes.make 8 '\000' in
                  ( scratch_env ~scratch env
                  , (fun () ->
                        (* The child knows which of its own rules refused
-                          from the syscall that failed -- the parent never
-                          guesses it back out of stderr. The name crosses
-                          the boundary pipe as the acknowledgement byte's
-                          companion: "R" + rule. [refusal_of_rule_bytes]
-                          trims the NUL padding by content; the mapping is
-                          pure so the emission path is testable without a
-                          real seccomp/Landlock refusal. *)
-                       if restrict_self scratch deny_fs deny_net refusing_rule = 0
-                       then ()
-                       else raise (refusal_of_rule_bytes refusing_rule))
+                          from the step that failed -- the parent never
+                          guesses it back out of stderr. [spawn] sends the
+                          rule across the boundary pipe as its
+                          acknowledgement byte, "W" or "N". A refused
+                          no_new_privs comes before either rule, so it is
+                          the setup failure "S". *)
+                       match restrict_self scratch deny_fs deny_net with
+                       | Box_applied -> ()
+                       | Box_refused_write -> raise Sandbox_refused_write
+                       | Box_refused_socket -> raise Sandbox_refused_socket
+                       | Box_refused_no_new_privs ->
+                         failwith "box setup refused: prctl(PR_SET_NO_NEW_PRIVS) failed")
                  , (fun () -> remove_tree scratch) ) in
              let (pid, stdin_w, stdout_r, stderr_r, boundary_r, listener_fd) =
                (* A socketpair has two ends; [spawn] uses one in the child

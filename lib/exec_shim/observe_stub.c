@@ -5,11 +5,13 @@
  *   shim cannot box a payload here: no Landlock, no seccomp, or not Linux.
  *   Read-only: LANDLOCK_CREATE_RULESET_VERSION creates nothing.
  *
- * ocaml_shim_restrict_self : string -> bool -> bool -> unit
+ * ocaml_shim_restrict_self : string -> bool -> bool -> Exec_shim.box_outcome
  *   restrict_self scratch deny_fs deny_net, called in the child between
  *   chdir and execvpe. Every step is a raw syscall the kernel enforces on
  *   this process and everything it execs; none needs privilege beyond
- *   no_new_privs, which is set first.
+ *   no_new_privs, which is set first. The answer names the step that
+ *   refused, or that every requested step applied (enum shim_box_outcome
+ *   below).
  *
  *   deny_fs: a Landlock ruleset handling every filesystem access right the
  *   running ABI knows. "/" is allowed EXECUTE | READ_FILE | READ_DIR only;
@@ -25,8 +27,8 @@
  *   without calling socket(2). Foreign-architecture syscalls are killed,
  *   as every seccomp filter must.
  *
- *   Raises Unix.Unix_error naming the failing call. Non-Linux: raises
- *   ENOSYS, and the shim never gets here because support reads 0.
+ *   Non-Linux: raises Unix.Unix_error ENOSYS, and the shim never gets here
+ *   because support reads 0.
  *
  * ocaml_shim_user_notif_supported : unit -> bool
  *   Whether this kernel accepts SECCOMP_FILTER_FLAG_NEW_LISTENER (Linux
@@ -484,83 +486,36 @@ CAMLprim value ocaml_shim_observe_install(value vsock)
 #endif
 }
 
-/* The shim's drain loop: one RECV per recorded attempt, answer EPERM,
-   return how many were seen.  Poll-free for now: the payload makes at
-   most a handful of socket attempts and this is called after it exits —
-   a blocking select gate comes with the live-payload wiring.
-   NOTE: production uses ocaml_shim_user_notif_drain_one; this blocking
-   variant is retained for test_exec_shim_observe_drain. */
-CAMLprim value ocaml_shim_user_notif_drain(value vlistener)
-{
-  CAMLparam1(vlistener);
-#ifdef __linux__
-  int fd = Int_val(vlistener);
-  int seen = 0;
-  for (;;) {
-    struct shim_seccomp_notif req;
-    struct shim_seccomp_notif_resp resp;
-    memset(&req, 0, sizeof(req));
-    if (ioctl(fd, SECCOMP_IOCTL_NOTIF_RECV, &req) != 0) break;
-    memset(&resp, 0, sizeof(resp));
-    resp.id = req.id;
-    resp.error = -EPERM;
-    resp.flags = 0;
-    if (ioctl(fd, SECCOMP_IOCTL_NOTIF_SEND, &resp) != 0) break;
-    seen++;
-    /* No magic ceiling: RECV returning EAGAIN (non-blocking listener) or
-       ENOTCONN (child gone) ends the loop. */
-  }
-  CAMLreturn(Val_int(seen));
-#else
-  /* No listener can exist here: ocaml_shim_observe_install answers false
-     off Linux. A call is a caller error, so it raises like restrict_self
-     instead of reporting zero attempts seen. */
-  unix_error(ENOSYS, "user_notif_drain", Nothing);
-  CAMLreturn(Val_unit);
-#endif
-}
+/* HIGH-RISK-UNREVIEWED: restrict_self's answer, which tells the parent
+   whether the sandbox applied. OCaml reads it as Exec_shim.box_outcome, whose
+   constant constructors are the integers 0, 1, 2, 3 in declaration order,
+   so this enum and that type list the same four answers in the same order.
+   Change both together. */
+enum shim_box_outcome {
+  SHIM_BOX_APPLIED = 0,
+  SHIM_BOX_REFUSED_NO_NEW_PRIVS = 1,
+  SHIM_BOX_REFUSED_WRITE = 2,
+  SHIM_BOX_REFUSED_SOCKET = 3,
+};
 
-/* Applies the box and reports which rule refused the setup, so the refusal
-   can travel typed instead of being guessed back out of stderr. Returns 0
-   when every requested rule applied, or -1 with *rule set to the refusing
-   rule's tag ("socket" for the seccomp filter, "write" for the Landlock
-   ruleset, "" when no rule was reached). */
+/* Applies the box and names the step that refused it, so the refusal
+   travels typed instead of being guessed back out of stderr. The steps run
+   in the order below and the first refusal ends the call: nothing after it
+   applies. */
 CAMLprim value ocaml_shim_restrict_self(value vscratch, value vdeny_fs,
-                                        value vdeny_net, value vrule_out)
+                                        value vdeny_net)
 {
-  CAMLparam4(vscratch, vdeny_fs, vdeny_net, vrule_out);
-  const char *refusing_rule = "";
+  CAMLparam3(vscratch, vdeny_fs, vdeny_net);
 #ifdef __linux__
-  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
-    refusing_rule = "";
-    goto report;
-  }
-  if (Bool_val(vdeny_fs) && deny_filesystem_writes(String_val(vscratch)) != 0) {
-    refusing_rule = "write";
-    goto report;
-  }
-  if (Bool_val(vdeny_net) && deny_sockets() != 0) {
-    refusing_rule = "socket";
-    goto report;
-  }
-  CAMLreturn(Val_int(0));
-report:
-  {
-    size_t len = strlen(refusing_rule);
-    /* vrule_out is the caller's mutable bytes buffer; writing past its end
-       would corrupt the heap, so a short buffer is a caller error. */
-    if (caml_string_length(vrule_out) < len + 1)
-      caml_invalid_argument("restrict_self: rule output buffer too small");
-    memcpy((char *)Bytes_val(vrule_out), refusing_rule, len);
-    memset((char *)Bytes_val(vrule_out) + len, 0, 1);
-  }
-  CAMLreturn(Val_int(-1));
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
+    CAMLreturn(Val_int(SHIM_BOX_REFUSED_NO_NEW_PRIVS));
+  if (Bool_val(vdeny_fs) && deny_filesystem_writes(String_val(vscratch)) != 0)
+    CAMLreturn(Val_int(SHIM_BOX_REFUSED_WRITE));
+  if (Bool_val(vdeny_net) && deny_sockets() != 0)
+    CAMLreturn(Val_int(SHIM_BOX_REFUSED_SOCKET));
+  CAMLreturn(Val_int(SHIM_BOX_APPLIED));
 #else
-  /* No goto reaches [report] here, so the label and the string calls it
-     makes live with the branch that jumps to it: outside the guard they
-     needed <string.h>, which is included for Linux only, and the label was
-     one clang reads as unused. */
-  (void) refusing_rule; (void) vdeny_fs; (void) vdeny_net;
+  (void) vscratch; (void) vdeny_fs; (void) vdeny_net;
   unix_error(ENOSYS, "restrict_self", Nothing);
   CAMLreturn(Val_unit);
 #endif

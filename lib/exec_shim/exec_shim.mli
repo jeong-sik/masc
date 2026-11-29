@@ -409,11 +409,23 @@ exception Sandbox_refused_write
 (** The child's Landlock write ruleset could not be installed: the box did
     NOT apply. Reported as the "W" acknowledgement. *)
 
-val refusal_of_rule_bytes : bytes -> exn
-(** Map the C stub's fixed-size rule-name buffer to the refusal exception
-    that names it, trimming trailing NUL padding by content. Pure, so the
-    emission mapping is pinned by a test without a real seccomp/Landlock
-    refusal; an unrecognized rule raises [Failure]. *)
+type box_outcome =
+  | Box_applied  (** Every requested rule applied. *)
+  | Box_refused_no_new_privs  (** [PR_SET_NO_NEW_PRIVS] failed; no rule was tried. *)
+  | Box_refused_write  (** The Landlock write ruleset could not be installed. *)
+  | Box_refused_socket  (** The seccomp socket filter could not be installed. *)
+(** What {!restrict_self} reports. The C stub returns these constructors as
+    the integers 0..3 in this order, so the order is part of the contract
+    with [enum shim_box_outcome] in observe_stub.c. *)
+
+val restrict_self : string -> bool -> bool -> box_outcome
+(** [restrict_self scratch deny_fs deny_net] puts the box on the calling
+    process and everything it execs, for good: [no_new_privs], then the
+    Landlock write ruleset when [deny_fs] (writes only under [scratch] and
+    to the verified /dev/null), then the seccomp socket filter when
+    [deny_net]. The first step that fails ends the call and is the answer;
+    the steps after it are not applied. Call it only in a forked child right
+    before exec. Off Linux it raises [Unix.Unix_error ENOSYS]. *)
 
 val scratch_env : scratch:string -> (string * string) list -> (string * string) list
 (** The payload environment with HOME and TMPDIR pointing at the scratch. *)

@@ -4259,12 +4259,6 @@
  (modules test_toml_line_editor_edge)
  (libraries alcotest masc.toml_line_editor))
 
-(test
- (name test_exec_shim_observe_drain)
- (modules test_exec_shim_observe_drain)
- (enabled_if (= %{system} linux))
- (libraries alcotest exec_shim shim_fdpass unix))
-
 ; RFC microvm-guest-agent-over-socket: the masc-exec-shim --serve relay and
 ; serve, against small programs and the real shim binary.
 (test

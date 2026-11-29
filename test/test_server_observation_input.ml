@@ -263,7 +263,7 @@ let test_real_telemetry_sample_is_an_input () =
              "agent_name", `String "piano"; "payload", `Assoc []])))))))
 ;;
 
-let test_nonexternal_scope_and_release () =
+let test_nonexternal_boundary_and_release () =
   Eio_main.run (fun _env ->
     let current = ref [] and external_calls = ref 0 in
     let external_id = "observation-input-external-boundary" in
@@ -433,7 +433,7 @@ let () =
               ; test_case "notification envelopes are exact" `Quick test_notification_envelopes_are_exact ]
     ; "execution sources", [ test_case "message identity and delivery are typed" `Quick test_message_input_is_typed
                             ; test_case "actual heartbeat scope and release" `Quick test_agent_heartbeat_reaches_only_its_workspace ]
-    ; "publication", [ test_case "non-external source and release" `Quick test_nonexternal_scope_and_release
+    ; "publication", [ test_case "non-external source and release" `Quick test_nonexternal_boundary_and_release
                      ; test_case "instance and presence boundaries" `Quick test_internal_scope_and_presence_bypass
                      ; test_case "listener failure keeps receipt" `Quick test_listener_failure_cannot_replace_publication
                      ; test_case "actual caller cancellation remains" `Quick test_listener_preserves_the_callers_actual_cancellation

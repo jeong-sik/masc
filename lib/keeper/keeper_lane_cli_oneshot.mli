@@ -20,19 +20,19 @@
 type failure =
   | Unknown_runtime of { runtime_id : string }
       (** No configured runtime holds this id
-          ([Runtime.get_runtime_by_id] answered [None]). Every declared
+          ([Runtime.get_runtime_by_id] answered [None]). Every enabled
           exact-output lane's [cli_slots] is reference-checked against
           [runtime.toml]'s runtime list at load
-          ([Runtime.exact_lane_cli_slot_references]), so this should be
+          ([exact_lane_cli_slot_references] in [runtime.ml]), so this should be
           unreachable through a lane a config file declared; it stays a
           distinct case from {!Not_an_official_client} for a caller that
           dispatches a [runtime_id] the loader never validated. *)
   | Not_an_official_client of { runtime_id : string }
       (** The id resolves to a configured runtime this module may not run: a
           provider-dispatched (HTTP / [Agent_core]) runtime rather than an
-          official client. Every declared lane's [cli_slots] is checked for
+          official client. Every enabled lane's [cli_slots] is checked for
           this at load too
-          ([Runtime.validate_exact_lane_cli_slot_official_clients]), so this
+          ([validate_exact_lane_cli_slots] in [runtime.ml]), so this
           should likewise be unreachable through a loaded config. *)
   | Execution_failed of
       { runtime_id : string
@@ -80,25 +80,6 @@ val refused_for_input_size : failure -> bool
     message longer than its host keeps whole (Antigravity or ACP
     [Message_over_client_limit], #41906). *)
 
-type refused_slot =
-  { slot : string
-  ; refusal : Runtime.refusal
-  }
-
-type admitted_cli_slots =
-  { cli_slots : string list
-  ; refused_cli_slots : refused_slot list
-  }
-
-val partition_cli_slots
-  :  lane:Runtime.lane_requirement
-  -> ?capability_of:(string -> Runtime.runtime_capability option)
-  -> string list
-  -> admitted_cli_slots
-(** Partition declared [cli_slots] through {!Runtime.admits}, preserving both
-    admitted [cli_slots] and [refused_cli_slots] with their typed
-    {!Runtime.refusal} reason in declaration order. *)
-
 val output_schema_for_api_format
   :  Runtime_schema.api_format
   -> Yojson.Safe.t
@@ -137,7 +118,7 @@ type runner =
     Antigravity, [outputSchema] on the Codex v2 [turn/start] request. Muse
     Code has none ([No_output_schema_channel]), so the default runner omits
     [?output_schema] on Muse Code and relies on the prompt schema instruction
-    plus strict JSON parsing when admitted for a [Json_syntax] lane. *)
+    plus strict JSON parsing. *)
 
 val run
   :  ?runner:runner

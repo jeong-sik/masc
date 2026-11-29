@@ -292,40 +292,6 @@ let refused_for_input_size = function
   | Held _ -> false
 ;;
 
-type refused_slot =
-  { slot : string
-  ; refusal : Runtime.refusal
-  }
-
-type admitted_cli_slots =
-  { cli_slots : string list
-  ; refused_cli_slots : refused_slot list
-  }
-
-let partition_cli_slots
-    ~(lane : Runtime.lane_requirement)
-    ?(capability_of = Runtime.capability_of_runtime_id)
-    (slots : string list)
-  : admitted_cli_slots
-  =
-  let cli_slots_rev, refused_rev =
-    List.fold_left
-      (fun (admitted, refused) slot ->
-         match capability_of slot with
-         | None ->
-           admitted, { slot; refusal = Runtime.Runtime_unknown } :: refused
-         | Some runtime ->
-           (match Runtime.admits ~lane ~runtime with
-            | Ok () -> slot :: admitted, refused
-            | Error refusal -> admitted, { slot; refusal } :: refused))
-      ([], [])
-      slots
-  in
-  { cli_slots = List.rev cli_slots_rev
-  ; refused_cli_slots = List.rev refused_rev
-  }
-;;
-
 let output_schema_for_api_format
     (api_format : Runtime_schema.api_format)
     (output_schema : Yojson.Safe.t)
@@ -401,7 +367,7 @@ let never_stops () : (unit, no_stop) result = Ok ()
    such runtime, and a runtime that is not an official client), so every
    cli-slot refusal read "is not an official-client runtime" even when the id
    was a plain typo. Load-time validation (RFC: [runtime.ml]
-   [exact_lane_cli_slot_references] / [validate_exact_lane_cli_slot_official_clients])
+   [exact_lane_cli_slot_references] / [validate_exact_lane_cli_slots])
    now refuses an unresolved or non-official cli_slots id before a lane
    publishes, so [Unknown_runtime] should be unreachable through a loaded
    config; it stays a distinct, correctly-labeled case rather than folding

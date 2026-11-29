@@ -1,28 +1,6 @@
 open Cmdliner
 
-let init_force =
-  let doc = "Overwrite existing config files instead of skipping them" in
-  Arg.(value & flag & info ["force"] ~doc)
-
-let init_record_default =
-  let doc =
-    "Record this workspace as the default for later commands (in \
-     XDG_CONFIG_HOME/masc/default-base-path, else ~/.config). Off by default: \
-     a throwaway workspace must not become the machine's default. The installer \
-     and `masc setup` pass it only when run on a terminal, and the setup journey \
-     passes it for the workspace chosen there."
-  in
-  Arg.(value & flag & info [ "record-default" ] ~doc)
-
 type init_scope = All | Config_only | Skills_only
-
-let init_scope =
-  Arg.(value & vflag All [
-    Skills_only, info ["skills-only"]
-      ~doc:"Install or update unmodified builtin Skills without changing runtime config files";
-    Config_only, info ["config-only"]
-      ~doc:"Seed runtime config without publishing builtin Skill packages";
-  ])
 
 type init_tally = { written : int; skipped : int; failed : int }
 
@@ -207,6 +185,31 @@ let init_for_setup ~base_path ~record_default =
   init_cmd_exit_with ~report:Summary base_path false All record_default
 
 let init_cmd ~base_path =
+  (* Made here, after the caller's [base_path] term exists: Cmdliner lists
+     completion candidates in the order their infos were created, and this
+     keeps [--base-path] first as it was when these lived beside it. *)
+  let init_force =
+    let doc = "Overwrite existing config files instead of skipping them" in
+    Arg.(value & flag & info ["force"] ~doc)
+  in
+  let init_record_default =
+    let doc =
+      "Record this workspace as the default for later commands (in \
+       XDG_CONFIG_HOME/masc/default-base-path, else ~/.config). Off by default: \
+       a throwaway workspace must not become the machine's default. The installer \
+       and `masc setup` pass it only when run on a terminal, and the setup journey \
+       passes it for the workspace chosen there."
+    in
+    Arg.(value & flag & info [ "record-default" ] ~doc)
+  in
+  let init_scope =
+    Arg.(value & vflag All [
+      Skills_only, info ["skills-only"]
+        ~doc:"Install or update unmodified builtin Skills without changing runtime config files";
+      Config_only, info ["config-only"]
+        ~doc:"Seed runtime config without publishing builtin Skill packages";
+    ])
+  in
   let doc =
     "Seed default .masc/config/ from binary-embedded assets. Writes runtime \
      settings, prompts, tool definitions, connector declarations and first-party \

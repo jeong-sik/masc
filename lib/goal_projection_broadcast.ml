@@ -1,13 +1,12 @@
 let changed_event = "goal_projection_changed"
 
-let changed ~base_path =
+let changed () =
   (* The write is already committed, under the Goal lock or a Goal source's
      own lock. A cancellation raised here would skip the caller's bookkeeping,
      so it is reported like any failure; the caller's next suspension point
      still sees it. *)
   match
-    let authority = Sse.runtime_authority_exn ~base_path in
-    Sse.broadcast_to_sse_runtime_observers authority
+    Sse.broadcast_to_sse_observers
       (`Assoc [ "type", `String changed_event; "ts_unix", `Float (Time_compat.now ()) ])
   with
   | () -> ()

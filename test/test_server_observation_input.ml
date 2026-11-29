@@ -273,14 +273,14 @@ let test_nonexternal_scope_and_release () =
     Fun.protect ~finally:(fun () -> Sse.unsubscribe_external external_id) (fun () ->
       Eio.Switch.run (fun sw ->
         Input.subscribe ~sw ~base_path:root (fun input -> current := input :: !current);
-        Goals.changed ~base_path:root;
+        Goals.changed ();
         check bool "the original non-external Goal publisher reaches the input" true
           (!current = [Input.Store Input.Goals]);
         check int "non-external still bypasses transports" 0 !external_calls;
         Sse.broadcast_to_sse_runtime_observers authority Schedules.json;
         check bool "the Schedule publication uses the same boundary" true
           (!current = [Input.Store Input.Schedule; Input.Store Input.Goals]));
-      Goals.changed ~base_path:root;
+      Goals.changed ();
       check int "switch release unsubscribes only its own listeners" 2 (List.length !current)))
 ;;
 
@@ -366,7 +366,7 @@ let test_source_to_change_worker_without_output_feedback () =
         check int "subscribed before initial read" 1 (Eio.Stream.take read);
         Eio.Fiber.yield ();
         check bool "healthy output arms no timer" false (Eio_mock.Clock.try_advance clock);
-        Goals.changed ~base_path:root;
+        Goals.changed ();
         check int "non-external committed source wakes the same reader" 2 (Eio.Stream.take read);
         Eio.Fiber.yield ();
         check int "output invalidations never feed the source back" 2 !calls;

@@ -26,6 +26,8 @@ import {
 } from './runtime/lane-toml-editor'
 import { RuntimeWorkspace } from './runtime/index'
 import { patchRuntimeRouting } from '../api/dashboard-runtime'
+import * as devToken from '../api/dev-token'
+import { shellToasts } from '../shell/shell-state'
 import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
 import { runtimeTomlSourceGeneration } from '../lib/runtime-toml-source-generation'
 import {
@@ -685,8 +687,15 @@ candidates = ["safe.model"]
       secret.value = 'fixture-secret'
       secret.dispatchEvent(new Event('input', { bubbles: true }))
 
-      await patchRuntimeRouting('default', 'coding')
+      let releaseToken!: () => void
+      const token = vi.spyOn(devToken, 'ensureDevToken').mockImplementationOnce(
+        () => new Promise<void>((resolve) => { releaseToken = resolve }),
+      )
       oldApply.click()
+      await vi.waitFor(() => expect(token).toHaveBeenCalledTimes(1))
+      expect(saves).toEqual([])
+      await patchRuntimeRouting('default', 'coding')
+      releaseToken()
       await vi.waitFor(() => {
         expect(reads).toContain(newRevision)
         expect(container.textContent).toContain(newRevision.slice(0, 12))
@@ -708,6 +717,59 @@ candidates = ["safe.model"]
       render(null, quota)
       quota.remove()
     }
+  })
+
+  it('reports a Keeper assignment no-op without publishing a file change', async () => {
+    const source_revision = 'd'.repeat(64)
+    const requests: unknown[] = []
+    const generation = runtimeTomlSourceGeneration.peek()
+    const priorToast = shellToasts.peek().at(-1)?.id
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/runtime/config/raw') {
+        return jsonResponse({ path: '/fixture/runtime.toml', source_revision, source_text: SAMPLE_RUNTIME_TOML })
+      }
+      if (url === '/api/v1/runtime/config/assignment') {
+        requests.push(JSON.parse(String(init?.body)))
+        return jsonResponse({
+          ok: true, applied: false,
+          assignment_revision: { state: 'runtime_config_present', source_revision, assignment: { state: 'missing' } },
+        })
+      }
+      if (url === '/api/v1/runtime/resolved') {
+        return jsonResponse({ default_route: 'coding', lanes: [], runtimes: [],
+          assignments: [{ keeper: 'fixture-keeper', assignment_source: 'default', resolved: { kind: 'lane', id: 'coding' } }],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/runtime-probe')) return jsonResponse({ probe: { providers: [] } })
+      return jsonResponse({})
+    })
+    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const toggle = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')
+      expect(button).not.toBeNull()
+      return button!
+    })
+    toggle.click()
+    const keeper = await vi.waitFor(() => {
+      expect(container.textContent).toContain(source_revision.slice(0, 12))
+      const input = container.querySelector<HTMLInputElement>('input[aria-label="Keeper 이름"]')
+      expect(input).not.toBeNull()
+      return input!
+    })
+    keeper.value = 'fixture-keeper'
+    keeper.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(keeper.value).toBe('fixture-keeper'))
+    keeper.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.waitFor(() => {
+      expect(requests).toEqual([{
+        keeper_name: 'fixture-keeper', runtime_id: null,
+        expected_assignment_revision: { state: 'runtime_config_present', source_revision, assignment: { state: 'missing' } },
+      }])
+      expect(shellToasts.peek().at(-1)).toMatchObject({ tone: 'info', message: '이미 요청한 값으로 배정되어 있어요.' })
+      expect(shellToasts.peek().at(-1)?.id).not.toBe(priorToast)
+    })
+    expect(runtimeTomlSourceGeneration.peek()).toBe(generation)
   })
 
   it.each([

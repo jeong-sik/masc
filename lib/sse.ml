@@ -93,35 +93,13 @@ type session_kind = Transport_metrics.sse_session_kind =
   | Presence [@tla.symbol "presence"]    (** Ephemeral liveness / awareness channel *)
 [@@deriving tla]
 
-type runtime_authority = Runtime_authority of string
-
-let runtime_authority_exn ~base_path =
-  match Config_dir_resolver.canonical_base_path base_path with
-  | Ok canonical -> Runtime_authority canonical
-  | Error error -> invalid_arg (Config_dir_resolver.canonical_base_path_error_to_string error)
-
-let equal_runtime_authority (Runtime_authority left) (Runtime_authority right) =
-  String.equal left right
-
-type observer_scope = { authority : runtime_authority; instance_id : string }
-
-let observer_scope ~runtime_authority ~instance_id =
-  { authority = runtime_authority; instance_id }
-
-let equal_observer_scope left right =
-  equal_runtime_authority left.authority right.authority
-  && String.equal left.instance_id right.instance_id
-
 (** Broadcast targeting selector. *)
 type broadcast_target =
   | All          (** Every connected session (backward-compatible default) *)
   | Observers    (** Only [Observer] sessions *)
-  | Runtime_observers of runtime_authority
-  | Scoped_runtime_observers of observer_scope
   | Instance_observers of string
       (** Only [Observer] sessions registered for this workspace instance *)
   | Presence_only (** Only [Presence] sessions; never replay-buffered *)
-  | Runtime_presence of runtime_authority
 
 type delivery_audience =
   | Broadcast_audience of broadcast_target
@@ -175,8 +153,6 @@ type client = {
   kind: session_kind;
   agent_name: string;
   role: Masc_domain.agent_role;
-  runtime_authority: runtime_authority;
-  observer_scope: observer_scope option;
   observer_instance_id: string option;
   event_stream: delivery_stream;
   last_event_id: int Atomic.t;
@@ -345,8 +321,7 @@ let buffer_event delivery =
     in
     { next_state = { events_by_id; count; evicted_through }; result = () })
 
-let session_kind_matches_target target ~runtime_authority ~observer_scope ~observer_instance_id
-    ~jsonrpc_payload kind =
+let session_kind_matches_target target ~observer_instance_id ~jsonrpc_payload kind =
   match target with
   | All -> (
       match kind with
@@ -354,15 +329,9 @@ let session_kind_matches_target target ~runtime_authority ~observer_scope ~obser
       | Agent_stream -> jsonrpc_payload
       | Presence -> false)
   | Observers -> kind = Observer
-  | Runtime_observers authority ->
-      kind = Observer && Option.exists (equal_runtime_authority authority) runtime_authority
-  | Scoped_runtime_observers scope ->
-      kind = Observer && Option.exists (equal_observer_scope scope) observer_scope
   | Instance_observers instance_id ->
       kind = Observer && Option.exists (String.equal instance_id) observer_instance_id
   | Presence_only -> kind = Presence
-  | Runtime_presence authority ->
-      kind = Presence && Option.exists (equal_runtime_authority authority) runtime_authority
 
 type event_visibility =
   | Unrestricted
@@ -400,8 +369,7 @@ let visibility_permitted identity = function
        | Some (agent_name, Masc_domain.Worker) -> String.equal agent_name owner
        | Some (_, Masc_domain.Player) | None -> false)
 
-let event_matches_session ?identity ~runtime_authority ~observer_scope ~observer_instance_id
-    ~session_id ~kind event =
+let event_matches_session ?identity ~observer_instance_id ~session_id ~kind event =
   match event.audience with
   | Session_audience target_session_id ->
     kind = Agent_stream && String.equal target_session_id session_id
@@ -414,8 +382,7 @@ let event_matches_session ?identity ~runtime_authority ~observer_scope ~observer
     let jsonrpc_payload =
       Sse_jsonrpc_filter.jsonrpc_message_for_agent_stream event.payload
     in
-    session_kind_matches_target target ~runtime_authority ~observer_scope ~observer_instance_id
-      ~jsonrpc_payload kind
+    session_kind_matches_target target ~observer_instance_id ~jsonrpc_payload kind
     && visibility_permitted identity (event_visibility event.payload)
 
 (** Get events after given ID for replay (MCP spec MUST) *)
@@ -434,10 +401,7 @@ type replay = { deliveries : delivery list; continuity : replay_continuity }
 
 (* One snapshot answers both: read apart, an eviction in between could drop
    an event from the deliveries while the continuity still said none was. *)
-let replay_after_for_session ?runtime_authority ?observer_instance_id ?client_id ~session_id ~kind last_id =
-  let observer_scope = match runtime_authority, observer_instance_id with
-    | Some runtime_authority, Some instance_id -> Some (observer_scope ~runtime_authority ~instance_id)
-    | (None, _ | _, None) -> None in
+let replay_after_for_session ?observer_instance_id ?client_id ~session_id ~kind last_id =
   let identity = match client_id with
     | Some client_id ->
         (match SMap.find_opt session_id (Atomic.get clients).entries with
@@ -449,8 +413,7 @@ let replay_after_for_session ?runtime_authority ?observer_instance_id ?client_id
   let _older_or_equal, _at_last_id, newer = IntMap.split last_id state.events_by_id in
   let deliveries =
     newer |> IntMap.bindings |> List.map snd
-    |> List.filter (event_matches_session ?identity ~runtime_authority ~observer_scope
-         ~observer_instance_id ~session_id ~kind)
+    |> List.filter (event_matches_session ?identity ~observer_instance_id ~session_id ~kind)
   in
   let continuity =
     if state.evicted_through > last_id
@@ -588,10 +551,7 @@ let validate_registration ~auth session_id =
         | Some _ | None -> Ok credential
 
 let register_validated_client ~kind ?on_disconnect ?observer_instance_id
-    ~base_path (credential : Masc_domain.agent_credential) session_id ~last_event_id =
-  let runtime_authority = runtime_authority_exn ~base_path in
-  let observer_scope = Option.map
-      (fun instance_id -> observer_scope ~runtime_authority ~instance_id) observer_instance_id in
+    (credential : Masc_domain.agent_credential) session_id ~last_event_id =
   let client_id = fresh_client_id () in
   (* Ids only grow within one process, so a cursor above the last id handed
      out came from an earlier one: MCP sessions outlive a restart, the counter
@@ -607,8 +567,6 @@ let register_validated_client ~kind ?on_disconnect ?observer_instance_id
     kind;
     agent_name = credential.Masc_domain.agent_name;
     role = credential.Masc_domain.role;
-    runtime_authority;
-    observer_scope;
     observer_instance_id;
     event_stream;
     last_event_id;
@@ -698,7 +656,7 @@ let register_with_client ?(kind = Agent_stream) ?on_disconnect ?observer_instanc
   | Error error -> Error error
   | Ok credential ->
     register_validated_client ~kind ?on_disconnect ?observer_instance_id
-      ~base_path:auth.config credential session_id ~last_event_id
+      credential session_id ~last_event_id
 
 type 'admission_error standalone_observer_error =
   | Credential_refused of registration_error
@@ -712,7 +670,7 @@ let register_admitted_client ~kind ?on_disconnect ?observer_instance_id
     | Error error -> Error (Admission_refused error)
     | Ok () ->
       register_validated_client ~kind ?on_disconnect ?observer_instance_id
-        ~base_path:auth.config credential session_id ~last_event_id
+        credential session_id ~last_event_id
       |> Result.map_error (fun error -> Credential_refused error)
 
 let register_standalone_observer_with_client ?on_disconnect ~observer_instance_id
@@ -819,8 +777,7 @@ let touch session_id =
   | None -> ()
 
 let client_matches_target target ~jsonrpc_payload ~visibility (client : client) =
-  session_kind_matches_target target ~runtime_authority:(Some client.runtime_authority)
-    ~observer_scope:client.observer_scope ~observer_instance_id:client.observer_instance_id
+  session_kind_matches_target target ~observer_instance_id:client.observer_instance_id
     ~jsonrpc_payload client.kind
   && visibility_permitted (Some (client.agent_name, client.role)) visibility
 
@@ -850,8 +807,6 @@ type external_event = {
 
 type external_subscriber = {
   sub_id: string;
-  runtime_authority: runtime_authority option;
-  observer_scope: observer_scope option;
   observer_instance_id: string option;
   callback: external_event -> unit;
   is_alive: unit -> bool;
@@ -887,12 +842,8 @@ let current_external_subscriber_count_with_prefix prefix =
     [is_alive] is called before each delivery; returning [false] triggers
     automatic unsubscription, preventing resource leaks when the consumer
     disconnects without an explicit [unsubscribe_external] call. *)
-let subscribe_external ?runtime_authority ?observer_instance_id ~id ~callback ?(is_alive = fun () -> true) () =
-  let observer_scope = match runtime_authority, observer_instance_id with
-    | Some runtime_authority, Some instance_id -> Some (observer_scope ~runtime_authority ~instance_id)
-    | (None, _ | _, None) -> None in
-  let subscriber =
-    { sub_id = id; runtime_authority; observer_scope; observer_instance_id; callback; is_alive } in
+let subscribe_external ?observer_instance_id ~id ~callback ?(is_alive = fun () -> true) () =
+  let subscriber = { sub_id = id; observer_instance_id; callback; is_alive } in
   let replaced, count =
     Lockfree_atomic.update_with_commit external_subscribers (fun state ->
       let replaced = SMap.mem id state.subscribers in
@@ -974,23 +925,16 @@ let remove_external_subscribers dead_subs =
     removed during iteration, preventing resource leaks. *)
 let external_matches_target target (subscriber : external_subscriber) =
   match target with
-  | Runtime_observers authority | Runtime_presence authority ->
-      Option.exists (equal_runtime_authority authority) subscriber.runtime_authority
-  | Scoped_runtime_observers scope ->
-      Option.exists (equal_observer_scope scope) subscriber.observer_scope
   | Instance_observers instance_id ->
       Option.exists (String.equal instance_id) subscriber.observer_instance_id
   | All | Observers | Presence_only -> true
 
 let publication_inputs : external_subscriber list Atomic.t = Atomic.make []
 
-let subscribe_publication_inputs ?runtime_authority ?observer_instance_id callback =
-  let observer_scope = match runtime_authority, observer_instance_id with
-    | Some runtime_authority, Some instance_id -> Some (observer_scope ~runtime_authority ~instance_id)
-    | None, _ | Some _, None -> None in
+let subscribe_publication_inputs ?observer_instance_id callback =
   let subscription =
-    { sub_id = "runtime-publication-input"; runtime_authority
-    ; observer_scope; observer_instance_id; callback; is_alive = (fun () -> true) } in
+    { sub_id = "runtime-publication-input"; observer_instance_id; callback
+    ; is_alive = (fun () -> true) } in
   Lockfree_atomic.update publication_inputs (fun current -> subscription :: current);
   fun () -> Lockfree_atomic.update publication_inputs
     (List.filter (fun current -> current != subscription))
@@ -998,8 +942,8 @@ let subscribe_publication_inputs ?runtime_authority ?observer_instance_id callba
 
 let notify_publication_inputs ~target event =
   match target with
-  | Presence_only | Runtime_presence _ -> ()
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
+  | Presence_only -> ()
+  | All | Observers | Instance_observers _ ->
     let visibility = event_visibility event.ext_payload in
     List.iter (fun subscription ->
       if external_matches_target target subscription
@@ -1129,7 +1073,7 @@ let broadcast_is_unobservable target ~buffer ~notify_external =
   && (not notify_external)
   &&
   match target with
-  | Presence_only | Runtime_presence _ ->
+  | Presence_only ->
     (* [session_kind_matches_target] is the only definition of which session a
        target reaches. Asking it here rather than re-testing [kind = Presence]
        keeps the skip and the delivery on one predicate: if [Presence_only]
@@ -1143,8 +1087,6 @@ let broadcast_is_unobservable target ~buffer ~notify_external =
             (fun _ (client : client) ->
               session_kind_matches_target
                 target
-                ~runtime_authority:(Some client.runtime_authority)
-                ~observer_scope:client.observer_scope
                 ~observer_instance_id:client.observer_instance_id
                 ~jsonrpc_payload:false
                 client.kind)
@@ -1152,8 +1094,7 @@ let broadcast_is_unobservable target ~buffer ~notify_external =
   (* Not skipped: these arms need [jsonrpc_payload], which costs a filter pass
      over the payload, so the check would no longer be the O(1) it has to be on
      this path. *)
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
-    false
+  | All | Observers | Instance_observers _ -> false
 
 (* What a broadcast carries: a value to encode in the frame, or a value encoded
    already, whose text the frame is written from. *)
@@ -1174,9 +1115,8 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
   let visibility = event_visibility json in
   let target_label = match target with
     | All -> "all"
-    | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
-      "observers"
-    | Presence_only | Runtime_presence _ -> "presence"
+    | Observers | Instance_observers _ -> "observers"
+    | Presence_only -> "presence"
   in
   let delivery, failed =
     Stdlib.Mutex.protect delivery_fanout_mutex (fun () ->
@@ -1303,31 +1243,23 @@ let broadcast json = broadcast_impl All (Value json)
 (** Broadcast event to sessions matching [target].
     - [All]: every session (same as [broadcast])
     - [Observers]: dashboard / read-only viewers only *)
-let broadcast_to target json =
-  match target with
-  | Runtime_presence _ -> invalid_arg "broadcast_to: use broadcast_presence_to_runtime"
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _
-  | Presence_only ->
-      broadcast_impl target (Value json)
+let broadcast_to target json = broadcast_impl target (Value json)
 
 let broadcast_to_sse_observers json =
   broadcast_impl ~notify_external:false Observers (Value json)
 
-let broadcast_to_sse_runtime_observers authority json =
-  broadcast_impl ~notify_external:false (Runtime_observers authority) (Value json)
-
 let broadcast_to_with_commit target ~on_committed json =
   match target with
-  | Presence_only | Runtime_presence _ ->
+  | Presence_only ->
       invalid_arg "broadcast_to_with_commit: presence is not replayed"
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
+  | All | Observers | Instance_observers _ ->
       broadcast_impl ~on_committed:(fun _ -> on_committed ()) target (Value json)
 
 let broadcast_encoded_to_with_receipts target ~on_fanout ~on_committed encoded =
   match target with
-  | Presence_only | Runtime_presence _ ->
+  | Presence_only ->
       invalid_arg "broadcast_encoded_to_with_receipts: presence is not replayed"
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
+  | All | Observers | Instance_observers _ ->
       broadcast_impl ~on_fanout ~on_committed target (Encoded encoded)
 
 (** Broadcast an ephemeral presence/awareness event. Presence events are live
@@ -1337,10 +1269,6 @@ let broadcast_encoded_to_with_receipts target ~on_fanout ~on_committed encoded =
 let broadcast_presence json =
   broadcast_impl ~buffer:false ~notify_external:false ~event_type:"presence"
     Presence_only (Value json)
-
-let broadcast_presence_to_runtime authority json =
-  broadcast_impl ~buffer:false ~notify_external:false ~event_type:"presence"
-    (Runtime_presence authority) (Value json)
 
 (** Send a JSON-RPC message to a specific session.
     Enqueues the event in the session's stream for asynchronous delivery. *)

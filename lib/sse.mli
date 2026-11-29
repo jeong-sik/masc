@@ -15,33 +15,18 @@ type session_kind = Transport_metrics.sse_session_kind =
   | Presence
 [@@deriving tla]
 
-type runtime_authority
-(** Canonical workspace base path identity, constructed with the same
-    Config_dir_resolver authority used by Keeper runtime registries. *)
-
-val runtime_authority_exn : base_path:string -> runtime_authority
-(** Rejects invalid server configuration with [Invalid_argument]. *)
-val equal_runtime_authority : runtime_authority -> runtime_authority -> bool
-
-type observer_scope
-(** A workspace authority and the instance advertised to its Observer.
-    Capture the instance from the source's admitted workspace before an
-    operation; constructing it later does not identify that operation's owner. *)
-
-val observer_scope : runtime_authority:runtime_authority -> instance_id:string -> observer_scope
-
+(** A server process serves one workspace base path, so every session and
+    subscriber of this hub belongs to it; a target selects by session kind
+    and, for [Instance_observers], by the workspace instance an Observer
+    registered with. *)
 type broadcast_target =
   | All
   | Observers
-  | Runtime_observers of runtime_authority
-  | Scoped_runtime_observers of observer_scope
-  (** Only Observers that registered for this workspace and instance. *)
   | Instance_observers of string
   (** Only Observers that registered for this workspace instance. Capture the
       instance from the source's admitted workspace before an operation;
       reading it later does not identify that operation's owner. *)
   | Presence_only
-  | Runtime_presence of runtime_authority
 
 type delivery_audience =
   | Broadcast_audience of broadcast_target
@@ -67,8 +52,6 @@ type client = {
   kind : session_kind;
   agent_name : string;
   role : Masc_domain.agent_role;
-  runtime_authority : runtime_authority;
-  observer_scope : observer_scope option;
   observer_instance_id : string option;
   event_stream : delivery_stream;
   last_event_id : int Atomic.t;
@@ -240,22 +223,13 @@ val broadcast_to_sse_observers : Yojson.Safe.t -> unit
     of waiting. A caller holding a lock may call it. Publication inputs
     ({!subscribe_publication_inputs}) still see the event. *)
 
-val broadcast_to_sse_runtime_observers : runtime_authority -> Yojson.Safe.t -> unit
-(** Send to [authority]'s observer sessions only, without external
-    subscribers. It does not suspend: the fan-out holds a [Stdlib.Mutex],
-    checks each session's queue capacity before adding to it, and
-    disconnects a full session instead of waiting. A caller holding a lock
-    may call it. *)
-(** Send a replayable event to this runtime's SSE observers without invoking
-    external subscriber callbacks on the publisher's path. *)
-
 val broadcast_to_with_commit
   : broadcast_target -> on_committed:(unit -> unit) -> Yojson.Safe.t -> unit
 (** The non-yielding callback runs once the replay buffer and live queues have
     accepted the delivery and failed sessions have been unregistered. A later
     diagnostic or external-subscriber exception does not undo that receipt.
     This callback is not a receipt for external subscribers. [Presence_only]
-    and [Runtime_presence] are rejected because presence is not replayable. *)
+    is rejected because presence is not replayable. *)
 
 val broadcast_encoded_to_with_receipts :
   broadcast_target -> on_fanout:(int -> unit) -> on_committed:(int -> unit) ->
@@ -266,10 +240,8 @@ val broadcast_encoded_to_with_receipts :
     callbacks receive the event ID and must not yield. *)
 
 val broadcast_presence : Yojson.Safe.t -> unit
-val broadcast_presence_to_runtime : runtime_authority -> Yojson.Safe.t -> unit
-(** Deliver an ephemeral presence event only to sessions in this runtime.
-    It is not replay-buffered and does not reach external subscribers.
-    [Runtime_presence] cannot be passed to the generic broadcast functions. *)
+(** Deliver an ephemeral presence event to the presence sessions. It is not
+    replay-buffered and does not reach external subscribers. *)
 val send_to : string -> Yojson.Safe.t -> unit
 val take_delivery : delivery_stream -> delivery
 val take_delivery_nonblocking : delivery_stream -> delivery option
@@ -291,13 +263,12 @@ type external_event = {
 }
 
 val subscribe_publication_inputs :
-  ?runtime_authority:runtime_authority ->
   ?observer_instance_id:string ->
   (external_event -> unit) -> (unit -> unit)
 (** Observe committed observer publications inside the server, including
-    [broadcast_to_sse_runtime_observers] which bypasses external transports.
-    This is a synchronous after-publication hook, with the same authority,
-    instance and visibility selection as external subscribers. It adds no
+    [broadcast_to_sse_observers] which bypasses external transports.
+    This is a synchronous after-publication hook, with the same instance and
+    visibility selection as external subscribers. It adds no
     queue, replay log or transport registration. Presence-only publications
     never call it. Subscribe before the initial authoritative read.
 
@@ -307,17 +278,15 @@ val subscribe_publication_inputs :
     unsubscribe removes only this subscription and is idempotent. *)
 
 val subscribe_external :
-  ?runtime_authority:runtime_authority ->
   ?observer_instance_id:string ->
   id:string
   -> callback:(external_event -> unit)
   -> ?is_alive:(unit -> bool)
   -> unit
   -> unit
-(** An absent authority receives only unscoped broadcasts. Runtime-scoped
-    broadcasts are delivered only to an exact matching authority. An
-    instance-scoped event also requires the matching Observer instance;
-    subscribers must derive that instance from their admitted workspace. *)
+(** An [Instance_observers] event reaches only a subscriber with the matching
+    Observer instance; subscribers must derive that instance from their
+    admitted workspace. Every other target reaches every subscriber. *)
 val unsubscribe_external : string -> unit
 val external_subscriber_count : unit -> int
 val external_subscriber_count_with_prefix : string -> int
@@ -336,15 +305,13 @@ type replay_continuity =
 type replay = { deliveries : delivery list; continuity : replay_continuity }
 
 val replay_after_for_session :
-  ?runtime_authority:runtime_authority ->
   ?observer_instance_id:string ->
   ?client_id:int ->
   session_id:string -> kind:session_kind -> int -> replay
 (** Replay-buffer lookup for one exact session, read from one snapshot.
     Targeted deliveries are visible only to their named agent-stream session;
     broadcasts use the same target and JSON-RPC filtering rules as live
-    fan-out. Without a runtime authority, scoped events are excluded. An
-    instance-scoped event also requires its Observer instance.
+    fan-out. An instance-scoped event requires its Observer instance.
 
     Private Add-on deliveries require the exact [client_id] returned by
     {!register}, still registered under this session and [kind]. An absent or

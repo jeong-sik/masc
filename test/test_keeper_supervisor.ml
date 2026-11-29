@@ -1245,7 +1245,18 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
               ~base_path:config.base_path
               ~keeper_name:name
               (fun () -> autonomous_ran := true)));
-       Eio.Fiber.yield ();
+       (* The Owner answers commands in mailbox order, and the forked request
+          reached the mailbox before this fiber resumed. Once a read sent now
+          returns, the Owner holds the request behind the running operation. *)
+       (match
+          Masc.Keeper_owner_registry.list_queued_operations
+            ~base_path:config.base_path
+            ~keeper_name:name
+            ~after_sequence:None
+            ~limit:1
+        with
+        | Ok _ -> ()
+        | Error _ -> fail "the Owner did not answer a read behind the request");
        check bool "autonomous work waits behind the running operation" false !autonomous_ran;
        Eio.Promise.resolve resolve_release_executor ();
        let completed =

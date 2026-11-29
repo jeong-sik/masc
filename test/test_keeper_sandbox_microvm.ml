@@ -4839,16 +4839,17 @@ let test_shim_travels_read_only_with_its_config () =
          || String.starts_with ~prefix:"MASC_KEEPER_MICROVM_SHIM_READ_ROOTS=" binding)
       (Unix.environment ())
   in
+  let lines = String.split_on_char '\n' content in
   Alcotest.(check bool)
-    "config names the work root, the image's PATH and the config and git credential env, and no scratch_root a v2 shim would refuse"
+    "config names the work root, the image's PATH and the config and git credential env"
     true
     (String.starts_with
        ~prefix:"remote_root=/masc-work\npath=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\nenv_allowlist=MASC_BASE_PATH,MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n"
-       content
-     && not (String.is_substring content ~substring:"scratch_root"));
+       content);
+  Alcotest.(check bool) "and no scratch_root a v2 shim would refuse" false
+    (List.exists (fun line -> String.starts_with ~prefix:"scratch_root=" line) lines);
   Alcotest.(check bool) "config names the image's toolchain root and the build root" true
-    (stated
-     || String.ends_with ~suffix:"\nread_roots=/home/opam/.opam\nwrite_roots=/masc-build\n" content);
+    (stated || String.ends_with ~suffix:"\nread_roots=/home/opam/.opam\nwrite_roots=/masc-build\n" content);
   (* The boot mounts the scratch at the shim's default scratch root: the
      same constant on both sides, so the box the shim builds has a place to
      write on the guest this argv boots. *)

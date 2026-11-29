@@ -6,8 +6,10 @@
    never come. A read that blocks must fail its case, not hang the suite, so
    every case that puts a FIFO under a reader runs in a fresh process
    through Masc_test_deps.Fresh_process, under its own alarm. In that
-   process an exception is the only verdict: Alcotest's [check] records a
-   failure where it is made, and that process does not report. *)
+   process a failed [check] raises and ends the process with exit 2, which
+   the parent reports under its one contract text. So that a failure names
+   what was missed, a fresh case states its verdict as an exception of its
+   own ([demand], [fail], [failf]). *)
 open Alcotest
 
 module Class = Keeper_memory_recall_exn_class

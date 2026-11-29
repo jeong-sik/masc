@@ -241,9 +241,10 @@ type spawn_refusal =
           [ENOEXEC], ...), pipe, fork or capture-file setup failing on
           either path, or the eio path's cwd open failing with an errno eio
           does not map to [Eio.Fs.E] ([ENOTDIR], [ELOOP], [EMFILE], ...).
-          On both paths the posix_spawn stub refuses an executable,
-          argument, environment entry or cwd that holds a NUL with
-          [EINVAL]. *)
+          On both paths an argument or environment entry that holds a NUL
+          is refused with [EINVAL]. A program that holds a NUL is
+          [Executable_not_found] and a cwd that holds one is
+          [Cwd_unavailable]. *)
   | Child_setup_failed of
       { executable : string
       ; detail : string

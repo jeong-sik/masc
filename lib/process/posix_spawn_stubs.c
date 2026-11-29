@@ -155,19 +155,20 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
      here. An OCaml string is length-delimited; the C strings posix_spawn
      reads end at the first NUL, so "a\0b" would run "a" or hand the child
      "a". Every string is checked before the first copy, so a refused
-     request leaks no copy. The answer is EINVAL, which Unix.create_process
-     gives an argument that holds a NUL, in the shape of every other failure
-     of this call: Unix_error (EINVAL, call, executable). Callers read that
-     as a spawn refusal. Naming the executable rather than the string keeps
-     an environment value out of the message. */
-  if (!caml_string_is_c_safe(v_executable)
-      || (cwd_is_path && !caml_string_is_c_safe(Some_val(v_cwd)))
-      || !strings_are_c_safe(v_argv)
-      || !strings_are_c_safe(v_env))
+     request leaks no copy. The answers are the ones Unix.create_process
+     gives. A path that holds a NUL names no file: caml_unix_check_path
+     answers ENOENT for the executable and the cwd. An argument or
+     environment entry that holds a NUL answers
+     Unix_error (EINVAL, call, executable); naming the executable rather
+     than the string keeps an environment value out of the message. */
+  caml_unix_check_path(v_executable, call);
+  if (cwd_is_path) caml_unix_check_path(Some_val(v_cwd), call);
+  if (!strings_are_c_safe(v_argv) || !strings_are_c_safe(v_env))
     caml_unix_error(EINVAL, call, v_executable);
   char *executable = caml_stat_strdup(String_val(v_executable));
-  /* caml_unix_cstringvect checks every element again; after the check above
-     none fails. */
+  /* caml_unix_cstringvect checks every element again. That check fails only
+     if another domain replaces an element of the same array between the two
+     reads; the copies made before it would then leak. */
   char **argv = caml_unix_cstringvect(v_argv, call);
   char **env = caml_unix_cstringvect(v_env, call);
   char *cwd = cwd_is_path ? caml_stat_strdup(String_val(Some_val(v_cwd))) : NULL;

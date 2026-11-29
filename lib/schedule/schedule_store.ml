@@ -274,11 +274,6 @@ let read_error_to_string = function
     corrupt_message ~primary_err ~recovery_err
 ;;
 
-let notes_read_error_to_string = function
-  | Corrupt_notes_log detail -> "schedule notes log could not be read: " ^ detail
-  | Corrupt_notes_ledger err -> read_error_to_string err
-;;
-
 (* NDT-OK: store boundary timestamp for projection metadata; replay uses the
    persisted [updated_at] value instead of recomputing it. *)
 let now () = Unix.gettimeofday ()

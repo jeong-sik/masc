@@ -174,16 +174,6 @@ val inspect_stats
   -> keeper_id:string
   -> (stats, store_error) result
 
-(** Load canonical turns strictly after [after_turn_id] in commit sequence
-    order. If [after_turn_id] is not present in the canonical store (for
-    example, when an anchor covers turns recorded before canonical persistence),
-    returns all canonical turns in sequence order so no recent turn is lost. *)
-val load_turns_after
-  :  keepers_dir:string
-  -> keeper_id:string
-  -> after_turn_id:Turn_id.t
-  -> (canonical_turn list, store_error) result
-
 (** Metadata key stamped on messages projected by {!messages_of_canonical_turn}
     ({!Keeper_turn_ref_metadata.canonical_key}), so deduplication and
     compaction atom naming recognize canonical turns structurally. *)

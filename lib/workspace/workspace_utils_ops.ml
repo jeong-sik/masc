@@ -135,9 +135,6 @@ let encode_repaired_json_compact json =
   | text -> Ok text
   | exception Yojson.Json_error message -> Error message
 
-let encode_json_compact json =
-  encode_repaired_json_compact (Safe_ops.sanitize_json_utf8 json)
-
 let encode_json_compact_with_value json =
   let repaired = Safe_ops.sanitize_json_utf8 json in
   Result.map (fun encoded -> encoded, repaired) (encode_repaired_json_compact repaired)

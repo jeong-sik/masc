@@ -6,9 +6,10 @@
 
 open Types
 
-type request_artifact = string Request_artifact_internal.t
+type request_artifact = Yojson.Safe.t Request_artifact_internal.t
 
-let request_payload = Request_artifact_internal.payload
+let request_json = Request_artifact_internal.payload
+let request_payload artifact = Yojson.Safe.to_string (request_json artifact)
 let request_output_token_receipt = Request_artifact_internal.output_token_receipt
 
 let binding_controls_beta = "thinking-binding-controls-2026-08-01"
@@ -1318,7 +1319,7 @@ let build_request_payload
         ("tool_choice", tc) :: body)
       else body
   in
-  Yojson.Safe.to_string (`Assoc body)
+  `Assoc body
 ;;
 
 let build_request_artifact_from_receipt
@@ -1410,6 +1411,7 @@ let build_count_tokens_request ~config ~messages ?tools () =
       ~messages
       ?tools
       ()
+    |> Yojson.Safe.to_string
   | Provider_config.OpenAI_compat
   | Provider_config.Ollama
   | Provider_config.Gemini

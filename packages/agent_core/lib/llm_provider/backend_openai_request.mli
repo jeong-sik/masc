@@ -7,16 +7,14 @@
 
     @stability Internal *)
 
-type request_assoc_artifact
 type request_artifact
 
-val request_assoc_payload : request_assoc_artifact -> Yojson.Safe.t
-
-val request_assoc_output_token_receipt
-  :  request_assoc_artifact
-  -> Types.output_token_receipt
+val request_json : request_artifact -> Yojson.Safe.t
+(** The request tree. {!Complete_common} writes the wire bytes from it once,
+    with any streaming fields, so no caller encodes and parses it again. *)
 
 val request_payload : request_artifact -> string
+(** [Yojson.Safe.to_string] of {!request_json}, encoded on every call. *)
 val request_output_token_receipt : request_artifact -> Types.output_token_receipt
 val warn_capability_drop : model_id:string -> field:string -> unit
 val effective_tool_choice : Provider_config.t -> Yojson.Safe.t option
@@ -68,9 +66,7 @@ val should_emit_tool_choice : Provider_config.t -> bool
 val openai_json_schema_payload : Types.json_schema -> Yojson.Safe.t
 val response_format_to_openai_json : Types.response_format -> Yojson.Safe.t option
 
-(** [build_request_assoc] is {!build_request} before the final
-    [Yojson.Safe.to_string]; sibling backends (e.g. {!Backend_glm}) mutate the
-    Assoc directly instead of parsing the serialized string back. *)
+(** [build_request_assoc] is {!request_json} of {!build_request_artifact}. *)
 val build_request_assoc
   :  ?stream:bool
   -> config:Provider_config.t
@@ -78,14 +74,6 @@ val build_request_assoc
   -> ?tools:Yojson.Safe.t list
   -> unit
   -> Yojson.Safe.t
-
-val build_request_assoc_artifact
-  :  ?stream:bool
-  -> config:Provider_config.t
-  -> messages:Types.message list
-  -> ?tools:Yojson.Safe.t list
-  -> unit
-  -> request_assoc_artifact
 
 val build_request
   :  ?stream:bool

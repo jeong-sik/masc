@@ -13,9 +13,10 @@
 
 open Types
 
-type request_artifact = string Request_artifact_internal.t
+type request_artifact = Yojson.Safe.t Request_artifact_internal.t
 
-let request_payload = Request_artifact_internal.payload
+let request_json = Request_artifact_internal.payload
+let request_payload artifact = Yojson.Safe.to_string (request_json artifact)
 let request_output_token_receipt = Request_artifact_internal.output_token_receipt
 
 type glm_error_class =
@@ -162,12 +163,10 @@ let build_request_artifact
       ?(tools : Yojson.Safe.t list = [])
       ()
   =
-  (* Take the request Assoc directly from the OpenAI builder instead of
-     serializing then parsing the whole message body back — removes one full
-     [Yojson.Safe.to_string] (OpenAI) + one [Yojson.Safe.from_string] (here)
-     per GLM turn. Byte-identical: [from_string (to_string assoc) = assoc]. *)
+  (* Edit the OpenAI builder's tree. The bytes are written once, by
+     {!Complete_common}, after any streaming fields join this tree. *)
   let base_artifact =
-    Backend_openai_request.build_request_assoc_artifact
+    Backend_openai_request.build_request_artifact
       ~stream
       ~config
       ~messages
@@ -175,7 +174,7 @@ let build_request_artifact
       ()
   in
   let payload =
-    match Backend_openai_request.request_assoc_payload base_artifact with
+    match Backend_openai_request.request_json base_artifact with
     | `Assoc fields ->
       (* GLM thinking-control fields are emitted by the shared
        [Reasoning_dialect.request_control_fields] path inside the OpenAI
@@ -193,14 +192,14 @@ let build_request_artifact
         then ("tool_stream", `Bool true) :: fields
         else fields
       in
-      Yojson.Safe.to_string (`Assoc fields)
+      `Assoc fields
     | (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) as other ->
-      Yojson.Safe.to_string other
+      other
   in
   Request_artifact_internal.create
     ~payload
     ~output_token_receipt:
-      (Backend_openai_request.request_assoc_output_token_receipt base_artifact)
+      (Backend_openai_request.request_output_token_receipt base_artifact)
 ;;
 
 let build_request ?stream ~config ~messages ?tools () =

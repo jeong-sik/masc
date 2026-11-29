@@ -7,9 +7,10 @@
 
 open Types
 
-type request_artifact = string Request_artifact_internal.t
+type request_artifact = Yojson.Safe.t Request_artifact_internal.t
 
-let request_payload = Request_artifact_internal.payload
+let request_json = Request_artifact_internal.payload
+let request_payload artifact = Yojson.Safe.to_string (request_json artifact)
 let request_output_token_receipt = Request_artifact_internal.output_token_receipt
 open Result.Syntax
 
@@ -855,7 +856,7 @@ let build_request_artifact
     | None -> body
   in
   Request_artifact_internal.create
-    ~payload:(Yojson.Safe.to_string (`Assoc body))
+    ~payload:(`Assoc body)
     ~output_token_receipt
 ;;
 

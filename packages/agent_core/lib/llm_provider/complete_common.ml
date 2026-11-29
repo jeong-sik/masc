@@ -754,7 +754,7 @@ let serialize_http_request_parts
       ~tools
   =
   let http_codec = Provider_http_codec.of_config config in
-  let body_result =
+  let request_result =
     try
       match http_codec with
       | Provider_http_codec.Anthropic_messages ->
@@ -772,7 +772,7 @@ let serialize_http_request_parts
              Backend_anthropic.build_request_artifact ~stream ~config ~messages ~tools ()
          with
          | Ok artifact ->
-           Ok (Backend_anthropic.request_payload artifact,
+           Ok (Backend_anthropic.request_json artifact,
                Backend_anthropic.request_output_token_receipt artifact)
          | Error rejection ->
            Error
@@ -783,35 +783,35 @@ let serialize_http_request_parts
       | Provider_http_codec.Ollama_chat ->
         (match Backend_ollama.build_request_artifact_result ~stream ~config ~messages ~tools () with
          | Ok artifact ->
-           Ok (Backend_ollama.request_payload artifact,
+           Ok (Backend_ollama.request_json artifact,
                Backend_ollama.request_output_token_receipt artifact)
          | Error reason -> Error (Http_client.AcceptRejected { reason }))
       | Provider_http_codec.Openai_responses ->
         let artifact = Backend_openai_responses.build_request_artifact
             ~stream ~config ~messages ~tools () in
-        Ok (Backend_openai_responses.request_payload artifact,
+        Ok (Backend_openai_responses.request_json artifact,
             Backend_openai_responses.request_output_token_receipt artifact)
       | Provider_http_codec.Openai_chat ->
         let artifact = Backend_openai.build_request_artifact
             ~stream ~config ~messages ~tools () in
-        Ok (Backend_openai.request_payload artifact,
+        Ok (Backend_openai.request_json artifact,
             Backend_openai.request_output_token_receipt artifact)
       | Provider_http_codec.Gemini_generate_content ->
         (match Backend_gemini.build_request_artifact_result ~stream ~config ~messages ~tools () with
          | Ok artifact ->
-           Ok (Backend_gemini.request_payload artifact,
+           Ok (Backend_gemini.request_json artifact,
                Backend_gemini.request_output_token_receipt artifact)
          | Error reason -> Error (Http_client.AcceptRejected { reason }))
       | Provider_http_codec.Glm_chat ->
         let artifact = Backend_glm.build_request_artifact
             ~stream ~config ~messages ~tools () in
-        Ok (Backend_glm.request_payload artifact,
+        Ok (Backend_glm.request_json artifact,
             Backend_glm.request_output_token_receipt artifact)
     with
     | Invalid_argument reason -> Error (Http_client.AcceptRejected { reason })
   in
-  Result.map (fun (body, output_token_receipt) ->
-    http_codec, body, output_token_receipt) body_result
+  Result.map (fun (json, output_token_receipt) ->
+    http_codec, json, output_token_receipt) request_result
 ;;
 
 let serialize_http_request_body_with_thinking_control
@@ -828,7 +828,8 @@ let serialize_http_request_body_with_thinking_control
     ~config
     ~messages
     ~tools
-  |> Result.map (fun (_http_codec, body, _output_token_receipt) -> body)
+  |> Result.map (fun (_http_codec, json, _output_token_receipt) ->
+    Yojson.Safe.to_string json)
 ;;
 
 let serialize_http_request_body ~stream ~(config : Provider_config.t) ~messages ~tools =
@@ -838,7 +839,8 @@ let serialize_http_request_body ~stream ~(config : Provider_config.t) ~messages 
     ~config
     ~messages
     ~tools
-  |> Result.map (fun (_http_codec, body, _output_token_receipt) -> body)
+  |> Result.map (fun (_http_codec, json, _output_token_receipt) ->
+    Yojson.Safe.to_string json)
 ;;
 
 let serialize_gemini_cached_http_request
@@ -873,30 +875,39 @@ let serialize_http_request ~stream ~(config : Provider_config.t) ~messages ~tool
     ~config
     ~messages
     ~tools
-  |> Result.map (fun (http_codec, body, output_token_receipt) ->
-    seal_serialized ~http_codec ~body ~output_token_receipt)
+  |> Result.map (fun (http_codec, json, output_token_receipt) ->
+    seal_serialized ~http_codec ~body:(Yojson.Safe.to_string json) ~output_token_receipt)
 ;;
 
-let finalize_stream_body ~http_codec body =
-  let rejected error =
-    Http_client.AcceptRejected
-      { reason = Http_client.body_injection_error_to_string error }
+(* The one place a request tree becomes the bytes the transport sends.
+   Streaming fields join the tree before its single encoding, so no codec
+   encodes the whole request only to parse and encode it again (#55637).
+   Gemini streams through its URL and Responses through the builder's own
+   [stream] member, so their trees go out as built. *)
+let encode_final_body ~stream ~http_codec json =
+  let with_stream_fields fields =
+    Http_request_stream.encode ~fields json
+    |> Result.map_error (fun error ->
+      Http_client.AcceptRejected
+        { reason = Http_client.body_injection_error_to_string error })
   in
-  match http_codec with
-  | Provider_http_codec.Gemini_generate_content | Provider_http_codec.Openai_responses ->
-    Ok body
-  | Provider_http_codec.Anthropic_messages | Provider_http_codec.Ollama_chat ->
-    Result.map_error rejected (Http_client.inject_stream_param body)
-  | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
+  match stream, http_codec with
+  | false, ( Provider_http_codec.Anthropic_messages | Ollama_chat | Openai_responses
+           | Openai_chat | Gemini_generate_content | Glm_chat )
+  | true, (Provider_http_codec.Gemini_generate_content | Openai_responses) ->
+    Ok (Yojson.Safe.to_string json)
+  | true, (Provider_http_codec.Anthropic_messages | Ollama_chat) ->
+    with_stream_fields Http_request_stream.Stream_only
+  | true, (Provider_http_codec.Openai_chat | Glm_chat) ->
     (* OpenAI-compatible streaming returns token usage only when the request
        also sets stream_options.include_usage. Anthropic and Ollama carry usage
        natively, so they keep stream:true only. *)
-    Result.map_error rejected (Http_client.inject_stream_and_options body)
+    with_stream_fields Http_request_stream.Stream_with_usage
 ;;
 
-(* The codec module is private to this library. Exercise the actual finalizer
+(* The codec module is private to this library. Exercise the actual encoder
    here, while the external tests keep checking the public injectors. *)
-let%test "stream finalization refuses an unstreamable body before dispatch" =
+let%test "stream encoding refuses a request tree that is not an object" =
   List.for_all
     (fun kind ->
        let http_codec =
@@ -904,7 +915,7 @@ let%test "stream finalization refuses an unstreamable body before dispatch" =
            (Provider_config.make
               ~kind ~model_id:"model" ~base_url:"https://example.invalid" ())
        in
-       match finalize_stream_body ~http_codec "{not-json" with
+       match encode_final_body ~stream:true ~http_codec (`List []) with
        | Error (Http_client.AcceptRejected _) -> true
        | Ok _
        | Error
@@ -926,46 +937,18 @@ let serialize_final_http_request_unadmitted
       ~messages
       ~tools
   =
-  let parts =
-    match stream, Provider_http_codec.of_config config with
-    | true, (Provider_http_codec.Openai_chat as http_codec) ->
-      (* The builder already owns the request tree and its output receipt.
-         Finalize streaming fields there instead of encoding the whole tree
-         only to parse and encode it again. Literal validation stays in the
-         encoder; the digest is still taken from the final transmitted bytes. *)
-      (try
-         let artifact = Backend_openai_request.build_request_assoc_artifact
-             ~stream ~config ~messages ~tools () in
-         let output_token_receipt =
-           Backend_openai_request.request_assoc_output_token_receipt artifact in
-         Http_request_stream.encode ~fields:Http_request_stream.Stream_with_usage
-           (Backend_openai_request.request_assoc_payload artifact)
-         |> Result.map_error (fun error ->
-           Http_client.AcceptRejected
-             { reason = Http_client.body_injection_error_to_string error })
-         |> Result.map (fun body ->
-           http_codec, body, output_token_receipt)
-       with Invalid_argument reason -> Error (Http_client.AcceptRejected { reason }))
-    | false, (Provider_http_codec.Anthropic_messages | Ollama_chat | Openai_responses
-             | Openai_chat | Gemini_generate_content | Glm_chat)
-    | true, (Provider_http_codec.Anthropic_messages | Ollama_chat | Openai_responses
-            | Gemini_generate_content | Glm_chat) ->
-      Result.bind
-        (serialize_http_request_parts
-           ~stream
-           ~anthropic_serialization_policy:Resolve_nonexact_anthropic_thinking_control
-           ~config
-           ~messages
-           ~tools)
-        (fun (http_codec, body, output_token_receipt) ->
-           let final_body =
-             if stream then finalize_stream_body ~http_codec body else Ok body in
-           Result.map (fun body -> http_codec, body, output_token_receipt) final_body)
-  in
-  Result.map
-    (fun (http_codec, body, output_token_receipt) ->
-       seal_serialized ~http_codec ~body ~output_token_receipt)
-    parts
+  (* Literal validation stays in [Http_request_stream.encode]; the digest is
+     taken from the final transmitted bytes. *)
+  Result.bind
+    (serialize_http_request_parts
+       ~stream
+       ~anthropic_serialization_policy:Resolve_nonexact_anthropic_thinking_control
+       ~config
+       ~messages
+       ~tools)
+    (fun (http_codec, json, output_token_receipt) ->
+       encode_final_body ~stream ~http_codec json
+       |> Result.map (fun body -> seal_serialized ~http_codec ~body ~output_token_receipt))
 ;;
 
 let serialization_observation

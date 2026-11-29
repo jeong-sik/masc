@@ -34,7 +34,12 @@ exception Gemini_api_error of string
 
 type request_artifact
 
+val request_json : request_artifact -> Yojson.Safe.t
+(** The request tree. {!Complete_common} writes the wire bytes from it once,
+    with any streaming fields, so no caller encodes and parses it again. *)
+
 val request_payload : request_artifact -> string
+(** [Yojson.Safe.to_string] of {!request_json}, encoded on every call. *)
 val request_output_token_receipt : request_artifact -> Types.output_token_receipt
 
 (** Static request prefix eligible for Gemini explicit [cachedContents]

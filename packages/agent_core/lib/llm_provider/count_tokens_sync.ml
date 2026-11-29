@@ -155,7 +155,7 @@ let build_gemini_count_tokens_body
   =
   match
     Result.map
-      (fun artifact -> Yojson.Safe.from_string (Backend_gemini.request_payload artifact))
+      Backend_gemini.request_json
       (Backend_gemini.build_request_artifact_result ~config ~messages ~tools ())
   with
   | Error reason -> Error (Http_client.AcceptRejected { reason })
@@ -177,7 +177,6 @@ let build_gemini_count_tokens_body
                 ])))
   | Ok (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) ->
     Error (Http_client.AcceptRejected { reason = "Gemini request body is not a JSON object" })
-  | exception Yojson.Json_error reason -> Error (Http_client.AcceptRejected { reason })
 ;;
 
 let gemini_count_tokens_body ~config ~messages ~tools =

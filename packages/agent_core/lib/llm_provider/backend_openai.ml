@@ -35,6 +35,10 @@ let response_format_to_openai_json = Backend_openai_request.response_format_to_o
 type request_artifact =
   | Openai_request_artifact of Backend_openai_request.request_artifact
 
+let request_json (Openai_request_artifact artifact) =
+  Backend_openai_request.request_json artifact
+;;
+
 let request_payload (Openai_request_artifact artifact) =
   Backend_openai_request.request_payload artifact
 ;;

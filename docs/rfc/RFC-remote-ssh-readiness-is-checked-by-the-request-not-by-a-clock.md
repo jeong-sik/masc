@@ -1,6 +1,6 @@
 ---
 rfc: "remote-ssh-readiness-is-checked-by-the-request-not-by-a-clock"
-title: "원격 SSH 준비 확인은 시계가 아니라 요청과 사건이 한다"
+title: "원격 SSH 호출은 준비 확인을 시계로 다시 돌지 않고, 그 요청이 알린다"
 status: Draft
 created: 2026-11-30
 updated: 2026-11-30
@@ -8,23 +8,25 @@ author: claude
 related: ["host-and-shim-share-one-build-identity", "effect-mode-stays-inside-the-keeper-root"]
 ---
 
-# 원격 SSH 준비 확인은 시계가 아니라 요청과 사건이 한다
+# 원격 SSH 호출은 준비 확인을 시계로 다시 돌지 않고, 그 요청이 알린다
 
 ## 0. 요약
 
 - `remote_ssh` Keeper 의 도구 호출은 60초(쓰기)나 300초(읽기)마다 준비 확인을 다시 돈다. 한 번 돌 때 SSH 연결을 7~8개 차례로 연다. 그동안 명령은 시작하지 않는다.
 - 운영 도구 장부 한 주(2026-11-24~30)에서 이 확인이 돈다고 예측한 Execute 호출은 명령 밖에서 중앙값 2.73초를 더 썼다. 합은 9.27시간이다. 확인을 건너뛴 호출의 중앙값은 0.011초다. 명령 밖 10초 이상인 498건 가운데 84% 도 확인을 예측한 호출이다(§1.1).
-- 확인 단계 여덟 가운데 다섯은 **모든 요청이 이미 알려 주는 사실**을 미리 한 번 더 묻는다. 둘은 로그인 사실인데, 로그인은 MASC 안에서 **사건**(login lane)으로 바뀐다. 요청도 사건도 알려 주지 않는 것은 디스크 여유 하나다.
-- 그래서 이렇게 바꾼다.
-  - D1. 호출 경로에서 probe, `test -d` 둘, `git --version`, `rg --version` 을 뺀다. 전체 확인은 `masc_keeper_up` 과 login lane 에 남는다.
-  - D2. 로그인 판정은 시계로 버리지 않는다. 통과하면 다음 login 사건까지 믿는다. 거절은 저장하지 않는다.
-  - D3. 디스크 바닥 확인은 shim 이 쓰기 요청 안에서 `statvfs` 로 한다. 없는 root 와 cwd 는 문자열이 아니라 닫힌 생성자로 거절한다. 캐시와 수명 설정 둘을 지운다.
-  - D4. D3 은 wire 를 바꾼다. 순서는 build-identity RFC 의 L3 뒤로 둔다.
-- 층은 둘이다. **A 층**(D1·D2)은 서버만 바꾼다. **B 층**(D3)은 wire 와 endpoint shim 을 바꾼다. A 층 뒤에는 쓰기 호출이 60초에 한 번 `df` 연결 하나를 연다. 읽기 호출은 연결을 더 열지 않는다.
+- 단계 여덟을 하나씩 보면 넷으로 갈린다(§4.1).
+  - `test -d` 둘, `git --version`, `rg --version`: 그 요청이나 그 명령이 스스로 알린다. 미리 묻지 않아도 된다.
+  - probe: endpoint 가 답하는지는 요청이 알린다. 다만 probe 답(major, capabilities)은 서버가 행동을 고르는 데 쓴다. 그냥 빼면 안 된다.
+  - `df`: 요청이 알려 주지 않는다. shim 이 요청 안에서 볼 수 있다.
+  - 로그인 둘: 요청이 알려 주지 않는다. 사건으로도 다 잡히지 않는다. 유효한지는 GitHub 에 물어야 안다.
+- 층은 셋이다. 층마다 따로 정할 수 있다.
+  - **A1**: 호출 경로에서 `test -d` 둘·`git`·`rg` 를 뺀다. 한 번에 8연결이 4연결이 된다. 시계는 그대로다. 새 상태가 없다.
+  - **A2**: probe 는 저장된 답이 없을 때만 돈다(요청이 실패하면 답을 지운다). 로그인 확인은 호출 경로에서 뺀다. 읽기 도구는 연결을 더 열지 않고, 쓰기 호출은 60초에 한 번 `df` 연결 하나를 연다.
+  - **B**: shim 이 쓰기 요청 안에서 디스크 바닥을 본다. 없는 root 는 닫힌 생성자로 거절한다. wire major 를 `V4` 로 올린다. 캐시와 수명 설정 둘을 지운다.
 - 수명을 늘리거나 SSH 연결을 재사용하는 길은 고르지 않는다(§2, §8).
 - 마이그레이션은 없다. 지우는 것과 운영자가 할 일은 §6 표에 있다.
 
-운영자가 정할 것은 §9 표의 D1~D6 이다.
+운영자가 정할 것은 §9 표의 D1~D6 이다. D3(로그인 확인을 호출 경로에서 뺄지)은 안전 태도를 바꾸는 결정이라 값을 §4.3 에 따로 적었다.
 
 ## 1. 지금
 
@@ -48,16 +50,20 @@ related: ["host-and-shim-share-one-build-identity", "effect-mode-stays-inside-th
   - 초 값은 10초에서 고르게 줄어든다(10~15초 290, 15~20초 104, 20~25초 47, 25~30초 25, 30초 이상 32). 타임아웃 값에 몰린 더미가 없다.
   - 날짜별로 40, 77, 45, 64, 270(11-28), 0, 2건이다. 11-28 에는 17시간에 걸쳐 있고, 바쁜 시간마다 Keeper 6~11개에 퍼져 있다. 한 주로 보면 Keeper 11개가 저마다 20~62건을 갖는다.
   - envelope 의 `ok` 는 483건이 참, 15건이 거짓이다. 장부의 실패 갈래가 붙은 것은 없다.
-  - 읽는 법: endpoint 가 느린 날에 같은 7~8 연결이 하나에 1.5~4초씩 걸린 것으로 본다. 둘째 원인이 따로 있다고 볼 근거는 없다. 다만 잰 것은 「84% 가 겹친다」까지다. 원인으로 증명한 것은 아니다. 남은 80건은 설명하지 못했다.
-  - 같은 때 돌던 원격 Execute 수와는 거의 무관하다(0개 0.51%, 4~7개 1.57%).
+  - 읽는 법: endpoint 가 느린 날에 같은 7~8 연결이 하나에 1.5~4초씩 걸린 것으로 본다. 잰 것은 「84% 가 겹친다」까지다. 원인으로 증명한 것은 아니다. 남은 80건은 설명하지 못했다.
+  - 같은 때 돌던 원격 Execute 수가 0개일 때 0.51%, 4~7개일 때 1.57%였다. 동시 실행도 꼬리와 함께 늘었다. 확인 말고 둘째 원인(자리 대기)이 있는지는 이 측정으로 가르지 못한다.
 
-### 1.2 코드 (main `330341c945623` 기준으로 읽음)
+### 1.2 코드 (main `80840f44ebcd8` 기준으로 읽음)
 
-- Execute, Read, Grep, Edit, Write 는 명령을 보내기 전에 모두 `Keeper_sandbox_remote.check_preflight` 를 부른다(`lib/keeper/keeper_sandbox_shell_ir_target.ml:326-329`, `lib/keeper/keeper_sandbox_remote_lane.ml:22-41`). 붙여넣기 전달, 미디어 읽기, 검증 권한 도구도 같은 함수를 지난다.
+아래에서 파일 이름 없이 `:줄` 만 적은 것은 `lib/keeper/keeper_sandbox_remote.ml` 이다.
+
+- Execute, Read, Grep, Edit, Write 는 명령을 보내기 전에 모두 `check_preflight` 를 부른다(`lib/keeper/keeper_sandbox_shell_ir_target.ml:346-349`, `lib/keeper/keeper_sandbox_remote_lane.ml:22-28`).
+- 도구 장부에 안 남는 호출자도 같은 함수를 지난다. 미디어 읽기, 붙여넣기 전달, 검증 경로, 서버의 원격 checkout 검사다. 이 넷은 기본값인 쓰기 권한으로 부른다(`keeper_sandbox_remote_lane.ml:81`, `:88`).
 - 이 호출은 Execute envelope 의 시계가 돌기 전에 끝난다. 그래서 장부에는 길고 envelope 에는 짧다.
-- `check_preflight` 는 캐시를 본다(`lib/keeper/keeper_sandbox_remote.ml:2143-2156`, `:1825-1843`).
-  - 열쇠는 endpoint, Keeper, `gh` 설정 폴더, 넣어 주는 환경 변수다.
-  - 읽기 권한으로 통과한 판정은 300초, 쓰기 권한과 모든 거절은 60초 동안 다시 쓴다.
+- `check_preflight` 는 캐시를 본다(`:2143-2156`, `:1825-1843`).
+  - 열쇠는 endpoint, Keeper, `gh` 설정 폴더, 넣어 주는 환경 변수다(`:1809-1811`).
+  - 읽기 권한으로 통과한 판정은 `max(쓰기 수명, 읽기 수명)` 동안 다시 쓴다. 기본값으로 300초다. 쓰기 권한과 모든 거절은 60초다.
+  - 쓰기 수명이 0 이하면 캐시를 통째로 끈다(`:1826-1828`).
   - 시각은 확인이 시작한 때로 적는다. 호출이 이어져도 늘어나지 않는다.
 - 캐시가 낡았으면 단계를 처음부터 끝까지 돈다(`:2121-2138`). 읽기든 쓰기든 같은 단계를 돈다. 권한은 어느 판정을 읽을지만 정한다.
 
@@ -69,14 +75,17 @@ related: ["host-and-shim-share-one-build-identity", "effect-mode-stays-inside-th
 | 4 | `git --version` | `remote_git_unavailable` | `:2053-2063` |
 | 5 | `rg --version` | `remote_ripgrep_unavailable` | `:2053-2063` |
 | 6 | `df -Pk <Keeper root>` | `<lane>_disk_low`, `<lane>_disk_probe_failed` | `:2068-2086` |
-| 7 | `test -s <gh 설정>/hosts.yml` | 없음(로그인을 준비한 적 없으면 8을 건너뜀) | `:2000-2015` |
+| 7 | `test -s <gh 설정>/hosts.yml` | 없음(파일이 없으면 8을 건너뜀) | `:2000-2015` |
 | 8 | `gh auth status` | `remote_github_identity_missing` | `:2088-2113` |
-| 9 | (8이 실패할 때만) `curl` | `remote_github_unreachable` | `:1954-1970` |
+| 9 | (8이 실패할 때만) `curl` | `remote_github_unreachable` | `:1957-1969` |
 
-- 단계마다 SSH 연결을 새로 연다. 연결은 재사용하지 않는다(`ControlMaster=no`, `ControlPath=none`, `:368-411`).
+- 2~8 단계는 어느 것이든 전송이 실패하면 `<lane>_preflight_unavailable` 로 끝난다(`:1899-1911`).
+- 단계의 순서에는 이유가 있다. 앞의 것이 없으면 뒤의 것을 물을 수 없다(`:2116-2120`).
+- 단계마다 SSH 연결을 새로 연다. 연결은 재사용하지 않는다(`ControlMaster=no`, `ControlPath=none`, `:368-403`).
 - 건강한 endpoint 에서 한 번에 8개, 로그인이 없는 endpoint 에서 7개다. 기존 시험도 8개로 고정한다(`test/test_keeper_ssh_preflight.ml:229`).
-- 한 batch 의 도구 호출은 fiber 로 나란히 돈다(`packages/agent_core/lib/agent/agent_tools.ml:1570`, `:1587`). `check_preflight` 는 같은 열쇠의 확인을 하나로 합치지 않는다. 캐시가 낡은 때 호출 N개가 겹치면 확인도 N번 돈다.
-- 확인이 돈 사실과 걸린 시간을 적는 서버 로그 줄은 없다.
+- 한 batch 의 도구 호출은 fiber 로 나란히 돈다(`packages/agent_core/lib/agent/agent_tools.ml:1570`, `:1587`). 캐시가 낡은 때 호출 N개가 겹치면 probe 는 하나로 합쳐지고(`:823-841`) 나머지 단계는 저마다 돈다. 연결은 약 1+7N 개다.
+- probe 는 endpoint 의 동시 실행 자리(`max_concurrent_sessions`)를 잡지 않는다(`:744-758`). 2~9 단계와 모든 요청은 잡는다(`:1566-1568`). 이 자리는 그 endpoint 를 쓰는 Keeper 들이 같이 쓴다(`:193-199`).
+- 확인이 걸린 시간을 적는 서버 로그 줄은 없다. 확인마다 남을 수 있는 줄은 둘이다. 로그인 없는 endpoint 의 info(`:2092-2095`)와 release 가 다른 endpoint 의 WARN(`:668-683`)이다.
 
 ## 2. 두 수명이 지키는 것, 그리고 늘려도 안 되는 이유
 
@@ -87,98 +96,199 @@ related: ["host-and-shim-share-one-build-identity", "effect-mode-stays-inside-th
 - 그때의 재생 기록(지금은 저장소에서 지워진 증거 문서, **과거 값**): 11-07~08 창에서 읽기 수명 60/120/300/600/1800초일 때 확인이 1,151/760/466/344/236회였다. 1800초로 올려도 다섯에 하나는 남는다.
 - 수명을 늘리면 두 가지가 같이 늘어난다. 덜 도는 횟수, 그리고 낡은 「통과」를 믿는 시간이다. 손잡이 하나로 둘을 맞바꿀 뿐이다.
 - 쓰기 수명은 늘릴 수 없다. 디스크 여유는 계속 변하고, 변했다고 알려 주는 사건이 없다.
-- 연결 재사용은 코드가 일부러 막았다. 인증을 마친 master 를 다시 쓰면, 자격 증명 파일이나 host 고정 값을 바꾼 뒤에도 새 확인 없이 옛 연결이 계속 일한다(`:368-411` 주석). 이 규칙을 다시 볼지는 이 RFC 밖의 결정이다(D5).
+- 연결 재사용은 코드가 일부러 막았다. 인증을 마친 master 를 다시 쓰면, 자격 증명 파일이나 host 고정 값을 바꾼 뒤에도 새 확인 없이 옛 연결이 계속 일한다(`:368-403` 주석). 이 규칙을 다시 볼지는 이 RFC 밖의 결정이다(D5).
 
 ## 3. 규칙
 
-**요청이 스스로 알려 주는 사실은 미리 묻지 않는다. 사건으로만 바뀌는 사실은 사건이 올 때까지 믿는다. 둘 다 아닌 사실은 그 요청 안에서 확인한다.**
+**요청이 스스로 알려 주는 사실은 미리 묻지 않는다. 요청이 알려 주지 않는 사실은 그 요청 안에서 확인한다. 둘 다 안 되는 사실은 호출을 막는 데 쓰지 않는다.**
 
-- 통과는 근거가 있을 때만 믿는다. 거절은 저장하지 않는다. 고쳤으면 다음 호출이 바로 통과해야 한다.
+- 거절은 저장하지 않는다. 거절마다 「이 호출이 온 뒤에 물어봤고 안 됐다」는 근거가 있어야 한다.
 - 서버는 shim 이 쓴 문장을 읽어 갈래를 고르지 않는다. 갈래는 닫힌 생성자로 온다.
+- 「모른다」를 다른 답으로 읽지 않는다. 모르는 것은 제 생성자를 갖는다.
 
 ## 4. 설계
 
 ### 4.1 단계마다 확인하는 사실과 옮겨 가는 곳
 
-| 단계 | 사실 | 요청마다 이미 알려 주는 곳 | A 층 | B 층 |
-|---|---|---|---|---|
-| probe | endpoint 가 답한다. shim major 가 맞다 | 모든 요청. 연결 실패는 `Transport_failed`(`lib/keeper/keeper_sandbox_remote.mli:232-240`), major 가 다르면 version error 가 detail 에 이름을 적는다 | 호출 경로에서 뺀다 | 같음 |
-| `test -d` endpoint root | root 폴더가 있다 | shim 이 요청마다 설정 root 와 요청 root 를 푼다(`lib/exec_shim/exec_shim.ml:255-292`). 못 풀면 `shim_error` 문장으로 거절한다 | 뺀다. 거절은 shim 문장 그대로 온다 | 닫힌 생성자로 거절 |
-| `test -d` Keeper root | Keeper root 가 있다 | 같은 곳 | 뺀다 | 닫힌 생성자로 거절 |
-| `git --version`, `rg --version` | 도구가 payload PATH 에 있다 | 그 명령. 실행 파일이 없으면 exit 127 이고 영수증 boundary 가 `Exec_failed` 다(`lib/exec_ssh_protocol/exec_ssh_protocol.mli:278-290`) | 뺀다 | 같음 |
-| `df -Pk` | 여유가 바닥 이상이다 | 없다 | 쓰기 권한일 때만, 60초 재사용 | shim 이 쓰기 요청 안에서 `statvfs` |
-| `test -s hosts.yml`, `gh auth status` | 로그인이 준비됐고 유효하다 | 없다. 다만 MASC 안에서는 login lane 만 바꾼다 | 사건으로 바뀌는 상태 | 같음 |
-| `curl` | `gh` 가 실패한 까닭이 망인지 로그인인지 | 해당 없음 | 검증이 실패할 때만 | 같음 |
+| 단계 | 사실 | 요청이 이미 알려 주는가 | 옮겨 가는 곳 |
+|---|---|---|---|
+| 1 probe | (가) endpoint 가 답한다 (나) shim 의 major 와 capabilities | (가)는 그렇다. 연결이 안 되면 그 요청이 `Transport_failed` 로 끝난다(`lib/keeper/keeper_sandbox_remote.mli:232-240`). (나)는 아니다. 서버가 이 답으로 wire major(`:1542`), acceptance frame(`:1543-1547`), 상자(`keeper_sandbox_shell_ir_target.ml:236`)를 고른다 | A2: 저장된 답이 없을 때만 돈다 |
+| 2·3 `test -d` | root 폴더가 있다 | 그렇다. shim 이 요청마다 설정 root, 요청 root, cwd 를 풀고 포함 관계를 본 뒤 자식을 만든다(`lib/exec_shim/exec_shim.ml:295-332`, `:1897-1904`). 못 풀면 `shim_error` 문장으로 거절한다. 다만 「폴더인지」는 보지 않는다. root 자리에 파일이 있으면 자식의 `chdir` 에서 실패한다(`:1255`) | A1: 뺀다. B: 닫힌 생성자와 폴더 확인 |
+| 4·5 `git`, `rg` | 도구가 payload PATH 에 있다 | 그 명령이 알린다. argv 맨 앞이 그 도구면 exit 127 과 영수증 `Exec_failed` 다(`exec_shim.ml:1284-1316`, `:1391`). 셸 안에서 부르면 exit 127 만 온다. 서버의 checkout 검사는 `git` 칸을 비운 채 보고한다(`lib/keeper/keeper_sandbox_remote_checkouts.ml:113-118`) | A1: 뺀다 |
+| 6 `df` | 여유가 바닥 이상이다 | 아니다 | A: 쓰기 권한일 때만, 60초 재사용. B: shim 이 요청 안에서 본다 |
+| 7·8 로그인 | 로그인 재료가 있고 유효하다 | 아니다. 유효한지는 GitHub 에 물어야 안다. GitHub 를 쓰는 명령은 인증 실패를 스스로 알린다 | A1: 그대로(읽는 방식만 세 갈래로). A2: D3 에 따라 |
+| 9 `curl` | 8이 실패한 까닭이 망인지 로그인인지 | 해당 없음 | 8을 따라간다 |
 
-- probe 는 `check_preflight` 밖에서 계속 돈다. 서버 프로세스가 endpoint 로 처음 보낼 때(`:909-923`. 저장된 probe 답이 없으면 그때 묻는다. 실패해도 거절하지 않고 가장 새 major 로 보낸다), `masc_keeper_up` 에서 강제로 한 번(`lib/keeper/keeper_turn_up_args.ml:640`), login lane 이 시작할 때 한 번(`lib/keeper/keeper_github_login_lane.ml:174`).
-- `masc_keeper_up` 은 지금처럼 모든 단계를 돌고 모든 코드를 이름으로 거절한다. Keeper 를 붙이는 때는 한 번이고, 그때 운영자가 화면 앞에 있다.
+- 「미리 묻지 않아도 되는 것」은 2~5 단계 넷이다. 이것만 지우는 것이 A1 이다.
+- `masc_keeper_up` 은 지금처럼 모든 단계를 강제로 돌고 모든 코드를 이름으로 거절한다(`lib/keeper/keeper_turn_up_args.ml:640`).
+  - 이 확인은 운영자가 Keeper 를 붙이거나 고칠 때만 돈다(`lib/keeper/keeper_turn_up.ml:66`, `lib/server/server_dashboard_http_keeper_api_post.ml:1234`).
+  - 서버를 다시 띄워 Keeper 가 이어 돌 때는 지나지 않는다. 그 사이 `git`·`rg` 가 사라진 endpoint 는 명령 실패로만 보인다.
+- login lane 은 시작할 때 probe 와 endpoint root 의 `test -d` 를 돌고(`lib/keeper/keeper_github_login_lane.ml:174`), Keeper root 를 만든 뒤 그 `test -d` 를 돈다(`:180`). 이 길은 바뀌지 않는다.
 
-### 4.2 A 층: 호출 경로의 `check_preflight`
+### 4.2 A1 층: 2~5 단계를 호출 경로에서 뺀다
+
+- `perform_preflight` 의 호출 경로 판에서 `perform_workspace_preflight`, `perform_payload_tool_preflight`, 그리고 `perform_endpoint_preflight` 안의 `test -d` 를 뺀다. 강제 확인(`masc_keeper_up`)은 지금 함수를 그대로 쓴다.
+- 캐시, 두 수명, 열쇠는 건드리지 않는다. 새 상태가 없다.
+- 한 번에 여는 연결은 probe, `df`, `test -s`, `gh auth status` 넷이다. 로그인 없는 endpoint 는 셋이다.
+
+**같이 고쳐야 하는 것: 로그인 재료를 읽는 방식**
+
+- 지금 `github_identity_intent`(`:2000-2015`)는 `test -s` 의 결과를 둘로 읽는다. exit 1 이면 「로그인을 준 적 없다」, 그 밖은 전부 「로그인이 있다」다. 전송 실패도 「있다」다. 주석은 이것을 일부러 고른 이유를 적는다. 「모른다」를 「로그인을 기대하지 않는다」로 읽으면 안 된다는 것이다(`:1989-1993`).
+- 지금은 앞 단계가 막아 줘서 이 fallback 에 닿는 일이 드물다. `test -d` 를 빼면 닿는다. 없는 Keeper root 에서 이렇게 된다.
+  1. `test -s` 요청을 shim 이 거절한다(전송 실패).
+  2. 「로그인이 있다」로 읽고 `gh auth status` 를 보낸다. 같은 이유로 실패한다.
+  3. `curl` 을 보낸다. 전송 실패는 exit 1 로 읽힌다(`lib/exec/sandbox_target.ml:38-40`).
+  4. 거절 코드가 `remote_github_unreachable` 이 된다. runbook 은 이 코드에 「endpoint 의 망부터 고친다」고 적는다(`docs/operations/ssh-endpoints-runbook.md:506`). 운영자가 엉뚱한 곳을 고친다.
+- 그래서 A1 은 이 결과를 세 갈래로 받는다.
 
 ```ocaml
-(* 프로세스 안에만 둔다. 저장하지 않는다 *)
-type login_state =
-  | Unverified                           (* 시작, login 사건 뒤 *)
-  | Verified of github_identity_intent   (* 검증이 통과했다. 다음 사건까지 믿는다 *)
+type github_login_material =
+  | Login_present                      (* test -s 가 0 으로 끝났다 *)
+  | Login_absent                       (* 1 로 끝났다. 로그인을 준 적 없는 endpoint *)
+  | Login_unread of { reason : string } (* 그 밖의 종료, 신호, 전송 실패. 읽지 못했다 *)
 ```
 
-- 열쇠는 지금 캐시와 같다(`:1809-1811`). 「거절」은 상태가 아니다. 검증이 실패하면 `Unverified` 로 남고 다음 호출이 다시 검증한다.
-- 호출 경로가 하는 일은 둘이다.
-  1. 상태가 `Unverified` 면 7·8(실패하면 9)을 돌린다. 통과하면 `Verified` 로 바꾼다. `Verified` 면 연결을 열지 않는다.
-  2. 쓰기 권한이면 디스크 값을 본다. 60초 안에 읽은 값이 있으면 그 값을 쓰고, 없으면 `df` 연결 하나를 연다. **이 시계 하나는 B 층까지 남는다.**
-- 사건은 코드에 이미 있는 자리 그대로다. login lane 의 네 곳(`keeper_github_login_lane.ml:179, 195, 209, 220`)이 `Unverified` 로 돌린다. `invalidate_preflight` 를 부르는 곳은 이 넷뿐이다(`rg` 로 확인).
-- 같은 열쇠의 검증과 `df` 는 하나로 합친다. probe 가 이미 쓰는 방식이다(`:823-843`). 먼저 온 호출이 돌리고 나머지는 그 결과를 받는다.
-- 검증이 도는 사이 사건이 오면 그 검증 결과는 저장하지 않는다. 열쇠마다 세대 번호를 두고, 시작할 때의 번호와 끝날 때의 번호가 같을 때만 `Verified` 로 바꾼다.
-- 읽기 수명 설정(`MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC`)은 읽는 곳이 없어지므로 이 층에서 지운다.
-- 이 상태는 새 Gate 가 아니다. 지금 캐시 칸에서 시각을 뺀 것이다. 디스크에 쓰지 않고, 재시작하면 `Unverified` 에서 다시 시작한다.
+- `Login_unread` 는 `gh` 와 `curl` 을 돌리지 않고 `<lane>_preflight_unavailable` 로 거절한다. 이 코드는 지금도 「단계를 돌리지 못했다」는 뜻이다. `reason` 은 전송이 준 문장을 그대로 싣는다. 읽어서 갈래를 고르지 않는다.
+- 주석이 지키려던 것은 그대로다. 「모른다」는 여전히 통과가 아니다. 달라지는 것은 「모른다」를 「있다」로 읽지 않는 것이다.
+- 이 함수는 `masc_keeper_up` 길에서도 쓰이므로 거기도 같이 바뀐다.
 
-**A 층 뒤 연결 수(호출 경로)**
+### 4.3 A2 층: probe 는 답이 없을 때만, 로그인 확인은 호출 경로 밖으로
 
-| 경우 | 지금 | A 층 뒤 |
+**probe (D2)**
+
+- 서버는 endpoint 마다 probe 답 한 칸을 이미 갖고 있다(`probe_answer`, `:119-125`, `:152-162`). 답이 없으면 `wire_major` 가 요청 전에 probe 를 돈다(`:909-923`). 실패한 probe 는 답을 저장하지 않는다(답은 성공 갈래 `:795` 에서만 쓴다). A2 는 이 칸을 그대로 쓴다. 새 필드가 없다.
+- 바뀌는 것은 셋이다.
+  1. 호출 경로의 `check_preflight` 는 답이 있으면 probe 를 돌지 않는다. 답이 없으면 probe 를 돌고, 실패하면 그 코드로 거절한다. 요청을 보내기 전이라 Execute 는 지금처럼 「효과 시작 전」으로 보고한다(`lib/keeper/keeper_tool_execute_runtime.ml:602-606`).
+  2. OpenSSH endpoint 로 보낸 요청이 payload 타임아웃이 아닌 실패로 끝나면 답을 지운다. `dispatch_failure` 의 다섯 갈래를 `match` 로 다 적는다(`Remote_timeout` 만 답을 둔다). 다음 호출이 probe 부터 다시 한다. guest 와 `Docker_exec` 의 답은 지금처럼 둔다.
+  3. 요청이 자리를 잡은 뒤 답이 없어져 있으면 보내지 않고 probe 부터 다시 한다. 그 probe 가 실패하면 `Request_not_sent` 로 끝난다(`:1640-1646` 과 같은 갈래). 통과하면 보낸다.
+- 이때의 probe 는 「내 호출이 온 뒤에 시작한 probe 만 받는다」는 규칙으로 부른다. 이미 있는 forced 갈래다(`:823-841` 의 `request_number < completion.requests_before_start`). 보통 갈래는 내 호출보다 먼저 시작한 probe 의 결과도 준다. 거절의 근거가 될 수 없어서 쓰지 않는다.
+- 번호는 호출이 `check_preflight` 에 들어올 때 받아서 3번까지 들고 간다. 자리를 기다리는 동안 다른 호출이 돌린 probe 가 실패했으면, 그것은 내 호출 뒤에 시작한 probe 이므로 그 결과를 받는다. 기다리던 호출들이 probe 를 저마다 다시 돌지 않는다.
+- `masc_keeper_up` 의 강제 확인이 통과하면 그 probe 가 답을 새로 저장한다. 실패하면 답은 없는 채로 남는다.
+- guest(microVM)와 preflight 를 끈 설정은 바뀌지 않는다. 이 둘은 `check_preflight` 를 지나지 않고, 답이 없을 때 probe 가 실패해도 지금처럼 가장 새 major 로 보낸다(`:909-923`).
+
+**이것이 cooldown 이 아닌 이유**
+
+- 시계가 없다. 답이 없는 동안에는 오는 호출마다(겹친 것끼리는 묶어서) 지금 물어본다.
+- 지난 실패만으로 거절하지 않는다. 거절은 그 호출 뒤에 시작한 probe 가 실패했을 때만 나온다. endpoint 가 살아나면 바로 다음 호출의 probe 가 통과한다.
+- 순서나 일정을 정하지 않는다. 디스크에 쓰지 않는다. 재시작하면 「답 없음」에서 시작한다.
+
+**로그인 확인 (D3)**
+
+- 초안은 「로그인은 login lane 사건으로만 바뀐다」고 봤다. 틀렸다. 사건 없이 바뀌는 길이 셋 있다.
+  1. bootstrap CLI 가 서버 밖에서 `gh auth login --with-token` 을 돌린다(`bin/masc_exec_ssh_bootstrap.ml:636-688`). runbook 은 서버가 도는 동안 이것을 다시 돌리라고 한다(`ssh-endpoints-runbook.md:454-456`).
+  2. Keeper 자신의 명령. `gh` 설정 폴더는 Keeper root 아래다(`:260`). Keeper 가 `gh auth` 를 돌리면 바뀐다.
+  3. 토큰 만료와 취소. GitHub 쪽에서 일어난다(`bin/main_eio.ml:3227-3229` 가 PAT 를 받는다).
+- 그래서 고를 수 있는 길은 셋이다.
+
+| | 내용 | 얻는 것 | 잃는 것·남는 것 |
+|---|---|---|---|
+| (a) 사건을 늘린다 | 통과하면 다음 사건까지 믿는다. bootstrap 과 Keeper 의 `gh auth` 를 사건으로 만든다 | 읽기 호출 연결 0 | bootstrap 은 다른 프로세스다. Keeper 의 명령은 shim 안에서 돈다. 만료와 취소는 사건이 없다. 「믿는다」가 참이 될 수 없다 |
+| (b) 호출 경로에서 뺀다 | 미리 확인하지 않는다. `gh`·`git` 원격 명령이 인증 실패를 스스로 알린다. `masc_keeper_up` 과 login lane 은 지금처럼 확인한다 | 읽기 호출 연결 0. 낡을 상태가 없다. 합치기도 세대 번호도 필요 없다 | 아래 「(b)가 잃는 것」 |
+| (c) 호출 경로 밖에서 다시 확인한다 | 판정을 300초 동안 쓰고, 낡았으면 호출은 그대로 보내면서 뒤에서 다시 확인한다. 다음 호출부터 새 판정을 쓴다 | 읽기 호출이 기다리지 않는다. 깨진 로그인을 약 300초 + 호출 하나 안에 막는다 | 시계 하나가 남는다. 뒤에서 도는 일, 합치기, 세대 번호가 생긴다. Keeper 마다 300초에 연결 2개를 쓴다 |
+
+- **(b)가 잃는 것.** 지금 이 확인이 주는 안전은 하나다. 「로그인을 준 endpoint 에서 그 로그인이 깨지면, 읽기는 300초·쓰기는 60초 안에 모든 도구를 이름 붙은 코드로 막는다」. 코드는 이것을 「identity 없이 일하는 Keeper 를 막는다」고 적는다(`:1989-1993`).
+  - (b) 뒤에는 Keeper 가 계속 일한다. GitHub 를 쓰는 명령만 `gh`·`git` 의 문장으로 실패한다. `remote_github_identity_missing` 은 `masc_keeper_up` 에서만 나온다.
+  - 로그인을 준 적 없는 endpoint 는 지금도 이 확인 없이 일한다(`:1972-1988`, #35412). 그러니 「로그인 없이 일하는 Keeper」는 이미 허용된 상태다. 잃는 것은 「깨졌다는 것을 일찍, 이름으로 안다」다.
+  - shim 이 대신 질 수 있는가: 없다. 파일이 있는지는 shim 이 볼 수 있지만 그것은 거절 사유가 아니다. 유효한지는 GitHub 에 물어야 안다. 그 물음을 요청마다 넣으면 지금보다 느려진다.
+- **권장은 (b)다.** 이 확인은 Gate 다. 없어도 틀린 기록이 남지 않는다. 깨진 로그인으로는 push 도 PR 도 되지 않기 때문이다. 다만 운영자가 일부러 둔 안전 태도를 바꾸는 일이라 D3 으로 묻는다. 이 태도를 지키려면 (c)다. (a)는 고르지 않는다.
+- 규칙이 금지하는 길은 없다. (c)의 시계는 코드가 이미 「판정의 신선도일 뿐 권한도 정책도 아니다」라고 적어 둔 그 시계다(`:2144-2145`).
+- (b)에서는 `invalidate_preflight` 와 그 네 호출(`keeper_github_login_lane.ml:179, 195, 209, 220`)이 지킬 것이 없어진다. 같이 지운다. 읽기 수명 설정도 읽는 곳이 없어져 지운다.
+
+**디스크 (B 층 전까지)**
+
+- 쓰기 권한 호출은 60초 안에 읽은 `df` 값이 있으면 그것을 쓰고, 없으면 `df` 연결 하나를 연다. 거절도 지금처럼 60초 동안 다시 쓴다. **이 시계 하나는 B 층까지 남는다.**
+- `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC=0` 은 지금 캐시를 끈다는 뜻이다. A2 에서는 「쓰기 호출마다 `df` 를 돈다」가 된다.
+- 같은 열쇠로 겹친 `df` 는 하나로 합친다. 60초 동안 다시 쓰는 값이라, 먼저 시작한 `df` 의 결과를 받아도 뜻이 같다.
+
+### 4.4 연결 수 (호출 경로, 호출 하나)
+
+| 경우 | 지금 | A1 만 | A1 + A2 (D2 가, D3 b) |
+|---|---|---|---|
+| 읽기 도구, 판정이 신선함 | 0 | 0 | 0 |
+| 읽기 도구, 300초 지남 | 7~8 | 3~4 | 0 |
+| 쓰기 권한, 60초 안 | 0 | 0 | 0 |
+| 쓰기 권한, 60초 지남 | 7~8 | 3~4 | 1 (`df`) |
+| 서버가 그 endpoint 로 보내는 첫 호출 | 확인에 포함 | 확인에 포함 | probe +1 |
+| 앞 요청이 실패한 뒤 첫 호출 | 캐시대로 | 캐시대로 | probe +1 (겹친 호출은 하나를 같이 씀) |
+| 없는 Keeper root | 3 (probe, `test -d` 둘) 뒤 거절. 60초 저장 | 3 (probe, `df`, `test -s`) 뒤 `preflight_unavailable`. 60초 저장 | 읽기: 요청 1 (shim 거절). 쓰기: `df` 1 에서 `preflight_unavailable`. 둘 다 shim 거절이 답을 지워서 다음 호출부터 probe 1 이 앞에 붙는다 |
+| endpoint 가 답하지 않음 | 아래 | 지금과 같음 | 아래 |
+
+- 「읽기 도구」는 Read, Grep, `intent` 가 없거나 `auto` 인 Execute 다. 미디어 읽기는 읽기지만 쓰기 권한으로 불러서 `df` 를 연다(§11).
+- `df` 횟수는 「앞 60초 안에 `df` 가 없던 쓰기 권한 호출 수」다. 지금은 읽기 호출이 시작한 확인도 쓰기 판정을 같이 채운다(`:1794-1802`). A2 에서는 읽기 호출이 `df` 를 돌리지 않는다. 그래서 재생의 「쓰기 확인 5,194회」를 그대로 옮길 수 없다. 장부의 쓰기 도구 12,699건(Execute 9,090 + Edit 1,383 + Write 2,226)도 위쪽 끝이 아니다. 장부에 없는 쓰기 권한 호출자 넷(§1.2)이 더 있다. 같은 재생에 이 규칙을 넣어 다시 세야 한다.
+
+**endpoint 가 답하지 않을 때 (기본값 `connect_timeout_sec` 10초, 자리 8개, 패킷을 버리는 host. Keeper 11개가 3개씩 나란히 불러 33건)**
+
+| 설계 | 한 batch 가 기다리는 시간 | 자리 |
 |---|---|---|
-| 읽기, 상태 `Verified` | 300초마다 7~8 | 0 |
-| 쓰기, 60초 안에 `df` 값 있음 | 0 | 0 |
-| 쓰기, `df` 값이 낡음 | 60초마다 7~8 | 1 |
-| 서버 시작 뒤 열쇠의 첫 호출, login 사건 뒤 첫 호출 | 7~8 | 2(로그인 없는 endpoint 는 1), 쓰기면 +1. 서버가 그 endpoint 로 보내는 첫 요청이면 probe +1 |
-| 로그인이 거절되는 동안의 호출 | 60초마다 8~9 | 호출마다 2~3(겹친 호출은 합쳐서 한 번) |
+| 지금 | 겹친 probe 하나, 약 10초. 그 뒤 60초 동안은 Keeper 마다 바로 거절 | 쥐지 않는다 |
+| 초안(v1) | 호출마다 연결 셋(`test -s`, `gh`, `curl`). 99 × 10 ÷ 8 ≈ 124초. batch 마다 되풀이 | 연결마다 10초씩 쥔다 |
+| A2, D2 (나): probe 를 그냥 뺀다 | 호출마다 제 요청으로 안다. 33 × 10 ÷ 8 ≈ 41초(다섯 차례로 끊기면 50초). batch 마다 되풀이 | 호출마다 10초씩 쥔다 |
+| A2, D2 (가): 답이 없을 때만 probe | 첫 batch 약 20초(자리를 잡은 8건이 10초, 나머지는 겹친 probe 하나로 10초). 그 뒤 batch 마다 약 10초 | 첫 8건만 쥔다. 그 뒤는 쥐지 않는다 |
 
-- 「쓰기 확인 5,194회가 연결 하나씩으로 줄어든다」는 그대로 옮길 수 없다. 지금은 읽기 호출이 시작한 확인도 쓰기 판정을 같이 새로 채운다(캐시 한 칸에 `readable` 과 `writable` 이 같이 있다, `:1794-1802`). A 층에서는 읽기 호출이 `df` 를 돌리지 않는다. 그래서 `df` 횟수는 「앞 60초 안에 `df` 가 없던 쓰기 호출 수」다. 위쪽 끝은 쓰기 호출 전체 12,699건(Execute 9,090 + Edit 1,383 + Write 2,226)이다. 실제 값은 같은 재생에 이 규칙을 넣어 다시 세야 한다.
-- 읽기 호출의 「0」은 상태가 `Verified` 일 때의 값이다. 위 표의 넷째·다섯째 줄이 예외다.
+- (가)에서도 지금보다 나빠지는 점이 있다. 지금은 죽은 endpoint 에 60초에 한 번 10초를 기다린다. (가)는 batch 마다 10초를 기다린다. 거절을 저장하지 않는 값이다.
+- 이 셈은 코드의 기본값으로 한 것이다. 운영 값과 죽은 host 의 모양(패킷을 버리는지 바로 끊는지)은 확인하지 않았다. 바로 끊는 host 는 훨씬 짧다.
 
-**A 층에서 운영자가 잃는 것**
+### 4.5 호출 때 달라지는 것
 
-| 지금 호출 때 나오는 코드 | A 층 뒤 호출 때 보이는 것 | 이름 붙은 코드가 남는 곳 |
-|---|---|---|
-| `<lane>_endpoint_unreachable`, `<lane>_probe_invalid`, `remote_shim_version_skew` | 그 요청의 전송 실패(`Transport_failed`). ssh 가 255 로 끝나면 「ssh client exited 255」(`:589`) | `masc_keeper_up`, login lane |
-| `<lane>_root_missing`, `<lane>_keeper_root_missing` | shim 의 거절 문장 `remote_ssh_path_jail_violation: cannot resolve …`(`Shim_refused`) | `masc_keeper_up`, login lane. B 층에서 호출 때도 돌아온다 |
-| `remote_git_unavailable`, `remote_ripgrep_unavailable` | 그 명령의 exit 127 과 `Exec_failed` 영수증. Grep 은 `…_read_failed … exit=127`(`lib/keeper/keeper_sandbox_read_backend.ml:200-204`) | `masc_keeper_up` |
-| `remote_github_identity_missing`, `remote_github_unreachable` | 검증이 도는 호출에서만 | `masc_keeper_up` |
-| `<lane>_disk_low`, `<lane>_disk_probe_failed` | 그대로(쓰기 권한) | 그대로 |
+| 일 | 지금 호출 때 | 뒤 호출 때 | 효과 판정(Execute) | 층 |
+|---|---|---|---|---|
+| 없는 endpoint root, 없는 Keeper root | `<lane>_root_missing`, `<lane>_keeper_root_missing` | 읽기: shim 문장 `remote_ssh_path_jail_violation: cannot resolve …`(`Shim_refused`). 쓰기: `<lane>_preflight_unavailable`(reason 에 같은 문장) | 지금 「시작 전」. 뒤에는 읽기 길이 「모름」(`keeper_tool_execute_runtime.ml:53-66`). Keeper 는 「효과가 났을 수 있으니 살펴보라」를 받는다(`:1166-1168`). 실제로는 shim 이 자식을 만들기 전에 거절했다 | A1. B 가 되돌린다 |
+| root 자리에 파일 | 같은 코드 | 자식의 `chdir` 실패. exit 127 | 「모름」 또는 결과 관찰 | A1. B 가 되돌린다 |
+| `git`·`rg` 없음 | `remote_git_unavailable`, `remote_ripgrep_unavailable` | argv 맨 앞이면 exit 127 과 `Exec_failed`. 셸 안이면 exit 127. Grep 은 `…_read_failed … exit=127`(`lib/keeper/keeper_sandbox_read_backend.ml:200-204`). 서버의 checkout 검사는 거절 대신 `git` 칸이 빈 행을 낸다 | 결과 관찰 | A1 |
+| endpoint 가 답하지 않음 | `<lane>_endpoint_unreachable`(probe) | 답이 없는 동안: 같은 코드, 보내기 전 거절. 답이 있을 때 처음 부딪힌 호출: 그 요청의 전송 실패(「ssh client exited 255」, `:589`) | 앞은 「시작 전」. 뒤는 「모름」 | A2 |
+| shim major 가 다름 | `remote_shim_version_skew`(probe) | 처음 부딪힌 요청은 version error 로 실패. 그다음부터 probe 가 같은 코드로 거절 | 앞은 「모름」, 뒤는 「시작 전」 | A2 |
+| 로그인이 깨짐 | `remote_github_identity_missing`, `remote_github_unreachable` | D3 (b): 호출 때는 안 나온다. `gh`·`git` 의 실패로 보인다 | — | A2 |
+| 단계의 전송 실패 | `<lane>_preflight_unavailable`(2~8 단계 어디서든) | 남은 단계(`df`)에서만 | 「시작 전」 | A1·A2 |
+| 디스크 | `<lane>_disk_low`, `<lane>_disk_probe_failed` | 그대로(쓰기 권한) | 「시작 전」 | — |
 
-- 늦게 알게 되는 것은 셋이다.
-  - 도구가 없다는 사실을 그 도구를 처음 쓸 때 안다.
-  - MASC 밖에서 토큰을 지우거나 `hosts.yml` 을 손으로 없앤 것은 preflight 가 아니라 `gh`·`git` 명령의 실패로 안다. 서버를 재시작하거나 login lane 을 돌리면 다시 검증한다.
-  - 재부팅 관찰(`boot_id` 변화)과 shim release 차이 WARN 은 probe 에 실려 온다. probe 가 줄어서 lane 상태 도구와 대시보드의 이 칸이 덜 자주 바뀐다(`lib/keeper/keeper_tool_lane_status.ml:76-93`, `lib/server/server_dashboard_http_infra_sandboxes.ml:227-234`). 이 값으로 행동을 고르는 코드는 없다(`rg` 로 확인. 값을 만드는 곳 `:693` 과 표시하는 두 곳뿐이다).
-- 지금은 거절도 60초 동안 다시 쓴다. 그래서 endpoint 가 죽으면 그 60초 동안의 호출은 연결을 열지 않고 바로 거절된다. A 층 뒤에는 호출마다 연결을 시도하고 endpoint 의 `connect_timeout_sec` 만큼 기다린다. 거절을 저장하지 않는다는 규칙의 값이다.
+- Write·Edit 은 실패 분류가 바뀐다. 지금 준비 확인 거절은 `Dependency_unavailable` 이다(`lib/keeper/keeper_tool_filesystem_remote_write.ml:519-523`). 뒤에는 쓰기 길이 `df` 에서 먼저 걸리므로 대개 그대로다. `df` 값이 신선한 60초 안에 root 가 사라지면 `Runtime_failure` 로 온다(`:397-404`). 로그 수준이 Warn 에서 Error 로 바뀐다(`lib/tool_types/tool_result.ml:46-52`).
+- lane 상태 도구와 대시보드의 `last_dispatch` 는 뜻이 바뀐다. 지금은 준비 단계도 dispatch 로 적힌다(`:1646`, `:1676`). 그래서 이 칸이 자주 `gh auth status` 같은 확인 명령을 가리킨다. 뒤에는 payload 를 가리킨다.
+- 재부팅 관찰(`boot_id`)과 release 차이 WARN 은 probe 에 실려 온다. A2 뒤에는 probe 가 드물어 이 칸이 덜 자주 바뀐다. 이 두 값으로 행동을 고르는 코드는 없다(`rg` 로 확인. 만드는 곳 `:693`, 표시하는 곳 `lib/keeper/keeper_tool_lane_status.ml:89-93`, `lib/server/server_dashboard_http_infra_sandboxes.ml:227-234`).
+- 없는 root 에서 읽기 호출은 shim 거절이 답을 지우므로 호출마다 probe 하나와 요청 하나를 쓴다. 고칠 때까지 그렇다.
 
-**A 층은 워크어라운드인가**
+### 4.6 probe 답이 낡는 문제
 
-- 저장소의 거부 기준으로 하나씩 봤다.
-  - 보이게만 하고 안 고침: 아니다. 단계를 지운다.
-  - 문자열 분류기: 넣지 않는다. A 층은 shim 의 거절 문장을 읽어 `root_missing` 으로 바꿔 부르지 않는다. 그렇게 바꾸면 이 기준에 걸린다. 문장은 그대로 전달하고, 이름은 B 층의 생성자가 준다.
-  - cap·cooldown·dedup: 새로 넣지 않는다. 겹친 검증을 합치는 것은 같은 사실을 같은 순간에 두 번 묻지 않는 것이고, 시간 창이 없다.
-  - M곳 중 K곳: 여덟 단계 가운데 일곱을 시계에서 뗀다(다섯은 지우고 로그인 둘은 상태로 바꾼다). 남는 하나(`df` 의 60초)는 이 RFC 가 B 층에서 지운다고 적는다. 새로 생기는 시계는 없다.
-- 그래서 A 층을 받는다. 고친 점은 셋이다. 읽기 수명 설정을 A 층에서 지운다. 겹친 검증을 합치는 일을 A 층에 넣는다. 「쓰기 5,194회에 연결 하나」는 다시 재야 하는 값으로 적는다.
+- 지금은 확인 한 번마다 probe 가 답을 덮어쓴다(`:2036-2037` → `:795`). 그래서 답이 낡아도 바쁜 Keeper 에서는 길어야 60~300초고, 쉬던 Keeper 는 다음 호출이 다시 묻는다.
+- A2 뒤에는 답이 다음 넷에서만 새로 쓰인다. 서버가 그 endpoint 로 보내는 첫 호출, 실패한 요청 다음 호출, `masc_keeper_up`, login lane.
+- 서버가 도는 동안 endpoint 의 shim 을 바꾸면 이렇게 된다.
 
-### 4.3 B 층: 요청 안에서 확인하고 닫힌 생성자로 거절한다
+| 바뀐 shim 이 하는 일 | 결과 |
+|---|---|
+| 서버가 보낸 major 를 모른다 | version error 로 거절한다. 답이 지워지고 다음 호출이 새로 묻는다. 호출 하나를 잃는다 |
+| 서버가 믿는 상자를 못 만든다(`observe_unsupported`, `effect_box_unsupported`) | shim 이 스스로 거절한다(`exec_shim.ml:2009`). 답이 지워지고 새로 묻는다 |
+| 서버가 모르는 능력을 새로 갖췄다 | 서버가 쓰지 않을 뿐이다. 관측 명령은 judge 로 간다 |
+| Effect 상자를 모르는 옛 shim(#55599 이전)이다 | **거절하지 않고 Effect 를 상자 없이 돌린다.** 서버는 알 길이 없다 |
+
+- 넷째가 남는 구멍이다. 지금도 60~300초 창이 있다. A2 는 이 창을 「다음 실패나 재시작까지」로 넓힌다.
+- 이 구멍에 기대는 코드는 아직 main 에 없다. effect-mode RFC 3층 (b)가 「probe 에 `effect_box` 가 없으면 Effect 를 보내지 않는다」를 정했지만(`docs/rfc/RFC-effect-mode-stays-inside-the-keeper-root.md:164`, `:235`) 서버 쪽 확인은 아직 들어오지 않았다(`rg effect_box lib/keeper lib/server` 0건).
+- 그래서 이렇게 정한다.
+  - A2 는 전제 하나를 적는다. **서버가 도는 동안 endpoint 의 shim 을 더 옛 것으로 바꾸지 않는다.** runbook 은 이미 서버와 shim 을 한 창에서 같이 바꾸라고 한다(`ssh-endpoints-runbook.md:438-456`).
+  - effect-mode 3층 (b)를 만들 때는 저장된 답을 「지금의 사실」로 읽지 않는다. 새 shim 은 상자를 못 만들면 스스로 거절하므로, 그 gate 가 막아야 하는 것은 「상자를 모르는 shim」뿐이다. 그것은 B 층의 major 가 요청마다 막는다(§4.8).
+  - build-identity RFC D4 는 「첫 dispatch 전 probe 에서」 신원을 견준다(`docs/rfc/RFC-host-and-shim-share-one-build-identity.md:122`). A2 뒤에는 그 비교가 위 넷에서 돈다. 어긋나지 않는다. 다만 도는 중에 바뀐 shim 을 probe 만으로는 못 잡는 것은 그 RFC 도 같다. 거기서 정할 일이라 여기서는 적기만 한다.
+
+### 4.7 워크어라운드 점검
+
+저장소의 거부 기준으로 층마다 봤다.
+
+- 보이게만 하고 안 고침: 아니다. 단계를 지운다.
+- 문자열 분류기: 넣지 않는다. A 층은 shim 의 거절 문장을 읽어 `root_missing` 으로 바꿔 부르지 않는다. 문장은 그대로 전달하고, 이름은 B 층의 생성자가 준다.
+- fallback 해석: 지금 코드에 하나 있다. 「읽지 못했다」를 「로그인이 있다」로 읽는다. 앞 단계를 빼면 이것이 첫 판단이 된다. A1 이 세 갈래 타입으로 나눈다(§4.2). 초안은 이 항목을 빠뜨렸다.
+- cap·cooldown·dedup: 새로 넣지 않는다. 지금의 「거절 60초 저장」이 사실상 cooldown 이다. A2 는 이것을 호출 경로의 probe 에서 걷어 내고, 겹친 probe 를 하나로 합치는 것(지금 있는 규칙)만 남긴다. 값은 §4.4 에 적었다.
+- catch-all: `dispatch_failure` 다섯 갈래와 B 층의 boundary 를 `_ ->` 없이 적는다.
+- M곳 중 K곳: A1 은 여덟 단계 가운데 넷을 지운다. A2 는 probe 와 로그인을 호출 경로에서 떼고, `df` 의 60초 하나를 남긴다. 남는 하나는 B 층이 지운다. 새로 생기는 시계는 없다.
+- 판정: A1 은 워크어라운드가 아니다. A2 도 아니다. 다만 A2 의 D3 은 구조가 아니라 안전 태도의 결정이다. 운영자가 (c)를 고르면 시계가 하나 남고, 그것은 이 RFC 가 지우지 못한 것으로 적어야 한다.
+
+### 4.8 B 층: 요청 안에서 확인하고 닫힌 생성자로 거절한다
 
 ```ocaml
 (* lib/exec_ssh_protocol/exec_ssh_protocol.mli *)
+type major = V4          (* V2 와 V3 을 지운다 *)
+
 type request =
   { ...
   ; min_free_kib : int option
     (* Some n: 요청 root 가 놓인 파일 시스템의 여유가 n KiB 아래면 실행하지 않는다.
-       None: 보지 않는다(읽기 권한). wire 에서는 없으면 None *)
+       None: 보지 않는다(읽기 권한) *)
   }
 
 type execution_boundary =
@@ -190,10 +300,11 @@ type execution_boundary =
   | Refused_disk_unread                  (* statvfs 가 실패했다 *)
 ```
 
-- shim 은 jail 확인 자리(`exec_shim.ml:255-292`, `:1413-1442`)에서 이 생성자를 고른다. 자식을 만들기 전이다. root 밖으로 나가는 경로(`escapes`)는 지금처럼 `Refused` 다. 이 RFC 는 그 갈래를 건드리지 않는다.
-- 디스크 값은 요청 root 에 `statvfs` 를 불러 `f_bavail × f_frsize` 로 얻는다. `df -Pk` 의 「Available」 칸과 같은 양이다. 바닥 값은 서버가 요청에 싣는다(`MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB`, 기본 1,048,576). shim 은 숫자를 정하지 않는다.
-- decoder 는 전체 함수다. 모르는 boundary 는 지금처럼 `Error` 다(`lib/exec_ssh_protocol/exec_ssh_protocol.ml:505-514`). `refused_disk_low` 에 숫자 둘 가운데 하나라도 없으면 `Error` 다. 기본값으로 채우지 않는다.
-- 서버는 생성자를 지금 쓰는 코드에 `match` 로 잇는다. `_ ->` 는 쓰지 않는다.
+- shim 은 jail 확인 자리(`exec_shim.ml:295-332`, `:1897-1904`)에서 이 생성자를 고른다. 자식을 만들기 전이다. 지금은 `realpath` 만 보므로 폴더인지 보는 `stat` 하나를 더한다. root 밖으로 나가는 경로(`escapes`)는 지금처럼 `Refused` 다.
+- 디스크 값은 요청 root 에 `statvfs` 를 불러 `f_bavail × f_frsize` 로 얻는다. `df -Pk` 의 「Available」 칸과 같은 양이고 같은 파일 시스템이다(지금 `df` 도 Keeper root 를 본다). 바닥 값은 서버가 요청에 싣는다(`MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB`). shim 은 숫자를 정하지 않는다.
+- `statvfs` stub 은 새로 쓴다. shim 이 싣는 C 파일은 지금 `/` 의 `f_flag` 만 읽는다(`lib/exec_shim/agent_stub.c:86-87`, `:131-132`). 헤더와 libc 심볼은 이미 링크된다.
+- decoder 는 전체 함수다. 모르는 boundary 는 지금처럼 `Error` 다(`lib/exec_ssh_protocol/exec_ssh_protocol.ml:513-523`). `refused_disk_low` 에 숫자 둘 가운데 하나라도 없으면 `Error` 다. 기본값으로 채우지 않는다.
+- 서버는 생성자를 지금 쓰는 코드에 `match` 로 잇는다.
 
 | 생성자 | 운영자에게 보이는 코드 |
 |---|---|
@@ -203,102 +314,118 @@ type execution_boundary =
 | `Refused_disk_low { available_kib; floor_kib }` | `<lane>_disk_low: … available_kib=… minimum_kib=…`(지금과 같은 문장) |
 | `Refused_disk_unread` | `<lane>_disk_probe_failed` |
 
-- 서버는 쓰기 권한 요청에 `min_free_kib` 를 싣는다. 디스크 거절은 그 요청의 결과로 온다. 호출 경로에 `df` 연결이 없다.
+- 이 다섯은 shim 의 부모가 자식을 만들기 전에 고른다. 그래서 Execute 는 이 영수증을 「시작 전」으로 읽는다. 지금은 `shim_error` 가 있는 영수증을 모두 「모름」으로 읽는다(`keeper_tool_execute_runtime.ml:53-66`). Write·Edit 은 `Dependency_unavailable` 로 돌아온다. A1 이 잃은 것(§4.5 첫 두 행)을 B 가 되돌린다.
 - `masc_keeper_up` 의 디스크 확인도 같은 길로 간다. `true` 를 `min_free_kib` 와 함께 보내는 요청 하나다. `df` 출력을 읽는 코드(`:2024`, `:2068-2086`)를 지운다.
 - 지우는 것: `preflight_cache`, `cached_preflight`, `store_preflight`, `preflight_verdict`, `For_testing.clear_preflight_cache`, `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC`. 옛 값을 읽어 주는 코드는 만들지 않는다.
-- 남는 것: `MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED`(전체 스위치), `MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB`(바닥 값), A 층의 `login_state`.
-- 바닥 아래에서 `request_effect` 로 보낸 명령은 지금도 거절된다. B 층 뒤에도 같다. 자리를 비우는 명령을 어느 권한으로 보내는지는 이 RFC 가 바꾸지 않는다.
+- 남는 것: `MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED`(전체 스위치), `MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB`(바닥 값).
+- 바닥 아래에서 `request_effect` 로 보낸 명령은 지금도 거절된다. B 층 뒤에도 같다.
 
-### 4.4 B 층의 순서 (D4)
+**major 를 올려야 하는 이유 (D4)**
 
 - 섞인 짝은 돌리면 안 된다.
-  - 새 서버 + 옛 shim: 옛 shim 은 요청 필드를 이름으로 찾고, 모르는 키를 거절하는 코드가 없다(`exec_ssh_protocol.ml:359-429`, 읽어서 확인). `min_free_kib` 를 무시하고 실행한다. 바닥 확인이 조용히 빠진다.
-  - 옛 서버 + 새 shim: 옛 서버는 새 boundary 를 못 읽는다. 그 거절은 전송 오류로 보인다. 실행은 안 됐으니 안전하지만 이름을 잃는다.
-- #55599(Effect 상자)는 같은 까닭으로 boundary 를 늘리지 않았다. 「shim 을 서버보다 먼저 바꿔도 그 서버가 읽을 수 있어야 한다」가 그때의 결정이다. (이 문장은 그 커밋의 설명에서 읽었다. 읽은 checkout 에는 그 코드가 없다.)
-- build-identity RFC 의 D2·D4 가 이 제약을 없앤다. 서버는 자기와 같은 소스의 shim 만 쓰고(D2), 원격 endpoint 도 probe 에서 신원을 견준다(D4, L3). 같은 소스면 같은 wire 다. 필드나 생성자를 더할 때 버전도 capability 도 필요 없다.
-- 읽은 checkout 에서 신원은 microVM hello 까지만 들어와 있다(`exec_ssh_protocol.mli:478-484`). 원격 probe 는 아직 release 문자열을 견주고 WARN 만 낸다(`keeper_sandbox_remote.ml:668-686`). L3 의 PR 상태는 확인하지 않았다.
-- 그래서 고를 수 있는 순서는 둘이다.
-  - (가) L3 뒤에 B 층을 넣는다. 버전 코드가 없다. B 층은 L3 를 기다린다.
-  - (나) L3 전에 넣는다. `major` 에 `V4` 를 더하고, V4 가 아닌 shim 의 endpoint 는 `remote_shim_version_skew` 로 모든 요청을 거절한다. 옛 shim 을 위해 `df` 길을 남기지 않는다. 운영자는 서버를 재시작하기 전에 모든 endpoint 의 shim 을 바꿔야 한다.
-- 권장은 (가)다. (나)는 L3 가 들어오면 지울 `V4` 갈래를 만든다.
+  - 새 서버 + 옛 shim: 옛 shim 은 요청 필드를 이름으로 찾고, 모르는 키를 거절하는 코드가 없다(`exec_ssh_protocol.ml:360-430`). `min_free_kib` 를 무시하고 실행한다. 바닥 확인이 조용히 빠진다.
+  - 옛 서버 + 새 shim: 옛 서버는 새 boundary 를 못 읽는다. 그 거절은 전송 오류로 보이고 Execute 는 「모름」을 낸다. 실행은 안 됐다.
+- 초안은 「build-identity L3 뒤에 넣으면 버전 코드가 없어도 된다」고 했다. 틀렸다. L3 의 신원 비교도 probe 에 선다. §4.6 대로 probe 답은 낡을 수 있다. 서버가 도는 동안 옛 shim 을 다시 깔면 L3 뒤에도 첫째 짝이 생긴다.
+- 낡은 답과 상관없이 옛 shim 이 스스로 거절하게 만드는 것은 frame 의 major 뿐이다. shim 은 모르는 major 를 자식을 만들기 전에 거절한다(`exec_ssh_protocol.ml:355-358`, version error). 그래서 B 층은 major 를 올린다.
+- `V4` 하나만 남긴다. V2 와 V3 을 지우면 컴파일러가 그 갈래를 쓰던 곳을 모두 가리킨다. 서버는 `V4` 로만 보내고, probe 가 `V4` 가 아닌 endpoint 는 `remote_shim_version_skew` 로 거절한다.
+  - 이것으로 §4.6 의 넷째 구멍도 닫힌다. Effect 상자를 모르는 shim 은 `V4` frame 을 받지 못한다.
+  - microVM guest 의 shim 은 서버 host 에서 마운트되고 hello 에서 신원을 견준다(`lib/exec_ssh_protocol/exec_ssh_protocol.mli:486-490`). 같이 바뀐다.
+- 값: 서버와 endpoint shim 을 한 창에서 같이 바꿔야 한다. runbook 이 Effect 상자 때 이미 적은 절차다(`ssh-endpoints-runbook.md:438-456`). 새 부담은 아니지만 이번부터 예외가 아니라 규칙이 된다. 지금 mli 는 「한 release 떨어진 서버와 shim 도 말이 통해야 한다」고 적는다(`lib/exec_ssh_protocol/exec_ssh_protocol.mli:32-38`). 이 문장을 버리는 결정이다.
+- 다른 길: V3 과 V4 를 같이 읽고, `min_free_kib` 가 있는 요청만 V4 로 보낸다. 읽기는 옛 shim 에서도 돈다. 대신 옛 shim 으로 가는 쓰기는 거절해야 하고(조용히 바닥을 빼면 안 된다), §4.6 의 넷째 구멍은 남는다.
+- 이 순서는 build-identity L3 와 무관하다. 어느 쪽이 먼저 가도 된다.
 
 ## 5. 왜 닫히나
 
 | 지금 느린 길 | 닫는 곳 |
 |---|---|
-| 읽기 호출이 300초마다 7~8 연결 | A 층. 미리 묻던 다섯 단계가 없고 로그인은 상태다 |
-| 쓰기 호출이 60초마다 7~8 연결 | A 층에서 1 연결, B 층에서 0 |
+| 읽기 호출이 300초마다 7~8 연결 | A1 에서 3~4, A2 에서 0 |
+| 쓰기 호출이 60초마다 7~8 연결 | A1 에서 3~4, A2 에서 1, B 에서 0 |
 | Write 호출의 57% 가 확인을 치름 | 같음 |
-| 캐시가 낡은 때 겹친 호출이 확인을 N번 돎 | A 층. 같은 열쇠의 검증을 합친다 |
-| endpoint 가 느린 날 확인 하나가 10초를 넘김(꼬리 498건 중 418건이 겹침) | A 층·B 층. 느린 연결이 7~8개에서 0~1개로 준다. 연결 하나가 느린 것 자체는 그대로다 |
-| 로그인을 고쳤는데 60초 동안 거절 | A 층. 거절을 저장하지 않는다 |
-| 없는 root 가 요청 때는 문장으로만 옴 | B 층. 닫힌 생성자 |
-| 디스크가 60초 사이에 바닥 아래로 내려감 | B 층. 쓰기 요청마다 본다 |
+| 캐시가 낡은 때 겹친 호출이 단계를 저마다 돎(약 1+7N) | A1 에서 약 1+3N. A2 에서 겹친 `df` 하나 |
+| endpoint 가 느린 날 확인 하나가 10초를 넘김(꼬리 498건 중 418건이 겹침) | 느린 연결이 7~8개에서 0~1개로 준다. 연결 하나가 느린 것 자체는 그대로다 |
+| 로그인을 고쳤는데 60초 동안 거절 | A2 (D3 b). 호출 경로가 로그인을 보지 않는다 |
+| 없는 root 가 요청 때는 문장으로만 옴 | B. 닫힌 생성자 |
+| 디스크가 60초 사이에 바닥 아래로 내려감 | B. 쓰기 요청마다 본다 |
+| 「읽지 못했다」가 「로그인이 있다」로 읽힘 | A1. 세 갈래 |
 
 ## 6. 하드컷
 
 | 무엇 | 언제 | 운영자가 하는 일 |
 |---|---|---|
-| `MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC` | A 층 | 없음. 설정해 둔 값은 읽지 않는다 |
-| 호출 때 나오던 `root_missing`·`keeper_root_missing`·`git`·`rg`·probe 코드 | A 층 | 이 코드로 건 알림이 있으면 `masc_keeper_up` 결과와 §4.2 표의 새 모양으로 바꾼다 |
-| 거절의 60초 재사용 | A 층 | 없음 |
-| runbook 의 수명 설명(`docs/operations/ssh-endpoints-runbook.md:262-270`) | A 층, B 층 | 없음. 같은 PR 이 고친다 |
-| `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC`, preflight 캐시, `df` 출력 읽기 | B 층 | 없음 |
-| endpoint 의 shim | B 층 | (가)면 L3 의 절차를 따른다. (나)면 서버 재시작 전에 모든 endpoint 에서 shim 을 다시 설치한다. 변경 기록에 「Fresh state required」로 적는다 |
+| 호출 때 나오던 `root_missing`·`keeper_root_missing`·`git`·`rg` 코드 | A1 | 이 코드로 건 알림이 있으면 `masc_keeper_up` 결과와 §4.5 표의 새 모양으로 바꾼다 |
+| `remote_github_unreachable` 이 죽은 단계 때문에 나오던 경우 | A1 | 없음. `preflight_unavailable` 로 나온다 |
+| 호출 때의 로그인 코드, `MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC`, `invalidate_preflight` | A2 (D3 b) | 설정해 둔 값은 읽지 않는다. 로그인 점검은 `masc_keeper_up` 과 login lane 으로 한다 |
+| probe 거절의 60초 재사용 | A2 | 없음 |
+| runbook 의 수명 설명(`ssh-endpoints-runbook.md:345-351`)과 오류 표(`:498-506`) | 층마다 | 없음. 같은 PR 이 고친다 |
+| `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC`, preflight 캐시, `df` 출력 읽기 | B | 없음 |
+| wire major V2·V3, endpoint 의 옛 shim | B | 서버를 멈추고 서버와 모든 endpoint 의 shim 을 한 창에서 바꾼다. 변경 기록에 「Fresh state required」로 적는다 |
 
 ## 7. 층과 시험
 
 | 층 | 내용 | 수용 시험 |
 |---|---|---|
-| A | 호출 경로에서 1~5 단계 삭제, `login_state`, 검증 합치기와 세대 번호, 읽기 수명 설정 삭제 | 아래 A1~A8 |
-| B | `min_free_kib`, boundary 다섯, shim 의 `statvfs`, 서버의 `match`, 캐시·쓰기 수명·`df` 읽기 삭제 | 아래 B1~B5 |
+| A1 | 호출 경로에서 2~5 단계 삭제, `github_login_material` 세 갈래 | A1-1 ~ A1-4 |
+| A2 | probe 는 답이 없을 때만, 실패가 답을 지움, 자리 잡은 뒤 다시 물음, 로그인 확인 삭제(D3 b), `df` 합치기, 읽기 수명 설정 삭제 | A2-1 ~ A2-7 |
+| B | major `V4`, `min_free_kib`, boundary 다섯, shim 의 `statvfs`·`stat`, 서버의 `match`, 캐시·쓰기 수명·`df` 읽기 삭제 | B-1 ~ B-6 |
 
-시험은 연결 수와 생성자를 본다. 문장의 낱말은 보지 않는다. A 층 시험은 지금 있는 가짜 ssh 를 쓴다(`test/test_keeper_ssh_preflight.ml`, 부른 횟수를 파일에 센다).
+시험은 연결 수, 보낸 argv, 생성자를 본다. 문장의 낱말은 보지 않는다. A 층 시험은 지금 있는 가짜 ssh 를 쓴다(`test/test_keeper_ssh_preflight.ml`, 부른 횟수를 파일에 센다).
 
-- A1. 읽기 권한 첫 호출은 검증 연결 2개다(probe 답이 아직 없으면 probe 하나가 더 붙는다). 둘째 호출부터 0개다. 시계를 얼마나 돌려도 0개다.
-- A2. 로그인이 없는 endpoint 는 첫 호출의 검증 연결이 1개, 그 뒤 0개다.
-- A3. 쓰기 권한은 첫 호출에 `df` 하나가 더 붙는다. 60초 안의 다음 호출은 0개, 60초 뒤는 1개다.
-- A4. login 사건 뒤 첫 호출은 다시 2개다.
-- A5. `gh` 가 실패하는 동안은 호출마다 다시 검증한다. 가짜 ssh 를 성공으로 바꾸면 바로 다음 호출이 통과한다.
-- A6. fiber N개가 같은 열쇠로 동시에 부르면 검증 연결은 2개다. 2N개가 아니다.
-- A7. 검증이 도는 사이 login 사건이 오면 그 결과는 저장되지 않는다. 다음 호출이 다시 검증한다. 세대 번호 비교를 지운 변이에서 이 시험이 실패해야 한다.
-- A8. `masc_keeper_up` 길은 지금처럼 여덟 단계를 돌고, 고장마다 지금과 같은 코드로 거절한다. 지금의 `test_named_failures` 가 이 길로 옮겨 간다.
-- B1. 요청과 영수증의 encode → decode 가 원래 값을 돌려준다(새 필드, 새 생성자 다섯). 모르는 boundary 와 숫자가 빠진 `refused_disk_low` 는 `Error` 다.
-- B2. shim(Linux): 바닥을 `max_int` 로 보내면 `Refused_disk_low` 이고 `available_kib` 가 0보다 크다. 자식은 만들어지지 않는다. 바닥 0이면 실행한다.
-- B3. shim: 없는 요청 root, 없는 cwd, 폴더가 아닌 root 가 각각 제 생성자로 거절된다.
-- B4. 서버: 생성자마다 §4.3 표의 코드로 이어진다. `match` 가 닫혀 있어 생성자를 더하면 컴파일이 멈춘다.
-- B5. 가짜 ssh: 쓰기 호출을 60초 넘게 띄워 여러 번 보내도 연결 수는 명령 수와 같다.
+- A1-1. 건강한 endpoint 의 확인 한 번은 연결 4개다. 로그인 없는 endpoint 는 3개다.
+- A1-2. Keeper root 가 없는 가짜 endpoint(그 root 로 온 요청을 shim 거절로 답한다): 거절 코드가 `<lane>_preflight_unavailable` 이고, `gh` 와 `curl` 은 한 번도 불리지 않는다.
+- A1-3. `test -s` 의 결과 읽기: 0 은 `Login_present`, 1 은 `Login_absent`, 그 밖의 종료·신호·전송 실패는 `Login_unread` 다.
+- A1-4. `masc_keeper_up` 길은 지금처럼 여덟 단계를 돌고, 고장마다 지금과 같은 코드로 거절한다. 지금의 `test_named_failures`(`:285`)가 이 길로 옮겨 간다.
+- A2-1. 답이 있는 endpoint 에서 읽기 호출 N번은 준비 연결 0개다. 시계를 얼마나 돌려도 0개다.
+- A2-2. 쓰기 권한은 첫 호출에 `df` 하나다. 60초 안의 다음 호출은 0개, 60초 뒤는 1개다. 쓰기 수명 0이면 호출마다 1개다.
+- A2-3. 전송이 실패한 요청 다음 호출은 probe 하나를 먼저 돈다. 그 probe 가 실패하면 요청은 보내지지 않고(가짜 ssh 가 요청 frame 을 받지 않는다) 거절은 `check_preflight` 의 `Error` 로 온다.
+- A2-4. 답이 없을 때 fiber N개가 같이 부르면 probe 는 하나다. 실패한 probe 가 끝난 뒤에 온 호출은 그 결과를 받지 않고 새로 돈다. forced 를 보통 갈래로 바꾼 변이에서 이 시험이 실패해야 한다.
+- A2-5. 자리를 기다리던 요청은, 그 사이 답이 지워졌으면 probe 부터 다시 한다. probe 가 실패하면 보내지지 않고 `Request_not_sent` 로 끝난다. 같이 기다리던 요청 N개에 probe 는 하나다.
+- A2-6. `gh` 가 실패하는 가짜 endpoint 에서 호출은 통과한다. `masc_keeper_up` 은 `remote_github_identity_missing` 으로 거절한다.
+- A2-7. `dispatch_failure` 갈래마다 답이 지워지는지: `Remote_timeout` 만 남기고 넷은 지운다.
+- B-1. 요청과 영수증의 encode → decode 가 원래 값을 돌려준다. 모르는 boundary 와 숫자가 빠진 `refused_disk_low` 는 `Error` 다. V3 frame 은 version error 다.
+- B-2. shim(Linux): 바닥을 `max_int` 로 보내면 `Refused_disk_low` 이고 `available_kib` 가 0보다 크다. 자식은 만들어지지 않는다. 바닥 0이면 실행한다.
+- B-3. shim: 없는 요청 root, 없는 cwd, 파일인 root 가 각각 제 생성자로 거절된다.
+- B-4. 서버: 생성자마다 §4.8 표의 코드로 이어진다. 이 다섯 영수증은 Execute 에서 「시작 전」으로, Write·Edit 에서 `Dependency_unavailable` 로 읽힌다.
+- B-5. 가짜 ssh: 쓰기 호출을 60초 넘게 띄워 여러 번 보내도 연결 수는 명령 수와 같다.
+- B-6. probe 가 V3 를 답하는 가짜 endpoint 는 `remote_shim_version_skew` 로 거절되고 요청은 0개다.
 
 **TLA+**
 
 - 원격 준비 확인이나 로그인 상태를 다루는 spec 은 없다. 저장소의 `.tla` 44개 가운데 `remote_ssh`·preflight·login·shim 을 말하는 것은 `specs/boundary/SandboxDispatch.tla` 하나다. 이 spec 은 profile 이 어느 경로로 가는지만 본다. 변수는 `meta_profile`, `request_pending`, `dispatched_via` 셋이다.
-- A 층은 동시성 규칙 하나를 새로 넣는다(검증과 login 사건이 겹칠 때). 그래서 작은 spec 을 A 층에 같이 넣기를 권한다.
-  - 불변식: 상태가 `Verified` 면, 마지막 login 사건보다 뒤에 시작한 검증이 통과한 것이다.
-  - `BugAction`: 사건보다 먼저 시작한 검증의 결과를 저장한다. `NextBuggy` 에서 불변식이 깨져야 한다. 정상 cfg 와 buggy cfg 를 둘 다 돌린다.
+- D3 을 (b)로 고르면 이 RFC 는 새 동시성 규칙을 넣지 않는다. A2 가 기대는 것은 이미 있는 probe 합치기의 forced 규칙이고, A2-4 가 그것을 지킨다. spec 을 요구하지 않는다.
+- D3 을 (c)로 고르면 「뒤에서 도는 확인」과 「판정을 읽는 호출」이 겹친다. 그때는 spec 을 같이 넣는다.
+  - 규칙: 호출은 자기가 도착한 뒤에 시작한 확인만 받는다.
+  - 불변식: 통과시킨 호출마다, 그 호출이 기댄 확인은 그 호출이 본 마지막 변경 뒤에 시작했다.
+  - `BugAction`: 변경보다 먼저 시작한 확인의 결과를 그 뒤에 온 호출에 준다. 정상 cfg 와 buggy cfg 를 둘 다 돌린다.
 
 ## 8. 고르지 않은 것
 
 | 대안 | 고르지 않은 이유 |
 |---|---|
 | 수명을 더 늘린다(600초, 1800초) | 과거 재생에서 1800초도 다섯에 하나가 남았다. 낡은 통과를 믿는 시간이 같이 늘어난다. 쓰기 쪽은 늘릴 수 없다 |
-| 호출이 올 때마다 수명을 민다 | 바쁜 Keeper 는 영영 다시 확인하지 않는다. 시계가 뜻을 잃는다. 그 결과는 사건 없는 A 층이다 |
-| 뒤에서 미리 돌려 둔다 | 쉬는 Keeper 를 위해 연결을 쓴다. 시계는 그대로다. 겹친 호출 문제도 남는다 |
+| 호출이 올 때마다 수명을 민다 | 바쁜 Keeper 는 영영 다시 확인하지 않는다. 시계가 뜻을 잃는다 |
+| 전체 확인을 뒤에서 미리 돌려 둔다 | 쉬는 Keeper 를 위해 연결 7~8개를 쓴다. 시계는 그대로다 |
 | SSH master 재사용(`ControlMaster`) | 자격 증명을 바꾼 뒤에도 옛 연결이 일한다. 코드가 일부러 막았다. 따로 정할 일이다(D5) |
-| 단계를 나란히 돌린다 | 단계는 endpoint 의 동시 실행 자리(`max_concurrent_sessions`, Keeper 들이 같이 쓴다)를 차지한다(`:1566`). 확인 하나가 자리 여럿을 잡는다. 연결 수는 그대로다 |
-| 단계를 `sh -c` 한 줄로 묶는다(8 → 4) | 연결 넷이 남고, 묶음 스크립트와 그 출력 읽는 코드가 새로 생긴다. 없앨 수 있는 단계를 싸게 만드는 일이다. D1 을 받지 않을 때의 차선이다 |
+| 단계를 나란히 돌린다 | 단계는 endpoint 의 동시 실행 자리를 차지한다(`:1566-1568`). 확인 하나가 자리 여럿을 잡는다. 연결 수는 그대로다 |
+| 단계를 `sh -c` 한 줄로 묶는다(8 → 4) | 묶음 스크립트와 그 출력 읽는 코드가 새로 생긴다. A1 은 그런 코드 없이 같은 4에 닿는다 |
+| 로그인을 「사건까지 믿는 상태」로 둔다(초안의 D2) | 사건 없이 바뀌는 길이 셋 있다(§4.3). 「믿는다」가 참이 될 수 없다 |
+| 죽은 endpoint 를 시간으로 기억해 바로 거절한다 | cooldown 이다. 살아난 endpoint 의 일을 그 시간 동안 막는다 |
+| probe 답을 모든 응답에 실어 온다 | 한 번 돌고 난 뒤에야 안다. 상자 없는 실행 하나를 막지 못한다. major 는 돌기 전에 막는다 |
 | Write·Edit 스크립트 안에서 `df` 를 본다 | 그 둘은 되지만 `request_effect` Execute 는 못 한다. B 층 전까지 디스크 확인이 두 벌이 된다 |
 | shim 문장을 읽어 `root_missing` 으로 바꿔 부른다 | 문자열 분류기다 |
 
 ## 9. 운영자가 정할 것
 
-| | 무엇 | 예 | 아니오 | 권장 |
-|---|---|---|---|---|
-| D1 | 호출 경로에서 probe·`test -d` 둘·`git`·`rg` 확인을 뺀다 | 읽기 확인이 사라진다. 없는 root·도구·죽은 endpoint 는 그 요청의 실패로 안다. 이름 붙은 코드는 `masc_keeper_up` 에 남는다(§4.2 표) | 지금대로 한 번에 7~8 연결. 줄이려면 `sh -c` 묶음(연결 4)뿐이다 | 예 |
-| D2 | 로그인 판정을 시계로 버리지 않고 login 사건으로만 바꾼다 | MASC 밖에서 토큰이 사라진 것은 `gh`·`git` 실패로 안다. 고친 로그인은 다음 호출에 바로 통한다 | 읽기 호출이 300초마다 연결 2개를 계속 쓴다. 시계가 남는다 | 예 |
-| D3 | 디스크 바닥을 shim 이 쓰기 요청 안에서 본다(wire 변경, shim 다시 설치) | 쓰기 호출의 `df` 연결과 마지막 시계가 사라진다. 없는 root 가 다시 이름으로 거절된다 | A 층에서 멈춘다. 쓰기 호출이 60초마다 연결 하나를 쓰고 `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC` 가 남는다 | 예 |
-| D4 | B 층을 build-identity L3 뒤에 넣는다 | 버전 코드 없이 들어간다. L3 를 기다린다 | L3 전에 `V4` 로 넣는다. 서버 재시작 전에 모든 endpoint shim 을 바꿔야 하고, 나중에 지울 갈래가 생긴다 | 예(뒤에) |
-| D5 | SSH 연결은 요청마다 새로 연다는 규칙을 다시 본다 | 모든 명령의 연결 값(짧은 명령 p50 0.478초, microVM 은 0.249초)이 줄 수 있다. 대신 자격 증명을 바꾼 뒤에도 옛 연결이 일하는 창이 생긴다. 따로 RFC 와 측정이 필요하다 | 지금 규칙 그대로다. 이 RFC 는 그 위에서 선다 | 이 RFC 에서는 정하지 않는다 |
-| D6 | microVM 에서 턴의 첫 sandbox 호출이 느린 것을 따로 본다 | 아래 측정으로 후속을 연다. guest 를 이어받는지 바꾸는지를 먼저 잰다 | 그대로 둔다 | 따로 후속 |
+| | 무엇 | 고를 수 있는 답과 그 결과 | 권장 |
+|---|---|---|---|
+| D1 | 호출 경로에서 `test -d` 둘·`git`·`rg` 확인을 뺀다(A1) | **예**: 확인 한 번이 8연결에서 4연결이 된다. 없는 root 와 없는 도구는 그 요청의 실패로 안다. 이름 붙은 코드는 `masc_keeper_up` 에서만 나오고, 서버 재시작 뒤에는 그 확인이 돌지 않는다. 없는 root 의 읽기 호출은 Execute 가 「효과 모름」으로 보고한다(B 가 되돌린다). **아니오**: 지금대로다 | 예 |
+| D2 | probe 를 호출 경로에서 어떻게 할지(A2) | **(가) 답이 없을 때만**: 건강할 때 0연결. 죽은 endpoint 에서 첫 batch 약 20초, 그 뒤 batch 마다 약 10초(지금은 60초에 한 번 10초). **(나) 그냥 뺀다**: 건강할 때 0연결. 죽은 endpoint 에서 batch 마다 약 41~50초, 자리 8개를 쥔다. **(다) 지금대로**: 시계마다 probe 1연결 | (가) |
+| D3 | 로그인 확인을 호출 경로에서 뺄지(A2) | **(b) 뺀다**: 깨진 로그인은 `gh`·`git` 의 실패로 안다. 깨진 채로 다른 일은 계속한다. 이름 붙은 코드는 `masc_keeper_up` 에서만. **(c) 호출 경로 밖에서 300초마다 다시 본다**: 지금의 막음을 거의 그대로 두고 지연만 없앤다. 시계 하나와 뒤에서 도는 일이 남는다. **지금대로**: 읽기 호출이 300초마다 연결 2개를 기다린다. **(a) 사건으로**: 고르지 않는다(§4.3) | (b) |
+| D4 | 디스크 바닥을 shim 이 쓰기 요청 안에서 보고, wire major 를 `V4` 하나로 올린다(B) | **예**: 쓰기 호출의 `df` 연결과 마지막 시계가 사라진다. 없는 root 가 이름으로, 「시작 전」으로 거절된다. Effect 상자를 모르는 shim 은 frame 을 받지 못한다. 서버와 endpoint shim 을 늘 한 창에서 같이 바꿔야 한다. **V3·V4 같이**: 읽기는 옛 shim 에서도 돈다. §4.6 의 구멍이 남는다. **아니오**: A2 에서 멈춘다. 쓰기 호출이 60초마다 연결 하나를 쓰고 `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC` 가 남는다 | 예 |
+| D5 | SSH 연결은 요청마다 새로 연다는 규칙을 다시 본다 | **다시 본다**: 모든 명령의 연결 값(짧은 명령 p50 0.478초, microVM 은 0.249초)이 줄 수 있다. 대신 자격 증명을 바꾼 뒤에도 옛 연결이 일하는 창이 생긴다. 따로 RFC 와 측정이 필요하다. **그대로**: 이 RFC 는 그 위에서 선다 | 이 RFC 에서는 정하지 않는다 |
+| D6 | microVM 에서 턴의 첫 sandbox 호출이 느린 것을 따로 본다 | **본다**: 아래 측정으로 후속을 연다. guest 를 이어받는지 바꾸는지를 먼저 잰다. **그대로 둔다** | 따로 후속 |
+
+- D1 은 혼자 설 수 있다. D2 와 D3 은 따로 고를 수 있다. D4 는 D1 뒤에 온다(D1 이 잃은 이름을 되돌린다).
+- D2 에서 (다), D3 에서 「지금대로」를 고르면 A2 는 없고 A1 만 남는다. 그때 확인 한 번은 4연결이다.
 
 **D6 의 측정(2026-11-24~30, microVM, Execute 19,515건·파일 도구 2,409건, Keeper 턴 2,518개)**
 
@@ -315,36 +442,43 @@ type execution_boundary =
 
 같은 재생을 같은 규칙(읽기 300초·쓰기 60초)으로 다시 돌린다. 옛 규칙이 「확인」이라고 예측한 줄을 본다.
 
-| 값 | 지금 | A 층 뒤 기대 | B 층 뒤 기대 |
-|---|---|---|---|
-| 확인을 예측한 Execute 의 명령 밖 p50(읽기) | 2.73초(읽기·쓰기 합친 값) | 캐시 줄과 같은 수준(0.011초 근처) | 같음 |
-| 같은 값(쓰기) | 같음 | 연결 하나만큼(어림 0.3~0.5초) | 캐시 줄과 같은 수준 |
-| 느린 호출 비율, 읽기 300초 위 칸 | 89~99.5% | 300초 아래 칸과 같은 2~6% | 같음 |
-| 느린 호출 비율, 쓰기 60초 위 칸 | 92.6~100% | 60초 아래 칸에 가깝게(연결 하나는 대개 1초 아래) | 60초 아래 칸과 같게 |
-| 파일 도구 p50, 확인 예측 줄 | Read 2.93 / Grep 3.15 / Edit 3.24 / Write 3.07초 | Read·Grep 은 0.31·0.33초 근처. Edit·Write 는 캐시 값에 연결 하나를 더한 값 | Edit 0.59, Write 0.30초 근처 |
-| 확인을 예측한 Execute 의 명령 밖 합 | 9.27시간 | 다시 잰다 | 다시 잰다 |
-| `disk_low` 거절 수 | 배포 전에 같은 창으로 센다 | 비슷해야 한다 | 비슷하거나 조금 는다(요청마다 본다) |
-| `remote_github_identity_missing` 거절 수 | 배포 전에 같은 창으로 센다 | 같거나 준다 | 같음 |
-| 로그인이 깨진 채 통과한 뒤 `gh`·`git` 이 인증 실패로 끝난 호출 수 | 세지 않았다 | 세어서 D2 의 값을 본다 | 같음 |
+| 값 | 지금 | A1 뒤 기대 | A2 뒤 기대 | B 뒤 기대 |
+|---|---|---|---|---|
+| 확인을 예측한 Execute 의 명령 밖 p50(읽기) | 2.73초(읽기·쓰기 합친 값) | 절반쯤(어림 1.2~1.6초) | 캐시 줄과 같은 수준(0.011초 근처) | 같음 |
+| 같은 값(쓰기) | 같음 | 절반쯤 | 연결 하나만큼(어림 0.3~0.5초) | 캐시 줄과 같은 수준 |
+| 느린 호출 비율, 읽기 300초 위 칸 | 89~99.5% | 여전히 높다(1초 기준이라) | 300초 아래 칸과 같은 2~6% | 같음 |
+| 느린 호출 비율, 쓰기 60초 위 칸 | 92.6~100% | 여전히 높다 | 60초 아래 칸에 가깝게 | 60초 아래 칸과 같게 |
+| 파일 도구 p50, 확인 예측 줄 | Read 2.93 / Grep 3.15 / Edit 3.24 / Write 3.07초 | 절반쯤 | Read·Grep 은 0.31·0.33초 근처. Edit·Write 는 캐시 값에 연결 하나 | Edit 0.59, Write 0.30초 근처 |
+| 확인을 예측한 Execute 의 명령 밖 합 | 9.27시간 | 다시 잰다 | 다시 잰다 | 다시 잰다 |
+| `disk_low` 거절 수 | 배포 전에 같은 창으로 센다 | 비슷 | 비슷 | 비슷하거나 조금 는다(요청마다 본다) |
+| `remote_github_identity_missing` 거절 수 | 배포 전에 같은 창으로 센다 | 비슷 | D3 (b)면 호출 때 0 | 같음 |
+| 로그인이 깨진 채 `gh`·`git` 이 인증 실패로 끝난 호출 수 | 세지 않았다 | — | 세어서 D3 의 값을 본다 | 같음 |
+| Execute 「효과 모름」 수 | 배포 전에 센다 | 없는 root 만큼 는다 | 죽은 endpoint 에 처음 부딪힌 호출만큼 는다 | 없는 root 몫이 사라진다 |
 
 - 「기대」 칸의 초 값은 예측이다. 연결 하나의 값을 따로 잰 적이 없다.
-- 10초 이상 꼬리(지금 498건, 2.40시간)를 같은 창 길이로 다시 센다. 확인과 겹친 418건이 정말 확인 때문이면 A 층 뒤에 읽기 쪽이 사라지고 쓰기 쪽은 연결 하나만큼만 남는다. 줄지 않으면 「겹친다」가 원인이 아니었다는 뜻이다. 캐시를 예측한 80건은 그대로 남을 것으로 본다.
+- 10초 이상 꼬리(지금 498건, 2.40시간)를 같은 창 길이로 다시 센다. 확인과 겹친 418건이 정말 확인 때문이면 A2 뒤에 읽기 쪽이 사라지고 쓰기 쪽은 연결 하나만큼만 남는다. 줄지 않으면 「겹친다」가 원인이 아니었다는 뜻이다. 캐시를 예측한 80건은 그대로 남을 것으로 본다.
 
 ## 11. 확인하지 않은 것과 열린 질문
 
 **확인하지 않은 것**
 
 - 실행해 본 것은 없다. 모두 코드를 읽은 판단이다. dune 과 `masc` 는 돌리지 않았다.
-- shim 이 `statvfs` stub 을 링크할 수 있는지. shim 이 이미 `statvfs(2)` 를 부르는 C 파일을 싣고 있고(`lib/exec_shim/agent_stub.c:86`), stub 선언은 두 빌드가 같이 읽는 `lib/exec_shim/shim_libraries.inc` 에 있다. 빌드는 하지 않았다.
-- Grep 이 `rg` 없는 endpoint 에서 Keeper 에게 보여 주는 최종 문장. `…_read_failed … exit=127` 로 간다고 읽었다.
-- Execute 가 `Shim_refused` 와 전송 실패를 Keeper 에게 보여 주는 최종 문장.
-- 서버가 직접 돌리는 `git` 명령이 `git` 없는 endpoint 에서 내는 문장.
-- A 층 뒤의 `df` 횟수(§4.2). 재생을 다시 돌려야 한다.
+- OpenSSH 의 `ConnectTimeout` 이 연결 뒤의 banner 와 키 교환까지 덮는지. 덮지 않으면 반쯤 죽은 host 에서 §4.4 의 기다림이 더 길다.
+- 운영 endpoint 의 실제 `connect_timeout_sec`·`max_concurrent_sessions` 와 죽은 host 의 모양. §4.4 의 셈은 코드 기본값이다(`lib/runtime/exec_ssh_endpoint.ml:31-32`).
+- §1.1 의 재생이 장부 밖 호출자(checkout 검사, 검증 경로, 붙여넣기, 미디어, `masc_keeper_up`)를 넣었는지. 넣지 않았다면 「캐시·느림 2,276」 일부의 원인일 수 있다.
+- 낡은 답 때문에 서버가 acceptance frame 을 요청했는데 shim 이 쓰지 않을 때 서버가 어떻게 끝나는지.
+- Grep 과 Execute 가 Keeper 에게 보여 주는 최종 문장. 갈래와 코드는 읽었다.
+- A2 뒤의 `df` 횟수(§4.4). 재생을 다시 돌려야 한다.
 - `gh auth status` 하나가 걸리는 시간.
+- Keeper 의 `gh auth login`·`logout` 이 judge 를 지나 실제로 도는지. 읽기 전용 목록에 없다는 것까지만 읽었다(`lib/keeper/keeper_gate_readonly.ml:124-129`).
 - build-identity L3 가 어디까지 왔는지.
+
+**범위 밖에서 본 것**
+
+- 미디어 읽기는 읽기인데 쓰기 권한 기본값으로 endpoint 를 잡는다(`lib/keeper/keeper_media_reading_producer.ml:55`). A2 에서 `df` 를 열고, 디스크가 바닥 아래면 읽기가 막힌다. 지금도 그렇다. 이 RFC 는 고치지 않는다.
 
 **열린 질문**
 
-- Q1. 재부팅 관찰(`boot_id`)을 계속 자주 보고 싶으면 B 층에서 trailer 에 실을 수 있다. 지금은 표시에만 쓰여서 넣지 않았다.
+- Q1. 재부팅 관찰(`boot_id`)을 계속 자주 보고 싶은지. 지금은 표시에만 쓰여서 따로 싣지 않았다.
 - Q2. `Refused_cwd_unresolved` 의 새 코드 이름(`<lane>_cwd_missing`). B 층 PR 에서 정한다.
-- Q3. A 층의 `df` 재사용 60초를 B 층 전에 설정에서 떼어 상수로 둘지. B 층이 곧 따라오면 그대로 둔다.
+- Q3. D3 을 (b)로 고를 때, 로그인 상태를 lane 상태 도구에 표시로 남길지(마지막으로 확인한 때와 결과). 막는 데 쓰지 않는 표시다.

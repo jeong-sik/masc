@@ -324,7 +324,7 @@ let unread_shell_suite =
         | Error _ -> ()
         | Ok () -> Alcotest.fail "mkdir /etc/x must be refused")
   ; Alcotest.test_case
-      "command lines are opened up to the budget"
+      "command lines past the budget are refused for ksh"
       `Quick
       (fun () ->
         (* [ksh /tmp/rm /tmp/a /tmp/rm /tmp/a ...]: read as a command line,
@@ -332,8 +332,9 @@ let unread_shell_suite =
         let args = List.concat (List.init 2_000 (fun _ -> [ "/tmp/rm"; "/tmp/a" ])) in
         let calls = ref 0 in
         (match judge_argv ~judge:(counting_judge calls) "ksh" args with
-         | Ok () -> ()
-         | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail);
+         | Error detail ->
+           Alcotest.(check string) "refused for the budget, not a destination" "Shell command lines exceed the path validation budget" detail
+         | Ok () -> Alcotest.fail "ksh command lines past the budget must be refused"));
         (* A destination is a quoted word of an opened line, four bytes or
            more of it. The line that crosses the budget is opened whole. *)
         let longest_line =
@@ -345,13 +346,12 @@ let unread_shell_suite =
           (!calls >= 1
            && !calls <= (Execute_script_paths.command_line_budget + longest_line) / 4))
   ; Alcotest.test_case
-      "a command string is judged whatever the budget"
+      "a command string is judged when the lines fit the budget"
       `Quick
       (fun () ->
         (* No line of these names a destination: [note] is no program this
-           pass knows. The lines in front use the budget up, and the last
-           argument is refused as a command string. *)
-        let args = List.init 4_000 (fun _ -> "note") in
+           pass knows. The last argument is refused as a command string. *)
+        let args = List.init 20 (fun _ -> "note") in
         Alcotest.(check bool)
           "the lines alone pass"
           true
@@ -359,6 +359,32 @@ let unread_shell_suite =
         match judge_argv "ksh" (args @ [ "mkdir /etc/x" ]) with
         | Error _ -> ()
         | Ok () -> Alcotest.fail "mkdir /etc/x must be refused")
+  ; Alcotest.test_case
+      "command lines past the budget are refused before the last command string"
+      `Quick
+      (fun () ->
+        (* The same long list as the previous case: the appended lines
+           exhaust the budget, so the call is refused for the budget even
+           though the last argument alone names no bad destination. *)
+        let args = List.init 4_000 (fun _ -> "note") in
+        match judge_argv "ksh" (args @ [ "mkdir /tmp/x" ]) with
+        | Error detail ->
+          Alcotest.(check string) "refused for the budget" "Shell command lines exceed the path validation budget" detail
+        | Ok () -> Alcotest.fail "ksh command lines past the budget must be refused")
+  ; Alcotest.test_case
+      "bash with many script arguments is not refused for budget"
+      `Quick
+      (fun () ->
+        (* A bare bash exits at a first operand, so it builds no command
+           lines: an ordinary script call with many arguments must pass. *)
+        let files = List.init 100 (fun i -> Printf.sprintf "/tmp/src/mod_%03d.ml" (i + 1)) in
+        match judge_argv "bash" ([ "build.sh" ] @ files) with
+        | Ok () -> ()
+        | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail;
+        let words = List.init 200 (fun _ -> "aa") in
+        match judge_argv "bash" ([ "build.sh" ] @ words) with
+        | Ok () -> ()
+        | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail)
   ]
 ;;
 

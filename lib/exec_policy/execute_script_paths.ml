@@ -689,16 +689,26 @@ let judge_operands
          let check_command_line =
            match candidate.command_line with
            | None -> Ok ()
-           | Some _ when !command_line_bytes_left <= 0 ->
-             Error "Shell command lines exceed the path validation budget"
            | Some line ->
              let line = Lazy.force line in
-             let bytes = String.length line in
-             if bytes > !command_line_bytes_left
+             (* A text that already passed at this depth or shallower costs
+                no budget: walk_script would return without judging it. *)
+             let already_passed =
+               match Hashtbl.find_opt passed (line, parent_cwd, parent_mkdir) with
+               | Some shallowest when shallowest <= depth -> true
+               | _ -> false
+             in
+             if already_passed
+             then Ok ()
+             else if !command_line_bytes_left <= 0
              then Error "Shell command lines exceed the path validation budget"
              else (
-               command_line_bytes_left := !command_line_bytes_left - bytes;
-               walk_script ~depth ~parent_cwd ~parent_mkdir line)
+               let bytes = String.length line in
+               if bytes > !command_line_bytes_left
+               then Error "Shell command lines exceed the path validation budget"
+               else (
+                 command_line_bytes_left := !command_line_bytes_left - bytes;
+                 walk_script ~depth ~parent_cwd ~parent_mkdir line))
          in
          (match check_command_line with
           | Ok () -> walk_scripts ~depth ~parent_cwd ~parent_mkdir rest

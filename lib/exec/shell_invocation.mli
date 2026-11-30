@@ -29,8 +29,9 @@ type candidate =
           ksh 93u+ runs as a command line with the arguments behind it
           appended: the argument, then each known argument behind it as a
           quoted word. [None] for the last argument, whose command line is
-          its command string. Lazy because the lines of one argument list
-          are together as long as the square of its length. *)
+          its command string, and for a bare sh, bash, zsh or dash, which
+          exits at such an operand. Lazy because the lines of one argument
+          list are together as long as the square of its length. *)
   }
 (** One argument of a shell this module does not read, as the texts the shell
     may run from it. *)

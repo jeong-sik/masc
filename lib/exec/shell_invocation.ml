@@ -81,16 +81,22 @@ let starts_an_option token = String.length token >= 1 && (token.[0] = '-' || tok
    with an error there. The last argument has nothing behind it, so its
    command line is its command string.
 
-   A command line is built when a caller asks for it. Together the lines are
-   as long as the square of the argument count, and most callers read none. *)
-let may_run_of args =
+   A command line is built only for a shell that may run one: ksh, and any
+   program written with a directory, which is whatever file sits at that
+   path and may be a ksh. A bare sh, bash, zsh or dash exits at such an
+   operand, so it contributes only the command-string reading. Together
+   the lines of one argument list are as long as the square of its length,
+   and most callers read none. *)
+let may_run_of ~build_lines args =
   let rec candidates = function
     | [] -> []
     | [ last ] -> [ { command_string = last; command_line = None } ]
     | text :: (_ :: _ as behind) ->
       { command_string = text
       ; command_line =
-          Some (lazy (String.concat " " (text :: List.map Filename.quote behind)))
+          (if build_lines
+           then Some (lazy (String.concat " " (text :: List.map Filename.quote behind)))
+           else None)
       }
       :: candidates behind
   in
@@ -102,7 +108,8 @@ let read ~program args =
   then Not_a_shell
   else (
     let shell = Filename.basename program in
-    let unread () = Unread { shell; may_run = may_run_of args } in
+    let build_lines = not (is_shell_name program && not (String.equal shell "ksh")) in
+    let unread () = Unread { shell; may_run = may_run_of ~build_lines args } in
     let operand ~command = function
       | Some script :: _ when command -> Script { shell; script }
       | Some _ :: _ | None :: _ | [] -> unread ()

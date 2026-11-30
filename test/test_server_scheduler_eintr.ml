@@ -5,12 +5,11 @@ open Masc
 
 module Eintr = Server_scheduler_eintr
 
-let context ~pending_shutdown ~git_commit ~ws_sessions =
+let context ~pending_shutdown ~git_commit =
   {
     Eintr.pending_shutdown;
     uptime_s = 45296.4;
     mcp_sessions = 3;
-    ws_sessions;
     ocaml_version = "5.5.1";
     masc_version = "test-build";
     git_commit;
@@ -31,8 +30,7 @@ let test_report_carries_actionable_pointers () =
     Eintr.describe
       (context
          ~pending_shutdown:None
-         ~git_commit:(Some "abc123")
-         ~ws_sessions:(Some 1))
+         ~git_commit:(Some "abc123"))
       ~syscall:"read"
       ~backtrace:"Raised at Stdlib in file \"stdlib.ml\", line 1\n"
   in
@@ -44,7 +42,7 @@ let test_report_carries_actionable_pointers () =
   check_contains report "pending shutdown signal: none";
   check_contains report "pid=4242";
   check_contains report "uptime_s=45296.4";
-  check_contains report "mcp_sessions=3 ws_sessions=1";
+  check_contains report "mcp_sessions=3 ";
   check_contains report "ocaml=5.5.1";
   check_contains report "git=abc123"
 ;;
@@ -54,13 +52,11 @@ let test_report_names_pending_signal_and_unknown_git () =
     Eintr.describe
       (context
          ~pending_shutdown:(Some Shutdown.Sigterm)
-         ~git_commit:None
-         ~ws_sessions:None)
+         ~git_commit:None)
       ~syscall:"read"
       ~backtrace:"no trailing newline"
   in
   check_contains report "pending shutdown signal: SIGTERM";
-  check_contains report "ws_sessions=busy";
   check_contains report "git=unknown.";
   check bool "report ends with newline" true (String.ends_with ~suffix:"\n" report)
 ;;

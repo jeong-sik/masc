@@ -24,10 +24,6 @@ type context = {
           [started_at]). *)
   mcp_sessions : int;
       (** Live MCP/SSE sessions ([Server_mcp_transport_http_conn]). *)
-  ws_sessions : int option;
-      (** Live websocket sessions ([Server_mcp_transport_ws.try_session_count]);
-          [None] renders [busy]: another domain held the sessions mutex and
-          the fatal path refused to wait. *)
   ocaml_version : string;
       (** [Sys.ocaml_version]. *)
   masc_version : string;

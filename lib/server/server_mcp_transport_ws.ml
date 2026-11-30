@@ -591,5 +591,3 @@ let close_all () =
   Transport_metrics.set_ws_sessions 0;
   List.length ids
 ;;
-
-let () = Shutdown_hooks.register_ws_cleanup (fun () -> close_all (), session_count ())

@@ -2,7 +2,7 @@
 
     Wired into the SIGINT / SIGTERM signal handlers in
     [bin/main_eio] and [bin/main_stdio_eio]; stops Keeper owners and
-    workspace observation first, then drains SSE / WebSocket sessions and
+    workspace observation first, then drains SSE sessions and
     clears session-identity state. Each step is timed via
     [Unix.gettimeofday] and logged through [Log.Server.info] so
     operators can attribute slow shutdowns to a specific stage.
@@ -23,9 +23,6 @@ val register_keeper_shutdown : (unit -> unit) -> unit
 val register_sse_cleanup : (unit -> int * int) -> unit
 (** Register a cleanup callback for SSE clients. Returns (closed_count, remaining_count). *)
 
-val register_ws_cleanup : (unit -> int * int) -> unit
-(** Register a cleanup callback for WebSocket sessions. Returns (closed_count, remaining_count). *)
-
 val register_lane_addon_shutdown : (unit -> unit) -> unit
 (** Stash the Lane Add-on native detach for {!run_lane_addon_shutdown}.
     Last writer wins, as with {!register_keeper_shutdown}. *)
@@ -43,10 +40,8 @@ val run_all : unit -> unit
        cancelling the server switch before their original terminal persistence
        attempts finish. The process deadline remains the backstop for a stuck drain.
     2. Close every SSE client via [Sse.close_all_clients].
-    3. Close every WebSocket session via
-       [Server_mcp_transport_ws.close_all].
-    4. Clear [Client_registry_eio] session caches.
-    5. Best-effort purge of transient files under [<MASC_BASE_PATH>/.masc/tmp/].
+    3. Clear [Client_registry_eio] session caches.
+    4. Best-effort purge of transient files under [<MASC_BASE_PATH>/.masc/tmp/].
        Bounded by an inspect-budget (500 files) and a wall-time
        budget (250ms) so the synchronous Eio shutdown phase cannot
        overrun the configured force timeout. Per-file errors are

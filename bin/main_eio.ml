@@ -762,11 +762,10 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
             in
             Sse.broadcast (Yojson.Safe.from_string shutdown_data);
             Log.Server.info
-              "[Shutdown] Phase 1/4 NOTIFY: sent to %d SSE clients (%.2fs) [active conn: %d, ws: %d]"
+              "[Shutdown] Phase 1/4 NOTIFY: sent to %d SSE clients (%.2fs) [active conn: %d]"
               (Sse.client_count ())
               (Unix.gettimeofday () -. t_phase)
-              (Server_mcp_transport_http_conn.active_session_count ())
-              (Server_mcp_transport_ws.session_count ());
+              (Server_mcp_transport_http_conn.active_session_count ());
 
             Eio.Time.sleep clock shutdown_cfg.notify_delay_s;
             (* Phase 2: Run shutdown hooks with cleanup timeout. Native Lane
@@ -815,11 +814,10 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
                       (Unix.gettimeofday () -. t_phase)
                       (Printexc.to_string exn));
             let now = Unix.gettimeofday () in
-            Log.Server.info "[Shutdown] Phase 2/4 HOOKS: done (%.2fs, total=%.1fs) [active conn: %d, ws: %d]"
+            Log.Server.info "[Shutdown] Phase 2/4 HOOKS: done (%.2fs, total=%.1fs) [active conn: %d]"
               (now -. t_phase)
               (now -. t_shutdown_start)
-              (Server_mcp_transport_http_conn.active_session_count ())
-              (Server_mcp_transport_ws.session_count ());
+              (Server_mcp_transport_http_conn.active_session_count ());
             (* Phase 3: Board flush with 2s timeout *)
             let t_phase = Unix.gettimeofday () in
             Log.Server.info "[Shutdown] Phase 3/4 BOARD: flush starting (timeout=2.0s)";
@@ -838,19 +836,17 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
                   (Unix.gettimeofday () -. t_phase)
                   (Printexc.to_string exn));
             let now = Unix.gettimeofday () in
-            Log.Server.info "[Shutdown] Phase 3/4 BOARD: done (%.2fs, total=%.1fs) [active conn: %d, ws: %d]"
+            Log.Server.info "[Shutdown] Phase 3/4 BOARD: done (%.2fs, total=%.1fs) [active conn: %d]"
               (now -. t_phase)
               (now -. t_shutdown_start)
-              (Server_mcp_transport_http_conn.active_session_count ())
-              (Server_mcp_transport_ws.session_count ());
+              (Server_mcp_transport_http_conn.active_session_count ());
 
             (* Phase 4: Return normally — Eio.Fiber.first will cancel
                run_server cleanly via Eio.Cancel.Cancelled. *)
             Log.Server.info
-              "[Shutdown] Phase 4/4 CANCEL: server cancel (total=%.1fs) [active conn: %d, ws: %d]"
+              "[Shutdown] Phase 4/4 CANCEL: server cancel (total=%.1fs) [active conn: %d]"
               (Unix.gettimeofday () -. t_shutdown_start)
-              (Server_mcp_transport_http_conn.active_session_count ())
-              (Server_mcp_transport_ws.session_count ());
+              (Server_mcp_transport_http_conn.active_session_count ());
             ()
             in
             Eio.Fiber.first
@@ -873,9 +869,8 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
             | exn ->
                 Log.Server.warn "shutdown: SSE close error: %s"
                   (Printexc.to_string exn));
-            Log.Server.info "MASC MCP: Server stopped, waiting for background fibers... [active conn: %d, ws: %d]"
-            (Server_mcp_transport_http_conn.active_session_count ())
-            (Server_mcp_transport_ws.session_count ());
+            Log.Server.info "MASC MCP: Server stopped, waiting for background fibers... [active conn: %d]"
+            (Server_mcp_transport_http_conn.active_session_count ());
             (* Failing the switch cancels all remaining background fibers.
                Returning normally would leave non-daemon background loops
                running and make [Eio.Switch.run] wait forever. *)
@@ -1009,7 +1004,6 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
            Atomic.get pending_shutdown_signal;
          uptime_s = Masc.Server_startup_state.elapsed_since_start ();
          mcp_sessions = Server_mcp_transport_http_conn.active_session_count ();
-         ws_sessions = Server_mcp_transport_ws.try_session_count ();
          ocaml_version = Sys.ocaml_version;
          masc_version = Build_version.current;
          git_commit = Build_identity.embedded_commit;

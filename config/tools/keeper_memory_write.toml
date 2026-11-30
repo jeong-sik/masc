@@ -5,7 +5,7 @@ Write a claim to current Memory.
 
 A write without source_path commits to current Memory. Its receipt returns memory_id and identity_disposition (inserted or reobserved). memory_id identifies exact claim bytes.
 
-Memory is for thoughts, decisions and state worth remembering. When a new claim replaces your own earlier claim of the same kind (e.g. a progress or position snapshot), pass that claim's memory_id as supersedes instead of writing another copy. Do not write the same kind of snapshot again without superseding the previous one.
+Memory is for thoughts, decisions and state worth remembering. When a new claim replaces an earlier ordinary current claim of the same kind (e.g. a progress or position snapshot), pass its exact memory_id as supersedes instead of writing another copy. Do not write the same kind of snapshot again without superseding the previous one.
 
 Before recording a recurring lesson, search for the existing memory. A paraphrase or another successful run with a new PR number or date is not new knowledge. Keep the existing claim if its conditions and exceptions have not changed. When correcting an ordinary current claim, use its exact memory_id as supersedes, including for claims written by Librarian. Store durable decisions and lessons separately from transient run receipts and task/PR progress that their authoritative stores can reconstruct.
 

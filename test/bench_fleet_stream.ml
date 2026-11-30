@@ -1,16 +1,8 @@
 (* Not a test. Prints how long the fleet stream takes from a change
    in the hub to the reader's view, over loopback, for several fleet sizes and
-   subscriber counts, on two transports.
-
-   - SSE: the real accept loop and the route's [serve] (everything but the
-     authorization) on the server; the HTTP client and [Masc.Fleet_stream.decode]
-     on the reader.
-   - gRPC: a [Subscribe]-style server-streaming method on grpc-direct. Each
-     message is a protobuf message whose field 1 holds the same JSON the SSE
-     frame holds, as [payload_json] does in proto/masc_workspace.proto. The
-     reader strips that envelope and decodes with the same strict codec. There
-     is no generated code, no authentication and none of the pump's bound or
-     keepalive, so this is the cheapest gRPC path: it can only flatter gRPC.
+   subscriber counts, over SSE: the real accept loop and the route's [serve]
+   (everything but the authorization) on the server; the HTTP client and
+   [Masc.Fleet_stream.decode] on the reader.
 
    Server, subscribers and the driver run in one process on one domain, so a
    subscriber's parsing competes with the server's writing. The numbers say
@@ -170,17 +162,6 @@ type transport =
       (sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> port:int -> stalled:int ref -> unit) option
   }
 
-let free_port env =
-  Eio.Switch.run (fun sw ->
-    let socket =
-      Eio.Net.listen ~reuse_addr:true ~backlog:1 ~sw (Eio.Stdenv.net env)
-        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
-    in
-    match Eio.Net.listening_addr socket with
-    | `Tcp (_, port) -> port
-    | `Unix _ -> failwith "the bench listens on TCP")
-;;
-
 (* A reader that cannot read the stream stops the bench instead of leaving it
    waiting for a snapshot that will not come. *)
 let sse =
@@ -251,118 +232,6 @@ let sse =
            get ~sw ~env ~port ~on_chunk:(fun _ ->
              incr stalled;
              Eio.Time.sleep (Eio.Stdenv.clock env) 3600.0))
-  }
-;;
-
-(* gRPC messages are protobuf: field 1, length-delimited, holding the JSON. *)
-let proto_field_1 = '\x0a'
-
-let add_varint buffer length =
-  let rec go n =
-    if n < 0x80
-    then Buffer.add_char buffer (Char.chr n)
-    else (
-      Buffer.add_char buffer (Char.chr (n land 0x7f lor 0x80));
-      go (n lsr 7))
-  in
-  go length
-;;
-
-let wrap json_text =
-  let buffer = Buffer.create (String.length json_text + 8) in
-  Buffer.add_char buffer proto_field_1;
-  add_varint buffer (String.length json_text);
-  Buffer.add_string buffer json_text;
-  Buffer.contents buffer
-;;
-
-let unwrap message =
-  if message.[0] <> proto_field_1 then failwith "a gRPC message without field 1";
-  let rec varint position shift acc =
-    let byte = Char.code message.[position] in
-    let acc = acc lor ((byte land 0x7f) lsl shift) in
-    if byte < 0x80 then acc, position + 1 else varint (position + 1) (shift + 7) acc
-  in
-  let length, start = varint 1 0 0 in
-  String.sub message start length
-;;
-
-let grpc_service = "masc.fleet.v1.FleetStream"
-let grpc_method = "Subscribe"
-
-let grpc =
-  let connect ~sw ~env ~port =
-    let client = Grpc_eio.Client.connect ~sw ~env (Printf.sprintf "http://127.0.0.1:%d" port) in
-    Grpc_eio.Client.call_server_streaming ~sw ~env client ~service:grpc_service
-      ~method_:grpc_method ~request:""
-  in
-  { name = "grpc"
-  ; serve =
-      (fun ~sw ~env ~hub ->
-         let port = free_port env in
-         let handler (_request : string) : string Grpc_eio.Stream.t =
-           let out = Grpc_eio.Stream.create queue_bound in
-           let queue = Eio.Stream.create max_int in
-           let (_ : unit -> unit) =
-             Hub.subscribe hub ~on_event:(fun event -> Eio.Stream.add queue event)
-           in
-           Eio.Fiber.fork_daemon ~sw (fun () ->
-             while true do
-               let event = Eio.Stream.take queue in
-               Grpc_eio.Stream.add out (wrap (Yojson.Safe.to_string (F.encode event)))
-             done;
-             `Stop_daemon);
-           out
-         in
-         let service =
-           Grpc_eio.Service.create grpc_service
-           |> Grpc_eio.Service.add_server_streaming grpc_method handler
-         in
-         let server =
-           Grpc_eio.Server.create
-             ~config:{ Grpc_eio.Server.default_config with port }
-             ()
-           |> Grpc_eio.Server.add_service service
-         in
-         Eio.Fiber.fork_daemon ~sw (fun () ->
-           Grpc_eio.Server.serve ~sw ~env server;
-           `Stop_daemon);
-         (* serve returns nothing to wait on: connect until it accepts. *)
-         let rec wait_for_listener attempts =
-           match
-             Eio.Switch.run (fun probe ->
-               Eio.Flow.close
-                 (Eio.Net.connect ~sw:probe (Eio.Stdenv.net env)
-                    (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))))
-           with
-           | () -> ()
-           | exception (Eio.Io _ as exn) ->
-             if attempts = 0 then raise exn;
-             Eio.Time.sleep (Eio.Stdenv.clock env) 0.01;
-             wait_for_listener (attempts - 1)
-         in
-         wait_for_listener 200;
-         port)
-  ; read =
-      (fun ~sw ~env ~port ~on_revision ~on_bytes ->
-         let messages = connect ~sw ~env ~port in
-         Eio.Fiber.fork_daemon ~sw (fun () ->
-           let rec loop () =
-             match Grpc_eio.Stream.take messages with
-             | Ok message ->
-               on_bytes (String.length message);
-               (match F.decode (Yojson.Safe.from_string (unwrap message)) with
-                | Ok event ->
-                  on_revision (F.Revision.to_int (F.revision_of_event event));
-                  loop ()
-                | Error error ->
-                  failwith ("a gRPC message did not decode: " ^ F.decode_error_to_string error))
-             | Error _status -> ()
-             | exception End_of_file -> ()
-           in
-           loop ();
-           `Stop_daemon))
-  ; read_then_stall = None
   }
 ;;
 
@@ -478,15 +347,13 @@ let () =
       Masc_http_client.with_scoped_pool ~sw:root ~env (fun () ->
       Printf.printf
         "trans  keepers  subs events mode   reader  p50_ms p99_ms  max_ms bytes/event  cpu_ms/ev\n%!";
-      (* Both transports run one after the other for each scenario, so a busy
-         machine slows both alike. *)
       List.iter
         (fun (keepers, subscribers, events, burst, stalled) ->
            List.iter
              (fun transport ->
                 if (not stalled) || Option.is_some transport.read_then_stall
                 then print_row env transport ~keepers ~subscribers ~events ~burst ~stalled)
-             [ sse; grpc ])
+             [ sse ])
         [ 40, 1, events, false, false
         ; 40, 5, events, false, false
         ; 300, 1, events, false, false

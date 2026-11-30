@@ -123,11 +123,6 @@ let print_startup_banner
        "   HTTPS :%d → TLS 1.3, ALPN h2 + http/1.1 (%s certificate)\n%!"
        https_port
        (Https_listener_metrics.certificate_source_to_string certificate_source));
-  if Env_config.Transport.grpc_enabled ()
-  then
-    Printf.printf
-      "   gRPC :%d → Workspace + grpc.health.v1.Health + reflection\n%!"
-      Env_config.Transport.grpc_port;
   if Transport_metrics.ws_enabled ()
   then
     Printf.printf "   GET  /ws → same-origin WebSocket upgrade or discovery\n%!"
@@ -195,7 +190,7 @@ let disable_nagle flow =
 (* A GET or HEAD is a read. The mark covers the handler call
    and the fibers it forks; httpun callbacks that run after the handler has
    returned (body reads, streaming) belong to an answered read and see
-   [Background], as do POSTs, gRPC and /mcp tool calls. *)
+   [Background], as do POSTs and /mcp tool calls. *)
 let with_request_lane (meth : Httpun.Method.t) f =
   match meth with
   | `GET | `HEAD -> Pool_lane.with_read f

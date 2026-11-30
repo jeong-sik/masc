@@ -3,8 +3,6 @@
 ; All deps use re_export so consumers see the modules directly.
 ; Keep sorted. Add new deps here, not in individual test stanzas.
 
-(copy_files ../../lib/server/server_grpc_tool_dispatch.ml)
-
 (library
  (name masc_test_runtime)
  (modules masc_test_runtime)
@@ -22,7 +20,7 @@
 
 (library
  (name masc_test_deps)
- (modules masc_test_deps server_grpc_tool_dispatch)
+ (modules masc_test_deps)
  (foreign_stubs
   (language c)
   (names test_env_stubs))
@@ -60,8 +58,6 @@
   (re_export eio.unix)
   (re_export fmt)
   (re_export fs_compat)
-  (re_export grpc-direct)
-  (re_export grpc-direct-core)
   (re_export httpun)
   (re_export masc_backend)
   (re_export masc_candle_runtime)
@@ -212,7 +208,6 @@
   (re_export mirage-crypto-rng.unix)
   (re_export mtime.clock.os)
   (re_export multimodal)
-  (re_export ocaml-protoc-plugin)
   (re_export opentelemetry)
   ; Pool.For_testing.read_body_with_idle tests build a mock
   ; Piaf.Body via Piaf.Stream.create + Piaf.Body.of_string_stream.

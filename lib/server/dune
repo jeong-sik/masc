@@ -10,8 +10,6 @@
   keeper_stream_media_state
   server_provider_usage_history_projection
   server_dashboard_runtime_declaration_projection
-  keeper_grpc_heartbeat
-  server_grpc_tool_dispatch
   server_dashboard_fusion_run_projection
   server_dashboard_runtime_request
   server_dashboard_http_schedule_actions
@@ -112,12 +110,6 @@
   re
   cstruct
   masc.agent_core.digest
-  ocaml-protoc-plugin
-  masc_proto
-  ; Native Eio gRPC. The opam grpc/grpc-lwt stack pins an h2 version that
-  ; conflicts with httpun-eio below, so it cannot be used alongside it.
-  grpc-direct
-  grpc-direct-core
   h2
   h2-eio
   eio

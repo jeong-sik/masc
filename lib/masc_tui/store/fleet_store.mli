@@ -462,6 +462,12 @@ val chat_queue_for : keeper:string -> t -> chat_queue
 val set_chat_queue :
   keeper:string -> chat_queue -> t -> t
 
+val queue_read_slot : chat_queue -> unit Observed.t
+(** The slot a queue read's transition starts from. The queue read holds no
+    data, so a finished read counts as no answer: the slot is [Loading] while a
+    read is out, which the planner's [is_loading] guard and
+    [Reply_chat_queue]'s [since_ns] guard read. *)
+
 val turn_records_for :
   keeper:string -> t -> Wire_fleet.keeper_turn_records Observed.t
 (** [Unreported] when the keeper's turn records were never read. *)

@@ -2244,7 +2244,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                Observed.read ~epoch:m.epoch ~since_ns:requested_at
                  ~deadline_ns:next_page.deadline_ns
              in
-             (set (Observed.loading read), [])
+             (set (Observed.extend read (Fleet_store.queue_read_slot prior)), [])
          | Some (Ok ()) ->
              let held = (Fleet_store.chat_queue_for ~keeper m.fleet).read in
              ( set (Observed.settle (Observed.answer ~observed_at:requested_at ()) held),
@@ -5033,7 +5033,10 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_keeper_run_next { keeper; result; _ } ->
       let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
       let refresh_req = Cmd.Get_chat_queue { keeper } in
-      let read = Observed.loading (Cmd.read_of_get ~epoch:m.epoch ~now refresh_req) in
+      let read =
+        Observed.supersede (Cmd.read_of_get ~epoch:m.epoch ~now refresh_req)
+          (Fleet_store.queue_read_slot queue)
+      in
       let queue = { queue with read } in
       let fleet = Fleet_store.set_chat_queue ~keeper queue m.fleet in
       let refresh = Cmd.Http_get { epoch = m.epoch; req = refresh_req } in

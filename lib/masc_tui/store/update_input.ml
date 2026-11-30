@@ -803,7 +803,10 @@ let dispatch_queue_context_overlay_key ~now (m : Model.t)
            let req = Cmd.Post_keeper_run_next { keeper; request_id; interrupt_token } in
            let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
            let queue =
-             { queue with read = Observed.loading (Cmd.read_of_post ~epoch:m.epoch ~now req) }
+             { queue with
+               read =
+                 Observed.supersede (Cmd.read_of_post ~epoch:m.epoch ~now req)
+                   (Fleet_store.queue_read_slot queue) }
            in
            let fleet = Fleet_store.set_chat_queue ~keeper queue m.fleet in
            let next =
@@ -1302,8 +1305,12 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
               else Some (fetch_current m st')
           | Keymap.Input.Char "r" when is_printable_key norm ->
               let st' =
+                (* The image is dropped while it is re-read, as before: the
+                   inspector shows a spinner only for [Loading]. *)
                 { st with
-                  fetched = Observed.loading (Cmd.read_of_inspector_image ~epoch:m.epoch ~now) }
+                  fetched =
+                    Observed.reserve (Cmd.read_of_inspector_image ~epoch:m.epoch ~now)
+                      Observed.unreported }
               in
               Some (fetch_current m st')
           | Keymap.Input.Char "y" when is_printable_key norm -> (

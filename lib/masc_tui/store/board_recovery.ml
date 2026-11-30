@@ -23,7 +23,10 @@ let set ~keeper row t = { t with keepers = Keeper_map.add keeper row t.keepers }
 let read ~keeper ~read t =
   let previous = entry ~keeper t in
   let generation = previous.generation + 1 in
-  let inventory = Observed.loading read in
+  (* The next generation overtakes any read out: the store drops answers of
+     older generations. The inventory is dropped while it is re-read, as
+     before: the planner's [is_loading] guard reads [Loading]. *)
+  let inventory = Observed.supersede read Observed.unreported in
   let next = set ~keeper { previous with generation; inventory } t in
   next, generation
 

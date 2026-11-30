@@ -72,9 +72,7 @@ let source ?(seed=Some raw_seed)
 let projection ?(history_prefix=[]) ?tools source base_path =
   let tools = match tools with None -> [reader base_path] | Some tools -> tools in
   Option.bind source (fun source -> Host.argument_projection source ~tools ~history_prefix)
-(* An empty base path names no workspace, so these projections find no
-   registry entry and measure every message. *)
-let unregistered_base_path = ""
+let unregistered_base_path = Keeper_registry.For_testing.unregistered_base_path
 let project ?argument_projection ?(capacity_bytes=max_int) ?carried_front_seed
     ?(librarian_front=progress) ?on_carried_front ?on_model_input_window_observation
     ?(base_path=unregistered_base_path) messages =

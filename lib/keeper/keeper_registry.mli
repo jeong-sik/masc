@@ -441,6 +441,11 @@ module For_testing : sig
       only. *)
   val clear : unit -> unit
 
+  (** A base path that names no workspace. The registry holds no entry under
+      it, so {!Keeper_registry.message_sizes} answers [None]: a walk under it
+      measures every message and keeps nothing. *)
+  val unregistered_base_path : string
+
   (** Record a restart. Increments restart_count. *)
   val record_restart : base_path:string -> string -> unit
 

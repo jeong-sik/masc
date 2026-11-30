@@ -1073,6 +1073,7 @@ module For_testing = struct
   let register = register
   let unregister = unregister
   let clear = clear
+  let unregistered_base_path = ""
   let record_restart = record_restart
   let set_started_at_for_test = set_started_at_for_test
   let crash_log_of = crash_log_of

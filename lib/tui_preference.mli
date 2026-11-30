@@ -74,10 +74,11 @@ type change =
   | Candle_chosen of candle
   | Help_hint_retired
 
-val edit : change -> string -> string
+val edit : change -> string -> (string, Toml_line_editor.unclosed_value) result
 (** runtime.toml text with [change] written into the [tui] table. The table
-    is made when absent; comments and every other line are kept. Pure; the
-    commit is the caller's. *)
+    is made when absent; comments and every other line are kept. A text with
+    a value left open is [Error] and nothing is changed. Pure; the commit is
+    the caller's. *)
 
 val change_to_yojson : change -> Yojson.Safe.t
 

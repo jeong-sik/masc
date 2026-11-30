@@ -283,46 +283,61 @@ let scope_of args =
 ;;
 
 let test_a_number_alone_is_a_number_scope () =
-  (match scope_of (`Assoc [ "number", `Int 107 ]) with
-   | Ok (T.By_number 107) -> ()
-   | Ok _ | Error _ -> Alcotest.fail "expected By_number 107");
-  (match scope_of (`Assoc [ "number", `Int 107; "mine", `Bool false ]) with
-   | Ok (T.By_number 107) -> ()
-   | Ok _ | Error _ -> Alcotest.fail "mine=false does not exclude number")
+  let expect_number label expected args =
+    match scope_of args with
+    | Ok (T.By_number number) -> check_int label expected number
+    | Ok (T.By_placement _) | Error _ -> Alcotest.fail (label ^ ": expected By_number")
+  in
+  expect_number "an integer" 107 (`Assoc [ "number", `Int 107 ]);
+  expect_number "the smallest number" T.min_number (`Assoc [ "number", `Int T.min_number ]);
+  expect_number "mine=false does not exclude number" 107 (`Assoc [ "number", `Int 107; "mine", `Bool false ]);
+  expect_number
+    "placement null is an absent placement"
+    107
+    (`Assoc [ "number", `Int 107; "placement", `Null ]);
+  expect_number "an integral float, as the schema accepts" 107 (`Assoc [ "number", `Float 107.0 ]);
+  expect_number "an integral float in exponent form" 100 (`Assoc [ "number", `Float 1e2 ])
+;;
+
+(* The constraint and the structured [received] value of the one error a
+   request produces for [number]. *)
+let number_refusal args =
+  match scope_of args with
+  | Error [ { Tool_args.field = "number"; constraint_violated; received; _ } ] ->
+    Some (constraint_violated, received)
+  | Error _ | Ok _ -> None
 ;;
 
 let test_a_number_with_a_placement_filter_is_refused () =
-  let refused_constraint args =
-    match scope_of args with
-    | Error [ { Tool_args.field = "number"; constraint_violated; _ } ] -> Some constraint_violated
-    | Error _ | Ok _ -> None
-  in
-  let excludes = Some (Tool_args.Excludes [ "placement"; "mine" ]) in
+  let excludes received = Some (Tool_args.Excludes [ "placement"; "mine" ], Some received) in
   check_bool
     "number and placement"
     true
-    (refused_constraint (`Assoc [ "number", `Int 107; "placement", `String "all" ]) = excludes);
+    (number_refusal (`Assoc [ "number", `Int 107; "placement", `String "all" ]) = excludes "107");
   check_bool
     "number and the default placement named"
     true
-    (refused_constraint (`Assoc [ "number", `Int 107; "placement", `String "needs" ]) = excludes);
+    (number_refusal (`Assoc [ "number", `Int 107; "placement", `String "needs" ]) = excludes "107");
   check_bool
     "number and mine"
     true
-    (refused_constraint (`Assoc [ "number", `Int 107; "mine", `Bool true ]) = excludes)
+    (number_refusal (`Assoc [ "number", `Int 107; "mine", `Bool true ]) = excludes "107")
 ;;
 
 let test_a_number_that_is_not_a_positive_integer_is_refused () =
-  let refused_constraint number =
-    match scope_of (`Assoc [ "number", number ]) with
-    | Error [ { Tool_args.field = "number"; constraint_violated; _ } ] -> Some constraint_violated
-    | Error _ | Ok _ -> None
+  let below = Tool_args.Min_int T.min_number in
+  let check label expected number =
+    check_bool label true (number_refusal (`Assoc [ "number", number ]) = Some expected)
   in
-  check_bool "zero" true (refused_constraint (`Int 0) = Some (Tool_args.Min_int 1));
-  check_bool "negative" true (refused_constraint (`Int (-3)) = Some (Tool_args.Min_int 1));
-  check_bool "a string" true (refused_constraint (`String "107") = Some Tool_args.Type_int);
-  check_bool "a float" true (refused_constraint (`Float 107.5) = Some Tool_args.Type_int);
-  check_bool "a bool" true (refused_constraint (`Bool true) = Some Tool_args.Type_int);
+  check "zero" (below, Some "0") (`Int 0);
+  check "negative" (below, Some "-3") (`Int (-3));
+  check "one below the smallest" (below, Some (string_of_int (T.min_number - 1))) (`Int (T.min_number - 1));
+  check "an integral float below the smallest" (below, Some "0") (`Float 0.0);
+  check "a string" (Tool_args.Type_int, Some "\"107\"") (`String "107");
+  check "a fraction" (Tool_args.Type_int, Some "107.5") (`Float 107.5);
+  check "a bool" (Tool_args.Type_int, Some "true") (`Bool true);
+  check "a float no integer holds exactly" (Tool_args.Type_int, Some (Float.to_string 1e300)) (`Float 1e300);
+  check "a float that is not finite" (Tool_args.Type_int, Some "nan") (`Float Float.nan);
   (match scope_of (`Assoc [ "number", `Null ]) with
    | Ok (T.By_placement _) -> ()
    | Ok (T.By_number _) | Error _ -> Alcotest.fail "null is an absent number")
@@ -703,7 +718,7 @@ let test_the_definition_matches_the_code () =
   check_string "placement default" "needs" (to_string (member "default" (member "placement" properties)));
   let number = member "number" properties in
   check_string "number type" "integer" (to_string (member "type" number));
-  check_int "number minimum" 1 (to_int (member "minimum" number));
+  check_int "number minimum" T.min_number (to_int (member "minimum" number));
   let limit = member "limit" properties in
   check_int "limit minimum" 1 (to_int (member "minimum" limit));
   check_int "limit maximum" T.max_limit (to_int (member "maximum" limit));

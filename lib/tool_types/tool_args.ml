@@ -183,7 +183,8 @@ type field_constraint =
   | Max_int of int    (** integer must be <= max *)
   | One_of of string list  (** string must be one of the listed values *)
   | Excludes of string list
-      (** field must be absent when any of the listed fields is given *)
+      (** the field cannot be combined with the listed fields; which of their
+          values conflict is the reporting tool's rule *)
 
 let field_constraint_to_string = function
   | Required -> "required"

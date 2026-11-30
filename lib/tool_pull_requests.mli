@@ -39,6 +39,10 @@ type request =
   }
 
 val default_limit : int
+
+val min_number : int
+(** The smallest ["number"] argument: pull request numbers start at 1. *)
+
 val max_limit : int
 
 val selection_names : string list

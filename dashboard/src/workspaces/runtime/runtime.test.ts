@@ -1148,6 +1148,44 @@ describe('workspaces/runtime', () => {
     ])
   })
 
+  it('unbinds a connector channel only from the keeper shown on its row', async () => {
+    const unbinds: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/gate/connector/unbind') && init?.method === 'POST') {
+        unbinds.push(JSON.parse(String(init.body)))
+        return jsonResponse({ error: 'binding changed' }, 409)
+      }
+      if (url.startsWith('/api/v1/gate/connectors')) {
+        return jsonResponse({
+          connectors: [{
+            connector_id: 'discord', display_name: 'Discord', channel: 'discord',
+            status: 'connected', connected: true, error: '', binding_store_read_ok: true,
+            configured_bindings: [{ channel_id: '900000000000000002', keeper_name: 'lane_a' }],
+          }],
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === label,
+    ) as HTMLButtonElement
+    await vi.waitFor(() => expect(button('Gate 커넥터')).toBeTruthy())
+    button('Gate 커넥터').click()
+    await vi.waitFor(() => expect(button('Unbind')).toBeTruthy())
+    button('Unbind').click()
+
+    await vi.waitFor(() => expect(unbinds).toEqual([
+      { channel_id: '900000000000000002', keeper_name: 'lane_a' },
+    ]))
+    await vi.waitFor(() => expect(container.textContent).toContain('바인딩 해제 실패'))
+  })
+
   it('handles Browser Lane HTTP 503 unattached state gracefully on Addons tab', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

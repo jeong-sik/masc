@@ -40,7 +40,11 @@ import {
 } from '../../core'
 import { DataTable, RefreshButton, SplitHandle, UPlotChart, useSplitSize, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { parseGateConnectorsResponse, type GateConnectorsResponse } from '../../api/schemas/gate-connectors'
+import {
+  parseGateConnectorsResponse,
+  type GateConnectorBinding,
+  type GateConnectorsResponse,
+} from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
@@ -866,21 +870,26 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     )
   }
 
-  const handleConnectorUnbind = async (connectorId: string, channelId: string) => {
+  // The keeper shown on the row goes along, so the server refuses (409) when the
+  // channel has been bound to someone else since the list was read.
+  const handleConnectorUnbind = async (
+    connectorId: string,
+    { channel_id: channelId, keeper_name: keeperName }: GateConnectorBinding,
+  ) => {
     if (!hasBroadcastToolsAccess()) return
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<unknown>(
       'POST',
       `/api/v1/gate/connector/unbind?name=${encodeURIComponent(connectorId)}`,
-      { channel_id: channelId },
+      { channel_id: channelId, keeper_name: keeperName },
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
       setBanner({ kind: 'err', text: `바인딩 해제 실패: ${res.error.message}` })
-      return
+    } else {
+      setBanner(null)
+      pushShellToast(`${connectorId} 채널 ${channelId} 해제됨.`, 'success')
     }
-    setBanner(null)
-    pushShellToast(`${connectorId} 채널 ${channelId} 해제됨.`, 'success')
     void resourceCache.fetch<GateConnectorsResponse>(
       'runtime:gate-connectors',
       fetchGateConnectors,
@@ -1245,7 +1254,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                               <div key=${`${b.channel_id}:${b.keeper_name}`} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--fs-12)' }}>
                                 <span class="mono">${b.channel_id} → ${b.keeper_name}</span>
                                 ${canBroadcastTools && html`
-                                  <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => void handleConnectorUnbind(c.connector_id, b.channel_id)}>
+                                  <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => void handleConnectorUnbind(c.connector_id, b)}>
                                     Unbind
                                   </button>
                                 `}

@@ -1505,6 +1505,91 @@ let test_an_escape_the_loader_refuses_reads_as_no_key () =
          (Toml_line_editor.key_path_of_line line))
     [ {|"a\qb" = 1|}; {|"a\uD800" = 1|}; {|"a\uZZZZ" = 1|}; {|"a\U00110000" = 1|} ]
 
+(* ── \u escapes the keeper loader reads ── *)
+
+(* TOML gives [\u] four hex digits; Otoml alone reads eight when eight
+   follow, so it refuses ["caf\u00e9abcd"]. The keeper loader splits the
+   trailing hex off first and reads the key caf, U+00E9, abcd. A table header
+   or an entry id spelled that way has to name that key in the editor too:
+   otherwise the editor misses the table the loader reads and appends a
+   second one, or misses the entry. Both readings are compared with
+   [cafe_abcd], the key TOML spells. *)
+let cafe_abcd = "caf\xc3\xa9abcd"
+
+(* The loader's flat key for [k] in that table: a key that is not bare is
+   quoted, its UTF-8 kept as it is. *)
+let cafe_abcd_k = "\"" ^ cafe_abcd ^ "\".k"
+
+let keeper_loaded text =
+  match Keeper_toml_loader.parse_toml text with
+  | Ok document -> document
+  | Error detail -> Alcotest.failf "the keeper loader refuses the text: %s" detail
+
+let test_a_unicode_escape_in_a_header_reads_as_the_loader_reads_it () =
+  let header = {|["caf\u00e9abcd"]|} in
+  Alcotest.(check (option (list string))) "the editor reads the table TOML spells"
+    (Some [ cafe_abcd ])
+    (match Toml_line_editor.header_of_line header with
+     | Some (Toml_line_editor.Table path) -> Some path
+     | Some (Toml_line_editor.Table_array _) | None -> None);
+  let source = header ^ "\nk = \"old\"\n" in
+  Alcotest.(check (option string)) "the loader reads the same table"
+    (Some "old")
+    (Keeper_toml_loader.toml_string_opt (keeper_loaded source) cafe_abcd_k);
+  let out =
+    Editor.edit_table_scalar source ~path:{|"caf\u00e9abcd"|} ~key:"k"
+      ~value:(Some "new")
+  in
+  Alcotest.(check (list string)) "the edit lands in that table"
+    [ header; {|k = "new"|} ] (lines_of out);
+  Alcotest.(check (option string)) "the loader reads the edit"
+    (Some "new")
+    (Keeper_toml_loader.toml_string_opt (keeper_loaded out) cafe_abcd_k)
+
+let test_a_unicode_escape_in_an_entry_id_reads_as_the_loader_reads_it () =
+  let source = {|[[agents]]
+id = "caf\u00e9abcd"
+|} in
+  Alcotest.(check (list string)) "the editor reads the id TOML spells"
+    [ cafe_abcd ]
+    (Toml_line_editor.table_array_entry_ids source ~path:"agents" ~id_key:"id");
+  Alcotest.(check bool) "the loader reads the same id" true
+    (match List.assoc_opt "agents" (keeper_loaded source) with
+     | Some (Keeper_toml_loader.Toml_table_array
+               [ Keeper_toml_loader.Toml_table [ ("id", Keeper_toml_loader.Toml_string id) ] ]) ->
+       String.equal id cafe_abcd
+     | Some _ | None -> false)
+
+(* The same escape in a value or a root key. The editor finds where the value
+   ends, so the comment after it stays; it finds the root key, so setting it
+   replaces that line instead of adding a second one the loader refuses; and
+   it reads the file whole, as the redefinition check and the nested bool
+   edit do, where the loader reads it. *)
+let test_a_unicode_escape_in_a_value_or_a_key_reads_as_the_loader_reads_it () =
+  let commented = {|[t]
+k = "caf\u00e9abcd" # note
+|} in
+  Alcotest.(check (list string)) "the comment after the value stays"
+    [ "[t]"; {|k = "new" # note|} ]
+    (lines_of (Editor.edit_table_scalar commented ~path:"t" ~key:"k" ~value:(Some "new")));
+  let root = {|"caf\u00e9abcd" = true
+|} in
+  Alcotest.(check (list string)) "the root key is replaced, not repeated"
+    [ "\"" ^ cafe_abcd ^ "\" = false" ]
+    (lines_of (Editor.edit_root_bool root ~key:cafe_abcd ~value:false));
+  let value = {|[t]
+k = "caf\u00e9abcd"
+|} in
+  ignore (keeper_loaded value : Keeper_toml_loader.toml_doc);
+  Alcotest.(check bool) "the redefinition check reads the file" true
+    (match Toml_table_redefinition.violations value with
+     | Ok [] -> true
+     | Ok (_ :: _) | Error _ -> false);
+  Alcotest.(check (option bool)) "the nested bool edit reads the file" (Some true)
+    (match Toml_line_editor.edit_nested_bool value ~path:[ "t" ] ~key:"b" ~value:true with
+     | Ok out -> Keeper_toml_loader.toml_bool_opt (keeper_loaded out) "t.b"
+     | Error (Toml_line_editor.Invalid_document | Toml_line_editor.Unreachable_table) -> None)
+
 let () =
   Alcotest.run "toml_line_editor"
     [ ( "comment-preserving edits"
@@ -1689,5 +1774,13 @@ let () =
             test_a_backspace_escape_in_a_key_reads_as_the_loader_reads_it
         ; Alcotest.test_case "an escape the loader refuses reads as no key" `Quick
             test_an_escape_the_loader_refuses_reads_as_no_key
+        ] )
+    ; ( "unicode escapes the keeper loader reads"
+      , [ Alcotest.test_case "a unicode escape in a header reads as the loader reads it" `Quick
+            test_a_unicode_escape_in_a_header_reads_as_the_loader_reads_it
+        ; Alcotest.test_case "a unicode escape in an entry id reads as the loader reads it" `Quick
+            test_a_unicode_escape_in_an_entry_id_reads_as_the_loader_reads_it
+        ; Alcotest.test_case "a unicode escape in a value or a key reads as the loader reads it" `Quick
+            test_a_unicode_escape_in_a_value_or_a_key_reads_as_the_loader_reads_it
         ] )
     ]

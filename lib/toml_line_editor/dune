@@ -9,4 +9,4 @@
  (name toml_line_editor)
  (public_name masc.toml_line_editor)
  (wrapped false)
- (libraries otoml))
+ (libraries masc.otoml_strings otoml))

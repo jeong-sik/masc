@@ -1,7 +1,7 @@
 ; Isolated alcotest for the comment-preserving TOML line editor.
-; Links otoml too, so a produced file is judged by the loader that will read it
-; rather than by counting lines.
+; Links otoml and the keeper loader too, so a produced file is judged by the
+; loaders that will read it rather than by counting lines.
 
 (test
  (name test_toml_line_editor)
- (libraries alcotest otoml masc.toml_line_editor))
+ (libraries alcotest otoml masc.keeper_toml masc.toml_line_editor))

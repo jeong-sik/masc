@@ -1,0 +1,11 @@
+; TOML source text rewritten so Otoml 1.0.5 reads its strings as TOML 1.0
+; does. The keeper loader and the line editor both read through it, so the two
+; read an escape as the same key or value.
+
+(include_subdirs no)
+
+(library
+ (name otoml_strings)
+ (public_name masc.otoml_strings)
+ (wrapped false)
+ (libraries otoml))

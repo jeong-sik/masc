@@ -9,7 +9,6 @@
 (** Registered Keeper-owner and workspace-observation shutdown — WORM Atomic. *)
 let keeper_shutdown_ref : (unit -> unit) option Atomic.t = Atomic.make None
 let sse_cleanup_ref : (unit -> int * int) option Atomic.t = Atomic.make None
-let ws_cleanup_ref : (unit -> int * int) option Atomic.t = Atomic.make None
 
 (** Register Keeper-owner and workspace-observation shutdown. *)
 let register_keeper_shutdown (f : unit -> unit) =
@@ -18,10 +17,6 @@ let register_keeper_shutdown (f : unit -> unit) =
 
 let register_sse_cleanup (f : unit -> int * int) =
   Atomic.set sse_cleanup_ref (Some f)
-;;
-
-let register_ws_cleanup (f : unit -> int * int) =
-  Atomic.set ws_cleanup_ref (Some f)
 ;;
 
 (** Registered Lane Add-on native detach — WORM Atomic. The HTTP server runs
@@ -68,18 +63,6 @@ let run_all () =
     sse_count
     (Unix.gettimeofday () -. t_sse)
     remaining_sse;
-  (* Close WebSocket sessions *)
-  let t_ws = Unix.gettimeofday () in
-  let ws_count, remaining_ws =
-    match Atomic.get ws_cleanup_ref with
-    | Some cleanup -> cleanup ()
-    | None -> 0, 0
-  in
-  Log.Server.info
-    "Closed %d WebSocket sessions (%.2fs) [remaining ws: %d]"
-    ws_count
-    (Unix.gettimeofday () -. t_ws)
-    remaining_ws;
   (* NDT-OK: shutdown hook elapsed timing is operator telemetry only; cleanup
      ordering remains priority-driven and does not branch on wall-clock time. *)
   let t_registered = Unix.gettimeofday () in

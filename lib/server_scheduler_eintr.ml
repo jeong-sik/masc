@@ -2,7 +2,6 @@ type context = {
   pending_shutdown : Shutdown.signal option;
   uptime_s : float;
   mcp_sessions : int;
-  ws_sessions : int option;
   ocaml_version : string;
   masc_version : string;
   git_commit : string option;
@@ -20,11 +19,6 @@ let describe ctx ~syscall ~backtrace =
     | None -> "unknown"
     | Some sha -> sha
   in
-  let ws_sessions =
-    match ctx.ws_sessions with
-    | None -> "busy"
-    | Some n -> string_of_int n
-  in
   let trailing_newline =
     if String.ends_with ~suffix:"\n" backtrace then "" else "\n"
   in
@@ -36,7 +30,7 @@ let describe ctx ~syscall ~backtrace =
      ocaml-multicore/eio@9480f2a9a4e6 is unreleased.\n\
      Signal state: pending shutdown signal: %s (a runtime-internal delivery \
      such as OCaml SIGURG leaves no record here).\n\
-     Process state: pid=%d uptime_s=%.1f mcp_sessions=%d ws_sessions=%s \
+     Process state: pid=%d uptime_s=%.1f mcp_sessions=%d \
      ocaml=%s masc=%s git=%s.\n\
      Backtrace:\n\
      %s%s"
@@ -45,7 +39,6 @@ let describe ctx ~syscall ~backtrace =
     ctx.pid
     ctx.uptime_s
     ctx.mcp_sessions
-    ws_sessions
     ctx.ocaml_version
     ctx.masc_version
     git_commit

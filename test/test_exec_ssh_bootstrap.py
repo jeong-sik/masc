@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -108,6 +109,9 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command]).returncode)
         # Resolve the explicitly supplied base instead of an operator override.
         self.env.pop("MASC_CONFIG_DIR", None)
         self.env.pop("MASC_BASE_PATH", None)
+        # A profile variable of the host running the test would send the
+        # bootstrap's read of the account's email to another file.
+        self.env.pop("GIT_CONFIG_GLOBAL", None)
 
     def make_command(self, name, body):
         path = self.bin / name
@@ -146,6 +150,47 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command]).returncode)
             "path": "/opt/venv/bin:/usr/bin:/bin",
             "env_file": "/etc/endpoint.env", "scratch_root": "/var/tmp/boxes"})
         self.assertEqual(self.config.stat().st_mode & 0o777, 0o644)
+
+    def test_keeper_identity_plants_git_config_under_the_keeper_root(self):
+        if shutil.which("git") is None:
+            self.skipTest("git is not installed; the email line runs it")
+        # The account's own git identity. The pinned ssh session runs with this
+        # HOME, as it does on an endpoint; an Effect command's HOME is the
+        # Keeper's root and reads the config under it instead.
+        account = self.root / "account home"
+        account.mkdir()
+        account_gitconfig = account / ".gitconfig"
+        account_gitconfig.write_text("[user]\n\tname = account\n\temail = account@example.invalid\n")
+        self.env["HOME"] = str(account)
+        # gh is not run: it would log in against GitHub. It answers these two
+        # calls as the real one does in what matters here, where it writes: the
+        # real gh (2.101.0) writes the helper as "!<its own path> auth
+        # git-credential" and a section for gist.github.com as well; the fake
+        # writes one section and the bare name, which is what is read below.
+        # git is the real one.
+        self.make_command("gh", r'''case "$1 $2" in
+    "auth login") cat > /dev/null; exit 0 ;;
+    "auth setup-git") printf '[credential "https://github.com"]\n\thelper = \n\thelper = !gh auth git-credential\n' >> "$HOME/.gitconfig"; exit 0 ;;
+esac
+exit 1
+''')
+        token = self.root / "token"
+        token.write_text("test-token-0123456789\n")
+        result = self.run_bootstrap("--keeper", "keeper-a",
+                                    "--github-token-file", "keeper-a=" + str(token))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        keeper_root = self.workspace / "keeper-a"
+        gitconfig = (keeper_root / ".gitconfig").read_text()
+        self.assertIn("helper = !gh auth git-credential", gitconfig)
+        self.assertIn("email = account@example.invalid", gitconfig)
+        commands = [json.loads(line)[-1] for line in self.events.read_text().splitlines()]
+        setup = [command for command in commands if "gh auth setup-git" in command]
+        self.assertEqual(len(setup), 1)
+        self.assertIn("HOME=" + shlex.quote(str(keeper_root)), setup[0])
+        self.assertIn("GH_CONFIG_DIR=" + shlex.quote(str(keeper_root / ".config/gh")), setup[0])
+        self.assertIn("GIT_CONFIG_GLOBAL=" + shlex.quote(str(keeper_root / ".gitconfig")), setup[0])
+        self.assertEqual(account_gitconfig.read_text(),
+                         "[user]\n\tname = account\n\temail = account@example.invalid\n")
 
     def test_invalid_keeper_does_not_contact_host(self):
         for keeper in ["../outside", ".", ".."]:

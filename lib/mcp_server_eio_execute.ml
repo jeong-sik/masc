@@ -517,8 +517,8 @@ let execute_tool_eio
                        Some (Tool_result.make_err ~tool_name:name ~start_time
                          ~class_:Tool_result.Policy_rejection
                          "Candle tools require an authenticated Keeper; a supplied caller name is not a wallet identity") in
-                   let dispatch ?dos_admission () =
-                     Tool_misc.dispatch ?dos_admission
+                   let dispatch () =
+                     Tool_misc.dispatch
                        ~browser_principal:(browser_principal_for_caller ~config caller_identity)
                        ~lane_access
                        { Tool_misc.config

@@ -67,17 +67,22 @@ export async function addKey(to: Send, csrfToken: string, integrationId: string,
   })
   if (response === null) return { kind: 'unreachable' }
   if (response.status === 401) return { kind: 'signed_out' }
-  const json = await bodyOf(response)
-  if (response.ok) {
+  return readKeyAddAnswer(response.status, await bodyOf(response))
+}
+
+/** Reads the registration result for both Dashboard entry points. */
+export function readKeyAddAnswer(status: number, json: unknown): Sent {
+  if (status === 401) return { kind: 'signed_out' }
+  if (status >= 200 && status < 300) {
     const accountId = storedFor(json)
     return accountId === null ? { kind: 'unreadable' } : { kind: 'stored', accountId }
   }
   const code = isRecord(json) ? json.code : undefined
   const known = refusalCodes.find((one) => one === code)
-  if (known === undefined && response.status >= serverFailure) return { kind: 'server_failed' }
+  if (known === undefined && status >= serverFailure) return { kind: 'server_failed' }
   return {
     kind: 'refused',
-    status: response.status,
+    status,
     code: known ?? 'unrecognised',
     reason: isRecord(json) ? text(json.error) : null,
     accountId: isRecord(json) ? text(json.provider_account_id) : null,
@@ -144,7 +149,7 @@ const failedBefore = (failure: AddFailure | null): number => failure?.attempts ?
 /** Whether a refused add can have changed what the panel reads: the server
     recorded an account it could not remove again, or the page offered a
     subscription the server does not take a key for. */
-function changedWhatIsRead(code: AddRefusal): boolean {
+export function keyAddRefusalNeedsRefresh(code: AddRefusal): boolean {
   switch (code) {
     case 'account_not_removed':
     case 'unknown_integration':
@@ -203,7 +208,7 @@ export function createKeyAdds({ send, leave, token, refresh }: KeyAddDeps): KeyA
         return 'dropped'
       case 'refused':
         view.value = { kind: 'open', failure: { kind: 'refused', status: sent.status, code: sent.code, reason: sent.reason, accountId: sent.accountId, attempts } }
-        if (changedWhatIsRead(sent.code)) await refresh()
+        if (keyAddRefusalNeedsRefresh(sent.code)) await refresh()
         return 'kept'
     }
   }

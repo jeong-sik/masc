@@ -73,7 +73,7 @@ module For_testing : sig
   val runtime_snapshot : config:Workspace.config ->
     declarations:Lane_addon_config.snapshot -> inventory:Lane_addon_runtime.inventory ->
     browser_observations:Lane_addon_runtime.browser_observation list -> t
-  val publish_if_changed : base_path:string -> t option -> t -> bool
+  val publish_if_changed : t option -> t -> bool
   val merge_inventory : live:Lane_addon_runtime.inventory ->
     retained:Lane_addon_runtime.inventory -> Lane_addon_runtime.inventory
   val machine_publication :

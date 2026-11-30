@@ -147,7 +147,7 @@ let test_cost_24h_warms_independently_and_signals_shell_on_change () =
             check (float 0.001) "warmed cost_24h signals Shell to republish" 12.5
               Yojson.Safe.Util.(warmed_shell |> member "cost_24h_usd" |> to_float);
             next_cost := Some 18.75;
-            Workspace_dataset_event.announce ~base_path Workspace_dataset_event.Runtime_metrics;
+            Workspace_dataset_event.announce Workspace_dataset_event.Runtime_metrics;
             let updated_shell = Eio.Stream.take shell_notices in
             check (float 0.001) "Runtime_metrics dataset input refreshes cost_24h and republishes Shell" 18.75
               Yojson.Safe.Util.(updated_shell |> member "cost_24h_usd" |> to_float);

@@ -30,7 +30,7 @@ let write ~transaction:(_ : Auth.credential_transaction) ~base_path credential s
       Fs_compat.save_file_atomic_strict file
         (match state with Connected -> "connected\n" | Departed -> "departed\n")
     with (Unix.Unix_error _ | Sys_error _ | Eio.Io _) as exn -> Error (Printexc.to_string exn)) in
-  Result.map (fun () -> Workspace_dataset_event.announce ~base_path Workspace_dataset_event.Play_seats) result
+  Result.map (fun () -> Workspace_dataset_event.announce Workspace_dataset_event.Play_seats) result
 
 let current ~transaction ~base_path ~name =
   let open Result.Syntax in

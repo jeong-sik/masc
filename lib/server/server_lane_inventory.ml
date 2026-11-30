@@ -288,12 +288,12 @@ let display_json t =
           `Assoc (without_fields ["generated_at"; "observed_at_unix"] exact)
       | _, _ -> json) fields)
 
-let publish_if_changed ~base_path before after =
+let publish_if_changed before after =
   let changed = match before with
     | None -> true
     | Some previous -> not (Yojson.Safe.equal (display_json previous) (display_json after)) in
   if changed then
-    Workspace_dataset_event.announce ~base_path Workspace_dataset_event.Lanes;
+    Workspace_dataset_event.announce Workspace_dataset_event.Lanes;
   changed
 
 type cache = {
@@ -328,24 +328,24 @@ let merge_inventory ~(live : Addon.inventory) ~(retained : Addon.inventory) =
   ; complete = live.complete && retained.complete
   ; applications = [] }
 
-let publish_projection ~base_path ~announce cache next =
+let publish_projection ~announce cache next =
   let changed = match cache.announced with
     | Some previous -> not (Yojson.Safe.equal (display_json previous) (display_json next))
     | None -> true in
   cache.previous <- Some next;
   if announce && changed then begin
     cache.announced <- Some next;
-    Workspace_dataset_event.announce ~base_path Workspace_dataset_event.Lanes
+    Workspace_dataset_event.announce Workspace_dataset_event.Lanes
   end
 
-let refresh_full ~base_path ~announce cache ~config =
+let refresh_full ~announce cache ~config =
   let sources, next = read_snapshot_parts ~config in
   cache.sources <- Some sources;
-  publish_projection ~base_path ~announce cache next
+  publish_projection ~announce cache next
 
-let refresh_live ~base_path ~announce cache ~config =
+let refresh_live ~announce cache ~config =
   match cache.sources with
-  | None -> refresh_full ~base_path ~announce cache ~config
+  | None -> refresh_full ~announce cache ~config
   | Some sources ->
       let retained = { (sources.inventory) with instances =
         List.filter (fun (item : Addon.inventory_instance) ->
@@ -359,20 +359,20 @@ let refresh_live ~base_path ~announce cache ~config =
           ~machine_configuration:sources.machine_configuration
           ~directory:sources.directory ~declarations:sources.declarations
           ~inventory:{ inventory with applications } ~browser_observations in
-      publish_projection ~base_path ~announce cache next
+      publish_projection ~announce cache next
 
 let refresh ~base_path kind =
   let config = Workspace.default_config base_path in
   with_workspace_cache base_path (fun cache ->
     match kind with
-    | Addon.Observation_commit -> refresh_live ~base_path ~announce:true cache ~config
+    | Addon.Observation_commit -> refresh_live ~announce:true cache ~config
     | Addon.Configuration_changed | Addon.Retained_changed ->
-        refresh_full ~base_path ~announce:true cache ~config)
+        refresh_full ~announce:true cache ~config)
 
 let snapshot ~config =
   with_workspace_cache config.Workspace.base_path (fun cache ->
     let cold = Option.is_none cache.previous in
-    refresh_full ~base_path:config.base_path ~announce:false cache ~config;
+    refresh_full ~announce:false cache ~config;
     if cold && Option.is_none cache.announced then cache.announced <- cache.previous;
     Option.get cache.previous)
 

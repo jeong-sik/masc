@@ -34,8 +34,7 @@ let test_event_names_only_the_keeper () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   with_workspace @@ fun base_path ->
   with_dataset_events ~base_path ~id:"keeper-oauth-announce-named" @@ fun heard ->
-  Workspace_dataset_event.announce ~base_path
-    (Workspace_dataset_event.Keeper_oauth_attempts { keeper = "largo" });
+  Workspace_dataset_event.announce (Workspace_dataset_event.Keeper_oauth_attempts { keeper = "largo" });
   match !heard with
   | [ fields ] ->
     check bool "the Keeper is named" true

@@ -324,8 +324,7 @@ let start ~owner ~base_path ~body request reqd =
            ends, a cancelled one included, and the models panes draw the
            account emails those files hold. *)
         let credentials_rewritten () =
-          Workspace_dataset_event.announce ~base_path
-            Workspace_dataset_event.Account_emails in
+          Workspace_dataset_event.announce Workspace_dataset_event.Account_emails in
         Server_sse_response.close_after response (fun () ->
           let login_id = Session.id session in
           let on_ready () = send "started" (Receipt.to_json !receipt) in

@@ -21,7 +21,7 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
     let compare = Stdlib.compare
   end) in
   let enqueue = Notices.start ~sw ~mono_clock
-      ~publish:(Workspace_dataset_event.announce ~base_path) in
+      ~publish:Workspace_dataset_event.announce in
   let config_keepers_dir =
     physical (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
   in

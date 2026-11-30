@@ -54,15 +54,13 @@ let append_keeper_metrics (config : Workspace.config) name json =
   Fun.protect ~finally:(fun () ->
     Dashboard_observation_commit.written ~base_path:config.base_path ~scope:`Workspace `Telemetry)
     (fun () -> Keeper_metrics_storage.append (keeper_metrics_storage config name) json);
-  Workspace_dataset_event.announce ~base_path:config.base_path
-    (Workspace_dataset_event.Keeper_metrics { keeper = name });
+  Workspace_dataset_event.announce (Workspace_dataset_event.Keeper_metrics { keeper = name });
   (* The cost window counts every row but a heartbeat: a turn, or a row of a
      kind it cannot read, which may have been one. *)
   match Keeper_metrics_record.kind_of_json json with
   | Some Keeper_metrics_record.Heartbeat -> ()
   | Some Keeper_metrics_record.Turn | None ->
-    Workspace_dataset_event.announce ~base_path:config.base_path
-      Workspace_dataset_event.Keeper_costs
+    Workspace_dataset_event.announce Workspace_dataset_event.Keeper_costs
 
 let keeper_metrics_dir config name =
   Dated_jsonl.base_dir (keeper_metrics_store config name)
@@ -325,5 +323,4 @@ let append_decision_record config name json =
     match rotation with
     | Rotated -> Keeper_row_facts.After_a_rotation
     | Not_rotated -> Keeper_row_facts.To_the_file_there);
-  Workspace_dataset_event.announce ~base_path:config.Workspace.base_path
-    Workspace_dataset_event.Runtime_metrics
+  Workspace_dataset_event.announce Workspace_dataset_event.Runtime_metrics

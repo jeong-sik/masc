@@ -25,8 +25,7 @@ let install config =
       ~finally:(fun () ->
         ignore (Atomic.fetch_and_add write_gen 1);
         Eio.Cancel.protect (fun () ->
-          Workspace_dataset_event.announce ~base_path:config.Workspace.base_path
-            Workspace_dataset_event.Provider_usage))
+          Workspace_dataset_event.announce Workspace_dataset_event.Provider_usage))
       (fun () ->
         Dated_jsonl.append journal
           (`List (Projection.record_json ~scope_id:(scope_id scope) ~observed_at report))))

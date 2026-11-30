@@ -329,10 +329,10 @@ let of_fields fields =
           (browser_observation_of_fields fields))
   | Some _ | None -> Error (event_type ^ " carries no dataset name")
 
-let announce_with_fields sse_target fields dataset =
+let announce_with_fields fields dataset =
   let name = dataset_name dataset in
   match
-    Sse.broadcast_to (sse_target ())
+    Sse.broadcast_to Sse.Observers
       (`Assoc
         ([ "type", `String event_type; "dataset", `String name ]
          @ keeper_field dataset @ fields
@@ -347,23 +347,17 @@ let announce_with_fields sse_target fields dataset =
     Log.Keeper.warn "workspace_dataset_event: %s %s failed: %s" event_type name
       (Printexc.to_string exn)
 
-let announce ~base_path dataset =
-  announce_with_fields
-    (fun () -> Sse.Runtime_observers (Sse.runtime_authority_exn ~base_path)) [] dataset
-
-let every_observer () = Sse.Observers
+let announce dataset = announce_with_fields [] dataset
 
 let announce_dashboard_observation ~scope topic =
-  announce_with_fields every_observer [] (Dashboard_observation { topic; scope })
+  announce (Dashboard_observation { topic; scope })
 
 let announce_lane_addon ~instance_id ~visibility =
-  announce_with_fields every_observer [ "visibility", visibility ]
-    (Lane_addons { instance_id })
+  announce_with_fields [ "visibility", visibility ] (Lane_addons { instance_id })
 
 let install_store_observers () =
-  Repo_store.install_written_observer (fun ~base_path -> announce ~base_path Repositories);
-  Workspace_backlog.install_committed_observer (fun ~base_path -> announce ~base_path Backlog);
-  Keeper_oauth_pending.install_change_observer (fun ~base_path ~keeper ->
-    announce ~base_path (Keeper_oauth_attempts { keeper }));
-  Workspace_agent_record.install_rows_changed_observer (fun config ->
-    announce ~base_path:config.Workspace_utils_backend_setup.base_path Clients)
+  Repo_store.install_written_observer (fun ~base_path:_ -> announce Repositories);
+  Workspace_backlog.install_committed_observer (fun ~base_path:_ -> announce Backlog);
+  Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper ->
+    announce (Keeper_oauth_attempts { keeper }));
+  Workspace_agent_record.install_rows_changed_observer (fun _ -> announce Clients)

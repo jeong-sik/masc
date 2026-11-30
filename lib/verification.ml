@@ -215,7 +215,7 @@ let save_request base_path req =
       forgetting_after ~base_path path (fun () ->
         Fs_compat.save_file_atomic path (Yojson.Safe.pretty_to_string json))
     in
-    Workspace_dataset_event.announce ~base_path Workspace_dataset_event.Verification_requests;
+    Workspace_dataset_event.announce Workspace_dataset_event.Verification_requests;
     Ok req.id
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
@@ -241,7 +241,7 @@ let delete_request base_path req_id =
         with
         | Unix.Unix_error (Unix.ENOENT, _, _) -> false)
     in
-    if removed then Workspace_dataset_event.announce ~base_path Workspace_dataset_event.Verification_requests;
+    if removed then Workspace_dataset_event.announce Workspace_dataset_event.Verification_requests;
     Ok ()
   with
   | Eio.Cancel.Cancelled _ as e -> raise e

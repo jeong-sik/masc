@@ -121,6 +121,33 @@ let reaction_emoji_of_string source =
 
 let reaction_emoji_to_string (Reaction_emoji value) = value
 
+(* Discord Start Thread from Message: name is "1-100 character channel name". *)
+type thread_name = Thread_name of string
+
+let thread_name_max_characters = 100
+
+let utf_8_characters value =
+  let rec count index characters =
+    if index >= String.length value then characters
+    else
+      let decoded = String.get_utf_8_uchar value index in
+      count (index + Uchar.utf_decode_length decoded) (characters + 1)
+  in
+  count 0 0
+
+let thread_name_of_string source =
+  let value = String.trim source in
+  if value = "" then Error "thread name must not be blank"
+  else if not (String.is_valid_utf_8 value) then
+    Error "thread name must be valid UTF-8"
+  else if utf_8_characters value > thread_name_max_characters then
+    Error
+      (Printf.sprintf "thread name must be at most %d characters"
+         thread_name_max_characters)
+  else Ok (Thread_name value)
+
+let thread_name_to_string (Thread_name value) = value
+
 (* RFC 3986 unreserved characters pass; every other byte is %XX, so a name:id
    or a multi-byte emoji is one path segment. *)
 let percent_encode_segment value =
@@ -559,6 +586,52 @@ let create_reaction ?clock ?(timeout_sec = Masc_http_client.default_request_time
   | Error msg -> Error (Network msg)
   | Ok (status, body) ->
     parse_empty_response ~request_id:(next_request_id "reaction") ~status ~body ()
+
+let build_start_thread_request ~token ~channel_id ~message_id ~name () =
+  let url =
+    Printf.sprintf "%s/channels/%s/messages/%s/threads" api_base
+      (snowflake_to_string channel_id) (snowflake_to_string message_id)
+  in
+  let body =
+    Yojson.Safe.to_string
+      (`Assoc [ ("name", `String (thread_name_to_string name)) ])
+  in
+  ( url,
+    ("Content-Type", "application/json") :: auth_headers ~token,
+    body )
+
+(* The response is the new channel; its id is the thread's. *)
+let parse_thread_response ?request_id ~status ~body () =
+  let open Result.Syntax in
+  let* json = parse_json_response ?request_id ~status ~body () in
+  let unusable reason =
+    Error
+      (Other
+         { request_id = Option.value request_id ~default:"thread"
+         ; reason
+         ; body_bytes = String.length body
+         })
+  in
+  match json with
+  | `Assoc fields ->
+    (match List.assoc_opt "id" fields with
+     | Some (`String id) ->
+       (match snowflake_of_string id with
+        | Ok id -> Ok id
+        | Error message -> unusable ("2xx thread id: " ^ message))
+     | Some _ | None -> unusable "2xx thread response has no 'id' string")
+  | _ -> unusable "2xx thread response is not an object"
+
+let start_thread_from_message ?clock
+    ?(timeout_sec = Masc_http_client.default_request_timeout_sec) ~token
+    ~channel_id ~message_id ~name () =
+  let url, headers, body =
+    build_start_thread_request ~token ~channel_id ~message_id ~name ()
+  in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) ->
+    parse_thread_response ~request_id:(next_request_id "thread") ~status ~body ()
 
 let get_json ?clock ?max_body_bytes ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~request_id ~url ~headers () =

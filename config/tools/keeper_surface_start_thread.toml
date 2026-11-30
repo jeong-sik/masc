@@ -1,0 +1,28 @@
+defer_loading = true
+name = "keeper_surface_start_thread"
+description = """
+Start a Discord thread from a message in a channel bound to this Keeper. The \
+answer carries thread_id; post into the thread with keeper_surface_post \
+channel_id set to it. A message starts at most one thread, and a thread cannot \
+start inside a thread or a forum channel."""
+
+[[params]]
+name = "message_id"
+type = "string"
+required = true
+description = """
+Id of the message the thread starts from: message_id from the turn's channel \
+context or from keeper_surface_read."""
+
+[[params]]
+name = "name"
+type = "string"
+required = true
+description = "Thread name, 1 to 100 characters."
+
+[[params]]
+name = "channel_id"
+type = "string"
+description = """
+Bound channel the message is in. Omit for the channel of the conversation in \
+hand, or when only one channel is bound."""

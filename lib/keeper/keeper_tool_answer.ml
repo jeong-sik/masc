@@ -32,6 +32,7 @@ let reader (handler : Keeper_tool_descriptor.runtime_handler) =
   | Tool_surface_read
   | Tool_surface_post
   | Tool_surface_react
+  | Tool_surface_start_thread
   | Tool_ide_annotate
   | Tool_voice_dispatch
   | Tool_task_dispatch

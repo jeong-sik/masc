@@ -277,6 +277,16 @@ type post_attachments =
   | Voice of Discord_rest_client.voice_clip
 (** What a Keeper's Discord post carries besides its text. *)
 
+val start_thread :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  channel_id:Discord_rest_client.snowflake ->
+  message_id:Discord_rest_client.snowflake ->
+  name:Discord_rest_client.thread_name ->
+  unit ->
+  (Discord_rest_client.snowflake, send_error) result
+(** Starts a thread from a message in [channel_id], records it as a thread of
+    that channel and returns its id. *)
+
 val add_reaction :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:Discord_rest_client.snowflake ->

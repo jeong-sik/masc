@@ -681,6 +681,22 @@ type post_attachments =
   | Uploads of Discord_rest_client.upload * Discord_rest_client.upload list
   | Voice of Discord_rest_client.voice_clip
 
+let start_thread ?clock ~channel_id ~message_id ~name () =
+  match bot_token_opt () with
+  | None -> Error Missing_token
+  | Some token ->
+    Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+      Discord_rest_client.start_thread_from_message ?clock ~token ~channel_id
+        ~message_id ~name ())
+    |> Result.map_error (fun error -> Rest_error error)
+    |> Result.map (fun thread_id ->
+      (* The gateway reports the new thread too; registering it here lets the
+         next post address it without waiting for that event. *)
+      register_thread
+        ~thread_id:(Discord_rest_client.snowflake_to_string thread_id)
+        ~parent_channel_id:(Discord_rest_client.snowflake_to_string channel_id);
+      thread_id)
+
 let add_reaction ?clock ~channel_id ~message_id ~emoji () =
   match bot_token_opt () with
   | None -> Error Missing_token

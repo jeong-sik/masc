@@ -167,6 +167,7 @@ let classify_before_judge ?shell_ir (request : request) =
       | Replay_network_read
       | Replay_connector_post
       | Replay_connector_reaction
+      | Replay_connector_thread
       | Replay_identity
       | Replay_media_read )
   | None ->

@@ -404,6 +404,7 @@ let delivery_target_wire_key = "external_effect_target"
 
 let resolve_target ~surface ~channel_id ?continuation_channel
     ?requested_thread_ts ?native_reply
+    ?(discord_thread_parent = fun (_ : string) -> None)
     ?(bound_discord_channels = [])
     ?(bound_slack_channels = []) () : (post_target, string) result =
   let surface = String.trim surface in
@@ -463,6 +464,10 @@ let resolve_target ~surface ~channel_id ?continuation_channel
     let bound = List.map String.trim bound_discord_channels in
     let is_bound_channel requested =
       List.exists (String.equal requested) bound
+      (* A binding covers the threads of its channel, as inbound routing does. *)
+      || Option.fold ~none:false
+           ~some:(fun parent -> List.exists (String.equal parent) bound)
+           (discord_thread_parent requested)
       ||
       match continuation_channel_id, continuation_parent_channel_id with
       | Some continuation_id, Some parent_id

@@ -50,6 +50,7 @@ let runtime_media_gate_of_descriptor (descriptor : Keeper_tool_descriptor.t) =
   | Keeper_tool_descriptor.Tool_surface_read
   | Keeper_tool_descriptor.Tool_surface_post
   | Keeper_tool_descriptor.Tool_surface_react
+  | Keeper_tool_descriptor.Tool_surface_start_thread
   | Keeper_tool_descriptor.Tool_ide_annotate
   | Keeper_tool_descriptor.Tool_voice_dispatch
   | Keeper_tool_descriptor.Tool_task_dispatch
@@ -197,6 +198,7 @@ let receipt_wait_on_completed
   | Keeper_tool_descriptor.Tool_surface_read
   | Keeper_tool_descriptor.Tool_surface_post
   | Keeper_tool_descriptor.Tool_surface_react
+  | Keeper_tool_descriptor.Tool_surface_start_thread
   | Keeper_tool_descriptor.Tool_ide_annotate
   | Keeper_tool_descriptor.Tool_voice_dispatch
   | Keeper_tool_descriptor.Tool_task_dispatch

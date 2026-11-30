@@ -11,6 +11,10 @@ module T = Masc_grpc_types
 (** Service name matching the proto package.service pattern. *)
 let service_name = "masc.workspace.v1.MascWorkspace"
 
+(** The unary method that speaks to the fleet. The door asks its callers for
+    [CanBroadcast], so the registration below and the door read one name. *)
+let broadcast_method = "Broadcast"
+
 (** Current timestamp in milliseconds. *)
 let now_ms () = Int64.of_float (Unix.gettimeofday () *. 1000.0)
 
@@ -64,79 +68,65 @@ let task_info_of_task (task : Masc_domain.task) : T.task_info =
 
 (** {1 Unary Handlers} *)
 
-(** Broadcast handler: send a message to all agents. *)
-let handle_broadcast (workspace_config : Workspace_utils_backend_setup.config) (bytes : string)
-  : string
+(** {2 Who a broadcast speaks as}
+
+    A caller whose bearer the door resolved to a credential speaks as the
+    agent that credential names, the way HTTP and ToolCall bind a caller: the
+    [agent_name] in the request is then only a claim. The door reads the
+    bearer once and its answer travels with the call
+    {!Server_grpc_listener.current_agent_name}; nothing here looks a token up
+    again. With no resolved credential there is nothing to bind the caller
+    to, and the claimed name stands. Those are the calls the door admits
+    without one: no bearer, a bearer that arrived while auth was off, and the
+    internal Keeper token. *)
+
+(* Who speaks, and the other agent the request named when it named one. *)
+let speaker ~bound ~claimed =
+  match bound with
+  | None -> (claimed, None)
+  | Some from_agent ->
+      ( from_agent
+      , if claimed <> "" && not (String.equal claimed from_agent) then Some claimed else None )
+;;
+
+(* The answer of a broadcast that stored nothing. *)
+let not_persisted reason =
+  T.BroadcastResponse.
+    { success = false
+    ; seq = 0L
+    ; request_id = None
+    ; delivery_status = Delivery_not_persisted
+    ; delivery_reason = Some reason
+    ; workspace_persistence_status = Workspace_not_persisted
+    ; retry_disposition = Retry_allowed
+    }
+;;
+
+(* The broadcast itself, under the name [from_agent]. *)
+let deliver_broadcast
+    (workspace_config : Workspace_utils_backend_setup.config)
+    ~mentions
+    ~message
+    ~from_agent
   =
-  let req =
-    decode_request_or_raise ~rpc:"Broadcast" T.BroadcastRequest.of_bytes_result bytes
-  in
-  (* A bearer names exactly one agent: with a token-backed identity a wire
-     name that disagrees is spoofing, and a role without broadcast rights
-     cannot speak at all. An empty wire name takes the authenticated name.
-     The broadcast-rights check applies to ANY token-backed identity —
-     including internal keepers (no single resolved name, so they bind no
-     wire name but still need CanBroadcast). Tokenless callers have no name
-     to bind against and keep wire behavior. *)
-  let auth_rejection =
-    match Server_grpc_listener.current_auth_identity () with
-    | Some
-        ({ auth_token = Some _
-         ; resolved_agent_name = resolved
-         ; can_broadcast
-         } as _identity) ->
-      (match resolved with
-      | Some expected when not (String.equal req.agent_name expected || String.equal req.agent_name "") ->
-        Some "agent_identity_mismatch"
-      | _ -> if can_broadcast then None else Some "missing_can_broadcast")
-    | _ -> None
-  in
-  let req =
-    match Server_grpc_listener.current_auth_identity () with
-    | Some
-        ({ auth_token = Some _; resolved_agent_name = Some expected; _ })
-      when String.equal req.agent_name "" -> { req with agent_name = expected }
-    | _ -> req
-  in
-  let result =
-    if List.length req.mentions > 1
-    then
-      T.BroadcastResponse.
-        { success = false
-        ; seq = 0L
-        ; request_id = None
-        ; delivery_status = Delivery_not_persisted
-        ; delivery_reason = Some "multiple_mention_targets_unsupported"
-        ; workspace_persistence_status = Workspace_not_persisted
-        ; retry_disposition = Retry_allowed
-        }
-    else match auth_rejection with
-    | Some reason ->
-      T.BroadcastResponse.
-        { success = false
-        ; seq = 0L
-        ; request_id = None
-        ; delivery_status = Delivery_not_persisted
-        ; delivery_reason = Some reason
-        ; workspace_persistence_status = Workspace_not_persisted
-        ; retry_disposition = Retry_allowed
-        }
-    | None -> try
+  if List.length mentions > 1
+  then not_persisted "multiple_mention_targets_unsupported"
+  else try
       let content =
-        if req.mentions = []
-        then req.message
+        if mentions = []
+        then message
         else (
           let mention_prefix =
-            String.concat " " (List.map (fun m -> "@" ^ m) req.mentions)
+            String.concat " " (List.map (fun m -> "@" ^ m) mentions)
           in
-          mention_prefix ^ " " ^ req.message)
+          mention_prefix ^ " " ^ message)
       in
       (* An agent broadcasting over gRPC is speaking, same as the MCP tool;
          the request even carries explicit mention targets. *)
       (match
          Workspace.broadcast
            ~audience:Workspace_broadcast.Fleet_conversation
-           workspace_config ~from_agent:req.agent_name ~content
+           workspace_config ~from_agent ~content
        with
        | Ok delivery ->
          let success =
@@ -169,15 +159,7 @@ let handle_broadcast (workspace_config : Workspace_utils_backend_setup.config) (
          Log.Transport.error
            "gRPC broadcast was not persisted: %s"
            (Workspace.broadcast_error_to_string error);
-         T.BroadcastResponse.
-           { success = false
-           ; seq = 0L
-           ; request_id = None
-           ; delivery_status = Delivery_not_persisted
-           ; delivery_reason = Some (Workspace.broadcast_error_to_string error)
-           ; workspace_persistence_status = Workspace_not_persisted
-           ; retry_disposition = Retry_allowed
-           })
+         not_persisted (Workspace.broadcast_error_to_string error))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | exn ->
@@ -191,8 +173,31 @@ let handle_broadcast (workspace_config : Workspace_utils_backend_setup.config) (
         ; workspace_persistence_status = Workspace_persistence_unknown
         ; retry_disposition = Retry_outcome_unknown
         }
+;;
+
+(** Broadcast handler: send a message to all agents. *)
+let handle_broadcast (workspace_config : Workspace_utils_backend_setup.config) (bytes : string)
+  : string
+  =
+  let req =
+    decode_request_or_raise ~rpc:"Broadcast" T.BroadcastRequest.of_bytes_result bytes
   in
-  T.BroadcastResponse.to_bytes result
+  let from_agent, request_named =
+    speaker ~bound:(Server_grpc_listener.current_agent_name ()) ~claimed:req.agent_name
+  in
+  Option.iter
+    (fun named ->
+      Log.Transport.warn
+        "gRPC broadcast: the bearer speaks as %s; the request named %s"
+        from_agent
+        named)
+    request_named;
+  T.BroadcastResponse.to_bytes
+    (deliver_broadcast
+       workspace_config
+       ~mentions:req.mentions
+       ~message:req.message
+       ~from_agent)
 ;;
 
 (** GetStatus handler: return current workspace state. *)
@@ -530,9 +535,8 @@ let handle_subscribe ~runtime_authority (bytes : string) : string Grpc_eio.Strea
      mid-flight by a config change; newly-subscribing clients pick up
      the new value. *)
   let max_buffer = stream_max_buffer () in
-  (* Server-side filtering on the payload's ["type"]: an empty request list
-     means everything, as before. Filtered events never consume a sequence
-     number, so delivered seqs stay gapless. *)
+  (* Filter on the payload type before allocating a sequence number. An empty
+     request list retains the unfiltered stream behavior. *)
   let payload_type (payload : Yojson.Safe.t) =
     match payload with
     | `Assoc fields ->
@@ -621,7 +625,7 @@ let create_service
   : Grpc_eio.Service.t
   =
   Grpc_eio.Service.create service_name
-  |> Grpc_eio.Service.add_unary "Broadcast" (handle_broadcast workspace_config)
+  |> Grpc_eio.Service.add_unary broadcast_method (handle_broadcast workspace_config)
   |> Grpc_eio.Service.add_unary "GetStatus" (handle_get_status workspace_config)
   |> Grpc_eio.Service.add_unary "ToolCall" (handle_tool_call tool_dispatcher)
   |> Grpc_eio.Service.add_server_streaming "Subscribe"

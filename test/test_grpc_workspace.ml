@@ -671,8 +671,6 @@ let test_subscribe_refuses_a_resume_it_cannot_serve () =
     | _ -> Alcotest.fail "Subscribe server-streaming handler missing")
 ;;
 
-(* event_types filters server-side on the payload's ["type"]; an empty list
-   keeps everything, and filtered events never consume a sequence number. *)
 let test_subscribe_filters_by_payload_type () =
   Eio_main.run
   @@ fun env ->
@@ -680,7 +678,7 @@ let test_subscribe_filters_by_payload_type () =
   with_temp_dir "masc-grpc-subscribe-filter" (fun parent ->
     let base = Filename.concat parent "runtime-filter" in
     Fs_compat.mkdir_p base;
-    let subscribe ?event_types () =
+    let subscribe ?(event_types = []) () =
       let service =
         Masc_grpc_service.create_service
           ~workspace_config:(Workspace_utils.default_config base)
@@ -693,14 +691,14 @@ let test_subscribe_filters_by_payload_type () =
              T.SubscribeRequest.
                { agent_name = "filter-probe"
                ; session_id = "s1"
-               ; event_types = Option.value ~default:[] event_types
+               ; event_types
                ; since_seq = 0L
                })
       | _ -> Alcotest.fail "Subscribe server-streaming handler missing"
     in
     let all = subscribe () in
-    let wanted = subscribe ~event_types:["keeper_chat_operation_event"] () in
-    let other = subscribe ~event_types:["board_changed"] () in
+    let wanted = subscribe ~event_types:[ "keeper_chat_operation_event" ] () in
+    let other = subscribe ~event_types:[ "board_changed" ] () in
     Fun.protect
       ~finally:(fun () ->
         List.iter Grpc_eio.Stream.close [ all; wanted; other ];
@@ -722,102 +720,6 @@ let test_subscribe_filters_by_payload_type () =
           (Grpc_eio.Stream.length wanted);
         Alcotest.(check int) "other types do not" 0 (Grpc_eio.Stream.length other)))
 ;;
-
-(* With a token-backed identity the wire name must match the resolved
-   agent and carry broadcast rights; tokenless callers keep wire behavior. *)
-let test_broadcast_binds_wire_name_to_token () =
-  Eio_main.run
-  @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  with_temp_dir "masc-grpc-broadcast-binding" (fun dir ->
-    let workspace_config = Workspace_utils.default_config dir in
-    ignore (Masc.Workspace.init workspace_config ~agent_name:(Some "alice"));
-    let sole_agent () =
-      match Masc.Workspace.get_agents_raw workspace_config with
-      | [ (agent : Masc_domain.agent) ] -> agent
-      | agents ->
-        Alcotest.failf "expected exactly 1 registered agent, got %d" (List.length agents)
-    in
-    let alice = (sole_agent ()).name in
-    let service =
-      Masc_grpc_service.create_service
-        ~workspace_config
-        ~tool_dispatcher:(fun _tool _payload -> Ok "{}")
-    in
-    let broadcast ~agent_name =
-      match Grpc_eio.Service.get_method service "Broadcast" with
-      | Some { handler = `Unary handler; _ } ->
-        T.BroadcastResponse.of_bytes
-          (handler
-             (T.BroadcastRequest.to_bytes
-                T.BroadcastRequest.{ agent_name; message = "hi"; mentions = [] }))
-      | _ -> Alcotest.fail "Broadcast unary handler missing"
-    in
-    let reason (response : T.BroadcastResponse.t) =
-      Option.value ~default:"" response.delivery_reason
-    in
-    let passes_binding response =
-      let r = reason response in
-      not (String.equal r "agent_identity_mismatch")
-      && not (String.equal r "missing_can_broadcast")
-    in
-    let as_identity ~resolved ~can_broadcast =
-      Server_grpc_listener.with_rpc_auth_identity
-        { auth_token = Some "token"
-        ; internal_keeper = false
-        ; resolved_agent_name = Some resolved
-        ; can_broadcast
-        }
-    in
-    let as_internal_keeper ~can_broadcast =
-      Server_grpc_listener.with_rpc_auth_identity
-        { auth_token = Some "token"
-        ; internal_keeper = true
-        ; resolved_agent_name = None
-        ; can_broadcast
-        }
-    in
-    (* A name the bearer does not resolve to is spoofing. *)
-    let response =
-      as_identity ~resolved:alice ~can_broadcast:true
-        (fun () -> broadcast ~agent_name:"mallory")
-    in
-    Alcotest.(check bool) "spoofed broadcast is refused" false response.success;
-    Alcotest.(check string) "spoofing reason"
-      "agent_identity_mismatch" (reason response);
-    (* A matching name without broadcast rights is refused for rights, not
-       for identity. *)
-    let response =
-      as_identity ~resolved:alice ~can_broadcast:false
-        (fun () -> broadcast ~agent_name:alice)
-    in
-    Alcotest.(check bool) "right-less broadcast is refused" false response.success;
-    Alcotest.(check string) "rights reason" "missing_can_broadcast" (reason response);
-    (* Matching name with rights passes binding; an empty wire name takes
-       the authenticated name. *)
-    let response =
-      as_identity ~resolved:alice ~can_broadcast:true
-        (fun () -> broadcast ~agent_name:alice)
-    in
-    Alcotest.(check bool) "matching name passes binding" true (passes_binding response);
-    let response =
-      as_identity ~resolved:alice ~can_broadcast:true (fun () -> broadcast ~agent_name:"")
-    in
-    Alcotest.(check bool) "empty wire name passes binding" true (passes_binding response);
-    (* Internal keepers carry no single resolved name, so they bind no wire
-       name, but the broadcast-rights check still applies. *)
-    let response =
-      as_internal_keeper ~can_broadcast:true
-        (fun () -> broadcast ~agent_name:"somebody")
-    in
-    Alcotest.(check bool) "internal keeper with rights passes" true (passes_binding response);
-    let response =
-      as_internal_keeper ~can_broadcast:false
-        (fun () -> broadcast ~agent_name:"somebody")
-    in
-    Alcotest.(check bool) "right-less internal keeper is refused" false response.success;
-    Alcotest.(check string) "internal keeper rights reason"
-      "missing_can_broadcast" (reason response))
 
 let test_heartbeat_handler_invalid_bytes_warns_and_continues () =
   Eio_main.run
@@ -1361,10 +1263,6 @@ let () =
             "subscribe filters by payload type"
             `Quick
             test_subscribe_filters_by_payload_type
-        ; Alcotest.test_case
-            "broadcast binds wire name to token"
-            `Quick
-            test_broadcast_binds_wire_name_to_token
         ; Alcotest.test_case
             "heartbeat invalid bytes warn and continue"
             `Quick

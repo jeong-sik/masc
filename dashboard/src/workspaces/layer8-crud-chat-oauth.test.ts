@@ -603,15 +603,18 @@ candidates = ["safe.model"]
     expect(container.textContent).toContain(source.source_revision.slice(0, 12))
   })
 
-  it('invalidates a lane preview and another editor’s revision when the runtime file changes', async () => {
+  it('invalidates a lane preview when credential commit returns after Quotas unmounts', async () => {
     const path = '/fixture/runtime.toml'
     const originalRevision = 'a'.repeat(64)
     const newRevision = 'b'.repeat(64)
+    const credentialRevision = 'c'.repeat(64)
     let revision = originalRevision
     const reads: string[] = []
     const previews: { source_text: string }[] = []
     const saves: unknown[] = []
     const credentials: unknown[] = []
+    let finishCredential!: () => void
+    const pendingCredential = new Promise<void>(resolve => { finishCredential = resolve })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -635,6 +638,8 @@ candidates = ["safe.model"]
       }
       if (url === '/api/v1/setup/credential' && init?.method === 'POST') {
         credentials.push(JSON.parse(String(init.body)))
+        await pendingCredential
+        revision = credentialRevision
         return jsonResponse({ ok: true })
       }
       if (url === '/api/v1/runtime/resolved') {
@@ -686,7 +691,6 @@ candidates = ["safe.model"]
       })
       secret.value = 'fixture-secret'
       secret.dispatchEvent(new Event('input', { bubbles: true }))
-      const credentialGeneration = runtimeTomlSourceGeneration.peek()
 
       let releaseToken!: () => void
       const token = vi.spyOn(devToken, 'ensureDevToken').mockImplementationOnce(
@@ -709,14 +713,23 @@ candidates = ["safe.model"]
       preview.click()
       await vi.waitFor(() => expect(previews).toHaveLength(2))
       expect(previews[1]?.source_text).toContain('# external change')
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="lane-diff-preview"]')).not.toBeNull())
 
+      const credentialGeneration = runtimeTomlSourceGeneration.peek()
       secret.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       await vi.waitFor(() => expect(credentials).toEqual([{
         provider_id: 'openai', secret: 'fixture-secret', source_revision: newRevision,
       }]))
-      expect(runtimeTomlSourceGeneration.peek()).toBe(credentialGeneration + 1)
-      await vi.waitFor(() => expect(container.textContent).toContain('다른 저장 요청이 원본에 영향을 줄 수 있어요'))
+      render(null, quota)
+      finishCredential()
+      await vi.waitFor(() => expect(runtimeTomlSourceGeneration.peek()).toBe(credentialGeneration + 1))
+      await vi.waitFor(() => {
+        expect(reads).toContain(credentialRevision)
+        expect(container.textContent).toContain(credentialRevision.slice(0, 12))
+        expect(container.querySelector('[data-testid="lane-diff-preview"]')).toBeNull()
+      })
     } finally {
+      finishCredential()
       render(null, quota)
       quota.remove()
     }

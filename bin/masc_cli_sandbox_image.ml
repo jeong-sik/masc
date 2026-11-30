@@ -111,8 +111,9 @@ let sandbox_image_build_on_stdin_exit ~command ~tag ~labels ~dockerfile =
        output_string oc dockerfile;
        close_out oc
      with Sys_error _ ->
-       (* The write already failed and the build's exit status reports it.
-          [close_out_noerr] raises nothing, so there is no second failure. *)
+       (* Writing the recipe or closing the pipe failed. This command reports
+          the runtime's own exit status, read below, and nothing about this
+          failure. [close_out_noerr] swallows what its flush and close raise. *)
        close_out_noerr oc);
     sandbox_image_report_build ~cli:bin ~tag (Masc_cli_setup.wait_for_child pid))
 

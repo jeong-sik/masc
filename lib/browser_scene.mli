@@ -19,7 +19,6 @@ type region_role =
   | Scroll_area
   | Unknown of string
 val region_role_of_string : string -> region_role
-val region_role_to_string : region_role -> string
 type checked_state = Unchecked | Checked | Mixed
 type control_selection = {
   checked : bool option;
@@ -38,16 +37,11 @@ type kind =
       href : string option;
       selection : control_selection;
     }
-val unobserved_control_selection : control_selection
-val control_selection_text : kind -> string option
 type region_ref = { node_id : string; role : region_role; label : string }
-type text_role = Plain_text | Heading of int
-val text_role_of_tag : string -> text_role
 type node = { node_id : string; kind : kind; tag : string; text : string;
   heading_level : int option;
   ancestor_region : region_ref option;
   rects : rect list; color : string; font_size : float; font_weight : string; white_space : string; source_context : Browser_source_context.t }
-val text_role : node -> text_role
 type t = { document_id : string; url : string; title : string; width : float; height : float;
   scroll_x : float; scroll_y : float; nodes : node list; truncated : bool;
   view : Browser_lane.scene_view; scope : Browser_lane.node_ref option }

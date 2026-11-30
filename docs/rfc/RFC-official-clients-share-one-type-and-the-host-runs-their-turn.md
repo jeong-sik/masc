@@ -90,7 +90,7 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
   - runtime TOML protocol: `codex-app-server` `claude-code` `antigravity-cli` `acp`(`Runtime_protocol`)
   - 저장 철자: `codex` `claude_code` `antigravity` `acp`(`Keeper_semantic_execution`)
   - 실행 파일 이름: `codex` `claude` `agy` `vibe-acp` `kimi` `muse`(`Runtime_official_cli_install`)
-- 공식 클라이언트를 더 큰 합이나 부분 집합으로 다시 적은 type 이 여덟이다. `Runtime_execution.t`, `Runtime_schema.api_format`, `Runtime_setup_spec.choice`, `Sandbox_prerequisites.dependency`, `Keeper_exact_walk_failure.native_family`, `Fusion_official_client.failure`, `Model_catalog.suggested_client`, `bin/main_eio.ml` 의 `wizard_model_client` 다.
+- 공식 클라이언트를 더 큰 합이나 부분 집합으로 다시 적은 type 이 여덟이다. `Runtime_execution.t`, `Runtime_schema.api_format`, `Runtime_setup_spec.choice`, `Sandbox_prerequisites.dependency`, `Keeper_exact_walk_failure.native_family`, `Fusion_official_client.failure`, `Model_catalog.suggested_client`, `bin/masc_cli_model_catalog.ml` 의 `wizard_model_client` 다.
 - 서로 옮기는 함수를 손으로 쓴다. `Server_runtime_setup_actions` 와 `bin/main_eio.ml` 이 `Runtime_setup_login_client` 의 값을 `Runtime_official_cli_install.client` 로 옮기는 `match` 를 따로 둔다.
 - protocol 글자(`"claude-code"` 등)는 `lib`·`bin` 의 OCaml 파일 열세 곳에 따로 있다(§3 S2 의 `rg`).
 - `Server_runtime_setup_actions.import_account` 는 JSON 글자 `"antigravity-cli"` 를 비교해 흐름을 정한다.

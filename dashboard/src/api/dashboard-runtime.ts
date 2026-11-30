@@ -2442,6 +2442,25 @@ export async function previewRuntimeTomlConfig(sourceText: string, options: Runt
 export type RuntimeRoutingLane =
   | 'default'
 
+type RuntimeTomlMutationPath =
+  | '/api/v1/runtime/config/routing'
+  | '/api/v1/runtime/config/assignment'
+
+async function postRuntimeTomlMutation(path: RuntimeTomlMutationPath, body: object): Promise<unknown> {
+  try {
+    return await post<unknown>(path, body)
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.method === 'POST' && error.path === path
+      && (error.status === 400 || error.status === 401 || error.status === 403)
+      && !error.timeout && error.configApplied !== true
+      && error.configApplicationState !== 'indeterminate' && !error.authoritativeReloadRequired
+      && error.runtimeSync === undefined) {
+      throw new RuntimeTomlSaveRejected(error.message)
+    }
+    throw error
+  }
+}
+
 export async function patchRuntimeRouting(
   lane: RuntimeRoutingLane,
   routeId: string | null,
@@ -2449,7 +2468,7 @@ export async function patchRuntimeRouting(
 ): Promise<CommittedRuntimeTomlConfig> {
   await ensureDevToken()
   options.beforeDispatch?.()
-  return post<unknown>('/api/v1/runtime/config/routing', {
+  return postRuntimeTomlMutation('/api/v1/runtime/config/routing', {
     lane,
     runtime_id: routeId,
   }).then(raw => receiveRuntimeTomlCommit(raw, options))
@@ -2528,7 +2547,7 @@ export async function patchRuntimeAssignment(
 }> {
   await ensureDevToken()
   options.beforeDispatch?.()
-  const raw = await post<unknown>('/api/v1/runtime/config/assignment', {
+  const raw = await postRuntimeTomlMutation('/api/v1/runtime/config/assignment', {
     keeper_name: keeperName,
     runtime_id: runtimeId,
     expected_assignment_revision: expectedAssignmentRevision,

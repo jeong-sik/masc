@@ -77,8 +77,7 @@ def run(args):
             require(port != 8935 and port != stub.server_port, "unexpected fixture port")
             env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8",
                    "MASC_BASE_PATH": str(base), "MASC_CONFIG_DIR": str(config),
-                   "MASC_CONFIG_BOOTSTRAP": "skip", "MASC_KEEPER_AUTONOMOUS_ENABLED": "false",
-                   "MASC_WS_ENABLED": "0"}
+                   "MASC_CONFIG_BOOTSTRAP": "skip", "MASC_KEEPER_AUTONOMOUS_ENABLED": "false"}
             write_json(out / "identity.json", {
                 **identity, "port": port, "base": str(base), "model_endpoint": endpoint,
                 "environment_keys": sorted(env), "tasks": args.tasks, "cycles": args.cycles,

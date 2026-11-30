@@ -1336,7 +1336,7 @@ describe('parseSSEMessage', () => {
     warnSpy.mockRestore()
   })
 
-  it('keeps internal agent invalidations at the websocket parse boundary', () => {
+  it('keeps internal agent invalidations at the parse boundary', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const msg = parseSSEMessage({ type: 'internal_agent_runs_changed' })
     expect(msg?.type).toBe('internal_agent_runs_changed')
@@ -1344,7 +1344,7 @@ describe('parseSSEMessage', () => {
     warnSpy.mockRestore()
   })
 
-  it('keeps committed composition evidence at the websocket parse boundary', () => {
+  it('keeps committed composition evidence at the parse boundary', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const msg = parseSSEMessage({
       type: 'keeper_tool_call_evidence_committed',

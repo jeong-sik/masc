@@ -34,7 +34,7 @@ fetch_transport_health_json() {
   for _ in {1..25}; do
     if body="$(curl -fsS --max-time 5 \
       "${MASC_HTTP_BASE_URL}/api/v1/dashboard/transport-health" 2>/dev/null)" &&
-      jq -e '.streamable_http and .websocket and .http2' \
+      jq -e '.streamable_http and .http2' \
         <<<"$body" >/dev/null 2>&1; then
       printf '%s\n' "$body"
       return 0
@@ -111,51 +111,6 @@ for raw in payload.splitlines():
         print(error.get("message", "unknown MCP error"))
         sys.exit(0)
 sys.exit(1)
-PY
-}
-
-probe_ws_handshake() {
-  local host="$1"
-  local port="$2"
-  local path="${3:-/ws}"
-  python3 - "$host" "$port" "$path" <<'PY'
-import base64
-import os
-import socket
-import sys
-
-host = sys.argv[1]
-port = int(sys.argv[2])
-path = sys.argv[3] if len(sys.argv) > 3 else "/ws"
-try:
-    sock = socket.create_connection((host, port), timeout=3)
-    key = base64.b64encode(os.urandom(16)).decode("ascii")
-    request = (
-        f"GET {path} HTTP/1.1\r\n"
-        f"Host: {host}:{port}\r\n"
-        f"Origin: http://{host}:{port}\r\n"
-        "Upgrade: websocket\r\n"
-        "Connection: Upgrade\r\n"
-        f"Sec-WebSocket-Key: {key}\r\n"
-        "Sec-WebSocket-Version: 13\r\n\r\n"
-    )
-    sock.sendall(request.encode("ascii"))
-    response = b""
-    sock.settimeout(3)
-    while b"\r\n\r\n" not in response:
-        chunk = sock.recv(4096)
-        if not chunk:
-            break
-        response += chunk
-finally:
-    try:
-        sock.close()
-    except Exception:
-        pass
-
-status = response.split(b"\r\n", 1)[0]
-if b"101" not in status:
-    sys.exit(1)
 PY
 }
 
@@ -266,14 +221,14 @@ fi
 if transport_health_json="$(fetch_transport_health_json)"; then
   pass "dashboard transport-health contains transport sections"
 else
-  fail "dashboard transport-health" "missing one of streamable_http/websocket/http2"
+  fail "dashboard transport-health" "missing one of streamable_http/http2"
 fi
 
 transport_status_json='{}'
 if session_id="$(mcp_initialize_session 2>/dev/null)"; then
   transport_status_response="$(mcp_call_tool "$session_id" "masc_transport_status" '{}' 21 2>/dev/null || true)"
   transport_status_text="$(printf '%s' "$transport_status_response" | mcp_response_text || true)"
-  if jq -e '.http and .websocket and .enabled_protocols' \
+  if jq -e '.http and .enabled_protocols' \
     <<<"$transport_status_text" >/dev/null 2>&1; then
     transport_status_json="$transport_status_text"
     pass "masc_transport_status returns transport read model"
@@ -312,27 +267,6 @@ tool_sse="$(jq -r 'if (.http.sse_url // "") != "" then "true" else "missing" end
   <<<"$transport_status_json" 2>/dev/null || printf 'missing\n')"
 compare_truth "observer-sse" "$dashboard_sse" "$tool_sse" "$actual_sse" \
   "path=/mcp?sse_kind=observer"
-
-# WebSocket is a same-origin upgrade on the HTTP listener, so the probe
-# targets the discovered ws_url rather than a dedicated port.
-ws_discovery="$(curl -fsS --max-time 5 "${MASC_HTTP_BASE_URL}/ws" 2>/dev/null || printf '{}')"
-ws_url="$(jq -r '.ws_url // empty' <<<"$ws_discovery" 2>/dev/null || true)"
-ws_probe_host="$(sed -E 's#^wss?://##; s#[:/].*$##' <<<"$ws_url")"
-ws_probe_port="$(sed -E 's#^wss?://[^:/]+:?##; s#/.*$##' <<<"$ws_url")"
-ws_probe_path="/$(sed -E 's#^wss?://[^/]*/?##' <<<"$ws_url")"
-if [[ -n "$ws_url" ]] \
-  && probe_ws_handshake "${ws_probe_host:-127.0.0.1}" "${ws_probe_port:-8935}" "$ws_probe_path"; then
-  actual_ws="true"
-else
-  actual_ws="false"
-fi
-if refreshed_transport_health_json="$(fetch_transport_health_json)"; then
-  transport_health_json="$refreshed_transport_health_json"
-fi
-dashboard_ws="$(json_bool "$transport_health_json" '.websocket.listening')"
-tool_ws="$(json_bool "$transport_status_json" '.websocket.listening')"
-compare_truth "websocket" "$dashboard_ws" "$tool_ws" "$actual_ws" \
-  "url=${ws_url:-missing}"
 
 dashboard_h2="$(json_bool "$transport_health_json" '.http2.multiplex_ready')"
 tool_h2="$(

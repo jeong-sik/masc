@@ -88,18 +88,20 @@ let string_field ~section ~field annot =
   Atd.Annot.get_opt_field ~parse:Option.some ~sections:[ section ] ~field annot
 
 (* Wire names go into Swift and Kotlin string literals as they are, so they
-   must need no escape there. *)
+   must need no escape there. [.] is allowed for the [masc.] prefix of
+   CUSTOM names (RFC-agui-1-0-conformance D2); it needs no escape in either
+   language and never reaches an identifier, which comes from the ATD name. *)
 let plain_name name =
   name <> ""
   && String.for_all
        (function
-         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
+         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '.' -> true
          | _ -> false)
        name
 
 let json_name loc name annot =
   let json = Option.value (string_field ~section:"json" ~field:"name" annot) ~default:name in
-  if plain_name json then Ok json else fail loc "wire name %S must be ASCII letters, digits and _" json
+  if plain_name json then Ok json else fail loc "wire name %S must be ASCII letters, digits, _ and ." json
 
 let openness annot =
   if Atd.Annot.get_flag ~sections:[ "native" ] ~field:"open" annot then Open else Closed

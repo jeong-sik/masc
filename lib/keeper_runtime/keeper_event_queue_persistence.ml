@@ -1459,10 +1459,8 @@ type enqueue_stimulus_result =
   | Enqueued
   | Already_present
 
-let state_accounts_for_stimulus state stimulus =
-  let same candidate =
-    Keeper_event_queue.stimulus_identity_equal candidate stimulus
-  in
+let state_accounts_for_stimulus ~matches state stimulus =
+  let same candidate = matches candidate stimulus in
   List.exists same (Keeper_event_queue.to_list (State.pending state))
   || List.exists
        (fun (entry : outbox_entry) -> List.exists same entry.stimuli)
@@ -1476,7 +1474,12 @@ let enqueue_stimulus_if_absent_result
       stimulus
   =
   commit_transform ~base_path ~keeper_name ~after_commit (fun state ->
-    if state_accounts_for_stimulus state stimulus then
+    if
+      state_accounts_for_stimulus
+        ~matches:Keeper_event_queue.admission_identity_equal
+        state
+        stimulus
+    then
       Ok (state, Already_present)
     else
       let pending = Keeper_event_queue.enqueue (State.pending state) stimulus in
@@ -1494,7 +1497,12 @@ let enqueue_once_transform ~already_delivered stimulus state =
   if List.exists conflicts sources then
     Error (Printf.sprintf "conflicting durable stimulus already exists for post_id=%s"
              stimulus.post_id)
-  else if state_accounts_for_stimulus state stimulus then
+  else if
+    state_accounts_for_stimulus
+      ~matches:Keeper_event_queue.stimulus_identity_equal
+      state
+      stimulus
+  then
     Ok (state, Already_present)
   else match already_delivered () with
     | Error _ as error -> error

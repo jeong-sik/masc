@@ -549,7 +549,8 @@ let test_update_after_concurrent_recurrence_change ~with_watch ~due_fields () =
    otherwise replace the second edit's row under a receipt key that a waiting
    turn may already hold. The admission callback commits the second edit after
    the first has read the row and before it writes. The refusal carries no typed
-   kind, so the test reads the stored row: it must still be the second edit's. *)
+   kind; its message names both instances, and the stored row must still be the
+   second edit's. *)
 let test_receipt_update_after_a_concurrent_edit ~with_watch () =
   with_config
   @@ fun config ->
@@ -586,7 +587,9 @@ let test_receipt_update_after_a_concurrent_edit ~with_watch () =
     | None -> fail "the concurrent update did not run" in
   check bool "another instance was committed" false
     (String.equal original.schedule_instance_id replacement.schedule_instance_id);
-  check_refused "the update built from the replaced instance" ~mentioning:[] result;
+  check_refused "the update built from the replaced instance"
+    ~mentioning:[ original.schedule_instance_id; replacement.schedule_instance_id ]
+    result;
   let final = stored_exn config "watched" in
   check string "the concurrent instance survives" replacement.schedule_instance_id
     final.schedule_instance_id;

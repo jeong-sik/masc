@@ -2104,7 +2104,7 @@ status: reference
   - **이름 경계**: `transport`는 이 문서에서 여러 축으로 쓰인다. 이 항목은 연결된 브라우저와
     통신하는 수단(`Browser_lane.live_transport`, `Ego_task_space`)만 가리킨다.
     서버·MCP 계층의 전송 통로는 `lib/transport.ml`과 `09-server-transport.md`의
-    HTTP·WebSocket이 다루는 별개 축이고, 악기 재생을 앞으로 진행시키는 운반은
+    HTTP가 다루는 별개 축이고, 악기 재생을 앞으로 진행시키는 운반은
     `tools/alphatex/ARRANGEMENT.md`의 "WAV arrangement transport"·"Expressive MIDI
     arrangement transport" 절이 다루는 재생 축이다. `Sandbox Target`의 `Transport_failed`는
     명령 실행 결과에서 원격 런타임 전송 장애만 가리키는 코드다. 문장에서 축이 정해지지

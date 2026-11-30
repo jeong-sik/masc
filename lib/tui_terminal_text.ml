@@ -265,6 +265,71 @@ let escape_invisible text =
     Buffer.contents output
 ;;
 
+(* [#47373 follow-up]: the spellings this boundary itself emits -- [\xNN],
+   [\uXXXX], [\UXXXXXXXX] -- are exactly the spellings literal text may
+   carry. A backslash that introduces one of them is drawn as [\\] so the
+   two sources stay distinguishable; a backslash that introduces no such
+   spelling is copied as it came ([C:\temp] does not double). The decision
+   runs on the input text, before the walks below: those walks emit the same
+   spellings themselves, and a pass that doubled backslashes after them
+   would double its own notation (the [a\u200Bb] regression of #55886). *)
+let notation_length_after_backslash text index =
+  let length = String.length text in
+  let is_hex byte =
+    (byte >= 0x30 && byte <= 0x39)
+    || (byte >= 0x41 && byte <= 0x46)
+    || (byte >= 0x61 && byte <= 0x66)
+  in
+  let hex_run from count =
+    let rec all position =
+      position >= from + count
+      || (is_hex (Char.code text.[position]) && all (position + 1))
+    in
+    from + count <= length && all from
+  in
+  if index >= length then 0
+  else
+    match text.[index] with
+    | 'x' when hex_run (index + 1) 2 -> 3
+    | 'u' when hex_run (index + 1) 4 -> 5
+    | 'U' when hex_run (index + 1) 8 -> 9
+    | _ -> 0
+
+let has_escape_lookalike text =
+  let length = String.length text in
+  let rec loop index =
+    if index >= length then false
+    else if
+      Char.code text.[index] = 0x5C
+      && notation_length_after_backslash text (index + 1) > 0
+    then true
+    else loop (index + 1)
+  in
+  loop 0
+
+let emit_input_lookalike_escapes ~copy ~replace text =
+  let length = String.length text in
+  let rec append index =
+    if index < length then (
+      let byte = Char.code text.[index] in
+      if byte = 0x5C && index + 1 < length && Char.code text.[index + 1] = 0x5C
+      then (
+        (* An already-escaped pair is copied whole, so re-sanitizing an
+           escaped text stays there instead of growing by one backslash per
+           pass; the text settles by its second re-pass. *)
+        copy index 2;
+        append (index + 2))
+      else if byte = 0x5C && notation_length_after_backslash text (index + 1) > 0
+      then (
+        replace "\\\\";
+        append (index + 1))
+      else (
+        copy index 1;
+        append (index + 1)))
+  in
+  append 0
+;;
+
 let escaped_byte_table =
   Array.init 256 (fun i -> Printf.sprintf "\\x%02X" i)
 ;;
@@ -273,11 +338,9 @@ let escaped_c1_codepoint_table =
   Array.init 256 (fun i -> Printf.sprintf "\\u00%02X" i)
 ;;
 
-(* Printable ASCII (0x20..0x7E) is the one input both passes below copy
-   byte for byte: no control to escape, no multi-byte sequence to check and,
-   through [escape_invisible], no scalar a terminal draws as nothing. It is
-   returned as it came; DEL and every other control still take the escape
-   table. *)
+(* Below, only controls take the escape table; printable ASCII bytes,
+   including a backslash whose doubling the input pass has already decided,
+   are copied byte for byte. *)
 let emit_terminal_controls ~copy ~replace text =
   let byte_at index = Char.code text.[index] in
   let is_continuation byte = byte >= 0x80 && byte <= 0xBF in
@@ -333,13 +396,6 @@ let emit_terminal_controls ~copy ~replace text =
       then (
         replace escaped_byte_table.(byte);
         append (index + 1))
-      else if byte = 0x5C
-      then (
-        (* #47373: a literal backslash must not collapse with the control-byte
-           escape it introduces (real 0x1B -> "\x1B" vs literal text "\x1B").
-           Escape backslashes as "\\" so the two stay distinguishable. *)
-        replace "\\\\";
-        append (index + 1))
       else if byte < 0x80
       then (
         copy index 1;
@@ -365,13 +421,21 @@ let emit_terminal_controls ~copy ~replace text =
 ;;
 
 let sanitize_terminal_text text =
-  if is_ascii_printable text then text
-  else if is_all_plain_text text then text
+  if (is_ascii_printable text || is_all_plain_text text)
+     && not (has_escape_lookalike text)
+  then text
   else
     (* Invisible-character decisions must see the original neighbours. A
        control escape such as [\x09] ends in an emoji-capable digit; running
-       this walk after control escaping can make an unrelated VS16 disappear. *)
-    let visible = escape_invisible text in
+       this walk after control escaping can make an unrelated VS16 disappear.
+       The lookalike pass runs first for the same reason: it inserts a
+       backslash only between plain bytes, so the scalar neighbours the
+       invisible walk reads are the input's own. *)
+    let lookalikes = Buffer.create (String.length text + 16) in
+    emit_input_lookalike_escapes text
+      ~copy:(Buffer.add_substring lookalikes text)
+      ~replace:(Buffer.add_string lookalikes);
+    let visible = escape_invisible (Buffer.contents lookalikes) in
     let output = Buffer.create (String.length visible) in
     emit_terminal_controls visible
       ~copy:(Buffer.add_substring output visible)

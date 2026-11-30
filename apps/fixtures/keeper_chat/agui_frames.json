@@ -55,7 +55,7 @@
   {
     "case": "text_message_start",
     "frame": {
-      "messageId": "m-1",
+      "messageId": "keeper-message-keeper-operation-run-op-1-17-7",
       "metadata": {
         "masc": {
           "runId": "keeper-operation-run-op-1",
@@ -71,11 +71,11 @@
     "case": "text_message_content, response observed",
     "frame": {
       "delta": "Hello",
-      "messageId": "m-1",
+      "messageId": "keeper-message-keeper-operation-run-op-1-17-7",
       "metadata": {
         "masc": {
           "runId": "keeper-operation-run-op-1",
-          "textResponse": { "content_generation": 2, "stream_scope": 7 },
+          "textResponse": { "content_generation": 17, "stream_scope": 7 },
           "threadId": "keeper:imp"
         }
       },
@@ -87,7 +87,7 @@
     "case": "text_message_content, scope only",
     "frame": {
       "delta": "Hello",
-      "messageId": "m-1",
+      "messageId": "keeper-message-keeper-operation-run-op-1-17-7",
       "metadata": {
         "masc": {
           "runId": "keeper-operation-run-op-1",
@@ -100,10 +100,16 @@
     }
   },
   {
-    "case": "text_message_content, no run, message_id or scope",
+    "case": "text_message_content, server text",
     "frame": {
       "delta": "",
-      "metadata": { "masc": { "threadId": "keeper:imp" } },
+      "messageId": "keeper-message-keeper-operation-run-op-1-17-server",
+      "metadata": {
+        "masc": {
+          "runId": "keeper-operation-run-op-1",
+          "threadId": "keeper:imp"
+        }
+      },
       "timestamp": 1795821563250,
       "type": "TEXT_MESSAGE_CONTENT"
     }
@@ -111,7 +117,7 @@
   {
     "case": "text_message_end",
     "frame": {
-      "messageId": "m-1",
+      "messageId": "keeper-message-keeper-operation-run-op-1-17-7",
       "metadata": {
         "masc": {
           "runId": "keeper-operation-run-op-1",
@@ -123,16 +129,100 @@
     }
   },
   {
-    "case": "text_message_end without message_id",
+    "case": "reasoning_start",
     "frame": {
+      "messageId": "keeper-reasoning-keeper-operation-run-op-1-17-7-0",
       "metadata": {
         "masc": {
+          "reasoningResponse": {
+            "content_generation": 17,
+            "stream_scope": 7
+          },
           "runId": "keeper-operation-run-op-1",
+          "thinkingBlockIndex": 0,
           "threadId": "keeper:imp"
         }
       },
       "timestamp": 1795821563250,
-      "type": "TEXT_MESSAGE_END"
+      "type": "REASONING_START"
+    }
+  },
+  {
+    "case": "reasoning_message_start",
+    "frame": {
+      "messageId": "keeper-reasoning-keeper-operation-run-op-1-17-7-0",
+      "metadata": {
+        "masc": {
+          "reasoningResponse": {
+            "content_generation": 17,
+            "stream_scope": 7
+          },
+          "runId": "keeper-operation-run-op-1",
+          "thinkingBlockIndex": 0,
+          "threadId": "keeper:imp"
+        }
+      },
+      "role": "reasoning",
+      "timestamp": 1795821563250,
+      "type": "REASONING_MESSAGE_START"
+    }
+  },
+  {
+    "case": "reasoning_message_content",
+    "frame": {
+      "delta": "Weighing it",
+      "messageId": "keeper-reasoning-keeper-operation-run-op-1-17-7-0",
+      "metadata": {
+        "masc": {
+          "reasoningResponse": {
+            "content_generation": 17,
+            "stream_scope": 7
+          },
+          "runId": "keeper-operation-run-op-1",
+          "thinkingBlockIndex": 0,
+          "threadId": "keeper:imp"
+        }
+      },
+      "timestamp": 1795821563250,
+      "type": "REASONING_MESSAGE_CONTENT"
+    }
+  },
+  {
+    "case": "reasoning_message_end",
+    "frame": {
+      "messageId": "keeper-reasoning-keeper-operation-run-op-1-17-7-0",
+      "metadata": {
+        "masc": {
+          "reasoningResponse": {
+            "content_generation": 17,
+            "stream_scope": 7
+          },
+          "runId": "keeper-operation-run-op-1",
+          "thinkingBlockIndex": 0,
+          "threadId": "keeper:imp"
+        }
+      },
+      "timestamp": 1795821563250,
+      "type": "REASONING_MESSAGE_END"
+    }
+  },
+  {
+    "case": "reasoning_end",
+    "frame": {
+      "messageId": "keeper-reasoning-keeper-operation-run-op-1-17-7-0",
+      "metadata": {
+        "masc": {
+          "reasoningResponse": {
+            "content_generation": 17,
+            "stream_scope": 7
+          },
+          "runId": "keeper-operation-run-op-1",
+          "thinkingBlockIndex": 0,
+          "threadId": "keeper:imp"
+        }
+      },
+      "timestamp": 1795821563250,
+      "type": "REASONING_END"
     }
   },
   {

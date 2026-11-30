@@ -56,7 +56,9 @@ let tool_frame_ids event =
     tool_call_id, masc.provider_tool_call_id
   | Wire_t.Run_started _ | Wire_t.Run_finished _ | Wire_t.Run_error _
   | Wire_t.Text_message_start _ | Wire_t.Text_message_content _
-  | Wire_t.Text_message_end _ | Wire_t.Custom _ ->
+  | Wire_t.Text_message_end _ | Wire_t.Reasoning_start _
+  | Wire_t.Reasoning_message_start _ | Wire_t.Reasoning_message_content _
+  | Wire_t.Reasoning_message_end _ | Wire_t.Reasoning_end _ | Wire_t.Custom _ ->
     Alcotest.fail "not a TOOL_CALL frame"
 
 (* The server names a tool call by its run, turn and occurrence

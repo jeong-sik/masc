@@ -23,6 +23,17 @@ let call : Ag_ui.tool_call =
 let bare_call : Ag_ui.tool_call =
   { call with occurrence = bare_occurrence; provider_tool_call_id = None }
 
+let response : Ag_ui.response_identity = { response_generation = turn; response_scope = 7 }
+
+let message_id =
+  Ag_ui.text_message_id { message_run_id = run; message_turn = turn; author = Provider_scope 7 }
+
+let server_message_id =
+  Ag_ui.text_message_id { message_run_id = run; message_turn = turn; author = Server_written }
+
+let thinking : Ag_ui.reasoning =
+  { reasoning_run_id = run; reasoning_turn = turn; response; block_index = 0 }
+
 (* Every option combination the server's call sites pass to each
    constructor. The PR body lists the call sites. *)
 let cases : (string * Ag_ui.event) list =
@@ -40,21 +51,25 @@ let cases : (string * Ag_ui.event) list =
       run_error ~timestamp ~message:"stream cut" ~code:"event_error" () )
   ; ( "run_error without code", run_error ~timestamp ~message:"provider refused" () )
   ; ( "text_message_start",
-      text_message_start ~timestamp ~thread_id:thread ~run_id:run ~message_id:"m-1"
+      text_message_start ~timestamp ~thread_id:thread ~run_id:run ~message_id
         ~role:Assistant () )
   ; ( "text_message_content, response observed",
-      text_message_content ~timestamp ~thread_id:thread ~run_id:run ~message_id:"m-1"
-        ~text_response:(Observed_response { response_generation = 2; response_scope = 7 })
-        ~delta:"Hello" () )
+      text_message_content ~timestamp ~thread_id:thread ~run_id:run ~message_id
+        ~text_response:(Observed_response response) ~delta:"Hello" () )
   ; ( "text_message_content, scope only",
-      text_message_content ~timestamp ~thread_id:thread ~run_id:run ~message_id:"m-1"
+      text_message_content ~timestamp ~thread_id:thread ~run_id:run ~message_id
         ~text_response:(Unobserved_scope (Some 7)) ~delta:"Hello" () )
-  ; ( "text_message_content, no run, message_id or scope",
-      text_message_content ~timestamp ~thread_id:thread ~delta:"" () )
+  ; ( "text_message_content, server text",
+      text_message_content ~timestamp ~thread_id:thread ~run_id:run
+        ~message_id:server_message_id ~delta:"" () )
   ; ( "text_message_end",
-      text_message_end ~timestamp ~thread_id:thread ~run_id:run ~message_id:"m-1" () )
-  ; ( "text_message_end without message_id",
-      text_message_end ~timestamp ~thread_id:thread ~run_id:run () )
+      text_message_end ~timestamp ~thread_id:thread ~run_id:run ~message_id () )
+  ; ( "reasoning_start", reasoning_start ~timestamp ~thread_id:thread thinking )
+  ; ( "reasoning_message_start", reasoning_message_start ~timestamp ~thread_id:thread thinking )
+  ; ( "reasoning_message_content",
+      reasoning_message_content ~timestamp ~thread_id:thread ~delta:"Weighing it" thinking )
+  ; ( "reasoning_message_end", reasoning_message_end ~timestamp ~thread_id:thread thinking )
+  ; ( "reasoning_end", reasoning_end ~timestamp ~thread_id:thread thinking )
   ; ( "tool_call_start",
       tool_call_start ~timestamp ~thread_id:thread ~tool_call_name:"shell" call )
   ; ( "tool_call_start without provider ids",

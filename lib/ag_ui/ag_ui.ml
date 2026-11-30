@@ -146,6 +146,9 @@ let event_to_json (e : event) : Yojson.Safe.t =
 let event_to_sse ?id (e : event) : string =
   Sse_wire.format_event ?id (Wire_json.string_of_frame e)
 
+let chat_event_to_sse ?position (e : event) : string =
+  Sse_wire.format_chat_frame ?position (Wire_json.string_of_frame e)
+
 (** Default thread ID for the single-namespace AG-UI bridge. *)
 let default_thread_id = "default"
 

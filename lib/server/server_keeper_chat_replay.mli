@@ -1,21 +1,39 @@
 (** Replay a journaled keeper chat turn through the AG-UI
     projection for a reconnecting SSE client. *)
 
+(** Where a reconnecting chat stream resumes: the whole turn, or the event at
+    a journal seq with that event included. The client holds the position of
+    the last frame it read ({!Chat_frame_position}) and sends its seq. One
+    event can produce several frames, so a client cut off inside an event
+    holds only some of them; the replay sends that event's frames again and
+    the client drops the ones at or before its position. A journal page read
+    keeps its exclusive cursor ({!Keeper_chat_event_log.replay_position}). *)
+type resume =
+  | Whole_turn
+  | From_seq of int  (** A seq [>= 0]. *)
+
+val resume_of_wire : int option -> resume option
+(** The chat stream body's [since_seq]: absent is [Whole_turn], [n >= 0] is
+    [From_seq n], a negative integer is [None]. *)
+
+val resume_to_string : resume -> string
+(** For log lines: ["whole_turn"], or the seq. *)
+
 val replay :
   ?base_path:string ->
   redact_text:(string -> string) ->
-  since_seq:Keeper_chat_event_log.replay_position ->
+  resume:resume ->
   Keeper_chat_event_log.journaled_event list ->
-  (int * Ag_ui.event) list
-(** [replay ~since_seq entries] folds every entry from
-    {!Server_keeper_chat_agui_projection.initial} and returns the projected
-    events of the entries past [since_seq] ({!Keeper_chat_event_log.seq_is_after}:
-    every entry for [Whole_turn], those with [seq > held] for [After_seq held]),
-    each paired with that seq. The fold always starts at the beginning
+  (Chat_frame_position.t * Ag_ui.event) list
+(** [replay ~resume entries] folds every entry from
+    {!Server_keeper_chat_agui_projection.initial} and returns the frames of
+    the entries from [resume] on: every entry for [Whole_turn], those with
+    [seq >= n] for [From_seq n]. Each frame carries the position the
+    projection gave it. The fold always starts at the beginning
     because projection state is cumulative: a text delta after the cut
     carries the message and run identity established before it. Entries
-    that project to [None] (connector-only blocks) leave gaps in the returned
-    seqs, so [since_seq] is a journal position, not a frame count. Each
+    with no frame (connector-only blocks) leave gaps in the returned
+    seqs, so a seq is a journal position, not a frame count. Each
     entry's own [ts] feeds the projection; the bus stamped that ts once and
     the live adapter projected with the same value
     ({!Keeper_chat_events.published}), so the output is byte-identical to the

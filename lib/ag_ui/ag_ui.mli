@@ -140,7 +140,12 @@ val event_to_json : event -> Yojson.Safe.t
 (** The frame's JSON, as the generated writer writes it. *)
 
 val event_to_sse : ?id:int -> event -> string
-(** Format an event as a single SSE [data:] line followed by [\n\n]. *)
+(** Format an event as a single SSE [data:] line followed by [\n\n]. The
+    [/ag-ui/events] stream's [id] is its delivery id. *)
+
+val chat_event_to_sse : ?position:Chat_frame_position.t -> event -> string
+(** {!event_to_sse} for a Keeper chat stream frame: the [id] field carries
+    the frame's position ({!Sse_wire.format_chat_frame}). *)
 
 (** {1 MASC → AG-UI Mapping} *)
 

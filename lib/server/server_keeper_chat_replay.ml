@@ -1,10 +1,30 @@
 module Projection = Server_keeper_chat_agui_projection
 
-let replay ?base_path ~redact_text ~since_seq entries =
-  let _, rev_events =
+type resume =
+  | Whole_turn
+  | From_seq of int
+
+let resume_of_wire = function
+  | None -> Some Whole_turn
+  | Some seq -> if seq >= 0 then Some (From_seq seq) else None
+;;
+
+let resume_to_string = function
+  | Whole_turn -> "whole_turn"
+  | From_seq seq -> string_of_int seq
+;;
+
+let includes resume seq =
+  match resume with
+  | Whole_turn -> true
+  | From_seq from -> seq >= from
+;;
+
+let replay ?base_path ~redact_text ~resume entries =
+  let _, rev_frames =
     List.fold_left
       (fun (projection, acc) (entry : Keeper_chat_event_log.journaled_event) ->
-         let projection, projected =
+         let projection, frames =
            Projection.project
              ?base_path
              ~seq:entry.seq
@@ -13,15 +33,10 @@ let replay ?base_path ~redact_text ~since_seq entries =
              projection
              entry.event
          in
-         let acc =
-           match projected with
-           | Some event when Keeper_chat_event_log.seq_is_after since_seq entry.seq ->
-             (entry.seq, event) :: acc
-           | Some _ | None -> acc
-         in
+         let acc = if includes resume entry.seq then List.rev_append frames acc else acc in
          projection, acc)
       (Projection.initial, [])
       entries
   in
-  List.rev rev_events
+  List.rev rev_frames
 ;;

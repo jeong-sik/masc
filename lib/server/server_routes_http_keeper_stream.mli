@@ -102,13 +102,14 @@ type keeper_chat_stream_request = {
           parser always yields [None]. *)
   attachments : Keeper_chat_store.attachment list;
   direct_message : Keeper_invocation_contract.direct_message;
-  since_seq : Keeper_chat_event_log.replay_position;
+  since_seq : Server_keeper_chat_replay.resume;
       (** Where a re-POST of the same [request_id] asks the replay to start:
-          after the last journal seq the client received, or the whole turn
-          — which is also what an absent field, a first submit, says. When
-          the owner already holds the operation the handler replays the
-          journaled suffix before the live sink attaches.
-          Decoded by {!Keeper_chat_event_log.replay_position_of_wire}: absent
+          at the journal seq of the last frame the client received, that
+          event included, or the whole turn — which is also what an absent
+          field, a first submit, says. When the owner already holds the
+          operation the handler replays the journal from there before the
+          live sink attaches.
+          Decoded by {!Server_keeper_chat_replay.resume_of_wire}: absent
           or an integer [>= 0]; anything else fails the parse. *)
 }
 (** Parsed payload of a keeper chat-stream HTTP request.
@@ -312,8 +313,9 @@ module For_testing : sig
     media_store:Agent_core.History.media_store ->
     string -> (keeper_chat_stream_request, string) result
 
-  (** Reconnect dedup: [false] only for a seq the replay already wrote. *)
-  val live_event_is_new : replayed:(int, unit) Hashtbl.t -> int option -> bool
+  (** Reconnect dedup: [false] only for a position the replay already wrote. *)
+  val live_event_is_new :
+    replayed:(Chat_frame_position.t, unit) Hashtbl.t -> Chat_frame_position.t option -> bool
 
   (** The frames a reconnect replays for [since_seq], or [] when the journal
       is missing, unreadable, corrupt, or holds an event the projection
@@ -322,17 +324,18 @@ module For_testing : sig
     base_path:string ->
     keeper_name:string ->
     operation_id:string ->
-    since_seq:Keeper_chat_event_log.replay_position ->
-    (int * Ag_ui.event) list
+    resume:Server_keeper_chat_replay.resume ->
+    (Chat_frame_position.t * Ag_ui.event) list
   val operation_terminal_after_replay :
     base_path:string -> keeper_name:string -> operation:Keeper_chat_operation.t ->
-    replayed:(int, unit) Hashtbl.t -> Ag_ui.event option
+    replayed:(Chat_frame_position.t, unit) Hashtbl.t -> Ag_ui.event option
   (** Cursor-independent accepted operation failure, absent when this replay already
       delivered the terminal for that exact durable settlement. *)
 
   (** What a Keeper chat stream's sending fiber takes from its queue. *)
   type chat_stream_item =
-    | Live of int option * Ag_ui.event  (** From the live sink, with its seq. *)
+    | Live of Chat_frame_position.t option * Ag_ui.event
+        (** From the live sink, with its position. *)
     | Missed_terminal of Ag_ui.event
         (** The terminal the operation record holds and the wire never carried. *)
     | Settled
@@ -340,8 +343,8 @@ module For_testing : sig
             the replay wrote its terminal. *)
 
   val keeper_chat_step :
-    replayed:(int, unit) Hashtbl.t -> chat_stream_item -> Server_sse_pump.step
-  (** The frame the stream writes for an item: nothing for a seq the replay
+    replayed:(Chat_frame_position.t, unit) Hashtbl.t -> chat_stream_item -> Server_sse_pump.step
+  (** The frame the stream writes for an item: nothing for a position the replay
       already wrote, the last frame for a terminal, and the end for
       [Settled]. *)
 
@@ -357,8 +360,8 @@ module For_testing : sig
     closed:(unit -> unit) ->
     queue:chat_stream_item Server_sse_pump.Queue.t ->
     acceptance_frame:string ->
-    replay:(unit -> (int * Ag_ui.event) list) ->
-    missed_terminal:(replayed:(int, unit) Hashtbl.t -> Ag_ui.event option) ->
+    replay:(unit -> (Chat_frame_position.t * Ag_ui.event) list) ->
+    missed_terminal:(replayed:(Chat_frame_position.t, unit) Hashtbl.t -> Ag_ui.event option) ->
     settled:bool ->
     Server_sse_pump.ending option
   (** The handler after an accepted submit: writes the acceptance and the
@@ -473,7 +476,7 @@ module For_testing : sig
     base_path:string ->
     keeper_name:string ->
     operation_id:string ->
-    (seq:int option -> Ag_ui.event -> unit) ->
+    (position:Chat_frame_position.t option -> Ag_ui.event -> unit) ->
     unit ->
     unit
 

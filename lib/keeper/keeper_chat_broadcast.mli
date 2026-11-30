@@ -34,15 +34,18 @@ val chat_appended :
 val operation_event_to_json :
   keeper_name:string ->
   operation_id:string ->
-  seq:int option ->
+  position:Chat_frame_position.t option ->
   event:Ag_ui.event ->
   Yojson.Safe.t
+(** A [keeper_chat_operation_event] frame. A frame with a position carries
+    it as [seq] and [frame_index] ({!Chat_frame_position.to_observer_fields});
+    a frame without one carries neither. *)
 
 (** Publish to the observers, including external transports and reconnect
     replay. *)
 val operation_event :
   keeper_name:string ->
   operation_id:string ->
-  seq:int option ->
+  position:Chat_frame_position.t option ->
   event:Ag_ui.event ->
   unit

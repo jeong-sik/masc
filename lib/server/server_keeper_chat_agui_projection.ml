@@ -157,7 +157,8 @@ let attachment_event_json
   in
   `Assoc (base_fields @ extra)
 
-let project ?base_path ~seq ~timestamp ~redact_text state event =
+(* The frame one journal event projects to, when it has one. *)
+let project_event ?base_path ~seq ~timestamp ~redact_text state event =
   let open Keeper_chat_events in
   match public_content ~redact_text event with
   | Run_started { run_id; thread_id } ->
@@ -435,3 +436,10 @@ let project ?base_path ~seq ~timestamp ~redact_text state event =
       ( state
       , Some
           (Ag_ui.run_finished ~timestamp ~thread_id:state.thread_id ~run_id ()) )
+
+let project ?base_path ~seq ~timestamp ~redact_text state event =
+  let state, frame = project_event ?base_path ~seq ~timestamp ~redact_text state event in
+  ( state
+  , List.mapi
+      (fun index event -> { Chat_frame_position.seq; index }, event)
+      (Option.to_list frame) )

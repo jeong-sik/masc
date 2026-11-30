@@ -29,6 +29,9 @@
       the trace of the write that made it, and is not read back without one.
     - [Retract], fact held: it leaves as {!Librarian_effects.Retracted}.
     - [Retract], fact not held: {!Already_absent}.
+    - [Retract] of a personal fact: an {!Librarian_effects.Operator} retracts
+      it by its exact id. A {!Librarian_effects.Keeper} does not reach it and
+      gets {!Already_absent}.
 
     {b Support.} After the write, a derived fact whose premises are gone
     leaves as {!Librarian_effects.Support_lost} in the same commit. The claim

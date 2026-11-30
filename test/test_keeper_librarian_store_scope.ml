@@ -188,6 +188,98 @@ let test_operator_retractions_go_through_the_writer () =
   check int "and nothing of the request was answered" 0 (List.length unregistered.answered)
 ;;
 
+let personal_scope_and_observation () =
+  let account =
+    Option.get (Masc.Connector_account_ref.discord_user "900000000000000001")
+  in
+  let scope_json =
+    `Assoc
+      [ "account", Masc.Connector_account_ref.to_json account
+      ; ( "destination"
+        , `Assoc
+            [ "channel_id", `String "900000000000000002"
+            ; "guild_id", `String "900000000000000003"
+            ; "kind", `String "discord"
+            ] )
+      ]
+  in
+  let scope =
+    match Masc.Connector_memory_scope.of_json scope_json with
+    | Ok scope -> scope
+    | Error detail -> fail detail
+  in
+  match
+    Masc.Keeper_memory_os_types.personal_observation ~scope
+      ~message_ids:[ "900000000000000004" ]
+  with
+  | Some observation -> scope, observation
+  | None -> fail "invalid personal observation fixture"
+;;
+
+(* A personal fact is retracted by the operator's route, through the same
+   writer and commit log as an ordinary one. The Keeper's own write does not
+   reach it. *)
+let test_operator_retracts_a_personal_fact () =
+  with_workspace @@ fun a ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.ensure_memory_writer ~sw ~config:a keeper_name;
+  let module Current = Masc.Keeper_memory_os_current in
+  let module Types = Masc.Keeper_memory_os_types in
+  let scope, observation = personal_scope_and_observation () in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:a.base_path in
+  let held () =
+    match Current.read_personal_facts ~keepers_dir ~keeper_id:keeper_name ~scope with
+    | Ok facts -> facts
+    | Error detail -> fail detail
+  in
+  let write ~by ~trace write =
+    Writers.write (writers a) keeper_name ~by ~trace write
+  in
+  (match
+     write ~by:Masc.Librarian_effects.Keeper ~trace:"turn-1"
+       (Remember
+          { claim = owner
+          ; category = Types.Preference
+          ; basis = Types.Observed (Types.Personal observation)
+          })
+   with
+   | Written (_ : Masc.Librarian_log.commit) -> ()
+   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Unavailable _ ->
+     fail "the personal fixture was not written");
+  let personal_id =
+    match held () with
+    | [ fact ] -> Types.memory_id fact
+    | [] | _ :: _ :: _ -> fail "one personal fact is held"
+  in
+  (match
+     write ~by:Masc.Librarian_effects.Keeper ~trace:"turn-2"
+       (Retract { id = personal_id; reason = "wrong" })
+   with
+   | Already_absent -> ()
+   | Written _ | Already_held | Already_done | Refused _ | Not_a_snapshot _ | Unavailable _ ->
+     fail "the Keeper's retraction reached a personal fact");
+  check int "the Keeper removed nothing" 1 (List.length (held ()));
+  let outcome =
+    Cleanup.retract_through_writer ~base_path:a.base_path ~keeper:keeper_name ~actor:"operator-1"
+      (request [ personal_id ])
+  in
+  check string "every retraction was answered" "not stopped" (stopped_text outcome);
+  check (list string) "the personal fact left"
+    [ personal_id ^ ": retracted, removed " ^ owner ]
+    (List.map retraction_text outcome.answered);
+  check int "recall has nothing for the scope" 0 (List.length (held ()));
+  match List.rev (commits a) with
+  | last :: _ ->
+    (match last.effects.removed with
+     | [ (_, Retracted { by = Operator by; reason }) ] ->
+       check (list string) "the commit names the operator and the reason"
+         [ "operator-1"; "wrong" ] [ by; reason ]
+     | _ -> fail "the commit line removed something else");
+    check int "the unscoped projection of the line has no removed fact" 0
+      (List.length (Masc.Librarian_effects.ordinary_projection last.effects).removed)
+  | [] -> fail "nothing was committed"
+;;
+
 let test_operator_retractions_without_writers () =
   with_workspace @@ fun a ->
   let outcome =
@@ -526,6 +618,8 @@ let () =
             test_purge_removes_memory_events
         ; test_case "operator retractions go through the Memory writer" `Quick
             test_operator_retractions_go_through_the_writer
+        ; test_case "an operator retracts a personal fact" `Quick
+            test_operator_retracts_a_personal_fact
         ; test_case "operator retractions in a process without writers" `Quick
             test_operator_retractions_without_writers
         ; test_case "purge ends the Memory writer first" `Quick

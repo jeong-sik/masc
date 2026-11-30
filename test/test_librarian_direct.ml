@@ -251,6 +251,53 @@ let test_retract_takes_what_rested_on_it () =
     (removed effects)
 ;;
 
+(* A personal fact binds its claim to one account and destination, so its id
+   differs from the ordinary id of the same claim. *)
+let personal claim : Types.fact =
+  let scope_json =
+    `Assoc
+      [ ( "account"
+        , `Assoc
+            [ "kind", `String "discord_user"
+            ; "user_id", `String "900000000000000001"
+            ; "version", `Int 1
+            ] )
+      ; ( "destination"
+        , `Assoc
+            [ "channel_id", `String "900000000000000002"
+            ; "guild_id", `String "900000000000000003"
+            ; "kind", `String "discord"
+            ] )
+      ]
+  in
+  let scope =
+    match Masc.Connector_memory_scope.of_json scope_json with
+    | Ok scope -> scope
+    | Error detail -> fail detail
+  in
+  match Types.personal_observation ~scope ~message_ids:[ "900000000000000004" ] with
+  | Some observation ->
+    { (observed claim) with basis = Types.Observed (Types.Personal observation) }
+  | None -> fail "invalid personal observation fixture"
+;;
+
+let test_retract_personal () =
+  let preference = personal "reply in Korean" in
+  let facts = preference :: memory in
+  let retract = Direct.Retract { id = id preference; reason = "asked to forget" } in
+  check string "the keeper does not reach it" "already absent"
+    (outcome_text (plan ~by:Effects.Keeper ~facts retract));
+  check string "the ordinary id of the same claim names no fact" "already absent"
+    (outcome_text
+       (plan ~by:(Effects.Operator "operator-1") ~facts
+          (Direct.Retract { id = id_of_claim preference.claim; reason = "wrong" })));
+  let after, effects = written ~by:(Effects.Operator "operator-1") ~facts retract in
+  check (list string) "only the personal fact leaves" [ port.claim; owner.claim ] (claims after);
+  check (list (pair string string)) "with the operator's name and reason"
+    [ preference.claim, "retracted by operator-1: asked to forget" ]
+    (removed effects)
+;;
+
 let test_derived_claim_needs_its_premises () =
   let absent = observed "the port is 8000" in
   check string "a premise Memory does not hold"
@@ -331,6 +378,7 @@ let () =
       , [ test_case "a held fact" `Quick test_retract
         ; test_case "a fact not held" `Quick test_retract_absent
         ; test_case "what rested on it" `Quick test_retract_takes_what_rested_on_it
+        ; test_case "a personal fact is the operator's to retract" `Quick test_retract_personal
         ] )
     ; ( "support"
       , [ test_case "a derived claim needs its premises" `Quick

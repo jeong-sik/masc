@@ -67,6 +67,15 @@ requires U.../W... ids; Discord requires decimal user snowflakes. Never \
 guess an id from a display name; plain @name text is not an API mention."""
 
 [[params]]
+name = "reply_to_message_id"
+type = "string"
+description = """
+Discord message id this post answers, such as message_id from the channel \
+context or keeper_surface_read. Discord shows the post as a reply to it \
+without notifying its author. Discord surface only; the message must be in \
+the target channel. A long post replies on its first message."""
+
+[[params]]
 name = "thread_ts"
 type = "string"
 description = """

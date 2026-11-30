@@ -1168,6 +1168,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; content : string
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.discord_files
+      ; reply_to_message_id : string option
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
@@ -1744,7 +1745,7 @@ let replay_connector_post_with_senders
                ("message sent, but local chat persistence failed: " ^ detail)
            | Ok () -> succeed (Keeper_native_origin_reply.connector route) ())
   | Replay_discord_post
-      { input; channel_id; content; mention_user_ids; files } ->
+      { input; channel_id; content; mention_user_ids; files; reply_to_message_id } ->
     with_connector_post_gate_execution
       ~config
       ~meta
@@ -1764,21 +1765,22 @@ let replay_connector_post_with_senders
     | Ok attachments ->
     let send_result =
       match discord_send, attachments with
-      | Some send, _ -> send ~channel_id ~content ~mention_user_ids ~attachments
+      | Some send, _ ->
+        send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
       | None, None ->
         Channel_gate_discord_state.send_message
           ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
-          ~mention_user_ids ()
+          ?reply_to_message_id ~mention_user_ids ()
         |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
       | None, Some (Channel_gate_discord_state.Uploads (first, rest)) ->
         Channel_gate_discord_state.send_files
           ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
-          ~mention_user_ids ~files:(first, rest) ()
+          ?reply_to_message_id ~mention_user_ids ~files:(first, rest) ()
         |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
       | None, Some (Channel_gate_discord_state.Voice clip) ->
         Channel_gate_discord_state.send_voice_message
           ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
-          ~mention_user_ids ~clip ()
+          ?reply_to_message_id ~mention_user_ids ~clip ()
     in
     (* The text in the channel goes into the Keeper's conversation. *)
     let record_posted_text content =
@@ -2011,6 +2013,13 @@ let handle_surface_post_with_outcome
         ~effect_disposition:Tool_result.Proven_pre_effect
         (Keeper_surface_post.error_json message)
     | Ok discord_files ->
+    match Keeper_surface_post.reply_to_message_id_of_args ~surface args with
+    | Error message ->
+      fail
+        ~class_:Tool_result.Policy_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        (Keeper_surface_post.error_json message)
+    | Ok reply_to_message_id ->
     (* Checked before approval so a post naming a file that is not there, or
        a voice message that is not audio, fails here, not after an operator
        approved it. *)
@@ -2178,6 +2187,7 @@ let handle_surface_post_with_outcome
           ~channel_id
           ~content:safe_content
           ~mention_user_ids
+          ?reply_to_message_id
           ~discord_files
           ()
       in
@@ -2194,6 +2204,7 @@ let handle_surface_post_with_outcome
            ; content = safe_content
            ; mention_user_ids
            ; files = discord_files
+           ; reply_to_message_id
            })
       |> Keeper_tool_execution.with_surface_post_receipt target)
          | Keeper_surface_post.To_slack { channel_id; thread_ts; blocks } ->

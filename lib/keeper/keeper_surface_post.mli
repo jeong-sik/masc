@@ -63,6 +63,12 @@ val thread_ts_of_args :
     rejected. The value is passed to Slack verbatim — a foreign or expired
     timestamp fails at the connector, not silently as a root post. *)
 
+val reply_to_message_id_of_args :
+  surface:string -> Yojson.Safe.t -> (string option, string) result
+(** Decode the optional [reply_to_message_id] tool argument: the Discord
+    message the post answers. Discord-only; Discord refuses an id that is not a
+    message of the target channel. *)
+
 type discord_files =
   | Text_only
   | Files of string * string list

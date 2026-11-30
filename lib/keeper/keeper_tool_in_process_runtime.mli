@@ -64,6 +64,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; content : string
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.discord_files
+      ; reply_to_message_id : string option
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
@@ -458,6 +459,7 @@ module For_testing : sig
     ?discord_send:
       (channel_id:string ->
        content:string ->
+       reply_to_message_id:string option ->
        mention_user_ids:string list ->
        attachments:Channel_gate_discord_state.post_attachments option ->
        (string, Channel_gate_discord_state.post_error) result) ->

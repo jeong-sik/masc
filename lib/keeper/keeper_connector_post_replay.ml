@@ -1,5 +1,6 @@
 let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
-    ?thread_ts ?blocks ?(discord_files = Keeper_surface_post.Text_only) () =
+    ?thread_ts ?blocks ?reply_to_message_id
+    ?(discord_files = Keeper_surface_post.Text_only) () =
   let thread_ts_fields =
     match thread_ts with
     | None -> []
@@ -9,6 +10,11 @@ let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
     match blocks with
     | None -> []
     | Some blocks -> [ "blocks", `List blocks ]
+  in
+  let reply_fields =
+    match reply_to_message_id with
+    | None -> []
+    | Some message_id -> [ "reply_to_message_id", `String message_id ]
   in
   (* No fields for a text-only post, so its approved input is the one it was
      before files existed. *)
@@ -21,6 +27,7 @@ let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
      ]
      @ thread_ts_fields
      @ block_fields
+     @ reply_fields
      @ attachment_fields)
 ;;
 
@@ -33,6 +40,7 @@ type connector_post_replay =
       ; content : string
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.discord_files
+      ; reply_to_message_id : string option
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
@@ -158,9 +166,21 @@ let connector_post_replay_of_gate_input input =
         reject_unknown
           ~allowed:
             [ "connector"; "channel_id"; "content"; "mention_user_ids"
-            ; "attachment_ids"; "as_voice_message"
+            ; "attachment_ids"; "as_voice_message"; "reply_to_message_id"
             ]
           fields
+      in
+      let* reply_to_message_id = optional_string "reply_to_message_id" fields in
+      let* validated_reply =
+        Keeper_surface_post.reply_to_message_id_of_args
+          ~surface:connector
+          (`Assoc
+              (Option.to_list
+                 (Option.map (fun id -> "reply_to_message_id", `String id) reply_to_message_id)))
+      in
+      let* () =
+        if validated_reply = reply_to_message_id then Ok ()
+        else Error "approved connector_post reply_to_message_id is not canonical"
       in
       let* files =
         Keeper_surface_post.discord_files_of_fields fields
@@ -168,7 +188,7 @@ let connector_post_replay_of_gate_input input =
       in
       Ok
         (Replay_discord_post
-           { input; channel_id; content; mention_user_ids; files }))
+           { input; channel_id; content; mention_user_ids; files; reply_to_message_id }))
     else if String.equal connector Keeper_surface_post.slack_label
     then (
       let* () =
@@ -230,7 +250,12 @@ let connector_post_call_summary replay =
   | Replay_native_post {route;content;_} ->
     line ~connector:(Keeper_native_origin_reply.connector route)
       ~channel_id:(Keeper_native_origin_reply.destination_id route) ~content
-  | Replay_discord_post { channel_id; content; files; _ } ->
+  | Replay_discord_post { channel_id; content; files; reply_to_message_id; _ } ->
+    let channel_id =
+      match reply_to_message_id with
+      | None -> channel_id
+      | Some message_id -> Printf.sprintf "%s reply to %s" channel_id message_id
+    in
     let files =
       match files with
       | Keeper_surface_post.Text_only -> ""

@@ -274,14 +274,26 @@ val check_request_root_jail
     [remote_ssh_shim_config_error] when it is not a regular file, cannot be
     read, is malformed, or fails {!refuse_endpoint_file}.
 
+    [read_roots] and [write_roots] are optional: [:]-separated lists of
+    absolute directories, read like [path]. They are the endpoint operator's
+    granted roots (RFC effect-mode-stays-inside-the-keeper-root D2); absent
+    means none. Nothing grants them yet: the Effect box that opens them is
+    the next layer of that RFC, and until it lands the keys are read,
+    checked and written back, nothing more. An entry that is [remote_root],
+    holds it or lies inside it is rejected: a granted root cannot be
+    narrower than the jail it overlaps, so it would hand one payload the
+    jail or every Keeper's part of it. The two are compared as spelled
+    (repeated slashes, [.] and [..] folded), not resolved.
+
     Unknown keys, duplicate keys, a missing/relative/empty [remote_root],
-    a malformed [path], a relative or empty [env_file] or [scratch_root], or
-    a config path that is not a regular file, fails {!refuse_endpoint_file}
-    or cannot be read are all rejected with [remote_ssh_shim_config_error]
-    and the shim refuses to execute.  Only a regular file is read, and that
-    and its owner and mode are decided before reading, so a FIFO at the path
-    is refused rather than waited on.  An error names a key or a line
-    number, never text from the file. *)
+    a malformed [path], [read_roots] or [write_roots], a relative or empty
+    [env_file] or [scratch_root], a [read_roots] or [write_roots] entry that
+    overlaps [remote_root], or a config path that is not a regular file,
+    fails {!refuse_endpoint_file} or cannot be read are all rejected with
+    [remote_ssh_shim_config_error] and the shim refuses to execute.  Only a
+    regular file is read, and that and its owner and mode are decided before
+    reading, so a FIFO at the path is refused rather than waited on.  An
+    error names a key or a line number, never text from the file. *)
 
 type config =
   { remote_root : string
@@ -293,6 +305,10 @@ type config =
         directory, which is also the payload's HOME and TMPDIR and is removed
         after the run. Absent means {!Exec_ssh_protocol.default_scratch_root},
         where the microvm boot mounts the guest's in-memory filesystem. *)
+  ; read_roots : string list
+    (** [read_roots=] entries as written, absolute; [[]] when absent. *)
+  ; write_roots : string list
+    (** [write_roots=] entries as written, absolute; [[]] when absent. *)
   }
 
 val jail_for_request
@@ -311,8 +327,11 @@ val parse_config : string -> (config, string) result
 
 val render_config : config -> string
 (** Serialize a decoded config, including the endpoint-owned tool path,
-    environment file and scratch root. Bootstrap replaces the declared root
-    and allowlist without erasing these independent host settings. *)
+    environment file, scratch root and the granted roots that are declared.
+    Bootstrap replaces the declared root and allowlist without erasing these
+    host settings. It does not read its result again: a granted root that
+    overlaps the root Bootstrap wrote is refused by the shim on every
+    request, when it reads the config. *)
 
 type endpoint_file_writers =
   | Its_group

@@ -299,12 +299,31 @@ type config =
   ; payload_path : string list
   ; env_file : string option
   ; scratch_root : string
+  ; read_roots : string list
+  ; write_roots : string list
   }
 
 let config_env_var = Exec_ssh_protocol.shim_config_env_var
 let default_config_path = "/etc/masc-exec-shim.conf"
 
-let config_keys = [ "remote_root"; "env_allowlist"; "path"; "env_file"; "scratch_root" ]
+let config_keys =
+  [ "remote_root"; "env_allowlist"; "path"; "env_file"; "scratch_root"; "read_roots"; "write_roots" ]
+
+(* An absolute path as the kernel would resolve it without following links:
+   repeated slashes and [.] collapse and [..] climbs. A declared root may not
+   exist yet when the config is read, so nothing here touches the filesystem. *)
+let lexical_path path =
+  let rec fold acc = function
+    | [] -> List.rev acc
+    | ("" | ".") :: rest -> fold acc rest
+    | ".." :: rest -> fold (match acc with [] -> [] | _ :: tail -> tail) rest
+    | name :: rest -> fold (name :: acc) rest
+  in
+  "/" ^ String.concat "/" (fold [] (String.split_on_char '/' path))
+
+(* Whether [path] is [ancestor] or lies beneath it; both are lexical. *)
+let is_beneath ~ancestor ~path =
+  path = ancestor || ancestor = "/" || String.starts_with ~prefix:(ancestor ^ "/") path
 
 (* An error names the key or the line number and says what is wrong, never
    text from the file: a line or a value in the wrong place may be a secret.
@@ -317,19 +336,23 @@ let parse_config content =
     | value when not (String.starts_with ~prefix:"/" value) ->
       err "%s must be an absolute path" key
     | value -> Ok value in
-  (* [path] replaces the payload PATH outright, so every entry has to stand
-     on its own: an empty entry would be the current directory to execvp,
-     and a relative one would resolve against the payload cwd -- the jail's
-     inside. Both are the kind of lookup the fixed default exists to rule
-     out. The config is endpoint-resident, so this is the endpoint operator's
-     statement, never the wire's. *)
-  let payload_path_of value =
+  (* A [:-]separated list of absolute directories: [path] replaces the
+     payload PATH outright, [read_roots] and [write_roots] are the endpoint's
+     granted roots (RFC effect-mode-stays-inside-the-keeper-root D2). A
+     [path] entry has to be absolute and non-empty on its own: an empty entry
+     would be the current directory to execvp, and a relative one would
+     resolve against the payload cwd -- the jail's inside, the kind of lookup
+     the fixed default exists to rule out. A granted root has to be absolute
+     because the overlap check below is defined on absolute paths. The
+     config is endpoint-resident, so it is the endpoint operator's statement,
+     never the wire's. *)
+  let path_list key value =
     match String.split_on_char ':' value with
-    | [] | [ "" ] -> err "path must name at least one directory"
+    | [] | [ "" ] -> err "%s must name at least one directory" key
     | entries ->
       (match List.find_opt (fun entry -> not (String.starts_with ~prefix:"/" entry)) entries with
-       | Some "" -> err "path has an empty entry"
-       | Some _ -> err "path entries must be absolute"
+       | Some "" -> err "%s has an empty entry" key
+       | Some _ -> err "%s entries must be absolute" key
        | None -> Ok entries) in
   (* A key is judged on its own line, so an unknown one is reported by that
      line's number and a duplicate is always a known key. *)
@@ -367,7 +390,7 @@ let parse_config content =
   let* payload_path =
     match List.assoc_opt "path" entries with
     | None -> Ok default_payload_path
-    | Some value -> payload_path_of value in
+    | Some value -> path_list "path" value in
   let* env_file =
     match List.assoc_opt "env_file" entries with
     | None -> Ok None
@@ -376,9 +399,34 @@ let parse_config content =
     match List.assoc_opt "scratch_root" entries with
     | None -> Ok Exec_ssh_protocol.default_scratch_root
     | Some root -> absolute_path "scratch_root" root in
-  Ok { remote_root; env_allowlist; payload_path; env_file; scratch_root }
+  (* RFC effect-mode-stays-inside-the-keeper-root D3. A granted root that is
+     the jail, holds it or lies inside it hands the payload the whole jail or
+     one Keeper's part of it. Landlock only grants, so a granted root cannot be
+     taken back below where it was given: the overlap is refused here, when
+     the config is read. *)
+  let granted_roots key =
+    match List.assoc_opt key entries with
+    | None -> Ok []
+    | Some value ->
+      let* roots = path_list key value in
+      let jail = lexical_path remote_root in
+      let overlaps root =
+        let root = lexical_path root in
+        is_beneath ~ancestor:root ~path:jail || is_beneath ~ancestor:jail ~path:root
+      in
+      (match List.find_opt overlaps roots with
+       | Some _ -> err "%s must not name, contain or lie inside remote_root" key
+       | None -> Ok roots)
+  in
+  let* read_roots = granted_roots "read_roots" in
+  let* write_roots = granted_roots "write_roots" in
+  Ok { remote_root; env_allowlist; payload_path; env_file; scratch_root; read_roots; write_roots }
 
 let render_config (config : config) =
+  let roots_line key = function
+    | [] -> []
+    | roots -> [ key ^ "=" ^ String.concat ":" roots ]
+  in
   String.concat "\n"
     ([ "remote_root=" ^ config.remote_root
      ; "env_allowlist=" ^ String.concat "," config.env_allowlist
@@ -388,6 +436,8 @@ let render_config (config : config) =
      @ (match config.env_file with
         | None -> []
         | Some path -> [ "env_file=" ^ path ])
+     @ roots_line "read_roots" config.read_roots
+     @ roots_line "write_roots" config.write_roots
      @ [ "" ])
 
 (* Read here rather than through Env_config_core: the shim is a standalone

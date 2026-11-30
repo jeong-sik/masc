@@ -491,6 +491,116 @@ let test_parse_config_errors_print_no_file_text () =
       "path entries must be absolute"
     ]
 
+(* {1 granted roots} *)
+
+let test_parse_config_granted_roots () =
+  (match
+     Exec_shim.parse_config
+       "remote_root=/masc-work\nread_roots=/home/opam/.opam:/opt/sdk\nwrite_roots=/masc-shared/team\n"
+   with
+   | Error e -> fail e
+   | Ok c ->
+     check (list string) "read_roots" [ "/home/opam/.opam"; "/opt/sdk" ] c.Exec_shim.read_roots;
+     check (list string) "write_roots" [ "/masc-shared/team" ] c.Exec_shim.write_roots);
+  match Exec_shim.parse_config "remote_root=/masc-work\n" with
+  | Error e -> fail e
+  | Ok c ->
+    check (list string) "absent read_roots declares nothing" [] c.Exec_shim.read_roots;
+    check (list string) "absent write_roots declares nothing" [] c.Exec_shim.write_roots
+
+let test_parse_config_rejects_bad_granted_roots () =
+  List.iter
+    (fun (label, content) ->
+      match Exec_shim.parse_config content with
+      | Ok _ -> fail (label ^ " must be rejected")
+      | Error e -> check bool (label ^ " is a config error") true (is_config_error e))
+    [ "a relative read_roots entry", "remote_root=/masc-work\nread_roots=/usr/lib:opam\n"
+    ; "an empty write_roots entry", "remote_root=/masc-work\nwrite_roots=/srv/scratch::\n"
+    ; "an empty read_roots", "remote_root=/masc-work\nread_roots=\n"
+    ]
+
+(* A granted root cannot be narrower than the jail it overlaps, so every way
+   of spelling the jail, its parent or its inside is refused: equal to it, a
+   dot or a climbing segment that folds into it, a trailing slash, a doubled
+   slash, and a parent, whether the filesystem root or one jail higher. Each
+   spelling has its own row, so folding ".", folding ".." and the parent
+   direction are each pinned. The error is the whole message, which names the
+   key and never prints the path. *)
+let test_parse_config_rejects_granted_roots_overlapping_the_jail () =
+  let refused ~jail label key line =
+    match Exec_shim.parse_config (jail ^ line ^ "\n") with
+    | Ok _ -> fail (label ^ " must be rejected")
+    | Error e ->
+      check string (label ^ ": the whole error")
+        (Exec_shim.config_error_code ^ ": " ^ key ^ " must not name, contain or lie inside remote_root")
+        e;
+      check bool (label ^ ": prints no path") false
+        (contains "/masc-work" e || contains "/srv/" e || contains "/opt/" e)
+  in
+  let work = "remote_root=/masc-work\n" in
+  let nested = "remote_root=/srv/masc/work\n" in
+  List.iter
+    (fun (label, key, line) -> refused ~jail:work label key line)
+    [ "read_roots equal to remote_root", "read_roots", "read_roots=/masc-work"
+    ; "write_roots equal to remote_root", "write_roots", "write_roots=/masc-work"
+    ; "the filesystem root holds remote_root", "read_roots", "read_roots=/"
+    ; "a climbing segment that folds to the filesystem root", "write_roots", "write_roots=/masc-work/.."
+    ; "a climbing segment out of and back into the jail", "read_roots", "read_roots=/opt/../masc-work"
+    ; "a dot segment in front of the jail", "write_roots", "write_roots=/./masc-work"
+    ; "read_roots inside remote_root", "read_roots", "read_roots=/masc-work/keeper-a"
+    ; "write_roots deep inside remote_root", "write_roots", "write_roots=/masc-work/keeper-a/.config/gh"
+    ; "a dot segment inside the jail", "write_roots", "write_roots=/masc-work/./keeper-a"
+    ; "a climbing segment inside the jail", "read_roots", "read_roots=/masc-work/../masc-work/keeper-a"
+    ; "a trailing slash", "read_roots", "read_roots=/masc-work/"
+    ; "a doubled leading slash", "write_roots", "write_roots=//masc-work/keeper-a"
+    ];
+  List.iter
+    (fun (label, key, line) -> refused ~jail:nested label key line)
+    [ "a parent one level up holds the jail", "write_roots", "write_roots=/srv/masc"
+    ; "a grandparent holds the jail", "read_roots", "read_roots=/srv"
+    ; "a climbing segment that folds to the jail", "write_roots", "write_roots=/srv/masc/tools/../work"
+    ];
+  (* A neighbour that merely shares the jail's spelling as a prefix is a
+     root of its own. *)
+  (match Exec_shim.parse_config (work ^ "read_roots=/masc-workbench\nwrite_roots=/masc-work2\n") with
+   | Error e -> fail e
+   | Ok c ->
+     check (list string) "a sibling root is granted" [ "/masc-workbench" ] c.Exec_shim.read_roots;
+     check (list string) "another sibling root is granted" [ "/masc-work2" ] c.Exec_shim.write_roots;
+     match Exec_shim.parse_config (nested ^ "read_roots=/srv/masc/workbench\nwrite_roots=/srv/masc-work\n") with
+     | Error e -> fail e
+     | Ok c ->
+       check (list string) "a sibling of a nested jail is granted" [ "/srv/masc/workbench" ] c.Exec_shim.read_roots;
+       check (list string) "a sibling that shares the parent's spelling is granted" [ "/srv/masc-work" ]
+         c.Exec_shim.write_roots);
+  (* The jail spelled with a slash to drop is the same jail. *)
+  (match Exec_shim.parse_config "remote_root=/masc-work/\nread_roots=/masc-work/keeper-a\n" with
+   | Ok _ -> fail "a jail with a trailing slash must still refuse an inside root"
+   | Error e -> check bool "an inside root under a slashed jail is a config error" true (is_config_error e))
+
+let test_render_config_round_trips_granted_roots () =
+  (match
+     Exec_shim.parse_config
+       "remote_root=/masc-work\nread_roots=/home/opam/.opam\nwrite_roots=/masc-shared/team:/srv/scratch\n"
+   with
+   | Error e -> fail e
+   | Ok c ->
+     (match Exec_shim.parse_config (Exec_shim.render_config c) with
+      | Error e -> fail e
+      | Ok c' ->
+        check (list string) "read_roots survive a render" c.Exec_shim.read_roots
+          c'.Exec_shim.read_roots;
+        check (list string) "write_roots survive a render" c.Exec_shim.write_roots
+          c'.Exec_shim.write_roots));
+  match Exec_shim.parse_config "remote_root=/masc-work\n" with
+  | Error e -> fail e
+  | Ok c ->
+    let rendered = Exec_shim.render_config c in
+    check bool "no read_roots line when none are declared" false
+      (contains "read_roots=" rendered);
+    check bool "no write_roots line when none are declared" false
+      (contains "write_roots=" rendered)
+
 let test_read_env_file () =
   (match Exec_shim.read_env_file None with
    | Ok env -> check (list (pair string string)) "no env_file declares nothing" [] (declared env)
@@ -1037,6 +1147,13 @@ let () =
                 ; test_case "path entries" `Quick test_parse_config_path_ok
                 ; test_case "rejects a bad path" `Quick test_parse_config_rejects_bad_path
                 ; test_case "env_file" `Quick test_parse_config_env_file
+                ; test_case "granted roots" `Quick test_parse_config_granted_roots
+                ; test_case "rejects a bad granted root" `Quick
+                    test_parse_config_rejects_bad_granted_roots
+                ; test_case "rejects granted roots overlapping the jail" `Quick
+                    test_parse_config_rejects_granted_roots_overlapping_the_jail
+                ; test_case "render_config round-trips granted roots" `Quick
+                    test_render_config_round_trips_granted_roots
                 ; test_case "synthesize_env takes the config path" `Quick
                     test_synthesize_env_takes_config_path ]
     ; "jail", [ test_case "allows root itself" `Quick test_jail_allows_root_itself

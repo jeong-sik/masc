@@ -410,6 +410,39 @@ describe('workspaces/knowledge', () => {
     await vi.waitFor(() => { expect(detailReads()).toBeGreaterThan(before) }, { timeout: 2000 })
   })
 
+  it('a failed hearth read keeps the posts and shows hearth load failure instead of an empty filter bar', async () => {
+    const post = {
+      id: 'filter-post-1',
+      title: 'Filter Post',
+      body: 'Visible despite a failed filter read',
+      author: 'sangsu',
+      hearth: 'architecture',
+      post_kind: 'direct',
+      votes_up: 1,
+      votes_down: 0,
+      comment_count: 0,
+      created_at: '2026-11-24T05:00:00Z',
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ error: 'source temporarily unavailable' }, 503)
+      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
+      if (url.startsWith('/api/v1/board/filter-post-1?')) return jsonResponse({ post, comments: [] })
+      if (url.startsWith('/api/v1/board')) return jsonResponse({ posts: [post] })
+      return jsonResponse({ error: 'unexpected route' }, 404)
+    }) as typeof fetch
+
+    render(
+      html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(10)
+
+    expect(container.textContent).toContain('Filter Post')
+    expect(container.textContent).toContain('Hearth 목록 조회 실패')
+    expect(container.textContent).not.toContain('조회 오류')
+  })
+
   it('Artifacts reads a published document for a multi-account member', async () => {
     setMultiAccountSessionForTest('worker')
     const artifact = {

@@ -70,6 +70,7 @@ interface BoardBundle {
   readonly hasMore: boolean
   readonly filteredOutCount: number
   readonly signalScanTruncated: boolean
+  readonly filterError: string | null
 }
 
 interface BoardDetailData {
@@ -225,6 +226,7 @@ const EMPTY_BOARD_BUNDLE: BoardBundle = {
   hasMore: false,
   filteredOutCount: 0,
   signalScanTruncated: false,
+  filterError: null,
 }
 
 function boardCacheKeyFor(
@@ -349,12 +351,17 @@ export function BoardTab(props: WorkspaceViewProps) {
         }
 
         const hearths: BoardHearthItem[] = []
+        const filterFailures: string[] = []
         if (hearthsRes.ok && isRecord(hearthsRes.value) && Array.isArray(hearthsRes.value.hearths)) {
           for (const h of hearthsRes.value.hearths) {
             if (!isRecord(h)) continue
             const name = asNonEmptyString(h.name)
             if (name) hearths.push({ name, count: asSafeInt(h.count) ?? 0 })
           }
+        } else {
+          filterFailures.push(
+            `Hearth 목록 조회 실패: ${hearthsRes.ok ? '응답 형식이 예상과 다릅니다' : hearthsRes.error.message}`,
+          )
         }
 
         const subBoards: SubBoardItem[] = []
@@ -374,6 +381,10 @@ export function BoardTab(props: WorkspaceViewProps) {
               postCount: asSafeInt(sb.post_count) ?? 0,
             })
           }
+        } else {
+          filterFailures.push(
+            `Sub-board 목록 조회 실패: ${subBoardsRes.ok ? '응답 형식이 예상과 다릅니다' : subBoardsRes.error.message}`,
+          )
         }
         return ok({
           posts,
@@ -382,6 +393,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           hasMore: rawFeed?.has_more === true,
           filteredOutCount: asSafeInt(rawFeed?.filtered_out_count) ?? 0,
           signalScanTruncated: rawFeed?.signal_scan_truncated === true,
+          filterError: filterFailures.length > 0 ? filterFailures.join(' · ') : null,
         })
       },
       { ttlMs: 10_000, topics: ['board', 'board_post', 'board_comment'], reason },
@@ -1212,6 +1224,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       `}
 
       ${loadError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
+      ${bundle.filterError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${bundle.filterError}</div>`}
 
       ${(bundle.signalScanTruncated || bundle.hasMore || bundle.filteredOutCount > 0) && html`
         <div class="kn-notice kn-notice--info kn-inset" role="note">
@@ -1258,6 +1271,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     postAttachments,
     busy,
     loadError,
+    bundle.filterError,
     bundle.signalScanTruncated,
     bundle.hasMore,
     bundle.filteredOutCount,

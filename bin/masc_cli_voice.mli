@@ -6,8 +6,10 @@ val voice_verify_cmd : workspace_published:unit Cmdliner.Term.t -> int Cmdliner.
     and report each one. [workspace_published] is the caller's term that makes
     the workspace [--base-path] names, when one is named, the one in-process
     readers find. The voice loader reads its configuration through those
-    readers, and the type alone does not say so. [main_eio] owns that
-    publication and passes its own term. *)
+    readers, and the type alone does not say so. The command runs the term
+    after its own options have parsed and before its body starts; a command
+    line that is rejected never reaches it. [main_eio] owns that publication
+    and passes its own term. *)
 
 val voice_local_voices_exit : unit -> int
 (** Print the voices macOS [say] has as one JSON object; returns an exit code.
@@ -28,4 +30,9 @@ val voice_local_setup_exit :
     go through its voice route with the revision they were decided on.
     Otherwise this process writes the file
     [runtime_config_path_for_base_path] names for the normalized [base_path].
-    [main_eio] passes its own path function, which its other commands share. *)
+    Nothing is written and 1 is returned when the writer cannot be found or
+    read, when the workspace has no runtime.toml to write into, when a
+    standalone voice file is in use, when [macos-say] already names another
+    provider, or when the writer refuses the change. 2 is returned when
+    neither [speak_voice] nor [hear_model] is given. [main_eio] passes its own
+    path function, which its other commands share. *)

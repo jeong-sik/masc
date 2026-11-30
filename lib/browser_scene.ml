@@ -17,9 +17,10 @@ type region_role =
   | Scroll_area
   | Unknown of string
 
-(* Role names arrive as strings from the browser. Classify them once at that
-   boundary so navigation decisions can match a closed semantic set. Unknown
-   roles remain visible for the operator and are never an implicit target. *)
+(* Role names arrive as strings from the browser. They are classified once at
+   this boundary into a closed set; [Unknown] keeps the trimmed name. Nothing
+   in lib or bin reads the classified value: [project] checks the scene and
+   hands the browser's JSON on unchanged. *)
 let region_role_of_string value =
   let trimmed = String.trim value in
   match String.lowercase_ascii trimmed with

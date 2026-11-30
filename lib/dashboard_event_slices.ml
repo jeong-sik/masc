@@ -1,19 +1,11 @@
 (* Which dashboard slice each pushed event type is delivered on.
 
    The server routes by it and rejects subscriptions to a slice outside its
-   image.
+   image. The WebSocket acceptor and the transport test read this table and
+   keep no list of their own.
 
-   It lived in the WebSocket transport, and a reader that could not link the
-   server library kept a copy instead. Two had:
-
-     - the subscription acceptor's own slice list, which drifted from this one
-       for a day after #27027 with nothing to catch it
-     - the transport test's [mapped_sse_event_types], a hand-kept literal whose
-       comment recorded that a new arm had to be added there too
-
-   One table, read by both. The pairs are the definition: the slice
-   names are its image rather than a second list, so a slice cannot be
-   accepted that no event reaches. *)
+   The pairs are the definition: the slice names are its image rather than a
+   second list, so a slice cannot be accepted that no event reaches. *)
 
 type entry = {
   event_type : string;  (** the [type] field the server puts on the wire *)

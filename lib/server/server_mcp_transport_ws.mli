@@ -1,24 +1,13 @@
 (** Server_mcp_transport_ws — WebSocket transport for the
-    MASC MCP server.  Bidirectional JSON-RPC over WS,
-    replacing SSE for dashboard / agent connections that
-    need full-duplex.
+    MASC MCP server.  Bidirectional JSON-RPC over WS.
 
     External surface:
-    - {b session record} ({!ws_session}) — concrete, though nothing outside
-      this module names it today. The justification this replaces said
-      [server_ws_standalone] passes session values to
-      [read_inbound_message_frame] / {!send_dashboard_or_raw_sse} and reaches
-      the live {!sessions} table directly. That module uses exactly two symbols
-      from here, [mcp_websocket_handler] and {!max_inbound_message_bytes},
-      and [read_inbound_message_frame] is absent from the tree.
+    - {b session record} ({!ws_session}) — concrete; the WS transport test
+      builds sessions and reaches the live {!sessions} table.
     - {b inbound size decisions}
       ({!inbound_dispatch_rejection}, {!inbound_dispatch_admission}) --
       renamed from inbound_size_rejection / inbound_size_decision, which this
       line still named.
-    - {b SSE parse record} ({!parsed_sse_event}) — exposed
-      so the regression test at
-      [test/test_transport_integration] can pattern-match
-      on [parsed.event_type] / [parsed.slice].
     - {b send-outcome variant} ({!send_outcome}) — pattern
       matched at [server_runtime_bootstrap] when
       dispatching agent broadcasts.
@@ -30,50 +19,17 @@
       ({!max_inbound_dispatches_per_session},
       {!try_begin_inbound_dispatch},
       {!finish_inbound_dispatch}).
-    - {b outbound delivery}
-      ({!send_to_session_result},
-      {!send_dashboard_or_raw_sse},
-      {!dashboard_event_of_external}).
+    - {b outbound delivery} ({!send_to_session_result}).
 
     Internal helpers stay private at this boundary
-    ([sha1], [sessions_mutex], [slice_index] +
-    [slice_index_*] family, [__test_*] hooks,
-    [inbound_message_handler],
+    ([sha1], [sessions_mutex], [inbound_message_handler],
     [log_ws_delivery_dropped], [send_text_bigstring] /
     [websocket_text_payload] / [send_text] /
-    [bigstring_cache] / [bigstring_of_shared_text] /
-    [send_text_shared] / [send_text_*_checked] /
-    [send_json_checked], [jsonrpc_notification],
-    [next_dashboard_seq], [valid_dashboard_slice] /
-    [dashboard_slice_for_sse_type],
-    [detach_session_for_close] / [close_detached_session_wsd] /
-    [update_ws_session_count_metric],
-    [dashboard_delta_payload_text_cache] /
-    [dashboard_delta_payload_text_for_parsed] /
-    [dashboard_delta_seq_notification] /
-    [send_dashboard_delta_frame] /
-    [send_dashboard_delta_for_parsed], [env_cache_ttl_s],
-    [client_buffer_limit_cache] /
-    [client_buffer_limit_bytes],
-    [dashboard_ack_stale_threshold_cache] /
-    [dashboard_ack_stale_threshold_s],
-    [session_is_backpressured],
-    [max_inbound_frame_bytes] /
-    [max_inbound_message_bytes],
-    [slice_index_enabled_cache] /
-    [slice_index_enabled],
-    [__test_reset_env_caches],
-    [send_to_session]). *)
+    [send_text_checked],
+    [detach_session_for_close] / [close_detached_session] /
+    [update_ws_session_count_metric]). *)
 
 (** {1 Session record} *)
-
-type dashboard_auth_state =
-  | Unauthenticated
-  | Authenticated of { agent : string option }
-(** Dashboard handshake state for a session.  Set once by [dashboard_hello],
-    read on the SSE forward hot path and the dashboard RPC auth gates.  Held
-    in an [Atomic.t] field so the single write and many reads are tear-free if
-    dashboard serving moves off the main Eio domain. *)
 
 (* Inbound reassembly + UTF-8 validation live in the ws-direct
    Connection layer, which delivers complete messages to the Endpoint
@@ -88,66 +44,20 @@ type ws_session = {
   outbound : outbound Domain_mailbox.t;
   closed : bool Atomic.t;
   last_pong_at : float Atomic.t;
-  dashboard_auth : dashboard_auth_state Atomic.t;
-  dashboard_route : string option Atomic.t;
-  dashboard_slices : string list Atomic.t;
-  dashboard_seq : int Atomic.t;
-  dashboard_last_ack_seq : int Atomic.t;
-  dashboard_last_buffered_amount : int Atomic.t;
-  dashboard_last_ack_at : float Atomic.t;
-  dashboard_last_delta_seq : int Atomic.t;
-  dashboard_last_delta_at : float Atomic.t;
   inbound_dispatches : int Atomic.t;
   outbound_queued : int Atomic.t;
   mcp_auth_token : string option;
   mcp_internal_keeper : bool;
 }
-(** Per-WS session state.  Concrete record; see the note on the external
-    surface at the top of this file for what that claim used to rest on and
-    what is actually true.  The dashboard handshake /
-    ack state machine is tracked in the [dashboard_*] fields;
-    see the [#10648] / dashboard-ws.v1 protocol notes in the
-    .ml for the field semantics.
+(** Per-WS session state.  Concrete record.
 
     All cross-domain state is held in [Atomic.t]: the
     connection scalars ([closed], [last_pong_at],
-    [inbound_dispatches]); the per-session dashboard delivery
-    counters ([dashboard_seq], the ack / delta / buffered fields)
-    and the subscribed-[dashboard_slices] snapshot, all
-    read / written on the SSE fanout callback that fires from both
-    the main domain (keeper / refresh broadcasts) and serving
-    handlers; and [dashboard_route], written under concurrent
-    per-session dispatch.  Plain mutable fields would race once
-    serving moves to its own domain.  The writer of
+    [inbound_dispatches], [outbound_queued]).  Plain mutable fields would
+    race once serving moves to its own domain.  The writer of
     the connection is not in the session: a send from any domain queues a
     frame in [outbound], and a fiber of the connection's own scope writes
     it. *)
-
-val dashboard_auth_is_authenticated : dashboard_auth_state -> bool
-(** [true] once [dashboard_hello] has authenticated the session. *)
-
-val dashboard_auth_agent : dashboard_auth_state -> string option
-(** Resolved agent name for an [Authenticated] state, [None] otherwise. *)
-
-(** {1 SSE parse record} *)
-
-type parsed_sse_event = {
-  event_type : string;
-  slice : string option;
-  payload : Yojson.Safe.t;
-  broadcast_ts : float;
-}
-(** Result of {!dashboard_event_of_external}.  Exposed for
-    the [#10194] regression test which pattern-matches on
-    [parsed.event_type] / [parsed.slice]. *)
-
-type dashboard_delta_payload_frame = {
-  slice : string;
-  text : string;
-}
-(** Shared dashboard/delta payload frame for one SSE broadcast.  [text] is a
-    serialized JSON-RPC notification without the per-session [seq], so every
-    subscribed session can share the same physical string/bytes in fan-out. *)
 
 (** {1 Send outcome} *)
 
@@ -165,10 +75,7 @@ type send_outcome =
 
 val sessions : (string, ws_session) Hashtbl.t
 (** Live session table keyed by session id.  Reads /
-    writes must be guarded by {!with_sessions_rw} (or
-    held under the same Eio mutex via the slice-index
-    helpers).  Reached directly by
-    [server_ws_standalone] when wiring upgrade handlers. *)
+    writes must be guarded by {!with_sessions_rw}. *)
 
 val with_sessions_rw : (unit -> 'a) -> 'a
 (** Runs [f] under the sessions mutex in read/write
@@ -199,8 +106,7 @@ val new_session :
 val session_mcp_auth : string -> (string option * bool) option
 (** Authenticated bearer token and internal-keeper flag captured at [/ws]
     upgrade time for [session_id], or [None] when the session is gone. *)
-(** Builds a fresh {!ws_session} with [closed = false]
-    and the dashboard handshake state cleared.  Caller
+(** Builds a fresh {!ws_session} with [closed = false].  Caller
     inserts the result into {!sessions} under
     {!with_sessions_rw}. *)
 
@@ -295,8 +201,8 @@ val mcp_websocket_handler :
   origin_label:string ->
   Ws_direct_core.Endpoint.Wsd.t ->
   Ws_direct_core.Endpoint.handlers
-(** The MCP session of one upgraded connection: registers it, subscribes it
-    to broadcasts and answers its frames. Call on the connection's fiber.
+(** The MCP session of one upgraded connection: registers it and answers
+    its frames. Call on the connection's fiber.
     [scope] is the connection's own switch. The one fiber that writes to the
     connection runs under it, so a send from another domain reaches the
     client through the connection's domain; when [scope] ends the session is
@@ -326,23 +232,6 @@ val send_to_session_result : string -> string -> send_outcome
 (** Sends [text] to the session named by id.  Returns
     {!Sent} / {!Session_gone} / {!Send_failed}. *)
 
-val send_dashboard_or_raw_sse : ws_session -> Sse.external_event -> bool
-(** Pushes an SSE event payload to a dashboard-subscribed
-    WS session — gates on {!session_is_backpressured}
-    and per-slice subscription set.  Returns [true] if
-    the send was attempted (or skipped due to backpressure
-    / slice mismatch — both keep the wire alive); [false]
-    on a hard send failure. *)
-
-val dashboard_event_of_external :
-  Sse.external_event -> parsed_sse_event option
-(** Derives {!parsed_sse_event} from the bus payload
-    ({!Sse.external_event.ext_payload}), or [None] when
-    the event is not a dashboard-shaped object.  Reads the
-    broadcast value directly, so no SSE frame is parsed and
-    no cache is needed.  [broadcast_ts] is the bus emission
-    time, so every delta from one broadcast agrees. *)
-
 (** {1 Test-only seams (via [module Ws =] alias)}
 
     [test/test_ws_transport.ml] takes
@@ -352,38 +241,6 @@ val dashboard_event_of_external :
     production .mli; production callers stay confined to
     the public lifecycle / handler family above. *)
 
-val valid_dashboard_slice : string -> bool
-(** {!Masc.Dashboard_event_slices.valid_slice}, under the name
-    [dashboard_subscribe] validates with. *)
-
-val dashboard_slice_for_sse_type : string -> string option
-(** {!Masc.Dashboard_event_slices.slice_for_sse_type}, under the
-    name this transport routes with; the slice names are that table's
-    image. *)
-
-val client_buffer_limit_bytes : unit -> int
-(** Resolved client-buffer threshold (in bytes) used by
-    {!session_is_backpressured}.  Cached for
-    [env_cache_ttl_s] seconds; the test resets the
-    cache via {!__test_reset_env_caches}. *)
-
-val dashboard_ack_stale_threshold_s : unit -> float
-(** Resolved max age for the latest [dashboard/ack] before outbound dashboard
-    sends are considered stale.  [0.0] disables stale-ACK backpressure.
-    Cached for [env_cache_ttl_s] seconds; the test resets the cache via
-    {!__test_reset_env_caches}. *)
-
-val dashboard_ack_is_stale :
-  now:float ->
-  last_delta_at:float ->
-  last_delta_seq:int ->
-  last_ack_seq:int ->
-  threshold_s:float ->
-  bool
-(** Pure stale-ACK predicate used by the dashboard backpressure gate.  Only
-    unacknowledged dashboard/delta seqs can become stale; subscribe snapshots
-    are excluded because the browser does not ACK them. *)
-
 val max_inbound_frame_bytes : unit -> int
 (** Maximum single inbound WebSocket frame payload size.  [0] disables the
     frame gate. *)
@@ -392,61 +249,6 @@ val max_inbound_message_bytes : unit -> int
 (** Maximum accumulated inbound WebSocket message size across fragments.
     [0] disables the message gate. *)
 
-val slice_index_enabled : unit -> bool
-(** Whether the per-slice fanout side index is active.
-    Cached identically to {!client_buffer_limit_bytes}. *)
-
-val slice_index_size : unit -> int
-(** Total ([slice] × [session]) entries across the side
-    index.  Equals the sum of subscribed-slice counts
-    over every session. *)
-
-val slice_index_subscribers : string -> string list
-(** Session ids subscribed to [slice].  Returns [\[\]]
-    when [slice] is unknown or has no subscribers. *)
-
-val bigstring_of_shared_text : string -> Bigstringaf.t
-(** Returns the WebSocket text payload for [text],
-    re-using a single-entry physical-equality cache so
-    the per-broadcast fanout collapses to one encoding
-    pass. *)
-
-val __test_slice_index_add :
-  session_id:string -> slice:string -> unit
-(** Test-only seam: drives the slice index without going
-    through [dashboard_subscribe]. *)
-
-val __test_slice_index_remove :
-  session_id:string -> slice:string -> unit
-(** Test-only seam: inverse of {!__test_slice_index_add}. *)
-
-val __test_slice_index_remove_session : string -> unit
-(** Test-only seam: drops every slice subscription for a
-    session id. *)
-
-val __test_reset_env_caches : unit -> unit
-(** Test-only seam: resets the
-    {!client_buffer_limit_bytes} and
-    {!dashboard_ack_stale_threshold_s} and
-    {!slice_index_enabled} caches so the next call
-    re-reads the environment. *)
-
 val __test_missed_pong_threshold : unit -> int
 (** Test-only seam: exposes the configured missed-pong threshold so tests can
     verify default / env-var / clamping behavior. *)
-
-val __test_next_dashboard_seq : ws_session -> int
-(** Test-only seam: the per-session dashboard seq allocator.  Exposed so the
-    cross-domain delivery-state gate can drive two Eio domains through it. *)
-
-val __test_dashboard_seq_value : ws_session -> int
-(** Test-only seam: reads the current per-session dashboard seq counter so the
-    cross-domain gate can assert the final value equals the total number of
-    allocations (no lost updates under true parallelism). *)
-
-val __test_dashboard_delta_payload_text_for_event :
-  Sse.external_event -> dashboard_delta_payload_frame option
-(** Test-only seam: serializes the shared dashboard/delta payload frame for
-    one broadcast.  The returned text deliberately excludes the
-    per-session seq so tests can prove payload serialization is cached by
-    physical broadcast reference rather than multiplied by session count. *)

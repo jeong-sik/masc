@@ -119,13 +119,6 @@ let storage_entries =
 let transport_entries =
   [
     entry ~default:"true" "MASC_WS_ENABLED" "Enable WebSocket transport";
-    entry ~default:"1048576" "MASC_WS_CLIENT_BUFFER_LIMIT_BYTES"
-      "Skip WS dashboard deltas for authenticated sessions whose last reported \
-       WebSocket.bufferedAmount exceeds this many bytes. 0 disables the gate.";
-    entry ~default:"30.0" "MASC_WS_ACK_STALE_THRESHOLD_SEC"
-      "Skip WS dashboard deltas for authenticated sessions that have an \
-       unacknowledged dashboard/delta older than this many seconds. 0 disables \
-       the stale-ack gate.";
     entry ~default:"1048576" "MASC_WS_MAX_INBOUND_FRAME_BYTES"
       "Maximum inbound WebSocket frame payload size accepted before the \
        session is closed with WebSocket close code 1009. 0 disables the \
@@ -134,12 +127,6 @@ let transport_entries =
       "Maximum accumulated inbound WebSocket message payload size across \
        fragments before the session is closed with WebSocket close code 1009. \
        0 disables the message-size gate.";
-    entry ~default:"true" "MASC_WS_SLICE_INDEX_ENABLED"
-      "When true (default), slice-scoped events skip the raw-SSE-forward to \
-       authenticated WS sessions whose route does not subscribe to the event's \
-       slice. Catch-all events (no slice mapping) still reach every session. \
-       masc_ws_slice_fanout_skipped_total advances per skip. Set to false for \
-       emergency rollback only.";
     Env_config_runtime.Transport.h2_snapshot_entry;
     entry ~default:"240" "MASC_STARTUP_STALL_SEC"
       "Seconds without boot progress before the startup watchdog ends the process";

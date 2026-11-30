@@ -1,16 +1,14 @@
 (** WebSocket Transport for MASC MCP.
 
-    Provides bidirectional JSON-RPC messaging over WebSocket,
-    replacing SSE for dashboard/agent connections that need
-    full-duplex communication.
+    Provides bidirectional JSON-RPC messaging over WebSocket for
+    connections that need full-duplex communication.
 
     Upgrade path: GET /ws with Connection: Upgrade header.
     Uses ws-direct for the WebSocket protocol on top of httpun:
     the HTTP 101 handshake is written on the httpun reqd, then the post-101
     connection is driven by a ws-direct Endpoint via the gluten adapter.
 
-    Outbound events: registered as an Sse external subscriber,
-    so all broadcast events are forwarded to WebSocket clients.
+    Outbound frames: the answers to the client's own requests.
 
     Inbound messages: JSON-RPC requests are dispatched to the
     same tool dispatcher used by the MCP HTTP transport. *)
@@ -39,17 +37,6 @@ let set_inbound_message_handler handler =
 let dispatch_inbound_message session_id body =
   Atomic.get inbound_message_handler session_id body
 
-(** Dashboard authentication state for a WebSocket session.  Set once by
-    [dashboard_hello] and then read on the SSE forward hot path and the
-    dashboard RPC auth gates.  Held in an [Atomic.t] on the session
-    ([dashboard_auth]) so the single write and the many reads stay tear-free
-    if dashboard serving moves off the main Eio domain.  [Authenticated]
-    carries the resolved agent name, or [None] when the auth config permits
-    tokenless dashboard reads. *)
-type dashboard_auth_state =
-  | Unauthenticated
-  | Authenticated of { agent : string option }
-
 (* Inbound frame reassembly + UTF-8 validation live in the
    ws-direct Connection layer, which delivers complete messages via the
    Endpoint [on_message] handler. The size-cap knobs are fed to
@@ -60,7 +47,6 @@ type dashboard_auth_state =
     connection's domain writes to it: every other fiber queues one of these. *)
 type outbound =
   | Text_frame of Bigstringaf.t
-  | Text_frame_pair of Bigstringaf.t * Bigstringaf.t
   | Ping_frame
   | Close_frame
 
@@ -80,131 +66,17 @@ type ws_session = {
       the single liveness signal — there is no separate tick counter that a
       responsive client could accumulate against (#21509). *)
   last_pong_at: float Atomic.t;
-  dashboard_auth: dashboard_auth_state Atomic.t;
-  dashboard_route: string option Atomic.t;
-  (** Slices this session subscribes to, held as an immutable list inside an
-      [Atomic.t].  Subscribe / unsubscribe (under [sessions_mutex]) publish a
-      fresh list with [Atomic.set]; the SSE fanout reads it lock-free with
-      [Atomic.get].  An immutable snapshot is never mutated in place, so a
-      reader on the serving domain cannot observe a torn list or trip a
-      [Hashtbl] resize on the keeper-loop broadcast path. *)
-  dashboard_slices: string list Atomic.t;
-  dashboard_seq: int Atomic.t;
-  (** Last seq value the client has acknowledged.  0 until the first ack
-      arrives.  Paired with {!dashboard_last_buffered_amount} so the server
-      can reason about client liveness without touching the wire. *)
-  dashboard_last_ack_seq: int Atomic.t;
-  (** Last [WebSocket.bufferedAmount] the client reported in a
-      [dashboard/ack] notification.  A growing value is a leading indicator
-      that the client cannot drain deltas as fast as the server pushes them;
-      sustained growth should eventually gate further sends.  Observability
-      lands first — gating is a follow-up once thresholds are established
-      from production distributions. *)
-  dashboard_last_buffered_amount: int Atomic.t;
-  (** Last wall-clock time a [dashboard/ack] notification arrived.  A
-      subscribed dashboard that stops ACKing can keep a low bufferedAmount
-      forever. *)
-  dashboard_last_ack_at: float Atomic.t;
-  (** Last dashboard/delta seq that expects a browser [dashboard/ack].  Snapshot
-      seqs are intentionally excluded because the browser only ACKs deltas. *)
-  (** [dashboard_last_delta_seq] / [dashboard_last_delta_at] are written
-      together on the fanout (one delta) and read together by
-      {!session_is_backpressured}.  As independent [Atomic.t]s a cross-domain
-      reader may observe a one-tick-stale pair; that is benign for the stale-ACK
-      backpressure heuristic, which is monotonic and re-evaluates on the next
-      delta (deliberate, not an oversight). *)
-  dashboard_last_delta_seq: int Atomic.t;
-  dashboard_last_delta_at: float Atomic.t;
   inbound_dispatches: int Atomic.t;
   outbound_queued: int Atomic.t;
   mcp_auth_token: string option;
   mcp_internal_keeper: bool;
 }
 
-(** [true] when the dashboard handshake has completed for this state. *)
-let dashboard_auth_is_authenticated = function
-  | Unauthenticated -> false
-  | Authenticated _ -> true
-
-(** Resolved agent name for an authenticated state, [None] otherwise. *)
-let dashboard_auth_agent = function
-  | Unauthenticated -> None
-  | Authenticated { agent } -> agent
-
-(** Reads a session's current dashboard auth state (wait-free). *)
-let dashboard_auth session = Atomic.get session.dashboard_auth
-
 (** Registry of active WebSocket sessions. *)
 let sessions : (string, ws_session) Hashtbl.t = Hashtbl.create 16
 let sessions_mutex = Stdlib.Mutex.create ()
 
 let with_sessions_rw f = Stdlib.Mutex.protect sessions_mutex f
-
-(** Side index mapping each dashboard slice to the set of session IDs
-    currently subscribed to it.  The index is maintained at subscribe /
-    unsubscribe / cleanup time; the broadcast fanout iterates every session
-    and does not read it.
-
-    Inner [Hashtbl.t] is keyed by [session_id] with [unit] values — a set.
-    Mutated only under [sessions_mutex], so the consistency invariant
-    matches [sessions]: a session present in [slice_index.(s)] is present
-    in [sessions] until [cleanup_session] runs. *)
-let slice_index : (string, (string, unit) Hashtbl.t) Hashtbl.t =
-  Hashtbl.create 8
-
-let slice_index_add_locked ~session_id ~slice =
-  let set =
-    match Hashtbl.find_opt slice_index slice with
-    | Some s -> s
-    | None ->
-        let s = Hashtbl.create 4 in
-        Hashtbl.add slice_index slice s;
-        s
-  in
-  Hashtbl.replace set session_id ()
-
-let slice_index_remove_locked ~session_id ~slice =
-  match Hashtbl.find_opt slice_index slice with
-  | None -> ()
-  | Some set ->
-      Hashtbl.remove set session_id;
-      if Hashtbl.length set = 0 then Hashtbl.remove slice_index slice
-
-let slice_index_remove_session_locked session_id =
-  Hashtbl.iter
-    (fun _slice set -> Hashtbl.remove set session_id)
-    slice_index;
-  Hashtbl.filter_map_inplace
-    (fun _slice set -> if Hashtbl.length set = 0 then None else Some set)
-    slice_index
-
-(** Test/debug helper: return the session IDs currently indexed under
-    [slice], in unspecified order.  Acquires [sessions_mutex]. *)
-let slice_index_subscribers slice =
-  with_sessions_rw (fun () ->
-      match Hashtbl.find_opt slice_index slice with
-      | None -> []
-      | Some set -> Hashtbl.fold (fun sid () acc -> sid :: acc) set [])
-
-(** Test/debug helper: total (slice × session) entries across all slices.
-    Equals the sum of subscribed-slice counts over every session. *)
-let slice_index_size () =
-  with_sessions_rw (fun () ->
-      Hashtbl.fold
-        (fun _slice set acc -> acc + Hashtbl.length set)
-        slice_index 0)
-
-(** Test-only: drive the slice index without needing a fully constructed
-    WS session.  Production code paths reach the same helpers via
-    [dashboard_subscribe] / [dashboard_unsubscribe] / [cleanup_session]. *)
-let __test_slice_index_add ~session_id ~slice =
-  with_sessions_rw (fun () -> slice_index_add_locked ~session_id ~slice)
-
-let __test_slice_index_remove ~session_id ~slice =
-  with_sessions_rw (fun () -> slice_index_remove_locked ~session_id ~slice)
-
-let __test_slice_index_remove_session session_id =
-  with_sessions_rw (fun () -> slice_index_remove_session_locked session_id)
 
 (** Detach a session from the global registry before queueing its close
     frame, so [sessions_mutex] is held only across the table operations. *)
@@ -215,7 +87,6 @@ let detach_session_for_close session_id =
       | Some session ->
           Atomic.set session.closed true;
           Hashtbl.remove sessions session_id;
-          slice_index_remove_session_locked session_id;
           Some session)
 
 (* Refused when the connection's fiber has ended: there is nobody left to
@@ -240,23 +111,14 @@ let log_ws_delivery_dropped ~context session_id =
 let max_outbound_frames_per_session = 4096
 
 let new_session ?mcp_auth_token ?(mcp_internal_keeper = false) ~id () =
-  (* NDT-OK: session creation stamps wall-clock liveness/ACK metadata only;
-     message ordering and protocol output still come from explicit sequence IDs. *)
+  (* NDT-OK: session creation stamps wall-clock liveness metadata only;
+     protocol output does not depend on it. *)
   let now = Unix.gettimeofday () in
   {
     id;
     outbound = Domain_mailbox.create ();
     closed = Atomic.make false;
     last_pong_at = Atomic.make now;
-    dashboard_auth = Atomic.make Unauthenticated;
-    dashboard_route = Atomic.make None;
-    dashboard_slices = Atomic.make [];
-    dashboard_seq = Atomic.make 0;
-    dashboard_last_ack_seq = Atomic.make 0;
-    dashboard_last_buffered_amount = Atomic.make 0;
-    dashboard_last_ack_at = Atomic.make now;
-    dashboard_last_delta_seq = Atomic.make 0;
-    dashboard_last_delta_at = Atomic.make now;
     inbound_dispatches = Atomic.make 0;
     outbound_queued = Atomic.make 0;
     mcp_auth_token;
@@ -283,9 +145,8 @@ let record_pong session =
 (** Send a pre-encoded text payload to a WebSocket client.
 
     The caller owns the [payload] bigstring and must treat it as immutable after
-    passing it here.  ws-direct owns RFC 6455 framing and role-specific masking;
-    server-mode fanout can therefore reuse one immutable payload across
-    sessions without allocating a per-session payload string. *)
+    passing it here.  ws-direct owns RFC 6455 framing and role-specific
+    masking. *)
 let send_text_bigstring session payload =
   if is_session_closed session
   then false
@@ -312,46 +173,13 @@ let send_text_bigstring session payload =
     end
   end
 
-(* Enqueue two text frames as one mailbox item so concurrent domain senders
-   cannot interleave between a dashboard delta payload and its seq frame. *)
-let send_text_pair_bigstrings session first second =
-  if is_session_closed session
-  then false
-  else begin
-    let queued_before = Atomic.fetch_and_add session.outbound_queued 2 in
-    if queued_before + 1 >= max_outbound_frames_per_session
-    then begin
-      ignore (Atomic.fetch_and_add session.outbound_queued (-2) : int);
-      if Atomic.compare_and_set session.closed false true
-      then ignore (Domain_mailbox.send session.outbound Close_frame : bool);
-      false
-    end
-    else if Domain_mailbox.send session.outbound (Text_frame_pair (first, second))
-    then begin
-      let len1 = Bigstringaf.length first in
-      let len2 = Bigstringaf.length second in
-      Transport_metrics.inc_ws_bytes_sent ~bytes:(len1 + len2);
-      Transport_metrics.observe_ws_message_bytes_sent len1;
-      Transport_metrics.observe_ws_message_bytes_sent len2;
-      true
-    end
-    else begin
-      ignore (Atomic.fetch_and_add session.outbound_queued (-2) : int);
-      Atomic.set session.closed true;
-      false
-    end
-  end
-
-(** WebSocket text frames must contain valid UTF-8.  Raw SSE broadcasts can
-    include tool/provider output bytes that are valid for local persistence but
-    invalid as browser WebSocket text, so repair at the final wire boundary. *)
+(** WebSocket text frames must contain valid UTF-8.  A response can include
+    tool/provider output bytes that are valid for local persistence but
+    invalid as WebSocket text, so repair at the final wire boundary. *)
 let websocket_text_payload text =
   Inference_utils.sanitize_text_utf8 text
 
-(** Send a text frame to a WebSocket client.
-    Allocates a [Bigstringaf.t] per call — fine for single-destination sends.
-    Multicast paths should go through [send_text_shared] instead so the
-    payload allocation is paid once per broadcast, not once per session. *)
+(** Send a text frame to a WebSocket client. *)
 let send_text session text =
   let payload_text = websocket_text_payload text in
   let payload =
@@ -359,393 +187,10 @@ let send_text session text =
   in
   send_text_bigstring session payload
 
-(** Module-local cache of the last [Bigstringaf.of_string sse_event] result.
-
-    [Sse.notify_external_subscribers] delivers the same [event: string]
-    reference to every subscribed WS session in sequence.  Before this
-    cache, every session encoded the same payload independently in the
-    raw-SSE-forward path, producing O(sessions) identical allocations and
-    copies at the WebSocket API boundary.
-    Keyed by physical equality so a fresh broadcast invalidates it. *)
-let bigstring_cache : (string * Bigstringaf.t) Atomic.t =
-  Atomic.make ("", Bigstringaf.empty)
-
-let bigstring_of_shared_text text =
-  let cached_str, cached_payload = Atomic.get bigstring_cache in
-  if cached_str == text then begin
-    Transport_metrics.inc_ws_bytes_cache_hit ();
-    cached_payload
-  end
-  else begin
-    Transport_metrics.inc_ws_bytes_cache_miss ();
-    let payload_text = websocket_text_payload text in
-    let payload =
-      Bigstringaf.of_string payload_text ~off:0
-        ~len:(String.length payload_text)
-    in
-    Atomic.set bigstring_cache (text, payload);
-    payload
-  end
-
-(** Send a text frame that will also be sent to other sessions in this
-    broadcast.  Encodes [text] to [Bigstringaf.t] once per unique string
-    reference; subsequent sessions in the same fanout reuse that payload. *)
-let send_text_shared session text =
-  let payload = bigstring_of_shared_text text in
-  send_text_bigstring session payload
-
 let send_text_checked ~context session text =
   let sent = send_text session text in
   if not sent then log_ws_delivery_dropped ~context session.id;
   sent
-
-let send_text_shared_checked ~context session text =
-  let sent = send_text_shared session text in
-  if not sent then log_ws_delivery_dropped ~context session.id;
-  sent
-
-let jsonrpc_notification method_ params =
-  `Assoc
-    [
-      ("jsonrpc", `String "2.0");
-      ("method", `String method_);
-      ("params", params);
-    ]
-
-type dashboard_delta_payload_frame = {
-  slice: string;
-  text: string;
-}
-
-(* Cross-domain-safe seq allocator: [fetch_and_add] atomically claims a unique
-   slot, so two domains never hand out the same seq.  The old plain
-   read-modify-write lost ~half its updates under true parallelism. *)
-let next_dashboard_seq session = Atomic.fetch_and_add session.dashboard_seq 1 + 1
-
-(* Monotonic-max update for a cross-domain counter: retries until our value
-   lands or a concurrent writer has already raised the field to >= v.  Replaces
-   the old non-atomic "if v > x then x <- v", which lost concurrent acks. *)
-let rec atomic_bump_max a v =
-  let cur = Atomic.get a in
-  if v > cur && not (Atomic.compare_and_set a cur v) then atomic_bump_max a v
-
-(* The acceptor and the router read one table, so the acceptor cannot say yes
-   to a slice no event reaches -- a subscription that silently never delivers,
-   and one the all-or-nothing rejection below cannot localise by watching a
-   single slice go quiet.
-
-   They were two lists here until they drifted for a day after #27027, when
-   "shell", "board" and "goals" stayed accepted after the provider that fed
-   them was deleted. The slice names are now the table's image rather than a
-   second list, so that shape of drift has nowhere to live. *)
-let valid_dashboard_slice = Dashboard_event_slices.valid_slice
-let dashboard_slice_for_sse_type = Dashboard_event_slices.slice_for_sse_type
-
-(** Shape of an SSE event after dashboard-oriented parsing.
-    [slice] is [None] when the event does not map to a dashboard slice,
-    in which case delivery falls through to raw SSE forwarding.
-    [broadcast_ts] is sampled once at parse-cache miss and reused for
-    every session in the same fanout, so all deltas built from one
-    broadcast carry identical [ts_unix].  This is semantic correctness
-    (one logical emission moment) and a prerequisite for future
-    per-broadcast delta-template caching. *)
-type parsed_sse_event = {
-  event_type: string;
-  slice: string option;
-  payload: Yojson.Safe.t;
-  broadcast_ts: float;
-}
-
-(** Derive the dashboard view of a broadcast straight from the bus payload.
-
-    The bus hands over {!Sse.external_event}, whose [ext_payload] is the value
-    [Sse.broadcast] was called with. Reading it here is what removes the
-    serialize -> frame -> parse round trip: this transport used to recover the
-    same value by scanning the SSE frame for its [data:] field and calling
-    [Yojson.Safe.from_string], once per broadcast (measured 2026-08-06 on the
-    live fleet: 9,828 parses against 10,905 fanouts, and an external-fanout
-    average of 713us against a 258us broadcast, for a single subscriber).
-
-    No cache: what remains is two [List.assoc_opt] lookups over the top-level
-    fields plus a constant string match, which is cheaper than the [Atomic.get]
-    and two counter increments the old parse cache spent on every lookup.
-
-    [broadcast_ts] is [ext_emitted_at], the moment the bus emitted, so every
-    delta from one broadcast carries one logical emission time regardless of
-    when a session's callback ran. The old code stamped [Time_compat.now ()]
-    at parse time and relied on the cache to keep sessions consistent. *)
-let dashboard_event_of_external (ev : Sse.external_event) =
-  match ev.Sse.ext_payload with
-  | `Assoc fields as event_json -> (
-      match List.assoc_opt "type" fields with
-      | Some (`String event_type) ->
-          let payload =
-            match List.assoc_opt "payload" fields with
-            | Some payload -> payload
-            | None -> event_json
-          in
-          Some
-            { event_type
-            ; slice = dashboard_slice_for_sse_type event_type
-            ; payload
-            ; broadcast_ts = ev.Sse.ext_emitted_at
-            }
-      | _ -> None)
-  | _ -> None
-
-(** Shared dashboard/delta payload-frame cache.
-
-    The per-session [seq] is intentionally excluded from [text].  That keeps
-    the expensive payload serialization keyed by the physical SSE broadcast
-    reference instead of by recipient, so a fan-out pays one
-    [Yojson.Safe.to_string] for the payload frame. *)
-let dashboard_delta_payload_text_cache :
-    (string * dashboard_delta_payload_frame option) Atomic.t =
-  Atomic.make ("", None)
-
-let dashboard_delta_payload_text_for_parsed sse_event parsed =
-  let cached_event, cached_payload =
-    Atomic.get dashboard_delta_payload_text_cache
-  in
-  if cached_event == sse_event then cached_payload
-  else begin
-    let payload_frame =
-      match parsed with
-      | Some { event_type; slice = Some slice; payload; broadcast_ts } ->
-          Transport_metrics.inc_ws_delta_payload_serialization ();
-          Some
-            {
-              slice;
-              text =
-                Yojson.Safe.to_string
-                  (jsonrpc_notification "dashboard/delta"
-                     (`Assoc
-                       [
-                         ("protocol", `String "dashboard-ws.v1");
-                         ("slice", `String slice);
-                         ("event_type", `String event_type);
-                         ("mode", `String "snapshot");
-                         ("payload", payload);
-                         ("ts_unix", `Float broadcast_ts);
-                       ]));
-            }
-      | _ -> None
-    in
-    Atomic.set dashboard_delta_payload_text_cache (sse_event, payload_frame);
-    payload_frame
-  end
-
-let dashboard_delta_seq_notification seq =
-  jsonrpc_notification "dashboard/delta"
-    (`Assoc [ ("protocol", `String "dashboard-ws.v1"); ("seq", `Int seq) ])
-
-let send_dashboard_delta_frame session { slice; text } =
-  if not (List.mem slice (Atomic.get session.dashboard_slices)) then false
-  else begin
-    Transport_metrics.inc_ws_delta_built ();
-    let seq = next_dashboard_seq session in
-    let payload = bigstring_of_shared_text text in
-    let seq_text =
-      websocket_text_payload
-        (Yojson.Safe.to_string (dashboard_delta_seq_notification seq))
-    in
-    let seq_payload =
-      Bigstringaf.of_string seq_text ~off:0 ~len:(String.length seq_text)
-    in
-    if send_text_pair_bigstrings session payload seq_payload
-    then begin
-      atomic_bump_max session.dashboard_last_delta_seq seq;
-      Atomic.set session.dashboard_last_delta_at (Time_compat.now ());
-      true
-    end
-    else begin
-      log_ws_delivery_dropped ~context:"dashboard-delta" session.id;
-      false
-    end
-  end
-
-let send_dashboard_delta_for_parsed session sse_event parsed =
-  match dashboard_delta_payload_text_for_parsed sse_event parsed with
-  | Some frame -> send_dashboard_delta_frame session frame
-  | None -> false
-
-(** TTL cache for env-var reads on the fan-out hot path.
-
-    [client_buffer_limit_bytes], [dashboard_ack_stale_threshold_s],
-    and [slice_index_enabled] are invoked once per session per broadcast,
-    so a 100-session fanout at 1000 broadcasts/sec produced hundreds of
-    thousands of [Sys.getenv_opt] calls per second.  The earlier docstring
-    claimed the read was
-    "atomic hash lookup", but [Env_config_core.raw_value_opt] runs
-    [Sys.getenv_opt] which on glibc is a linear search of the
-    process [environ] array — far from free.
-
-    Cache the resolved value with a short TTL ([env_cache_ttl_s])
-    so an operator-initiated retune still takes effect within the
-    next half-second, while steady-state fanout pays the full env
-    read at most twice per second per var.  CAS races on
-    [Atomic.set] are benign because the env value did not change
-    in the cached window — both racers compute the same number. *)
-let env_cache_ttl_s = 0.5
-
-let client_buffer_limit_cache : (float * int) Atomic.t =
-  Atomic.make (Float.neg_infinity, 0)
-
-let client_buffer_limit_bytes () =
-  let now = Time_compat.now () in
-  let last_at, cached = Atomic.get client_buffer_limit_cache in
-  if now -. last_at < env_cache_ttl_s then cached
-  else begin
-    let value =
-      Env_config_core.get_int ~default:1048576
-        "MASC_WS_CLIENT_BUFFER_LIMIT_BYTES"
-    in
-    Atomic.set client_buffer_limit_cache (now, value);
-    value
-  end
-
-let dashboard_ack_stale_threshold_cache : (float * float) Atomic.t =
-  Atomic.make (Float.neg_infinity, 30.0)
-
-let dashboard_ack_stale_threshold_s () =
-  let now = Time_compat.now () in
-  let last_at, cached = Atomic.get dashboard_ack_stale_threshold_cache in
-  if now -. last_at < env_cache_ttl_s then cached
-  else begin
-    let value =
-      Env_config_core.get_float_nonneg ~default:30.0
-        "MASC_WS_ACK_STALE_THRESHOLD_SEC"
-    in
-    Atomic.set dashboard_ack_stale_threshold_cache (now, value);
-    value
-  end
-
-let dashboard_ack_is_stale
-    ~now
-    ~last_delta_at
-    ~last_delta_seq
-    ~last_ack_seq
-    ~threshold_s =
-  last_delta_seq > last_ack_seq && threshold_s > 0.0
-  && now -. last_delta_at > threshold_s
-
-(** True when the session has reported enough outstanding bytes that
-    another push will only grow the client's buffer further, or when the
-    dashboard has stopped sending ACKs for too long.  Only authenticated
-    dashboard sessions participate; anonymous sessions always pass. *)
-let session_is_backpressured session =
-  if not (dashboard_auth_is_authenticated (dashboard_auth session)) then false
-  else
-    let limit = client_buffer_limit_bytes () in
-    let buffered_limit_exceeded =
-      limit > 0 && Atomic.get session.dashboard_last_buffered_amount >= limit
-    in
-    let ack_stale =
-      dashboard_ack_is_stale
-        ~now:(Time_compat.now ())
-        ~last_delta_at:(Atomic.get session.dashboard_last_delta_at)
-        ~last_delta_seq:(Atomic.get session.dashboard_last_delta_seq)
-        ~last_ack_seq:(Atomic.get session.dashboard_last_ack_seq)
-        ~threshold_s:(dashboard_ack_stale_threshold_s ())
-    in
-    buffered_limit_exceeded || ack_stale
-
-(** Slice-index gate.  When enabled (default since the bandwidth
-    burst hardening pass), slice-scoped events skip the raw-SSE-forward
-    to authenticated sessions whose route does not subscribe to the
-    event's slice.  Catch-all events (no slice mapping) still reach
-    every session.  Set [MASC_WS_SLICE_INDEX_ENABLED=false] only as an
-    emergency rollback.  TTL-cached so a fanout pays at most one env
-    resolution per [env_cache_ttl_s] window; same CAS-race semantics
-    as [client_buffer_limit_bytes]. *)
-let slice_index_enabled_cache : (float * bool) Atomic.t =
-  Atomic.make (Float.neg_infinity, true)
-
-let slice_index_enabled () =
-  let now = Time_compat.now () in
-  let last_at, cached = Atomic.get slice_index_enabled_cache in
-  if now -. last_at < env_cache_ttl_s then cached
-  else begin
-    let value =
-      Env_config_core.get_bool ~default:true
-        "MASC_WS_SLICE_INDEX_ENABLED"
-    in
-    Atomic.set slice_index_enabled_cache (now, value);
-    value
-  end
-
-(** Test-only: invalidate the env-var TTL caches above so back-to-back
-    tests that flip [Unix.putenv] do not see stale resolved values.
-    Production code never calls this. *)
-let __test_reset_env_caches () =
-  Atomic.set client_buffer_limit_cache (Float.neg_infinity, 0);
-  Atomic.set dashboard_ack_stale_threshold_cache
-    (Float.neg_infinity, 30.0);
-  Atomic.set slice_index_enabled_cache (Float.neg_infinity, true)
-
-let send_dashboard_or_raw_sse session (ev : Sse.external_event) =
-  let sse_event = ev.Sse.ext_frame in
-  if session_is_backpressured session then begin
-    (* Drop the delivery rather than queue it.  Next ack after the client
-       drains will let traffic resume; in the meantime [masc_ws_throttled_
-       deliveries_total] advances so operators can see the circuit is
-       open.  Returning [true] keeps the SSE external-subscriber loop
-       from treating this as a fatal send failure — the session is still
-       live, just temporarily silenced. *)
-    Transport_metrics.inc_ws_throttled_delivery ();
-    true
-  end
-  else if dashboard_auth_is_authenticated (dashboard_auth session) then begin
-    (* Derive once and reuse for both the delta-build branch and the
-       slice-mismatch decision. The derivation is pure and allocation-free
-       apart from the option, but it is still two assoc lookups per call, so
-       the single binding keeps it at one per session per broadcast. *)
-    let parsed = dashboard_event_of_external ev in
-    match parsed with
-    | Some { slice = Some slice; _ }
-      when List.mem slice (Atomic.get session.dashboard_slices) ->
-        send_dashboard_delta_for_parsed session sse_event parsed
-    | _ ->
-        (* Two sub-cases lead here:
-           1. The event has a parsed slice but this session's route is
-              not subscribed.  With the slice-index gate enabled (the
-              default) we skip, since the client cannot do anything
-              useful with a slice it did not request and the wire write
-              is pure waste at the dashboard fleet's scale.  With it
-              disabled we raw-forward so the client can hydrate its
-              store via [handleRawPush].
-           2. The event has no slice mapping (parse miss or unknown
-              event_type).  This is the catch-all path and must still
-              raw-forward so events outside the slice vocabulary still
-              reach authenticated sessions.
-
-           [parsed] (captured above) is the source of truth for which
-           case applies.  A [Some _] result with a [Some slice] field
-           means case 1 (slice known, session did not subscribe —
-           [send_dashboard_delta_for_parsed] would have sent the split delta
-           otherwise).  Anything else is case 2. *)
-        let is_slice_mismatch =
-          match parsed with
-          | Some { slice = Some _; _ } -> true
-          | _ -> false
-        in
-        if is_slice_mismatch && slice_index_enabled () then begin
-          Transport_metrics.inc_ws_slice_fanout_skipped ();
-          true
-        end
-        else
-          (* Same event string is forwarded verbatim to every session that
-             does not match a subscribed dashboard slice; the shared cache
-             collapses N identical payload encodings into 1. *)
-          send_text_shared_checked ~context:"sse-forward" session sse_event
-  end
-  else begin
-    (* Unauthenticated session: drop SSE events until dashboard/hello
-       completes.  Forwarding before hello floods the client with SSE
-       frames that can bury the JSON-RPC hello response, causing the
-       browser RPC timeout to fire and triggering a reconnect loop. *)
-    true
-  end
 
 let max_inbound_frame_bytes () =
   Env_config_core.get_int_nonneg ~default:1048576
@@ -804,19 +249,18 @@ let finish_inbound_dispatch session =
   in
   loop ()
 
-(** Remove a session and unsubscribe from SSE. *)
+(** Remove a session. *)
 let cleanup_session session_id =
   let detached = detach_session_for_close session_id in
   update_ws_session_count_metric ();
-  Sse.unsubscribe_external session_id;
   Client_registry_eio.unregister_mcp_session session_id;
   Mcp_server_eio_protocol.clear_resource_subscriptions_for_session session_id;
   match detached with
   | None -> ()
   | Some session ->
     close_detached_session session;
-    (* #10875: see server_ws_standalone — per-session lifecycle is DEBUG
-       to avoid logging amplification during WS storm (#10701). *)
+    (* #10875: per-session lifecycle is DEBUG to avoid logging
+       amplification during a WS storm (#10701). *)
     Log.Server.debug "WebSocket session %s closed" session_id
 
 (** Number of active WebSocket sessions. *)
@@ -859,16 +303,6 @@ let missed_pong_threshold () =
 
 let __test_missed_pong_threshold = missed_pong_threshold
 
-(* Exposed for the cross-domain delivery-state gate: the gate
-   drives two domains through the seq allocator and asserts the final counter
-   equals the total number of calls (no lost updates). *)
-let __test_next_dashboard_seq = next_dashboard_seq
-let __test_dashboard_seq_value session = Atomic.get session.dashboard_seq
-
-let __test_dashboard_delta_payload_text_for_event (ev : Sse.external_event) =
-  dashboard_delta_payload_text_for_parsed ev.Sse.ext_frame
-    (dashboard_event_of_external ev)
-
 (* Writes the session's frames to [wsd], in the order they were sent. Runs
    on the connection's fiber scope, so the writer is touched from the
    connection's domain only. Ends after the close frame, when the writer has
@@ -879,7 +313,6 @@ let __test_dashboard_delta_payload_text_for_event (ev : Sse.external_event) =
 let serve_outbound ~scope session_id session wsd =
   let release_queued = function
     | Text_frame _ -> Atomic.decr session.outbound_queued
-    | Text_frame_pair _ -> ignore (Atomic.fetch_and_add session.outbound_queued (-2) : int)
     | Ping_frame | Close_frame -> ()
   in
   let write frame =
@@ -892,12 +325,6 @@ let serve_outbound ~scope session_id session wsd =
       | Text_frame payload ->
         Atomic.decr session.outbound_queued;
         Ws_wsd.send_text_bigstring wsd payload;
-        `Continue
-      | Text_frame_pair (first, second) ->
-        ignore (Atomic.fetch_and_add session.outbound_queued (-2) : int);
-        Ws_wsd.send_text_bigstring wsd first;
-        if not (Ws_wsd.is_closed wsd) then
-          Ws_wsd.send_text_bigstring wsd second;
         `Continue
       | Ping_frame ->
         Ws_wsd.send_ping wsd ();
@@ -964,8 +391,8 @@ let start_upgrade_heartbeat ~scope ?clock session_id session =
 
 (** Build the MCP-over-WebSocket session handler for a freshly upgraded
     [wsd].  Single source of truth for the MCP WebSocket session
-    protocol — session registration, SSE broadcast subscription,
-    liveness heartbeat, and frame opcode handling.  Reached through the
+    protocol — session registration, liveness heartbeat, and frame
+    opcode handling.  Reached through the
     same-origin HTTP upgrade in [Server_routes_http_routes_frontend].
 
     [scope] is the connection's own switch: the fiber that writes to [wsd]
@@ -1000,14 +427,6 @@ let mcp_websocket_handler
     with_sessions_rw (fun () -> Hashtbl.replace sessions session_id session);
     Transport_metrics.set_ws_sessions
       (with_sessions_rw (fun () -> Hashtbl.length sessions));
-    (* Register as SSE external subscriber for broadcast events. *)
-    Sse.subscribe_external ~id:session_id
-      ~is_alive:(fun () -> not (is_session_closed session))
-      ~callback:(fun sse_event ->
-        if not (is_session_closed session)
-           && not (send_dashboard_or_raw_sse session sse_event)
-        then cleanup_session session_id)
-      ();
     start_upgrade_heartbeat ~scope ?clock session_id session;
     (* #10875: see cleanup_session — per-session lifecycle is DEBUG to
        avoid logging amplification during WS storm (#10701). *)

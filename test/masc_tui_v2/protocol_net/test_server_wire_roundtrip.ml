@@ -1735,9 +1735,9 @@ module Fleet_store = Masc_tui_store.Fleet_store
 let tui_live_stream_reply events =
   let _, fleet =
     List.fold_left
-      (fun (proj, fleet) event ->
+      (fun (proj, fleet) (seq, event) ->
         let proj, agui_opt =
-          Agui_projection.project ~timestamp:1_781_300_000.0
+          Agui_projection.project ~seq ~timestamp:1_781_300_000.0
             ~redact_text:Fun.id proj event
         in
         let fleet =
@@ -1758,7 +1758,8 @@ let tui_live_stream_reply events =
       ( Agui_projection.initial
       , Fleet_store.start_chat_stream ~keeper:"alpha"
           ~request_id:cut_operation_id Fleet_store.empty )
-      events
+      (* The bus numbers a stream's events from 0. *)
+      (List.mapi (fun seq event -> seq, event) events)
   in
   match Fleet_store.String_map.find_opt "alpha" fleet.chat_streams with
   | Some buf when not (String.equal buf.text "") -> Some buf.text

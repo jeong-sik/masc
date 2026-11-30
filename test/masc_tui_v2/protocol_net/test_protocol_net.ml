@@ -1610,7 +1610,7 @@ let test_wire_observer_keeper_chat_operation_event () =
   | _ -> Alcotest.fail "expected KEEPER_THINKING_DELTA to decode into Chunk_thinking_delta");
   (match
      (decode_op ~seq:3
-        {|{"type":"TOOL_CALL_START","toolCallId":"tc-1","toolCallName":"masc_status","metadata":{"masc":{}}}|})
+        {|{"type":"TOOL_CALL_START","toolCallId":"keeper-tool-keeper-operation-run-op-1-17-0-0","toolCallName":"masc_status","metadata":{"masc":{"providerToolCallId":"tc-1"}}}|})
        .decoded
    with
   | Wire_observer.Event
@@ -4012,6 +4012,24 @@ let test_agui_chat_stream_and_history_provenance () =
    with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "decoded a TEXT_MESSAGE_CONTENT without metadata.masc");
+  (* A TOOL_CALL frame's toolCallId is the server's id for the occurrence.
+     The row is named by the occurrence, and the provider's id comes from
+     metadata.masc.providerToolCallId only. *)
+  let tool_start masc =
+    Wire_fleet.decode_chat_stream_chunk
+      (parse_json
+         (Printf.sprintf
+            {|{"type":"TOOL_CALL_START","timestamp":1,"toolCallId":"keeper-tool-keeper-operation-run-op-1-17-2-0","toolCallName":"Read","metadata":{"masc":%s}}|}
+            masc))
+  in
+  (match tool_start {|{"threadId":"t","toolStreamScope":2,"toolCallBlockIndex":0,"providerToolCallId":"toolu_7"}|} with
+  | Ok (Wire_fleet.Chunk_tool_start
+          { tool_use_id = "scope-2-block-0"; provider_tool_call_id = Some "toolu_7"; _ }) -> ()
+  | _ -> Alcotest.fail "expected the provider id from metadata.masc.providerToolCallId");
+  (match tool_start {|{"threadId":"t","toolStreamScope":2,"toolCallBlockIndex":0}|} with
+  | Ok (Wire_fleet.Chunk_tool_start
+          { tool_use_id = "scope-2-block-0"; provider_tool_call_id = None; _ }) -> ()
+  | _ -> Alcotest.fail "the server toolCallId was read as the provider id");
   (* Known non-visual frames decode to Chunk_ignored; unknown frames return Error *)
   Alcotest.(check bool) "TEXT_MESSAGE_START -> Chunk_ignored" true
     (expect_ok "text start"

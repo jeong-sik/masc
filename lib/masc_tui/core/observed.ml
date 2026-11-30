@@ -109,6 +109,14 @@ let reserve next held =
       | Reading r when still_out r ~next -> held
       | Reading _ | Idle | Read_failed _ -> Value { v with reading = Reading next })
 
+let supersede next held =
+  match held with
+  | Unreported | Absent | Failed _ | Loading _ -> Loading next
+  | Value v -> Value { v with reading = Reading next }
+
+(* A read that began at another time is not the one out. Its page reached the
+   store past the guard that drops older reads, so it is the newer read and
+   takes the slot. *)
 let extend next held =
   match held with
   | Loading r when Clock.Mono.equal r.since_ns next.since_ns ->
@@ -117,13 +125,8 @@ let extend next held =
       match v.reading with
       | Reading r when Clock.Mono.equal r.since_ns next.since_ns ->
           Value { v with reading = Reading { next with invalidated = r.invalidated } }
-      | Reading _ | Idle | Read_failed _ -> reserve next held)
-  | Loading _ | Unreported | Absent | Failed _ -> reserve next held
-
-let supersede next held =
-  match held with
-  | Unreported | Absent | Failed _ | Loading _ -> Loading next
-  | Value v -> Value { v with reading = Reading next }
+      | Reading _ | Idle | Read_failed _ -> supersede next held)
+  | Loading _ | Unreported | Absent | Failed _ -> supersede next held
 
 let map f = function
   | Loading read -> Loading read

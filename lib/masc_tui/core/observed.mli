@@ -13,9 +13,11 @@ type freshness =
 
 type read = private {
   epoch : Epoch.t;  (** The epoch the request was sent in. *)
-  since_ns : Clock.Mono.t;  (** When the request was sent. *)
+  since_ns : Clock.Mono.t;
+      (** When the read began. A paged read keeps the time of its first call. *)
   deadline_ns : Clock.Mono.t;
-      (** When the executor gives up on it: [since_ns] plus its timeout. *)
+      (** When the executor gives up on the call that is out now: that call's
+          send time plus its timeout. *)
   invalidated : bool;
       (** A notice that the question changed came while the request was out,
           so its answer may predate the change. Only [invalidate] sets it. *)
@@ -31,7 +33,10 @@ type failure = { reason : string; retryable : bool; at : Clock.Mono.t }
     failed. *)
 
 type reading =
-  | Idle  (** No read for this slot is out, and the last one did not fail. *)
+  | Idle
+      (** The store recorded no read out for this slot, and the last one did
+          not fail. A request the store sends without [reserve], [extend] or
+          [supersede] does not show here. *)
   | Reading of read  (** The slot keeps its answer while [read] is out. *)
   | Read_failed of failure  (** The slot keeps its answer; the last read failed. *)
 (** What the slot's reads are doing, apart from whether its answer still
@@ -85,12 +90,16 @@ val reserve : read -> 'a t -> 'a t
     A slot with a value keeps it and reads in [reading]; a slot without one
     becomes [Loading r]. A read already out stays when [r] goes out in the same
     epoch before that read's deadline, because the executor sends [r] after it
-    or merges the two. *)
+    or merges the two. A request the executor sends on its own, so that it can
+    overtake an older one (the chat queue, a post-save operator note read),
+    uses [supersede]. *)
 
 val extend : read -> 'a t -> 'a t
 (** [extend r t] moves the read out to [r], the next call of the same read:
     the slot's read began at [r.since_ns]. The read keeps whether a notice
-    invalidated it. A slot with no such read is [reserve r t]. *)
+    invalidated it. When the read out began at another time, [r] is a newer
+    read whose answer passed the store's guard, and [extend r t] is
+    [supersede r t]. *)
 
 val supersede : read -> 'a t -> 'a t
 (** [supersede r t] replaces whatever read is out with [r], a request sent to

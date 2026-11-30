@@ -607,13 +607,26 @@ let test_observed_transitions () =
       ("rereading, timed out", "1 fresh reading r0-7");
       ("rereading, invalidated", "1 stale reading r0-7!");
     ];
-  (* A read that began at another time is not the same read. *)
+  (* A read that began at another time is a newer read past the store's guard:
+     it takes the slot, and a notice on the older read does not follow it. *)
   check "extend r1-8" (Observed.extend next)
     [
-      ("waiting", "loading r0-9");
+      ("waiting", "loading r1-8");
       ("waiting, timed out", "loading r1-8");
+      ("waiting, invalidated", "loading r1-8");
+      ("rereading", "1 fresh reading r1-8");
+      ("rereading, invalidated", "1 stale reading r1-8");
+    ];
+  (* A read sent at the held read's deadline finds that call timed out. *)
+  check "reserve r9-15" (Observed.reserve (read 9 15))
+    [
+      ("waiting", "loading r9-15");
+      ("rereading", "1 fresh reading r9-15");
+    ];
+  check "reserve r8-15" (Observed.reserve (read 8 15))
+    [
+      ("waiting", "loading r0-9");
       ("rereading", "1 fresh reading r0-9");
-      ("rereading, invalidated", "1 stale reading r0-9!");
     ];
   check "supersede r1-8" (Observed.supersede next)
     [

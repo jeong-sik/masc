@@ -334,7 +334,7 @@ let unread_shell_suite =
         (match judge_argv ~judge:(counting_judge calls) "ksh" args with
          | Error detail ->
            Alcotest.(check string) "refused for the budget, not a destination" "Shell command lines exceed the path validation budget" detail
-         | Ok () -> Alcotest.fail "ksh command lines past the budget must be refused"));
+         | Ok () -> Alcotest.fail "ksh command lines past the budget must be refused");
         (* A destination is a quoted word of an opened line, four bytes or
            more of it. The line that crosses the budget is opened whole. *)
         let longest_line =
@@ -378,9 +378,9 @@ let unread_shell_suite =
         (* A bare bash exits at a first operand, so it builds no command
            lines: an ordinary script call with many arguments must pass. *)
         let files = List.init 100 (fun i -> Printf.sprintf "/tmp/src/mod_%03d.ml" (i + 1)) in
-        match judge_argv "bash" ([ "build.sh" ] @ files) with
+        (match judge_argv "bash" ([ "build.sh" ] @ files) with
         | Ok () -> ()
-        | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail;
+        | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail);
         let words = List.init 200 (fun _ -> "aa") in
         match judge_argv "bash" ([ "build.sh" ] @ words) with
         | Ok () -> ()

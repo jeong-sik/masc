@@ -351,8 +351,8 @@ let test_dashboard_bundle_failure_reaches_the_operator () =
 let test_dashboard_bundle_section_maps_every_error_kind () =
   let module Section = Server_dashboard_bundle_health in
   let open Yojson.Safe.Util in
-  let loaded : (Web_dashboard.loaded_asset, Web_dashboard.asset_load_error) result =
-    Ok { body = "x"; version = Web_dashboard.Manifest_sha256 "00" }
+  let loaded : (Masc.Web_dashboard.loaded_asset, Masc.Web_dashboard.asset_load_error) result =
+    Ok { body = "x"; version = Masc.Web_dashboard.Manifest_sha256 "00" }
   in
   let ok = Section.to_yojson loaded in
   check string "a readable bundle is ok" "ok" (ok |> member "status" |> to_string);
@@ -360,14 +360,14 @@ let test_dashboard_bundle_section_maps_every_error_kind () =
     (ok |> member "operator_action_required" |> to_bool);
   check (list string) "and its reasons are empty" []
     (ok |> member "status_reasons" |> to_list |> filter_string);
-  let kinds : (Web_dashboard.asset_load_error * string) list =
-    [ Web_dashboard.Asset_not_manifested, "not_manifested"
-    ; Web_dashboard.Asset_build_unavailable, "build_unavailable"
-    ; ( Web_dashboard.Asset_binding_invalid
-          Build_identity.Dashboard_snapshot_unreadable
+  let kinds : (Masc.Web_dashboard.asset_load_error * string) list =
+    [ Masc.Web_dashboard.Asset_not_manifested, "not_manifested"
+    ; Masc.Web_dashboard.Asset_build_unavailable, "build_unavailable"
+    ; ( Masc.Web_dashboard.Asset_binding_invalid
+          Masc.Build_identity.Dashboard_snapshot_unreadable
       , "binding_invalid" )
-    ; Web_dashboard.Asset_installed_invalid Installed_dashboard.Invalid_receipt, "installed_invalid"
-    ; Web_dashboard.Asset_exact_read_failed "detail", "exact_read_failed"
+    ; Masc.Web_dashboard.Asset_installed_invalid Masc.Installed_dashboard.Invalid_receipt, "installed_invalid"
+    ; Masc.Web_dashboard.Asset_exact_read_failed "detail", "exact_read_failed"
     ]
   in
   List.iter

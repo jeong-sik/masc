@@ -2417,9 +2417,8 @@ let test_once_replay_publishes_what_a_raising_publication_did_not () =
    send the Librarian work (#43350). *)
 let test_durable_enqueue_waiting_event_is_sent_once () =
   with_temp_dir "keeper-queue-waiting-event" (fun base_path ->
-    let authority = Masc.Sse.runtime_authority_exn ~base_path in
     let events = ref 0 in
-    Masc.Sse.subscribe_external ~runtime_authority:authority ~id:"queue-waiting-event"
+    Masc.Sse.subscribe_external ~id:"queue-waiting-event"
       ~callback:(fun (event : Masc.Sse.external_event) ->
         if Json_util.assoc_string_opt "type" event.ext_payload
            = Some "keeper_waiting_inventory_changed"

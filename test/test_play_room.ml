@@ -175,7 +175,6 @@ let test_keeper_dispatch () = workspace (fun base ->
   let heard = ref [] in
   let subscription = "play-room-tool-observer" in
   Masc.Sse.subscribe_external
-    ~runtime_authority:(Masc.Sse.runtime_authority_exn ~base_path:base)
     ~id:subscription
     ~callback:(fun (event : Masc.Sse.external_event) ->
       match event.ext_payload with

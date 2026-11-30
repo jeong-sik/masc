@@ -381,9 +381,8 @@ let test_store_and_deadline_publish_sse () =
           | Ok (_, stream, _) -> stream
           | Error error -> fail (Masc.Sse.registration_error_to_string error) in
         let current_stream = register base_path current_session in
-        let authority = Masc.Sse.runtime_authority_exn ~base_path in
         let external_calls = ref 0 in
-        Masc.Sse.subscribe_external ~runtime_authority:authority ~id:external_id
+        Masc.Sse.subscribe_external ~id:external_id
           ~callback:(fun _ -> incr external_calls) ();
         let receive stream =
           Eio.Time.with_timeout_exn clock 5.0 (fun () -> Masc.Sse.take_delivery stream) in
@@ -428,7 +427,7 @@ let test_store_and_deadline_publish_sse () =
           check bool "uncleared expiry does not emit twice" true
             (Option.is_none (Masc.Sse.take_delivery_nonblocking current_stream));
           check int "no external subscriber callback" 0 !external_calls;
-          let replay = Masc.Sse.replay_after_for_session ~runtime_authority:authority
+          let replay = Masc.Sse.replay_after_for_session
             ~session_id:current_session ~kind:Observer before_id in
           check bool "write and deadline are replayed" true
             (List.exists (fun event -> event.Masc.Sse.event_id = written.event_id) replay.deliveries

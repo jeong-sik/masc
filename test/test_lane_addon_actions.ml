@@ -917,7 +917,6 @@ let test_observation_commit_announces_lane_inventory () = with_fixture (fun cloc
   let heard = ref [] in
   let subscription = "lane-inventory-announce" in
   Sse.subscribe_external
-    ~runtime_authority:(Sse.runtime_authority_exn ~base_path:fixture.config.Workspace.base_path)
     ~id:subscription
     ~callback:(fun (event : Sse.external_event) ->
       match event.ext_payload with
@@ -1000,7 +999,6 @@ let test_private_addon_events_are_scoped_to_their_readers () =
       let shared_external = ref 0 in
       let private_external = ref 0 in
       Sse.subscribe_external
-        ~runtime_authority:(Sse.runtime_authority_exn ~base_path:workspace)
         ~id:subscription
         ~callback:(fun (event : Sse.external_event) ->
           match event.ext_payload with
@@ -1039,7 +1037,6 @@ let test_private_addon_events_are_scoped_to_their_readers () =
       check int "an external subscriber without identity sees no private event" 0 !private_external;
       let replay (session_id, client_id) =
         (Sse.replay_after_for_session
-          ~runtime_authority:(Sse.runtime_authority_exn ~base_path:workspace)
           ~client_id ~session_id ~kind:Sse.Observer 0).deliveries
         |> List.map (fun (delivery : Sse.delivery) -> delivery.payload)
       in
@@ -1103,7 +1100,6 @@ let test_replay_rejects_replaced_session_identity () =
       List.iter (Sse.broadcast_to Sse.Observers) [ owner_only; operator_only; shared ];
       let replay =
         (Sse.replay_after_for_session
-          ~runtime_authority:(Sse.runtime_authority_exn ~base_path:workspace)
           ~client_id:owner_client_id ~session_id ~kind:Sse.Observer 0).deliveries
         |> List.map (fun (delivery : Sse.delivery) -> delivery.payload)
       in

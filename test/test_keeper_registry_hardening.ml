@@ -169,9 +169,8 @@ let hearing_row_signals ~base_path f =
   let id = Printf.sprintf "keeper-registry-row-signals-%d-%s" (Unix.getpid ())
     (Digest.to_hex (Digest.string base_path)) in
   let heard = ref [] in
-  (* The signals go to this workspace's observers only. *)
   if not (Sys.file_exists base_path) then Unix.mkdir base_path 0o755;
-  Masc.Sse.subscribe_external ~runtime_authority:(Masc.Sse.runtime_authority_exn ~base_path) ~id
+  Masc.Sse.subscribe_external ~id
     ~callback:(fun (event : Masc.Sse.external_event) ->
       match
         Json_util.assoc_string_opt "type" event.ext_payload,

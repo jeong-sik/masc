@@ -42,7 +42,7 @@ let test_ledger_appends_announce_their_keepers () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let heard = ref [] in
     let id = "candle-ledger-announce" in
-    Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+    Sse.subscribe_external ~id
       ~callback:(fun (sse : Sse.external_event) ->
         match
           Json_util.assoc_string_opt "type" sse.ext_payload,

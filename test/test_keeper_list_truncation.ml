@@ -232,7 +232,6 @@ let test_fresh_roster_reads_lifecycle_transition () =
       let events = ref [] in
       let subscriber = "fresh-roster-lifecycle-test" in
       Sse.subscribe_external
-        ~runtime_authority:(Sse.runtime_authority_exn ~base_path:config.Workspace.base_path)
         ~id:subscriber ~callback:(fun event ->
           events := event.Sse.ext_payload :: !events) ();
       Fun.protect ~finally:(fun () -> Sse.unsubscribe_external subscriber) (fun () ->

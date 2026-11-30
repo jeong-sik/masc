@@ -1,23 +1,47 @@
 (* HIGH-RISK-UNREVIEWED: see the note at the top of [shell_invocation.mli]. *)
 
-type candidate =
-  { command_string : string
-  ; command_line : string Lazy.t option
-  }
+type 'arg text =
+  | Command_string of string
+  | Command_line of
+      { operand : string
+      ; behind : 'arg list
+      }
+  | Command_string_among of 'arg list
+  | No_text
 
-type reading =
+type 'arg reading =
   | Not_a_shell
   | Script of
       { shell : string
       ; script : string
       }
-  | Unread of
-      { shell : string
-      ; may_run : candidate list
-      }
+  | Shell of 'arg text
 
-let shells = [ "sh"; "bash"; "zsh"; "dash"; "ksh" ]
-let is_shell_name name = List.exists (String.equal name) shells
+type shell =
+  | Sh
+  | Bash
+  | Zsh
+  | Dash
+  | Ksh
+
+let every_shell = [ Sh; Bash; Zsh; Dash; Ksh ]
+
+let name_of = function
+  | Sh -> "sh"
+  | Bash -> "bash"
+  | Zsh -> "zsh"
+  | Dash -> "dash"
+  | Ksh -> "ksh"
+;;
+
+let shells = List.map name_of every_shell
+
+(* The one place a shell name is compared as a string. *)
+let shell_named name =
+  List.find_opt (fun shell -> String.equal (name_of shell) name) every_shell
+;;
+
+let is_shell_name name = Option.is_some (shell_named name)
 let names_a_shell program = is_shell_name (Filename.basename program)
 
 (* Letters under which the shell still runs the command string and nothing
@@ -73,71 +97,138 @@ let cluster_of token =
 
 let starts_an_option token = String.length token >= 1 && (token.[0] = '-' || token.[0] = '+')
 
-(* What a shell may run from arguments this module does not read. An argument
-   is taken two ways, because which one is the operand is not known here: as
-   the command string of a [-c], and as a first operand that names no file.
-   ksh 93u+ runs such an operand as a command line with the arguments behind
-   it appended as words: [ksh 'echo a' b] prints [a b]. The other shells exit
-   with an error there. The last argument has nothing behind it, so its
-   command line is its command string.
+(* What the five shells agree on for an argument list: the command string of
+   [-c] under the table above, no command string, or an option outside the
+   table. Only the first is a [Script]. *)
+type agreed =
+  | Runs_command_string of string
+  | Runs_no_command_string
+  | Outside_the_table
 
-   A command line is built only for a shell that may run one: ksh, and any
-   program written with a directory, which is whatever file sits at that
-   path and may be a ksh. A bare sh, bash, zsh or dash exits at such an
-   operand, so it contributes only the command-string reading. Together
-   the lines of one argument list are as long as the square of its length,
-   and most callers read none. *)
-let may_run_of ~build_lines args =
-  let rec candidates = function
-    | [] -> []
-    | [ last ] -> [ { command_string = last; command_line = None } ]
-    | text :: (_ :: _ as behind) ->
-      { command_string = text
-      ; command_line =
-          (if build_lines
-           then Some (lazy (String.concat " " (text :: List.map Filename.quote behind)))
-           else None)
-      }
-      :: candidates behind
+let agreed ~text args =
+  let operand ~command = function
+    | first :: _ when command ->
+      (match text first with
+       | Some script -> Runs_command_string script
+       | None -> Runs_no_command_string)
+    | _ :: _ | [] -> Runs_no_command_string
   in
-  candidates (List.filter_map Fun.id args)
+  let rec options ~command = function
+    | [] -> Runs_no_command_string
+    | arg :: rest as all ->
+      (match text arg with
+       | None -> Outside_the_table
+       | Some ("--" | "-") -> operand ~command rest
+       | Some token when standalone_long_flag token -> options ~command rest
+       | Some token when starts_an_option token ->
+         (match cluster_of token with
+          | None -> Outside_the_table
+          | Some cluster ->
+            let command = command || cluster.command in
+            if not cluster.takes_name
+            then options ~command rest
+            else (
+              match rest with
+              | name :: rest ->
+                (match text name with
+                 | Some name when named_option name -> options ~command rest
+                 | Some _ | None -> Outside_the_table)
+              | [] -> Outside_the_table))
+       | Some _ -> operand ~command all)
+  in
+  options ~command:false args
 ;;
 
-let read ~program args =
-  if not (names_a_shell program)
-  then Not_a_shell
-  else (
-    let shell = Filename.basename program in
-    let build_lines = not (is_shell_name program && not (String.equal shell "ksh")) in
-    let unread () = Unread { shell; may_run = may_run_of ~build_lines args } in
-    let operand ~command = function
-      | Some script :: _ when command -> Script { shell; script }
-      | Some _ :: _ | None :: _ | [] -> unread ()
-    in
-    let rec options ~command = function
-      | [] | None :: _ -> unread ()
-      | Some ("--" | "-") :: rest -> operand ~command rest
-      | Some token :: rest when standalone_long_flag token -> options ~command rest
-      | Some token :: rest when starts_an_option token ->
-        (match cluster_of token with
-         | None -> unread ()
-         | Some cluster ->
-           let command = command || cluster.command in
-           if not cluster.takes_name
-           then options ~command rest
+(* ksh 93u+: the option letters that take a value. A value letter inside a
+   cluster takes the rest of the cluster, or the next argument when it is the
+   last letter. *)
+let ksh93_takes_value = function
+  | 'o' | 'R' | 'T' -> true
+  | _ -> false
+;;
+
+(* What ksh 93u+ runs from its arguments. It runs [-c]'s first operand as a
+   command string, reads standard input under [-s], and otherwise runs the
+   first operand as [OPERAND "$@"] when that operand names no file. [-c] and
+   [-s] count behind [-] only; [--], [-] and [+] end the options. *)
+let ksh93 ~text args =
+  (* A word whose text is not known, at or in front of the first operand,
+     may be an option, [-c], the operand, or nothing at all. *)
+  let unplaced = Command_string_among args in
+  let operand ~command ~stdin = function
+    | [] -> No_text
+    | first :: behind ->
+      (match text first with
+       | None -> unplaced
+       | Some script when command -> Command_string script
+       | Some _ when stdin -> No_text
+       | Some operand -> Command_line { operand; behind })
+  in
+  let rec options ~command ~stdin = function
+    | [] -> No_text
+    | arg :: rest as all ->
+      (match text arg with
+       | None -> unplaced
+       | Some ("--" | "-" | "+") -> operand ~command ~stdin rest
+       | Some token when String.starts_with ~prefix:"--" token -> options ~command ~stdin rest
+       | Some token when starts_an_option token ->
+         let length = String.length token in
+         let sets = token.[0] = '-' in
+         let rec letters index ~command ~stdin =
+           if index = length
+           then options ~command ~stdin rest
            else (
-             match rest with
-             | Some name :: rest when named_option name -> options ~command rest
-             | Some _ :: _ | None :: _ | [] -> unread ()))
-      | Some _ :: _ as rest -> operand ~command rest
-    in
-    (* A program written with a directory is whatever file sits at that path,
-       so its arguments are not read as a shell's. The Gate's argv table takes
-       bare program names for the same reason. *)
-    if is_shell_name program then options ~command:false args else unread ())
+             match token.[index] with
+             | letter when ksh93_takes_value letter ->
+               if index < length - 1
+               then options ~command ~stdin rest
+               else (
+                 match rest with
+                 | [] -> No_text
+                 | _value :: rest -> options ~command ~stdin rest)
+             | 'c' when sets -> letters (index + 1) ~command:true ~stdin
+             | 's' when sets -> letters (index + 1) ~command ~stdin:true
+             | _ -> letters (index + 1) ~command ~stdin)
+         in
+         letters 1 ~command ~stdin
+       | Some _ -> operand ~command ~stdin all)
+  in
+  options ~command:false ~stdin:false args
+;;
+
+(* [-c] is a letter of a cluster behind one [-]; sh, bash, zsh and dash also
+   take it behind [+]. An argument whose text is not known may be one. *)
+let may_be_command_flag ~text arg =
+  match text arg with
+  | None -> true
+  | Some token ->
+    starts_an_option token
+    && (not (String.starts_with ~prefix:"--" token))
+    && String.contains token 'c'
+;;
+
+(* A program written with a directory is whatever file sits at that path, so
+   its arguments are not vouched for as a [Script]. Its base name still picks
+   the shell whose grammar reads them. *)
+let read ~program ~text args =
+  match shell_named (Filename.basename program) with
+  | None -> Not_a_shell
+  | Some shell ->
+    let bare = is_shell_name program in
+    (match agreed ~text args, shell with
+     | Runs_command_string script, (Sh | Bash | Zsh | Dash | Ksh) when bare ->
+       Script { shell = name_of shell; script }
+     | Runs_command_string script, (Sh | Bash | Zsh | Dash) -> Shell (Command_string script)
+     | Runs_no_command_string, (Sh | Bash | Zsh | Dash) -> Shell No_text
+     | Outside_the_table, (Sh | Bash | Zsh | Dash) ->
+       if List.exists (may_be_command_flag ~text) args
+       then Shell (Command_string_among args)
+       else Shell No_text
+     | (Runs_command_string _ | Runs_no_command_string | Outside_the_table), Ksh ->
+       Shell (ksh93 ~text args))
 ;;
 
 let of_argv = function
   | [] -> Not_a_shell
-  | program :: args -> read ~program (List.map Option.some args)
+  | program :: args -> read ~program ~text:Option.some args
 ;;

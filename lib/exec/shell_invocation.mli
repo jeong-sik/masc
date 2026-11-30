@@ -17,27 +17,32 @@
 
     The two judges are wrong in opposite directions. The Gate allows on what
     the script is, so it is told a script only when every shell runs that
-    text: {!Script}. The path judgment refuses on what a script does, so for a
-    shell this module cannot read it is handed every text the shell might
-    run: [may_run] of {!Unread}. *)
+    text: {!Script}. The path judgment refuses on what a script does, so for
+    any other call of a shell it is told which texts the shell may run, in the
+    closed set of {!text}. *)
 
-type candidate =
-  { command_string : string
-      (** One argument, read as the command string of a [-c]. *)
-  ; command_line : string Lazy.t option
-      (** The same argument read as a first operand that names no file, which
-          ksh 93u+ runs as a command line with the arguments behind it
-          appended: the argument, then each known argument behind it as a
-          quoted word. [None] for the last argument, whose command line is
-          its command string, and for a bare sh, bash, zsh or dash, which
-          exits at such an operand. Lazy because the lines of one argument
-          list are together as long as the square of its length. *)
-  }
-(** One argument of a shell this module does not read, as the texts the shell
-    may run from it. *)
+type 'arg text =
+  | Command_string of string  (** The shell runs this argument as its script. *)
+  | Command_line of
+      { operand : string
+      ; behind : 'arg list
+      }
+      (** ksh runs [operand "$@"] unless [operand] names a file it can open:
+          [operand] is parsed as shell text and each argument in [behind]
+          follows it as one word. [behind] is the tail of the list given to
+          {!read}. *)
+  | Command_string_among of 'arg list
+      (** One of these arguments may be a command string and the reader
+          cannot say which: an option outside its table, or an argument
+          whose text is not known, stands in front. The list is the one
+          given to {!read}. No argument is run with the arguments behind
+          it. *)
+  | No_text
+      (** The shell runs no argument as text: it reads a script file or
+          standard input, or exits on its arguments. *)
 
-type reading =
-  | Not_a_shell  (** the base name of the program is not one of {!shells} *)
+type 'arg reading =
+  | Not_a_shell  (** The program's base name is not in {!shells}. *)
   | Script of
       { shell : string  (** the program, one of {!shells} *)
       ; script : string
@@ -48,20 +53,10 @@ type reading =
           without running a command string. What a shell reads before the
           command string is outside this claim: the files its environment and
           options select ([$BASH_ENV], [$ENV], zsh's [.zshenv], a login
-          shell's profile). *)
-  | Unread of
-      { shell : string  (** the base name of the program *)
-      ; may_run : candidate list
-      }
-      (** A shell by its base name, and no one script this module vouches for:
-          a program written with a directory, which is whatever file sits
-          there; no [-c]; a script file; an option outside the table; or an
-          argument whose text is not known.
-
-          [may_run] holds one {!candidate} for every argument whose text is
-          known, in order. A command line that one of the shells takes from
-          these arguments is among their texts, under either reading. Most of
-          the texts are ones no shell runs. *)
+          shell's profile). The Gate classifies the call by [script]. *)
+  | Shell of 'arg text
+      (** Any other call of a shell, bare or behind a directory. The Gate
+          sends it to the judge. The path judgment looks inside the text. *)
 
 val shells : string list
 (** [sh], [bash], [zsh], [dash], [ksh]. The one list: a caller that has to name
@@ -74,9 +69,10 @@ val names_a_shell : string -> bool
 (** Whether the base name of a program is one of {!shells}. A program written
     with a directory passes this and is still never read as a {!Script}. *)
 
-val read : program:string -> string option list -> reading
-(** [read ~program args]. An argument is [None] when its text is not known
-    until the command runs (a glob, a variable, a substitution).
+val read : program:string -> text:('arg -> string option) -> 'arg list -> 'arg reading
+(** [read ~program ~text args] reads the arguments of [program]. [text arg]
+    is [None] for an argument whose value is not known before the shell
+    runs (a glob, a substitution).
 
     What is read, in order, until the first operand:
 
@@ -88,9 +84,12 @@ val read : program:string -> string option list -> reading
     - [--login], [--norc], [--noprofile], [--posix].
     - [--] or [-], which ends the options.
 
-    The first operand is the script when a [c] was seen. Anything else before
-    it is [Unread], and so is every argument list of a program that is not a
-    bare name from {!shells}. *)
+    The first operand is the script when a [c] was seen. A program whose base
+    name is [ksh] is read by the options of ksh 93u+: [-o], [-R] and [-T] take
+    a value, [-c] and [-s] count behind [-] only, and [--], [-] or [+] ends the
+    options. [sh], [bash], [zsh] and [dash] are read by the table: they run
+    argument text only as the command string of [-c]. *)
 
-val of_argv : string list -> reading
-(** {!read} on a literal argv. The empty list is [Not_a_shell]. *)
+val of_argv : string list -> string reading
+(** [of_argv (program :: args)] is [read ~program ~text:Option.some args].
+    [of_argv []] is [Not_a_shell]. *)

@@ -279,9 +279,12 @@ let coupling_suite =
   ; coupling_test "-s -c: the argument a shell may run is still judged"
       ~expect_ok:false
       (argv_ir "sh" [ "-s"; "-c"; "cd /tmp && rm ../etc/passwd" ])
-  ; coupling_test "-oc A B: both arguments are judged, whichever the shell runs"
+  ; coupling_test "ksh -oc A B: A is the command line"
       ~expect_ok:false
       (argv_ir "ksh" [ "-oc"; "cd /tmp && rm ../etc/passwd"; "echo hi" ])
+  ; coupling_test "bash -oc A B: every argument is judged"
+      ~expect_ok:false
+      (argv_ir "bash" [ "-oc"; "echo hi"; "cd /tmp && rm ../etc/passwd" ])
   ; coupling_test "a shell name behind a directory is still looked inside"
       ~expect_ok:false
       (argv_ir "/bin/sh" [ "-c"; "cd /tmp && rm ../etc/passwd" ])
@@ -291,100 +294,180 @@ let coupling_suite =
   ]
 ;;
 
-(* An unread shell lists every text it may run from its arguments. When an
-   argument is a shell again, its command line opens the texts behind it, and
-   those are texts the enclosing shell listed already. *)
-let counting_judge calls ~requires_existing_dir path =
-  incr calls;
-  fake_judge ~allowed_prefix:"/tmp/" ~requires_existing_dir path
+let judge_argv ?(judge = fake_judge ~allowed_prefix:"/tmp/") bin args =
+  Execute_script_paths.judge_operands ~judge ~limit:8 (argv_ir bin args)
 ;;
 
-let unread_shell_suite =
-  let shells = List.init 40 (fun _ -> "bash") in
-  let judge_argv ?(judge = fake_judge ~allowed_prefix:"/tmp/") bin args =
-    Execute_script_paths.judge_operands ~judge ~limit:8 (argv_ir bin args)
+let refused label bin args =
+  match judge_argv bin args with
+  | Error _ -> ()
+  | Ok () -> Alcotest.failf "%s: expected a rejection, got Ok" label
+;;
+
+let passes label bin args =
+  match judge_argv bin args with
+  | Ok () -> ()
+  | Error detail -> Alcotest.failf "%s: expected Ok, got Error %s" label detail
+;;
+
+let outside = "rm -rf /etc/shadow"
+let files n = List.init n (fun i -> Printf.sprintf "/tmp/src/mod_%03d.ml" i)
+
+let command_string_prefixes =
+  [ [ "-c" ]; [ "-ec" ]; [ "-c"; "-e" ]; [ "-c"; "--" ]; [ "-o"; "errexit"; "-c" ]
+  ; [ "-o"; "posix"; "-c" ]; [ "-k"; "-c" ]; [ "-s"; "-c" ]; [ "-sc" ]
+  ]
+;;
+
+(* Options of one shell that take a value. ksh has none of them and exits on
+   each with a usage error. *)
+let value_option_prefixes =
+  [ [ "-O"; "extglob"; "-c" ]; [ "--rcfile"; "ls"; "-c" ]; [ "--emulate"; "sh"; "-c" ] ]
+;;
+
+let test_a_command_string_is_judged_behind_any_options () =
+  List.iter
+    (fun shell ->
+       List.iter
+         (fun prefix ->
+            let label = String.concat " " ((shell :: prefix) @ [ outside ]) in
+            refused label shell (prefix @ [ outside ]);
+            passes (label ^ " (inside)") shell (prefix @ [ "mkdir -p /tmp/ok" ]))
+         command_string_prefixes)
+    [ "sh"; "bash"; "zsh"; "dash"; "ksh"; "/bin/sh"; "/bin/ksh" ];
+  List.iter
+    (fun shell ->
+       refused (shell ^ " +c") shell [ "+c"; outside ];
+       List.iter
+         (fun prefix -> refused (String.concat " " (shell :: prefix)) shell (prefix @ [ outside ]))
+         value_option_prefixes)
+    [ "sh"; "bash"; "zsh"; "dash"; "/bin/sh" ]
+;;
+
+let operand_prefixes =
+  [ []; [ "-x" ]; [ "-k" ]; [ "-o"; "markdirs" ]; [ "-oxtrace" ]; [ "-T"; "0" ]; [ "+c" ]; [ "--" ]; [ "-" ]
+  ; [ "+" ]; [ "--errexit" ] ]
+;;
+
+let test_ksh_runs_a_first_operand_as_a_command_line () =
+  List.iter
+    (fun shell ->
+       List.iter
+         (fun prefix ->
+            let label = String.concat " " (shell :: prefix) in
+            refused (label ^ ": the operand alone") shell (prefix @ [ outside ]);
+            refused (label ^ ": split over two arguments") shell (prefix @ [ "rm -rf"; "/etc/shadow" ]);
+            refused (label ^ ": behind a padding argument") shell
+              (prefix @ [ "rm"; "/etc/x"; String.make 70_000 'a' ]);
+            passes (label ^ ": inside") shell (prefix @ [ "rm -rf"; "/tmp/a"; "/tmp/b" ]))
+         operand_prefixes)
+    [ "ksh"; "/bin/ksh" ];
+  (* where the words behind land *)
+  refused "after a separator they are a new command" "ksh" [ "cd /tmp;"; "rm"; "/etc/x" ];
+  refused "after && they are a new command" "ksh" [ "true &&"; "rm"; "/etc/x" ];
+  refused "after | they are a new command" "ksh" [ "true |"; "rm"; "/etc/x" ];
+  refused "after > the first is the redirect target" "ksh" [ "echo hi >"; "/etc/x" ];
+  refused "after an assignment they are the command" "ksh" [ "A=1"; "rm"; "/etc/x" ];
+  refused "a word with a quote in it stays one word" "ksh" [ "rm -rf"; "it's"; "/etc/x" ];
+  refused "a word the subset does not read as a command leaves the operand" "ksh"
+    [ "rm -rf /etc/x;"; "eval"; "true" ];
+  passes "the same, inside" "ksh" [ "rm -rf /tmp/x;"; "eval"; "true" ];
+  passes "a word behind is a value: a ; inside it starts no command" "ksh" [ "rm"; "/tmp/a; rm /etc/x" ];
+  passes "a word behind that reads NAME=value is a command name ksh does not find" "ksh"
+    [ "true;"; "A=1"; "rm"; "/etc/x" ];
+  refused "the operand may hold a slash" "ksh" [ "rm -rf /etc/x"; "y" ];
+  passes "an argument of a script file is an argument" "ksh" [ "build.sh"; "mkdir /etc/x" ];
+  passes "-c takes the first operand only" "ksh" [ "-c"; "echo hi"; "rm"; "/etc/x" ]
+;;
+
+(* [ksh OPERAND w...] and [ksh -c "OPERAND w..."] are the same text when
+   every word behind is plain. *)
+let test_a_command_line_is_judged_as_the_same_text () =
+  let operands =
+    [ "rm"; "rm -rf"; "mkdir -p"; "cd /tmp;"; "cd /etc;"; "true &&"; "true |"; "echo hi >"; "A=1"
+    ; "cd /tmp && rm"; "git -C"; "ksh"; "ksh -x"; "bash -c"; "cp /tmp/a" ]
   in
-  [ Alcotest.test_case
-      "a text behind repeated shell names is judged once for each depth it is reached at"
-      `Quick
-      (fun () ->
-        let calls = ref 0 in
-        match judge_argv ~judge:(counting_judge calls) "bash" (shells @ [ "mkdir /tmp/x" ]) with
-        | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail
-        | Ok () ->
-          Alcotest.(check bool)
-            (Printf.sprintf "%d judgments of the one destination" !calls)
-            true
-            (!calls >= 1 && !calls <= Execute_script_paths.max_nested_script_depth))
-  ; Alcotest.test_case
-      "a destination behind repeated shell names is still refused"
-      `Quick
-      (fun () ->
-        match judge_argv "bash" (shells @ [ "mkdir /etc/x" ]) with
-        | Error _ -> ()
-        | Ok () -> Alcotest.fail "mkdir /etc/x must be refused")
-  ; Alcotest.test_case
-      "command lines past the budget are refused for ksh"
-      `Quick
-      (fun () ->
-        (* [ksh /tmp/rm /tmp/a /tmp/rm /tmp/a ...]: read as a command line,
-           every [/tmp/rm] names all the words behind it as destinations. *)
-        let args = List.concat (List.init 2_000 (fun _ -> [ "/tmp/rm"; "/tmp/a" ])) in
-        let calls = ref 0 in
-        (match judge_argv ~judge:(counting_judge calls) "ksh" args with
-         | Error detail ->
-           Alcotest.(check string) "refused for the budget, not a destination" "Shell command lines exceed the path validation budget" detail
-         | Ok () -> Alcotest.fail "ksh command lines past the budget must be refused");
-        (* A destination is a quoted word of an opened line, four bytes or
-           more of it. The line that crosses the budget is opened whole. *)
-        let longest_line =
-          String.length (String.concat " " (List.map Filename.quote args))
-        in
-        Alcotest.(check bool)
-          (Printf.sprintf "%d judgments" !calls)
-          true
-          (!calls >= 1
-           && !calls <= (Execute_script_paths.command_line_budget + longest_line) / 4))
-  ; Alcotest.test_case
-      "a command string is judged when the lines fit the budget"
-      `Quick
-      (fun () ->
-        (* No line of these names a destination: [note] is no program this
-           pass knows. The last argument is refused as a command string. *)
-        let args = List.init 20 (fun _ -> "note") in
-        Alcotest.(check bool)
-          "the lines alone pass"
-          true
-          (Result.is_ok (judge_argv "ksh" (args @ [ "mkdir /tmp/x" ])));
-        match judge_argv "ksh" (args @ [ "mkdir /etc/x" ]) with
-        | Error _ -> ()
-        | Ok () -> Alcotest.fail "mkdir /etc/x must be refused")
-  ; Alcotest.test_case
-      "command lines past the budget are refused before the last command string"
-      `Quick
-      (fun () ->
-        (* The same long list as the previous case: the appended lines
-           exhaust the budget, so the call is refused for the budget even
-           though the last argument alone names no bad destination. *)
-        let args = List.init 4_000 (fun _ -> "note") in
-        match judge_argv "ksh" (args @ [ "mkdir /tmp/x" ]) with
-        | Error detail ->
-          Alcotest.(check string) "refused for the budget" "Shell command lines exceed the path validation budget" detail
-        | Ok () -> Alcotest.fail "ksh command lines past the budget must be refused")
-  ; Alcotest.test_case
-      "bash with many script arguments is not refused for budget"
-      `Quick
-      (fun () ->
-        (* A bare bash exits at a first operand, so it builds no command
-           lines: an ordinary script call with many arguments must pass. *)
-        let files = List.init 100 (fun i -> Printf.sprintf "/tmp/src/mod_%03d.ml" (i + 1)) in
-        (match judge_argv "bash" ([ "build.sh" ] @ files) with
-        | Ok () -> ()
-        | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail);
-        let words = List.init 200 (fun _ -> "aa") in
-        match judge_argv "bash" ([ "build.sh" ] @ words) with
-        | Ok () -> ()
-        | Error detail -> Alcotest.failf "expected Ok, got Error %s" detail)
+  let words = [ "/etc/x"; "/tmp/a"; "../etc/x"; "rm"; "-rf"; "ksh"; "mkdir" ] in
+  let rec lists n = if n = 0 then [ [] ] else List.concat_map (fun rest -> List.map (fun w -> w :: rest) words) (lists (n - 1)) in
+  let behinds = lists 1 @ lists 2 @ lists 3 in
+  let answer = function Ok () -> "passes" | Error _ -> "refused" in
+  List.iter
+    (fun operand ->
+       List.iter
+         (fun behind ->
+            let text = String.concat " " (operand :: behind) in
+            Alcotest.(check string)
+              text
+              (answer (judge_argv "ksh" [ "-c"; text ]))
+              (answer (judge_argv "ksh" (operand :: behind))))
+         behinds)
+    operands
+;;
+
+(* What main passed and this pass still names nothing in: a shell other than
+   ksh with no -c among its arguments. *)
+let test_a_shell_without_a_command_string_names_nothing () =
+  let nothing_is_named ~requires_existing_dir:_ path = Error ("named: " ^ path) in
+  let option_lists = [ []; [ "-e" ]; [ "-x"; "-u" ]; [ "-n" ]; [ "-k" ]; [ "-p" ]; [ "--norc" ]; [ "-o"; "posix" ]; [ "-O"; "extglob" ]; [ "-s" ] ] in
+  let operands = [ "build.sh"; "scripts/run.sh"; "rm"; "rm -rf /etc/x"; "cd /etc"; "bash" ] in
+  let argument_lists =
+    [ []; [ "--check"; "release notes" ]; [ "rm -rf /etc/x" ]; [ "/etc/x" ]; [ "cd /etc"; "mkdir /etc/x" ]
+    ; files 100; [ "--msg"; String.make 40_000 'a'; "x" ] ]
+  in
+  List.iter
+    (fun shell ->
+       List.iter
+         (fun options ->
+            List.iter
+              (fun operand ->
+                 List.iter
+                   (fun arguments ->
+                      match judge_argv ~judge:nothing_is_named shell (options @ (operand :: arguments)) with
+                      | Ok () -> ()
+                      | Error detail ->
+                        Alcotest.failf "%s %s: %s" shell (String.concat " " (options @ [ operand ])) detail)
+                   argument_lists)
+              operands)
+         option_lists)
+    [ "sh"; "bash"; "zsh"; "dash"; "/bin/sh"; "./bash" ]
+;;
+
+let test_long_argument_lists () =
+  passes "bash build.sh and 1,000 files" "bash" ("build.sh" :: files 1_000);
+  passes "ksh build.sh and 1,000 files" "ksh" ("build.sh" :: files 1_000);
+  passes "bash build.sh and 200 two-letter words" "bash" ("build.sh" :: List.init 200 (fun _ -> "aa"));
+  passes "bash 26 times and a script" "bash" (List.init 25 (fun _ -> "bash") @ [ "mkdir /tmp/x" ]);
+  passes "ksh 40 times and a script inside" "ksh" (List.init 39 (fun _ -> "ksh") @ [ "mkdir /tmp/x" ]);
+  refused "ksh 40 times and a script outside" "ksh" (List.init 39 (fun _ -> "ksh") @ [ "mkdir /etc/x" ]);
+  refused "a command string among 4,000 arguments" "bash" (("-k" :: "-c" :: List.init 4_000 (fun _ -> "note")) @ [ "mkdir /etc/x" ]);
+  passes "a working directory that changes at every level" "ksh"
+    (("cd /tmp/w; ksh" :: List.init 25 (fun i -> Printf.sprintf "cd d%d; ksh" i)) @ [ "mkdir x" ]);
+  refused "an escape under a working directory that changed" "ksh"
+    (List.init 26 (fun _ -> "cd /tmp; ksh") @ [ "rm ../etc/x" ])
+;;
+
+let shells_suite =
+  [ Alcotest.test_case "a command string is judged behind any options" `Quick
+      test_a_command_string_is_judged_behind_any_options
+  ; Alcotest.test_case "ksh runs a first operand as a command line" `Quick
+      test_ksh_runs_a_first_operand_as_a_command_line
+  ; Alcotest.test_case "a command line is judged as the same text" `Quick
+      test_a_command_line_is_judged_as_the_same_text
+  ; Alcotest.test_case "a shell without a command string names nothing" `Quick
+      test_a_shell_without_a_command_string_names_nothing
+  ; Alcotest.test_case "long argument lists" `Quick test_long_argument_lists
+  ]
+;;
+
+let two_stage_suite =
+  [ judge_test "the arguments of one stage do not hide the next: ksh" ~expect_ok:false
+      ("ksh /tmp/ok " ^ String.concat " " (List.init 120 (fun _ -> "/tmp/aaaaaaaa")) ^ " ; ksh rm /etc/x")
+  ; judge_test "the arguments of one stage do not hide the next: bash" ~expect_ok:false
+      ("bash /tmp/build.sh " ^ String.concat " " (files 120) ^ " ; ksh rm /etc/x")
+  ; judge_test "a long argument does not hide the next stage" ~expect_ok:false
+      ("ksh /tmp/ok " ^ String.make 70_000 'a' ^ " | ksh rm /etc/x")
+  ; judge_test "a script file with many arguments, then a command inside" ~expect_ok:true
+      ("bash /tmp/build.sh " ^ String.concat " " (files 120) ^ " ; mkdir /tmp/out")
   ]
 ;;
 
@@ -416,7 +499,8 @@ let () =
     [ "destinations", suite
     ; "judge_operands", judge_suite
     ; "coupling", coupling_suite
-    ; "unread shells", unread_shell_suite
+    ; "shells", shells_suite
+    ; "two stages", two_stage_suite
     ; "tmp scratch", scratch_suite
     ]
 ;;

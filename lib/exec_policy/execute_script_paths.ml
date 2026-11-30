@@ -416,117 +416,83 @@ let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : destination
 (* Script pass (operator: cd_promote): re-open the [sh -c] subscript.  *)
 (* ------------------------------------------------------------------ *)
 
-(* The texts a shell stage may run as a script, as [Masc_exec.Shell_invocation]
-   reads it. The Gate reads an argv through the same module, so the two cannot
-   name different texts. A shell it reads gives the one script it runs. A
-   shell it does not read gives every text it might run from its arguments:
-   this pass refuses on what a script does, so it looks inside them instead
-   of none. A text no shell runs is most often a single word, which parses to
-   a command with no destination. The empty list is a program that is not a
-   shell, or a shell with no argument to look inside. *)
-let sh_scripts_of_stage (stage : Masc_exec.Shell_ir.simple)
-  : Masc_exec.Shell_invocation.candidate list
-  =
-  let literal arg =
-    match classify_arg arg with
-    | `Lit text -> Some text
-    | `Glob_or_dynamic -> None
-  in
-  match
-    Masc_exec.Shell_invocation.read ~program:(bin_name stage.bin) (List.map literal stage.args)
-  with
-  | Masc_exec.Shell_invocation.Script { script; shell = _ } ->
-    [ { Masc_exec.Shell_invocation.command_string = script; command_line = None } ]
-  | Masc_exec.Shell_invocation.Unread { may_run; shell = _ } -> may_run
-  | Masc_exec.Shell_invocation.Not_a_shell -> []
+let literal_text arg =
+  match classify_arg arg with
+  | `Lit text -> Some text
+  | `Glob_or_dynamic -> None
 ;;
 
-let max_nested_script_depth = 8
-
-(* How many bytes of command lines ([Shell_invocation.candidate.command_line])
-   one call of [judge_operands] builds. The lines of one unread shell are
-   together as long as the square of its argument count. A line that is
-   itself an unread shell lists the lines behind it again, under a working
-   directory an earlier command of the line may have changed, so the number
-   of distinct texts grows with every level of nesting. Command strings are
-   not counted: they are the arguments themselves, and all of them together
-   are no longer than the command.
-
-   A candidate that would exceed the budget yields a path-validation error
-   so a successful result means the command-line candidates fit the budget. *)
-let command_line_budget = 65_536
+(* What a shell stage runs from its arguments, as [Masc_exec.Shell_invocation]
+   reads it. The Gate reads an argv through the same module. *)
+let shell_reading (stage : Masc_exec.Shell_ir.simple)
+  : Masc_exec.Shell_ir.arg Masc_exec.Shell_invocation.reading
+  =
+  Masc_exec.Shell_invocation.read ~program:(bin_name stage.bin) ~text:literal_text stage.args
+;;
 
 let script_destinations ~(limit : int) (script : string) : named =
-  let rec parse_at_depth depth text =
-    if depth > max_nested_script_depth
-    then Outside_vocabulary
-    else (
-      match Masc_exec_bash_parser.Bash.parse_string text with
-      | Masc_exec.Parsed.Parsed ir ->
-        if Masc_exec.Shell_ir.has_variable_expansion ir
+  let rec parse_nested text =
+    match Masc_exec_bash_parser.Bash.parse_string text with
+    | Masc_exec.Parsed.Parsed ir ->
+      if Masc_exec.Shell_ir.has_variable_expansion ir
+      then Outside_vocabulary
+      else (
+        let count_cd =
+          let one s n = if is_cd_stage s then n + 1 else n in
+          let rec go n = function
+            | Masc_exec.Shell_ir.Simple s -> one s n
+            | Masc_exec.Shell_ir.Pipeline stages -> List.fold_left go n stages
+            | Masc_exec.Shell_ir.Sequence { head; tail } ->
+              List.fold_left (fun acc (_, t) -> go acc t) (go n head) tail
+          in
+          go 0 ir
+        in
+        if count_cd > 1
         then Outside_vocabulary
         else (
-          let count_cd =
-            let one s n = if is_cd_stage s then n + 1 else n in
-            let rec go n = function
-              | Masc_exec.Shell_ir.Simple s -> one s n
-              | Masc_exec.Shell_ir.Pipeline stages -> List.fold_left go n stages
-              | Masc_exec.Shell_ir.Sequence { head; tail } ->
-                List.fold_left (fun acc (_, t) -> go acc t) (go n head) tail
-            in
-            go 0 ir
+          let combine a b =
+            match a, b with
+            | Outside_vocabulary, _ | _, Outside_vocabulary -> Outside_vocabulary
+            | Destinations d1, Destinations d2 -> Destinations (d1 @ d2)
           in
-          if count_cd > 1
-          then Outside_vocabulary
-          else (
-            let combine a b =
-              match a, b with
-              | Outside_vocabulary, _ | _, Outside_vocabulary -> Outside_vocabulary
-              | Destinations d1, Destinations d2 -> Destinations (d1 @ d2)
-            in
-            let rec ir_destinations (node : Masc_exec.Shell_ir.t) : named =
-              match node with
-              | Masc_exec.Shell_ir.Simple s ->
-                let extras = Destinations (stage_extra_destinations s) in
-                let subst_children =
-                  List.concat_map
-                    Masc_exec.Shell_ir.subst_children_of_arg
-                    (s.Masc_exec.Shell_ir.args @ List.map snd s.Masc_exec.Shell_ir.env)
-                in
-                let subst_named = list_destinations subst_children in
-                let stage_named =
-                  match sh_scripts_of_stage s with
-                  | [] -> argv_stage_destinations s
-                  | _ :: _ as nested ->
-                    List.fold_left
-                      (fun named (candidate : Masc_exec.Shell_invocation.candidate) ->
-                         let named =
-                           combine named (parse_at_depth (depth + 1) candidate.command_string)
-                         in
-                         match candidate.command_line with
-                         | None -> named
-                         | Some line ->
-                           combine named (parse_at_depth (depth + 1) (Lazy.force line)))
-                      (Destinations [])
-                      nested
-                in
-                combine extras (combine subst_named stage_named)
-              | Masc_exec.Shell_ir.Pipeline stages -> list_destinations stages
-              | Masc_exec.Shell_ir.Sequence { head; tail } ->
-                combine (ir_destinations head) (list_destinations (List.map snd tail))
-            and list_destinations = function
-              | [] -> Destinations []
-              | s :: rest -> combine (ir_destinations s) (list_destinations rest)
-            in
-            match ir_destinations ir with
-            | Destinations ds when List.length ds <= limit -> Destinations ds
-            | Destinations _ -> Outside_vocabulary
-            | Outside_vocabulary -> Outside_vocabulary))
-      | Masc_exec.Parsed.Too_complex _
-      | Masc_exec.Parsed.Parse_error _
-      | Masc_exec.Parsed.Parse_aborted _ -> Outside_vocabulary)
+          let rec ir_destinations (node : Masc_exec.Shell_ir.t) : named =
+            match node with
+            | Masc_exec.Shell_ir.Simple s ->
+              let extras = Destinations (stage_extra_destinations s) in
+              let subst_children =
+                List.concat_map
+                  Masc_exec.Shell_ir.subst_children_of_arg
+                  (s.Masc_exec.Shell_ir.args @ List.map snd s.Masc_exec.Shell_ir.env)
+              in
+              let subst_named = list_destinations subst_children in
+              let stage_named =
+                match shell_reading s with
+                | Masc_exec.Shell_invocation.Script { script; shell = _ }
+                | Masc_exec.Shell_invocation.Shell
+                    (Masc_exec.Shell_invocation.Command_string script) -> parse_nested script
+                | Masc_exec.Shell_invocation.Shell
+                    ( Masc_exec.Shell_invocation.Command_line _
+                    | Masc_exec.Shell_invocation.Command_string_among _
+                    | Masc_exec.Shell_invocation.No_text )
+                | Masc_exec.Shell_invocation.Not_a_shell -> argv_stage_destinations s
+              in
+              combine extras (combine subst_named stage_named)
+            | Masc_exec.Shell_ir.Pipeline stages -> list_destinations stages
+            | Masc_exec.Shell_ir.Sequence { head; tail } ->
+              combine (ir_destinations head) (list_destinations (List.map snd tail))
+          and list_destinations = function
+            | [] -> Destinations []
+            | s :: rest -> combine (ir_destinations s) (list_destinations rest)
+          in
+          match ir_destinations ir with
+          | Destinations ds when List.length ds <= limit -> Destinations ds
+          | Destinations _ -> Outside_vocabulary
+          | Outside_vocabulary -> Outside_vocabulary))
+    | Masc_exec.Parsed.Too_complex _
+    | Masc_exec.Parsed.Parse_error _
+    | Masc_exec.Parsed.Parse_aborted _ -> Outside_vocabulary
   in
-  parse_at_depth 0 script
+  parse_nested script
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -587,31 +553,32 @@ let judge_operands
         })
       ds
   in
-  (* The shallowest depth each nested text passed at, under the working
-     directory and mkdir state it started from. The same text comes up again
-     when a command line is itself a shell: the texts behind it are the texts
-     the enclosing shell already listed. It is judged again only at a
-     shallower depth, where more of what it nests is opened.
-
-     A judgment that passed stands for a later one no shallower, because it
-     looked at everything the later one would. Exhausting the command-line
-     budget returns an error before another judgment is recorded. *)
-  let passed : (string * string option * bool, int) Hashtbl.t = Hashtbl.create 16 in
-  let command_line_bytes_left = ref command_line_budget in
-  let rec walk ~depth ~(effective_cwd : string option ref) ~(mkdir_seen : bool ref)
+  (* HIGH-RISK-UNREVIEWED: [behind] holds the words an enclosing ksh hands to
+     the last command of [node]: the arguments behind an operand it runs as a
+     command line. They are values already, so the stage they land on reads
+     them as arguments and looks for no substitution inside them. *)
+  let rec walk
+      ~(effective_cwd : string option ref)
+      ~(mkdir_seen : bool ref)
+      ~(behind : Masc_exec.Shell_ir.arg list)
       (node : Masc_exec.Shell_ir.t)
     : (unit, string) result
     =
     match node with
-    | Masc_exec.Shell_ir.Simple stage ->
+    | Masc_exec.Shell_ir.Simple written ->
+      let stage =
+        match behind with
+        | [] -> written
+        | _ :: _ -> { written with args = written.args @ behind }
+      in
       let stage_cwd =
-        match stage.cwd with
+        match written.cwd with
         | Some scope ->
           ref (Some (resolve_against_cwd !effective_cwd (Masc_exec.Path_scope.raw scope)))
         | None -> effective_cwd
       in
       let extras =
-        stage_extra_destinations stage
+        stage_extra_destinations written
         |> map_destinations ~effective_cwd ~mkdir_seen
       in
       (match judge_destinations ~judge extras with
@@ -620,25 +587,27 @@ let judge_operands
          let subst_children =
            List.concat_map
              Masc_exec.Shell_ir.subst_children_of_arg
-             (stage.Masc_exec.Shell_ir.args @ List.map snd stage.Masc_exec.Shell_ir.env)
+             (written.Masc_exec.Shell_ir.args @ List.map snd written.Masc_exec.Shell_ir.env)
          in
          (match
-            walk_subshells ~depth ~parent_cwd:!stage_cwd ~parent_mkdir:!mkdir_seen
-              subst_children
+            walk_subshells ~parent_cwd:!stage_cwd ~parent_mkdir:!mkdir_seen subst_children
           with
           | Error _ as err -> err
           | Ok () ->
-            (match sh_scripts_of_stage stage with
-             | _ :: _ as scripts ->
-               if depth >= max_nested_script_depth
-               then Ok ()
-               else
-                 walk_scripts
-                   ~depth:(depth + 1)
-                   ~parent_cwd:!stage_cwd
-                   ~parent_mkdir:!mkdir_seen
-                   scripts
-             | [] ->
+            let parent_cwd = !stage_cwd in
+            let parent_mkdir = !mkdir_seen in
+            (match shell_reading stage with
+             | Masc_exec.Shell_invocation.Script { script; shell = _ }
+             | Masc_exec.Shell_invocation.Shell
+                 (Masc_exec.Shell_invocation.Command_string script) ->
+               walk_text ~parent_cwd ~parent_mkdir script
+             | Masc_exec.Shell_invocation.Shell
+                 (Masc_exec.Shell_invocation.Command_line { operand; behind }) ->
+               walk_line ~parent_cwd ~parent_mkdir operand behind
+             | Masc_exec.Shell_invocation.Shell (Masc_exec.Shell_invocation.Command_string_among args) ->
+               walk_arguments ~parent_cwd ~parent_mkdir args
+             | Masc_exec.Shell_invocation.Shell Masc_exec.Shell_invocation.No_text -> Ok ()
+             | Masc_exec.Shell_invocation.Not_a_shell ->
                let raw_named = argv_stage_destinations stage in
                let named, check_named =
                  match raw_named with
@@ -667,85 +636,83 @@ let judge_operands
                      | Destinations _ | Outside_vocabulary -> effective_cwd := None);
                   Ok ()))))
     | Masc_exec.Shell_ir.Pipeline stages ->
-      walk_subshells ~depth ~parent_cwd:!effective_cwd ~parent_mkdir:!mkdir_seen stages
+      walk_subshells_last
+        ~parent_cwd:!effective_cwd
+        ~parent_mkdir:!mkdir_seen
+        ~behind
+        stages
     | Masc_exec.Shell_ir.Sequence { head; tail } ->
-      (match walk ~depth ~effective_cwd ~mkdir_seen head with
-       | Error _ as err -> err
-       | Ok () -> walk_sequence ~depth ~effective_cwd ~mkdir_seen (List.map snd tail))
-  and walk_sequence ~depth ~effective_cwd ~mkdir_seen = function
+      (match tail with
+       | [] -> walk ~effective_cwd ~mkdir_seen ~behind head
+       | _ :: _ ->
+         (match walk ~effective_cwd ~mkdir_seen ~behind:[] head with
+          | Error _ as err -> err
+          | Ok () -> walk_sequence ~effective_cwd ~mkdir_seen ~behind (List.map snd tail)))
+  and walk_sequence ~effective_cwd ~mkdir_seen ~behind = function
     | [] -> Ok ()
-    | part :: rest ->
-      (match walk ~depth ~effective_cwd ~mkdir_seen part with
-       | Ok () -> walk_sequence ~depth ~effective_cwd ~mkdir_seen rest
+    | [ last ] -> walk ~effective_cwd ~mkdir_seen ~behind last
+    | part :: (_ :: _ as rest) ->
+      (match walk ~effective_cwd ~mkdir_seen ~behind:[] part with
+       | Ok () -> walk_sequence ~effective_cwd ~mkdir_seen ~behind rest
        | Error _ as err -> err)
-  (* Each text is judged from the stage's own cwd: they are alternatives for
-     what one shell runs, not steps that follow each other. *)
-  and walk_scripts ~depth ~parent_cwd ~parent_mkdir = function
+  (* A text is judged from the cwd of the stage that runs it. *)
+  and walk_parsed ~parent_cwd ~parent_mkdir ~behind = function
+    | Masc_exec.Parsed.Parsed sub_ir ->
+      walk ~effective_cwd:(ref parent_cwd) ~mkdir_seen:(ref parent_mkdir) ~behind sub_ir
+    | Masc_exec.Parsed.Too_complex _
+    | Masc_exec.Parsed.Parse_error _
+    | Masc_exec.Parsed.Parse_aborted _ -> Ok ()
+  and walk_text ~parent_cwd ~parent_mkdir script =
+    walk_parsed
+      ~parent_cwd
+      ~parent_mkdir
+      ~behind:[]
+      (Masc_exec_bash_parser.Bash.parse_string script)
+  (* [operand "$@"]: the first word behind goes through the parser, which
+     settles whether it continues the last command of [operand], starts a new
+     one, or is a redirect target. Every later word is an argument of the
+     command that word landed in. When the line does not parse with that word,
+     the commands of [operand] in front of it still run, so [operand] is
+     judged alone. *)
+  and walk_line ~parent_cwd ~parent_mkdir operand = function
+    | [] -> walk_text ~parent_cwd ~parent_mkdir operand
+    | first :: rest ->
+      (match Masc_exec_bash_parser.Bash.parse_string_then_word operand first with
+       | Masc_exec.Parsed.Parsed _ as line ->
+         walk_parsed ~parent_cwd ~parent_mkdir ~behind:rest line
+       | Masc_exec.Parsed.Too_complex _
+       | Masc_exec.Parsed.Parse_error _
+       | Masc_exec.Parsed.Parse_aborted _ ->
+         walk_text ~parent_cwd ~parent_mkdir operand)
+  and walk_arguments ~parent_cwd ~parent_mkdir = function
     | [] -> Ok ()
-    | (candidate : Masc_exec.Shell_invocation.candidate) :: rest ->
-      (match walk_script ~depth ~parent_cwd ~parent_mkdir candidate.command_string with
-       | Error _ as err -> err
-       | Ok () ->
-         let check_command_line =
-           match candidate.command_line with
-           | None -> Ok ()
-           | Some line ->
-             let line = Lazy.force line in
-             (* A text that already passed at this depth or shallower costs
-                no budget: walk_script would return without judging it. *)
-             let already_passed =
-               match Hashtbl.find_opt passed (line, parent_cwd, parent_mkdir) with
-               | Some shallowest when shallowest <= depth -> true
-               | _ -> false
-             in
-             if already_passed
-             then Ok ()
-             else if !command_line_bytes_left <= 0
-             then Error "Shell command lines exceed the path validation budget"
-             else (
-               let bytes = String.length line in
-               if bytes > !command_line_bytes_left
-               then Error "Shell command lines exceed the path validation budget"
-               else (
-                 command_line_bytes_left := !command_line_bytes_left - bytes;
-                 walk_script ~depth ~parent_cwd ~parent_mkdir line))
-         in
-         (match check_command_line with
-          | Ok () -> walk_scripts ~depth ~parent_cwd ~parent_mkdir rest
-          | Error _ as err -> err))
-  and walk_script ~depth ~parent_cwd ~parent_mkdir script =
-    let key = script, parent_cwd, parent_mkdir in
-    match Hashtbl.find_opt passed key with
-    | Some shallowest when shallowest <= depth -> Ok ()
-    | Some _ | None ->
+    | arg :: rest ->
       (match
-         match Masc_exec_bash_parser.Bash.parse_string script with
-         | Masc_exec.Parsed.Parsed sub_ir ->
-           walk
-             ~depth
-             ~effective_cwd:(ref parent_cwd)
-             ~mkdir_seen:(ref parent_mkdir)
-             sub_ir
-         | Masc_exec.Parsed.Too_complex _
-         | Masc_exec.Parsed.Parse_error _
-         | Masc_exec.Parsed.Parse_aborted _ -> Ok ()
+         match literal_text arg with
+         | Some text -> walk_text ~parent_cwd ~parent_mkdir text
+         | None -> Ok ()
        with
-       | Ok () ->
-         Hashtbl.replace passed key depth;
-         Ok ()
+       | Ok () -> walk_arguments ~parent_cwd ~parent_mkdir rest
        | Error _ as err -> err)
-  and walk_subshells ~depth ~parent_cwd ~parent_mkdir = function
+  and walk_subshells ~parent_cwd ~parent_mkdir stages =
+    walk_subshells_last ~parent_cwd ~parent_mkdir ~behind:[] stages
+  and walk_subshells_last ~parent_cwd ~parent_mkdir ~behind = function
     | [] -> Ok ()
     | stage :: rest ->
+      let behind_here =
+        match rest with
+        | [] -> behind
+        | _ :: _ -> []
+      in
       (match
          walk
-           ~depth
            ~effective_cwd:(ref parent_cwd)
            ~mkdir_seen:(ref parent_mkdir)
+           ~behind:behind_here
            stage
        with
-       | Ok () -> walk_subshells ~depth ~parent_cwd ~parent_mkdir rest
+       | Ok () -> walk_subshells_last ~parent_cwd ~parent_mkdir ~behind rest
        | Error _ as err -> err)
   in
-  walk ~depth:0 ~effective_cwd:(ref None) ~mkdir_seen:(ref false) ir
+  walk ~effective_cwd:(ref None) ~mkdir_seen:(ref false) ~behind:[] ir
 ;;

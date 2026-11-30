@@ -2964,11 +2964,16 @@ let grok_home_environment ~env ~isolated_home =
     (operator_grok_auth_path ~env)
 ;;
 
-(* [grok agent] takes [--agent-profile] after its own name and before
-   [stdio]. Many of Grok's flags change what the host asks about:
-   [--always-approve], [--yolo], [--trust] (project permission settings),
-   [--leader] (another process's sessions), [--agent-profile]. So the
-   operator's [args] may hold only the words of the default command. *)
+(* [grok agent] takes [--no-leader] and [--agent-profile] after its own
+   name and before [stdio]. Many of Grok's flags change what the host asks
+   about: [--always-approve], [--yolo], [--trust] (project permission
+   settings), [--leader] (another process's sessions), [--agent-profile].
+   So the operator's [args] may hold only the words of the default command.
+   [--no-leader] forces a local agent (Grok Build docs, agent mode): a
+   leader turned on by a remote setting would run the tools in a process
+   that has neither this [HOME]'s rules nor the profile. Measured on grok
+   1.0.92 (2026-11-30): the host started, asked before a read, and made no
+   leader socket. *)
 let grok_agent_subcommand = "agent"
 let grok_allowed_args = [ "--no-auto-update"; grok_agent_subcommand; "stdio" ]
 
@@ -2976,7 +2981,7 @@ let grok_agent_args ~profile_path args =
   let rec insert = function
     | [] -> None
     | arg :: rest when String.equal arg grok_agent_subcommand ->
-      Some (arg :: "--agent-profile" :: profile_path :: rest)
+      Some (arg :: "--no-leader" :: "--agent-profile" :: profile_path :: rest)
     | arg :: rest -> Option.map (List.cons arg) (insert rest)
   in
   match List.find_opt (fun arg -> not (List.mem arg grok_allowed_args)) args with

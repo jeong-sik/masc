@@ -359,7 +359,10 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   tool. `args` may hold only `--no-auto-update`, `agent` and `stdio`, and
   must name `agent`. Many of Grok's flags change what the host asks about
   (`--always-approve`, `--yolo`, `--trust`, `--leader`,
-  `--agent-profile`), so MASC refuses any other word there.
+  `--agent-profile`), so MASC refuses any other word there. MASC adds
+  `--no-leader` after `agent`, so a leader turned on elsewhere, for example
+  by a remote setting, cannot run the tools in a process without these
+  rules and the profile.
 - The host advertises no session modes. MASC sets `default` (the ask mode)
   at every posture and answers each permission request by the posture.
   The host's plan list (`todo_write`) and MCP tool search (`search_tool`)

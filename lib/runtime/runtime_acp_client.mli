@@ -1094,8 +1094,8 @@ module For_testing : sig
     -> isolated_home:string
     -> ((string * string) list, string) result
 
-  (** [args] with [--agent-profile profile_path] right after the [agent]
-      subcommand. [Error] when [args] has no [agent], or carries any word
+  (** [args] with [--no-leader --agent-profile profile_path] right after the
+      [agent] subcommand. [Error] when [args] has no [agent], or carries any word
       but [--no-auto-update], [agent] and [stdio]. *)
   val grok_agent_args : profile_path:string -> string list -> (string list, string) result
 

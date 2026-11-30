@@ -5280,7 +5280,7 @@ let test_grok_agent_args () =
   check
     (result (list string) string)
     "the profile follows the agent subcommand"
-    (Ok [ "--no-auto-update"; "agent"; "--agent-profile"; "/h/masc-agent.md"; "stdio" ])
+    (Ok [ "--no-auto-update"; "agent"; "--no-leader"; "--agent-profile"; "/h/masc-agent.md"; "stdio" ])
     (args [ "--no-auto-update"; "agent"; "stdio" ]);
   List.iter
     (fun (label, argv) -> check bool label true (Result.is_error (args argv)))
@@ -5645,7 +5645,12 @@ for line in sys.stdin:
               [ ".claude"; Runtime_grok_home.grok_home_directory; Runtime_grok_home.agent_profile_file ]
               (child |> member "home_entries" |> to_list |> List.map to_string);
             check (list string) "the argv names MASC's profile after the agent subcommand"
-              [ "agent"; "--agent-profile"; Filename.concat home Runtime_grok_home.agent_profile_file; "stdio" ]
+              [ "agent"
+              ; "--no-leader"
+              ; "--agent-profile"
+              ; Filename.concat home Runtime_grok_home.agent_profile_file
+              ; "stdio"
+              ]
               (child |> member "argv" |> to_list |> List.map to_string);
             check (option string) "subagents are off" (Some "0")
               (child |> member "subagents" |> to_string_option);

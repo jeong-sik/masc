@@ -1772,9 +1772,7 @@ let plain_user_message text : Agent_core.Types.message =
   }
 ;;
 
-(* An empty base path names no workspace, so these projections find no
-   registry entry and measure every message. *)
-let unregistered_base_path = ""
+let unregistered_base_path = Keeper_registry.For_testing.unregistered_base_path
 
 (* The Start range the lane composes, finished by the source projection, as
    [Keeper_antigravity_runtime] runs them. Capacity is unbounded so a test

@@ -2416,11 +2416,6 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
 ;;
 
 module For_testing = struct
-  (* An empty base path names no workspace, so these projections find no
-     registry entry and measure every message
-     ([Keeper_registry.message_sizes]). *)
-  let unregistered_base_path = ""
-
   let observe_failed_dispatch = observe_failed_dispatch
   let observe_stream_native_action ~turn_count ~observe event =
     match
@@ -2454,7 +2449,7 @@ module For_testing = struct
       ?librarian_front
       ?on_carried_front
       ~turn_start
-      ~base_path:unregistered_base_path
+      ~base_path:Keeper_registry.For_testing.unregistered_base_path
       ~keeper_name
       ~runtime_id
       None

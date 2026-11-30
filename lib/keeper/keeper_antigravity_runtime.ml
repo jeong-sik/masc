@@ -1964,11 +1964,6 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ?argument_source
 ;;
 
 module For_testing = struct
-  (* An empty base path names no workspace, so these projections find no
-     registry entry and measure every message
-     ([Keeper_registry.message_sizes]). *)
-  let unregistered_base_path = ""
-
   let runtime_error_to_core_error = runtime_error_to_core_error
   let recovery_failure_of_runtime_error = recovery_failure_of_runtime_error
   let recovery_failure_of_attempt = recovery_failure_of_attempt
@@ -1989,7 +1984,7 @@ module For_testing = struct
       ?librarian_front
       ?on_carried_front
       ~turn_start
-      ~base_path:unregistered_base_path
+      ~base_path:Keeper_registry.For_testing.unregistered_base_path
       ~keeper_name
       ~runtime_id
       None
@@ -2009,7 +2004,7 @@ module For_testing = struct
         ~observed_next_shrink_capacity_bytes
         ~observed_floor_capacity_bytes
         ~turn_start
-        ~base_path:unregistered_base_path
+        ~base_path:Keeper_registry.For_testing.unregistered_base_path
         ~keeper_name
         ~runtime_id
         None

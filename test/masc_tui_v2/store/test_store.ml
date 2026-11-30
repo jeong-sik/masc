@@ -12555,7 +12555,42 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
       Alcotest.(check string) "/btw drops a repeated position" "dup-once" reply
    | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
    | Drafts.Btw_failed _ ->
-      Alcotest.fail "expected Btw_answered")
+      Alcotest.fail "expected Btw_answered");
+  (* A response's first text sends TEXT_MESSAGE_START at (seq, 0) and its
+     content at (seq, 1). The content passes the watermark (seq, 0) the start
+     left; resuming from that seq re-sends both and drops both. *)
+  let drafts2, btw_id3 =
+    Drafts.start_btw ~now:t0 ~keeper ~prompt:"index?" Drafts.empty
+  in
+  let m_i0 = { (Model.initial ~auth_session:Rbac.single_user_local_admin ()) with drafts = drafts2 } in
+  let feed_at ~seq ~index m chunk =
+    let pos = { Chat_frame_position.seq; index } in
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Chat_stream_chunk
+            { epoch = m.epoch; keeper; request_id = btw_id3; is_btw = true; position = Some pos; chunk }))
+  in
+  let m_i1 =
+    m_i0
+    |> (fun m -> feed_at ~seq:20 ~index:0 m (Wire_fleet.Chunk_run_started { operation_id = Some btw_id3 }))
+    |> (fun m -> feed_at ~seq:21 ~index:0 m Wire_fleet.Chunk_ignored)
+    |> (fun m -> feed_at ~seq:21 ~index:1 m (delta ~owner:(obs 1 0) "first"))
+    |> (fun m -> feed_at ~seq:21 ~index:0 m Wire_fleet.Chunk_ignored)
+    |> (fun m -> feed_at ~seq:21 ~index:1 m (delta ~owner:(obs 1 0) "first"))
+    |> (fun m -> feed_at ~seq:22 ~index:0 m (delta ~owner:(obs 1 0) " second"))
+    |> (fun m ->
+         feed_at ~seq:23 ~index:0 m
+           (Wire_fleet.Chunk_turn_done
+              { operation_id = Some btw_id3; turn_ref = None; reply = None }))
+  in
+  match m_i1.drafts.btw with
+  | Drafts.Btw_answered { reply; _ } ->
+      Alcotest.(check string)
+        "/btw keeps a higher index of the same seq and drops its resend"
+        "first second" reply
+  | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
+  | Drafts.Btw_failed _ ->
+      Alcotest.fail "expected Btw_answered"
 
 let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   let slot_now = 1_795_251_600 in

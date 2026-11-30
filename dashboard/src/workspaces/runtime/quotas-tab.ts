@@ -242,6 +242,17 @@ const KNOWN_CAUSE_FILTERS: readonly RuntimeQuotaRest['cause'][] = [
 
 const PROVIDER_ACCOUNTS_KEY = 'runtime:auth-provider-accounts'
 
+function loadProviderAccounts(reason: 'mount' | 'sse' | 'manual') {
+  return resourceCache.fetch<MultiAccountProviderAccountsResponse>(
+    PROVIDER_ACCOUNTS_KEY,
+    (signal) => apiGet<MultiAccountProviderAccountsResponse>('/api/v1/auth/provider-accounts', {
+      signal,
+      decode: decodeMultiAccountProviderAccounts,
+    }),
+    { ttlMs: 20_000, topics: ['provider_accounts'], reason },
+  )
+}
+
 export function QuotasTab(props: WorkspaceViewProps) {
   const win = timeWindow.value
   const providerDays = timeWindowProviderDays(win)
@@ -339,14 +350,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     if (multiSignedIn) {
       rawConfigAbortRef.current?.abort()
       jobs.push(
-        resourceCache.fetch<MultiAccountProviderAccountsResponse>(
-          PROVIDER_ACCOUNTS_KEY,
-          (signal) => apiGet<MultiAccountProviderAccountsResponse>('/api/v1/auth/provider-accounts', {
-            signal,
-            decode: decodeMultiAccountProviderAccounts,
-          }),
-          { ttlMs: 20_000, topics: ['provider_accounts'], reason },
-        ),
+        loadProviderAccounts(reason),
         resourceCache.fetch<MultiAccountIntegrationsResponse>(
           'runtime:auth-integrations',
           (signal) => apiGet<MultiAccountIntegrationsResponse>('/api/v1/auth/integrations', {
@@ -677,8 +681,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
       const uncertain = sent.kind === 'unreachable' || sent.kind === 'unreadable' || sent.kind === 'server_failed'
       const refresh = sent.kind === 'stored' || uncertain
         || (sent.kind === 'refused' && keyAddRefusalNeedsRefresh(sent.code))
-      if (refresh) resourceCache.invalidateKey(PROVIDER_ACCOUNTS_KEY)
-      if (!mountedRef.current) return
+      if (!mountedRef.current) {
+        if (refresh) void loadProviderAccounts('manual')
+        return
+      }
       setActionBusy(null)
       if (sent.kind === 'stored') {
         setCredForm(null)

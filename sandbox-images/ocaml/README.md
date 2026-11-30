@@ -57,7 +57,7 @@ signed-source shape. Ubuntu 24.04 ships nodejs 18.19, while
 `"packageManager": "pnpm@10.31.0"`. Measured 2026-08-26: pnpm installed on top
 of apt's node 18 is on PATH and unusable -- `pnpm --version` answers "requires
 at least Node.js v22.13". The contract test cannot run the image, so it checks
-that the `node_22.x` source and the `pnpm@10.31.0` pin are both there.
+that the `node_24.x` source and the `pnpm@10.31.0` pin are both there.
 
 pnpm is pinned to the version the repository declares, so the image tracks the
 project rather than the registry's "latest".

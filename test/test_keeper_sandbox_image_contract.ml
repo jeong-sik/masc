@@ -293,7 +293,7 @@ let test_every_measured_tool_is_classified () =
    an instruction line or it does not. *)
 let version_pins =
   [ "pnpm@10.31.0", "dashboard/package.json declares packageManager pnpm@10.31.0"
-  ; "node_22.x", "dashboard/package.json declares engines.node >= 22"
+  ; "node_24.x", "dashboard/package.json engines.node admits ^24.0.0; the image installs the Node 24.x channel"
   ]
 ;;
 

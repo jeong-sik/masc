@@ -1,5 +1,5 @@
 # Build only in CI. Both stages use the same pinned, multi-architecture image.
-FROM node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 AS build
+FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends nasm \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/dos-world
@@ -11,7 +11,7 @@ RUN nasm -f bin guest/lanedemo.asm -o guest/LANEDEMO.COM \
        node_modules/emulators/dist/emulators.js node_modules/emulators/dist/wdosbox.js \
        node_modules/emulators/dist/wdosbox.wasm > BUILD_SHA256SUMS
 
-FROM node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
+FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 WORKDIR /opt/dos-world
 COPY --from=build /opt/dos-world ./
 USER 65534:65534

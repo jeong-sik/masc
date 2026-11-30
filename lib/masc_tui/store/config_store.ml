@@ -1243,7 +1243,7 @@ let apply_patch_response ?target ~dry_run (resp : Wire_config.patch_response) t 
         dry_run_scroll_offset = 0;
         save_state = Save_succeeded resp;
         last_snapshot_id;
-        schema = Observed.mark_stale t.schema;
+        schema = Observed.invalidate t.schema;
       }
     else { t with dirty_by_target; last_snapshot_id }
 
@@ -2331,6 +2331,6 @@ let move_dry_run_scroll ~max_scroll ~delta t =
 let mark_stale_all t =
   {
     t with
-    preferences = Observed.mark_stale t.preferences;
-    schema = Observed.mark_stale t.schema;
+    preferences = Observed.invalidate t.preferences;
+    schema = Observed.invalidate t.schema;
   }

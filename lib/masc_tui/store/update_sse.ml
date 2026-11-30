@@ -134,8 +134,8 @@ let apply_dataset_invalidation (m : Model.t) ds =
   | Wire_observer.Dataset_goals | Wire_observer.Dataset_backlog ->
       let work =
         { m.work with
-          planning = Observed.mark_stale m.work.planning;
-          planning_goals = Observed.mark_stale m.work.planning_goals }
+          planning = Observed.invalidate m.work.planning;
+          planning_goals = Observed.invalidate m.work.planning_goals }
       in
       let wants_planning =
         Option.is_some (keeper_queue_target m)
@@ -154,7 +154,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
       ({ m with work }, cmds @ verification_cmds)
   | Wire_observer.Dataset_board ->
       let knowledge =
-        { m.knowledge with board = Observed.mark_stale m.knowledge.board }
+        { m.knowledge with board = Observed.invalidate m.knowledge.board }
       in
       let cmds =
         match ws with
@@ -180,18 +180,18 @@ let apply_dataset_invalidation (m : Model.t) ds =
          keeper's slots do. *)
       let mark_scoped slots =
         match keeper_opt with
-        | None -> Knowledge_store.String_map.map Observed.mark_stale slots
+        | None -> Knowledge_store.String_map.map Observed.invalidate slots
         | Some target ->
             Knowledge_store.String_map.update target
-              (Option.map Observed.mark_stale)
+              (Option.map Observed.invalidate)
               slots
       in
       let knowledge =
         {
           m.knowledge with
-          world_memory = Observed.mark_stale m.knowledge.world_memory;
+          world_memory = Observed.invalidate m.knowledge.world_memory;
           keeper_memory_health =
-            Observed.mark_stale m.knowledge.keeper_memory_health;
+            Observed.invalidate m.knowledge.keeper_memory_health;
           keeper_memory_facts = mark_scoped m.knowledge.keeper_memory_facts;
           memory_os_internals = mark_scoped m.knowledge.memory_os_internals;
         }
@@ -225,7 +225,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
       let knowledge =
         {
           m.knowledge with
-          world_memory = Observed.mark_stale m.knowledge.world_memory;
+          world_memory = Observed.invalidate m.knowledge.world_memory;
         }
       in
       let cmds =
@@ -239,18 +239,18 @@ let apply_dataset_invalidation (m : Model.t) ds =
         {
           m.knowledge with
           memory_diffs =
-            Knowledge_store.Memory_diff_map.map Observed.mark_stale
+            Knowledge_store.Memory_diff_map.map Observed.invalidate
               m.knowledge.memory_diffs;
           keeper_memory_activity =
-            Knowledge_store.String_map.map Observed.mark_stale
+            Knowledge_store.String_map.map Observed.invalidate
               m.knowledge.keeper_memory_activity;
           keeper_memory_facts =
-            Knowledge_store.String_map.map Observed.mark_stale
+            Knowledge_store.String_map.map Observed.invalidate
               m.knowledge.keeper_memory_facts;
           keeper_memory_health =
-            Observed.mark_stale m.knowledge.keeper_memory_health;
+            Observed.invalidate m.knowledge.keeper_memory_health;
           memory_os_internals =
-            Knowledge_store.String_map.map Observed.mark_stale
+            Knowledge_store.String_map.map Observed.invalidate
               m.knowledge.memory_os_internals;
         }
       in
@@ -296,11 +296,11 @@ let apply_dataset_invalidation (m : Model.t) ds =
       let runtime =
         {
           m.runtime with
-          runtime_resolved = Observed.mark_stale m.runtime.runtime_resolved;
+          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
         }
       in
       let config =
-        { m.config with schema = Observed.mark_stale m.config.schema }
+        { m.config with schema = Observed.invalidate m.config.schema }
       in
       let cmds =
         match m.nav.overlay with
@@ -327,9 +327,9 @@ let apply_dataset_invalidation (m : Model.t) ds =
       let runtime =
         {
           m.runtime with
-          usage_windows = Observed.mark_stale m.runtime.usage_windows;
-          usage_history = Observed.mark_stale m.runtime.usage_history;
-          runtime_resolved = Observed.mark_stale m.runtime.runtime_resolved;
+          usage_windows = Observed.invalidate m.runtime.usage_windows;
+          usage_history = Observed.invalidate m.runtime.usage_history;
+          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
         }
       in
       let cmds =
@@ -347,7 +347,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
       let runtime =
         {
           m.runtime with
-          runtime_probe = Observed.mark_stale m.runtime.runtime_probe;
+          runtime_probe = Observed.invalidate m.runtime.runtime_probe;
         }
       in
       let cmds =
@@ -361,12 +361,12 @@ let apply_dataset_invalidation (m : Model.t) ds =
       let runtime =
         {
           m.runtime with
-          tool_series = Observed.mark_stale m.runtime.tool_series;
+          tool_series = Observed.invalidate m.runtime.tool_series;
           tool_series_summary =
-            Observed.mark_stale m.runtime.tool_series_summary;
-          tool_quality = Observed.mark_stale m.runtime.tool_quality;
-          tools_catalog = Observed.mark_stale m.runtime.tools_catalog;
-          tools_dashboard = Observed.mark_stale m.runtime.tools_dashboard;
+            Observed.invalidate m.runtime.tool_series_summary;
+          tool_quality = Observed.invalidate m.runtime.tool_quality;
+          tools_catalog = Observed.invalidate m.runtime.tools_catalog;
+          tools_dashboard = Observed.invalidate m.runtime.tools_dashboard;
         }
       in
       let cmds =
@@ -403,7 +403,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
       ({ m with work }, cmds)
   | Wire_observer.Dataset_scheduled_automation ->
       let work =
-        { m.work with schedules = Observed.mark_stale m.work.schedules }
+        { m.work with schedules = Observed.invalidate m.work.schedules }
       in
       let cmds =
         if reads_schedules m then [ get_cmd e (Cmd.Get_schedules { cursor = None }) ]
@@ -414,8 +414,8 @@ let apply_dataset_invalidation (m : Model.t) ds =
       let knowledge =
         {
           m.knowledge with
-          wiki_index = Observed.mark_stale m.knowledge.wiki_index;
-          wiki_lint = Observed.mark_stale m.knowledge.wiki_lint;
+          wiki_index = Observed.invalidate m.knowledge.wiki_index;
+          wiki_lint = Observed.invalidate m.knowledge.wiki_lint;
         }
       in
       let cmds =
@@ -431,7 +431,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
   | Wire_observer.Dataset_infra_sandboxes -> apply_sandbox_invalidation m
   | Wire_observer.Dataset_candle_ledger ->
       let work =
-        { m.work with candle_ledger = Observed.mark_stale m.work.candle_ledger }
+        { m.work with candle_ledger = Observed.invalidate m.work.candle_ledger }
       in
       let cmds =
         match ws with
@@ -444,8 +444,8 @@ let apply_dataset_invalidation (m : Model.t) ds =
       let work =
         {
           m.work with
-          gate_pending = Observed.mark_stale m.work.gate_pending;
-          gate_snapshot = Observed.mark_stale m.work.gate_snapshot;
+          gate_pending = Observed.invalidate m.work.gate_pending;
+          gate_snapshot = Observed.invalidate m.work.gate_snapshot;
         }
       in
       ({ m with work }, [ get_cmd e Cmd.Get_gate_pending ])
@@ -458,9 +458,9 @@ let apply_dataset_invalidation (m : Model.t) ds =
       let runtime =
         {
           m.runtime with
-          lane_addons = Observed.mark_stale m.runtime.lane_addons;
-          lane_addon_asks = Observed.mark_stale m.runtime.lane_addon_asks;
-          browser_lane = Observed.mark_stale m.runtime.browser_lane;
+          lane_addons = Observed.invalidate m.runtime.lane_addons;
+          lane_addon_asks = Observed.invalidate m.runtime.lane_addon_asks;
+          browser_lane = Observed.invalidate m.runtime.browser_lane;
         }
       in
       let cmds =
@@ -495,9 +495,9 @@ let apply_observation_changed (m : Model.t)
       let runtime =
         {
           m.runtime with
-          efficiency = Observed.mark_stale m.runtime.efficiency;
-          models_metrics = Observed.mark_stale m.runtime.models_metrics;
-          runtime_metrics = Observed.mark_stale m.runtime.runtime_metrics;
+          efficiency = Observed.invalidate m.runtime.efficiency;
+          models_metrics = Observed.invalidate m.runtime.models_metrics;
+          runtime_metrics = Observed.invalidate m.runtime.runtime_metrics;
         }
       in
       let cmds =
@@ -527,7 +527,7 @@ let apply_observation_changed (m : Model.t)
   | `Keeper_composite | `Keeper_runtime_trace ->
       apply_dataset_invalidation m Wire_observer.Dataset_keepers
   | `Keeper_turns ->
-      let fleet = { m.fleet with turns = Observed.mark_stale m.fleet.turns } in
+      let fleet = { m.fleet with turns = Observed.invalidate m.fleet.turns } in
       let wants_turns =
         match Model.active_inspector m with
         | Some _ -> false
@@ -585,7 +585,7 @@ let apply_observation_changed (m : Model.t)
       let runtime =
         {
           m.runtime with
-          async_requests = Observed.mark_stale m.runtime.async_requests;
+          async_requests = Observed.invalidate m.runtime.async_requests;
           async_requests_absent = false;
         }
       in
@@ -768,7 +768,7 @@ let keeper_turns_changed ?keeper ?(preview_only = false) (m : Model.t) =
           (List.filter (fun (row : Wire_fleet.keeper_turn_row) ->
                not (String.equal row.keeper_name name)))
           m.fleet.turns
-    | Some _ | None -> Observed.mark_stale m.fleet.turns
+    | Some _ | None -> Observed.invalidate m.fleet.turns
   in
   let cmds = if wants_turns then [ get_cmd m.epoch Cmd.Get_keeper_turns ] else [] in
   ({ m with fleet = { m.fleet with turns } }, cmds)
@@ -792,19 +792,19 @@ let apply_internal_agent_runs_changed (m : Model.t)
   let rt =
     {
       rt with
-      exact_lane_runs = Observed.mark_stale rt.exact_lane_runs;
-      standalone_lanes = Observed.mark_stale rt.standalone_lanes;
-      exact_run_detail = Observed.mark_stale rt.exact_run_detail;
+      exact_lane_runs = Observed.invalidate rt.exact_lane_runs;
+      standalone_lanes = Observed.invalidate rt.standalone_lanes;
+      exact_run_detail = Observed.invalidate rt.exact_run_detail;
     }
   in
   let rt =
     match registry with
     | Sse_event.Internal_agent_runs.Verification ->
-        { rt with verification_runs = Observed.mark_stale rt.verification_runs }
+        { rt with verification_runs = Observed.invalidate rt.verification_runs }
     | Sse_event.Internal_agent_runs.Goal_verification ->
         {
           rt with
-          goal_verification_runs = Observed.mark_stale rt.goal_verification_runs;
+          goal_verification_runs = Observed.invalidate rt.goal_verification_runs;
         }
     | Sse_event.Internal_agent_runs.Exact_lane -> rt
   in
@@ -846,7 +846,7 @@ let apply_observer_event (m : Model.t) = function
           m.fleet with
           turn_records =
             Fleet_store.String_map.update keeper
-              (Option.map Observed.mark_stale)
+              (Option.map Observed.invalidate)
               m.fleet.turn_records;
         }
       in
@@ -887,7 +887,7 @@ let apply_observer_event (m : Model.t) = function
       (next, cmds)
   | Wire_observer.Keeper_chat_queue_changed keeper ->
       let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
-      let queue = { queue with read = Observed.mark_stale queue.read } in
+      let queue = { queue with read = Observed.invalidate queue.read } in
       let slot_matches =
         match m.runtime.keeper_waiting_inventory with
         | Observed.Value { data = k, _; _ } -> String.equal k keeper
@@ -903,7 +903,7 @@ let apply_observer_event (m : Model.t) = function
           {
             cleared with
             keeper_waiting_inventory =
-              Observed.mark_stale cleared.keeper_waiting_inventory;
+              Observed.invalidate cleared.keeper_waiting_inventory;
           }
         else cleared
       in
@@ -965,7 +965,7 @@ let apply_observer_event (m : Model.t) = function
           {
             cleared with
             keeper_waiting_inventory =
-              Observed.mark_stale cleared.keeper_waiting_inventory;
+              Observed.invalidate cleared.keeper_waiting_inventory;
           }
         else cleared
       in
@@ -1060,7 +1060,7 @@ let apply_observer_event (m : Model.t) = function
             let work =
               {
                 next.work with
-                tool_approvals = Observed.mark_stale next.work.tool_approvals;
+                tool_approvals = Observed.invalidate next.work.tool_approvals;
               }
             in
             ({ next with work }, [ get_cmd next.epoch Cmd.Get_tool_approvals ])
@@ -1107,15 +1107,15 @@ let apply_observer_event (m : Model.t) = function
   | Wire_observer.Keeper_memory_journal_appended { keeper; _ } ->
       let mark_keeper_slot slots =
         Knowledge_store.String_map.update keeper
-          (Option.map Observed.mark_stale)
+          (Option.map Observed.invalidate)
           slots
       in
       let memory_diffs =
         Knowledge_store.Memory_diff_map.mapi
           (fun (scope_keeper, _) obs ->
             match scope_keeper with
-            | None -> Observed.mark_stale obs
-            | Some k when String.equal k keeper -> Observed.mark_stale obs
+            | None -> Observed.invalidate obs
+            | Some k when String.equal k keeper -> Observed.invalidate obs
             | Some _ -> obs)
           m.knowledge.memory_diffs
       in
@@ -1127,7 +1127,7 @@ let apply_observer_event (m : Model.t) = function
             mark_keeper_slot m.knowledge.keeper_memory_activity;
           keeper_memory_facts = mark_keeper_slot m.knowledge.keeper_memory_facts;
           keeper_memory_health =
-            Observed.mark_stale m.knowledge.keeper_memory_health;
+            Observed.invalidate m.knowledge.keeper_memory_health;
           memory_os_internals =
             mark_keeper_slot m.knowledge.memory_os_internals;
         }
@@ -1174,7 +1174,7 @@ let apply_observer_event (m : Model.t) = function
             {
               m.work with
               tool_approval_modes =
-                Observed.mark_stale m.work.tool_approval_modes;
+                Observed.invalidate m.work.tool_approval_modes;
               tool_approval_modes_absent = false;
             }
           in
@@ -1189,7 +1189,7 @@ let apply_observer_event (m : Model.t) = function
       let runtime =
         {
           m.runtime with
-          fusion_runs = Observed.mark_stale m.runtime.fusion_runs;
+          fusion_runs = Observed.invalidate m.runtime.fusion_runs;
         }
       in
       let cmds =
@@ -1200,7 +1200,7 @@ let apply_observer_event (m : Model.t) = function
       ({ m with runtime }, cmds)
   | Wire_observer.Gate_connector_changed _ ->
       let runtime =
-        { m.runtime with connectors = Observed.mark_stale m.runtime.connectors }
+        { m.runtime with connectors = Observed.invalidate m.runtime.connectors }
       in
       let cmds =
         match m.nav.workspace with
@@ -1268,7 +1268,7 @@ let apply_sse_event ~now (m : Model.t) = function
         then
           let runtime =
             { next.runtime with
-              fusion_runs = Observed.mark_stale next.runtime.fusion_runs }
+              fusion_runs = Observed.invalidate next.runtime.fusion_runs }
           in
           let cmds =
             if Nav.equal_workspace next.nav.workspace Nav.Runtime
@@ -1589,7 +1589,7 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?seq ~chunk
         let work =
           {
             next.work with
-            tool_approvals = Observed.mark_stale next.work.tool_approvals;
+            tool_approvals = Observed.invalidate next.work.tool_approvals;
           }
         in
         ({ next with work }, cmds @ [ get_cmd next.epoch Cmd.Get_tool_approvals ])

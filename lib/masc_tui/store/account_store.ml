@@ -213,8 +213,8 @@ let purge_own_provider_data t =
 let mark_stale t =
   {
     t with
-    provider_accounts = Observed.mark_stale t.provider_accounts;
-    integrations = Observed.mark_stale t.integrations;
+    provider_accounts = Observed.invalidate t.provider_accounts;
+    integrations = Observed.invalidate t.integrations;
   }
 
 let selected_provider_account t =

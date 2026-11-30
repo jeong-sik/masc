@@ -2748,7 +2748,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
             , [] )
         | Some mode ->
             let work =
-              { m.work with gate_snapshot = Observed.mark_stale m.work.gate_snapshot }
+              { m.work with gate_snapshot = Observed.invalidate m.work.gate_snapshot }
             in
             ( Model.with_toast ~now ~level:Model.Toast_info
                 (Say.make
@@ -2773,7 +2773,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
           parse_mode_or_err raw ~external_lane:true
       | Slash.Gate_rule_delete id ->
           let work =
-            { m.work with gate_snapshot = Observed.mark_stale m.work.gate_snapshot }
+            { m.work with gate_snapshot = Observed.invalidate m.work.gate_snapshot }
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make ~ko:("Always-Approve 규칙 삭제 중: " ^ id)
@@ -2785,7 +2785,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
             ] )
       | Slash.Gate_approve_always id ->
           let work =
-            { m.work with gate_snapshot = Observed.mark_stale m.work.gate_snapshot }
+            { m.work with gate_snapshot = Observed.invalidate m.work.gate_snapshot }
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make ~ko:("게이트 승인 + Always-Approve 규칙 저장 중: " ^ id)
@@ -2843,7 +2843,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
                 {
                   m.work with
                   tool_approval_modes =
-                    Observed.mark_stale m.work.tool_approval_modes;
+                    Observed.invalidate m.work.tool_approval_modes;
                 }
               in
               ( Model.with_toast ~now ~level:Model.Toast_info
@@ -2866,7 +2866,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
             {
               m.work with
               late_approval_attempts =
-                Observed.mark_stale m.work.late_approval_attempts;
+                Observed.invalidate m.work.late_approval_attempts;
             }
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
@@ -2885,7 +2885,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
             {
               m.work with
               late_approval_attempts =
-                Observed.mark_stale m.work.late_approval_attempts;
+                Observed.invalidate m.work.late_approval_attempts;
             }
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
@@ -8737,7 +8737,7 @@ and execute_action ~now (m : Model.t) action =
                                   {
                                     m.work with
                                     gate_snapshot =
-                                      Observed.mark_stale m.work.gate_snapshot;
+                                      Observed.invalidate m.work.gate_snapshot;
                                   }
                                 in
                                 ( Model.with_toast ~now ~level:Model.Toast_info

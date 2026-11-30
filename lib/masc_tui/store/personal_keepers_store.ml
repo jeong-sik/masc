@@ -47,8 +47,8 @@ let purge _t = empty
 let mark_stale t =
   {
     t with
-    keepers = Observed.mark_stale t.keepers;
-    conversation = Observed.mark_stale t.conversation;
+    keepers = Observed.invalidate t.keepers;
+    conversation = Observed.invalidate t.conversation;
   }
 
 let clamp_idx count idx =

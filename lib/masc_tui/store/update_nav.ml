@@ -1193,7 +1193,7 @@ let jump_to_knowledge_wiki ?zoomed ?return_from (m : Model.t) (slug : string) =
     in
     match (k0.pending_wiki_jump_slug, k0.wiki_index) with
     | Some _, Observed.Value { freshness = Observed.Fresh; _ } ->
-        { k0 with wiki_index = Observed.mark_stale k0.wiki_index }
+        { k0 with wiki_index = Observed.invalidate k0.wiki_index }
     | ( Some _
       , ( Observed.Loading _
         | Observed.Value { freshness = Observed.Stale; _ }
@@ -1405,7 +1405,7 @@ let refresh_queue_on_entry (m : Model.t) =
         let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
         let fleet =
           Fleet_store.set_chat_queue ~keeper
-            { queue with read = Observed.mark_stale queue.read } m.fleet
+            { queue with read = Observed.invalidate queue.read } m.fleet
         in
         { m with fleet }
     | None -> m

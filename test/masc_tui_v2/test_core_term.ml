@@ -489,7 +489,7 @@ let test_observed_settle () =
     [
       ("unreported", Observed.unreported);
       ("loading", Observed.loading read);
-      ("old answer", Observed.mark_stale (Observed.known ~observed_at:t0 1));
+      ("old answer", Observed.invalidate (Observed.known ~observed_at:t0 1));
       ("absent", Observed.absent);
       ("failed", Observed.failed ~reason:"HTTP 503" ~retryable:true ~at:t0);
     ]
@@ -541,7 +541,7 @@ let test_observed_and_format_val () =
   Alcotest.(check string) "Present Percent" "95.7%"
     (Format_val.format_observed Format_val.Percent present_v ~lang:Say.Lang_en);
   Alcotest.(check string) "Stale tagged with △" "△ 95.7%"
-    (Format_val.format_observed Format_val.Percent (Observed.mark_stale present_v) ~lang:Say.Lang_en);
+    (Format_val.format_observed Format_val.Percent (Observed.invalidate present_v) ~lang:Say.Lang_en);
 
   (* Explicit $0 Sub / $0 Exhausted / ? Unreported *)
   Alcotest.(check string) "$0 Sub EN" "$0 Sub"

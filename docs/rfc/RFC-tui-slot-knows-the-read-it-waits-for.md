@@ -360,7 +360,7 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 
 | 단계 | 바꾸는 것 | 컴파일러가 찾는 곳 | 확인 |
 |---|---|---|---|
-| 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`known` 으로, `Observed.t` 를 `private` 로(1d). `Value` 에 `reading`(`Idle`·`Reading`·`Read_failed`), `Failed of failure`(1e-1). 3.2 전이와 `invalidated`, `loading`·`mark_stale` 을 지우고 보내는 자리를 `reserve`·`extend`·`supersede` 로(1e-2). `answer_absent`·`answer_failed`·`answer_not_ready`, store 의 `absent`·`failed` 쓰기를 `settle` 로(1e-3) | `Observed.loading` 29곳, `Observed.value` lib 225곳·시험 215곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 다섯 칸 상태 모두에서 `settle (answer d)` 가 `Value Fresh d` 인지. 1e-1: `settle`·`known` 이 `reading = Idle` 을 만들고, `map`·`mark_stale`·`fetch_failed` 가 `reading` 을 그대로 두는지. 1e-2: 전이 표의 `reserve`·`extend`·`supersede`·`settle (answer d)`·`invalidate` 행의 모든 (칸, 일) 쌍을 `Observed` 단위 시험으로, 3.2 아래 표의 보내는 자리를 store 시험으로. 1e-3: `answer_absent`·`answer_failed`·`answer_not_ready` 행 |
+| 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`known` 으로, `Observed.t` 를 `private` 로(1d). `Value` 에 `reading`(`Idle`·`Reading`·`Read_failed`), `Failed of failure`(1e-1). `mark_stale` 을 3.2 의 이름 `invalidate` 로(1e-2a). 3.2 전이와 `invalidated`, `loading` 을 지우고 보내는 자리를 `reserve`·`extend`·`supersede` 로(1e-2b). `answer_absent`·`answer_failed`·`answer_not_ready`, store 의 `absent`·`failed` 쓰기를 `settle` 로(1e-3) | `Observed.loading` 29곳, `Observed.value` lib 225곳·시험 215곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 다섯 칸 상태 모두에서 `settle (answer d)` 가 `Value Fresh d` 인지. 1e-1: `settle`·`known` 이 `reading = Idle` 을 만들고, `map`·`mark_stale`·`fetch_failed` 가 `reading` 을 그대로 두는지. 1e-2a: 정의 두 줄 말고는 바뀐 줄이 이름뿐인지. 1e-2b: 전이 표의 `reserve`·`extend`·`supersede`·`settle (answer d)`·`invalidate` 행의 모든 (칸, 일) 쌍을 `Observed` 단위 시험으로, 3.2 아래 표의 보내는 자리를 store 시험으로. 1e-3: `answer_absent`·`answer_failed`·`answer_not_ready` 행 |
 | 2 | 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`. `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외를 `needs_fetch` 로 | `needs_fetch` 160곳, `of_get` 의 136가지 | 아래 store 시험 1~5 |
 | 3 | 화면이 `shown` 을 그림. 그 뒤 `leave_old_epoch` 의 `Loading` 되돌림(`update.ml:688-702,775-780`)과 예약 함수들을 지움. 영역별로 `Untracked` 를 칸으로 | 없음 | 화면 모듈과 `Format_val` 에 `Observed.t` 생성자 패턴과 `is_loading` 이 없는지 세는 시험 |
 
@@ -377,15 +377,15 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 7. 대기열 읽기가 나가 있는 동안 run-next 를 보내면, 그 뒤에 도착한 옛 대기열 답은 칸을 바꾸지 않아요.
 
 시험 1~3 은 지금 main 에서 실패해야 해요. 먼저 실패하는 것을 확인하고 넣어요.
-1a #55695·1b #55702·1c #55772·1d #55803 은 병합됐어요. 1e 는 세 PR 로 나눠요.
+1a #55695·1b #55702·1c #55772·1d #55803 은 병합됐어요. 1e 는 네 PR 로 나눠요. 1e-2 는 이름 바꾸기(1e-2a)와 전이(1e-2b)로 나눠서, 뜻이 바뀌는 diff 를 따로 봐요.
 1a~1d 와 1e-1 은 planner 가 보내는 요청을 바꾸지 않아요. 층마다 따로 병합해도 돼요.
-1e-2·1e-3 은 조금 바꿔요. 읽는 동안 알림이 온 답은 지금처럼 `Fresh` 가 아니라 `Stale` 로 들어가서, 다음 계획에서 한 번 더 읽어요. 그 사이 실패한 답은 다시 해 볼 실패가 돼요.
+1e-2b·1e-3 은 조금 바꿔요. 읽는 동안 알림이 온 답은 지금처럼 `Fresh` 가 아니라 `Stale` 로 들어가서, 다음 계획에서 한 번 더 읽어요. 그 사이 실패한 답은 다시 해 볼 실패가 돼요.
 2단계 전까지 지금의 `needs_fetch` 는 `reading` 을 보지 않고 `freshness` 만 봐요. 그래서 다시 읽기를 예약해도 요청은 지금과 같고, 실패한 다시 읽기를 계속 요청하는 2.3 은 2단계에서 닫혀요. 1c 의 화면 차이는 #55772 본문에 적었어요. 1d 와 1e-1 은 화면을 바꾸지 않아요.
 
 ## 6. 열린 질문
 
-- 1e-2·1e-3: 다른 칸의 답에서 만든 값이나 로컬 편집을 칸에 쓰는 곳도 지금은 `settle` 이에요. sandboxes 대체 값(`Infra_store.apply_sandboxes_fallback`, roster·tool series 답마다 다시 계산), candle 대체 값(`Work_store.apply_candle_ledger_fallback`), 설정 편집(`Config_store.apply_tui_pref_op`), POST 결과 덧붙이기(`Knowledge_store` 의 artifact check·공유 결과)예요. 1e-2 의 `settle` 은 칸의 읽기를 끝내요. 이런 쓰기가 나가 있는 읽기를 끝내면 안 되는 칸은 다른 전이를 둬요.
-- 1e-2: key 를 data 안에 두는 단일 칸(`open_file`, `preset_detail`, `fusion_detail`, `exact_run_detail`, `provider_input`)은 다른 key 의 답을 든 채 새 key 의 읽기를 기다릴 수 있어요. 지금은 칸을 그대로 `settle` 에 넘기고, 저장소 변경만 `activity_for` 로 key 를 걸러요. 한 규칙으로 맞춰요.
+- 1e-2b·1e-3: 다른 칸의 답에서 만든 값이나 로컬 편집을 칸에 쓰는 곳도 지금은 `settle` 이에요. sandboxes 대체 값(`Infra_store.apply_sandboxes_fallback`, roster·tool series 답마다 다시 계산), candle 대체 값(`Work_store.apply_candle_ledger_fallback`), 설정 편집(`Config_store.apply_tui_pref_op`), POST 결과 덧붙이기(`Knowledge_store` 의 artifact check·공유 결과)예요. 1e-2 의 `settle` 은 칸의 읽기를 끝내요. 이런 쓰기가 나가 있는 읽기를 끝내면 안 되는 칸은 다른 전이를 둬요.
+- 1e-2b: key 를 data 안에 두는 단일 칸(`open_file`, `preset_detail`, `fusion_detail`, `exact_run_detail`, `provider_input`)은 다른 key 의 답을 든 채 새 key 의 읽기를 기다릴 수 있어요. 지금은 칸을 그대로 `settle` 에 넘기고, 저장소 변경만 `activity_for` 로 key 를 걸러요. 한 규칙으로 맞춰요.
 
 - 3단계를 E 의 `shown` 으로 갈지, C 의 레코드로 바꿀지. 2단계가 들어간 뒤 화면 자리를 다시 세고 정해요.
 - 기한에 여유를 둘지. 지금 제안은 timeout 그대로예요. 늦은 답 때문에 GET 이 한 번 더 나가는 일이 잦으면 그때 재요.

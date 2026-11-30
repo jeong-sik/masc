@@ -278,7 +278,7 @@ let fail_verifications ?coverage ~now ~reason ~retryable t =
 
 let invalidate_verifications t =
   { t with
-    verifications = Observed.mark_stale t.verifications;
+    verifications = Observed.invalidate t.verifications;
     verification_generation = t.verification_generation + 1;
   }
 
@@ -930,7 +930,7 @@ let apply_planning_goals ~observed_at goals t =
 let start_planning_tasks ~read t =
   let planning =
     match t.planning with
-    | Observed.Value _ as kept -> Observed.mark_stale kept
+    | Observed.Value _ as kept -> Observed.invalidate kept
     | Observed.Loading _ as kept -> kept
     | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
         Observed.loading read
@@ -1524,26 +1524,26 @@ let mark_stale_all t =
   let t = invalidate_verifications t in
   {
     t with
-    planning = Observed.mark_stale t.planning;
-    planning_goals = Observed.mark_stale t.planning_goals;
-    harness_health = Observed.mark_stale t.harness_health;
-    harness_read = Observed.mark_stale t.harness_read;
-    verification_evidence = Observed.mark_stale t.verification_evidence;
+    planning = Observed.invalidate t.planning;
+    planning_goals = Observed.invalidate t.planning_goals;
+    harness_health = Observed.invalidate t.harness_health;
+    harness_read = Observed.invalidate t.harness_read;
+    verification_evidence = Observed.invalidate t.verification_evidence;
     verification_evidence_auth_denied = false;
-    verification_summary = Observed.mark_stale t.verification_summary;
-    verification_specs = Observed.mark_stale t.verification_specs;
-    verification_tlc_results = Observed.mark_stale t.verification_tlc_results;
-    schedules = Observed.mark_stale t.schedules;
-    asks = Observed.mark_stale t.asks;
-    tool_approvals = Observed.mark_stale t.tool_approvals;
-    gate_pending = Observed.mark_stale t.gate_pending;
-    gate_snapshot = Observed.mark_stale t.gate_snapshot;
-    tool_approval_modes = Observed.mark_stale t.tool_approval_modes;
+    verification_summary = Observed.invalidate t.verification_summary;
+    verification_specs = Observed.invalidate t.verification_specs;
+    verification_tlc_results = Observed.invalidate t.verification_tlc_results;
+    schedules = Observed.invalidate t.schedules;
+    asks = Observed.invalidate t.asks;
+    tool_approvals = Observed.invalidate t.tool_approvals;
+    gate_pending = Observed.invalidate t.gate_pending;
+    gate_snapshot = Observed.invalidate t.gate_snapshot;
+    tool_approval_modes = Observed.invalidate t.tool_approval_modes;
     tool_approval_modes_absent = false;
-    late_approval_attempts = Observed.mark_stale t.late_approval_attempts;
+    late_approval_attempts = Observed.invalidate t.late_approval_attempts;
     late_approval_absent = false;
     late_approval_auth_denied = false;
-    candle_ledger = Observed.mark_stale t.candle_ledger;
+    candle_ledger = Observed.invalidate t.candle_ledger;
   }
 
 let verification_dive_tab_rank = function
@@ -1579,14 +1579,14 @@ let apply_harness_health ~observed_at hh t =
 let start_harness_read ~read t =
   {
     t with
-    harness_health = Observed.mark_stale t.harness_health;
+    harness_health = Observed.invalidate t.harness_health;
     harness_read = Observed.loading read;
   }
 
 let fail_harness_read ~at ~reason ~retryable t =
   {
     t with
-    harness_health = Observed.mark_stale t.harness_health;
+    harness_health = Observed.invalidate t.harness_health;
     harness_read = Observed.failed ~at ~reason ~retryable;
   }
 

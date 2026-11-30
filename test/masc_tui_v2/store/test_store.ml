@@ -9115,7 +9115,7 @@ let test_fetch_failure_lands_on_panel_slot () =
    New parameters mark it stale, and another keeper has its own slot. *)
 let test_failure_is_asked_again_for_a_new_question () =
   (match
-     Observed.mark_stale
+     Observed.invalidate
        (Observed.fetch_failed ~reason:"board[0]: drift" ~retryable:false
           ~at:t0 Observed.unreported)
    with

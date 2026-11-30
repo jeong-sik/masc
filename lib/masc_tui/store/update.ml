@@ -701,7 +701,7 @@ let clear_work_reads (work : Work_store.t) =
     gate_snapshot = clear work.gate_snapshot;
     planning_goals = clear work.planning_goals;
     planning = clear work.planning;
-    verifications = Observed.mark_stale (clear work.verifications);
+    verifications = Observed.invalidate (clear work.verifications);
   }
 
 (* A new epoch is a new handshake, and the server behind it may be another
@@ -820,7 +820,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
 (* A slot with an answer keeps it, marked stale, while the read is out; a slot
    already waiting keeps its read; any other slot waits on [read]. *)
 let start ~read = function
-  | Observed.Value _ as kept -> Observed.mark_stale kept
+  | Observed.Value _ as kept -> Observed.invalidate kept
   | Observed.Loading _ as kept -> kept
   | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
       Observed.loading read
@@ -917,7 +917,7 @@ let reserve_workspace_file_read ~now (m : Model.t) flat_cmds =
       | Some req ->
           let open_file =
             match Infra_store.open_file_for_current m.infra with
-            | Some _ -> Observed.mark_stale code.open_file
+            | Some _ -> Observed.invalidate code.open_file
             | None -> Observed.loading (Cmd.read_of_get ~epoch:m.epoch ~now req)
           in
           { m with infra = { m.infra with code = { code with open_file } } }

@@ -2754,7 +2754,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                let planning =
                  match work.planning with
                  | Observed.Loading _ -> Observed.unreported
-                 | Observed.Value _ as read -> Observed.mark_stale read
+                 | Observed.Value _ as read -> Observed.invalidate read
                  | (Observed.Unreported | Observed.Absent | Observed.Failed _) as read ->
                      read
                in
@@ -3023,7 +3023,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               attention = Attention.clear_in_flight ~id:attention_id m.attention;
             }
             |> on_work (fun (x : Work_store.t) ->
-                   { x with tool_approvals = Observed.mark_stale x.tool_approvals })
+                   { x with tool_approvals = Observed.invalidate x.tool_approvals })
             |> Model.with_toast ~now ~level:Model.Toast_warning
                  (Say.make
                     ~ko:("기다리는 호출이 없어 " ^ noun_ko ^ "이 적용되지 않았습니다")
@@ -3774,8 +3774,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       let knowledge =
         let k = m.knowledge in
         Knowledge_store.set_wiki_page ~slug:page
-          (Observed.mark_stale (Knowledge_store.wiki_page_for ~slug:page k))
-          { k with wiki_index = Observed.mark_stale k.wiki_index }
+          (Observed.invalidate (Knowledge_store.wiki_page_for ~slug:page k))
+          { k with wiki_index = Observed.invalidate k.wiki_index }
       in
       let done_ko, done_en =
         match saved.action with
@@ -6108,7 +6108,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               {
                 m.runtime with
                 tools_dashboard =
-                  Observed.mark_stale m.runtime.tools_dashboard;
+                  Observed.invalidate m.runtime.tools_dashboard;
               };
           }
         , [] )
@@ -9296,12 +9296,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       let runtime =
         {
           m.runtime with
-          skills = Observed.mark_stale m.runtime.skills;
+          skills = Observed.invalidate m.runtime.skills;
           skill_editor_preview = Observed.absent;
           skill_editor_loaded =
             (match action with
             | `Delete -> Observed.absent
-            | `Create | `Save -> Observed.mark_stale m.runtime.skill_editor_loaded);
+            | `Create | `Save -> Observed.invalidate m.runtime.skill_editor_loaded);
         }
       in
       let is_warning =
@@ -9487,7 +9487,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       , cmds )
   | Msg.Reply_skills_refreshed (Ok receipt) ->
       let runtime =
-        { m.runtime with skills = Observed.mark_stale m.runtime.skills }
+        { m.runtime with skills = Observed.invalidate m.runtime.skills }
       in
       let toast =
         Say.make
@@ -9644,7 +9644,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let runtime =
         {
           m.runtime with
-          prompts_catalog = Observed.mark_stale m.runtime.prompts_catalog;
+          prompts_catalog = Observed.invalidate m.runtime.prompts_catalog;
         }
       in
       let toast =
@@ -9865,10 +9865,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       let runtime =
         {
           m.runtime with
-          prompts_catalog = Observed.mark_stale m.runtime.prompts_catalog;
-          presets_listing = Observed.mark_stale m.runtime.presets_listing;
+          prompts_catalog = Observed.invalidate m.runtime.prompts_catalog;
+          presets_listing = Observed.invalidate m.runtime.presets_listing;
           preset_detail = Observed.absent;
-          runtime_resolved = Observed.mark_stale m.runtime.runtime_resolved;
+          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
         }
       in
       let toast =
@@ -9973,7 +9973,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let runtime =
         {
           m.runtime with
-          presets_listing = Observed.mark_stale m.runtime.presets_listing;
+          presets_listing = Observed.invalidate m.runtime.presets_listing;
           preset_detail = Observed.absent;
         }
       in
@@ -10160,7 +10160,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let runtime =
         {
           m.runtime with
-          runtime_params = Observed.mark_stale m.runtime.runtime_params;
+          runtime_params = Observed.invalidate m.runtime.runtime_params;
         }
       in
       let toast =
@@ -10637,10 +10637,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       let runtime =
         {
           m.runtime with
-          runtime_resolved = Observed.mark_stale m.runtime.runtime_resolved;
-          runtime_config_raw = Observed.mark_stale m.runtime.runtime_config_raw;
-          lanes_inventory = Observed.mark_stale m.runtime.lanes_inventory;
-          standalone_lanes = Observed.mark_stale m.runtime.standalone_lanes;
+          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
+          runtime_config_raw = Observed.invalidate m.runtime.runtime_config_raw;
+          lanes_inventory = Observed.invalidate m.runtime.lanes_inventory;
+          standalone_lanes = Observed.invalidate m.runtime.standalone_lanes;
         }
       in
       let refetch =
@@ -10918,8 +10918,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       let runtime =
         {
           runtime with
-          lane_addons = Observed.mark_stale runtime.lane_addons;
-          lanes_inventory = Observed.mark_stale runtime.lanes_inventory;
+          lane_addons = Observed.invalidate runtime.lane_addons;
+          lanes_inventory = Observed.invalidate runtime.lanes_inventory;
         }
       in
       let toast =
@@ -11196,7 +11196,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_lane_addon_mutation { label; refresh_addons; result = Ok () } ->
       let runtime, cmds =
         if refresh_addons then
-          ( { m.runtime with lane_addons = Observed.mark_stale m.runtime.lane_addons },
+          ( { m.runtime with lane_addons = Observed.invalidate m.runtime.lane_addons },
             [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ] )
         else (m.runtime, [])
       in

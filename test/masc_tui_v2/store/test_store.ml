@@ -9102,10 +9102,11 @@ let test_fetch_failure_lands_on_panel_slot () =
     step_reply (Msg.Reply_asks (Error (Msg.Transport Health.Timeout))) m2
   in
   match m3.work.asks with
-  | Observed.Value { data; stale; _ } ->
+  | Observed.Value { data; _ } as obs ->
       Alcotest.(check int) "a failed refetch keeps the last rows" 0
         (List.length data);
-      Alcotest.(check bool) "a failed refetch marks the rows stale" true stale
+      Alcotest.(check bool) "a failed refetch marks the rows stale" true
+        (Observed.is_stale obs)
   | Observed.Loading _ | Observed.Failed _ | Observed.Absent
   | Observed.Unreported ->
       Alcotest.fail "a failed refetch keeps the last good value"
@@ -9472,8 +9473,8 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
   let refreshed, _ = reply ~now:t2 failed settled_detail in
   Alcotest.(check bool) "detail settles fresh despite Fleet 503" true
     (match Infra_store.keeper_sandbox_for ~keeper:"alpha" refreshed.infra with
-    | Observed.Value { stale = false; observed_at; _ } -> Clock.Mono.equal t2 observed_at
-    | Observed.Value { stale = true; _ } | Observed.Loading _ | Observed.Absent
+    | Observed.Value { freshness = Observed.Fresh; observed_at; _ } -> Clock.Mono.equal t2 observed_at
+    | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
     | Observed.Unreported | Observed.Failed _ -> false);
   let cold, cold_reads = observe t1 initial in
   Alcotest.(check (list string)) "cold Fleet read has no selected detail" []
@@ -26258,7 +26259,7 @@ let () =
               Alcotest.(check bool) "late errors keep the current coverage"
                 true
                 (match late.work.verifications with
-                 | Observed.Value { data = { requests = []; coverage; _ }; stale = false; _ } ->
+                 | Observed.Value { data = { requests = []; coverage; _ }; freshness = Observed.Fresh; _ } ->
                      coverage.awaiting_unresolved_total = Some 1
                  | Observed.Value _ | Observed.Loading _ | Observed.Failed _
                  | Observed.Absent | Observed.Unreported -> false);

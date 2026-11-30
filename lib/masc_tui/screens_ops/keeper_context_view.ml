@@ -1026,7 +1026,8 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
              p.apply_allowed)
     | None -> ());
     (match st.operator_note with
-    | Observed.Value { data = n; stale; _ } ->
+    | Observed.Value { data = n; _ } as obs ->
+        let stale = Observed.is_stale obs in
         let st_s =
           if n.pending then "PENDING"
           else

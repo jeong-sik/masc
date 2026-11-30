@@ -1962,8 +1962,8 @@ let invalidate_artifacts t =
     artifacts = Observed.mark_stale t.artifacts;
     artifact_list_generation = t.artifact_list_generation + 1 }
 
-let apply_artifacts ?(stale = false) ~observed_at artifacts t =
-  { t with artifacts = Observed.value ~stale ~observed_at artifacts }
+let apply_artifacts ?freshness ~observed_at artifacts t =
+  { t with artifacts = Observed.value ?freshness ~observed_at artifacts }
 
 let apply_world_memory ~observed_at mem t =
   { t with world_memory = Observed.value ~observed_at mem }

@@ -4,15 +4,22 @@
     items, metrics unreported by the provider/backend, and structured fetch
     failures so missing data is never collapsed to [0] or [""]. *)
 
+type freshness =
+  | Fresh  (** The last answer stands. *)
+  | Stale
+      (** The slot shows an answer that may no longer stand: the question
+          changed after it, a later read failed, or the answer came from an
+          older question. *)
+
 type 'a t =
   | Loading of { since_ns : Clock.Mono.t }
-  | Value of { data : 'a; observed_at : Clock.Mono.t; stale : bool }
+  | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
   | Absent
   | Unreported
   | Failed of { reason : string; retryable : bool; at : Clock.Mono.t }
 
 val loading : since_ns:Clock.Mono.t -> 'a t
-val value : observed_at:Clock.Mono.t -> ?stale:bool -> 'a -> 'a t
+val value : observed_at:Clock.Mono.t -> ?freshness:freshness -> 'a -> 'a t
 val absent : 'a t
 val unreported : 'a t
 val failed : reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t

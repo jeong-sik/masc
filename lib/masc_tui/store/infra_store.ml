@@ -438,8 +438,8 @@ let keeper_sandbox_detail read =
 
 let keeper_sandbox_notice_rows ~has_displayed_rows read =
   match read.requested_at, read.observation with
-  | None, Observed.Value { stale = false; _ } -> 0
-  | None, Observed.Value { stale = true; _ } -> 1
+  | None, Observed.Value { freshness = Observed.Fresh; _ } -> 0
+  | None, Observed.Value { freshness = Observed.Stale; _ } -> 1
   | None, Observed.Failed _ -> 2
   | Some _, _ | None, (Observed.Loading _ | Observed.Absent | Observed.Unreported) ->
       if has_displayed_rows then 2 else 1
@@ -506,9 +506,9 @@ let keeper_sandbox_needed ~force ~keeper t =
   &&
   match read.observation with
   | Observed.Loading _ -> false
-  | Observed.Value { stale = false; _ } | Observed.Absent
+  | Observed.Value { freshness = Observed.Fresh; _ } | Observed.Absent
   | Observed.Failed { retryable = false; _ } -> force
-  | Observed.Value { stale = true; _ } | Observed.Unreported
+  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Unreported
   | Observed.Failed { retryable = true; _ } -> true
 
 let apply_repositories ~observed_at repositories t =

@@ -80,9 +80,9 @@ let format_observed unit_kind obs ~lang =
   | Observed.Absent -> Glyph.to_utf8 Glyph.Missing_absent
   | Observed.Unreported -> Say.resolve lang unreported_label
   | Observed.Failed _ -> Say.resolve lang failed_label
-  | Observed.Value { data; stale; observed_at = _ } ->
+  | Observed.Value { data; freshness = _; observed_at = _ } as obs ->
       let formatted = format_value unit_kind data in
-      if stale then
+      if Observed.is_stale obs then
         Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Transport_stale) formatted
       else formatted
 

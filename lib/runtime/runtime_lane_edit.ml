@@ -44,11 +44,13 @@ type error =
   | Slot_at_boundary of { lane_id : string; slot : string; move : exact_slot_move }
   | Replacement_already_declared of string
   | Replacement_changes_group
+  | Unclosed_value of Toml_line_editor.unclosed_value
 
 let exact_lane_table_path lane = Runtime_schema.exact_lane_table_name (Runtime_schema.Builtin lane)
 
 let error_to_string = function
   | Invalid_input detail | Reference_edit_refused detail -> detail
+  | Unclosed_value unclosed -> Toml_line_editor.unclosed_value_message unclosed
   | Lane_exists lane_id -> Printf.sprintf "lane %S already exists" lane_id
   | Lane_absent lane_id ->
     Printf.sprintf "lane %S is not declared in [runtime.lanes]" lane_id
@@ -154,10 +156,11 @@ let replace_exact_slot ~lane ~slot ~replacement =
     Ok (Replace_exact_slot { lane; slot; replacement })
 
 let reference_edit result = Result.map_error (fun detail -> Reference_edit_refused detail) result
+let closed_edit result = Result.map_error (fun unclosed -> Unclosed_value unclosed) result
 
 let plan_create ~content config ~lane_id ~runtime_ids =
   if Text.lane_is_declared config lane_id then Error (Lane_exists lane_id)
-  else Ok (Text.write_lane_candidates ~content ~lane_id ~runtime_ids)
+  else Text.write_lane_candidates ~content ~lane_id ~runtime_ids |> closed_edit
 
 (* A lane shadows a runtime of the same id. Its table, assignments, default
    route and Fusion seats must move together, never as separate writes. The
@@ -169,6 +172,7 @@ let plan_rename ~content config ~lane_id ~new_lane_id =
     match Toml_line_editor.rename_table content
         ~path:(Text.lane_table_path lane_id) ~to_path:(Text.lane_table_path new_lane_id) with
     | Toml_line_editor.Table_rename_conflict -> Error (Lane_name_conflict new_lane_id)
+    | Toml_line_editor.Table_rename_unclosed unclosed -> Error (Unclosed_value unclosed)
     | Toml_line_editor.Table_rename_absent ->
       Error (Lane_table_unaddressable { lane_id; operation = Rename_table })
     | Toml_line_editor.Table_renamed renamed ->
@@ -180,10 +184,16 @@ let plan_rename ~content config ~lane_id ~new_lane_id =
           Text.update_runtime_assignment_text text ~keeper_name ~runtime_id:new_lane_id
         | Text.Default_runtime ->
           Text.update_runtime_scalar_text text ~key:"default" ~runtime_id:(Some new_lane_id)
-        | Text.Fusion_seat _ -> text
+        | Text.Fusion_seat _ -> Ok text
       in
-      Text.rename_fusion_seats (List.fold_left rename_reference renamed references)
-        toml references ~lane_id ~new_lane_id
+      let* renamed =
+        List.fold_left
+          (fun text reference -> Result.bind text (fun text -> rename_reference text reference))
+          (Ok renamed)
+          references
+        |> closed_edit
+      in
+      Text.rename_fusion_seats renamed toml references ~lane_id ~new_lane_id
       |> reference_edit
 
 let plan_remove ~content config ~lane_id =
@@ -197,7 +207,8 @@ let plan_remove ~content config ~lane_id =
       (match Toml_line_editor.remove_table content ~path:(Text.lane_table_path lane_id) with
        | Toml_line_editor.Table_removed next -> Ok next
        | Toml_line_editor.Table_absent ->
-         Error (Lane_table_unaddressable { lane_id; operation = Remove_table }))
+         Error (Lane_table_unaddressable { lane_id; operation = Remove_table })
+       | Toml_line_editor.Table_removal_unclosed unclosed -> Error (Unclosed_value unclosed))
 
 let exact_lane_decl (config : Runtime_schema.config) lane =
   List.find_opt
@@ -241,6 +252,7 @@ let exact_slot_list_of_new_slot (config : Runtime_schema.config) slot =
 let write_exact_slots ~content ~lane ~list ~values =
   Toml_line_editor.edit_table_multiline_array content
     ~path:(exact_lane_table_path lane) ~key:(exact_slot_list_key list) ~values
+  |> closed_edit
 
 let plan_set_exact_slots ~content config ~lane ~slots =
   let* () = exact_lane_editable ~content config lane in
@@ -257,7 +269,7 @@ let plan_set_exact_slots ~content config ~lane ~slots =
     in
     (match List.find_map refusal slots with
      | Some error -> Error error
-     | None -> Ok (write_exact_slots ~content ~lane ~list:Catalog_slots ~values:slots))
+     | None -> write_exact_slots ~content ~lane ~list:Catalog_slots ~values:slots)
 
 let plan_append_exact_slot ~content config ~lane ~slot =
   let* () = exact_lane_editable ~content config lane in
@@ -271,9 +283,9 @@ let plan_append_exact_slot ~content config ~lane ~slot =
     match exact_slot_list_of_new_slot config slot with
     | None -> Error (Slot_has_no_schema_channel { lane_id; slot })
     | Some Catalog_slots ->
-      Ok (write_exact_slots ~content ~lane ~list:Catalog_slots ~values:(slots @ [ slot ]))
+      write_exact_slots ~content ~lane ~list:Catalog_slots ~values:(slots @ [ slot ])
     | Some Cli_slots ->
-      Ok (write_exact_slots ~content ~lane ~list:Cli_slots ~values:(cli_slots @ [ slot ]))
+      write_exact_slots ~content ~lane ~list:Cli_slots ~values:(cli_slots @ [ slot ])
 
 (* Locate and edit only the containing declared list. Keeping the other list
    explicit preserves unadmitted slots and the one-slot floor across transports. *)
@@ -292,7 +304,7 @@ let with_declared_exact_slots ~content config ~lane ~slot decide =
   | None -> Error (Slot_absent { lane_id; slot; declared = slots @ cli_slots })
   | Some (list, declared, other, position) ->
     let* values = decide ~lane_id ~slots:declared ~other ~position in
-    Ok (write_exact_slots ~content ~lane ~list ~values)
+    write_exact_slots ~content ~lane ~list ~values
 
 let plan_drop_exact_slot ~content config ~lane ~slot =
   with_declared_exact_slots ~content config ~lane ~slot

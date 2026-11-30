@@ -1,16 +1,23 @@
 (** Pure runtime TOML transformations. Callers own file reads and commits. *)
 
 val update_runtime_assignment_text :
-  string -> keeper_name:string -> runtime_id:string -> string
+  string -> keeper_name:string -> runtime_id:string ->
+  (string, Toml_line_editor.unclosed_value) result
 (** runtime.toml text with [keeper_name] assigned to [runtime_id] in
     [\[runtime.assignments\]]: the row is replaced or appended, the section
     is created when absent, every other line is kept. Keys are quoted, so a
-    dotted keeper name stays one key. Pure; the commit is the caller's. *)
+    dotted keeper name stays one key. Pure; the commit is the caller's.
 
-val remove_runtime_assignment_text : string -> keeper_name:string -> string
+    Every writer here answers [Error] for a file with a value left open and
+    changes nothing: see {!Toml_line_editor.unclosed_value}. *)
+
+val remove_runtime_assignment_text :
+  string -> keeper_name:string -> (string, Toml_line_editor.unclosed_value) result
 (** runtime.toml text without [keeper_name]'s row. Pure. *)
 
-val update_egress_allow_text : string -> keeper_name:string -> allow:string list -> string
+val update_egress_allow_text :
+  string -> keeper_name:string -> allow:string list ->
+  (string, Toml_line_editor.unclosed_value) result
 (** runtime.toml text with [keeper_name]'s [\[egress.keepers.<name>\]] table
     holding exactly [allow]. The table is replaced or appended,
     every other line is kept, and the replacement is wholesale rather than a
@@ -18,7 +25,8 @@ val update_egress_allow_text : string -> keeper_name:string -> allow:string list
     so a write that kept unnamed entries would leave an operator unable to
     remove one. Pure; the commit is the caller's. *)
 
-val remove_egress_allow_text : string -> keeper_name:string -> string
+val remove_egress_allow_text :
+  string -> keeper_name:string -> (string, Toml_line_editor.unclosed_value) result
 (** runtime.toml text without [keeper_name]'s egress table. The keeper then
     has no allowlist, which admits nothing rather than everything. Pure. *)
 
@@ -46,14 +54,19 @@ val route_references :
     rename and remove writers read references from here. *)
 
 val contains_newline : string -> bool
-val update_runtime_scalar_text : string -> key:string -> runtime_id:string option -> string
-val update_runtime_string_array_text : string -> key:string -> values:string list -> string
+val update_runtime_scalar_text :
+  string -> key:string -> runtime_id:string option ->
+  (string, Toml_line_editor.unclosed_value) result
+val update_runtime_string_array_text :
+  string -> key:string -> values:string list -> (string, Toml_line_editor.unclosed_value) result
 val table_path_under : string -> string -> string
 val lane_table_path : string -> string
 val validated_lane_id : string -> (string, string) result
 val validated_lane_candidates : string list -> (string list, string) result
 val lane_is_declared : Runtime_schema.config -> string -> bool
-val write_lane_candidates : content:string -> lane_id:string -> runtime_ids:string list -> string
+val write_lane_candidates :
+  content:string -> lane_id:string -> runtime_ids:string list ->
+  (string, Toml_line_editor.unclosed_value) result
 val lane_references :
   Runtime_schema.config -> (string * Fusion_policy.seat_kind * string) list ->
   lane_id:string -> route_reference list

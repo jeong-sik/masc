@@ -8,6 +8,24 @@ let egress_table = Runtime_toml_namespace.(key Egress)
 let assignments_table = Runtime_toml_namespace.(path Runtime) "assignments"
 let fusion_presets_table = Runtime_toml_namespace.(path Fusion) "presets"
 
+(* Every writer below replaces a span it located by structural lines. A value
+   left open runs that span to the end of the file, so a replacement would
+   drop every line after it and the result would still load. Such a file is
+   refused before anything is located. *)
+let closed_lines content =
+  let lines, trailing_newline = Toml_line_editor.split_lines content in
+  match Toml_line_editor.find_unclosed_value lines with
+  | Some unclosed -> Error unclosed
+  | None -> Ok (lines, trailing_newline)
+;;
+
+(* The lines after the value opening on [opening]. Reached only through
+   [closed_lines], so the value closes before the lines run out; were it not
+   to, keeping [rest] would lose nothing. *)
+let after_value ~opening rest =
+  Option.value ~default:rest (Toml_line_editor.skip_value ~opening rest)
+;;
+
 let contains_newline s =
   String.exists (function
     | '\n' | '\r' -> true
@@ -55,7 +73,7 @@ let replace_or_append_line section_lines ~key ~line =
     (match from_key with
      | [] -> before @ [ line ]
      | opening :: rest ->
-       before @ (line :: Toml_line_editor.skip_value ~opening rest))
+       before @ (line :: after_value ~opening rest))
 ;;
 
 let remove_key_span section_lines ~key =
@@ -73,7 +91,7 @@ let remove_key_span section_lines ~key =
     (match from_key with
      | [] -> before
      | opening :: rest ->
-       before @ Toml_line_editor.skip_value ~opening rest)
+       before @ after_value ~opening rest)
 ;;
 
 let replace_or_append_assignment section_lines ~keeper_name ~runtime_id =
@@ -126,7 +144,7 @@ let append_runtime_assignments_section lines ~keeper_name ~runtime_id =
 ;;
 
 let update_runtime_assignment_text content ~keeper_name ~runtime_id =
-  let lines, _trailing_newline = Toml_line_editor.split_lines content in
+  let* lines, _trailing_newline = closed_lines content in
   let updated_lines =
     match find_structural_index is_runtime_assignments_header lines with
     | None -> append_runtime_assignments_section lines ~keeper_name ~runtime_id
@@ -148,7 +166,7 @@ let update_runtime_assignment_text content ~keeper_name ~runtime_id =
                  ~runtime_id)
          @ after_section)
   in
-  Toml_line_editor.join_lines updated_lines ~trailing_newline:true
+  Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
 (* [\[egress.keepers.<name>\]] as text, so a keeper's allowlist can be written
@@ -197,7 +215,7 @@ let is_egress_keeper_header ~keeper_name line =
 ;;
 
 let update_egress_allow_text content ~keeper_name ~allow =
-  let lines, _trailing_newline = Toml_line_editor.split_lines content in
+  let* lines, _trailing_newline = closed_lines content in
   let section = [ egress_keepers_header keeper_name; egress_allow_line allow ] in
   let updated_lines =
     match find_structural_index (is_egress_keeper_header ~keeper_name) lines with
@@ -218,11 +236,11 @@ let update_egress_allow_text content ~keeper_name ~allow =
          in
          before @ section @ after_section)
   in
-  Toml_line_editor.join_lines updated_lines ~trailing_newline:true
+  Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
 let remove_egress_allow_text content ~keeper_name =
-  let lines, _trailing_newline = Toml_line_editor.split_lines content in
+  let* lines, _trailing_newline = closed_lines content in
   let updated_lines =
     match find_structural_index (is_egress_keeper_header ~keeper_name) lines with
     | None -> lines
@@ -238,11 +256,11 @@ let remove_egress_allow_text content ~keeper_name =
          in
          before @ after_section)
   in
-  Toml_line_editor.join_lines updated_lines ~trailing_newline:true
+  Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
 let update_runtime_scalar_text content ~key ~runtime_id =
-  let lines, _trailing_newline = Toml_line_editor.split_lines content in
+  let* lines, _trailing_newline = closed_lines content in
   let updated_lines =
     match find_structural_index is_runtime_header lines, runtime_id with
     | None, None -> lines
@@ -267,11 +285,11 @@ let update_runtime_scalar_text content ~key ~runtime_id =
          in
          before @ (header :: next_section_lines) @ after_section)
   in
-  Toml_line_editor.join_lines updated_lines ~trailing_newline:true
+  Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
 let update_runtime_string_array_text content ~key ~values =
-  let lines, _trailing_newline = Toml_line_editor.split_lines content in
+  let* lines, _trailing_newline = closed_lines content in
   let updated_lines =
     match find_structural_index is_runtime_header lines with
     | None -> append_runtime_string_array_section lines ~key ~values
@@ -289,11 +307,11 @@ let update_runtime_string_array_text content ~key ~values =
          @ (header :: replace_or_append_runtime_string_array section_lines ~key ~values)
          @ after_section)
   in
-  Toml_line_editor.join_lines updated_lines ~trailing_newline:true
+  Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
 let remove_runtime_assignment_text content ~keeper_name =
-  let lines, _trailing_newline = Toml_line_editor.split_lines content in
+  let* lines, _trailing_newline = closed_lines content in
   let updated_lines =
     match find_structural_index is_runtime_assignments_header lines with
     | None -> lines
@@ -309,7 +327,7 @@ let remove_runtime_assignment_text content ~keeper_name =
          in
          before @ (header :: remove_assignment section_lines ~keeper_name) @ after_section)
   in
-  Toml_line_editor.join_lines updated_lines ~trailing_newline:true
+  Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
 (* A place in runtime.toml that names a lane. [resolve_assignment] reads a lane

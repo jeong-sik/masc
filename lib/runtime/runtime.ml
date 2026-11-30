@@ -3281,7 +3281,7 @@ let edit_config_text_if_changed ?runtime_config_path edit =
   let* locked =
     with_runtime_config_write_lock path (fun () ->
       let* content = load_file_result path in
-      let edited = edit content in
+      let* edited = edit content in
       if String.equal edited content
       then Ok (`Unchanged (config_observation ~path content))
       else
@@ -3449,6 +3449,9 @@ let assignment_state_to_string = function
    rather than reported as "unchanged" while the keeper keeps its old route
    (#46981). A text that does not load at all is the commit's to refuse,
    with the loader's own message. *)
+(* A text writer refused a file with a value left open, and changed nothing. *)
+let closed_edit result = Result.map_error Toml_line_editor.unclosed_value_message result
+
 let assignment_edit_read_back ~path ~keeper_name ~requested text =
   match Runtime_toml.parse_string text with
   | Error (_ : Runtime_toml.parse_error list) -> Ok text
@@ -3487,17 +3490,22 @@ let commit_keeper_assignment_using ?egress_allow ~commit_text transaction ~runti
   let* assigned_source =
     if requested = current_assignment then Ok transaction.source_text
     else
-      (match requested with
-       | Assignment_missing -> remove_runtime_assignment_text transaction.source_text
-           ~keeper_name:transaction.keeper_name
-       | Assignment_present runtime_id -> update_runtime_assignment_text transaction.source_text
-           ~keeper_name:transaction.keeper_name ~runtime_id)
-      |> assignment_edit_read_back ~path:transaction.path
-           ~keeper_name:transaction.keeper_name ~requested
+      let* edited =
+        (match requested with
+         | Assignment_missing -> remove_runtime_assignment_text transaction.source_text
+             ~keeper_name:transaction.keeper_name
+         | Assignment_present runtime_id -> update_runtime_assignment_text transaction.source_text
+             ~keeper_name:transaction.keeper_name ~runtime_id)
+        |> closed_edit
+      in
+      assignment_edit_read_back ~path:transaction.path
+        ~keeper_name:transaction.keeper_name ~requested edited
   in
-  let next = match egress_allow with
-    | None -> assigned_source
-    | Some allow -> update_egress_allow_text assigned_source ~keeper_name:transaction.keeper_name ~allow
+  let* next = match egress_allow with
+    | None -> Ok assigned_source
+    | Some allow ->
+      update_egress_allow_text assigned_source ~keeper_name:transaction.keeper_name ~allow
+      |> closed_edit
   in
   if String.equal next transaction.source_text
   then Ok (Assignment_unchanged transaction.revision)
@@ -3527,10 +3535,14 @@ let commit_keeper_removal transaction =
     let* unassigned =
       remove_runtime_assignment_text transaction.source_text
         ~keeper_name:transaction.keeper_name
-      |> assignment_edit_read_back ~path:transaction.path
-           ~keeper_name:transaction.keeper_name ~requested:Assignment_missing
+      |> closed_edit
+      |> Fun.flip Result.bind
+           (assignment_edit_read_back ~path:transaction.path
+              ~keeper_name:transaction.keeper_name ~requested:Assignment_missing)
     in
-    let next = remove_egress_allow_text unassigned ~keeper_name:transaction.keeper_name in
+    let* next =
+      remove_egress_allow_text unassigned ~keeper_name:transaction.keeper_name |> closed_edit
+    in
     if String.equal next transaction.source_text
     then Ok (Assignment_unchanged transaction.revision)
     else
@@ -3678,7 +3690,7 @@ let runtime_scalar_text ~key ~runtime_id content =
       Error "runtime_id must not be empty"
     | Some runtime_id when contains_newline runtime_id ->
       Error "runtime_id must not contain newlines"
-    | Some _ | None -> Ok (update_runtime_scalar_text content ~key ~runtime_id)
+    | Some _ | None -> update_runtime_scalar_text content ~key ~runtime_id |> closed_edit
 ;;
 
 let set_runtime_scalar ?runtime_config_path ~key ~runtime_id () =
@@ -3753,14 +3765,17 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
          default and its lane without being written into any slot. *)
       | None -> [], []
     in
-    let next = update_runtime_scalar_text content ~key:"default" ~runtime_id:(Some runtime_id) in
+    let* next =
+      update_runtime_scalar_text content ~key:"default" ~runtime_id:(Some runtime_id)
+      |> closed_edit
+    in
     (* The HTTP runtime chosen here becomes an exact-output slot below, and
        a slot whose provider declares no [exact-body-timeout-s] cannot be
        saved (rule 3, #38779). A connection an older setup wrote has none,
        and rendering it again yields the same id, so the batch keeps the
        old table as it is. Setup is what points the lanes at it, so setup
        writes the key, with the value it writes on a new connection. *)
-    let next =
+    let* next =
       match
         runtime.execution,
         runtime.provider.Runtime_schema.exact_body_timeout_s,
@@ -3771,20 +3786,23 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
           ~path:(table_path_under providers_table runtime.provider.Runtime_schema.id)
           ~key:Runtime_schema.exact_body_timeout_s_key
           ~value:Runtime_setup_spec.setup_exact_body_timeout_s
+        |> closed_edit
       | Runtime_execution.Agent_core _, Some (_ : float), (Runtime_binding_targets | Replacement_catalog_targets _)
       | Runtime_execution.Agent_core _, None, Replacement_catalog_targets _
       | ( Runtime_execution.Codex_app_server _
         | Runtime_execution.Claude_code _
         | Runtime_execution.Antigravity_cli _
-        | Runtime_execution.Acp _ ), (Some _ | None), (Runtime_binding_targets | Replacement_catalog_targets _) -> next
+        | Runtime_execution.Acp _ ), (Some _ | None), (Runtime_binding_targets | Replacement_catalog_targets _) -> Ok next
     in
-    let next =
+    let* next =
       Toml_line_editor.edit_table_multiline_array next
         ~path:(lane_table_path runtime_id) ~key:"candidates" ~values:candidate_ids
+      |> closed_edit
     in
-    let next =
-      if bind_imp then update_runtime_assignment_text next ~keeper_name:"imp" ~runtime_id
-      else next
+    let* next =
+      if bind_imp
+      then update_runtime_assignment_text next ~keeper_name:"imp" ~runtime_id |> closed_edit
+      else Ok next
     in
     (* [verifier_exact] dispatches each slot as a judge, so a slot it cannot
        judge through is written once and then refuses every completion
@@ -3847,19 +3865,22 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
         | Workspace_memory_curator ), _ ->
         slots, cli_slots
     in
-    let next =
+    let* next =
       List.fold_left
         (fun content lane ->
+          let* content = content in
           let path = Runtime_schema.exact_lane_table_name (Runtime_schema.Builtin lane) in
           let lane_slots, lane_cli_slots = lane_slot_values lane in
           if lane_slots = [] && lane_cli_slots = []
-          then content
+          then Ok content
           else
-            let content =
+            let* content =
               Toml_line_editor.edit_table_multiline_array content ~path ~key:"slots" ~values:lane_slots
+              |> closed_edit
             in
-            Toml_line_editor.edit_table_multiline_array content ~path ~key:"cli_slots" ~values:lane_cli_slots)
-        next
+            Toml_line_editor.edit_table_multiline_array content ~path ~key:"cli_slots" ~values:lane_cli_slots
+            |> closed_edit)
+        (Ok next)
         (* Candle appraisal, the Librarian's Memory lane and the World Memory
            curator's lane are explicitly configured, not enabled by
            provisioning a general-purpose runtime: the operator declares the
@@ -3953,7 +3974,8 @@ let set_runtime_lane_candidates ?runtime_config_path ?expected_source_revision ~
   let* lane_id = validated_lane_id lane_id |> Result.map_error invalid in
   let* runtime_ids = validated_lane_candidates runtime_ids |> Result.map_error invalid in
   edit_runtime_lane_source ?runtime_config_path ?expected_source_revision
-    (fun ~content _ -> Ok (write_lane_candidates ~content ~lane_id ~runtime_ids))
+    (fun ~content _ ->
+       write_lane_candidates ~content ~lane_id ~runtime_ids |> closed_edit |> Result.map_error invalid)
 ;;
 
 let remove_runtime_lane_if_revision ?runtime_config_path ~expected_source_revision ~lane_id () =

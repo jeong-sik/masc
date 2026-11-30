@@ -31258,7 +31258,7 @@ let () =
                     };
                 }
               in
-              let m_k_del, _ =
+              let m_k_del, k_del_cmds =
                 Update.step ~now:t0 m_k_settings
                   (Msg.Http_reply
                      {
@@ -31283,7 +31283,20 @@ let () =
                     | Wire_config.Target_keeper _
                     | Wire_config.Target_keeper_create ->
                         false)
-                 && not (Observed.is_loading m_k_del.config.schema));
+                 (* The schema slot may wait on the Settings target's own
+                    read (an absent slot waits on the read that went out),
+                    never on the Keepers config target's. *)
+                 && (let schema_reads =
+                       List.filter_map
+                         (function
+                           | Cmd.Http_get { req = Cmd.Get_config_schema target; _ } -> Some target
+                           | _ -> None)
+                         (Cmd.flatten k_del_cmds)
+                     in
+                     List.for_all
+                       (Config_store.equal_config_target Wire_config.Target_runtime)
+                       schema_reads
+                     && (schema_reads <> [] || not (Observed.is_loading m_k_del.config.schema))));
               (* 5. Knowledge Memory view mode switches do not reset keeper_detail_scroll_offset *)
               let m_kmem =
                 {

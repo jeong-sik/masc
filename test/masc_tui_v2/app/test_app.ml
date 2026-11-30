@@ -1920,8 +1920,16 @@ let test_planning_retains_completed_tasks_across_refresh () =
   drain ();
   Alcotest.(check (list string)) "the next Goals read survives the same drain" ["g-2"] (goals ());
   Alcotest.(check (list string)) "the previous terminal Task success survives" ["t-1"] (tasks ());
-  Alcotest.(check bool) "the previous Task is marked as the last read" true
-    (Observed.is_stale (!model).work.planning);
+  (* RFC #55665 3.2: a re-read with no notice keeps the answer's freshness
+     and records the call that is out. *)
+  Alcotest.(check bool) "the previous Task stays as it was while the next Tasks call is out" true
+    (match (!model).work.planning with
+     | Observed.Value
+         { freshness = Observed.Fresh; reading = Observed.Reading _; data = _; observed_at = _ } ->
+         true
+     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported
+     | Observed.Failed _ ->
+         false);
   Eio.Promise.resolve release_second ();
   let rec await_failure () =
     drain ();
@@ -1932,6 +1940,14 @@ let test_planning_retains_completed_tasks_across_refresh () =
   in
   await_failure ();
   Alcotest.(check (list string)) "failed refresh retains the last Task read" ["t-1"] (tasks ());
+  Alcotest.(check bool) "the failed refresh marks the Task stale and keeps the failure" true
+    (match (!model).work.planning with
+     | Observed.Value
+         { freshness = Observed.Stale; reading = Observed.Read_failed _; data = _; observed_at = _ } ->
+         true
+     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported
+     | Observed.Failed _ ->
+         false);
   Alcotest.(check (list string)) "failed Execution leaves latest Goals intact" ["g-2"] (goals ())
 
 let settle_sandbox_after_late_reply ~req ~current_response (model : Model.t) =

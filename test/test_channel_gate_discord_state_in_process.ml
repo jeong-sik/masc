@@ -150,7 +150,10 @@ let test_text_failure_sends_no_voice () =
   check (list string) "the voice message is not sent" [ "text a first=true"; "text b first=false" ]
     sent;
   match result with
-  | Error (State.Send_failed _) -> ()
+  | Error (State.Send_failed (State.Partially_posted { posted = first, []; _ })) ->
+    check string "the posted chunk's id" "text-0" first.State.message_id;
+    check string "the posted chunk's text" "a" first.State.content
+  | Error (State.Send_failed _) -> fail "the first chunk was posted, but the error does not say so"
   | Error (State.Voice_failed_after_text _) -> fail "a failed text chunk claimed the text was posted"
   | Ok _ -> fail "a failed text chunk returned Ok"
 

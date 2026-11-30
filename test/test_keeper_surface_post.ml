@@ -507,11 +507,33 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            (file_replay (SP.Files (png_id, [])))
        in
        (match half_sent.disposition, half_sent.failure_effect_disposition with
-        | Tool_result.Failed _, Tool_result.Proven_post_effect -> ()
+        | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
-          fail "a voice message that failed after its text is not a failure after the effect");
+          fail "a voice message that failed after its text is a partial post");
        check bool "the Keeper is told the text's id" true
          (Astring.String.is_infix ~affix:"discord-text-7" half_sent.raw_output);
+       let first_chunk_only =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta ~continuation_channel:discord_cont
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~mention_user_ids:_ ~attachments:_ ->
+             Error
+               (Channel_gate_discord_state.Send_failed
+                  (Channel_gate_discord_state.Partially_posted
+                     { posted =
+                         ( { Channel_gate_discord_state.message_id = "discord-chunk-1"
+                           ; content = "first"
+                           }
+                         , [] )
+                     ; error = Discord_rest_client.Network "timed out"
+                     })))
+           (file_replay (SP.Files (png_id, [])))
+       in
+       (match first_chunk_only.disposition, first_chunk_only.failure_effect_disposition with
+        | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
+        | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+          fail "a post whose later chunk failed is not reported as applied");
+       check bool "the Keeper is told which chunk is in the channel" true
+         (Astring.String.is_infix ~affix:"discord-chunk-1" first_chunk_only.raw_output);
        let missing_id = "att_" ^ String.make 64 'a' in
        let missing_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
@@ -579,10 +601,12 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        check bool "Slack replay completed" true
          (slack_result.disposition = Tool_result.Completed ());
        match Store.load ~base_dir:base_path ~keeper_name:meta.name with
-       (* The text post, the file post, the text of the half-sent voice post
-          and the Slack post each persist a row; the refused posts persist
-          none. *)
-       | [ discord_row; file_row; half_sent_row; slack_row ] ->
+       (* The text post, the file post, the text of the half-sent voice post,
+          the chunk of the partly posted message and the Slack post each persist
+          a row; the refused posts persist none. *)
+       | [ discord_row; file_row; half_sent_row; first_chunk_row; slack_row ] ->
+         check string "the partly posted message's row carries only that chunk"
+           "first" first_chunk_row.content;
          check string "the file post's row carries its text" "악보와 그림이에요"
            file_row.content;
          check string "the half-sent post's row carries the text in the channel"
@@ -625,7 +649,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
               (Some "1700000000.000100") thread_ts
           | _ -> fail "expected Slack surface on persisted row")
        | rows ->
-         failf "expected 4 persisted assistant rows, got %d" (List.length rows))
+         failf "expected 5 persisted assistant rows, got %d" (List.length rows))
 
 let test_slack_mentions_require_stable_ids () =
   let args =

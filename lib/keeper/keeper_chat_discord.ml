@@ -23,8 +23,11 @@ let send_message ?clock ~token ~channel_id ?reply_to_message_id ~content () =
   let len = String.length content in
   if len = 0 then Ok ()
   else if len <= limit then
-    match Discord_rest_client.send_message ?clock ~token ~channel_id
-            ?reply_to_message_id ~content () with
+    match
+      Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+        Discord_rest_client.send_message ?clock ~token ~channel_id
+          ?reply_to_message_id ~content ())
+    with
     | Ok _msg_id -> Ok ()
     | Error err ->
         let err_str = Format.asprintf "%a" Discord_rest_client.pp_error err in
@@ -44,8 +47,11 @@ let send_message ?clock ~token ~channel_id ?reply_to_message_id ~content () =
         let chunk, remaining =
           Discord_rest_client.split_at_codepoint rest ~limit
         in
-        (match Discord_rest_client.send_message ?clock ~token ~channel_id
-                 ?reply_to_message_id ~content:chunk () with
+        (match
+           Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+             Discord_rest_client.send_message ?clock ~token ~channel_id
+               ?reply_to_message_id ~content:chunk ())
+         with
          | Ok _msg_id -> send_chunks first_error remaining
          | Error err ->
              let err_str = Format.asprintf "%a" Discord_rest_client.pp_error err in
@@ -597,8 +603,9 @@ let adapter_loop ~clock ~token ~channel_id ?reply_to_message_id ~events ?base_ur
     ?(on_send_result = fun _ -> ()) () =
   adapter_loop_with_transport ?reply_to_message_id ~events
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
-      Discord_rest_client.send_message ~clock ~token ~channel_id ~content
-        ?reply_to_message_id ~nonce ())
+      Discord_rest_client.with_rate_limit_wait ~clock (fun () ->
+        Discord_rest_client.send_message ~clock ~token ~channel_id ~content
+          ?reply_to_message_id ~nonce ()))
     ~edit_message:(fun ~message_id ~content ->
       edit_message ~clock ~token ~channel_id ~message_id ~content ())
     ~send_message:(fun ~reply_to_message_id ~content ->

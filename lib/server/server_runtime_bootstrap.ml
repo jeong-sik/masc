@@ -308,8 +308,6 @@ end
    each domain as it starts ([minor_heap] above). *)
 let () =
   ignore (Dashboard.force_link, Operator_tool.force_link);
-  Transport_read_model.register_grpc_service_name Masc_grpc_service.service_name;
-  Transport_read_model.register_grpc_health_service_name Masc_grpc_server.health_service_name;
   if Option.is_none (Sys.getenv_opt "OCAMLRUNPARAM") then begin
     let open Gc in
     (* A negative MASC_GC_SPACE_OVERHEAD gets the default. A malformed one
@@ -1875,7 +1873,6 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
   let clock, mono_clock, net, domain_mgr, proc_mgr, fs =
     init_runtime_context env
   in
-  let configured_agent_transport = Masc_grpc_transport.configure_from_env () in
   let configured_http_mode = Env_config.Transport.configure_h2_from_env () in
   (* 0. Dashboard bundle freshness — a stale bundle silently keeps calling
      routes the current binary already removed (#24332 governance->gate:
@@ -1984,37 +1981,13 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
       publish_server_state state;
       (* Global readiness is the transport-neutral owner capability, not a
          quorum over optional transports. Mark it before starting fallible
-         Discord/gRPC/WS/dashboard auxiliaries so one transport cannot
+         Discord/WS/dashboard auxiliaries so one transport cannot
          turn an already-published HTTP owner into a process-wide fatal
          pre-readiness failure. Each auxiliary owns its typed health state. *)
       (match mark_owner_state_ready () with
        | Ok () -> ()
        | Error error -> raise (Owner_initialization_failed error));
       boot_stage "owner_publication.end";
-      let tool_dispatcher tool_name args_json =
-      let auth_token = Server_grpc_listener.current_auth_token () in
-      let internal_keeper_runtime = Server_grpc_listener.current_internal_keeper () in
-      Server_grpc_tool_dispatch.dispatch args_json ~dispatch:(fun arguments ->
-          let workspace_scope = Mcp_server.workspace_scope state in
-          let result =
-            Mcp_server_eio_execute.execute_tool_eio
-              ~sw
-              ~clock
-              ~workspace_scope
-              ~bearer:
-                (Mcp_server_eio_caller_identity.unread auth_token
-                   ~internal_keeper_runtime)
-              state
-              ~name:tool_name ~arguments
-          in
-          let success = not (Tool_result.is_failed result)
-          and result_str = Tool_result.message result
-          in
-          if not success then
-            Log.Server.error "gRPC tool call failed: tool=%s error_bytes=%d"
-              tool_name (String.length result_str);
-          if success then Ok result_str else Error result_str)
-      in
       let dispatch_ws_inbound_message ws_session_id body_str =
           let jsonrpc_id_opt body =
             match Yojson.Safe.from_string body with
@@ -2214,16 +2187,6 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
               ~masc_dir:(Workspace.masc_dir workspace_config)
               ~path_diagnostics:activated_owner.path_diagnostics;
             boot_stage "listening_banner.end")
-        ; grpc_listener = (fun () ->
-            Masc_grpc_server.start ~sw ~env
-              ~workspace_config:(Mcp_server.workspace_config state) ~tool_dispatcher)
-        ; grpc_client = (fun () ->
-            match configured_agent_transport with
-            | Masc_grpc_transport.Grpc ->
-                let client = Masc_grpc_client.create_from_env ~sw ~env in
-                Keeper_grpc_heartbeat.set_grpc_client ~env client;
-                Log.Server.info "gRPC keeper client initialized"
-            | Http | Ws | Local -> ())
         ; websocket_handler = (fun () ->
             Server_mcp_transport_ws.set_inbound_message_handler dispatch_ws_inbound_message;
             Transport_metrics.set_ws_same_origin_runtime_ready true)
@@ -2239,12 +2202,6 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
               let protocol = Transport.Ws
               let is_enabled () = Transport_metrics.ws_enabled ()
               let session_count () = Server_mcp_transport_ws.session_count ()
-            end);
-            Transport_bridge.register_provider (module struct
-              let name = "grpc"
-              let protocol = Transport.Grpc
-              let is_enabled () = Masc_grpc_server.is_enabled ()
-              let session_count () = 0  (* gRPC uses per-call, no persistent sessions *)
             end);
             Transport_bridge.seal ())
         ; execution_refresh = (fun () ->

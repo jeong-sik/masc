@@ -10,8 +10,6 @@ type component =
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
-  | Grpc_listener
-  | Grpc_client
   | Websocket_handler
   | Transport_providers
   | Execution_refresh
@@ -34,8 +32,6 @@ type starts =
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
-  ; grpc_listener : unit -> unit
-  ; grpc_client : unit -> unit
   ; websocket_handler : unit -> unit
   ; transport_providers : unit -> unit
   ; execution_refresh : unit -> unit
@@ -68,17 +64,15 @@ module Components = Map.Make (struct
     | Imessage_gateway -> 8
     | Telegram_gateway -> 9
     | Startup_banner -> 10
-    | Grpc_listener -> 11
-    | Grpc_client -> 12
-    | Websocket_handler -> 13
-    | Transport_providers -> 14
-    | Execution_refresh -> 15
-    | Transport_health_refresh -> 16
-    | Execution_trust_refresh -> 17
-    | Mission_refresh -> 18
-    | Operator_snapshot_refresh -> 19
-    | Operator_digest_refresh -> 20
-    | Shell_prewarm -> 21
+    | Websocket_handler -> 11
+    | Transport_providers -> 12
+    | Execution_refresh -> 13
+    | Transport_health_refresh -> 14
+    | Execution_trust_refresh -> 15
+    | Mission_refresh -> 16
+    | Operator_snapshot_refresh -> 17
+    | Operator_digest_refresh -> 18
+    | Shell_prewarm -> 19
   let compare a b = Int.compare (component_rank a) (component_rank b)
 end)
 
@@ -98,8 +92,6 @@ let component_name = function
   | Imessage_gateway -> "imessage_gateway"
   | Telegram_gateway -> "telegram_gateway"
   | Startup_banner -> "startup_banner"
-  | Grpc_listener -> "grpc_listener"
-  | Grpc_client -> "grpc_client"
   | Websocket_handler -> "websocket_handler"
   | Transport_providers -> "transport_providers"
   | Execution_refresh -> "execution_refresh"
@@ -122,8 +114,6 @@ let bindings starts =
   ; Imessage_gateway, starts.imessage_gateway
   ; Telegram_gateway, starts.telegram_gateway
   ; Startup_banner, starts.startup_banner
-  ; Grpc_listener, starts.grpc_listener
-  ; Grpc_client, starts.grpc_client
   ; Websocket_handler, starts.websocket_handler
   ; Transport_providers, starts.transport_providers
   ; Execution_refresh, starts.execution_refresh

@@ -25,8 +25,8 @@ let report reqd exn =
 
 (* h2 hands a report to the connection's error handler only on a stream with
    no response and no error yet (reqd.ml [_report_error], the [Waiting,
-   No_error] arm), and the error handlers masc installs log what they get:
-   the gateway's and grpc-direct's. Any other report resets a started
+   No_error] arm), and the error handler masc installs, the gateway's, logs
+   what it gets. Any other report resets a started
    response or changes nothing, and nobody else logs it. *)
 let report_failure reqd exn =
   let unanswered =

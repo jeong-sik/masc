@@ -14,8 +14,6 @@ type component =
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
-  | Grpc_listener
-  | Grpc_client
   | Websocket_handler
   | Transport_providers
   | Execution_refresh
@@ -38,8 +36,6 @@ type starts =
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
-  ; grpc_listener : unit -> unit
-  ; grpc_client : unit -> unit
   ; websocket_handler : unit -> unit
   ; transport_providers : unit -> unit
   ; execution_refresh : unit -> unit

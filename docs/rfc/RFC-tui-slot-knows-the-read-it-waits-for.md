@@ -215,7 +215,7 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 | `settle answer_absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` |
 | `settle (answer_failed f)` | `Failed f` | `Failed f`. `r.invalidated` 면 `retryable = true` | `freshness = Stale`, `reading = Read_failed f` | `freshness = Stale`, `reading = Read_failed f`. `r.invalidated` 면 `retryable = true` |
 | `settle answer_not_ready` | `invalidate` 와 같아요 | `Unreported` | `freshness = Stale`, `reading = Idle` | `freshness = Stale`, `reading = Idle` |
-| `extend r'` (같은 읽기의 다음 호출) | `supersede r'` 와 같아요 | `r.since_ns = r'.since_ns` 면 `Loading { r' with invalidated = r.invalidated }`, 아니면 `supersede r'` 와 같아요 | `supersede r'` 와 같아요 | `r.since_ns = r'.since_ns` 면 `reading = Reading { r' with invalidated = r.invalidated }`, 아니면 `supersede r'` 와 같아요 |
+| `extend r'` (쪽 답이 가드를 지남) | `supersede r'` 와 같아요 | `Loading { r' with invalidated = r.invalidated }` | `supersede r'` 와 같아요 | `reading = Reading { r' with invalidated = r.invalidated }` |
 | `supersede r'` (앞지르는 요청) | `Loading r'` | `Loading r'` | `reading = Reading r'` | `reading = Reading r'` |
 | `invalidate` (바뀌었다는 알림) | `Failed` 는 `retryable = true` 로, 나머지는 그대로 | `Loading { r with invalidated = true }` | `freshness = Stale`. `Read_failed f` 는 `retryable = true` 로 | `freshness = Stale`, `reading = Reading { r with invalidated = true }` |
 
@@ -225,7 +225,7 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 - 다시 읽기의 실패는 지금 `fetch_failed` 처럼 값을 stale 로 두고, 실패를 `reading` 에 남겨요.
 
 - 「살아 있음」은 3.3 이 정해요. `reserve` 는 새 읽기 `r'` 의 epoch 와 `since_ns` 로 옛 읽기 `r` 가 살아 있는지 봐요.
-- `extend` 는 같은 읽기가 이어질 때 epoch 와 기한만 다음 호출의 것으로 옮겨요. 같은 읽기인지는 `since_ns` 로 봐요. 그래서 부르는 쪽은 첫 호출을 보낸 시각을 `r'.since_ns` 로 넣어요(지금 `Reply_chat_queue` 의 `requested_at`). `invalidated` 는 읽기 전체에 대한 사실이라 그대로 둬요. 시각이 다르면 `r'` 는 store 의 가드를 지난 새 읽기라서 `supersede r'` 와 같아요. 앞 읽기에 온 알림은 새 읽기로 넘어가지 않아요. 새 읽기는 그 알림 뒤에 나갔으니까요.
+- `extend` 는 같은 읽기가 이어질 때 epoch 와 기한만 다음 호출의 것으로 옮겨요. 같은 읽기인지는 `since_ns` 로 봐요. 그래서 부르는 쪽은 첫 호출을 보낸 시각을 `r'.since_ns` 로 넣어요(지금 `Reply_chat_queue` 의 `requested_at`). `invalidated` 는 읽기 전체에 대한 사실이라 그대로 둬요. 시각이 다른 쪽도 store 의 가드를 지난 새 읽기라서 칸을 가져가요. 칸에 적힌 알림은 남겨요. 알림이 새 읽기를 보내기 전에 왔는지 뒤에 왔는지 store 는 몰라요. run-next 의 다시 읽기처럼 store 가 적은 시각과 executor 가 찍은 시각이 다른 읽기도 있어요. 한 번 더 읽는 편이 알림을 잃는 것보다 나아요.
 - `supersede` 는 나가 있는 읽기를 버려요. 버린 읽기의 답은 store 의 가드가 `since_ns` 로 버려요. `Reply_chat_queue` 는 칸에 적힌 시각(읽기의 `since_ns`, 값의 관측 시각, 실패 시각)보다 먼저 보낸 요청의 답을 버려요(`update_http.ml` 의 `Reply_chat_queue` 첫 가드). 새 읽기는 알림 뒤에 나갔으니 `invalidated` 가 거짓이에요.
 
 | 보내는 자리 | 전이 |
@@ -239,8 +239,8 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 | 운영자 메모를 쓴 뒤의 다시 읽기(`Keeper_context_store.settle_operator_note_write`) | `invalidate` 뒤 `supersede`. `operator_note_read_after` 가 앞 읽기의 답을 버려요 |
 | board 복구 목록의 다음 generation(`Board_recovery.read`) | `supersede`. 지난 generation 의 답은 store 가 버려요 |
 
-- 알림·쓰기 뒤의 다시 읽기는 이래요. asks 는 `Agent_input_required`·`Keeper_asks_changed`, gate 는 승인 대기열·규칙·gate 모드 알림과 gate 결정·gate 변경 결과(`Work_store.invalidate_gate`), tool approvals 는 `Tool_approval_waits_changed`, planning 은 `Pending_confirms_changed`·`Goal_projection_changed`·검증 결정(`Work_store.invalidate_planning`)이에요. 1e-2a 까지는 `Update.start` 가 이 칸의 GET 을 예약할 때 값을 stale 로 둬서, 이 자리들은 `invalidate` 를 부르지 않았어요.
-- 알림 없는 다시 읽기는 최신으로 남아요. 이미 연 파일을 다시 여는 운영자, gate 재시도(`Slash.Gate_retry`), 권한이 바뀐 뒤와 설정을 바꾼 뒤의 force 읽기, Keeper 수명 작업 뒤 Keeper 탭의 force 읽기예요.
+- 알림·쓰기 뒤의 다시 읽기는 이래요. asks 는 `Agent_input_required`·`Keeper_asks_changed`, gate 는 승인 대기열·규칙·gate 모드 알림과 gate 결정·gate 변경 결과(`Work_store.invalidate_gate`), tool approvals 는 `Tool_approval_waits_changed`, planning 은 `Pending_confirms_changed`·`Goal_projection_changed`·검증 결정(`Work_store.invalidate_planning`)이에요. 쓰기의 ack 가 화면을 force 로 다시 읽을 때(`Reply_action_ack`)는 그 읽기가 다시 읽는 Work 칸(asks·tool approvals·gate·planning·검증 목록)을 먼저 `invalidate` 해요. ack 는 쓰기가 어느 답을 바꿨는지 모르거든요. 1e-2a 까지는 `Update.start` 가 이 칸의 GET 을 예약할 때 값을 stale 로 둬서, 이 자리들은 `invalidate` 를 부르지 않았어요.
+- 알림 없는 다시 읽기는 최신으로 남아요. 이미 연 파일을 다시 여는 운영자, gate 재시도(`Slash.Gate_retry`), 권한이 바뀐 뒤의 force 읽기, Keeper 수명 작업 뒤 Keeper 탭의 force 읽기예요.
 - key 를 data 에 두는 칸은 key 가 같을 때만 그 칸을 넘기고, 다르면 `unreported` 를 넘겨요. 열린 파일(`Infra_store.open_file_for_current`)과 저장소 변경(`repo_id`)이 이렇게 해요.
 - 아래 자리는 지금처럼 값을 버리고 「불러오는 중」으로 읽어요. 칸 대신 `unreported` 를 넘겨서 `Loading r` 가 돼요.
   - 대기열 읽기(`Fleet_store.queue_read_slot`), board 복구 목록, harness 읽기(`harness_read`): data 가 없거나, `view_fetches.ml` 의 `is_loading` 가드(대기열·board 복구·harness)가 `Loading` 만 읽기로 봐요. 값을 두면 읽는 동안 planner 가 다시 요청해요.

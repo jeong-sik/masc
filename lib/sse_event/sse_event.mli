@@ -1,4 +1,5 @@
-(** Typed Agent Core payloads and observation invalidations carried by SSE.
+(** Typed Agent Core payloads, observation invalidations and the run-registry
+    push carried by SSE.
 
     [Types] and [Json] are generated from [sse_event.atd]. The dashboard's
     TypeScript decoders are generated from the same file. The envelope around a
@@ -32,3 +33,28 @@ val agent_failed_payload
   -> error_retryable:bool
   -> error_detail:Yojson.Safe.t
   -> Yojson.Safe.t
+
+(** The push that says an internal agent run registry changed.
+
+    The verification, goal-verification and exact-lane run registries each
+    cause one when a run is added or settles, and the frame names which one.
+    The server builds the frame here and the terminal client reads it here,
+    so the two cannot disagree on the type name or on a registry's word. The
+    dashboard passes the type through without reading the registry, so
+    [sse_event.atd] has no type for it. *)
+module Internal_agent_runs : sig
+  val event_type : string
+  (** The [type] field the frame carries. *)
+
+  type registry =
+    | Verification
+    | Goal_verification
+    | Exact_lane
+
+  val to_json : registry -> Yojson.Safe.t
+  (** The whole frame: [type] and [registry]. *)
+
+  val registry_of_wire : string -> registry option
+  (** The registry a frame's [registry] field names. [None] for a word this
+      build does not know. *)
+end

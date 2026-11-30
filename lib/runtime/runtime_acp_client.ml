@@ -2336,7 +2336,7 @@ let should_allow_tool_call
   match policy with
   | Allow_all -> true
   | Deny_all -> false
-  (* HIGH-RISK-UNREVIEWED: admits a native tool by its name and kind. *)
+  (* Admits a native tool by its name and kind. *)
   | Allow_host_image_generation -> is_host_image_generation_call identity
   | Allow_masc_mcp_only { mcp_server_name; allowed_tool_names } ->
     matches_pinned ~mcp_server_name ~allowed_tool_names identity

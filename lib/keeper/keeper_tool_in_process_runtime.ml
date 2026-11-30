@@ -2032,8 +2032,9 @@ let replay_connector_reaction_with_outcome
            if Discord_rest_client.rejected_before_effect error
            then Tool_result.Proven_pre_effect
            else Tool_result.Effect_outcome_unknown
+         (* A reaction is one request, so nothing is posted in parts. *)
          | Channel_gate_discord_state.Partially_posted _ ->
-           Tool_result.Proven_post_effect
+           Tool_result.Effect_outcome_unknown
        in
        fail
          ~class_:Tool_result.Runtime_failure

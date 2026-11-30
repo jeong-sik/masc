@@ -4614,6 +4614,45 @@
  (name runtest)
  (deps (alias runtest-test_install_dashboard_beside_binary)))
 
+; Three pre-existing shell suites no dune rule or workflow ran (#55525).
+; Each rule declares the script under test as a dep so the targeted
+; runner picks it up as a suite.
+(rule
+ (alias runtest-test_deploy_preflight)
+ (deps
+  test_deploy_preflight.sh
+  ../scripts/check-runtime-deployment-preflight.sh)
+ (action
+  (run bash %{dep:test_deploy_preflight.sh})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_deploy_preflight)))
+
+(rule
+ (alias runtest-test_install_local_build_from_ref)
+ (deps
+  test_install_local_build_from_ref.sh
+  ../scripts/install-local-build.sh)
+ (action
+  (run bash %{dep:test_install_local_build_from_ref.sh})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_install_local_build_from_ref)))
+
+(rule
+ (alias runtest-test_monitor_system_health_paths)
+ (deps
+  test_monitor_system_health_paths.sh
+  ../scripts/monitor-system-health.sh)
+ (action
+  (run bash %{dep:test_monitor_system_health_paths.sh})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_monitor_system_health_paths)))
+
 ; Download verification uses trusted candidate Git objects; extraction refuses
 ; traversal, links, duplicate members and overwrite before writing any member.
 (rule

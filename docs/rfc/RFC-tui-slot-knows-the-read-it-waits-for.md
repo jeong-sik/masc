@@ -88,12 +88,13 @@ planner 는 칸에 담긴 읽기를 보고 다시 요청할지 정해요.
 
 | 뜻 | 곳 |
 |---|---|
-| GET 을 보내며 예약 | `update.ml:834,906,940,963`, `board_recovery.ml:26`, `infra_store.ml:1824`, `knowledge_store.ml:1878`, `work_store.ml:914,1542`, `keeper_context_store.ml:1680`, `model.ml:318,361`, `update_input.ml:804,1297`, `update_http.ml:2231,5004`, `update_nav.ml:3551` |
+| 요청을 보내며 예약 | GET: `update.ml:834,906,940,963`, `board_recovery.ml:26`, `infra_store.ml:1824`, `knowledge_store.ml:1878`, `work_store.ml:914,1542`, `keeper_context_store.ml:1680`, `model.ml:318,361`, `update_input.ml:1297`, `update_http.ml:2231,5004`. 답이 칸을 채우는 POST: MCP 호출 결과 `update_actions.ml:2909`, `update_nav.ml:6683`, 브라우저 탭 `runtime_store.ml:1092`, 대기열 run-next `update_input.ml:804` |
 | 요청 없이 「곧 읽을 것」 | 시작 값 `fleet_store.ml:190,192`, 대화 탭에 들어갈 때 `fleet_store.ml:3329`, 설정 대상을 바꿀 때 `config_store.ml:945`, 저장소 활동 상수 `infra_store.ml:934`, 도구 결과 집합에서 만든 값 `keeper_context_store.ml:483`, 도구 목록 준비 `runtime_store.ml:786` |
-| GET 이 아닌 일을 기다림 | MCP 호출 결과 `update_actions.ml:2909`, `update_nav.ml:6683`, 브라우저 탭 `runtime_store.ml:1092` |
+| HTTP 가 아닌 일을 기다림 | memory diagram 렌더 `update_nav.ml:3551` |
 | 화면이 그리려고 만듦 | `screen_knowledge.ml:150`, `overlays.ml:2958` |
 
 두 번째 줄의 칸들은 지금 `needs_fetch` 가 `Loading` 에 참이라서 planner 가 요청해요.
+`runtime_store.ml:786` 은 `Reply_tools_catalog` 를 처리하는데, #54483 뒤로 이 답을 보내는 곳이 없어요. `Get_tools_catalog` 의 답은 `Reply_tools_dashboard` 예요.
 
 ## 2. 고장
 
@@ -156,14 +157,11 @@ type freshness =
   | Fresh
   | Stale                     (* 바뀌었다는 알림을 받았고, 나간 읽기가 없다 *)
   | Rereading of read         (* 값을 둔 채 다시 읽는 중 *)
-  | Waiting_refresh           (* 값은 두고, 서버가 아직 준비되지 않아 다시 읽기를 기다림 *)
   | Reread_failed of failure  (* 값을 둔 채 마지막 다시 읽기가 실패했다 *)
 
 type 'a t = private
   | Unreported
-  | Waiting                    (* 읽을 의도는 있지만 아직 GET 은 나가지 않음 *)
   | Loading of read           (* 가진 값 없이 읽는 중. 늘 읽기가 있다 *)
-  | Loading_legacy             (* 1·2단계에서 예약 없는 칸을 보존하는 임시 상태 *)
   | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
   | Absent
   | Failed of failure
@@ -177,7 +175,8 @@ val invalidate : 'a t -> 'a t
 val answer : observed_at:Clock.Mono.t -> 'a -> 'a answer
 val answer_absent : 'a answer
 val answer_failed : failure -> 'a answer
-val answer_warming : 'a answer
+val answer_not_ready : 'a answer
+(** 서버가 아직 준비되지 않았다는 답이에요. 읽기는 끝났고 다시 읽어야 해요. *)
 
 val unreported : 'a t
 val decoded : observed_at:Clock.Mono.t -> 'a -> 'a t
@@ -186,32 +185,27 @@ val decoded : observed_at:Clock.Mono.t -> 'a -> 'a t
 
 - `Epoch` 를 `lib/masc_tui/store` 에서 `lib/masc_tui/core` 로 옮겨요. 15줄이고 `Int` 만 써요. `core` 의 dune 은 `mtime.clock.os` 만 보고, `Epoch` 를 쓰는 21개 파일은 모두 `Masc_tui_core` 를 열거나 이름을 붙여 써요.
 - 지금의 `Observed.loading ~since_ns` 는 지워요. 1.3 의 29곳이 모두 컴파일에서 걸리고, 곳마다 셋 중 하나를 골라요.
-  - GET 을 보내는 곳은 `reserve` 로.
-  - 예약 함수가 있고 planner 가 요청할 칸은 `waiting` 으로. 이것은 GET 이 나갔다는 뜻이 아니라 planner 가 다음 계획에서 읽어야 한다는 의도예요. 화면은 첫 읽기의 `Waiting` 을 지금의 「불러오는 중」으로 그리고, 값이 이미 있으면 `Value Waiting_refresh` 로 기존 값을 유지해요. planner 가 실제 GET 을 보낼 때만 `reserve` 가 `Loading`/`Rereading` 으로 바꿔요.
-  - 아직 예약 함수가 없는 칸은 `Loading_legacy` 로 남겨요. 이 생성자는 1·2단계의 명시적인 임시 호환 상태예요. 해당 칸의 기존 소유자가 GET 을 보내며, `needs_fetch` 는 이 상태를 planner 대상에서 제외하고, 화면은 기존 「불러오는 중」으로 보여요. 칸별 예약 이관이 끝난 단계에서 `Loading_legacy` 를 지우고 `Waiting`/`reserve` 로 바꿔요.
-  - GET 이 아닌 일을 기다리는 칸은 `Observed.t` 에서 빼서 그 일의 타입을 둬요.
+  - 요청을 보내는 곳은 그 요청의 `read` 로 `reserve` 해요. 답이 칸을 채우는 POST 도 POST timeout 으로 `read` 를 만들어요.
+  - 요청 없이 「곧 읽을 것」은 `unreported` 로 둬요. 그 GET 이 나가는 `step` 에서 예약돼요. planner·SSE·답 처리 중 어느 경로가 보내도 같은 `step` 을 지나요. 그래서 화면은 지금처럼 읽는 동안 「불러오는 중」을 그려요. 예약 없이 남는 칸은 1.3 의 도구 결과(`tool_result_inflight` 로 그림), 실행되지 않는 `Reply_tools_catalog` 갈래, 화면이 만든 board 미리보기예요.
+  - HTTP 가 아닌 일을 기다리는 칸은 `Observed.t` 에서 빼서 그 일의 타입을 둬요. memory diagram 렌더예요.
+- 임시 상태 생성자는 두지 않아요. 「읽을 의도」는 `Unreported` 와 `needs_fetch` 가 지금처럼 맡아요.
 - 지금의 `Observed.value` 는 지워요. 답을 넣는 곳(lib 230곳, 그중 store 180곳)이 모두 컴파일에서 걸려요. 곳마다 `settle (answer …)`, protocol 의 `decoded`, 시험 fixture(`Observed.Fixture`) 중 하나를 골라요.
 - `private` 로 막히는 곳은 store 다섯 곳의 직접 생성(`config_store.ml:402,1028,1086`, `keeper_context_store.ml:488,520`)이에요. `Observed.map` 으로 바꿀 수 있어요. protocol 은 함수로만 만들고, 시험에는 직접 생성이 없어요.
 
 ### 3.2 전이
 
-| 일 | `Unreported`·`Waiting`·`Absent`·`Failed` | `Loading r` | `Value Fresh`·`Stale`·`Waiting_refresh`·`Reread_failed` | `Value (Rereading r)` |
+| 일 | `Unreported`·`Absent`·`Failed` | `Loading r` | `Value Fresh`·`Stale`·`Reread_failed` | `Value (Rereading r)` |
 |---|---|---|---|---|
 | `reserve r'` (GET 을 보냄) | `Loading r'` | `r` 가 살아 있으면 그대로, 아니면 `Loading r'` | `Rereading r'` | `r` 가 살아 있으면 그대로, 아니면 `Rereading r'` |
 | `settle (answer data)` | `Value Fresh` | `r.invalidated` 면 `Value Stale`, 아니면 `Value Fresh` | `Value Fresh` | `r.invalidated` 면 `Value Stale`, 아니면 `Value Fresh` |
 | `settle answer_absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` |
 | `settle (answer_failed f)` | `Failed f` | `Failed f`. `r.invalidated` 면 `retryable = true` | `Value (Reread_failed f)` | `Value (Reread_failed f)`. `r.invalidated` 면 `retryable = true` |
-| `settle answer_warming` | `Waiting` | `Waiting` | 기존 값은 `Value Waiting_refresh`, 값이 없으면 `Waiting` | `Value Waiting_refresh` |
+| `settle answer_not_ready` | `invalidate` 와 같아요 | `Unreported` | `Value Stale` | `Value Stale` |
 | `invalidate` (바뀌었다는 알림) | `Failed` 는 `retryable = true` 로, 나머지는 그대로 | `Loading { r with invalidated = true }` | `Value Stale` | `Value (Rereading { r with invalidated = true })` |
 
-`Loading_legacy` 는 이 표의 예약 전이를 받지 않아요. 기존 소유자가 요청과
-응답을 관리하는 동안에는 그대로 두고, 해당 가족을 `Read_slot` 으로 이관하는
-커밋에서만 `Waiting`/`Loading` 전이로 바꿔요. 이 생성자를 남긴 채 planner가
-같은 GET을 다시 보내지 않도록 `needs_fetch` 는 거짓이에요.
-
 - 「살아 있음」은 3.3 이 정해요. `reserve` 는 새 읽기 `r'` 의 epoch 와 `since_ns` 로 옛 읽기 `r` 가 살아 있는지 봐요.
-- 읽는 동안 알림이 오면 답은 `Stale` 이나 `Waiting` 으로 들어가요. 실패해도 다시 해 볼 실패로 남아요. 알림이 답에 덮여 사라지지 않아요.
-- `Reply_tools_catalog(Ok Tools_warming)` 같은 서버의 준비 중 답은 `answer_warming` 으로 끝내요. 이 답은 읽기를 성공한 값으로 덮지 않고, 기존 값과 읽을 의도를 보존해요.
+- 읽는 동안 알림이 오면 답은 `Stale` 이나 `Unreported` 로 들어가요. 실패해도 다시 해 볼 실패로 남아요. 알림이 답에 덮여 사라지지 않아요.
+- 서버의 준비 중 답은 `answer_not_ready` 로 끝내요. 지금 그런 답은 `Reply_tools_dashboard` 의 `is_warming` 하나이고, `tools_dashboard` 를 stale 로 둬요(`update_http.ml:6070-6081`). 표의 결과가 지금 동작과 같아요. 값은 두고, 읽기는 끝내고, `needs_fetch` 가 다시 요청해요.
 - `invalidate` 가 `Failed` 를 `retryable = true` 로 바꾸는 지금 동작(`observed.ml:57`)은 그대로예요.
 - `Absent` 답이 알림 뒤에 오면 `Unreported` 로 두는 것은 Keeper sandbox 가 지금 하는 일과 같아요(`infra_store.ml:450-454,470-478`).
 
@@ -257,7 +251,7 @@ val reserve : t -> Observed.read -> Model.t -> Model.t   (* 칸마다 빠짐없�
 - `step` 은 RBAC 필터를 지난 GET 마다 `of_get` 으로 칸을 찾아 `reserve` 해요. 지금 일곱 함수가 하는 자리예요(`update.ml:1066-1085`).
 - `Untracked` 는 GET 종류마다 이름을 적어서 골라요. `_ ->` 로 묶지 않아요. 새 GET 종류를 더하면 컴파일러가 칸을 정하라고 해요.
 - SSE 처리가 직접 내보내는 GET 도 `step` 을 지나므로 같이 예약돼요.
-- 2단계는 지금 예약하는 칸과 아티팩트 목록을 칸으로 두고, 나머지는 `Untracked` 로 시작해요. 1단계에서 `Waiting` 으로 바꾸는 칸은 반드시 그 단계에서 실제 GET 을 보내는 예약 함수도 함께 연결해요. 예약 없는 shell·Keeper 시작값·설정 schema·chat history·infra activity·tools catalog·tool result 칸은 `Loading_legacy` 와 기존 admission 을 유지해요. 각 가족을 `Read_slot` 과 연결하는 단계에서만 `Waiting`/`answer_warming` 으로 전환해요.
+- 2단계는 지금 예약하는 칸, 1단계가 첫 읽기를 예약하는 칸(shell·Keeper 목록·설정 schema·대화 기록·저장소 변경), 아티팩트 목록을 칸으로 두고, 나머지는 `Untracked` 로 시작해요.
 
 ### 3.5 다시 요청할지
 
@@ -271,9 +265,7 @@ val needs_fetch : force:bool -> epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed
 | `Value Fresh` | 거짓 |
 | `Value Stale` | 참 |
 | `Value (Reread_failed f)`, `Failed f` | `f.retryable` |
-| `Absent`, `Unreported`, `Waiting` | 참 (지금과 같음) |
-| `Loading_legacy` | 거짓 (기존 소유자가 요청을 관리) |
-| `Value Waiting_refresh` | 참 |
+| `Absent`, `Unreported` | 참 (지금과 같음) |
 
 `force = true`(r 키 등)는 지금처럼 늘 참이에요.
 executor 가 겹친 GET 을 뒤에 한 번 더 보내는 동작도 그대로 둬요.
@@ -284,7 +276,7 @@ executor 가 겹친 GET 을 뒤에 한 번 더 보내는 동작도 그대로 둬
 - 2.2: 문서 칸과 목록 칸이 `Rereading` 이라 색인 답의 planner 가 다시 요청하지 않아요. 한 번씩만 읽어요.
 - 2.3: 다시 해도 안 될 실패는 `Reread_failed { retryable = false }` 라 j/k 가 다시 요청하지 않아요. 다음 알림이 `Stale` 로 바꾸면 다시 읽어요.
 - 2.1 의 planner 쪽: 지난 epoch 의 읽기는 살아 있지 않으니 다음 계획에서 다시 요청해요.
-- 예약 함수가 연결된 칸은 `Waiting` 으로 바뀌어 planner 가 요청해요. 연결 전 칸은 `Loading_legacy` 로 표시하고 기존 non-planner admission 을 보존해요. `Value Waiting_refresh` 는 준비 중 답을 받은 값이라도 planner 가 다시 요청해요.
+- 1.3 둘째 줄의 칸은 `Unreported` 라서 지금처럼 planner 가 요청하고, GET 이 나가는 `step` 에서 `Loading` 이 돼요.
 
 달라지는 것도 있어요.
 
@@ -309,7 +301,7 @@ type 'a shown =
 val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 ```
 
-- `Waiting` 과 `Loading_legacy` 는 기존 첫 읽기 문구인 `Shown_reading` 으로 보여요. 값의 `Waiting_refresh` 는 `Shown_value { stale = true; rereading = false; ... }` 로 보여 기존 값을 유지하면서 다시 읽을 의도를 드러내요. 살아 있는 `Loading` 만 `Shown_reading` 이고, 죽은 `Loading` 은 `Shown_unreported`, 죽은 `Rereading` 은 `stale = true` 값이에요.
+- 살아 있는 읽기만 `Shown_reading` 이에요. 죽은 `Loading` 은 `Shown_unreported`, 죽은 `Rereading` 은 `stale = true` 값이에요.
 - 컴파일러는 화면 자리를 찾아 주지 못해요. `Loading _` 패턴은 바뀐 타입에서도 컴파일돼요.
 - 그 자리는 화면 모듈의 `Observed.Loading` 123줄(`screens_core` 36, `screens_domain` 56, `screens_ops` 31), `is_loading` 11곳, `Format_val.format_observed`(`lib/masc_tui/core/format_val.ml:77-79`)예요.
 
@@ -334,9 +326,9 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 
 | 단계 | 바꾸는 것 | 컴파일러가 찾는 곳 | 확인 |
 |---|---|---|---|
-| 1 | `Epoch` 를 `core` 로. 3.1 타입과 3.2 전이. timeout 표를 `Cmd` 로. 예약 함수가 있는 칸만 `Waiting` 과 `answer_warming` 을 함께 도입하고, 나머지는 명시적 `Loading_legacy` 와 기존 admission 을 보존 | `Observed.loading` 29곳, `Observed.value` 230곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 전이 표의 모든 (칸, 일) 쌍, legacy 칸의 기존 로딩 표시, 첫 읽기의 `Waiting`/기존 값의 `Waiting_refresh` 표시를 `Observed` 단위 시험으로 |
-| 2 | 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`. `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외를 `needs_fetch` 로. non-planner admissions 는 해당 GET 직전에 `reserve` 를 호출 | `needs_fetch` 160곳, `of_get` 의 136가지 | 아래 store 시험 1~4와 non-planner 첫 읽기의 기존 Loading 표시 |
-| 3 | 화면이 `shown` 을 그림. 그 뒤 `leave_old_epoch` 의 `Loading` 되돌림(`update.ml:688-702,775-780`)과 일곱 예약 함수를 지움. 영역별로 `Untracked` 를 칸으로 만들고, 가족별 이관이 끝난 뒤 해당 `Loading_legacy` 를 지움 | 없음 | 화면 모듈과 `Format_val` 에 `Observed.t` 생성자 패턴과 `is_loading` 이 없는지 세는 시험 |
+| 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`decoded` 로, 3.2 전이와 `invalidated`(1d) | `Observed.loading` 29곳, `Observed.value` 230곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 전이 표의 모든 (칸, 일) 쌍을 `Observed` 단위 시험으로 |
+| 2 | 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`. `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외를 `needs_fetch` 로 | `needs_fetch` 160곳, `of_get` 의 136가지 | 아래 store 시험 1~5 |
+| 3 | 화면이 `shown` 을 그림. 그 뒤 `leave_old_epoch` 의 `Loading` 되돌림(`update.ml:688-702,775-780`)과 예약 함수들을 지움. 영역별로 `Untracked` 를 칸으로 | 없음 | 화면 모듈과 `Format_val` 에 `Observed.t` 생성자 패턴과 `is_loading` 이 없는지 세는 시험 |
 
 되돌림은 3단계에서 화면이 `shown` 을 그린 뒤에 지워요. 먼저 지우면 불일치 상태에서 work 칸과 연 파일이 「서버 미보고」에서 「불러오는 중」으로 나빠져요.
 
@@ -349,7 +341,8 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 5. 기한이 지난 읽기는 살아 있지 않아요. 같은 epoch 라도 `now` 가 기한을 넘으면 `needs_fetch` 가 참이에요.
 
 시험 1~3 은 지금 main 에서 실패해야 해요. 먼저 실패하는 것을 확인하고 넣어요.
-1·2단계는 구현 stack 55703의 1a(#55695)·1b(#55702) 이후에 이어지는 한 stack 으로 내요. 1단계만으로 planner 를 바꾸지 않고, `Waiting`/예약 연결과 함께 착지해요.
+1a #55695·1b #55702 는 병합됐고, 1c 는 #55772 예요.
+1단계는 planner 가 보내는 요청을 바꾸지 않아요. 층마다 따로 병합해도 돼요. 1c 의 화면 차이는 #55772 본문에 적었어요.
 
 ## 6. 열린 질문
 

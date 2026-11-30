@@ -3856,6 +3856,74 @@ let test_handle_request_prompts_get_tool_help () =
     (messages <> []);
   cleanup_dir base_path
 
+let test_handle_request_routes_task_methods_to_the_store () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let rpc meth params =
+    Mcp_eio.handle_request ~sender:Mcp_eio.Unadmitted ~clock ~sw state
+      (Yojson.Safe.to_string
+         (`Assoc
+           [ ("jsonrpc", `String "2.0"); ("id", `Int 41); ("method", `String meth);
+             ("params", params) ]))
+  in
+  (* With workspace auth off the door admits no bearer, so the owner is the
+     unauthenticated caller of this workspace. *)
+  let owner = { Masc.Mcp_task_store.workspace = base_path; agent_name = "unauthenticated" } in
+  let task =
+    match
+      Masc.Mcp_task_store.create ~base_path ~owner ~tool_name:"masc_fusion"
+        ~now:"2026-12-01T00:00:00Z"
+    with
+    | Ok task -> task
+    | Error e -> Alcotest.fail (Masc.Mcp_task_store.error_to_string e)
+  in
+  let get = rpc "tasks/get" (`Assoc [ ("taskId", `String task.task_id) ]) in
+  Alcotest.(check string) "tasks/get reads the stored task" "working"
+    Yojson.Safe.Util.(get |> member "result" |> member "status" |> to_string);
+  let listed = rpc "tasks/list" (`Assoc []) in
+  Alcotest.(check int) "tasks/list" 1
+    (List.length Yojson.Safe.Util.(listed |> member "result" |> member "tasks" |> to_list));
+  let cancelled = rpc "tasks/cancel" (`Assoc [ ("taskId", `String task.task_id) ]) in
+  Alcotest.(check string) "tasks/cancel" "cancelled"
+    Yojson.Safe.Util.(cancelled |> member "result" |> member "status" |> to_string);
+  let unknown = rpc "tasks/purge" (`Assoc []) in
+  Alcotest.(check int) "other tasks/ names stay unknown" (-32601)
+    Yojson.Safe.Util.(unknown |> member "error" |> member "code" |> to_int);
+  cleanup_dir base_path
+
+let test_handle_request_task_augmented_tools_call_branches () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let call params =
+    let response =
+      Mcp_eio.handle_request ~sender:Mcp_eio.Unadmitted ~clock ~sw state
+        (Yojson.Safe.to_string
+           (`Assoc
+             [ ("jsonrpc", `String "2.0"); ("id", `Int 42); ("method", `String "tools/call");
+               ("params", params) ]))
+    in
+    Yojson.Safe.Util.(response |> member "error" |> member "code" |> to_int_option)
+  in
+  Alcotest.(check (option int)) "task must be an object" (Some (-32602))
+    (call (`Assoc [ ("name", `String "masc_board_list"); ("task", `Bool true) ]));
+  Alcotest.(check (option int)) "a confirmation-gated tool refuses task mode" (Some (-32602))
+    (call (`Assoc [ ("name", `String "masc_board_delete"); ("task", `Assoc []) ]));
+  (* For_testing state carries no server switch, so a background call has
+     nowhere to live past this request: refused, and no task is recorded. *)
+  Alcotest.(check (option int)) "no server switch, no task" (Some (-32603))
+    (call (`Assoc [ ("name", `String "masc_board_list"); ("task", `Assoc []) ]));
+  Alcotest.(check bool) "nothing was persisted" false
+    (Sys.file_exists (Filename.concat (Filename.concat base_path ".masc") "mcp-tasks"));
+  cleanup_dir base_path
+
 let test_handle_request_resources_list_includes_tool_help () =
   with_env "MASC_LIST_PAGE_SIZE" "10" @@ fun () ->
   Eio_main.run @@ fun env ->
@@ -5048,6 +5116,8 @@ let eio_tests = [
     test_handle_request_prompts_list_rejects_invalid_cursor;
   "handle prompts/get tool_help", `Quick, test_handle_request_prompts_get_tool_help;
   "handle resources/list includes tool-help", `Quick, test_handle_request_resources_list_includes_tool_help;
+  "handle tasks/* routes to the task store", `Quick, test_handle_request_routes_task_methods_to_the_store;
+  "handle tools/call with params.task branches", `Quick, test_handle_request_task_augmented_tools_call_branches;
   "handle resources/list includes wiki pages", `Quick,
     test_handle_request_resources_list_includes_wiki_pages;
   "handle resources/list rejects unknown field", `Quick,

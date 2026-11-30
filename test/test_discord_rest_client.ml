@@ -207,7 +207,17 @@ let test_build_guild_directory_request_urls () =
   in
   check string "guild URL" "https://discord.com/api/v10/guilds/123" guild_url;
   check string "guild channels URL"
-    "https://discord.com/api/v10/guilds/123/channels" channels_url
+    "https://discord.com/api/v10/guilds/123/channels" channels_url;
+  let emojis_url, _, _ =
+    R.build_guild_emojis_request ~token:"t" ~guild_id:(sf "123") ()
+  in
+  let roles_url, _, _ =
+    R.build_guild_roles_request ~token:"t" ~guild_id:(sf "123") ()
+  in
+  check string "guild emojis URL"
+    "https://discord.com/api/v10/guilds/123/emojis" emojis_url;
+  check string "guild roles URL"
+    "https://discord.com/api/v10/guilds/123/roles" roles_url
 
 let test_build_messages_read_request_query () =
   let url, _, body =

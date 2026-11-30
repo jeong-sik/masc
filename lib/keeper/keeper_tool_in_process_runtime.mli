@@ -462,6 +462,11 @@ val handle_masc_local_runtime_with_outcome
   -> Keeper_tool_execution.t
 
 module For_testing : sig
+  val discord_live_read_view :
+    mode:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+  (** The data a live Discord read of [mode] returns for the response body
+      [data]: its shape check, then the fields the mode keeps. *)
+
   val discord_files_held :
     base_path:string -> keeper:string -> Keeper_surface_post.discord_files ->
     (unit, string) result

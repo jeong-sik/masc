@@ -3,9 +3,12 @@ name = "keeper_surface_read"
 description = """
 Read recent messages from one conversation endpoint (dashboard, discord, \
 slack, or another connector label) with speaker identity and a derived \
-participant roster. With mode='channel', 'messages', 'members', or 'member', \
-the Discord lane can also query its live channel and server read surface \
-within the keeper's bound channels."""
+participant roster. With mode='channel', 'messages', 'members', 'member', \
+'emojis', 'roles', or 'channels', the Discord lane can also query its live \
+channel and server read surface from the keeper's bound channels. 'emojis' \
+lists the server's custom emojis (react with one as name:id), 'roles' names \
+the role ids members carry, and 'channels' lists the channels the bot can see \
+(threads are not included)."""
 
 [[params]]
 name = "surface"
@@ -37,7 +40,7 @@ order, including after an empty lane page. Stop when next_cursor is null \
 [[params]]
 name = "mode"
 type = "string"
-enum = ["local", "channel", "messages", "members", "member"]
+enum = ["local", "channel", "messages", "members", "member", "emojis", "roles", "channels"]
 description = """
 Optional exact read mode. When absent, the request is exactly 'local' for \
 the persisted lane; padded or unknown values are invalid. The other modes \

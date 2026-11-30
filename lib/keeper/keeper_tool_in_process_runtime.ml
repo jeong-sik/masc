@@ -578,6 +578,9 @@ type surface_read_mode =
   | Discord_messages
   | Discord_members
   | Discord_member
+  | Discord_emojis
+  | Discord_roles
+  | Discord_channels
 
 let surface_read_mode_of_args args =
   let raw_mode =
@@ -599,10 +602,14 @@ let surface_read_mode_of_args args =
      | "messages" -> Ok Discord_messages
      | "members" -> Ok Discord_members
      | "member" -> Ok Discord_member
+     | "emojis" -> Ok Discord_emojis
+     | "roles" -> Ok Discord_roles
+     | "channels" -> Ok Discord_channels
      | other ->
        Error
          (Printf.sprintf
-            "mode %S is invalid; expected local, channel, messages, members, or member"
+            "mode %S is invalid; expected local, channel, messages, members, member, \
+             emojis, roles, or channels"
             other))
 ;;
 
@@ -860,7 +867,41 @@ let discord_require_shape mode json =
       json
   | Discord_members ->
     discord_require_items ~kind:"member" discord_member_user_id json
+  | Discord_emojis ->
+    discord_require_items ~kind:"emoji"
+      (fun item -> discord_required_snowflake_field ~field:"id" "id" item)
+      json
+  | Discord_roles ->
+    discord_require_items ~kind:"role"
+      (fun item -> discord_required_snowflake_field ~field:"id" "id" item)
+      json
+  | Discord_channels ->
+    discord_require_items ~kind:"channel"
+      (fun item -> discord_required_snowflake_field ~field:"id" "id" item)
+      json
   | Local_lane -> Ok ()
+;;
+
+(* The server lists carry far more than a name for an id (a channel's
+   permission overwrites, a role's permission bits). The Keeper reads these
+   lists to join ids and names, so only those fields are returned. *)
+let discord_catalog_view mode (json : Yojson.Safe.t) =
+  let keep names = function
+    | `Assoc fields ->
+      `Assoc (List.filter (fun (name, _) -> List.mem name names) fields)
+    | other -> other
+  in
+  let project names =
+    match json with
+    | `List items -> `List (List.map (keep names) items)
+    | other -> other
+  in
+  match mode with
+  | Discord_emojis -> project [ "id"; "name"; "animated"; "available" ]
+  | Discord_roles -> project [ "id"; "name"; "mentionable"; "managed" ]
+  | Discord_channels -> project [ "id"; "name"; "type"; "parent_id" ]
+  | Local_lane | Discord_channel | Discord_messages | Discord_members | Discord_member ->
+    json
 ;;
 
 let surface_read_mode_label = function
@@ -869,6 +910,9 @@ let surface_read_mode_label = function
   | Discord_messages -> "messages"
   | Discord_members -> "members"
   | Discord_member -> "member"
+  | Discord_emojis -> "emojis"
+  | Discord_roles -> "roles"
+  | Discord_channels -> "channels"
 ;;
 
 let discord_result_count (data : Yojson.Safe.t) =
@@ -947,7 +991,8 @@ let handle_discord_surface_read ~meta ~args ~mode =
                    (match discord_result_count data with
                     | Some count -> string_of_int count
                     | None -> "-");
-                 discord_success ~mode ~resource ~channel_id ?guild_id data)
+                 discord_success ~mode ~resource ~channel_id ?guild_id
+                   (discord_catalog_view mode data))
           in
           match mode with
           | Local_lane ->
@@ -996,7 +1041,8 @@ let handle_discord_surface_read ~meta ~args ~mode =
                            Discord_rest_client.get_channel_messages
                              ?clock ~token ~channel_id ~limit ?before ?after ())
                         "messages"))
-          | Discord_members | Discord_member ->
+          | Discord_members | Discord_member | Discord_emojis | Discord_roles
+          | Discord_channels ->
             (match
                Discord_rest_client.get_channel ?clock ~token ~channel_id ()
              with
@@ -1085,6 +1131,27 @@ let handle_discord_surface_read ~meta ~args ~mode =
                                     ?clock ~token ~guild_id ~user_id ())
                                ~guild_id
                                "member"))
+                     | Discord_emojis ->
+                       rest
+                         (fun () ->
+                            Discord_rest_client.get_guild_emojis
+                              ?clock ~token ~guild_id ())
+                         ~guild_id
+                         "emojis"
+                     | Discord_roles ->
+                       rest
+                         (fun () ->
+                            Discord_rest_client.get_guild_roles
+                              ?clock ~token ~guild_id ())
+                         ~guild_id
+                         "roles"
+                     | Discord_channels ->
+                       rest
+                         (fun () ->
+                            Discord_rest_client.get_guild_channels
+                              ?clock ~token ~guild_id ())
+                         ~guild_id
+                         "channels"
                      | Local_lane | Discord_channel | Discord_messages ->
                        discord_tool_error ~code:Tool_args.Internal_error
                          "invalid Discord read mode")))))
@@ -1102,7 +1169,9 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
   | Ok () ->
     (match surface_read_mode_of_args args with
      | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
-     | Ok (Discord_channel | Discord_messages | Discord_members | Discord_member as mode) ->
+     | Ok
+         (( Discord_channel | Discord_messages | Discord_members | Discord_member
+          | Discord_emojis | Discord_roles | Discord_channels ) as mode) ->
        handle_discord_surface_read ~meta ~args ~mode
      | Ok Local_lane ->
        let cursor =
@@ -3035,6 +3104,14 @@ let handle_masc_keeper_with_outcome
 ;;
 
 module For_testing = struct
+  let discord_live_read_view ~mode data =
+    match surface_read_mode_of_args (`Assoc [ "mode", `String mode ]) with
+    | Error message -> Error message
+    | Ok mode ->
+      Result.map
+        (fun () -> discord_catalog_view mode data)
+        (discord_require_shape mode data)
+
   let discord_files_held = discord_files_held
   let discord_files_promoted = discord_files_promoted
 

@@ -268,6 +268,18 @@ let build_guild_channels_request ~token ~guild_id () =
   in
   (url, auth_headers ~token, "")
 
+let build_guild_emojis_request ~token ~guild_id () =
+  let url =
+    Printf.sprintf "%s/guilds/%s/emojis" api_base (snowflake_to_string guild_id)
+  in
+  (url, auth_headers ~token, "")
+
+let build_guild_roles_request ~token ~guild_id () =
+  let url =
+    Printf.sprintf "%s/guilds/%s/roles" api_base (snowflake_to_string guild_id)
+  in
+  (url, auth_headers ~token, "")
+
 let add_query_params url params =
   Uri.of_string url
   |> fun uri -> Uri.add_query_params' uri params
@@ -568,6 +580,16 @@ let get_guild_channels ?clock ?timeout_sec ~token ~guild_id () =
   let url, headers, _ = build_guild_channels_request ~token ~guild_id () in
   get_json ?clock ?timeout_sec ~request_id:(next_request_id "guild-channels")
     ~url ~headers ()
+
+let get_guild_emojis ?clock ?timeout_sec ~token ~guild_id () =
+  let url, headers, _ = build_guild_emojis_request ~token ~guild_id () in
+  get_json ?clock ?timeout_sec ~request_id:(next_request_id "guild-emojis") ~url
+    ~headers ()
+
+let get_guild_roles ?clock ?timeout_sec ~token ~guild_id () =
+  let url, headers, _ = build_guild_roles_request ~token ~guild_id () in
+  get_json ?clock ?timeout_sec ~request_id:(next_request_id "guild-roles") ~url
+    ~headers ()
 
 let get_message ?clock ?timeout_sec ~token ~channel_id ~message_id () =
   let url =

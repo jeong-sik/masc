@@ -361,6 +361,11 @@ describe('workspaces/knowledge', () => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     })
+    const reconnectListeners = new Set<() => void>()
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.add(listener)
+      return () => { reconnectListeners.delete(listener) }
+    })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       fetchedUrls.push(url)
@@ -399,6 +404,9 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('.kn-comment')?.textContent).toContain('▲ 7')
     expect(container.querySelector('.kn-comment')?.textContent).toContain('👍2')
     expect(container.querySelector('button[aria-label="반응 추가"]')).toBeNull()
+    expect(container.querySelector<HTMLButtonElement>('.kn-comment .kn-react-pill')?.disabled).toBe(true)
+    expect(container.querySelector('button[aria-label="비추천"], button[aria-label="댓글 비추천"]')).toBeNull()
+    expect(buttons.some((t) => t === '고정' || t === '삭제')).toBe(false)
 
     // The account server's only board event carries no post id; the open post
     // is read again.
@@ -413,9 +421,14 @@ describe('workspaces/knowledge', () => {
       })
     }
     await vi.waitFor(() => { expect(detailReads()).toBeGreaterThan(before) }, { timeout: 2000 })
+
+    // A reconnected stream reads the open post again too.
+    const beforeReconnect = detailReads()
+    for (const listener of reconnectListeners) listener()
+    await vi.waitFor(() => { expect(detailReads()).toBeGreaterThan(beforeReconnect) }, { timeout: 2000 })
   })
 
-  it('a failed hearth read keeps the posts and shows hearth load failure instead of an empty filter bar', async () => {
+  it('a failed hearth or sub-board read keeps the posts and names each failure', async () => {
     const post = {
       id: 'filter-post-1',
       title: 'Filter Post',
@@ -431,7 +444,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ error: 'source temporarily unavailable' }, 503)
-      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
+      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ error: 'source temporarily unavailable' }, 503)
       if (url.startsWith('/api/v1/board/filter-post-1?')) return jsonResponse({ post, comments: [] })
       if (url.startsWith('/api/v1/board')) return jsonResponse({ posts: [post] })
       return jsonResponse({ error: 'unexpected route' }, 404)
@@ -445,7 +458,7 @@ describe('workspaces/knowledge', () => {
 
     expect(container.textContent).toContain('Filter Post')
     expect(container.textContent).toContain('Hearth 목록 조회 실패')
-    expect(container.textContent).not.toContain('조회 오류')
+    expect(container.textContent).toContain('Sub-board 목록 조회 실패')
   })
 
   it('Artifacts reads a published document for a multi-account member', async () => {

@@ -604,6 +604,44 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     }
   })
 
+  it('enriches an artifact embed card for a multi-account member', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const artId = `artifact-${'e'.repeat(32)}`
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
+      if (String(input).endsWith('/api/v1/published-artifacts')) {
+        return Promise.resolve(new Response(JSON.stringify({
+          artifacts: [{ id: artId, title: 'Member Report', format: 'markdown', revision: 1 }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    }))
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'acc-1',
+      email: 'member@example.com',
+      displayName: 'Member',
+      role: 'worker',
+      csrfToken: 'csrf-tok-1',
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+    }
+
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, { document: true, text: `![[artifact:${artId}]]` }), container)
+      })
+      await waitFor(() => {
+        expect(container.querySelector('a.masc-embed-card--artifact')?.textContent).toContain('Member Report')
+      })
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+
   it('refreshes embed metadata after resourceCache topic invalidation and after TTL expiry', async () => {
     const artId = `artifact-${'f'.repeat(32)}`
     let includeNewItems = false

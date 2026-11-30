@@ -128,6 +128,7 @@ module Private_jsonl_tail :
   end
 
 val read_private_jsonl_tail_locked_result :
+  ?include_crossing_row:bool ->
   string ->
   max_bytes:int ->
   ( Private_jsonl_tail.t

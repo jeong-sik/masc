@@ -50,6 +50,7 @@ val update_private_jsonl_after_cursor_durable_locked_result :
   ('a, durable_append_error) private_file_transaction_outcome
 
 val update_private_file_tail_durable_locked_result :
+  ?include_crossing_row:bool ->
   string ->
   max_bytes:int ->
   (string -> string option * 'a) ->

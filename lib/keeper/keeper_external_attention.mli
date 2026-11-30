@@ -134,18 +134,19 @@ type record_result =
 
 val dedup_window_bytes : int
 (** Size of the recent-tail window [record] scans for duplicate
-    [event_id]s. The store is append-only and unbounded; scanning only
-    this tail keeps [record] O(1) in file size. Exposed for tests that
+    [event_id]s. The scan starts at the beginning of the row crossing this
+    window, if any, and does not include earlier rows. Exposed for tests that
     need to size input past the window. *)
 
 val record : base_path:string -> item -> record_result
 (** Appends [Recorded item] unless [event_id] already appears within the
-    last {!dedup_window_bytes} of the log. The scan and append share one
-    admission lock with strict readers. A new item's persisted [received_at]
+    last {!dedup_window_bytes} of the log or in the one row crossing its
+    start. The scan and append share one admission lock with strict readers.
+    A new item's persisted [received_at]
     is sampled under that lock, replacing the caller's ingress timestamp;
     duplicate admission preserves the stored item and samples no new time.
     The dedup scan is bounded to
-    that recent tail (gateway redelivery is always recent), so a
+    that recent tail (gateway redelivery is typically recent), so a
     duplicate older than the window is re-appended rather than
     suppressed — a rare, harmless duplicate, never data loss. *)
 

@@ -372,8 +372,6 @@ module Private_jsonl_window = struct
         }
 end
 
-let private_jsonl_window_chunk_bytes = 65536
-
 (* The rows framing of [read_private_jsonl_rows_locked_with_io], under the same
    lock, for a reader that needs only some rows: where the complete rows end,
    the row before [from], and at most [max_rows] rows from [from]. The ends are
@@ -390,32 +388,9 @@ let read_private_jsonl_window_locked_with_io
   if max_rows < 1 then invalid_arg "read_private_jsonl_window_locked: max_rows below one";
   let open Private_jsonl_window in
   read_private_jsonl_locked_with_io ~io ~missing:Window_missing path (fun fd ->
-    let chunk = Bytes.create private_jsonl_window_chunk_bytes in
-    let read_at ~offset buffer ~length =
-      (* See Unix.lseek: only the file-position side effect is required. *)
-      ignore (Unix.lseek fd offset Unix.SEEK_SET : int);
-      let rec fill filled =
-        if filled < length
-        then (
-          match Unix.read fd buffer filled (length - filled) with
-          | 0 -> raise End_of_file
-          | count -> fill (filled + count)
-          | exception Unix.Unix_error (Unix.EINTR, _, _) -> fill filled)
-      in
-      fill 0
-    in
-    (* The last '\n' in [[floor, until)]. *)
-    let rec newline_before ~until ~floor =
-      if until <= floor
-      then None
-      else (
-        let start = Int.max floor (until - Bytes.length chunk) in
-        let length = until - start in
-        read_at ~offset:start chunk ~length;
-        match Bytes.rindex_from_opt chunk (length - 1) '\n' with
-        | Some index -> Some (start + index)
-        | None -> newline_before ~until:start ~floor)
-    in
+    let chunk = Bytes.create private_jsonl_read_chunk_bytes in
+    let read_at = private_jsonl_read_at fd in
+    let newline_before = private_jsonl_newline_before fd ~chunk in
     let end_offset = Unix.lseek fd 0 Unix.SEEK_END in
     let rows_end =
       match newline_before ~until:end_offset ~floor:0 with
@@ -523,7 +498,8 @@ module Private_jsonl_tail = struct
   ;;
 end
 
-let read_private_jsonl_tail_locked_result path ~max_bytes =
+let read_private_jsonl_tail_locked_result
+    ?(include_crossing_row=false) path ~max_bytes =
   let open Private_jsonl_tail in
   if max_bytes <= 0
   then Private_file_failed (Invalid_max_bytes max_bytes)
@@ -531,20 +507,12 @@ let read_private_jsonl_tail_locked_result path ~max_bytes =
     let read fd =
       let end_offset = Unix.lseek fd 0 Unix.SEEK_END in
       let from = max 0 (end_offset - max_bytes) in
-      let starts_at_row =
-        from = 0 || Char.equal (private_jsonl_read_byte fd (Bytes.create 1) (from - 1)) '\n'
+      let from, starts_at_row =
+        private_jsonl_tail_start fd ~include_crossing_row ~from
       in
       let length = end_offset - from in
       let bytes = Bytes.create length in
-      ignore (Unix.lseek fd from Unix.SEEK_SET : int);
-      let rec read_all offset =
-        if offset < length then
-          match Unix.read fd bytes offset (length - offset) with
-          | 0 -> raise End_of_file
-          | count -> read_all (offset + count)
-          | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_all offset
-      in
-      read_all 0;
+      private_jsonl_read_at fd ~offset:from bytes ~length;
       let bytes = Bytes.unsafe_to_string bytes in
       let rows_start =
         if starts_at_row then 0

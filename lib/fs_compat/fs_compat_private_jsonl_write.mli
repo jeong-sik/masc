@@ -30,6 +30,18 @@ val purge_private_jsonl_durable_locked_with_io_for_testing :
 
 val private_jsonl_read_byte : Unix.file_descr -> bytes -> int -> char
 
+val private_jsonl_read_at :
+  Unix.file_descr -> offset:int -> bytes -> length:int -> unit
+
+val private_jsonl_read_chunk_bytes : int
+
+val private_jsonl_newline_before :
+  Unix.file_descr -> chunk:bytes -> until:int -> floor:int -> int option
+
+val private_jsonl_tail_start :
+  Unix.file_descr -> include_crossing_row:bool -> from:int -> int * bool
+(* Offset and whether that offset begins a row. Call under the held file lock. *)
+
 val purge_private_jsonl_durable_locked_at_snapshot_result :
   string -> expected:private_jsonl_snapshot ->
   (Private_jsonl_cursor.t, private_jsonl_transaction_error) result

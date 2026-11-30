@@ -5,10 +5,13 @@ open Env_config_core
 module Session = struct
   (** Maximum session age before cleanup (seconds).
 
-      The transport cleanup reaps by last-activity grace (below), not by this
-      cap; kept as the documented upper bound for operator sessions. *)
+      The MCP session store reaps entries idle longer than this, the cleanup
+      loop runs every 1/10th of it, and SSE registration rejects a session
+      idle longer than it. This default is unchanged by this change; the
+      transport reaping that lost live sessions mid-run is driven by the
+      grace period below, not by this cap. *)
   let max_age_seconds =
-    get_float ~default:21600.0 "MASC_SESSION_MAX_AGE_SEC"
+    get_float ~default:3600.0 "MASC_SESSION_MAX_AGE_SEC"
 
   (** Grace period after SSE disconnect before reaping transport session (seconds).
       Prevents "Unknown Mcp-Session-Id" errors on brief SSE interruptions.

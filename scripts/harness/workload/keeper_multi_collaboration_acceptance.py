@@ -668,7 +668,7 @@ class McpClient:
                 # The server answers a POST that echoes a
                 # session id it has no state for with 404 so the client
                 # re-handshakes — and it reaps sessions whose grace period
-                # (MASC_SESSION_SSE_GRACE_PERIOD_SEC, default 300s) elapses
+                # (MASC_SESSION_SSE_GRACE_PERIOD_SEC, default 3600s) elapses
                 # without activity. This runner's primary session sits idle
                 # while per-turn sub-clients drive keeper turns, so a long
                 # mission phase crosses that window (run

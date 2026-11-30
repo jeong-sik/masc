@@ -22,7 +22,7 @@ let session_registry : registry Atomic.t = Atomic.make empty_registry
 
 (** Grace period: seconds to keep a session after SSE disconnect before reaping.
     Prevents immediate reap on brief SSE interruptions or server restart.
-    Configurable via [MASC_SESSION_SSE_GRACE_PERIOD_SEC] env var (default 300 = 5 min). *)
+    Configurable via [MASC_SESSION_SSE_GRACE_PERIOD_SEC] env var (default 3600 = 1 hour). *)
 let grace_period_seconds = Env_config_runtime.Session.sse_grace_period_seconds
 
 let default_base_path () =

@@ -2754,7 +2754,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                let planning =
                  match work.planning with
                  | Observed.Loading _ -> Observed.unreported
-                 | Observed.Value _ as read -> Observed.invalidate read
+                 (* The tasks call never goes out: the planning read ends here. *)
+                 | Observed.Value _ as read -> failed_slot error read
                  | (Observed.Unreported | Observed.Absent | Observed.Failed _) as read ->
                      read
                in
@@ -2926,9 +2927,12 @@ let apply_http_reply ~now (m : Model.t) reply =
         | Some
             ( Work_store.Decision_gate_approved
             | Work_store.Decision_gate_rejected ) ->
-            work, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ]
+            ( Work_store.invalidate_gate work,
+              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ] )
         | Some (Work_store.Decision_verification_approved | Work_store.Decision_verification_rejected) ->
-            let work = Work_store.invalidate_verifications work in
+            let work =
+              Work_store.invalidate_verifications work |> Work_store.invalidate_planning
+            in
             work,
             [ Cmd.Http_get { epoch = m.epoch; req = View_fetches.verification_requests_read work };
               Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_planning } ]
@@ -9015,6 +9019,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       , cmds )
   | Msg.Reply_gate_mutation
       { label; refresh_gate; refresh_modes; refresh_late; result = Ok () } ->
+      let m = if refresh_gate then { m with work = Work_store.invalidate_gate m.work } else m in
       let cmds =
         (if refresh_gate then
            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ]

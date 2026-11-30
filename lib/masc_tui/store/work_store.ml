@@ -282,6 +282,18 @@ let invalidate_verifications t =
     verification_generation = t.verification_generation + 1;
   }
 
+let invalidate_gate t =
+  { t with
+    gate_pending = Observed.invalidate t.gate_pending;
+    gate_snapshot = Observed.invalidate t.gate_snapshot;
+  }
+
+let invalidate_planning t =
+  { t with
+    planning = Observed.invalidate t.planning;
+    planning_goals = Observed.invalidate t.planning_goals;
+  }
+
 let apply_schedules ~observed_at schedules t =
   {
     t with

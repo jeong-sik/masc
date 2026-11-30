@@ -852,11 +852,13 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
              | Cmd.Get_planning ->
                  { work with planning_goals = start (Work_store.goals_read work) }
                  |> Work_store.start_planning_tasks ~read
+             (* The reply guard drops every older generation's answer, so the
+                next generation overtakes the read that is out. *)
              | Cmd.Get_verifications { view; generation; _ }
                when view = work.verification_view
                     && generation = work.verification_generation + 1 ->
                  { work with
-                   verifications = start work.verifications;
+                   verifications = Observed.supersede read work.verifications;
                    verification_generation = generation;
                  }
              | _ -> work)

@@ -3432,8 +3432,6 @@ let synthesize_wire_terminal_on_settle ~base_path ~keeper_name ~operation_id ~ex
          | Keeper_chat_event_log.Recorded_terminal_error { seq; ts } ->
            Some seq, ts in
        let event = Ag_ui.run_error ~timestamp
-         ~thread_id:("keeper:" ^ keeper_name)
-         ~run_id:("keeper-operation-run-" ^ operation_id)
          ~message:Keeper_chat_events.public_error_message
          ~code:Keeper_chat_events.public_error_code () in
        (match wire with
@@ -3597,8 +3595,6 @@ let operation_terminal_after_replay ~base_path ~keeper_name
         | Ok None | Error _ -> false in
       if already_sent then None
       else Some (Ag_ui.run_error ~timestamp:completed_at
-        ~thread_id:("keeper:" ^ keeper_name)
-        ~run_id:("keeper-operation-run-" ^ operation_id)
         ~message:Keeper_chat_events.public_error_message
         ~code:Keeper_chat_events.public_error_code ())
   | Queued | Running _ | Succeeded _ | Cancelled _ -> None
@@ -3813,9 +3809,8 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
       in
       let submit_error_frame public =
         Ag_ui.event_to_sse
-          (Ag_ui.run_error ~thread_id
-             ~run_id:("keeper-operation-run-" ^ public.Server_keeper_chat_public_error.incident_id)
-             ~message:public.message ~code:public.code ())
+          (Ag_ui.run_error ~message:public.Server_keeper_chat_public_error.message
+             ~code:public.code ())
       in
       (* The submit happens whether or not the client is still there, and the
          frames are built (and their failures logged) either way. *)

@@ -8,7 +8,9 @@ import {
 } from './chat-stream-notices'
 import { dispatchContractNotice, type StreamKeeperChatCallbacks } from './keepers-api'
 
-const custom = (name: string, value: unknown) => ({ type: 'CUSTOM', threadId: 'keeper:wkbl-growth', timestamp: 1, name, value })
+const custom = (name: string, value: unknown) => ({
+  type: 'CUSTOM', timestamp: 1, name, value, metadata: { masc: { threadId: 'keeper:wkbl-growth' } },
+})
 
 const retryValue = {
   attempt: { routing_run_id: 'run-1', runtime_id: 'glm-coding.glm-5.3-flash', lane_attempt_index: 2 },

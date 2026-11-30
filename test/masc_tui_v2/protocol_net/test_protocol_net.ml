@@ -1578,7 +1578,7 @@ let test_wire_observer_keeper_chat_operation_event () =
   in
   (match
      (decode_op ~seq:1
-        {|{"type":"TEXT_MESSAGE_CONTENT","delta":"Hello","textStreamScope":0}|})
+        {|{"type":"TEXT_MESSAGE_CONTENT","delta":"Hello","metadata":{"masc":{"textStreamScope":0}}}|})
        .decoded
    with
   | Wire_observer.Event
@@ -1595,7 +1595,7 @@ let test_wire_observer_keeper_chat_operation_event () =
   | _ -> Alcotest.fail "expected TEXT_MESSAGE_CONTENT to decode into Chunk_text_delta");
   (match
      (decode_op ~seq:2
-        {|{"type":"CUSTOM","name":"KEEPER_THINKING_DELTA","value":{"delta":"plan"}}|})
+        {|{"type":"CUSTOM","name":"KEEPER_THINKING_DELTA","value":{"delta":"plan"},"metadata":{"masc":{}}}|})
        .decoded
    with
   | Wire_observer.Event
@@ -1610,7 +1610,7 @@ let test_wire_observer_keeper_chat_operation_event () =
   | _ -> Alcotest.fail "expected KEEPER_THINKING_DELTA to decode into Chunk_thinking_delta");
   (match
      (decode_op ~seq:3
-        {|{"type":"TOOL_CALL_START","toolCallId":"tc-1","toolCallName":"masc_status"}|})
+        {|{"type":"TOOL_CALL_START","toolCallId":"tc-1","toolCallName":"masc_status","metadata":{"masc":{}}}|})
        .decoded
    with
   | Wire_observer.Event
@@ -1640,7 +1640,7 @@ let test_wire_observer_keeper_chat_operation_event () =
          }) ->
       ()
   | _ -> Alcotest.fail "expected RUN_FINISHED to decode into Chunk_turn_done");
-  (match (decode_op ~seq:5 {|{"type":"TEXT_MESSAGE_START","messageId":"m1"}|}).decoded with
+  (match (decode_op ~seq:5 {|{"type":"TEXT_MESSAGE_START","messageId":"m1","metadata":{"masc":{}}}|}).decoded with
   | Wire_observer.Event
       (Wire_observer.Keeper_chat_stream_frame
          { frame = Some "TEXT_MESSAGE_START"; chunk = None; _ }) ->
@@ -3415,7 +3415,6 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "default",
               "timestamp": 1795252000.0,
               "name": "KEEPER_CHAT_OPERATION_ACCEPTED",
               "value": {
@@ -3430,6 +3429,11 @@ let test_agui_chat_stream_and_history_provenance () =
                   "interrupt_error": null,
                   "interrupt_error_code": null,
                   "interrupt_incident_id": null
+                }
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "default"
                 }
               }
             }|}))
@@ -3451,13 +3455,17 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "default",
               "timestamp": 1795252000.5,
               "name": "KEEPER_CHAT_OPERATION_ACCEPTED",
               "value": {
                 "operation_id": "tui-99-2",
                 "state": "Queued",
                 "queued_count": 1
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "default"
+                }
               }
             }|}))
   in
@@ -3507,11 +3515,15 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "TEXT_MESSAGE_CONTENT",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252002.0,
-              "runId": "keeper-operation-run-tui-99-1",
               "messageId": "msg-a",
-              "delta": "안녕하세요"
+              "delta": "안녕하세요",
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "runId": "keeper-operation-run-tui-99-1"
+                }
+              }
             }|}))
   in
   (match text_delta with
@@ -3527,7 +3539,7 @@ let test_agui_chat_stream_and_history_provenance () =
     expect_ok "TEXT_MESSAGE_CONTENT without runId or operation_id"
       (Wire_fleet.decode_chat_stream_chunk
          (parse_json
-            {|{"type":"TEXT_MESSAGE_CONTENT","threadId":"t","timestamp":1.0,"delta":"!"}|}))
+            {|{"type":"TEXT_MESSAGE_CONTENT","timestamp":1.0,"delta":"!","metadata":{"masc":{"threadId":"t"}}}|}))
   in
   (match text_delta_no_run with
   | Wire_fleet.Chunk_text_delta
@@ -3545,11 +3557,18 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252002.1,
-              "runId": "keeper-operation-run-tui-99-1",
               "name": "KEEPER_RUNTIME_ATTEMPT_STARTED",
-              "value": { "runtime_id": "rt-2", "attempt_index": 2 }
+              "value": {
+                "runtime_id": "rt-2",
+                "attempt_index": 2
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "runId": "keeper-operation-run-tui-99-1"
+                }
+              }
             }|}))
   in
   (match attempt_started with
@@ -3567,11 +3586,18 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "TEXT_MESSAGE_CONTENT",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252002.2,
-              "runId": "keeper-operation-run-tui-99-1",
               "delta": "attempt 2",
-              "textResponse": { "content_generation": 2, "stream_scope": 1 }
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "runId": "keeper-operation-run-tui-99-1",
+                  "textResponse": {
+                    "content_generation": 2,
+                    "stream_scope": 1
+                  }
+                }
+              }
             }|}))
   in
   (match text_delta_owned with
@@ -3591,10 +3617,14 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "TEXT_MESSAGE_CONTENT",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252002.3,
               "delta": "scoped",
-              "textStreamScope": 4
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "textStreamScope": 4
+                }
+              }
             }|}))
   in
   (match text_delta_scoped with
@@ -3612,11 +3642,18 @@ let test_agui_chat_stream_and_history_provenance () =
           (parse_json
              {|{
                "type": "TEXT_MESSAGE_CONTENT",
-               "threadId": "t",
                "timestamp": 1.0,
                "delta": "bad",
-               "textResponse": { "content_generation": 1, "stream_scope": 0 },
-               "textStreamScope": 1
+               "metadata": {
+                 "masc": {
+                   "threadId": "t",
+                   "textStreamScope": 1,
+                   "textResponse": {
+                     "content_generation": 1,
+                     "stream_scope": 0
+                   }
+                 }
+               }
              }|})));
   let think_delta =
     expect_ok "CUSTOM KEEPER_THINKING_DELTA"
@@ -3624,11 +3661,18 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.2,
-              "runId": "keeper-operation-run-tui-99-1",
               "name": "KEEPER_THINKING_DELTA",
-              "value": { "index": 0, "delta": "checking logs" }
+              "value": {
+                "index": 0,
+                "delta": "checking logs"
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "runId": "keeper-operation-run-tui-99-1"
+                }
+              }
             }|}))
   in
   (match think_delta with
@@ -3642,10 +3686,17 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.3,
               "name": "KEEPER_THINKING_SNAPSHOT",
-              "value": { "index": 0, "snapshot": "full thought" }
+              "value": {
+                "index": 0,
+                "snapshot": "full thought"
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader"
+                }
+              }
             }|}))
   in
   (match think_snap with
@@ -3658,11 +3709,15 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "TOOL_CALL_START",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.4,
               "toolCallName": "masc_read_file",
-              "toolStreamScope": 2,
-              "toolCallBlockIndex": 1
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "toolStreamScope": 2,
+                  "toolCallBlockIndex": 1
+                }
+              }
             }|}))
   in
   (match tc_start with
@@ -3676,11 +3731,15 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "TOOL_CALL_ARGS",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.5,
-              "toolStreamScope": 2,
-              "toolCallBlockIndex": 1,
-              "delta": "{\"path\":\"README.md\"}"
+              "delta": "{\"path\":\"README.md\"}",
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "toolStreamScope": 2,
+                  "toolCallBlockIndex": 1
+                }
+              }
             }|}))
   in
   (match tc_args with
@@ -3695,10 +3754,14 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "TOOL_CALL_END",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.6,
-              "toolStreamScope": 2,
-              "toolCallBlockIndex": 1
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "toolStreamScope": 2,
+                  "toolCallBlockIndex": 1
+                }
+              }
             }|}))
   in
   (match tc_end with
@@ -3710,10 +3773,18 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.7,
               "name": "KEEPER_TOOL_RESULT_READY",
-              "value": { "toolStreamScope": 2, "toolCallBlockIndex": 1, "executionId": "ex-1" }
+              "value": {
+                "toolStreamScope": 2,
+                "toolCallBlockIndex": 1,
+                "executionId": "ex-1"
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader"
+                }
+              }
             }|}))
   in
   (match tool_res with
@@ -3735,10 +3806,19 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.8,
               "name": "KEEPER_NATIVE_TOOL_START",
-              "value": { "toolCallId": "nt-1", "toolCallName": "Bash", "toolStreamScope": 1, "toolCallBlockIndex": 0 }
+              "value": {
+                "toolCallId": "nt-1",
+                "toolCallName": "Bash",
+                "toolStreamScope": 1,
+                "toolCallBlockIndex": 0
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader"
+                }
+              }
             }|}))
   in
   let native_occurrence =
@@ -3756,7 +3836,6 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.9,
               "name": "KEEPER_NATIVE_TOOL_END",
               "value": {
@@ -3764,7 +3843,15 @@ let test_agui_chat_stream_and_history_provenance () =
                 "toolCallName": "Bash",
                 "toolStreamScope": 1,
                 "toolCallBlockIndex": 0,
-                "completion": { "kind": "error_reported", "exit_code": 1 }
+                "completion": {
+                  "kind": "error_reported",
+                  "exit_code": 1
+                }
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader"
+                }
               }
             }|}))
   in
@@ -3780,13 +3867,20 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.95,
               "name": "KEEPER_NATIVE_TOOL_END",
               "value": {
                 "toolCallId": "nt-2",
                 "toolCallName": "Bash",
-                "completion": { "kind": "completion_reported", "exit_code": 2 }
+                "completion": {
+                  "kind": "completion_reported",
+                  "exit_code": 2
+                }
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader"
+                }
               }
             }|}))
   in
@@ -3799,7 +3893,6 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252001.96,
               "name": "KEEPER_TOOL_APPROVAL_REQUESTED",
               "value": {
@@ -3809,6 +3902,11 @@ let test_agui_chat_stream_and_history_provenance () =
                 "args": "{}",
                 "question": "Allow?",
                 "because": "policy"
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader"
+                }
               }
             }|}))
   in
@@ -3820,8 +3918,17 @@ let test_agui_chat_stream_and_history_provenance () =
   let provider_only =
     expect_ok "native tool without occurrence coordinates"
       (Wire_fleet.decode_chat_stream_chunk (parse_json
-         {|{"type":"CUSTOM","name":"KEEPER_NATIVE_TOOL_START",
-            "value":{"toolCallId":"nt-1","toolCallName":"Bash"}}|}))
+         {|{
+              "type": "CUSTOM",
+              "name": "KEEPER_NATIVE_TOOL_START",
+              "value": {
+                "toolCallId": "nt-1",
+                "toolCallName": "Bash"
+              },
+              "metadata": {
+                "masc": {}
+              }
+            }|}))
   in
   (match provider_only with
   | Wire_fleet.Chunk_tool_start { tool_use_id; stream_scope = None; _ } ->
@@ -3833,11 +3940,19 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252002.5,
-              "runId": "keeper-operation-run-tui-99-1",
               "name": "KEEPER_REPLY_DETAILS",
-              "value": { "reply": "안녕하세요!", "turn_outcome": "completed", "turn_ref": "trace-1#5" }
+              "value": {
+                "reply": "안녕하세요!",
+                "turn_outcome": "completed",
+                "turn_ref": "trace-1#5"
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "runId": "keeper-operation-run-tui-99-1"
+                }
+              }
             }|}))
   in
   (match reply_details with
@@ -3872,37 +3987,46 @@ let test_agui_chat_stream_and_history_provenance () =
          (parse_json
             {|{
               "type": "RUN_ERROR",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252004.0,
-              "runId": "keeper-operation-run-tui-99-1",
               "message": "provider unavailable",
               "code": "turn_failed"
             }|}))
   in
+  (* RUN_ERROR names no run; the store keeps the operation the stream
+     already has. *)
   (match run_err with
   | Wire_fleet.Chunk_error
       {
-        operation_id = Some "tui-99-1";
+        operation_id = None;
         code = Some "turn_failed";
         message = "provider unavailable";
       } ->
       ()
   | _ -> Alcotest.fail "expected Chunk_error");
+  (* A frame with runId and its stream fields at the top, the shape before
+     AG-UI 1.0, is refused: they belong in metadata.masc. *)
+  (match
+     Wire_fleet.decode_chat_stream_chunk
+       (parse_json
+          {|{"type":"TEXT_MESSAGE_CONTENT","delta":"x","runId":"keeper-operation-run-tui-99-1","textStreamScope":0}|})
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "decoded a TEXT_MESSAGE_CONTENT without metadata.masc");
   (* Known non-visual frames decode to Chunk_ignored; unknown frames return Error *)
   Alcotest.(check bool) "TEXT_MESSAGE_START -> Chunk_ignored" true
     (expect_ok "text start"
        (Wire_fleet.decode_chat_stream_chunk
-          (parse_json {|{"type":"TEXT_MESSAGE_START","threadId":"t","timestamp":1.0,"messageId":"m1","role":"assistant"}|}))
+          (parse_json {|{"type":"TEXT_MESSAGE_START","timestamp":1.0,"messageId":"m1","role":"assistant","metadata":{"masc":{"threadId":"t"}}}|}))
     = Wire_fleet.Chunk_ignored);
   Alcotest.(check bool) "KEEPER_STREAM_PING -> Chunk_ignored" true
     (expect_ok "ping"
        (Wire_fleet.decode_chat_stream_chunk
-          (parse_json {|{"type":"CUSTOM","threadId":"t","timestamp":1.0,"name":"KEEPER_STREAM_PING","value":null}|}))
+          (parse_json {|{"type":"CUSTOM","timestamp":1.0,"name":"KEEPER_STREAM_PING","value":null,"metadata":{"masc":{"threadId":"t"}}}|}))
     = Wire_fleet.Chunk_ignored);
   ignore
     (expect_err "unknown CUSTOM rejected"
        (Wire_fleet.decode_chat_stream_chunk
-          (parse_json {|{"type":"CUSTOM","threadId":"t","timestamp":1.0,"name":"MYSTERY_FRAME","value":{}}|}))
+          (parse_json {|{"type":"CUSTOM","timestamp":1.0,"name":"MYSTERY_FRAME","value":{},"metadata":{"masc":{"threadId":"t"}}}|}))
       : string);
   (* BUG-2 & BUG-7: /chat/history/page with role=request_failure, delivery_key, transcript_slot, failure_kind *)
   let page =
@@ -6574,11 +6698,25 @@ let test_wave4_layer1_wire_codecs () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "runId": "keeper-operation-run-op-1",
               "name": "KEEPER_PROVIDER_RETRY",
               "value": {
-                "attempt": { "routing_run_id": "r1", "runtime_id": "claude-main", "lane_attempt_index": 1 },
-                "retry": { "observation_id": "o1", "attempt": 2, "max_retries": 4, "retry_delay_ms": 1500, "error_status": 429 }
+                "attempt": {
+                  "routing_run_id": "r1",
+                  "runtime_id": "claude-main",
+                  "lane_attempt_index": 1
+                },
+                "retry": {
+                  "observation_id": "o1",
+                  "attempt": 2,
+                  "max_retries": 4,
+                  "retry_delay_ms": 1500,
+                  "error_status": 429
+                }
+              },
+              "metadata": {
+                "masc": {
+                  "runId": "keeper-operation-run-op-1"
+                }
               }
             }|}))
   in
@@ -6600,9 +6738,16 @@ let test_wave4_layer1_wire_codecs () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "runId": "keeper-operation-run-op-1",
               "name": "KEEPER_CONTINUATION_CHECKPOINT",
-              "value": { "message": "saved after tool batch", "request_id": "req-7" }
+              "value": {
+                "message": "saved after tool batch",
+                "request_id": "req-7"
+              },
+              "metadata": {
+                "masc": {
+                  "runId": "keeper-operation-run-op-1"
+                }
+              }
             }|}))
   in
   (match ckpt with
@@ -6620,14 +6765,21 @@ let test_wave4_layer1_wire_codecs () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "runId": "keeper-operation-run-op-1",
               "name": "KEEPER_NATIVE_TOOL_PROGRESS",
               "value": {
                 "toolStreamScope": 1,
                 "toolCallBlockIndex": 0,
                 "toolCallId": "tc-9",
                 "toolCallName": "Bash",
-                "progress": { "kind": "output_observed", "byte_count": 512 }
+                "progress": {
+                  "kind": "output_observed",
+                  "byte_count": 512
+                }
+              },
+              "metadata": {
+                "masc": {
+                  "runId": "keeper-operation-run-op-1"
+                }
               }
             }|}))
   in
@@ -7946,7 +8098,6 @@ let test_tool_result_ready_and_trace_tools_dedup () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "threadId": "keeper:alpha-leader",
               "timestamp": 1795252002.1,
               "name": "KEEPER_TOOL_RESULT_READY",
               "value": {
@@ -7954,6 +8105,11 @@ let test_tool_result_ready_and_trace_tools_dedup () =
                 "toolCallBlockIndex": 2,
                 "execution_id": "ex-ready-42",
                 "toolCallName": "masc_read_file"
+              },
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader"
+                }
               }
             }|}))
   in

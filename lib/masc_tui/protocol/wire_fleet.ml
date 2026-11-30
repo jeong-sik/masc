@@ -3327,16 +3327,27 @@ let chunk_operation_id json =
       let* run_id = optional_nonblank_string json "runId" in
       Ok (Option.bind run_id operation_id_of_run_id)
 
+(* AG-UI 1.0 frames other than RUN_STARTED and RUN_FINISHED carry masc's
+   fields, runId and the stream occurrence among them, in metadata.masc
+   (RFC-agui-1-0-conformance D2). *)
+let masc_metadata json =
+  let* metadata = required_object_field json "metadata" in
+  required_object_field metadata "masc"
+
 let scoped_tool_use_id scope block = Printf.sprintf "scope-%d-block-%d" scope block
 
-let resolve_tool_reference json =
-  let* provider_id = optional_nonblank_string json "toolCallId" in
-  let* direct_id = optional_nonblank_string json "tool_use_id" in
+(* [ids] holds toolCallId or tool_use_id; [occurrence] holds toolStreamScope
+   and toolCallBlockIndex. A CUSTOM value and the snake_case chunks keep all
+   four in one object; a TOOL_CALL_* frame keeps the occurrence in
+   metadata.masc. *)
+let resolve_tool_reference_in ~ids ~occurrence =
+  let* provider_id = optional_nonblank_string ids "toolCallId" in
+  let* direct_id = optional_nonblank_string ids "tool_use_id" in
   let provider_tool_call_id =
     match provider_id with Some _ as x -> x | None -> direct_id
   in
-  let* scope = optional_int_field json "toolStreamScope" in
-  let* block = optional_int_field json "toolCallBlockIndex" in
+  let* scope = optional_int_field occurrence "toolStreamScope" in
+  let* block = optional_int_field occurrence "toolCallBlockIndex" in
   match scope, block with
   | Some s, Some b -> Ok (scoped_tool_use_id s b, Some s, provider_tool_call_id)
   | (None, _ | _, None) -> (
@@ -3348,8 +3359,12 @@ let resolve_tool_reference json =
           Error
             "missing tool call identifier (toolCallId, tool_use_id, or toolStreamScope/toolCallBlockIndex)")
 
-let resolve_tool_use_id json =
-  Result.map (fun (id, _, _) -> id) (resolve_tool_reference json)
+let resolve_tool_reference json = resolve_tool_reference_in ~ids:json ~occurrence:json
+
+let resolve_tool_use_id_in ~ids ~occurrence =
+  Result.map (fun (id, _, _) -> id) (resolve_tool_reference_in ~ids ~occurrence)
+
+let resolve_tool_use_id json = resolve_tool_use_id_in ~ids:json ~occurrence:json
 
 let native_tool_id_prefix = "native:"
 
@@ -3458,7 +3473,8 @@ let decode_keeper_media_delta_payload ~outer_op_id value =
 
 let decode_custom_chat_chunk json =
   let* name = required_nonblank_string json "name" in
-  let* outer_op_id = chunk_operation_id json in
+  let* masc = masc_metadata json in
+  let* outer_op_id = chunk_operation_id masc in
   match name with
   | "KEEPER_CHAT_OPERATION_ACCEPTED" ->
       let* value = required_object_field json "value" in
@@ -3830,6 +3846,31 @@ let decode_custom_chat_chunk json =
       Ok Chunk_ignored
   | other -> Error (Printf.sprintf "unknown CUSTOM chat stream event %S" other)
 
+(* [stream_fields] holds the run and the occurrence: the chunk itself for
+   tool_start, metadata.masc for TOOL_CALL_START. *)
+let decode_tool_start ~stream_fields json =
+  let* operation_id = chunk_operation_id stream_fields in
+  let* tool_use_id, stream_scope, provider_tool_call_id =
+    resolve_tool_reference_in ~ids:json ~occurrence:stream_fields
+  in
+  let* name_camel = optional_nonblank_string json "toolCallName" in
+  let* tool_name =
+    match name_camel with
+    | Some n -> Ok n
+    | None -> required_nonblank_string json "tool_name"
+  in
+  let* args_preview = optional_string_field json "args_preview" in
+  Ok
+    (Chunk_tool_start
+       {
+         operation_id;
+         tool_use_id;
+         provider_tool_call_id;
+         stream_scope;
+         tool_name;
+         args_preview;
+       })
+
 let decode_chat_stream_chunk json =
   let* kind = required_nonblank_string json "type" in
   let outer_op_id =
@@ -3871,12 +3912,13 @@ let decode_chat_stream_chunk json =
       Ok (Chunk_run_started { operation_id })
   | "TEXT_MESSAGE_START" | "TEXT_MESSAGE_END" -> Ok Chunk_ignored
   | "TEXT_MESSAGE_CONTENT" ->
-      let* operation_id = chunk_operation_id json in
+      let* masc = masc_metadata json in
+      let* operation_id = chunk_operation_id masc in
       let* delta = required_string_field json "delta" in
       let* fields =
-        match json with
+        match masc with
         | `Assoc fields -> Ok fields
-        | bad -> field_type_error "TEXT_MESSAGE_CONTENT" "an object" bad
+        | bad -> field_type_error "TEXT_MESSAGE_CONTENT metadata.masc" "an object" bad
       in
       let* owner =
         Wire_chat_journal.decode_text_owner_fields ~owner_field:"textResponse"
@@ -3901,31 +3943,14 @@ let decode_chat_stream_chunk json =
       let* delta = required_string_field json "delta" in
       let* owner = optional_thinking_owner json in
       Ok (Chunk_thinking_delta { operation_id; delta; owner })
-  | "tool_start" | "TOOL_CALL_START" ->
-      let* operation_id = chunk_operation_id json in
-      let* tool_use_id, stream_scope, provider_tool_call_id =
-        resolve_tool_reference json
-      in
-      let* name_camel = optional_nonblank_string json "toolCallName" in
-      let* tool_name =
-        match name_camel with
-        | Some n -> Ok n
-        | None -> required_nonblank_string json "tool_name"
-      in
-      let* args_preview = optional_string_field json "args_preview" in
-      Ok
-        (Chunk_tool_start
-           {
-             operation_id;
-             tool_use_id;
-             provider_tool_call_id;
-             stream_scope;
-             tool_name;
-             args_preview;
-           })
+  | "tool_start" -> decode_tool_start ~stream_fields:json json
+  | "TOOL_CALL_START" ->
+      let* masc = masc_metadata json in
+      decode_tool_start ~stream_fields:masc json
   | "TOOL_CALL_ARGS" ->
-      let* operation_id = chunk_operation_id json in
-      let* tool_use_id = resolve_tool_use_id json in
+      let* masc = masc_metadata json in
+      let* operation_id = chunk_operation_id masc in
+      let* tool_use_id = resolve_tool_use_id_in ~ids:json ~occurrence:masc in
       let* delta = optional_string_field json "delta" in
       let snapshot =
         match member "snapshot" json with
@@ -3935,8 +3960,9 @@ let decode_chat_stream_chunk json =
       in
       Ok (Chunk_tool_args { operation_id; tool_use_id; delta; snapshot })
   | "TOOL_CALL_END" ->
-      let* operation_id = chunk_operation_id json in
-      let* tool_use_id = resolve_tool_use_id json in
+      let* masc = masc_metadata json in
+      let* operation_id = chunk_operation_id masc in
+      let* tool_use_id = resolve_tool_use_id_in ~ids:json ~occurrence:masc in
       Ok (Chunk_tool_block_end { operation_id; tool_use_id })
   | "tool_end" ->
       let* operation_id = chunk_operation_id json in
@@ -3961,11 +3987,16 @@ let decode_chat_stream_chunk json =
       let* turn_ref = optional_nonblank_string json "turn_ref" in
       let* reply = optional_string_field json "reply" in
       Ok (Chunk_turn_done { operation_id; turn_ref; reply })
-  | "error" | "RUN_ERROR" ->
+  | "error" ->
       let* operation_id = chunk_operation_id json in
       let* code = optional_nonblank_string json "code" in
       let* message = required_nonblank_string json "message" in
       Ok (Chunk_error { operation_id; code; message })
+  (* RUN_ERROR names no run: it ends the run this stream has open. *)
+  | "RUN_ERROR" ->
+      let* code = optional_nonblank_string json "code" in
+      let* message = required_nonblank_string json "message" in
+      Ok (Chunk_error { operation_id = None; code; message })
   | other -> Error (Printf.sprintf "unknown chat stream chunk type %S" other)
 
 let decode_turn_interrupt_response json =

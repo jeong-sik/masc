@@ -82,8 +82,7 @@ class FrameDecodeTest {
     fun fieldsCarryTheirWireValues() {
         val cases = fixture()
 
-        val bare = assertIs<Frame.RunError>(cases.frame("run_error without run_id or code")).value
-        assertNull(bare.runId)
+        val bare = assertIs<Frame.RunError>(cases.frame("run_error without code")).value
         assertNull(bare.code)
         assertTrue(bare.message.isNotEmpty())
 
@@ -97,8 +96,8 @@ class FrameDecodeTest {
 
         val observed =
             assertIs<Frame.TextMessageContent>(cases.frame("text_message_content, response observed")).value
-        assertNotNull(observed.textResponse)
-        assertNull(observed.textStreamScope)
+        assertNotNull(observed.metadata.masc.textResponse)
+        assertNull(observed.metadata.masc.textStreamScope)
 
         val snapshot = assertIs<Frame.ToolCallArgs>(cases.frame("tool_call_args snapshot")).value
         assertNotNull(snapshot.snapshot)
@@ -107,6 +106,7 @@ class FrameDecodeTest {
         val connected = assertIs<Frame.Custom>(cases.frame("custom with run_id and null value")).value
         assertEquals(CustomName.KeeperConnected, connected.name)
         assertEquals(JsonNull, connected.value)
+        assertNotNull(connected.metadata.masc.runId)
     }
 
     @Test
@@ -118,7 +118,9 @@ class FrameDecodeTest {
     @Test
     fun anUnknownCustomNameKeepsTheName() {
         val custom = assertIs<Frame.Custom>(
-            frame("""{"type":"CUSTOM","threadId":"t","timestamp":1,"name":"KEEPER_FUTURE","value":{}}"""),
+            frame(
+                """{"type":"CUSTOM","timestamp":1,"name":"KEEPER_FUTURE","value":{},"metadata":{"masc":{"threadId":"t"}}}""",
+            ),
         ).value
         assertEquals(CustomName.Unrecognized("KEEPER_FUTURE"), custom.name)
     }
@@ -137,6 +139,10 @@ class FrameDecodeTest {
         assertFailsWith<SerializationException> { frame("""{"type":"RUN_STARTED","threadId":"t","timestamp":1}""") }
         assertFailsWith<SerializationException> { frame("""{"threadId":"t","timestamp":1}""") }
         assertFailsWith<SerializationException> { frame("""{"type":7,"threadId":"t","timestamp":1}""") }
+        // threadId at the top and no metadata.masc: the shape before AG-UI 1.0.
+        assertFailsWith<SerializationException> {
+            frame("""{"type":"TEXT_MESSAGE_END","threadId":"t","timestamp":1,"messageId":"m"}""")
+        }
     }
 
     @Test

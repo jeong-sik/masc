@@ -3100,7 +3100,8 @@
 
 (rule
  (alias runtest-test_keeper_checkpoint_smoke)
- (deps test_keeper_checkpoint_smoke.py ../scripts/keeper-first-turn-smoke.py)
+ (deps test_keeper_checkpoint_smoke.py ../scripts/keeper-first-turn-smoke.py
+  ../apps/fixtures/keeper_chat/agui_frames.json)
  (action (run python3 %{dep:test_keeper_checkpoint_smoke.py})))
 
 (alias

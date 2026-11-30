@@ -388,8 +388,7 @@ let project ?base_path ~timestamp ~redact_text state event =
   | Event_error { message } ->
       ( state
       , Some
-          (Ag_ui.run_error ~timestamp ~thread_id:state.thread_id
-             ?run_id:state.run_id ~message ~code:public_error_code ()) )
+          (Ag_ui.run_error ~timestamp ~message ~code:public_error_code ()) )
   | Run_finished { run_id } ->
       let state = { state with run_id = Some run_id } in
       ( state

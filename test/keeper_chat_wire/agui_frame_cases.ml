@@ -27,11 +27,9 @@ let cases : (string * Ag_ui.event) list =
       run_finished ~timestamp ~thread_id:thread ~run_id:run () )
   ; ( "run_finished at a whole-second timestamp",
       run_finished ~timestamp:13.0 ~thread_id:thread ~run_id:run () )
-  ; ( "run_error with run_id and code",
-      run_error ~timestamp ~thread_id:thread ~run_id:run ~message:"stream cut"
-        ~code:"event_error" () )
-  ; ( "run_error without run_id or code",
-      run_error ~timestamp ~thread_id:thread ~message:"provider refused" () )
+  ; ( "run_error with code",
+      run_error ~timestamp ~message:"stream cut" ~code:"event_error" () )
+  ; ( "run_error without code", run_error ~timestamp ~message:"provider refused" () )
   ; ( "text_message_start",
       text_message_start ~timestamp ~thread_id:thread ~run_id:run ~message_id:"m-1"
         ~role:Assistant () )
@@ -65,6 +63,12 @@ let cases : (string * Ag_ui.event) list =
         occurrence )
   ; ( "custom with run_id and null value",
       custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_connected `Null )
+  (* scripts/keeper-first-turn-smoke.py reads this frame between
+     run_started and run_finished; its test takes all three from the
+     fixture. *)
+  ; ( "custom KEEPER_REPLY_DETAILS",
+      custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_reply_details
+        (`Assoc [ "reply", `String "final"; "turn_outcome", `String "visible_reply" ]) )
   ; ( "custom before RUN_STARTED (no run_id)",
       custom ~timestamp ~thread_id:default_thread_id ~name:Keeper_attachment
         (`Assoc [ "attachment_id", `String "att_1"; "role", `String "assistant" ]) )

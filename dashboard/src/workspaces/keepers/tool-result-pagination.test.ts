@@ -493,7 +493,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     })
 
     // Emit TOOL_CALL_START without id or executionId (exact condition that previously remounted <details>)
-    pushFrame({ type: 'TOOL_CALL_START', toolStreamScope: 0, toolCallBlockIndex: 0, toolCallName: 'Execute' })
+    pushFrame({ type: 'TOOL_CALL_START', toolCallName: 'Execute', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
 
     await waitFor(() => {
       expect(container.querySelector('[data-testid="chat-tool-card"]')).not.toBeNull()
@@ -513,11 +513,10 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     })
     pushFrame({
       type: 'TOOL_CALL_ARGS',
-      toolStreamScope: 0,
-      toolCallBlockIndex: 0,
       snapshot: '{"command":"git diff --stat"}',
+      metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
     })
-    pushFrame({ type: 'TOOL_CALL_END', toolStreamScope: 0, toolCallBlockIndex: 0 })
+    pushFrame({ type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
     pushFrame({
       type: 'CUSTOM',
       name: 'KEEPER_TOOL_RESULT_READY',
@@ -535,7 +534,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
 
     // Now a 2nd tool call starts in the SAME turn -> switches from 1 tool to 2-tool subgroup;
     // tool 0 must STAY OPEN even across the 1 -> 2 wrapper transition and after RUN_FINISHED!
-    pushFrame({ type: 'TOOL_CALL_START', toolStreamScope: 0, toolCallBlockIndex: 1, toolCallName: 'Grep' })
+    pushFrame({ type: 'TOOL_CALL_START', toolCallName: 'Grep', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 1 } } })
     pushFrame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Finished check.' })
     pushFrame({ type: 'RUN_FINISHED' })
     streamController!.close()

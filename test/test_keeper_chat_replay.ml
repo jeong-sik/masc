@@ -431,8 +431,7 @@ let delta () = live_event_of_kind Live_delta
 let finished () = live_event_of_kind Live_finished
 
 let failure =
-  Ag_ui.run_error ~thread_id:"keeper:replay" ~run_id:"keeper-operation-run-op"
-    ~message:"failed" ~code:"failed" ()
+  Ag_ui.run_error ~message:"failed" ~code:"failed" ()
 
 (* The missed terminal is asked after the replay, with the seqs it wrote, and
    goes out behind the live event that arrived during the replay. *)
@@ -580,8 +579,7 @@ let test_terminals_and_settled_end_the_stream () =
   let delta = live_event_of_kind Live_delta in
   let finished = live_event_of_kind Live_finished in
   let failure =
-    Ag_ui.run_error ~thread_id:"keeper:replay" ~run_id:"keeper-operation-run-op"
-      ~message:"failed" ~code:"failed" ()
+    Ag_ui.run_error ~message:"failed" ~code:"failed" ()
   in
   let open Stream.For_testing in
   let written, ending =

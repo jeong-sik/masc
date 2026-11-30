@@ -44,8 +44,7 @@ let test_public_terminal_is_safe_and_matches_replay () =
   (match run_error_of live with
    | Some error ->
      check (option string) "stable public code" (Some E.public_error_code) error.code;
-     check string "fixed public message" E.public_error_message error.message;
-     check (option string) "actual run correlation" (Some "keeper-operation-run-public") error.run_id
+     check string "fixed public message" E.public_error_message error.message
    | None -> fail "the live terminal is not RUN_ERROR");
   assert_private_absent (Ag_ui.event_to_sse live);
   check bool "public projection never mutates the private event" true

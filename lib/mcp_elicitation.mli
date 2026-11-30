@@ -38,7 +38,11 @@ type pending = {
 
 val needs_confirmation : string -> bool
 (** [true] exactly for the destructive tools this server asks about before
-    executing. Anything else is [false]; the set is closed and exact-name. *)
+    executing: [masc_board_delete], [masc_board_sub_board_delete],
+    [masc_file_delete], [masc_board_cleanup] and [masc_keeper_clear].
+    Anything else is [false]; the set is closed and exact-name. A cleanup
+    whose [dry_run] is not false does not ask, although its name is in the
+    set; [evaluate] reads that argument. *)
 
 val confirmation_message : tool_name:string -> string
 (** The user-facing question for [tool_name]. *)

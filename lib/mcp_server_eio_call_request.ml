@@ -94,10 +94,9 @@ let decode = function
          match arguments, request_state, input_responses with
          | Ok arguments, Ok request_state, Ok input_responses ->
              Ok { requested_name; arguments; request_state; input_responses }
-         | Error (Duplicate_arguments _ | Arguments_must_be_object _) as error, _, _
-         | _, Error (Duplicate_request_state | Request_state_must_be_string) as error, _
-         | _, _, Error (Duplicate_input_responses | Input_responses_must_be_object) as error ->
-             error)
+         | Error error, _, _ -> Error error
+         | _, Error error, _ -> Error error
+         | _, _, Error error -> Error error)
      | Present
          (`Null
          | `Bool _

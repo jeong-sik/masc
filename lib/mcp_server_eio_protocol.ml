@@ -1412,6 +1412,7 @@ let handle_request
                                 [
                                   ("event_family", `String "elicitation");
                                   ("tool_name", `String name);
+                                  ("arguments", Mcp_server_eio_call_request.arguments call);
                                   ("outcome", `String outcome);
                                   ( "request_state"
                                   , match state_id with

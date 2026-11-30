@@ -48,9 +48,13 @@ val protocol_error : id:Yojson.Safe.t -> Mcp_transport_protocol.request_protocol
       ([initialize], [notifications/initialized], [ping],
       [resources/subscribe], [resources/unsubscribe], [logging/setLevel]):
       "method not found".
-    Continuation fields ([requestState]/[inputResponses]) pass admission;
-    the issuing handler verifies that the [requestState] names a pending
-    request it minted and refuses anything else.
+    - on a stateless revision, a continuation ([requestState]/
+      [inputResponses]) on [tools/call], [resources/read] or [prompts/get]
+      that names no destructive [tools/call]: invalid params, because only
+      a destructive [tools/call] can have a pending this server minted.
+      A destructive continuation passes; the issuing handler verifies that
+      the [requestState] names a pending request it minted and refuses
+      anything else.
 
     What passes is a {!Request}. *)
 val admit : method_allowed:(string -> bool) -> endpoint:string -> string -> t

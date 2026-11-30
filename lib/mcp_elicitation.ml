@@ -1,5 +1,23 @@
 (** See the interface. *)
 
+type decision =
+  | Accept
+  | Decline
+  | Cancel
+
+type pending = {
+  id : string;
+  request_id : string;
+  tool_name : string;
+  arguments : Yojson.Safe.t;
+  created_iso : string;
+}
+
+type gate_outcome =
+  | Proceed of bool
+  | Ask of pending
+  | Refuse of { message : string; decision : decision option }
+
 let decision_to_string = function
   | Accept -> "accept"
   | Decline -> "decline"
@@ -12,8 +30,20 @@ let decision_of_string = function
   | value -> Error ("unknown elicitation action: " ^ value)
 
 let needs_confirmation = function
-  | "masc_board_delete" | "masc_board_sub_board_delete" | "masc_file_delete" ->
+  | "masc_board_delete" | "masc_board_sub_board_delete" | "masc_file_delete"
+  | "masc_board_cleanup" | "masc_keeper_clear" ->
       true
+  | _ -> false
+
+(* [masc_board_cleanup] deletes in bulk unless it is a dry run, which is
+   the default. Only an explicit false asks for confirmation. *)
+let cleanup_is_dry arguments =
+  match arguments with
+  | `Assoc fields -> (
+      match List.assoc_opt "dry_run" fields with
+      | Some (`Bool true) | None -> true
+      | Some (`Bool false) -> false
+      | Some _ -> false)
   | _ -> false
 
 let confirmation_message ~tool_name =
@@ -65,7 +95,7 @@ let input_requests_json (p : pending) =
         ; ( "params"
           , `Assoc
               [ "message", `String (confirmation_message ~tool_name:p.tool_name)
-              ; ( "schema"
+              ; ( "requestedSchema"
                 , `Assoc
                     [ "type", `String "object"
                     ; "properties",
@@ -114,7 +144,22 @@ let decode_responses ~request_id responses =
 
 let evaluate ~stateless ~supports_elicitation ~tool_name ~arguments ~request_state
     ~input_responses =
-  if not stateless || not (needs_confirmation tool_name)
+  if not stateless
+  then Proceed false
+  else if not (needs_confirmation tool_name)
+  then (
+    (* A continuation is only valid for a pending this server minted, which
+       only exists for a destructive tool. A state or answer on any other
+       stateless call was never issued. *)
+    if Option.is_some request_state || Option.is_some input_responses
+    then
+      Refuse
+        {
+          message = "continuation without an issued request; the call was not executed";
+          decision = None;
+        }
+    else Proceed false)
+  else if String.equal tool_name "masc_board_cleanup" && cleanup_is_dry arguments
   then Proceed false
   else if not supports_elicitation
   then

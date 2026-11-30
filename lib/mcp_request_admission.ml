@@ -41,6 +41,31 @@ let removed_from_stateless_protocol = function
   | _ -> false
 ;;
 
+let takes_continuation = function
+  | "tools/call" | "resources/read" | "prompts/get" -> true
+  | _ -> false
+;;
+
+(* Only a destructive [tools/call] can have a pending this server minted.
+   The gate verifies the minted state; admission refuses every other
+   continuation so a forged state never reaches execution. *)
+let tools_call_name = function
+  | Some (`Assoc fields) -> (
+      match List.assoc_opt "name" fields with
+      | Some (`String name) -> Some name
+      | Some _ | None -> None)
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) | None -> None
+
+let is_unissued_continuation request =
+  let has_continuation = P.request_has_continuation_fields request.params in
+  has_continuation
+  && takes_continuation request.method_
+  && (not (String.equal request.method_ "tools/call")
+      || (match tools_call_name request.params with
+          | Some name -> not (Mcp_elicitation.needs_confirmation name)
+          | None -> true))
+;
+
 let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_request) =
   let id = P.get_id request in
   if not (method_allowed request.method_)
@@ -73,8 +98,14 @@ let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_reques
     | Ok (P.Stateless_protocol (_ : string)) when removed_from_stateless_protocol request.method_
       ->
       Answer (error ~id Mcp_error_code.Method_not_found ("Method not found: " ^ request.method_))
+    | Ok (P.Stateless_protocol (_ : string)) when is_unissued_continuation request ->
+      Answer
+        (error
+           ~id
+           Mcp_error_code.Invalid_params
+           "This server has no resumable request for the supplied continuation")
     | Ok ((P.Legacy_protocol | P.Stateless_protocol (_ : string)) as protocol) ->
-      (* Continuation fields ([requestState]/[inputResponses]) pass admission
+      (* Only a destructive [tools/call] continuation passes admission
          here. The issuing handler verifies that the [requestState] names a
          pending request it minted and refuses anything else, so a forged
          state never reaches execution. *)

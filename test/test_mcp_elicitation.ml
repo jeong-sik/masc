@@ -7,9 +7,10 @@
 
 let check = Alcotest.check
 let bool_ = Alcotest.bool
+let string_ = Alcotest.string
 let yojson = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal
 
-module E = Mcp_elicitation
+module E = Masc.Mcp_elicitation
 
 let args = `Assoc [ ("post_id", `String "p-abc") ]
 
@@ -24,6 +25,8 @@ let test_needs_confirmation_set_is_exact () =
   check bool_ "destructive delete asks" true (E.needs_confirmation "masc_board_delete");
   check bool_ "sub-board delete asks" true (E.needs_confirmation "masc_board_sub_board_delete");
   check bool_ "file delete asks" true (E.needs_confirmation "masc_file_delete");
+  check bool_ "bulk cleanup asks" true (E.needs_confirmation "masc_board_cleanup");
+  check bool_ "keeper clear asks" true (E.needs_confirmation "masc_keeper_clear");
   check bool_ "read tool does not ask" false (E.needs_confirmation "masc_board_post_get");
   check bool_ "near-miss does not ask" false (E.needs_confirmation "masc_board_delete_all");
   check bool_ "empty name does not ask" false (E.needs_confirmation "")
@@ -66,7 +69,7 @@ let test_no_capability_refuses_destructive () =
       ~input_responses:None
   with
   | Refuse { message; decision = None } -> (
-      check string "refusal names capability" true
+      check string_ "refusal names capability" true
         (try
            let _ = String.index message 'c' in
            true
@@ -85,9 +88,9 @@ let test_first_call_asks () =
       ~input_responses:None
   with
   | Ask pending ->
-      check bool "pending is registered" true
+      check bool_ "pending is registered" true
         (E.pending_for_test pending.id |> Option.is_some);
-      check bool "message names the tool" true
+      check bool_ "message names the tool" true
         (try
            ignore (String.index (E.confirmation_message ~tool_name:pending.tool_name) 'm');
            true
@@ -262,10 +265,64 @@ let test_input_requests_shape () =
   let request = E.input_requests_json pending in
   (match request with
    | `Assoc [ (key, (`Assoc fields)) ] ->
-       check string "request key is the pending one" pending.request_id key;
+       check string_ "request key is the pending one" pending.request_id key;
        check yojson "method is elicitation/create" (`String "elicitation/create")
-         (List.assoc_opt "method" fields |> Option.value ~default:`Null)
+         (List.assoc_opt "method" fields |> Option.value ~default:`Null);
+       (match List.assoc_opt "params" fields with
+        | Some (`Assoc params) ->
+          check bool_
+            "params uses the spec field"
+            true
+            (List.mem_assoc "requestedSchema" params
+             && not (List.mem_assoc "schema" params))
+        | Some _ | None -> Alcotest.fail "params must be an object")
    | _ -> Alcotest.fail "inputRequests is not a one-entry object")
+
+let test_dry_cleanup_proceeds_and_live_cleanup_asks () =
+  E.reset_store_for_test ();
+  (match
+     E.evaluate
+       ~stateless:true
+       ~supports_elicitation:true
+       ~tool_name:"masc_board_cleanup"
+       ~arguments:(`Assoc [ ("dry_run", `Bool true) ])
+       ~request_state:None
+       ~input_responses:None
+   with Proceed false -> ()
+   | _ -> Alcotest.fail "dry cleanup asked");
+  (match
+     E.evaluate
+       ~stateless:true
+       ~supports_elicitation:true
+       ~tool_name:"masc_board_cleanup"
+       ~arguments:(`Assoc [ ("dry_run", `Bool false) ])
+       ~request_state:None
+       ~input_responses:None
+   with Ask _ -> ()
+   | _ -> Alcotest.fail "live cleanup did not ask")
+
+let test_nondestructive_continuation_refuses () =
+  E.reset_store_for_test ();
+  (match
+     E.evaluate
+       ~stateless:true
+       ~supports_elicitation:true
+       ~tool_name:"masc_status"
+       ~arguments:args
+       ~request_state:(Some "opaque")
+       ~input_responses:None
+   with Refuse _ -> ()
+   | _ -> Alcotest.fail "unissued continuation executed");
+  (match
+     E.evaluate
+       ~stateless:true
+       ~supports_elicitation:true
+       ~tool_name:"masc_status"
+       ~arguments:args
+       ~request_state:None
+       ~input_responses:(Some (`Assoc []))
+   with Refuse _ -> ()
+   | _ -> Alcotest.fail "unissued answer executed")
 
 let () =
   Alcotest.run "mcp_elicitation"
@@ -285,5 +342,9 @@ let () =
         ; Alcotest.test_case "mismatched resume refuses" `Quick test_mismatched_resume_refuses
         ; Alcotest.test_case "malformed answers refuse" `Quick test_malformed_answers_refuse
         ; Alcotest.test_case "inputRequests shape" `Quick test_input_requests_shape
+        ; Alcotest.test_case "dry cleanup proceeds and live cleanup asks" `Quick
+            test_dry_cleanup_proceeds_and_live_cleanup_asks
+        ; Alcotest.test_case "nondestructive continuation refuses" `Quick
+            test_nondestructive_continuation_refuses
         ] );
     ]

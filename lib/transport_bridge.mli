@@ -1,13 +1,12 @@
 (** Transport_bridge — Unified transport provider interface.
 
-    Each transport (SSE, WS) implements {!PROVIDER}
+    The SSE transport implements {!PROVIDER}
     and registers at server bootstrap. The bridge centralizes:
     - Discovery: protocol enumeration, Agent Card generation
     - Metrics: aggregate session/connection counts
 
     Session reaping is not centralized here: SSE reaps via
-    {!Server_bootstrap_maintenance}, and the other transports clean up
-    on disconnect.
+    {!Server_bootstrap_maintenance}.
 
     Broadcast still flows through SSE's external_subscriber
     pattern. This module does not replace that mechanism. *)
@@ -38,9 +37,6 @@ val seal : unit -> unit
 (** Freeze the registry. Must be called after all providers are
     registered (end of bootstrap). Post-seal reads from multiple
     fibers are safe without synchronization. *)
-
-val provider_by_name : string -> (module PROVIDER) option
-(** Lookup a provider by its [name] field. *)
 
 (** {1 Aggregate Operations} *)
 

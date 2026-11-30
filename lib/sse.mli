@@ -283,7 +283,6 @@ type external_event = {
           wants the data reads this; recovering it by parsing [ext_frame] costs
           one [Yojson.Safe.from_string] per broadcast per transport. *)
   ext_event_id : int;
-  ext_emitted_at : float;  (** Broadcast time, not subscriber arrival time. *)
 }
 
 val subscribe_publication_inputs :

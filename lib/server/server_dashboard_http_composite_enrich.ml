@@ -84,7 +84,7 @@ let dashboard_fleet_composite_json ~(config : Workspace.config) () : Yojson.Safe
            runtime-attention staleness arithmetic (fleet-fsm-matrix.ts:558 computes
            `generatedAt - latest`, which requires a number). The dashboard valibot
            schema FleetCompositeSnapshotSchema declares generated_at: number(). *)
-        [ "generated_at", `Float (Unix.gettimeofday ())  (* NDT-OK: compute-time wall-clock; envelope SWR-cached per-TTL; HTTP/WS response surface, not replayable *)
+        [ "generated_at", `Float (Unix.gettimeofday ())  (* NDT-OK: compute-time wall-clock; envelope SWR-cached per-TTL; HTTP response surface, not replayable *)
         ; "count", `Int (List.length snapshots)
         ; "snapshots", `List snapshots
         ]))

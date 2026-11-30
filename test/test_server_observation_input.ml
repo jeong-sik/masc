@@ -11,7 +11,7 @@ module Telemetry = Dashboard_agent_core_bridge
 let root = "/tmp/masc-observation-input"
 
 let event payload : Sse.external_event =
-  { ext_payload = payload; ext_frame = ""; ext_event_id = 1; ext_emitted_at = 1.0 }
+  { ext_payload = payload; ext_frame = ""; ext_event_id = 1 }
 ;;
 
 let test_exact_input_identities () =

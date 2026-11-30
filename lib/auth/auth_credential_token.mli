@@ -45,8 +45,8 @@ val compare_credentials :
 
 (** The credential a bearer token resolved to, and which store answered:
     an OAuth access record, or a static bearer whose owner's current file
-    still holds it. Private: only the lookups below make one, so a value
-    always stands for a lookup that succeeded. *)
+    still holds it. Private: only {!find_token_credential} makes one, so a
+    value always stands for a lookup that succeeded. *)
 type token_credential = private
   | Oauth_access of agent_credential
   | Static_bearer of agent_credential

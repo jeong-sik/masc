@@ -73,7 +73,8 @@ val ensure
     each use the existing [request_timeout_sec] transport window. An answer
     timeout reports [Server_failed] without treating the server as dead; an
     interrupted/failed frame retires that physical process because a partial
-    header/body cannot be reused. *)
+    header/body cannot be reused. So does a frame the server did not take
+    within the window, including one still waiting behind another write. *)
 val ask
   :  t
   -> language:Lsp_process_manager.language

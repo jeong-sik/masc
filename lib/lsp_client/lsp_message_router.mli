@@ -1,9 +1,9 @@
 (** LSP Message Router — route JSON-RPC messages between WebSocket clients
     and LSP server processes.
 
-    Internal helpers ([build_request], [build_notification], [parse_response],
-    [parse_notification], [resolve_pending], [reject_for_process]) are intentionally
-    not exposed. *)
+    Internal helpers ([build_request], [build_notification], [resolve_pending],
+    [reject_for_process], [answer_server_request]) are intentionally not
+    exposed. {!Lsp_jsonrpc} reads each message the server sends. *)
 
 type pending_request = {
   process : Lsp_process_manager.lsp_process;
@@ -40,6 +40,11 @@ val send_notification : t ->
   params:Yojson.Safe.t ->
   unit
 
+(** Read the process's stdout until it ends. A response resolves the pending
+    request this process owns under its id. A request from the server is
+    answered on its own fiber under [sw] ({!Lsp_jsonrpc.response}), so no
+    caller sees it. A notification goes to [on_notification]. When stdout
+    ends, every request this process owns is rejected and [on_exit] runs. *)
 val start_response_reader :
   sw:Eio.Switch.t ->
   t ->
@@ -47,9 +52,3 @@ val start_response_reader :
   on_exit:(reason:string -> unit) option ->
   on_notification:(client_id:int -> method_:string -> Yojson.Safe.t -> unit) ->
   unit
-
-(** [parse_response json] reads one JSON-RPC response into its request id and
-    [Ok result] or [Error message]; an error's [data.exn] rides in the message
-    after the server's own text. [None] when the object has no integer id.
-    Exposed for unit testing; the router calls it on every server line. *)
-val parse_response : Yojson.Safe.t -> (int * (Yojson.Safe.t, string) result) option

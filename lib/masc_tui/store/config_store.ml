@@ -399,7 +399,7 @@ let update_schema_field_value ~full_key ~value t =
             if String.equal f.full_key full_key then { f with value } else f)
           v.data
       in
-      { t with schema = Observed.Value { v with data = updated_data } }
+      { t with schema = Observed.map (fun _ -> updated_data) t.schema }
   | Observed.Loading _ | Observed.Absent | Observed.Unreported
   | Observed.Failed _ ->
       t
@@ -1025,12 +1025,17 @@ let apply_preferences ~observed_at preferences t =
               else normalize_tui_schema_field ~prefs:(Some preferences) f)
             v.data
         in
-        Observed.Value { v with data = updated }
+        Observed.map (fun _ -> updated) t.schema
     | Observed.Loading _ | Observed.Absent | Observed.Unreported
     | Observed.Failed _ ->
         t.schema
   in
-  { t with preferences = Observed.value ~observed_at preferences; schema }
+  {
+    t with
+    preferences =
+      Observed.settle (Observed.answer ~observed_at preferences) t.preferences;
+    schema;
+  }
 
 let sync_live_tui_values ?theme_preset ?lang ?board_sort t =
   let theme_str = Option.map Theme.preset_name theme_preset in
@@ -1083,7 +1088,7 @@ let sync_live_tui_values ?theme_preset ?lang ?board_sort t =
               { p with board_sort = Some s }
           | Some _ | None -> p
         in
-        Observed.Value { v with data = p }
+        Observed.map (fun _ -> p) t3.preferences
     | Observed.Loading _ | Observed.Absent | Observed.Unreported
     | Observed.Failed _ ->
         t3.preferences
@@ -1186,7 +1191,8 @@ let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t
     let next =
       {
         t with
-        schema = Observed.value ~observed_at normalized_schema;
+        schema =
+          Observed.settle (Observed.answer ~observed_at normalized_schema) t.schema;
         field_meta;
       }
     in
@@ -1555,7 +1561,7 @@ let apply_tui_pref_op ~observed_at ~full_key op t =
   let next =
     {
       t with
-      preferences = Observed.value ~observed_at prefs;
+      preferences = Observed.settle (Observed.answer ~observed_at prefs) t.preferences;
       live_theme_fallback;
       live_lang_fallback;
     }

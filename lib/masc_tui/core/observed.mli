@@ -23,7 +23,7 @@ type read = private {
 
 val read : epoch:Epoch.t -> since_ns:Clock.Mono.t -> deadline_ns:Clock.Mono.t -> read
 
-type 'a t =
+type +'a t = private
   | Loading of read  (** A request whose answer fills this slot is out. *)
   | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
   | Absent
@@ -31,10 +31,27 @@ type 'a t =
   | Failed of { reason : string; retryable : bool; at : Clock.Mono.t }
 
 val loading : read -> 'a t
-val value : observed_at:Clock.Mono.t -> ?freshness:freshness -> 'a -> 'a t
 val absent : 'a t
 val unreported : 'a t
 val failed : reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t
+
+type 'a answer
+(** What a read brought back for one slot. It reaches the slot only through
+    [settle]. *)
+
+val answer : observed_at:Clock.Mono.t -> 'a -> 'a answer
+
+val settle : 'a answer -> 'a t -> 'a t
+(** Put [answer] into the slot it answers, given as the second argument. A
+    keyed slot passes the entry its key holds, or [unreported] when the key
+    has none. The slot then holds the answer, fresh, whatever it held
+    before. *)
+
+val known : observed_at:Clock.Mono.t -> 'a -> 'a t
+(** A value that is no slot's answer: a field a decoder read out of a
+    response, a field one reply fills in inside another slot's data, a number
+    a store or screen worked out from other values, a placeholder a widget
+    draws, or a test's seed. *)
 
 val fetch_failed :
   reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t -> 'a t

@@ -2908,8 +2908,8 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
               in
               let gauge_used, gauge_limit =
                 if nominal_f > 0.0 then
-                  ( Observed.value ~observed_at:Clock.Mono.zero decayed_f
-                  , Observed.value ~observed_at:Clock.Mono.zero
+                  ( Observed.known ~observed_at:Clock.Mono.zero decayed_f
+                  , Observed.known ~observed_at:Clock.Mono.zero
                       (Float.max nominal_f decayed_f) )
                 else (Observed.absent, Observed.absent)
               in

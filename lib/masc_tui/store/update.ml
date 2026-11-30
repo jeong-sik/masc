@@ -672,13 +672,15 @@ let step_raw ~now (m : Model.t) = function
                         | Some decoded -> decoded
                         | None -> Masc_tui_term.Png_decode.decode_rgba png_bytes
                       in
-                      Observed.value ~observed_at:now
-                        {
-                          Model.url;
-                          png_bytes;
-                          dims = resolved_dims;
-                          decoded_rgba;
-                        }
+                      Observed.settle
+                        (Observed.answer ~observed_at:now
+                           {
+                             Model.url;
+                             png_bytes;
+                             dims = resolved_dims;
+                             decoded_rgba;
+                           })
+                        st.fetched
                   | Error reason ->
                       Observed.failed ~reason ~retryable:true ~at:now
                 in

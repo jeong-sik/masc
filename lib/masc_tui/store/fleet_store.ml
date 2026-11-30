@@ -1005,7 +1005,7 @@ let active_turn_for ~keeper t =
 let apply_shell ~observed_at shell t =
   {
     t with
-    shell = Observed.value ~observed_at shell;
+    shell = Observed.settle (Observed.answer ~observed_at shell) t.shell;
     raw_shell_scorecard = Some shell.scorecard_24h;
   }
 
@@ -1211,7 +1211,13 @@ let apply_keepers ~observed_at ks t =
           | Some update -> apply_keeper_preview update keeper
           | None -> keeper) ks
   in
-  let next = { t with keepers = Observed.value ~observed_at ks_with_turns } in
+  let next =
+    {
+      t with
+      keepers =
+        Observed.settle (Observed.answer ~observed_at ks_with_turns) t.keepers;
+    }
+  in
   sync_selection_after_change ~prev_index ~reset_scroll:false
     ~clear_if_empty:true next
 
@@ -1320,7 +1326,7 @@ let apply_execution_enrichments ~observed_at (enrichments, candle_opt) t =
                  if Observed.is_value k.total_turns then k.total_turns
                  else
                    match e.total_turns with
-                   | Some tt -> Observed.value ~observed_at tt
+                   | Some tt -> Observed.known ~observed_at tt
                    | None -> k.total_turns
                in
                { k with total_turns }))
@@ -1406,7 +1412,7 @@ let apply_turns ~observed_at rows t =
   let keepers = Observed.map (overlay_turns_on_keepers rows) t.keepers in
   {
     t with
-    turns = Observed.value ~observed_at rows;
+    turns = Observed.settle (Observed.answer ~observed_at rows) t.turns;
     interrupting_turn_tokens;
     esc_attempted_turn_tokens;
     chat_control_tokens;
@@ -1418,13 +1424,15 @@ let apply_fleet_stream_event ~observed_at ev t =
   | Wire_fleet.Fleet_snapshot { reading; degraded; _ } ->
       {
         t with
-        fleet_reading = Observed.value ~observed_at reading;
+        fleet_reading =
+          Observed.settle (Observed.answer ~observed_at reading) t.fleet_reading;
         fleet_degradation = degraded;
       }
   | Wire_fleet.Fleet_changed { reading; _ } ->
       {
         t with
-        fleet_reading = Observed.value ~observed_at reading;
+        fleet_reading =
+          Observed.settle (Observed.answer ~observed_at reading) t.fleet_reading;
         fleet_degradation = None;
       }
   | Wire_fleet.Fleet_unavailable_snapshot { degradation; _ }
@@ -1490,7 +1498,13 @@ let has_persisted_op_match f (messages : Wire_fleet.chat_message list) op_ids =
 let apply_chat_history ~observed_at ~keeper (page : Wire_fleet.chat_history_page)
     t =
   let chat_histories =
-    String_map.add keeper (Observed.value ~observed_at page) t.chat_histories
+    let held =
+      Option.value ~default:Observed.unreported
+        (String_map.find_opt keeper t.chat_histories)
+    in
+    String_map.add keeper
+      (Observed.settle (Observed.answer ~observed_at page) held)
+      t.chat_histories
   in
   let chat_streams =
     match String_map.find_opt keeper t.chat_streams with

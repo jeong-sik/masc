@@ -20,7 +20,7 @@ let measured_context ratio : Wire_fleet.context_reading =
     }
 
 let t0 = Clock.Mono.of_ns 1_000_000_000L
-let obs v = Observed.value ~observed_at:t0 v
+let obs v = Observed.known ~observed_at:t0 v
 
 let mk_key ?(ctrl = false) ?(alt = false) ?(shift = false) key :
     Keymap.Input.key_event =
@@ -665,7 +665,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     |> Knowledge_store.apply_world_memory ~observed_at:t0 world_memory
     |> Knowledge_store.set_memory_diff ~keeper:None
          ~window:Knowledge_store.Window_24h
-         (Observed.value ~observed_at:t0 memory_diff)
+         (Observed.known ~observed_at:t0 memory_diff)
   in
   let usage_windows : Wire_runtime.provider_usage_windows =
     {
@@ -827,7 +827,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     Runtime_store.empty
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 runtime_resolved
     |> (fun (rt : Runtime_store.t) ->
-         { rt with tools_catalog = Observed.value ~observed_at:t0 tools })
+         { rt with tools_catalog = Observed.known ~observed_at:t0 tools })
     |> Runtime_store.apply_connectors ~observed_at:t0 connectors
   in
   let zero_metrics : Wire_infra.tool_metrics_24h =
@@ -2614,7 +2614,7 @@ let test_journeys_tab_multipane_dives_safety () =
       knowledge =
         base.knowledge
         |> Knowledge_store.set_wiki_page ~slug:long_wiki.slug
-             (Observed.value ~observed_at:t0 long_wiki)
+             (Observed.known ~observed_at:t0 long_wiki)
         |> Knowledge_store.set_tab Nav.Knowledge_wiki;
     }
   in
@@ -2652,7 +2652,7 @@ let test_journeys_tab_multipane_dives_safety () =
       m_kw_dn with
       knowledge =
         Knowledge_store.set_wiki_page ~slug:"runbook"
-          (Observed.value ~observed_at:t0
+          (Observed.known ~observed_at:t0
              (mk_wiki_detail ~slug:"runbook" ~title:"Operations Runbook"))
           m_kw_dn.knowledge;
     }
@@ -3414,7 +3414,7 @@ let test_journeys_tab_multipane_dives_safety () =
         base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_wiki
         |> Knowledge_store.set_wiki_page ~slug:stale_page.slug
-             (Observed.value ~observed_at:t0 stale_page);
+             (Observed.known ~observed_at:t0 stale_page);
     }
   in
   let _, cmds_wo = step m_wiki_mismatch (char_key "o") in
@@ -4271,7 +4271,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         |> Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
         |> Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
              ~window:Knowledge_store.Window_24h
-             (Observed.value ~observed_at:t0 big_diff);
+             (Observed.known ~observed_at:t0 big_diff);
     }
   in
   let m_kmem_end, _ = step m_kmem (mk_key Keymap.Input.End) in
@@ -4453,7 +4453,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       knowledge =
         base.knowledge
         |> Knowledge_store.set_wiki_page ~slug:long_wiki_toc.slug
-             (Observed.value ~observed_at:t0 long_wiki_toc)
+             (Observed.known ~observed_at:t0 long_wiki_toc)
         |> Knowledge_store.set_tab Nav.Knowledge_wiki;
     }
   in
@@ -5181,7 +5181,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         |> Knowledge_store.set_tab Nav.Knowledge_memory
         |> Knowledge_store.set_memory_diff ~keeper:None
              ~window:Knowledge_store.Window_24h
-             (Observed.value ~observed_at:t0 world_diff_40);
+             (Observed.known ~observed_at:t0 world_diff_40);
     }
   in
   assert_scroll_exact ~label:"Knowledge > Memory pane 1 (World_diff)"
@@ -5199,7 +5199,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
              ~to_rev:40
         |> Knowledge_store.set_memory_diff ~keeper:None
              ~window:(Knowledge_store.Window_revs { from_rev = 1; to_rev = 40 })
-             (Observed.value ~observed_at:t0 world_diff_40);
+             (Observed.known ~observed_at:t0 world_diff_40);
     }
   in
   assert_scroll_exact ~label:"Knowledge > Memory (Window_revs pinned + zoomed)"
@@ -5682,7 +5682,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         base.knowledge
         |> Knowledge_store.apply_thread ~observed_at:t0 (post1, long_comments)
         |> Knowledge_store.set_wiki_page ~slug:long_wiki_toc.slug
-             (Observed.value ~observed_at:t0 long_wiki_toc)
+             (Observed.known ~observed_at:t0 long_wiki_toc)
         |> Knowledge_store.apply_artifacts ~observed_at:t0 many_artifacts
         |> Knowledge_store.apply_artifact_detail ~observed_at:t0
              first_art_detail;
@@ -9879,7 +9879,7 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
     {
       m0 with
       nav = { m0.nav with workspace = Nav.Keepers; zoomed = true; overlay = None; inspector = None };
-      fleet = { m0.fleet with keepers = Observed.value ~observed_at:t0 []; selected_keeper = None };
+      fleet = { m0.fleet with keepers = Observed.known ~observed_at:t0 []; selected_keeper = None };
     }
   in
   Alcotest.(check bool) "can_zoom_current_view false on empty keepers" false

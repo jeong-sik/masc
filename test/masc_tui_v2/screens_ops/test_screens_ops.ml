@@ -107,8 +107,8 @@ let sample_keepers : Wire_fleet.keeper_summary list =
       runtime_id = "sonnet-med-cascade";
       model_id = Some "claude-sonnet-4-6";
       current_task_id = Some "task-3898";
-      context = Observed.value ~observed_at:now_mono (measured_context 0.48);
-      total_turns = Observed.value ~observed_at:now_mono 412;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.48);
+      total_turns = Observed.known ~observed_at:now_mono 412;
       last_turn_at_unix = Some (now_unix -. 45.0);
       active_turn = None;
     };
@@ -123,8 +123,8 @@ let sample_keepers : Wire_fleet.keeper_summary list =
       runtime_id = "gpt-6.2-sol";
       model_id = Some "gpt-6.2-sol";
       current_task_id = Some "task-3215";
-      context = Observed.value ~observed_at:now_mono (measured_context 0.44);
-      total_turns = Observed.value ~observed_at:now_mono 288;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.44);
+      total_turns = Observed.known ~observed_at:now_mono 288;
       last_turn_at_unix = Some (now_unix -. 240.0);
       active_turn =
         Some
@@ -148,8 +148,8 @@ let sample_keepers : Wire_fleet.keeper_summary list =
       runtime_id = "glm-5-3";
       model_id = Some "glm-5-3";
       current_task_id = Some "task-3900";
-      context = Observed.value ~observed_at:now_mono (measured_context 0.62);
-      total_turns = Observed.value ~observed_at:now_mono 520;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.62);
+      total_turns = Observed.known ~observed_at:now_mono 520;
       last_turn_at_unix = Some (now_unix -. 12.0);
       active_turn =
         Some
@@ -174,7 +174,7 @@ let sample_keepers : Wire_fleet.keeper_summary list =
       model_id = None;
       current_task_id = None;
       context = Observed.unreported;
-      total_turns = Observed.value ~observed_at:now_mono 44;
+      total_turns = Observed.known ~observed_at:now_mono 44;
       last_turn_at_unix = None;
       active_turn = None;
     };
@@ -197,7 +197,7 @@ let sample_goals : Wire_work.goal list =
       last_review_at = Some "2026-11-21T18:00:00Z";
       created_at = Some "2026-11-18T00:00:00Z";
       updated_at = Some "2026-11-21T19:00:00Z";
-      linked_task_count = Observed.value ~observed_at:now_mono 2;
+      linked_task_count = Observed.known ~observed_at:now_mono 2;
     };
     {
       id = "goal-runtime";
@@ -213,7 +213,7 @@ let sample_goals : Wire_work.goal list =
       last_review_at = Some "2026-11-21T17:00:00Z";
       created_at = Some "2026-11-15T00:00:00Z";
       updated_at = Some "2026-11-21T17:30:00Z";
-      linked_task_count = Observed.value ~observed_at:now_mono 0;
+      linked_task_count = Observed.known ~observed_at:now_mono 0;
     };
     {
       id = "goal-tui-r6";
@@ -229,7 +229,7 @@ let sample_goals : Wire_work.goal list =
       last_review_at = None;
       created_at = None;
       updated_at = None;
-      linked_task_count = Observed.value ~observed_at:now_mono 0;
+      linked_task_count = Observed.known ~observed_at:now_mono 0;
     };
   ]
 
@@ -474,9 +474,9 @@ let sample_metrics_24h : Wire_infra.tool_metrics_24h =
     calls = 148;
     failures = 5;
     failure_unclassified = 0;
-    p50_ms = Observed.value ~observed_at:now_mono 18.4;
-    p95_ms = Observed.value ~observed_at:now_mono 94.2;
-    max_ms = Observed.value ~observed_at:now_mono 410.0;
+    p50_ms = Observed.known ~observed_at:now_mono 18.4;
+    p95_ms = Observed.known ~observed_at:now_mono 94.2;
+    max_ms = Observed.known ~observed_at:now_mono 410.0;
     failure_classes =
       {
         dependency_unavailable = 2;
@@ -497,7 +497,7 @@ let sample_sandboxes : Wire_infra.sandboxes_snapshot =
     ssh_pools_count = 2;
     ssh_keepers_count = 13;
     ssh_unbound_keepers_count = 0;
-    ssh_active_sessions = Observed.value ~observed_at:now_mono 6;
+    ssh_active_sessions = Observed.known ~observed_at:now_mono 6;
     ssh_max_sessions = 24;
     docker_keepers_count = 0;
     microvm_guests =
@@ -510,8 +510,8 @@ let sample_sandboxes : Wire_infra.sandboxes_snapshot =
           agent_socket = Wire_infra.Socket_present { path_basename = Some "agent.sock" };
           shim_parity = Wire_infra.Shim_matched "v0.77.1";
           network_mode = Wire_infra.Net_policy;
-          cpus = Observed.value ~observed_at:now_mono 4;
-          memory_mib = Observed.value ~observed_at:now_mono 4096;
+          cpus = Observed.known ~observed_at:now_mono 4;
+          memory_mib = Observed.known ~observed_at:now_mono 4096;
           volume = Wire_infra.Volume_declared "ext4-leader-ok";
           metrics_24h = sample_metrics_24h;
         };
@@ -526,7 +526,7 @@ let sample_sandboxes : Wire_infra.sandboxes_snapshot =
           remote_root = "/srv/wkbl";
           private_home = true;
           max_sessions = 8;
-          active_sessions = Observed.value ~observed_at:now_mono 3;
+          active_sessions = Observed.known ~observed_at:now_mono 3;
           reachability =
             Wire_infra.Ssh_reachable { rtt_ms = 22.0; measured_at_unix = now_unix };
           accounts = [];
@@ -864,25 +864,25 @@ let make_populated_model ~cols ~rows ~lang =
             tasks = 4;
             tasks_done_24h = 34;
             keepers = 4;
-            persisted_keepers = Observed.value ~observed_at:now_mono 4;
-            configured_keepers = Observed.value ~observed_at:now_mono 4;
+            persisted_keepers = Observed.known ~observed_at:now_mono 4;
+            configured_keepers = Observed.known ~observed_at:now_mono 4;
             total_runtimes = 177;
           };
         scorecard_24h =
           {
-            tasks_done_24h = Observed.value ~observed_at:now_mono 34;
-            tasks_done_total = Observed.value ~observed_at:now_mono 707;
-            tasks_in_progress = Observed.value ~observed_at:now_mono 12;
-            tasks_claimed = Observed.value ~observed_at:now_mono 4;
-            tasks_awaiting_verification = Observed.value ~observed_at:now_mono 2;
-            tasks_todo = Observed.value ~observed_at:now_mono 18;
-            tasks_cancelled = Observed.value ~observed_at:now_mono 1;
-            goals_completed_24h = Observed.value ~observed_at:now_mono 3;
-            verifications_passed_24h = Observed.value ~observed_at:now_mono 31;
-            verifications_rejected_24h = Observed.value ~observed_at:now_mono 3;
-            board_posts_24h = Observed.value ~observed_at:now_mono 19;
-            turns_24h = Observed.value ~observed_at:now_mono 412;
-            cost_24h_usd = Observed.value ~observed_at:now_mono 108.78;
+            tasks_done_24h = Observed.known ~observed_at:now_mono 34;
+            tasks_done_total = Observed.known ~observed_at:now_mono 707;
+            tasks_in_progress = Observed.known ~observed_at:now_mono 12;
+            tasks_claimed = Observed.known ~observed_at:now_mono 4;
+            tasks_awaiting_verification = Observed.known ~observed_at:now_mono 2;
+            tasks_todo = Observed.known ~observed_at:now_mono 18;
+            tasks_cancelled = Observed.known ~observed_at:now_mono 1;
+            goals_completed_24h = Observed.known ~observed_at:now_mono 3;
+            verifications_passed_24h = Observed.known ~observed_at:now_mono 31;
+            verifications_rejected_24h = Observed.known ~observed_at:now_mono 3;
+            board_posts_24h = Observed.known ~observed_at:now_mono 19;
+            turns_24h = Observed.known ~observed_at:now_mono 412;
+            cost_24h_usd = Observed.known ~observed_at:now_mono 108.78;
           };
         groups = [];
         auth = None;
@@ -934,7 +934,7 @@ let make_populated_model ~cols ~rows ~lang =
     m0.knowledge
     |> Knowledge_store.set_memory_diff ~keeper:(Some "e-masc-the-leader")
          ~window:Knowledge_store.Window_24h
-         (Observed.value ~observed_at:now_mono sample_memory_diff)
+         (Observed.known ~observed_at:now_mono sample_memory_diff)
     |> Knowledge_store.apply_board ~observed_at:now_mono
          {
            posts =
@@ -951,7 +951,7 @@ let make_populated_model ~cols ~rows ~lang =
                  updated_at_unix = None;
                  score = 5;
                  comment_count = 3;
-                 author_karma = Observed.value ~observed_at:now_mono 42;
+                 author_karma = Observed.known ~observed_at:now_mono 42;
                  succession_chain_root_id = None;
                  chain_depth = None;
                  is_signal = true;
@@ -1865,7 +1865,7 @@ let test_v25_work_pipeline_adaptive_height_and_linked_card () =
       last_review_at = Some "2026-11-22T01:00:00Z";
       created_at = None;
       updated_at = Some "2026-11-22T01:00:00Z";
-      linked_task_count = Observed.value ~observed_at:now_mono 4;
+      linked_task_count = Observed.known ~observed_at:now_mono 4;
     }
   in
   let four_todo =
@@ -1989,8 +1989,8 @@ let test_v25_candle_peer_cards_zero_nested_boxes_and_violet_ai () =
   let sc_unrep_pr : Wire_fleet.daily_scorecard =
     {
       (Model.effective_scorecard m_ko0) with
-      board_posts_24h = Observed.value ~observed_at:now_mono 14;
-      goals_completed_24h = Observed.value ~observed_at:now_mono 2;
+      board_posts_24h = Observed.known ~observed_at:now_mono 14;
+      goals_completed_24h = Observed.known ~observed_at:now_mono 2;
     }
   in
   let fleet_unrep_pr =
@@ -2063,8 +2063,8 @@ let test_v25_keepers_5_company_fleet_tree_and_preview_inspector () =
       runtime_id = "claude_code_a1b2c3d4.claude-sonnet-4-6";
       model_id = Some "claude-sonnet-4-6";
       current_task_id = Some "task-501";
-      context = Observed.value ~observed_at:now_mono (measured_context 0.42);
-      total_turns = Observed.value ~observed_at:now_mono 120;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.42);
+      total_turns = Observed.known ~observed_at:now_mono 120;
       last_turn_at_unix = Some (now_unix -. 60.0);
       active_turn = None;
     }
@@ -2108,8 +2108,8 @@ let test_v25_keepers_5_company_fleet_tree_and_preview_inspector () =
             {
               keeper_name = "e-masc-the-leader";
               sample_count = 12;
-              total_tokens = Observed.value ~observed_at:now_mono 350_000;
-              total_cost_usd = Observed.value ~observed_at:now_mono 6.75;
+              total_tokens = Observed.known ~observed_at:now_mono 350_000;
+              total_cost_usd = Observed.known ~observed_at:now_mono 6.75;
               tokens_reported_samples = 12;
               tokens_missing_samples = 0;
               cost_reported_samples = 12;
@@ -2536,8 +2536,8 @@ let test_p2_standard_viewport_keepers_split_and_kpi_visibility () =
                 {
                   keeper_name = "e-masc-the-leader";
                   sample_count = 12;
-                  total_tokens = Observed.value ~observed_at:now_mono 350_000;
-                  total_cost_usd = Observed.value ~observed_at:now_mono 6.75;
+                  total_tokens = Observed.known ~observed_at:now_mono 350_000;
+                  total_cost_usd = Observed.known ~observed_at:now_mono 6.75;
                   tokens_reported_samples = 12;
                   tokens_missing_samples = 0;
                   cost_reported_samples = 12;
@@ -2551,8 +2551,8 @@ let test_p2_standard_viewport_keepers_split_and_kpi_visibility () =
       let k_leader =
         {
           (List.hd sample_keepers) with
-          context = Observed.value ~observed_at:now_mono (measured_context 0.42);
-          total_turns = Observed.value ~observed_at:now_mono 120;
+          context = Observed.known ~observed_at:now_mono (measured_context 0.42);
+          total_turns = Observed.known ~observed_at:now_mono 120;
         }
       in
       let fleet =
@@ -2685,7 +2685,7 @@ let test_p0_keeper_dive_honest_24h_vs_lifetime_turns () =
   let k_high_lifetime =
     {
       (List.hd sample_keepers) with
-      total_turns = Observed.value ~observed_at:now_mono 20_400;
+      total_turns = Observed.known ~observed_at:now_mono 20_400;
     }
   in
   let slot_now =
@@ -2829,8 +2829,8 @@ let test_nav_keepers_display_order_monotonic_screen_rows () =
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
-      context = Observed.value ~observed_at:now_mono (measured_context 0.25);
-      total_turns = Observed.value ~observed_at:now_mono 10;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.25);
+      total_turns = Observed.known ~observed_at:now_mono 10;
       last_turn_at_unix = Some now_unix;
       active_turn = None;
     }
@@ -2908,8 +2908,8 @@ let test_p1_chat_transcript_render_parity () =
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
-      context = Observed.value ~observed_at:now_mono (measured_context 0.25);
-      total_turns = Observed.value ~observed_at:now_mono 10;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.25);
+      total_turns = Observed.known ~observed_at:now_mono 10;
       last_turn_at_unix = Some now_unix;
       active_turn = None;
     }
@@ -3112,8 +3112,8 @@ let test_chat_peer_rows_name_their_author () =
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
-      context = Observed.value ~observed_at:now_mono (measured_context 0.25);
-      total_turns = Observed.value ~observed_at:now_mono 10;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.25);
+      total_turns = Observed.known ~observed_at:now_mono 10;
       last_turn_at_unix = Some now_unix;
       active_turn = None;
     }
@@ -3262,8 +3262,8 @@ let test_agui_chat_chronological_projection_and_phase_parity () =
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
-      context = Observed.value ~observed_at:now_mono (measured_context 0.25);
-      total_turns = Observed.value ~observed_at:now_mono 3;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.25);
+      total_turns = Observed.known ~observed_at:now_mono 3;
       last_turn_at_unix = Some now_unix;
       active_turn = None;
     }
@@ -4356,7 +4356,7 @@ let test_layer2_ops_due_delta_cadence_outcomes_and_diagnostics () =
           m0.work with
           active_tab = Nav.Work_inbox;
           recent_decisions_24h = [];
-          gate_snapshot = Observed.value ~observed_at:now_mono gate_snap;
+          gate_snapshot = Observed.known ~observed_at:now_mono gate_snap;
         };
     }
   in

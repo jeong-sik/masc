@@ -248,7 +248,7 @@ let apply_sandboxes ~observed_at sandboxes t =
   let base =
     {
       t with
-      sandboxes = Observed.value ~observed_at sandboxes;
+      sandboxes = Observed.settle (Observed.answer ~observed_at sandboxes) t.sandboxes;
       sandboxes_fallback_404 = false;
     }
   in
@@ -359,7 +359,7 @@ let apply_sandboxes_fallback ~observed_at ~wall_unix
     | Some (calls, failures, p95_opt) ->
         let p95_ms =
           match p95_opt with
-          | Some v -> Observed.value ~observed_at v
+          | Some v -> Observed.known ~observed_at v
           | None -> Observed.unreported
         in
         {
@@ -417,7 +417,7 @@ let apply_sandboxes_fallback ~observed_at ~wall_unix
   in
   {
     t with
-    sandboxes = Observed.value ~observed_at snapshot;
+    sandboxes = Observed.settle (Observed.answer ~observed_at snapshot) t.sandboxes;
     sandboxes_fallback_404 = true;
   }
 
@@ -512,7 +512,11 @@ let keeper_sandbox_needed ~force ~keeper t =
   | Observed.Failed { retryable = true; _ } -> true
 
 let apply_repositories ~observed_at repositories t =
-  { t with repositories = Observed.value ~observed_at repositories }
+  {
+    t with
+    repositories =
+      Observed.settle (Observed.answer ~observed_at repositories) t.repositories;
+  }
 
 let max_seq_of entries =
   List.fold_left
@@ -973,7 +977,14 @@ let apply_repo_activity ~repo_id ~observed_at activity t =
       {
         t with
         repo_activity =
-          Some { repo_id; activity = Observed.value ~observed_at activity };
+          Some
+            {
+              repo_id;
+              activity =
+                Observed.settle
+                  (Observed.answer ~observed_at activity)
+                  (activity_for ~repo_id t);
+            };
       }
   else t
 
@@ -1593,7 +1604,11 @@ let move_acting_selection ~count ~delta t =
   }
 
 let apply_runtime_trace ~observed_at ~keeper snap t =
-  { t with runtime_trace = Observed.value ~observed_at (keeper, snap) }
+  {
+    t with
+    runtime_trace =
+      Observed.settle (Observed.answer ~observed_at (keeper, snap)) t.runtime_trace;
+  }
 
 let runtime_trace_for ~keeper t =
   match Observed.to_option t.runtime_trace with
@@ -1690,7 +1705,13 @@ let apply_workspace_files ~observed_at ~scope catalog t =
     {
       t with
       code =
-        { t.code with files_catalog = Observed.value ~observed_at (scope, catalog) };
+        {
+          t.code with
+          files_catalog =
+            Observed.settle
+              (Observed.answer ~observed_at (scope, catalog))
+              t.code.files_catalog;
+        };
     }
 
 let apply_workspace_search ~observed_at ~scope result t =
@@ -1701,7 +1722,10 @@ let apply_workspace_search ~observed_at ~scope result t =
       code =
         {
           t.code with
-          search_result = Observed.value ~observed_at (scope, result);
+          search_result =
+            Observed.settle
+              (Observed.answer ~observed_at (scope, result))
+              t.code.search_result;
           search_selected_index = 0;
           right_mode = Code_search_results;
           git_scroll_offset = 0;
@@ -1760,7 +1784,10 @@ let apply_workspace_file ~observed_at ~scope ~path content t =
         {
           t.code with
           active_file_path = Some path;
-          open_file = Observed.value ~observed_at (scope, path, content);
+          open_file =
+            Observed.settle
+              (Observed.answer ~observed_at (scope, path, content))
+              t.code.open_file;
           file_scroll_offset;
           pending_jump_line = None;
         };
@@ -1826,7 +1853,9 @@ let update_file_peek ~keeper ~path f t =
   | Some _ | None -> t
 
 let apply_file_peek ~observed_at ~keeper ~path content t =
-  update_file_peek ~keeper ~path (fun _ -> Observed.value ~observed_at content) t
+  update_file_peek ~keeper ~path
+    (fun held -> Observed.settle (Observed.answer ~observed_at content) held)
+    t
 
 let fail_file_peek ~keeper ~path ~failure t = update_file_peek ~keeper ~path failure t
 
@@ -1851,7 +1880,14 @@ let apply_git_status ~observed_at ~scope snap t =
     keep_a_review_selection
       {
         t with
-        code = { t.code with git_status = Observed.value ~observed_at (scope, snap) };
+        code =
+          {
+            t.code with
+            git_status =
+              Observed.settle
+                (Observed.answer ~observed_at (scope, snap))
+                t.code.git_status;
+          };
       }
 
 let apply_git_branches ~observed_at ~scope branches t =
@@ -1860,7 +1896,13 @@ let apply_git_branches ~observed_at ~scope branches t =
     {
       t with
       code =
-        { t.code with git_branches = Observed.value ~observed_at (scope, branches) };
+        {
+          t.code with
+          git_branches =
+            Observed.settle
+              (Observed.answer ~observed_at (scope, branches))
+              t.code.git_branches;
+        };
     }
 
 let apply_git_worktrees ~observed_at ~scope wts t =
@@ -1869,7 +1911,13 @@ let apply_git_worktrees ~observed_at ~scope wts t =
     {
       t with
       code =
-        { t.code with git_worktrees = Observed.value ~observed_at (scope, wts) };
+        {
+          t.code with
+          git_worktrees =
+            Observed.settle
+              (Observed.answer ~observed_at (scope, wts))
+              t.code.git_worktrees;
+        };
     }
 
 let apply_git_blame ~observed_at ~scope ~path entries t =
@@ -1883,7 +1931,10 @@ let apply_git_blame ~observed_at ~scope ~path entries t =
       code =
         {
           t.code with
-          git_blame = Observed.value ~observed_at (scope, path, entries);
+          git_blame =
+            Observed.settle
+              (Observed.answer ~observed_at (scope, path, entries))
+              t.code.git_blame;
         };
     }
 
@@ -1896,7 +1947,13 @@ let apply_git_log ~observed_at ~scope ~path commits t =
     {
       t with
       code =
-        { t.code with git_log = Observed.value ~observed_at (scope, path, commits) };
+        {
+          t.code with
+          git_log =
+            Observed.settle
+              (Observed.answer ~observed_at (scope, path, commits))
+              t.code.git_log;
+        };
     }
 
 let git_diff_target_matches ~scope ~path t =
@@ -1909,14 +1966,24 @@ let apply_git_diff ~observed_at ~scope ~path diff t =
     {
       t with
       code =
-        { t.code with git_diff = Observed.value ~observed_at (scope, path, diff) };
+        {
+          t.code with
+          git_diff =
+            Observed.settle
+              (Observed.answer ~observed_at (scope, path, diff))
+              t.code.git_diff;
+        };
     }
 
 let find_log_by_seq seq t =
   List.find_opt (fun (e : Wire_infra.system_log_entry) -> Int.equal e.seq seq) t.logs
 
 let apply_repository_pulls ~observed_at snap t =
-  { t with repository_pulls = Observed.value ~observed_at snap }
+  {
+    t with
+    repository_pulls =
+      Observed.settle (Observed.answer ~observed_at snap) t.repository_pulls;
+  }
 
 let pulls_entry_for ~repo_id t =
   match Observed.to_option t.repository_pulls with
@@ -1931,7 +1998,11 @@ let apply_repository_detail ~repo_id ~observed_at obs t =
   {
     t with
     repository_details =
-      String_map.add repo_id (Observed.value ~observed_at obs)
+      String_map.add repo_id
+        (Observed.settle
+           (Observed.answer ~observed_at obs)
+           (Option.value ~default:Observed.unreported
+              (String_map.find_opt repo_id t.repository_details)))
         t.repository_details;
   }
 

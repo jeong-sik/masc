@@ -5556,7 +5556,7 @@ let test_wave2_live_wire_codecs () =
   Alcotest.(check (option (float 0.01))) "failure_rate_pct excludes 2 deferred calls (2/8 = 25%)"
     (Some 25.0) (Observed.to_option e_shared.failure_rate_pct);
   Alcotest.(check bool) "untracked tool stays Observed.unreported" true
-    (e_untracked.calls_count = Observed.Unreported);
+    (e_untracked.calls_count = Observed.unreported);
   let dom_read, fam_read = Wire_runtime.classify_tool_domain_family "masc_read" in
   Alcotest.(check string) "masc_read domain is run" "run"
     (Wire_runtime.tool_domain_to_string dom_read);

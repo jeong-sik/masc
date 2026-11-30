@@ -127,7 +127,7 @@ let observed_of_json ~observed_at decode json key =
   | Some `Null -> Ok Observed.absent
   | Some raw ->
       let* value = decode raw in
-      Ok (Observed.value ~observed_at value)
+      Ok (Observed.known ~observed_at value)
 
 let observed_float ~observed_at json key =
   observed_of_json ~observed_at

@@ -1127,7 +1127,7 @@ let enrich_planning_with_tasks ~observed_at (snap : planning_snapshot) tasks =
               let n =
                 match Hashtbl.find_opt counts g.id with Some c -> c | None -> 0
               in
-              { g with linked_task_count = Observed.value ~observed_at n }
+              { g with linked_task_count = Observed.known ~observed_at n }
           | Observed.Value _ | Observed.Loading _ | Observed.Failed _ -> g)
         snap.goals
     in

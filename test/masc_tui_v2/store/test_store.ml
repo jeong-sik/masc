@@ -37,7 +37,7 @@ let sample_keeper ?(health = Wire_fleet.Keeper_healthy) name :
     model_id = Some "claude-opus";
     current_task_id = None;
     context =
-      Observed.value ~observed_at:t0
+      Observed.known ~observed_at:t0
         (Wire_fleet.Context_measured
            {
              ratio = Some 0.25;
@@ -46,7 +46,7 @@ let sample_keeper ?(health = Wire_fleet.Keeper_healthy) name :
              absolute_turn = Some 12;
              measured_at_unix = None;
            });
-    total_turns = Observed.value ~observed_at:t0 12;
+    total_turns = Observed.known ~observed_at:t0 12;
     last_turn_at_unix = Some 1_700_000_000.0;
     active_turn = None;
   }
@@ -133,7 +133,7 @@ let sample_goal ?(id = "g-1") ?(phase = Wire_work.Awaiting_confirmation) () :
     last_review_at = None;
     created_at = None;
     updated_at = None;
-    linked_task_count = Observed.value ~observed_at:t0 2;
+    linked_task_count = Observed.known ~observed_at:t0 2;
   }
 
 let has_get_health cmds =
@@ -1050,7 +1050,7 @@ let test_workspace_mismatch_recovery () =
             Fleet_store.String_map.singleton "alpha" Wire_fleet.Profile_docker };
       infra =
         Infra_store.set_keeper_sandbox ~keeper:"alpha"
-          (Observed.value ~observed_at:t0 prior) infra }
+          (Observed.known ~observed_at:t0 prior) infra }
   in
   let e1 = m0.epoch in
   let mismatch =
@@ -2507,7 +2507,7 @@ let test_round2_store_regressions () =
       knowledge =
         Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
           ~window:Knowledge_store.Window_24h
-          (Observed.value ~observed_at:t1 alpha_mem_diff)
+          (Observed.known ~observed_at:t1 alpha_mem_diff)
           m_k.knowledge;
     }
   in
@@ -2551,7 +2551,7 @@ let test_round2_store_regressions () =
       fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox m_k.fleet;
       infra =
         Infra_store.set_keeper_sandbox ~keeper:"alpha"
-          (Observed.value ~observed_at:t1 alpha_sandbox)
+          (Observed.known ~observed_at:t1 alpha_sandbox)
           m_k.infra;
     }
   in
@@ -2901,8 +2901,8 @@ let test_v25_data_pipeline_and_settings_2pane () =
             cache_read_tokens = Some 47250;
           };
         ];
-      fleet_cache_hit_pct = Observed.value ~observed_at:t1 94.5;
-      fleet_cost_usd = Observed.value ~observed_at:t1 2.40;
+      fleet_cache_hit_pct = Observed.known ~observed_at:t1 94.5;
+      fleet_cost_usd = Observed.known ~observed_at:t1 2.40;
       fleet_input_tokens = 50000;
       fleet_output_tokens = 4000;
       fleet_cache_read_tokens = 47250;
@@ -3181,8 +3181,8 @@ let test_v25_data_pipeline_and_settings_2pane () =
           {
             keeper_name = "alpha-builder";
             sample_count = 5;
-            total_tokens = Observed.value ~observed_at:t0 10000;
-            total_cost_usd = Observed.value ~observed_at:t0 0.75;
+            total_tokens = Observed.known ~observed_at:t0 10000;
+            total_cost_usd = Observed.known ~observed_at:t0 0.75;
             tokens_reported_samples = 5;
             tokens_missing_samples = 0;
             cost_reported_samples = 5;
@@ -3598,7 +3598,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       last_review_at = None;
       created_at = None;
       updated_at = None;
-      linked_task_count = Observed.value ~observed_at:t0 1;
+      linked_task_count = Observed.known ~observed_at:t0 1;
     }
   in
   let goal_exec = { goal_confirm with id = "goal-101"; phase = Wire_work.Executing } in
@@ -4281,7 +4281,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         |> Knowledge_store.set_tab Nav.Knowledge_wiki
         |> Knowledge_store.apply_wiki_index ~observed_at:t0 idx
         |> Knowledge_store.set_wiki_page ~slug:wiki_page.slug
-             (Observed.value ~observed_at:t0 wiki_page);
+             (Observed.known ~observed_at:t0 wiki_page);
     }
   in
   let m_wedit, _ = step m_wiki (char_key "e") in
@@ -5197,10 +5197,10 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       keeper;
       turns = 10;
       input_tokens = 10000;
-      cache_read_tokens = Observed.value ~observed_at:t0 8000;
-      cache_creation_tokens = Observed.value ~observed_at:t0 0;
+      cache_read_tokens = Observed.known ~observed_at:t0 8000;
+      cache_creation_tokens = Observed.known ~observed_at:t0 0;
       output_tokens = 500;
-      cache_hit_pct = Observed.value ~observed_at:t0 80.0;
+      cache_hit_pct = Observed.known ~observed_at:t0 80.0;
       cost_usd;
       calls;
       failed = 0;
@@ -5235,7 +5235,7 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
           output_tokens_per_turn = 50.0;
           input_tokens_per_turn = 1000.0;
           cost_usd_per_turn = 0.52;
-          fleet_cache_hit_pct = Observed.value ~observed_at:t0 80.0;
+          fleet_cache_hit_pct = Observed.known ~observed_at:t0 80.0;
         };
       velocity = [];
     }
@@ -5303,7 +5303,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
       updated_at_unix = None;
       score = 1;
       comment_count = 0;
-      author_karma = Observed.value ~observed_at:t0 10;
+      author_karma = Observed.known ~observed_at:t0 10;
       succession_chain_root_id = chain;
       chain_depth = None;
       is_signal = true;
@@ -5903,7 +5903,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
         |> Knowledge_store.apply_world_memory ~observed_at:t0 world_mem
         |> Knowledge_store.set_memory_diff ~keeper:None
              ~window:Knowledge_store.Window_24h
-             (Observed.value ~observed_at:t0 diff1);
+             (Observed.known ~observed_at:t0 diff1);
     }
   in
   let m_km_end, _ =
@@ -6906,10 +6906,10 @@ let test_p2_grouped_top_header_row0_restoration () =
       keeper = Printf.sprintf "k-%02d" i;
       turns = 10;
       input_tokens = 1000;
-      cache_read_tokens = Observed.value ~observed_at:t0 500;
-      cache_creation_tokens = Observed.value ~observed_at:t0 0;
+      cache_read_tokens = Observed.known ~observed_at:t0 500;
+      cache_creation_tokens = Observed.known ~observed_at:t0 0;
       output_tokens = 100;
-      cache_hit_pct = Observed.value ~observed_at:t0 50.0;
+      cache_hit_pct = Observed.known ~observed_at:t0 50.0;
       cost_usd = float_of_int (20 - i);
       calls = 10;
       failed = 0;
@@ -6932,7 +6932,7 @@ let test_p2_grouped_top_header_row0_restoration () =
           output_tokens_per_turn = 100.0;
           input_tokens_per_turn = 1000.0;
           cost_usd_per_turn = 1.0;
-          fleet_cache_hit_pct = Observed.value ~observed_at:t0 50.0;
+          fleet_cache_hit_pct = Observed.known ~observed_at:t0 50.0;
         };
       velocity = [];
     }
@@ -8748,7 +8748,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       knowledge =
         Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
           ~window:Knowledge_store.Window_24h
-          (Observed.value ~observed_at:t0 keeper_diff)
+          (Observed.known ~observed_at:t0 keeper_diff)
           m_loaded.knowledge;
     }
   in
@@ -8868,7 +8868,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
              ~from_rev:1 ~to_rev:5
         |> Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
              ~window:dive_window
-             (Observed.value ~observed_at:t0 keeper_diff);
+             (Observed.known ~observed_at:t0 keeper_diff);
     }
   in
   let m_dd_enter, _ =
@@ -8961,7 +8961,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       knowledge =
         Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
           ~window:dive_window
-          (Observed.value ~observed_at:t0 keeper_diff_two)
+          (Observed.known ~observed_at:t0 keeper_diff_two)
           m_diff_pin.knowledge;
     }
   in
@@ -9220,7 +9220,7 @@ let test_answers_land_on_their_own_target () =
        })
   in
   Alcotest.(check bool) "the named missing receipt settles as an empty observation"
-    true (Infra_store.keeper_sandbox_for ~keeper:"alpha" absent.infra = Observed.Absent);
+    true (Infra_store.keeper_sandbox_for ~keeper:"alpha" absent.infra = Observed.absent);
   let fault = reply m1 (sandbox_error "alpha" 404) in
   Alcotest.(check (option bool)) "generic 404 stays a read failure" (Some false)
     (retryable_failure (Infra_store.keeper_sandbox_for ~keeper:"alpha" fault.infra));
@@ -9373,7 +9373,7 @@ let test_sandbox_probe_reopens_named_absence () =
   Alcotest.(check (list string)) "another keeper leaves the stopped read alone" []
     (named_requests unrelated_cmds);
   Alcotest.(check bool) "another keeper leaves alpha's absence intact" true
-    (Infra_store.keeper_sandbox_for ~keeper:"alpha" unchanged.infra = Observed.Absent);
+    (Infra_store.keeper_sandbox_for ~keeper:"alpha" unchanged.infra = Observed.absent);
   let probe = Wire_observer.Dataset_changed Wire_observer.Dataset_infra_sandboxes in
   let pending, first = observe t1 unchanged probe in
   Alcotest.(check (list string)) "sandbox probe rereads the visible keeper" [ "alpha" ]
@@ -9388,7 +9388,7 @@ let test_sandbox_probe_reopens_named_absence () =
   Alcotest.(check (list string)) "current absence sends no more requests" []
     (named_requests quiet);
   Alcotest.(check bool) "current absence settles again" true
-    (Infra_store.keeper_sandbox_for ~keeper:"alpha" settled.infra = Observed.Absent);
+    (Infra_store.keeper_sandbox_for ~keeper:"alpha" settled.infra = Observed.absent);
   let pending, _ = observe t1 settled probe in
   let event =
     Msg.Sse_observer_handshake
@@ -9827,7 +9827,7 @@ let test_wiki_index_reply_requests_selected_page () =
       on_wiki_tab with
       knowledge =
         Knowledge_store.set_wiki_page ~slug:detail.slug
-          (Observed.value ~observed_at:t0 detail)
+          (Observed.known ~observed_at:t0 detail)
           on_wiki_tab.knowledge;
     }
   in
@@ -14763,7 +14763,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
                lint = empty_lint;
              }
         |> Knowledge_store.set_wiki_page ~slug:"arch"
-             (Observed.value ~observed_at:t0 multi_wiki);
+             (Observed.known ~observed_at:t0 multi_wiki);
     }
   in
   let m_wiki_e, _ = step m_wiki_multi (char_key "e") in
@@ -15986,7 +15986,7 @@ let test_ux_sweep_12_fixes () =
       criterion_revision = Some "rev-1";
       last_review_note = None;
       last_review_at = None;
-      linked_task_count = Observed.value ~observed_at:t0 0;
+      linked_task_count = Observed.known ~observed_at:t0 0;
     }
   in
   let m_pulse =
@@ -16103,7 +16103,7 @@ let test_ux_sweep_12_fixes () =
       model_id = Some "glm";
       current_task_id = None;
       context = Observed.unreported;
-      total_turns = Observed.value ~observed_at:t0 5;
+      total_turns = Observed.known ~observed_at:t0 5;
       last_turn_at_unix = None;
       active_turn = None;
     }
@@ -16879,14 +16879,14 @@ let test_ux_sweep_12_fixes () =
       {
         k0 with
         board =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             {
               Wire_knowledge.posts = [ post1; post2 ];
               count = 2;
               sort_by = "recent";
               signal_only = true;
             };
-        active_thread = Observed.value ~observed_at:t0 (post1, many_comments);
+        active_thread = Observed.known ~observed_at:t0 (post1, many_comments);
       }
     in
     {
@@ -17181,14 +17181,14 @@ let test_ux_sweep_12_fixes () =
       {
         k0 with
         board =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             {
               Wire_knowledge.posts = [ long_post_a; short_post_b ];
               count = 2;
               sort_by = "recent";
               signal_only = true;
             };
-        active_thread = Observed.value ~observed_at:t0 (long_post_a, many_comments);
+        active_thread = Observed.known ~observed_at:t0 (long_post_a, many_comments);
         active_thread_target = Some "post-a";
         thread_selected_comment = Some "c-0";
       }
@@ -17289,7 +17289,7 @@ let test_ux_sweep_12_fixes () =
       knowledge =
         {
           m_jump_b.knowledge with
-          active_thread = Observed.value ~observed_at:t0 (long_post_a, many_comments);
+          active_thread = Observed.known ~observed_at:t0 (long_post_a, many_comments);
           active_thread_target = Some "post-a";
           thread_selected_comment = Some "c-0";
         };
@@ -18232,7 +18232,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       fleet =
         {
           m0.fleet with
-          turns = Observed.value ~observed_at:t1 [];
+          turns = Observed.known ~observed_at:t1 [];
           chat_streams =
             Fleet_store.String_map.add keeper tool_done_active
               m0.fleet.chat_streams;
@@ -19968,7 +19968,7 @@ let test_work_and_board_crud_requests_and_guards () =
       updated_at_unix = None;
       score = 3;
       comment_count = 0;
-      author_karma = Observed.value ~observed_at:t0 10;
+      author_karma = Observed.known ~observed_at:t0 10;
       succession_chain_root_id = None;
       chain_depth = None;
       is_signal = true;
@@ -22238,7 +22238,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       |> Knowledge_store.set_tab Nav.Knowledge_memory
       |> Knowledge_store.set_memory_diff ~keeper:None
            ~window:Knowledge_store.Window_24h
-           (Observed.value ~observed_at:t0 mdiff)
+           (Observed.known ~observed_at:t0 mdiff)
     in
     { base with nav = { base.nav with workspace = Nav.Knowledge; pane_index = 1 }; knowledge = k0 }
   in
@@ -22280,7 +22280,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   in
   let m_wp_a, cmds = step_k m_wp_empty (char_key "a") in
   Alcotest.(check bool) "an unread queue cannot emit a verification verdict" true
-    (m_wp_a.work.verifications = Observed.Unreported
+    (m_wp_a.work.verifications = Observed.unreported
      && not (List.exists (function
           | Cmd.Http_post { req = Cmd.Post_verification_verdict _; _ } -> true
           | _ -> false) (Cmd.flatten cmds)));
@@ -24809,7 +24809,7 @@ let test_uncached_knowledge_jumps () =
       updated_at_unix = None;
       score = 1;
       comment_count = 0;
-      author_karma = Observed.value ~observed_at:t0 10;
+      author_karma = Observed.known ~observed_at:t0 10;
       succession_chain_root_id = None;
       chain_depth = None;
       is_signal = true;
@@ -24830,7 +24830,7 @@ let test_uncached_knowledge_jumps () =
     }
   in
   let feed =
-    Observed.value ~observed_at:t0
+    Observed.known ~observed_at:t0
       {
         Wire_knowledge.posts = [ listed ];
         count = 1;
@@ -24891,7 +24891,7 @@ let test_uncached_knowledge_jumps () =
     (Some "post-far") (crud_id shown_absent);
   (* Moving the list selection returns the detail to the list. *)
   let two_feed =
-    Observed.value ~observed_at:t0
+    Observed.known ~observed_at:t0
       {
         Wire_knowledge.posts = [ listed; post "post-next" ];
         count = 2;
@@ -25152,7 +25152,7 @@ let test_uncached_knowledge_jumps () =
     {
       base with
       knowledge =
-        { base.knowledge with wiki_index = Observed.value ~observed_at:t0 index };
+        { base.knowledge with wiki_index = Observed.known ~observed_at:t0 index };
     }
   in
   let wiki_stale_jump, wiki_stale_cmds =
@@ -25363,9 +25363,9 @@ let test_wiki_body_link_follow_and_back () =
         |> Knowledge_store.set_tab Nav.Knowledge_wiki
         |> Knowledge_store.apply_wiki_index ~observed_at:t0 idx
         |> Knowledge_store.set_wiki_page ~slug:"page-a"
-             (Observed.value ~observed_at:t0 page_a)
+             (Observed.known ~observed_at:t0 page_a)
         |> Knowledge_store.set_wiki_page ~slug:"page-b"
-             (Observed.value ~observed_at:t0 page_b)
+             (Observed.known ~observed_at:t0 page_b)
         |> Knowledge_store.select_wiki_slug ~slug:"page-a";
     }
   in
@@ -27329,7 +27329,7 @@ let () =
               let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
               let revision = String.make 64 'a' in
               let m0 = { m0 with runtime = { m0.runtime with runtime_config_raw =
-                  Observed.value ~observed_at:t0
+                  Observed.known ~observed_at:t0
                     { Wire_runtime.source_revision = revision; source_text = None; assignments = [] } } } in
               let m1 =
                 {
@@ -28936,7 +28936,7 @@ let () =
                      Knowledge_store.Window_7d
                 |> Knowledge_store.set_memory_diff ~keeper:None
                      ~window:Knowledge_store.Window_7d
-                     (Observed.value ~observed_at:t0 mdiff)
+                     (Observed.known ~observed_at:t0 mdiff)
               in
               let m_mem =
                 {
@@ -30092,7 +30092,7 @@ let () =
                     {
                       m0.runtime with
                       runtime_config_raw =
-                        Observed.value ~observed_at:t0
+                        Observed.known ~observed_at:t0
                           {
                             Wire_runtime.source_revision = "rev-1";
                             source_text = None;
@@ -31674,7 +31674,7 @@ let () =
                       with
                       pp_section = Runtime_store.Sec_async_requests;
                       async_requests =
-                        Observed.value ~observed_at:t0
+                        Observed.known ~observed_at:t0
                           {
                             Wire_runtime.state =
                               Wire_runtime.Async_ready

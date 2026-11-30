@@ -148,7 +148,7 @@ let apply_keepers ~observed_at (rows : Wire_personal_keepers.personal_keeper lis
   in
   {
     t with
-    keepers = Observed.value ~observed_at rows;
+    keepers = Observed.settle (Observed.answer ~observed_at rows) t.keepers;
     own_keeper_forbidden = None;
     selected_keeper_idx = next_idx;
     selected_keeper_id = next_id;
@@ -176,7 +176,8 @@ let apply_conversation ~observed_at ~keeper_id
   in
   {
     t with
-    conversation = Observed.value ~observed_at (keeper_id, snap);
+    conversation =
+      Observed.settle (Observed.answer ~observed_at (keeper_id, snap)) t.conversation;
     conversation_forbidden = None;
     selected_conv_idx = next_conv_idx;
     delete_armed_conv_id =

@@ -2196,7 +2196,9 @@ let apply_http_reply ~now (m : Model.t) reply =
           m with
           fleet =
             Fleet_store.set_turn_records ~keeper
-              (Observed.value ~observed_at:now records)
+              (Observed.settle
+                 (Observed.answer ~observed_at:now records)
+                 (Fleet_store.turn_records_for ~keeper m.fleet))
               m.fleet;
         }
       , [] )
@@ -2243,7 +2245,10 @@ let apply_http_reply ~now (m : Model.t) reply =
                  ~deadline_ns:next_page.deadline_ns
              in
              (set (Observed.loading read), [])
-         | Some (Ok ()) -> (set (Observed.value ~observed_at:requested_at ()), [])
+         | Some (Ok ()) ->
+             let held = (Fleet_store.chat_queue_for ~keeper m.fleet).read in
+             ( set (Observed.settle (Observed.answer ~observed_at:requested_at ()) held),
+               [] )
          | Some (Error err) ->
              let read = Observed.failed ~at:requested_at ~reason:(Msg.http_error_detail err)
                ~retryable:(Msg.http_error_retryable err) in
@@ -2340,7 +2345,11 @@ let apply_http_reply ~now (m : Model.t) reply =
             in
             match Cut_reply.apply_page_checked page prev with
             | Ok cut ->
-                let next = set_slot (Observed.value ~observed_at:now cut) m in
+                let next =
+                  set_slot
+                    (Observed.settle (Observed.answer ~observed_at:now cut) slot)
+                    m
+                in
                 let cmds =
                   match Cut_reply.next_page cut with
                   | Some from ->
@@ -2371,7 +2380,12 @@ let apply_http_reply ~now (m : Model.t) reply =
          later (Server_keeper_chat_public_error.status maps only
          Journal_pruned to Gone). *)
       | Error (Msg.Http_error { status = 410; _ }) ->
-          (set_slot (Observed.value ~observed_at:now Cut_reply.no_journal) m, [])
+          ( set_slot
+              (Observed.settle
+                 (Observed.answer ~observed_at:now Cut_reply.no_journal)
+                 slot)
+              m,
+            [] )
       | Error
           (( Msg.Http_error _
            | Msg.Transport _
@@ -3672,7 +3686,9 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let knowledge =
         Knowledge_store.set_wiki_page ~slug:page
-          (Observed.value ~observed_at:now detail)
+          (Observed.settle
+             (Observed.answer ~observed_at:now detail)
+             (Knowledge_store.wiki_page_for ~slug:page m.knowledge))
           m.knowledge
       in
       let knowledge =
@@ -4016,7 +4032,9 @@ let apply_http_reply ~now (m : Model.t) reply =
             m with
             knowledge =
               Knowledge_store.set_memory_diff ~keeper ~window
-                (Observed.value ~observed_at:now diff)
+                (Observed.settle
+                   (Observed.answer ~observed_at:now diff)
+                   (Knowledge_store.memory_diff_for ~keeper ~window m.knowledge))
                 m.knowledge;
           }
         , [] )
@@ -4039,7 +4057,9 @@ let apply_http_reply ~now (m : Model.t) reply =
             m with
             knowledge =
               Knowledge_store.set_memory_os_internals ~keeper
-                (Observed.value ~observed_at:now internals)
+                (Observed.settle
+                   (Observed.answer ~observed_at:now internals)
+                   (Knowledge_store.memory_os_internals_for ~keeper m.knowledge))
                 m.knowledge;
           }
         , [] )
@@ -4073,7 +4093,9 @@ let apply_http_reply ~now (m : Model.t) reply =
             m with
             knowledge =
               Knowledge_store.set_keeper_memory_facts ~keeper
-                (Observed.value ~observed_at:now facts)
+                (Observed.settle
+                   (Observed.answer ~observed_at:now facts)
+                   (Knowledge_store.keeper_memory_facts_for ~keeper m.knowledge))
                 m.knowledge;
           }
         , [] )
@@ -4116,7 +4138,9 @@ let apply_http_reply ~now (m : Model.t) reply =
             m with
             knowledge =
               Knowledge_store.set_keeper_memory_activity ~keeper
-                (Observed.value ~observed_at:now activity)
+                (Observed.settle
+                   (Observed.answer ~observed_at:now activity)
+                   (Knowledge_store.keeper_memory_activity_for ~keeper m.knowledge))
                 m.knowledge;
           }
         , [] )
@@ -6652,7 +6676,10 @@ let apply_http_reply ~now (m : Model.t) reply =
         | Ok ks ->
             let infra =
               Infra_store.set_keeper_sandbox ~keeper
-                (Observed.value ~observed_at:now ks) m.infra
+                (Observed.settle
+                   (Observed.answer ~observed_at:now ks)
+                   (Infra_store.keeper_sandbox_for ~keeper m.infra))
+                m.infra
             in
             ({ m with infra }, [])
         | Error err ->
@@ -8507,7 +8534,9 @@ let apply_http_reply ~now (m : Model.t) reply =
             ~ko:"OAuth 로그인 시작" ~en:"OAuth login start" err)
   | Msg.Reply_board_quarantines { keeper; generation; result } ->
       let inventory = match result with
-        | Ok rows -> Observed.value ~observed_at:now rows
+        | Ok rows ->
+            Observed.settle (Observed.answer ~observed_at:now rows)
+              (Board_recovery.entry ~keeper m.knowledge.board_recovery).inventory
         | Error err -> Observed.failed ~reason:(Msg.http_error_detail err)
                          ~retryable:(Msg.http_error_retryable err) ~at:now in
       let board_recovery = Board_recovery.observe ~keeper ~generation inventory m.knowledge.board_recovery in

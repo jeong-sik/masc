@@ -175,7 +175,8 @@ let apply_provider_accounts ~observed_at (snap : Wire_account.provider_accounts_
   let count = List.length snap.provider_accounts in
   {
     t with
-    provider_accounts = Observed.value ~observed_at snap;
+    provider_accounts =
+      Observed.settle (Observed.answer ~observed_at snap) t.provider_accounts;
     own_provider_forbidden = None;
     selected_account_idx = clamp_idx count t.selected_account_idx;
   }
@@ -183,7 +184,7 @@ let apply_provider_accounts ~observed_at (snap : Wire_account.provider_accounts_
 let apply_integrations ~observed_at (snap : Wire_account.person_integrations_snapshot) t =
   {
     t with
-    integrations = Observed.value ~observed_at snap;
+    integrations = Observed.settle (Observed.answer ~observed_at snap) t.integrations;
     own_provider_forbidden = None;
   }
 

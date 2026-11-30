@@ -479,6 +479,38 @@ let test_theme_contrast () =
   Alcotest.(check bool) "ansi256 in 16..255" true (idx256 >= 16 && idx256 <= 255);
   Alcotest.(check bool) "ansi16 in 0..15" true (idx16 >= 0 && idx16 <= 15)
 
+(* An answer lands fresh on a slot in any of the five states, and a known
+   value is the same fresh value. *)
+let test_observed_settle () =
+  let t0 = Clock.Mono.of_ns 1_000_000_000L in
+  let t1 = Clock.Mono.of_ns 2_000_000_000L in
+  let read = Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t1 in
+  let slots : (string * int Observed.t) list =
+    [
+      ("unreported", Observed.unreported);
+      ("loading", Observed.loading read);
+      ("old answer", Observed.mark_stale (Observed.known ~observed_at:t0 1));
+      ("absent", Observed.absent);
+      ("failed", Observed.failed ~reason:"HTTP 503" ~retryable:true ~at:t0);
+    ]
+  in
+  let answered = Observed.known ~observed_at:t1 7 in
+  List.iter
+    (fun (name, slot) ->
+      Alcotest.(check bool)
+        (name ^ " holds the answer, fresh")
+        true
+        (Observed.equal Int.equal answered
+           (Observed.settle (Observed.answer ~observed_at:t1 7) slot)))
+    slots;
+  Alcotest.(check bool) "a known value is fresh" true
+    (match answered with
+     | Observed.Value { data = 7; observed_at; freshness = Observed.Fresh } ->
+         Clock.Mono.equal observed_at t1
+     | Observed.Value _ | Observed.Loading _ | Observed.Absent
+     | Observed.Unreported | Observed.Failed _ ->
+         false)
+
 (* ---- (f) Observed / Format_val never collapse Unreported/Absent to 0, plus core contracts ---- *)
 let test_observed_and_format_val () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
@@ -488,7 +520,7 @@ let test_observed_and_format_val () =
   let fail_v : float Observed.t =
     Observed.failed ~reason:"timeout" ~retryable:true ~at:t0
   in
-  let present_v = Observed.value ~observed_at:t0 95.7 in
+  let present_v = Observed.known ~observed_at:t0 95.7 in
   Alcotest.(check (option (float 0.001))) "Unreported to_option is None" None
     (Observed.to_option unrep);
   Alcotest.(check (option (float 0.001))) "Absent to_option is None" None
@@ -810,6 +842,7 @@ let () =
       ( "core_contracts",
         [
           Alcotest.test_case "Observed / Format_val / Exit_reason / Nav" `Quick test_observed_and_format_val;
+          Alcotest.test_case "An answer settles fresh on any slot" `Quick test_observed_settle;
           Alcotest.test_case "Hit_map / Probe / Clipboard / Health" `Quick test_hit_map_probe_clipboard;
           Alcotest.test_case "Text_util shared SSOT helpers" `Quick test_text_util;
         ] );

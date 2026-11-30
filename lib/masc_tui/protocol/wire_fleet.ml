@@ -1378,7 +1378,7 @@ let decode_lane_turn_count ~observed_at json =
       | Error _ | Ok None -> Observed.unreported
       | Ok (Some turn_obj) -> (
           match optional_int_field turn_obj "turn_count" with
-          | Ok (Some n) when n >= 0 -> Observed.value ~observed_at n
+          | Ok (Some n) when n >= 0 -> Observed.known ~observed_at n
           | Ok (Some _) | Ok None | Error _ -> Observed.unreported))
 
 let context_unavailable_reason_of_string = function
@@ -1419,7 +1419,7 @@ let decode_context_reading ~observed_at json =
               Ok (at, turn)
         in
         Ok
-          (Observed.value ~observed_at
+          (Observed.known ~observed_at
              (Context_measured
                 { ratio; tokens; window; absolute_turn; measured_at_unix }))
     | "estimated" | "unavailable" ->
@@ -1431,7 +1431,7 @@ let decode_context_reading ~observed_at json =
           optional_finite_float json "estimated_context_ratio"
         in
         Ok
-          (Observed.value ~observed_at
+          (Observed.known ~observed_at
              (Context_not_measured { reason; estimated_ratio }))
     | other ->
         Error (Printf.sprintf "unknown context_provenance value %S" other)

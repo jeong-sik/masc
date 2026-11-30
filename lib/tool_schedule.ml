@@ -817,9 +817,10 @@ let id_begins_others_refusal state ~schedule_id =
          { kind = Schedule_contract_values.Refusal_schedule_id_begins_another
          ; message =
              Printf.sprintf
-               "no schedule in the ledger has the id %s. One schedule's id \
-                begins with %s: %s. If %s is the schedule you meant, send %s \
-                as schedule_id."
+               "no schedule in the ledger has the id %s. The ledger drops the \
+                row of a finished schedule and keeps its notes. One \
+                schedule's id begins with %s: %s. If %s is the schedule you \
+                meant, send %s as schedule_id."
                schedule_id
                schedule_id
                request.Schedule_domain.schedule_id
@@ -835,8 +836,9 @@ let id_begins_others_refusal state ~schedule_id =
     Some
       (Refusal
          (Printf.sprintf
-            "no schedule in the ledger has the id %s. More than one schedule's \
-             id begins with %s, so it names no single schedule. \
+            "no schedule in the ledger has the id %s. The ledger drops the row \
+             of a finished schedule and keeps its notes. More than one \
+             schedule's id begins with %s, so it names no single schedule. \
              masc_schedule_list returns whole ids."
             schedule_id
             schedule_id))
@@ -1682,8 +1684,8 @@ let handle_note_add ~tool_name ~start_time ctx args =
                ~start_time
                (Refusal
                   (Printf.sprintf
-                     "schedule %s was not in the ledger when the note was \
-                      written and is there now. The note was not added; send \
+                     "schedule %s was not in the ledger when this call looked \
+                      for it and is there now. The note was not added; send \
                       the call again."
                      schedule_id))
            | None ->

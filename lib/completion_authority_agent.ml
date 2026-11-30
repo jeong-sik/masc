@@ -1351,7 +1351,9 @@ let process_task_once ?(registry=Verification_run_registry.global ())
           ( (), Verification_run_registry.Review_cancelled
               {detail="review fiber cancelled: " ^ Printexc.to_string exn}))));
     raise exn
-  | exn -> stop (Raised { detail = Printexc.to_string exn })
+  | exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    stop (Raised { detail = Printexc.to_string exn })
 ;;
 
 (* Boot and a failed backlog read have no key to aim at. Everything else does,

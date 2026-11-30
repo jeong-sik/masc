@@ -9220,7 +9220,7 @@ let test_answers_land_on_their_own_target () =
        })
   in
   Alcotest.(check bool) "the named missing receipt settles as an empty observation"
-    true (Infra_store.keeper_sandbox_for ~keeper:"alpha" absent.infra = Observed.Absent);
+    true (Infra_store.keeper_sandbox_for ~keeper:"alpha" absent.infra = Observed.absent);
   let fault = reply m1 (sandbox_error "alpha" 404) in
   Alcotest.(check (option bool)) "generic 404 stays a read failure" (Some false)
     (retryable_failure (Infra_store.keeper_sandbox_for ~keeper:"alpha" fault.infra));
@@ -9373,7 +9373,7 @@ let test_sandbox_probe_reopens_named_absence () =
   Alcotest.(check (list string)) "another keeper leaves the stopped read alone" []
     (named_requests unrelated_cmds);
   Alcotest.(check bool) "another keeper leaves alpha's absence intact" true
-    (Infra_store.keeper_sandbox_for ~keeper:"alpha" unchanged.infra = Observed.Absent);
+    (Infra_store.keeper_sandbox_for ~keeper:"alpha" unchanged.infra = Observed.absent);
   let probe = Wire_observer.Dataset_changed Wire_observer.Dataset_infra_sandboxes in
   let pending, first = observe t1 unchanged probe in
   Alcotest.(check (list string)) "sandbox probe rereads the visible keeper" [ "alpha" ]
@@ -9388,7 +9388,7 @@ let test_sandbox_probe_reopens_named_absence () =
   Alcotest.(check (list string)) "current absence sends no more requests" []
     (named_requests quiet);
   Alcotest.(check bool) "current absence settles again" true
-    (Infra_store.keeper_sandbox_for ~keeper:"alpha" settled.infra = Observed.Absent);
+    (Infra_store.keeper_sandbox_for ~keeper:"alpha" settled.infra = Observed.absent);
   let pending, _ = observe t1 settled probe in
   let event =
     Msg.Sse_observer_handshake
@@ -22280,7 +22280,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   in
   let m_wp_a, cmds = step_k m_wp_empty (char_key "a") in
   Alcotest.(check bool) "an unread queue cannot emit a verification verdict" true
-    (m_wp_a.work.verifications = Observed.Unreported
+    (m_wp_a.work.verifications = Observed.unreported
      && not (List.exists (function
           | Cmd.Http_post { req = Cmd.Post_verification_verdict _; _ } -> true
           | _ -> false) (Cmd.flatten cmds)));

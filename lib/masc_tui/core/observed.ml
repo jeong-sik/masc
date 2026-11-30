@@ -18,7 +18,7 @@ let equal_read a b =
   && Clock.Mono.equal a.since_ns b.since_ns
   && Clock.Mono.equal a.deadline_ns b.deadline_ns
 
-type 'a t =
+type +'a t =
   | Loading of read
   | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
   | Absent
@@ -26,7 +26,6 @@ type 'a t =
   | Failed of { reason : string; retryable : bool; at : Clock.Mono.t }
 
 let loading read = Loading read
-let value ~observed_at ?(freshness = Fresh) data = Value { data; observed_at; freshness }
 let absent = Absent
 let unreported = Unreported
 let failed ~reason ~retryable ~at = Failed { reason; retryable; at }

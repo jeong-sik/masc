@@ -1718,7 +1718,7 @@ let test_all_subviews_and_orphan_fact_snapshot () =
   | Some _ | None -> fail "expected a snapshot render command for the selected fact");
   let unobserved =
     { m_facts_en with knowledge = Knowledge_store.set_keeper_memory_activity
-        ~keeper:"alpha" Observed.Absent m_facts_en.knowledge }
+        ~keeper:"alpha" Observed.absent m_facts_en.knowledge }
   in
   let _, unobserved_cmds = Update.step ~now:now0 unobserved (Msg.Key_event (key_char ".")) in
   (match find_render_cmd unobserved_cmds with

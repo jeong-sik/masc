@@ -2132,7 +2132,7 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
           verification_dive_tab = Work_store.Verif_tab_evidence;
           verification_summary =
             Observed.failed ~reason:"HTTP 500" ~retryable:true ~at:t0;
-          verification_specs = Observed.Absent;
+          verification_specs = Observed.absent;
         };
     }
   in

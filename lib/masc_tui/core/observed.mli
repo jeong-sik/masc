@@ -23,7 +23,7 @@ type read = private {
 
 val read : epoch:Epoch.t -> since_ns:Clock.Mono.t -> deadline_ns:Clock.Mono.t -> read
 
-type 'a t =
+type +'a t = private
   | Loading of read  (** A request whose answer fills this slot is out. *)
   | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
   | Absent
@@ -31,7 +31,6 @@ type 'a t =
   | Failed of { reason : string; retryable : bool; at : Clock.Mono.t }
 
 val loading : read -> 'a t
-val value : observed_at:Clock.Mono.t -> ?freshness:freshness -> 'a -> 'a t
 val absent : 'a t
 val unreported : 'a t
 val failed : reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t

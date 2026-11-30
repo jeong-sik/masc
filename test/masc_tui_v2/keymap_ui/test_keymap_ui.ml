@@ -2663,8 +2663,8 @@ let test_ratio_gauge_unreported_and_narrow_width () =
       kind =
         Chart.Spec.Ratio_gauge
           {
-            used = Observed.Unreported;
-            limit = Observed.Unreported;
+            used = Observed.unreported;
+            limit = Observed.unreported;
             unit = Format_val.Count;
             gradient = Chart.Gradient.Efficiency;
             reset_hint = None;
@@ -2692,8 +2692,8 @@ let test_ratio_gauge_unreported_and_narrow_width () =
       kind =
         Chart.Spec.Ratio_gauge
           {
-            used = Observed.Absent;
-            limit = Observed.Unreported;
+            used = Observed.absent;
+            limit = Observed.unreported;
             unit = Format_val.Count;
             gradient = Chart.Gradient.Efficiency;
             reset_hint = None;

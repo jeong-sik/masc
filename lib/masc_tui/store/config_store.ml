@@ -399,7 +399,7 @@ let update_schema_field_value ~full_key ~value t =
             if String.equal f.full_key full_key then { f with value } else f)
           v.data
       in
-      { t with schema = Observed.Value { v with data = updated_data } }
+      { t with schema = Observed.map (fun _ -> updated_data) t.schema }
   | Observed.Loading _ | Observed.Absent | Observed.Unreported
   | Observed.Failed _ ->
       t
@@ -1025,7 +1025,7 @@ let apply_preferences ~observed_at preferences t =
               else normalize_tui_schema_field ~prefs:(Some preferences) f)
             v.data
         in
-        Observed.Value { v with data = updated }
+        Observed.map (fun _ -> updated) t.schema
     | Observed.Loading _ | Observed.Absent | Observed.Unreported
     | Observed.Failed _ ->
         t.schema
@@ -1088,7 +1088,7 @@ let sync_live_tui_values ?theme_preset ?lang ?board_sort t =
               { p with board_sort = Some s }
           | Some _ | None -> p
         in
-        Observed.Value { v with data = p }
+        Observed.map (fun _ -> p) t3.preferences
     | Observed.Loading _ | Observed.Absent | Observed.Unreported
     | Observed.Failed _ ->
         t3.preferences

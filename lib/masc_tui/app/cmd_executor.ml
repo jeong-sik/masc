@@ -3866,9 +3866,11 @@ let execute_delete t ~epoch req =
                }))
 
 (* A chat operation keeps running when its stream drops: the server journals
-   every event and answers a re-POST of the same request with the events
-   past [since_seq] before going live (Server_routes_http_keeper_stream
-   serve_accepted_chat). The stream is attached again only while the last
+   every event and answers a re-POST of the same request with the frames
+   from [since_seq] on, that event included, before going live
+   (Server_routes_http_keeper_stream serve_accepted_chat). The re-POST sends
+   the seq of the last frame's position, and the store drops the frames at
+   or before positions it already applied. The stream is attached again only while the last
    acceptance reports the operation queued or running and no terminal frame
    arrived; a failure before acceptance stays the submit's own error. An
    acceptance that reports the operation settled is followed by a close
@@ -3988,16 +3990,30 @@ let execute_post_stream t ~epoch req =
           (* Written from the stream's chunk callback, read between attempts. *)
           let acceptance = Atomic.make None in
           let terminal_seen = Atomic.make false in
-          let last_seq = Atomic.make request.since_seq in
-          let note_frame_seq frame_seq =
-            match frame_seq with
+          let last_position = Atomic.make None in
+          let note_frame_position = function
             | None -> ()
-            | Some seq -> (
-                match Atomic.get last_seq with
-                | Some held when held >= seq -> ()
-                | Some _ | None -> Atomic.set last_seq (Some seq))
+            | Some position -> (
+                match Atomic.get last_position with
+                | Some held when Chat_frame_position.compare held position >= 0 -> ()
+                | Some _ | None -> Atomic.set last_position (Some position))
           in
-          let publish_chunk ?(receipt = false) ~seq chunk =
+          let resume_seq () =
+            match Atomic.get last_position with
+            | Some (position : Chat_frame_position.t) -> Some position.seq
+            | None -> request.since_seq
+          in
+          (* A chat frame's id is its position; any other id is refused
+             with the frame. *)
+          let frame_position (frame : Sse_wire.frame) =
+            match frame.id with
+            | None -> Ok None
+            | Some id -> (
+                match Chat_frame_position.of_sse_id id with
+                | Some position -> Ok (Some position)
+                | None -> Error "SSE frame id is not a chat frame position")
+          in
+          let publish_chunk ?(receipt = false) ~position chunk =
             let publish =
               if receipt then Ui_bus.publish_stream_receipt else Ui_bus.publish_stream
             in
@@ -4008,7 +4024,7 @@ let execute_post_stream t ~epoch req =
                    keeper = request.keeper_name;
                    request_id = request.request_id;
                    is_btw;
-                   seq;
+                   position;
                    chunk;
                  })
           in
@@ -4027,52 +4043,54 @@ let execute_post_stream t ~epoch req =
             let frames = Sse_wire.feed sse_decoder raw in
             List.iter
               (fun (frame : Sse_wire.frame) ->
-                let seq = Option.bind frame.id int_of_string_opt in
-                note_frame_seq seq;
-                match Yojson.Safe.from_string frame.data with
-                | json -> (
-                    match Wire_fleet.decode_chat_stream_chunk json with
-                    | Ok Wire_fleet.Chunk_ignored -> ()
-                    | Ok (Wire_fleet.Chunk_accepted { state; _ } as chunk) ->
-                        Atomic.set acceptance (Some state);
-                        publish_chunk ~seq chunk
-                    (* A refused re-POST also arrives as an error frame. It
-                       shows as the request's failure, and the history read
-                       the store sends with it clears that failure once the
-                       reply is persisted. *)
-                    | Ok
-                        ((Wire_fleet.Chunk_turn_done _ | Wire_fleet.Chunk_error _)
-                         as chunk) ->
-                        Atomic.set terminal_seen true;
-                        publish_chunk ~receipt:true ~seq chunk
-                    | Ok
-                        (( Wire_fleet.Chunk_run_started _
-                         | Wire_fleet.Chunk_runtime_attempt_started _
-                         | Wire_fleet.Chunk_provider_retry _
-                         | Wire_fleet.Chunk_continuation_checkpoint _
-                         | Wire_fleet.Chunk_native_tool_progress _
-                         | Wire_fleet.Chunk_tool_approval_event _
-                         | Wire_fleet.Chunk_stream_protocol_error _
-                         | Wire_fleet.Chunk_text_delta _
-                         | Wire_fleet.Chunk_thinking_delta _
-                         | Wire_fleet.Chunk_thinking_snapshot _
-                         | Wire_fleet.Chunk_model_content _
-                         | Wire_fleet.Chunk_model_response_start _
-                         | Wire_fleet.Chunk_model_response_stop _
-                         | Wire_fleet.Chunk_tool_start _
-                         | Wire_fleet.Chunk_tool_args _
-                         | Wire_fleet.Chunk_tool_block_end _
-                         | Wire_fleet.Chunk_tool_end _
-                         | Wire_fleet.Chunk_tool_quarantined _
-                         | Wire_fleet.Chunk_batch_bound _
-                         | Wire_fleet.Chunk_external_effect_completed _
-                         | Wire_fleet.Chunk_reply_details _
-                         | Wire_fleet.Chunk_attachment _
-                         | Wire_fleet.Chunk_media_delta _ ) as chunk) ->
-                        publish_chunk ~seq chunk
-                    | Error reason -> publish_warning reason)
-                | exception Yojson.Json_error msg ->
-                    publish_warning ("invalid JSON SSE frame: " ^ msg))
+                match frame_position frame with
+                | Error reason -> publish_warning reason
+                | Ok position -> (
+                  note_frame_position position;
+                  match Yojson.Safe.from_string frame.data with
+                  | json -> (
+                      match Wire_fleet.decode_chat_stream_chunk json with
+                      | Ok Wire_fleet.Chunk_ignored -> ()
+                      | Ok (Wire_fleet.Chunk_accepted { state; _ } as chunk) ->
+                          Atomic.set acceptance (Some state);
+                          publish_chunk ~position chunk
+                      (* A refused re-POST also arrives as an error frame. It
+                         shows as the request's failure, and the history read
+                         the store sends with it clears that failure once the
+                         reply is persisted. *)
+                      | Ok
+                          ((Wire_fleet.Chunk_turn_done _ | Wire_fleet.Chunk_error _)
+                           as chunk) ->
+                          Atomic.set terminal_seen true;
+                          publish_chunk ~receipt:true ~position chunk
+                      | Ok
+                          (( Wire_fleet.Chunk_run_started _
+                           | Wire_fleet.Chunk_runtime_attempt_started _
+                           | Wire_fleet.Chunk_provider_retry _
+                           | Wire_fleet.Chunk_continuation_checkpoint _
+                           | Wire_fleet.Chunk_native_tool_progress _
+                           | Wire_fleet.Chunk_tool_approval_event _
+                           | Wire_fleet.Chunk_stream_protocol_error _
+                           | Wire_fleet.Chunk_text_delta _
+                           | Wire_fleet.Chunk_thinking_delta _
+                           | Wire_fleet.Chunk_thinking_snapshot _
+                           | Wire_fleet.Chunk_model_content _
+                           | Wire_fleet.Chunk_model_response_start _
+                           | Wire_fleet.Chunk_model_response_stop _
+                           | Wire_fleet.Chunk_tool_start _
+                           | Wire_fleet.Chunk_tool_args _
+                           | Wire_fleet.Chunk_tool_block_end _
+                           | Wire_fleet.Chunk_tool_end _
+                           | Wire_fleet.Chunk_tool_quarantined _
+                           | Wire_fleet.Chunk_batch_bound _
+                           | Wire_fleet.Chunk_external_effect_completed _
+                           | Wire_fleet.Chunk_reply_details _
+                           | Wire_fleet.Chunk_attachment _
+                           | Wire_fleet.Chunk_media_delta _ ) as chunk) ->
+                          publish_chunk ~position chunk
+                      | Error reason -> publish_warning reason)
+                  | exception Yojson.Json_error msg ->
+                      publish_warning ("invalid JSON SSE frame: " ^ msg)))
               frames
           in
           let attempt ep ~since_seq =
@@ -4105,7 +4123,7 @@ let execute_post_stream t ~epoch req =
                        current.Http_client.guard
                 then
                   run current ~reattaches:(reattaches + 1)
-                    ~since_seq:(Atomic.get last_seq)
+                    ~since_seq:(resume_seq ())
                 else result
           in
           let result =

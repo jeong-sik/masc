@@ -177,7 +177,7 @@ type event =
   | Keeper_chat_stream_frame of {
       keeper : string;
       operation_id : string;
-      seq : int option;
+      position : Chat_frame_position.t option;
       frame : string option;
       chunk : Wire_fleet.chat_stream_chunk option;
       at_unix : float;
@@ -451,6 +451,8 @@ let decode_typed_event type_name json =
         let* operation_id = required_nonblank_string json "operation_id" in
         let* at_unix = required_finite_float json "ts_unix" in
         let* seq = optional_int_field json "seq" in
+        let* frame_index = optional_int_field json "frame_index" in
+        let* position = Chat_frame_position.of_observer_fields ~seq ~frame_index in
         let* inner_opt = optional_object_field json "ag_ui_event" in
         let* frame =
           match inner_opt with
@@ -504,7 +506,7 @@ let decode_typed_event type_name json =
         in
         Ok
           (Keeper_chat_stream_frame
-             { keeper; operation_id; seq; frame; chunk; at_unix })
+             { keeper; operation_id; position; frame; chunk; at_unix })
     | "keeper_row_changed" ->
         let* keeper = required_nonblank_string json "name" in
         Ok (Keeper_roster_changed (Some keeper))

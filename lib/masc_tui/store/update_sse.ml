@@ -1022,9 +1022,9 @@ let apply_observer_event (m : Model.t) = function
       ({ m with fleet }, cmds)
   | Wire_observer.Keeper_chat_stream_frame { chunk = None; _ } -> (m, [])
   | Wire_observer.Keeper_chat_stream_frame
-      { keeper; operation_id; seq; chunk = Some chunk; _ } -> (
+      { keeper; operation_id; position; chunk = Some chunk; _ } -> (
       let fleet =
-        Fleet_store.apply_observer_chat_stream_chunk ~keeper ~operation_id ~seq
+        Fleet_store.apply_observer_chat_stream_chunk ~keeper ~operation_id ~position
           chunk m.fleet
       in
       if fleet == m.fleet then (m, [])
@@ -1430,7 +1430,7 @@ let allow_stream_takeover ~keeper ~request_id (m : Model.t) =
         | Some _, None -> false
         | None, None -> not b.active)
 
-let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?seq ~chunk
+let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
     (m : Model.t) =
   if is_btw then
     let drafts =
@@ -1477,7 +1477,7 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?seq ~chunk
   else
     let allow_takeover = allow_stream_takeover ~keeper ~request_id m in
     let fleet =
-      Fleet_store.apply_chat_stream_chunk ~allow_takeover ?seq ~keeper
+      Fleet_store.apply_chat_stream_chunk ~allow_takeover ?position ~keeper
         ~request_id chunk m.fleet
     in
     let drafts, cmds =

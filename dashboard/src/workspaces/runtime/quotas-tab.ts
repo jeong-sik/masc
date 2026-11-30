@@ -38,7 +38,10 @@ import {
 } from '../../core'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { isUtilizationSpent } from '../../lib/quota-window'
-import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
+import {
+  announceRuntimeTomlWritten,
+  runtimeTomlSourceGeneration,
+} from '../../lib/runtime-toml-source-generation'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -710,6 +713,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     }
     setActionBanner(null)
     pushShellToast(`${providerId} 자격 증명이 저장되었습니다.`, 'success')
+    announceRuntimeTomlWritten()
     setCredForm(null)
     void loadAll('manual')
   }

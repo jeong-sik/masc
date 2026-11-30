@@ -686,6 +686,7 @@ candidates = ["safe.model"]
       })
       secret.value = 'fixture-secret'
       secret.dispatchEvent(new Event('input', { bubbles: true }))
+      const credentialGeneration = runtimeTomlSourceGeneration.peek()
 
       let releaseToken!: () => void
       const token = vi.spyOn(devToken, 'ensureDevToken').mockImplementationOnce(
@@ -713,6 +714,8 @@ candidates = ["safe.model"]
       await vi.waitFor(() => expect(credentials).toEqual([{
         provider_id: 'openai', secret: 'fixture-secret', source_revision: newRevision,
       }]))
+      expect(runtimeTomlSourceGeneration.peek()).toBe(credentialGeneration + 1)
+      await vi.waitFor(() => expect(container.textContent).toContain('다른 저장 요청이 원본에 영향을 줄 수 있어요'))
     } finally {
       render(null, quota)
       quota.remove()

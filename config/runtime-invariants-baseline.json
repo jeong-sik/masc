@@ -1,0 +1,882 @@
+{
+  "version": 2,
+  "note": "Ratchet for scripts/ci/check_runtime_invariants.py. Counts are legacy violations on main. The check is exact in both directions: adding an occurrence beyond the count fails, and fixing a violation without regenerating in the same pull request fails too. Regenerate with --write-baseline.",
+  "violations": [
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "bin/main_eio.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "bin/main_eio.ml",
+      "signature": "arm:exn",
+      "count": 3
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "bin/main_stdio_eio.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "bin/masc_acp_probe.ml",
+      "signature": "arm:n",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/auth/authz_jsonl_file.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/board/board_posts_source.ml",
+      "signature": "arm:exception_",
+      "count": 3
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/board_types/board_workspace_binding.ml",
+      "signature": "arm:exception_",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/browser_addon_uploads.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/core/runtime_params.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/dated_jsonl/dated_jsonl.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/fd_accountant/fd_accountant.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/fs_compat/atomic_replace.ml",
+      "signature": "arm:exception_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/fs_compat/atomic_replace.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/fs_compat/atomic_write.ml",
+      "signature": "arm:kind",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/fs_compat/eio_resource_scope.ml",
+      "signature": "arm:exception_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/fs_compat/fs_compat_private_jsonl_guard.ml",
+      "signature": "arm:exception_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/fs_compat/publication_recovery_access_lease.ml",
+      "signature": "arm:exception_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/fs_compat/systhread_host.ml",
+      "signature": "arm:exn",
+      "count": 4
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/fusion/fusion_official_client.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/gate/connector_ingress_lane.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_acp_runtime.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_approval_queue_entry_update.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_board_attention_worker.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_fs_durable_directory.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_memory_health_input.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_owned_job_invocation.ml",
+      "signature": "arm:_",
+      "count": 3
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_owner_registry.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_shutdown_store.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_tool_filesystem_runtime_created_directory.ml",
+      "signature": "arm:exception_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_turn_log_turn.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_turn_sandbox_runtime_maintenance.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_unified_turn_event_bus.ml",
+      "signature": "arm:true",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_waiting_inventory_broadcast.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper/keeper_workspace_memory_host_recall.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper_approval/audit.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper_efficiency/keeper_efficiency.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/keeper_tool_call_log.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/lane_addon/lane_addon_subscription.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/librarian/librarian_writer.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/librarian/librarian_writers.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/lsp_client/lsp_process_manager.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/masc_http_client/masc_http_client.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/masc_log/console_sink.ml",
+      "signature": "arm:_",
+      "count": 6
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/masc_log/log.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/masc_log/log.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/metrics_store_eio.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/msx_lane/msx_lane.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/msx_lane/msx_lane.ml",
+      "signature": "arm:value",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/operator/operator_judgment.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/operator/operator_judgment.ml",
+      "signature": "arm:value",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/operator/operator_pending_confirm.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/play/play_participation.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/process/file_lock_eio.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/process/forked_map.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/process/forked_map.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/process/posix_spawn_process_mgr.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/prompt_registry/prompt_registry_store.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/repo_manager/repo_sync.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/runtime/runtime_acp_client.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/runtime/runtime_antigravity_setup.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/runtime/runtime_serving_context.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/runtime/runtime_verification.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/schedule/schedule_store.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/host_fd_pressure_poller.ml",
+      "signature": "arm:line",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_bootstrap_http.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_bootstrap_loops_fiber.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_dashboard_http_core_operator_snapshot_http.ml",
+      "signature": "arm:other",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_dashboard_http_delete_actions.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_dashboard_http_execution_surfaces.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_dashboard_http_infra_sandboxes.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_dashboard_http_keeper_chat_operations.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_discord_in_process_gateway.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_discord_operator_reply.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_discord_operator_reply.ml",
+      "signature": "arm:outcome",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_mcp_transport_http.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_mcp_transport_ws.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_routes_http_keeper_stream.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_routes_http_routes_lane_addons.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_routes_http_runtime.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_runtime_setup_actions.ml",
+      "signature": "arm:_",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/server/server_runtime_startup_maintenance.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/sse.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/sse.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/task/planning_eio.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/tool_wiki.ml",
+      "signature": "arm:fstat_st",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/voice/voice_speak.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "lib/workspace/workspace_utils_paths_backend.ml",
+      "signature": "arm:_",
+      "count": 3
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/agent/agent.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/agent/agent_bus_observer.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/agent/agent_execution_runner.ml",
+      "signature": "arm:exn",
+      "count": 5
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/agent/agent_tools.ml",
+      "signature": "arm:exception_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/agent/agent_trace.ml",
+      "signature": "arm:exn",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/base/hooks.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/execution_codec_executor.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/execution_event_store.ml",
+      "signature": "arm:exn",
+      "count": 5
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/execution_runtime.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/fs_result.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/llm_provider/complete_common.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/llm_provider/complete_stream.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/llm_provider/exact_output_flow_admission.ml",
+      "signature": "arm:cleanup_exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/llm_provider/metrics.ml",
+      "signature": "arm:exn",
+      "count": 4
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/llm_provider/provider_config.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/os_mutex/os_mutex.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/protocol/mcp.ml",
+      "signature": "arm:_",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-EIO-003",
+      "path": "packages/agent_core/lib/protocol/mcp.ml",
+      "signature": "arm:exn",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "bin/deployment_preflight_helper.ml",
+      "signature": "line:Unix.putenv Env_config_core.base_path_env_key base_path;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "bin/main_eio.ml",
+      "signature": "line:Unix.putenv Env_config_core.base_path_env_key (Env_config.normalize_masc_base_path_input raw);",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "bin/main_eio.ml",
+      "signature": "line:Unix.putenv Env_config_core.base_path_env_key canonical_base_path;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "bin/main_eio.ml",
+      "signature": "line:Unix.putenv Env_config_core.base_path_env_key workspace.Workspace_root.root;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "bin/main_eio.ml",
+      "signature": "line:Unix.putenv Env_config_core.base_path_resolution_source_env_key resolution_source;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "bin/main_stdio_eio.ml",
+      "signature": "line:Unix.putenv",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "bin/main_stdio_eio.ml",
+      "signature": "line:Unix.putenv Env_config_core.base_path_env_key base_path;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "lib/auth/auth_credential_base.ml",
+      "signature": "line:if export_env then Unix.putenv internal_keeper_token_env_key raw_token;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "lib/auth/auth_credential_base.ml",
+      "signature": "line:if export_env then Unix.putenv internal_keeper_token_env_key token;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "lib/server/server_bootstrap_http.ml",
+      "signature": "line:Unix.putenv",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "lib/server/server_bootstrap_http.ml",
+      "signature": "line:Unix.putenv Env_config_core.host_env_key config.host;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "lib/server/server_bootstrap_http.ml",
+      "signature": "line:Unix.putenv Env_config_core.http_port_env_key (string_of_int config.port);",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "lib/server/server_runtime_bootstrap.ml",
+      "signature": "line:Unix.putenv Env_config_core.base_path_env_key base_path;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "lib/server/server_runtime_startup_credentials.ml",
+      "signature": "line:if export_env then Unix.putenv Env_config_core.admin_token_env_key raw_token;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "lib/workspace/workspace_utils_backend_setup.ml",
+      "signature": "line:Unix.putenv Env_config_core.base_path_env_key resolved_path;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "packages/agent_core/lib/llm_provider/diag.ml",
+      "signature": "line:(Unix.putenv cascade_diag_env_var \"true\";",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "packages/agent_core/lib/llm_provider/diag.ml",
+      "signature": "line:(Unix.putenv debug_env_var \"1\";",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "packages/agent_core/lib/llm_provider/env_parse.ml",
+      "signature": "line:Unix.putenv name value;",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "packages/agent_core/lib/llm_provider/env_parse.ml",
+      "signature": "line:| None -> Unix.putenv name \"\"",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-ENV-002",
+      "path": "packages/agent_core/lib/llm_provider/env_parse.ml",
+      "signature": "line:| Some v -> Unix.putenv name v",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/exec_shim/agent_stub.c",
+      "signature": "ocaml_shim_agent_cloexec_inherited:fcntl",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/exec_shim/agent_stub.c",
+      "signature": "ocaml_shim_agent_remount_root_read_only:statvfs",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/exec_shim/agent_stub.c",
+      "signature": "ocaml_shim_agent_root_read_only:statvfs",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/exec_shim/fdpass_stub.c",
+      "signature": "ocaml_shim_recv_fd:fcntl",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/exec_shim/observe_stub.c",
+      "signature": "ocaml_shim_user_notif_drain_one:poll",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/exec_shim/stream_stub.c",
+      "signature": "ocaml_shim_restore_flags:fcntl",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/exec_shim/stream_stub.c",
+      "signature": "ocaml_shim_set_nonblock:fcntl",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/exec_shim/stream_stub.c",
+      "signature": "ocaml_shim_stream_peer_state:poll",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/fs_compat/stage_flock_stubs.c",
+      "signature": "caml_masc_stage_flock_lock_ex:flock",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/fs_compat/stage_flock_stubs.c",
+      "signature": "caml_masc_stage_flock_try_lock_ex:flock",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
+      "signature": "masc_native_lease_directory:open",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
+      "signature": "masc_native_lease_file:openat",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
+      "signature": "masc_native_lease_holder:fcntl",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
+      "signature": "masc_native_lease_replace:fsync",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
+      "signature": "masc_native_lease_replace:openat",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
+      "signature": "masc_native_lease_replace:write",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_file_change/native_file_change_stubs.c",
+      "signature": "masc_file_change_create:fcntl",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_file_change/native_file_change_stubs.c",
+      "signature": "masc_file_change_create:fstat",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_file_change/native_file_change_stubs.c",
+      "signature": "masc_file_change_create:open",
+      "count": 2
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/native_file_change/native_file_change_stubs.c",
+      "signature": "masc_file_change_drain:read",
+      "count": 1
+    },
+    {
+      "rule_id": "MASC-FFI-001",
+      "path": "lib/wall_deadline/wall_deadline_stubs.c",
+      "signature": "masc_wall_deadline_create:fcntl",
+      "count": 1
+    }
+  ]
+}

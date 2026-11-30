@@ -7,6 +7,11 @@ open Masc_tui_protocol
 open Masc_tui_store
 open Masc_tui_app
 
+let rendering (d : Knowledge_store.memory_diagram_state) =
+  match d.render with
+  | Knowledge_store.Diagram_rendering -> true
+  | Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _) -> false
+
 let now0 = Clock.Mono.zero
 let obs v = Observed.value ~observed_at:now0 v
 
@@ -400,7 +405,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
         check bool "mode is Auto" true
           (Knowledge_store.equal_memory_diagram_mode d.mode
              Knowledge_store.Diagram_mode_auto);
-        check bool "payload is Loading" true (Observed.is_loading d.payload);
+        check bool "diagram is rendering" true (rendering d);
         check bool "copy_source populated" true (String.length d.copy_source > 0);
         check bool "request_id is positive" true (d.request_id > 0);
         d.request_id
@@ -425,7 +430,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
   in
   let m_stale_ep, _ = Update.step ~now:now0 m1 stale_epoch_msg in
   check bool "stale epoch reply dropped" true
-    (Observed.is_loading (Option.get m_stale_ep.knowledge.memory_diagram).payload);
+    (rendering (Option.get m_stale_ep.knowledge.memory_diagram));
 
   (* Stale request_id reply with identical 5-tuple dropped *)
   let stale_req_msg =
@@ -442,7 +447,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
   in
   let m_stale_req, _ = Update.step ~now:now0 m1 stale_req_msg in
   check bool "stale request_id reply dropped" true
-    (Observed.is_loading (Option.get m_stale_req.knowledge.memory_diagram).payload);
+    (rendering (Option.get m_stale_req.knowledge.memory_diagram));
 
   (* Wrong keeper reply dropped *)
   let wrong_keeper_msg =
@@ -459,7 +464,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
   in
   let m_wrong_kp, _ = Update.step ~now:now0 m1 wrong_keeper_msg in
   check bool "wrong keeper reply dropped" true
-    (Observed.is_loading (Option.get m_wrong_kp.knowledge.memory_diagram).payload);
+    (rendering (Option.get m_wrong_kp.knowledge.memory_diagram));
 
   (* Wrong mode reply dropped *)
   let wrong_mode_msg =
@@ -476,7 +481,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
   in
   let m_wrong_mode, _ = Update.step ~now:now0 m1 wrong_mode_msg in
   check bool "wrong mode reply dropped" true
-    (Observed.is_loading (Option.get m_wrong_mode.knowledge.memory_diagram).payload);
+    (rendering (Option.get m_wrong_mode.knowledge.memory_diagram));
 
   (* Matching reply lands cleanly *)
   let ok_msg =
@@ -496,7 +501,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
   in
   let m2, _ = Update.step ~now:now0 m1 ok_msg in
   check bool "matching reply applied" true
-    (Observed.is_value (Option.get m2.knowledge.memory_diagram).payload);
+    (Option.is_some (Knowledge_store.memory_diagram_rendered (Option.get m2.knowledge.memory_diagram)));
 
   (* Exact scroll bounds: j increments, G clamps strictly to (total - body_h) *)
   let body_rect = Option.get (Memory_diagram.active_diagram_body_rect m2) in
@@ -573,8 +578,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
   (* Late reply from initial Auto request_id MUST NOT overwrite v #3 Auto diagram *)
   let m_v3_after_stale, _ = Update.step ~now:now0 m_v3 ok_msg in
   check bool "late Auto reply with old request_id dropped after 3x v" true
-    (Observed.is_loading
-       (Option.get m_v3_after_stale.knowledge.memory_diagram).payload);
+    (rendering (Option.get m_v3_after_stale.knowledge.memory_diagram));
 
   (* Esc closes diagram without popping dive AND emits Cancel_memory_diagram *)
   let m_esc, esc_cmds =
@@ -596,8 +600,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
     (d_reopen.request_id > req_id1);
   let m_reopen_stale, _ = Update.step ~now:now0 m_reopen ok_msg in
   check bool "reply from pre-Esc request_id dropped after reopen" true
-    (Observed.is_loading
-       (Option.get m_reopen_stale.knowledge.memory_diagram).payload);
+    (rendering (Option.get m_reopen_stale.knowledge.memory_diagram));
 
   (* Ctrl+O opens Diagram_formation_tree *)
   let m_tree, cmds_tree =
@@ -1404,20 +1407,15 @@ let test_visibility_enter_refresh_and_resize () =
          })
   in
   check bool "diagram enters Failed state" true
-    (match (Option.get m_failed.knowledge.memory_diagram).payload with
-    | Observed.Failed { retryable = true; _ } -> true
-    | Observed.Failed { retryable = false; _ }
-    | Observed.Loading _
-    | Observed.Value _
-    | Observed.Absent
-    | Observed.Unreported ->
-        false);
+    (match (Option.get m_failed.knowledge.memory_diagram).render with
+    | Knowledge_store.Diagram_render_failed _ -> true
+    | Knowledge_store.(Diagram_rendering | Diagram_rendered _) -> false);
   let m_retry, retry_cmds =
     Update.step ~now:now0 m_failed (Msg.Key_event (key_char "r"))
   in
   let d_retry = Option.get m_retry.knowledge.memory_diagram in
   check bool "[r] puts failed diagram back into Loading" true
-    (Observed.is_loading d_retry.payload);
+    (rendering d_retry);
   check bool "[r] allocates fresh request_id" true
     (d_retry.request_id > req_failed);
   check bool "[r] emits Cmd.Render_memory_diagram" true

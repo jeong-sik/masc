@@ -493,7 +493,7 @@ let step_raw ~now (m : Model.t) = function
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else
         let knowledge =
-          Knowledge_store.apply_memory_diagram_result ~observed_at:now
+          Knowledge_store.apply_memory_diagram_result
             ~request_id ~keeper ~event_identity ~kind ~mode result m.knowledge
         in
         ({ m with knowledge }, [])
@@ -762,9 +762,13 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
     let knowledge =
       let k0 =
         match after.knowledge.memory_diagram with
-        | Some d when Observed.is_loading d.payload ->
+        | Some { render = Knowledge_store.Diagram_rendering; _ } ->
             Knowledge_store.close_memory_diagram after.knowledge
-        | Some _ | None -> after.knowledge
+        | Some
+            { render =
+                Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _);
+              _ }
+        | None -> after.knowledge
       in
       { k0 with board_recovery = Board_recovery.invalidate k0.board_recovery }
       |> Knowledge_store.clear_pending_wiki_edit

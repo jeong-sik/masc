@@ -3566,7 +3566,7 @@ let selected_event_of_activity ~keeper (act : Wire_knowledge.keeper_memory_activ
           List.nth_opt evs
             (clamp_index (List.length evs) k.selected_activity_index))
 
-let launch_memory_diagram_chart ~now ~keeper ~(content_rect : Rect.t) ~kind
+let launch_memory_diagram_chart ~keeper ~(content_rect : Rect.t) ~kind
     ~mode ~source ~event_identity ~revision ~chart (m : Model.t) =
   let ko = Say.equal_lang m.lang Say.Lang_ko in
   let max_width = Int.max 24 content_rect.w in
@@ -3587,7 +3587,7 @@ let launch_memory_diagram_chart ~now ~keeper ~(content_rect : Rect.t) ~kind
       revision;
       kind;
       mode;
-      payload = Observed.loading ~since_ns:now;
+      render = Knowledge_store.Diagram_rendering;
       scroll = 0;
       copy_source;
     }
@@ -3650,7 +3650,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
               m
           , [] )
       | Some chart ->
-          launch_memory_diagram_chart ~now ~keeper ~content_rect ~kind ~mode
+          launch_memory_diagram_chart ~keeper ~content_rect ~kind ~mode
             ~source:(Knowledge_store.Diagram_source_event selected.identity)
             ~event_identity:selected.identity ~revision:selected.revision
             ~chart:(Masc_tui_ui.Memory_lineage.Lineage chart)
@@ -3660,7 +3660,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
         Masc_tui_ui.Memory_lineage.Current_snapshot
           (Memory_diagram.snapshot_of_ordinary_fact ~revision ~activity fact)
       in
-      launch_memory_diagram_chart ~now ~keeper ~content_rect ~kind ~mode
+      launch_memory_diagram_chart ~keeper ~content_rect ~kind ~mode
         ~source:(Knowledge_store.Diagram_source_fact_snapshot fact.memory_id)
         ~event_identity:("snapshot:" ^ fact.memory_id) ~revision ~chart m
 
@@ -10997,7 +10997,7 @@ let memory_diagram_max_scroll (m : Model.t) =
       if Rect.is_empty body_rect then 0
       else
         let total =
-          match Observed.to_option d.payload with
+          match Knowledge_store.memory_diagram_rendered d with
           | Some (Knowledge_store.Diagram_text { lines; _ }) ->
               List.length lines
           | Some (Knowledge_store.Diagram_pele_png { fallback_lines; _ }) ->

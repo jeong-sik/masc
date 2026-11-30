@@ -15048,7 +15048,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
         revision = 1;
         kind = Knowledge_store.Diagram_pele_card;
         mode = Knowledge_store.Diagram_mode_auto;
-        payload = Observed.loading ~since_ns:t0;
+        render = Knowledge_store.Diagram_rendering;
         scroll = 0;
         copy_source = "";
       }

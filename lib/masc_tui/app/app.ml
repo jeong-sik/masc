@@ -341,7 +341,7 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
       with
       | Some (keeper, content_rect), Some d
         when Memory_diagram.can_render_png_in_rect ~content_rect d -> (
-          match Observed.to_option d.payload with
+          match Knowledge_store.memory_diagram_rendered d with
           | Some
               (Knowledge_store.Diagram_pele_png
                  { png; pixel_size; _ })

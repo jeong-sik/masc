@@ -984,6 +984,7 @@ let raise_retained_review_failure exn =
 let with_retained_publication fn =
   match fn () with
   | value -> value
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise_retained_review_failure exn
   | exception exn -> raise_retained_review_failure exn
 
 let with_original_publication_guard ~store ~verification_id ~attempt ~installation_id ~package_id fn =
@@ -1022,9 +1023,11 @@ let preserve_original_publication ~store ~verification_id ~task_id ~producer =
           (Verifier_review_owner.progress retained)).registration with
           | Lane_addon_request_receipt.Unobserved -> false
           | Pending _ | Acknowledged _ -> true)) pending
-  | exception exn when Llm_provider.Reserved_exn.contains_reserved exn ->
-    raise_retained_review_failure exn
-  | exception _ -> true
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise_retained_review_failure exn
+  | exception exn ->
+    if Llm_provider.Reserved_exn.contains_reserved exn
+    then raise_retained_review_failure exn
+    else true
 
 let unless_original_publication ~store ~verification_id ~task_id ~producer ~otherwise =
   if preserve_original_publication ~store ~verification_id ~task_id ~producer then false

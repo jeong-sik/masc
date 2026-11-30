@@ -10,7 +10,12 @@ let text = Yojson.Safe.Util.to_string
 let items = Yojson.Safe.Util.to_list
 let require = function Ok value -> value | Error detail -> fail detail
 
-let fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~turn_delay_s =
+(* The usage frame the fixture sends before each turn completes: none, one
+   whose breakdowns have no [cacheWriteInputTokens], or one whose breakdowns
+   count this many cache writes. *)
+type usage_frame = No_usage_frame | Usage_without_cache_write | Usage_with_cache_write of int
+
+let fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~turn_delay_s ~usage_frame =
   let capture = Filename.concat root "requests.jsonl" in
   write capture "";
   let command = Filename.concat root "codex-fixture" in
@@ -32,6 +37,7 @@ checkpoint_tool = %s
 accepted_efforts = %s
 turn_delay_s = %g
 overflow_over_injected_bytes = %s
+usage_frame = %s
 injected_bytes = 0
 turn_id = 'fresh-turn'
 def emit(value):
@@ -94,6 +100,12 @@ for line in sys.stdin:
             for last in ((request_usage,) if compact_item else (estimate, request_usage)):
                 emit({'method':'thread/tokenUsage/updated','params':{'threadId':'context-thread','turnId':turn_id,
                      'tokenUsage':{'last':last,'total':request_usage,'modelContextWindow':400000}}})
+        if usage_frame is not None:
+            usage = {'inputTokens':100,'cachedInputTokens':40,'outputTokens':10,'reasoningOutputTokens':0,'totalTokens':110}
+            if usage_frame != 'absent':
+                usage['cacheWriteInputTokens'] = usage_frame
+            emit({'method':'thread/tokenUsage/updated','params':{'threadId':'context-thread','turnId':turn_id,
+                 'tokenUsage':{'last':usage,'total':usage,'modelContextWindow':400000}}})
         time.sleep(turn_delay_s)
         item = {'type':'agentMessage','id':'answer','text':'CONTEXT_RECEIVED','phase':'final_answer'}
         emit({'method':'item/completed','params':{'threadId':'context-thread','turnId':turn_id,'completedAtMs':1,'item':item}})
@@ -106,13 +118,17 @@ for line in sys.stdin:
     (if checkpoint_tool then "True" else "False")
     (Yojson.Safe.to_string (`List (List.map (fun effort -> `String effort) accepted_efforts)))
     turn_delay_s
-    (match overflow_over_injected_bytes with None -> "None" | Some bytes -> string_of_int bytes));
+    (match overflow_over_injected_bytes with None -> "None" | Some bytes -> string_of_int bytes)
+    (match usage_frame with
+     | No_usage_frame -> "None"
+     | Usage_without_cache_write -> "'absent'"
+     | Usage_with_cache_write count -> string_of_int count));
   Unix.chmod command 0o700;
   command, capture
 
 let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_resume = false) ?overflow_over_injected_bytes ?(hold_first_resume = false) ?(compact_resume = false) ?(compact_item = false) ?(checkpoint_tool = false) ?catalog_context_window
     ?(reasoning_effort = None) ?(turn_timeout_s = None) ?catalog_inference
-    ?(remove_runtime = false) ?(turn_delay_s = 0.)
+    ?(remove_runtime = false) ?(turn_delay_s = 0.) ?(usage_frame = No_usage_frame)
     ?(accepted_efforts = ["none"; "minimal"; "low"; "medium"; "high"; "xhigh"; "max"; "ultra"])
     test =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -137,7 +153,7 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
     ~base_path:root ~sandbox_profile:None "context-fixture";
   let saved = Runtime.For_testing.snapshot () in
   Eio.Switch.on_release sw (fun () -> Runtime.For_testing.restore saved; Fs_compat.remove_tree root);
-  let command, capture = fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~turn_delay_s in
+  let command, capture = fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~turn_delay_s ~usage_frame in
   let config_path = Filename.concat root "runtime.toml" in
   let write_catalog ~model_id max_context reasoning_effort turn_timeout_s =
     let inference =
@@ -181,7 +197,7 @@ default = "codex.%s"
       ?(turn_start = Keeper_carried_front.Turn_boundary { end_atom = 0 })
       ?(initial_messages=[Agent_core.Types.user_msg "Previous completed work"])
       ?official_client_continuation ?on_event ?on_official_client_tool_boundary
-      ?on_transmitted_model_input
+      ?on_transmitted_model_input ?on_after_turn
       ?(goal="Continue from current World State.") ~instructions ~world () =
     let composed_context = ref None in
     let hooks = { Agent_core.Hooks.empty with before_turn_params = Some (function
@@ -207,7 +223,10 @@ default = "codex.%s"
             ~default:current_params.reasoning_effort in
         Agent_core.Hooks.AdjustParams {current_params with extra_system_context=Some world;
           system_prompt_override;tool_choice;reasoning_effort}
-      | _ -> Agent_core.Hooks.Continue) } in
+      | _ -> Agent_core.Hooks.Continue)
+      ; after_turn = Option.map (fun observe -> function
+          | Agent_core.Hooks.AfterTurn { response; _ } -> observe response; Agent_core.Hooks.Continue
+          | _ -> Agent_core.Hooks.Continue) on_after_turn } in
     Keeper_codex_runtime.run ~read_retained_media:None ~outbox_viewer:Keeper_client_tool_outbox.Unowned_only ~input_source
       ?argument_source
       ~context_window:(Some (Runtime_instance.max_context_of_runtime runtime))
@@ -1973,6 +1992,37 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
            ((Unix.lstat cwd).Unix.st_perm land 0o777))
 ;;
 
+(* #47538: the completion hook receives the cache split the raw usage ledger
+   records (keeper_hooks_agent_core_cost_events reads
+   [telemetry.reported_cache_usage]). A breakdown without
+   [cacheWriteInputTokens] reported no cache write, so the write stays
+   unreported there while the spend counts it as none; a breakdown that sends
+   the field keeps its count in both. *)
+let test_the_completion_hook_keeps_an_unreported_cache_write_unreported () =
+  List.iter
+    (fun (label, usage_frame, expected_reported, expected_spend) ->
+       with_fixture ~usage_frame @@ fun ~run ~capture:_ ~reports:_ ->
+       let responses = ref [] in
+       successful
+         (run ~on_after_turn:(fun response -> responses := response :: !responses)
+            ~instructions:"Keeper instructions" ~world:"Usage turn" ());
+       match !responses with
+       | [ { Agent_core.Types.telemetry = Some telemetry; usage = Some spend; _ } ] ->
+         check (option (pair (option int) (option int))) (label ^ ": reported cache split")
+           expected_reported
+           (Option.map
+              (fun (reported : Agent_core.Types.reported_cache_usage) ->
+                 reported.cache_creation_input_tokens, reported.cache_read_input_tokens)
+              telemetry.reported_cache_usage);
+         check (pair int int) (label ^ ": spend cache split") expected_spend
+           (spend.cache_creation_input_tokens, spend.cache_read_input_tokens)
+       | _ -> fail (label ^ ": one completed response with telemetry and spend"))
+    [ ( "no cacheWriteInputTokens", Usage_without_cache_write
+      , Some (None, Some 40), (0, 40) )
+    ; ( "counted cacheWriteInputTokens", Usage_with_cache_write 50
+      , Some (Some 50, Some 40), (50, 40) )
+    ]
+
 let () =
   run "Keeper current Codex context" ["native requests",[
   test_case "P1-7 Endpoint_owned rejects symlinks before chmod and secures clean dir" `Quick
@@ -2050,6 +2100,9 @@ let () =
   test_case "a resume carries per-turn context in front of the goal" `Quick (test_resume_carries_per_turn_context_in_front_of_the_goal ~worker_pool:false);
   test_case "pooled context projection preserves fresh and resumed requests" `Quick (test_resume_carries_per_turn_context_in_front_of_the_goal ~worker_pool:true);
   test_case "context injection must be acknowledged before model turn" `Quick test_rejected_context_never_submits_turn];
+  "cache usage report",[
+    test_case "the completion hook keeps an unreported cache write unreported" `Quick
+      test_the_completion_hook_keeps_an_unreported_cache_write_unreported];
   "completion evidence",[
     test_case "completion evidence without a Keeper boundary keeps every atom" `Quick
       test_completion_evidence_without_a_keeper_boundary_keeps_every_atom;

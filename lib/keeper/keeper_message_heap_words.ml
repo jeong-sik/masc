@@ -37,12 +37,43 @@ let source_words : Types.media_source -> int = function
   | Types.Url value | Types.File_id value -> block_words 1 + string_words value
 ;;
 
+(* A constant constructor is an immediate, so it adds no words. These
+   matches name every constructor: a constructor that gains an argument, or
+   a new one, stops this module from compiling until it is counted. *)
+let role_words : Types.role -> int = function
+  | Types.System | Types.User | Types.Assistant | Types.Tool -> 0
+;;
+
+let origin_words : Types.message_origin -> int = function
+  | Types.Conversation
+  | Types.System_context
+  | Types.Historical_system_context
+  | Types.Recovery_instruction
+  | Types.Tool_result_followup
+  | Types.Agent_instruction
+  | Types.Outside_context -> 0
+;;
+
+let failure_kind_words : Types.tool_failure_kind -> int = function
+  | Types.Validation_error
+  | Types.Recoverable_tool_error
+  | Types.Non_retryable_tool_error
+  | Types.Reported_tool_error
+  | Types.Unattributed_tool_error
+  | Types.Writer_exited_tool_error -> 0
+;;
+
+let error_class_words : Types.tool_error_class -> int = function
+  | Types.Transient | Types.Deterministic | Types.Unknown -> 0
+;;
+
 let outcome_words : Types.tool_result_outcome -> int = function
   | Types.Tool_succeeded -> 0
-  | Types.Tool_failed { Types.failure_kind = _; error_class } ->
+  | Types.Tool_failed { Types.failure_kind; error_class } ->
     block_words 1
     + block_words 2
-    + option_words (fun (_ : Types.tool_error_class) -> 0) error_class
+    + failure_kind_words failure_kind
+    + option_words error_class_words error_class
 ;;
 
 let detail_words ({ Types.raw; text } : Types.reasoning_detail) =
@@ -74,9 +105,11 @@ let rec content_words : Types.content_block -> int = function
 ;;
 
 let message_words
-      ({ Types.role = _; origin = _; content; name; tool_call_id; metadata } : Types.message)
+      ({ Types.role; origin; content; name; tool_call_id; metadata } : Types.message)
   =
   block_words 6
+  + role_words role
+  + origin_words origin
   + list_words content_words content
   + option_words string_words name
   + option_words string_words tool_call_id

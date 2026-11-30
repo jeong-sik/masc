@@ -5432,7 +5432,17 @@ let test_grok_prompt_usage_reads_the_turn_sum () =
     Runtime_acp_client.For_testing.parse_grok_prompt_usage
       (Yojson.Safe.from_string {|{"stopReason": "end_turn"}|})
   in
-  check int "no _meta.usage reads as no counts" 0 none.total_tokens
+  check int "no _meta.usage reads as no counts" 0 none.total_tokens;
+  (* #47538: a cache count [_meta.usage] leaves out stays unreported. *)
+  let no_cache =
+    Yojson.Safe.from_string
+      {|{"stopReason": "end_turn", "_meta": {"usage": {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12}}}|}
+    |> Runtime_acp_client.For_testing.parse_grok_prompt_usage
+  in
+  check int "the counts it sent" 10 no_cache.input_tokens;
+  check (option int) "absent cachedReadTokens stays unreported" None no_cache.cached_read_tokens;
+  check (option int) "absent cacheCreationTokens stays unreported" None
+    no_cache.cached_write_tokens
 ;;
 
 (* End-to-end mock of Grok Build's frames (grok 1.0.92, 2026-11-30): MCP
@@ -8071,6 +8081,101 @@ for line in sys.stdin:
 |}
 ;;
 
+(* #47538: a prompt result with no usage takes the counts its usage_update
+   frames sent. The first frame sends a cache read and no cache write; the
+   second sends only the occupancy, so the counts carry over. *)
+let streamed_cache_mock_script =
+  {|#!/usr/bin/env python3
+import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {"sessionCapabilities": {"close": {}}}
+        }})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "sess-streamed-cache"}})
+    elif method == "session/prompt":
+        sid = params.get("sessionId")
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "pong"}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "used": 1200, "size": 200000,
+                       "_meta": {"inputTokens": 1000, "outputTokens": 200, "cachedReadTokens": 300}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "used": 1500, "size": 200000}
+        }})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif mid is not None:
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+|}
+;;
+
+let test_streamed_usage_keeps_an_unsent_cache_write_unreported () =
+  let tmp = Filename.temp_dir ~perms:0o700 "acp-streamed-cache-" "" in
+  let mock_script = Filename.concat tmp "mock_streamed_cache.py" in
+  Out_channel.with_open_text mock_script (fun oc -> output_string oc streamed_cache_mock_script);
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
+      let cfg =
+        { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd:tmp) with
+          cli_path = "python3"
+        ; args = [ mock_script ]
+        }
+      in
+      Eio.Switch.run (fun sw ->
+        let client =
+          match
+            Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config:cfg ()
+          with
+          | Ok c -> c
+          | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+        in
+        Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+          let session_id =
+            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            | Ok s -> s.Runtime_acp_client.session_id
+            | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+          in
+          match
+            Runtime_acp_client.prompt
+              client
+              ~session_id
+              ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+              ()
+          with
+          | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+          | Ok result ->
+            let usage = result.Runtime_acp_client.usage in
+            check int "input from the frames" 1000 usage.Runtime_acp_client.input_tokens;
+            check int "output from the frames" 200 usage.Runtime_acp_client.output_tokens;
+            check (option int) "the cache read the first frame sent" (Some 300)
+              usage.Runtime_acp_client.cached_read_tokens;
+            check (option int) "no frame sent a cache write" None
+              usage.Runtime_acp_client.cached_write_tokens))))
+;;
+
 let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-late-usage-" "" in
   let mock_script = Filename.concat tmp "mock_late_usage.py" in
@@ -8548,6 +8653,8 @@ let () =
     ; ( "session_context"
       , [ test_case "a usage_update after the prompt response stays with the session" `Quick
             test_a_usage_update_after_the_prompt_response_stays_with_the_session
+        ; test_case "streamed usage keeps an unsent cache write unreported" `Quick
+            test_streamed_usage_keeps_an_unsent_cache_write_unreported
         ] )
     ; ( "muse_usage_journal"
       , [ test_case "prompt reads its token counts from the host journal" `Quick

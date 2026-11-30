@@ -72,12 +72,28 @@ val read_classified_with_fingerprint
 
 val read_for_keepers_dir :
   keepers_dir:string -> keeper_id:string -> (t option, string) result
-(** Ordinary projection. Personal rows require an exact scoped read. *)
+(** Ordinary projection. Personal rows require an exact scoped read or the
+    operator inventory. *)
 
 val read_personal_facts :
   keepers_dir:string -> keeper_id:string -> scope:Connector_memory_scope.t ->
   (Keeper_memory_os_types.fact list, string) result
 (** Read only personal facts matching this exact account and destination. *)
+
+(** The personal rows of one snapshot, in store order, each with the account,
+    destination and messages it was read from. *)
+type personal_inventory =
+  { snapshot_revision : int
+  ; personal_facts :
+      (Keeper_memory_os_types.fact * Keeper_memory_os_types.personal_observation) list
+  }
+
+val read_personal_inventory :
+  keepers_dir:string -> keeper_id:string ->
+  (personal_inventory option, string) result
+(** Every account's personal facts of one Keeper, for the operator's private
+    read. Recall, Keeper tools and unscoped views read their own projections.
+    [Ok None] when the Keeper has no snapshot. *)
 
 val read_with_snapshot_sha256 :
   keepers_dir:string -> keeper_id:string -> ((t * string) option, string) result

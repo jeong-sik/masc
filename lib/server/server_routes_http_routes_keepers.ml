@@ -13,6 +13,7 @@ module Keeper_api = Server_dashboard_http_keeper_api
 module Keeper_chat_operations = Server_dashboard_http_keeper_chat_operations
 module Keeper_portrait = Server_dashboard_http_keeper_portrait
 module Keeper_items = Server_dashboard_http_keeper_items
+module Keeper_memory_personal = Server_dashboard_http_keeper_memory_personal
 module Keeper_event_queue_operator =
   Server_dashboard_http_keeper_event_queue_operator
 module Keeper_shutdown_reconciliation =
@@ -88,6 +89,15 @@ let add_routes ~sw ~clock router =
 
   (* Keeper GET sub-routes: /config, /chat/history, /trajectory *)
   |> Server_route.prefix_get (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->
+       match Keeper_memory_personal.route (Http.Request.path request) with
+       | Some name ->
+         (* Personal rows of every account: the private operator wrapper. *)
+         with_private_token_permission_auth
+           ~permission:Keeper_memory_personal.permission
+           (fun state actor req reqd ->
+              Keeper_memory_personal.handle_get state ~actor req reqd name)
+           request reqd
+       | None ->
        match Keeper_items.route (Http.Request.path request) with
        | Some name ->
          with_token_permission_auth ~permission:Keeper_items.permission

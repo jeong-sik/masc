@@ -1,0 +1,235 @@
+(* The operator's private read of a Keeper's personal Memory through the
+   mounted route: who may read it, what a row carries, and that the ordinary
+   fact read does not carry it. *)
+
+open Alcotest
+open Masc
+module Http = Http_server_eio
+module Types = Keeper_memory_os_types
+
+let () = Mirage_crypto_rng_unix.use_default ()
+
+let keeper_name = "personal-keeper"
+let ordinary_claim = "the port is 8935"
+let personal_claim = "reply to this account in Korean"
+let account_id = "900000000000000001"
+let channel_id = "900000000000000002"
+let guild_id = "900000000000000003"
+let message_id = "900000000000000004"
+let personal_path = "/api/v1/keepers/" ^ keeper_name ^ "/memory/personal"
+let facts_path = "/api/v1/keepers/" ^ keeper_name ^ "/memory-facts"
+
+let require_ok error = function
+  | Ok value -> value
+  | Error value -> fail (error value)
+;;
+
+let contains ~needle haystack =
+  let wanted = String.length needle and length = String.length haystack in
+  let rec at index =
+    index + wanted <= length
+    && (String.equal (String.sub haystack index wanted) needle || at (index + 1))
+  in
+  at 0
+;;
+
+(* One GET through the router's HTTP/1 server: status and the whole answer. *)
+let get ~router ?token path =
+  let output = Buffer.create 1024 in
+  let connection =
+    Httpun.Server_connection.create (fun reqd ->
+      Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
+  in
+  let authorization =
+    match token with
+    | None -> ""
+    | Some token -> "Authorization: Bearer " ^ token ^ "\r\n"
+  in
+  let raw_request =
+    Printf.sprintf "GET %s HTTP/1.1\r\nHost: x\r\n%sContent-Length: 0\r\n\r\n" path
+      authorization
+  in
+  let input =
+    Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
+  in
+  ignore
+    (Httpun.Server_connection.read_eof connection input ~off:0
+       ~len:(Bigstringaf.length input)
+      : int);
+  let rec drain () =
+    match Httpun.Server_connection.next_write_operation connection with
+    | `Write iovecs ->
+      let written =
+        List.fold_left
+          (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+             Buffer.add_string output
+               (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+             total + iov.len)
+          0 iovecs
+      in
+      Httpun.Server_connection.report_write_result connection (`Ok written);
+      drain ()
+    | `Yield | `Close _ -> ()
+  in
+  drain ();
+  let raw = Buffer.contents output in
+  let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
+  status, raw
+;;
+
+let json_body raw =
+  let rec offset index =
+    if index + 4 > String.length raw
+    then fail ("no HTTP body: " ^ raw)
+    else if String.equal (String.sub raw index 4) "\r\n\r\n"
+    then index + 4
+    else offset (index + 1)
+  in
+  let start = offset 0 in
+  Yojson.Safe.from_string (String.sub raw start (String.length raw - start))
+;;
+
+let scope_json =
+  `Assoc
+    [ ( "account"
+      , `Assoc
+          [ "kind", `String "discord_user"
+          ; "version", `Int 1
+          ; "user_id", `String account_id
+          ] )
+    ; ( "destination"
+      , `Assoc
+          [ "kind", `String "discord"
+          ; "guild_id", `String guild_id
+          ; "channel_id", `String channel_id
+          ] )
+    ]
+;;
+
+let observation () =
+  let scope = require_ok Fun.id (Connector_memory_scope.of_json scope_json) in
+  match Types.personal_observation ~scope ~message_ids:[ message_id ] with
+  | Some observation -> observation
+  | None -> fail "invalid personal observation fixture"
+;;
+
+(* One ordinary and one personal fact, written by the Keeper's Memory writer. *)
+let seed (config : Workspace.config) =
+  let writers =
+    match Keeper_memory_writers.find ~base_path:config.base_path with
+    | Some writers -> writers
+    | None -> fail "the workspace has no Memory writers"
+  in
+  let remember claim basis =
+    match
+      Librarian_writers.write writers keeper_name ~by:Librarian_effects.Keeper ~trace:"turn-1"
+        (Remember { claim; category = Types.Preference; basis })
+    with
+    | Written (_ : Librarian_log.commit) -> ()
+    | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
+    | Unavailable _ -> fail ("the fixture was not written: " ^ claim)
+  in
+  remember ordinary_claim (Types.Observed Types.Transcript);
+  remember personal_claim (Types.Observed (Types.Personal (observation ())))
+;;
+
+let with_fixture f =
+  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
+  let base_path = Filename.temp_dir "personal-memory-http" "" in
+  let previous = Server_auth.For_testing.snapshot_server_state () in
+  Config_dir_resolver.reset ();
+  Fun.protect
+    ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state previous;
+      Config_dir_resolver.reset ();
+      Fs_compat.clear_fs ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+       Eio_main.run @@ fun env ->
+       Eio.Switch.run @@ fun sw ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let state = Mcp_server.For_testing.create_state ~base_path in
+       let config = Mcp_server.workspace_config state in
+       ignore (Workspace.init config ~agent_name:None : string);
+       Server_auth.For_testing.restore_server_state (Some state);
+       Auth.save_auth_config base_path
+         { Masc_domain.default_auth_config with enabled = true; require_token = true };
+       let token agent_name role =
+         fst
+           (require_ok Masc_domain.masc_error_to_string
+              (Auth.create_token base_path ~agent_name ~role))
+       in
+       let admin = token "memory-admin" Masc_domain.Admin in
+       let worker = token "memory-worker" Masc_domain.Worker in
+       Masc_test_deps.ensure_memory_writer ~sw ~config keeper_name;
+       seed config;
+       let router =
+         Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
+           (Http.Router.create ())
+       in
+       f ~router ~admin ~worker)
+;;
+
+let test_only_an_admin_token_reads () =
+  with_fixture @@ fun ~router ~admin:_ ~worker ->
+  List.iter
+    (fun (label, token, expected) ->
+       let status, raw = get ~router ?token personal_path in
+       check int label expected status;
+       check bool (label ^ " carries no claim") false
+         (contains ~needle:personal_claim raw))
+    [ "no token", None, 401
+    ; "unknown token", Some "invalid", 401
+    ; "worker token", Some worker, 403
+    ]
+;;
+
+let test_the_row_carries_account_destination_and_evidence () =
+  with_fixture @@ fun ~router ~admin ~worker:_ ->
+  let status, raw = get ~router ~token:admin personal_path in
+  check int "admin reads" 200 status;
+  check bool "the answer is not cached" true
+    (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
+  let open Yojson.Safe.Util in
+  let body = json_body raw in
+  check string "keeper" keeper_name (body |> member "keeper" |> to_string);
+  check bool "present" true (body |> member "present" |> to_bool);
+  match body |> member "facts" |> to_list with
+  | [ fact ] ->
+    check string "id" "sha256-personal:"
+      (String.sub (fact |> member "memory_id" |> to_string) 0
+         (String.length "sha256-personal:"));
+    check string "account" account_id (fact |> member "account" |> member "user_id" |> to_string);
+    check string "connector kind" "discord_user"
+      (fact |> member "account" |> member "kind" |> to_string);
+    check string "guild" guild_id
+      (fact |> member "conversation" |> member "guild_id" |> to_string);
+    check string "channel" channel_id
+      (fact |> member "conversation" |> member "channel_id" |> to_string);
+    check string "claim" personal_claim (fact |> member "claim" |> to_string);
+    check (list string) "evidence" [ message_id ]
+      (fact |> member "evidence_message_ids" |> to_list |> List.map to_string)
+  | [] | _ :: _ :: _ -> fail "one personal fact, and no ordinary one"
+;;
+
+let test_the_ordinary_read_does_not_carry_it () =
+  with_fixture @@ fun ~router ~admin ~worker:_ ->
+  let status, raw = get ~router ~token:admin facts_path in
+  check int "admin reads ordinary facts" 200 status;
+  check bool "the ordinary claim is there" true (contains ~needle:ordinary_claim raw);
+  check bool "the personal claim is not" false (contains ~needle:personal_claim raw);
+  check bool "the account id is not" false (contains ~needle:account_id raw)
+;;
+
+let () =
+  run "Keeper personal memory read"
+    [ ( "route"
+      , [ test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
+        ; test_case "a row carries account, destination and evidence" `Quick
+            test_the_row_carries_account_destination_and_evidence
+        ; test_case "the ordinary read does not carry it" `Quick
+            test_the_ordinary_read_does_not_carry_it
+        ] )
+    ]
+;;

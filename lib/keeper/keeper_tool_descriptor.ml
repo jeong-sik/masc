@@ -120,6 +120,7 @@ type runtime_handler =
   | Tool_surface_read
   | Tool_surface_post
   | Tool_surface_react
+  | Tool_surface_start_thread
   | Tool_ide_annotate
   | Tool_voice_dispatch
   | Tool_task_dispatch
@@ -257,6 +258,7 @@ let runtime_handler_to_string = function
   | Tool_surface_read -> "tool_surface_read"
   | Tool_surface_post -> "tool_surface_post"
   | Tool_surface_react -> "tool_surface_react"
+  | Tool_surface_start_thread -> "tool_surface_start_thread"
   | Tool_ide_annotate -> "tool_ide_annotate"
   | Tool_voice_dispatch -> "tool_voice_dispatch"
   | Tool_task_dispatch -> "tool_task_dispatch"
@@ -323,6 +325,7 @@ let lane_addon_export = function
   | Tool_surface_read
   | Tool_surface_post
   | Tool_surface_react
+  | Tool_surface_start_thread
   | Tool_ide_annotate
   | Tool_voice_dispatch
   | Tool_task_dispatch
@@ -412,8 +415,8 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   (* The target is in the input: a surface is the local chat store, or
      Discord, Slack or a webhook. *)
   | Tool_surface_read | Tool_surface_post -> None
-  (* A reaction goes to Discord. *)
-  | Tool_surface_react -> Some Keeper_tool_reach.Network
+  (* A reaction and a new thread go to Discord. *)
+  | Tool_surface_react | Tool_surface_start_thread -> Some Keeper_tool_reach.Network
   (* Tools of one handler that reach different places: voice speak goes to a
      configured TTS service or the host, voice agent reads config; keeper job
      start runs a container, job result reads the store; keeper sandbox
@@ -648,6 +651,7 @@ let descriptor
       | Tool_wiki_read
       | Tool_surface_read
       | Tool_surface_react
+      | Tool_surface_start_thread
       | Tool_ide_annotate
       | Tool_voice_dispatch
       | Tool_task_dispatch
@@ -1463,6 +1467,7 @@ let shard_surface_schema name =
 let surface_read_schema = shard_surface_schema "keeper_surface_read"
 let surface_post_schema = shard_surface_schema "keeper_surface_post"
 let surface_react_schema = shard_surface_schema "keeper_surface_react"
+let surface_start_thread_schema = shard_surface_schema "keeper_surface_start_thread"
 
 let workspace_memory_schema_source, workspace_memory_schema =
   base_schema_declared "keeper_workspace_memory_read"
@@ -2821,6 +2826,15 @@ let internal_descriptors : t list =
       ~input_schema:surface_react_schema.input_schema
       ~policy:(write_in_process_policy ())
       ~handler:Tool_surface_react
+      ()
+  ; in_process_descriptor
+      ~keeper_model_projection:Internal_name
+      ~id:"keeper.surface.start_thread"
+      ~name:"keeper_surface_start_thread"
+      ~description:surface_start_thread_schema.description
+      ~input_schema:surface_start_thread_schema.input_schema
+      ~policy:(write_in_process_policy ())
+      ~handler:Tool_surface_start_thread
       ()
     (* ── IDE ──────────────────────────────────────────────────── *)
     (* A memo is a comment inserted into a file, so the tool is a

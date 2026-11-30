@@ -197,6 +197,7 @@ let execute_operation = Keeper_gate.tool_execute_gate_operation
 let network_read_operation = Keeper_gate.network_read_gate_operation
 let connector_post_operation = Keeper_gate.connector_post_gate_operation
 let connector_reaction_operation = Keeper_gate.connector_reaction_gate_operation
+let connector_thread_operation = Keeper_gate.connector_thread_gate_operation
 let identity_operation = Keeper_gate.identity_call_gate_operation
 
 (* Speak is the one voice leaf the Gate authorizes: the spoken text leaves
@@ -227,6 +228,8 @@ let connector_post_of_gate_input =
 ;;
 
 let connector_reaction_of_gate_input = Keeper_surface_reaction.of_gate_input
+
+let connector_thread_of_gate_input = Keeper_surface_thread.of_gate_input
 
 let identity_of_gate_input = Keeper_identity_gate.replay_of_gate_input
 
@@ -1115,6 +1118,7 @@ let terminal_effect_receipt_of_durable_replay request replay_outcome =
       | Some Replay_execute
       | Some Replay_network_read
       | Some Replay_connector_reaction
+      | Some Replay_connector_thread
       | Some Replay_identity
       | Some Replay_voice_speak
       | Some Replay_media_read
@@ -1248,8 +1252,8 @@ let replay_approved_effect_with_receipt_using
                ~retained_artifacts:execution.Keeper_tool_execution.retained_artifacts
                (summarize_execution ~operation:media_read_operation execution))
         | Some (Replay_write | Replay_execute | Replay_network_read
-          | Replay_connector_post | Replay_connector_reaction | Replay_identity
-          | Replay_voice_speak)
+          | Replay_connector_post | Replay_connector_reaction | Replay_connector_thread
+          | Replay_identity | Replay_voice_speak)
         | None -> unknown ()))
   | Ok
       { request
@@ -1405,6 +1409,16 @@ let replay_approved_effect_with_receipt_using
               ?gate_context
               ~gate_grant:grant
               reaction)
+     | Some Replay_connector_thread ->
+       replay connector_thread_operation connector_thread_of_gate_input
+         (fun thread ->
+            Keeper_tool_in_process_runtime.replay_connector_thread_with_outcome
+              ~config
+              ~meta
+              ?continuation_channel
+              ?gate_context
+              ~gate_grant:grant
+              thread)
      | Some Replay_identity ->
        replay identity_operation identity_of_gate_input (fun call ->
          Keeper_identity_gate.replay_call_with_outcome

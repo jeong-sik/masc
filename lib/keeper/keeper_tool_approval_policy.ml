@@ -49,6 +49,7 @@ let producer_authorizes descriptor =
   | Descriptor.Tool_surface_read
   | Descriptor.Tool_surface_post
   | Descriptor.Tool_surface_react
+  | Descriptor.Tool_surface_start_thread
   | Descriptor.Tool_ide_annotate
   | Descriptor.Tool_voice_dispatch
   | Descriptor.Tool_task_dispatch

@@ -198,6 +198,39 @@ let test_build_channel_read_request_url () =
     (header_value headers "Authorization");
   check string "channel read body" "" body
 
+let test_start_thread_request_and_response () =
+  let name source =
+    match R.thread_name_of_string source with
+    | Ok name -> name
+    | Error message -> fail message
+  in
+  let url, _, body =
+    R.build_start_thread_request ~token:"t" ~channel_id:(sf "12")
+      ~message_id:(sf "34") ~name:(name " 설계 ") ()
+  in
+  check string "start thread URL"
+    "https://discord.com/api/v10/channels/12/messages/34/threads" url;
+  check string "start thread body" {|{"name":"설계"}|} body;
+  check string "100 characters, not bytes"
+    (String.concat "" (List.init 100 (fun _ -> "가")))
+    (R.thread_name_to_string
+       (name (String.concat "" (List.init 100 (fun _ -> "가")))));
+  check bool "101 characters are refused" true
+    (Result.is_error (R.thread_name_of_string (String.make 101 'a')));
+  check bool "a line break is refused" true
+    (Result.is_error (R.thread_name_of_string "첫 줄\n둘째 줄"));
+  (match R.parse_thread_response ~status:201 ~body:{|{"id":"34","type":11}|} () with
+   | Ok id -> check string "thread id" "34" (R.snowflake_to_string id)
+   | Error _ -> fail "a created thread was not read");
+  match
+    R.parse_thread_response ~status:400
+      ~body:{|{"code":160004,"message":"A thread has already been created"}|} ()
+  with
+  | Error error ->
+    check bool "a second thread is refused before any effect" true
+      (R.rejected_before_effect error)
+  | Ok _ -> fail "a refused thread was read as created"
+
 let test_build_guild_directory_request_urls () =
   let guild_url, _, _ =
     R.build_guild_request ~token:"t" ~guild_id:(sf "123") ()
@@ -981,6 +1014,8 @@ let () =
             test_build_typing_request_authorization_uses_bot_scheme
         ; test_case "channel read URL and headers" `Quick
             test_build_channel_read_request_url
+        ; test_case "start thread request and response" `Quick
+            test_start_thread_request_and_response
         ; test_case "guild directory URLs" `Quick
             test_build_guild_directory_request_urls
         ; test_case "messages read query" `Quick

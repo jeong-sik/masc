@@ -99,7 +99,11 @@ let max_rich_blocks = 50
 let surface_tools : Masc_domain.tool_schema list =
   List.map
     schema_of_name
-    [ "keeper_surface_read"; "keeper_surface_post"; "keeper_surface_react" ]
+    [ "keeper_surface_read"
+    ; "keeper_surface_post"
+    ; "keeper_surface_react"
+    ; "keeper_surface_start_thread"
+    ]
 ;;
 
 let taskboard_tools : Masc_domain.tool_schema list =

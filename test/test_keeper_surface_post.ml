@@ -883,6 +883,70 @@ let test_reaction_args_and_approved_input () =
     (Masc.Keeper_gate.replayable_operation Masc.Keeper_gate.connector_reaction_gate_operation
      = Some Masc.Keeper_gate.Replay_connector_reaction)
 
+let test_thread_args_and_approved_input () =
+  let module Thread = Masc.Keeper_surface_thread in
+  let message = "message_id", `String "400000000000000001" in
+  let request fields = Thread.request_of_args (`Assoc fields) in
+  (match request [ message; "name", `String "  설계 논의 " ] with
+   | Ok { Thread.channel_id = None; name; _ } ->
+     check string "trimmed name" "설계 논의"
+       (Discord_rest_client.thread_name_to_string name)
+   | Ok _ | Error _ -> fail "expected a thread request");
+  List.iter
+    (fun (label, fields) ->
+       match request fields with
+       | Error _ -> ()
+       | Ok _ -> fail (label ^ " was accepted"))
+    [ "no name", [ message ]
+    ; "a blank name", [ message; "name", `String "   " ]
+    ; "a long name", [ message; "name", `String (String.make 101 'a') ]
+    ; "a non-numeric message", [ "message_id", `String "m-1"; "name", `String "x" ]
+    ];
+  let fields ?(connector = "discord") ?(name = "설계") () =
+    [ "connector", `String connector
+    ; "channel_id", `String "300000000000000003"
+    ; "message_id", `String "400000000000000001"
+    ; "name", `String name
+    ]
+  in
+  let approved = `Assoc (fields ()) in
+  (match Thread.of_gate_input approved with
+   | Ok thread ->
+     check string "approved input round trip" (Yojson.Safe.to_string approved)
+       (Yojson.Safe.to_string (Thread.gate_input thread))
+   | Error detail -> fail detail);
+  List.iter
+    (fun (label, input) ->
+       match Thread.of_gate_input (`Assoc input) with
+       | Error _ -> ()
+       | Ok _ -> fail (label ^ " was replayed"))
+    [ "an extra field", ("note", `String "x") :: fields ()
+    ; "an untrimmed name", fields ~name:" 설계" ()
+    ; "another connector", fields ~connector:"slack" ()
+    ];
+  check bool "the host replays an approved thread" true
+    (Masc.Keeper_gate.replayable_operation Masc.Keeper_gate.connector_thread_gate_operation
+     = Some Masc.Keeper_gate.Replay_connector_thread)
+
+(* A binding covers its channel's threads, so a post can address a thread the
+   Keeper just started; a thread of another channel stays refused. *)
+let test_a_bound_channels_thread_takes_a_post () =
+  let resolve parent =
+    SP.resolve_target ~surface:"discord" ~channel_id:(Some "900")
+      ~discord_thread_parent:(fun channel_id ->
+        if String.equal channel_id "900" then parent else None)
+      ~bound_discord_channels:[ "100" ] ()
+  in
+  (match resolve (Some "100") with
+   | Ok (SP.To_discord { channel_id }) -> check string "the thread" "900" channel_id
+   | Ok _ | Error _ -> fail "a thread of the bound channel was refused");
+  (match resolve (Some "200") with
+   | Error _ -> ()
+   | Ok _ -> fail "a thread of another channel was accepted");
+  match resolve None with
+  | Error _ -> ()
+  | Ok _ -> fail "an unknown channel was accepted"
+
 (* Two channels are bound, so a reaction without channel_id resolves only
    through the conversation in hand: a thread under a bound channel. The gate
    is Manual, so an accepted reaction waits there instead of reaching Discord. *)
@@ -981,6 +1045,62 @@ let test_reaction_channel_comes_from_the_conversation () =
        check (list string) "each reaction keeps its own channel"
          [ "223456789012345678"; "323456789012345678" ]
          (queued_channels ());
+       (* A thread starts from a message in a bound channel, never inside the
+          thread the conversation is in. *)
+       let start ?continuation_channel fields =
+         Masc.Keeper_tool_in_process_runtime.handle_surface_start_thread_with_outcome ~config
+           ~meta ?continuation_channel
+           ~args:
+             (`Assoc
+                ([ "message_id", `String "400000000000000001"
+                 ; "name", `String "설계 논의"
+                 ]
+                 @ fields))
+           ()
+       in
+       refused "a thread inside the conversation's thread"
+         ~reason:"cannot start inside a thread"
+         (start ~continuation_channel:thread []);
+       waits "a thread in a bound channel"
+         (start [ "channel_id", `String "223456789012345678" ]);
+       (* A thread the gateway registered under a bound channel takes a post,
+          and no thread starts inside it. *)
+       let registered = "723456789012345678" in
+       Channel_gate_discord_state.register_thread ~thread_id:registered
+         ~parent_channel_id:"223456789012345678";
+       Fun.protect
+         ~finally:(fun () ->
+           Channel_gate_discord_state.unregister_thread ~thread_id:registered)
+         (fun () ->
+            waits "a post into a registered thread"
+              (Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config
+                 ~meta
+                 ~args:
+                   (`Assoc
+                      [ "surface", `String "discord"
+                      ; "channel_id", `String registered
+                      ; "content", `String "새 thread 첫 글"
+                      ])
+                 ());
+            refused "a thread inside a registered thread"
+              ~reason:"cannot start inside a thread"
+              (start [ "channel_id", `String registered ]));
+       let thread_summaries =
+         match
+           Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+             ~base_path:config.base_path
+         with
+         | Error error ->
+           fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+         | Ok entries ->
+           List.filter_map
+             (fun entry ->
+                Yojson.Safe.Util.(
+                  entry |> member "input" |> member "name" |> to_string_option))
+             entries
+       in
+       check (list string) "the queued thread keeps its name" [ "설계 논의" ]
+         thread_summaries;
        (* The binding is read again when an approved reaction runs. *)
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
@@ -1001,7 +1121,26 @@ let test_reaction_channel_comes_from_the_conversation () =
        Fs_compat.save_file bindings {|{"223456789012345678":"alice"}|};
        refused "a channel unbound since approval" ~reason:"is not bound to keeper"
          (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
-            ~config ~meta approved))
+            ~config ~meta approved);
+       let approved_thread =
+         match
+           Masc.Keeper_surface_thread.of_gate_input
+             (`Assoc
+                [ "connector", `String "discord"
+                ; "channel_id", `String "123456789012345678"
+                ; "message_id", `String "400000000000000001"
+                ; "name", `String "설계"
+                ])
+         with
+         | Ok thread -> thread
+         | Error detail -> fail detail
+       in
+       check string "the approval line shows the name as written"
+         "discord 123456789012345678 start thread \"설계\" from message 400000000000000001"
+         (Masc.Keeper_surface_thread.call_summary approved_thread);
+       refused "a thread channel unbound since approval" ~reason:"is not bound to keeper"
+         (Masc.Keeper_tool_in_process_runtime.replay_connector_thread_with_outcome
+            ~config ~meta approved_thread))
 
 let test_discord_files_args_decode () =
   let id c = "att_" ^ String.make 64 c in
@@ -1496,6 +1635,10 @@ let () =
             test_reply_to_message_id_args_decode;
           test_case "reaction arguments and approved input" `Quick
             test_reaction_args_and_approved_input;
+          test_case "thread args and approved input" `Quick
+            test_thread_args_and_approved_input;
+          test_case "a bound channel's thread takes a post" `Quick
+            test_a_bound_channels_thread_takes_a_post;
           test_case "a reaction channel comes from the conversation" `Quick
             test_reaction_channel_comes_from_the_conversation;
           test_case "attachment_ids and as_voice_message decode closes its domain" `Quick

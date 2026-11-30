@@ -67,6 +67,7 @@ let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
     | Keeper_tool_descriptor.Tool_surface_read
     | Keeper_tool_descriptor.Tool_surface_post
     | Keeper_tool_descriptor.Tool_surface_react
+    | Keeper_tool_descriptor.Tool_surface_start_thread
     | Keeper_tool_descriptor.Tool_ide_annotate
     | Keeper_tool_descriptor.Tool_voice_dispatch
     | Keeper_tool_descriptor.Tool_task_dispatch

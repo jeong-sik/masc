@@ -33,6 +33,8 @@ let connector_post_gate_operation = "connector_post"
 
 let connector_reaction_gate_operation = "connector_reaction"
 
+let connector_thread_gate_operation = "connector_thread"
+
 let identity_call_gate_operation = "identity_call"
 
 (* Not read from Keeper_tool_voice_runtime.command_to_string: that module
@@ -50,6 +52,7 @@ type replayable =
   | Replay_network_read
   | Replay_connector_post
   | Replay_connector_reaction
+  | Replay_connector_thread
   | Replay_identity
   | Replay_voice_speak
   | Replay_media_read
@@ -65,6 +68,8 @@ let replayable_operation operation =
   then Some Replay_connector_post
   else if String.equal operation connector_reaction_gate_operation
   then Some Replay_connector_reaction
+  else if String.equal operation connector_thread_gate_operation
+  then Some Replay_connector_thread
   else if String.equal operation identity_call_gate_operation
   then Some Replay_identity
   else if String.equal operation voice_speak_gate_operation

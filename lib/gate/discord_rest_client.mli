@@ -142,6 +142,41 @@ val edit_message :
 
     @raise nothing — failures are surfaced as typed {!error}. *)
 
+type thread_name
+
+val thread_name_of_string : string -> (thread_name, string) result
+(** A thread name: 1 to 100 characters of non-blank UTF-8 text without
+    control characters, so it reads as one line. *)
+
+val thread_name_to_string : thread_name -> string
+
+val build_start_thread_request :
+  token:string ->
+  channel_id:snowflake ->
+  message_id:snowflake ->
+  name:thread_name ->
+  unit ->
+  string * (string * string) list * string
+(** URL, headers and body of
+    [POST /channels/{channel_id}/messages/{message_id}/threads]. *)
+
+val parse_thread_response :
+  ?request_id:string -> status:int -> body:string -> unit -> (snowflake, error) result
+(** The id of the thread channel a start-thread response describes. *)
+
+val start_thread_from_message :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:snowflake ->
+  message_id:snowflake ->
+  name:thread_name ->
+  unit ->
+  (snowflake, error) result
+(** Starts a thread from the message and returns its channel id. Discord gives
+    a thread the id of the message it started from, and a message starts at
+    most one thread. *)
+
 val build_create_reaction_request :
   token:string ->
   channel_id:snowflake ->

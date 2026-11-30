@@ -149,6 +149,7 @@ val resolve_target :
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?requested_thread_ts:string ->
   ?native_reply:Keeper_native_origin_reply.t ->
+  ?discord_thread_parent:(string -> string option) ->
   ?bound_discord_channels:string list ->
   ?bound_slack_channels:string list ->
   unit ->
@@ -161,8 +162,9 @@ val resolve_target :
       given [channel_id], or the exact matching typed continuation channel,
       when it is among the bindings. A typed Discord thread continuation
       keeps its thread channel as the target while authorizing it through
-      the bound parent channel; an error names the bound channels when
-      ambiguous, unbound, or foreign.
+      the bound parent channel. A [channel_id] that [discord_thread_parent]
+      knows as a thread of a bound channel is also accepted. An error names
+      the bound channels when ambiguous, unbound, or foreign.
     - ["slack"] → same semantics against [bound_slack_channels]. An explicit
       [requested_thread_ts] wins and travels with any bound channel. Otherwise
       a typed Slack continuation supplies its [thread_ts], which travels with

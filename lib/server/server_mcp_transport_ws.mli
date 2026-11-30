@@ -30,10 +30,6 @@
       ({!max_inbound_dispatches_per_session},
       {!try_begin_inbound_dispatch},
       {!finish_inbound_dispatch}).
-    - {b dashboard JSON-RPC handlers}
-      ([dashboard_hello], [dashboard_subscribe],
-      [dashboard_unsubscribe], {!dashboard_ping},
-      {!dashboard_ack}).
     - {b outbound delivery}
       ({!send_to_session_result},
       {!send_dashboard_or_raw_sse},
@@ -50,11 +46,8 @@
     [send_json_checked], [jsonrpc_notification],
     [next_dashboard_seq], [valid_dashboard_slice] /
     [dashboard_slice_for_sse_type],
-    [dashboard_session_result], [find_session],
     [detach_session_for_close] / [close_detached_session_wsd] /
     [update_ws_session_count_metric],
-    [dashboard_auth_success_payload],
-    [verify_dashboard_token],
     [dashboard_delta_payload_text_cache] /
     [dashboard_delta_payload_text_for_parsed] /
     [dashboard_delta_seq_notification] /

@@ -713,145 +713,6 @@ let handle_resources_unsubscribe_eio id ?mcp_session_id params =
   | Some _, Some _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
 ;;
 
-let optional_string_member key fields =
-  match List.assoc_opt key fields with
-  | Some (`String value) ->
-    let trimmed = String.trim value in
-    if trimmed = "" then None else Some trimmed
-  | Some `Null | None -> None
-  | Some _ -> None
-;;
-
-let string_list_member key fields =
-  match List.assoc_opt key fields with
-  | Some (`List values) ->
-    values
-    |> List.filter_map (function
-      | `String value ->
-        let trimmed = String.trim value in
-        if trimmed = "" then None else Some trimmed
-      | _ -> None)
-  | _ -> []
-;;
-
-let dashboard_hello_handler =
-  ref (fun ~base_path:_ ~session_id:_ ?token:_ () -> Error "Dashboard WS not integrated")
-
-let dashboard_subscribe_handler =
-  ref (fun ~session_id:_ ?route:_ ~slices:_ () -> Error "Dashboard WS not integrated")
-
-let dashboard_unsubscribe_handler =
-  ref (fun ~session_id:_ ?slices:_ () -> Error "Dashboard WS not integrated")
-
-let dashboard_ping_handler =
-  ref (fun ~session_id:_ () -> Error "Dashboard WS not integrated")
-
-let register_dashboard_ws_handlers ~hello ~subscribe ~unsubscribe ~ping =
-  dashboard_hello_handler := hello;
-  dashboard_subscribe_handler := subscribe;
-  dashboard_unsubscribe_handler := unsubscribe;
-  dashboard_ping_handler := ping
-;;
-
-let dashboard_ack_callback =
-  ref (fun ~session_id:_ ~seq:_ ?buffered_amount:_ () -> Error "Dashboard WS not integrated")
-
-let register_dashboard_ack fn =
-  dashboard_ack_callback := fn
-
-
-let dashboard_response_or_error id = function
-  | Ok result -> make_response ~id result
-  | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_request msg
-;;
-
-let handle_dashboard_hello_eio state id ?mcp_session_id params =
-  match mcp_session_id, params with
-  | None, _ -> make_error_typed ~id Mcp_error_code.Invalid_request "dashboard/hello requires a WebSocket session"
-  | Some session_id, Some (`Assoc fields) ->
-    let token = optional_string_member "token" fields in
-    !dashboard_hello_handler
-      ~base_path:(Mcp_server.workspace_config state).base_path
-      ~session_id
-      ?token
-      ()
-    |> dashboard_response_or_error id
-  | Some _, None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
-  | Some _, Some _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
-;;
-
-let handle_dashboard_subscribe_eio id ?mcp_session_id params =
-  match mcp_session_id, params with
-  | None, _ -> make_error_typed ~id Mcp_error_code.Invalid_request "dashboard/subscribe requires a WebSocket session"
-  | Some session_id, Some (`Assoc fields) ->
-    let route = optional_string_member "route" fields in
-    let slices = string_list_member "slices" fields in
-    (* Server-side copy of the dashboard's GLOBAL_DASHBOARD_PUSH_SLICES, for a
-       caller that subscribes without naming slices. "shell" was here until
-       #27027 deleted the snapshot provider that was its only filler; keeping it
-       would hand such a caller a slice no event can ever be routed to. *)
-    let slices = if slices = [] then [ "namespace"; "transport" ] else slices in
-    !dashboard_subscribe_handler ~session_id ?route ~slices ()
-    |> dashboard_response_or_error id
-  | Some _, None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
-  | Some _, Some _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
-;;
-
-let handle_dashboard_unsubscribe_eio id ?mcp_session_id params =
-  match mcp_session_id, params with
-  | None, _ ->
-    make_error_typed ~id Mcp_error_code.Invalid_request "dashboard/unsubscribe requires a WebSocket session"
-  | Some session_id, Some (`Assoc fields) ->
-    let slices = string_list_member "slices" fields in
-    let slices_opt = if slices = [] then None else Some slices in
-    !dashboard_unsubscribe_handler ~session_id ?slices:slices_opt ()
-    |> dashboard_response_or_error id
-  | Some session_id, None ->
-    !dashboard_unsubscribe_handler ~session_id ()
-    |> dashboard_response_or_error id
-  | Some _, Some _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
-;;
-
-let handle_dashboard_ping_eio id ?mcp_session_id params =
-  match mcp_session_id, params with
-  | None, _ -> make_error_typed ~id Mcp_error_code.Invalid_request "dashboard/ping requires a WebSocket session"
-  | Some session_id, None | Some session_id, Some (`Assoc _) ->
-    !dashboard_ping_handler ~session_id ()
-    |> dashboard_response_or_error id
-  | Some _, Some _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
-;;
-
-let handle_dashboard_ack_eio id ?mcp_session_id params =
-  match mcp_session_id, params with
-  | None, _ -> make_error_typed ~id Mcp_error_code.Invalid_request "dashboard/ack requires a WebSocket session"
-  | Some session_id, Some (`Assoc fields) ->
-    let seq =
-      match List.assoc_opt "seq" fields with
-      | Some (`Int n) -> n
-      | _ -> 0
-    in
-    (* Client reports WebSocket.bufferedAmount alongside every ack so the
-         server can observe when a dashboard is falling behind.  The key is
-         camelCase to match the TypeScript client's wire representation; the
-         value is dropped when negative or absent so a malformed client
-         cannot poison the gauge. *)
-    let buffered_amount =
-      match List.assoc_opt "bufferedAmount" fields with
-      | Some (`Int n) when n >= 0 -> Some n
-      | Some (`Float f) when f >= 0.0 && Float.is_finite f -> Some (int_of_float f)
-      | _ -> None
-    in
-    (!dashboard_ack_callback) ~session_id ~seq ?buffered_amount ()
-    |> dashboard_response_or_error id
-  | Some _, None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
-  | Some _, Some _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
-;;
-
-let handle_dashboard_ack_notification ?mcp_session_id params =
-  ignore (handle_dashboard_ack_eio `Null ?mcp_session_id params);
-  `Null
-;;
-
 let tool_call_outcome (json : Yojson.Safe.t) : Tool_result.tool_call_outcome =
   match json with
   | `Assoc fields ->
@@ -919,9 +780,9 @@ let otel_tool_request_context
 
 (* The seat door answers only what a player needs: the handshake (initialize,
    or server/discover on the stateless protocol), ping, its tool list and its
-   tool calls. The other methods here admit any valid credential (Requires_auth) or
-   none (the dashboard ones), and a seat's credential is an invitee's, so they
-   are not reachable through it. A method not named here is refused on this
+   tool calls. The other methods here admit any valid credential
+   (Requires_auth), and a seat's credential is an invitee's, so they are not
+   reachable through it. A method not named here is refused on this
    door, so a method added to the dispatcher stays off the seat until named. *)
 let method_allowed_in_profile profile method_ =
   match profile with
@@ -1014,16 +875,7 @@ let handle_request
         request_str
     with
     | Mcp_request_admission.Answer answer -> answer
-    | Mcp_request_admission.Notification req ->
-      (match req.method_ with
-       | "dashboard/ack" ->
-         with_required_auth
-           ~base_path:(Mcp_server.workspace_config state).Workspace.base_path
-           ~id:(get_id req)
-           ~requirement:Auth_requirement.Public
-           ?auth_token
-           (fun _auth_token -> handle_dashboard_ack_notification ?mcp_session_id req.params)
-       | _ -> `Null)
+    | Mcp_request_admission.Notification _ -> `Null
     | Mcp_request_admission.Request
         { id; message = json; request = req; protocol } ->
       let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
@@ -1149,46 +1001,6 @@ let handle_request
                   ?auth_token
                   (fun _auth_token ->
                      handle_resources_unsubscribe_eio id ?mcp_session_id req.params)
-              | "dashboard/hello" ->
-                with_required_auth
-                  ~base_path
-                  ~id
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token ->
-                     handle_dashboard_hello_eio state id ?mcp_session_id req.params)
-              | "dashboard/subscribe" ->
-                with_required_auth
-                  ~base_path
-                  ~id
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token ->
-                     handle_dashboard_subscribe_eio id ?mcp_session_id req.params)
-              | "dashboard/unsubscribe" ->
-                with_required_auth
-                  ~base_path
-                  ~id
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token ->
-                     handle_dashboard_unsubscribe_eio id ?mcp_session_id req.params)
-              | "dashboard/ping" ->
-                with_required_auth
-                  ~base_path
-                  ~id
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token ->
-                     handle_dashboard_ping_eio id ?mcp_session_id req.params)
-              | "dashboard/ack" ->
-                with_required_auth
-                  ~base_path
-                  ~id
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token ->
-                     handle_dashboard_ack_eio id ?mcp_session_id req.params)
               | "prompts/list" ->
                 with_required_auth
                   ~base_path

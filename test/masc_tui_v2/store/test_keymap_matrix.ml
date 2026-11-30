@@ -826,7 +826,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
   let runtime =
     Runtime_store.empty
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 runtime_resolved
-    |> Runtime_store.apply_tools_catalog ~observed_at:t0 tools
+    |> (fun (rt : Runtime_store.t) ->
+         { rt with tools_catalog = Observed.value ~observed_at:t0 tools })
     |> Runtime_store.apply_connectors ~observed_at:t0 connectors
   in
   let zero_metrics : Wire_infra.tool_metrics_24h =

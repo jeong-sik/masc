@@ -194,16 +194,17 @@ let test_tools_catalog_roundtrip () =
             ("tool_usage", usage);
           ]
       in
-      match Wire_runtime.decode_tools_catalog ~observed_at body with
-      | Error e -> Alcotest.fail ("tools catalog decode failed: " ^ e)
-      | Ok Wire_runtime.Tools_warming ->
+      match Wire_runtime.decode_tools_dashboard ~observed_at body with
+      | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
+      | Ok (snap : Wire_runtime.tools_dashboard_snapshot) when snap.is_warming ->
           Alcotest.fail "a ready body decodes as ready"
-      | Ok (Wire_runtime.Tools_ready tools) ->
+      | Ok snap ->
           let find name =
             match
               List.find_opt
-                (fun (t : Wire_runtime.tool_summary) -> String.equal t.name name)
-                tools
+                (fun (t : Wire_runtime.tool_catalog_entry) ->
+                  String.equal t.name name)
+                snap.entries
             with
             | Some t -> t
             | None -> Alcotest.fail (name ^ " missing from catalog")
@@ -211,15 +212,15 @@ let test_tools_catalog_roundtrip () =
           let status = find "masc_status" in
           Alcotest.(check (option int))
             "a tool past the top 20 reports its call count" (Some 2)
-            (Observed.to_option status.calls);
+            (Observed.to_option status.calls_count);
           Alcotest.(check (option (float 0.001)))
             "failure rate from failure_count / call_count" (Some 50.0)
             (Observed.to_option status.failure_rate_pct);
           Alcotest.(check (option int)) "a never-called tool counts 0" (Some 0)
-            (Observed.to_option (find never_called_name).calls);
+            (Observed.to_option (find never_called_name).calls_count);
           Alcotest.(check bool) "a tool the report never names stays Unreported"
             true
-            (match (find "not_in_the_usage_report").calls with
+            (match (find "not_in_the_usage_report").calls_count with
             | Observed.Unreported -> true
             | Observed.Loading _ | Observed.Value _ | Observed.Absent
             | Observed.Failed _ ->
@@ -229,12 +230,12 @@ let test_tools_catalog_roundtrip () =
    finishes; that is not an empty catalog. *)
 let test_tools_warming_roundtrip () =
   match
-    Wire_runtime.decode_tools_catalog ~observed_at
+    Wire_runtime.decode_tools_dashboard ~observed_at
       (Server_dashboard_http_runtime_info.dashboard_tools_warming_json ())
   with
-  | Ok Wire_runtime.Tools_warming -> ()
-  | Ok (Wire_runtime.Tools_ready _) ->
-      Alcotest.fail "the warming body decodes as an empty catalog"
+  | Ok (snap : Wire_runtime.tools_dashboard_snapshot) ->
+      Alcotest.(check bool) "the warming body decodes as warming" true
+        snap.is_warming
   | Error e -> Alcotest.fail ("warming body decode failed: " ^ e)
 
 (* GET /api/v1/dashboard/exact-lane-runs: the server projection merges three
@@ -2209,9 +2210,9 @@ let () =
         ] );
       ( "runtime",
         [
-          Alcotest.test_case "tool usage summary -> decode_tools_catalog" `Quick
+          Alcotest.test_case "tool usage summary -> decode_tools_dashboard" `Quick
             test_tools_catalog_roundtrip;
-          Alcotest.test_case "warming tools body -> Tools_warming" `Quick
+          Alcotest.test_case "warming tools body -> is_warming" `Quick
             test_tools_warming_roundtrip;
           Alcotest.test_case "lane run page -> decode_exact_lane_runs" `Quick
             test_lane_run_statuses_roundtrip;

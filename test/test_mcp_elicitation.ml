@@ -69,7 +69,7 @@ let test_no_capability_refuses_destructive () =
       ~input_responses:None
   with
   | Refuse { message; decision = None } -> (
-      check string_ "refusal names capability" true
+      check bool_ "refusal names capability" true
         (try
            let _ = String.index message 'c' in
            true

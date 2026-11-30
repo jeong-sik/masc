@@ -64,7 +64,7 @@ let is_unissued_continuation request =
       || (match tools_call_name request.params with
           | Some name -> not (Mcp_elicitation.needs_confirmation name)
           | None -> true))
-;
+;;
 
 let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_request) =
   let id = P.get_id request in

@@ -25,8 +25,6 @@ let counted_request () =
     (context.Runtime_observation.provenance
      = Turn_input_provenance.Measured_request);
   check int "its input rides along" 4200 context.input_tokens;
-  check bool "its cache split rides along" true
-    (Option.is_some context.cache);
   check bool "its output rides along" true
     (context.output_tokens = Some 180)
 

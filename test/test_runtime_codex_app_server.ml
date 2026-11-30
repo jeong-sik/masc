@@ -58,6 +58,11 @@ let unreported_cache_write_token_usage_updated =
   {|{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":9000,"cachedInputTokens":8000,"outputTokens":700,"reasoningOutputTokens":300,"totalTokens":9700},"last":{"inputTokens":1200,"cachedInputTokens":1000,"outputTokens":80,"reasoningOutputTokens":30,"totalTokens":1280},"modelContextWindow":272000}}}|}
 ;;
 
+(* The same frame with cache writes counted in the thread total only. *)
+let thread_only_cache_write_token_usage_updated =
+  {|{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":9000,"cachedInputTokens":8000,"cacheWriteInputTokens":600,"outputTokens":700,"reasoningOutputTokens":300,"totalTokens":9700},"last":{"inputTokens":1200,"cachedInputTokens":1000,"outputTokens":80,"reasoningOutputTokens":30,"totalTokens":1280},"modelContextWindow":272000}}}|}
+;;
+
 (* The same frame with cache writes counted in both breakdowns. *)
 let counted_cache_write_token_usage_updated =
   {|{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":9000,"cachedInputTokens":8000,"cacheWriteInputTokens":600,"outputTokens":700,"reasoningOutputTokens":300,"totalTokens":9700},"last":{"inputTokens":1200,"cachedInputTokens":1000,"cacheWriteInputTokens":150,"outputTokens":80,"reasoningOutputTokens":30,"totalTokens":1280},"modelContextWindow":272000}}}|}
@@ -1638,7 +1643,8 @@ let test_token_usage_of_this_turn_reaches_the_result () =
 
 (* #47538: a breakdown without [cacheWriteInputTokens] reported no cache
    write, so the count keeps it unreported instead of a reported zero. A
-   breakdown that sends the field keeps the count it sent. *)
+   breakdown that sends the field keeps the count it sent. Each breakdown is
+   read on its own: the field in one says nothing about the other. *)
 let test_cache_write_stays_unreported_unless_the_frame_sends_it () =
   List.iter
     (fun (label, frame, expected_last, expected_thread_total) ->
@@ -1668,6 +1674,10 @@ let test_cache_write_stays_unreported_unless_the_frame_sends_it () =
       , unreported_cache_write_token_usage_updated
       , { fixture_last_usage with cache_write_input_tokens = None }
       , { fixture_thread_total with cache_write_input_tokens = None } )
+    ; ( "cacheWriteInputTokens in the thread total only"
+      , thread_only_cache_write_token_usage_updated
+      , { fixture_last_usage with cache_write_input_tokens = None }
+      , { fixture_thread_total with cache_write_input_tokens = Some 600 } )
     ; ( "counted cacheWriteInputTokens"
       , counted_cache_write_token_usage_updated
       , { fixture_last_usage with cache_write_input_tokens = Some 150 }

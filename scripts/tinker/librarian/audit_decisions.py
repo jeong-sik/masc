@@ -112,7 +112,7 @@ JUDGE_FILES = "judge-files.json"
 
 
 def read_jsonl(path: Path) -> list[JsonObject]:
-    return [cast(JsonObject, json.loads(line)) for line in path.read_text(encoding="utf-8").splitlines()]
+    return [cast(JsonObject, json.loads(line)) for line in path.read_text(encoding="utf-8").split("\n") if line]
 
 
 def file_sha256(path: Path) -> str | None:

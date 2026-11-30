@@ -271,7 +271,9 @@ def synth_items(path: Path) -> list[M.SynthItem]:
     """Rendered synthetic requests with their labels (`synth_rows.label_of_row`), from synth_generate.py
     output. SystemExit on a request the generator cannot write, such as one an earlier generator wrote."""
     items: list[M.SynthItem] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
+        if not line.strip():
+            continue
         row = cast(JsonObject, json.loads(line))
         request = cast(JsonObject, row["request"])
         label = RW.label_of_row(request)
@@ -567,8 +569,8 @@ def rescore(args: argparse.Namespace) -> int:
     if sha256_file(template) != old["template_sha256"]:
         raise SystemExit(f"{source} drew its prompts with another template than {template}")
     by_item = {item.item_id: item for item in items}
-    log = (source / "calls.jsonl").read_text(encoding="utf-8").splitlines()
-    calls = (call_from_row(json.loads(line)) for line in log)
+    log = (source / "calls.jsonl").read_text(encoding="utf-8").split("\n")
+    calls = (call_from_row(json.loads(line)) for line in log if line.strip())
     # A call logged without its send time cannot be told from the other attempts under its key.
     logged: dict[tuple[str, float | None], Call] = {(c.key, c.sent_at): c for c in calls
                                                     if c is not None and c.sent_at is not None}
@@ -601,7 +603,7 @@ def rescore(args: argparse.Namespace) -> int:
 
 
 def read_rows(out: Path) -> list[JsonObject]:
-    return [cast(JsonObject, json.loads(line)) for line in (out / "rows.jsonl").read_text(encoding="utf-8").splitlines()]
+    return [cast(JsonObject, json.loads(line)) for line in (out / "rows.jsonl").read_text(encoding="utf-8").split("\n") if line]
 
 
 def by_item(rows: list[JsonObject], name: str) -> dict[str, JsonObject]:

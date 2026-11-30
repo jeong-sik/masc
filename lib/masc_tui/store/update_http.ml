@@ -1038,14 +1038,14 @@ let invalidate_reread_work_slot (work : Work_store.t) (cmd : Cmd.t) =
   [@warning "-4"]
 
 let apply_http_reply ~now (m : Model.t) reply =
+  let settle_failed ~reason ~retryable slot =
+    Observed.settle (Observed.answer_failed { reason; retryable; at = now }) slot
+  in
   let failed_slot err slot =
     let reason =
       Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
     in
-    Observed.settle
-      (Observed.answer_failed
-         { reason; retryable = Msg.http_error_retryable err; at = now })
-      slot
+    settle_failed ~reason ~retryable:(Msg.http_error_retryable err) slot
   in
   (* Every read failure lands on the slot its panel renders, so a failed fetch
      shows "조회 실패: <reason>" instead of the "서버 미보고" placeholder.
@@ -1639,22 +1639,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       else
         err_reply
           ~fail:(fun m' ->
-            let same_cached_keeper =
+            (* Another keeper's cached conversation is not this read's
+               value, so the failure settles as if the slot held nothing. *)
+            let held =
               match Observed.to_option m'.personal_keepers.conversation with
-              | Some (ckid, _) -> String.equal ckid keeper_id
-              | None -> false
+              | Some (ckid, _) when not (String.equal ckid keeper_id) ->
+                  Observed.unreported
+              | Some _ | None -> m'.personal_keepers.conversation
             in
-            let conversation =
-              if same_cached_keeper then
-                failed_slot err m'.personal_keepers.conversation
-              else
-                let reason =
-                  Chat_transcript.scrub_secrets_in_text
-                    (Msg.http_error_detail err)
-                in
-                Observed.failed ~at:now ~reason
-                  ~retryable:(Msg.http_error_retryable err)
-            in
+            let conversation = failed_slot err held in
             {
               m' with
               personal_keepers = { m'.personal_keepers with conversation };
@@ -2268,8 +2261,16 @@ let apply_http_reply ~now (m : Model.t) reply =
              ( set (Observed.settle (Observed.answer ~observed_at:requested_at ()) held),
                [] )
          | Some (Error err) ->
-             let read = Observed.failed ~at:requested_at ~reason:(Msg.http_error_detail err)
-               ~retryable:(Msg.http_error_retryable err) in
+             let read =
+               Observed.settle
+                 (Observed.answer_failed
+                    {
+                      reason = Msg.http_error_detail err;
+                      retryable = Msg.http_error_retryable err;
+                      at = requested_at;
+                    })
+                 (Fleet_store.queue_read_slot prior)
+             in
              let operations, running_batch =
                match err with
                | Msg.Workspace_mismatch _ | Msg.Http_error { status = (401 | 403); _ } -> ([], None)
@@ -3190,7 +3191,10 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_board_hearths (Error err) -> (
       match err with
       | Msg.Http_error { status = 404; _ } ->
-          ({ m with knowledge = { m.knowledge with board_hearths = Observed.absent } }, [])
+          let board_hearths =
+            Observed.settle Observed.answer_absent m.knowledge.board_hearths
+          in
+          ({ m with knowledge = { m.knowledge with board_hearths } }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
           err_reply
@@ -3954,8 +3958,10 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_artifact_checks (Error err) -> (
       match err with
       | Msg.Http_error { status = 404; _ } ->
-          ( { m with knowledge = { m.knowledge with artifact_checks = Observed.absent } }
-          , [] )
+          let artifact_checks =
+            Observed.settle Observed.answer_absent m.knowledge.artifact_checks
+          in
+          ({ m with knowledge = { m.knowledge with artifact_checks } }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
           err_reply
@@ -4092,7 +4098,9 @@ let apply_http_reply ~now (m : Model.t) reply =
           ( {
               m with
               knowledge =
-                Knowledge_store.set_memory_os_internals ~keeper Observed.absent
+                Knowledge_store.set_memory_os_internals ~keeper
+                  (Observed.settle Observed.answer_absent
+                     (Knowledge_store.memory_os_internals_for ~keeper m.knowledge))
                   m.knowledge;
             }
           , [] )
@@ -4137,7 +4145,9 @@ let apply_http_reply ~now (m : Model.t) reply =
           ( {
               m with
               knowledge =
-                Knowledge_store.set_keeper_memory_facts ~keeper Observed.absent
+                Knowledge_store.set_keeper_memory_facts ~keeper
+                  (Observed.settle Observed.answer_absent
+                     (Knowledge_store.keeper_memory_facts_for ~keeper m.knowledge))
                   m.knowledge;
             }
           , [] )
@@ -4174,7 +4184,9 @@ let apply_http_reply ~now (m : Model.t) reply =
               m with
               knowledge =
                 Knowledge_store.set_keeper_memory_activity ~keeper
-                  Observed.absent m.knowledge;
+                  (Observed.settle Observed.answer_absent
+                     (Knowledge_store.keeper_memory_activity_for ~keeper m.knowledge))
+                  m.knowledge;
             }
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
@@ -4202,7 +4214,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       match err with
       | Msg.Http_error { status = 404; _ } ->
           let knowledge =
-            { m.knowledge with keeper_memory_health = Observed.absent }
+            {
+              m.knowledge with
+              keeper_memory_health =
+                Observed.settle Observed.answer_absent
+                  m.knowledge.keeper_memory_health;
+            }
           in
           ({ m with knowledge }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
@@ -5479,8 +5496,8 @@ let apply_http_reply ~now (m : Model.t) reply =
             {
               m.runtime with
               runtime_metrics =
-                Observed.failed ~reason:(Msg.http_error_detail err)
-                  ~retryable:false ~at:now;
+                settle_failed ~reason:(Msg.http_error_detail err)
+                  ~retryable:false m.runtime.runtime_metrics;
             }
           in
           ({ m with runtime }, [])
@@ -5535,8 +5552,8 @@ let apply_http_reply ~now (m : Model.t) reply =
             {
               m.runtime with
               runtime_config_raw =
-                Observed.failed ~reason:(Msg.http_error_detail err)
-                  ~retryable:false ~at:now;
+                settle_failed ~reason:(Msg.http_error_detail err)
+                  ~retryable:false m.runtime.runtime_config_raw;
             }
           in
           ({ m with runtime }, [])
@@ -5562,8 +5579,8 @@ let apply_http_reply ~now (m : Model.t) reply =
             {
               m.runtime with
               setup_inventory =
-                Observed.failed ~reason:(Msg.http_error_detail err)
-                  ~retryable:false ~at:now;
+                settle_failed ~reason:(Msg.http_error_detail err)
+                  ~retryable:false m.runtime.setup_inventory;
             }
           in
           ({ m with runtime }, [])
@@ -6206,8 +6223,8 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_skills (Error err) -> (
       match err with
       | Msg.Http_error { status = 401 | 403 | 404; _ } ->
-          ( { m with runtime = { m.runtime with skills = Observed.absent } }
-          , [] )
+          let skills = Observed.settle Observed.answer_absent m.runtime.skills in
+          ({ m with runtime = { m.runtime with skills } }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
           err_reply
@@ -6353,8 +6370,8 @@ let apply_http_reply ~now (m : Model.t) reply =
             {
               m.runtime with
               lane_addons =
-                Observed.failed ~reason:(Msg.http_error_detail err)
-                  ~retryable:false ~at:now;
+                settle_failed ~reason:(Msg.http_error_detail err)
+                  ~retryable:false m.runtime.lane_addons;
             }
           in
           ({ m with runtime }, [])
@@ -6380,8 +6397,8 @@ let apply_http_reply ~now (m : Model.t) reply =
             {
               m.runtime with
               lane_addon_asks =
-                Observed.failed ~reason:(Msg.http_error_detail err)
-                  ~retryable:false ~at:now;
+                settle_failed ~reason:(Msg.http_error_detail err)
+                  ~retryable:false m.runtime.lane_addon_asks;
             }
           in
           ({ m with runtime }, [])
@@ -8565,8 +8582,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         | Ok rows ->
             Observed.settle (Observed.answer ~observed_at:now rows)
               (Board_recovery.entry ~keeper m.knowledge.board_recovery).inventory
-        | Error err -> Observed.failed ~reason:(Msg.http_error_detail err)
-                         ~retryable:(Msg.http_error_retryable err) ~at:now in
+        | Error err ->
+            settle_failed ~reason:(Msg.http_error_detail err)
+              ~retryable:(Msg.http_error_retryable err)
+              (Board_recovery.entry ~keeper m.knowledge.board_recovery).inventory
+      in
       let board_recovery = Board_recovery.observe ~keeper ~generation inventory m.knowledge.board_recovery in
       let next = { m with knowledge = { m.knowledge with board_recovery } } in
       (match result with
@@ -8740,7 +8760,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Work_store.t) ->
                 {
                   x with
-                  tool_approval_modes = Observed.absent;
+                  tool_approval_modes =
+                    Observed.settle Observed.answer_absent x.tool_approval_modes;
                   tool_approval_modes_absent = true;
                 })
               m
@@ -8768,7 +8789,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Work_store.t) ->
                 {
                   x with
-                  late_approval_attempts = Observed.absent;
+                  late_approval_attempts =
+                    Observed.settle Observed.answer_absent x.late_approval_attempts;
                   late_approval_absent = true;
                 })
               m
@@ -8789,11 +8811,11 @@ let apply_http_reply ~now (m : Model.t) reply =
                 {
                   x with
                   late_approval_attempts =
-                    Observed.failed
+                    settle_failed
                       ~reason:
                         (Chat_transcript.scrub_secrets_in_text
                            (Msg.http_error_detail err))
-                      ~retryable:false ~at:now;
+                      ~retryable:false x.late_approval_attempts;
                 })
               m
           , [] )
@@ -8821,7 +8843,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  gate_tool_events = Observed.absent;
+                  gate_tool_events =
+                    Observed.settle Observed.answer_absent x.gate_tool_events;
                   gate_tool_events_absent = true;
                 })
               m
@@ -8849,7 +8872,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  tool_quality = Observed.absent;
+                  tool_quality =
+                    Observed.settle Observed.answer_absent x.tool_quality;
                   tool_quality_absent = true;
                 })
               m
@@ -8918,7 +8942,12 @@ let apply_http_reply ~now (m : Model.t) reply =
                   Runtime_store.mark_keeper_waiting_inventory_absent ~keeper x
                 in
                 if is_expected then
-                  { x with keeper_waiting_inventory = Observed.absent }
+                  {
+                    x with
+                    keeper_waiting_inventory =
+                      Observed.settle Observed.answer_absent
+                        x.keeper_waiting_inventory;
+                  }
                 else x)
               m
           , [] )
@@ -8949,11 +8978,11 @@ let apply_http_reply ~now (m : Model.t) reply =
                 {
                   x with
                   mcp_tools_list =
-                    Observed.failed
+                    settle_failed
                       ~reason:
                         (Chat_transcript.scrub_secrets_in_text
                            (Msg.http_error_detail err))
-                      ~retryable:false ~at:now;
+                      ~retryable:false x.mcp_tools_list;
                 })
               m
           , [] )
@@ -9024,8 +9053,8 @@ let apply_http_reply ~now (m : Model.t) reply =
           mcp_call_form =
             (if owns_modal then None else m.runtime.mcp_call_form);
           mcp_call_result =
-            Observed.failed ~reason:clean_err
-              ~retryable:(Msg.http_error_retryable err) ~at:now;
+            settle_failed ~reason:clean_err
+              ~retryable:(Msg.http_error_retryable err) m.runtime.mcp_call_result;
         }
       in
       let next, cmds =
@@ -9075,7 +9104,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  skill_editor_sources = Observed.absent;
+                  skill_editor_sources =
+                    Observed.settle Observed.answer_absent x.skill_editor_sources;
                   skill_editor_sources_absent = true;
                 })
               m
@@ -9114,7 +9144,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  skill_editor_tools = Observed.absent;
+                  skill_editor_tools =
+                    Observed.settle Observed.answer_absent x.skill_editor_tools;
                   skill_editor_tools_absent = true;
                 })
               m
@@ -9183,7 +9214,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                   {
                     x with
                     skill_editor_loaded =
-                      Observed.failed ~reason:clean_err ~retryable:false ~at:now;
+                      settle_failed ~reason:clean_err
+                        ~retryable:false x.skill_editor_loaded;
                   })
                 m
             , [] )
@@ -9546,7 +9578,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  async_requests = Observed.absent;
+                  async_requests =
+                    Observed.settle Observed.answer_absent x.async_requests;
                   async_requests_absent = true;
                 })
               m
@@ -9581,7 +9614,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  prompts_catalog = Observed.absent;
+                  prompts_catalog =
+                    Observed.settle Observed.answer_absent x.prompts_catalog;
                   prompts_absent = true;
                 })
               m
@@ -9810,7 +9844,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  presets_listing = Observed.absent;
+                  presets_listing =
+                    Observed.settle Observed.answer_absent x.presets_listing;
                   presets_absent = true;
                 })
               m
@@ -9820,7 +9855,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  presets_listing = Observed.absent;
+                  presets_listing =
+                    Observed.settle Observed.answer_absent x.presets_listing;
                   presets_auth_denied = true;
                 })
               m
@@ -9867,7 +9903,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                     x with
                     presets_auth_denied = true;
                     preset_detail =
-                      Observed.failed ~reason:clean_err ~retryable:false ~at:now;
+                      settle_failed ~reason:clean_err
+                        ~retryable:false x.preset_detail;
                   })
                 m
             , [] )
@@ -9877,7 +9914,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                   {
                     x with
                     preset_detail =
-                      Observed.failed ~reason:clean_err ~retryable:false ~at:now;
+                      settle_failed ~reason:clean_err
+                        ~retryable:false x.preset_detail;
                   })
                 m
             , [] )
@@ -10100,7 +10138,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  runtime_params = Observed.absent;
+                  runtime_params =
+                    Observed.settle Observed.answer_absent x.runtime_params;
                   runtime_params_absent = true;
                 })
               m
@@ -10299,7 +10338,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  lanes_inventory = Observed.absent;
+                  lanes_inventory =
+                    Observed.settle Observed.answer_absent x.lanes_inventory;
                   lanes_inventory_absent = true;
                 })
               m
@@ -10309,7 +10349,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  lanes_inventory = Observed.absent;
+                  lanes_inventory =
+                    Observed.settle Observed.answer_absent x.lanes_inventory;
                   lanes_inventory_auth_denied = true;
                 })
               m
@@ -10338,7 +10379,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  standalone_lanes = Observed.absent;
+                  standalone_lanes =
+                    Observed.settle Observed.answer_absent x.standalone_lanes;
                   standalone_lanes_absent = true;
                 })
               m
@@ -10348,7 +10390,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  standalone_lanes = Observed.absent;
+                  standalone_lanes =
+                    Observed.settle Observed.answer_absent x.standalone_lanes;
                   standalone_lanes_auth_denied = true;
                 })
               m
@@ -10411,7 +10454,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                   {
                     x with
                     exact_run_detail =
-                      Observed.failed ~reason:clean_err ~retryable:false ~at:now;
+                      settle_failed ~reason:clean_err
+                        ~retryable:false x.exact_run_detail;
                   })
                 m
             , [] )

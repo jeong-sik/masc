@@ -159,7 +159,7 @@ type freshness =
   | Rereading of read         (* 값을 둔 채 다시 읽는 중 *)
   | Reread_failed of failure  (* 값을 둔 채 마지막 다시 읽기가 실패했다 *)
 
-type 'a t = private
+type +'a t = private
   | Unreported
   | Loading of read           (* 가진 값 없이 읽는 중. 늘 읽기가 있다 *)
   | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
@@ -179,8 +179,8 @@ val answer_not_ready : 'a answer
 (** 서버가 아직 준비되지 않았다는 답이에요. 읽기는 끝났고 다시 읽어야 해요. *)
 
 val unreported : 'a t
-val decoded : observed_at:Clock.Mono.t -> 'a -> 'a t
-(** 응답 안의 필드를 읽은 값이에요. 칸의 답이 아니에요(protocol 의 decoder 용). *)
+val known : observed_at:Clock.Mono.t -> 'a -> 'a t
+(** 어느 칸의 답도 아닌 값이에요. decoder 가 응답에서 읽은 필드, store·화면이 다른 값으로 계산한 수, 시험이 넣는 값이에요. *)
 ```
 
 - `Epoch` 를 `lib/masc_tui/store` 에서 `lib/masc_tui/core` 로 옮겨요. 15줄이고 `Int` 만 써요. `core` 의 dune 은 `mtime.clock.os` 만 보고, `Epoch` 를 쓰는 21개 파일은 모두 `Masc_tui_core` 를 열거나 이름을 붙여 써요.
@@ -189,8 +189,12 @@ val decoded : observed_at:Clock.Mono.t -> 'a -> 'a t
   - 요청 없이 「곧 읽을 것」은 `unreported` 로 둬요. 그 GET 이 나가는 `step` 에서 예약돼요. planner·SSE·답 처리 중 어느 경로가 보내도 같은 `step` 을 지나요. 그래서 화면은 지금처럼 읽는 동안 「불러오는 중」을 그려요. 예약 없이 남는 칸은 1.3 의 도구 결과(`tool_result_inflight` 로 그림), 실행되지 않는 `Reply_tools_catalog` 갈래, 화면이 만든 board 미리보기예요.
   - HTTP 가 아닌 일을 기다리는 칸은 `Observed.t` 에서 빼서 그 일의 타입을 둬요. memory diagram 렌더예요.
 - 임시 상태 생성자는 두지 않아요. 「읽을 의도」는 `Unreported` 와 `needs_fetch` 가 지금처럼 맡아요.
-- 지금의 `Observed.value` 는 지워요. 답을 넣는 곳(lib 230곳, 그중 store 180곳)이 모두 컴파일에서 걸려요. 곳마다 `settle (answer …)`, protocol 의 `decoded`, 시험 fixture(`Observed.Fixture`) 중 하나를 골라요.
-- `private` 로 막히는 곳은 store 다섯 곳의 직접 생성(`config_store.ml:402,1028,1086`, `keeper_context_store.ml:488,520`)이에요. `Observed.map` 으로 바꿀 수 있어요. protocol 은 함수로만 만들고, 시험에는 직접 생성이 없어요.
+- 지금의 `Observed.value` 는 지워요. 부르는 곳(lib 229곳, 시험 213곳)이 모두 컴파일에서 걸려요. 곳마다 셋 중 하나를 골라요.
+  - store 가 읽기의 답을 넣는 165곳은 `settle (answer …)` 이에요. 바꾸는 칸을 둘째 인자로 넘겨요. key 로 찾는 칸은 그 key 의 칸을, 없으면 `unreported` 를 넘겨요.
+  - 칸의 답이 아닌 값은 `known` 이에요. protocol decoder 18곳, store 가 다른 값으로 계산한 14곳, 화면·ui 가 그래프에 넘기는 31곳, 시험 213곳이에요.
+  - 화면 1곳(overlays 의 context 게이지)은 roster 칸을 `Observed.map` 으로 바꿔요. 관측 시각과 freshness 가 그대로 남아요.
+- `private` 로 막히는 곳은 store 다섯 곳의 직접 생성(`config_store.ml:402,1028,1086`, `keeper_context_store.ml:488,520`)이에요. `Observed.map` 으로 바꿔요. 시험은 `Observed.Absent`·`Observed.Unreported` 를 값으로 쓴 11곳을 `absent`·`unreported` 로 바꿔요.
+- `private` 타입은 공변(`+'a`)으로 적어요. 적지 않으면 `let x = Observed.failed …` 가 다형이 아니게 돼요.
 
 ### 3.2 전이
 
@@ -326,7 +330,7 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 
 | 단계 | 바꾸는 것 | 컴파일러가 찾는 곳 | 확인 |
 |---|---|---|---|
-| 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`decoded` 로, 3.2 전이와 `invalidated`(1d) | `Observed.loading` 29곳, `Observed.value` 230곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 전이 표의 모든 (칸, 일) 쌍을 `Observed` 단위 시험으로 |
+| 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`known` 으로, `Observed.t` 를 `private` 로(1d). 3.2 전이와 `invalidated`, `answer_absent`·`answer_failed`·`answer_not_ready`, store 의 `absent`·`failed` 쓰기를 `settle` 로(1e) | `Observed.loading` 29곳, `Observed.value` lib 229곳·시험 213곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 다섯 칸 상태 모두에서 `settle (answer d)` 가 `Value Fresh d` 인지. 1e: 전이 표의 모든 (칸, 일) 쌍을 `Observed` 단위 시험으로 |
 | 2 | 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`. `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외를 `needs_fetch` 로 | `needs_fetch` 160곳, `of_get` 의 136가지 | 아래 store 시험 1~5 |
 | 3 | 화면이 `shown` 을 그림. 그 뒤 `leave_old_epoch` 의 `Loading` 되돌림(`update.ml:688-702,775-780`)과 예약 함수들을 지움. 영역별로 `Untracked` 를 칸으로 | 없음 | 화면 모듈과 `Format_val` 에 `Observed.t` 생성자 패턴과 `is_loading` 이 없는지 세는 시험 |
 
@@ -341,8 +345,8 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 5. 기한이 지난 읽기는 살아 있지 않아요. 같은 epoch 라도 `now` 가 기한을 넘으면 `needs_fetch` 가 참이에요.
 
 시험 1~3 은 지금 main 에서 실패해야 해요. 먼저 실패하는 것을 확인하고 넣어요.
-1a #55695·1b #55702 는 병합됐고, 1c 는 #55772 예요.
-1단계는 planner 가 보내는 요청을 바꾸지 않아요. 층마다 따로 병합해도 돼요. 1c 의 화면 차이는 #55772 본문에 적었어요.
+1a #55695·1b #55702·1c #55772 는 병합됐고, 1d 는 #55803 이에요.
+1단계는 planner 가 보내는 요청을 바꾸지 않아요. 층마다 따로 병합해도 돼요. 1c 의 화면 차이는 #55772 본문에 적었어요. 1d 는 화면을 바꾸지 않아요.
 
 ## 6. 열린 질문
 

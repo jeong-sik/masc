@@ -73,6 +73,42 @@ val tool_call_id : tool_call -> string
     of a thread share it. The three integers end the id, so it reads one way
     even when the run id holds a [-]. *)
 
+type message_author =
+  | Provider_scope of int
+      (** The provider response at this stream scope of the turn. *)
+  | Server_written
+      (** Text the server writes itself, which has no provider response. *)
+
+type text_message =
+  { message_run_id : string
+  ; message_turn : int
+  ; author : message_author
+  }
+(** The text message one author writes in a turn. [message_turn] is the
+    journal seq of the turn's [Run_started], as in {!tool_call}. *)
+
+val text_message_id : text_message -> string
+(** [keeper-message-<run_id>-<turn>-<stream_scope>], or
+    [keeper-message-<run_id>-<turn>-server] for {!Server_written}: the
+    [messageId] of the message's frames (RFC-agui-1-0-conformance D2). One
+    provider response is one message; the stream scope is fresh on every
+    runtime attempt, so no two responses of a run share it. *)
+
+type reasoning =
+  { reasoning_run_id : string
+  ; reasoning_turn : int
+  ; response : response_identity
+  ; block_index : int
+  }
+(** One provider thinking block: the response it is in and its index there.
+    The frames carry [response] and [block_index] in [metadata.masc]. *)
+
+val reasoning_id : reasoning -> string
+(** [keeper-reasoning-<run_id>-<turn>-<stream_scope>-<block_index>], the
+    [messageId] of the block's [REASONING_*] frames. Its own prefix keeps it
+    apart from the text message of the same response, and the block index
+    from the response's other thinking blocks. *)
+
 type tool_call_arguments =
   | Arguments_delta of string
   | Arguments_snapshot of string
@@ -102,7 +138,7 @@ val text_message_content :
   ?timestamp:float ->
   thread_id:string ->
   ?run_id:string ->
-  ?message_id:string ->
+  message_id:string ->
   ?text_response:text_response ->
   delta:string ->
   unit ->
@@ -113,9 +149,18 @@ val text_message_end :
   ?timestamp:float ->
   thread_id:string ->
   ?run_id:string ->
-  ?message_id:string ->
+  message_id:string ->
   unit ->
   event
+
+val reasoning_start : ?timestamp:float -> thread_id:string -> reasoning -> event
+val reasoning_message_start : ?timestamp:float -> thread_id:string -> reasoning -> event
+
+val reasoning_message_content :
+  ?timestamp:float -> thread_id:string -> delta:string -> reasoning -> event
+
+val reasoning_message_end : ?timestamp:float -> thread_id:string -> reasoning -> event
+val reasoning_end : ?timestamp:float -> thread_id:string -> reasoning -> event
 
 val tool_call_start :
   ?timestamp:float -> thread_id:string -> tool_call_name:string -> tool_call -> event

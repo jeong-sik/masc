@@ -109,15 +109,55 @@ type text_message_start = {
 
 type text_message_content = {
   inherit frame_base;
-  ?message_id <json name="messageId"> : string option;
+  message_id <json name="messageId"> : string;
   delta : string;
   metadata : text_content_metadata;
 }
 
 type text_message_end = {
   inherit frame_base;
-  ?message_id <json name="messageId"> : string option;
+  message_id <json name="messageId"> : string;
   metadata : frame_metadata;
+}
+
+(* The thinking block a REASONING_* frame belongs to: the provider response
+   and the block's index in it. Every REASONING_* frame carries both, so a
+   reader places a frame without tracking message ids. *)
+type masc_reasoning = {
+  inherit masc_frame;
+  reasoning_response <json name="reasoningResponse"> : response_identity;
+  thinking_block_index <json name="thinkingBlockIndex"> : int;
+}
+
+type reasoning_metadata = {
+  masc : masc_reasoning;
+}
+
+(* AG-UI 1.0 fixes REASONING_MESSAGE_START's role to "reasoning". *)
+type reasoning_role = [
+  | Reasoning <json name="reasoning">
+] <ocaml repr="classic">
+
+(* REASONING_START, REASONING_MESSAGE_END and REASONING_END: one provider
+   thinking block is one reasoning, opened and closed around its message. *)
+type reasoning_boundary = {
+  inherit frame_base;
+  message_id <json name="messageId"> : string;
+  metadata : reasoning_metadata;
+}
+
+type reasoning_message_start = {
+  inherit frame_base;
+  message_id <json name="messageId"> : string;
+  role : reasoning_role;
+  metadata : reasoning_metadata;
+}
+
+type reasoning_message_content = {
+  inherit frame_base;
+  message_id <json name="messageId"> : string;
+  delta : string;
+  metadata : reasoning_metadata;
 }
 
 type tool_call_start = {
@@ -160,7 +200,6 @@ type custom_name = [
   | Keeper_content_block_start <json name="masc.KEEPER_CONTENT_BLOCK_START">
   | Keeper_content_block_stop <json name="masc.KEEPER_CONTENT_BLOCK_STOP">
   | Keeper_model_content_activity <json name="masc.KEEPER_MODEL_CONTENT_ACTIVITY">
-  | Keeper_thinking_delta <json name="masc.KEEPER_THINKING_DELTA">
   | Keeper_thinking_snapshot <json name="masc.KEEPER_THINKING_SNAPSHOT">
   | Keeper_thinking_signature_delta <json name="masc.KEEPER_THINKING_SIGNATURE_DELTA">
   | Keeper_media_delta <json name="masc.KEEPER_MEDIA_DELTA">
@@ -197,6 +236,11 @@ type frame = [
   | Text_message_start <json name="TEXT_MESSAGE_START"> of text_message_start
   | Text_message_content <json name="TEXT_MESSAGE_CONTENT"> of text_message_content
   | Text_message_end <json name="TEXT_MESSAGE_END"> of text_message_end
+  | Reasoning_start <json name="REASONING_START"> of reasoning_boundary
+  | Reasoning_message_start <json name="REASONING_MESSAGE_START"> of reasoning_message_start
+  | Reasoning_message_content <json name="REASONING_MESSAGE_CONTENT"> of reasoning_message_content
+  | Reasoning_message_end <json name="REASONING_MESSAGE_END"> of reasoning_boundary
+  | Reasoning_end <json name="REASONING_END"> of reasoning_boundary
   | Tool_call_start <json name="TOOL_CALL_START"> of tool_call_start
   | Tool_call_args <json name="TOOL_CALL_ARGS"> of tool_call_args
   | Tool_call_end <json name="TOOL_CALL_END"> of tool_call_end

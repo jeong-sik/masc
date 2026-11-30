@@ -44,6 +44,23 @@ type tool_call =
   ; provider_tool_call_id : string option
   }
 
+type message_author =
+  | Provider_scope of int
+  | Server_written
+
+type text_message =
+  { message_run_id : string
+  ; message_turn : int
+  ; author : message_author
+  }
+
+type reasoning =
+  { reasoning_run_id : string
+  ; reasoning_turn : int
+  ; response : response_identity
+  ; block_index : int
+  }
+
 type tool_call_arguments =
   | Arguments_delta of string
   | Arguments_snapshot of string
@@ -59,6 +76,28 @@ let frame_metadata ~thread_id ?run_id () : Wire.frame_metadata = { masc = { thre
 let tool_call_id (call : tool_call) =
   Printf.sprintf "keeper-tool-%s-%d-%d-%d" call.run_id call.turn
     call.occurrence.stream_scope call.occurrence.block_index
+
+let text_message_id { message_run_id; message_turn; author } =
+  match author with
+  | Provider_scope scope ->
+    Printf.sprintf "keeper-message-%s-%d-%d" message_run_id message_turn scope
+  | Server_written -> Printf.sprintf "keeper-message-%s-%d-server" message_run_id message_turn
+
+let reasoning_id { reasoning_run_id; reasoning_turn; response; block_index } =
+  Printf.sprintf "keeper-reasoning-%s-%d-%d-%d" reasoning_run_id reasoning_turn
+    response.response_scope block_index
+
+let reasoning_metadata ~thread_id (r : reasoning) : Wire.reasoning_metadata =
+  { masc =
+      { thread_id
+      ; run_id = Some r.reasoning_run_id
+      ; reasoning_response =
+          { content_generation = r.response.response_generation
+          ; stream_scope = r.response.response_scope
+          }
+      ; thinking_block_index = r.block_index
+      }
+  }
 
 let tool_metadata ~thread_id (call : tool_call) : Wire.tool_metadata =
   { masc =
@@ -94,7 +133,7 @@ let text_message_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~mes
    carries at most textStreamScope. The wire names the two numbers
    content_generation and stream_scope; Ag_ui.response_identity calls them
    response_generation and response_scope. *)
-let text_message_content ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?message_id
+let text_message_content ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~message_id
     ?(text_response = Unobserved_scope None) ~delta () : event =
   let timestamp = timestamp_ms timestamp in
   let text_stream_scope, response =
@@ -108,9 +147,40 @@ let text_message_content ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?m
   in
   Text_message_content { timestamp; message_id; delta; metadata }
 
-let text_message_end ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?message_id () : event =
+let text_message_end ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~message_id () : event =
   let timestamp = timestamp_ms timestamp in
   Text_message_end { timestamp; message_id; metadata = frame_metadata ~thread_id ?run_id () }
+
+let reasoning_boundary ~timestamp ~thread_id r : Wire.reasoning_boundary =
+  { timestamp = timestamp_ms timestamp
+  ; message_id = reasoning_id r
+  ; metadata = reasoning_metadata ~thread_id r
+  }
+
+let reasoning_start ?(timestamp = Time_compat.now ()) ~thread_id r : event =
+  Reasoning_start (reasoning_boundary ~timestamp ~thread_id r)
+
+let reasoning_message_start ?(timestamp = Time_compat.now ()) ~thread_id r : event =
+  Reasoning_message_start
+    { timestamp = timestamp_ms timestamp
+    ; message_id = reasoning_id r
+    ; role = Reasoning
+    ; metadata = reasoning_metadata ~thread_id r
+    }
+
+let reasoning_message_content ?(timestamp = Time_compat.now ()) ~thread_id ~delta r : event =
+  Reasoning_message_content
+    { timestamp = timestamp_ms timestamp
+    ; message_id = reasoning_id r
+    ; delta
+    ; metadata = reasoning_metadata ~thread_id r
+    }
+
+let reasoning_message_end ?(timestamp = Time_compat.now ()) ~thread_id r : event =
+  Reasoning_message_end (reasoning_boundary ~timestamp ~thread_id r)
+
+let reasoning_end ?(timestamp = Time_compat.now ()) ~thread_id r : event =
+  Reasoning_end (reasoning_boundary ~timestamp ~thread_id r)
 
 let tool_call_start ?(timestamp = Time_compat.now ()) ~thread_id ~tool_call_name call : event =
   let timestamp = timestamp_ms timestamp in

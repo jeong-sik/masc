@@ -17,11 +17,11 @@ function report(runtime: unknown): RestoreReport {
   }).report
 }
 
-const { durability_detail: _unconfirmedDetail, ...commitFields } = committedRuntime.commit
+const commitFields = committedRuntime.commit
 const settledCommit = {
   ...committedRuntime,
-  commit: { ...commitFields, durability: 'durable', warnings: [] },
-  exact_output_registry: { status: 'applied' },
+  commit: { ...commitFields, durability: 'durable', durability_detail: null, warnings: [] },
+  exact_output_registry: { status: 'applied', requires_restart: false, targets: 'runtime_bindings' },
 }
 
 describe('restoreSummary', () => {
@@ -40,7 +40,7 @@ describe('restoreSummary', () => {
   })
 
   it('asks the operator to check when the exact-output lanes were not applied', () => {
-    const summary = restoreSummary(report({ ...settledCommit, exact_output_registry: { status: 'unpublished' } }))
+    const summary = restoreSummary(report({ ...settledCommit, exact_output_registry: { status: 'unpublished', requires_restart: true } }))
     expect(summary.text).toBe('복원 결과를 확인해 주세요')
   })
 })

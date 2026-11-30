@@ -20,7 +20,13 @@
  * screen has to learn rather than one it shows as a known word.
  */
 
-import { Schema } from '../../lib/wire-schema'
+import {
+  decodeRuntimeConfigCommit,
+  decodeCommittedRuntimeExactOutputRegistry,
+  type RuntimeConfigCommit,
+  type CommittedRuntimeExactOutputRegistryApplication,
+} from '../../api/dashboard-runtime'
+import { Schema, WireParseError } from '../../lib/wire-schema'
 
 /** `Prompt_preset.autosave_name`: the preset a restore overwrites with the state it replaced. */
 export const AUTOSAVE_PRESET = '_autosave'
@@ -114,32 +120,12 @@ const PartResultSchema = Schema.Struct({
   skipped: Schema.Array(Schema.Struct({ key: Schema.String, reason: Schema.String })),
 })
 
-const CommitWarningSchema = Schema.Struct({ code: Schema.String, detail: Schema.String })
-
-const CommitSchema = Schema.Union(
-  Schema.Struct({
-    durability: Schema.Literal('durable'),
-    warnings: Schema.Array(CommitWarningSchema),
-  }),
-  Schema.Struct({
-    durability: Schema.Literal('unconfirmed'),
-    durability_detail: Schema.String,
-    warnings: Schema.Array(CommitWarningSchema),
-  }),
-)
-
-const ExactOutputRegistrySchema = Schema.Union(
-  Schema.Struct({ status: Schema.Literal('applied') }),
-  Schema.Struct({ status: Schema.Literal('unpublished') }),
-  Schema.Struct({ status: Schema.Literal('kept'), reason: Schema.String }),
-)
-
 const RuntimeOutcomeSchema = Schema.Union(
   Schema.Struct({ status: Schema.Literal('unchanged') }),
   Schema.Struct({
     status: Schema.Literal('committed'),
-    commit: CommitSchema,
-    exact_output_registry: ExactOutputRegistrySchema,
+    commit: Schema.Unknown,
+    exact_output_registry: Schema.Unknown,
   }),
   Schema.Struct({ status: Schema.Literal('failed'), error: Schema.String }),
 )
@@ -164,14 +150,36 @@ export type PresetSnapshot = Schema.Schema.Type<typeof SnapshotSchema>
 export type PresetShow = Schema.Schema.Type<typeof PresetShowSchema>
 export type DefaultPrompts = Schema.Schema.Type<typeof DefaultPromptsSchema>
 export type PartResult = Schema.Schema.Type<typeof PartResultSchema>
-export type RuntimeOutcome = Schema.Schema.Type<typeof RuntimeOutcomeSchema>
-export type RestoreReport = Schema.Schema.Type<typeof RestoreReportSchema>
+type RuntimeOutcomeWire = Schema.Schema.Type<typeof RuntimeOutcomeSchema>
+export type RuntimeOutcome = Exclude<RuntimeOutcomeWire, { status: 'committed' }> | {
+  readonly status: 'committed'
+  readonly commit: RuntimeConfigCommit
+  readonly exact_output_registry: CommittedRuntimeExactOutputRegistryApplication
+}
+export type RestoreReport = Omit<Schema.Schema.Type<typeof RestoreReportSchema>, 'runtime'> & {
+  readonly runtime: RuntimeOutcome
+}
 export type PresetSaved = Schema.Schema.Type<typeof PresetSavedSchema>
 export type PresetDeleted = Schema.Schema.Type<typeof PresetDeletedSchema>
-export type PresetRestored = Schema.Schema.Type<typeof PresetRestoredSchema>
+export type PresetRestored = { readonly ok: true; readonly report: RestoreReport }
 
 export const decodePresetListing = Schema.decodeUnknownSync(PresetListingSchema)
 export const decodePresetShow = Schema.decodeUnknownSync(PresetShowSchema)
 export const decodePresetSaved = Schema.decodeUnknownSync(PresetSavedSchema)
 export const decodePresetDeleted = Schema.decodeUnknownSync(PresetDeletedSchema)
-export const decodePresetRestored = Schema.decodeUnknownSync(PresetRestoredSchema)
+const decodePresetRestoredShape = Schema.decodeUnknownSync(PresetRestoredSchema)
+
+export function decodePresetRestored(input: unknown): PresetRestored {
+  const { report } = decodePresetRestoredShape(input)
+  const { runtime } = report
+  if (runtime.status !== 'committed') return { ok: true, report: { ...report, runtime } }
+  const commit = decodeRuntimeConfigCommit(runtime.commit)
+  if (!commit) {
+    throw new WireParseError([{ path: ['report', 'runtime', 'commit'], message: 'Invalid runtime.toml commit receipt' }])
+  }
+  const registry = decodeCommittedRuntimeExactOutputRegistry(runtime.exact_output_registry)
+  if (!registry) {
+    throw new WireParseError([{ path: ['report', 'runtime', 'exact_output_registry'], message: 'Invalid Exact Output application receipt' }])
+  }
+  return { ok: true, report: { ...report, runtime: { status: 'committed', commit, exact_output_registry: registry } } }
+}

@@ -1912,7 +1912,7 @@ function normalizeRuntimeTomlConfig(raw: unknown): RuntimeTomlConfig {
   }
 }
 
-function decodeRuntimeConfigCommit(raw: unknown): RuntimeConfigCommit | undefined {
+export function decodeRuntimeConfigCommit(raw: unknown): RuntimeConfigCommit | undefined {
   if (!hasExactKeys(raw, ['source_revision', 'order', 'durability', 'durability_detail', 'warnings',
     'ignored_legacy_keys'])) return undefined
   const sourceRevision = asString(raw.source_revision)
@@ -2101,7 +2101,7 @@ function decodeCommittedRuntimeKeeperOverlay(
   }
 }
 
-function decodeCommittedRuntimeExactOutputRegistry(
+export function decodeCommittedRuntimeExactOutputRegistry(
   raw: unknown,
 ): CommittedRuntimeExactOutputRegistryApplication | undefined {
   if (

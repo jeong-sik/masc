@@ -454,8 +454,14 @@ let profile_of_driver = function
        binary under its siblings; the operator updates through [grok update]. *)
     ; default_args = [ "--no-auto-update"; "agent"; "stdio" ]
     (* [start] also gives the child its own empty [HOME] and the operator's
-       [GROK_HOME] ({!grok_home_environment}). *)
-    ; env_set = []
+       [GROK_HOME] ({!grok_home_environment}), writes the permission rules
+       and agent profile into that [HOME] ({!Runtime_grok_home}) and names
+       the profile in the argv ({!grok_agent_args}).
+       [GROK_SUBAGENTS=0] removes [spawn_subagent] (grok 1.0.92: "no
+       subagent tool"); a child session's permission request names a
+       session MASC did not open, which MASC refuses and Grok answers by
+       ending the turn. *)
+    ; env_set = [ "GROK_SUBAGENTS", "0" ]
     (* With a signed-in session the host bills the subscription; it falls
        back to [XAI_API_KEY] only when no session token is active (Grok Build
        docs, auth precedence). Stripping it keeps an expired sign-in from
@@ -853,6 +859,15 @@ type mcp_server_qualifier =
   | Explicit_server of string
   | Implicit_mcp_kind
 
+type host_session_tool =
+  | Plan_list
+  | Mcp_tool_search
+
+let host_session_tool_name = function
+  | Plan_list -> "todo_write"
+  | Mcp_tool_search -> "search_tool"
+;;
+
 type tool_call_identity =
   | Mcp_tool of
       { server : mcp_server_qualifier
@@ -862,6 +877,7 @@ type tool_call_identity =
       { mcp_server_name : string
       ; path : string
       }
+  | Host_session_tool of host_session_tool
   | Native_tool of
       { name : string option
       ; kind : tool_kind option
@@ -1976,6 +1992,35 @@ let kind_admits_mcp_identifier ~kind = function
      | Some (Tool_unknown _) -> false)
 ;;
 
+(* Grok Build asks before its plan list ([todo_write], kind think) and its
+   MCP tool search ([search_tool], kind other) once an [ask] rule applies
+   (Runtime_grok_home, grok 1.0.92, 2026-11-30). Neither reads a file, runs a
+   command or reaches the network; [search_tool] reads the schemas of the MCP
+   servers the session has. Only the host's [_meta."x.ai/tool"] name counts,
+   and only with no kind, think or other: a kind that reads, edits, runs or
+   fetches, or the conflict mark [Tool_unknown], leaves the call native. *)
+let host_session_tool_of_wire ~driver (wire : tool_call_wire) =
+  match driver, wire.kind with
+  | Grok_build, (None | Some (Tool_think | Tool_other)) ->
+    (match wire.meta_tool_name with
+     | Some "todo_write" -> Some Plan_list
+     | Some "search_tool" -> Some Mcp_tool_search
+     | Some _ | None -> None)
+  | ( Grok_build
+    , Some
+        ( Tool_read
+        | Tool_edit
+        | Tool_delete
+        | Tool_move
+        | Tool_search
+        | Tool_execute
+        | Tool_fetch
+        | Tool_switch_mode
+        | Tool_vendor_mcp
+        | Tool_unknown _ ) )
+  | (Antigravity | Kimi_code | Mistral_vibe | Muse_code), (Some _ | None) -> None
+;;
+
 let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : tool_call_wire)
   : tool_call_identity
   =
@@ -2012,6 +2057,12 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
     driver_allows_mcp_syntax driver Grok_use_tool_wrapper
     && Option.equal String.equal wire.meta_tool_name (Some grok_use_tool_name)
   in
+  (* -1. A host tool that touches only the host's own session: Grok Build's
+         plan list and its MCP tool search, named in [_meta."x.ai/tool"]
+         ({!host_session_tool_of_wire}). *)
+  match host_session_tool_of_wire ~driver wire with
+  | Some tool -> Host_session_tool tool
+  | None ->
   if is_grok_use_tool
   then (
     let qualified =
@@ -2191,19 +2242,27 @@ let should_allow_tool_call
       else if Filename.check_suffix base ".json"
       then List.mem (Filename.chop_suffix base ".json") allowed_tool_names
       else false
-    | Native_tool _ -> false
+    | Host_session_tool _ | Native_tool _ -> false
+  in
+  (* HIGH-RISK-UNREVIEWED: a policy that admits MASC's MCP tools also admits
+     the host's session tools, which a Grok turn needs before any MCP call. *)
+  let is_host_session_tool = function
+    | Host_session_tool (Plan_list | Mcp_tool_search) -> true
+    | Mcp_tool _ | Managed_mcp_schema_read _ | Native_tool _ -> false
   in
   match policy with
   | Allow_all -> true
   | Deny_all -> false
   | Allow_masc_mcp_only { mcp_server_name; allowed_tool_names } ->
     matches_pinned ~mcp_server_name ~allowed_tool_names identity
+    || is_host_session_tool identity
   | Allow_read_and_masc_mcp { mcp_server_name; allowed_tool_names } ->
     matches_pinned ~mcp_server_name ~allowed_tool_names identity
+    || is_host_session_tool identity
     ||
     (match identity with
      | Native_tool { kind; _ } -> is_read_only_tool_kind kind
-     | Mcp_tool _ | Managed_mcp_schema_read _ -> false)
+     | Mcp_tool _ | Managed_mcp_schema_read _ | Host_session_tool _ -> false)
 ;;
 
 let is_masc_mcp_tool ~driver ~mcp_server_name ~allowed_tool_names ~title ~kind =
@@ -2378,7 +2437,7 @@ let is_acp_image_generation_tool_name raw =
 ;;
 
 let acp_tool_identity_emits_generated_media = function
-  | Mcp_tool _ | Managed_mcp_schema_read _ -> false
+  | Mcp_tool _ | Managed_mcp_schema_read _ | Host_session_tool _ -> false
   | Native_tool { name = Some name; _ } -> is_acp_image_generation_tool_name name
   | Native_tool { name = None; _ } -> false
 ;;
@@ -2829,6 +2888,50 @@ let grok_home_environment ~env ~isolated_home =
   Result.map
     (fun grok_home -> [ "HOME", isolated_home; grok_home_env, grok_home ])
     (operator_grok_home ~env)
+;;
+
+(* [grok agent] takes [--agent-profile] after its own name and before
+   [stdio]. An operator argument that approves calls without asking or names
+   another profile would undo what {!Runtime_grok_home} sets up, so it is
+   refused. *)
+let grok_refused_args =
+  [ "--always-approve"
+  ; "--yolo"
+  ; "--dangerously-skip-permissions"
+  ; "--permission-mode"
+  ; "--agent-profile"
+  ]
+;;
+
+let grok_agent_subcommand = "agent"
+
+let grok_agent_args ~profile_path args =
+  let refused arg =
+    List.exists
+      (fun flag -> String.equal arg flag || String.starts_with ~prefix:(flag ^ "=") arg)
+      grok_refused_args
+  in
+  let rec insert = function
+    | [] -> None
+    | arg :: rest when String.equal arg grok_agent_subcommand ->
+      Some (arg :: "--agent-profile" :: profile_path :: rest)
+    | arg :: rest -> Option.map (List.cons arg) (insert rest)
+  in
+  match List.find_opt refused args with
+  | Some arg ->
+    Error
+      (Printf.sprintf
+         "ACP driver grok_build refuses the argument %S: MASC answers every tool call itself"
+         arg)
+  | None ->
+    (match insert args with
+     | Some args -> Ok args
+     | None ->
+       Error
+         (Printf.sprintf
+            "ACP driver grok_build args must name the %S subcommand; got [%s]"
+            grok_agent_subcommand
+            (String.concat " " args)))
 ;;
 
 let write_private_file_0600 path content =
@@ -3555,7 +3658,8 @@ let handle_permission_request t ~id ~params =
         | Mcp_tool { server = Implicit_mcp_kind; _ }, Shared_or_multi_server -> true
         | Mcp_tool { server = Implicit_mcp_kind; _ }, Single_pinned_server _
         | Mcp_tool { server = Explicit_server _; _ }, (Single_pinned_server _ | Shared_or_multi_server)
-        | (Managed_mcp_schema_read _ | Native_tool _), (Single_pinned_server _ | Shared_or_multi_server) ->
+        | ( (Managed_mcp_schema_read _ | Host_session_tool _ | Native_tool _)
+          , (Single_pinned_server _ | Shared_or_multi_server) ) ->
           false
       in
       allowed, effective_wire, denied_implicit
@@ -4116,16 +4220,29 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
         ?mcp_server
         native_posture
     in
-    let* env =
+    let* env, grok_agent_profile =
       match config.driver with
       | Grok_build ->
         let* isolated_home = create_isolated_workspace ~sw ~prefix:"grok-home" () in
-        (match grok_home_environment ~env ~isolated_home with
-         | Ok entries -> Ok (Runtime_child_environment.set entries env)
-         | Error detail ->
+        (match
+           Runtime_grok_home.prepare ~home:isolated_home, grok_home_environment ~env ~isolated_home
+         with
+         | Ok profile_path, Ok entries ->
+           Ok (Runtime_child_environment.set entries env, Some profile_path)
+         | Error detail, (Ok _ | Error _) | Ok _, Error detail ->
            cleanup_gemini_dir ();
            Error (Invalid_config detail))
-      | Antigravity | Kimi_code | Mistral_vibe | Muse_code -> Ok env
+      | Antigravity | Kimi_code | Mistral_vibe | Muse_code -> Ok (env, None)
+    in
+    let* host_args =
+      match grok_agent_profile with
+      | None -> Ok config.args
+      | Some profile_path ->
+        let base_args = if config.args <> [] then config.args else profile.default_args in
+        grok_agent_args ~profile_path base_args
+        |> Result.map_error (fun detail ->
+          cleanup_gemini_dir ();
+          Invalid_config detail)
     in
     let usage_journal =
       match profile.usage_channel with
@@ -4209,7 +4326,7 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
       build_argv
         ?native_posture
         ?mcp_server
-        { config with cli_path = resolved_cli_path }
+        { config with cli_path = resolved_cli_path; args = host_args }
         ~temp_gemini_dir
         ~muse_plugin_capabilities
     in
@@ -5419,6 +5536,7 @@ module For_testing = struct
   let parse_prompt_usage = parse_prompt_usage
   let parse_grok_prompt_usage = parse_grok_prompt_usage
   let grok_home_environment = grok_home_environment
+  let grok_agent_args = grok_agent_args
   let parse_stop_reason = parse_stop_reason
   let max_prompt_stream_bytes = max_prompt_stream_bytes
 end

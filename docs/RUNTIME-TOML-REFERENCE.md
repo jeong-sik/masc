@@ -317,9 +317,29 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   command the host runs sees the empty `HOME` too, so it has none of the
   operator's git, ssh or `gh` settings. Sessions stay in
   `$GROK_HOME/sessions`, shared with the operator's own sessions.
+- The empty `HOME` alone still let the host run its read-only tools without
+  asking: `read_file` read a file outside its working directory and the
+  model answered with its content. Grok Build also runs `list_dir`, `grep`,
+  read-only shell commands such as `cat`, `todo_write` and `search_tool`
+  without asking. MASC therefore writes two files into that `HOME`.
+  `.claude/settings.json` holds the rule `{"permissions": {"ask": ["*"]}}`,
+  so the host asks before every tool call. `masc-agent.md` is an agent
+  profile with `discoverSkills: false`, named by
+  `grok agent --agent-profile`, so the host does not read its bundled skill
+  files first. MASC also sets `GROK_SUBAGENTS=0`, which removes
+  `spawn_subagent`. `args` must name the `agent` subcommand. MASC refuses
+  `--always-approve`, `--yolo`, `--dangerously-skip-permissions`,
+  `--permission-mode` and `--agent-profile` there, because each would
+  skip MASC's answer or replace the profile.
 - The host advertises no session modes. MASC sets `default` (the ask mode)
   at every posture and answers each permission request by the posture.
-  Rejecting a request ends the turn with `stopReason` `cancelled`.
+  The host's plan list (`todo_write`) and MCP tool search (`search_tool`)
+  are allowed wherever MASC's MCP tools are. Rejecting a request ends the
+  turn with `stopReason` `cancelled`. A `none` Keeper whose model tries a
+  native tool therefore loses that turn. An unqualified `use_tool` name,
+  which the host itself refuses, also ends the turn.
+- The host's web search runs on xAI's side (`"backend": true`) and asks
+  nothing. It reaches no local file.
 - The host calls an MCP tool through its own `use_tool`, with
   `rawInput.tool_name` = `<server>__<tool>`; MASC reads the server and tool
   from there. `<server>` is the bridge's per-Keeper name (`masc_` and eight

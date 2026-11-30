@@ -5190,12 +5190,100 @@ let test_grok_build_profile () =
   check (option string) "grok effort option" (Some "reasoning_effort") grok.effort_config_id;
   let env =
     Runtime_acp_client.For_testing.build_environment
-      ~base_env:[| "XAI_API_KEY=secret"; "PATH=/usr/bin" |]
+      ~base_env:[| "XAI_API_KEY=secret"; "PATH=/usr/bin"; "GROK_SUBAGENTS=1" |]
       ~driver:Runtime_acp_client.Grok_build
       ~extra_strip_env:[]
   in
-  check (list string) "XAI_API_KEY never reaches the host" [ "PATH=/usr/bin" ]
+  check (list string) "XAI_API_KEY never reaches the host, and subagents are off"
+    [ "PATH=/usr/bin"; "GROK_SUBAGENTS=0" ]
     (Array.to_list env)
+;;
+
+(* The two files MASC writes into the host's empty HOME. *)
+let test_grok_home_files () =
+  let tmp = Filename.temp_dir "acp-grok-home-" "" in
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    let profile_path =
+      match Runtime_grok_home.prepare ~home:tmp with
+      | Ok path -> path
+      | Error detail -> failf "prepare failed: %s" detail
+    in
+    check string "the profile sits in HOME"
+      (Filename.concat tmp Runtime_grok_home.agent_profile_file) profile_path;
+    let settings_path = Filename.concat tmp Runtime_grok_home.settings_relative_path in
+    let open Yojson.Safe.Util in
+    check (list string) "every tool call asks" [ "*" ]
+      (Yojson.Safe.from_file settings_path |> member "permissions" |> member "ask" |> to_list
+       |> List.map to_string);
+    let profile = In_channel.with_open_text profile_path In_channel.input_all in
+    check bool "skill discovery is off" true
+      (List.mem "discoverSkills: false" (String.split_on_char '\n' profile));
+    List.iter
+      (fun path ->
+         check int (Filename.basename path ^ " is 0600") 0o600 ((Unix.stat path).Unix.st_perm land 0o777))
+      [ settings_path; profile_path ];
+    check bool "a HOME with anything in it is refused" true
+      (Result.is_error (Runtime_grok_home.prepare ~home:tmp)))
+;;
+
+let test_grok_agent_args () =
+  let args = Runtime_acp_client.For_testing.grok_agent_args ~profile_path:"/h/masc-agent.md" in
+  check
+    (result (list string) string)
+    "the profile follows the agent subcommand"
+    (Ok [ "--no-auto-update"; "agent"; "--agent-profile"; "/h/masc-agent.md"; "stdio" ])
+    (args [ "--no-auto-update"; "agent"; "stdio" ]);
+  List.iter
+    (fun (label, argv) -> check bool label true (Result.is_error (args argv)))
+    [ "no agent subcommand", [ "--no-auto-update"; "stdio" ]
+    ; "always-approve", [ "agent"; "--always-approve"; "stdio" ]
+    ; "yolo", [ "--yolo"; "agent"; "stdio" ]
+    ; "a permission mode", [ "--permission-mode"; "bypassPermissions"; "agent"; "stdio" ]
+    ; "another profile", [ "agent"; "--agent-profile=/tmp/other.md"; "stdio" ]
+    ]
+;;
+
+(* With MASC's ask rule, Grok asks before its plan list and MCP tool search
+   too (grok 1.0.92, 2026-11-30). A policy that admits MASC's MCP tools admits
+   them; another kind, a conflict or another driver leaves them native. *)
+let test_grok_host_session_tools () =
+  let classify ?(driver = Runtime_acp_client.Grok_build) json =
+    Runtime_acp_client.For_testing.classify_tool_call_json ~driver (Yojson.Safe.from_string json)
+  in
+  let frame ~name ~kind =
+    Printf.sprintf
+      {|{"toolCallId": "t", "title": %S, "kind": %S, "_meta": {"x.ai/tool": {"name": %S}}}|}
+      name kind name
+  in
+  let is_session_tool tool = function
+    | Runtime_acp_client.Host_session_tool t -> t = tool
+    | Runtime_acp_client.Mcp_tool _
+    | Runtime_acp_client.Managed_mcp_schema_read _
+    | Runtime_acp_client.Native_tool _ -> false
+  in
+  let plan = classify (frame ~name:"todo_write" ~kind:"think") in
+  let search = classify (frame ~name:"search_tool" ~kind:"other") in
+  check bool "todo_write is the plan list" true (is_session_tool Runtime_acp_client.Plan_list plan);
+  check bool "search_tool is the MCP tool search" true
+    (is_session_tool Runtime_acp_client.Mcp_tool_search search);
+  check bool "todo_write that runs a command stays native" false
+    (is_session_tool Runtime_acp_client.Plan_list (classify (frame ~name:"todo_write" ~kind:"execute")));
+  check bool "another driver's todo_write stays native" false
+    (is_session_tool Runtime_acp_client.Plan_list
+       (classify ~driver:Runtime_acp_client.Muse_code (frame ~name:"todo_write" ~kind:"think")));
+  let allowed policy identity = Runtime_acp_client.should_allow_tool_call ~policy identity in
+  let masc_only =
+    Runtime_acp_client.Allow_masc_mcp_only { mcp_server_name = "masc_x"; allowed_tool_names = [] }
+  in
+  let read_and_masc =
+    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name = "masc_x"; allowed_tool_names = [] }
+  in
+  List.iter
+    (fun (label, identity) ->
+       check bool (label ^ " under none") true (allowed masc_only identity);
+       check bool (label ^ " under read") true (allowed read_and_masc identity);
+       check bool (label ^ " under deny all") false (allowed Runtime_acp_client.Deny_all identity))
+    [ "todo_write", plan; "search_tool", search ]
 ;;
 
 let test_grok_home_environment () =
@@ -5258,7 +5346,9 @@ BRIDGE = %S
 with open(%S, "w") as f:
     home = os.environ.get("HOME", "")
     json.dump({"home": home, "home_is_dir": os.path.isdir(home),
-               "home_entries": os.listdir(home) if os.path.isdir(home) else None,
+               "home_entries": sorted(os.listdir(home)) if os.path.isdir(home) else None,
+               "argv": sys.argv[1:],
+               "subagents": os.environ.get("GROK_SUBAGENTS"),
                "grok_home": os.environ.get("GROK_HOME"),
                "has_xai_key": "XAI_API_KEY" in os.environ}, f)
 
@@ -5332,13 +5422,22 @@ for line in sys.stdin:
                        "_meta": meta("read_file")})
             # 7. Frames that disagree on the tool beyond the variant tag -> reject
             use_tool(2007, "tc-7", BRIDGE + "__keeper_memory_write", BRIDGE + "__secret_tool")
+            # 8. The host's plan list -> allow
+            update({"sessionUpdate": "tool_call", "toolCallId": "tc-8", "title": "todo_write",
+                    "rawInput": {"todos": []}, "_meta": meta("todo_write")})
+            ask(2008, {"toolCallId": "tc-8", "kind": "think", "title": "todo_write",
+                       "rawInput": {"variant": "TodoWrite", "todos": []}, "_meta": meta("todo_write")})
+            # 9. The host's MCP tool search -> allow
+            ask(2009, {"toolCallId": "tc-9", "kind": "other", "title": "search_tool",
+                       "rawInput": {"variant": "SearchTool", "query": "memory"},
+                       "_meta": meta("search_tool")})
             send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "sess-grok",
                   "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "done"}}}})
     else:
         rid = msg.get("id")
-        if rid in (2001, 2002, 2003, 2004, 2005, 2006, 2007):
+        if rid in (2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009):
             perm_outcomes[str(rid)] = msg.get("result", {}).get("outcome", {})
-            if len(perm_outcomes) == 7 and pending_prompt_id is not None:
+            if len(perm_outcomes) == 9 and pending_prompt_id is not None:
                 with open(%S, "w") as f:
                     json.dump(perm_outcomes, f)
                 send({"jsonrpc": "2.0", "id": pending_prompt_id, "result": {
@@ -5371,7 +5470,7 @@ for line in sys.stdin:
       let cfg =
         { (Runtime_acp_client.default_config ~driver:Grok_build ~cwd:tmp) with
           cli_path = "python3"
-        ; args = [ mock_script ]
+        ; args = [ mock_script; "agent"; "stdio" ]
         }
       in
       let child_home =
@@ -5420,14 +5519,22 @@ for line in sys.stdin:
               (option_of "2005");
             check string "native read_file allowed at read" "allow-once" (option_of "2006");
             check string "frames naming two tools rejected" "reject-once" (option_of "2007");
+            check string "the host's plan list allowed" "allow-once" (option_of "2008");
+            check string "the host's MCP tool search allowed" "allow-once" (option_of "2009");
             let child = Yojson.Safe.from_file env_log_file in
             let open Yojson.Safe.Util in
             let home = child |> member "home" |> to_string in
             check bool "the host gets a HOME other than the operator's" true
               (Some home <> Sys.getenv_opt "HOME");
             check bool "the host's HOME is a folder" true (child |> member "home_is_dir" |> to_bool);
-            check (list string) "the host's HOME starts empty" []
+            check (list string) "the host's HOME holds only what MASC wrote"
+              [ ".claude"; Runtime_grok_home.agent_profile_file ]
               (child |> member "home_entries" |> to_list |> List.map to_string);
+            check (list string) "the argv names MASC's profile after the agent subcommand"
+              [ "agent"; "--agent-profile"; Filename.concat home Runtime_grok_home.agent_profile_file; "stdio" ]
+              (child |> member "argv" |> to_list |> List.map to_string);
+            check (option string) "subagents are off" (Some "0")
+              (child |> member "subagents" |> to_string_option);
             check (option string) "the host keeps the operator's Grok home"
               (Some expected_grok_home) (child |> member "grok_home" |> to_string_option);
             check bool "XAI_API_KEY never reaches the host" false
@@ -7931,6 +8038,9 @@ let () =
             test_vibe_310_tool_call_id_permission_cache_and_agy_wire
         ; test_case "Grok Build profile" `Quick test_grok_build_profile
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment
+        ; test_case "Grok Build HOME files" `Quick test_grok_home_files
+        ; test_case "Grok Build agent argv" `Quick test_grok_agent_args
+        ; test_case "Grok Build host session tools" `Quick test_grok_host_session_tools
         ; test_case "Grok Build turn usage from _meta.usage" `Quick
             test_grok_prompt_usage_reads_the_turn_sum
         ; test_case "Grok Build use_tool permissions, own HOME and usage" `Quick

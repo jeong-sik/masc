@@ -494,6 +494,16 @@ type mcp_server_qualifier =
       (** Wire payload declared ACP tool kind {!Tool_vendor_mcp} with an
           unqualified tool name. *)
 
+(** A host tool that touches only the host's own session. Grok Build asks
+    before these once MASC's [ask] rule applies ({!Runtime_grok_home}). *)
+type host_session_tool =
+  | Plan_list  (** Grok Build [todo_write]: the session's plan list. *)
+  | Mcp_tool_search
+  (** Grok Build [search_tool]: reads the schemas of the session's MCP servers. *)
+
+val host_session_tool_name : host_session_tool -> string
+(** The host's own name for the tool. *)
+
 type tool_call_identity =
   | Mcp_tool of
       { server : mcp_server_qualifier
@@ -505,6 +515,10 @@ type tool_call_identity =
       }
       (** Read-only lazy MCP schema file lookup strictly inside this client's
           MASC-managed [<gemini_dir>/antigravity-cli/mcp/<server>] directory. *)
+  | Host_session_tool of host_session_tool
+      (** Recognized only from the host's structured tool name under a driver
+          that has such tools, with no kind, [think] or [other]. A policy that
+          admits MASC's MCP tools admits it; [Deny_all] does not. *)
   | Native_tool of
       { name : string option
       ; kind : tool_kind option
@@ -1075,6 +1089,13 @@ module For_testing : sig
     :  env:string array
     -> isolated_home:string
     -> ((string * string) list, string) result
+
+  (** [args] with [--agent-profile profile_path] right after the [agent]
+      subcommand. [Error] when [args] has no [agent], or carries an argument
+      that approves calls without asking or names another profile
+      ([--always-approve], [--yolo], [--dangerously-skip-permissions],
+      [--permission-mode], [--agent-profile], also in [--flag=value] form). *)
+  val grok_agent_args : profile_path:string -> string list -> (string list, string) result
 
   val parse_stop_reason : string -> stop_reason
   val max_prompt_stream_bytes : int

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, mkdir, copyFile, symlink, rename, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, mkdir, copyFile, symlink, rename, rm } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -11,8 +11,19 @@ import { tmpdir } from 'node:os'
 test('declared installed music bundle loads its real editors and cannot borrow missing local modules from the checkout', async () => {
   const source = fileURLToPath(new URL('../', import.meta.url))
   const installer = await readFile(new URL('../../../scripts/install-alphatex.sh', import.meta.url), 'utf8')
-  const manifest = /^runtime_files='([^']+)'$/m.exec(installer)
-  assert.ok(manifest, 'Installer must declare its runtime files')
+  const seed = /^runtime_files='([^']+)'$/m.exec(installer)
+  assert.ok(seed, 'Installer must declare its runtime files')
+  // The installer ships this seed plus every top-level module and native
+  // Swift source except its test harnesses (rule-based since #55652, which
+  // replaced the hand-kept list). Mirror the same rule here so the bundle
+  // equals a real install.
+  const files = [...new Set(seed[1].split(/\s+/))]
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    if (entry.isFile() && /\.(mjs|py)$/.test(entry.name)) files.push(entry.name)
+  }
+  for (const entry of await readdir(join(source, 'native'), { withFileTypes: true }).catch(() => [])) {
+    if (entry.isFile() && entry.name.endsWith('.swift') && !entry.name.startsWith('test-')) files.push(join('native', entry.name))
+  }
   const root = await mkdtemp(join(tmpdir(), 'masc-installed-music-'))
   const run = () => spawnSync(process.execPath, ['--input-type=module', '--eval', `
     import assert from 'node:assert/strict';
@@ -28,7 +39,7 @@ test('declared installed music bundle loads its real editors and cannot borrow m
     assert.deepEqual(editor.project.tracks[0].notes.map(n=>[n.start,n.duration,n.velocity]),[[8000,320,91]]);
   `, root], { cwd: root, encoding: 'utf8' })
   try {
-    for (const file of manifest[1].split(/\s+/)) {
+    for (const file of files) {
       const target = join(root,file)
       await mkdir(dirname(target),{recursive:true})
       await copyFile(join(source,file),target)

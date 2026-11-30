@@ -73,6 +73,7 @@ let test_ambient_outcome_labels () =
     ; Shared.Ambient_dropped_unbound, "dropped_unbound"
     ; Shared.Ambient_dropped_empty, "dropped_empty"
     ; Shared.Ambient_dropped_too_long, "dropped_too_long"
+    ; Shared.Ambient_ignored_by_binding, "ignored_by_binding"
     ]
 ;;
 

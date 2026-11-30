@@ -77,6 +77,15 @@ re-binding. Bind and unbind read the file first, so while it is still in the
 old shape they are refused without overwriting it. A missing file reads as
 the empty list, so no converter is needed.
 
+A message is answered by the row of its channel, else of its thread's parent
+channel, else of its server. A direct message has no server, so only its
+channel row answers it.
+
+- A row's `trigger` replaces the connector policy for its messages. A bound
+  direct message without one starts a turn on every message a person wrote.
+- A bound message that does not start a turn is recorded and queued for the
+  Keeper (`wake`) or dropped without a record (`ignore`).
+
 Discord-specific setup (cannot be driven from dashboard — operator must do):
 
 1. https://discord.com/developers/applications → New Application.

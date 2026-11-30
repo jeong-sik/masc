@@ -86,12 +86,19 @@ module For_testing : sig
     base_dir:string ->
     Discord_gateway_client.gateway_event ->
     unit
+  (** An event whose message passed the connector policy. [deliver] replaces
+      the admitted reply delivery. *)
 
   val submit_ambient_event :
+    ?deliver:(unit -> unit) ->
     Connector_ingress_lane.t ->
+    dispatch_for_delivery:
+      (Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
     base_dir:string ->
     Discord_gateway_client.gateway_event ->
     unit
+  (** A message that failed the connector policy. The channel's binding may
+      still start a turn for it. *)
 end
 
 val start :

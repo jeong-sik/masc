@@ -142,7 +142,8 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
   match attachment_ids, source.continuation_channel with
   | [], _ -> { images = []; failures = [] }
   | _, Keeper_continuation_channel.Discord
-      { channel_id; parent_channel_id; reply_to_message_id = Some message_id; user_id = author_id; _ } ->
+      { guild_id; channel_id; parent_channel_id; reply_to_message_id = Some message_id;
+        user_id = author_id; _ } ->
     (match Env_config_discord.bot_token_opt () with
      | None -> unavailable attachment_ids Discord_unconfigured
      | Some token ->
@@ -177,7 +178,7 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
        let is_bound () =
          same_workspace
          && match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
-                    ~channel_id ~parent_channel_id ~guild_id:None with
+                    ~channel_id ~parent_channel_id ~guild_id with
             | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
             | Ok None | Error _ -> false
        in

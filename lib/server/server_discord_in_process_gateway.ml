@@ -619,9 +619,24 @@ let log_binding_lookup_failure ~channel_id error =
     channel_id
     detail
 
-let resolve_binding_for_message ~channel_id =
-  State.resolve_keeper_for_channel_result ~channel_id ~guild_id:None
-  |> Result.map (Option.map (fun resolution -> resolution, []))
+(* The state machine already judged the connector policy and
+   [passed_connector_policy] says which way. A row that sets its own policy
+   replaces that verdict, and a bound direct message without one starts a
+   turn on each message a person wrote. *)
+let message_starts_turn ~(resolution : State.keeper_binding_resolution)
+      ~passed_connector_policy ~channel_id ~guild_id ~author_id ~author_is_bot
+      ~author_is_user_message ~explicit_mentions_bot =
+  match resolution.stance.Channel_gate_discord_binding.trigger, guild_id with
+  | Some policy, _ ->
+    Discord_gateway_state.message_starts_turn
+      policy
+      ~author_id
+      ~author_is_bot
+      ~explicit_mentions_bot
+      ~is_thread:(State.is_known_thread ~channel_id)
+  | None, None -> author_is_user_message
+  | None, Some _ -> passed_connector_policy
+;;
 
 (* Mention rendering waits for the channel binding (#51900): one Discord
    application serves every bound channel, so the bot's own mention means the
@@ -661,7 +676,9 @@ let message_author_name ~author_name = function
    Appended to the message the Keeper reads because Discord's own clients show
    a file as part of the message: a caption with a photo under it is one thing
    said, and splitting them here would hide half of it. *)
-let accept_message_create ~resolved_binding ~dispatch_for_delivery
+let accept_message_create
+      ~(resolution : State.keeper_binding_resolution)
+      ~dispatch_for_delivery
       ~(channel_id : string) ~(message_id : string)
       ~(guild_id : string option)
       ~base_dir
@@ -677,24 +694,6 @@ let accept_message_create ~resolved_binding ~dispatch_for_delivery
       ~(message_reference_channel_id : string option)
       ~(message_reference_message_id : string option)
       ~(referenced_message_author_id : string option) () =
-  let binding =
-    match resolved_binding with
-    | Some binding -> Ok (Some binding)
-    | None -> resolve_binding_for_message ~channel_id
-  in
-  match binding with
-  | Error error ->
-    log_binding_lookup_failure ~channel_id error;
-    Discord_observability.record_inbound_dispatch
-      Discord_observability.Gate_error;
-    None
-  | Ok None ->
-    (* No binding for this channel — drop quietly. The bot may be in
-       channels it isn't bound to (e.g. server-wide guild messages). *)
-    Discord_observability.record_inbound_dispatch
-      Discord_observability.Dropped_unbound;
-    None
-  | Ok (Some (resolution, resolution_metadata)) ->
     let keeper_name = resolution.State.keeper_name in
     let image_ids =
       if author_is_user_message then
@@ -738,7 +737,6 @@ let accept_message_create ~resolved_binding ~dispatch_for_delivery
           (match resolution.bound with
            | Channel_gate_discord_binding.Server id -> Some id
            | Channel_gate_discord_binding.Channel _ -> None)
-      @ resolution_metadata
       @ metadata_opt "discord.guild_id" guild_id
       @ metadata_bool "discord.mentions_bot" mentions_bot
       @ metadata_bool "discord.explicit_mentions_bot" explicit_mentions_bot
@@ -860,70 +858,38 @@ let accept_message_create ~resolved_binding ~dispatch_for_delivery
               channel_id
               (Format.asprintf "%a" State.pp_send_error e)))
 
-let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir
-    (ev : Gw.gateway_event) =
+(* Everything but a message: [submit_event] routes messages by binding. *)
+let accept_control_event (ev : Gw.gateway_event) =
   match ev with
   | Gw.Ready { bot_user_id; bot_user_name; guild_ids; _ } ->
     State.record_ready ~bot_user_id ~bot_user_name ~guild_ids;
-    Log.Server.info "Discord gateway READY (bot_user_id=%s)" bot_user_id;
-    None
-  | Gw.Message_create
-      { channel_id
-      ; message_id
-      ; guild_id
-      ; author_id
-      ; author_name
-      ; guild_nickname
-      ; raw_content
-      ; resolved_mentions
-      ; bot_user_id
-      ; mentions_bot
-      ; explicit_mentions_bot
-      ; author_is_user_message
-      ; message_reference_channel_id
-      ; message_reference_message_id
-      ; referenced_message_author_id
-      ; attachments
-      } ->
-    (* mentions_bot is already enforced by the trigger policy at the
-       gateway-state layer; nothing extra to check here. *)
-    accept_message_create ~resolved_binding ~dispatch_for_delivery ~channel_id
-      ~message_id ~author_id
-      ~guild_id ~base_dir ~author_name ~guild_nickname ~raw_content ~resolved_mentions
-      ~bot_user_id ~attachments ~mentions_bot ~explicit_mentions_bot ~author_is_user_message
-      ~message_reference_channel_id ~message_reference_message_id
-      ~referenced_message_author_id ()
-  | Gw.Reaction_add _ ->
-    None
+    Log.Server.info "Discord gateway READY (bot_user_id=%s)" bot_user_id
+  | Gw.Message_create _ | Gw.Reaction_add _ -> ()
   | Gw.Thread_tracked { thread_id; parent_channel_id } ->
     State.register_thread ~thread_id ~parent_channel_id;
     Log.Server.info
       "Discord thread registered: %s -> parent %s (total=%d)"
       thread_id parent_channel_id
-      (State.registered_thread_count ());
-    None
+      (State.registered_thread_count ())
   | Gw.Threads_bulk_tracked { threads } ->
     List.iter (fun (tid, pid) -> State.register_thread ~thread_id:tid ~parent_channel_id:pid) threads;
     Log.Server.info
       "Discord guild threads bulk registered: %d threads (total=%d)"
       (List.length threads)
-      (State.registered_thread_count ());
-    None
+      (State.registered_thread_count ())
   | Gw.Thread_removed { thread_id } ->
     State.unregister_thread ~thread_id;
     Log.Server.info
       "Discord thread removed: %s (total=%d)"
       thread_id
-      (State.registered_thread_count ());
-    None
-  | Gw.Ignored _ ->
-    None
+      (State.registered_thread_count ())
+  | Gw.Ignored _ -> ()
+;;
 
-(* Ambient lane recording: a bound-channel message that failed
-   the trigger policy is still conversation the keeper sits in. Persist
-   a single user line — no dispatch, no turn. Unbound channels drop, as
-   on the dispatch path. *)
-let handle_ambient ?resolved_binding ~base_dir
+(* A bound message that does not start a turn, on a row that wakes the
+   Keeper, is still conversation the Keeper sits in: persist a single user
+   line and queue it for the Keeper to judge. *)
+let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(channel_id : string) ~(guild_id : string option) ~(message_id : string)
       ~(author_id : string) ~(author_name : string option)
       ~guild_nickname
@@ -932,20 +898,6 @@ let handle_ambient ?resolved_binding ~base_dir
       ~(resolved_mentions : Discord_gateway_state.resolved_mention list)
       ~(bot_user_id : string option)
       ~(attachments : Discord_gateway_state.inbound_attachment list) () =
-  let binding =
-    match resolved_binding with
-    | Some binding -> Ok (Some binding)
-    | None -> State.resolve_keeper_for_channel_result ~channel_id ~guild_id:None
-  in
-  match binding with
-  | Error error ->
-    log_binding_lookup_failure ~channel_id error;
-    Discord_observability.record_ambient
-      Discord_observability.Ambient_binding_store_error
-  | Ok None ->
-    Discord_observability.record_ambient
-      Discord_observability.Ambient_dropped_unbound
-  | Ok (Some resolution) ->
     let keeper_name = resolution.State.keeper_name in
     (* A photo with no caption is a message. Trimming the text alone read it
        as empty and dropped it, so a file posted without words never reached
@@ -1027,27 +979,6 @@ let handle_ambient ?resolved_binding ~base_dir
         Discord_observability.Ambient_recorded
     end
 
-let on_ambient ?resolved_binding ~base_dir (ev : Gw.gateway_event) =
-  match ev with
-  | Gw.Message_create
-      { channel_id
-      ; guild_id
-      ; message_id
-      ; author_id
-      ; author_name
-      ; guild_nickname
-      ; author_is_user_message
-      ; raw_content
-      ; resolved_mentions
-      ; bot_user_id
-      ; attachments
-      ; _
-      } ->
-    handle_ambient ?resolved_binding ~base_dir ~channel_id ~guild_id
-      ~message_id ~author_id ~author_name ~guild_nickname ~raw_content ~resolved_mentions
-      ~bot_user_id ~attachments ~author_is_user_message ()
-  | Gw.Ready _ | Gw.Reaction_add _ | Gw.Thread_tracked _ | Gw.Threads_bulk_tracked _ | Gw.Thread_removed _ | Gw.Ignored _ -> ()
-
 let submit_ingress ingress ~lane ~event_id run =
   match Connector_ingress_lane.submit ingress ~lane ~event_id run with
   | Ok () -> ()
@@ -1059,64 +990,109 @@ let submit_ingress ingress ~lane ~event_id run =
       (Connector_ingress_lane.submit_error_to_string error)
 ;;
 
-  let submit_triggered_event ?deliver ingress ~dispatch_for_delivery ~base_dir
-    (ev : Gw.gateway_event) =
+(* A message resolves its binding once, guild included, and that one answer
+   decides the turn, the record or the drop. [passed_connector_policy] is the
+   state machine's verdict; it also counts a message no row answers for. *)
+let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
+      ~passed_connector_policy (ev : Gw.gateway_event) =
   match ev with
-  | Gw.Message_create { channel_id; message_id; _ } ->
-    (match resolve_binding_for_message ~channel_id with
+  | Gw.Message_create
+      { channel_id
+      ; message_id
+      ; guild_id
+      ; author_id
+      ; author_name
+      ; guild_nickname
+      ; raw_content
+      ; resolved_mentions
+      ; bot_user_id
+      ; mentions_bot
+      ; explicit_mentions_bot
+      ; author_is_bot
+      ; author_is_user_message
+      ; message_reference_channel_id
+      ; message_reference_message_id
+      ; referenced_message_author_id
+      ; attachments
+      ; mention_user_ids = _
+      } ->
+    (match State.resolve_keeper_for_channel_result ~channel_id ~guild_id with
      | Error error ->
        log_binding_lookup_failure ~channel_id error;
-       Discord_observability.record_inbound_dispatch
-         Discord_observability.Gate_error
+       if passed_connector_policy
+       then
+         Discord_observability.record_inbound_dispatch
+           Discord_observability.Gate_error
+       else
+         Discord_observability.record_ambient
+           Discord_observability.Ambient_binding_store_error
      | Ok None ->
-       Discord_observability.record_inbound_dispatch
-         Discord_observability.Dropped_unbound
-     | Ok (Some ((resolution, _) as resolved_binding)) ->
-       (match
-          accept_event
-            ~resolved_binding:(Some resolved_binding)
-            ~dispatch_for_delivery ~base_dir ev
-        with
-        | None -> ()
-        | Some accepted_delivery ->
-          submit_ingress
-            ingress
-            ~lane:(Connector_ingress_lane.Keeper_lane resolution.State.keeper_name)
-            ~event_id:{ source = "discord_triggered"; opaque_id = message_id }
-            (* DET-OK: override-vs-admitted delivery, both from one typed
-               admission — deterministic, not an unknown-input default. *)
-            (Option.value deliver ~default:accepted_delivery)))
+       (* No row answers: the bot may sit in channels it is not bound to. *)
+       if passed_connector_policy
+       then
+         Discord_observability.record_inbound_dispatch
+           Discord_observability.Dropped_unbound
+       else
+         Discord_observability.record_ambient
+           Discord_observability.Ambient_dropped_unbound
+     | Ok (Some resolution) ->
+       let lane =
+         Connector_ingress_lane.Keeper_lane resolution.State.keeper_name
+       in
+       if
+         message_starts_turn ~resolution ~passed_connector_policy ~channel_id
+           ~guild_id ~author_id ~author_is_bot ~author_is_user_message
+           ~explicit_mentions_bot
+       then (
+         match
+           accept_message_create ~resolution ~dispatch_for_delivery ~channel_id
+             ~message_id ~author_id ~guild_id ~base_dir ~author_name
+             ~guild_nickname ~raw_content ~resolved_mentions ~bot_user_id
+             ~attachments ~mentions_bot ~explicit_mentions_bot
+             ~author_is_user_message ~message_reference_channel_id
+             ~message_reference_message_id ~referenced_message_author_id ()
+         with
+         | None -> ()
+         | Some accepted_delivery ->
+           submit_ingress
+             ingress
+             ~lane
+             ~event_id:{ source = "discord_triggered"; opaque_id = message_id }
+             (* DET-OK: override-vs-admitted delivery, both from one typed
+                admission — deterministic, not an unknown-input default. *)
+             (Option.value deliver ~default:accepted_delivery))
+       else (
+         match resolution.stance.Channel_gate_discord_binding.unmentioned with
+         | Channel_gate_discord_binding.Ignore ->
+           Discord_observability.record_ambient
+             Discord_observability.Ambient_ignored_by_binding
+         | Channel_gate_discord_binding.Wake ->
+           submit_ingress
+             ingress
+             ~lane
+             ~event_id:{ source = "discord_ambient"; opaque_id = message_id }
+             (fun () ->
+                handle_ambient ~resolution ~base_dir ~channel_id ~guild_id
+                  ~message_id ~author_id ~author_name ~guild_nickname
+                  ~raw_content ~resolved_mentions ~bot_user_id ~attachments
+                  ~author_is_user_message ())))
   | Gw.Ready _
   | Gw.Reaction_add _
   | Gw.Thread_tracked _
   | Gw.Threads_bulk_tracked _
   | Gw.Thread_removed _
   | Gw.Ignored _ ->
-    ignore
-      (accept_event ~resolved_binding:None ~dispatch_for_delivery ~base_dir ev)
+    accept_control_event ev
 ;;
 
-let submit_ambient_event ingress ~base_dir (ev : Gw.gateway_event) =
-  match ev with
-  | Gw.Message_create { channel_id; message_id; _ } ->
-    (match State.resolve_keeper_for_channel_result ~channel_id ~guild_id:None with
-     | Error error ->
-       log_binding_lookup_failure ~channel_id error;
-       Discord_observability.record_ambient
-         Discord_observability.Ambient_binding_store_error
-     | Ok None -> on_ambient ~base_dir ev
-     | Ok (Some resolution) ->
-       submit_ingress
-         ingress
-         ~lane:(Connector_ingress_lane.Keeper_lane resolution.State.keeper_name)
-         ~event_id:{ source = "discord_ambient"; opaque_id = message_id }
-         (fun () -> on_ambient ~resolved_binding:resolution ~base_dir ev))
-  | Gw.Ready _
-  | Gw.Reaction_add _
-  | Gw.Thread_tracked _
-  | Gw.Threads_bulk_tracked _
-  | Gw.Thread_removed _
-  | Gw.Ignored _ -> on_ambient ~base_dir ev
+let submit_triggered_event ?deliver ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
+    ~passed_connector_policy:true ev
+;;
+
+let submit_ambient_event ?deliver ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
+    ~passed_connector_policy:false ev
 ;;
 
 module For_testing = struct
@@ -1187,8 +1163,8 @@ let start ~sw ~env ~clock ~state =
               ~dispatch_for_delivery:(dispatch_for_config config)
               ~base_dir:config.base_path
               ev;
-            (* READY must be admitted first: [accept_event] publishes the
-               authoritative guild ids that the refresh worker consumes. *)
+            (* READY must be admitted first: [accept_control_event] publishes
+               the authoritative guild ids that the refresh worker consumes. *)
             (match ev with
              | Gw.Ready _ ->
                request_directory_refresh ~sw ~clock ~base_dir:config.base_path
@@ -1197,7 +1173,11 @@ let start ~sw ~env ~clock ~state =
                ()))
           ~on_ambient:(fun ev ->
             let config = Mcp_server.workspace_config state in
-            submit_ambient_event ingress ~base_dir:config.base_path ev)
+            submit_ambient_event
+              ingress
+              ~dispatch_for_delivery:(dispatch_for_config config)
+              ~base_dir:config.base_path
+              ev)
           ()
       with
       | Eio.Cancel.Cancelled _ as e -> raise e

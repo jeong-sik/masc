@@ -33,6 +33,9 @@ type ambient_outcome =
   | Ambient_dropped_unbound
   | Ambient_dropped_empty
   | Ambient_dropped_too_long
+  | Ambient_ignored_by_binding
+      (** A bound message that does not start a turn, on a binding that
+          records nothing else. *)
 
 type reply_outcome =
   | Reply_empty

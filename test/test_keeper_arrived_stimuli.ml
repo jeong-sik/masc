@@ -494,6 +494,51 @@ let test_block_and_claim_carry_the_receipt () =
   | None -> Alcotest.fail "claim was expected"
 ;;
 
+(* [Arrived.inbound_mode_of_stimulus] alone decides whether a queued row
+   steers the running turn, follows it up, or is coalesced. It reads the row's
+   urgency and payload. Each of its four branches is checked here on payloads
+   that branch names. Which urgency a connector message or an answered
+   question should arrive with is open (#55742); no row here fixes it. *)
+let test_urgency_and_payload_decide_the_mode_of_a_row () =
+  let check name expected urgency payload =
+    let row = { Queue.post_id = "mode"; urgency; arrived_at = run_started_at; payload } in
+    Alcotest.(check string)
+      name
+      (Arrived.inbound_queue_mode_to_string expected)
+      (Arrived.inbound_queue_mode_to_string (Arrived.inbound_mode_of_stimulus row))
+  in
+  let message =
+    Queue.Workspace_message { wmsg_request_id = "request"; wmsg_from = "someone" }
+  in
+  let connector =
+    match Keeper_continuation_channel.dashboard ~thread_id:"thread" with
+    | Ok channel -> Queue.Connector_attention { event_id = "event"; channel }
+    | Error detail -> Alcotest.fail detail
+  in
+  let board : Queue.board_stimulus =
+    { kind = Queue.Post_created
+    ; author = "writer"
+    ; title = "title"
+    ; content = "content"
+    ; hearth = None
+    ; updated_at = None
+    ; audience = Queue.Audience_broadcast
+    }
+  in
+  check "an immediate message steers" Arrived.Steer Queue.Immediate message;
+  check "an immediate connector message steers" Arrived.Steer Queue.Immediate connector;
+  check "a tool result follows up at low urgency" Arrived.FollowUp Queue.Low
+    (Queue.Tool_result_ready "receipt");
+  check "the bootstrap row follows up" Arrived.FollowUp Queue.Normal Queue.Bootstrap;
+  check "an immediate Board row that waits for routing follows up" Arrived.FollowUp
+    Queue.Immediate (Queue.Board_routing_pending board);
+  check "a message that is not immediate is coalesced" Arrived.Coalesce Queue.Normal message;
+  check "a Board signal at low urgency is coalesced" Arrived.Coalesce Queue.Low
+    (Queue.Board_signal board);
+  check "a Board row that waits for routing and is not immediate is coalesced"
+    Arrived.Coalesce Queue.Normal (Queue.Board_routing_pending board)
+;;
+
 let () =
   Alcotest.run
     "keeper_arrived_stimuli"
@@ -505,6 +550,10 @@ let () =
         ; Alcotest.test_case "oldest first" `Quick test_the_oldest_arrival_comes_first_whatever_the_queue_order
         ; Alcotest.test_case "same arrival time" `Quick test_rows_that_arrived_together_are_listed_by_entry_number
         ; Alcotest.test_case "row that left the queue" `Quick test_a_row_that_left_the_queue_is_not_listed
+        ] )
+    ; ( "mode"
+      , [ Alcotest.test_case "urgency and payload decide it" `Quick
+            test_urgency_and_payload_decide_the_mode_of_a_row
         ] )
     ; ( "render"
       , [ Alcotest.test_case "names each row" `Quick test_the_block_names_each_listed_row

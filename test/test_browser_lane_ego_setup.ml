@@ -282,7 +282,7 @@ let test_a_kept_space_the_operator_holds_is_refused () =
 let test_numeric_pin_is_preserved () =
   with_fixture ~with_table:true ~spaces:[ space 32 "agent" ] (fun fixture ->
     write fixture.runtime (Toml_line_editor.edit_table_int (read fixture.runtime)
-      ~path:"browser.live.ego" ~key:"space" ~value:32);
+      ~path:"browser.live.ego" ~key:"space" ~value:32 |> Result.get_ok);
     let before=read fixture.runtime in
     let plan=plan_ok (request fixture) in
     check bool "an existing ID is kept without rediscovery" true (E.change plan=E.Unchanged);
@@ -297,7 +297,7 @@ let test_missing_numeric_pin_is_refused () =
   List.iter (fun spaces ->
     with_fixture ~with_table:true ~spaces (fun fixture ->
       write fixture.runtime (Toml_line_editor.edit_table_int (read fixture.runtime)
-        ~path:"browser.live.ego" ~key:"space" ~value:32);
+        ~path:"browser.live.ego" ~key:"space" ~value:32 |> Result.get_ok);
       refused "an ID absent from the successful inventory"
         (function E.Existing_space_missing 32 -> true | _ -> false)
         fixture (request fixture) ();
@@ -307,7 +307,7 @@ let test_missing_numeric_pin_is_refused () =
 let test_numeric_pin_preserves_ownership_checks () =
   with_fixture ~with_table:true ~spaces:[space 32 "user";space 42 "agent"] (fun fixture ->
     write fixture.runtime (Toml_line_editor.edit_table_int (read fixture.runtime)
-      ~path:"browser.live.ego" ~key:"space" ~value:32);
+      ~path:"browser.live.ego" ~key:"space" ~value:32 |> Result.get_ok);
     refused "an existing ID owned by the operator"
       (function E.Space_held_by_operator {space=C.Existing_space 32;space_id=32} -> true | _ -> false)
       fixture (request fixture) ())

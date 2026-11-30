@@ -1075,7 +1075,9 @@ let test_deleted_keeper_loses_assignment_and_egress_together () =
   with_runtime_file (fun path ->
     let source = Fs_compat.load_file path
       |> fun text -> Runtime_config_text.update_egress_allow_text text ~keeper_name:"routingtest" ~allow:["api.github.com"]
-      |> fun text -> Runtime_config_text.update_egress_allow_text text ~keeper_name:"other" ~allow:["example.com"] in
+      |> Result.get_ok
+      |> fun text -> Runtime_config_text.update_egress_allow_text text ~keeper_name:"other" ~allow:["example.com"]
+      |> Result.get_ok in
     write_file path source;
     (match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
        ~keeper_name:"routingtest" Runtime.commit_keeper_removal with
@@ -1490,7 +1492,7 @@ enabled = false
 let test_first_run_imp_binding_is_explicit () =
   with_runtime_file (fun path ->
     write_file path (Runtime_config_text.update_runtime_assignment_text (read_file path)
-      ~keeper_name:"imp" ~runtime_id:"runpod_mtp.qwen");
+      ~keeper_name:"imp" ~runtime_id:"runpod_mtp.qwen" |> Result.get_ok);
     let select ?(bind_imp = false) () =
       match Runtime.set_first_run_runtime ~runtime_config_path:path
         ~runtime_id:"openai.gpt" ~fallback_runtime_ids:[ "runpod_mtp.qwen" ] ~bind_imp () with

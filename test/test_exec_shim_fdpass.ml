@@ -56,10 +56,69 @@ let test_fd_passes_over_socketpair () =
                  | Unix.WSTOPPED s -> 128 + s)))
 ;;
 
+(* /proc/self/fd lists this process's open descriptors; Linux only, as this
+   suite is. *)
+let open_descriptors () = Array.length (Sys.readdir "/proc/self/fd")
+
+(* One message carries one descriptor. A message that carries more is
+   refused whole, and every descriptor it delivered is closed, so none stays
+   open in the receiver. Python's socket.send_fds attaches [count] copies of
+   its stdout in one SCM_RIGHTS block; 9 is more than the receiver's eight
+   slots, so the kernel delivers eight and sets MSG_CTRUNC. Both counts
+   also fail the length check, so this test does not show the MSG_CTRUNC
+   check is needed. That check alone refuses a message of which the kernel
+   installed one descriptor of several (RLIMIT_NOFILE leaving one free
+   slot); no test here reaches that case. *)
+let test_extra_descriptors_are_refused_and_closed () =
+  List.iter
+    (fun count ->
+       let a, b = Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+       Fun.protect
+         ~finally:(fun () -> Unix.close b)
+         (fun () ->
+            let sender =
+              Fun.protect
+                ~finally:(fun () -> Unix.close a)
+                (fun () ->
+                   Unix.create_process
+                     "python3"
+                     [| "python3"; "-I"; "-B"; "-c";
+                        "import socket, sys\n\
+                         sock = socket.socket(fileno=0)\n\
+                         socket.send_fds(sock, [b'F'], [1] * int(sys.argv[1]))\n";
+                        string_of_int count |]
+                     a
+                     Unix.stdout
+                     Unix.stderr)
+            in
+            check
+              bool
+              (Printf.sprintf "sender of %d descriptors exited 0" count)
+              true
+              (snd (Unix.waitpid [] sender) = Unix.WEXITED 0);
+            let before = open_descriptors () in
+            (match Shim_fdpass.recv_fd b with
+             | fd ->
+               Unix.close fd;
+               failf "a message of %d descriptors was accepted" count
+             | exception Failure _ -> ());
+            check
+              int
+              (Printf.sprintf "no descriptor of the %d stays open" count)
+              before
+              (open_descriptors ())))
+    [ 2; 9 ]
+;;
+
 let () =
   run
     "shim_fdpass"
     [ ( "scm_rights"
-      , [ test_case "fd passes over socketpair" `Quick test_fd_passes_over_socketpair ]
+      , [ test_case "fd passes over socketpair" `Quick test_fd_passes_over_socketpair
+        ; test_case
+            "extra descriptors are refused and closed"
+            `Quick
+            test_extra_descriptors_are_refused_and_closed
+        ]
       ) ]
 ;;

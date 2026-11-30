@@ -32,9 +32,7 @@
     is read once at invocation entry and passed unchanged through dispatch.
     That same snapshot supplies the turn id when available. Callers without
     source context retain [keeper_turn_id] attribution without inventing a
-    source Task. [owned_job_replay] carries only the original job source to
-    the owned-job producer; physical metadata and ordinary call attribution
-    remain those of the current invocation. [prepared_file] selects the owned
+    source Task. [prepared_file] selects the owned
     file capability consumer ([Read], [Edit], or [Write] from
     {!Keeper_prepared_inline_files.operation}) and requires its matching
     canonical Read, Edit, or Write descriptor. Its consumer still checks current
@@ -54,7 +52,6 @@ val make_keeper_tool_handler
   -> ctx_snapshot:Keeper_types.working_context
   -> keeper_turn_id:(unit -> int option)
   -> ?source_context:(unit -> Keeper_tool_call_log_context.turn_context option)
-  -> ?owned_job_replay:Keeper_owned_job_invocation.replay
   -> ?prepared_file:Keeper_prepared_inline_files.operation
   -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
   -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
@@ -93,7 +90,6 @@ val make_keeper_tool_handler_from_meta
   -> ctx_snapshot:Keeper_types.working_context
   -> keeper_turn_id:(unit -> int option)
   -> ?source_context:(unit -> Keeper_tool_call_log_context.turn_context option)
-  -> ?owned_job_replay:Keeper_owned_job_invocation.replay
   -> ?prepared_file:Keeper_prepared_inline_files.operation
   -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
   -> ?clock:float Eio.Time.clock_ty Eio.Resource.t

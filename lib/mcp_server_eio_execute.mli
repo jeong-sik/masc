@@ -82,7 +82,7 @@ val execute_tool_eio :
 
     The executor enforces the existing [tool_allowed_in_profile] membership
     contract itself before tool authorization, dispatch hooks or tool effects. Calling this
-    entry directly (including gRPC) cannot bypass it. A refusal returns
+    entry directly cannot bypass it. A refusal returns
     [Policy_rejection] with [Proven_pre_effect]. This does not grant caller
     identity or replace token/role authorization. Protocol-level admission may
     reject earlier to preserve its JSON-RPC method-not-found envelope.

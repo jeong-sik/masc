@@ -4,10 +4,9 @@
     connection, and every request on that connection carries that connection's
     root, so keying on [lang_id] alone is correct there. This pool is
     server-scoped instead: Keepers ask concurrently from different sandbox
-    roots, so the root is part of the key. #28773 removed a gRPC rpc that kept
-    a server-scoped table keyed on [lang_id] alone while spawning with the
-    first caller's root, which handed later callers a language server rooted in
-    someone else's workspace.
+    roots, so the root is part of the key. A server-scoped table keyed on
+    [lang_id] alone spawns with the first caller's root and hands later callers
+    a language server rooted in someone else's workspace (#28773).
 
     [workspace_root] goes into the key verbatim. Two spellings of one directory
     ([/a/b] and [/a/b/]) are two keys and start two servers; callers pass the

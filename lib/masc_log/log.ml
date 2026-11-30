@@ -57,7 +57,7 @@ let category_of_string_opt s : category option =
     no kind and are classified once at the load boundary. *)
 type diagnostic_kind =
   | External_signal of string  (* "SIGTERM" | "SIGINT" — set by the server signal handler *)
-  | Agent_decode_failure       (* an agent record failed to decode (workspace / gRPC paths) *)
+  | Agent_decode_failure       (* an agent record failed to decode (workspace paths) *)
 
 type category_selector =
   | Category of category

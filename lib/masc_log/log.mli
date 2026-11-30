@@ -45,7 +45,7 @@ val category_selector_of_string_opt : string -> category_selector option
     classified once at the load boundary. *)
 type diagnostic_kind =
   | External_signal of string  (* "SIGTERM" | "SIGINT" — set by the server signal handler *)
-  | Agent_decode_failure       (* an agent record failed to decode (workspace / gRPC paths) *)
+  | Agent_decode_failure       (* an agent record failed to decode (workspace paths) *)
 
 val level_to_string : level -> string
 (** Convert level to string representation. *)

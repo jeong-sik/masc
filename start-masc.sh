@@ -637,13 +637,6 @@ if [ "$PORT_EXPLICIT" != "1" ]; then
     fi
 fi
 
-if [ -z "${MASC_GRPC_PORT:-}" ] && [ "$PORT" != "8935" ]; then
-    export MASC_GRPC_PORT="$((PORT + 1))"
-fi
-if [ -n "$WORKTREE_PORT_HINT" ] && [ "$PORT" != "8935" ]; then
-    WORKTREE_PORT_HINT="$WORKTREE_PORT_HINT (gRPC=$MASC_GRPC_PORT)"
-fi
-
 if [ "$PRINT_PORT_ONLY" = "1" ]; then
     echo "$PORT"
     exit 0
@@ -684,7 +677,6 @@ check_port_in_use() {
 
 if [ "$HTTP_MODE" = "true" ]; then
     check_port_in_use "$PORT" "HTTP"
-    check_port_in_use "${MASC_GRPC_PORT:-8936}" "gRPC"
 fi
 
 # Dashboard SPA build (Vite) — routed through the shared helper script.

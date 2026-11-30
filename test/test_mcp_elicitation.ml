@@ -329,12 +329,12 @@ let test_form_capability () =
       (`Assoc
         [ "_meta",
           `Assoc
-            [ Masc.Mcp_transport_protocol.client_capabilities_meta_key,
+            [ Mcp_transport_protocol.client_capabilities_meta_key,
               `Assoc [ "elicitation", modes ]
             ]
         ])
   in
-  let supports params = Masc.Mcp_transport_protocol.request_supports_form_elicitation params in
+  let supports params = Mcp_transport_protocol.request_supports_form_elicitation params in
   check bool_ "form declared" true (supports (declares (`Assoc [ "form", `Assoc [] ])));
   check bool_ "empty shorthand" true (supports (declares (`Assoc [])));
   check bool_ "URL only" false (supports (declares (`Assoc [ "url", `Assoc [] ])));

@@ -740,8 +740,8 @@ type session_info =
 type usage =
   { input_tokens : int
   ; output_tokens : int
-  ; cached_read_tokens : int
-  ; cached_write_tokens : int
+  ; cached_read_tokens : int option
+  ; cached_write_tokens : int option
   ; thought_tokens : int
   ; total_tokens : int
   ; context_used : int option
@@ -751,8 +751,8 @@ type usage =
 let empty_usage =
   { input_tokens = 0
   ; output_tokens = 0
-  ; cached_read_tokens = 0
-  ; cached_write_tokens = 0
+  ; cached_read_tokens = None
+  ; cached_write_tokens = None
   ; thought_tokens = 0
   ; total_tokens = 0
   ; context_used = None
@@ -771,8 +771,9 @@ let normalize_usage driver (u : usage) : normalized_usage =
   let profile = profile_of_driver driver in
   let in_tok = nonneg u.input_tokens in
   let out_tok = nonneg u.output_tokens in
-  let cached_read = nonneg u.cached_read_tokens in
-  let cached_write = nonneg u.cached_write_tokens in
+  (* Spend counts a cache count the client left out as none. *)
+  let cached_read = nonneg (Option.value u.cached_read_tokens ~default:0) in
+  let cached_write = nonneg (Option.value u.cached_write_tokens ~default:0) in
   let thought = nonneg u.thought_tokens in
   let input_tokens =
     match profile.input_accounting with
@@ -2763,15 +2764,20 @@ let parse_prompt_usage result_json =
     let i k = Option.value (json_int_opt k u) ~default:0 |> nonneg in
     let input_tokens = i "inputTokens" in
     let output_tokens = i "outputTokens" in
-    let cached_read_tokens = i "cachedReadTokens" in
-    let cached_write_tokens = i "cachedWriteTokens" in
+    (* The cache counts are optional in the ACP usage object; one the result
+       leaves out stays unreported. *)
+    let cached_read_tokens = Option.map nonneg (json_int_opt "cachedReadTokens" u) in
+    let cached_write_tokens = Option.map nonneg (json_int_opt "cachedWriteTokens" u) in
     let thought_tokens = i "thoughtTokens" in
     let total_tokens =
       match json_int_opt "totalTokens" u with
       | Some n -> nonneg n
       | None ->
         sat_add
-          (sat_add (sat_add input_tokens output_tokens) (sat_add cached_read_tokens cached_write_tokens))
+          (sat_add (sat_add input_tokens output_tokens)
+             (sat_add
+                (Option.value cached_read_tokens ~default:0)
+                (Option.value cached_write_tokens ~default:0)))
           thought_tokens
     in
     { input_tokens
@@ -2801,8 +2807,8 @@ let parse_grok_prompt_usage result_json =
     in
     { input_tokens
     ; output_tokens
-    ; cached_read_tokens = i "cachedReadTokens"
-    ; cached_write_tokens = i "cacheCreationTokens"
+    ; cached_read_tokens = Option.map nonneg (json_int_opt "cachedReadTokens" u)
+    ; cached_write_tokens = Option.map nonneg (json_int_opt "cacheCreationTokens" u)
     ; thought_tokens = i "reasoningTokens"
     ; total_tokens
     ; context_used = None
@@ -5435,8 +5441,8 @@ let usage_of_muse_turn (acp_usage : usage) (turn : Runtime_muse_session_log.turn
   let output_tokens = total.Runtime_muse_session_log.output_tokens in
   { input_tokens
   ; output_tokens
-  ; cached_read_tokens = total.Runtime_muse_session_log.cache_read_tokens
-  ; cached_write_tokens = Runtime_muse_session_log.total_cache_write_tokens turn
+  ; cached_read_tokens = Some total.Runtime_muse_session_log.cache_read_tokens
+  ; cached_write_tokens = Some (Runtime_muse_session_log.total_cache_write_tokens turn)
   ; thought_tokens = total.Runtime_muse_session_log.reasoning_tokens
   ; total_tokens = input_tokens + output_tokens
   ; context_used = Option.map muse_held_tokens turn.Runtime_muse_session_log.last_request
@@ -5557,9 +5563,14 @@ let prompt
        streamed_usage :=
          { input_tokens = Option.value prompt_tokens ~default:prev.input_tokens
          ; output_tokens = Option.value completion_tokens ~default:prev.output_tokens
-         ; cached_read_tokens = Option.value cached_tokens ~default:prev.cached_read_tokens
+         ; cached_read_tokens =
+             (match cached_tokens with
+              | Some _ -> cached_tokens
+              | None -> prev.cached_read_tokens)
          ; cached_write_tokens =
-             Option.value cached_write_tokens ~default:prev.cached_write_tokens
+             (match cached_write_tokens with
+              | Some _ -> cached_write_tokens
+              | None -> prev.cached_write_tokens)
          ; thought_tokens = Option.value thought_tokens ~default:prev.thought_tokens
          ; total_tokens = Option.value total_tokens ~default:prev.total_tokens
          ; context_used = !last_context_used

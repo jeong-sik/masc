@@ -1299,44 +1299,52 @@ let test_the_completion_hook_rows_by_attempt () =
     (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core.Agent_core_attempt) ~usage:None)
 ;;
 
+(* The one raw row [emit_client_usage_report] writes for [report]. *)
+let client_report_row (report : Masc.Keeper_client_usage_report.t) =
+  with_temp_base_path @@ fun base_path ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Time_compat.set_clock (Eio.Stdenv.clock env);
+  let masc_root =
+    Masc.Workspace.masc_dir (Masc.Workspace.default_config base_path) in
+  Masc.Keeper_hooks_agent_core.emit_client_usage_report
+    ~trajectory_acc:
+      (Some
+         (Trajectory.create_accumulator
+            ~masc_root ~keeper_name:"client-keeper" ~trace_id:"client-trace" ()))
+    ~agent_name:"client-keeper" ~trace_id:"client-trace" ~keeper_turn_id:3
+    ~runtime_attempt:("run-1", "codex.fixture", 0)
+    report;
+  match Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 10 with
+  | [ `Assoc fields ] -> fields
+  | rows -> failf "expected one row, got %d" (List.length rows)
+;;
+
+let client_report count : Masc.Keeper_client_usage_report.t =
+  { official_turn = 2
+  ; response_id = "turn-2"
+  ; model = "gpt-fixture"
+  ; conversation_id = "thread-1"
+  ; position = Masc.Keeper_usage_resolution.Resumed
+  ; usage_scope = Runtime_usage_scope.Turn_total
+  ; count
+  ; vendor_total_tokens = Some 1200
+  }
+;;
+
+let client_counts cache_creation_input_tokens : Masc.Keeper_client_usage_report.counts =
+  { input_tokens = 900; output_tokens = 7; cache_creation_input_tokens
+  ; cache_read_input_tokens = Some 800; cost_usd = Some 0.01 }
+;;
+
 (* An official client's report is the turn's reading of its stream, and its
    row records the report as it was observed, a replaced count included. *)
 let test_a_client_report_row_records_the_report () =
   let row_for (report : Masc.Keeper_client_usage_report.t) =
-    with_temp_base_path @@ fun base_path ->
-    Eio_main.run @@ fun env ->
-    Fs_compat.set_fs (Eio.Stdenv.fs env);
-    Time_compat.set_clock (Eio.Stdenv.clock env);
-    let masc_root =
-      Masc.Workspace.masc_dir (Masc.Workspace.default_config base_path) in
-    Masc.Keeper_hooks_agent_core.emit_client_usage_report
-      ~trajectory_acc:
-        (Some
-           (Trajectory.create_accumulator
-              ~masc_root ~keeper_name:"client-keeper" ~trace_id:"client-trace" ()))
-      ~agent_name:"client-keeper" ~trace_id:"client-trace" ~keeper_turn_id:3
-      ~runtime_attempt:("run-1", "codex.fixture", 0)
-      report;
-    match Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 10 with
-    | [ `Assoc fields ] ->
-      (match List.assoc_opt Masc.Keeper_spend_observation.field fields with
-       | Some observation -> observation
-       | None -> fail "the row has no spend observation field")
-    | rows -> failf "expected one row, got %d" (List.length rows)
+    match List.assoc_opt Masc.Keeper_spend_observation.field (client_report_row report) with
+    | Some observation -> observation
+    | None -> fail "the row has no spend observation field"
   in
-  let report count : Masc.Keeper_client_usage_report.t =
-    { official_turn = 2
-    ; response_id = "turn-2"
-    ; model = "gpt-fixture"
-    ; conversation_id = "thread-1"
-    ; position = Masc.Keeper_usage_resolution.Resumed
-    ; usage_scope = Runtime_usage_scope.Turn_total
-    ; count
-    ; vendor_total_tokens = Some 1200
-    } in
-  let usage : Agent_core.Types.api_usage =
-    { input_tokens = 900; output_tokens = 7; cache_creation_input_tokens = 0
-    ; cache_read_input_tokens = 800; cost_usd = Some 0.01 } in
   List.iter
     (fun (label, report) ->
        check string label
@@ -1344,8 +1352,47 @@ let test_a_client_report_row_records_the_report () =
             (Masc.Keeper_spend_observation.to_json
                (Masc.Keeper_spend_observation.Client_report report)))
          (Yojson.Safe.to_string (row_for report)))
-    [ "a running count", report (Masc.Keeper_client_usage_report.Running_count usage)
-    ; "a replaced count", report Masc.Keeper_client_usage_report.Count_replaced
+    [ ( "a running count"
+      , client_report (Masc.Keeper_client_usage_report.Running_count (client_counts (Some 0))) )
+    ; ( "a running count without a cache write"
+      , client_report (Masc.Keeper_client_usage_report.Running_count (client_counts None)) )
+    ; "a replaced count", client_report Masc.Keeper_client_usage_report.Count_replaced
+    ]
+;;
+
+(* #47538: a client that does not report a cache write (a Codex breakdown
+   without [cacheWriteInputTokens]) reported none, so its raw row records the
+   write as unreported, not as a reported 0. A reported count, 0 included, is
+   recorded as reported. *)
+let test_a_client_report_row_keeps_an_unreported_cache_write_unreported () =
+  List.iter
+    (fun (label, cache_creation_input_tokens, expected) ->
+       let fields =
+         client_report_row
+           (client_report
+              (Masc.Keeper_client_usage_report.Running_count
+                 (client_counts cache_creation_input_tokens)))
+       in
+       check string (label ^ ": cache write")
+         (Yojson.Safe.to_string expected)
+         (Yojson.Safe.to_string
+            (Option.value (List.assoc_opt "cache_creation_tokens" fields) ~default:(`String "absent")));
+       check string (label ^ ": cache read")
+         {|800|}
+         (Yojson.Safe.to_string
+            (Option.value (List.assoc_opt "cache_read_tokens" fields) ~default:(`String "absent")));
+       check string (label ^ ": the stored observation's cache write")
+         (Yojson.Safe.to_string expected)
+         (match List.assoc_opt Masc.Keeper_spend_observation.field fields with
+          | Some observation ->
+            Yojson.Safe.to_string
+              Yojson.Safe.Util.(
+                observation |> member "count" |> member "usage"
+                |> member "cache_creation_input_tokens")
+          | None -> "absent"))
+    [ "not reported", None, `Null
+    ; "a reported 0", Some 0, `Int 0
+    ; "a reported count", Some 150, `Int 150
     ]
 ;;
 
@@ -2308,7 +2355,9 @@ let () =
         ; test_case "the completion hook rows by attempt" `Quick
             test_the_completion_hook_rows_by_attempt
         ; test_case "a client report row records the report" `Quick
-            test_a_client_report_row_records_the_report ] )
+            test_a_client_report_row_records_the_report
+        ; test_case "a client report row keeps an unreported cache write unreported" `Quick
+            test_a_client_report_row_keeps_an_unreported_cache_write_unreported ] )
     ; ( "rejected_tool_calls"
       , [ test_case "autonomous plain success commits before completion" `Quick
             (test_plain_tool_commits_before_hook_returns ~success:true)

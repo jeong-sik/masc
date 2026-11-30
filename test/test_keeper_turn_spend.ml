@@ -26,7 +26,14 @@ let report
   }
 ;;
 
-let counted ~input ~output = Keeper_client_usage_report.Running_count (usage ~input ~output)
+let counted ~input ~output =
+  Keeper_client_usage_report.Running_count
+    { input_tokens = input
+    ; output_tokens = output
+    ; cache_creation_input_tokens = Some 0
+    ; cache_read_input_tokens = Some 0
+    ; cost_usd = None
+    }
 
 let started =
   Keeper_turn_spend.start_attempt

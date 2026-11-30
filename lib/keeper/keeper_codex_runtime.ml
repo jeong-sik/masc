@@ -468,7 +468,10 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
     let count, vendor_total_tokens =
       match frame with
       | Runtime_codex_app_server.Counted { thread_total; last = _ } ->
-        ( Keeper_client_usage_report.Running_count (api_usage_of_token_usage thread_total)
+        ( Keeper_client_usage_report.Running_count
+            (Keeper_client_usage_report.counts_of_usage
+               (api_usage_of_token_usage thread_total)
+               ~reported:(reported_cache_usage_of_token_usage thread_total))
         , thread_total.total_tokens )
       | Runtime_codex_app_server.Context_window_filled { context_window } ->
         Keeper_client_usage_report.Count_replaced, context_window

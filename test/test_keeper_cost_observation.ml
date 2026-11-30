@@ -66,7 +66,8 @@ let unavailable_price_baseline_is_unresolved () =
     {official_turn=1;response_id="next";model="fixture";conversation_id="conversation";
      position=Keeper_usage_resolution.Resumed;usage_scope=Runtime_usage_scope.Conversation_cumulative;
      count=Keeper_client_usage_report.Running_count
-       {Agent_core.Types.zero_api_usage with input_tokens=20;cost_usd=Some 2.};vendor_total_tokens=None} in
+       {input_tokens=20;output_tokens=0;cache_creation_input_tokens=Some 0;
+        cache_read_input_tokens=Some 0;cost_usd=Some 2.};vendor_total_tokens=None} in
   let started = Spend.start_attempt Spend.empty ~routing_run_id:"run" ~runtime_id:"client" ~lane_attempt_index:0 in
   let attempts = Spend.attempts (get (Spend.observe_client_report started report)) in
   let resolved, _ = Spend.resolve ~cursor:(Some cursor) ~observed_at:2. attempts in

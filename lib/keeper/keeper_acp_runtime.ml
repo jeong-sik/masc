@@ -479,6 +479,15 @@ let api_usage_of_acp_usage ~driver (u : Acp.usage) : Agent_core.Types.api_usage 
   }
 ;;
 
+(* The cache counts as the client reported them, read as
+   [api_usage_of_acp_usage] reads them for spend: a count the client left
+   out stays unreported. *)
+let reported_cache_usage_of_acp_usage (u : Acp.usage) : Agent_core.Types.reported_cache_usage =
+  { Agent_core.Types.cache_creation_input_tokens = Option.map (Int.max 0) u.cached_write_tokens
+  ; cache_read_input_tokens = Option.map (Int.max 0) u.cached_read_tokens
+  }
+;;
+
 let usage_is_nonzero (u : Agent_core.Types.api_usage) =
   u.input_tokens > 0
   || u.output_tokens > 0
@@ -1761,13 +1770,14 @@ let make_stream_projection
            { Acp.empty_usage with
              input_tokens = raw_input
            ; output_tokens = raw_output
-           ; cached_read_tokens = Option.value cached_tokens ~default:0
-           ; cached_write_tokens = Option.value cached_write_tokens ~default:0
+           ; cached_read_tokens = cached_tokens
+           ; cached_write_tokens
            ; thought_tokens = Option.value thought_tokens ~default:0
            ; total_tokens = Option.value total_tokens ~default:0
            }
          in
          let usage = api_usage_of_acp_usage ~driver raw in
+         let reported = reported_cache_usage_of_acp_usage raw in
          if usage_is_nonzero usage
          then
            report
@@ -1777,7 +1787,9 @@ let make_stream_projection
              ; conversation_id = session_id
              ; position
              ; usage_scope = Runtime_usage_scope.Turn_total
-             ; count = Keeper_client_usage_report.Running_count usage
+             ; count =
+                 Keeper_client_usage_report.Running_count
+                   (Keeper_client_usage_report.counts_of_usage usage ~reported)
              ; vendor_total_tokens = total_tokens
              }
        | _ -> ())
@@ -4095,6 +4107,9 @@ let run_without_lifecycle
           Int.of_float (Float.max 0.0 ((Time_compat.now () -. started_at) *. 1000.0))
         in
         let usage = api_usage_of_acp_usage ~driver:config.driver prompt_res.usage in
+        (* The cache counts the stream report and the completion hook both
+           carry. *)
+        let reported_cache = reported_cache_usage_of_acp_usage prompt_res.usage in
         let nonzero_usage = usage_is_nonzero usage in
         log_usage_source ~keeper_name ~turn_id prompt_res.usage_source;
         (match on_usage_report with
@@ -4109,7 +4124,9 @@ let run_without_lifecycle
                   then Keeper_usage_resolution.Resumed
                   else Keeper_usage_resolution.Fresh)
              ; usage_scope = Runtime_usage_scope.Turn_total
-             ; count = Keeper_client_usage_report.Running_count usage
+             ; count =
+                 Keeper_client_usage_report.Running_count
+                   (Keeper_client_usage_report.counts_of_usage usage ~reported:reported_cache)
              ; vendor_total_tokens = Some prompt_res.usage.total_tokens
              }
          | Some _ | None -> ());
@@ -4152,15 +4169,7 @@ let run_without_lifecycle
                   request_latency_ms = Some latency_ms
                 ; canonical_model_id = Some effective_model
                 ; reported_cache_usage =
-                    if nonzero_usage
-                    then
-                      Some
-                        { Agent_core.Types.cache_creation_input_tokens =
-                            Some prompt_res.usage.cached_write_tokens
-                        ; cache_read_input_tokens =
-                            Some prompt_res.usage.cached_read_tokens
-                        }
-                    else None
+                    if nonzero_usage then Some reported_cache else None
                 }
           }
         in

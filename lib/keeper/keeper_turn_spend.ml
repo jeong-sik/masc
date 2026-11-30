@@ -57,8 +57,8 @@ let replace attempt (updated : reading) =
 ;;
 
 let observation_of_count = function
-  | Keeper_client_usage_report.Running_count usage ->
-    Some usage
+  | Keeper_client_usage_report.Running_count counts ->
+    Some (Keeper_client_usage_report.spend_usage counts)
   | Keeper_client_usage_report.Count_replaced -> None
 ;;
 

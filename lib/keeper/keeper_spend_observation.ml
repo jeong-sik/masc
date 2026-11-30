@@ -16,11 +16,23 @@ let sample_opt_to_json = function
   | None -> `Null
 ;;
 
+(* The sample's fields, with a cache count the client did not report as
+   null. *)
+let counts_to_json (counts : Keeper_client_usage_report.counts) =
+  `Assoc
+    [ "input_tokens", `Int counts.input_tokens
+    ; "output_tokens", `Int counts.output_tokens
+    ; "cache_creation_input_tokens", Json_util.int_opt_to_json counts.cache_creation_input_tokens
+    ; "cache_read_input_tokens", Json_util.int_opt_to_json counts.cache_read_input_tokens
+    ; "cost_usd", Json_util.float_opt_to_json counts.cost_usd
+    ]
+;;
+
 let count_to_json = function
-  | Keeper_client_usage_report.Running_count usage ->
+  | Keeper_client_usage_report.Running_count counts ->
     `Assoc
       [ "kind", `String "running"
-      ; "usage", Keeper_usage_resolution.sample_to_json usage
+      ; "usage", counts_to_json counts
       ]
   | Keeper_client_usage_report.Count_replaced -> `Assoc [ "kind", `String "replaced" ]
 ;;
@@ -76,14 +88,57 @@ let sample_opt_of_json = function
   | json -> Result.map Option.some (Keeper_usage_resolution.sample_of_json json)
 ;;
 
+let int_opt_of name fields =
+  match member name fields with
+  | Ok `Null -> Ok None
+  | Ok (`Int value) -> Ok (Some value)
+  | Ok _ -> Error (name ^ " must be null or an integer")
+  | Error _ as error -> error
+;;
+
+let counts_field_names =
+  [ "input_tokens"
+  ; "output_tokens"
+  ; "cache_creation_input_tokens"
+  ; "cache_read_input_tokens"
+  ; "cost_usd"
+  ]
+;;
+
+let counts_of_json = function
+  | `Assoc fields
+    when List.length fields = List.length counts_field_names
+         && List.for_all (fun name -> List.mem_assoc name fields) counts_field_names ->
+    let* input_tokens = int_of "input_tokens" fields in
+    let* output_tokens = int_of "output_tokens" fields in
+    let* cache_creation_input_tokens = int_opt_of "cache_creation_input_tokens" fields in
+    let* cache_read_input_tokens = int_opt_of "cache_read_input_tokens" fields in
+    let* cost_usd =
+      match member "cost_usd" fields with
+      | Ok `Null -> Ok None
+      | Ok (`Float value) when Float.is_finite value -> Ok (Some value)
+      | Ok (`Int value) -> Ok (Some (Float.of_int value))
+      | Ok _ -> Error "cost_usd must be null or a finite number"
+      | Error _ as error -> error
+    in
+    Ok
+      { Keeper_client_usage_report.input_tokens
+      ; output_tokens
+      ; cache_creation_input_tokens
+      ; cache_read_input_tokens
+      ; cost_usd
+      }
+  | _ -> Error "usage counts fields are not exact"
+;;
+
 let count_of_json = function
   | `Assoc fields ->
     let* kind = string_of "kind" fields in
     (match kind with
      | "running" ->
        let* usage = member "usage" fields in
-       let* sample = Keeper_usage_resolution.sample_of_json usage in
-       Ok (Keeper_client_usage_report.Running_count sample)
+       let* counts = counts_of_json usage in
+       Ok (Keeper_client_usage_report.Running_count counts)
      | "replaced" -> Ok Keeper_client_usage_report.Count_replaced
      | other -> Error (Printf.sprintf "unknown count kind %S" other))
   | _ -> Error "count must be an object"

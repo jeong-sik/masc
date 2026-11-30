@@ -203,12 +203,18 @@ let emit_client_usage_report
     ?runtime_attempt
     (report : Keeper_client_usage_report.t)
   =
-  (* A replaced count counts nothing. Its row says so and keeps the vendor
-     total that took the count's place. *)
-  let usage =
+  (* A replaced count counts nothing. Its row says so, with no cache count,
+     and keeps the vendor total that took the count's place. A cache count
+     the client did not report stays unreported in the row; spend counts it
+     as none. *)
+  let usage, cache_creation_input_tokens, cache_read_input_tokens =
     match report.count with
-    | Keeper_client_usage_report.Running_count usage -> usage
-    | Keeper_client_usage_report.Count_replaced -> Agent_core.Types.zero_api_usage
+    | Keeper_client_usage_report.Running_count counts ->
+      ( Keeper_client_usage_report.spend_usage counts
+      , counts.cache_creation_input_tokens
+      , counts.cache_read_input_tokens )
+    | Keeper_client_usage_report.Count_replaced ->
+      Agent_core.Types.zero_api_usage, None, None
   in
   match trajectory_acc with
   | None -> ()
@@ -232,8 +238,8 @@ let emit_client_usage_report
       ~output_tokens:usage.output_tokens
       ~cost_usd:(agent_core_reported_cost usage)
       ~usage_missing:(usage_missing_of_usage (Some usage))
-      ~cache_creation_input_tokens:usage.cache_creation_input_tokens
-      ~cache_read_input_tokens:usage.cache_read_input_tokens
+      ?cache_creation_input_tokens
+      ?cache_read_input_tokens
       ~usage_trust:(classify_usage_trust ~usage ())
       ()
 

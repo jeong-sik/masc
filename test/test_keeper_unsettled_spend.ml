@@ -81,7 +81,13 @@ let raw
               (if replaced
                then Keeper_client_usage_report.Count_replaced
                else
-                 Keeper_client_usage_report.Running_count usage)
+                 Keeper_client_usage_report.Running_count
+                   { input_tokens = usage.input_tokens
+                   ; output_tokens = usage.output_tokens
+                   ; cache_creation_input_tokens = Some usage.cache_creation_input_tokens
+                   ; cache_read_input_tokens = Some usage.cache_read_input_tokens
+                   ; cost_usd = usage.cost_usd
+                   })
           ; vendor_total_tokens = None
           } )
   in
@@ -515,7 +521,47 @@ let test_observations_round_trip () =
        ; usage_scope = Runtime_usage_scope.Turn_total
        ; count = Keeper_client_usage_report.Count_replaced
        ; vendor_total_tokens = Some 900
-       })
+       });
+  (* #47538: a cache count the client did not report is written as null and
+     read back as unreported; a reported 0 stays a reported 0. The written
+     value and the decoded one are checked themselves, not only that the
+     codec agrees with itself. *)
+  List.iter
+    (fun (cache_creation_input_tokens, written) ->
+       let observation =
+         Keeper_spend_observation.Client_report
+           { official_turn = 3
+           ; response_id = "turn-3"
+           ; model = "m"
+           ; conversation_id = "thread"
+           ; position = Keeper_usage_resolution.Fresh
+           ; usage_scope = Runtime_usage_scope.Conversation_cumulative
+           ; count =
+               Keeper_client_usage_report.Running_count
+                 { input_tokens = 900
+                 ; output_tokens = 7
+                 ; cache_creation_input_tokens
+                 ; cache_read_input_tokens = Some 800
+                 ; cost_usd = None
+                 }
+           ; vendor_total_tokens = None
+           }
+       in
+       observation_round_trips observation;
+       let json = Keeper_spend_observation.to_json observation in
+       check string "the written cache write" written
+         (Yojson.Safe.to_string
+            Yojson.Safe.Util.(
+              json |> member "count" |> member "usage" |> member "cache_creation_input_tokens"));
+       match Keeper_spend_observation.of_json json with
+       | Ok
+           (Keeper_spend_observation.Client_report
+              { count = Keeper_client_usage_report.Running_count counts; _ }) ->
+         check (option int) "the decoded cache write" cache_creation_input_tokens
+           counts.cache_creation_input_tokens
+       | Ok _ -> fail "decoded as another observation"
+       | Error error -> failf "decode: %s" error)
+    [ None, "null"; Some 0, "0" ]
 ;;
 
 let test_rows_above_the_newest_resolved_row () =

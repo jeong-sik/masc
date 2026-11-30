@@ -782,9 +782,9 @@ let test_refused_turn_reports_its_spend_to_the_keeper () =
     (fun () ->
        let reports = ref [] in
        let on_official_client_usage_report (report : Keeper_client_usage_report.t) =
-         let usage =
+         let counts =
            match report.count with
-           | Keeper_client_usage_report.Running_count usage -> usage
+           | Keeper_client_usage_report.Running_count counts -> counts
            | Keeper_client_usage_report.Count_replaced ->
              Alcotest.fail "a Claude Code count was reported as replaced"
          in
@@ -792,7 +792,8 @@ let test_refused_turn_reports_its_spend_to_the_keeper () =
            ( report.response_id
            , report.model
            , Runtime_usage_scope.to_string report.usage_scope
-           , (usage.input_tokens, usage.output_tokens) )
+           , (counts.input_tokens, counts.output_tokens)
+           , (counts.cache_creation_input_tokens, counts.cache_read_input_tokens) )
            :: !reports
        in
        with_fixture
@@ -811,7 +812,9 @@ let test_refused_turn_reports_its_spend_to_the_keeper () =
              | Error _ -> ()
              | Ok _ -> fail "quota refusal completed the turn");
             match List.rev !reports with
-            | [ ("turn-quota-usage", "claude-fixture", "turn_total", (9000, 30)) ] -> ()
+            (* The result frame carries no cache_creation_input_tokens, so
+               the report leaves the cache write unreported (#47538). *)
+            | [ ("turn-quota-usage", "claude-fixture", "turn_total", (9000, 30), (None, Some 4000)) ] -> ()
             | reports ->
               failf "expected the refused turn's total reported once, got %d reports"
                 (List.length reports)))

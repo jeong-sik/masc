@@ -204,7 +204,8 @@ let test_parse_wire_updates_and_usage () =
   in
   check int "input_tokens" 15716 usage.input_tokens;
   check int "output_tokens" 542 usage.output_tokens;
-  check int "cached_read_tokens" 17945 usage.cached_read_tokens;
+  check (option int) "cached_read_tokens" (Some 17945) usage.cached_read_tokens;
+  check (option int) "a reported zero cache write" (Some 0) usage.cached_write_tokens;
   check int "thought_tokens" 405 usage.thought_tokens;
   check int "total_tokens" 34203 usage.total_tokens
 ;;
@@ -214,8 +215,8 @@ let test_driver_aware_usage_normalization () =
   let vibe_wire : Runtime_acp_client.usage =
     { input_tokens = 26920
     ; output_tokens = 166
-    ; cached_read_tokens = 26112
-    ; cached_write_tokens = 0
+    ; cached_read_tokens = Some 26112
+    ; cached_write_tokens = Some 0
     ; thought_tokens = 0
     ; total_tokens = 27086
     ; context_used = Some 9322
@@ -232,8 +233,8 @@ let test_driver_aware_usage_normalization () =
   let agy_wire : Runtime_acp_client.usage =
     { input_tokens = 12929
     ; output_tokens = 401
-    ; cached_read_tokens = 8558
-    ; cached_write_tokens = 0
+    ; cached_read_tokens = Some 8558
+    ; cached_write_tokens = Some 0
     ; thought_tokens = 273
     ; total_tokens = 21888
     ; context_used = Some 11093
@@ -3195,7 +3196,12 @@ let test_vibe_310_config_options_and_permission_hardening () =
     |> Runtime_acp_client.For_testing.parse_prompt_usage
   in
   check int "negative inputTokens clamped to 0" 0 neg_usage.input_tokens;
-  check int "negative outputTokens clamped to 0" 0 neg_usage.output_tokens
+  check int "negative outputTokens clamped to 0" 0 neg_usage.output_tokens;
+  (* #47538: a cache count the result leaves out stays unreported. *)
+  check (option int) "absent cachedReadTokens stays unreported" None
+    neg_usage.cached_read_tokens;
+  check (option int) "absent cachedWriteTokens stays unreported" None
+    neg_usage.cached_write_tokens
 ;;
 
 let pid_alive pid = Sys.command (Printf.sprintf "kill -0 %d 2>/dev/null" pid) = 0
@@ -5418,15 +5424,25 @@ let test_grok_prompt_usage_reads_the_turn_sum () =
   in
   check int "input is the turn's sum, not the last call" 95918 usage.input_tokens;
   check int "output" 800 usage.output_tokens;
-  check int "cached read" 89472 usage.cached_read_tokens;
-  check int "cache creation" 7 usage.cached_write_tokens;
+  check (option int) "cached read" (Some 89472) usage.cached_read_tokens;
+  check (option int) "cache creation" (Some 7) usage.cached_write_tokens;
   check int "reasoning" 663 usage.thought_tokens;
   check int "total" 96718 usage.total_tokens;
   let none =
     Runtime_acp_client.For_testing.parse_grok_prompt_usage
       (Yojson.Safe.from_string {|{"stopReason": "end_turn"}|})
   in
-  check int "no _meta.usage reads as no counts" 0 none.total_tokens
+  check int "no _meta.usage reads as no counts" 0 none.total_tokens;
+  (* #47538: a cache count [_meta.usage] leaves out stays unreported. *)
+  let no_cache =
+    Yojson.Safe.from_string
+      {|{"stopReason": "end_turn", "_meta": {"usage": {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12}}}|}
+    |> Runtime_acp_client.For_testing.parse_grok_prompt_usage
+  in
+  check int "the counts it sent" 10 no_cache.input_tokens;
+  check (option int) "absent cachedReadTokens stays unreported" None no_cache.cached_read_tokens;
+  check (option int) "absent cacheCreationTokens stays unreported" None
+    no_cache.cached_write_tokens
 ;;
 
 (* End-to-end mock of Grok Build's frames (grok 1.0.92, 2026-11-30): MCP
@@ -6524,7 +6540,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
   let agy_usage_no_ctx : Runtime_acp_client.usage =
     { Runtime_acp_client.empty_usage with
       input_tokens = 12000
-    ; cached_read_tokens = 38000
+    ; cached_read_tokens = Some 38000
     ; output_tokens = 400
     }
   in
@@ -6736,6 +6752,17 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
   check (list (pair int string)) "usage joins the completion hook and identifies the fresh vendor turn"
     [8, "acp:sess-stream:1"]
     (List.map (fun (r : Keeper_client_usage_report.t) -> r.official_turn, r.response_id) !usage_reports_rev);
+  (* #47538: the update sent no cachedWriteTokens, so the report leaves the
+     cache write unreported and keeps the cache read it sent. *)
+  check (list (pair (option int) (option int))) "the report's cache split is the update's"
+    [ None, Some 300 ]
+    (List.map
+       (fun (r : Keeper_client_usage_report.t) ->
+          match r.count with
+          | Keeper_client_usage_report.Running_count counts ->
+            counts.cache_creation_input_tokens, counts.cache_read_input_tokens
+          | Keeper_client_usage_report.Count_replaced -> fail "an ACP count was reported as replaced")
+       !usage_reports_rev);
   (* Thought -> Text -> MCP tool -> Native tool -> Finish *)
   on_acp_event (Runtime_acp_client.Thought_delta "thinking...");
   on_acp_event (Runtime_acp_client.Text_delta { text = "hello "; message_id = None });
@@ -8054,6 +8081,101 @@ for line in sys.stdin:
 |}
 ;;
 
+(* #47538: a prompt result with no usage takes the counts its usage_update
+   frames sent. The first frame sends a cache read and no cache write; the
+   second sends only the occupancy, so the counts carry over. *)
+let streamed_cache_mock_script =
+  {|#!/usr/bin/env python3
+import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {"sessionCapabilities": {"close": {}}}
+        }})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "sess-streamed-cache"}})
+    elif method == "session/prompt":
+        sid = params.get("sessionId")
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "pong"}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "used": 1200, "size": 200000,
+                       "_meta": {"inputTokens": 1000, "outputTokens": 200, "cachedReadTokens": 300}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "used": 1500, "size": 200000}
+        }})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif mid is not None:
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+|}
+;;
+
+let test_streamed_usage_keeps_an_unsent_cache_write_unreported () =
+  let tmp = Filename.temp_dir ~perms:0o700 "acp-streamed-cache-" "" in
+  let mock_script = Filename.concat tmp "mock_streamed_cache.py" in
+  Out_channel.with_open_text mock_script (fun oc -> output_string oc streamed_cache_mock_script);
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
+      let cfg =
+        { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd:tmp) with
+          cli_path = "python3"
+        ; args = [ mock_script ]
+        }
+      in
+      Eio.Switch.run (fun sw ->
+        let client =
+          match
+            Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config:cfg ()
+          with
+          | Ok c -> c
+          | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+        in
+        Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+          let session_id =
+            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            | Ok s -> s.Runtime_acp_client.session_id
+            | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+          in
+          match
+            Runtime_acp_client.prompt
+              client
+              ~session_id
+              ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+              ()
+          with
+          | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+          | Ok result ->
+            let usage = result.Runtime_acp_client.usage in
+            check int "input from the frames" 1000 usage.Runtime_acp_client.input_tokens;
+            check int "output from the frames" 200 usage.Runtime_acp_client.output_tokens;
+            check (option int) "the cache read the first frame sent" (Some 300)
+              usage.Runtime_acp_client.cached_read_tokens;
+            check (option int) "no frame sent a cache write" None
+              usage.Runtime_acp_client.cached_write_tokens))))
+;;
+
 let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-late-usage-" "" in
   let mock_script = Filename.concat tmp "mock_late_usage.py" in
@@ -8119,8 +8241,8 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
     usage.Runtime_acp_client.input_tokens;
   check int "output: two requests and one review" (170 + 244)
     usage.Runtime_acp_client.output_tokens;
-  check int "cache read" 23156 usage.Runtime_acp_client.cached_read_tokens;
-  check int "cache write" 0 usage.Runtime_acp_client.cached_write_tokens;
+  check (option int) "cache read" (Some 23156) usage.Runtime_acp_client.cached_read_tokens;
+  check (option int) "cache write" (Some 0) usage.Runtime_acp_client.cached_write_tokens;
   check int "reasoning" (83 + 112) usage.Runtime_acp_client.thought_tokens;
   check int "total is input plus output" (46670 + 12628 + 170 + 244)
     usage.Runtime_acp_client.total_tokens;
@@ -8531,6 +8653,8 @@ let () =
     ; ( "session_context"
       , [ test_case "a usage_update after the prompt response stays with the session" `Quick
             test_a_usage_update_after_the_prompt_response_stays_with_the_session
+        ; test_case "streamed usage keeps an unsent cache write unreported" `Quick
+            test_streamed_usage_keeps_an_unsent_cache_write_unreported
         ] )
     ; ( "muse_usage_journal"
       , [ test_case "prompt reads its token counts from the host journal" `Quick

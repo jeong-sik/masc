@@ -597,8 +597,10 @@ let usage_to_yojson (u : Runtime_acp_client.usage) : Yojson.Safe.t =
   `Assoc
     [ "input_tokens", `Int u.input_tokens
     ; "output_tokens", `Int u.output_tokens
-    ; "cached_read_tokens", `Int u.cached_read_tokens
-    ; "cached_write_tokens", `Int u.cached_write_tokens
+    ; ( "cached_read_tokens"
+      , match u.cached_read_tokens with Some n -> `Int n | None -> `Null )
+    ; ( "cached_write_tokens"
+      , match u.cached_write_tokens with Some n -> `Int n | None -> `Null )
     ; "thought_tokens", `Int u.thought_tokens
     ; "total_tokens", `Int u.total_tokens
     ; ( "context_used"

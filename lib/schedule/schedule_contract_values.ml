@@ -304,8 +304,9 @@ let owner_kind_strings = List.map owner_kind_to_string owner_kinds
    and each kind names a different next step: pick a later time, read the
    status the row is already in, name yourself, send exactly one due input,
    stay inside the declared range, start a listing again without the
-   cursor, or leave a schedule that belongs to another caller alone. A
-   refusal without a kind here is one whose sentence is the whole answer. *)
+   cursor, leave a schedule that belongs to another caller alone, or send the
+   whole id of the schedule a cut one begins. A refusal without a kind here is
+   one whose sentence is the whole answer. *)
 type refusal_kind =
   | Refusal_due_already_past
   | Refusal_transition_refused
@@ -316,6 +317,7 @@ type refusal_kind =
   | Refusal_argument_out_of_range
   | Refusal_cursor_mismatch
   | Refusal_not_schedule_owner
+  | Refusal_schedule_id_incomplete
 [@@deriving enumerate]
 
 let refusal_kinds = all_of_refusal_kind
@@ -330,6 +332,7 @@ let refusal_kind_to_string = function
   | Refusal_argument_out_of_range -> "argument_out_of_range"
   | Refusal_cursor_mismatch -> "cursor_mismatch"
   | Refusal_not_schedule_owner -> "not_schedule_owner"
+  | Refusal_schedule_id_incomplete -> "schedule_id_incomplete"
 ;;
 
 let refusal_kind_of_string =

@@ -2093,6 +2093,7 @@ let test_contract_vocabularies_own_strings_and_errors () =
        ; "argument_out_of_range"
        ; "cursor_mismatch"
        ; "not_schedule_owner"
+       ; "schedule_id_incomplete"
        ],
        Schedule_contract_values.refusal_kind_strings,
        (fun v -> Result.is_ok (Schedule_contract_values.refusal_kind_of_string v)),

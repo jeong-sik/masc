@@ -4,8 +4,9 @@
  * confirms it.
  *
  * The section reads nothing until it is opened and drops what it read when it
- * is closed. Claims come from Discord senders and are shown as plain text, so
- * a claim cannot make the page load a remote image or link.
+ * is closed. A retraction already sent still reports its outcome. Claims come
+ * from Discord senders and are shown as plain text, so a claim cannot make the
+ * page load a remote image or link.
  */
 
 import { html } from 'htm/preact'
@@ -45,13 +46,19 @@ export function KeeperPersonalMemory(props: {
   `
 }
 
+/** A seen name beside the id; the id alone when no name was seen. */
+function named(name: string | null, id: string): string {
+  return name === null ? id : `${name} (${id})`
+}
+
 function accountLabel(fact: PersonalMemoryFact): string {
-  return `Discord 사용자 ${fact.account.user_id}`
+  return `Discord 사용자 ${named(fact.account_name, fact.account.user_id)}`
 }
 
 function conversationLabel(fact: PersonalMemoryFact): string {
   const { guild_id: guild, channel_id: channel } = fact.conversation
-  return `${guild === null ? '길드 없음' : `길드 ${guild}`} · 채널 ${channel}`
+  const place = guild === null ? '길드 없음' : `길드 ${named(fact.server_name, guild)}`
+  return `${place} · 채널 ${named(fact.channel_name, channel)}`
 }
 
 type RetractFeedback =
@@ -74,8 +81,14 @@ function PersonalMemoryList({ keeperName, onRetracted }: {
   const [target, setTarget] = useState<RetractTarget | null>(null)
   const [reason, setReason] = useState('')
   const [feedback, setFeedback] = useState<RetractFeedback | null>(null)
-  const request = useRef<AbortController | null>(null)
-  useEffect(() => () => request.current?.abort(), [])
+  // A retraction in flight is not aborted when the section closes: the server
+  // may already have committed it, so its outcome is still reported.
+  const sending = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const { data } = read
   const facts = data?.present ? data.facts : []
@@ -126,7 +139,7 @@ function PersonalMemoryList({ keeperName, onRetracted }: {
           class="btn-ghost btn-compact"
           disabled=${revision === null}
           onClick=${() => {
-            if (revision === null || request.current) return
+            if (revision === null || sending.current) return
             setTarget({ fact: r, revision })
             setReason('')
             setFeedback(null)
@@ -141,7 +154,7 @@ function PersonalMemoryList({ keeperName, onRetracted }: {
   const confirmRetraction = async () => {
     const cur = authSession.peek()
     if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
-    if (request.current || !target) return
+    if (sending.current || !target) return
     const trimmed = reason.trim()
     if (!trimmed) {
       setFeedback({ kind: 'error', text: '철회 사유를 입력하세요.' })
@@ -149,28 +162,33 @@ function PersonalMemoryList({ keeperName, onRetracted }: {
     }
     const id = target.fact.memory_id
     const epoch = currentSessionEpoch()
-    const controller = new AbortController()
-    request.current = controller
+    sending.current = true
     setFeedback({ kind: 'pending' })
-    const res = await postKeeperMemoryRetractions(keeperName, [{ memory_id: id, reason: trimmed }], undefined, controller.signal)
-    if (controller.signal.aborted || !isEpochCurrent(epoch)) return
-    request.current = null
+    const res = await postKeeperMemoryRetractions(keeperName, [{ memory_id: id, reason: trimmed }])
+    sending.current = false
+    if (!isEpochCurrent(epoch)) return
+    const fail = (text: string) => {
+      if (mounted.current) setFeedback({ kind: 'error', text })
+      else pushShellToast(text, 'error')
+    }
     if (!res.ok) {
-      setFeedback({ kind: 'error', text: res.error.message })
+      fail(res.error.message)
       return
     }
     const receipt = res.value.find((row) => row.memoryId === id)
     if (!receipt) {
-      setFeedback({ kind: 'error', text: `${id}의 철회 결과를 확인할 수 없습니다.` })
+      fail(`${id}의 철회 결과를 확인할 수 없습니다.`)
       return
     }
-    setFeedback(null)
-    setTarget(null)
     pushShellToast(
       receipt.outcome === 'retracted' ? '개인 기억을 철회했습니다.' : '이미 현재 메모리에 없는 개인 기억입니다.',
       receipt.outcome === 'retracted' ? 'success' : 'info',
     )
-    void read.refresh()
+    if (mounted.current) {
+      setFeedback(null)
+      setTarget(null)
+      void read.refresh()
+    }
     onRetracted()
   }
 

@@ -20,6 +20,10 @@ const PersonalFactSchema = Schema.Struct({
     version: Schema.Literal(1),
     user_id: SnowflakeSchema,
   }),
+  // Names the Discord connector has seen for the ids; null when it has not.
+  account_name: Schema.NullOr(Schema.String),
+  server_name: Schema.NullOr(Schema.String),
+  channel_name: Schema.NullOr(Schema.String),
   conversation: Schema.Struct({
     kind: Schema.Literal('discord'),
     guild_id: Schema.NullOr(SnowflakeSchema),
@@ -58,6 +62,7 @@ export function fetchKeeperPersonalMemoryApi(
 ): Promise<Result<KeeperPersonalMemory, ApiError>> {
   return apiGet<KeeperPersonalMemory>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/memory/personal`,
-    { signal, decode: (raw) => decodeKeeperPersonalMemory(raw, keeper) },
+    // Private rows: no ETag cache keeps the body after the section closes.
+    { signal, cache: 'no-store', decode: (raw) => decodeKeeperPersonalMemory(raw, keeper) },
   )
 }

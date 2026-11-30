@@ -13,6 +13,9 @@ const MEMORY_ID = `sha256-personal:${'a'.repeat(64)}`
 const row = {
   memory_id: MEMORY_ID,
   account: { kind: 'discord_user', version: 1, user_id: '900000000000000001' },
+  account_name: 'person one',
+  server_name: null,
+  channel_name: null,
   conversation: { kind: 'discord', guild_id: '900000000000000003', channel_id: '900000000000000002' },
   claim: 'reply to this account in Korean',
   first_seen: 1_700_000_000.5,
@@ -95,6 +98,7 @@ describe('personal memory section', () => {
     disclosure.open = true
     fireEvent(disclosure, new Event('toggle'))
     await view.findByText(row.claim)
+    expect(view.getByText('Discord 사용자 person one (900000000000000001)')).toBeTruthy()
 
     fireEvent.click(view.getByRole('button', { name: '철회' }))
     fireEvent.click(view.getByRole('button', { name: '철회 확정' }))
@@ -108,5 +112,48 @@ describe('personal memory section', () => {
     expect(shellToasts.value.some((t) => t.message === '개인 기억을 철회했습니다.')).toBe(true)
     await view.findByText('개인 fact 없음')
     expect(view.queryByText(row.claim)).toBeNull()
+  })
+
+  it('reads without an ETag cache and reports a retraction sent before closing', async () => {
+    const json = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const caches: (RequestCache | undefined)[] = []
+    let answer: (response: Response) => void = () => {}
+    const sent: { plan_id: string }[] = []
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/memory/personal')) {
+        caches.push(init?.cache)
+        return Promise.resolve(json(inventory([row])))
+      }
+      if (url.endsWith('/memory/retractions')) {
+        sent.push(JSON.parse(String(init?.body)))
+        return new Promise<Response>((resolve) => { answer = resolve })
+      }
+      return Promise.reject(new Error(`unexpected request: ${url}`))
+    }))
+    const onRetracted = vi.fn()
+    const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} onRetracted=${onRetracted} />`)
+    const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
+    disclosure.open = true
+    fireEvent(disclosure, new Event('toggle'))
+    await view.findByText(row.claim)
+    expect(caches).toEqual(['no-store'])
+
+    fireEvent.click(view.getByRole('button', { name: '철회' }))
+    fireEvent.input(view.getByLabelText('개인 기억 철회 사유'), { target: { value: 'asked to forget' } })
+    fireEvent.click(view.getByRole('button', { name: '철회 확정' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+
+    disclosure.open = false
+    fireEvent(disclosure, new Event('toggle'))
+    await waitFor(() => expect(view.queryByText(row.claim)).toBeNull())
+    answer(json({
+      ok: true, keeper: KEEPER, plan_id: sent[0]?.plan_id,
+      retractions: [{ memory_id: MEMORY_ID, outcome: 'retracted' }],
+    }))
+
+    await waitFor(() => expect(onRetracted).toHaveBeenCalledTimes(1))
+    expect(shellToasts.value.some((t) => t.message === '개인 기억을 철회했습니다.')).toBe(true)
   })
 })

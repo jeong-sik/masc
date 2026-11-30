@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the text of a PAT and of a
+(* This module writes and reads the text of a PAT and of a
    Service credential. A caller that holds the text of a live one acts as its
    principal. *)
 

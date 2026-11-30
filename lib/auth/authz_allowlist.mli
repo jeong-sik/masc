@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: an Admin writes the allowlist here. An entry lets its
+(* An Admin writes the allowlist here. An entry lets its
    identity join the installation as a Member at its first sign-in. *)
 
 (** What an Admin does to the allowlist with the writer zone (plan C2d):

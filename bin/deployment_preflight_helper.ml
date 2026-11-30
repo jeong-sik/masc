@@ -1150,7 +1150,7 @@ let exact_slot_degradation_to_string (degradation : Runtime_config_error.exact_s
 let judge_runtime_config ~base_path ~config_root path =
   let judged =
     try
-      (* HIGH-RISK-UNREVIEWED: boot builds the exact-output registry after it
+      (* Boot builds the exact-output registry after it
          publishes its account access, and the registry takes the credentials
          of the runtime table only through that access (plan D4). This helper
          judges what boot would do, so it publishes the access of a host tool

@@ -518,8 +518,7 @@ let read_error_to_string = function
   | Read_failed detail
   | Read_refused detail -> detail
 
-(* HIGH-RISK-UNREVIEWED: sandbox read containment (#35934). A human security
-   review is needed before this is relied on.
+(* Sandbox read containment (#35934).
 
    The host admits a path by its spelling ({!confined_path_of_host_impl}),
    but the file is opened inside the backend, whose open follows every

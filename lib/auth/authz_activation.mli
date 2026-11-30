@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes the first records of a
+(* This module writes the first records of a
    multi-account installation, the bootstrap and the first Admin invitation.
    The token of that invitation is the only way in, and an activation that runs
    where a boot would not open it leaves an installation that refuses to boot. *)

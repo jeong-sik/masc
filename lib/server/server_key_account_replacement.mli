@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: these functions put a new key of a person in place
+(* These functions put a new key of a person in place
    of the one an account of theirs holds. A replacement that answers that a
    key is in place while the key before it is still the one read tells the
    person a key was retired that was not. *)

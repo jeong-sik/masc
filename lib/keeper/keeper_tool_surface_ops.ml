@@ -706,7 +706,7 @@ let operation_id_of_invocation_ref invocation_ref =
   "kmsg-" ^ String.sub digest 0 32
 ;;
 
-(* HIGH-RISK-UNREVIEWED: who submits a masc_keeper_msg or
+(* Who submits a masc_keeper_msg or
    masc_keeper_delegate operation. It decides the sender the recipient's
    transcript and Librarian see, and whether the recipient's turn is Keeper
    work that runs without the tool approval gate (#55029).

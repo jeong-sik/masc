@@ -30,7 +30,7 @@ let readiness_fields ~ready ~phase =
   ]
 ;;
 
-(* HIGH-RISK-UNREVIEWED [H3]: this is the whole answer to a requester the
+(* This is the whole answer to a requester the
    server gives no read. A key added here is said to every requester on every
    listener, one that asks for a credential on its other routes included. It
    never carries the account mode: [Server_accounts.health_version] and

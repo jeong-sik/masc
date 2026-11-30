@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the allowlist records of the authorization
+(* This is what the allowlist records of the authorization
    log add up to. A registration that this module holds open lets its identity
    join the installation as a Member at its first sign-in. *)
 

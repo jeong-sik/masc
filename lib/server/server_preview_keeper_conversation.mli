@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: these routes start and read the record of what a
+(* These routes start and read the record of what a
    person asked their Keeper and what it answered. A wrong answer gives one
    person the conversation of another. Read it against plan S1b-3. *)
 

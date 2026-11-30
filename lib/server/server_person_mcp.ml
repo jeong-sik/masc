@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 module A = Mcp_request_admission
 module H = Server_mcp_transport_http_headers

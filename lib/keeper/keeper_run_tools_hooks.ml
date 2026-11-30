@@ -137,7 +137,7 @@ let project_model_input ~base_path ~gate_replay_evidence messages =
   Keeper_gate_replay.project_model_inputs ~base_path gate_replay_evidence messages
 ;;
 
-(* HIGH-RISK-UNREVIEWED: sandbox path boundary, needs human review.
+(* Sandbox path boundary.
    Returns where the tool fact belongs. A call that names no file is
    [Pathless], a keeper-timeline fact with no document; a call that names one
    gets the resolver's attribution, minted once here.

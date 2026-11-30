@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: reads the requests of the login routes and writes their
+(* Reads the requests of the login routes and writes their
    answers. A callback answer carries the session cookie that lets a browser act
    as a principal. *)
 

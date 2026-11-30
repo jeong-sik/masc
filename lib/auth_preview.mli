@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: [whoami] tells a browser who the server takes it for,
+(* [whoami] tells a browser who the server takes it for,
    the pages start a login, and the home page signs a browser out. *)
 
 (** The pages and the who-am-I answer of the localhost preview of

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: the routes of this module put a person's API key on
+(* The routes of this module put a person's API key on
    the disk of the server, put another in its place and take it off. Read it
    against RFC a-persons-api-key-is-their-own-provider-account 3.3, 3.6 and
    3.7. *)

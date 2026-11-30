@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module decides the account mode a server boots in.
+(* This module decides the account mode a server boots in.
    A wrong answer boots a rolled-back multi-account installation as a single
    user, or boots one with auth turned off. *)
 
@@ -112,7 +112,7 @@ type asked =
   | Asks_single_user
   | Asks_multi_account
 
-(* HIGH-RISK-UNREVIEWED: the one reading of the request. *)
+(* The one reading of the request. *)
 
 (** The request as {!judge} reads it, for a caller that has the request and
     neither the log nor the store. {!Unknown_value} is

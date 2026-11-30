@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: a voice endpoint that names a key variable sends that
+(* A voice endpoint that names a key variable sends that
    key, an account of the host. The variable is read only with the proof that
    the access shares the accounts of the host (plan D4d). *)
 

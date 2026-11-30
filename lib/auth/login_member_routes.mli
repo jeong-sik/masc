@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: an Admin's browser reads through this route who the
+(* An Admin's browser reads through this route who the
    people of the installation are, which identity each is bound to, and who is
    an Admin. *)
 

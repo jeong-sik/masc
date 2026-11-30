@@ -581,7 +581,7 @@ let excerpt text =
   else String_util.utf8_prefix ~max_bytes:excerpt_max_bytes text ^ "..."
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the cloud key is an account of the host, so it is
+(* The cloud key is an account of the host, so it is
    read only with the proof that the access shares the accounts of the host
    (plan D4d). The local backend sends no key. *)
 let cloud_headers (_ : Runtime_account_access.host_account) =

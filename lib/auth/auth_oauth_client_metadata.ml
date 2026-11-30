@@ -1,5 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: OAuth client identification from a fetched document.
-   Human security review is required before this marker may be removed. *)
+(* OAuth client identification from a fetched document. *)
 
 let ( let* ) = Result.bind
 

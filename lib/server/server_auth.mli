@@ -81,7 +81,7 @@ val agent_from_request : Httpun.Request.t -> string option
 
 (** {1 MCP / observer / operator verification}
 
-    HIGH-RISK-UNREVIEWED: each verdict is the admitted request's
+    Each verdict is the admitted request's
     {!Auth.request_principal} or a refusal. The principal tells apart a
     workspace with auth off ([Auth_off]), a request without a token where
     none is required ([Anonymous]) and a resolved bearer ([Bearer]), which a

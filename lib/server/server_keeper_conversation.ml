@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 open Authz_types
 module Conversation_id = Authz_types.Conversation_id

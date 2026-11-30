@@ -225,7 +225,7 @@ type awaited =
   | Reused of Upgrade.single_user_listener
   | Started of { pid : int }
 
-(* HIGH-RISK-UNREVIEWED: setup signs a local operator in and sends its bearer
+(* Setup signs a local operator in and sends its bearer
    only to the server this returns, which the kernel named as lease owner of
    [base_path] and announcer of [port]: the one that held it already, or the
    one setup started. What answers on the port decides none of it; the port
@@ -372,7 +372,7 @@ let prepare_server ~base_path ~port ~owned =
                            (Masc_server_lifecycle.startup_output server)
                 | None -> "")))))
 
-(* HIGH-RISK-UNREVIEWED: before each step that mints or sends the operator
+(* Before each step that mints or sends the operator
    credential, the kernel must still name the server [prepare_server]
    returned. *)
 let confirm_or_fail server =

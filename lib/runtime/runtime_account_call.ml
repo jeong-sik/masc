@@ -2,7 +2,7 @@ type t = { of_account : Authz_types.Provider_account_id.t }
 
 let account call = call.of_account
 
-(* HIGH-RISK-UNREVIEWED: this keeps two official clients off the credential
+(* This keeps two official clients off the credential
    of one home.
 
    The lock of an account, in the table while a call of the account runs or

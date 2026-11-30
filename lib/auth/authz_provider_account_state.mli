@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the provider account records of the
+(* This is what the provider account records of the
    authorization log add up to. The owner this module names for an account is
    the only person whose Runtime may spend it. *)
 

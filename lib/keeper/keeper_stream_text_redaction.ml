@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: decides which streamed model text reaches the chat
+(* Decides which streamed model text reaches the chat
    journal, chat adapters and the turn preview, and when. *)
 
 type channel =

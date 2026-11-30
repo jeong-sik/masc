@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module reads what the boot judgment of the account
+(* This module reads what the boot judgment of the account
    mode decides on. Reading a file that is there as absent boots a rolled-back
    multi-account installation as a single user. *)
 
@@ -79,7 +79,7 @@ let read_config ~base_path =
   requested, settings
 ;;
 
-(* HIGH-RISK-UNREVIEWED: what a command that holds no lease takes for the
+(* What a command that holds no lease takes for the
    account mode. It is the reading of the boot judgment ([B.asked]) and holds
    no rule of its own. *)
 let asked ~base_path =

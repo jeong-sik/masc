@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is who the authorization log says the people of the
+(* This is who the authorization log says the people of the
    installation are, which identity each is bound to, and who is an Admin. A
    principal that this module holds is a person every later decision trusts. *)
 

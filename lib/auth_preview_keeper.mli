@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: these answers make a person's Keeper and give it one
+(* These answers make a person's Keeper and give it one
    of their Runtimes in the authorization log. *)
 
 (** The Keeper routes of the localhost preview (plan D1-5): a person makes a

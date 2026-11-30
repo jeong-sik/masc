@@ -38,7 +38,7 @@ let has_key (destination : Runtime_schema.typesafeai_destination) =
   |> Option.is_some
 ;;
 
-(* HIGH-RISK-UNREVIEWED: a destination is armed when the variable it names
+(* A destination is armed when the variable it names
    holds a non-blank key. The key is an account of the host, so it is read
    only with the proof that the access shares the accounts of the host (plan
    D4c). One that holds no key is left out of the walk; the table keeps

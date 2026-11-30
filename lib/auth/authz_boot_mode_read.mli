@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module reads what the boot judgment of the account
+(* This module reads what the boot judgment of the account
    mode decides on. Reading a file that is there as absent boots a rolled-back
    multi-account installation as a single user. *)
 
@@ -44,7 +44,7 @@ val requested_of_json : Yojson.Safe.t -> Authz_boot_mode.requested
     fields. *)
 val read_config : base_path:string -> Authz_boot_mode.requested * Authz_boot_mode.settings
 
-(* HIGH-RISK-UNREVIEWED: what a command that holds no lease takes for the
+(* What a command that holds no lease takes for the
    account mode. *)
 
 (** What [config.json] under [base_path] asks a boot to run

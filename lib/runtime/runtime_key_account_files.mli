@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: these functions put a person's API key on disk and
+(* These functions put a person's API key on disk and
    take it off. A removal that reports the key gone while it is still there
    tells the person a deletion happened that did not. *)
 

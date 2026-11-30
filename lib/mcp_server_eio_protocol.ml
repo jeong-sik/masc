@@ -86,7 +86,7 @@ let find_required_credential ~base_path ~id token =
   | Ok cred -> Ok (Some token, Some cred)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the dispatcher's gate (RFC
+(* The dispatcher's gate (RFC
    a-request-reads-its-bearer-once-at-the-door, D3). A door already read the
    bearer of an [Admitted] request, so the gate answers from the principal:
 
@@ -408,7 +408,7 @@ let handle_server_discover_eio ?(profile = Full) id =
 
 let public_tool_help_schemas () = Config.visible_tool_schemas ()
 
-(* HIGH-RISK-UNREVIEWED: which Add-on tools this caller may see and call
+(* Which Add-on tools this caller may see and call
    (RFC a-request-reads-its-bearer-once-at-the-door, step 3b). A bearer the
    door resolved brings its credential and role, so the listing reads
    neither again. A token no door read is looked up as before. *)

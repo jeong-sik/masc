@@ -621,7 +621,7 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
      blocking call after #46467 (#46410). *)
   Log.Ring.start_writer ();
   Log.Ring.cleanup_old_files log_dir;
-  (* HIGH-RISK-UNREVIEWED: the account mode is judged here, once per boot.
+  (* The account mode is judged here, once per boot.
      The lease is held, the log sinks are up, and nothing that belongs to one
      kind of server has run. [Authz_boot_mode_read.boot] is to be called
      inside an Eio event loop (its interface), so the judgment runs in a loop
@@ -2048,7 +2048,7 @@ let runtime_probe_subscription_timeout_s = 20.0
 
 let runtime_verification_timeout_s = 120.0
 
-(* HIGH-RISK-UNREVIEWED: a host tool starts a client on an account only as the
+(* A host tool starts a client on an account only as the
    single user of a base path never set up for accounts (plan D2-2, D2-3).
    Every command that verifies a runtime publishes that access here, once,
    before the verification: runtime-verify and the model check of setup
@@ -2475,7 +2475,7 @@ let config_cmd =
     (Cmd.info "config" ~doc:"Write the workspace configuration.")
     [ config_set_cmd ]
 
-(* HIGH-RISK-UNREVIEWED: a probe is a call of the operator. As a host tool it
+(* A probe is a call of the operator. As a host tool it
    publishes its access after its own judgment, and the client starts only on
    an account that access allows (plan D2-5 for Claude Code, D2-6 for Codex). *)
 let runtime_probe_account ~base_path account =
@@ -2617,7 +2617,7 @@ let runtime_token_sample_cmd =
     Arg.(required & opt (some file) None & info [ "scenario" ] ~docv:"JSON"
            ~doc:"JSON with system_prompt and a nonempty prompts array. Makes live model calls.")
   in
-  (* HIGH-RISK-UNREVIEWED: the sample calls the API providers of the runtime
+  (* The sample calls the API providers of the runtime
      table with the credentials their operator declared. As a host tool it
      publishes its access first, so a provider is called only as the single
      user of a base path never set up for accounts (plan D4). *)

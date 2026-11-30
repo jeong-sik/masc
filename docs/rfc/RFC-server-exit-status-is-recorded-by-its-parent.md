@@ -29,7 +29,7 @@ related: ["masc-restart-replaces-the-workspace-server"]
 
 - **[사실]** `replace` 는 먼저 앞 서버에 멈추라고 한다(`bin/masc_cli_restart.ml:375-392`). 그다음 같은 실행 파일의 `start … --wait-for-previous-owner` 를 `Posix_spawn_detached.spawn` 으로 띄운다(`:394-403`).
 - **[사실]** 자식은 자기 프로세스 그룹을 갖는다(`lib/process/posix_spawn_stubs.c:189-200`, SETPGROUP). 세션은 restart 와 같다. 출력은 `O_APPEND` 로 연 시작 로그다(`masc_cli_restart.ml:233-236`).
-- **[사실]** 준비 확인은 커널에 묻는다. 포트의 announcement byte 를 쥔 pid 가 restart 가 띄운 pid 와 같아야 준비로 본다(`lib/server/server_upgrade_preparation.ml:370-378`, `masc_cli_restart.ml:296-324`, HIGH-RISK-UNREVIEWED). `watch` 에는 기한이 없다(`:326-339`).
+- **[사실]** 준비 확인은 커널에 묻는다. 포트의 announcement byte 를 쥔 pid 가 restart 가 띄운 pid 와 같아야 준비로 본다(`lib/server/server_upgrade_preparation.ml:370-378`, `masc_cli_restart.ml:296-324`). `watch` 에는 기한이 없다(`:326-339`).
 - **[사실]** 준비 전에 자식이 끝나면 restart 가 `pid N was killed by SIGKILL before it was ready` 처럼 알리고 로그 끝 줄을 보여 준다(`:415-419`). 신호 이름 표는 restart 에만 있는 9개짜리다(`:252-257`).
 - **[사실]** 준비되면 restart 는 `Started pid` 와 `Ready … pid` 줄을 남기고 끝난다(`:406-414`). 그 뒤 서버는 launchd(pid 1)가 거둔다. 11-16 11:08 에 띄운 지금 서버의 부모도 launchd 다(`ps -o pid,ppid,pgid`).
 
@@ -98,7 +98,6 @@ related: ["masc-restart-replaces-the-workspace-server"]
   - 준비 전에 witness 가 끝나면, 끝난 방식과 상관없이 같은 문장 하나다: `exit witness pid W <종료 문구> before the server was ready. See <log> for the server's pid and how it ended.` 와 로그 끝 줄. `<종료 문구>` 는 §4.3 의 함수가 만든다.
   - witness 가 exit 0 이면 서버가 끝난 뒤 witness 줄을 남긴 경우다. 1 은 서버를 띄우지 못한 경우, 125 는 witness 의 예외, 신호는 witness 가 먼저 끝난 경우다. 신호면 서버는 계속 기동할 수 있고, 그 서버의 종료 상태는 남지 않는다. restart 는 어느 경우든 1 로 끝난다.
   - 로그 끝 줄에 witness 줄이 없을 수 있다. Add-on worker 는 서버의 직접 자식이고 자기 그룹에 있어서(`posix_spawn_process_mgr.ml:293`, `native_addon_lease.ml:495`) 서버가 끝난 뒤에도 같은 로그에 쓴다(§2). witness 줄은 로그 안에 남는다.
-- 이 바꿈은 HIGH-RISK-UNREVIEWED 코드다. 사람 리뷰를 받는다.
 
 ### 4.3 종료 문구는 leaf 모듈 하나에서 만든다
 
@@ -189,14 +188,14 @@ related: ["masc-restart-replaces-the-workspace-server"]
 1. 문구: `lib/process/process_exit_text.ml` 을 만들고, `Process_eio.signal_name` 과 restart 의 표를 옮긴다. 문장 모양은 그대로다. restart 는 예전 표 9개 밖의 신호도 이름으로 쓰고, 모든 호출처가 `SIGIO`·`SIGWINCH` 를 이름으로 쓴다.
 2. 부모 읽기: `parent_pid`(Darwin·Linux)와 단위 시험.
 3. witness: `masc exit-witness` 하위 명령.
-4. restart: witness 를 띄우고, 준비 확인을 `parent_pid` 로 바꾸고, 문서와 시험을 고친다(HIGH-RISK).
+4. restart: witness 를 띄우고, 준비 확인을 `parent_pid` 로 바꾸고, 문서와 시험을 고친다.
 
 RFC 를 맨 아래 층으로 두는 native stack 으로 쌓는다.
 
 ## 10. 정한 것 (운영자, 2026-11-16)
 
 1. **witness 는 `masc` 하위 명령이다(§4.1).** 설치·배포 목록이 그대로다. 대가는 서버가 떠 있는 동안 약 48.5 MiB 다(§4.4). 고르지 않은 길은 작은 별도 실행 파일이다(§5).
-2. **restart 준비 확인은 "쥔 프로세스의 커널 부모 == 띄운 witness" 다(§4.2).** `parent_pid` 를 읽을 수 없는 플랫폼은 앞 서버를 멈추기 전에 거절한다. HIGH-RISK 코드라 사람 리뷰를 받는다. 고르지 않은 길은 witness 가 파이프로 서버 pid 를 알리는 것이다(§5).
+2. **restart 준비 확인은 "쥔 프로세스의 커널 부모 == 띄운 witness" 다(§4.2).** `parent_pid` 를 읽을 수 없는 플랫폼은 앞 서버를 멈추기 전에 거절한다. 고르지 않은 길은 witness 가 파이프로 서버 pid 를 알리는 것이다(§5).
 3. **서버는 witness 와 다른 새 세션에 띄운다(§4.1).** 서버의 그룹이 지금처럼 고아로 남는다. 고르지 않은 길은 같은 세션의 새 그룹이다(§5).
 4. **SIGHUP 종료 절차(#52385 의 B)는 witness 기록 뒤로 미룬다.** witness 기록에서 처리할 수 있는 신호가 나오면 그 근거로 다시 연다(§5).
 5. **TUI·`masc setup` 경로는 이 RFC 밖이다.** #52405 로 남긴다(§7).

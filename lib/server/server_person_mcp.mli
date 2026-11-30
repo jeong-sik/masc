@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: answers MCP requests for whoever a credential names.
+(* Answers MCP requests for whoever a credential names.
    What a tool does it does as the principal of that credential. *)
 
 (** The MCP endpoint of a person on the account server (plan S1b-1).

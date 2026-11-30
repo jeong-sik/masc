@@ -1378,7 +1378,7 @@ let stream_login ~config ~keeper_name ~scopes ~make_lane ~is_closed ~send_event 
       if not (String.equal text "")
       then send "output" (`Assoc [ "stream", `String stream; "text", `String text ])
     in
-    (* HIGH-RISK-UNREVIEWED: decides which login stages an operator's closed
+    (* Decides which login stages an operator's closed
        response stops, on a path that writes and secures a GitHub credential.
 
        Every stage that reaches the lane's machine only for the operator
@@ -1429,7 +1429,7 @@ let stream_login ~config ~keeper_name ~scopes ~make_lane ~is_closed ~send_event 
         in
         (match status with
          | Unix.WEXITED 0 ->
-           (* HIGH-RISK-UNREVIEWED: a login that exited 0 has written its
+           (* A login that exited 0 has written its
               credential, so securing it is not the operator's to cancel,
               whether by closing the window or by a stream reset that cancels
               the whole response. [Eio.Cancel.protect] keeps every cancel out

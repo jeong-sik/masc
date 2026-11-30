@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module sets up an installation. It writes the
+(* This module sets up an installation. It writes the
    record that says where the external store is, creates the store, and appends
    the first record of the authorization log. A bootstrap that runs on an
    installation that was already set up replaces its history. *)

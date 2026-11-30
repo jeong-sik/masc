@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: decides which Google account an ID token names and
+(* Decides which Google account an ID token names and
    whether the token was issued for this login. A wrong answer logs someone in
    as another person. *)
 

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module puts a person's API key on the disk of the
+(* This module puts a person's API key on the disk of the
    server and reads it back. A file that another user of the machine can read
    gives them the key. A key written over another is a key nobody asked to
    replace. *)

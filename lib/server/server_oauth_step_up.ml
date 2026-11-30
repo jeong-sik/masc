@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: OAuth scope challenge on the MCP request path. *)
+(* OAuth scope challenge on the MCP request path. *)
 
 let tools_call_name body =
   let module Protocol = Mcp_transport_protocol in

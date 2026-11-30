@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the session records of the authorization log
+(* This is what the session records of the authorization log
    add up to. A session that this module holds open, and not expired, lets the
    browser that holds its secret act as its principal. *)
 

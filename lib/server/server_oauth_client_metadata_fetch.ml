@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: outbound fetch of an OAuth client metadata document
+(* Outbound fetch of an OAuth client metadata document
    whose URL arrived in an authorization request. *)
 
 let ( let* ) = Result.bind

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module says whether the authorization log and the
+(* This module says whether the authorization log and the
    external store agree. A wrong answer starts a boot on a log that was rolled
    back, or turns away a boot that was clean. *)
 

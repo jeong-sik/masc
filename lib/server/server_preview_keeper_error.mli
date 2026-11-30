@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: the error answers of the routes of a person's Keeper
+(* The error answers of the routes of a person's Keeper
    turn and conversation. A sentence that names a path of the server tells a
    person how the server is laid out (issue #50018). Read it against issue
    #51747. *)

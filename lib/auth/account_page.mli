@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: the policy of a page decides what a browser may run
+(* The policy of a page decides what a browser may run
    and apply on the origin where a person signs in. *)
 
 (** The frame of a page the account server writes itself: the document around

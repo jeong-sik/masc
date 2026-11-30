@@ -95,7 +95,7 @@ val session_path : string
     releases its controller under one Auth transaction; true explicitly
     reconnects the still-valid invitation without claiming control. *)
 
-(* HIGH-RISK-UNREVIEWED: the page holds a bearer, and the nonce decides which
+(* The page holds a bearer, and the nonce decides which
    inline script a browser runs with it. Only {!Csp_nonce.draw} makes one. *)
 
 val page : nonce:Csp_nonce.t -> string

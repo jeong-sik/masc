@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes the record that makes a person the
+(* This module writes the record that makes a person the
    owner of a Runtime and gives them its Self grant. *)
 
 (** Makes a Runtime on a provider account of its owner, against the writer zone

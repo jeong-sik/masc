@@ -285,7 +285,7 @@ let run_periodic_task_gc config ~days =
   | exn ->
     Log.Server.error "periodic task gc failed: %s" (Printexc.to_string exn)
 
-(* HIGH-RISK-UNREVIEWED: the server deletes auth credentials here (#45358).
+(* The server deletes auth credentials here (#45358).
    Expiry is the credential's own [expires_at], judged by the server on every
    request, so a credential past it already authenticates nothing; retiring it
    is the same garbage collection `masc token prune` does, through the same

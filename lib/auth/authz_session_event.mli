@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    issues or revokes a browser session. A browser that holds the secret of an
    open session acts as its principal. *)
 

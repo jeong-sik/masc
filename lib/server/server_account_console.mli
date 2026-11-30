@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: these routes answer files to anyone who reaches the
+(* These routes answer files to anyone who reaches the
    listener of the account server, before any login. A file that is answered
    here is public, and the policy of the page decides what a browser runs on
    the origin where a person signs in. *)

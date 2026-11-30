@@ -136,7 +136,7 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
       ; git_author_environment = []
     }
   in
-  (* HIGH-RISK-UNREVIEWED: a dashboard probe is a call of the operator (plan
+  (* A dashboard probe is a call of the operator (plan
      D2-6). A refusal starts no app-server and answers as the configuration
      the probe cannot run, with the refusal as its detail, the same answer a
      refused Claude Code probe gives. *)
@@ -226,7 +226,7 @@ let probe_claude ~mgr ~clock ~cwd ~process_cwd ~runtime_id ~model
       ; git_author_environment = []
     }
   in
-  (* HIGH-RISK-UNREVIEWED: a dashboard probe is a call of the operator (plan
+  (* A dashboard probe is a call of the operator (plan
      D2-5). A refusal starts no CLI. The probe's vocabulary has no status for
      it, so it answers as a configuration the probe cannot run, with the
      refusal as its detail. *)

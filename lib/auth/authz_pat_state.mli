@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the PAT records of the authorization log
+(* This is what the PAT records of the authorization log
    add up to. A PAT that this module holds open, and not expired, lets the
    holder of its token act as its Human within its scope. *)
 

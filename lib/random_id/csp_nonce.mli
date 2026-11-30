@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: a nonce is the one part of a content security policy
+(* A nonce is the one part of a content security policy
    that changes with each answer, and a browser runs and applies what carries
    it. [draw] is the only maker of one, so no caller can put another text
    there. *)

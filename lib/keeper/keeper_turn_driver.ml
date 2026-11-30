@@ -305,7 +305,7 @@ let account_request walk_owner ~runtime_id =
       { owner; keeper_id; channel; stored_scope; pat; runtime_id }
   | One_shot_walk -> Runtime_account_access.Operator_call
 
-(* HIGH-RISK-UNREVIEWED: an attempt starts an official CLI, Claude Code (plan
+(* An attempt starts an official CLI, Claude Code (plan
    D2-5), Codex (plan D2-6) or Muse (plan D3), only on an account the access
    authorized for this walk, and Antigravity only where the process shares
    its host account (plan D3b). The refusal is masc's own,
@@ -463,7 +463,7 @@ let authorize_host_account client =
   Runtime_account_access.authorize_host client |> Result.map_error account_refused
 ;;
 
-(* HIGH-RISK-UNREVIEWED: an Agent_core candidate authorizes either the host
+(* An Agent_core candidate authorizes either the host
    operator key (Single_user) or the person's API key account via
    [authorize_api_for]. *)
 let authorize_api_provider walk_owner ~runtime_id sealed =

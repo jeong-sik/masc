@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: native read guard. It never grants a permission: "allow" delegates to
+(* Native read guard. It never grants a permission: "allow" delegates to
    agy's remaining hooks and settings. An unmatched outside read must return
    a tool error instead of reaching the headless Ask that ends a Keeper turn.
    Under Native_none, settings.json omits the broad all-files read deny so

@@ -177,7 +177,7 @@ type successor_error =
   | Prompt_unavailable of string
   | Successor_unavailable of string
 
-(* HIGH-RISK-UNREVIEWED: the next attempt takes the reviewer's lookup grants,
+(* The next attempt takes the reviewer's lookup grants,
    prompt, instructions and answer format from [authority], the authority
    current at that attempt, instead of copying the parent's. Only the question
    travels: subject, workspace, submitted snapshot, reported measurement and

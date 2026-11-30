@@ -346,7 +346,7 @@ let init_schema db ~path =
       create_schema_in_tx db ~path)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: a read opens through Sqlite_file.open_reader with the
+(* A read opens through Sqlite_file.open_reader with the
    journal the writer sets (#36195). *)
 type database_access = Read_existing | Write_existing | Write_or_create
 
@@ -1561,7 +1561,7 @@ let decode_live_blob_references_json path =
        | Ok false ->
          Error "empty canonical turns database with present sqlite companions")
     | _ ->
-      (* HIGH-RISK-UNREVIEWED: opens through Sqlite_file.open_reader (#36195). *)
+      (* Opens through Sqlite_file.open_reader (#36195). *)
       (match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path with
        | Error detail ->
          Error (Printf.sprintf "canonical turns sqlite db_open failed: %s" detail)

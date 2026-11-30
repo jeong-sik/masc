@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: transport-neutral OAuth wire protocol service. *)
+(* Transport-neutral OAuth wire protocol service. *)
 
 open Result.Syntax
 let max_request_body_bytes = 16 * 1024

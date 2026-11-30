@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the grant records of the authorization
+(* This is what the grant records of the authorization
    log add up to. The effects this module keeps for a grant are the only ones a
    delegated call on that Runtime may spend. *)
 

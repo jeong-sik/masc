@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is the identity key of a person (design 5.2.1).
+(* This is the identity key of a person (design 5.2.1).
    Two values that this module calls different are two people, and one value
    is bound to one principal at most. *)
 

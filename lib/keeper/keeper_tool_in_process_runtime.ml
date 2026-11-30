@@ -2482,7 +2482,7 @@ let masc_file_failure message =
 
 let handle_masc_file_with_outcome ~name ~args () =
   let start_time = Tool_timing.start () in
-  (* HIGH-RISK-UNREVIEWED: the Files API is called with DEEPSEEK_API_KEY, an
+  (* The Files API is called with DEEPSEEK_API_KEY, an
      account of the host, which a multi-account process shares with no person
      (plan D4b). The key is read only with the proof that the access allows
      it. *)
@@ -2832,7 +2832,7 @@ let handle_masc_keeper_with_outcome
       ~call_summary:None
       continue
   in
-  (* HIGH-RISK-UNREVIEWED: the one production place a [Turn_caller] is made.
+  (* The one production place a [Turn_caller] is made.
      [meta] is the Keeper whose turn this runtime is running, so a
      masc_keeper_msg or masc_keeper_delegate it sends is that Keeper's work. *)
   !Keeper_dispatch_ref.dispatch

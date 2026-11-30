@@ -35,7 +35,7 @@ let bind ~error db stmt values =
         if Sqlite3.Rc.is_success rc then loop (index+1) rest
         else Error (sqlite_error error db "bind" rc) in
   loop 1 values
-(* HIGH-RISK-UNREVIEWED: a read opens through Sqlite_file.open_reader with the
+(* A read opens through Sqlite_file.open_reader with the
    journal the store's writer sets (#36195). *)
 let with_database ~label ~before_open ~error ~on_cleanup ~close ~journal ~create ~path f =
   Eio_guard.run_in_systhread ~label (fun () ->

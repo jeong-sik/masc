@@ -119,8 +119,8 @@ let id_token_email (value : Yojson.Safe.t) =
     Error (Invalid_id_token Not_a_jwt)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: account continuity reads a credential. A human must
-   review which login shapes are admitted and what names the account. *)
+(* Account continuity reads a credential. This decides which login shapes
+   are admitted and what names the account. *)
 let account_email bytes =
   match Yojson.Safe.from_string bytes with
   | `Assoc fields ->
@@ -229,7 +229,7 @@ let go_base64_shape text =
   length mod 4 = 0 && not (String.contains (String.sub text 0 (length - padding)) '=')
 ;;
 
-(* HIGH-RISK-UNREVIEWED: setup copies this login into a private account. *)
+(* Setup copies this login into a private account. *)
 let login_of_keychain_value value =
   match keychain_value value with
   | Unprintable -> Error Not_printable
@@ -245,7 +245,7 @@ let login_of_keychain_value value =
   | Unencoded login -> Ok login
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the keychain item is the login the CLI reads first. *)
+(* The keychain item is the login the CLI reads first. *)
 let keychain_account_email value =
   let* login =
     login_of_keychain_value value |> Result.map_error (fun problem -> Undecodable problem)

@@ -168,7 +168,7 @@ let validate_candidate db cleanup =
     if id=0L && version=0L then Ok true else corrupt "empty store has foreign identity"
 (* The writer sets this journal and reads open with it. *)
 let sqlite_journal = Sqlite_file.Delete
-(* HIGH-RISK-UNREVIEWED: the journal mode decides how reads open this file (#36195). *)
+(* The journal mode decides how reads open this file (#36195). *)
 let configure db cleanup =
   let* () = exec db "immediate busy refusal" "PRAGMA busy_timeout=0" in
   let* () = Sqlite_file.set_journal db sqlite_journal |> Result.map_error (function

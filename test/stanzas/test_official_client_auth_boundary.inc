@@ -1,4 +1,4 @@
-; HIGH-RISK-UNREVIEWED: auth-boundary canary for official-client hosts (#39314).
+; Auth-boundary canary for official-client hosts (#39314).
 ; The read hook must sit beside the test executable, where
 ; Runtime_antigravity_home.prepare_read_hook looks for it.
 (test

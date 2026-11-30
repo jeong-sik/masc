@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: decides whether a request may run on a Runtime. A
+(* Decides whether a request may run on a Runtime. A
    wrong answer here lets one account use another account's provider
    credential. Read it against design 6.2, one conjunct at a time. *)
 

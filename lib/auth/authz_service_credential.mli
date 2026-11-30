@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module issues Service credentials and decides what
+(* This module issues Service credentials and decides what
    a Service credential token acts as. A token it lets through acts as its
    service. *)
 

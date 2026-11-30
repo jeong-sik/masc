@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module appends to the authorization log while masc
+(* This module appends to the authorization log while masc
    runs. A record that it appends without the intent it needs, or a state that
    it publishes and the log does not hold, lets an event reach the log that the
    high-water mark does not guard against a rollback. *)

@@ -68,7 +68,7 @@ let keeper_transport_alias_stable_name name =
   | _ -> None
 ;;
 
-(* HIGH-RISK-UNREVIEWED: decides which credential owner a name without its own
+(* Decides which credential owner a name without its own
    credential file may sign in as ([credential_agent_name], read by
    [Auth_credential_token.verify_token_owner_alias]).
 

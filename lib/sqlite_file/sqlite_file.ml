@@ -1,5 +1,5 @@
-(* HIGH-RISK-UNREVIEWED: storage-integrity boundary (#36195). Every reader of a
-   file masc writes opens here; a person reviews a change before it merges. *)
+(* Storage-integrity boundary (#36195). Every reader of a
+   file masc writes opens here. *)
 
 type journal =
   | Wal

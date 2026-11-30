@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: turns the code of a GitHub callback into the identity
+(* Turns the code of a GitHub callback into the identity
    of a person. It sends the client secret, and holds an access token for the
    one request that reads the user. *)
 

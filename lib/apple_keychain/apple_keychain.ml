@@ -69,7 +69,7 @@ let kill_and_reap pid =
   (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
   reap pid
 
-(* HIGH-RISK-UNREVIEWED: the only place masc runs security(1) on a login
+(* The only place masc runs security(1) on a login
    item. Fixed argv, no shell, stdin and stderr closed to it; called only
    after [security_access] answered [Readable] for the same path. *)
 let run_security args =

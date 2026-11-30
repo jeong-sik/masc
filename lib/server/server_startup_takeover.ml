@@ -337,7 +337,7 @@ let close_acquisition_fd ~operation ~path ~context fd =
 let private_lease_directory_permissions = 0o700
 let private_lease_directory_prefix = "masc-base-path-leases-v1"
 
-(* HIGH-RISK-UNREVIEWED: makes the directory every process of a BasePath
+(* Makes the directory every process of a BasePath
    trusts for its owner lease.
    Beside [.masc], not in it: a Fresh state that deletes [.masc] state while
    an owner runs must not take that owner's lease with it. *)
@@ -1557,7 +1557,7 @@ let existing_owner_pid ~run_dir ~base_path =
   read_existing_owner ~run_dir ~base_path (fun lease_fd ->
     Owner_process_identity.lease_holder ~lease_fd)
 
-(* HIGH-RISK-UNREVIEWED: a reader takes [false] for "nobody holds this
+(* A reader takes [false] for "nobody holds this
    BasePath", and reads no owner. The path is the one [lease_run_dir] and
    [prepare_base_path_lock] spell: the run directory by its real path, the
    private lease directory of the effective user under it, and the name of
@@ -1684,7 +1684,7 @@ type loopback_unreached =
   | Port_out_of_range of int
   | Out_of_loopback_reach of Ipaddr.t
 
-(* HIGH-RISK-UNREVIEWED: decides which listeners are announced, and so which
+(* Decides which listeners are announced, and so which
    process a command line that dials the loopback origin may send the bearer
    of the workspace to (#51075). The origin dials
    [Masc_network_defaults.masc_http_loopback_peer], 127.0.0.1 (the tests pin
@@ -1725,7 +1725,7 @@ let withdraw_announcement (lease : base_path_lease) ~id =
     | Some (_ : announcement) | None -> ())
 ;;
 
-(* HIGH-RISK-UNREVIEWED: a command line takes the holder of this lock for the
+(* A command line takes the holder of this lock for the
    server of the workspace, and decides from it which process gets the
    bearer of the workspace (#51075). Only the active lease of this process
    announces here, on the file of [server] and at the byte of the port of a

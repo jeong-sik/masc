@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: a model refresh is a call of the operator. This host
+(* A model refresh is a call of the operator. This host
    tool publishes its account access after its judgment of the base path, and
    the app-server starts only on an account that access allows (plan D2-6). *)
 let authorized ~base_path ~account_home =

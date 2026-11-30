@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: a file that this module calls not there is read as
+(* A file that this module calls not there is read as
    absent, and an absent authorization log or external store lets a base path
    that was restored to before its bootstrap boot as a single user. *)
 

@@ -305,7 +305,7 @@ def port_is_occupied():
     return False
 
 
-# HIGH-RISK-UNREVIEWED [H7]: the read that precedes the first bearer. The
+# The read that precedes the first bearer. The
 # server answers a requester without a credential only the public probe, which
 # names no workspace, so what answers on the port cannot say whose it is. The
 # kernel can: `setup-server` reads the lease of the workspace and the port its

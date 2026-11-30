@@ -727,7 +727,7 @@ let ensure_dir_result dir =
 
 (* [f] runs against a store at {!schema_version}. A read of a file with no
    compaction tables is [Ok None], like a missing file.
-   HIGH-RISK-UNREVIEWED: a read opens through Sqlite_file.open_reader with the
+   A read opens through Sqlite_file.open_reader with the
    journal the writer sets (#36195). *)
 let with_db ~create ~keepers_dir ~keeper_id f =
   let path = db_path ~keepers_dir ~keeper_id in
@@ -983,7 +983,7 @@ let decode_live_blob_references_json path =
        | Error reason -> Error reason
        | Ok false -> Error "empty compaction database with present sqlite companions")
     | _ ->
-      (* HIGH-RISK-UNREVIEWED: opens through Sqlite_file.open_reader (#36195). *)
+      (* Opens through Sqlite_file.open_reader (#36195). *)
       (match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path with
        | Error detail ->
          Error (Printf.sprintf "compaction sqlite db_open failed: %s" detail)

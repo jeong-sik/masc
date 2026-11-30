@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is the line format of the authorization log, and
+(* This is the line format of the authorization log, and
    its writer-side check says which author may write which record. A record
    that gets past it is a grant, revocation, or principal that the whole
    system will treat as true. *)

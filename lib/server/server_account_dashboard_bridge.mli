@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: bridges operational dashboard read/admin routes and
+(* Bridges operational dashboard read/admin routes and
    the cookie-authenticated observer SSE stream onto the multi-account server.
    Every route registered here is [Self_authenticated Multi_account_dashboard]
    and judges the request itself via {!Auth_gate.decide} against one trusted

@@ -226,7 +226,7 @@ let init_schema db =
          fts5(entry_type UNINDEXED, target_id UNINDEXED, title, body, facets, tokenize='trigram');"))
 ;;
 
-(* HIGH-RISK-UNREVIEWED: a read opens through Sqlite_file.open_reader with the
+(* A read opens through Sqlite_file.open_reader with the
    journal the writer sets (#36195). *)
 let open_db ~create_if_missing ~base_path f =
   let path = db_path ~base_path in

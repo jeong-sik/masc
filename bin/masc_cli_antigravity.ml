@@ -9,7 +9,7 @@ let report = function
   | Ok json -> print_endline (Yojson.Safe.to_string json); 0
   | Error error -> refused (Setup.error_message error)
 
-(* HIGH-RISK-UNREVIEWED: every command copies a credential of the host into a
+(* Every command copies a credential of the host into a
    private HOME and starts the client on it. This host tool publishes its
    account access after its judgment of the base path, and only a single-user
    workspace shares its host account (plan D3b). *)

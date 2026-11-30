@@ -67,7 +67,7 @@ let stream_cors_headers owner request =
   | Person (_ : person) -> []
   | Operator { actor = (_ : string) } -> Server_auth.admitted_cors_headers request
 
-(* HIGH-RISK-UNREVIEWED: a person signs in from another machine. A browser
+(* A person signs in from another machine. A browser
    the client opened on this one would show their approval page to whoever
    sits here, and an approval made there signs that one's account in to the
    person's home ([Client.environment]). The operator's sign-in keeps what
@@ -563,7 +563,7 @@ let key_account_home_kind_at ~base_path ~integration_id =
    and its key is the file of the generation the records say (RFC
    a-persons-api-key-is-their-own-provider-account 3.5 and 3.9).
 
-   HIGH-RISK-UNREVIEWED: it takes the call of the account, so the records of
+   It takes the call of the account, so the records of
    the account and its key file are read inside that call. The files of an
    account change only inside its call too, so a runtime is never made on a
    key that a removal or a replacement was taking away. *)

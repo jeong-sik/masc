@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module takes a person's API key off the disk of
+(* This module takes a person's API key off the disk of
    the server. A wrong judgment removes the key of another person, or reports
    a key gone that is still there. Read it against RFC
    a-persons-api-key-is-their-own-provider-account 3.6. *)

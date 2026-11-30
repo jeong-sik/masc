@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: runs a Google login from its start to the decision of
+(* Runs a Google login from its start to the decision of
    who it signs in as. It reads the client secret and writes admissions. *)
 
 (** A Google login from its start to the admission (design 5.2, plan C2a-5).

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: an Admin issues and revokes invitations here. Whoever
+(* An Admin issues and revokes invitations here. Whoever
    holds the token of an open invitation joins the installation, as an Admin
    if the invitation says so. *)
 

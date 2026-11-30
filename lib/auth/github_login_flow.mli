@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: runs a GitHub login from its start to the decision of
+(* Runs a GitHub login from its start to the decision of
    who it signs in as. It sends the client secret and writes admissions. *)
 
 (** A GitHub login from its start to the admission (design 5.2.1, plan C2b-3).

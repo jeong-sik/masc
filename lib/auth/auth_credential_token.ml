@@ -807,7 +807,7 @@ let verify_token_owner_alias config ~agent_name ~token =
   | Error e -> Error e
 ;;
 
-(* HIGH-RISK-UNREVIEWED: decides whether a bearer token still authenticates.
+(* Decides whether a bearer token still authenticates.
 
    [cred] was read under the name the caller gave, which can be an id-named
    file or a stored alias. The credential that name stands for is the one in

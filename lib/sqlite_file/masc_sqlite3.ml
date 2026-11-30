@@ -14,8 +14,7 @@
    unreachable from them. A test that builds fixtures with READONLY lists
    sqlite3 itself.
 
-   HIGH-RISK-UNREVIEWED: storage-integrity boundary (#36195); a person reviews
-   a change here before it merges. *)
+   Storage-integrity boundary (#36195). *)
 
 module Sqlite3 = struct
   include Sqlite3

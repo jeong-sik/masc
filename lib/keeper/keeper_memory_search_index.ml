@@ -792,7 +792,7 @@ let query_persistent_db db ~query ~limit =
       collect [])
 ;;
 
-(* HIGH-RISK-UNREVIEWED: opens through Sqlite_file.open_reader with the journal
+(* Opens through Sqlite_file.open_reader with the journal
    the writer sets (#36195). *)
 let open_persistent_db_ro ~keepers_dir ~keeper_id f =
   let path = db_path ~keepers_dir ~keeper_id in

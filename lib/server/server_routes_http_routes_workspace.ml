@@ -132,7 +132,7 @@ let json_response ~status req reqd json =
    off; 4 KiB keeps it. *)
 let read_failure_log_max_bytes = 4096
 
-(* HIGH-RISK-UNREVIEWED: the 500 of a Public_read workspace route whose Git run
+(* The 500 of a Public_read workspace route whose Git run
    or file system read failed. [detail] is Git's argv and standard error or an
    exception's text, and either can name a file of the host. It goes to the
    server log only; the body is the fixed sentence of every 500 the HTTP layer
@@ -1521,7 +1521,7 @@ let handle_git_worktrees_get
                | Worktrees_failed detail ->
                    respond_read_failed ~site:"git_worktrees" ~path request reqd detail)
 
-(* HIGH-RISK-UNREVIEWED: this route returns lines of file content. Every
+(* This route returns lines of file content. Every
    path in the answer has passed [vetted_regular_file], the same guard the
    file catalog applies before it offers a file to [/api/v1/workspace/file];
    the query is a fixed string bounded by [search_query_is_valid]. *)

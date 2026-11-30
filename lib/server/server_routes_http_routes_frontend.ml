@@ -67,7 +67,7 @@ let websocket_upgrade_unavailable_reason () =
   then Some "WebSocket transport not ready"
   else None
 
-(* HIGH-RISK-UNREVIEWED: decides who may open the MCP transport on /ws.
+(* Decides who may open the MCP transport on /ws.
    An upgrade passes the two checks a POST to /mcp passes, in the same order.
    First the Origin: a request that names another site is refused, with or
    without a credential, as the ingress refuses it on /mcp. A browser opens a
@@ -78,7 +78,7 @@ let websocket_upgrade_unavailable_reason () =
 let websocket_upgrade_authorized ~base_path ~request_authority request =
   let ( let* ) = Result.bind in
   let* () = ensure_same_origin_if_browser_request ~request_authority request in
-  (* HIGH-RISK-UNREVIEWED: the /mcp verdict is the answer of this gate. The
+  (* The /mcp verdict is the answer of this gate. The
      gate only admits the upgrade. The socket's [dashboard/hello] carries its
      own credential, which [Server_mcp_transport_ws] verifies, so the
      upgrade's principal is not carried onto the socket. *)
@@ -143,7 +143,7 @@ let websocket_handler ?clock ~upgrade request reqd =
 
 let add_routes ?clock router =
   router
-  (* HIGH-RISK-UNREVIEWED [H5]: [Always_public] hands the handler over bare
+  (* [Always_public] hands the handler over bare
      and reads no credential, so anyone gets an answer on these three paths.
      [health_handler] is the only gate on the body a reader of the server's
      state gets; the two sibling handlers say the same to everyone. *)

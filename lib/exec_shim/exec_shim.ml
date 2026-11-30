@@ -23,7 +23,7 @@ type box_outcome =
    enforces, 0 where the shim cannot box a payload (no Landlock, no seccomp,
    or not Linux). [restrict_self scratch deny_fs deny_net] is applied in the
    child right before exec; see observe_stub.c for what each flag denies.
-   HIGH-RISK-UNREVIEWED: the stub returns [box_outcome]'s constant
+   The stub returns [box_outcome]'s constant
    constructors as the integers 0..3 in the order declared above (enum
    shim_box_outcome in observe_stub.c); reordering either list without the
    other swaps which refusal the parent is told about. *)

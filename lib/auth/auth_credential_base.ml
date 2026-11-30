@@ -369,7 +369,7 @@ let load_auth_config_uncached config : auth_config =
         | Yojson.Json_error msg -> raise_auth_config_error ~file msg))
 ;;
 
-(* HIGH-RISK-UNREVIEWED: authenticated requests use this configuration.
+(* Authenticated requests use this configuration.
    Metadata checks run on system threads through the shared Auth reader,
    allowing other fibers to proceed while the filesystem answers. *)
 (** Load auth config. Only an absent path selects the secure default;
@@ -1836,7 +1836,7 @@ let cached_credential_index ~key ~now ~stamp =
     | Some _ | None -> None)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: decides which bearer tokens are accepted. A rebuild
+(* Decides which bearer tokens are accepted. A rebuild
    indexes the credentials it read and lists the files it could not. A bearer
    found in the index was read by this rebuild, so it is current. A bearer not
    found while any file was unreadable is not a mismatch: callers answer a read

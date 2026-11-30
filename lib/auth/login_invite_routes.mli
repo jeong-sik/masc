@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: an Admin's browser issues and revokes invitations
+(* An Admin's browser issues and revokes invitations
    through these routes. The answer to an issue holds the token of the
    invitation, and whoever holds it joins the installation. *)
 

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 module Bs = Authz_browser_session
 module Q = Authz_browser_request
@@ -542,7 +542,7 @@ let acting t request =
   Result.map (fun ((_ : Authz_zone.trusted), cookie, signed_in) -> cookie, signed_in) (acting_in t request)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: a route answers what it reads in this state to the
+(* A route answers what it reads in this state to the
    person of the session, with no commit to judge it again. The state is the
    one trusted snapshot that judged the session, so no second read of the zone
    can answer from a state that a restart would not confirm. *)
@@ -555,7 +555,7 @@ let acting_reading t request =
 
 let not_an_admin = "only an Admin reads this"
 
-(* HIGH-RISK-UNREVIEWED: the role is read in the snapshot that judged the
+(* The role is read in the snapshot that judged the
    session, as the gate reads it in the snapshot that authenticated a
    credential. A wrong role here shows an installation to someone who is not
    an Admin. *)

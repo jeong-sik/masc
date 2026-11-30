@@ -35,7 +35,7 @@ type external_effect_authorizer =
     that performs an external effect invokes this callback with its exact
     operation and complete input; read-only handlers do not invoke it. *)
 
-(* HIGH-RISK-UNREVIEWED: the Keeper whose own running turn makes a Keeper
+(* The Keeper whose own running turn makes a Keeper
    tool call. A request that turn submits through masc_keeper_msg or
    masc_keeper_delegate is Keeper work, and the recipient's turn runs without
    the tool approval gate, as an autonomous cycle does (#55029).

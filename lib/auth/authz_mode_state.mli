@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is the mode that the mode events of the
+(* This is the mode that the mode events of the
    authorization log add up to. The boot decides from it whether the
    installation runs with accounts. *)
 

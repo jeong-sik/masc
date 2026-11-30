@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes the records that make a person the
+(* This module writes the records that make a person the
    owner of a Keeper and give the Keeper a Runtime. *)
 
 (** Makes a Keeper for its owner and gives it a Runtime, against the writer

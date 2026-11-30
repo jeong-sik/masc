@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 module Ps = Authz_principal_state
 module Layout = Runtime_account_home_layout
@@ -345,7 +345,7 @@ let own_home ~runtime_root provider_account_id claim =
        else Error (Not_the_account_home provider_account_id))
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the environment of the process is the operator's.
+(* The environment of the process is the operator's.
    The configuration of a Codex home names variables its client takes from
    it ([Runtime_official_account.names_asked_by_the_home]), and the home of a
    person is written by the client that person drives. So the judgment
@@ -357,7 +357,7 @@ let asks_for_nothing provider_account_id claim =
   | (_ : string) :: (_ : string list) -> Error (Home_asks_for_environment provider_account_id)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the key a child is handed is the one the log gives
+(* The key a child is handed is the one the log gives
    the account, and no other. A key account carries the key of the file of
    the generation its records say, spelled under the runtime root of the
    person the request is for, so no request reaches a file of another
@@ -570,7 +570,7 @@ let off_runtime (records : Authz_state.t) name =
       (Authz_runtime_state.find records.Authz_state.runtimes runtime_id)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: a single user after Off keeps the records of the
+(* A single user after Off keeps the records of the
    accounts read-only and runs nothing of theirs on the authority of the
    operator (design 5.1 row 4, 10.5): no turn of their Keepers, no turn on
    their Runtimes, and no client on the homes of the persons, whichever request
@@ -614,7 +614,7 @@ let judge request claim =
     multi_account ~zone ~base_path ~now request claim
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the judgment of a turn that reads no account, for a
+(* The judgment of a turn that reads no account, for a
    server to refuse on before it takes the call of the account. It gives
    nothing: a client starts only on what [authorize] gives. *)
 let admit request =
@@ -830,7 +830,7 @@ type host_refusal =
   | Host_unpublished
   | Host_not_shared
 
-(* HIGH-RISK-UNREVIEWED: the one decision on the accounts of the host. Phase 1
+(* The one decision on the accounts of the host. Phase 1
    shares them with nobody in a multi-account process, whoever asks and for
    whichever client (plans D3b and D4). *)
 let host_access () =
@@ -847,7 +847,7 @@ let authorize_host client =
     | Host_not_shared -> Host_account client)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: an API provider of the runtime table sends with the
+(* An API provider of the runtime table sends with the
    credential its operator declared, an account of the host (plan D4). A person
    API key provider sends only with that person's key file on authorized
    [Keeper_turn] or [Own_account] requests, never carrying operator
@@ -1051,7 +1051,7 @@ let native_refusal_to_string = function
       (Runtime_native_tools.to_string posture)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the one decision on the native tools of a model turn.
+(* The one decision on the native tools of a model turn.
    Without them a turn reads through MASC tools only, in either mode. With them
    it reads what the user of the server process can read: in a multi-account
    process the homes of the other persons (plan D3c), and in a single-user one

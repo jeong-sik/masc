@@ -567,7 +567,7 @@ let () =
      server. *)
   Eio_context.set_env env;
   Eio_context.set_clock (Eio.Stdenv.clock env);
-  (* HIGH-RISK-UNREVIEWED: for the same reason the harness publishes the
+  (* For the same reason the harness publishes the
      account access of a host tool after its judgment of the base path, or
      every official-client panelist is refused before its CLI starts (plan
      D2-5). *)

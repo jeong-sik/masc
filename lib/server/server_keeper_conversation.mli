@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this store holds what a person asked their Keeper and
+(* This store holds what a person asked their Keeper and
    what it answered, and it names the vendor session the next turn resumes. A
    wrong path reads the conversation of another person or resumes it. Read it
    against plan S1b-3. *)

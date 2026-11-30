@@ -135,7 +135,7 @@ CAMLprim value ocaml_shim_recv_fd(value vsock)
   } while (got < 0 && errno == EINTR);
   if (got < 0)
     uerror("recvmsg", Nothing);
-  /* HIGH-RISK-UNREVIEWED: the listener fd that decides what an Observe
+  /* The listener fd that decides what an Observe
      payload may do crosses here. One message carries one descriptor; a
      message holding more, or one the kernel truncated, is refused whole
      rather than kept in part. */

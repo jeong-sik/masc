@@ -80,7 +80,7 @@ type call_refusal =
 
 let cannot_read_auth_config detail = "cannot read the auth config: " ^ detail
 
-(* //HIGH-RISK-UNREVIEWED: admission to every controller-taking DOS call.
+(* //Admission to every controller-taking DOS call.
    A seat that explicitly left through the play-session endpoint stays
    invitation-valid but cannot move the machine until it reconnects: its
    input is a client refusal it can correct. Unreadable departure evidence is

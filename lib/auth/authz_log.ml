@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module opens, replays, and appends to the
+(* This module opens, replays, and appends to the
    authorization log. A line it writes is a grant, revocation, or principal that
    the whole system treats as true, and a line that does not read back stops
    every later start. *)

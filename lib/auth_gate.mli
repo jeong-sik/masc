@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module decides whether a request in multi-account
+(* This module decides whether a request in multi-account
    mode reaches a route, and as whom. A request it allows acts as the principal
    it names, with the permissions of its role. *)
 

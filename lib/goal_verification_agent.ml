@@ -519,7 +519,7 @@ let process_pending_work ?(sw : Eio.Switch.t option = None)
         Ok (saved, execution) in
       let operation () =
         let* saved, execution = attempt () in
-        (* HIGH-RISK-UNREVIEWED: an attempt refused before dispatch because its
+        (* An attempt refused before dispatch because its
            lookup authority or answer format moved is asked again once in this
            same processing. Its run row is published as deferred first, and the
            refused attempt is no longer the active one: a cancellation before

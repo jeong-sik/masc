@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: answers the routes that sign a browser in and out. A
+(* Answers the routes that sign a browser in and out. A
    callback that this module answers with a session cookie lets that browser
    act as a principal. *)
 

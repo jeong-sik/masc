@@ -726,7 +726,7 @@ let validate_redirect_target target =
     | Some reason -> Error ("redirect target rejected: " ^ reason)
     | None -> Ok ())
 
-(* HIGH-RISK-UNREVIEWED: a DNS name is fetchable only at the addresses the
+(* A DNS name is fetchable only at the addresses the
    outbound policy admitted for it, and curl is pinned to exactly those, so a
    second lookup inside curl cannot answer with a different address. *)
 let pinned_resolution url =

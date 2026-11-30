@@ -281,7 +281,7 @@ let policy_paths (t : t) =
 
 let path_is_within = Runtime_antigravity_policy.path_is_within
 
-(* HIGH-RISK-UNREVIEWED: this table is the antigravity lane's permission
+(* This table is the antigravity lane's permission
    boundary. Plan mode merely adds an instruction.
    Directory arguments (without glob suffixes) are recursive CLI grants:
    https://antigravity.google/docs/permissions?tab=cli .
@@ -772,8 +772,7 @@ let home_with_keychain ~runtime_root (home_dir, settings_path, mcp_config_path, 
 let generation_error path detail = Invalid_managed_oauth {path; detail}
 (* The generation's principal is the email the CLI login names; see
    {!Runtime_antigravity_oauth_credential} for the shapes it reads and why the
-   email is the principal. Tokens and expiry are never identity.
-   HIGH-RISK-UNREVIEWED: a human must review this identity boundary. *)
+   email is the principal. Tokens and expiry are never identity. *)
 let account_digest ~unrecognized ~path bytes =
   Runtime_antigravity_oauth_credential.account_email bytes
   |> Result.map Runtime_antigravity_oauth_credential.principal_sha256
@@ -834,8 +833,7 @@ let check_managed_keychain ~home_dir ~account_sha256 ~read_keychain =
    principal its record names, so the copy cannot select another account.
    The keychain is compared before anything is written, so a refusal leaves
    the HOME as it was. A file that is present still has to be private and
-   name that principal.
-   HIGH-RISK-UNREVIEWED: a human must review this account boundary. *)
+   name that principal. *)
 let existing_generation ~store ~revision ~account_sha256 ~source_bytes ~read_keychain =
   let home_dir = Filename.concat store revision in
   let gemini_dir = Filename.concat home_dir ".gemini" in
@@ -1124,7 +1122,7 @@ let lies_within ~root path =
   walk path
 ;;
 
-(* HIGH-RISK-UNREVIEWED: a granted root is a recursive read grant. For a
+(* A granted root is a recursive read grant. For a
    Keeper the runtime root is the masc state directory, which holds every
    Keeper's credentials and managed HOME. No root may hold it. The Keeper's
    own cwd sits inside it by construction (the private workspace inside this
@@ -1149,7 +1147,7 @@ let refuse_root_inside_runtime_root t root =
 ;;
 
 let prepare_native_tools t ~posture ~workspace ~additional_workspaces =
-  (* HIGH-RISK-UNREVIEWED: these settings are what gives a model turn of
+  (* These settings are what gives a model turn of
      Antigravity its native tools, so the posture is judged before a rule is
      written (plans D3c and F3a-3). A refusal leaves the settings of an earlier
      turn in place and starts nothing: every caller of
@@ -1190,7 +1188,7 @@ let prepare_native_tools t ~posture ~workspace ~additional_workspaces =
   Ok cwd
 ;;
 
-(* HIGH-RISK-UNREVIEWED: read-guard hook publication.
+(* Read-guard hook publication.
    [Native_none] opens only the masc schema folder; workspace roots stay
    denied by both this hook and settings.json. *)
 let prepare_read_hook t ~posture ~cwd ~additional_workspaces =

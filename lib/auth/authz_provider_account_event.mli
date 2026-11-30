@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record
+(* This module writes and reads the body of the record
    that names the owner of a provider account. A Runtime is made only on an
    account of its owner, so the owner this body names decides whose
    subscription a Keeper turn spends. *)

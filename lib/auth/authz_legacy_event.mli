@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record
+(* This module writes and reads the body of the record
    that freezes the legacy inventory at the switchover and attributes each
    legacy keeper to a person. A body read as another keeper's claim would hand
    a keeper's turns to the wrong person. *)

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the Runtime records of the authorization
+(* This is what the Runtime records of the authorization
    log add up to. The owner this module names for a Runtime is the person whose
    subscription it spends and whose Self grant it carries. *)
 

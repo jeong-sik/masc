@@ -1369,7 +1369,7 @@ let branch_of_tool_kind = function
     Branch_restricted
 ;;
 
-(* HIGH-RISK-UNREVIEWED: [Tool_unknown] ranks above the other restricted
+(* [Tool_unknown] ranks above the other restricted
    kinds, so a conflict mark survives a merge with an [edit] frame. *)
 let within_branch_rank = function
   | Tool_read -> 0
@@ -1560,7 +1560,7 @@ let merge_tool_call_wire ~(prior : tool_call_wire) ~(incoming : tool_call_wire) 
     string_opt_conflicts prior.name incoming.meta_tool_name
     || string_opt_conflicts prior.meta_tool_name incoming.name
   in
-  (* HIGH-RISK-UNREVIEWED: decides when two frames of one call disagree on
+  (* Decides when two frames of one call disagree on
      which tool runs. A conflict sets [kind] to [Tool_unknown], so the call
      classifies as a native tool that only [Allow_all] admits. *)
   let identity_conflict =
@@ -1864,7 +1864,7 @@ let identifier_text = function
    with kind [search], and for Write with kind [edit] (56 frames, 2026-11-26
    and 27). [Tool_unknown] is also the mark of a conflict
    {!merge_tool_call_wire} found, so it never admits.
-   HIGH-RISK-UNREVIEWED: this decides which kinds may carry an MCP call. *)
+   This decides which kinds may carry an MCP call. *)
 let kind_admits_mcp_identifier ~kind = function
   | Display_title _ -> is_allowed_mcp_kind kind
   | Host_tool_name _ ->
@@ -1960,7 +1960,7 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
         | None, None, Some tool -> Some (Display_title tool)
         | None, None, None -> None
       in
-      (* HIGH-RISK-UNREVIEWED: admits [_meta.server_name]'s server for any
+      (* Admits [_meta.server_name]'s server for any
          driver. No recorded host sends that field. *)
       (match candidate_tool with
        | Some field when kind_admits_mcp_identifier ~kind:wire.kind field ->
@@ -2023,7 +2023,7 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
               | None -> fallback ())
             else fallback ()
           | None ->
-            (* HIGH-RISK-UNREVIEWED: a driver-qualified name becomes an MCP
+            (* A driver-qualified name becomes an MCP
                call here. *)
             (match field with
              | Some field when kind_admits_mcp_identifier ~kind:wire.kind field ->

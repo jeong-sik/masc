@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: what this ends removes the keys of people from the
+(* What this ends removes the keys of people from the
    server. *)
 
 (** What a stopped server left, ended at the start of the next one.

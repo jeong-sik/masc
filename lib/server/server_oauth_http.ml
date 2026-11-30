@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: OAuth HTTP/1 response adapter. *)
+(* OAuth HTTP/1 response adapter. *)
 
 module Http = Http_server_eio
 

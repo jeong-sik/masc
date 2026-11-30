@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module decides the account mode a server boots in.
+(* This module decides the account mode a server boots in.
    A wrong answer boots a rolled-back multi-account installation as a single
    user, or boots one with auth turned off. *)
 
@@ -80,7 +80,7 @@ type asked =
   | Asks_single_user
   | Asks_multi_account
 
-(* HIGH-RISK-UNREVIEWED: the one reading of the request. The boot judgment and
+(* The one reading of the request. The boot judgment and
    every command that holds no lease take the account mode from here, so a
    value the table does not know is a refusal to each of them and never a
    single user. *)

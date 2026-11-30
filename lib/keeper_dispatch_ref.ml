@@ -10,7 +10,7 @@ type external_effect_authorizer =
   continue:(unit -> Tool_result.result option) ->
   Tool_result.result option
 
-(* HIGH-RISK-UNREVIEWED: see the signature in [keeper_dispatch_ref.mli]. The
+(* See the signature in [keeper_dispatch_ref.mli]. The
    type is abstract there, so a caller-supplied string cannot become one. *)
 module Turn_caller = struct
   type t = { keeper_name : string }

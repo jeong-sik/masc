@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes the records that start and end the
+(* This module writes the records that start and end the
    deletion of what a person owns: a conversation with their Keeper, or a
    provider account. A wrong record keeps a deleted target readable, or
    deletes one nobody asked to delete. *)

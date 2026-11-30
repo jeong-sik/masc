@@ -16,7 +16,7 @@ the six-connection HTTP/1.1 limit per origin) only through the TLS port.
 
 | TOML key | Env name | Default | Meaning |
 | --- | --- | --- | --- |
-| `transport.https_port` | `MASC_HTTPS_PORT` | `8938` | HTTPS listener port. `0` turns the listener off. 8937 is the WebSocket listener's default, so it is not a candidate. |
+| `transport.https_port` | `MASC_HTTPS_PORT` | `8938` | HTTPS listener port. `0` turns the listener off. |
 | `transport.tls_cert_file` | `MASC_TLS_CERT_FILE` | none | PEM certificate chain, leaf first. |
 | `transport.tls_key_file` | `MASC_TLS_KEY_FILE` | none | PEM private key of the leaf. |
 
@@ -117,8 +117,7 @@ or `0` on the second.
 
 ## What stays as it was
 
-The standalone WebSocket listener (8937) is cleartext. On
-the TLS port a WebSocket upgrade works over an HTTP/1.1 connection. An ordinary
+On the TLS port a WebSocket upgrade works over an HTTP/1.1 connection. An ordinary
 HTTP/2 `GET /ws` returns discovery JSON, so an HTTPS dashboard can discover its
 `wss://` endpoint before opening the HTTP/1.1 WebSocket connection. An actual
 upgrade without an upgrade-capable transport still answers 426; h2 has no

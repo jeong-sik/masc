@@ -253,7 +253,7 @@ function resetUnfinishedRuntimeAttempt(
     streamContract: keeperStreamContract(
       'sse_event',
       'backend_stream_event',
-      { eventName: 'KEEPER_RUNTIME_ATTEMPT_STARTED' },
+      { eventName: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED' },
     ),
   }))
 }
@@ -614,12 +614,12 @@ function isToolObservation(event: KeeperChatStreamEvent): boolean {
     case 'TOOL_CALL_ARGS':
     case 'TOOL_CALL_END': return true
     case 'CUSTOM':
-      if (event.name === 'KEEPER_TOOL_CALL_ADMITTED' || event.name === 'KEEPER_TOOL_RESULT_READY' || event.name === 'KEEPER_TOOL_TRANSCRIPT_COMMITTED') return true
+      if (event.name === 'masc.KEEPER_TOOL_CALL_ADMITTED' || event.name === 'masc.KEEPER_TOOL_RESULT_READY' || event.name === 'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED') return true
       // An occurrence-scoped quarantine is authoritative evidence about one
       // tool occurrence; admitting it for a converged turn lets the
       // protocol-error handler mark that occurrence's trace and row errored
       // instead of leaving a replayed late start pending forever.
-      return event.name === 'KEEPER_STREAM_PROTOCOL_ERROR'
+      return event.name === 'masc.KEEPER_STREAM_PROTOCOL_ERROR'
         && event.value.quarantined_occurrence !== undefined
     default: return false
   }
@@ -773,7 +773,7 @@ export function applyKeeperOperationTurnEvent(
   if (
     target.kind === 'absent'
     && operation.event.type === 'CUSTOM'
-    && operation.event.name === 'KEEPER_STREAM_PROTOCOL_ERROR'
+    && operation.event.name === 'masc.KEEPER_STREAM_PROTOCOL_ERROR'
   ) {
     return null
   }
@@ -1258,11 +1258,11 @@ export function applyKeeperStreamEvent(
     }
     case 'CUSTOM': {
       const customEventName: string = event.name
-      if (event.name === 'KEEPER_MODEL_CONTENT_ACTIVITY') {
+      if (event.name === 'masc.KEEPER_MODEL_CONTENT_ACTIVITY') {
         admitStreamEvent(keeperName, assistantEntryId, event)
         return null
       }
-      if (event.name === 'KEEPER_TOOL_TRANSCRIPT_COMMITTED') {
+      if (event.name === 'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED') {
         const { executionId, ordinal } = event.value
         const deliveryKey = Object.freeze({ ...event.value.deliveryKey })
         const entries = keeperThreads.value[keeperName] ?? []
@@ -1306,7 +1306,7 @@ export function applyKeeperStreamEvent(
         if (resource) convergeAcknowledgedTool(keeperName, parent, resource, { deliveryKey, executionId, ordinal })
         return null
       }
-      if (event.name === 'KEEPER_TOOL_CALL_ADMITTED') {
+      if (event.name === 'masc.KEEPER_TOOL_CALL_ADMITTED') {
         const value = event.value
         const occurrenceId = streamedToolOccurrenceId(keeperName, assistantEntryId,
           value.toolStreamScope, value.toolCallBlockIndex)
@@ -1348,7 +1348,7 @@ export function applyKeeperStreamEvent(
         }))
         return null
       }
-      if (event.name === 'KEEPER_TOOL_RESULT_READY') {
+      if (event.name === 'masc.KEEPER_TOOL_RESULT_READY') {
         if ((keeperThreads.value[keeperName] ?? []).find(entry => entry.id === assistantEntryId)?.toolObservationAuthority === 'unavailable') {
           updateThreadEntry(keeperName, assistantEntryId, entry => ({ ...entry, error: 'Stored tool ownership is unavailable; authoritative recovery is required' }))
           return null
@@ -1465,7 +1465,7 @@ export function applyKeeperStreamEvent(
           streamContract: keeperStreamContract(
             'sse_event',
             'backend_stream_event',
-            { eventName: 'KEEPER_TOOL_RESULT_READY' },
+            { eventName: 'masc.KEEPER_TOOL_RESULT_READY' },
           ),
         }))
         if (committedBinding) {
@@ -1476,7 +1476,7 @@ export function applyKeeperStreamEvent(
         }
         return null
       }
-      if (event.name === 'KEEPER_CHAT_OPERATION_ACCEPTED') {
+      if (event.name === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED') {
         const operationId = event.value.operation_id.trim()
         if (!operationId) return 'Keeper operation acceptance is missing operation_id.'
         const opState = event.value.state
@@ -1493,7 +1493,7 @@ export function applyKeeperStreamEvent(
           const streamContract = keeperStreamContract(
             'sse_event',
             isTerminalState ? 'backend_terminal_event' : 'backend_stream_event',
-            { eventName: 'KEEPER_CHAT_OPERATION_ACCEPTED', requestId: operationId },
+            { eventName: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', requestId: operationId },
           )
           if (opState === 'Succeeded') {
             if (!isInFlightDelivery(entry.delivery)) return { ...entry, deliveryProvenance }
@@ -1522,10 +1522,10 @@ export function applyKeeperStreamEvent(
         })
         return null
       }
-      if (event.name === 'KEEPER_CONNECTED') {
+      if (event.name === 'masc.KEEPER_CONNECTED') {
         return null
       }
-      if (event.name === 'KEEPER_RUNTIME_ATTEMPT_STARTED') {
+      if (event.name === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED') {
         if (!admitStreamEvent(keeperName, assistantEntryId, event).accepted) return null
         const current = (keeperThreads.value[keeperName] ?? []).find(entry => entry.id === assistantEntryId)
         const value = event.value
@@ -1549,7 +1549,7 @@ export function applyKeeperStreamEvent(
         resetUnfinishedRuntimeAttempt(keeperName, assistantEntryId, observed)
         return null
       }
-      if (event.name === 'KEEPER_PROVIDER_RETRY') {
+      if (event.name === 'masc.KEEPER_PROVIDER_RETRY') {
         const ownsProgress = (entry: KeeperConversationEntry | undefined): boolean => {
           if (!entry) return false
           // A progress-only observation must not regress a response that
@@ -1568,12 +1568,12 @@ export function applyKeeperStreamEvent(
         updateThreadEntry(keeperName, assistantEntryId, entry => {
           if (!ownsProgress(entry) || !ownsThinkingPublication(publicationOwner, entry, currentStoredTokenRevision())) return entry
           return { ...entry, streamState: 'retrying', delivery: 'streaming',
-            streamContract: keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'KEEPER_PROVIDER_RETRY' }) }
+            streamContract: keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'masc.KEEPER_PROVIDER_RETRY' }) }
         })
         persistActiveAssistantDraft(keeperName, assistantEntryId)
         return null
       }
-      if (event.name === 'KEEPER_TOOL_APPROVAL_REQUESTED') {
+      if (event.name === 'masc.KEEPER_TOOL_APPROVAL_REQUESTED') {
         const approvalId = event.value.approval_id
         if (typeof approvalId !== 'string' || approvalId.trim() === '') return 'KEEPER_TOOL_APPROVAL_REQUESTED missing approval_id'
         const toolCallId = nonBlankToolCallId(event.value.tool_call_id)
@@ -1598,7 +1598,7 @@ export function applyKeeperStreamEvent(
         })
         return null
       }
-      if (event.name === 'KEEPER_TOOL_APPROVAL_SETTLED') {
+      if (event.name === 'masc.KEEPER_TOOL_APPROVAL_SETTLED') {
         const approvalId = event.value.approval_id
         if (typeof approvalId !== 'string' || approvalId.trim() === '') return 'KEEPER_TOOL_APPROVAL_SETTLED missing approval_id'
         const toolCallId = nonBlankToolCallId(event.value.tool_call_id)
@@ -1611,7 +1611,7 @@ export function applyKeeperStreamEvent(
         dropKeeperToolApproval(keeperName, toolCallId, approvalId)
         return null
       }
-      if (event.name === 'KEEPER_STREAM_MESSAGE_START') {
+      if (event.name === 'masc.KEEPER_STREAM_MESSAGE_START') {
         const response = admitStreamEvent(keeperName, assistantEntryId, event)
         if (!response.accepted) return null
         flushPendingThinkingDeltas(keeperName, assistantEntryId)
@@ -1634,12 +1634,12 @@ export function applyKeeperStreamEvent(
         if (Object.keys(patch).length > 0) mergeAssistantStreamDetails(keeperName, assistantEntryId, patch)
         if (response.advanced) setAssistantStreamState(
           keeperName, assistantEntryId, 'streaming', 'streaming',
-          keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'KEEPER_STREAM_MESSAGE_START' }),
+          keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'masc.KEEPER_STREAM_MESSAGE_START' }),
         )
         persistActiveAssistantDraft(keeperName, assistantEntryId)
         return null
       }
-      if (event.name === 'KEEPER_STREAM_MESSAGE_DELTA') {
+      if (event.name === 'masc.KEEPER_STREAM_MESSAGE_DELTA') {
         if (!admitStreamEvent(keeperName, assistantEntryId, event).accepted) return null
         flushPendingThinkingDeltas(keeperName, assistantEntryId)
         const value = isRecord(event.value) ? event.value : null
@@ -1650,17 +1650,17 @@ export function applyKeeperStreamEvent(
         if (usage) patch.usage = usage
         if (usage?.costUsd !== undefined) patch.costUsd = usage.costUsd
         if (Object.keys(patch).length > 0) mergeAssistantStreamDetails(keeperName, assistantEntryId, patch)
-        if (stopReason) markFinalizingIfLive('KEEPER_STREAM_MESSAGE_DELTA')
+        if (stopReason) markFinalizingIfLive('masc.KEEPER_STREAM_MESSAGE_DELTA')
         return null
       }
-      if (event.name === 'KEEPER_STREAM_MESSAGE_STOP') {
+      if (event.name === 'masc.KEEPER_STREAM_MESSAGE_STOP') {
         if (!admitStreamEvent(keeperName, assistantEntryId, event).accepted) return null
         flushPendingThinkingDeltas(keeperName, assistantEntryId)
-        markFinalizingIfLive('KEEPER_STREAM_MESSAGE_STOP')
+        markFinalizingIfLive('masc.KEEPER_STREAM_MESSAGE_STOP')
         return null
       }
-      if (event.name === 'KEEPER_STREAM_PING') return null
-      if (event.name === 'KEEPER_CONTENT_BLOCK_START') {
+      if (event.name === 'masc.KEEPER_STREAM_PING') return null
+      if (event.name === 'masc.KEEPER_CONTENT_BLOCK_START') {
         flushPendingThinkingDeltas(keeperName, assistantEntryId)
         const value = isRecord(event.value) ? event.value : null
         const agentCoreBlockIndex = asNumber(value?.index)
@@ -1670,11 +1670,11 @@ export function applyKeeperStreamEvent(
         }
         return null
       }
-      if (event.name === 'KEEPER_CONTENT_BLOCK_STOP') {
+      if (event.name === 'masc.KEEPER_CONTENT_BLOCK_STOP') {
         flushPendingThinkingDeltas(keeperName, assistantEntryId)
         return null
       }
-      if (event.name === 'KEEPER_THINKING_SNAPSHOT') {
+      if (event.name === 'masc.KEEPER_THINKING_SNAPSHOT') {
         const response = admitStreamEvent(keeperName, assistantEntryId, event)
         if (!response.accepted) return null
         // Commit old buffered deltas before replacing their exact block.
@@ -1687,7 +1687,7 @@ export function applyKeeperStreamEvent(
         persistActiveAssistantDraft(keeperName, assistantEntryId)
         return null
       }
-      if (event.name === 'KEEPER_THINKING_DELTA') {
+      if (event.name === 'masc.KEEPER_THINKING_DELTA') {
         const response = admitStreamEvent(keeperName, assistantEntryId, event)
         if (!response.accepted) return null
         const value = isRecord(event.value) ? event.value : null
@@ -1702,12 +1702,12 @@ export function applyKeeperStreamEvent(
             assistantEntryId,
             'thinking',
             'streaming',
-            keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'KEEPER_THINKING_DELTA' }),
+            keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'masc.KEEPER_THINKING_DELTA' }),
           )
         }
         return null
       }
-      if (event.name === 'KEEPER_STREAM_PROTOCOL_ERROR') {
+      if (event.name === 'masc.KEEPER_STREAM_PROTOCOL_ERROR') {
         flushPendingThinkingDeltas(keeperName, assistantEntryId)
         const quarantinedOccurrence = event.value.quarantined_occurrence
         const toolOccurrenceId = quarantinedOccurrence
@@ -1730,14 +1730,14 @@ export function applyKeeperStreamEvent(
         )
         return null
       }
-      if (event.name === 'KEEPER_THINKING_SIGNATURE_DELTA') {
+      if (event.name === 'masc.KEEPER_THINKING_SIGNATURE_DELTA') {
         return null
       }
-      if (event.name === 'KEEPER_MEDIA_DELTA') {
+      if (event.name === 'masc.KEEPER_MEDIA_DELTA') {
         flushPendingThinkingDeltas(keeperName, assistantEntryId)
         return null
       }
-      if (event.name === 'KEEPER_CONTINUATION_CHECKPOINT') {
+      if (event.name === 'masc.KEEPER_CONTINUATION_CHECKPOINT') {
         flushPendingThinkingDeltas(keeperName, assistantEntryId)
         if (!admitStreamEvent(keeperName, assistantEntryId, event).accepted) return null
         clearTextMessageStreamState(keeperName, assistantEntryId)
@@ -1761,12 +1761,12 @@ export function applyKeeperStreamEvent(
           delivery: 'delivered',
           streamState: null,
           streamContract: keeperStreamContract('sse_event', 'backend_terminal_event', {
-            eventName: 'KEEPER_CONTINUATION_CHECKPOINT',
+            eventName: 'masc.KEEPER_CONTINUATION_CHECKPOINT',
           }),
         }))
         return null
       }
-      if (event.name === 'KEEPER_EXTERNAL_EFFECT_COMPLETED') {
+      if (event.name === 'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED') {
         // The reply was already delivered by a terminal surface post, so
         // there is no assistant text — finalize as a terminal control status
         // instead of leaving the entry streaming. The event value names the
@@ -1787,12 +1787,12 @@ export function applyKeeperStreamEvent(
           delivery: 'delivered',
           streamState: null,
           streamContract: keeperStreamContract('sse_event', 'backend_terminal_event', {
-            eventName: 'KEEPER_EXTERNAL_EFFECT_COMPLETED',
+            eventName: 'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED',
           }),
         }))
         return null
       }
-      if (event.name === 'KEEPER_REPLY_DETAILS') {
+      if (event.name === 'masc.KEEPER_REPLY_DETAILS') {
         flushPendingThinkingDeltas(keeperName, assistantEntryId)
         const details = normalizeKeeperConversationDetails(event.value)
         if (

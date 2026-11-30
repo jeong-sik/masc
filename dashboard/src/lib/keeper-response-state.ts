@@ -203,24 +203,24 @@ export function keeperResponseEventOf(event: KeeperChatStreamEvent): KeeperRespo
       return { kind: 'observe', source: 'body', owner: event.textResponse ?? null, scope: event.textStreamScope ?? null }
     case 'CUSTOM':
       switch (event.name) {
-        case 'KEEPER_RUNTIME_ATTEMPT_STARTED':
+        case 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED':
           return { kind: 'attempt' }
-        case 'KEEPER_CONTINUATION_CHECKPOINT':
+        case 'masc.KEEPER_CONTINUATION_CHECKPOINT':
           return { kind: 'checkpoint' }
-        case 'KEEPER_STREAM_MESSAGE_START':
-        case 'KEEPER_STREAM_MESSAGE_DELTA':
+        case 'masc.KEEPER_STREAM_MESSAGE_START':
+        case 'masc.KEEPER_STREAM_MESSAGE_DELTA':
           return {
-            kind: 'observe', source: event.name === 'KEEPER_STREAM_MESSAGE_START' ? 'header' : 'details',
+            kind: 'observe', source: event.name === 'masc.KEEPER_STREAM_MESSAGE_START' ? 'header' : 'details',
             scope: event.value.stream_scope,
             owner: event.value.content_generation === undefined ? null
               : { content_generation: event.value.content_generation, stream_scope: event.value.stream_scope },
           }
-        case 'KEEPER_STREAM_MESSAGE_STOP':
+        case 'masc.KEEPER_STREAM_MESSAGE_STOP':
           return { kind: 'stop', owner: event.value }
-        case 'KEEPER_THINKING_SNAPSHOT':
-        case 'KEEPER_THINKING_DELTA':
+        case 'masc.KEEPER_THINKING_SNAPSHOT':
+        case 'masc.KEEPER_THINKING_DELTA':
           return { kind: 'observe', source: 'body', scope: null, owner: event.value.response ?? null }
-        case 'KEEPER_MODEL_CONTENT_ACTIVITY':
+        case 'masc.KEEPER_MODEL_CONTENT_ACTIVITY':
           return event.value.state === 'observed'
             ? { kind: 'observe', source: 'content', scope: event.value.stream_scope,
                 owner: { content_generation: event.value.generation, stream_scope: event.value.stream_scope } }

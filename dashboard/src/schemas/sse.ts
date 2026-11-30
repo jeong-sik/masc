@@ -643,21 +643,21 @@ function validateKeeperCustomPayload(
   payload: unknown,
 ): SafeParseResult<true> {
   if ([
-    'KEEPER_CONNECTED',
-    'KEEPER_STREAM_PING',
+    'masc.KEEPER_CONNECTED',
+    'masc.KEEPER_STREAM_PING',
   ].includes(name)) {
     return payload === null
       ? ok(true)
       : fail('ag_ui_event.value', `Expected null ${name} payload`)
   }
 
-  if (name === 'KEEPER_STREAM_MESSAGE_STOP' && payload === null) return ok(true)
+  if (name === 'masc.KEEPER_STREAM_MESSAGE_STOP' && payload === null) return ok(true)
 
-  if (name === 'KEEPER_RUNTIME_ATTEMPT_STARTED' && payload === null) {
+  if (name === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED' && payload === null) {
     return ok(true)
   }
 
-  if (name === 'KEEPER_EXTERNAL_EFFECT_COMPLETED') {
+  if (name === 'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED') {
     // The payload carries the delivery target of the completed surface post
     // (#28374).
     const object = exactCustomObject(payload, name, ['target'])
@@ -689,15 +689,15 @@ function validateKeeperCustomPayload(
   // The four answered above are listed with the fields they carry, so the
   // record stays a statement about the wire rather than about this function.
   const allowedFields: Record<KeeperChatCustomEventName, readonly string[]> = {
-    KEEPER_CONNECTED: [],
-    KEEPER_RUNTIME_ATTEMPT_STARTED: ['runtime_id', 'attempt_index'],
-    KEEPER_PROVIDER_RETRY: ['attempt', 'retry'],
-    KEEPER_STREAM_MESSAGE_STOP: ['content_generation', 'stream_scope'],
-    KEEPER_STREAM_PING: [],
-    KEEPER_EXTERNAL_EFFECT_COMPLETED: ['target'],
-    KEEPER_CHAT_OPERATION_ACCEPTED: ['operation_id', 'state', 'queued_count', 'interactive'],
-    KEEPER_CHAT_BATCH_BOUND: ['operation_id', 'execution_id'],
-    KEEPER_TOOL_APPROVAL_REQUESTED: [
+    'masc.KEEPER_CONNECTED': [],
+    'masc.KEEPER_RUNTIME_ATTEMPT_STARTED': ['runtime_id', 'attempt_index'],
+    'masc.KEEPER_PROVIDER_RETRY': ['attempt', 'retry'],
+    'masc.KEEPER_STREAM_MESSAGE_STOP': ['content_generation', 'stream_scope'],
+    'masc.KEEPER_STREAM_PING': [],
+    'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED': ['target'],
+    'masc.KEEPER_CHAT_OPERATION_ACCEPTED': ['operation_id', 'state', 'queued_count', 'interactive'],
+    'masc.KEEPER_CHAT_BATCH_BOUND': ['operation_id', 'execution_id'],
+    'masc.KEEPER_TOOL_APPROVAL_REQUESTED': [
       'approval_id',
       'tool_call_id',
       'tool_call_name',
@@ -705,27 +705,27 @@ function validateKeeperCustomPayload(
       'question',
       'because',
     ],
-    KEEPER_TOOL_APPROVAL_SETTLED: ['approval_id', 'tool_call_id', 'outcome'],
-    KEEPER_STREAM_MESSAGE_START: ['content_generation', 'stream_scope', 'provider_message_id', 'model', 'usage'],
-    KEEPER_STREAM_MESSAGE_DELTA: ['content_generation', 'stream_scope', 'stop_reason', 'usage'],
-    KEEPER_CONTENT_BLOCK_START: ['index', 'content_type', 'tool_call_id', 'tool_call_name'],
-    KEEPER_CONTENT_BLOCK_STOP: ['index'],
-    KEEPER_NATIVE_TOOL_START: [
+    'masc.KEEPER_TOOL_APPROVAL_SETTLED': ['approval_id', 'tool_call_id', 'outcome'],
+    'masc.KEEPER_STREAM_MESSAGE_START': ['content_generation', 'stream_scope', 'provider_message_id', 'model', 'usage'],
+    'masc.KEEPER_STREAM_MESSAGE_DELTA': ['content_generation', 'stream_scope', 'stop_reason', 'usage'],
+    'masc.KEEPER_CONTENT_BLOCK_START': ['index', 'content_type', 'tool_call_id', 'tool_call_name'],
+    'masc.KEEPER_CONTENT_BLOCK_STOP': ['index'],
+    'masc.KEEPER_NATIVE_TOOL_START': [
       'toolStreamScope', 'toolCallBlockIndex', 'providerMessageId', 'toolCallId', 'toolCallName',
     ],
-    KEEPER_NATIVE_TOOL_END: [
+    'masc.KEEPER_NATIVE_TOOL_END': [
       'toolStreamScope', 'toolCallBlockIndex', 'providerMessageId', 'toolCallId', 'toolCallName', 'completion',
     ],
-    KEEPER_NATIVE_TOOL_PROGRESS: [
+    'masc.KEEPER_NATIVE_TOOL_PROGRESS': [
       'toolStreamScope', 'toolCallBlockIndex', 'providerMessageId', 'toolCallId', 'toolCallName', 'progress',
     ],
-    KEEPER_MODEL_CONTENT_ACTIVITY: [
+    'masc.KEEPER_MODEL_CONTENT_ACTIVITY': [
       'generation', 'stream_scope', 'block_index', 'provider_message_id', 'channel', 'state',
     ],
-    KEEPER_THINKING_DELTA: ['index', 'delta', 'response'],
-    KEEPER_THINKING_SNAPSHOT: ['index', 'snapshot', 'response'],
-    KEEPER_THINKING_SIGNATURE_DELTA: ['index', 'signature_bytes'],
-    KEEPER_ATTACHMENT: [
+    'masc.KEEPER_THINKING_DELTA': ['index', 'delta', 'response'],
+    'masc.KEEPER_THINKING_SNAPSHOT': ['index', 'snapshot', 'response'],
+    'masc.KEEPER_THINKING_SIGNATURE_DELTA': ['index', 'signature_bytes'],
+    'masc.KEEPER_ATTACHMENT': [
       'attachment_id',
       'id',
       'sha256',
@@ -745,8 +745,8 @@ function validateKeeperCustomPayload(
       'role',
       'response',
     ],
-    KEEPER_MEDIA_DELTA: ['index', 'media_type', 'source_type', 'media_ref', 'response'],
-    KEEPER_STREAM_PROTOCOL_ERROR: [
+    'masc.KEEPER_MEDIA_DELTA': ['index', 'media_type', 'source_type', 'media_ref', 'response'],
+    'masc.KEEPER_STREAM_PROTOCOL_ERROR': [
       'kind',
       'index',
       'tool_call_id',
@@ -755,14 +755,14 @@ function validateKeeperCustomPayload(
       'raw_bytes',
       'quarantined_occurrence',
     ],
-    KEEPER_CONTINUATION_CHECKPOINT: ['message', 'request_id'],
-    KEEPER_REPLY_DETAILS: ['reply', 'turn_outcome', 'turn_ref', 'terminal_stream_scope'],
-    KEEPER_TOOL_TRANSCRIPT_COMMITTED: ['deliveryKey', 'executionId', 'ordinal'],
-    KEEPER_TOOL_CALL_ADMITTED: [
+    'masc.KEEPER_CONTINUATION_CHECKPOINT': ['message', 'request_id'],
+    'masc.KEEPER_REPLY_DETAILS': ['reply', 'turn_outcome', 'turn_ref', 'terminal_stream_scope'],
+    'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED': ['deliveryKey', 'executionId', 'ordinal'],
+    'masc.KEEPER_TOOL_CALL_ADMITTED': [
       'toolStreamScope', 'toolCallBlockIndex', 'providerMessageId',
       'toolCallId', 'providerToolName', 'toolCallName',
     ],
-    KEEPER_TOOL_RESULT_READY: [
+    'masc.KEEPER_TOOL_RESULT_READY': [
       'toolStreamScope',
       'toolCallBlockIndex',
       'providerMessageId',
@@ -776,20 +776,20 @@ function validateKeeperCustomPayload(
   const value = object.data
 
   switch (name) {
-    case 'KEEPER_NATIVE_TOOL_START':
+    case 'masc.KEEPER_NATIVE_TOOL_START':
       return validateNativeToolObservation(value)
-    case 'KEEPER_NATIVE_TOOL_END': {
+    case 'masc.KEEPER_NATIVE_TOOL_END': {
       const observation = validateNativeToolObservation(value)
       if (!observation.success) return observation
       return Object.prototype.hasOwnProperty.call(value, 'completion')
         ? validateNativeToolCompletion(value.completion)
         : ok(true)
     }
-    case 'KEEPER_NATIVE_TOOL_PROGRESS': {
+    case 'masc.KEEPER_NATIVE_TOOL_PROGRESS': {
       const observation = validateNativeToolObservation(value)
       return observation.success ? validateNativeToolProgress(value.progress) : observation
     }
-    case 'KEEPER_STREAM_MESSAGE_START': {
+    case 'masc.KEEPER_STREAM_MESSAGE_START': {
       if (value.content_generation !== undefined) {
         const generation = requiredInteger(value, 'content_generation')
         if (!generation.success) return generation
@@ -802,7 +802,7 @@ function validateKeeperCustomPayload(
       if (!model.success) return model
       return value.usage === undefined ? ok(true) : validateUsage(value.usage)
     }
-    case 'KEEPER_STREAM_MESSAGE_DELTA': {
+    case 'masc.KEEPER_STREAM_MESSAGE_DELTA': {
       if (value.content_generation !== undefined) {
         const generation = requiredInteger(value, 'content_generation', 0)
         if (!generation.success) return generation
@@ -813,7 +813,7 @@ function validateKeeperCustomPayload(
       if (!stopReason.success) return stopReason
       return value.usage === undefined ? ok(true) : validateDeltaUsage(value.usage)
     }
-    case 'KEEPER_CONTENT_BLOCK_START': {
+    case 'masc.KEEPER_CONTENT_BLOCK_START': {
       const index = requiredInteger(value, 'index')
       if (!index.success) return index
       const contentType = requiredString(value, 'content_type')
@@ -821,9 +821,9 @@ function validateKeeperCustomPayload(
       const toolId = optionalString(value, 'tool_call_id')
       return toolId.success ? optionalString(value, 'tool_call_name') : toolId
     }
-    case 'KEEPER_CONTENT_BLOCK_STOP':
+    case 'masc.KEEPER_CONTENT_BLOCK_STOP':
       return requiredInteger(value, 'index')
-    case 'KEEPER_MODEL_CONTENT_ACTIVITY': {
+    case 'masc.KEEPER_MODEL_CONTENT_ACTIVITY': {
       for (const field of ['generation', 'stream_scope', 'block_index']) {
         const valid = requiredInteger(value, field)
         if (!valid.success) return valid
@@ -839,19 +839,19 @@ function validateKeeperCustomPayload(
         ? ok(true)
         : fail('ag_ui_event.value.state', 'Expected observed or ended content state')
     }
-    case 'KEEPER_TOOL_TRANSCRIPT_COMMITTED': {
+    case 'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED': {
       const ownership = decodeKeeperChatDeliveryProvenance(value.deliveryKey, { kind: 'terminal_result' })
       if (ownership.status !== 'valid') return fail('ag_ui_event.value.deliveryKey', 'Expected exact tool delivery identity')
       const execution = requiredString(value, 'executionId')
       return execution.success ? requiredInteger(value, 'ordinal') : execution
     }
-    case 'KEEPER_TOOL_CALL_ADMITTED': {
+    case 'masc.KEEPER_TOOL_CALL_ADMITTED': {
       const occurrence = validateToolStreamOccurrence(value, 'ag_ui_event.value')
       if (!occurrence.success) return occurrence
       const providerName = requiredString(value, 'providerToolName')
       return providerName.success ? requiredString(value, 'toolCallName') : providerName
     }
-    case 'KEEPER_TOOL_RESULT_READY': {
+    case 'masc.KEEPER_TOOL_RESULT_READY': {
       const occurrence = validateToolStreamOccurrence(value, 'ag_ui_event.value')
       if (!occurrence.success) return occurrence
       const execId = requiredString(value, 'executionId')
@@ -861,7 +861,7 @@ function validateKeeperCustomPayload(
       }
       return ok(true)
     }
-    case 'KEEPER_TOOL_APPROVAL_REQUESTED': {
+    case 'masc.KEEPER_TOOL_APPROVAL_REQUESTED': {
       const approvalId = requiredString(value, 'approval_id')
       if (!approvalId.success) return approvalId
       const toolCallId = requiredString(value, 'tool_call_id')
@@ -873,18 +873,18 @@ function validateKeeperCustomPayload(
       const question = requiredString(value, 'question')
       return question.success ? optionalText(value, 'because') : question
     }
-    case 'KEEPER_TOOL_APPROVAL_SETTLED': {
+    case 'masc.KEEPER_TOOL_APPROVAL_SETTLED': {
       const approvalId = requiredString(value, 'approval_id')
       if (!approvalId.success) return approvalId
       const toolCallId = requiredString(value, 'tool_call_id')
       if (!toolCallId.success) return toolCallId
       return requiredString(value, 'outcome')
     }
-    case 'KEEPER_CHAT_BATCH_BOUND': {
+    case 'masc.KEEPER_CHAT_BATCH_BOUND': {
       const operationId = requiredString(value, 'operation_id')
       return operationId.success ? requiredString(value, 'execution_id') : operationId
     }
-    case 'KEEPER_CHAT_OPERATION_ACCEPTED': {
+    case 'masc.KEEPER_CHAT_OPERATION_ACCEPTED': {
       const operationId = requiredString(value, 'operation_id')
       if (!operationId.success) return operationId
       const state = requiredString(value, 'state')
@@ -922,17 +922,17 @@ function validateKeeperCustomPayload(
       }
       return ok(true)
     }
-    case 'KEEPER_CONNECTED':
-    case 'KEEPER_STREAM_MESSAGE_STOP': {
+    case 'masc.KEEPER_CONNECTED':
+    case 'masc.KEEPER_STREAM_MESSAGE_STOP': {
       const generation = requiredInteger(value, 'content_generation', 0)
       return generation.success ? requiredInteger(value, 'stream_scope', 0) : generation
     }
-    case 'KEEPER_STREAM_PING':
+    case 'masc.KEEPER_STREAM_PING':
       // Answered above, before the field map: these carry a null payload.
       // Listed so the switch stays total. The nested-shape event is narrowed
       // out of the union by its own early return and cannot appear here.
       return ok(true)
-    case 'KEEPER_PROVIDER_RETRY': {
+    case 'masc.KEEPER_PROVIDER_RETRY': {
       const attempt = exactCustomObject(value.attempt, 'attempt', ['routing_run_id', 'runtime_id', 'lane_attempt_index'])
       if (!attempt.success) return attempt
       for (const key of ['routing_run_id', 'runtime_id']) {
@@ -951,18 +951,18 @@ function validateKeeperCustomPayload(
       }
       return retry.data.error_status === null ? ok(true) : requiredInteger(retry.data, 'error_status', 0)
     }
-    case 'KEEPER_RUNTIME_ATTEMPT_STARTED': {
+    case 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED': {
       const runtimeId = optionalString(value, 'runtime_id')
       if (!runtimeId.success) return runtimeId
       return value.attempt_index === undefined ? ok(true) : requiredInteger(value, 'attempt_index', 0)
     }
-    case 'KEEPER_THINKING_SNAPSHOT': {
+    case 'masc.KEEPER_THINKING_SNAPSHOT': {
       const owner = validateResponseOwner(value.response)
       if (!owner.success) return owner
       const index = requiredInteger(value, 'index')
       return index.success ? requiredString(value, 'snapshot', true) : index
     }
-    case 'KEEPER_THINKING_DELTA': {
+    case 'masc.KEEPER_THINKING_DELTA': {
       if (value.response !== undefined) {
         const owner = validateResponseOwner(value.response)
         if (!owner.success) return owner
@@ -970,11 +970,11 @@ function validateKeeperCustomPayload(
       const index = requiredInteger(value, 'index')
       return index.success ? requiredString(value, 'delta', true) : index
     }
-    case 'KEEPER_THINKING_SIGNATURE_DELTA': {
+    case 'masc.KEEPER_THINKING_SIGNATURE_DELTA': {
       const index = requiredInteger(value, 'index')
       return index.success ? requiredInteger(value, 'signature_bytes') : index
     }
-    case 'KEEPER_ATTACHMENT': {
+    case 'masc.KEEPER_ATTACHMENT': {
       if (value.response !== undefined) {
         const owner = validateResponseOwner(value.response)
         if (!owner.success) return owner
@@ -1002,7 +1002,7 @@ function validateKeeperCustomPayload(
         ? ok(true)
         : fail('ag_ui_event.value.kind', 'Expected typed attachment kind')
     }
-    case 'KEEPER_MEDIA_DELTA': {
+    case 'masc.KEEPER_MEDIA_DELTA': {
       const owner = validateResponseOwner(value.response)
       if (!owner.success) return owner
       const index = requiredInteger(value, 'index')
@@ -1017,7 +1017,7 @@ function validateKeeperCustomPayload(
         ? ok(true)
         : fail('ag_ui_event.value.source_type', 'Expected typed media source')
     }
-    case 'KEEPER_STREAM_PROTOCOL_ERROR': {
+    case 'masc.KEEPER_STREAM_PROTOCOL_ERROR': {
       if (typeof value.kind !== 'string' || !KEEPER_STREAM_PROTOCOL_ERROR_KIND_SET.has(value.kind)) {
         return fail('ag_ui_event.value.kind', 'Expected typed stream protocol error kind')
       }
@@ -1037,12 +1037,12 @@ function validateKeeperCustomPayload(
         ? ok(true)
         : validateQuarantinedToolOccurrence(value.quarantined_occurrence)
     }
-    case 'KEEPER_CONTINUATION_CHECKPOINT': {
+    case 'masc.KEEPER_CONTINUATION_CHECKPOINT': {
       // The server sends an empty message on every checkpoint turn.
       const message = requiredString(value, 'message', true)
       return message.success ? optionalString(value, 'request_id') : message
     }
-    case 'KEEPER_REPLY_DETAILS': {
+    case 'masc.KEEPER_REPLY_DETAILS': {
       if (typeof value.reply !== 'string') {
         return fail('ag_ui_event.value.reply', 'Expected reply string')
       }
@@ -1344,7 +1344,7 @@ function malformedKeeperOperationProjection(
     ag_ui_event: {
       type: 'CUSTOM',
       timestamp,
-      name: 'KEEPER_STREAM_PROTOCOL_ERROR',
+      name: 'masc.KEEPER_STREAM_PROTOCOL_ERROR',
       value: { kind: 'sse_parse_failed', reason: `Keeper event could not be decoded: ${detail}` },
       metadata: { masc: { threadId: `keeper-consumer:${raw.name}` } },
     },

@@ -1,0 +1,215 @@
+---
+rfc: "accounts-read-a-running-installation"
+title: "계정 서버의 구성원은 돌고 있는 단일 사용자 설치에서 운영자가 고른 공유 기록을 읽는다"
+status: Draft
+created: 2026-11-30
+updated: 2026-11-30
+author: claude
+related: ["a-person-reads-their-own-and-the-shared"]
+---
+
+# 계정 서버의 구성원은 돌고 있는 단일 사용자 설치에서 운영자가 고른 공유 기록을 읽는다
+
+- 이슈: #52989 가운데 읽기
+- 사실의 근거: main `e6ebebdbed43` 의 코드. 서버는 띄우지 않았다.
+
+## 읽기 전에 — 말의 뜻
+
+| 말 | 뜻 |
+|---|---|
+| 원본 | Keeper 를 돌리고 있는 단일 사용자 설치와 그 서버 |
+| 계정 서버 | 다계정 boot 가 띄우는 서버. 사람 로그인과 초대가 있다 |
+| 구성원 | 계정 서버에 로그인한 사람 |
+| 고른 것 | 원본 운영자가 설정에 적은 hearth, wiki 쪽, artifact |
+| Reader | 이 RFC 가 더하는 원본의 자격. 어떤 권한도 없고 shared 경로만 부른다 |
+| shared 경로 | 원본의 `/api/v1/shared/…`. 항상 고른 것만 준다 |
+
+## 0. 요약
+
+- 지금은 원본의 공유 기록을 밖의 사람에게 보일 길이 없다. 원본을 다계정으로 켜면 Keeper 와 TUI, MCP 가 멈춘다. 계정 서버는 자기 base path 만 읽는다.
+- 원본은 그대로 둔다. 기존 경로는 바꾸지 않는다. 원본에 읽기 전용 shared 경로를 새로 둔다.
+- shared 경로는 부르는 자격과 상관없이 고른 것만, 정한 칸만 싣는다. `Reader` 자격만 부를 수 있다.
+- 계정 서버는 같은 호스트의 shared 경로를 불러 구성원에게 보인다. 누가 부를 수 있는지는 계정 서버가 판정한다.
+- 고르기 전에는 아무것도 보이지 않는다. 쓰기는 없다.
+
+```mermaid
+flowchart LR
+  M[구성원 브라우저] -->|사람 세션| A[계정 서버]
+  A -->|loopback · Reader · GET /api/v1/shared| S[원본 서버]
+  S -->|고른 것만| D[(원본 base path)]
+  K[Keeper · TUI · MCP] --> S
+```
+
+## 1. 지금
+
+- 한 boot 는 두 서버 중 하나를 띄운다. 다계정으로 판정한 base path 는 계정 서버만 띄운다(`lib/server/server_accounts.mli`). 계정 서버는 원본의 Keeper 를 띄우지 않고, 끈 다계정은 이 빌드에서 다시 켜지 못한다(`docs/guides/account-server-setup.md`).
+- 계정 서버는 자기 base path 의 Board, wiki, 발행 artifact, 첨부를 읽는다(`lib/server/server_account_dashboard_bridge.ml`). Board 쓰기를 받지 않아서, 새로 만든 계정 설치의 Board 는 비어 있다.
+- 계정 서버의 tier 는 둘로 나뉜다. `/api/v1/dashboard/board` 와 wiki 는 `Workspace_read` 라 service 자격도 읽는다. 글 상세, sub-board, artifact, 첨부는 `Member_read` 라 사람만 읽는다.
+- 원본의 읽기 경로는 좁은 권한이 없다. Board 는 strict 면 `CanReadState`, wiki 와 첨부는 `CanReadState`, artifact 목록은 `CanAdmin` 이다. 비공개 artifact 도 `CanAdmin` 이다. `CanReadState` 는 설정, 대화, trajectory 까지 읽기 경로 전부를 연다.
+- 원본의 읽기 응답에는 설치 전체의 정보가 실린다. Board 글에는 `meta`, `origin`, `thread_id`, `audience` 가 있고(`lib/board/board_content_json.ml`), 반응에는 반응한 사람 id 가, sub-board 에는 주인과 구성원이 있다. wiki 목록에는 전체 lint 와 읽지 못한 파일 이름이, 쪽에는 전체에서 모은 backlinks 가 있다(`lib/server/server_dashboard_http_wiki.ml`).
+- Board 의 `Direct` 읽기 규칙은 `Board_access.can_read` 한 곳이다. `Anonymous` 읽는 이는 `Direct` 를 읽지 못한다(`lib/board/board_access.ml`).
+- 좁은 외부 자격의 선례가 있다. `Player` 는 `CanPlayMachine` 하나만 가진다(`lib/types/types_auth.mli`).
+
+## 2. 목표와 하지 않는 것
+
+목표
+
+- 구성원은 고른 hearth 의 글과 댓글, 고른 wiki 쪽, 고른 artifact, 그 글·댓글·쪽이 가리키는 첨부를 읽는다.
+- 원본의 Keeper, TUI, MCP, 기존 경로와 권한은 그대로다.
+- 고르기 전에는 빈 화면이다.
+
+하지 않는 것
+
+- 밖에서 쓰기(글, 댓글, 투표, 반응, wiki 편집).
+- Keeper 보기와 부르기, task, goal, 대화, 기억.
+- `Direct` 글. 고른 hearth 에 있어도 보이지 않는다.
+- 원본을 다계정으로 켜기. 원본 서버를 공개 주소에 더 열기.
+- 원본과 계정 서버를 다른 호스트에 두기.
+- 계정 서버를 원본과 격리하기. 둘은 같은 OS 사용자로 돈다(§5).
+
+## 3. 설계
+
+### 3.1 `Reader` 자격
+
+- `agent_role` 에 `Reader` 를, 권한에 `CanReadShared` 를 더한다. `Reader` 는 `CanReadShared` 하나만 가진다. `Worker`, `Player` 는 가지지 않고, `Admin` 은 모든 권한을 가지니 이것도 가진다. `Reader` 의 나머지 권한은 하나씩 거짓으로 적는다.
+- 그래서 `CanReadShared` 가 아닌 권한을 요구하는 기존 경로는 모두 `Reader` 를 거절한다. `/mcp` 와 WebSocket 도 그렇다.
+- shared 경로는 기존 `Token_permission CanReadShared` 로 등록한다. 새 경로 종류를 만들지 않는다. 이 종류는 auth 가 켜져 있고 token 이 필수일 때만, 자격에 묶인 bearer 로 연다(`Server_auth.authorize_token_bound_permission_request`). 자격 없음과 auth 를 끈 설치는 strict 여부와 상관없이 거절한다. 그래서 이 경로는 원본이 이미 auth 가 켜진 설치에서만 열린다. `require_token` 이 켜진 원본은 token 없는 요청을 `Token_required` 로 거절한다.
+- 응답은 부르는 자격으로 달라지지 않는다. `Admin` token 을 넣어도 고른 것만 나간다.
+- 발급은 새 명령이 한다. 이름은 `shared-reader` 로 고정하고, 만료 없는 token 을 권한 0600 인 token file 에 쓴다. 같은 이름의 다른 역할 자격이 있으면 거절한다. 다시 부르면 token 을 바꾼다.
+- `masc login` 은 쓰지 않는다. 기본 역할이 `Admin`, 기본 이름이 `local-admin` 이라 운영자 자격을 덮어쓰고, 기본 만료가 24시간이다(`bin/main_eio.ml`, `lib/types/types_auth.ml`).
+
+### 3.2 shared 경로
+
+모두 GET 이고 §3.1 의 경로 종류다.
+
+| 원본 경로 | 주는 것 |
+|---|---|
+| `/api/v1/shared/board/posts` | 고른 hearth 의 글 목록 |
+| `/api/v1/shared/board/posts/<id>` | 글과 댓글 |
+| `/api/v1/shared/board/hearths` | 고른 hearth 와 글 수 |
+| `/api/v1/shared/board/sub-boards`, `/<id>` | slug 가 고른 hearth 인 sub-board |
+| `/api/v1/shared/wiki`, `/search`, `/<slug>` | 고른 쪽 |
+| `/api/v1/shared/artifacts`, `/<id>` | 고른 artifact |
+| `/api/v1/shared/attachments/<id>` | 고른 글·댓글·wiki 쪽이 가리키는 Durable 첨부 |
+
+고르지 않은 id 와 slug 는 404 다. 첨부의 `/meta` 와 Ephemeral 첨부는 없다.
+
+### 3.3 거르기와 싣는 칸
+
+- 응답 encoder 는 `Shared_post`, `Shared_page`, `Shared_artifact`, `Shared_attachment` 만 받는다. 이 타입은 고른 것과 원본 값을 받는 함수만 만든다. 거르지 않은 값은 응답에 실을 수 없다.
+- 글의 판정은 visibility 를 하나씩 적는다. `Public`, `Unlisted`, `Internal` 은 hearth 가 목록에 있으면 받고, `Direct` 는 받지 않는다. 목록은 `Anonymous` 읽는 이로도 읽어 `Direct` 를 두 번 막는다.
+- 첨부는 받은 글·댓글의 `attachment_ids` 와 받은 wiki 쪽의 `media_refs` 에 있는 id 만 받는다. 본문을 글자로 뒤지지 않는다.
+- 목록, 검색, 개수는 받은 것만으로 계산한다. 설치 전체를 센 값을 거르지 않고 싣는 칸은 없다.
+
+| 종류 | 싣는 칸 | 싣지 않는 것 |
+|---|---|---|
+| 글 | id, title, body, author, hearth, post_kind, created_at, updated_at, votes_up, votes_down, comment_count, pinned, closed 의 누가·언제, 반응 emoji 와 수, attachment_ids | meta, origin, thread_id, audience, classification_reason, closed 의 successor 와 summary, 반응한 사람 |
+| 댓글 | id, post_id, parent_id, author, body, created_at, 투표 수, attachment_ids | meta, origin |
+| sub-board | id, slug, name, description, post_count | owner, members, access |
+| wiki 쪽 | slug, sha256, body_markdown, frontmatter 의 title·revision·tags, media_refs | backlinks, 링크 목록, lint |
+| wiki 목록·검색 | 고른 쪽의 요약과 그 쪽들의 tag 수 | 읽지 못한 파일, lint, 전체 개수 |
+| artifact | 지금 revision 의 id, title, summary, format, author, created_at, content | 지난 revision, task_id·goal_id(null), 공유 상태, diagnostics, 원본 주소 |
+
+- 화면이 꼭 요구하는 칸은 빈 목록이나 null 로 채운다(`dashboard/src/api/published-artifacts.ts` 의 `diagnostics`, `revisions`, `task_id`).
+
+### 3.4 무엇을 고르나
+
+원본 `runtime.toml` 에 적는다.
+
+```toml
+[share]
+board_hearths = []   # sub-board 의 slug 도 hearth 다
+wiki_pages = []      # slug
+artifacts = []       # artifact id
+```
+
+- 표가 없거나 목록이 비면 shared 경로는 빈 결과를 준다.
+- artifact 의 외부 공유 설정과는 따로다. 링크를 아는 사람에게 연 것이 구성원 목록이 되지 않는다.
+- 설정은 boot 때 읽는다. 바꾸면 재시작한다. 급히 닫으려면 `shared-reader` 자격을 revoke 한다. `token_file` 은 요청마다 읽는다. boot 때만 읽는 것이 아니라서, rotation 뒤 계정 서버는 재시작 없이 새 자격을 쓴다.
+
+### 3.5 계정 서버가 원본을 읽는다
+
+계정 서버의 `<base>/.masc/auth/config.json` 에 원본을 적는다.
+
+```json
+"shared_source": { "url": "http://127.0.0.1:8935", "token_file": "<path>" }
+```
+
+- `url` 은 loopback 만 받는다. 아니면 boot 를 거절한다.
+- 이 칸이 있으면 아래 경로는 원본의 shared 경로에서 읽는다. 계정 서버 자기의 Board, wiki, artifact, 첨부는 보이지 않는다.
+  - `/api/v1/dashboard/board`, `/api/v1/board/<id>`, `/api/v1/board/hearths`, `/api/v1/board/sub-boards`(`/<id>`)
+  - `/api/v1/wiki`, `/api/v1/wiki/search`, `/api/v1/wiki/<slug>`
+  - `/api/v1/published-artifacts`(`/<id>`), `/api/v1/attachments/<id>`
+- wiki `PUT`, wiki log, wiki lint 는 404 다.
+- 이 경로는 모두 `Member_read` 로 판정한다. 지금 service 도 읽는 `/api/v1/dashboard/board` 와 wiki 도 사람의 세션과 읽기 PAT 만 부른다.
+- 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 hearth, sort, limit, offset, q 만 넘긴다.
+- 구성원의 cookie 와 token 은 원본에 보내지 않는다. 응답의 보안 header 는 계정 서버의 것을 쓴다.
+- 원본이 404 면 404다. 원본의 401·403 은 `shared_source_unauthorized` 로 구별해서 돌려준다. 그 밖의 2xx 가 아닌 답은 `502 shared_source_unavailable` 이다. 원본의 오류 body 는 넘기지 않는다. 자기 base path 로 되돌아가 읽지 않는다.
+
+### 3.6 화면
+
+- 계정 dashboard 는 지금의 Knowledge 화면을 쓴다.
+- 원본을 읽는 중이면 `/auth/session` 이 그 사실을 알린다. 화면은 wiki 편집, log, lint 와 memory 탭(계정 서버 자기의 기록)을 감추고 "다른 설치를 읽기 전용으로 보는 중"을 적는다.
+
+## 4. 고르지 않은 길
+
+| 길 | 고르지 않은 까닭 |
+|---|---|
+| 원본의 기존 읽기 경로 권한을 낮춘다 | 거르기가 token 의 역할에 달린다. token file 에 Admin token 을 넣으면 전부 나간다. 기존 응답에 meta, lint, 전체 이름이 실린다 |
+| 원본을 다계정으로 켠다 | 계정 서버는 Keeper 와 단일 사용자 경로를 띄우지 않는다. 끄면 다시 켜지 못한다 |
+| 원본에 초대 링크를 만든다(`Player` 방식) | GitHub·Google 로그인과 구성원 관리를 원본에 다시 만들어야 하고, 원본 서버를 공개 주소에 열어야 한다 |
+| 계정 서버가 원본의 파일을 직접 읽는다 | 원본의 Board writer 가 하나라는 전제가 깨진다. 두 프로세스가 같은 파일을 해석한다 |
+| 원본에서 계정 서버로 복사한다 | 두 번째 원천이 생긴다. 원본에서 지운 글이 남는다 |
+| `Direct` 를 뺀 전부를 보인다 | 대부분의 글은 설치 안에서만 읽는다는 전제로 쓰였다. 한 번 보인 글은 거둘 수 없다 |
+| 모든 경로에 범위를 타입으로 적는다(`a-person-reads-their-own-and-the-shared` L0~L3) | 더 큰 길이다. 이 RFC 는 읽기만 먼저 연다 |
+
+## 5. 남는 위험
+
+- 계정 서버와 원본은 같은 OS 사용자로 돈다. 계정 서버 프로세스가 뚫리면 원본의 파일을 직접 읽는다. `Reader` 는 정상 경로의 범위를 좁힐 뿐 격리 경계가 아니다.
+- `token_file` 에 `Admin` token 을 넣어도 응답은 같다. 다만 계정 서버가 쓸데없이 큰 자격을 쥔다. 발급 명령은 `Reader` 로만 만든다.
+- 고른 글이 고르지 않은 것을 옮겨 적었거나 이름을 적었으면 그 글자는 보인다.
+- 글 작성자로 Keeper 이름이 보인다.
+- artifact 안에서만 가리키는 첨부는 열리지 않는다. 그 그림은 비어 보인다.
+- 원본이 꺼지면 구성원 화면의 공유 기록이 보이지 않는다.
+- `shared_source` 가 있으면 지금 service 자격도 읽는 `/api/v1/dashboard/board`·wiki 가 `Member_read` 로 올라간다. service 는 403 이므로 기존에 service 자격으로 이 경로를 읽던 소비자는 끊긴다. 의도된 변화다.
+
+## 6. 증명
+
+| 주장 | 시험 |
+|---|---|
+| `Worker`, `Player`, 자격 없음, auth 를 끈 설치는 shared 경로에서 거절된다 | 각 자격으로 부른다 |
+| `Admin` 과 `Reader` 는 같은 응답을 받는다 | 같은 요청을 두 자격으로 보내 견준다 |
+| `CanReadShared` 가 아닌 권한을 요구하는 기존 경로는 모두 `Reader` 를 거절한다 | 등록 경로를 모두 돈다 |
+| 고르지 않은 hearth, sub-board, wiki, artifact 의 내용이 응답에 없다 | 고른 것과 안 고른 것을 함께 둔 fixture 에서 shared 응답 전체를 본다. 고른 본문이 직접 적은 이름은 빼고 센다 |
+| 정한 칸 밖의 값이 없다 | 응답의 칸 이름이 §3.3 표와 같다 |
+| `Direct` 는 고른 hearth 에서도 안 보인다 | 같은 fixture |
+| 가리키지 않는 첨부, `/meta`, Ephemeral 은 404 다 | 같은 fixture |
+| `[share]` 가 없으면 빈 결과다 | 같은 fixture |
+| revoke 한 자격은 다음 요청부터 401 이다 | 서버를 띄운 채 revoke 한다 |
+| 원본의 기존 응답은 그대로다 | 기존 경로를 바꾸지 않는다. diff 가 증명이다 |
+| 계정 서버는 parse 한 path 와 정한 query 만 보낸다 | 원본 역할의 시험 서버가 받은 요청을 본다 |
+| 원본이 꺼지면 502 이고 자기 기록을 읽지 않는다. 원본의 401·403 은 `shared_source_unauthorized` 이다 | 두 서버 시험 |
+| rotation 뒤 계정 서버가 재시작 없이 새 자격을 읽어 복구된다 | token 을 바꾼 뒤 계정 서버를 재시작하지 않고 부른다 |
+| service 자격은 넘기는 경로에서 403 이다 | 두 서버 시험 |
+| loopback 이 아닌 `url` 은 boot 거절이다 | boot 시험 |
+| 화면이 고른 것만 보인다 | 임시 설치 둘을 띄워 browser 로 확인 |
+
+## 7. 층
+
+| 층 | 하는 일 | 끝나면 보이는 것 |
+|---|---|---|
+| 1 | 원본: `Reader`, 발급 명령, shared 경로 종류, `[share]`, 거르는 타입, Board·wiki·artifact·첨부 응답, 시험 | `Reader` 자격이 고른 것만 읽는다 |
+| 2 | 계정 서버: `shared_source`, 넘기기, 쓰기 닫기, 시험 | 구성원 API 가 원본의 고른 것을 준다 |
+| 3 | dashboard: 감추기와 안내 | 구성원 화면 |
+| 4 | 설치 가이드 | 운영자 절차 |
+
+## 8. 되돌리기
+
+- 계정 서버에서 `shared_source` 를 지우고 다시 띄우면 지금과 같다.
+- 원본에서 `shared-reader` 자격을 revoke 하고 `[share]` 를 지운다. 되돌린 뒤 다시 열려면 발급 명령으로 다시 만든 자격을 `shared-reader` 이름으로 쓴다.
+- 원본의 기록은 바뀌지 않는다. 읽기만 하고 새 파일을 만들지 않는다.
+
+## 9. 이력
+
+- 2026-11-30: 처음 쓴다. 운영자 결정 둘을 반영했다. 원본은 단일 사용자로 두고 밖의 계정은 계정 서버로 들어온다. 보이는 것은 운영자가 고른 것만이다.
+- 2026-11-30: 반박 검토를 반영했다. 기존 경로의 권한을 낮추는 대신, 항상 거르는 shared 경로를 새로 두고 싣는 칸을 정했다. 첨부는 가리키는 것만 열고 artifact 는 `[share]` 에서 고른다. 계정 서버는 path 를 새로 만들고 오류 body 를 넘기지 않는다. `Reader` 가 격리라는 주장을 지웠다.

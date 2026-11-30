@@ -230,7 +230,7 @@ let read_keeper_continuity ~config ~keeper_name ~trace_id ~messages =
 (** Explicit context record for the extracted [try_provider] function.
 
     Each field corresponds to a variable captured by the original closure.
-    Fields are grouped by role: runtime identity, agent config, transport,
+    Fields are grouped by role: runtime identity, agent config,
     session/checkpoint, Eio primitives, callbacks, and event bus. *)
 type request_input =
   | Keeper_history of { trace_id : string; continuity : continuity }

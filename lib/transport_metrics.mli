@@ -1,10 +1,9 @@
-(** Transport_metrics — Otel_metric_store observability for SSE and
-    WebSocket transports + agent heartbeat liveness.
+(** Transport_metrics — Otel_metric_store observability for the SSE
+    transport + agent heartbeat liveness.
 
     Metric naming follows Otel_metric_store conventions:
 
     - [masc_sse_*] for SSE transport
-    - [masc_ws_*] for WebSocket transport
     - [masc_agent_heartbeat_*] for agent liveness
 
     Internal state cells and JSON projection helpers stay private; the typed
@@ -15,7 +14,7 @@
 val subscribe_source_changed : (unit -> unit) -> (unit -> unit)
 (** Observe completed transitions of transport state: a listener starting or
     stopping, its mode, status or last accept error taking another value,
-    SSE/WebSocket membership counts taking another value, and an agent
+    SSE membership counts taking another value, and an agent
     going stale. Carries no rows. Callbacks must not block or yield; their
     exceptions cannot change the mutation's result. Removal is idempotent.
 
@@ -85,7 +84,7 @@ val inc_external_subscriber_callback_failure : unit -> unit
 (** Records the synchronous duration of
     [Sse.notify_external_subscribers] for one durable broadcast.  This is the
     Wave-A main-domain occupancy probe for the external subscriber fan-out
-    section that delivers dashboard WebSocket deltas. *)
+    section. *)
 val observe_external_subscriber_fanout_duration : float -> unit
 
 (** Increments [masc_agent_core_sse_relay_drop_marker_failures_total].
@@ -205,68 +204,6 @@ val record_http_accept_latency : mode:string -> float -> unit
     counters for [/health] and dashboard transport health. *)
 val http_listener_json : ?now:float -> unit -> Yojson.Safe.t
 
-(** {1 WebSocket metrics} *)
-
-(** Sets [masc_ws_sessions] gauge. *)
-val set_ws_sessions : int -> unit
-
-
-(** Increments [masc_ws_bytes_cache_hits_total]. *)
-val inc_ws_bytes_cache_hit : unit -> unit
-
-(** Increments [masc_ws_bytes_cache_misses_total]. *)
-val inc_ws_bytes_cache_miss : unit -> unit
-
-(** Records [dashboard/hello] processing latency in seconds.
-    [success] is encoded as bounded [outcome=success|error]. *)
-val observe_ws_dashboard_hello_latency : success:bool -> float -> unit
-
-(** [observe_ws_client_buffered_bytes n] records
-    [masc_ws_client_buffered_bytes] (clamped to [max 0 n]) AND
-    increments [masc_ws_client_acks_total].  Paired observation
-    so the histogram count + ack counter cross-check. *)
-val observe_ws_client_buffered_bytes : int -> unit
-
-(** Increments [masc_ws_throttled_deliveries_total]. *)
-val inc_ws_throttled_delivery : unit -> unit
-
-(** Increments [masc_ws_slice_fanout_skipped]. *)
-val inc_ws_slice_fanout_skipped : unit -> unit
-
-(** [inc_ws_bytes_sent ~bytes] increments
-    [masc_ws_bytes_sent_total] by [bytes].  No-op when
-    [bytes <= 0]. *)
-val inc_ws_bytes_sent : bytes:int -> unit
-
-(** [observe_ws_message_bytes_sent n] records [n] (clamped to
-    [max 0 n]) into [masc_ws_message_bytes{direction="send"}].
-    Paired with {!inc_ws_bytes_sent}: counter for total volume,
-    histogram for per-message distribution. *)
-val observe_ws_message_bytes_sent : int -> unit
-
-(** Increments [masc_ws_delta_built]. *)
-val inc_ws_delta_built : unit -> unit
-
-(** Increments [masc_ws_delta_payload_serializations_total] once when a
-    broadcast's shared dashboard/delta payload frame is serialized.  This is
-    the Wave-A proof counter for keeping payload serialization independent of
-    subscribed WS session count. *)
-val inc_ws_delta_payload_serialization : unit -> unit
-
-(** {1 Transport listen state} *)
-
-(** Same-origin [/ws] readiness is independent of HTTP socket readiness. *)
-val set_ws_same_origin_runtime_ready : bool -> unit
-
-(** [ws_enabled ()] is [Env_config.Transport.ws_enabled ()].
-    Read every call — env mutation between calls takes effect. *)
-val ws_enabled : unit -> bool
-
-
-(** [ws_same_origin_ready ()] is [ws_enabled ()] AND the runtime readiness bit
-    set after the inbound WebSocket dispatcher is installed. *)
-val ws_same_origin_ready : unit -> bool
-
 (** {1 Agent health gauges (test-visible)} *)
 
 (** [set_agent_heartbeat_age ~agent_name age_seconds] writes
@@ -283,11 +220,10 @@ val inc_agent_stale : unit -> unit
 (** {1 Transport health snapshot} *)
 
 (** Which transport carries the operator's stream right now. Closed so a
-    reader lands on one of the three values this module can publish; a spelling
+    reader lands on one of the two values this module can publish; a spelling
     it does not know is a decode failure rather than a word rendered as if it
     named a path (#27652). *)
 type primary_path_kind =
-  | Websocket
   | Sse
   | Streamable_http
 
@@ -311,7 +247,7 @@ val queue_pressure_kind_of_string : string -> queue_pressure_kind option
 
 
 (** [transport_health_json ()] returns a JSON object with
-    SSE / WebSocket / agent-health metric values plus
+    SSE / agent-health metric values plus
     derived fields ([primary_path], [queue_pressure],
     [http_listener_mode]).  Reads metric values via
     [Otel_metric_store.required_metric_value] and performs no Workspace I/O. *)

@@ -73,7 +73,7 @@ val transport_json :
   Httpun.Request.t ->
   Yojson.Safe.t
 (** [transport_json ~request_authority request] returns the full transport status
-    JSON (HTTP + WS + protocol set).  Sub-projection used by
+    JSON (HTTP + protocol set).  Sub-projection used by
     {!make_health_json}'s [transport] field. *)
 
 val agent_card_json :

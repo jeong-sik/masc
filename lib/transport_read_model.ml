@@ -9,23 +9,6 @@ let trim_trailing_slashes = Masc_network_defaults.trim_trailing_slashes
 
 ;;
 
-let websocket_scheme_for_http_scheme = function
-  | Some scheme ->
-    (match String.lowercase_ascii scheme with
-     | "https" | "wss" -> "wss"
-     | "http" | "ws" -> "ws"
-     | _ -> "ws")
-  | None -> "ws"
-;;
-
-let websocket_url_from_base_url base_url =
-  let uri = Uri.of_string (trim_trailing_slashes base_url) in
-  let uri =
-    Uri.with_scheme uri (Some (websocket_scheme_for_http_scheme (Uri.scheme uri)))
-  in
-  (Uri.to_string uri |> trim_trailing_slashes) ^ "/ws"
-;;
-
 (* The fold itself lives beside the predicates it asks -- [is_unspecified_host]
    is in [Masc_network_defaults], and this module carried a second copy of the
    same rule until #30383. [Transport.Rest.generate_openapi_document] needs it
@@ -66,51 +49,6 @@ let maybe_configured_fields ~include_configured enabled =
   if include_configured then [ "configured", `Bool enabled ] else []
 ;;
 
-let get_ws_session_count () =
-  match Transport_bridge.provider_by_name "ws" with
-  | Some m ->
-      let module M = (val m : Transport_bridge.PROVIDER) in
-      M.session_count ()
-  | None -> 0
-
-(* WebSocket is served only as a same-origin upgrade on the HTTP
-   listener, so readiness is exactly [ws_enabled ()]:
-   [set_ws_same_origin_runtime_ready true] runs unconditionally in
-   [Server_runtime_bootstrap] before any transport starts. There is no
-   separate host/port for a client to discover — the socket is the one
-   it already reached us on. *)
-let websocket_discovery_json (ctx : http_context) =
-  let enabled = Transport_metrics.ws_enabled () in
-  let ready = Transport_metrics.ws_same_origin_ready () in
-  let same_origin_ws_url = websocket_url_from_base_url ctx.base_url in
-  let base_fields =
-    [ "enabled", `Bool enabled ]
-    @ maybe_configured_fields ~include_configured:ctx.include_configured enabled
-    @ [ "listening", `Bool ready
-      ; "reachable", `Bool ready
-      ; "mode", `String "same_origin"
-      ; "discovery_path", `String "/ws"
-      ; "upgrade_path", `String "/ws"
-      ; "request_host", `String ctx.host
-      ; "session_count", `Int (get_ws_session_count ())
-      ]
-  in
-  let fields =
-    if enabled
-    then
-      base_fields
-      @ [ (* Withheld until the inbound dispatcher is installed: a client
-             that connects before then gets an upgrade with no handler. *)
-          "ws_url", (if ready then `String same_origin_ws_url else `Null)
-        ; "same_origin_upgrade_enabled", `Bool ready
-        ; "same_origin_upgrade_path", `String "/ws"
-        ; "same_origin_ws_url", `String same_origin_ws_url
-        ]
-    else base_fields
-  in
-  `Assoc fields
-;;
-
 let enabled_protocols_json () =
   let protocols =
     List.fold_left
@@ -138,7 +76,6 @@ let transport_status_json (ctx : http_context) =
              ; "mcp_url", `String (ctx.base_url ^ "/mcp")
              ; "sse_url", `String (ctx.base_url ^ "/mcp?sse_kind=observer")
              ]) )
-    ; "websocket", websocket_discovery_json ctx
     ; "total_sessions", `Int (Transport_bridge.total_session_count ())
     ; "enabled_protocols", enabled_protocols_json ()
     ]

@@ -1,4 +1,4 @@
-(** Transport, websocket, HTTP, dashboard, and cache metric-name
+(** Transport, HTTP, dashboard, and cache metric-name
     constants.
 
     Included by {!Otel_metric_store} so existing callers keep using
@@ -38,11 +38,6 @@ let metric_sse_client_evictions = Otel_metric_store_core.declare_counter "masc_s
 let metric_workspace_broadcast_duration = "masc_workspace_broadcast_duration_seconds"
 let metric_file_lock_retries = Otel_metric_store_core.declare_counter "masc_file_lock_retries_total"
 let metric_file_lock_acquire_seconds = "masc_file_lock_acquire_seconds"
-let metric_ws_sessions = Otel_metric_store_core.declare_gauge "masc_ws_sessions_total"
-
-let metric_ws_bytes_cache_hits = Otel_metric_store_core.declare_counter "masc_ws_bytes_cache_hits_total"
-let metric_ws_bytes_cache_misses = Otel_metric_store_core.declare_counter "masc_ws_bytes_cache_misses_total"
-let metric_ws_dashboard_hello_latency_seconds = "masc_ws_dashboard_hello_latency_seconds"
 
 let metric_discord_gateway_events =
   Otel_metric_store_core.declare_counter "masc_discord_gateway_events_total"
@@ -118,24 +113,6 @@ let metric_cache_hits_total = Otel_metric_store_core.declare_counter "masc_cache
 let metric_cache_misses_total = Otel_metric_store_core.declare_counter "masc_cache_misses_total"
 let metric_cache_stuck_evictions_total = Otel_metric_store_core.declare_counter "masc_cache_stuck_evictions_total"
 let metric_cache_stuck_elapsed_seconds = "masc_cache_stuck_elapsed_seconds"
-let metric_ws_client_buffered_bytes =
-  Otel_metric_store_core.declare_histogram "masc_ws_client_buffered_bytes"
-;;
-let metric_ws_client_buffered_bytes_count =
-  Otel_metric_store_core.histogram_count_name metric_ws_client_buffered_bytes
-;;
-let metric_ws_client_acks = Otel_metric_store_core.declare_counter "masc_ws_client_acks_total"
-let metric_ws_throttled_deliveries = Otel_metric_store_core.declare_counter "masc_ws_throttled_deliveries_total"
-let metric_ws_slice_fanout_skipped = Otel_metric_store_core.declare_counter "masc_ws_slice_fanout_skipped_total"
-let metric_ws_bytes_sent = Otel_metric_store_core.declare_counter "masc_ws_bytes_sent_total"
-let metric_ws_delta_built = Otel_metric_store_core.declare_counter "masc_ws_delta_built_total"
-
-let metric_ws_delta_payload_serializations =
-  Otel_metric_store_core.declare_counter "masc_ws_delta_payload_serializations_total"
-;;
-
-let metric_ws_message_bytes = "masc_ws_message_bytes"
-
 let metric_http_accepts = Otel_metric_store_core.declare_counter "masc_http_accepts_total"
 let metric_http_accept_errors = Otel_metric_store_core.declare_counter "masc_http_accept_errors_total"
 let metric_http_rate_limit_responses = "masc_http_rate_limit_responses_total"

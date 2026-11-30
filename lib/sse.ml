@@ -118,6 +118,8 @@ type broadcast_target =
   | Observers    (** Only [Observer] sessions *)
   | Runtime_observers of runtime_authority
   | Scoped_runtime_observers of observer_scope
+  | Instance_observers of string
+      (** Only [Observer] sessions registered for this workspace instance *)
   | Presence_only (** Only [Presence] sessions; never replay-buffered *)
   | Runtime_presence of runtime_authority
 
@@ -175,6 +177,7 @@ type client = {
   role: Masc_domain.agent_role;
   runtime_authority: runtime_authority;
   observer_scope: observer_scope option;
+  observer_instance_id: string option;
   event_stream: delivery_stream;
   last_event_id: int Atomic.t;
   created_at: float;
@@ -342,7 +345,8 @@ let buffer_event delivery =
     in
     { next_state = { events_by_id; count; evicted_through }; result = () })
 
-let session_kind_matches_target target ~runtime_authority ~observer_scope ~jsonrpc_payload kind =
+let session_kind_matches_target target ~runtime_authority ~observer_scope ~observer_instance_id
+    ~jsonrpc_payload kind =
   match target with
   | All -> (
       match kind with
@@ -354,6 +358,8 @@ let session_kind_matches_target target ~runtime_authority ~observer_scope ~jsonr
       kind = Observer && Option.exists (equal_runtime_authority authority) runtime_authority
   | Scoped_runtime_observers scope ->
       kind = Observer && Option.exists (equal_observer_scope scope) observer_scope
+  | Instance_observers instance_id ->
+      kind = Observer && Option.exists (String.equal instance_id) observer_instance_id
   | Presence_only -> kind = Presence
   | Runtime_presence authority ->
       kind = Presence && Option.exists (equal_runtime_authority authority) runtime_authority
@@ -394,7 +400,8 @@ let visibility_permitted identity = function
        | Some (agent_name, Masc_domain.Worker) -> String.equal agent_name owner
        | Some (_, Masc_domain.Player) | None -> false)
 
-let event_matches_session ?identity ~runtime_authority ~observer_scope ~session_id ~kind event =
+let event_matches_session ?identity ~runtime_authority ~observer_scope ~observer_instance_id
+    ~session_id ~kind event =
   match event.audience with
   | Session_audience target_session_id ->
     kind = Agent_stream && String.equal target_session_id session_id
@@ -407,7 +414,8 @@ let event_matches_session ?identity ~runtime_authority ~observer_scope ~session_
     let jsonrpc_payload =
       Sse_jsonrpc_filter.jsonrpc_message_for_agent_stream event.payload
     in
-    session_kind_matches_target target ~runtime_authority ~observer_scope ~jsonrpc_payload kind
+    session_kind_matches_target target ~runtime_authority ~observer_scope ~observer_instance_id
+      ~jsonrpc_payload kind
     && visibility_permitted identity (event_visibility event.payload)
 
 (** Get events after given ID for replay (MCP spec MUST) *)
@@ -441,7 +449,8 @@ let replay_after_for_session ?runtime_authority ?observer_instance_id ?client_id
   let _older_or_equal, _at_last_id, newer = IntMap.split last_id state.events_by_id in
   let deliveries =
     newer |> IntMap.bindings |> List.map snd
-    |> List.filter (event_matches_session ?identity ~runtime_authority ~observer_scope ~session_id ~kind)
+    |> List.filter (event_matches_session ?identity ~runtime_authority ~observer_scope
+         ~observer_instance_id ~session_id ~kind)
   in
   let continuity =
     if state.evicted_through > last_id
@@ -600,6 +609,7 @@ let register_validated_client ~kind ?on_disconnect ?observer_instance_id
     role = credential.Masc_domain.role;
     runtime_authority;
     observer_scope;
+    observer_instance_id;
     event_stream;
     last_event_id;
     created_at = 0.0;
@@ -810,7 +820,8 @@ let touch session_id =
 
 let client_matches_target target ~jsonrpc_payload ~visibility (client : client) =
   session_kind_matches_target target ~runtime_authority:(Some client.runtime_authority)
-    ~observer_scope:client.observer_scope ~jsonrpc_payload client.kind
+    ~observer_scope:client.observer_scope ~observer_instance_id:client.observer_instance_id
+    ~jsonrpc_payload client.kind
   && visibility_permitted (Some (client.agent_name, client.role)) visibility
 
 (** {1 External Subscriber Hook}
@@ -841,6 +852,7 @@ type external_subscriber = {
   sub_id: string;
   runtime_authority: runtime_authority option;
   observer_scope: observer_scope option;
+  observer_instance_id: string option;
   callback: external_event -> unit;
   is_alive: unit -> bool;
   (** Returns false if the subscriber should be removed.
@@ -879,7 +891,8 @@ let subscribe_external ?runtime_authority ?observer_instance_id ~id ~callback ?(
   let observer_scope = match runtime_authority, observer_instance_id with
     | Some runtime_authority, Some instance_id -> Some (observer_scope ~runtime_authority ~instance_id)
     | (None, _ | _, None) -> None in
-  let subscriber = { sub_id = id; runtime_authority; observer_scope; callback; is_alive } in
+  let subscriber =
+    { sub_id = id; runtime_authority; observer_scope; observer_instance_id; callback; is_alive } in
   let replaced, count =
     Lockfree_atomic.update_with_commit external_subscribers (fun state ->
       let replaced = SMap.mem id state.subscribers in
@@ -965,6 +978,8 @@ let external_matches_target target (subscriber : external_subscriber) =
       Option.exists (equal_runtime_authority authority) subscriber.runtime_authority
   | Scoped_runtime_observers scope ->
       Option.exists (equal_observer_scope scope) subscriber.observer_scope
+  | Instance_observers instance_id ->
+      Option.exists (String.equal instance_id) subscriber.observer_instance_id
   | All | Observers | Presence_only -> true
 
 let publication_inputs : external_subscriber list Atomic.t = Atomic.make []
@@ -975,7 +990,7 @@ let subscribe_publication_inputs ~runtime_authority ?observer_instance_id callba
       observer_instance_id in
   let subscription =
     { sub_id = "runtime-publication-input"; runtime_authority = Some runtime_authority
-    ; observer_scope; callback; is_alive = (fun () -> true) } in
+    ; observer_scope; observer_instance_id; callback; is_alive = (fun () -> true) } in
   Lockfree_atomic.update publication_inputs (fun current -> subscription :: current);
   fun () -> Lockfree_atomic.update publication_inputs
     (List.filter (fun current -> current != subscription))
@@ -984,7 +999,7 @@ let subscribe_publication_inputs ~runtime_authority ?observer_instance_id callba
 let notify_publication_inputs ~target event =
   match target with
   | Presence_only | Runtime_presence _ -> ()
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ ->
+  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
     let visibility = event_visibility event.ext_payload in
     List.iter (fun subscription ->
       if external_matches_target target subscription
@@ -1130,13 +1145,15 @@ let broadcast_is_unobservable target ~buffer ~notify_external =
                 target
                 ~runtime_authority:(Some client.runtime_authority)
                 ~observer_scope:client.observer_scope
+                ~observer_instance_id:client.observer_instance_id
                 ~jsonrpc_payload:false
                 client.kind)
             state.entries)
   (* Not skipped: these arms need [jsonrpc_payload], which costs a filter pass
      over the payload, so the check would no longer be the O(1) it has to be on
      this path. *)
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ -> false
+  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
+    false
 
 (* What a broadcast carries: a value to encode in the frame, or a value encoded
    already, whose text the frame is written from. *)
@@ -1157,7 +1174,8 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
   let visibility = event_visibility json in
   let target_label = match target with
     | All -> "all"
-    | Observers | Runtime_observers _ | Scoped_runtime_observers _ -> "observers"
+    | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
+      "observers"
     | Presence_only | Runtime_presence _ -> "presence"
   in
   let delivery, failed =
@@ -1288,8 +1306,12 @@ let broadcast json = broadcast_impl All (Value json)
 let broadcast_to target json =
   match target with
   | Runtime_presence _ -> invalid_arg "broadcast_to: use broadcast_presence_to_runtime"
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Presence_only ->
+  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _
+  | Presence_only ->
       broadcast_impl target (Value json)
+
+let broadcast_to_sse_observers json =
+  broadcast_impl ~notify_external:false Observers (Value json)
 
 let broadcast_to_sse_runtime_observers authority json =
   broadcast_impl ~notify_external:false (Runtime_observers authority) (Value json)
@@ -1298,14 +1320,14 @@ let broadcast_to_with_commit target ~on_committed json =
   match target with
   | Presence_only | Runtime_presence _ ->
       invalid_arg "broadcast_to_with_commit: presence is not replayed"
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ ->
+  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
       broadcast_impl ~on_committed:(fun _ -> on_committed ()) target (Value json)
 
 let broadcast_encoded_to_with_receipts target ~on_fanout ~on_committed encoded =
   match target with
   | Presence_only | Runtime_presence _ ->
       invalid_arg "broadcast_encoded_to_with_receipts: presence is not replayed"
-  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ ->
+  | All | Observers | Runtime_observers _ | Scoped_runtime_observers _ | Instance_observers _ ->
       broadcast_impl ~on_fanout ~on_committed target (Encoded encoded)
 
 (** Broadcast an ephemeral presence/awareness event. Presence events are live

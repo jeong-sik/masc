@@ -36,6 +36,10 @@ type broadcast_target =
   | Runtime_observers of runtime_authority
   | Scoped_runtime_observers of observer_scope
   (** Only Observers that registered for this workspace and instance. *)
+  | Instance_observers of string
+  (** Only Observers that registered for this workspace instance. Capture the
+      instance from the source's admitted workspace before an operation;
+      reading it later does not identify that operation's owner. *)
   | Presence_only
   | Runtime_presence of runtime_authority
 
@@ -65,6 +69,7 @@ type client = {
   role : Masc_domain.agent_role;
   runtime_authority : runtime_authority;
   observer_scope : observer_scope option;
+  observer_instance_id : string option;
   event_stream : delivery_stream;
   last_event_id : int Atomic.t;
   created_at : float;
@@ -227,6 +232,13 @@ val current_id : unit -> int
 
 val broadcast : Yojson.Safe.t -> unit
 val broadcast_to : broadcast_target -> Yojson.Safe.t -> unit
+
+val broadcast_to_sse_observers : Yojson.Safe.t -> unit
+(** Send to the observer sessions only, without external subscribers. It does
+    not suspend: the fan-out holds a [Stdlib.Mutex], checks each session's
+    queue capacity before adding to it, and disconnects a full session instead
+    of waiting. A caller holding a lock may call it. Publication inputs
+    ({!subscribe_publication_inputs}) still see the event. *)
 
 val broadcast_to_sse_runtime_observers : runtime_authority -> Yojson.Safe.t -> unit
 (** Send to [authority]'s observer sessions only, without external

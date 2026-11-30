@@ -225,14 +225,30 @@ related: []
 - 확장 필드: 이벤트의 `metadata.masc` 객체로 옮긴다. ATD 에서는 종류마다 `metadata` record 를 적는다. masc 는 `metadata` 에서 `masc` key 하나만 쓴다.
   - 옮길 필드: `TEXT_MESSAGE_*`·`TOOL_CALL_*`·`CUSTOM` 의 `threadId`·`runId`, `textStreamScope`, `textResponse`, `toolStreamScope`, `providerMessageId`, `toolCallBlockIndex`.
   - `RUN_ERROR` 의 `threadId`·`runId` 는 지운다. `RunErrorEvent` 에 그 자리가 없고, stream 에 열린 run 이 곧 그 run 이다.
-- id: 서버가 occurrence 로 만든다. provider id 는 쓰지 않고 `metadata.masc.providerMessageId` 로만 싣는다.
-  - `messageId`: `keeper-message-<operation>-<content_generation>-<textStreamScope>`.
-  - `toolCallId`: `keeper-tool-<operation>-<content_generation>-<toolStreamScope>-<toolCallBlockIndex>`.
+- id: 서버가 occurrence 로 만든다. provider id 는 id 로 쓰지 않는다. provider message id 는 `metadata.masc.providerMessageId` 에, provider tool call id 는 `metadata.masc.providerToolCallId` 에 싣는다.
+  - `messageId`: `keeper-message-<runId>-<turn>-<textStreamScope>`.
+  - `toolCallId`: `keeper-tool-<runId>-<turn>-<toolStreamScope>-<toolCallBlockIndex>`.
   - reasoning 의 `messageId` 도 thinking 의 response 식별자로 같은 꼴을 쓴다.
-  - operation id 는 thread 안에서 하나뿐이다. 나머지는 operation 안의 occurrence 다. 이 조합이 겹치지 않는지는 순서 시험이 본다.
+  - `<runId>` 는 그 frame 이 속한 run 의 id 다. `chat/stream` 에서는 operation run id 이고(「응답 머리」), autonomous 턴에서는 그 턴의 run id 다. projection 이 가진 값을 그대로 쓴다. run id 에서 operation id 를 문자열로 떼어 내지 않는다.
+  - `<turn>` 은 그 턴의 `Run_started` journal seq 다. bridge 의 `content_generation` 이 이 값이다(`lib/server/server_routes_http_keeper_stream.ml:1531`, `lib/keeper/keeper_autonomous_stream.ml:70`).
+    - tool occurrence 에는 generation 이 없다. 그래서 projection 은 이벤트의 journal seq 를 받고, `Run_started` 에서 그 seq 를 턴으로 기억한다.
+    - live, 재생, observer 모두 이벤트의 seq 를 가지므로 같은 id 를 낸다.
+    - 턴이 열리기 전의 text·tool 이벤트는 서버 결함이다. id 를 지어내지 않고 거절한다.
+  - 서버가 쓴 글(`Unobserved_scope`)에는 provider response 가 없다. 그 message 는 `keeper-message-<runId>-<turn>-server` 다. 취소 안내(`server_routes_http_keeper_stream.ml:2694`)와 fallback 글(`:2736`)이 이 경우다.
+  - 겹치지 않는 근거.
+    - run id 는 thread 안에서 하나뿐이다. `<turn>` 은 journal seq 라 run 안의 턴마다 다르다.
+    - stream scope 는 재시도마다 새 값이 된다. 「later attempt advances to a fresh scope」(`lib/keeper/keeper_stream_tool_accum.mli:36-37`).
+    - 닫힌 provider call 뒤에도 새 값이 된다(`keeper_stream_tool_accum.ml:1111`, `advance_to_empty_scope` `:163`).
+    - block index 는 scope 안에서 하나뿐이다.
+    - id 끝의 정수 자리 수가 정해져 있다. 그래서 `<runId>` 에 `-` 가 있어도 오른쪽에서 나누면 하나로 읽힌다. 이 조합이 겹치지 않는지는 순서 시험이 본다.
+  - 묶인 턴은 모델 호출 하나를 member 마다 보낸다. member 마다 runId 가 달라서 `toolCallId` 도 다르고, `providerToolCallId` 는 같다.
+  - masc 클라이언트는 tool 행을 지금처럼 occurrence 로 고른다. 승인·기록 행·도구 출력을 짝짓는 데는 provider tool call id 를 쓴다. 지금 그 값을 `toolCallId` 에서 읽는 곳을 `providerToolCallId` 로 옮긴다.
+    - Dashboard: `keeper-state.ts` 의 승인 짝짓기(`:1131`, `:1155`)와 기록 행 짝짓기(`:1686`), `tool-call-output-store.ts:19`.
+    - TUI: `lib/masc_tui/protocol/wire_fleet.ml` 의 `resolve_tool_reference`(`:3332`).
+    - 승인 답 API 는 provider tool call id 를 받는다(`lib/server/server_routes_http_keeper_control.ml:45`). 그 값은 지금처럼 `KEEPER_TOOL_APPROVAL_REQUESTED` 의 value 에 있다.
 - 끊긴 item: projection 은 응답마다 열린 message·tool call·reasoning 을 들고 있다가 닫는다.
   - 닫는 때: 턴 끝(`masc.KEEPER_TURN_FINISHED`·`_FAILED` 앞), provider 재시도(`masc.KEEPER_PROVIDER_RETRY` 앞), run 끝 앞.
-  - 재시도 뒤 item 은 앞과 다른 id 를 쓴다. 지금 occurrence 가 재시도마다 바뀌는지는 단계 2 에서 확인한다. 바뀌지 않으면 runtime attempt 를 id 에 넣는다.
+  - 재시도 뒤 item 은 앞과 다른 id 를 쓴다. stream scope 가 재시도마다 새 값이 되므로(위 「겹치지 않는 근거」) runtime attempt 를 id 에 넣지 않는다.
 - `snapshot`: Q5 를 정한 뒤 옮긴다.
 - role: ATD `role` 을 1.0 의 네 값으로 좁힌다. `tool` 이 빠지고 `developer` 가 생긴다. 서버는 이 frame 에 `User`·`Assistant` 만 쓰므로(§1.2) 빠지는 값을 쓰는 곳이 없다.
 - CUSTOM 이름: `masc.` 를 앞에 붙인다. 예: `masc.KEEPER_CONNECTED`.
@@ -244,7 +260,8 @@ related: []
 
 #### frame 위치와 이어 받기
 
-- journal 이벤트 하나가 frame 여럿이 된다. `REASONING_START`·`REASONING_MESSAGE_START`, 턴 끝·재시도 앞의 `_END` 가 그렇다. 지금 projection(`Server_keeper_chat_agui_projection.project`)은 이벤트 하나에 frame 을 많아야 하나 낸다.
+- journal 이벤트 하나가 frame 여럿이 된다. `REASONING_START`·`REASONING_MESSAGE_START`, 턴 끝·재시도 앞의 `_END` 가 그렇다. 응답의 첫 글 조각도 그렇다. 그 응답의 `TEXT_MESSAGE_START` 와 `TEXT_MESSAGE_CONTENT` 를 같이 낸다. 지금 projection(`Server_keeper_chat_agui_projection.project`)은 이벤트 하나에 frame 을 많아야 하나 낸다.
+  - 지금 `TEXT_MESSAGE_START` 는 턴마다 하나다. route 가 operation 마다 같은 id `keeper-operation-message-<operation>` 로 연다(`server_routes_http_keeper_stream.ml:3350`). 그래서 continuation 턴들이 한 messageId 를 다시 쓴다. 응답마다 여는 message 로 바꾸면 이 재사용이 없어진다.
 - frame 위치는 (journal seq, 순번)이다. 순번은 그 이벤트가 낸 frame 안에서 0 부터 센다. projection 은 journal 만의 함수라 live, 재생, observer 가 같은 위치를 낸다.
 - SSE `id:` 는 `<seq>:<순번>` 이다. Dashboard `parseSseEvent` 와 TUI `cmd_executor.ml` 은 두 부분을 음이 아닌 십진 정수로 엄격하게 디코드한다. 1.0 클라이언트는 이 필드를 무시한다. observer 는 정수 `seq` 와 `frame_index` 를 함께 보내고, 위치 없는 frame 은 둘 다 생략한다.
 - 이어 받기: `since_seq` 는 그대로 정수 seq 다. 재생은 그 seq 의 이벤트부터(포함) 보내고, 소비자가 위치로 거른다. 묶음 중간에서 끊긴 클라이언트도 나머지 frame 을 받는다. 포함 규칙은 chat SSE 재생에만 해당한다. journal 조회와 Dashboard·TUI 의 journal 커서, `seq_is_after` 는 기존 배타 규칙을 유지한다.
@@ -400,10 +417,11 @@ related: []
    - 확인: 검사기가 지금 fixture 에서 §1.1 과 같은 수를 낸다.
 2. **wire 를 1.0 모양으로**
    - 층마다 서버, masc 클라이언트 셋, fixture 를 같이 바꾼다. 각 층의 CI 가 깨지지 않게 하기 위해서다.
-   - 층 2-a: timestamp, `metadata.masc`, id, role.
-   - 층 2-b: 응답 머리, 턴 CUSTOM, 기록으로 만드는 끝과 그 세 길, CUSTOM 이름과 생성기의 `.`, thinking, 두 SSE reader 와 observer 위치의 동시 전환, smoke 스크립트.
+   - 층 2-a: timestamp, `metadata.masc`, `toolCallId` 와 `providerToolCallId`, role.
+   - 층 2-b: 응답 머리, 턴 CUSTOM, 기록으로 만드는 끝과 그 세 길, CUSTOM 이름과 생성기의 `.`, thinking, `messageId`, 두 SSE reader 와 observer 위치의 동시 전환, smoke 스크립트.
+     - `messageId` 가 2-b 인 이유: 응답마다 message 를 열면 이벤트 하나가 frame 둘을 낸다(「frame 위치와 이어 받기」). 그 위치 `(seq, 순번)` 이 2-b 에서 생긴다. `TOOL_CALL_*` 는 이벤트 하나에 frame 하나라 2-a 에서 바꿀 수 있다.
    - 층 2-c: fixture 를 생성자마다 채우고 frame 시험과 순서 시험을 켠다.
-   - 확인: 두 시험 통과, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
+   - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 재시도·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**
    - 먼저 정할 것: 첫 claim 사실(「이벤트 순서」)을 어디에 둘지와, 그 사실이 없는 기존 기록을 어떻게 읽을지. 기존 기록에서 첫 claim 전임을 확인할 수 없으면 이미 claim 한 경로를 쓴다는 규칙은 그대로다.
    - 확인: 입력 해석 표의 행마다 시험, 중복 전송 표의 행마다 시험(붙은 응답의 최종 글이 한 번인지 포함), `MESSAGES_SNAPSHOT` 을 포함한 응답이 순서 시험을 통과.

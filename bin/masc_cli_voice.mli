@@ -32,9 +32,9 @@ val voice_local_setup_exit :
     [runtime_config_path_for_base_path] names for the normalized [base_path].
     Nothing is written and 1 is returned when the writer cannot be found or
     read, when the workspace has no runtime.toml to write into, when a
-    standalone voice file is in use, when [macos-say] already names another
-    provider, or when the writer refuses the change. 1 is also returned, with
-    no claim about what was stored, when the server's answer to a setup
-    request does not arrive. The empty request returns 2 only after those
-    earlier checks have passed. [main_eio] passes its own path function, which
-    its other commands share. *)
+    standalone voice file is in use, when a speaking voice is asked for and
+    [macos-say] already names another provider, or when the writer refuses the
+    change. 1 is also returned, with no claim about what was stored, when the
+    server's answer to a setup request does not arrive. The empty request
+    returns 2 only after those earlier checks have passed. [main_eio] passes
+    its own path function, which its other commands share. *)

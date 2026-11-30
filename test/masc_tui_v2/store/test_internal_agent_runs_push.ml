@@ -259,14 +259,26 @@ let other_runtime_tabs =
     Nav.Runtime_addons_browser;
   ]
 
+(* Names the tab in a failure message. Closed on purpose: a new tab must be
+   named here before this file compiles. *)
+let runtime_tab_name = function
+  | Nav.Runtime_quotas_credits -> "quotas_credits"
+  | Nav.Runtime_efficiency_spend -> "efficiency_spend"
+  | Nav.Runtime_failover_lanes -> "failover_lanes"
+  | Nav.Runtime_fusion -> "fusion"
+  | Nav.Runtime_tools_usage -> "tools_usage"
+  | Nav.Runtime_connectors -> "connectors"
+  | Nav.Runtime_addons_browser -> "addons_browser"
+
 let u17_other_runtime_tabs_ask_for_nothing () =
   List.iter
     (fun tab ->
       List.iter
         (fun registry ->
           let m, cmds = push (initial () |> on_runtime_tab tab) registry in
-          check_bool (registry_name registry ^ ": no request") true (cmds = []);
-          check_bool "run list stale" true
+          let where = registry_name registry ^ " on " ^ runtime_tab_name tab in
+          check_bool (where ^ ": no request") true (cmds = []);
+          check_bool (where ^ ": run list stale") true
             (Observed.is_stale (runtime_of m).Runtime_store.exact_lane_runs))
         every_registry)
     other_runtime_tabs

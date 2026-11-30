@@ -102,4 +102,7 @@ val error_json : string -> Yojson.Safe.t
 (** {1 Configuration} *)
 
 val max_content_length : unit -> int
-(** [MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH], default 4000, floored at 1. *)
+(** Largest accepted message in bytes: [MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH]
+    (default {!Env_setting.Int_knob.Channel_gate_max_content_bytes}), floored at 1.
+    The default is above every connector's own message limit, so a message the
+    provider accepted is not dropped here. *)

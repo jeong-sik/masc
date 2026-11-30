@@ -21,7 +21,40 @@ let with_knob value f =
 
 let test_default_when_unset () =
   with_knob "" (fun () ->
-    check int "unset keeps the documented 4000" 4000 (Channel_gate.max_content_length ()))
+    check int "unset uses the declared default"
+      (Env_setting.Int_knob.default Env_setting.Int_knob.Channel_gate_max_content_bytes)
+      (Channel_gate.max_content_length ()))
+;;
+
+let validate_content content =
+  with_knob "" (fun () ->
+    let message : Channel_gate.inbound_message =
+      { channel = "discord"
+      ; channel_user_id = "900000000000000001"
+      ; channel_user_name = "person"
+      ; channel_workspace_id = "800000000000000001"
+      ; keeper_name = "keeper"
+      ; content
+      ; idempotency_key = "discord-msg-1"
+      ; metadata = []
+      }
+    in
+    match Channel_gate.validate message with
+    | Ok () -> ()
+    | Error error -> fail (Channel_gate.validation_error_to_string error))
+;;
+
+let repeated count text = String.concat "" (List.init count (fun _ -> text))
+
+(* A Discord message of 4,000 characters (the Nitro limit) in Korean is 12,000
+   bytes. It used to be refused, with no turn and no chat record. *)
+let test_a_full_length_korean_message_passes () =
+  validate_content (repeated 4000 "\xea\xb0\x80")
+;;
+
+(* Slack accepts 40,000 characters; at four bytes each that is 160,000 bytes. *)
+let test_a_full_length_slack_message_passes () =
+  validate_content (repeated 40000 "\xf0\x9f\x98\x80")
 ;;
 
 let test_knob_raises_the_ceiling () =
@@ -54,6 +87,10 @@ let () =
     "channel gate content length knob"
     [ ( "max_content_length"
       , [ test_case "default when unset" `Quick test_default_when_unset
+        ; test_case "full-length Korean message passes" `Quick
+            test_a_full_length_korean_message_passes
+        ; test_case "full-length Slack message passes" `Quick
+            test_a_full_length_slack_message_passes
         ; test_case "knob raises the ceiling" `Quick test_knob_raises_the_ceiling
         ; test_case "non-positive is floored" `Quick test_non_positive_is_floored
         ; test_case "malformed fails closed" `Quick test_malformed_fails_closed

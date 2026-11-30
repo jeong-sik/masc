@@ -132,22 +132,35 @@ let goal_pipeline_cases =
       true (contains_sub ~needle:"Executing" (grid_row_text grid ~y:0))
   in
   let phase_icons_match_the_stage_labels () =
+    (* [Ops_common.put_line] trims every segment it draws, so the space the
+       stepper puts between a mark and its label (and the active pill's
+       padding) does not reach the grid: the row reads "✓Executing─>○ ...".
+       Compare with spaces removed so the assertion pins the mark+label
+       pairing rather than that padding. *)
+    let squeeze s = String.concat "" (String.split_on_char ' ' s) in
     let assert_parts phase parts =
       let rows, grid = stepper_run ~w:120 ~h:3 phase in
       Alcotest.(check int) "one stage row" 1 rows;
-      let text = grid_row_text grid ~y:0 in
+      let text = squeeze (grid_row_text grid ~y:0) in
       List.iter
         (fun part ->
           Alcotest.(check bool) ("stepper contains " ^ part) true
-            (contains_sub ~needle:part text))
+            (contains_sub ~needle:(squeeze part) text))
         parts
     in
     let check = Glyph.to_utf8 Glyph.Check_mark
     and healthy = Glyph.to_utf8 Glyph.Live_healthy
     and idle = Glyph.to_utf8 Glyph.Live_idle
     and ai = Glyph.to_utf8 Glyph.Ai_spark in
+    assert_parts Wire_work.Executing
+      [ healthy ^ " Executing"; idle ^ " Verifying"; idle ^ " Confirm"
+      ; idle ^ " Completed"; idle ^ " Candle" ];
     assert_parts Wire_work.Verifying
-      [ check ^ " Executing"; healthy ^ " Verifying"; idle ^ " Confirm" ];
+      [ check ^ " Executing"; healthy ^ " Verifying"; idle ^ " Confirm"
+      ; idle ^ " Completed"; idle ^ " Candle" ];
+    assert_parts Wire_work.Awaiting_confirmation
+      [ check ^ " Executing"; check ^ " Verifying"; healthy ^ " Confirm"
+      ; idle ^ " Completed"; idle ^ " Candle" ];
     assert_parts Wire_work.Completed
       [ check ^ " Executing"; check ^ " Verifying"; check ^ " Confirm"
       ; check ^ " Completed"; ai ^ " Candle" ]

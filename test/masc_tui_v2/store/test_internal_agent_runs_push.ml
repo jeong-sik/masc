@@ -87,6 +87,18 @@ let is_run_detail = function
 let runtime_of (m : Model.t) : Runtime_store.t = m.runtime
 let check_bool = Alcotest.(check bool)
 
+let registry_name = function
+  | Runs.Verification -> "verification"
+  | Runs.Goal_verification -> "goal_verification"
+  | Runs.Exact_lane -> "exact_lane"
+
+(* A reply the way the HTTP layer delivers it, so a slot reaches its state by
+   the store's own path. *)
+let reply (m : Model.t) http_reply =
+  fst (Update_http.apply_http_reply ~now:t0 m http_reply)
+
+let refused status = Msg.Http_error { status; body = ""; api_error = None }
+
 (* decoder *)
 
 let every_registry = [ Runs.Verification; Runs.Goal_verification; Runs.Exact_lane ]
@@ -181,14 +193,11 @@ let u5_exact_lane_on_fusion () =
     (Observed.is_stale (runtime_of m).Runtime_store.standalone_lanes)
 
 let u12_refused_lane_table_is_not_asked_again () =
-  let m = failover () in
   let m =
-    {
-      m with
-      Model.runtime =
-        { (runtime_of m) with Runtime_store.standalone_lanes_auth_denied = true };
-    }
+    reply (failover ()) (Msg.Reply_standalone_lanes (Error (refused 403)))
   in
+  check_bool "the 403 reply refused the lane table" true
+    (runtime_of m).Runtime_store.standalone_lanes_auth_denied;
   let _, cmds = push m Runs.Exact_lane in
   check_bool "no lane table read" false (asks is_standalone_lanes cmds);
   check_bool "reads run list" true (asks is_exact_runs cmds)
@@ -241,6 +250,27 @@ let u9_exact_lane_on_work_leaves_queue () =
     = before.Model.work.Work_store.verification_generation);
   check_bool "no queue read" false (asks is_verifications cmds)
 
+let other_runtime_tabs =
+  [
+    Nav.Runtime_quotas_credits;
+    Nav.Runtime_efficiency_spend;
+    Nav.Runtime_tools_usage;
+    Nav.Runtime_connectors;
+    Nav.Runtime_addons_browser;
+  ]
+
+let u17_other_runtime_tabs_ask_for_nothing () =
+  List.iter
+    (fun tab ->
+      List.iter
+        (fun registry ->
+          let m, cmds = push (initial () |> on_runtime_tab tab) registry in
+          check_bool (registry_name registry ^ ": no request") true (cmds = []);
+          check_bool "run list stale" true
+            (Observed.is_stale (runtime_of m).Runtime_store.exact_lane_runs))
+        every_registry)
+    other_runtime_tabs
+
 let other_screen_cases =
   [
     Alcotest.test_case "other workspace" `Quick
@@ -251,6 +281,8 @@ let other_screen_cases =
       u8_verification_on_work_rereads_queue;
     Alcotest.test_case "exact_lane on Work" `Quick
       u9_exact_lane_on_work_leaves_queue;
+    Alcotest.test_case "other Runtime tabs" `Quick
+      u17_other_runtime_tabs_ask_for_nothing;
   ]
 
 (* Run detail *)
@@ -285,10 +317,32 @@ let u11_closed_detail_is_not_read () =
   let _, cmds = push m Runs.Exact_lane in
   check_bool "no detail read" false (asks is_run_detail cmds)
 
+(* The server builds the run list, the lane table and a run's detail from all
+   three registries, so each registry's push reaches all three. *)
+let u13_every_registry_rereads_the_common_slots () =
+  List.iter
+    (fun registry ->
+      let name = registry_name registry in
+      let m, cmds = push (with_run_detail ()) registry in
+      let rt = runtime_of m in
+      check_bool (name ^ ": run list stale") true
+        (Observed.is_stale rt.Runtime_store.exact_lane_runs);
+      check_bool (name ^ ": lane table stale") true
+        (Observed.is_stale rt.Runtime_store.standalone_lanes);
+      check_bool (name ^ ": detail stale") true
+        (Observed.is_stale rt.Runtime_store.exact_run_detail);
+      check_bool (name ^ ": reads run list") true (asks is_exact_runs cmds);
+      check_bool (name ^ ": reads lane table") true
+        (asks is_standalone_lanes cmds);
+      check_bool (name ^ ": reads detail") true (asks is_run_detail cmds))
+    every_registry
+
 let detail_cases =
   [
     Alcotest.test_case "open detail" `Quick u10_open_detail_is_reread;
     Alcotest.test_case "closed detail" `Quick u11_closed_detail_is_not_read;
+    Alcotest.test_case "common slots on every registry" `Quick
+      u13_every_registry_rereads_the_common_slots;
   ]
 
 let () =

@@ -1781,7 +1781,6 @@ let run_keepalive_unified_turn
 let refresh_work_as_heartbeat = Keeper_heartbeat_loop_refresh_work.refresh_work_as_heartbeat
 
 let maybe_write_heartbeat_snapshot = Keeper_heartbeat_loop_snapshot_timing.maybe_write_heartbeat_snapshot
-let record_keepalive_stage_timing = Keeper_heartbeat_loop_snapshot_timing.record_keepalive_stage_timing
 
 (* Spec navigation (OCaml -> TLA+) — plan §19 Cycle 27 anchor for
    B1 (Heartbeat).  Authoritative spec mirror is
@@ -1829,21 +1828,9 @@ let run_heartbeat_loop
   (* Cycle 43: KeeperHeartbeat.tla [turn_state] mirror. Single-fiber by
      construction — only this loop body reads/writes the ref. *)
   let turn_running = ref false in
-  (* Phase 0: per-stage timing ring buffer.
-     ring_size is read once at fiber start — mid-flight resize requires
-     ring buffer reallocation, so new values apply on next fiber restart. *)
-  let ring_sz = Keeper_keepalive_signal.stage_timing_ring_size () in
-  let timing_ring =
-    Array.make
-      ring_sz
-      { presence_ms = 0.0
-      ; snapshot_ms = 0.0
-      ; board_ms = 0.0
-      ; turn_ms = 0.0
-      }
-  in
-  let timing_cursor = ref 0 in
-  let timing_filled = ref 0 in
+  (* Phase 0: per-stage timing rings. The ring size is read once at fiber
+     start, so a changed size applies at the next fiber restart. *)
+  let stage_timing = Keeper_keepalive_signal.create_stage_timing () in
   let work_as_hb () = Runtime_params.get Runtime_settings.keeper_work_as_hb_enabled in
   (* Persistent AGENT_CORE Context.t — created once per keeper lifecycle.
      AGENT_CORE Context.t is a mutable cross-turn state container for values
@@ -1945,8 +1932,7 @@ let run_heartbeat_loop
           ~now_ts
           ~last_snapshot_ts
           ~snapshot_interval_sec:(snapshot_interval_sec ())
-          ~timing_ring
-          ~timing_filled:!timing_filled;
+          ~stage_timing;
         let t_snapshot_end = Time_compat.now () in
         let t_board_start = t_snapshot_end in
         (* Compute warmup state BEFORE board collection so cursor
@@ -2153,20 +2139,12 @@ let run_heartbeat_loop
                  "%s: skipping work-as-heartbeat refresh after crashed keepalive cycle"
                  m.name));
         let t_turn_end = Time_compat.now () in
-        (* Phase 0: push stage timing to ring buffer *)
-        record_keepalive_stage_timing
-          ~timing_ring
-          ~timing_cursor
-          ~timing_filled
-          ~ring_sz
-          ~t_presence_start
-          ~t_presence_end
-          ~t_snapshot_start
-          ~t_snapshot_end
-          ~t_board_start
-          ~t_board_end
-          ~t_turn_start
-          ~t_turn_end;
+        (* Phase 0: record each stage's time in its ring. *)
+        Keeper_keepalive_signal.(
+          record_stage stage_timing.presence ~started:t_presence_start ~finished:t_presence_end;
+          record_stage stage_timing.snapshot ~started:t_snapshot_start ~finished:t_snapshot_end;
+          record_stage stage_timing.board ~started:t_board_start ~finished:t_board_end;
+          record_stage stage_timing.turn ~started:t_turn_start ~finished:t_turn_end);
         (* Carry the inter-cycle sleep result into the next iteration so the
            turn evaluator can distinguish a broadcast wakeup ([Woken]) from this
            keeper's configured cadence ([Timeout]).

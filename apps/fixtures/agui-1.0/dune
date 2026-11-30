@@ -1,0 +1,16 @@
+; schema.json is the AG-UI 1.0 JSON Schema, copied byte for byte from
+; upstream. SOURCE records its URL, day and sha256, and only a person
+; replaces the copy (RFC-agui-1-0-conformance D1).
+;
+; `dune build @apps/fixtures/agui-1.0/agui_schema` validates the Keeper chat
+; fixtures against it. No pull request builds this alias yet: stage 2-c moves
+; the rule to check once every fixture passes.
+
+(rule
+ (alias agui_schema)
+ (action
+  (run
+   %{exe:../../../test/agui_schema/agui_schema_check.exe}
+   %{dep:schema.json}
+   %{dep:SOURCE}
+   %{dep:../keeper_chat/agui_frames.json})))

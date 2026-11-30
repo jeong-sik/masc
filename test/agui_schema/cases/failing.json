@@ -1,0 +1,3 @@
+[{"case": "ok", "frame": {"type": "RUN_STARTED", "threadId": "t", "runId": "r", "timestamp": 1}},
+ {"case": "unknown type", "frame": {"type": "NOPE"}},
+ {"case": "no type", "frame": {"threadId": "t"}}]

@@ -1,0 +1,83 @@
+; The checker's exit codes and messages: 2 when an input is refused, 1 when
+; a frame fails, 0 when every frame passes. Each case writes stdout and
+; stderr to <case>.out; runtest compares it with <case>.expected.
+
+(rule
+ (with-outputs-to
+  wrong_sha256.out
+  (with-accepted-exit-codes
+   2
+   (run
+    %{exe:../agui_schema_check.exe}
+    %{dep:../../../apps/fixtures/agui-1.0/schema.json}
+    %{dep:wrong_sha256.SOURCE}
+    %{dep:passing.json}))))
+
+(rule
+ (alias runtest)
+ (action
+  (diff wrong_sha256.expected wrong_sha256.out)))
+
+(rule
+ (with-outputs-to
+  no_fetched.out
+  (with-accepted-exit-codes
+   2
+   (run
+    %{exe:../agui_schema_check.exe}
+    %{dep:../../../apps/fixtures/agui-1.0/schema.json}
+    %{dep:no_fetched.SOURCE}
+    %{dep:passing.json}))))
+
+(rule
+ (alias runtest)
+ (action
+  (diff no_fetched.expected no_fetched.out)))
+
+(rule
+ (with-outputs-to
+  no_frames.out
+  (with-accepted-exit-codes
+   2
+   (run
+    %{exe:../agui_schema_check.exe}
+    %{dep:../../../apps/fixtures/agui-1.0/schema.json}
+    %{dep:../../../apps/fixtures/agui-1.0/SOURCE}
+    %{dep:no_frames.json}))))
+
+(rule
+ (alias runtest)
+ (action
+  (diff no_frames.expected no_frames.out)))
+
+(rule
+ (with-outputs-to
+  failing.out
+  (with-accepted-exit-codes
+   1
+   (run
+    %{exe:../agui_schema_check.exe}
+    %{dep:../../../apps/fixtures/agui-1.0/schema.json}
+    %{dep:../../../apps/fixtures/agui-1.0/SOURCE}
+    %{dep:failing.json}))))
+
+(rule
+ (alias runtest)
+ (action
+  (diff failing.expected failing.out)))
+
+(rule
+ (with-outputs-to
+  passing.out
+  (with-accepted-exit-codes
+   0
+   (run
+    %{exe:../agui_schema_check.exe}
+    %{dep:../../../apps/fixtures/agui-1.0/schema.json}
+    %{dep:../../../apps/fixtures/agui-1.0/SOURCE}
+    %{dep:passing.json}))))
+
+(rule
+ (alias runtest)
+ (action
+  (diff passing.expected passing.out)))

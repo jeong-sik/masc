@@ -301,24 +301,21 @@ let earliest a b =
    after [now] is dropped: its slot would lie past every hour the TUI draws and
    would prune the day behind it. *)
 let read_tail ~schedule_of_turn ~now ~window_start path =
-  if not (Fs_compat.file_exists path)
-  then Ok Log_absent
-  else (
-    match
-      Keeper_memory_recall.read_file_tail_lines_with_completion
-        path
-        ~max_bytes:seed_tail_max_bytes
-        ~max_lines:seed_tail_max_lines
-    with
-    | Error exn_class ->
-      Keeper_memory_recall.record_memory_recall_read_error
-        ~site:"keeper_turn_pulse_seed"
-        path
-        exn_class;
-      Error exn_class
-    | Ok { lines; completion = _; from_file_start } ->
-      (* [lines] runs oldest to newest; walk it newest first. *)
-      let rec collect samples oldest_row = function
+  match
+    Keeper_memory_recall.read_file_tail_lines_with_completion
+      path
+      ~max_bytes:seed_tail_max_bytes
+      ~max_lines:seed_tail_max_lines
+  with
+  | Error exn_class ->
+    Keeper_memory_recall.record_memory_recall_read_error
+      ~site:"keeper_turn_pulse_seed"
+      path
+      exn_class;
+    Error exn_class
+  | Ok { lines; completion = _; from_file_start } ->
+    (* [lines] runs oldest to newest; walk it newest first. *)
+    let rec collect samples oldest_row = function
         | [] ->
           Starts_inside_window
             { samples = List.rev samples; oldest_row; whole_file = from_file_start }
@@ -337,8 +334,8 @@ let read_tail ~schedule_of_turn ~now ~window_start path =
                   | None -> samples
                 in
                 collect samples (earliest oldest_row (Some at)) rest))
-      in
-      Ok (collect [] None (List.rev lines)))
+    in
+    Ok (collect [] None (List.rev lines))
 ;;
 
 let pulse_of_samples ~known_since samples =
@@ -384,23 +381,21 @@ let logged_schedules ~config ~keeper_name ~window_start =
            | Keeper_turn_log.Reset _ )
        | Error _ -> ())
   in
-  if Fs_compat.file_exists path
-  then (
-    match
-      Keeper_memory_recall.read_file_tail_lines_with_completion
-        path
-        ~max_bytes:turn_log_tail_max_bytes
-        ~max_lines:turn_log_tail_max_lines
-    with
-    | Ok { lines; completion = _; from_file_start = _ } -> List.iter add lines
-    | Error exn_class ->
-      Keeper_memory_recall.record_memory_recall_read_error
-        ~site:"keeper_turn_pulse_seed_turn_log"
-        path
-        exn_class;
-      Log.Keeper.warn
-        ~keeper_name
-        "turn pulse seed could not read the turn log, so scheduled-channel rows can lack schedule evidence");
+  (match
+     Keeper_memory_recall.read_file_tail_lines_with_completion
+       path
+       ~max_bytes:turn_log_tail_max_bytes
+       ~max_lines:turn_log_tail_max_lines
+   with
+   | Ok { lines; completion = _; from_file_start = _ } -> List.iter add lines
+   | Error exn_class ->
+     Keeper_memory_recall.record_memory_recall_read_error
+       ~site:"keeper_turn_pulse_seed_turn_log"
+       path
+       exn_class;
+     Log.Keeper.warn
+       ~keeper_name
+       "turn pulse seed could not read the turn log, so scheduled-channel rows can lack schedule evidence");
   schedules
 ;;
 

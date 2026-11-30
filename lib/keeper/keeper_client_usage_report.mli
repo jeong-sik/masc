@@ -15,10 +15,11 @@ type counts =
   ; cost_usd : float option
   }
 
-(** [usage]'s counts with each cache count as [reported] gives it.
-    [reported] is the client's own reading of the same report, the one its
-    completion hook carries; [usage] holds a cache count the client did not
-    report as 0, for spend. *)
+(** The counts of one report, from the producer's two readings of it:
+    [usage], spend's reading, gives the input, output and cost; [reported],
+    the reading its completion hook carries, gives each cache count. [usage]'s
+    own cache counts are not read: spend's reading of them is
+    {!spend_usage} of the result. *)
 val counts_of_usage :
   Agent_core.Types.api_usage -> reported:Agent_core.Types.reported_cache_usage -> counts
 

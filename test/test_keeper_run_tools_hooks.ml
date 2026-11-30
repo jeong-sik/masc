@@ -1380,7 +1380,16 @@ let test_a_client_report_row_keeps_an_unreported_cache_write_unreported () =
        check string (label ^ ": cache read")
          {|800|}
          (Yojson.Safe.to_string
-            (Option.value (List.assoc_opt "cache_read_tokens" fields) ~default:(`String "absent"))))
+            (Option.value (List.assoc_opt "cache_read_tokens" fields) ~default:(`String "absent")));
+       check string (label ^ ": the stored observation's cache write")
+         (Yojson.Safe.to_string expected)
+         (match List.assoc_opt Masc.Keeper_spend_observation.field fields with
+          | Some observation ->
+            Yojson.Safe.to_string
+              Yojson.Safe.Util.(
+                observation |> member "count" |> member "usage"
+                |> member "cache_creation_input_tokens")
+          | None -> "absent"))
     [ "not reported", None, `Null
     ; "a reported 0", Some 0, `Int 0
     ; "a reported count", Some 150, `Int 150

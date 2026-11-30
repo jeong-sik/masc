@@ -427,8 +427,10 @@ type session_info =
 type usage =
   { input_tokens : int
   ; output_tokens : int
-  ; cached_read_tokens : int
-  ; cached_write_tokens : int
+  ; cached_read_tokens : int option
+  ; cached_write_tokens : int option
+      (** [None]: the client's frame did not carry the count, which is not a
+          count of zero. *)
   ; thought_tokens : int
   ; total_tokens : int
   ; context_used : int option

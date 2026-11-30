@@ -204,7 +204,8 @@ let test_parse_wire_updates_and_usage () =
   in
   check int "input_tokens" 15716 usage.input_tokens;
   check int "output_tokens" 542 usage.output_tokens;
-  check int "cached_read_tokens" 17945 usage.cached_read_tokens;
+  check (option int) "cached_read_tokens" (Some 17945) usage.cached_read_tokens;
+  check (option int) "a reported zero cache write" (Some 0) usage.cached_write_tokens;
   check int "thought_tokens" 405 usage.thought_tokens;
   check int "total_tokens" 34203 usage.total_tokens
 ;;
@@ -214,8 +215,8 @@ let test_driver_aware_usage_normalization () =
   let vibe_wire : Runtime_acp_client.usage =
     { input_tokens = 26920
     ; output_tokens = 166
-    ; cached_read_tokens = 26112
-    ; cached_write_tokens = 0
+    ; cached_read_tokens = Some 26112
+    ; cached_write_tokens = Some 0
     ; thought_tokens = 0
     ; total_tokens = 27086
     ; context_used = Some 9322
@@ -232,8 +233,8 @@ let test_driver_aware_usage_normalization () =
   let agy_wire : Runtime_acp_client.usage =
     { input_tokens = 12929
     ; output_tokens = 401
-    ; cached_read_tokens = 8558
-    ; cached_write_tokens = 0
+    ; cached_read_tokens = Some 8558
+    ; cached_write_tokens = Some 0
     ; thought_tokens = 273
     ; total_tokens = 21888
     ; context_used = Some 11093
@@ -3195,7 +3196,12 @@ let test_vibe_310_config_options_and_permission_hardening () =
     |> Runtime_acp_client.For_testing.parse_prompt_usage
   in
   check int "negative inputTokens clamped to 0" 0 neg_usage.input_tokens;
-  check int "negative outputTokens clamped to 0" 0 neg_usage.output_tokens
+  check int "negative outputTokens clamped to 0" 0 neg_usage.output_tokens;
+  (* #47538: a cache count the result leaves out stays unreported. *)
+  check (option int) "absent cachedReadTokens stays unreported" None
+    neg_usage.cached_read_tokens;
+  check (option int) "absent cachedWriteTokens stays unreported" None
+    neg_usage.cached_write_tokens
 ;;
 
 let pid_alive pid = Sys.command (Printf.sprintf "kill -0 %d 2>/dev/null" pid) = 0
@@ -5418,8 +5424,8 @@ let test_grok_prompt_usage_reads_the_turn_sum () =
   in
   check int "input is the turn's sum, not the last call" 95918 usage.input_tokens;
   check int "output" 800 usage.output_tokens;
-  check int "cached read" 89472 usage.cached_read_tokens;
-  check int "cache creation" 7 usage.cached_write_tokens;
+  check (option int) "cached read" (Some 89472) usage.cached_read_tokens;
+  check (option int) "cache creation" (Some 7) usage.cached_write_tokens;
   check int "reasoning" 663 usage.thought_tokens;
   check int "total" 96718 usage.total_tokens;
   let none =
@@ -6524,7 +6530,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
   let agy_usage_no_ctx : Runtime_acp_client.usage =
     { Runtime_acp_client.empty_usage with
       input_tokens = 12000
-    ; cached_read_tokens = 38000
+    ; cached_read_tokens = Some 38000
     ; output_tokens = 400
     }
   in
@@ -6736,6 +6742,17 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
   check (list (pair int string)) "usage joins the completion hook and identifies the fresh vendor turn"
     [8, "acp:sess-stream:1"]
     (List.map (fun (r : Keeper_client_usage_report.t) -> r.official_turn, r.response_id) !usage_reports_rev);
+  (* #47538: the update sent no cachedWriteTokens, so the report leaves the
+     cache write unreported and keeps the cache read it sent. *)
+  check (list (pair (option int) (option int))) "the report's cache split is the update's"
+    [ None, Some 300 ]
+    (List.map
+       (fun (r : Keeper_client_usage_report.t) ->
+          match r.count with
+          | Keeper_client_usage_report.Running_count counts ->
+            counts.cache_creation_input_tokens, counts.cache_read_input_tokens
+          | Keeper_client_usage_report.Count_replaced -> fail "an ACP count was reported as replaced")
+       !usage_reports_rev);
   (* Thought -> Text -> MCP tool -> Native tool -> Finish *)
   on_acp_event (Runtime_acp_client.Thought_delta "thinking...");
   on_acp_event (Runtime_acp_client.Text_delta { text = "hello "; message_id = None });
@@ -8119,8 +8136,8 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
     usage.Runtime_acp_client.input_tokens;
   check int "output: two requests and one review" (170 + 244)
     usage.Runtime_acp_client.output_tokens;
-  check int "cache read" 23156 usage.Runtime_acp_client.cached_read_tokens;
-  check int "cache write" 0 usage.Runtime_acp_client.cached_write_tokens;
+  check (option int) "cache read" (Some 23156) usage.Runtime_acp_client.cached_read_tokens;
+  check (option int) "cache write" (Some 0) usage.Runtime_acp_client.cached_write_tokens;
   check int "reasoning" (83 + 112) usage.Runtime_acp_client.thought_tokens;
   check int "total is input plus output" (46670 + 12628 + 170 + 244)
     usage.Runtime_acp_client.total_tokens;

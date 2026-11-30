@@ -479,6 +479,15 @@ let api_usage_of_acp_usage ~driver (u : Acp.usage) : Agent_core.Types.api_usage 
   }
 ;;
 
+(* The cache counts as the client reported them, read as
+   [api_usage_of_acp_usage] reads them for spend: a count the client left
+   out stays unreported. *)
+let reported_cache_usage_of_acp_usage (u : Acp.usage) : Agent_core.Types.reported_cache_usage =
+  { Agent_core.Types.cache_creation_input_tokens = Option.map (Int.max 0) u.cached_write_tokens
+  ; cache_read_input_tokens = Option.map (Int.max 0) u.cached_read_tokens
+  }
+;;
+
 let usage_is_nonzero (u : Agent_core.Types.api_usage) =
   u.input_tokens > 0
   || u.output_tokens > 0
@@ -1761,20 +1770,14 @@ let make_stream_projection
            { Acp.empty_usage with
              input_tokens = raw_input
            ; output_tokens = raw_output
-           ; cached_read_tokens = Option.value cached_tokens ~default:0
-           ; cached_write_tokens = Option.value cached_write_tokens ~default:0
+           ; cached_read_tokens = cached_tokens
+           ; cached_write_tokens
            ; thought_tokens = Option.value thought_tokens ~default:0
            ; total_tokens = Option.value total_tokens ~default:0
            }
          in
          let usage = api_usage_of_acp_usage ~driver raw in
-         (* The update's own cache counts, before [raw] reads an absent one
-            as 0 for spend. *)
-         let reported : Agent_core.Types.reported_cache_usage =
-           { Agent_core.Types.cache_creation_input_tokens = cached_write_tokens
-           ; cache_read_input_tokens = cached_tokens
-           }
-         in
+         let reported = reported_cache_usage_of_acp_usage raw in
          if usage_is_nonzero usage
          then
            report
@@ -4105,13 +4108,8 @@ let run_without_lifecycle
         in
         let usage = api_usage_of_acp_usage ~driver:config.driver prompt_res.usage in
         (* The cache counts the stream report and the completion hook both
-           carry. [Acp.parse_prompt_usage] keeps no absent count apart from
-           0, so a count the result left out is carried as a reported 0. *)
-        let reported_cache : Agent_core.Types.reported_cache_usage =
-          { Agent_core.Types.cache_creation_input_tokens = Some prompt_res.usage.cached_write_tokens
-          ; cache_read_input_tokens = Some prompt_res.usage.cached_read_tokens
-          }
-        in
+           carry. *)
+        let reported_cache = reported_cache_usage_of_acp_usage prompt_res.usage in
         let nonzero_usage = usage_is_nonzero usage in
         log_usage_source ~keeper_name ~turn_id prompt_res.usage_source;
         (match on_usage_report with

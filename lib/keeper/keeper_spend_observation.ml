@@ -16,19 +16,14 @@ let sample_opt_to_json = function
   | None -> `Null
 ;;
 
-let int_opt_to_json = function
-  | Some value -> `Int value
-  | None -> `Null
-;;
-
 (* The sample's fields, with a cache count the client did not report as
    null. *)
 let counts_to_json (counts : Keeper_client_usage_report.counts) =
   `Assoc
     [ "input_tokens", `Int counts.input_tokens
     ; "output_tokens", `Int counts.output_tokens
-    ; "cache_creation_input_tokens", int_opt_to_json counts.cache_creation_input_tokens
-    ; "cache_read_input_tokens", int_opt_to_json counts.cache_read_input_tokens
+    ; "cache_creation_input_tokens", Json_util.int_opt_to_json counts.cache_creation_input_tokens
+    ; "cache_read_input_tokens", Json_util.int_opt_to_json counts.cache_read_input_tokens
     ; "cost_usd", Json_util.float_opt_to_json counts.cost_usd
     ]
 ;;

@@ -263,12 +263,12 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         in
         let used_obs =
           match r.usage.input_tokens with
-          | Some n -> Observed.value ~observed_at:Clock.Mono.zero (float_of_int n)
+          | Some n -> Observed.known ~observed_at:Clock.Mono.zero (float_of_int n)
           | None -> Observed.unreported
         in
         let lim_obs =
           match denom_opt with
-          | Some n -> Observed.value ~observed_at:Clock.Mono.zero (float_of_int n)
+          | Some n -> Observed.known ~observed_at:Clock.Mono.zero (float_of_int n)
           | None -> Observed.unreported
         in
         if !y + 1 < bot then begin

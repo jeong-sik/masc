@@ -676,9 +676,9 @@ let sample_ts_spec () =
       unit = Format_val.Rate_per_sec;
       gradient = Chart.Gradient.Cool_flow;
       samples;
-      current = Observed.value ~observed_at:Clock.Mono.zero 90.0;
-      peak = Observed.value ~observed_at:Clock.Mono.zero 90.0;
-      avg = Observed.value ~observed_at:Clock.Mono.zero 36.7;
+      current = Observed.known ~observed_at:Clock.Mono.zero 90.0;
+      peak = Observed.known ~observed_at:Clock.Mono.zero 90.0;
+      avg = Observed.known ~observed_at:Clock.Mono.zero 36.7;
       delta_pct = Some 12.4;
     }
   in
@@ -836,8 +836,8 @@ let test_chart_degradation_and_tiers () =
       kind =
         Chart.Spec.Ratio_gauge
           {
-            used = Observed.value ~observed_at:Clock.Mono.zero 0.01;
-            limit = Observed.value ~observed_at:Clock.Mono.zero 100.0;
+            used = Observed.known ~observed_at:Clock.Mono.zero 0.01;
+            limit = Observed.known ~observed_at:Clock.Mono.zero 100.0;
             unit = Format_val.Usd;
             gradient = Chart.Gradient.Thermal;
             reset_hint = Some (Say.make ~ko:"1h 후 초기화" ~en:"reset 1h");
@@ -1898,9 +1898,9 @@ let test_v25_chart_full_width_braille_stretch () =
       unit = Format_val.Percent;
       gradient = Chart.Gradient.Efficiency;
       samples;
-      current = Observed.value ~observed_at:Clock.Mono.zero 96.0;
-      peak = Observed.value ~observed_at:Clock.Mono.zero 98.0;
-      avg = Observed.value ~observed_at:Clock.Mono.zero 92.5;
+      current = Observed.known ~observed_at:Clock.Mono.zero 96.0;
+      peak = Observed.known ~observed_at:Clock.Mono.zero 98.0;
+      avg = Observed.known ~observed_at:Clock.Mono.zero 92.5;
       delta_pct = None;
     }
   in
@@ -2049,9 +2049,9 @@ let test_p0_2_dual_independent_usd_axis () =
       unit = Format_val.Count;
       gradient = Chart.Gradient.Cool_flow;
       samples = calls_24;
-      current = Observed.value ~observed_at:Clock.Mono.zero 1840.0;
-      peak = Observed.value ~observed_at:Clock.Mono.zero 4160.0;
-      avg = Observed.value ~observed_at:Clock.Mono.zero 2100.0;
+      current = Observed.known ~observed_at:Clock.Mono.zero 1840.0;
+      peak = Observed.known ~observed_at:Clock.Mono.zero 4160.0;
+      avg = Observed.known ~observed_at:Clock.Mono.zero 2100.0;
       delta_pct = None;
     }
   in
@@ -2061,9 +2061,9 @@ let test_p0_2_dual_independent_usd_axis () =
       unit = Format_val.Usd;
       gradient = Chart.Gradient.Thermal;
       samples = spend_24;
-      current = Observed.value ~observed_at:Clock.Mono.zero 2.34;
-      peak = Observed.value ~observed_at:Clock.Mono.zero 6.12;
-      avg = Observed.value ~observed_at:Clock.Mono.zero 3.15;
+      current = Observed.known ~observed_at:Clock.Mono.zero 2.34;
+      peak = Observed.known ~observed_at:Clock.Mono.zero 6.12;
+      avg = Observed.known ~observed_at:Clock.Mono.zero 3.15;
       delta_pct = None;
     }
   in

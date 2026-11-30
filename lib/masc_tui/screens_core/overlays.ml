@@ -2921,11 +2921,11 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
    is no measured fill. *)
 let context_gauge_reading (k : Wire_fleet.keeper_summary) =
   match k.context with
-  | Observed.Value { data; observed_at; freshness } ->
+  | Observed.Value { data; observed_at = _; freshness = _ } ->
       let used, estimated =
         match Fleet_store.context_display data with
         | Fleet_store.Context_fill { ratio; estimated } ->
-            (Observed.value ~observed_at ~freshness (ratio *. 100.0), estimated)
+            (Observed.map (fun _ -> ratio *. 100.0) k.context, estimated)
         | Fleet_store.Context_tokens_only _ | Fleet_store.Context_unavailable _
           ->
             (Observed.absent, false)
@@ -3362,18 +3362,18 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   ( (match r.usage.input_tokens with
                      | Some n ->
-                         Observed.value ~observed_at:Clock.Mono.zero
+                         Observed.known ~observed_at:Clock.Mono.zero
                            (float_of_int n)
                      | None -> Observed.unreported),
                     (match denom with
                      | Some n ->
-                         Observed.value ~observed_at:Clock.Mono.zero
+                         Observed.known ~observed_at:Clock.Mono.zero
                            (float_of_int n)
                      | None -> Observed.unreported),
                     Format_val.Tokens )
               | None ->
                   ( ctx_used,
-                    Observed.value ~observed_at:Clock.Mono.zero 100.0,
+                    Observed.known ~observed_at:Clock.Mono.zero 100.0,
                     Format_val.Percent )
             in
             (let sy = screen_y_for !vy in

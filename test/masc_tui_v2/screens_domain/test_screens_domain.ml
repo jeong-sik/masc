@@ -173,8 +173,8 @@ let make_rich_model ~lang ~cols ~rows =
       runtime_id = "claude-opus-1";
       model_id = Some "claude-opus-4";
       current_task_id = Some "task-3898";
-      context = Observed.value ~observed_at:now_mono (measured_context 0.48);
-      total_turns = Observed.value ~observed_at:now_mono 312;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.48);
+      total_turns = Observed.known ~observed_at:now_mono 312;
       last_turn_at_unix = Some (now_unix -. 30.0);
       active_turn = None;
     }
@@ -240,7 +240,7 @@ let make_rich_model ~lang ~cols ~rows =
       updated_at_unix = Some (now_unix -. 120.0);
       score = 3;
       comment_count = 2;
-      author_karma = Observed.value ~observed_at:now_mono 14;
+      author_karma = Observed.known ~observed_at:now_mono 14;
       succession_chain_root_id = Some "chain-wkbl";
       chain_depth = Some 22;
       is_signal = true;
@@ -709,7 +709,7 @@ let make_rich_model ~lang ~cols ~rows =
     |> Knowledge_store.apply_thread ~observed_at:now_mono (p1, comments)
     |> Knowledge_store.apply_wiki_index ~observed_at:now_mono wiki_index
     |> Knowledge_store.set_wiki_page ~slug:wiki_detail.slug
-         (Observed.value ~observed_at:now_mono wiki_detail)
+         (Observed.known ~observed_at:now_mono wiki_detail)
     |> Knowledge_store.apply_wiki_log ~observed_at:now_mono wiki_log
     |> Knowledge_store.apply_artifacts ~observed_at:now_mono [ artifact_1 ]
     |> Knowledge_store.apply_world_memory ~observed_at:now_mono world_memory
@@ -717,7 +717,7 @@ let make_rich_model ~lang ~cols ~rows =
     |> Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
     |> Knowledge_store.set_memory_diff ~keeper:(Some "e-masc-the-leader")
          ~window:Knowledge_store.Window_24h
-         (Observed.value ~observed_at:now_mono keeper_diff)
+         (Observed.known ~observed_at:now_mono keeper_diff)
     |> Knowledge_store.record_memory_act_answer ~keeper:"wkbl-growth"
          (Wire_knowledge.Memory_act_done Wire_knowledge.Writer_idle)
   in
@@ -829,11 +829,11 @@ let make_rich_model ~lang ~cols ~rows =
         {
           Wire_runtime.at_unix = now_unix -. (float_of_int (48 - i) *. 1800.0);
           input_tok_per_min =
-            Observed.value ~observed_at:now_mono (80_000.0 +. (fi *. 1500.0));
+            Observed.known ~observed_at:now_mono (80_000.0 +. (fi *. 1500.0));
           cache_read_tok_per_min =
-            Observed.value ~observed_at:now_mono (76_000.0 +. (fi *. 1450.0));
+            Observed.known ~observed_at:now_mono (76_000.0 +. (fi *. 1450.0));
           output_tok_per_min =
-            Observed.value ~observed_at:now_mono (14_000.0 +. (fi *. 250.0));
+            Observed.known ~observed_at:now_mono (14_000.0 +. (fi *. 250.0));
         })
   in
   let efficiency : Wire_runtime.efficiency_month =
@@ -848,10 +848,10 @@ let make_rich_model ~lang ~cols ~rows =
             keeper = "code-reviewer";
             turns = 410;
             input_tokens = 4_200_000;
-            cache_read_tokens = Observed.value ~observed_at:now_mono 38_000_000;
-            cache_creation_tokens = Observed.value ~observed_at:now_mono 900_000;
+            cache_read_tokens = Observed.known ~observed_at:now_mono 38_000_000;
+            cache_creation_tokens = Observed.known ~observed_at:now_mono 900_000;
             output_tokens = 1_100_000;
-            cache_hit_pct = Observed.value ~observed_at:now_mono 96.4;
+            cache_hit_pct = Observed.known ~observed_at:now_mono 96.4;
             cost_usd = 63.10;
             calls = 2418;
             failed = 12;
@@ -862,10 +862,10 @@ let make_rich_model ~lang ~cols ~rows =
             keeper = "e-masc-the-leader";
             turns = 280;
             input_tokens = 2_800_000;
-            cache_read_tokens = Observed.value ~observed_at:now_mono 24_000_000;
-            cache_creation_tokens = Observed.value ~observed_at:now_mono 500_000;
+            cache_read_tokens = Observed.known ~observed_at:now_mono 24_000_000;
+            cache_creation_tokens = Observed.known ~observed_at:now_mono 500_000;
             output_tokens = 720_000;
-            cache_hit_pct = Observed.value ~observed_at:now_mono 95.1;
+            cache_hit_pct = Observed.known ~observed_at:now_mono 95.1;
             cost_usd = 21.40;
             calls = 1142;
             failed = 4;
@@ -881,7 +881,7 @@ let make_rich_model ~lang ~cols ~rows =
           output_tokens_per_turn = 2637.0;
           input_tokens_per_turn = 10144.0;
           cost_usd_per_turn = 0.12;
-          fleet_cache_hit_pct = Observed.value ~observed_at:now_mono 95.7;
+          fleet_cache_hit_pct = Observed.known ~observed_at:now_mono 95.7;
         };
       velocity;
     }
@@ -1061,13 +1061,13 @@ let make_rich_model ~lang ~cols ~rows =
          {
            rt with
            tools_catalog =
-             Observed.value ~observed_at:now_mono
+             Observed.known ~observed_at:now_mono
                [
                  {
                    Wire_runtime.name = "masc_board_post";
                    description = Some "Post to board";
-                   calls = Observed.value ~observed_at:now_mono 412;
-                   failure_rate_pct = Observed.value ~observed_at:now_mono 0.8;
+                   calls = Observed.known ~observed_at:now_mono 412;
+                   failure_rate_pct = Observed.known ~observed_at:now_mono 0.8;
                  };
                ];
          })
@@ -1205,9 +1205,9 @@ let make_rich_model ~lang ~cols ~rows =
       calls = 412;
       failures = 8;
       failure_unclassified = 0;
-      p50_ms = Observed.value ~observed_at:now_mono 4.2;
-      p95_ms = Observed.value ~observed_at:now_mono 18.5;
-      max_ms = Observed.value ~observed_at:now_mono 120.0;
+      p50_ms = Observed.known ~observed_at:now_mono 4.2;
+      p95_ms = Observed.known ~observed_at:now_mono 18.5;
+      max_ms = Observed.known ~observed_at:now_mono 120.0;
       failure_classes =
         {
           dependency_unavailable = 3;
@@ -1228,7 +1228,7 @@ let make_rich_model ~lang ~cols ~rows =
       ssh_pools_count = 1;
       ssh_keepers_count = 1;
       ssh_unbound_keepers_count = 1;
-      ssh_active_sessions = Observed.value ~observed_at:now_mono 3;
+      ssh_active_sessions = Observed.known ~observed_at:now_mono 3;
       ssh_max_sessions = 8;
       docker_keepers_count = 1;
       microvm_guests =
@@ -1243,8 +1243,8 @@ let make_rich_model ~lang ~cols ~rows =
                 { path_basename = Some "e-masc-the-leader.sock" };
             shim_parity = Wire_infra.Shim_matched "3e2f6b7a";
             network_mode = Wire_infra.Net_inherit;
-            cpus = Observed.value ~observed_at:now_mono 2;
-            memory_mib = Observed.value ~observed_at:now_mono 2048;
+            cpus = Observed.known ~observed_at:now_mono 2;
+            memory_mib = Observed.known ~observed_at:now_mono 2048;
             volume = Wire_infra.Volume_declared "masc-leader-work";
             metrics_24h = metrics_ok;
           };
@@ -1260,8 +1260,8 @@ let make_rich_model ~lang ~cols ~rows =
               Wire_infra.Shim_mismatch
                 { shim_identity = "old1234"; server_identity = Some "3e2f6b7a" };
             network_mode = Wire_infra.Net_none;
-            cpus = Observed.value ~observed_at:now_mono 2;
-            memory_mib = Observed.value ~observed_at:now_mono 2048;
+            cpus = Observed.known ~observed_at:now_mono 2;
+            memory_mib = Observed.known ~observed_at:now_mono 2048;
             volume = Wire_infra.Volume_invalid "ext4 journal error";
             metrics_24h = metrics_ok;
           };
@@ -1276,7 +1276,7 @@ let make_rich_model ~lang ~cols ~rows =
             remote_root = "/srv/masc";
             private_home = true;
             max_sessions = 8;
-            active_sessions = Observed.value ~observed_at:now_mono 3;
+            active_sessions = Observed.known ~observed_at:now_mono 3;
             reachability =
               Wire_infra.Ssh_reachable
                 { rtt_ms = 18.0; measured_at_unix = now_unix };
@@ -1284,7 +1284,7 @@ let make_rich_model ~lang ~cols ~rows =
               [
                 {
                   unix_user = "ops-user";
-                  active_sessions = Observed.value ~observed_at:now_mono 3;
+                  active_sessions = Observed.known ~observed_at:now_mono 3;
                   max_sessions = 8;
                   keepers = [ "code-reviewer" ];
                 };
@@ -1615,7 +1615,7 @@ let test_knowledge_all_tabs_and_dives () =
                          |> Knowledge_store.set_memory_diff_keeper None
                          |> Knowledge_store.set_memory_diff ~keeper:None
                               ~window:Knowledge_store.Window_24h
-                              (Observed.value ~observed_at:now_mono world_diff);
+                              (Observed.known ~observed_at:now_mono world_diff);
                      }
                    in
                    let g_wd =
@@ -2341,8 +2341,8 @@ let test_v25_runtime_efficiency_real_charts () =
       total_error_entries = 12;
       models = [];
       hourly_buckets = buckets;
-      fleet_cache_hit_pct = Observed.value ~observed_at:now_mono 98.0;
-      fleet_cost_usd = Observed.value ~observed_at:now_mono 14.82;
+      fleet_cache_hit_pct = Observed.known ~observed_at:now_mono 98.0;
+      fleet_cost_usd = Observed.known ~observed_at:now_mono 14.82;
       fleet_input_tokens = 1_000_000;
       fleet_output_tokens = 85_000;
       fleet_cache_read_tokens = 979_000;
@@ -2360,8 +2360,8 @@ let test_v25_runtime_efficiency_real_charts () =
           {
             keeper_name = "e-masc-the-leader";
             sample_count = 120;
-            total_tokens = Observed.value ~observed_at:now_mono 820_000;
-            total_cost_usd = Observed.value ~observed_at:now_mono 9.10;
+            total_tokens = Observed.known ~observed_at:now_mono 820_000;
+            total_cost_usd = Observed.known ~observed_at:now_mono 9.10;
             tokens_reported_samples = 120;
             tokens_missing_samples = 0;
             cost_reported_samples = 120;
@@ -2370,8 +2370,8 @@ let test_v25_runtime_efficiency_real_charts () =
           {
             keeper_name = "code-reviewer";
             sample_count = 88;
-            total_tokens = Observed.value ~observed_at:now_mono 410_000;
-            total_cost_usd = Observed.value ~observed_at:now_mono 5.72;
+            total_tokens = Observed.known ~observed_at:now_mono 410_000;
+            total_cost_usd = Observed.known ~observed_at:now_mono 5.72;
             tokens_reported_samples = 88;
             tokens_missing_samples = 0;
             cost_reported_samples = 88;
@@ -3000,8 +3000,8 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           {
             keeper_name = "active-keeper-00";
             sample_count = 40;
-            total_tokens = Observed.value ~observed_at:now_mono 120_000;
-            total_cost_usd = Observed.value ~observed_at:now_mono 7.83;
+            total_tokens = Observed.known ~observed_at:now_mono 120_000;
+            total_cost_usd = Observed.known ~observed_at:now_mono 7.83;
             tokens_reported_samples = 40;
             tokens_missing_samples = 0;
             cost_reported_samples = 40;
@@ -3055,8 +3055,8 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       total_error_entries = 120;
       models = [];
       hourly_buckets = buckets;
-      fleet_cache_hit_pct = Observed.value ~observed_at:now_mono 97.8;
-      fleet_cost_usd = Observed.value ~observed_at:now_mono 82.57;
+      fleet_cache_hit_pct = Observed.known ~observed_at:now_mono 97.8;
+      fleet_cost_usd = Observed.known ~observed_at:now_mono 82.57;
       fleet_input_tokens = 20_000_000;
       fleet_output_tokens = 1_200_000;
       fleet_cache_read_tokens = 19_560_000;
@@ -3583,8 +3583,8 @@ let test_nav_display_order_monotonic_screen_rows () =
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
-      context = Observed.value ~observed_at:now_mono (measured_context 0.30);
-      total_turns = Observed.value ~observed_at:now_mono 20;
+      context = Observed.known ~observed_at:now_mono (measured_context 0.30);
+      total_turns = Observed.known ~observed_at:now_mono 20;
       last_turn_at_unix = Some now_unix;
       active_turn = None;
     }
@@ -3603,10 +3603,10 @@ let test_nav_display_order_monotonic_screen_rows () =
       keeper;
       turns = 10;
       input_tokens = 10_000;
-      cache_read_tokens = Observed.value ~observed_at:now_mono 8_000;
-      cache_creation_tokens = Observed.value ~observed_at:now_mono 0;
+      cache_read_tokens = Observed.known ~observed_at:now_mono 8_000;
+      cache_creation_tokens = Observed.known ~observed_at:now_mono 0;
       output_tokens = 400;
-      cache_hit_pct = Observed.value ~observed_at:now_mono 80.0;
+      cache_hit_pct = Observed.known ~observed_at:now_mono 80.0;
       cost_usd;
       calls = 20;
       failed = 0;
@@ -3636,7 +3636,7 @@ let test_nav_display_order_monotonic_screen_rows () =
           output_tokens_per_turn = 40.0;
           input_tokens_per_turn = 1000.0;
           cost_usd_per_turn = 0.52;
-          fleet_cache_hit_pct = Observed.value ~observed_at:now_mono 80.0;
+          fleet_cache_hit_pct = Observed.known ~observed_at:now_mono 80.0;
         };
       velocity = [];
     }
@@ -4892,7 +4892,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
     let knowledge =
       (if loaded then
          Knowledge_store.set_wiki_page ~slug:"page-a"
-           (Observed.value ~observed_at:now_mono page_a)
+           (Observed.known ~observed_at:now_mono page_a)
            index
        else index)
       |> Knowledge_store.select_wiki_slug ~slug:"page-a"

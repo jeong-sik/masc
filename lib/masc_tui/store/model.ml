@@ -4600,14 +4600,14 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
   let backlog_opt = Work_store.effective_task_counts m.work in
   let from_backlog f =
     match backlog_opt with
-    | Some c -> Observed.value ~observed_at:obs_at (f c)
+    | Some c -> Observed.known ~observed_at:obs_at (f c)
     | None -> Observed.unreported
   in
   let turns_from_fleet =
     match
       Fleet_store.total_turns_24h ~now_unix:m.freshness.last_wall_unix m.fleet
     with
-    | Some n -> Observed.value ~observed_at:obs_at n
+    | Some n -> Observed.known ~observed_at:obs_at n
     | None -> Observed.unreported
   in
   let spend_from_rt = Runtime_store.effective_spend_24h_usd m.runtime in
@@ -4630,7 +4630,7 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
                 if p.is_signal then acc + 1 else acc)
               0 feed.posts
         in
-        Observed.value ~observed_at:obs_at n
+        Observed.known ~observed_at:obs_at n
   in
   {
     tasks_done_24h = base.tasks_done_24h;
@@ -4693,11 +4693,11 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
         let err_pct = 100.0 *. Float.of_int fails /. Float.of_int calls in
         let p95 =
           match p95_opt with
-          | Some ms -> Observed.value ~observed_at:obs_at ms
+          | Some ms -> Observed.known ~observed_at:obs_at ms
           | None -> Observed.unreported
         in
-        ( Observed.value ~observed_at:obs_at calls
-        , Observed.value ~observed_at:obs_at err_pct
+        ( Observed.known ~observed_at:obs_at calls
+        , Observed.known ~observed_at:obs_at err_pct
         , p95 )
     | Some _ | None -> (
         match Observed.to_option m.infra.sandboxes with
@@ -4705,8 +4705,8 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
             let calls = sb.fleet_metrics_24h.calls in
             let fails = sb.fleet_metrics_24h.failures in
             let err_pct = 100.0 *. Float.of_int fails /. Float.of_int calls in
-            ( Observed.value ~observed_at:obs_at calls
-            , Observed.value ~observed_at:obs_at err_pct
+            ( Observed.known ~observed_at:obs_at calls
+            , Observed.known ~observed_at:obs_at err_pct
             , sb.fleet_metrics_24h.p95_ms )
         | Some _ | None -> (
             match Observed.to_option m.runtime.models_metrics with
@@ -4718,11 +4718,11 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
                 in
                 let p95 =
                   match mm.fleet_p95_latency_ms with
-                  | Some ms -> Observed.value ~observed_at:obs_at ms
+                  | Some ms -> Observed.known ~observed_at:obs_at ms
                   | None -> Observed.unreported
                 in
-                ( Observed.value ~observed_at:obs_at mm.total_entries
-                , Observed.value ~observed_at:obs_at err_pct
+                ( Observed.known ~observed_at:obs_at mm.total_entries
+                , Observed.known ~observed_at:obs_at err_pct
                 , p95 )
             | Some _ | None ->
                 (Observed.unreported, Observed.unreported, Observed.unreported)))

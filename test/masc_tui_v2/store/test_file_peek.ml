@@ -25,7 +25,7 @@ let keeper : Wire_fleet.keeper_summary =
     model_id = Some "claude-opus";
     current_task_id = None;
     context =
-      Observed.value ~observed_at:t0
+      Observed.known ~observed_at:t0
         (Wire_fleet.Context_measured
            {
              ratio = Some 0.25;
@@ -34,7 +34,7 @@ let keeper : Wire_fleet.keeper_summary =
              absolute_turn = Some 12;
              measured_at_unix = None;
            });
-    total_turns = Observed.value ~observed_at:t0 12;
+    total_turns = Observed.known ~observed_at:t0 12;
     last_turn_at_unix = Some 1_700_000_000.0;
     active_turn = None;
   }

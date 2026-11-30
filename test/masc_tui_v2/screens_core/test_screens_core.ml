@@ -16,7 +16,7 @@ let measured_context ratio : Wire_fleet.context_reading =
       measured_at_unix = None;
     }
 
-let obs v = Observed.value ~observed_at:Clock.Mono.zero v
+let obs v = Observed.known ~observed_at:Clock.Mono.zero v
 
 let grid_row_text (grid : Cell_grid.t) y =
   let cols = Cell_grid.cols grid in
@@ -1230,7 +1230,7 @@ let test_pulse_populated_and_empty () =
                 {
                   m_empty.fleet with
                   fleet_reading =
-                    Observed.value ~observed_at:t_obs empty_fleet_reading;
+                    Observed.known ~observed_at:t_obs empty_fleet_reading;
                 };
             }
           in
@@ -2944,8 +2944,8 @@ let test_p1_pulse_collapsed_company_highlight_and_scroll () =
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
-      context = Observed.value ~observed_at:Clock.Mono.zero (measured_context 0.30);
-      total_turns = Observed.value ~observed_at:Clock.Mono.zero 20;
+      context = Observed.known ~observed_at:Clock.Mono.zero (measured_context 0.30);
+      total_turns = Observed.known ~observed_at:Clock.Mono.zero 20;
       last_turn_at_unix = Some 1_795_200_000.0;
       active_turn = None;
     }
@@ -4322,7 +4322,7 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
       runtime =
         Runtime_store.apply_lane_addon_asks ~observed_at:t0 [] m0.runtime;
       fleet =
-        { m0.fleet with fleet_reading = Observed.value ~observed_at:t0 empty_reading };
+        { m0.fleet with fleet_reading = Observed.known ~observed_at:t0 empty_reading };
     }
   in
   let m_sched_fail =

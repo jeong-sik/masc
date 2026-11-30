@@ -120,9 +120,9 @@ let stats_of_array (arr : int array) =
     let cur = float_of_int arr.(n - 1) in
     let pk = float_of_int !peak in
     let avg = float_of_int !sum /. float_of_int n in
-    ( Observed.value ~observed_at:Clock.Mono.zero cur
-    , Observed.value ~observed_at:Clock.Mono.zero pk
-    , Observed.value ~observed_at:Clock.Mono.zero avg )
+    ( Observed.known ~observed_at:Clock.Mono.zero cur
+    , Observed.known ~observed_at:Clock.Mono.zero pk
+    , Observed.known ~observed_at:Clock.Mono.zero avg )
 
 let build ~now_unix ~mode (inp : input) =
   let valid =

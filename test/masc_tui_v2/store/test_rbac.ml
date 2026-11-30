@@ -1331,7 +1331,7 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
       infra =
         {
           base.infra with
-          sandboxes = Observed.value ~observed_at:t0 (empty_sandboxes_snapshot ~running:1 ());
+          sandboxes = Observed.known ~observed_at:t0 (empty_sandboxes_snapshot ~running:1 ());
         };
     }
   in
@@ -1510,7 +1510,7 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
     let ks1 =
       {
         ks0 with
-        oauth_attached = Observed.value ~observed_at:t0 sample_oauth_attached;
+        oauth_attached = Observed.known ~observed_at:t0 sample_oauth_attached;
         identity_selected_idx = 0;
       }
     in
@@ -1589,7 +1589,7 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
         pp_section = Runtime_store.Sec_presets;
         pp_selected_index = 0;
         presets_listing =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             { Wire_runtime.presets = [ sample_preset ]; unreadable = [] };
       }
     in
@@ -1637,7 +1637,7 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
         active_tab = Nav.Work_inbox;
         inbox_subview = Work_store.Inbox_rules;
         rule_selected_index = 0;
-        gate_snapshot = Observed.value ~observed_at:t0 sample_gate_snap;
+        gate_snapshot = Observed.known ~observed_at:t0 sample_gate_snap;
       }
     in
     { m0 with nav = { m0.nav with workspace = Nav.Work }; work }
@@ -1721,7 +1721,7 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
         active_tab = Nav.Runtime_addons_browser;
         addon_catalog_mode = false;
         browser_lane =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             {
               Wire_runtime.ok = true;
               available = true;
@@ -1735,10 +1735,10 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
             };
         browser_tabs =
           Runtime_store.String_map.add "chrome-1"
-            (Observed.value ~observed_at:t0 tabs_resp)
+            (Observed.known ~observed_at:t0 tabs_resp)
             m0.runtime.browser_tabs;
         lane_addons =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             {
               Wire_runtime.configuration_complete = true;
               declarations = [];
@@ -1999,13 +1999,13 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
           pp_section = section;
           pp_selected_index = 0;
           prompts_catalog =
-            Observed.value ~observed_at:t0
+            Observed.known ~observed_at:t0
               { Wire_runtime.prompts = [ sample_prompt ]; held_back = [] };
           presets_listing =
-            Observed.value ~observed_at:t0
+            Observed.known ~observed_at:t0
               { Wire_runtime.presets = [ sample_preset ]; unreadable = [] };
           runtime_params =
-            Observed.value ~observed_at:t0
+            Observed.known ~observed_at:t0
               { Wire_runtime.parameters = [ sample_param ] };
         };
     }
@@ -2565,13 +2565,13 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
     let infra =
       {
         base.infra with
-        sandboxes = Observed.value ~observed_at:t0 (empty_sandboxes_snapshot ());
+        sandboxes = Observed.known ~observed_at:t0 (empty_sandboxes_snapshot ());
         repo_activity =
           Some
             {
               Infra_store.repo_id = "r1";
               activity =
-                Observed.value ~observed_at:t0
+                Observed.known ~observed_at:t0
                   {
                     Wire_infra.window_hours = 24.0;
                     changes = [];
@@ -2585,7 +2585,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
       {
         base.work with
         verification_evidence =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             ( "verif-1"
             , {
                 Wire_work.task_id = "t1";
@@ -2599,7 +2599,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
               } );
         verification_evidence_auth_denied = true;
         late_approval_attempts =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             [
               {
                 Wire_work.consume_id = "c1";
@@ -2617,7 +2617,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
       {
         base.runtime with
         addon_declaration_doc =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             ( "a.toml"
             , {
                 Wire_runtime.file_name = "a.toml";
@@ -2629,7 +2629,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
                 messages = [];
               } );
         addon_last_action_receipt =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             {
               Wire_runtime.instance_id = "inst-1";
               request_id = "req-1";
@@ -2638,7 +2638,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
               result_json = None;
             };
         browser_last_receipt =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             {
               Wire_runtime.ok = true;
               summary = "clicked";
@@ -2653,7 +2653,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
         {
           ks0 with
           next_request =
-            Observed.value ~observed_at:t0
+            Observed.known ~observed_at:t0
               {
                 Wire_keeper_context.keeper = "alpha";
                 trace_id = "tr-1";
@@ -2664,7 +2664,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
               };
           next_request_absent = true;
           last_prompt =
-            Observed.value ~observed_at:t0
+            Observed.known ~observed_at:t0
               {
                 Wire_keeper_context.lp_keeper = "alpha";
                 lp_trace_id = "tr-1";
@@ -2687,7 +2687,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
         base.knowledge with
         keeper_memory_activity =
           Knowledge_store.String_map.add "alpha"
-            (Observed.value ~observed_at:t0
+            (Observed.known ~observed_at:t0
                {
                  Wire_knowledge.keeper = "alpha";
                  limit = 20;
@@ -2698,7 +2698,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
                })
             base.knowledge.keeper_memory_activity;
         artifacts =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             [
               {
                 Wire_knowledge.id = "art-1";
@@ -2711,7 +2711,7 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
               };
             ];
         artifact_checks =
-          Observed.value ~observed_at:t0
+          Observed.known ~observed_at:t0
             [
               {
                 Wire_knowledge.id = "art-1";
@@ -3254,7 +3254,7 @@ let test_runtime_token_swap_and_redaction () =
       infra =
         {
           b.infra with
-          sandboxes = Observed.value ~observed_at:t0 (empty_sandboxes_snapshot ());
+          sandboxes = Observed.known ~observed_at:t0 (empty_sandboxes_snapshot ());
         };
     }
   in

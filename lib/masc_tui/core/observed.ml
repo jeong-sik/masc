@@ -31,6 +31,15 @@ let absent = Absent
 let unreported = Unreported
 let failed ~reason ~retryable ~at = Failed { reason; retryable; at }
 
+type 'a answer = { data : 'a; observed_at : Clock.Mono.t }
+
+let answer ~observed_at data = { data; observed_at }
+
+let settle (answer : 'a answer) (_ : 'a t) =
+  Value { data = answer.data; observed_at = answer.observed_at; freshness = Fresh }
+
+let known ~observed_at data = Value { data; observed_at; freshness = Fresh }
+
 let fetch_failed ~reason ~retryable ~at = function
   | Value { data; observed_at; freshness = _ } -> Value { data; observed_at; freshness = Stale }
   | Loading _ | Absent | Unreported | Failed _ -> Failed { reason; retryable; at }

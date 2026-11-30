@@ -652,7 +652,7 @@ let decode_keeper_efficiency_row ~observed_at json =
            [cache_hit_pct] key; an explicit JSON [null] ([Observed.Absent]) is
            authoritative (e.g. unpaired rows) and must never be recomputed. *)
         match compute_cache_hit_pct ~input_tokens ~cache_read_tokens:read_tok with
-        | Some pct -> Observed.value ~observed_at pct
+        | Some pct -> Observed.known ~observed_at pct
         | None -> Observed.absent)
     | Observed.Unreported, None
     | (Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Failed _), _ ->
@@ -741,7 +741,7 @@ let decode_efficiency_month ~observed_at json =
             (0, 0) keepers
         in
         (match compute_cache_hit_pct ~input_tokens:sum_in ~cache_read_tokens:sum_cr with
-        | Some pct -> Observed.value ~observed_at pct
+        | Some pct -> Observed.known ~observed_at pct
         | None -> fleet_cache_hit_pct_raw)
     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
         fleet_cache_hit_pct_raw
@@ -1106,12 +1106,12 @@ let summarize_metrics_rows ~observed_at (rows : model_metrics_row list)
     rows;
   let fleet_cache_hit_pct =
     match compute_cache_hit_pct ~input_tokens:!ci_in ~cache_read_tokens:!ci_cr with
-    | Some pct -> Observed.value ~observed_at pct
+    | Some pct -> Observed.known ~observed_at pct
     | None -> (
         match
           compute_cache_hit_pct ~input_tokens:!pair_in ~cache_read_tokens:!pair_cr
         with
-        | Some pct -> Observed.value ~observed_at pct
+        | Some pct -> Observed.known ~observed_at pct
         | None ->
             let w_sum, w_tot =
               List.fold_left
@@ -1124,11 +1124,11 @@ let summarize_metrics_rows ~observed_at (rows : model_metrics_row list)
                 (0.0, 0) hourly_buckets
             in
             if w_tot > 0 then
-              Observed.value ~observed_at (w_sum /. Float.of_int w_tot)
+              Observed.known ~observed_at (w_sum /. Float.of_int w_tot)
             else Observed.unreported)
   in
   let fleet_cost_usd =
-    if !cost_seen then Observed.value ~observed_at !cost_sum
+    if !cost_seen then Observed.known ~observed_at !cost_sum
     else Observed.unreported
   in
   ( fleet_cache_hit_pct
@@ -2722,11 +2722,11 @@ let decode_tools_dashboard ~observed_at json =
               let completed = max 0 (calls - deferred) in
               let rate_obs =
                 if completed > 0 then
-                  Observed.value ~observed_at
+                  Observed.known ~observed_at
                     (float_of_int failures *. 100.0 /. float_of_int completed)
                 else Observed.absent
               in
-              ( Observed.value ~observed_at calls,
+              ( Observed.known ~observed_at calls,
                 failures,
                 rate_obs,
                 p95,
@@ -2738,7 +2738,7 @@ let decode_tools_dashboard ~observed_at json =
                     List.concat_map (fun (n : tool_names) -> n.public_names) matched
                     |> List.sort_uniq String.compare
                   in
-                  ( Observed.value ~observed_at 0,
+                  ( Observed.known ~observed_at 0,
                     0,
                     Observed.absent,
                     None,

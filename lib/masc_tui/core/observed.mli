@@ -36,6 +36,21 @@ val absent : 'a t
 val unreported : 'a t
 val failed : reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t
 
+type 'a answer
+(** What a read brought back for one slot. It reaches the slot only through
+    [settle]. *)
+
+val answer : observed_at:Clock.Mono.t -> 'a -> 'a answer
+
+val settle : 'a answer -> 'a t -> 'a t
+(** Put [answer] into the slot it answers, given as the second argument. The
+    slot then holds the answer, fresh, whatever it held before. *)
+
+val known : observed_at:Clock.Mono.t -> 'a -> 'a t
+(** A value that is no slot's answer: a field a decoder read out of a
+    response, a number a store or screen worked out from other values, or a
+    test's seed. *)
+
 val fetch_failed :
   reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t -> 'a t
 (** Record a failed fetch on a slot. A slot holding a [Value] keeps the data and

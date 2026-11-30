@@ -13,7 +13,7 @@ let rendering (d : Knowledge_store.memory_diagram_state) =
   | Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _) -> false
 
 let now0 = Clock.Mono.zero
-let obs v = Observed.value ~observed_at:now0 v
+let obs v = Observed.known ~observed_at:now0 v
 
 let sample_png ~w ~h =
   let b = Bytes.create 33 in
@@ -158,9 +158,9 @@ let model_in_keeper_memory_dive ~keeper =
     Knowledge_store.empty
     |> Knowledge_store.set_memory_diff_keeper (Some keeper)
     |> Knowledge_store.set_keeper_memory_activity ~keeper
-         (Observed.value ~observed_at:now0 (sample_activity ~keeper))
+         (Observed.known ~observed_at:now0 (sample_activity ~keeper))
     |> Knowledge_store.set_keeper_memory_facts ~keeper
-         (Observed.value ~observed_at:now0 (sample_facts ~keeper))
+         (Observed.known ~observed_at:now0 (sample_facts ~keeper))
   in
   let m1 = { m0 with fleet; knowledge } in
   let m2, _ =
@@ -1176,9 +1176,9 @@ let test_visibility_enter_refresh_and_resize () =
     Knowledge_store.empty
     |> Knowledge_store.set_memory_diff_keeper (Some "alpha")
     |> Knowledge_store.set_keeper_memory_activity ~keeper:"alpha"
-         (Observed.value ~observed_at:now0 (sample_activity ~keeper:"alpha"))
+         (Observed.known ~observed_at:now0 (sample_activity ~keeper:"alpha"))
     |> Knowledge_store.set_keeper_memory_facts ~keeper:"alpha"
-         (Observed.value ~observed_at:now0 (sample_facts ~keeper:"alpha"))
+         (Observed.known ~observed_at:now0 (sample_facts ~keeper:"alpha"))
   in
   let m_kp0, _ = Update_nav.switch_workspace { m0 with fleet; knowledge } Nav.Keepers in
   (* Compact width (cols=80 < 104) on 4 Keepers > Memory opens diagram cleanly in full body card *)
@@ -1332,7 +1332,7 @@ let test_visibility_enter_refresh_and_resize () =
     |> Knowledge_store.set_memory_diff_keeper (Some "alpha")
     |> Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
          ~window:Knowledge_store.Window_24h
-         (Observed.value ~observed_at:now0 diff_snap)
+         (Observed.known ~observed_at:now0 diff_snap)
   in
   let m_k3, _ =
     Update_nav.switch_workspace { m0 with fleet; knowledge = k_mem } Nav.Knowledge
@@ -1375,7 +1375,7 @@ let test_visibility_enter_refresh_and_resize () =
     |> Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
     |> Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
          ~window:Knowledge_store.Window_24h
-         (Observed.value ~observed_at:now0 selected_diff)
+         (Observed.known ~observed_at:now0 selected_diff)
   in
   check bool "the retracted row is selected" true
     (match Knowledge_store.selected_memory_diff_item_for
@@ -1595,9 +1595,9 @@ let test_all_subviews_and_orphan_fact_snapshot () =
       |> Knowledge_store.set_tab Nav.Knowledge_memory
       |> Knowledge_store.set_memory_diff_keeper (Some "alpha")
       |> Knowledge_store.set_keeper_memory_activity ~keeper:"alpha"
-           (Observed.value ~observed_at:now0 (sample_activity ~keeper:"alpha"))
+           (Observed.known ~observed_at:now0 (sample_activity ~keeper:"alpha"))
       |> Knowledge_store.set_keeper_memory_facts ~keeper:"alpha"
-           (Observed.value ~observed_at:now0 (sample_facts ~keeper:"alpha"))
+           (Observed.known ~observed_at:now0 (sample_facts ~keeper:"alpha"))
     in
     fst (Update_nav.switch_workspace { m_init with knowledge } Nav.Knowledge)
   in

@@ -1894,25 +1894,25 @@ let series_stats samples =
     (fun s ->
       match s with
       | Chart.Series.Value v when Float.is_finite v ->
-          cur := Observed.value ~observed_at:Clock.Mono.zero v;
+          cur := Observed.known ~observed_at:Clock.Mono.zero v;
           peak :=
             (match !peak with Some p -> Some (Float.max p v) | None -> Some v);
           sum := !sum +. v;
           incr cnt
       | Chart.Series.Zero ->
-          cur := Observed.value ~observed_at:Clock.Mono.zero 0.0;
+          cur := Observed.known ~observed_at:Clock.Mono.zero 0.0;
           peak := (match !peak with Some p -> Some p | None -> Some 0.0);
           incr cnt
       | Chart.Series.Unread | Chart.Series.Absent | Chart.Series.Value _ -> ())
     samples;
   let peak_obs =
     match !peak with
-    | Some p -> Observed.value ~observed_at:Clock.Mono.zero p
+    | Some p -> Observed.known ~observed_at:Clock.Mono.zero p
     | None -> Observed.absent
   in
   let avg_obs =
     if !cnt > 0 then
-      Observed.value ~observed_at:Clock.Mono.zero (!sum /. float_of_int !cnt)
+      Observed.known ~observed_at:Clock.Mono.zero (!sum /. float_of_int !cnt)
     else Observed.absent
   in
   (!cur, peak_obs, avg_obs)
@@ -2261,7 +2261,7 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
     let peak =
       match (s_peak, current) with
       | Observed.Value { data = p; observed_at }, Observed.Value { data = c; _ } ->
-          Observed.value ~observed_at (Float.max p c)
+          Observed.known ~observed_at (Float.max p c)
       | ( Observed.Value _
         , ( Observed.Loading _
           | Observed.Absent
@@ -3578,10 +3578,10 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   Chart.Spec.Ratio_gauge
                     {
                       used =
-                        Observed.value ~observed_at:Clock.Mono.zero
+                        Observed.known ~observed_at:Clock.Mono.zero
                           (float_of_int reach_n);
                       limit =
-                        Observed.value ~observed_at:Clock.Mono.zero
+                        Observed.known ~observed_at:Clock.Mono.zero
                           (float_of_int (Int.max 1 slot_n));
                       unit = Format_val.Count;
                       gradient = Chart.Gradient.Efficiency;

@@ -1147,8 +1147,8 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
           let latest =
             let n = Array.length samples in
             match samples.(n - 1) with
-            | Chart.Series.Value v -> Observed.value ~observed_at:Clock.Mono.zero v
-            | Chart.Series.Zero -> Observed.value ~observed_at:Clock.Mono.zero 0.0
+            | Chart.Series.Value v -> Observed.known ~observed_at:Clock.Mono.zero v
+            | Chart.Series.Zero -> Observed.known ~observed_at:Clock.Mono.zero 0.0
             | Chart.Series.Unread | Chart.Series.Absent -> Observed.unreported
           in
           let peak_v =
@@ -1172,7 +1172,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
                 (0.0, 0) samples
             in
             if cnt > 0 then
-              Observed.value ~observed_at:Clock.Mono.zero
+              Observed.known ~observed_at:Clock.Mono.zero
                 (sum /. float_of_int cnt)
             else Observed.absent
           in
@@ -1190,7 +1190,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
                         gradient = Chart.Gradient.Cool_flow;
                         samples;
                         current = latest;
-                        peak = Observed.value ~observed_at:Clock.Mono.zero peak_v;
+                        peak = Observed.known ~observed_at:Clock.Mono.zero peak_v;
                         avg = avg_obs;
                         delta_pct = None;
                       };

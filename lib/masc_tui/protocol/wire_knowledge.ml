@@ -518,7 +518,7 @@ let decode_board_post ~observed_at json =
           match !f_author_karma with
           | None -> Observed.unreported
           | Some `Null -> Observed.absent
-          | Some (`Int i) -> Observed.value ~observed_at i
+          | Some (`Int i) -> Observed.known ~observed_at i
           | Some bad -> fail_board (field_type_error "author_karma" "an integer" bad)
         in
         let succession_chain_root_id =

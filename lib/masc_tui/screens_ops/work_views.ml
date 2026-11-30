@@ -2023,8 +2023,8 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   kind =
                     Chart.Spec.Ratio_gauge
                       {
-                        used = Observed.value ~observed_at (Float.of_int done_count);
-                        limit = Observed.value ~observed_at (Float.of_int total);
+                        used = Observed.known ~observed_at (Float.of_int done_count);
+                        limit = Observed.known ~observed_at (Float.of_int total);
                         unit = Format_val.Count;
                         gradient = Chart.Gradient.Efficiency;
                         reset_hint;
@@ -4467,7 +4467,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       if not (Rect.is_empty l_inner) then begin
         if filtered_attn = [] then
           Ops_common.draw_observed_empty grid ~rect:l_inner ~theme
-            ~lang:model.lang (Observed.value ~observed_at:Clock.Mono.zero ())
+            ~lang:model.lang (Observed.known ~observed_at:Clock.Mono.zero ())
             ~empty_msg:
               (Say.make ~ko:"필터와 일치하는 수신함 항목이 없습니다"
                  ~en:"No inbox items match the filter")
@@ -4574,7 +4574,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               if not (String.equal (String.trim model.work.filter_query) "") then
                 Ops_common.draw_observed_empty grid ~rect:p_inner ~theme
                   ~lang:model.lang
-                  (Observed.value ~observed_at:Clock.Mono.zero ())
+                  (Observed.known ~observed_at:Clock.Mono.zero ())
                   ~empty_msg:
                     (Say.make ~ko:"필터 결과 없음 — [Esc]로 필터 초기화"
                        ~en:"No matching items — press [Esc] to clear filter")
@@ -5356,13 +5356,13 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                             gradient = Chart.Gradient.Ai_flow;
                             samples;
                             current =
-                              Observed.value ~observed_at:Clock.Mono.zero
+                              Observed.known ~observed_at:Clock.Mono.zero
                                 safe_circ;
                             peak =
-                              Observed.value ~observed_at:Clock.Mono.zero
+                              Observed.known ~observed_at:Clock.Mono.zero
                                 safe_circ;
                             avg =
-                              Observed.value ~observed_at:Clock.Mono.zero
+                              Observed.known ~observed_at:Clock.Mono.zero
                                 decay_avg;
                             delta_pct = None;
                           };

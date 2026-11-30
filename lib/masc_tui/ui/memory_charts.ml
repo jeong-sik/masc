@@ -438,9 +438,9 @@ let draw_facts_trend grid ~(rect : Rect.t) ~(theme : Theme.t)
                     *. 100.0 /. float_of_int first_n)
                 else None
           in
-          ( Observed.value ~observed_at:epoch_zero (float_of_int last_n)
-          , Observed.value ~observed_at:epoch_zero (float_of_int peak_n)
-          , Observed.value ~observed_at:epoch_zero avg_f
+          ( Observed.known ~observed_at:epoch_zero (float_of_int last_n)
+          , Observed.known ~observed_at:epoch_zero (float_of_int peak_n)
+          , Observed.known ~observed_at:epoch_zero avg_f
           , delta )
     in
     let chart_title =

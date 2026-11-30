@@ -35,6 +35,9 @@ val target_id : target -> string
 val equal_target : target -> target -> bool
 val unmentioned_to_string : unmentioned -> string
 
+val unmentioned_of_string : string -> unmentioned option
+(** The stored spelling: ["ignore"] or ["wake"]. *)
+
 val channel_bindings : row list -> Channel_gate_binding_store.binding list
 (** The channel rows as the shared binding record. A server row names no
     channel and is left out. *)
@@ -47,6 +50,11 @@ val decode :
 
 val encode : row list -> Yojson.Safe.t
 (** Rows ordered by target, so the file does not churn. *)
+
+val status_json : row -> Yojson.Safe.t
+(** [{"target_kind","target_id","keeper_name","trigger","unmentioned"}] for the
+    connector status; [trigger] is [null] when the row inherits the connector's
+    policy. *)
 
 type matched_by =
   | Exact

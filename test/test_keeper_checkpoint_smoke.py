@@ -173,25 +173,29 @@ class CheckpointProofTest(unittest.TestCase):
         # change to the wire shape reaches this test: keeper "imp", operation "op-1".
         stream = self.base / 'chat.sse'
         frames = {case['case']: case['frame'] for case in json.loads(FRAMES.read_text(encoding='utf-8'))}
-        accepted, started, details, finished, failed = (copy.deepcopy(frames[name]) for name in (
-            'of_custom accepted', 'run_started', 'custom KEEPER_REPLY_DETAILS', 'run_finished',
-            'run_error with code'))
-        events = [accepted, started, details, finished]
+        started, turn_started, details, turn_finished, finished, failed = (copy.deepcopy(frames[name]) for name in (
+            'run_started, queued', 'custom KEEPER_TURN_STARTED', 'custom KEEPER_REPLY_DETAILS',
+            'custom KEEPER_TURN_FINISHED', 'run_finished', 'run_error with code'))
+        events = [started, turn_started, details, turn_finished, finished]
         def write(items):
             stream.write_text(''.join('data: ' + json.dumps(item) + '\n\n' for item in items))
         write(events)
         smoke.require_chat_completion(stream, 'final', 'imp', 'op-1')
         details_masc = details['metadata']['masc']
+        acceptance = started['metadata']['masc']
         # The shape before AG-UI 1.0: the thread and run at the top of the CUSTOM.
         details_at_top = {key: value for key, value in details.items() if key != 'metadata'}
         details_at_top.update(threadId=details_masc['threadId'], runId=details_masc['runId'])
         variants = [events[:-1], events + [failed],
-                    events[:3] + [dict(finished, runId='other')],
-                    events[:2] + [dict(details, value={'reply': 'other', 'turn_outcome': 'visible_reply'}), finished],
-                    events[:2] + [dict(details, metadata={'masc': dict(details_masc, runId='other')}), finished],
-                    events[:2] + [details_at_top, finished],
-                    [dict(accepted, value=dict(accepted['value'], operation_id='other'))] + events[1:],
-                    [accepted, dict(started, threadId='keeper:other')] + events[2:]]
+                    events[:4] + [dict(finished, runId='other')],
+                    events[:4] + [dict(finished, outcome={'type': 'cancelled'})],
+                    events[:2] + [dict(details, value={'reply': 'other', 'turn_outcome': 'visible_reply'})] + events[3:],
+                    events[:2] + [dict(details, metadata={'masc': dict(details_masc, runId='other')})] + events[3:],
+                    events[:2] + [details_at_top] + events[3:],
+                    [dict(started, metadata={'masc': dict(acceptance, operationId='other')})] + events[1:],
+                    [dict(started, threadId='keeper:other')] + events[1:],
+                    events[:1] + events[2:],
+                    events[:3] + events[4:]]
         for variant in variants:
             with self.subTest(variant=variant), self.assertRaises(smoke.SmokeError):
                 write(variant)

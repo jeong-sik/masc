@@ -205,10 +205,23 @@ def masc_metadata(event):
 
 
 def require_chat_completion(output, expected_reply, keeper, request_id):
-    """A closed HTTP stream can still carry an unsuccessful Keeper run."""
+    """A closed HTTP stream can still carry an unsuccessful Keeper run.
+
+    The response opens with RUN_STARTED, whose metadata.masc is the
+    acceptance; the turn runs between masc.KEEPER_TURN_STARTED and
+    masc.KEEPER_TURN_FINISHED; the run ends with RUN_FINISHED built from the
+    operation record (RFC-agui-1-0-conformance D2)."""
     state = 0
     thread_id = 'keeper:' + keeper
     run_id = 'keeper-operation-run-' + request_id
+
+    def in_run(event):
+        return (masc_metadata(event).get('threadId') == thread_id
+                and masc_metadata(event).get('runId') == run_id)
+
+    def custom(event, name):
+        return event.get('type') == 'CUSTOM' and event.get('name') == name and in_run(event)
+
     for line in output.read_text(encoding='utf-8').splitlines():
         if not line.startswith('data:'):
             continue
@@ -221,24 +234,23 @@ def require_chat_completion(output, expected_reply, keeper, request_id):
         kind = event.get('type')
         if kind == 'RUN_ERROR':
             raise SmokeError('Keeper chat stream reported a failed run')
-        if (state == 0 and kind == 'CUSTOM' and event.get('name') == 'masc.KEEPER_CHAT_OPERATION_ACCEPTED'
-                and isinstance(event.get('value'), dict)
-                and event['value'].get('operation_id') == request_id):
+        if (state == 0 and kind == 'RUN_STARTED' and event.get('threadId') == thread_id
+                and event.get('runId') == run_id
+                and masc_metadata(event).get('operationId') == request_id):
             state = 1
-        elif (state == 1 and kind == 'RUN_STARTED' and event.get('threadId') == thread_id
-              and event.get('runId') == run_id):
+        elif state == 1 and custom(event, 'masc.KEEPER_TURN_STARTED'):
             state = 2
-        elif (state == 2 and kind == 'CUSTOM' and event.get('name') == 'masc.KEEPER_REPLY_DETAILS'
-              and masc_metadata(event).get('threadId') == thread_id
-              and masc_metadata(event).get('runId') == run_id
+        elif (state == 2 and custom(event, 'masc.KEEPER_REPLY_DETAILS')
               and isinstance(event.get('value'), dict)
               and event['value'].get('reply') == expected_reply
               and event['value'].get('turn_outcome') == 'visible_reply'):
             state = 3
-        elif (state == 3 and kind == 'RUN_FINISHED' and event.get('threadId') == thread_id
-              and event.get('runId') == run_id):
+        elif state == 3 and custom(event, 'masc.KEEPER_TURN_FINISHED'):
             state = 4
-    if state != 4:
+        elif (state == 4 and kind == 'RUN_FINISHED' and event.get('threadId') == thread_id
+              and event.get('runId') == run_id and event.get('outcome') == {'type': 'success'}):
+            state = 5
+    if state != 5:
         raise SmokeError('Keeper chat stream has no completed run with the expected reply')
 
 

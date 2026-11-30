@@ -1214,7 +1214,6 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
                                   ~outcome:Audit_log.Success
                                   ();
                                 Env.announce_v2_dataset
-                                  ~base_path
                                   ~dataset:"wiki"
                                   ~extra:
                                     [ "slug", `String valid_slug
@@ -1348,7 +1347,6 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
                               ~outcome:Audit_log.Success
                               ();
                             Env.announce_v2_dataset
-                              ~base_path
                               ~dataset:"wiki"
                               ~extra:[ "slug", `String valid_slug; "revision", `Int 1 ]
                               ();

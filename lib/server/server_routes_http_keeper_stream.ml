@@ -2908,7 +2908,7 @@ let project_and_emit_operation_member ~base_path ~keeper_name ~redact_text ~seq 
     let operation_id = Keeper_chat_operation.Operation_id.to_string member_id in
     note_operation_wire_event ~base_path ~keeper_name ~operation_id event;
     Keeper_chat_broadcast.operation_event
-      ~base_path ~keeper_name ~operation_id ~seq:(Some seq) ~event;
+      ~keeper_name ~operation_id ~seq:(Some seq) ~event;
     publish_operation_live_event
       ~base_path ~keeper_name ~operation_id ~seq:(Some seq) event)
     projected;
@@ -3440,7 +3440,7 @@ let synthesize_wire_terminal_on_settle ~base_path ~keeper_name ~operation_id ~ex
         | Some Wire_started ->
           note_operation_wire_terminal_if_live ~base_path ~keeper_name ~operation_id
         | Some Wire_terminal_sent | None -> ());
-       Keeper_chat_broadcast.operation_event ~base_path ~keeper_name ~operation_id ~seq ~event;
+       Keeper_chat_broadcast.operation_event ~keeper_name ~operation_id ~seq ~event;
        publish_operation_live_event ~base_path ~keeper_name ~operation_id ~seq event)
   | Keeper_owner.Operation_deferred -> ()
   | Keeper_owner.Operation_succeeded _ ->

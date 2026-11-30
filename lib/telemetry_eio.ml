@@ -169,9 +169,6 @@ let parse_event_record (json : Yojson.Safe.t) : event_record option =
         ~path:"<in-memory>" ~detail:msg;
       None
 
-let parse_event_records (jsons : Yojson.Safe.t list) : event_record list =
-  List.filter_map parse_event_record jsons
-
 let event_to_json event =
   let record = {
     timestamp = Time_compat.now ();

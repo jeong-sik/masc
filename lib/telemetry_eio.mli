@@ -105,8 +105,6 @@ type agent_activity = {
 
 val read_all_events : ?fs:'a -> config -> event_record list
 
-val parse_event_records : Yojson.Safe.t list -> event_record list
-
 val event_to_json : event -> Yojson.Safe.t
 (** Project [event] to its JSONL row shape (with the current
     timestamp stamped in, then [event_record_to_yojson] applied).

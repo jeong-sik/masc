@@ -353,7 +353,6 @@ val cleanup_expired_events : unit -> int
 val get_events_after_for_test : int -> delivery list
 val event_buffer_events_for_test : unit -> delivery list
 val set_event_buffer_for_test : delivery list -> unit
-val rewrite_event_buffer_for_test : unit -> unit
 
 (** {1 Snapshots} *)
 

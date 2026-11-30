@@ -130,6 +130,11 @@ let judge_suite =
       "bash -c 'mkdir '/etc/x"
   ; judge_test "a ksh operand written as adjacent quoted pieces is the line" ~expect_ok:false
       "ksh 'mkdir '/etc/x"
+  ; judge_test "a word behind written as adjacent quoted pieces may be the program" ~expect_ok:false
+      "ksh 'true;' 'mk'dir /etc/x"
+  ; judge_test "a word of unknown text behind a ksh operand keeps its place among the arguments"
+      ~expect_ok:false
+      "ksh 'mkdir -m' $(echo 755) /etc/x"
   ; (* The bash subset refuses parameter expansion outright
        (`Parsed.Too_complex `Param_expansion`; lib/exec/test/test_bash_parser.ml
        asserts that on its own), so `$HOME` never reaches [judge_operands] and
@@ -381,6 +386,15 @@ let test_ksh_runs_a_first_operand_as_a_command_line () =
   refused "a word the subset does not read as a command leaves the operand" "ksh"
     [ "rm -rf /etc/x;"; "eval"; "true" ];
   passes "the same, inside" "ksh" [ "rm -rf /tmp/x;"; "eval"; "true" ];
+  refused "behind a line the subset does not read, each word is judged as a text" "ksh"
+    [ "true;"; "eval"; "rm -rf /etc/x" ];
+  passes "the same, inside" "ksh" [ "true;"; "eval"; "rm -rf /tmp/x" ];
+  refused "the same when the operand is what the subset does not read" "ksh"
+    [ "echo $1"; "rm -rf /etc/x" ];
+  passes "the words behind land on the last command of a sequence only" "ksh"
+    [ "true; mkdir /tmp/ok; echo"; "a"; "/etc/x" ];
+  passes "the words behind land on the last stage of a pipeline only" "ksh"
+    [ "mkdir /tmp/ok | cat"; "a"; "/etc/x" ];
   passes "a word behind is a value: a ; inside it starts no command" "ksh" [ "rm"; "/tmp/a; rm /etc/x" ];
   passes "a word behind that reads NAME=value is a command name ksh does not find" "ksh"
     [ "true;"; "A=1"; "rm"; "/etc/x" ];
@@ -441,6 +455,40 @@ let test_a_shell_without_a_command_string_names_nothing () =
     [ "sh"; "bash"; "zsh"; "dash"; "/bin/sh"; "./bash" ]
 ;;
 
+(* A substitution is expanded by the shell that wrote it, before the shell it
+   is handed to starts: it is judged there, from that directory, once. *)
+let judged_by text =
+  match Masc_exec_bash_parser.Bash.parse_string text with
+  | Masc_exec.Parsed.Parsed ir ->
+    let seen = ref [] in
+    let judge ~requires_existing_dir:_ path =
+      seen := path :: !seen;
+      Ok ()
+    in
+    (match Execute_script_paths.judge_operands ~judge ~limit:8 ir with
+     | Ok () -> List.sort String.compare !seen
+     | Error detail -> Alcotest.failf "%s: %s" text detail)
+  | Masc_exec.Parsed.Too_complex _ | Masc_exec.Parsed.Parse_error _
+  | Masc_exec.Parsed.Parse_aborted _ -> Alcotest.failf "%s: did not parse" text
+;;
+
+let test_a_substitution_is_judged_once_where_it_is_written () =
+  let levels = 12 in
+  let rec nested level =
+    if level = 0
+    then "mkdir /tmp/q0"
+    else Printf.sprintf "ksh 'mkdir /tmp/q%d' $(%s)" level (nested (level - 1))
+  in
+  Alcotest.(check (list string))
+    "each destination written once is judged once"
+    (List.sort String.compare (List.init (levels + 1) (Printf.sprintf "/tmp/q%d")))
+    (judged_by (nested levels));
+  Alcotest.(check (list string))
+    "from the directory of the stage that wrote it"
+    [ "/tmp/a"; "/tmp/a/sub"; "/tmp/b" ]
+    (judged_by "cd /tmp/a && ksh 'cd /tmp/b; echo' $(mkdir sub)")
+;;
+
 let test_long_argument_lists () =
   passes "bash build.sh and 1,000 files" "bash" ("build.sh" :: files 1_000);
   passes "ksh build.sh and 1,000 files" "ksh" ("build.sh" :: files 1_000);
@@ -464,6 +512,8 @@ let shells_suite =
       test_a_command_line_is_judged_as_the_same_text
   ; Alcotest.test_case "a shell without a command string names nothing" `Quick
       test_a_shell_without_a_command_string_names_nothing
+  ; Alcotest.test_case "a substitution is judged once, where it is written" `Quick
+      test_a_substitution_is_judged_once_where_it_is_written
   ; Alcotest.test_case "long argument lists" `Quick test_long_argument_lists
   ]
 ;;

@@ -414,6 +414,21 @@ let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : destination
 (* Script pass (operator: cd_promote): re-open the [sh -c] subscript.  *)
 (* ------------------------------------------------------------------ *)
 
+(* A word behind a ksh operand as the parser takes one more word: a literal.
+   A glob pattern is one, with its mark, and lands where the parser puts a
+   pattern written in the text. Adjacent literal pieces are one, joined. A
+   word that holds a variable or a substitution is none: its text is not on
+   the line. *)
+let literal_word (arg : Masc_exec.Shell_ir.arg) : (string * Masc_exec.Shell_ir.arg_meta) option =
+  match arg with
+  | Masc_exec.Shell_ir.Lit (text, meta) -> Some (text, meta)
+  | Masc_exec.Shell_ir.Concat _ ->
+    Option.map
+      (fun text -> text, Masc_exec.Shell_ir.default_meta)
+      (Masc_exec.Shell_ir.literal_text arg)
+  | Masc_exec.Shell_ir.Var _ | Masc_exec.Shell_ir.Subst _ -> None
+;;
+
 (* What a shell stage runs from its arguments, as [Masc_exec.Shell_invocation]
    reads it. The Gate reads an argv through the same module, and both take
    the text of a word from [Masc_exec.Shell_ir.literal_text]. *)
@@ -664,22 +679,35 @@ let judge_operands
       ~parent_mkdir
       ~behind:[]
       (Masc_exec_bash_parser.Bash.parse_string script)
-  (* [operand "$@"]: the first word behind goes through the parser, which
-     settles whether it continues the last command of [operand], starts a new
-     one, or is a redirect target. Every later word is an argument of the
-     command that word landed in. When the line does not parse with that word,
-     the commands of [operand] in front of it still run, so [operand] is
-     judged alone. *)
-  and walk_line ~parent_cwd ~parent_mkdir operand = function
-    | [] -> walk_text ~parent_cwd ~parent_mkdir operand
-    | first :: rest ->
-      (match Masc_exec_bash_parser.Bash.parse_string_then_word operand first with
-       | Masc_exec.Parsed.Parsed _ as line ->
-         walk_parsed ~parent_cwd ~parent_mkdir ~behind:rest line
-       | Masc_exec.Parsed.Too_complex _
-       | Masc_exec.Parsed.Parse_error _
-       | Masc_exec.Parsed.Parse_aborted _ ->
-         walk_text ~parent_cwd ~parent_mkdir operand)
+  (* [operand "$@"]. A first word behind that is a literal goes through the
+     parser, which settles whether it continues the last command of
+     [operand], starts a new one, or is a redirect target; every later word
+     is an argument of the command that word landed in. A first word that
+     holds a variable or a substitution is not given to the parser: the stage
+     that wrote it has walked what it holds, from its own directory, and here
+     it follows [operand] as an argument, like the words behind it. When the
+     line does not parse, what ksh makes of the words is not known, so
+     [operand] and each word behind are judged as texts of their own, as for
+     [Command_string_among]. *)
+  and walk_line ~parent_cwd ~parent_mkdir operand behind =
+    let line, behind_the_line =
+      match behind with
+      | [] -> Masc_exec_bash_parser.Bash.parse_string operand, []
+      | first :: rest ->
+        (match literal_word first with
+         | Some word ->
+           Masc_exec_bash_parser.Bash.parse_string_then_word operand word, rest
+         | None -> Masc_exec_bash_parser.Bash.parse_string operand, behind)
+    in
+    match line with
+    | Masc_exec.Parsed.Parsed _ ->
+      walk_parsed ~parent_cwd ~parent_mkdir ~behind:behind_the_line line
+    | Masc_exec.Parsed.Too_complex _
+    | Masc_exec.Parsed.Parse_error _
+    | Masc_exec.Parsed.Parse_aborted _ ->
+      (match walk_text ~parent_cwd ~parent_mkdir operand with
+       | Ok () -> walk_arguments ~parent_cwd ~parent_mkdir behind
+       | Error _ as err -> err)
   and walk_arguments ~parent_cwd ~parent_mkdir = function
     | [] -> Ok ()
     | arg :: rest ->

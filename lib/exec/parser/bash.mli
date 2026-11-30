@@ -19,9 +19,13 @@
 val parse_string : string -> Masc_exec.Shell_ir.t Masc_exec.Parsed.t
 
 val parse_string_then_word :
-  string -> Masc_exec.Shell_ir.arg -> Masc_exec.Shell_ir.t Masc_exec.Parsed.t
-(** [parse_string_then_word s w] parses the tokens of [s] followed by [w] as
-    one more word. [w] is not lexed: a quote, a separator or a space inside
-    it is a character of the word. A literal [w] stands where a word may
-    stand, as an argument, a program name or a redirect target. This is how
-    ksh reads [s "$@"] for the first argument behind [s]. *)
+  string -> string * Masc_exec.Shell_ir.arg_meta -> Masc_exec.Shell_ir.t Masc_exec.Parsed.t
+(** [parse_string_then_word s w] parses the tokens of [s] followed by one more
+    literal word [w], its text and mark as a [Lit] holds them. The text is
+    not split into tokens: a quote, a separator or a space inside it is a
+    character of the word. A word that holds a substitution cannot be given.
+    The word stands where a word may stand, as an argument, a program name
+    or a redirect target. This is how ksh reads [s "$@"] for the first
+    argument behind [s], with one difference: where a program name may
+    stand, a [w] of the form [NAME=value] is read as an assignment, which ksh
+    does not do for a word of ["$@"]. *)

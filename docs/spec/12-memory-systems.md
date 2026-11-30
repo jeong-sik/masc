@@ -167,6 +167,16 @@ line keeps the removed fact with the operator's name and reason, and unscoped
 journal, activity, and search projections omit it as they omit current personal
 facts.
 
+`GET /api/v1/keepers/:name/memory/personal` is the operator's private read of
+every account's personal facts. It needs an Admin bearer token behind the
+private operator wrapper, refuses a read bound to another workspace, and
+answers with `Cache-Control: no-store` and no `ETag`. Each row carries
+`memory_id`, `account`, `conversation`, `claim`, `first_seen`, `last_seen`, and
+`evidence_message_ids`. `account_name`, `server_name`, and `channel_name` are
+the names the Discord connector has seen for those ids, or `null`; the stored
+account reference has no name, and the ids stay the identity. Keeper tools,
+prompt captures, and unscoped reads do not use this projection.
+
 The Working Context cleanup boundary
 (`POST /api/v1/keepers/:name/working-context/source-retractions`) additionally
 requires `expected_generation`, `expected_revision`, and

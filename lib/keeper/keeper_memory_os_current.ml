@@ -203,6 +203,27 @@ let read_personal_facts ~keepers_dir ~keeper_id ~scope =
     | Some (snapshot, _) -> List.filter (Keeper_memory_os_types.in_personal_scope scope) snapshot.facts)
 ;;
 
+type personal_inventory =
+  { snapshot_revision : int
+  ; personal_facts :
+      (Keeper_memory_os_types.fact * Keeper_memory_os_types.personal_observation) list
+  }
+
+let personal_row (fact : Keeper_memory_os_types.fact) =
+  match fact.basis with
+  | Observed (Personal observation) -> Some (fact, observation)
+  | Observed (Transcript | Board _) | Derived _ -> None
+;;
+
+let read_personal_inventory ~keepers_dir ~keeper_id =
+  read_with_content ~keepers_dir ~keeper_id
+  |> Result.map
+       (Option.map (fun (snapshot, _) ->
+          { snapshot_revision = snapshot.revision
+          ; personal_facts = List.filter_map personal_row snapshot.facts
+          }))
+;;
+
 let read_with_snapshot_sha256 ~keepers_dir ~keeper_id =
   read_with_content ~keepers_dir ~keeper_id
   |> Result.map

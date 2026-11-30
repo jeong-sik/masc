@@ -29,7 +29,8 @@ signed in. Two other guides go on from there:
   wiki pages.
 - The dashboard there previews an HTML artifact without its `<style>`
   blocks, which the page's `style-src 'self'` refuses; `style` attributes
-  and embedded images show.
+  and attachment images show. An older `/api/v1/media/` link, in an
+  artifact, a comment or a wiki page, does not load there.
 - A workspace that is activated no longer boots as a single user. Turning
   the accounts off and taking `account_mode` out of `config.json` brings
   back a single-user boot (see [Turn the accounts off](#turn-the-accounts-off)),

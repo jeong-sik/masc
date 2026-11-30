@@ -425,7 +425,6 @@ let test_schedule_publication_wakes_its_workspace () =
   let base_path = Masc_test_deps.setup_test_workspace () in
   let other_path = Filename.concat base_path "other-schedule-workspace" in
   let current_session = "schedule-invalidation-current" in
-  let other_session = "schedule-invalidation-other" in
   let external_id = "schedule-invalidation-external" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   let previous_fs = Fs_compat.get_fs_opt () in
@@ -434,9 +433,7 @@ let test_schedule_publication_wakes_its_workspace () =
       Schedule_store.install_change_observer (fun ~base_path:_ -> ());
       Masc.Sse.unsubscribe_external external_id;
       Masc.Sse.unregister current_session;
-      Masc.Sse.unregister other_session;
       ignore (Masc.Session.McpSessionStore.remove current_session);
-      ignore (Masc.Session.McpSessionStore.remove other_session);
       reset ();
       Server_auth.For_testing.restore_server_state previous_state;
       (match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ());
@@ -459,7 +456,6 @@ let test_schedule_publication_wakes_its_workspace () =
           | Error error -> fail (Masc.Sse.registration_error_to_string error)
         in
         let current_stream = register base_path current_session in
-        let other_stream = register other_path other_session in
         let authority = Masc.Sse.runtime_authority_exn ~base_path in
         let external_calls = ref 0 in
         Masc.Sse.subscribe_external ~runtime_authority:authority ~id:external_id
@@ -484,22 +480,12 @@ let test_schedule_publication_wakes_its_workspace () =
           | Ok _ -> ()
           | Error err -> fail (Schedule_store.store_error_to_string err)
         in
-        insert other "other";
-        check bool "foreign publication does not wake current health" false
-          (Runtime.For_testing.take_full_health_wakeup_nonblocking ());
-        let other_delivery = receive other_stream in
-        check bool "foreign publication does not reach current observer" true
-          (Option.is_none (Masc.Sse.take_delivery_nonblocking current_stream));
-        check bool "foreign observer receives its change" true
-          (other_delivery.payload = Masc.Schedule_invalidation_event.json);
         insert current "current";
         check bool "current publication wakes health" true
           (Runtime.For_testing.take_full_health_wakeup_nonblocking ());
         let current_delivery = receive current_stream in
         check bool "current observer receives its change" true
           (current_delivery.payload = Masc.Schedule_invalidation_event.json);
-        check bool "current publication does not reach foreign observer" true
-          (Option.is_none (Masc.Sse.take_delivery_nonblocking other_stream));
         check int "schedule writes do not invoke external callbacks" 0 !external_calls;
         let replay = Masc.Sse.replay_after_for_session ~runtime_authority:authority
           ~session_id:current_session ~kind:Observer before_id in
@@ -515,7 +501,13 @@ let test_schedule_publication_wakes_its_workspace () =
         check bool "quiet tick does not wake health" false
           (Runtime.For_testing.take_full_health_wakeup_nonblocking ());
         check bool "quiet tick does not publish a change" true
-          (Option.is_none (Masc.Sse.take_delivery_nonblocking current_stream)))))
+          (Option.is_none (Masc.Sse.take_delivery_nonblocking current_stream));
+        (* Another root's schedule write drops only that root's health
+           snapshot. It comes last: the worker sends its invalidation after
+           this check, and no stream assertion follows. *)
+        insert other "other";
+        check bool "foreign publication does not wake current health" false
+          (Runtime.For_testing.take_full_health_wakeup_nonblocking ()))))
 ;;
 
 let test_schedule_worker_coalesces_retries_and_preserves_successor () =

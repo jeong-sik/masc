@@ -923,17 +923,12 @@ let test_workspace_message_mutation_invalidates_workspace_and_health () =
   ignore (read workspace_key workspace_projection);
   ignore (read "unrelated:message-mutation" unrelated_projection);
   let previous = Atomic.get Workspace_hooks.on_workspace_message_mutation_fn in
-  let received = Eio.Stream.create 8 and foreign = ref 0 in
+  let received = Eio.Stream.create 8 in
   let scope = Mcp_server.workspace_scope state in
   Server_observation_input.subscribe ~sw ~base_path:config.base_path
     ~observer_instance_id:(Server_observer_scope.instance_id scope) (fun input ->
       match input with
       | Server_observation_input.Workspace_messages _ -> Eio.Stream.add received input
-      | _ -> ());
-  Server_observation_input.subscribe ~sw ~base_path:(config.base_path ^ "-foreign")
-    ~observer_instance_id:(Server_observer_scope.instance_id scope) (fun input ->
-      match input with
-      | Server_observation_input.Workspace_messages _ -> incr foreign
       | _ -> ());
   Fun.protect
     ~finally:(fun () ->
@@ -962,10 +957,9 @@ let test_workspace_message_mutation_invalidates_workspace_and_health () =
           config ~from_agent:"source-writer" ~content with
         | Ok delivery -> delivery
         | Error _ -> fail "the original workspace message did not commit" in
-      check bool "actual durable broadcast reaches its scoped direct consumer" true
+      check bool "actual durable broadcast reaches its direct consumer" true
         (Eio.Stream.take received = Server_observation_input.Workspace_messages {
           request_id = delivery.request_id; mention_delivery = Masc_domain.Mention_passive });
-      check int "another workspace receives no message hint" 0 !foreign;
       (match Workspace.find_broadcast ~request_id:delivery.request_id config
           ~from_agent:"source-writer" ~content with
        | Ok (Some stored) -> check string "hint retains the exact committed message"

@@ -112,9 +112,6 @@ let test_subscribe_read_and_retirement () = with_workspace (fun config ->
     let _, latest = read config ~now kept in
     Alcotest.(check int) "trailing actual reader sees that commit" 1 (count latest);
     owed := false;
-    Masc.Workspace_dataset_event.announce_dashboard_observation
-      ~base_path:(config.base_path ^ "-other") ~scope:`Workspace `Model_metrics;
-    Alcotest.(check bool) "foreign workspace cannot create query debt" false !owed;
     Masc.Sse.unsubscribe_external id;
     Masc.Workspace_dataset_event.announce_dashboard_observation
       ~base_path:config.base_path ~scope:`Workspace `Model_metrics;

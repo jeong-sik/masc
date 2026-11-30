@@ -2,6 +2,7 @@
 
 (test
  (name test_screens_ops)
+ (modules test_screens_ops)
  (libraries
   masc_tui_core
   masc_tui_term
@@ -17,6 +18,7 @@
 
 (test
  (name test_work_views_pure)
+ (modules test_work_views_pure)
  (libraries
   masc_tui_core
   masc_tui_term

@@ -73,7 +73,7 @@ flowchart LR
 
 - `agent_role` 에 `Reader` 를, 권한에 `CanReadShared` 를 더한다. `Reader` 는 `CanReadShared` 하나만 가진다. `Worker`, `Player` 는 가지지 않고, `Admin` 은 모든 권한을 가지니 이것도 가진다. `Reader` 의 나머지 권한은 하나씩 거짓으로 적는다.
 - 그래서 `CanReadShared` 가 아닌 권한을 요구하는 기존 경로는 모두 `Reader` 를 거절한다. `/mcp` 와 WebSocket 도 그렇다.
-- shared 경로는 기존 `Token_permission CanReadShared` 로 등록한다. 새 경로 종류를 만들지 않는다. 이 종류는 auth 가 켜져 있고 token 이 필수일 때만, 자격에 묶인 bearer 로 연다(`Server_auth.authorize_token_bound_permission_request`). 자격 없음과 auth 를 끈 설치는 strict 여부와 상관없이 거절한다.
+- shared 경로는 기존 `Token_permission CanReadShared` 로 등록한다. 새 경로 종류를 만들지 않는다. 이 종류는 auth 가 켜져 있고 token 이 필수일 때만, 자격에 묶인 bearer 로 연다(`Server_auth.authorize_token_bound_permission_request`). 자격 없음과 auth 를 끈 설치는 strict 여부와 상관없이 거절한다. 그래서 이 경로는 원본이 이미 auth 가 켜진 설치에서만 열린다. `require_token` 이 켜진 원본은 token 없는 요청을 `Token_required` 로 거절한다.
 - 응답은 부르는 자격으로 달라지지 않는다. `Admin` token 을 넣어도 고른 것만 나간다.
 - 발급은 새 명령이 한다. 이름은 `shared-reader` 로 고정하고, 만료 없는 token 을 권한 0600 인 token file 에 쓴다. 같은 이름의 다른 역할 자격이 있으면 거절한다. 다시 부르면 token 을 바꾼다.
 - `masc login` 은 쓰지 않는다. 기본 역할이 `Admin`, 기본 이름이 `local-admin` 이라 운영자 자격을 덮어쓰고, 기본 만료가 24시간이다(`bin/main_eio.ml`, `lib/types/types_auth.ml`).
@@ -125,7 +125,7 @@ artifacts = []       # artifact id
 
 - 표가 없거나 목록이 비면 shared 경로는 빈 결과를 준다.
 - artifact 의 외부 공유 설정과는 따로다. 링크를 아는 사람에게 연 것이 구성원 목록이 되지 않는다.
-- 설정은 boot 때 읽는다. 바꾸면 재시작한다. 급히 닫으려면 `shared-reader` 자격을 revoke 한다.
+- 설정은 boot 때 읽는다. 바꾸면 재시작한다. 급히 닫으려면 `shared-reader` 자격을 revoke 한다. `token_file` 은 요청마다 읽는다. boot 때만 읽는 것이 아니라서, rotation 뒤 계정 서버는 재시작 없이 새 자격을 쓴다.
 
 ### 3.5 계정 서버가 원본을 읽는다
 
@@ -144,7 +144,7 @@ artifacts = []       # artifact id
 - 이 경로는 모두 `Member_read` 로 판정한다. 지금 service 도 읽는 `/api/v1/dashboard/board` 와 wiki 도 사람의 세션과 읽기 PAT 만 부른다.
 - 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 hearth, sort, limit, offset, q 만 넘긴다.
 - 구성원의 cookie 와 token 은 원본에 보내지 않는다. 응답의 보안 header 는 계정 서버의 것을 쓴다.
-- 원본이 404 면 404, 그 밖의 2xx 가 아닌 답은 `502 shared_source_unavailable` 이다. 원본의 오류 body 는 넘기지 않는다. 자기 base path 로 되돌아가 읽지 않는다.
+- 원본이 404 면 404다. 원본의 401·403 은 `shared_source_unauthorized` 로 구별해서 돌려준다. 그 밖의 2xx 가 아닌 답은 `502 shared_source_unavailable` 이다. 원본의 오류 body 는 넘기지 않는다. 자기 base path 로 되돌아가 읽지 않는다.
 
 ### 3.6 화면
 
@@ -171,6 +171,7 @@ artifacts = []       # artifact id
 - 글 작성자로 Keeper 이름이 보인다.
 - artifact 안에서만 가리키는 첨부는 열리지 않는다. 그 그림은 비어 보인다.
 - 원본이 꺼지면 구성원 화면의 공유 기록이 보이지 않는다.
+- `shared_source` 가 있으면 지금 service 자격도 읽는 `/api/v1/dashboard/board`·wiki 가 `Member_read` 로 올라간다. service 는 403 이므로 기존에 service 자격으로 이 경로를 읽던 소비자는 끊긴다. 의도된 변화다.
 
 ## 6. 증명
 
@@ -187,7 +188,8 @@ artifacts = []       # artifact id
 | revoke 한 자격은 다음 요청부터 401 이다 | 서버를 띄운 채 revoke 한다 |
 | 원본의 기존 응답은 그대로다 | 기존 경로를 바꾸지 않는다. diff 가 증명이다 |
 | 계정 서버는 parse 한 path 와 정한 query 만 보낸다 | 원본 역할의 시험 서버가 받은 요청을 본다 |
-| 원본이 꺼지거나 거절하면 502 이고 자기 기록을 읽지 않는다 | 두 서버 시험 |
+| 원본이 꺼지면 502 이고 자기 기록을 읽지 않는다. 원본의 401·403 은 `shared_source_unauthorized` 이다 | 두 서버 시험 |
+| rotation 뒤 계정 서버가 재시작 없이 새 자격을 읽어 복구된다 | token 을 바꾼 뒤 계정 서버를 재시작하지 않고 부른다 |
 | service 자격은 넘기는 경로에서 403 이다 | 두 서버 시험 |
 | loopback 이 아닌 `url` 은 boot 거절이다 | boot 시험 |
 | 화면이 고른 것만 보인다 | 임시 설치 둘을 띄워 browser 로 확인 |
@@ -204,7 +206,7 @@ artifacts = []       # artifact id
 ## 8. 되돌리기
 
 - 계정 서버에서 `shared_source` 를 지우고 다시 띄우면 지금과 같다.
-- 원본에서 `shared-reader` 자격을 revoke 하고 `[share]` 를 지운다.
+- 원본에서 `shared-reader` 자격을 revoke 하고 `[share]` 를 지운다. 되돌린 뒤 다시 열려면 발급 명령으로 다시 만든 자격을 `shared-reader` 이름으로 쓴다.
 - 원본의 기록은 바뀌지 않는다. 읽기만 하고 새 파일을 만들지 않는다.
 
 ## 9. 이력

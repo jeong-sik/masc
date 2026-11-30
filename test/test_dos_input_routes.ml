@@ -266,6 +266,7 @@ let test_expired_credential_releases_controller_on_next_move role () =
            | Masc_domain.Admin | Masc_domain.Player ->
              check int "the operator passes to a valid credential holder" 200
                (status_of (post ~token:operator "/api/v1/dos/pass" {|{"to":"minsu"}|}))
+           | Masc_domain.Reader -> failwith "a Reader is no seat and has no fixture here"
            | Masc_domain.Worker ->
              check bool "a live Worker is not a handoff target" false
                (List.mem "minsu" (seats ~base_path));

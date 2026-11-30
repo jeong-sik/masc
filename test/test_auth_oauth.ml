@@ -424,7 +424,7 @@ let test_scope_cannot_escalate_role () =
          [ Auth_oauth.Mcp_admin ]
      with
      | Ok Masc_domain.Admin -> true
-     | Ok (Masc_domain.Worker | Masc_domain.Player) | Error _ -> false);
+     | Ok (Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader) | Error _ -> false);
   (* An invited Player approving a tools-only grant would otherwise come
      away with a Worker token. *)
   List.iter

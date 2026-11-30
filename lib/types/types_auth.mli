@@ -5,7 +5,7 @@
     error type / serialisation surface flows through into
     {!Types}.  Adds:
 
-    - {!agent_role} (Worker / Admin / Player) + serialisers.
+    - {!agent_role} (Worker / Admin / Player / Reader) + serialisers.
     - {!agent_credential} record + JSON round-trip.
     - {!auth_config} record + JSON round-trip + default value.
     - {!permission} variant + role->permissions table.
@@ -48,10 +48,14 @@ type agent_role =
   | Player
       (** An invited outsider. Holds [CanPlayMachine] and nothing else, so
           it watches and plays the shared machine but reads no other state. *)
+  | Reader
+      (** A same-host reader of what the operator chose to share. Holds
+          [CanReadShared] and nothing else, so it reads the
+          [/api/v1/shared] routes and no other state. *)
 [@@deriving show { with_path = false }]
 
 val agent_role_to_string : agent_role -> string
-(** ["worker"] / ["admin"] / ["player"]. *)
+(** ["worker"] / ["admin"] / ["player"] / ["reader"]. *)
 
 val agent_role_of_string : string -> (agent_role, string) result
 (** Inverse of {!agent_role_to_string}; returns
@@ -203,6 +207,9 @@ type permission =
       (** Watch the shared machine and take a hotseat turn on it. The
           machine's controller decides whose turn it is; this decides who
           may sit down. *)
+  | CanReadShared
+      (** Read the Board hearths, wiki pages and artifacts the operator chose
+          to share, through the [/api/v1/shared] routes. *)
 [@@deriving show { with_path = false }]
 
 val permission_to_string : permission -> string
@@ -215,8 +222,9 @@ val permission_to_string : permission -> string
 
 val permissions_for_role : agent_role -> permission list
 (** [Worker] permissions exclude [CanInit] / [CanReset] / [CanAdmin].
-    [Admin] adds those three to the [Worker] set. Both hold
-    [CanPlayMachine]. [Player] holds only [CanPlayMachine]. *)
+    [Admin] adds those three to the [Worker] set and [CanReadShared]. Both
+    hold [CanPlayMachine]. [Player] holds only [CanPlayMachine]. [Reader]
+    holds only [CanReadShared]. *)
 
 val has_permission : agent_role -> permission -> bool
 (** [has_permission role p] is [List.mem p (permissions_for_role role)]. *)
@@ -225,7 +233,7 @@ val has_permission : agent_role -> permission -> bool
 
 val multiplier_for_role : rate_limit_config -> agent_role -> float
 (** [multiplier_for_role cfg role] returns
-    [cfg.worker_multiplier] for [Worker] and [Player] and
+    [cfg.worker_multiplier] for [Worker], [Player] and [Reader] and
     [cfg.admin_multiplier] for [Admin]. *)
 
 val effective_limit :

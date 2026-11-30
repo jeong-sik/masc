@@ -37,7 +37,7 @@ let set_participation ~config ~who ~token participation =
     (* Only a seat has a play session. A Worker departure would release its
        Keeper's controller while Play_participation.current never reads it. *)
     let* () = match credential.role with
-      | Masc_domain.Worker -> Error Not_a_seat
+      | Masc_domain.Worker | Masc_domain.Reader -> Error Not_a_seat
       | Masc_domain.Admin | Masc_domain.Player -> Ok () in
     (* Do not overwrite an unreadable state with an apparently fresh session. *)
     let* _ = Play_participation.read ~transaction ~base_path:config.base_path credential

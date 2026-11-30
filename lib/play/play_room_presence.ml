@@ -23,9 +23,11 @@ let permitted role =
   if !permission role Masc_domain.CanPlayMachine then Ok ()
   else Error (Play_room.Invalid_request "play room presence is not permitted")
 
+(* Every caller runs [permitted] first, and a Reader lacks CanPlayMachine, so
+   no Reader reaches this. Participant is the lesser of the two speakers. *)
 let speaker_of_role = function
   | Masc_domain.Worker | Masc_domain.Admin -> Play_room.Keeper
-  | Masc_domain.Player -> Play_room.Participant
+  | Masc_domain.Player | Masc_domain.Reader -> Play_room.Participant
 
 let presence_action operation (scope : scope) =
   let action = match operation with Play_room.Join -> "join" | Play_room.Leave -> "leave" in

@@ -103,13 +103,26 @@ let mint ~base_path ~host ~port ~agent_name ~role ~token_env_var
               mcp_token_env_var = token_env_var;
             })
 
+(* The one credential an account server holds to read what the operator chose
+   to share (RFC accounts-read-a-running-installation 3.1). Its name and its
+   lifetime are fixed here, so no caller can aim a Reader at the operator's own
+   name or give it a window that closes the shared view a day later. *)
+let shared_reader_name = "shared-reader"
+
+let mint_shared_reader ~base_path =
+  let base_path = normalize_base_path base_path in
+  Auth.create_file_backed_login_token base_path ~agent_name:shared_reader_name
+    ~role:Reader ~lifetime:Auth.No_expiry
+  |> Result.map (fun ((_bearer_token : string), (_credential : agent_credential), _auth_change) ->
+      Auth.raw_token_file base_path shared_reader_name)
+
 let ensure_local_operator ~base_path ~host ~port ~agent_name ~token_env_var
     ~token_lifetime () =
   let base_path = normalize_base_path base_path in
   let verifies_admin token =
     match Auth.verify_token base_path ~agent_name ~token with
     | Ok credential ->
-        (match credential.role with Admin -> true | Worker | Player -> false)
+        (match credential.role with Admin -> true | Worker | Player | Reader -> false)
     | Error _ -> false
   in
   let reusable =
@@ -118,7 +131,7 @@ let ensure_local_operator ~base_path ~host ~port ~agent_name ~token_env_var
     | Some token ->
         (match Auth.verify_token base_path ~agent_name ~token with
          | Ok credential ->
-             (match credential.role with Admin -> true | Worker | Player -> false)
+             (match credential.role with Admin -> true | Worker | Player | Reader -> false)
          | Error _ ->
              let candidate = String.trim token in
              not (String.equal candidate token) && verifies_admin candidate)

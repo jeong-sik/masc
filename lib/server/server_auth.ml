@@ -1115,6 +1115,7 @@ type request_credential_standing =
   | Operator_credential
   | Agent_credential
   | Player_credential
+  | Reader_credential
   | No_credential
   | Unreadable_credential
 
@@ -1130,6 +1131,7 @@ let request_credential_standing ~base_path request =
       | Ok { Masc_domain.role = Masc_domain.Admin; _ } -> Operator_credential
       | Ok { Masc_domain.role = Masc_domain.Worker; _ } -> Agent_credential
       | Ok { Masc_domain.role = Masc_domain.Player; _ } -> Player_credential
+      | Ok { Masc_domain.role = Masc_domain.Reader; _ } -> Reader_credential
       (* A read failure is not an absent credential: the bearer may be
          the operator's, and answering [No_credential] demoted it to an
          unnamed caller. Only a store that failed to answer (I/O failure
@@ -1240,7 +1242,10 @@ let board_access_for_request ~base_path request =
                addressed to that person and nothing else (design D1). *)
             Masc_board_handlers.Board_access.Workspace_member
               { actor_id = credential.agent_name; owned_keeper_ids = [] }
-          | Masc_domain.Worker | Masc_domain.Player -> named credential.agent_name
+          | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader ->
+            (* A Reader never reaches this arm: it lacks [CanReadState], which
+               the check above refuses first. *)
+            named credential.agent_name
         in
         Ok (reader, Some credential.agent_name)
       else

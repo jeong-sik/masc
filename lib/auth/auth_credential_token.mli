@@ -127,7 +127,9 @@ val create_file_backed_login_token :
   (string * agent_credential * login_auth_change, masc_error) result
 (** Admit current target ownership before login bootstrap config and credential
     effects; enable required bearer auth and publish both files in one admitted
-    transaction. Player login is refused before effects. Errors describe partial
+    transaction. Player login is refused before effects. So is a Reader login
+    while bearer auth is off, over a credential of another role, or with any
+    lifetime but [No_expiry]. Errors describe partial
     publication; bootstrap config changes may survive failure, without rollback. *)
 
 (** {1 Token lifecycle} *)

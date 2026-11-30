@@ -83,7 +83,7 @@ let authorize (trusted : Authz_zone.trusted) ~now_ms tier (request : Auth_gate.r
 let is_admin (caller : Auth_gate.authenticated) =
   match caller.Auth_gate.role with
   | Masc_domain.Admin -> true
-  | Masc_domain.Worker | Masc_domain.Player -> false
+  | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader -> false
 ;;
 
 let actor_of_principal = function

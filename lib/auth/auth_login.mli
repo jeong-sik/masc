@@ -162,6 +162,17 @@ val mint :
     file-system access, so callers may pass user-typed paths (with
     or without trailing slash, with [~] expansion). *)
 
+val shared_reader_name : string
+(** The one name a [Reader] credential is issued under. *)
+
+val mint_shared_reader : base_path:string -> (string, Masc_error.t) result
+(** Issue the {!shared_reader_name} credential, or replace its token when it
+    already exists. The role is [Reader], the token never expires, and the raw
+    token goes to a private file whose path is returned; the token itself is
+    not returned. Refused while bearer auth is off, and over a credential of
+    another role under the same name. Auth is never turned on as a side
+    effect. *)
+
 val ensure_local_operator :
   base_path:string ->
   host:string ->

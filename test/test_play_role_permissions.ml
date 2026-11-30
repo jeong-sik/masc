@@ -17,6 +17,7 @@ let all_permissions =
     ; CanVote
     ; CanAdmin
     ; CanPlayMachine
+    ; CanReadShared
     ]
 
 (* The tools an invited Player may call. load, eject, restore and save
@@ -46,7 +47,7 @@ let test_existing_roles_keep_their_rights_and_play () =
     (fun p ->
       let expected =
         match p with
-        | D.CanInit | D.CanReset | D.CanAdmin -> false
+        | D.CanInit | D.CanReset | D.CanAdmin | D.CanReadShared -> false
         | D.CanReadState | D.CanAddTask | D.CanClaimTask | D.CanCompleteTask
         | D.CanBroadcast | D.CanVote | D.CanPlayMachine -> true
       in
@@ -66,7 +67,9 @@ let test_matrix_matches_the_list () =
     D.all_agent_roles
 
 let test_role_strings_round_trip () =
-  check (list string) "role strings" [ "worker"; "admin"; "player" ] D.valid_agent_role_strings;
+  check (list string) "role strings"
+    [ "worker"; "admin"; "player"; "reader" ]
+    D.valid_agent_role_strings;
   List.iter
     (fun role ->
       check bool (D.agent_role_to_string role) true
@@ -113,6 +116,27 @@ let test_keepers_and_operator_keep_the_seat_tools () =
       check bool ("admin " ^ tool_name) true (authorized D.Admin tool_name))
     seat_tools
 
+(* The shared routes are a Reader's only door. It holds CanReadShared and
+   nothing else, and no tool asks for that permission, so every MCP tool
+   refuses it. *)
+let test_reader_holds_only_shared_reads () =
+  List.iter
+    (fun p ->
+      check bool
+        ("reader " ^ D.permission_to_string p)
+        (p = D.CanReadShared)
+        (D.has_permission D.Reader p))
+    all_permissions;
+  check (list string) "reader's permission list"
+    [ "CanReadShared" ]
+    (List.map D.permission_to_string (D.permissions_for_role D.Reader))
+
+let test_reader_passes_no_tool () =
+  List.iter
+    (fun tool_name ->
+      check bool ("reader " ^ tool_name) false (authorized D.Reader tool_name))
+    (Tool_catalog.known_names ())
+
 let () =
   run "play-role-permissions"
     [ ( "roles"
@@ -122,6 +146,8 @@ let () =
         ; test_case "has_permission matches permissions_for_role" `Quick
             test_matrix_matches_the_list
         ; test_case "role strings round-trip" `Quick test_role_strings_round_trip
+        ; test_case "a reader holds only the shared reads" `Quick
+            test_reader_holds_only_shared_reads
         ] )
     ; ( "tools"
       , [ test_case "the seat tools require CanPlayMachine" `Quick
@@ -130,5 +156,6 @@ let () =
             test_player_passes_only_the_seat_tools
         ; test_case "worker and admin still pass the seat tools" `Quick
             test_keepers_and_operator_keep_the_seat_tools
+        ; test_case "a reader passes no tool" `Quick test_reader_passes_no_tool
         ] )
     ]

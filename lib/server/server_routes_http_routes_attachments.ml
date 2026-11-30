@@ -598,6 +598,8 @@ let authorize_http_read_meta ~base_path ~store ~(meta : Attachment_store.meta) r
       match Auth.admit_request base_path ~auth_cfg ~token ~internal_keeper_agent with
       | Ok Auth.Auth_off | Ok Auth.Anonymous -> true
       | Ok (Auth.Bearer { role = Masc_domain.Admin; _ }) -> true
+      (* A Reader holds no Keeper pin and reads only Durable attachments. *)
+      | Ok (Auth.Bearer { role = Masc_domain.Reader; _ }) -> false
       | Ok (Auth.Bearer { agent_name; role = Masc_domain.Worker | Masc_domain.Player; _ }) ->
         Attachment_store.has_ephemeral_pin store ~keeper:agent_name ~sha256:meta.sha256
       | Error _ -> false)

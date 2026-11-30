@@ -152,7 +152,8 @@ let list ~base_path ~now =
        | Masc_domain.Player ->
          Result.bind (expired ~now cred) (fun expired ->
            collect ({ invite_name = cred.agent_name; expires_at = cred.expires_at; expired } :: invites) rest)
-       | Masc_domain.Worker | Masc_domain.Admin -> collect invites rest)
+       | Masc_domain.Worker | Masc_domain.Admin | Masc_domain.Reader ->
+         collect invites rest)
   in
   (* Diagnostics retain the owner/role of an invalid-expiry record. Consult
      that fact only while its exact named owner is occupied and undecodable;
@@ -170,7 +171,7 @@ let list ~base_path ~now =
         else invalid_named_player rest
     | (Ok _)::rest
     | (Error (Auth.Invalid_credential_expiry
-        { role = Masc_domain.Worker | Masc_domain.Admin; _ }))::rest
+        { role = Masc_domain.Worker | Masc_domain.Admin | Masc_domain.Reader; _ }))::rest
     | (Error (Auth.Unreadable_credential _))::rest -> invalid_named_player rest
   in
   (* Batch the file reads without moving transaction admission to a blocking
@@ -219,7 +220,9 @@ let revoke ~base_path ~name ~after_revoke =
          Auth.delete_credential_in_transaction transaction name
          |> Result.map_error (fun error -> Credential_not_deleted error)
          |> Result.map (fun () -> after_revoke Deleted)
-       | Some { Masc_domain.role = (Masc_domain.Worker | Masc_domain.Admin) as role; _ } ->
+       | Some { Masc_domain.role =
+                  (Masc_domain.Worker | Masc_domain.Admin | Masc_domain.Reader) as role
+              ; _ } ->
          Error (Not_an_invite role)))
   |> Result.map_error (fun error -> Credential_not_deleted error)
   |> Result.join

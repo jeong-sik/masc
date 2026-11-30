@@ -55,7 +55,7 @@ val request_of_args : Yojson.Safe.t -> (request, Tool_args.field_error list) res
     ["number"] given with ["placement"] or with ["mine"] true is an error. So
     is a ["number"] that is not a whole number or is below {!min_number}. A
     whole number is a JSON integer, or a float with no fractional part such as
-    [107.0], in the range {!Runtime_json_integer.of_json} reads exactly. *)
+    [107.0], in the safe-integer range {!Runtime_json_integer.of_json} reads. *)
 
 type refusal =
   | Unknown_repository of

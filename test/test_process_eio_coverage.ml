@@ -222,6 +222,48 @@ let test_or_refusal_carries_the_spawn_errno () =
   | Ok (status, _stdout, stderr) ->
     failf "expected a refusal, got %s with stderr %S" (status_to_string status) stderr
 
+(* An argument that holds a NUL cannot reach the child whole: the C string
+   posix_spawn reads ends at the NUL. Both spawn paths refuse it before a
+   child exists, as the [Spawn_failed EINVAL] that Unix.create_process's
+   answer for the same argument maps to, so the caller does not run a
+   shorter argument and does not send the request again. *)
+let check_nul_argument_is_refused path =
+  match Process_eio.run_argv_with_status_split_or_refusal [ "/bin/echo"; "a\000b" ] with
+  | Error (Process_eio.Spawn_failed { executable; error = Unix.EINVAL }) ->
+    check string (path ^ ": the refusal names the program") "/bin/echo" executable
+  | Error refusal ->
+    failf "%s: expected Spawn_failed EINVAL, got %s" path
+      (Process_eio.spawn_refusal_to_string refusal)
+  | Ok (status, stdout, stderr) ->
+    failf "%s: expected a refusal, got %s with stdout %S and stderr %S" path
+      (status_to_string status) stdout stderr
+
+let test_or_refusal_refuses_a_nul_argument_both_paths () =
+  Process_eio.reset_for_testing ();
+  check_nul_argument_is_refused "Unix fallback";
+  with_runtime_reset (fun () -> check_nul_argument_is_refused "Eio runtime")
+
+(* A program path that holds a NUL names no file. The Eio path finds no such
+   file before it spawns (eio's resolve_program asks Sys.file_exists); the
+   fallback's stub answers ENOENT, as caml_unix_check_path does. Both paths
+   end as the same refusal. *)
+let check_nul_program_is_not_found path =
+  let program = "/bin/e\000cho" in
+  match Process_eio.run_argv_with_status_split_or_refusal [ program ] with
+  | Error (Process_eio.Executable_not_found found) ->
+    check string (path ^ ": the refusal names the program") program found
+  | Error refusal ->
+    failf "%s: expected Executable_not_found, got %s" path
+      (Process_eio.spawn_refusal_to_string refusal)
+  | Ok (status, stdout, stderr) ->
+    failf "%s: expected a refusal, got %s with stdout %S and stderr %S" path
+      (status_to_string status) stdout stderr
+
+let test_or_refusal_finds_no_nul_program_both_paths () =
+  Process_eio.reset_for_testing ();
+  check_nul_program_is_not_found "Unix fallback";
+  with_runtime_reset (fun () -> check_nul_program_is_not_found "Eio runtime")
+
 (* #28072: a refusal the same argv, env and cwd meet again is told apart from
    a shortage that passes, so the caller does not pay for retries that cannot
    succeed. *)
@@ -1856,6 +1898,12 @@ let () =
           test_case "argv-with-status-split-or-refusal-carries-the-spawn-errno"
             `Quick
             test_or_refusal_carries_the_spawn_errno;
+          test_case "argv-with-status-split-or-refusal-refuses-a-nul-argument-both-paths"
+            `Quick
+            test_or_refusal_refuses_a_nul_argument_both_paths;
+          test_case "argv-with-status-split-or-refusal-finds-no-nul-program-both-paths"
+            `Quick
+            test_or_refusal_finds_no_nul_program_both_paths;
           test_case "argv-with-status-split-or-refusal-carries-child-setup-text-eio"
             `Quick
             test_or_refusal_carries_the_native_spawn_errno;

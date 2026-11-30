@@ -56,33 +56,12 @@ extern char **environ;
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #endif
 
-/* An OCaml string is length-delimited but strdup is not: an embedded NUL
-   would silently truncate the path or argument the child execs. Reject it
-   at the boundary instead of spawning a different program. The check itself
-   is the runtime's caml_string_is_c_safe (mlvalues.h). */
-static void require_c_safe(value s, const char *field)
-{
-  if (!caml_string_is_c_safe(s)) caml_invalid_argument(field);
-}
-
-static char **strings_of_array(value v_array)
+static int strings_are_c_safe(value v_array)
 {
   mlsize_t n = Wosize_val(v_array);
-  /* Validate before allocating so a rejected element leaks nothing. */
   for (mlsize_t i = 0; i < n; i++)
-    require_c_safe(Field(v_array, i), "posix_spawn: argument holds a NUL byte");
-  char **out = caml_stat_alloc((n + 1) * sizeof(char *));
-  for (mlsize_t i = 0; i < n; i++) {
-    out[i] = caml_stat_strdup(String_val(Field(v_array, i)));
-  }
-  out[n] = NULL;
-  return out;
-}
-
-static void free_strings(char **strings)
-{
-  for (char **p = strings; *p != NULL; p++) caml_stat_free(*p);
-  caml_stat_free(strings);
+    if (!caml_string_is_c_safe(Field(v_array, i))) return 0;
+  return 1;
 }
 
 /* masc_posix_spawn executable argv env (cwd_opt, own_group) fds
@@ -121,7 +100,7 @@ static void free_strings(char **strings)
    both stricter than the eio manager they otherwise match.
 
    Returns the child's pid or raises Unix.Unix_error with the errno
-   posix_spawn reported. */
+   posix_spawn reported, or EINVAL for a string that holds a NUL. */
 /* posix_spawn applies its file actions one at a time in the child, so an
    action that writes child descriptor N destroys whatever a later action
    meant to read from N. A parent descriptor numbered inside the target range
@@ -167,17 +146,32 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
   CAMLparam5(v_executable, v_argv, v_env, v_options, v_fds);
   value v_cwd = Field(v_options, 0);
   int own_group = Bool_val(Field(v_options, 1));
-  require_c_safe(v_executable, "posix_spawn: executable holds a NUL byte");
-  if (!search_path && Is_some(v_cwd))
-    require_c_safe(Some_val(v_cwd), "posix_spawn: cwd holds a NUL byte");
-  char *executable = caml_stat_strdup(String_val(v_executable));
-  char **argv = strings_of_array(v_argv);
-  char **env = strings_of_array(v_env);
+  const char *call = search_path ? "posix_spawnp" : "posix_spawn";
   /* Native Eio spawning supplies a path; synchronous PATH spawning supplies
      an already-open directory. Opening separately keeps cwd failures distinct
      from exec failures and fixes the directory identity before child setup. */
-  char *cwd = !search_path && Is_some(v_cwd)
-    ? caml_stat_strdup(String_val(Some_val(v_cwd))) : NULL;
+  int cwd_is_path = !search_path && Is_some(v_cwd);
+  /* HIGH-RISK-UNREVIEWED: every command a Keeper runs on this host crosses
+     here. An OCaml string is length-delimited; the C strings posix_spawn
+     reads end at the first NUL, so "a\0b" would run "a" or hand the child
+     "a". Every string is checked before the first copy, so a refused
+     request leaks no copy. The answers are the ones Unix.create_process
+     gives. A path that holds a NUL names no file: caml_unix_check_path
+     answers ENOENT for the executable and the cwd. An argument or
+     environment entry that holds a NUL answers
+     Unix_error (EINVAL, call, executable); naming the executable rather
+     than the string keeps an environment value out of the message. */
+  caml_unix_check_path(v_executable, call);
+  if (cwd_is_path) caml_unix_check_path(Some_val(v_cwd), call);
+  if (!strings_are_c_safe(v_argv) || !strings_are_c_safe(v_env))
+    caml_unix_error(EINVAL, call, v_executable);
+  char *executable = caml_stat_strdup(String_val(v_executable));
+  /* caml_unix_cstringvect checks every element again. That check fails only
+     if another domain replaces an element of the same array between the two
+     reads; the copies made before it would then leak. */
+  char **argv = caml_unix_cstringvect(v_argv, call);
+  char **env = caml_unix_cstringvect(v_env, call);
+  char *cwd = cwd_is_path ? caml_stat_strdup(String_val(Some_val(v_cwd))) : NULL;
   int cwd_fd = search_path && Is_some(v_cwd) ? Int_val(Some_val(v_cwd)) : -1;
 
   int fd_count = 0;
@@ -294,8 +288,8 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
   }
   if (actions_ready) posix_spawn_file_actions_destroy(&actions);
   if (attr_ready) posix_spawnattr_destroy(&attr);
-  free_strings(argv);
-  free_strings(env);
+  caml_unix_cstringvect_free(argv);
+  caml_unix_cstringvect_free(env);
   for (int j = 0; j < fd_count; j++) {
     if (copies[j] >= 0) close(copies[j]);
   }
@@ -307,7 +301,7 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
   if (rc != 0) {
     caml_stat_free(executable);
     errno = rc;
-    uerror(search_path ? "posix_spawnp" : "posix_spawn", v_executable);
+    uerror(call, v_executable);
   }
   caml_stat_free(executable);
   CAMLreturn(Val_int(pid));
@@ -330,8 +324,8 @@ CAMLprim value masc_posix_spawnp(value executable, value argv, value env,
 CAMLprim value masc_open_process_directory(value v_path)
 {
   CAMLparam1(v_path);
+  /* Refuses a path that holds a NUL (ENOENT) before the copy below. */
   caml_unix_check_path(v_path, "open process cwd");
-  require_c_safe(v_path, "open process cwd: path holds a NUL byte");
   char *path = caml_stat_strdup(String_val(v_path));
   /* Directory traversal needs search permission, not read/list permission. */
 #if defined(O_PATH)

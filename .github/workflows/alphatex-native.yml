@@ -31,10 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          # Stay on 22 until @coderline/alphaskia 3.5.147 ships Node 24
-          # (ABI 137) prebuilds: its JS suite fails under 24
-          # (workflow run 46495073166, 2026-11-30).
-          node-version: "22"
+          node-version: "24"
       - name: Swift toolchain
         run: xcrun swiftc --version
       - name: Install the SoundFont synthesis library

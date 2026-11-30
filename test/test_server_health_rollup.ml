@@ -133,15 +133,34 @@ let test_status_reasons_win_over_the_fallback () =
 
 (* The rollup's list is its reach. The rollup runs in the snapshot pass, and a
    section only the probe pass computes is not there to be read.
-   schedule_runner is one of those: this is why naming it in the rollup would
-   not have worked (#34893). *)
+   dashboard_surface is one of those: probe-only, so naming it in the rollup
+   would not have worked. *)
 let test_an_unlisted_section_is_not_reached () =
   let status, action, reasons =
-    summary ~sections:[ section "schedule_runner" "error" ] ()
+    summary ~sections:[ section "dashboard_surface" "error" ] ()
   in
   check string "an unlisted section does not move the status" "ok" status;
   check bool "an unlisted section raises no action" false action;
   check (list string) "an unlisted section raises no reason" [] reasons
+
+(* #34893: schedule_runner is emitted by the probe fields but was not in the
+   rollup, so a degraded runner left overall_status untouched. Grade statuses
+   (ok/degraded/stale) now roll up; state names (running/not_started) still
+   parse to None and are skipped. *)
+let test_schedule_runner_grades_roll_up () =
+  let status, _, _ =
+    summary ~sections:[ section "schedule_runner" "degraded" ] ()
+  in
+  check string "a degraded schedule_runner is the overall status" "degraded" status;
+  let ok_status, _, ok_reasons =
+    summary ~sections:[ section "schedule_runner" "ok" ] ()
+  in
+  check string "an ok schedule_runner leaves the status alone" "ok" ok_status;
+  check (list string) "and explains nothing" [] ok_reasons;
+  let running_status, _, _ =
+    summary ~sections:[ section "schedule_runner" "running" ] ()
+  in
+  check string "a state name does not move the status" "ok" running_status
 
 (* [Health_status.of_string] folds an unrecognised word to [Unknown], which
    ranks alongside [Degraded]. Were the rollup to read a listed section
@@ -407,6 +426,7 @@ let () =
             test_queue_action_preserves_ambiguous_ownership
         ; test_case "an unlisted section is not reached" `Quick
             test_an_unlisted_section_is_not_reached
+        ; test_case "schedule_runner grades roll up" `Quick test_schedule_runner_grades_roll_up
         ; test_case "observability artifacts are rolled up" `Quick
             test_observability_artifacts_are_rolled_up
         ; test_case "waiting inventory fault is rolled up" `Quick

@@ -126,9 +126,11 @@ val declaration_changed : t -> unit
 val compaction_epoch_advanced : t -> epoch_id:int -> unit
 
 (** Non-blocking structural molt notification (e.g., Memory OS growth past
-    soft consolidation threshold). Coalesces atomically into a 1-slot per-Keeper
-    [pending_molt_mailbox] using {!Librarian_machine.latch_pending_molt}
-    precedence and enqueues at most one wake token into the writer's mailbox. *)
+    soft consolidation threshold). Joins atomically into a per-Keeper
+    {!Pending_molt_lattice} mailbox using {!Librarian_machine.latch_pending_molt},
+    so no request overwrites another, and enqueues at most one wake token into
+    the writer's mailbox. The wake delivers everything joined since the last
+    one as a single [Molts_requested]. *)
 val request_molt : t -> trigger:Librarian_lifecycle.molt_trigger -> unit
 
 type 'answer asked =

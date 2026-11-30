@@ -8,8 +8,9 @@
     the same ids ten times each). This reads the id's past off the commit log
     the receipt's commit was appended to, so the receipt can carry it.
 
-    Counts include the commit the receipt reports and are exact only while the
-    log is unfolded and fully decodable. Nothing here writes. *)
+    Counts include the commit the receipt reports and are exact while the log
+    is fully decodable and either unfolded or folded by a compaction that kept
+    the per-id counters ({!Memory_id_clset}). Nothing here writes. *)
 
 type t =
   { inserted : int
@@ -26,9 +27,11 @@ type t =
   (** Commit log lines that did not decode. What they did is not known, so
       every count is a lower bound when this is not 0. *)
   ; folded : bool
-  (** Older commits were folded away — by compaction, or into a sidecar
-      [Left] row. Every count is then a lower bound and [last_retracted_at]
-      may be [None] even when retractions happened. *)
+  (** Older commits were folded away without their per-id counters — by a
+      compaction that predates {!Memory_id_clset}, or into a sidecar [Left]
+      row. Every count is then a lower bound and [last_retracted_at] may be
+      [None] even when retractions happened. A compaction that keeps the
+      counters leaves this [false]. *)
   }
 
 val of_history : memory_id:string -> Librarian_archive.history -> t

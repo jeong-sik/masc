@@ -83,7 +83,7 @@ type t =
   ; ask_room : Librarian_ask.room_input -> Librarian_room_result.t
   ; start_turn_log : unit -> (unit, string) result
   ; mailbox : event Eio.Stream.t
-  ; pending_molt_mailbox : Librarian_lifecycle.molt_trigger option Atomic.t
+  ; pending_molt_mailbox : Pending_molt_lattice.t Atomic.t
   ; held : held Atomic.t
   ; between : status option Atomic.t
   (* The status while the fiber waits for its next event; [None] while it
@@ -400,9 +400,10 @@ let live t ~sw =
     | Pulse -> decided Machine.Pulse
     | Declaration_changed -> decided (Machine.Declaration_changed (t.declared ()))
     | Molt_wake ->
-      (match Atomic.exchange t.pending_molt_mailbox None with
-       | None -> Next state
-       | Some trigger -> decided (Machine.Molt_requested trigger))
+      let held = Atomic.exchange t.pending_molt_mailbox Pending_molt_lattice.bottom in
+      if Pending_molt_lattice.is_bottom held
+      then Next state
+      else decided (Machine.Molts_requested held)
     | Ask_ended { ask; result } -> decided (Machine.Ask_ended { ask; result })
     | Write { by; trace; write; reply } ->
       let next, answer =
@@ -520,7 +521,7 @@ let create ?on_world_promotions ~now ~registered ~declared ~stores ~ask ~ask_roo
   ; ask_room
   ; start_turn_log
   ; mailbox
-  ; pending_molt_mailbox = Atomic.make None
+  ; pending_molt_mailbox = Atomic.make Pending_molt_lattice.bottom
   ; held = Atomic.make Held_booting
   ; between = Atomic.make None
   ; settled = Eio.Condition.create ()
@@ -574,12 +575,10 @@ let rec request_molt t ~trigger =
   let after = Machine.latch_pending_molt before trigger in
   if Atomic.compare_and_set t.pending_molt_mailbox before after
   then (
-    (* Enqueue at most ONE wake token into [t.mailbox] on the [None -> Some]
+    (* Enqueue at most ONE wake token into [t.mailbox] on the bottom -> held
        transition so bursts of growth-molt writes while [Asking] coalesce in
        O(1) space without growing the stream. *)
-    match before with
-    | None -> Eio.Stream.add t.mailbox Molt_wake
-    | Some _ -> ())
+    if Pending_molt_lattice.is_bottom before then Eio.Stream.add t.mailbox Molt_wake)
   else request_molt t ~trigger
 ;;
 

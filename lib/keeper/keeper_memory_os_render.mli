@@ -90,7 +90,17 @@ val evaluate_facts_budget :
 (** Evaluate a proposed current fact set against the configured soft threshold
     and, when no live molt receiver is active for [keeper_id], the 4x emergency
     hard backstop. Never refuses shrinking or unchanged passes and never spins
-    when the set did not strictly grow above [previous_bytes]. *)
+    when the set did not strictly grow above [previous_bytes]. Logs nothing:
+    a caller that refuses on [Backstop_exceeded] reports
+    {!backstop_rejection_message} as its error. *)
+
+val uninstalled_receiver_warning_count : unit -> int
+(** How many uninstalled-receiver warnings {!notify_molt_if_recommended} has
+    logged. It warns once per [(keeper_id, maximum_bytes)] until
+    {!set_on_molt_requested} is called again, so a run of growing commits
+    without a receiver logs one line, not one per commit. *)
+
+val reset_uninstalled_receiver_warnings_for_testing : unit -> unit
 
 val set_on_molt_requested :
   (keeper_id:string -> facts_budget -> unit) option -> unit

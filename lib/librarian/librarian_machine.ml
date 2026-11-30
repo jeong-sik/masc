@@ -51,7 +51,7 @@ type t =
   ; last_read : Last.read option
   ; last_room : Last.room option
   ; read_alone : bool
-  ; pending_molt : Librarian_lifecycle.molt_trigger option
+  ; pending_molt : Pending_molt_lattice.t
   ; pending_molt_categories :
       (Librarian_lifecycle.molt_trigger option * Keeper_memory_os_types.category list) option
   }
@@ -163,7 +163,7 @@ let start_molt t ~at store ~(declared : declared) trigger =
   { t with
     state = Asking { store; asking }
   ; last_ask = ask
-  ; pending_molt = None
+  ; pending_molt = Pending_molt_lattice.bottom
   ; pending_molt_categories = None
   }
 ;;
@@ -216,22 +216,11 @@ let growth_molt_trigger ~keeper_id ~before_facts ~after_facts =
          })
 ;;
 
-(* Unconditional structural triggers (compaction epoch advance, synthesis cycle
-   completion) must never be overwritten by a conditional growth molt request,
-   which could otherwise be dropped if Memory shrinks before the active ask
-   settles. *)
-let latch_pending_molt current incoming =
-  match current, incoming with
-  | ( Some (Librarian_lifecycle.Compaction_epoch_advanced _ | Synthesis_cycle_completed)
-    , Librarian_lifecycle.Memory_growth_molt_requested _ ) -> current
-  | ( (None | Some (Librarian_lifecycle.Memory_growth_molt_requested _))
-    , ( Librarian_lifecycle.Compaction_epoch_advanced _
-      | Synthesis_cycle_completed
-      | Memory_growth_molt_requested _ ) )
-  | ( Some (Librarian_lifecycle.Compaction_epoch_advanced _ | Synthesis_cycle_completed)
-    , (Librarian_lifecycle.Compaction_epoch_advanced _ | Synthesis_cycle_completed) ) ->
-    Some incoming
-;;
+(* Held molt requests join in a semilattice (#54391 review): a growth request
+   never displaces a structural trigger, and two structural triggers are both
+   kept instead of the newer overwriting the older. The writer's coalescing
+   mailbox merges with the same join. *)
+let latch_pending_molt = Pending_molt_lattice.latch
 
 let pending_molt_still_needed place store = function
   | Librarian_lifecycle.Memory_growth_molt_requested { threshold_bytes; _ } ->
@@ -316,14 +305,26 @@ let ask_room t ~at store ~(declared : declared) ~trace =
    drain its remaining non-empty categories first; otherwise dispatch any
    latched structural molt request before resuming normal turn reading. *)
 let next_ask_after_chunks place t ~at store =
-  match t.pending_molt, t.lane with
-  | Some trigger, Some declared when pending_molt_still_needed place store trigger ->
-    start_molt t ~at store ~declared trigger
-  | Some _, Some _ ->
-    ask place { t with pending_molt = None } ~at store
-      ~asked:(Read_range (Librarian_width.next t.narrowing))
+  (* A structural reason is always still needed; only a held growth request
+     can lapse, when Memory shrank below its threshold. Dropping it keeps any
+     structural reason held with it. *)
+  let held =
+    match t.pending_molt.growth with
+    | Some { current_bytes; threshold_bytes }
+      when not
+             (pending_molt_still_needed
+                place
+                store
+                (Librarian_lifecycle.Memory_growth_molt_requested
+                   { current_bytes; threshold_bytes })) ->
+      Pending_molt_lattice.without_growth t.pending_molt
+    | Some _ | None -> t.pending_molt
+  in
+  match Pending_molt_lattice.primary held, t.lane with
+  | Some trigger, Some declared -> start_molt t ~at store ~declared trigger
   | (Some _ | None), None | None, Some _ ->
-    ask place t ~at store ~asked:(Read_range (Librarian_width.next t.narrowing))
+    ask place { t with pending_molt = held } ~at store
+      ~asked:(Read_range (Librarian_width.next t.narrowing))
 ;;
 
 let rec drain_chunked_categories place t ~at store ~declared ~molt_trigger = function
@@ -359,7 +360,7 @@ let stopped_with_pending ~lane ~last_ask ~pending_molt stop =
 ;;
 
 let stopped ~lane ~last_ask stop =
-  stopped_with_pending ~lane ~last_ask ~pending_molt:None stop
+  stopped_with_pending ~lane ~last_ask ~pending_molt:Pending_molt_lattice.bottom stop
 ;;
 
 let booted_with_pending place ~at ~lane ~last_ask ~pending_molt (opened : (Store.t, Store.stop) result) =
@@ -382,7 +383,7 @@ let booted_with_pending place ~at ~lane ~last_ask ~pending_molt (opened : (Store
 ;;
 
 let booted place ~at ~lane ~last_ask opened =
-  booted_with_pending place ~at ~lane ~last_ask ~pending_molt:None opened
+  booted_with_pending place ~at ~lane ~last_ask ~pending_molt:Pending_molt_lattice.bottom opened
 ;;
 
 type ended =
@@ -402,6 +403,7 @@ type event =
   | Declaration_changed of declared option
   | Compaction_epoch_advanced of { epoch_id : int }
   | Molt_requested of Librarian_lifecycle.molt_trigger
+  | Molts_requested of Pending_molt_lattice.t
 
 (* The answer of an ask that is not the current one is dropped; only one
    that carried an answer is counted. *)
@@ -936,6 +938,33 @@ let same_lane (held : declared option) (next : declared option) =
 ;;
 
 (* Every pair of a state and an event, each with the way it runs. *)
+(* A molt request while the store is open and no ask is in flight: with a
+   lane, one molt ask discharges everything held and the request together,
+   labelled by the highest-ranked reason; without one, the request is held. *)
+let molts_requested_open t ~at store incoming =
+  let held = Pending_molt_lattice.join t.pending_molt incoming in
+  match t.lane, Pending_molt_lattice.primary held with
+  | Some declared, Some trigger -> start_molt t ~at store ~declared trigger
+  | None, (Some _ | None) | Some _, None -> { t with pending_molt = held }
+;;
+
+let molts_requested_stopped place t stop incoming =
+  let stop_kind =
+    match stop with
+    | Store.Log_diverged _ -> "log_diverged"
+    | Store.Memory_unreadable -> "memory_unreadable"
+    | Store.Log_unreadable -> "log_unreadable"
+    | Store.Store_unwritable -> "store_unwritable"
+    | Store.Raised _ -> "raised"
+  in
+  Log.Keeper.warn
+    ~keeper_name:place.keeper_id
+    "librarian memory writer is stopped (%s); latching structural molt triggers=%s until resume"
+    stop_kind
+    (Yojson.Safe.to_string (Pending_molt_lattice.to_json incoming));
+  { t with pending_molt = Pending_molt_lattice.join t.pending_molt incoming }
+;;
+
 let table place t ~at event =
   match t.state, event with
   (* Idle, Turn_closed: a unit closed, so the next ask reads it. *)
@@ -992,9 +1021,7 @@ let table place t ~at event =
   | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
     , Compaction_epoch_advanced { epoch_id } ) ->
     let trigger = Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } in
-    (match t.lane with
-     | None -> { t with pending_molt = latch_pending_molt t.pending_molt trigger }
-     | Some declared -> start_molt t ~at store ~declared trigger)
+    molts_requested_open t ~at store (Pending_molt_lattice.of_trigger trigger)
   | Asking _, Compaction_epoch_advanced { epoch_id } ->
     let trigger = Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } in
     { t with pending_molt = latch_pending_molt t.pending_molt trigger }
@@ -1016,26 +1043,17 @@ let table place t ~at event =
     { t with pending_molt = latch_pending_molt t.pending_molt trigger }
   | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
     , Molt_requested trigger ) ->
-    (match t.lane with
-     | None -> { t with pending_molt = latch_pending_molt t.pending_molt trigger }
-     | Some declared -> start_molt t ~at store ~declared trigger)
+    molts_requested_open t ~at store (Pending_molt_lattice.of_trigger trigger)
+  | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
+    , Molts_requested incoming ) -> molts_requested_open t ~at store incoming
   | Asking _, Molt_requested trigger ->
     { t with pending_molt = latch_pending_molt t.pending_molt trigger }
+  | Asking _, Molts_requested incoming ->
+    { t with pending_molt = Pending_molt_lattice.join t.pending_molt incoming }
   | Stopped stop, Molt_requested trigger ->
-    let stop_kind =
-      match stop with
-      | Store.Log_diverged _ -> "log_diverged"
-      | Store.Memory_unreadable -> "memory_unreadable"
-      | Store.Log_unreadable -> "log_unreadable"
-      | Store.Store_unwritable -> "store_unwritable"
-      | Store.Raised _ -> "raised"
-    in
-    Log.Keeper.warn
-      ~keeper_name:place.keeper_id
-      "librarian memory writer is stopped (%s); latching structural molt trigger=%s until resume"
-      stop_kind
-      (Yojson.Safe.to_string (Librarian_lifecycle.molt_trigger_to_json trigger));
-    { t with pending_molt = latch_pending_molt t.pending_molt trigger }
+    molts_requested_stopped place t stop (Pending_molt_lattice.of_trigger trigger)
+  | Stopped stop, Molts_requested incoming -> molts_requested_stopped place t stop incoming
+
 ;;
 
 (* The same value changes no state, but its resolution is the one the
@@ -1048,7 +1066,8 @@ let decide place t ~at event =
   | Declaration_changed lane when same_lane t.lane lane -> { t with lane }
   | Declaration_changed (_ : declared option) ->
     table place { t with narrowing = Librarian_width.empty } ~at event
-  | Turn_closed | Pulse | Ask_ended _ | Compaction_epoch_advanced _ | Molt_requested _ ->
+  | Turn_closed | Pulse | Ask_ended _ | Compaction_epoch_advanced _ | Molt_requested _
+  | Molts_requested _ ->
     table place t ~at event
 ;;
 
@@ -1097,11 +1116,10 @@ let write place t ~at ~by ~trace write =
        | Not_a_snapshot refusal -> t, Not_a_snapshot refusal)
   in
   let maybe_start_growth_molt ~fallback store growth =
-    match growth, t.lane with
-    | Some trigger, Some declared -> start_molt t ~at store ~declared trigger
-    | Some trigger, None ->
-      { (fallback store) with pending_molt = latch_pending_molt t.pending_molt trigger }
-    | None, (Some _ | None) -> fallback store
+    match growth with
+    | Some trigger ->
+      molts_requested_open (fallback store) ~at store (Pending_molt_lattice.of_trigger trigger)
+    | None -> fallback store
   in
   match t.state with
   | Idle { store; seen_length } ->

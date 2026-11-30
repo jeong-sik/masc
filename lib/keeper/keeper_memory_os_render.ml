@@ -121,7 +121,46 @@ let is_molt_receiver_stopped : (keeper_id:string -> bool) option Atomic.t =
   Atomic.make None
 ;;
 
-let set_on_molt_requested cb = Atomic.set on_molt_requested cb
+(* The uninstalled-receiver warning names a (keeper_id, maximum_bytes)
+   combination once per uninstall episode: while nothing consumes the molt
+   signal every growing commit is past the threshold, and one line per commit
+   buried the log (#54391 review, CR 07:03:00Z item 3). Registering or
+   clearing the receiver starts a new episode. *)
+module Warned_budget = Set.Make (struct
+    type t = string * int
+
+    let compare (keeper_a, bytes_a) (keeper_b, bytes_b) =
+      match String.compare keeper_a keeper_b with
+      | 0 -> Int.compare bytes_a bytes_b
+      | order -> order
+    ;;
+  end)
+
+let uninstalled_receiver_warned : Warned_budget.t Atomic.t = Atomic.make Warned_budget.empty
+let uninstalled_receiver_warnings = Atomic.make 0
+
+let rec claim_uninstalled_receiver_warning key =
+  let before = Atomic.get uninstalled_receiver_warned in
+  if Warned_budget.mem key before
+  then false
+  else if Atomic.compare_and_set uninstalled_receiver_warned before (Warned_budget.add key before)
+  then (
+    Atomic.incr uninstalled_receiver_warnings;
+    true)
+  else claim_uninstalled_receiver_warning key
+;;
+
+let uninstalled_receiver_warning_count () = Atomic.get uninstalled_receiver_warnings
+
+let reset_uninstalled_receiver_warnings_for_testing () =
+  Atomic.set uninstalled_receiver_warned Warned_budget.empty;
+  Atomic.set uninstalled_receiver_warnings 0
+;;
+
+let set_on_molt_requested cb =
+  Atomic.set uninstalled_receiver_warned Warned_budget.empty;
+  Atomic.set on_molt_requested cb
+;;
 let set_is_molt_receiver_stopped cb = Atomic.set is_molt_receiver_stopped cb
 
 let evaluate_facts_budget ~keeper_id ~previous_bytes ~ordinary_facts ~source_lines =
@@ -146,13 +185,13 @@ let evaluate_facts_budget ~keeper_id ~previous_bytes ~ordinary_facts ~source_lin
     | None -> Molt_recommended budget
     | Some reason ->
       let hard_limit_bytes = hard_backstop_bytes ~maximum_bytes:budget.maximum_bytes in
+      (* A decision, not a report: a caller that refuses the commit returns
+         [backstop_rejection_message] as its error, and the Librarian, which
+         commits first and only reads the outcome as a molt trigger, must not
+         log a refusal that did not happen (#54391 review, CR 07:03:00Z
+         item 4). *)
       if budget.total_bytes > hard_limit_bytes
-      then (
-        Log.Keeper.warn
-          ~keeper_name:keeper_id
-          "%s"
-          (backstop_rejection_message ~budget ~hard_limit_bytes ~reason);
-        Backstop_exceeded { budget; hard_limit_bytes; reason })
+      then Backstop_exceeded { budget; hard_limit_bytes; reason }
       else Molt_recommended budget)
 ;;
 
@@ -161,13 +200,16 @@ let notify_molt_if_recommended ~keeper_id = function
   | Molt_recommended budget ->
     (match Atomic.get on_molt_requested with
      | None ->
-       Log.Keeper.warn
-         ~keeper_name:keeper_id
-         "memory os structural molt recommended (payload=%d bytes threshold=%d bytes) \
-          but molt receiver is uninstalled; emergency hard backstop enforced at %d bytes"
-         budget.total_bytes
-         budget.maximum_bytes
-         (hard_backstop_bytes ~maximum_bytes:budget.maximum_bytes)
+       if claim_uninstalled_receiver_warning (keeper_id, budget.maximum_bytes)
+       then
+         Log.Keeper.warn
+           ~keeper_name:keeper_id
+           "memory os structural molt recommended (payload=%d bytes threshold=%d bytes) \
+            but molt receiver is uninstalled; emergency hard backstop enforced at %d bytes \
+            (warned once per keeper and threshold until a receiver is registered)"
+           budget.total_bytes
+           budget.maximum_bytes
+           (hard_backstop_bytes ~maximum_bytes:budget.maximum_bytes)
      | Some cb ->
        (try cb ~keeper_id budget with
         | Eio.Cancel.Cancelled _ as exn -> raise exn

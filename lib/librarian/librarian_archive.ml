@@ -112,6 +112,7 @@ type history =
   ; unreadable : int
   ; live_lines : int
   ; folded : folded option
+  ; id_counts : Memory_id_clset.t option
   ; retained : retained
   }
 
@@ -152,6 +153,7 @@ type cold_row =
   | Detail of Change.t
   | Folded of folded
   | Coverage of coverage
+  | Id_counts of Memory_id_clset.t
   | Opaque of damage
   | Invalid
 
@@ -160,6 +162,10 @@ let cold_row raw =
   | exception Yojson.Json_error _ -> Invalid
   | `List (`String "librarian.folded.v1" :: _) as json ->
     (match folded_of_json json with Some f -> Folded f | None -> Invalid)
+  | `List (`String ("librarian.id_counts.v1" | "librarian.id_count.v1") :: _) as json ->
+    (match Memory_id_clset.row_of_json json with
+     | Some (Header counts | Id_row counts) -> Id_counts counts
+     | None -> Invalid)
   | `List [`String "librarian.coverage.v1"; `Int detail_rows; `Int unsequenced_rows;
            time; `Int unreadable_rows; damage; `Int conflicting_sequences; `Int last_seq; folded]
     when detail_rows >= 0 && detail_rows <= max_detailed_rows && unsequenced_rows >= 0
@@ -210,6 +216,44 @@ let left_of_history (history : history) ~current =
   { left = List.map snd ordered; unreadable = history.unreadable }
 ;;
 
+let clset_removal_kind (removal : Librarian_effects.removal) : Memory_id_clset.removal_kind =
+  match removal with
+  | Retracted _ -> Retraction
+  | Dropped _ | Merged_into _ | Revised_into _ | Superseded_by _ | Support_lost _ | Molted _ ->
+    Other_removal
+;;
+
+let count_change counts (c : Change.t) =
+  Memory_id_clset.record_commit counts ~seq:c.seq ~at:c.at
+    ~added:(List.map Types.memory_id c.added)
+    ~removed:(List.map (fun (fact, removal) -> Types.memory_id fact, clset_removal_kind removal) c.removed)
+;;
+
+(* Folding keeps one [Left] row per fact still gone, so a fact added,
+   retracted and added again leaves no row and its counts would vanish.
+   The per-id counters are carried beside the rows. History folded before
+   they existed seeds them from its rows and marks them a lower bound. *)
+let id_counts_through (history : history) old =
+  let base =
+    match history.id_counts with
+    | Some counts ->
+      (* An older writer may have folded beyond the saved counters. Advancing
+         their sequence cannot restore the coverage missing from that fold. *)
+      let through_seq = Option.fold ~none:0 ~some:(fun (f : folded) -> f.through_seq) history.folded in
+      if Memory_id_clset.has_exact_coverage counts ~through_seq
+      then counts
+      else Memory_id_clset.mark_lower_bound counts
+    | None ->
+      (match history.folded, history.unsequenced with
+       | None, [] -> Memory_id_clset.empty
+       | Some (_ : folded), ([] | _ :: _) | None, _ :: _ ->
+         Memory_id_clset.seed_from_removals Memory_id_clset.empty
+           (List.map (fun (e : left) -> Types.memory_id e.fact, clset_removal_kind e.removal, e.at)
+              history.unsequenced))
+  in
+  List.fold_left count_change base old
+;;
+
 let compact_details (history : history) =
   let excess = List.length history.changes - max_detailed_rows in
   if excess <= 0 then history else
@@ -218,7 +262,8 @@ let compact_details (history : history) =
     let folded = List.fold_left (fun prior (c : Change.t) -> add_folded prior
       { through_seq = c.seq; min_revision = c.revision; max_revision = c.revision;
         min_at = c.at; max_at = c.at }) history.folded old in
-    { history with unsequenced; changes; folded }
+    let id_counts = Some (id_counts_through history old) in
+    { history with unsequenced; changes; folded; id_counts }
 
 let coverage_of_history (history : history) =
   let unsequenced_time = List.fold_left (fun range (e : left) ->
@@ -252,6 +297,10 @@ let write_history ~archive_path (history : history) =
     List.iter (fun c -> write (Change.to_json c)) history.retained.conflicts;
     Opaque_rows.iter (fun damage -> Buffer.add_string buf damage.encoded; Buffer.add_char buf '\n') history.retained.opaque;
     List.iter (fun old -> write (left_to_json old)) history.unsequenced;
+    Option.iter (fun counts ->
+        write (Memory_id_clset.header_json counts);
+        List.iter write (Memory_id_clset.rows_json counts))
+      history.id_counts;
     List.iter (fun c -> write (Change.to_json c)) history.changes;
     write (coverage_json (coverage_of_history history));
     Fs_compat.save_file_atomic_strict archive_path (Buffer.contents buf)
@@ -330,6 +379,7 @@ let history_unlocked path =
       | None -> Some [c]
       | Some copies when List.exists (Change.same_event c) copies -> Some copies
       | Some copies -> Some (c :: copies)) events in
+  let id_counts = ref None in
   let* old, versions, opaque, complete_end, after_seq, folded =
     Private_jsonl_scan.fold cold ~rows_per_read:128 ~init:([], By_seq.empty, live_opaque, 0, 0, None)
       ~f:(fun (old, versions, opaque, _, after_seq, folded) ~at raw ->
@@ -340,10 +390,14 @@ let history_unlocked path =
         | Detail c -> old, add_change versions c, opaque, next, max after_seq c.seq, folded
         | Left left -> left :: old, versions, opaque, next, after_seq, folded
         | Folded boundary -> old, versions, opaque, next, after_seq, add_folded folded boundary
+        | Id_counts counts ->
+          id_counts := Some (Option.fold ~none:counts ~some:(Memory_id_clset.join counts) !id_counts);
+          old, versions, opaque, next, after_seq, folded
         | Coverage { folded_detail; _ } ->
           let folded = Option.fold ~none:folded ~some:(add_folded folded) folded_detail in
           old, versions, opaque, next, after_seq, folded)
   in
+  let id_counts = !id_counts in
   (* A fragment in the atomically published archive is evidence of damage.
      Keep its exact bytes opaque even when those bytes alone parse as JSON. *)
   let* opaque =
@@ -386,7 +440,7 @@ let history_unlocked path =
       c.removed) changes;
   let unsequenced = List.rev old |> List.filter (fun (e : left) ->
     not (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))) in
-  Ok { unsequenced; changes; unreadable; live_lines; folded; retained = { opaque; conflicts } }
+  Ok { unsequenced; changes; unreadable; live_lines; folded; id_counts; retained = { opaque; conflicts } }
 ;;
 
 let history path = with_path_lock ~log_path:path (fun () -> history_unlocked path)

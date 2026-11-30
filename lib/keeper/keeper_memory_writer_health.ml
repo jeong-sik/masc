@@ -308,7 +308,12 @@ let available_acts_of_machine ~alarms (machine : Machine.t) : string list =
 
 let molt_fields (machine : Machine.t) =
   let pending_molt =
-    Option.fold ~none:`Null ~some:Librarian_lifecycle.molt_trigger_to_json machine.pending_molt
+    (* The label the next molt ask will carry; the other held reasons are
+       discharged by the same ask. *)
+    Option.fold
+      ~none:`Null
+      ~some:Librarian_lifecycle.molt_trigger_to_json
+      (Pending_molt_lattice.primary machine.pending_molt)
   in
   let pending_molt_categories =
     match machine.pending_molt_categories with

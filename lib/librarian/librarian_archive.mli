@@ -57,6 +57,9 @@ type cold_row =
   | Detail of Librarian_memory_change.t
   | Folded of folded
   | Coverage of coverage
+  | Id_counts of Memory_id_clset.t
+      (** A header or one id's row of the per-id counters compaction keeps;
+          the reader joins them. *)
   | Opaque of damage
   | Invalid
 val cold_row : string -> cold_row
@@ -70,6 +73,9 @@ type history =
   ; unreadable : int
   ; live_lines : int
   ; folded : folded option
+  ; id_counts : Memory_id_clset.t option
+  (** Per-id counters of every folded commit, written by compaction. [None]
+      while nothing has been folded by a writer that keeps them. *)
   ; retained : retained (** Private malformed bytes and competing versions for the next checkpoint. *)
   }
 

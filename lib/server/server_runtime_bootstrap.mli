@@ -304,7 +304,7 @@ val start_post_ready_owner_lanes :
     watchdog. No server state is published. Of the auxiliary startup of the
     single-user server ([Server_auxiliary_startup.run_all]) the engine starts
     only the owner lanes, itself, as its fourth step; the other components,
-    among them the gateways, WebSocket and the refresh loops, do not
+    among them the gateways and the refresh loops, do not
     run (RFC a-persons-keeper-runs-on-the-engine, S1). The background maintenance of
     the lanes starts the workers of the Dashboard snapshot sources and the
     runtime probe loop of the Dashboard, as in the single-user server. The

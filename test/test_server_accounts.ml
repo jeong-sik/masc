@@ -1296,7 +1296,6 @@ let test_serves_its_table_alone () =
           Alcotest.(check int) (meth ^ " " ^ path) 404 (fst (request ~net ~port ~meth path)))
         [ "GET", "/api/v1/dashboard/dev-token"
         ; "GET", "/api/v1/status"
-        ; "GET", "/ws"
         ; "GET", "/api/v1/keepers"
         ];
       (* The callback of the client of config.json is found by the bytes of

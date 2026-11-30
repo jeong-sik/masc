@@ -10,7 +10,6 @@ type component =
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
-  | Websocket_handler
   | Transport_providers
   | Execution_refresh
   | Transport_health_refresh
@@ -32,7 +31,6 @@ type starts =
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
-  ; websocket_handler : unit -> unit
   ; transport_providers : unit -> unit
   ; execution_refresh : unit -> unit
   ; transport_health_refresh : unit -> unit
@@ -64,15 +62,14 @@ module Components = Map.Make (struct
     | Imessage_gateway -> 8
     | Telegram_gateway -> 9
     | Startup_banner -> 10
-    | Websocket_handler -> 11
-    | Transport_providers -> 12
-    | Execution_refresh -> 13
-    | Transport_health_refresh -> 14
-    | Execution_trust_refresh -> 15
-    | Mission_refresh -> 16
-    | Operator_snapshot_refresh -> 17
-    | Operator_digest_refresh -> 18
-    | Shell_prewarm -> 19
+    | Transport_providers -> 11
+    | Execution_refresh -> 12
+    | Transport_health_refresh -> 13
+    | Execution_trust_refresh -> 14
+    | Mission_refresh -> 15
+    | Operator_snapshot_refresh -> 16
+    | Operator_digest_refresh -> 17
+    | Shell_prewarm -> 18
   let compare a b = Int.compare (component_rank a) (component_rank b)
 end)
 
@@ -92,7 +89,6 @@ let component_name = function
   | Imessage_gateway -> "imessage_gateway"
   | Telegram_gateway -> "telegram_gateway"
   | Startup_banner -> "startup_banner"
-  | Websocket_handler -> "websocket_handler"
   | Transport_providers -> "transport_providers"
   | Execution_refresh -> "execution_refresh"
   | Transport_health_refresh -> "transport_health_refresh"
@@ -114,7 +110,6 @@ let bindings starts =
   ; Imessage_gateway, starts.imessage_gateway
   ; Telegram_gateway, starts.telegram_gateway
   ; Startup_banner, starts.startup_banner
-  ; Websocket_handler, starts.websocket_handler
   ; Transport_providers, starts.transport_providers
   ; Execution_refresh, starts.execution_refresh
   ; Transport_health_refresh, starts.transport_health_refresh

@@ -479,8 +479,8 @@ let test_theme_contrast () =
   Alcotest.(check bool) "ansi256 in 16..255" true (idx256 >= 16 && idx256 <= 255);
   Alcotest.(check bool) "ansi16 in 0..15" true (idx16 >= 0 && idx16 <= 15)
 
-(* An answer lands fresh on a slot in any of the five states, and a known
-   value is the same fresh value. *)
+(* An answer lands fresh on a slot in any of the five states when no notice
+   came during its read, and a known value is the same fresh value. *)
 let test_observed_settle () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let t1 = Clock.Mono.of_ns 2_000_000_000L in
@@ -488,7 +488,7 @@ let test_observed_settle () =
   let slots : (string * int Observed.t) list =
     [
       ("unreported", Observed.unreported);
-      ("loading", Observed.loading read);
+      ("loading", Observed.reserve read Observed.unreported);
       ("old answer", Observed.invalidate (Observed.known ~observed_at:t0 1));
       ("absent", Observed.absent);
       ("failed", Observed.failed ~reason:"HTTP 503" ~retryable:true ~at:t0);
@@ -512,12 +512,190 @@ let test_observed_settle () =
      | Observed.Unreported | Observed.Failed _ ->
          false)
 
+(* RFC #55665 3.2: every transition on every slot state. A slot is written
+   out as text so each expectation reads like a cell of the table. A read is
+   [r<since>-<deadline>] in seconds, with ['] when it went out in another epoch
+   and [!] when a notice invalidated it. *)
+let test_observed_transitions () =
+  let s n = Clock.Mono.of_ns (Int64.mul (Int64.of_int n) 1_000_000_000L) in
+  let secs t = Int64.to_int (Int64.div (Clock.Mono.to_ns t) 1_000_000_000L) in
+  let e0 = Epoch.initial in
+  let read_text (r : Observed.read) =
+    Printf.sprintf "r%d-%d%s%s" (secs r.since_ns) (secs r.deadline_ns)
+      (if Epoch.equal r.epoch e0 then "" else "'")
+      (if r.invalidated then "!" else "")
+  in
+  let failure_text (f : Observed.failure) = if f.retryable then "retryable" else "final" in
+  let text : int Observed.t -> string = function
+    | Observed.Unreported -> "unreported"
+    | Observed.Absent -> "absent"
+    | Observed.Failed f -> "failed " ^ failure_text f
+    | Observed.Loading r -> "loading " ^ read_text r
+    | Observed.Value { data; observed_at = _; freshness; reading } ->
+        Printf.sprintf "%d %s %s" data
+          (match freshness with Observed.Fresh -> "fresh" | Observed.Stale -> "stale")
+          (match reading with
+           | Observed.Idle -> "idle"
+           | Observed.Reading r -> "reading " ^ read_text r
+           | Observed.Read_failed f -> "read_failed " ^ failure_text f)
+  in
+  let read ?(epoch = e0) since deadline =
+    Observed.read ~epoch ~since_ns:(s since) ~deadline_ns:(s deadline)
+  in
+  (* [out] is still out when [next] goes out at 1 s; [timed_out] is not. *)
+  let out = read 0 9 and timed_out = read 0 0 and other_epoch = read ~epoch:(Epoch.next e0) 0 9 in
+  let next = read 1 8 and page = read 0 7 in
+  let value = Observed.known ~observed_at:(s 0) 1 in
+  let fail = Observed.fetch_failed ~reason:"HTTP 404" ~retryable:false ~at:(s 1) in
+  let waiting r = Observed.reserve r Observed.unreported in
+  let rereading r = Observed.reserve r value in
+  let slots =
+    [
+      ("unreported", Observed.unreported);
+      ("absent", Observed.absent);
+      ("failed", Observed.failed ~reason:"HTTP 404" ~retryable:false ~at:(s 0));
+      ("waiting", waiting out);
+      ("waiting, timed out", waiting timed_out);
+      ("waiting, other epoch", waiting other_epoch);
+      ("waiting, invalidated", Observed.invalidate (waiting out));
+      ("fresh", value);
+      ("stale", Observed.invalidate value);
+      ("read failed", fail value);
+      ("rereading", rereading out);
+      ("rereading, timed out", rereading timed_out);
+      ("rereading, invalidated", Observed.invalidate (rereading out));
+    ]
+  in
+  let check op_name op rows =
+    List.iter
+      (fun (slot, expected) ->
+        Alcotest.(check string)
+          (Printf.sprintf "%s on %s" op_name slot)
+          expected
+          (text (op (List.assoc slot slots))))
+      rows
+  in
+  check "reserve r1-8" (Observed.reserve next)
+    [
+      ("unreported", "loading r1-8");
+      ("absent", "loading r1-8");
+      ("failed", "loading r1-8");
+      ("waiting", "loading r0-9");
+      ("waiting, timed out", "loading r1-8");
+      ("waiting, other epoch", "loading r1-8");
+      ("waiting, invalidated", "loading r0-9!");
+      ("fresh", "1 fresh reading r1-8");
+      ("stale", "1 stale reading r1-8");
+      ("read failed", "1 stale reading r1-8");
+      ("rereading", "1 fresh reading r0-9");
+      ("rereading, timed out", "1 fresh reading r1-8");
+      ("rereading, invalidated", "1 stale reading r0-9!");
+    ];
+  check "extend r0-7" (Observed.extend page)
+    [
+      ("unreported", "loading r0-7");
+      ("absent", "loading r0-7");
+      ("failed", "loading r0-7");
+      ("waiting", "loading r0-7");
+      ("waiting, timed out", "loading r0-7");
+      ("waiting, other epoch", "loading r0-7");
+      ("waiting, invalidated", "loading r0-7!");
+      ("fresh", "1 fresh reading r0-7");
+      ("stale", "1 stale reading r0-7");
+      ("read failed", "1 stale reading r0-7");
+      ("rereading", "1 fresh reading r0-7");
+      ("rereading, timed out", "1 fresh reading r0-7");
+      ("rereading, invalidated", "1 stale reading r0-7!");
+    ];
+  (* A read that began at another time is not the same read. *)
+  check "extend r1-8" (Observed.extend next)
+    [
+      ("waiting", "loading r0-9");
+      ("waiting, timed out", "loading r1-8");
+      ("rereading", "1 fresh reading r0-9");
+      ("rereading, invalidated", "1 stale reading r0-9!");
+    ];
+  check "supersede r1-8" (Observed.supersede next)
+    [
+      ("unreported", "loading r1-8");
+      ("absent", "loading r1-8");
+      ("failed", "loading r1-8");
+      ("waiting", "loading r1-8");
+      ("waiting, timed out", "loading r1-8");
+      ("waiting, other epoch", "loading r1-8");
+      ("waiting, invalidated", "loading r1-8");
+      ("fresh", "1 fresh reading r1-8");
+      ("stale", "1 stale reading r1-8");
+      ("read failed", "1 stale reading r1-8");
+      ("rereading", "1 fresh reading r1-8");
+      ("rereading, timed out", "1 fresh reading r1-8");
+      ("rereading, invalidated", "1 stale reading r1-8");
+    ];
+  check "settle (answer 7)" (Observed.settle (Observed.answer ~observed_at:(s 2) 7))
+    [
+      ("unreported", "7 fresh idle");
+      ("absent", "7 fresh idle");
+      ("failed", "7 fresh idle");
+      ("waiting", "7 fresh idle");
+      ("waiting, timed out", "7 fresh idle");
+      ("waiting, other epoch", "7 fresh idle");
+      ("waiting, invalidated", "7 stale idle");
+      ("fresh", "7 fresh idle");
+      ("stale", "7 fresh idle");
+      ("read failed", "7 fresh idle");
+      ("rereading", "7 fresh idle");
+      ("rereading, timed out", "7 fresh idle");
+      ("rereading, invalidated", "7 stale idle");
+    ];
+  check "invalidate" Observed.invalidate
+    [
+      ("unreported", "unreported");
+      ("absent", "absent");
+      ("failed", "failed retryable");
+      ("waiting", "loading r0-9!");
+      ("waiting, timed out", "loading r0-0!");
+      ("waiting, other epoch", "loading r0-9'!");
+      ("waiting, invalidated", "loading r0-9!");
+      ("fresh", "1 stale idle");
+      ("stale", "1 stale idle");
+      ("read failed", "1 stale read_failed retryable");
+      ("rereading", "1 stale reading r0-9!");
+      ("rereading, timed out", "1 stale reading r0-0!");
+      ("rereading, invalidated", "1 stale reading r0-9!");
+    ];
+  check "fetch_failed (final)" fail
+    [
+      ("unreported", "failed final");
+      ("absent", "failed final");
+      ("failed", "failed final");
+      ("waiting", "failed final");
+      ("waiting, timed out", "failed final");
+      ("waiting, other epoch", "failed final");
+      ("waiting, invalidated", "failed retryable");
+      ("fresh", "1 stale read_failed final");
+      ("stale", "1 stale read_failed final");
+      ("read failed", "1 stale read_failed final");
+      ("rereading", "1 stale read_failed final");
+      ("rereading, timed out", "1 stale read_failed final");
+      ("rereading, invalidated", "1 stale read_failed retryable");
+    ];
+  check "map succ" (Observed.map succ)
+    [
+      ("waiting, invalidated", "loading r0-9!");
+      ("read failed", "2 stale read_failed final");
+      ("rereading, invalidated", "2 stale reading r0-9!");
+    ];
+  Alcotest.(check bool) "equal tells a value being re-read from one that is not" false
+    (Observed.equal Int.equal value (rereading out));
+  Alcotest.(check bool) "equal tells an invalidated read from one that is not" false
+    (Observed.equal Int.equal (waiting out) (Observed.invalidate (waiting out)))
+
 (* ---- (f) Observed / Format_val never collapse Unreported/Absent to 0, plus core contracts ---- *)
 let test_observed_and_format_val () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let unrep : float Observed.t = Observed.unreported in
   let abs_v : float Observed.t = Observed.absent in
-  let load_v : float Observed.t = Observed.loading (Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) in
+  let load_v : float Observed.t = Observed.reserve (Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) Observed.unreported in
   let fail_v : float Observed.t =
     Observed.failed ~reason:"timeout" ~retryable:true ~at:t0
   in
@@ -843,7 +1021,8 @@ let () =
       ( "core_contracts",
         [
           Alcotest.test_case "Observed / Format_val / Exit_reason / Nav" `Quick test_observed_and_format_val;
-          Alcotest.test_case "An answer settles fresh on any slot" `Quick test_observed_settle;
+          Alcotest.test_case "An answer settles fresh on any slot no notice touched" `Quick test_observed_settle;
+          Alcotest.test_case "Every read transition on every slot state" `Quick test_observed_transitions;
           Alcotest.test_case "Hit_map / Probe / Clipboard / Health" `Quick test_hit_map_probe_clipboard;
           Alcotest.test_case "Text_util shared SSOT helpers" `Quick test_text_util;
         ] );

@@ -49,7 +49,6 @@ type +'a t = private
   | Unreported
   | Failed of failure
 
-val loading : read -> 'a t
 val absent : 'a t
 val unreported : 'a t
 val failed : reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t

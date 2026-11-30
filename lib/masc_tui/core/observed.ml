@@ -63,7 +63,6 @@ type +'a t =
   | Unreported
   | Failed of failure
 
-let loading read = Loading read
 let absent = Absent
 let unreported = Unreported
 let failed ~reason ~retryable ~at = Failed { reason; retryable; at }

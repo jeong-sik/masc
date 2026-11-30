@@ -2044,11 +2044,17 @@ let filtered_connectors t =
         || contains_ci ~needle:q c.display_name
         || List.exists
              (fun (b : Wire_runtime.connector_binding) ->
-               contains_ci ~needle:q b.channel_id
+               let channel_name =
+                 match b.target with
+                 | Wire_runtime.Channel_target channel_id ->
+                     connector_channel_name ~connector_id:c.connector_id
+                       ~channel_id t
+                 | Wire_runtime.Server_target _ -> None
+               in
+               contains_ci ~needle:q (Wire_runtime.binding_target_id b.target)
                || contains_ci ~needle:q b.keeper_name
                || Option.fold ~none:false ~some:(contains_ci ~needle:q)
-                    (connector_channel_name ~connector_id:c.connector_id
-                       ~channel_id:b.channel_id t))
+                    channel_name)
              (connector_bindings c)
         ||
         match c.error with

@@ -6036,15 +6036,38 @@ let connector_status_display ~lang = function
       , Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"오래됨" ~en:"Stale") )
 
-(* The channel name when one has been seen, else the id the binding holds. *)
-let bound_channel_label ~rt ~connector_id
+let server_word ~lang = Say.resolve lang (Say.make ~ko:"서버" ~en:"server")
+
+(* A channel shows its name when one has been seen, else its id; a server shows
+   the word "server" and its id. *)
+let bound_target_label ~lang ~rt ~connector_id
     (b : Wire_runtime.connector_binding) =
-  match
-    Runtime_store.connector_channel_name ~connector_id
-      ~channel_id:b.channel_id rt
-  with
-  | Some name -> "#" ^ name
-  | None -> b.channel_id
+  match b.target with
+  | Wire_runtime.Channel_target channel_id -> (
+      match
+        Runtime_store.connector_channel_name ~connector_id ~channel_id rt
+      with
+      | Some name -> "#" ^ name
+      | None -> channel_id)
+  | Wire_runtime.Server_target server_id ->
+      Printf.sprintf "%s %s" (server_word ~lang) server_id
+
+(* What the row does with messages that do not start a turn, and which messages
+   start one. A row without a trigger of its own follows the connector's. *)
+let binding_stance_label ~lang (stance : Wire_runtime.binding_stance) =
+  let trigger =
+    match stance.trigger with
+    | Some trigger -> trigger
+    | None -> Say.resolve lang (Say.make ~ko:"정책 따름" ~en:"inherit")
+  in
+  let unmentioned =
+    match stance.unmentioned with
+    | Wire_runtime.Unmentioned_wake ->
+        Say.resolve lang (Say.make ~ko:"깨움" ~en:"wake")
+    | Wire_runtime.Unmentioned_ignore ->
+        Say.resolve lang (Say.make ~ko:"무시" ~en:"ignore")
+  in
+  Printf.sprintf "%s · %s" trigger unmentioned
 
 let gateway_state_display ~lang = function
   | Wire_runtime.Gateway_connected ->
@@ -6201,7 +6224,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
          ~hotkey:
            (Say.resolve lang (Say.make ~ko:"[U] 해제" ~en:"[U] Unbind"))
          (Say.resolve lang
-            (Say.make ~ko:"채널 바인딩" ~en:"Channel Bindings")))
+            (Say.make ~ko:"바인딩" ~en:"Bindings")))
   in
   if not (Rect.is_empty inner) then
     match selected with
@@ -6230,7 +6253,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
               [
                 {
                   id = "name";
-                  header = Say.make ~ko:"채널" ~en:"Channel";
+                  header = Say.make ~ko:"대상" ~en:"Target";
                   priority = 1;
                   min_width = 8;
                   max_width = None;
@@ -6255,29 +6278,52 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                   weight = 2;
                   align = Table.Left;
                 };
+                {
+                  id = "stance";
+                  header = Say.make ~ko:"반응" ~en:"Stance";
+                  priority = 2;
+                  min_width = 10;
+                  max_width = None;
+                  weight = 3;
+                  align = Table.Left;
+                };
               ]
             in
             let rows =
               List.map
                 (fun (b : Wire_runtime.connector_binding) ->
-                  let name =
-                    match
-                      Runtime_store.connector_channel_name
-                        ~connector_id:c.connector_id ~channel_id:b.channel_id rt
-                    with
-                    | Some name -> "#" ^ name
-                    | None -> Glyph.to_utf8 Glyph.Missing_unreported
+                  let name, row_id =
+                    match b.target with
+                    | Wire_runtime.Channel_target channel_id ->
+                        ( (match
+                             Runtime_store.connector_channel_name
+                               ~connector_id:c.connector_id ~channel_id rt
+                           with
+                          | Some name -> "#" ^ name
+                          | None -> Glyph.to_utf8 Glyph.Missing_unreported)
+                        , "channel:" ^ channel_id )
+                    | Wire_runtime.Server_target server_id ->
+                        (server_word ~lang, "server:" ^ server_id)
+                  in
+                  let stance =
+                    match b.stance with
+                    | Some stance -> binding_stance_label ~lang stance
+                    | None -> Glyph.to_utf8 Glyph.Missing_absent
                   in
                   {
-                    Table.id = b.channel_id;
+                    Table.id = row_id;
                     cells =
                       [
                         ("name", Table.text_cell name);
                         ( "id"
                         , Table.text_cell
                             ~fg:(Color.of_rgb theme.text_secondary)
-                            b.channel_id );
+                            (Wire_runtime.binding_target_id b.target) );
                         ("keeper", Table.text_cell ("@" ^ b.keeper_name));
+                        ( "stance"
+                        , Table.text_cell
+                            ~fg:(Color.of_rgb theme.text_secondary)
+                            stance );
                       ];
                   })
                 bindings
@@ -6366,7 +6412,7 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
             };
             {
               id = "ch";
-              header = Say.make ~ko:"채널" ~en:"Channel";
+              header = Say.make ~ko:"대상" ~en:"Target";
               priority = 1;
               min_width = 8;
               max_width = Some 20;
@@ -6397,7 +6443,8 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
                     (Glyph.to_utf8 Glyph.Missing_absent, "0")
                 | Wire_runtime.Bindings_read (first :: rest) ->
                     let label =
-                      bound_channel_label ~rt ~connector_id:c.connector_id first
+                      bound_target_label ~lang ~rt ~connector_id:c.connector_id
+                        first
                     in
                     ( (match rest with
                        | [] -> label

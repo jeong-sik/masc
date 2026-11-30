@@ -5787,7 +5787,11 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   let with_bindings count =
     let bindings =
       List.init count (fun i : Wire_runtime.connector_binding ->
-          { channel_id = string_of_int i; keeper_name = "sangsu" })
+          {
+            target = Wire_runtime.Channel_target (string_of_int i);
+            keeper_name = "sangsu";
+            stance = None;
+          })
     in
     [ { (List.hd conns6) with configured_bindings = Wire_runtime.Bindings_read bindings } ]
   in

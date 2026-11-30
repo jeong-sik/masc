@@ -209,14 +209,13 @@ type toast_tag =
   | Toast_quit_arm
   | Toast_keeper_stop_arm
 
-(* What a second [U] would cut. A channel binding carries the Keeper it names,
-   so a channel bound to another Keeper since the first press is another
-   target. *)
+(* What a second [U] would cut. A binding row carries the Keeper it names, so
+   a row bound to another Keeper since the first press is another target. *)
 type unbind_target =
   | Unbind_oauth_provider of { keeper : string; provider : string }
-  | Unbind_connector_channel of {
+  | Unbind_connector_target of {
       connector : string;
-      channel_id : string;
+      target : Wire_runtime.binding_target;
       keeper_name : string;
     }
 
@@ -560,12 +559,12 @@ let equal_unbind_target a b =
   match (a, b) with
   | Unbind_oauth_provider x, Unbind_oauth_provider y ->
       String.equal x.keeper y.keeper && String.equal x.provider y.provider
-  | Unbind_connector_channel x, Unbind_connector_channel y ->
+  | Unbind_connector_target x, Unbind_connector_target y ->
       String.equal x.connector y.connector
-      && String.equal x.channel_id y.channel_id
+      && Wire_runtime.equal_binding_target x.target y.target
       && String.equal x.keeper_name y.keeper_name
-  | Unbind_oauth_provider _, Unbind_connector_channel _
-  | Unbind_connector_channel _, Unbind_oauth_provider _ ->
+  | Unbind_oauth_provider _, Unbind_connector_target _
+  | Unbind_connector_target _, Unbind_oauth_provider _ ->
       false
 
 let unbind_is_armed ~now target m =

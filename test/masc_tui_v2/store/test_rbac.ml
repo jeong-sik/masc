@@ -1138,7 +1138,12 @@ let test_poller_loader_and_sse_suppression () =
       ( "Post_connector_bind",
         Cmd.Post_connector_bind { connector = "discord"; channel_id = "c1"; keeper_name = "alpha" } );
       ( "Post_connector_unbind",
-        Cmd.Post_connector_unbind { connector = "discord"; channel_id = "c1"; keeper_name = "alpha" } );
+        Cmd.Post_connector_unbind
+          {
+            connector = "discord";
+            target = Wire_runtime.Channel_target "c1";
+            keeper_name = "alpha";
+          } );
       ( "Post_lane_addon_attach",
         Cmd.Post_lane_addon_attach
           { manifest_path = "m"; run_id = "r"; binding = `Assoc []; from_modal = false } );

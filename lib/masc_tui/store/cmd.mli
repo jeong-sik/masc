@@ -377,7 +377,7 @@ type post_request =
     }
   | Post_connector_unbind of {
       connector : string;
-      channel_id : string;
+      target : Wire_runtime.binding_target;
       keeper_name : string;
     }
   | Post_repo_add of { url : string; branch : string option }

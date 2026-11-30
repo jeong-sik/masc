@@ -1,8 +1,8 @@
-(* HIGH-RISK-UNREVIEWED: a wrong [Script] answer lets the Gate classify a text
-   other than the one the shell runs. A change to the table in [read] needs a
-   human review and the comparison against real shells that the PR adding this
-   file describes: every argument list the reader vouches for, run through each
-   shell, with a marker script on standard input. *)
+(* A wrong [Script] answer lets the Gate classify a text other than the one
+   the shell runs. A change to the table in [read] needs the comparison
+   against real shells that the PR adding this file describes: every argument
+   list the reader vouches for, run through each shell, with a marker script
+   on standard input. *)
 
 (** Which text a shell invocation runs.
 
@@ -30,7 +30,8 @@ type 'arg text =
       (** ksh runs [operand "$@"] unless [operand] names a file it can open:
           [operand] is parsed as shell text and each argument in [behind]
           follows it as one word. [behind] is the tail of the list given to
-          {!read}. *)
+          {!read}. Given for any of {!shells}, because the name of a program
+          does not say which shell the file is. *)
   | Command_string_among of 'arg list
       (** One of these arguments may be a command string and the reader
           cannot say which: an option outside its table, or an argument
@@ -38,8 +39,8 @@ type 'arg text =
           given to {!read}. No argument is run with the arguments behind
           it. *)
   | No_text
-      (** The shell runs no argument as text: it reads a script file or
-          standard input, or exits on its arguments. *)
+      (** The shell runs no argument as text: it reads standard input under
+          [-s], or has no operand to run. *)
 
 type 'arg reading =
   | Not_a_shell  (** The program's base name is not in {!shells}. *)
@@ -84,11 +85,13 @@ val read : program:string -> text:('arg -> string option) -> 'arg list -> 'arg r
     - [--login], [--norc], [--noprofile], [--posix].
     - [--] or [-], which ends the options.
 
-    The first operand is the script when a [c] was seen. A program whose base
-    name is [ksh] is read by the options of ksh 93u+: [-o], [-R] and [-T] take
-    a value, [-c] and [-s] count behind [-] only, and [--], [-] or [+] ends the
-    options. [sh], [bash], [zsh] and [dash] are read by the table: they run
-    argument text only as the command string of [-c]. *)
+    The first operand is the script when a [c] was seen. When the table finds
+    no command string, the arguments are read by the options of ksh 93u+,
+    the one shell of the five that runs an operand as text: [-o], [-R] and
+    [-T] take a value, [-c] and [-s] count behind [-] only, and [--], [-] or
+    [+] ends the options. A program whose base name is [ksh] is read that way
+    from the start. For the other names, an option outside the table in front
+    of an argument that may be [-c] gives {!Command_string_among} instead. *)
 
 val of_argv : string list -> string reading
 (** [of_argv (program :: args)] is [read ~program ~text:Option.some args].

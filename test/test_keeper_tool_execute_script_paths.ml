@@ -135,6 +135,11 @@ let judge_suite =
   ; judge_test "a word of unknown text behind a ksh operand keeps its place among the arguments"
       ~expect_ok:false
       "ksh 'mkdir -m' $(echo 755) /etc/x"
+  ; judge_test "an argument of unknown text behind an option outside the table may be -c"
+      ~expect_ok:false
+      "bash --rcfile /tmp/rc $(echo -c) 'mkdir /etc/x'"
+  ; judge_test "the same, inside" ~expect_ok:true
+      "bash --rcfile /tmp/rc $(echo -c) 'mkdir /tmp/x'"
   ; (* The bash subset refuses parameter expansion outright
        (`Parsed.Too_complex `Param_expansion`; lib/exec/test/test_bash_parser.ml
        asserts that on its own), so `$HOME` never reaches [judge_operands] and
@@ -422,36 +427,40 @@ let test_a_command_line_is_judged_as_the_same_text () =
             Alcotest.(check string)
               text
               (answer (judge_argv "ksh" [ "-c"; text ]))
-              (answer (judge_argv "ksh" (operand :: behind))))
+              (answer (judge_argv "ksh" (operand :: behind)));
+            List.iter
+              (fun shell ->
+                 Alcotest.(check string)
+                   (shell ^ " " ^ text)
+                   (answer (judge_argv "ksh" [ "-c"; text ]))
+                   (answer (judge_argv shell (operand :: behind))))
+              [ "sh"; "bash"; "/bin/sh"; "./bash" ])
          behinds)
     operands
 ;;
 
-(* What main passed and this pass still names nothing in: a shell other than
-   ksh with no -c among its arguments. *)
-let test_a_shell_without_a_command_string_names_nothing () =
-  let nothing_is_named ~requires_existing_dir:_ path = Error ("named: " ^ path) in
-  let option_lists = [ []; [ "-e" ]; [ "-x"; "-u" ]; [ "-n" ]; [ "-k" ]; [ "-p" ]; [ "--norc" ]; [ "-o"; "posix" ]; [ "-O"; "extglob" ]; [ "-s" ] ] in
-  let operands = [ "build.sh"; "scripts/run.sh"; "rm"; "rm -rf /etc/x"; "cd /etc"; "bash" ] in
-  let argument_lists =
-    [ []; [ "--check"; "release notes" ]; [ "rm -rf /etc/x" ]; [ "/etc/x" ]; [ "cd /etc"; "mkdir /etc/x" ]
-    ; files 100; [ "--msg"; String.make 40_000 'a'; "x" ] ]
-  in
+(* Which shell a name stands for is not known, so a call the table finds no
+   command string in is read as the one shell that runs more reads it. *)
+let test_a_shell_without_a_command_string_is_read_as_ksh_reads_it () =
+  let option_lists = [ []; [ "-e" ]; [ "-x"; "-u" ]; [ "-n" ]; [ "-k" ]; [ "-p" ]; [ "--norc" ]; [ "-o"; "posix" ]; [ "--" ] ] in
   List.iter
     (fun shell ->
        List.iter
          (fun options ->
+            let label = String.concat " " (shell :: options) in
+            refused (label ^ ": the operand alone") shell (options @ [ outside ]);
+            refused (label ^ ": split over two arguments") shell (options @ [ "rm -rf"; "/etc/shadow" ]);
+            passes (label ^ ": inside") shell (options @ [ "rm -rf"; "/tmp/a"; "/tmp/b" ]);
+            (* a script file and its arguments name nothing *)
             List.iter
-              (fun operand ->
+              (fun file ->
                  List.iter
-                   (fun arguments ->
-                      match judge_argv ~judge:nothing_is_named shell (options @ (operand :: arguments)) with
-                      | Ok () -> ()
-                      | Error detail ->
-                        Alcotest.failf "%s %s: %s" shell (String.concat " " (options @ [ operand ])) detail)
-                   argument_lists)
-              operands)
-         option_lists)
+                   (fun arguments -> passes (label ^ " " ^ file) shell (options @ (file :: arguments)))
+                   [ []; [ "--check"; "release notes" ]; [ outside ]; [ "/etc/x" ]; [ "cd /etc"; "mkdir /etc/x" ]
+                   ; files 100; [ "--msg"; String.make 40_000 'a'; "x" ] ])
+              [ "build.sh"; "scripts/run.sh" ])
+         option_lists;
+       passes (shell ^ " -s reads standard input") shell [ "-s"; outside ])
     [ "sh"; "bash"; "zsh"; "dash"; "/bin/sh"; "./bash" ]
 ;;
 
@@ -494,6 +503,7 @@ let test_long_argument_lists () =
   passes "ksh build.sh and 1,000 files" "ksh" ("build.sh" :: files 1_000);
   passes "bash build.sh and 200 two-letter words" "bash" ("build.sh" :: List.init 200 (fun _ -> "aa"));
   passes "bash 26 times and a script" "bash" (List.init 25 (fun _ -> "bash") @ [ "mkdir /tmp/x" ]);
+  refused "bash 26 times and a script outside" "bash" (List.init 25 (fun _ -> "bash") @ [ "mkdir /etc/x" ]);
   passes "ksh 40 times and a script inside" "ksh" (List.init 39 (fun _ -> "ksh") @ [ "mkdir /tmp/x" ]);
   refused "ksh 40 times and a script outside" "ksh" (List.init 39 (fun _ -> "ksh") @ [ "mkdir /etc/x" ]);
   refused "a command string among 4,000 arguments" "bash" (("-k" :: "-c" :: List.init 4_000 (fun _ -> "note")) @ [ "mkdir /etc/x" ]);
@@ -510,8 +520,8 @@ let shells_suite =
       test_ksh_runs_a_first_operand_as_a_command_line
   ; Alcotest.test_case "a command line is judged as the same text" `Quick
       test_a_command_line_is_judged_as_the_same_text
-  ; Alcotest.test_case "a shell without a command string names nothing" `Quick
-      test_a_shell_without_a_command_string_names_nothing
+  ; Alcotest.test_case "a shell without a command string is read as ksh reads it" `Quick
+      test_a_shell_without_a_command_string_is_read_as_ksh_reads_it
   ; Alcotest.test_case "a substitution is judged once, where it is written" `Quick
       test_a_substitution_is_judged_once_where_it_is_written
   ; Alcotest.test_case "long argument lists" `Quick test_long_argument_lists

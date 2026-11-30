@@ -101,7 +101,10 @@ let reads label expected reading = Alcotest.(check string) label expected (readi
 
 let test_reading_of_a_shell_that_is_no_script () =
   reads "a program" "not a shell" (Invocation.of_argv [ "gcc"; "-c"; "main.c" ]);
-  reads "a shell running a file" "a shell, no text" (Invocation.of_argv [ "bash"; "build.sh" ]);
+  reads
+    "a shell running a file: the line ksh would run"
+    {|a shell, command line "build.sh" with 0 behind|}
+    (Invocation.of_argv [ "bash"; "build.sh" ]);
   reads
     "an argument whose text is not known, in front of the script"
     "a shell, command string among 3"
@@ -115,8 +118,8 @@ let test_reading_of_a_shell_that_is_no_script () =
     "a shell, command string among 4"
     (Invocation.of_argv [ "bash"; "-o"; "posix"; "-c"; "echo hi" ]);
   reads
-    "an option outside the table and no -c: a script file"
-    "a shell, no text"
+    "an option outside the table and no -c: the line ksh would run"
+    {|a shell, command line "build.sh" with 1 behind|}
     (Invocation.of_argv [ "bash"; "-n"; "build.sh"; "cd /etc" ]);
   reads
     "+c is a command string to sh"

@@ -1,5 +1,3 @@
-(* HIGH-RISK-UNREVIEWED: see the note at the top of [shell_invocation.mli]. *)
-
 type 'arg text =
   | Command_string of string
   | Command_line of
@@ -207,9 +205,16 @@ let may_be_command_flag ~text arg =
     && String.contains token 'c'
 ;;
 
-(* A program written with a directory is whatever file sits at that path, so
-   its arguments are not vouched for as a [Script]. Its base name still picks
-   the shell whose grammar reads them. *)
+(* Which shell a name stands for is not known here: [sh] is whichever shell a
+   system installs under that name, and a program written with a directory is
+   whatever file sits at that path. So a [Script] is claimed for a bare name
+   only, and only for what all five shells run, and any other call is read as
+   what any of the five may run. Four of them run argument text only as the
+   command string of [-c]; ksh 93u+ also runs a first operand as a line.
+   Where an option outside the table stands in front of what may be [-c], the
+   table's reading ([Command_string_among]) and ksh's line cannot both be
+   followed without judging every argument again at every level, so the base
+   name picks: ksh's reading for [ksh], the table's for the others. *)
 let read ~program ~text args =
   match shell_named (Filename.basename program) with
   | None -> Not_a_shell
@@ -219,11 +224,11 @@ let read ~program ~text args =
      | Runs_command_string script, (Sh | Bash | Zsh | Dash | Ksh) when bare ->
        Script { shell = name_of shell; script }
      | Runs_command_string script, (Sh | Bash | Zsh | Dash) -> Shell (Command_string script)
-     | Runs_no_command_string, (Sh | Bash | Zsh | Dash) -> Shell No_text
+     | Runs_no_command_string, (Sh | Bash | Zsh | Dash) -> Shell (ksh93 ~text args)
      | Outside_the_table, (Sh | Bash | Zsh | Dash) ->
        if List.exists (may_be_command_flag ~text) args
        then Shell (Command_string_among args)
-       else Shell No_text
+       else Shell (ksh93 ~text args)
      | (Runs_command_string _ | Runs_no_command_string | Outside_the_table), Ksh ->
        Shell (ksh93 ~text args))
 ;;

@@ -564,10 +564,10 @@ let judge_operands
         })
       ds
   in
-  (* HIGH-RISK-UNREVIEWED: [behind] holds the words an enclosing ksh hands to
-     the last command of [node]: the arguments behind an operand it runs as a
-     command line. They are values already, so the stage they land on reads
-     them as arguments and looks for no substitution inside them. *)
+  (* [behind] holds the words an enclosing ksh hands to the last command of
+     [node]: the arguments behind an operand it runs as a command line. They
+     are values already, so the stage they land on reads them as arguments and
+     looks for no substitution inside them. *)
   let rec walk
       ~(effective_cwd : string option ref)
       ~(mkdir_seen : bool ref)

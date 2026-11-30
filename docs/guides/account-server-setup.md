@@ -23,8 +23,10 @@ signed in. Two other guides go on from there:
   and durable attachments. A `Direct` post opens only to the member who
   wrote it, a member it addresses and the owner of a Keeper it addresses;
   being an Admin does not open it. A durable attachment, though, opens to
-  every member who has its id, one that a `Direct` post carries too. The
-  account server takes no Board write; an Admin edits wiki pages.
+  every member who has its id, one that a `Direct` post carries too. A
+  service credential reads no post detail, hearth, sub-board, artifact or
+  attachment there. The account server takes no Board write; an Admin edits
+  wiki pages.
 - The dashboard there previews an HTML artifact without its `<style>`
   blocks, which the page's `style-src 'self'` refuses; `style` attributes
   and embedded images show.

@@ -15,11 +15,10 @@ let workspace fn =
   Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
     Eio_main.run (fun _ -> fn base_path))
 
-let with_events base_path fn =
+let with_events fn =
   let heard = ref [] in
   let subscription = "play-room-events-" ^ Random_id.hex ~bytes:6 in
   Masc.Sse.subscribe_external
-    ~runtime_authority:(Masc.Sse.runtime_authority_exn ~base_path)
     ~id:subscription
     ~callback:(fun (event : Masc.Sse.external_event) ->
       match event.ext_payload with
@@ -60,7 +59,7 @@ let perform_http base_path ?(agent_name = "player") ?(role = Masc_domain.Player)
   Events.perform_http ~base_path ~agent_name ~role (Room.parse_action json |> ok) |> ok
 
 let test_connect_renew_disconnect () = workspace (fun base_path ->
-  with_events base_path (fun heard ->
+  with_events (fun heard ->
     let room_scope = scope () in
     connect base_path room_scope;
     check (list string) "connect joins the authenticated principal" ["player"] (names base_path);
@@ -76,7 +75,7 @@ let test_connect_renew_disconnect () = workspace (fun base_path ->
     check int "the final disconnect announces" 2 (event_count heard)))
 
 let test_replacement_and_http_lease () = workspace (fun base_path ->
-  with_events base_path (fun heard ->
+  with_events (fun heard ->
     let room_scope = scope () in
     connect base_path ~sse_client_id:10 room_scope;
     connect base_path ~sse_client_id:11 room_scope;
@@ -99,7 +98,7 @@ let test_replacement_and_http_lease () = workspace (fun base_path ->
     check int "only real public transitions announce" 2 (event_count heard)))
 
 let test_stale_connect_is_explicit () = workspace (fun base_path ->
-  with_events base_path (fun heard ->
+  with_events (fun heard ->
     let room_scope = scope () in
     connect base_path ~sse_client_id:60 room_scope;
     connect base_path ~sse_client_id:61 room_scope;
@@ -113,7 +112,7 @@ let test_stale_connect_is_explicit () = workspace (fun base_path ->
     disconnect base_path ~sse_client_id:61 room_scope))
 
 let test_permission_denial_leaves_no_lease () = workspace (fun base_path ->
-  with_events base_path (fun heard ->
+  with_events (fun heard ->
     let room_scope = scope () in
     Events.For_testing.with_permission (fun _ _ -> false) (fun () ->
       match Events.connect ~base_path ~agent_name:"player" ~role:Masc_domain.Player
@@ -127,7 +126,7 @@ let test_permission_denial_leaves_no_lease () = workspace (fun base_path ->
     disconnect base_path ~sse_client_id:20 room_scope))
 
 let test_renew_failure_keeps_lease_for_next_ping () = workspace (fun base_path ->
-  with_events base_path (fun heard ->
+  with_events (fun heard ->
     let room_scope = scope () in
     connect base_path ~sse_client_id:30 room_scope;
     let fail_next = ref true in
@@ -150,7 +149,7 @@ let test_renew_failure_keeps_lease_for_next_ping () = workspace (fun base_path -
 let test_disconnect_finishes_before_cancellation () =
   let exception Disconnect_fixture in
   workspace (fun base_path ->
-  with_events base_path (fun heard ->
+  with_events (fun heard ->
     let room_scope = scope () in
     connect base_path ~sse_client_id:40 room_scope;
     let cancelled =
@@ -212,7 +211,7 @@ let test_play_machine_does_not_step_control () = workspace (fun base_path ->
       disconnect base_path ~sse_client_id:50 room_scope))
 
 let test_http_read_say_and_idempotent_join () = workspace (fun base_path ->
-  with_events base_path (fun heard ->
+  with_events (fun heard ->
     let sent = perform_http base_path (action ~id:"one" ~text:"hello" "say") in
     check int "Say records a message without presence" 1 (List.length sent.messages);
     check (list string) "Say does not join" [] (names base_path);

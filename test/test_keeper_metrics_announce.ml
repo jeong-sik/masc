@@ -13,7 +13,7 @@ let test_metrics_appends_announce_their_keeper () =
     ignore (Workspace.init config ~agent_name:None);
     let heard = ref [] in
     let id = "keeper-metrics-announce" in
-    Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+    Sse.subscribe_external ~id
       ~callback:(fun (event : Sse.external_event) ->
         match event.ext_payload with
         | `Assoc fields

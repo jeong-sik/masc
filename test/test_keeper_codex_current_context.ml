@@ -11,9 +11,13 @@ let items = Yojson.Safe.Util.to_list
 let require = function Ok value -> value | Error detail -> fail detail
 
 (* The usage frame the fixture sends before each turn completes: none, one
-   whose breakdowns have no [cacheWriteInputTokens], or one whose breakdowns
-   count this many cache writes. *)
-type usage_frame = No_usage_frame | Usage_without_cache_write | Usage_with_cache_write of int
+   whose breakdowns have no [cacheWriteInputTokens], or one whose [last] and
+   thread [total] breakdowns count these cache writes. [last] and [total]
+   carry different counts, so a reader that takes one for the other fails. *)
+type usage_frame =
+  | No_usage_frame
+  | Usage_without_cache_write
+  | Usage_with_cache_write of { last : int; thread_total : int }
 
 let fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~turn_delay_s ~usage_frame =
   let capture = Filename.concat root "requests.jsonl" in
@@ -101,11 +105,12 @@ for line in sys.stdin:
                 emit({'method':'thread/tokenUsage/updated','params':{'threadId':'context-thread','turnId':turn_id,
                      'tokenUsage':{'last':last,'total':request_usage,'modelContextWindow':400000}}})
         if usage_frame is not None:
-            usage = {'inputTokens':100,'cachedInputTokens':40,'outputTokens':10,'reasoningOutputTokens':0,'totalTokens':110}
+            last = {'inputTokens':100,'cachedInputTokens':40,'outputTokens':10,'reasoningOutputTokens':0,'totalTokens':110}
+            total = {'inputTokens':300,'cachedInputTokens':120,'outputTokens':30,'reasoningOutputTokens':0,'totalTokens':330}
             if usage_frame != 'absent':
-                usage['cacheWriteInputTokens'] = usage_frame
+                last['cacheWriteInputTokens'], total['cacheWriteInputTokens'] = usage_frame
             emit({'method':'thread/tokenUsage/updated','params':{'threadId':'context-thread','turnId':turn_id,
-                 'tokenUsage':{'last':usage,'total':usage,'modelContextWindow':400000}}})
+                 'tokenUsage':{'last':last,'total':total,'modelContextWindow':400000}}})
         time.sleep(turn_delay_s)
         item = {'type':'agentMessage','id':'answer','text':'CONTEXT_RECEIVED','phase':'final_answer'}
         emit({'method':'item/completed','params':{'threadId':'context-thread','turnId':turn_id,'completedAtMs':1,'item':item}})
@@ -122,7 +127,8 @@ for line in sys.stdin:
     (match usage_frame with
      | No_usage_frame -> "None"
      | Usage_without_cache_write -> "'absent'"
-     | Usage_with_cache_write count -> string_of_int count));
+     | Usage_with_cache_write { last; thread_total } ->
+       Printf.sprintf "(%d, %d)" last thread_total));
   Unix.chmod command 0o700;
   command, capture
 
@@ -1992,12 +1998,15 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
            ((Unix.lstat cwd).Unix.st_perm land 0o777))
 ;;
 
-(* #47538: the completion hook receives the cache split the raw usage ledger
-   records (keeper_hooks_agent_core_cost_events reads
-   [telemetry.reported_cache_usage]). A breakdown without
-   [cacheWriteInputTokens] reported no cache write, so the write stays
-   unreported there while the spend counts it as none; a breakdown that sends
-   the field keeps its count in both. *)
+(* #47538: the response the completion hook receives carries the thread
+   total's cache split twice: as spend ([usage]) and as what the app-server
+   reported ([telemetry.reported_cache_usage]). The turn's resolved cost row
+   and its turn record read the reported split from this response. A
+   breakdown without [cacheWriteInputTokens] reported no cache write, so the
+   reported write stays [None] while the spend counts it as none; a breakdown
+   that sends the field keeps its count in both. The raw row of a Codex turn
+   is written from the stream's usage report instead, not from this
+   response, and this case does not read it. *)
 let test_the_completion_hook_keeps_an_unreported_cache_write_unreported () =
   List.iter
     (fun (label, usage_frame, expected_reported, expected_spend) ->
@@ -2018,9 +2027,10 @@ let test_the_completion_hook_keeps_an_unreported_cache_write_unreported () =
            (spend.cache_creation_input_tokens, spend.cache_read_input_tokens)
        | _ -> fail (label ^ ": one completed response with telemetry and spend"))
     [ ( "no cacheWriteInputTokens", Usage_without_cache_write
-      , Some (None, Some 40), (0, 40) )
-    ; ( "counted cacheWriteInputTokens", Usage_with_cache_write 50
-      , Some (Some 50, Some 40), (50, 40) )
+      , Some (None, Some 120), (0, 120) )
+    ; ( "counted cacheWriteInputTokens"
+      , Usage_with_cache_write { last = 50; thread_total = 150 }
+      , Some (Some 150, Some 120), (150, 120) )
     ]
 
 let () =

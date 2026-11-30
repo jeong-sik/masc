@@ -112,7 +112,8 @@ val name_place_mentions :
   resolved_mention list ->
   resolved_mention list
 (** Name each role and channel mention with the given lookups; user mentions
-    keep the names Discord supplied. *)
+    keep the names Discord supplied. A name containing [@] or a backtick is
+    left out, so it keeps its wire form. *)
 
 val render_content :
   self:Connector_self_mention.t ->

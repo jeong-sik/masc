@@ -426,7 +426,15 @@ let resolved_mentions_of_message message =
   | Some content ->
     parse_mentions ~mentions:(mention_names (mentioned_users message)) content
 
+(* A stored message is read for [@name] calls, and an unclosed backtick hides
+   everything after it. A place name carrying either would add or remove calls,
+   so it is not substituted. *)
+let safe_place_name name =
+  if String.contains name '@' || String.contains name '`' then None else Some name
+
 let name_place_mentions ~channel_name ~role_name resolved_mentions =
+  let channel_name id = Option.bind (channel_name id) safe_place_name in
+  let role_name id = Option.bind (role_name id) safe_place_name in
   List.map
     (fun (mention : resolved_mention) ->
        match mention.mention_kind with

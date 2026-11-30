@@ -992,41 +992,6 @@ let pending_stimulus_remains ~ctx ~keeper_name =
     false
 ;;
 
-(* What the autonomous line has waiting when the Owner chooses the next turn
-   (RFC a-keeper-takes-every-waiting-message-in-one-turn 4.1-3): a run that
-   needs no row (a deferred runtime suffix or a due periodic boundary), board
-   activity this cycle collected, or an Event Queue row that intake admits
-   now. The Owner calls this on its own fiber whenever it chooses, so it reads
-   the queue's store and waits on no other fiber. A queue it cannot read
-   counts as waiting: the turn's own intake then meets the failure and
-   records it. *)
-let autonomous_input ~(ctx : _ context) ~keeper_name ~wake ~pending_board_events () =
-  match (wake : Keeper_world_observation.cycle_wake) with
-  | Keeper_world_observation.Periodic_tick
-  | Keeper_world_observation.Deferred_runtime_lane _ ->
-    Keeper_owner.Autonomous_input_waiting
-  | Keeper_world_observation.Attention_wake ->
-    (match pending_board_events with
-     | _ :: _ -> Keeper_owner.Autonomous_input_waiting
-     | [] ->
-       let base_path = ctx.config.base_path in
-       (match
-          Keeper_registry_event_queue.peek_when_result
-            ~base_path
-            keeper_name
-            ~now:(Time_compat.now ())
-            ~ready:(Stimulus_intake.stimulus_ready_for_intake ~base_path)
-        with
-        | Ok (Some _) -> Keeper_owner.Autonomous_input_waiting
-        | Ok None -> Keeper_owner.No_autonomous_input
-        | Error detail ->
-          Log.Keeper.warn
-            ~keeper_name
-            "event queue peek for the turn slot failed; the autonomous line counts as waiting: %s"
-            detail;
-          Keeper_owner.Autonomous_input_waiting))
-;;
-
 (* The meta an autonomous turn starts from. The Owner can hold the offer while
    a chat turn runs, and that turn commits meta of its own, so the turn reads
    the Keeper's meta again as the cycle did instead of keeping the copy taken
@@ -1243,12 +1208,6 @@ let run_keepalive_unified_turn
       Keeper_owner_registry.run_autonomous_turn
         ~base_path:ctx.config.base_path
         ~keeper_name:meta_after_triage.name
-        ~input:
-          (autonomous_input
-             ~ctx
-             ~keeper_name:meta_after_triage.name
-             ~wake
-             ~pending_board_events)
         (* Keep the caller's Tool/HTTP observer bindings captured before the
            Owner forks its child. *)
         (Keeper_tool_call_log.capture_commit_observer

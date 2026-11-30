@@ -1012,11 +1012,11 @@ let await_idle_after_shutdown ~base_path ~keeper_name =
        Ok ())
 ;;
 
-let run_autonomous_turn ~base_path ~keeper_name ~input run =
+let run_autonomous_turn ~base_path ~keeper_name run =
   match get ~base_path ~keeper_name with
   | Error error -> Error (Command_lookup_failed error)
   | Ok owner ->
-    Keeper_owner.run_autonomous_turn owner ~input run
+    Keeper_owner.run_autonomous_turn owner run
     |> Result.map_error (fun error -> Command_rejected error)
 ;;
 

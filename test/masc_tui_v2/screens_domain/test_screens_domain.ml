@@ -1057,15 +1057,20 @@ let make_rich_model ~lang ~cols ~rows =
            };
          ]
     |> Runtime_store.apply_tool_series ~observed_at:now_mono tool_series
-    |> Runtime_store.apply_tools_catalog ~observed_at:now_mono
-         [
-           {
-             name = "masc_board_post";
-             description = Some "Post to board";
-             calls = Observed.value ~observed_at:now_mono 412;
-             failure_rate_pct = Observed.value ~observed_at:now_mono 0.8;
-           };
-         ]
+    |> (fun (rt : Runtime_store.t) ->
+         {
+           rt with
+           tools_catalog =
+             Observed.value ~observed_at:now_mono
+               [
+                 {
+                   Wire_runtime.name = "masc_board_post";
+                   description = Some "Post to board";
+                   calls = Observed.value ~observed_at:now_mono 412;
+                   failure_rate_pct = Observed.value ~observed_at:now_mono 0.8;
+                 };
+               ];
+         })
     |> Runtime_store.apply_connectors ~observed_at:now_mono
          [
            {

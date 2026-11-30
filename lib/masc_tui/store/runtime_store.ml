@@ -774,19 +774,6 @@ let apply_tools_dashboard ~observed_at
     tools_catalog = Observed.value ~observed_at catalog;
   }
 
-let apply_tools_catalog ~observed_at catalog t =
-  { t with tools_catalog = Observed.value ~observed_at catalog }
-
-let apply_tools_warming t =
-  let tools_catalog =
-    match t.tools_catalog with
-    | Observed.Value _ as loaded -> Observed.mark_stale loaded
-    | Observed.Loading _ | Observed.Absent | Observed.Unreported
-    | Observed.Failed _ ->
-        Observed.unreported
-  in
-  { t with tools_catalog }
-
 let filtered_skill_surfaces t =
   match Observed.to_option t.skills with
   | None -> []

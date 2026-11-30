@@ -657,15 +657,6 @@ type tool_summary = {
   failure_rate_pct : float Observed.t;
 }
 
-type tools_catalog =
-  | Tools_warming
-      (** The server's first tools compute has not finished; it answered its
-          warming payload. *)
-  | Tools_ready of tool_summary list
-
-val decode_tools_catalog :
-  observed_at:Clock.Mono.t -> Yojson.Safe.t -> (tools_catalog, string) result
-
 type tool_series_failure_classes = {
   dependency_unavailable : int;
   policy_rejection : int;

@@ -6135,26 +6135,6 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with tools_dashboard = failed_slot err x.tools_dashboard }))
         ~source:(Health.Source_runtime "tools") ~ko:"도구 대시보드 조회"
         ~en:"Tools dashboard fetch" err
-  | Msg.Reply_tools_catalog (Ok (Wire_runtime.Tools_ready tools)) ->
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_tools_catalog ~observed_at:now tools m.runtime;
-        }
-      , [] )
-  | Msg.Reply_tools_catalog (Ok Wire_runtime.Tools_warming) ->
-      ( {
-          m with
-          runtime = Runtime_store.apply_tools_warming m.runtime;
-        }
-      , [] )
-  | Msg.Reply_tools_catalog (Error err) ->
-      err_reply
-        ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with tools_catalog = failed_slot err x.tools_catalog }))
-        ~source:(Health.Source_runtime "tools") ~ko:"도구 목록 조회"
-        ~en:"Tools catalog fetch" err
   | Msg.Reply_skills (Ok snap) ->
       let next =
         {

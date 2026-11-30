@@ -534,7 +534,6 @@ type http_reply =
       keeper : string option;
       result : (Wire_runtime.tools_dashboard_snapshot, http_error) result;
     }
-  | Reply_tools_catalog of (Wire_runtime.tools_catalog, http_error) result
   | Reply_skills of (Wire_runtime.skills_snapshot, http_error) result
   | Reply_connectors of (Wire_runtime.connector_row list, http_error) result
   | Reply_browser_lane of

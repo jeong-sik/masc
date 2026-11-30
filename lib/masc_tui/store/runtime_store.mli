@@ -295,12 +295,6 @@ val apply_tool_detail_series :
   t
 val apply_tools_dashboard :
   observed_at:Clock.Mono.t -> Wire_runtime.tools_dashboard_snapshot -> t -> t
-val apply_tools_catalog :
-  observed_at:Clock.Mono.t -> Wire_runtime.tool_summary list -> t -> t
-val apply_tools_warming : t -> t
-(** The server answered its warming payload. A loaded catalog stays, marked
-    stale; otherwise the panel is [Unreported], because no read is out. Either
-    way the next view of the panel asks again. *)
 
 val apply_skills :
   observed_at:Clock.Mono.t -> Wire_runtime.skills_snapshot -> t -> t

@@ -32,6 +32,7 @@ module Int_knob : sig
     | Tcp_listen_backlog
     | Ws_missed_pong_threshold
     | Gc_space_overhead
+    | Channel_gate_max_content_bytes
   [@@deriving enumerate]
 
   val env_name : t -> string

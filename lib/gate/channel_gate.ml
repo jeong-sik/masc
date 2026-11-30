@@ -62,8 +62,7 @@ type dispatch_fn =
    [String.length content > max_content_length ()], so a non-positive setting
    would reject every inbound message instead of raising the ceiling. *)
 let max_content_length () =
-  Env_config_core.get_int ~default:4000 "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH"
-  |> max 1
+  Env_setting.Int_knob.get Env_setting.Int_knob.Channel_gate_max_content_bytes |> max 1
 
 (* ── Delegated helpers ───────────────────────────────────────── *)
 

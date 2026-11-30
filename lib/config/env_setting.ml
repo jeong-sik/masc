@@ -35,6 +35,7 @@ module Int_knob = struct
     | Tcp_listen_backlog
     | Ws_missed_pong_threshold
     | Gc_space_overhead
+    | Channel_gate_max_content_bytes
   [@@deriving enumerate]
 
   let spec = function
@@ -101,6 +102,15 @@ module Int_knob = struct
       , 100
       , "runtime"
       , "OCaml GC space_overhead the server sets at boot" )
+    (* A message past this bound is dropped, so it has to stay above the largest
+       message any connector can deliver: Slack accepts up to 40,000 characters
+       of text, four bytes each in UTF-8, plus the lines naming attached files.
+       Discord (4,000 characters) and Telegram (4,096) are far below it. *)
+    | Channel_gate_max_content_bytes ->
+      ( "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH"
+      , 262_144
+      , "channel"
+      , "Largest inbound connector message in bytes; floored at 1" )
   ;;
 
   let env_name t = let n, _, _, _ = spec t in n

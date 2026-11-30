@@ -808,42 +808,6 @@
     },
     {
       "rule_id": "MASC-FFI-001",
-      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
-      "signature": "masc_native_lease_directory:open",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-FFI-001",
-      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
-      "signature": "masc_native_lease_file:openat",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-FFI-001",
-      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
-      "signature": "masc_native_lease_holder:fcntl",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-FFI-001",
-      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
-      "signature": "masc_native_lease_replace:fsync",
-      "count": 2
-    },
-    {
-      "rule_id": "MASC-FFI-001",
-      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
-      "signature": "masc_native_lease_replace:openat",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-FFI-001",
-      "path": "lib/native_addon_lease/native_addon_lease_stubs.c",
-      "signature": "masc_native_lease_replace:write",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-FFI-001",
       "path": "lib/native_file_change/native_file_change_stubs.c",
       "signature": "masc_file_change_create:fcntl",
       "count": 1

@@ -452,10 +452,8 @@ let max_nested_script_depth = 8
    not counted: they are the arguments themselves, and all of them together
    are no longer than the command.
 
-   The line that crosses the budget is still built and judged. After it a
-   command line is left unopened, as a script nested deeper than
-   [max_nested_script_depth] is. The same rule as the rest of this pass: it
-   names what it can and refuses on that. *)
+   A candidate that would exceed the budget yields a path-validation error
+   so a successful result means the command-line candidates fit the budget. *)
 let command_line_budget = 65_536
 
 let script_destinations ~(limit : int) (script : string) : named =
@@ -596,10 +594,8 @@ let judge_operands
      shallower depth, where more of what it nests is opened.
 
      A judgment that passed stands for a later one no shallower, because it
-     looked at everything the later one would. Command strings are opened
-     whatever the budget. For command lines: if budget is left now, the
-     earlier judgment never ran out of it; if none is left, the later one
-     would open no line at all. *)
+     looked at everything the later one would. Exhausting the command-line
+     budget returns an error before another judgment is recorded. *)
   let passed : (string * string option * bool, int) Hashtbl.t = Hashtbl.create 16 in
   let command_line_bytes_left = ref command_line_budget in
   let rec walk ~depth ~(effective_cwd : string option ref) ~(mkdir_seen : bool ref)
@@ -690,19 +686,21 @@ let judge_operands
       (match walk_script ~depth ~parent_cwd ~parent_mkdir candidate.command_string with
        | Error _ as err -> err
        | Ok () ->
-         let line =
+         let check_command_line =
            match candidate.command_line with
-           | Some line when !command_line_bytes_left > 0 ->
+           | None -> Ok ()
+           | Some _ when !command_line_bytes_left <= 0 ->
+             Error "Shell command lines exceed the path validation budget"
+           | Some line ->
              let line = Lazy.force line in
-             command_line_bytes_left := !command_line_bytes_left - String.length line;
-             Some line
-           | Some _ | None -> None
+             let bytes = String.length line in
+             if bytes > !command_line_bytes_left
+             then Error "Shell command lines exceed the path validation budget"
+             else (
+               command_line_bytes_left := !command_line_bytes_left - bytes;
+               walk_script ~depth ~parent_cwd ~parent_mkdir line)
          in
-         (match
-            match line with
-            | Some line -> walk_script ~depth ~parent_cwd ~parent_mkdir line
-            | None -> Ok ()
-          with
+         (match check_command_line with
           | Ok () -> walk_scripts ~depth ~parent_cwd ~parent_mkdir rest
           | Error _ as err -> err))
   and walk_script ~depth ~parent_cwd ~parent_mkdir script =

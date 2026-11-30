@@ -43,13 +43,6 @@ let register_provider (p : (module PROVIDER)) =
     update ()
   end
 
-let provider_by_name name =
-  List.find_opt
-    (fun m ->
-       let module M = (val m : PROVIDER) in
-       M.name = name)
-    (Atomic.get registry)
-
 (* ── Aggregate Operations ─────────────────────────────── *)
 
 let total_session_count () =

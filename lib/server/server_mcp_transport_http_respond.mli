@@ -176,25 +176,12 @@ val mcp_auth_reject_details :
     into a client-visible 401 must call this exactly once — before it
     a rejected bearer left no server-side trace at all (2026-08-18
     live finding: all external MCP credentials stale, zero log lines,
-    zero audit records, empty session store). Transports with their
-    own response plumbing — the h2 gateway and the WebSocket upgrade
-    path — call this directly. *)
+    zero audit records, empty session store). *)
 val record_mcp_auth_reject :
   endpoint:string ->
   claimed_agent:string option ->
   token_presented:bool ->
   session_id:string option ->
-  Server_mcp_transport_http_types.auth_failure ->
-  unit
-
-(** [record_mcp_auth_reject_metric ~endpoint failure] increments
-    [masc_mcp_auth_rejects_total{endpoint,reason}] without emitting a log
-    line. Use where the refusal is already logged through another responder —
-    the WebSocket upgrade path logs through [Server_auth.respond_auth_error],
-    so calling {!record_mcp_auth_reject} there would leave two WARN lines for
-    one reject. *)
-val record_mcp_auth_reject_metric :
-  endpoint:string ->
   Server_mcp_transport_http_types.auth_failure ->
   unit
 

@@ -9,7 +9,7 @@ let event topic =
       (["type", `String Masc.Workspace_dataset_event.event_type;
         "dataset", `String (Masc.Workspace_dataset_event.dataset_name
           (Masc.Workspace_dataset_event.Dashboard_observation payload))] @ fields)
-  ; ext_event_id = 1; ext_emitted_at = 0.0 }
+  ; ext_event_id = 1 }
 
 let test_invalidation_uses_typed_topic () =
   Alcotest.(check bool) "metric writer accepted" true (Stream.is_invalidation (event `Tool_metrics));

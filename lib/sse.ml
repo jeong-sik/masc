@@ -785,8 +785,9 @@ let client_matches_target target ~jsonrpc_payload ~visibility (client : client) 
 
 (** {1 External Subscriber Hook}
 
-    Allows non-SSE consumers (e.g. WebSocket sessions) to receive
-    broadcast events without registering as an SSE client.  Subscribers
+    Allows consumers inside the server (the play-room stream, the model
+    and tool metrics streams) to receive broadcast events without
+    registering as an SSE client.  Subscribers
     are called synchronously after SSE fan-out completes, receiving the
     formatted SSE event string. *)
 
@@ -796,15 +797,10 @@ type external_event = {
           forward the frame verbatim; a subscriber that wants the data
           should read {!ext_payload} instead of parsing this back out. *)
   ext_payload : Yojson.Safe.t;
-      (** The value passed to [broadcast], before framing. Handing this over
-          is what keeps a non-SSE transport off the serialize→parse→serialize
-          round trip: the WebSocket relay used to recover this by scanning
-          [ext_frame] for its [data:] field and calling
-          [Yojson.Safe.from_string] once per broadcast. *)
+      (** The value passed to [broadcast], before framing. A subscriber that
+          wants the data reads this; parsing [ext_frame] back would cost one
+          [Yojson.Safe.from_string] per broadcast. *)
   ext_event_id : int;
-  ext_emitted_at : float;
-      (** Broadcast time, so every transport stamps one logical emission
-          moment rather than its own arrival time. *)
 }
 
 type external_subscriber = {
@@ -1056,8 +1052,8 @@ let reap_dead_external_subscribers () =
     fiber (see [pop]) delivers events to the transport writer
     independently, so broadcast is decoupled from per-connection I/O.
 
-    After SSE fan-out, external subscribers (WebSocket sessions, etc.) are
-    notified with the delivery's formatted frame. *)
+    After SSE fan-out, external subscribers are notified with the
+    delivery's frame and payload. *)
 (* A broadcast that buffers nothing, notifies no external subscriber, and has
    no session of its target kind is unobservable — yet it still paid for a full
    [format_event_yojson] under the global fanout mutex before discovering that.
@@ -1218,19 +1214,18 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
   Option.iter (fun notify -> notify delivery.event_id) on_committed;
   notify_publication_inputs ~target
     { ext_frame = delivery.frame; ext_payload = delivery.payload
-    ; ext_event_id = delivery.event_id; ext_emitted_at = delivery.emitted_at };
+    ; ext_event_id = delivery.event_id };
   (* Record broadcast duration for transport observability *)
   let elapsed = Time_compat.now () -. t0 in
   Transport_metrics.observe_broadcast_duration ~target:target_label elapsed;
   sync_transport_snapshot ();
-  (* Notify external subscribers (WebSocket sessions, etc.) for durable broadcast
+  (* Notify external subscribers for durable broadcast
      traffic only. Presence is intentionally live-only and bufferless. *)
   if notify_external then
     notify_external_subscribers ~target
       { ext_frame = delivery.frame
       ; ext_payload = delivery.payload
       ; ext_event_id = delivery.event_id
-      ; ext_emitted_at = delivery.emitted_at
       }
 
 let broadcast_impl ?(buffer = true) ?(notify_external = true)

@@ -3,7 +3,7 @@ name = "keeper_surface_react"
 description = """
 Add one emoji reaction to a Discord message, in a channel bound to this \
 Keeper or a thread under one. Use it to acknowledge a message without \
-posting: a reaction does not notify the author and does not end the turn. \
+posting a new message; it does not end the turn. \
 Reacting needs the bot's Read Message History permission, and Add Reactions \
 when nobody has used that emoji on the message yet."""
 

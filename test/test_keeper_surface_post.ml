@@ -955,10 +955,53 @@ let test_reaction_channel_comes_from_the_conversation () =
            ()
          |> Result.get_ok
        in
+       (* The approval queue holds the channel that was chosen, so a reaction
+          in a thread that pinned its parent would show here. *)
+       let queued_channels () =
+         match
+           Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+             ~base_path:config.base_path
+         with
+         | Error error ->
+           fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+         | Ok entries ->
+           List.sort String.compare
+             (List.map
+                (fun entry ->
+                   Yojson.Safe.Util.(
+                     entry |> member "input" |> member "channel_id" |> to_string))
+                entries)
+       in
        waits "a reaction in the conversation's thread"
          (react ~continuation_channel:thread []);
+       check (list string) "the thread is the queued channel" [ "323456789012345678" ]
+         (queued_channels ());
        waits "a reaction in a bound channel"
-         (react [ "channel_id", `String "223456789012345678" ]))
+         (react [ "channel_id", `String "223456789012345678" ]);
+       check (list string) "each reaction keeps its own channel"
+         [ "223456789012345678"; "323456789012345678" ]
+         (queued_channels ());
+       (* The binding is read again when an approved reaction runs. *)
+       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
+        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+        | Error detail -> fail detail);
+       let approved =
+         match
+           Masc.Keeper_surface_reaction.of_gate_input
+             (`Assoc
+                [ "connector", `String "discord"
+                ; "channel_id", `String "123456789012345678"
+                ; "message_id", `String "400000000000000001"
+                ; "emoji", `String "👀"
+                ])
+         with
+         | Ok reaction -> reaction
+         | Error detail -> fail detail
+       in
+       Fs_compat.save_file bindings {|{"223456789012345678":"alice"}|};
+       refused "a channel unbound since approval" ~reason:"is not bound to keeper"
+         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
+            ~config ~meta approved))
 
 let test_discord_files_args_decode () =
   let id c = "att_" ^ String.make 64 c in

@@ -323,6 +323,66 @@ let test_typesafeai_payment_refusal_reaches_the_operator () =
     reasons
 ;;
 
+(* #51730: the console answers 503 without a reason, so the bundle section
+   carries the failure kind for the operator to see on /health. *)
+let test_dashboard_bundle_failure_reaches_the_operator () =
+  let section =
+    `Assoc
+      [ "status", `String "unavailable"
+      ; "operator_action_required", `Bool true
+      ; "reason_kind", `String "not_manifested"
+      ; ( "operator_action_reasons"
+        , `List
+            [ `String "the dashboard bundle of this server holds no index.html" ] )
+      ]
+  in
+  let status, action, reasons =
+    summary ~sections:[ "dashboard_bundle", section ] ()
+  in
+  check string "a broken bundle is the overall status" "unavailable" status;
+  check bool "the operator is asked to act" true action;
+  check (list string) "the rollup names the section and why"
+    [ "dashboard_bundle:the dashboard bundle of this server holds no index.html" ]
+    reasons
+
+(* #51730: the broken-bundle path itself. The section for one bundle read
+   carries the failure kind; the rollup test above only travels a
+   hand-written section. *)
+let test_dashboard_bundle_section_maps_every_error_kind () =
+  let module Section = Server_dashboard_bundle_health in
+  let open Yojson.Safe.Util in
+  let loaded : (Masc.Web_dashboard.loaded_asset, Masc.Web_dashboard.asset_load_error) result =
+    Ok { body = "x"; version = Masc.Web_dashboard.Manifest_sha256 "00" }
+  in
+  let ok = Section.to_yojson loaded in
+  check string "a readable bundle is ok" "ok" (ok |> member "status" |> to_string);
+  check bool "and needs no action" false
+    (ok |> member "operator_action_required" |> to_bool);
+  check (list string) "and its reasons are empty" []
+    (ok |> member "status_reasons" |> to_list |> filter_string);
+  let kinds : (Masc.Web_dashboard.asset_load_error * string) list =
+    [ Masc.Web_dashboard.Asset_not_manifested, "not_manifested"
+    ; Masc.Web_dashboard.Asset_build_unavailable, "build_unavailable"
+    ; ( Masc.Web_dashboard.Asset_binding_invalid
+          Masc.Build_identity.Dashboard_snapshot_unreadable
+      , "binding_invalid" )
+    ; Masc.Web_dashboard.Asset_installed_invalid Masc.Installed_dashboard.Invalid_receipt, "installed_invalid"
+    ; Masc.Web_dashboard.Asset_exact_read_failed "detail", "exact_read_failed"
+    ]
+  in
+  List.iter
+    (fun (error, kind) ->
+      let section = Section.to_yojson (Error error) in
+      check string ("a broken bundle (" ^ kind ^ ") is unavailable") "unavailable"
+        (section |> member "status" |> to_string);
+      check bool "and needs an operator" true
+        (section |> member "operator_action_required" |> to_bool);
+      check string "and names its kind" kind
+        (section |> member "reason_kind" |> to_string);
+      check bool "and carries a reason line" true
+        (section |> member "operator_action_reasons" |> to_list |> List.length > 0))
+    kinds
+
 let test_queue_action_preserves_ambiguous_ownership () =
   let module A = Masc.Operator_action_reason in
   let owner name count = `Assoc ["keeper_name",`String name; "pending_count",`Int count] in
@@ -374,6 +434,10 @@ let () =
             test_error_grade_raises_a_reason
         ; test_case "declared action reasons are the ones carried" `Quick
             test_declared_action_reasons_are_the_ones_carried
+        ; test_case "a broken dashboard bundle reaches the operator" `Quick
+            test_dashboard_bundle_failure_reaches_the_operator
+        ; test_case "the bundle section maps every error kind" `Quick
+            test_dashboard_bundle_section_maps_every_error_kind
         ; test_case "a section declaring no action reasons falls back" `Quick
             test_a_section_declaring_no_action_reasons_falls_back
         ; test_case "status_reasons win over the fallback" `Quick

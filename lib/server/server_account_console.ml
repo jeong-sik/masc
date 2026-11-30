@@ -12,7 +12,7 @@ let base_sheet_path = page_path ^ "/base.css"
 
 (* Unified dashboard SPA root inside the dashboard bundle, plus legacy account
    console assets kept readable for already-loaded tabs. *)
-let dashboard_bundle_page = "index.html"
+let dashboard_bundle_page = Server_dashboard_bundle_health.page
 let dashboard_bundle_assets = "assets/"
 let legacy_bundle_assets = "accounts/assets/"
 
@@ -32,22 +32,7 @@ let no_store = "cache-control", "no-store"
    ([Auth_preview]). *)
 let referrer_policy = "referrer-policy", "same-origin"
 
-let unreadable_reason : Web_dashboard.asset_load_error -> string = function
-  | Web_dashboard.Asset_not_manifested ->
-    Printf.sprintf "the dashboard bundle of this server holds no %s" dashboard_bundle_page
-  | Web_dashboard.Asset_build_unavailable -> "this launch has no dashboard bundle"
-  | Web_dashboard.Asset_binding_invalid (_ : Build_identity.dashboard_asset_invalid_reason) ->
-    "the dashboard bundle bound to this launch is not valid"
-  | Web_dashboard.Asset_installed_invalid (_ : Installed_dashboard.error) ->
-    "the installed dashboard bundle is not valid"
-  | Web_dashboard.Asset_exact_read_failed detail -> detail
-;;
-
-let unreadable () =
-  match Web_dashboard.load_dashboard_asset dashboard_bundle_page with
-  | Ok (_ : Web_dashboard.loaded_asset) -> None
-  | Error error -> Some (unreadable_reason error)
-;;
+let unreadable () = Server_dashboard_bundle_health.unreadable ()
 
 (* The page that stands in for the dashboard when the bundle cannot give it.
    It names no file and no reason: anyone who reaches the listener reads it.

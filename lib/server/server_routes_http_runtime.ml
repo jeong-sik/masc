@@ -743,6 +743,12 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
         Server_skill_catalog_health.placeholder ~component_timed_out:false
           ~status:"snapshot_not_ready" ())
   in
+  let dashboard_bundle_json =
+    compute_section ~name:"dashboard_bundle" ?section_timings_ref (fun () ->
+      Server_dashboard_bundle_health.to_yojson
+        (Web_dashboard.load_dashboard_asset
+           Server_dashboard_bundle_health.page))
+  in
   let runtime_startup_degradation_json =
     Runtime.startup_degradation_to_yojson
          ~exact_slots:(Runtime.exact_slot_degradation ())
@@ -821,6 +827,7 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
     ( "keeper_observability_artifacts"
     , Keeper_observability_artifact_registry.to_yojson () );
     ("skill_catalog", skill_catalog_json);
+    ("dashboard_bundle", dashboard_bundle_json);
     (* Paused-keeper visibility: a keeper with [meta.paused = true] does not
        run turns and may no longer have a live registry entry. Operators still
        need a durable count and the typed pause cause. *)

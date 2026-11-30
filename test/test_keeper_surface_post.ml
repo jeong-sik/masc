@@ -520,7 +520,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let first_chunk_only =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~mention_user_ids:_ ~attachments:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ->
              Error
                (Channel_gate_discord_state.Send_failed
                   (Channel_gate_discord_state.Partially_posted
@@ -1099,6 +1099,21 @@ let test_spoken_clip_is_a_voice_message_file () =
 (* The approved input is what the replay sends after approval: the files a
    post names survive it in order, a voice message stays a voice message, and
    a text-only post's input has no file keys at all. *)
+let test_approved_discord_input_carries_reply () =
+  let input =
+    Masc.Keeper_connector_post_replay.connector_post_gate_input
+      ~connector:"discord" ~channel_id:"123" ~content:"네"
+      ~mention_user_ids:[] ~reply_to_message_id:"400000000000000001" ()
+  in
+  match Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input input with
+  | Ok
+      (Masc.Keeper_connector_post_replay.Replay_discord_post { reply_to_message_id; _ })
+    ->
+    check (option string) "the approved reply target is replayed"
+      (Some "400000000000000001") reply_to_message_id
+  | Ok _ -> fail "a Discord post decoded as another connector"
+  | Error detail -> fail detail
+
 let test_approved_discord_input_carries_files () =
   let id c = "att_" ^ String.make 64 c in
   let input files =
@@ -1314,6 +1329,8 @@ let () =
             test_reply_to_message_id_args_decode;
           test_case "attachment_ids and as_voice_message decode closes its domain" `Quick
             test_discord_files_args_decode;
+          test_case "approved Discord input carries a reply target" `Quick
+            test_approved_discord_input_carries_reply;
           test_case "approved Discord input carries files and voice" `Quick
             test_approved_discord_input_carries_files;
           test_case "attachments are held before approval" `Quick

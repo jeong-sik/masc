@@ -37,7 +37,9 @@ let run_error_of (event : Ag_ui.event) : Keeper_chat_wire.Keeper_chat_wire_t.run
   match (event :> Keeper_chat_wire.Keeper_chat_wire_t.frame) with
   | Run_error error -> Some error
   | Run_started _ | Run_finished _ | Text_message_start _ | Text_message_content _
-  | Text_message_end _ | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
+  | Text_message_end _ | Reasoning_start _ | Reasoning_message_start _
+  | Reasoning_message_content _ | Reasoning_message_end _ | Reasoning_end _
+  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
 
 let is_run_error event = Option.is_some (run_error_of event)
 
@@ -297,6 +299,38 @@ let test_settle_synthesizes_for_attached_client_with_no_events () =
       (Printf.sprintf "expected one synthesized event, got %d"
          (List.length events))
 
+(* Settle sends the frames replay gives the journaled error's seq. A journal
+   that records the error but cannot be read back gives none; the attached
+   client then gets the RUN_ERROR the record builds, with no position, as a
+   reconnecting client does. *)
+let test_settle_sends_the_record_terminal_when_the_journal_reads_no_frame () =
+  with_workspace @@ fun base_path ->
+  let operation_id = "op-wire-unreadable-journal" in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
+  Journal.append journal ~seq:0 ~ts:1.
+    (Events.Run_started { run_id = "keeper-operation-run-" ^ operation_id;
+      thread_id = "keeper:" ^ keeper_name });
+  Out_channel.with_open_gen [ Open_append; Open_wronly ] 0o600
+    (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id)
+    (fun oc -> output_string oc "not a journal line\n");
+  Journal.append journal ~seq:2 ~ts:2. (Events.Event_error { message = Events.public_error_message });
+  let received = ref [] in
+  let unregister =
+    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id
+      (fun ~position event -> received := (position, event) :: !received)
+  in
+  Fun.protect ~finally:unregister @@ fun () ->
+  check (list string) "the journal does not replay"
+    [] (frame_positions (Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
+      ~operation_id ~resume:Server_keeper_chat_replay.Whole_turn));
+  Stream.For_testing.synthesize_wire_terminal_on_settle ~base_path ~keeper_name ~operation_id
+    ~execution:(failed_execution "journal torn after the error");
+  match !received with
+  | [ (position, event) ] ->
+    check bool "the record's terminal has no position" true (Option.is_none position);
+    check bool "the attached client hears RUN_ERROR" true (is_run_error event)
+  | frames -> failf "expected the record's RUN_ERROR alone, got %d frames" (List.length frames)
+
 let test_settle_is_silent_without_audience () =
   with_workspace @@ fun base_path ->
   let operation_id = "op-wire-no-audience" in
@@ -454,9 +488,10 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
   let entries = read_journal ~base_path ~keeper_name ~operation_id:operation_id_string in
   check int "cancelled run has one durable error" 1 (List.length (error_entries entries));
   let frames = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
-    ~operation_id:operation_id_string ~resume:(Server_keeper_chat_replay.From_seq 1) in
+    ~operation_id:operation_id_string ~resume:(Server_keeper_chat_replay.From_seq 0) in
+  (* Seq 1, the route's per-turn message start, has no frame. *)
   check (list string) "the replay starts at the held seq, that event included"
-    [ "1:0"; "2:0" ] (frame_positions frames);
+    [ "0:0"; "2:0" ] (frame_positions frames);
   match frames with
   | [ _; (_, event) ] ->
     (match run_error_of event with
@@ -1168,7 +1203,9 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   Events.publish events
     (Events.Text_message_start { message_id = "msg-orig"; role = Events.Assistant });
   Events.publish events
-    (Events.Agent_core_thinking_delta { index = 0; delta = "checking " ^ secret; response = None });
+    (Events.Agent_core_thinking_delta
+       { index = 0; delta = "checking " ^ secret
+       ; response = Some { response_generation = 0; response_scope = 1 } });
   Events.publish events
     (Events.Tool_call_start
        { occurrence = { stream_scope = 1; provider_message_id = None; block_index = 0 }
@@ -1182,31 +1219,39 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     (Events.Status_block { kind = Keeper_chat_blocks.Continuation_checkpoint });
   Events.publish events Events.Text_message_end;
   Events.publish events (Events.Run_finished { run_id = "run-orig" });
-  (* RUN_FINISHED stays deferred until external delivery succeeds. *)
-  check int "RUN_FINISHED is held before external delivery settles" 6
+  (* RUN_FINISHED stays deferred until external delivery succeeds, and so do
+     the frames that close the items still open at the turn's end. *)
+  check int "RUN_FINISHED is held before external delivery settles" 8
     (List.length (observer_op_events ~keeper_name !sse_received));
   bus.emit_pending_terminal_success ();
   let frames = observer_op_events ~keeper_name !sse_received in
   let open Yojson.Safe.Util in
-  let seqs = List.map (fun j -> j |> member "seq" |> to_int) frames in
+  let positions =
+    List.map (fun j ->
+      Printf.sprintf "%d:%d" (j |> member "seq" |> to_int) (j |> member "frame_index" |> to_int))
+      frames
+  in
   let types =
     List.map (fun j -> j |> member "ag_ui_event" |> member "type" |> to_string) frames
   in
-  check (list int) "projected seqs skip connector-only block"
-    [ 0; 1; 2; 3; 4; 6; 7 ] seqs;
+  check (list string)
+    "positions: the per-turn message start (1) and the connector-only block (5) have no frame"
+    [ "0:0"; "2:0"; "2:1"; "2:2"; "3:0"; "4:0"; "4:1"; "6:0"; "7:0"; "7:1"; "7:2"; "7:3" ]
+    positions;
   check (list string) "AG-UI event sequence"
-    [ "RUN_STARTED"; "TEXT_MESSAGE_START"; "CUSTOM"; "TOOL_CALL_START"
-    ; "TEXT_MESSAGE_CONTENT"; "TEXT_MESSAGE_END"; "RUN_FINISHED" ]
+    [ "RUN_STARTED"; "REASONING_START"; "REASONING_MESSAGE_START"; "REASONING_MESSAGE_CONTENT"
+    ; "TOOL_CALL_START"; "TEXT_MESSAGE_START"; "TEXT_MESSAGE_CONTENT"; "TEXT_MESSAGE_END"
+    ; "REASONING_MESSAGE_END"; "REASONING_END"; "TOOL_CALL_END"; "RUN_FINISHED" ]
     types;
   List.iter (fun frame ->
     let raw = Yojson.Safe.to_string frame in
     check bool "observer frame never leaks secret" false
       (Astring.String.is_infix ~affix:secret raw))
     frames;
-  let text_frame = List.nth frames 4 in
+  let text_frame = List.nth frames 6 in
   check string "text delta is redacted" "answer [REDACTED]"
     (text_frame |> member "ag_ui_event" |> member "delta" |> to_string);
-  check int "live sink receives the same 7 projected frames" 7 (List.length !sink_received);
+  check int "live sink receives the same 12 projected frames" 12 (List.length !sink_received);
   check bool "wire stream reaches Wire_terminal_sent" true
     (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:op_str
      = Some Stream.Wire_terminal_sent);
@@ -1225,10 +1270,12 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     Events.publish bus.events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
     Events.publish bus.events (Events.Text_delta { text = "hi"; response = Events.Unobserved_scope None });
     Events.publish bus.events (Events.Run_finished { run_id = "r" });
-    check int (label ^ " holds RUN_FINISHED until delivery settles") 2
+    (* RUN_STARTED, then the text's message start and content. The message's
+       end comes with RUN_FINISHED, which waits for delivery. *)
+    check int (label ^ " holds RUN_FINISHED until delivery settles") 3
       (List.length !sse_received - before);
     bus.emit_pending_terminal_success ();
-    check int (label ^ " emits 3 observer frames after delivery succeeds") 3
+    check int (label ^ " emits 5 observer frames after delivery succeeds") 5
       (List.length !sse_received - before);
     check bool (label ^ " marks Wire_terminal_sent") true
       (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:id_str
@@ -1278,8 +1325,9 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
   let frames_for op_id =
     List.filter (fun j -> String.equal (j |> member "operation_id" |> to_string) op_id) frames
   in
-  check int "member A gets 3 frames" 3 (List.length (frames_for op_a_str));
-  check int "member B gets 3 frames" 3 (List.length (frames_for op_b_str));
+  (* RUN_STARTED, the batch notice, the text's message start and content. *)
+  check int "member A gets 4 frames" 4 (List.length (frames_for op_a_str));
+  check int "member B gets 4 frames" 4 (List.length (frames_for op_b_str));
   let b_start = List.hd (frames_for op_b_str) in
   check string "member B gets its own runId" ("keeper-operation-run-" ^ op_b_str)
     (b_start |> member "ag_ui_event" |> member "runId" |> to_string);
@@ -1296,10 +1344,26 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
     let op_frames =
       List.filter (fun j -> String.equal (j |> member "operation_id" |> to_string) op_id) after_settle
     in
-    check int (op_id ^ " gets synthesized terminal") 4 (List.length op_frames);
-    let terminal = List.nth op_frames 3 in
-    check string (op_id ^ " terminal is RUN_ERROR") "RUN_ERROR"
-      (terminal |> member "ag_ui_event" |> member "type" |> to_string);
+    (* The settled Event_error closes the open message, then ends the run,
+       at the positions replay gives them. *)
+    check int (op_id ^ " gets synthesized terminal") 6 (List.length op_frames);
+    check (list string) (op_id ^ " the message closes before RUN_ERROR")
+      [ "TEXT_MESSAGE_END"; "RUN_ERROR" ]
+      (List.filteri (fun i _ -> i >= 4) op_frames
+       |> List.map (fun frame -> frame |> member "ag_ui_event" |> member "type" |> to_string));
+    let live_positions =
+      List.filteri (fun i _ -> i >= 4) op_frames
+      |> List.map (fun frame ->
+        Printf.sprintf "%d:%d" (frame |> member "seq" |> to_int)
+          (frame |> member "frame_index" |> to_int))
+    in
+    let replayed =
+      Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id:op_id
+        ~resume:Server_keeper_chat_replay.Whole_turn
+    in
+    check (list string) (op_id ^ " live positions are the replay's")
+      (frame_positions replayed |> List.filteri (fun i _ -> i >= List.length replayed - 2))
+      live_positions;
     check int (op_id ^ " journal records one durable error") 1
       (List.length (error_entries (read_journal ~base_path ~keeper_name ~operation_id:op_id))))
     [ op_a_str; op_b_str ]
@@ -1415,9 +1479,13 @@ let test_connector_delivery_failure_emits_run_error_after_run_finished () =
   let types =
     List.map (fun j -> j |> member "ag_ui_event" |> member "type" |> to_string) frames
   in
+  (* The held turn end carries the message's TEXT_MESSAGE_END with its
+     RUN_FINISHED, so a failed delivery drops both and the live stream ends
+     with the message open. Stage 2-b④ sends the turn end unheld and builds
+     the run's end from the operation record (RFC-agui-1-0-conformance D2). *)
   check (list string) "delivery failure emits RUN_ERROR without premature RUN_FINISHED"
-    [ "RUN_STARTED"; "TEXT_MESSAGE_CONTENT"; "RUN_ERROR" ] types;
-  check int "live sink receives the same 3 frames ending in RUN_ERROR" 3
+    [ "RUN_STARTED"; "TEXT_MESSAGE_START"; "TEXT_MESSAGE_CONTENT"; "RUN_ERROR" ] types;
+  check int "live sink receives the same 4 frames ending in RUN_ERROR" 4
     (List.length !sink_received);
   check int "durable journal records terminal error after Run_finished" 1
     (List.length (error_entries (read_journal ~base_path ~keeper_name ~operation_id:op_str)))
@@ -1468,6 +1536,8 @@ let () =
             test_settle_synthesizes_run_error_for_open_stream
         ; test_case "settle silent when terminal already sent" `Quick
             test_settle_is_silent_when_terminal_already_sent
+        ; test_case "settle sends the record terminal when the journal reads no frame" `Quick
+            test_settle_sends_the_record_terminal_when_the_journal_reads_no_frame
         ; test_case "settle synthesizes for attached client with no events" `Quick
             test_settle_synthesizes_for_attached_client_with_no_events
         ; test_case "settle persists without audience" `Quick

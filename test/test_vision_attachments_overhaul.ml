@@ -7,7 +7,9 @@ let attachment_payload description (event : Ag_ui.event) =
   match (event :> Keeper_chat_wire.Keeper_chat_wire_t.frame) with
   | Custom { name = Keeper_attachment; value; _ } -> value
   | Custom _ | Run_started _ | Run_finished _ | Run_error _ | Text_message_start _
-  | Text_message_content _ | Text_message_end _ | Tool_call_start _ | Tool_call_args _
+  | Text_message_content _ | Text_message_end _ | Reasoning_start _
+  | Reasoning_message_start _ | Reasoning_message_content _ | Reasoning_message_end _
+  | Reasoning_end _ | Tool_call_start _ | Tool_call_args _
   | Tool_call_end _ -> fail description
 
 let sample_png =

@@ -12,7 +12,9 @@ let run_error_of (event : Ag_ui.event) : Keeper_chat_wire.Keeper_chat_wire_t.run
   match (event :> Keeper_chat_wire.Keeper_chat_wire_t.frame) with
   | Run_error error -> Some error
   | Run_started _ | Run_finished _ | Text_message_start _ | Text_message_content _
-  | Text_message_end _ | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
+  | Text_message_end _ | Reasoning_start _ | Reasoning_message_start _
+  | Reasoning_message_content _ | Reasoning_message_end _ | Reasoning_end _
+  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
 
 let private_secret = "orchid river seventy nine"
 let private_path = "/private/example/.masc/keepers/alpha/events"
@@ -109,7 +111,9 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
      check string "internal bus still carries its original diagnostic" private_detail message
    | _ -> fail "internal event order or diagnostic changed");
   let frames = Replay.replay ~redact_text ~resume:Replay.Whole_turn persisted in
-  check int "safe journal remains replayable" 3 (List.length frames);
+  (* RUN_STARTED, the message's start and content, the end the error closes
+     it with, RUN_ERROR. *)
+  check int "safe journal remains replayable" 5 (List.length frames);
   List.iter (fun (position,event) -> assert_private_absent (Ag_ui.chat_event_to_sse ~position event)) frames
 ;;
 

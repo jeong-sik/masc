@@ -42,7 +42,8 @@ let journaled : L.journaled_event list =
 
 let frame (position, event) = Ag_ui.chat_event_to_sse ~position event
 
-(* Every fixture event has at most one frame, at index 0. *)
+(* The first frame of the event at [seq]. The fixture's first text delta
+   (seq 2) opens the message, so it has two frames, 2:0 and 2:1. *)
 let at seq = Chat_frame_position.first ~seq
 
 (* What the live adapter wrote: fold every event from [initial] with its own
@@ -109,10 +110,10 @@ let test_resume_from_a_held_position_has_no_gap_or_overlap () =
 
 let test_whole_turn_replays_everything () =
   let replayed = replay Replay.Whole_turn in
-  Alcotest.(check (list int))
-    "every projected seq; 3 is absent because a status block never hits the wire"
-    [ 0; 1; 2; 4; 5; 6; 7; 8 ]
-    (seqs replayed);
+  Alcotest.(check (list string))
+    "every frame's position: the per-turn message start (1) and the status block (3) have no frame, the first text (2) opens the message"
+    [ "0:0"; "2:0"; "2:1"; "4:0"; "5:0"; "6:0"; "7:0"; "8:0" ]
+    (List.map (fun (position, _) -> Chat_frame_position.to_sse_id position) replayed);
   Alcotest.(check (list string))
     "whole-turn frames equal the live frames"
     (live_frames () |> List.map snd)
@@ -187,10 +188,10 @@ let test_a_tool_event_with_no_open_turn_drops_only_its_frame () =
   let replayed =
     Replay.replay ~redact_text:Fun.id ~resume:Replay.Whole_turn orphan_journaled
   in
-  Alcotest.(check (list int))
-    "every projected seq except the unprojectable tool frame"
-    [ 0; 1; 2; 3; 4; 6; 7; 8; 9 ]
-    (seqs replayed);
+  Alcotest.(check (list string))
+    "every frame but those after the closed turn: the tool call (5) and the text (7, 8) have no turn to name them"
+    [ "0:0"; "2:0"; "2:1"; "3:0"; "4:0"; "9:0" ]
+    (List.map (fun (position, _) -> Chat_frame_position.to_sse_id position) replayed);
   Alcotest.(check bool)
     "the terminal frame survived"
     true
@@ -395,6 +396,8 @@ let live_kind (event : Ag_ui.event) =
   | Text_message_content _ -> Some Live_delta
   | Run_finished _ -> Some Live_finished
   | Run_started _ | Run_error _ | Text_message_start _ | Text_message_end _
+  | Reasoning_start _ | Reasoning_message_start _ | Reasoning_message_content _
+  | Reasoning_message_end _ | Reasoning_end _
   | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
 
 let live_event_of_kind kind =
@@ -753,7 +756,7 @@ let () =
             test_frame_id_is_the_position
         ; Alcotest.test_case "projection state before the cut is kept" `Quick
             test_projection_state_before_the_cut_is_kept
-        ; Alcotest.test_case "a tool event with no open turn drops only its frame" `Quick
+        ; Alcotest.test_case "tool and text events with no open turn drop only their frames" `Quick
             test_a_tool_event_with_no_open_turn_drops_only_its_frame
         ] )
     ; ( "request"

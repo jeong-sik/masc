@@ -21,6 +21,7 @@ let test_operation_event_has_singular_identity () =
     Ag_ui.text_message_content
       ~timestamp:13.0
       ~thread_id:"keeper:fixture-keeper"
+      ~message_id:"keeper-message-run-1-1-server"
       ~delta:"live" ()
   in
   let fields =
@@ -59,48 +60,174 @@ let test_projection_positions_frames_by_seq () =
     (positions (project ~seq:6 state (E.Link_block
        { url = "https://example.invalid"; title = "t"; description = None; image = None })))
 
-let test_projection_preserves_stream_identity () =
-  let state, started =
+let frame_json (_, event) = Ag_ui.event_to_json event
+let str key json = Yojson.Safe.Util.(member key json |> to_string_option)
+let masc_str key json = Yojson.Safe.Util.(json |> member "metadata" |> member "masc" |> member key |> to_string_option)
+
+(* What a projected event shows on the wire: each frame's position, type
+   and messageId. *)
+let frame_summary (_, frames) =
+  List.map
+    (fun ((position, _) as frame) ->
+      let json = frame_json frame in
+      Printf.sprintf "%s %s %s" (Chat_frame_position.to_sse_id position)
+        (Option.value ~default:"?" (str "type" json))
+        (Option.value ~default:"-" (str "messageId" json)))
+    frames
+
+(* One provider response is one message, opened by its first text and
+   closed by the next response's text, the journal's Text_message_end or the
+   turn's end (RFC-agui-1-0-conformance D2). *)
+let test_projection_opens_a_message_per_response () =
+  let state, _ =
     project ~seq:0 P.initial
       (E.Run_started
          { run_id = "run-1"; thread_id = "keeper-consumer:fixture-keeper" })
   in
-  ignore (projected_exn (state, started));
   let state, message_started =
     project ~seq:1 state
       (E.Text_message_start
          { message_id = "message-1"; role = E.Assistant })
   in
-  ignore (projected_exn (state, message_started));
-  let _, projected = project ~seq:1 state (E.Text_delta {text="hello"; response=Unobserved_scope (None)}) in
-  let json = Ag_ui.event_to_json (projected_exn (state, projected)) in
-  Alcotest.(check (option string)) "run identity in metadata.masc"
-    (Some "run-1")
-    Yojson.Safe.Util.(json |> member "metadata" |> member "masc" |> member "runId" |> to_string_option);
-  Alcotest.(check (option string)) "no runId at the top"
-    None
-    (Yojson.Safe.Util.member "runId" json |> Yojson.Safe.Util.to_string_option);
-  Alcotest.(check (option string)) "message identity"
-    (Some "message-1")
-    (Yojson.Safe.Util.member "messageId" json |> Yojson.Safe.Util.to_string_option);
-  Alcotest.(check (option string)) "text delta"
-    (Some "hello")
-    (Yojson.Safe.Util.member "delta" json |> Yojson.Safe.Util.to_string_option)
+  Alcotest.(check (list string)) "the route's per-turn message has no frame" []
+    (frame_summary (state, message_started));
+  let server = "keeper-message-run-1-0-server" in
+  let state, first = project ~seq:2 state (E.Text_delta {text="hello"; response=Unobserved_scope (None)}) in
+  Alcotest.(check (list string)) "the first text opens the message"
+    [ "2:0 TEXT_MESSAGE_START " ^ server; "2:1 TEXT_MESSAGE_CONTENT " ^ server ]
+    (frame_summary (state, first));
+  let content = frame_json (List.nth first 1) in
+  Alcotest.(check (option string)) "run identity in metadata.masc" (Some "run-1")
+    (masc_str "runId" content);
+  Alcotest.(check (option string)) "no runId at the top" None (str "runId" content);
+  Alcotest.(check (option string)) "text delta" (Some "hello") (str "delta" content);
+  let state, more = project ~seq:3 state (E.Text_delta {text=" again"; response=Unobserved_scope (None)}) in
+  Alcotest.(check (list string)) "more text of the open message"
+    [ "3:0 TEXT_MESSAGE_CONTENT " ^ server ] (frame_summary (state, more));
+  let observed : Ag_ui.text_response =
+    Observed_response { response_generation = 0; response_scope = 4 } in
+  let scoped = "keeper-message-run-1-0-4" in
+  let state, next = project ~seq:4 state (E.Text_delta {text="hi"; response=observed}) in
+  Alcotest.(check (list string)) "another response closes the open message first"
+    [ "4:0 TEXT_MESSAGE_END " ^ server; "4:1 TEXT_MESSAGE_START " ^ scoped
+    ; "4:2 TEXT_MESSAGE_CONTENT " ^ scoped ]
+    (frame_summary (state, next));
+  let _, unobserved = project ~seq:5 state (E.Text_delta {text="!"; response=Unobserved_scope (Some 4)}) in
+  Alcotest.(check (list string)) "a journal line with the scope alone names the same response"
+    [ "5:0 TEXT_MESSAGE_CONTENT " ^ scoped ] (frame_summary (state, unobserved));
+  let _, ended = project ~seq:5 state E.Text_message_end in
+  Alcotest.(check (list string)) "the journal's message end closes the open message"
+    [ "5:0 TEXT_MESSAGE_END " ^ scoped ] (frame_summary (state, ended));
+  let _, finished = project ~seq:6 state (E.Run_finished { run_id = "run-1" }) in
+  Alcotest.(check (list string)) "the turn's end closes the open message"
+    [ "6:0 TEXT_MESSAGE_END " ^ scoped; "6:1 RUN_FINISHED -" ] (frame_summary (state, finished));
+  let closed, _ = project ~seq:6 state (E.Event_error { message = "failed" }) in
+  Alcotest.(check (list string)) "text after the turn closed has no frame" []
+    (frame_summary (project ~seq:7 closed (E.Text_delta {text="late"; response=observed})))
 
-let test_projection_covers_thinking_and_tool_args () =
+let thinking_response : Ag_ui.response_identity = { response_generation = 0; response_scope = 5 }
+
+let thinking ?(response = Some thinking_response) ?(index = 0) delta =
+  E.Agent_core_thinking_delta { response; index; delta }
+
+(* One provider thinking block is one reasoning: its first delta opens it,
+   its content block stop closes it. *)
+let test_projection_opens_a_reasoning_per_thinking_block () =
   let state, _ =
     project ~seq:0 P.initial
       (E.Run_started
          { run_id = "run-2"; thread_id = "keeper-consumer:fixture-keeper" })
   in
-  let _, thinking =
-    project ~seq:1 state
-      (E.Agent_core_thinking_delta {response=None; index = 0; delta = "inspect" })
+  let block = "keeper-reasoning-run-2-0-5-0" in
+  let state, first = project ~seq:1 state (thinking "inspect") in
+  Alcotest.(check (list string)) "the first delta opens the reasoning"
+    [ "1:0 REASONING_START " ^ block; "1:1 REASONING_MESSAGE_START " ^ block
+    ; "1:2 REASONING_MESSAGE_CONTENT " ^ block ]
+    (frame_summary (state, first));
+  let content = frame_json (List.nth first 2) in
+  Alcotest.(check (option string)) "reasoning delta" (Some "inspect") (str "delta" content);
+  Alcotest.(check yojson_testable) "the block in metadata.masc"
+    (`Assoc [ "content_generation", `Int 0; "stream_scope", `Int 5 ])
+    Yojson.Safe.Util.(content |> member "metadata" |> member "masc" |> member "reasoningResponse");
+  Alcotest.(check (option string)) "role on the message start" (Some "reasoning")
+    (str "role" (frame_json (List.nth first 1)));
+  let state, more = project ~seq:2 state (thinking " more") in
+  Alcotest.(check (list string)) "more of the same block"
+    [ "2:0 REASONING_MESSAGE_CONTENT " ^ block ] (frame_summary (state, more));
+  let _, other_block = project ~seq:3 state (thinking ~index:2 "next") in
+  let next = "keeper-reasoning-run-2-0-5-2" in
+  Alcotest.(check (list string)) "another block closes the open reasoning first"
+    [ "3:0 REASONING_MESSAGE_END " ^ block; "3:1 REASONING_END " ^ block
+    ; "3:2 REASONING_START " ^ next; "3:3 REASONING_MESSAGE_START " ^ next
+    ; "3:4 REASONING_MESSAGE_CONTENT " ^ next ]
+    (frame_summary (state, other_block));
+  let _, stopped = project ~seq:3 state (E.Agent_core_content_block_stop { index = 0 }) in
+  Alcotest.(check (list string)) "its content block stop closes the reasoning"
+    [ "3:0 REASONING_MESSAGE_END " ^ block; "3:1 REASONING_END " ^ block; "3:2 CUSTOM -" ]
+    (frame_summary (state, stopped));
+  let _, other_stop = project ~seq:3 state (E.Agent_core_content_block_stop { index = 1 }) in
+  Alcotest.(check (list string)) "another block's stop leaves it open" [ "3:0 CUSTOM -" ]
+    (frame_summary (state, other_stop));
+  Alcotest.(check (list string)) "a delta without a response has no frame" []
+    (frame_summary (project ~seq:3 state (thinking ~response:None "old line")))
+
+(* A turn's end and a provider retry close every open item, reasoning first,
+   then the message, then the tool calls in start order. *)
+let test_projection_closes_open_items () =
+  let state, _ =
+    project ~seq:0 P.initial
+      (E.Run_started { run_id = "run-6"; thread_id = "keeper-consumer:fixture-keeper" })
   in
-  let thinking = Ag_ui.event_to_json (projected_exn (state, thinking)) in
-  Alcotest.(check (option string)) "thinking custom event"
-    (Some "masc.KEEPER_THINKING_DELTA")
-    (Yojson.Safe.Util.member "name" thinking |> Yojson.Safe.Util.to_string_option);
+  let call block_index =
+    { E.stream_scope = 1; provider_message_id = None; block_index } in
+  let state, _ =
+    project ~seq:1 state
+      (E.Tool_call_start { occurrence = call 0; tool_call_id = None; tool_call_name = "Read" }) in
+  let state, _ =
+    project ~seq:2 state
+      (E.Tool_call_start { occurrence = call 1; tool_call_id = None; tool_call_name = "Grep" }) in
+  let state, _ =
+    project ~seq:3 state (E.Tool_call_end { occurrence = call 0; tool_call_id = None }) in
+  let state, _ = project ~seq:4 state (E.Text_delta {text="hi"; response=Unobserved_scope (None)}) in
+  let state, _ = project ~seq:5 state (thinking "why") in
+  let open_items =
+    [ "REASONING_MESSAGE_END keeper-reasoning-run-6-0-5-0"; "REASONING_END keeper-reasoning-run-6-0-5-0"
+    ; "TEXT_MESSAGE_END keeper-message-run-6-0-server"; "TOOL_CALL_END -" ] in
+  let without_positions summary =
+    List.map (fun line -> String.sub line (String.index line ' ' + 1)
+      (String.length line - String.index line ' ' - 1)) summary in
+  let retry =
+    E.Provider_retry_observed
+      { attempt =
+          { Runtime_native_tasks.routing_run_id = "routing-6"; runtime_id = "claude"
+          ; lane_attempt_index = 0 }
+      ; retry =
+          { Runtime_claude_api_retry.observation_id = "retry-6"; attempt = 1
+          ; max_retries = 3; retry_delay_ms = 500; error_status = Some 529 } } in
+  Alcotest.(check (list string)) "a provider retry closes them before its notice"
+    (open_items @ [ "CUSTOM -" ]) (without_positions (frame_summary (project ~seq:6 state retry)));
+  Alcotest.(check (list string)) "a failed turn closes them before RUN_ERROR"
+    (open_items @ [ "RUN_ERROR -" ])
+    (without_positions (frame_summary (project ~seq:6 state (E.Event_error { message = "failed" }))));
+  let finished, frames = project ~seq:6 state (E.Run_finished { run_id = "run-6" }) in
+  Alcotest.(check (list string)) "a finished turn closes them before RUN_FINISHED"
+    (open_items @ [ "RUN_FINISHED -" ]) (without_positions (frame_summary (finished, frames)));
+  Alcotest.(check (option string)) "the still-open call is the one ended"
+    (Some "keeper-tool-run-6-0-1-1") (str "toolCallId" (frame_json (List.nth frames 3)));
+  Alcotest.(check (list string))
+    "a turn whose end missed the journal has its items closed before the next RUN_STARTED"
+    (open_items @ [ "RUN_STARTED -" ])
+    (without_positions
+       (frame_summary
+          (project ~seq:6 state
+             (E.Run_started { run_id = "run-7"; thread_id = "keeper-consumer:fixture-keeper" }))))
+
+let test_projection_covers_tool_args () =
+  let state, _ =
+    project ~seq:0 P.initial
+      (E.Run_started
+         { run_id = "run-2"; thread_id = "keeper-consumer:fixture-keeper" })
+  in
   let _, tool_args =
     project ~seq:1 state
       (E.Tool_call_args
@@ -224,6 +351,7 @@ let test_operation_event_carries_position_when_given () =
     Ag_ui.text_message_content
       ~timestamp:13.0
       ~thread_id:"keeper:fixture-keeper"
+      ~message_id:"keeper-message-run-1-1-server"
       ~delta:"live" ()
   in
   let fields =
@@ -270,9 +398,20 @@ let test_projection_redacts_content_without_rewriting_protocol () =
     Alcotest.(check yojson_testable) "human progress remains redacted"
       (`String "[REDACTED]")
       (message |> Yojson.Safe.Util.member "progress" |> Yojson.Safe.Util.member "message");
-    let thinking = value (E.Agent_core_thinking_delta {response=None;index=3; delta="private-note"}) in
+    let reasoning =
+      let started, _ =
+        P.project ~seq:0 ~timestamp:12.0 ~redact_text P.initial
+          (E.Run_started { run_id = "run-s"; thread_id = "keeper:s" }) in
+      match
+        P.project ~seq:1 ~timestamp:12.0 ~redact_text started
+          (E.Agent_core_thinking_delta
+             { response = Some { response_generation = 0; response_scope = 1 }; index = 3
+             ; delta = "private-note" })
+      with
+      | _, [ _; _; (_, content) ] -> Ag_ui.event_to_json content
+      | _, frames -> Alcotest.failf "expected the reasoning's three frames, got %d" (List.length frames) in
     Alcotest.(check yojson_testable) "reasoning content remains redacted"
-      (`String "[REDACTED]") (Yojson.Safe.Util.member "delta" thinking);
+      (`String "[REDACTED]") (Yojson.Safe.Util.member "delta" reasoning);
     let diagnostic = value (E.Agent_core_stream_protocol_error
       {kind=E.Sse_error; quarantined_occurrence=Some tool.occurrence; index=None;
        tool_call_id=tool.tool_call_id; event_type=Some "private-note"; reason=None; raw_bytes=None}) in
@@ -296,14 +435,18 @@ let () =
             test_operation_event_carries_position_when_given
         ; Alcotest.test_case "projection positions frames by seq" `Quick
             test_projection_positions_frames_by_seq
-        ; Alcotest.test_case "projection preserves stream identity" `Quick
-            test_projection_preserves_stream_identity
+        ; Alcotest.test_case "projection opens a message per response" `Quick
+            test_projection_opens_a_message_per_response
+        ; Alcotest.test_case "projection opens a reasoning per thinking block" `Quick
+            test_projection_opens_a_reasoning_per_thinking_block
+        ; Alcotest.test_case "turn end and provider retry close open items" `Quick
+            test_projection_closes_open_items
         ; Alcotest.test_case "tool call id names the turn" `Quick
             test_tool_call_id_names_the_turn
         ; Alcotest.test_case "tool event outside an open turn gets no frame" `Quick
             test_tool_event_outside_a_turn_gets_no_frame
-        ; Alcotest.test_case "projection covers thinking and tool args" `Quick
-            test_projection_covers_thinking_and_tool_args
+        ; Alcotest.test_case "projection covers tool args" `Quick
+            test_projection_covers_tool_args
         ; Alcotest.test_case "protocol identity survives exact secret collisions" `Quick
             test_projection_redacts_content_without_rewriting_protocol
         ; Alcotest.test_case "tool result readiness preserves exact identity" `Quick

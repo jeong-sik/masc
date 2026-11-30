@@ -8,9 +8,7 @@ end)
 let start_operator_digest_refresh_loop ~state ~sw ~clock ~mono_clock =
   Server_observation_refresh.install_scoped ~state ~sw ~install:(fun ~scope ~sw ~is_current ->
     let owner = Owner.owner_for_scope ~state scope in
-    let target = Sse.Scoped_runtime_observers (Sse.observer_scope
-        ~runtime_authority:(Sse.runtime_authority_exn ~base_path:scope.config.base_path)
-        ~instance_id:(Server_observer_scope.instance_id scope)) in
+    let target = Sse.Instance_observers (Server_observer_scope.instance_id scope) in
     let query = Server_dashboard_http_core_operator_query.operator_digest_default_query () in
     let changes = Eio.Stream.create 1 in
     let changes_mu = Stdlib.Mutex.create () in

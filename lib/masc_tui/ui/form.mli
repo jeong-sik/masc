@@ -154,4 +154,14 @@ val draw :
     [surface_2] section provenance header band, exception-only or per-row
     provenance/reload badges, Tier-4 italic help/descriptions, validation
     errors, and inline diff preview onto [Cell_grid.t]. Returns visible field
-    count drawn. *)
+    count drawn.
+
+    Optional arguments and their defaults when omitted:
+    - [?pad_x] defaults to 2 (same as [Card.pad_inner] and the composer
+      content indent), so headerless and headed forms share side padding.
+    - [?label_width] defaults to a width-derived value (see [draw]).
+    - [?show_row_badges] defaults to true without [section_header] and
+      false with it.
+    - [?show_help_footer] defaults to true only when [section_header] is
+      present and the rectangle is at least 10 rows tall.
+    - [?focused] defaults to true and [?elevated] to false. *)

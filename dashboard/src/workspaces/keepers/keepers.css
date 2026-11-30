@@ -847,7 +847,7 @@
 
 .kp-msg[data-role="tool"] {
   background: var(--bg-1);
-  font-family: var(--font-mono);
+  font-family: var(--code-font-family, var(--font-mono));
   font-size: var(--fs-12);
 }
 

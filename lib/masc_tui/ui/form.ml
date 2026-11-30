@@ -953,7 +953,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
     let eff_pad_x =
       match pad_x with
       | Some p -> Int.max 0 p
-      | None -> (match section_header with Some _ -> 2 | None -> 0)
+      | None -> 2
     in
     let eff_row_badges =
       match show_row_badges with

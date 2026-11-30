@@ -30,11 +30,25 @@ const toasts = signal<Toast[]>([])
     headroom for one incidental toast on top. */
 const MAX_VISIBLE_TOASTS = 5
 
+/** Cancel a toast's pending dismiss timer and forget its bookkeeping.
+    A paused timer already cleared its handle; clearing again is a no-op. */
+function cancelToastTimer(id: number): void {
+  const t = toastTimers.get(id)
+  if (t === undefined) return
+  if (typeof window !== 'undefined') window.clearTimeout(t.timerId)
+  else clearTimeout(t.timerId)
+  toastTimers.delete(id)
+}
+
 function enqueueToast(toast: Toast) {
   const current = toasts.value
   const next = current.length >= MAX_VISIBLE_TOASTS
     ? [...current.slice(current.length - MAX_VISIBLE_TOASTS + 1), toast]
     : [...current, toast]
+  const retained = new Set(next.map(t => t.id))
+  for (const t of current) {
+    if (!retained.has(t.id)) cancelToastTimer(t.id)
+  }
   toasts.value = next
 }
 
@@ -136,12 +150,7 @@ export function showActionToast(message: string, action: ToastAction, type: Toas
 }
 
 function dismissToast(id: number) {
-  const t = toastTimers.get(id)
-  if (t !== undefined) {
-    if (typeof window !== 'undefined') window.clearTimeout(t.timerId)
-    else clearTimeout(t.timerId)
-    toastTimers.delete(id)
-  }
+  cancelToastTimer(id)
   toasts.value = toasts.value.filter(t => t.id !== id)
 }
 

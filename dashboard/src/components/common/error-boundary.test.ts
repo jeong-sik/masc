@@ -9,6 +9,10 @@ function Boom() {
   throw new Error('boom')
 }
 
+function BoomEmpty() {
+  throw new Error('   ')
+}
+
 async function flushUi(): Promise<void> {
   await Promise.resolve()
   await Promise.resolve()
@@ -40,6 +44,16 @@ describe('ErrorBoundary', () => {
     expect(button).not.toBeNull()
     expect(button?.className).toContain('border-[var(--color-border-default)]')
     expect(button?.className).not.toContain('card rounded-border')
+  })
+
+  it('renders fallback text when the error message is blank', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    render(html`<${ErrorBoundary} label="empty-message"><${BoomEmpty} /><//>`, container)
+    await flushUi()
+
+    const pre = container.querySelector('.error-card pre')
+    expect(pre?.textContent).toContain('알 수 없는 오류가 발생했습니다.')
   })
 
   it('renders children untouched when no error is thrown', async () => {

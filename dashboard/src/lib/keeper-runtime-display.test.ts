@@ -416,6 +416,7 @@ describe('keeperActivityDisplay', () => {
     )
     expect(result.source).toBe('none')
     expect(result.ageSeconds).toBeNull()
+    expect(result.label).toBe('활동 기록 없음')
   })
 })
 

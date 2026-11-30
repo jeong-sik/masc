@@ -84,6 +84,18 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
     expect(document.documentElement.dataset.reduceMotion).toBe('on')
     expect(activeContrast.value).toBe('high')
 
+    // Font family selectors
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-ui-font-option="serif"]')!)
+      fireEvent.click(container.querySelector('[data-code-font-option="sans"]')!)
+    })
+    expect(userPrefs.value.uiFont).toBe('serif')
+    expect(userPrefs.value.codeFont).toBe('sans')
+    expect(document.documentElement.dataset.uiFont).toBe('serif')
+    expect(document.documentElement.dataset.codeFont).toBe('sans')
+    expect(document.documentElement.style.getPropertyValue('--ui-font-family')).toContain('serif')
+    expect(document.documentElement.style.getPropertyValue('--code-font-family')).toBe('var(--font-sans)')
+
     // Reset button restores defaults
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="appearance-reset-btn"]')!)
@@ -92,6 +104,8 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
     expect(userPrefs.value.accent).toBe('brass')
     expect(userPrefs.value.uiScale).toBe(1)
     expect(userPrefs.value.density).toBe('normal')
+    expect(userPrefs.value.uiFont).toBe('system')
+    expect(userPrefs.value.codeFont).toBe('mono')
   })
 
   it('updates and resets microphone processing settings', async () => {

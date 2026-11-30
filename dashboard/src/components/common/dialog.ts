@@ -27,6 +27,30 @@ const PANEL_BASE =
   'data-[state=closed]:opacity-0 data-[state=closed]:scale-95 ' +
   'data-[state=open]:opacity-100 data-[state=open]:scale-100'
 
+// Body scroll lock is shared across all mounted dialogs. A per-instance
+// save/restore breaks with nested dialogs: unmounting the outer dialog
+// first would unlock the page while the inner dialog is still open (and
+// the inner restore would then leave the page locked forever). The depth
+// counter restores the pre-lock overflow exactly once the last dialog goes.
+let scrollLockDepth = 0
+let scrollLockPreviousOverflow: string | null = null
+
+function acquireScrollLock(): void {
+  if (scrollLockDepth === 0) {
+    scrollLockPreviousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  }
+  scrollLockDepth++
+}
+
+function releaseScrollLock(): void {
+  scrollLockDepth = Math.max(0, scrollLockDepth - 1)
+  if (scrollLockDepth === 0 && scrollLockPreviousOverflow !== null) {
+    document.body.style.overflow = scrollLockPreviousOverflow
+    scrollLockPreviousOverflow = null
+  }
+}
+
 export function DialogOverlay({
   labelledBy,
   describedBy,
@@ -59,8 +83,7 @@ export function DialogOverlay({
   // manages focus). Kept inline in the consumer so each dialog can opt
   // in/out of body-overflow behavior independently in the future.
   useEffect(() => {
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+    acquireScrollLock()
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (isDismissEscape(event)) {
@@ -73,7 +96,7 @@ export function DialogOverlay({
 
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = previousOverflow
+      releaseScrollLock()
     }
   }, [onClose])
 

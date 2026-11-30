@@ -33,7 +33,7 @@
   html {
     background: var(--bg-0);
     color: var(--fg-1);
-    font-family: var(--font-sans);
+    font-family: var(--ui-font-family, var(--font-sans));
     line-height: 1.5;
     word-break: keep-all;
     overflow-wrap: anywhere;
@@ -54,7 +54,7 @@
   }
 
   pre, code, kbd, samp, .mono {
-    font-family: var(--font-mono);
+    font-family: var(--code-font-family, var(--font-mono));
     font-variant-numeric: tabular-nums slashed-zero;
   }
 

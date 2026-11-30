@@ -38,6 +38,8 @@ export type DensityPref = 'compact' | 'normal' | 'comfortable'
 export type ChatLayoutPref = 'cozy' | 'compact'
 export type ChatMeasurePref = 'standard' | 'wide'
 export type ReduceMotionPref = 'system' | 'on' | 'off'
+export type UiFontPref = 'system' | 'mono' | 'serif'
+export type CodeFontPref = 'mono' | 'sans'
 
 export interface UserPrefs {
   // Appearance
@@ -51,6 +53,8 @@ export interface UserPrefs {
   readonly chatLayout: ChatLayoutPref
   readonly chatMeasure: ChatMeasurePref
   readonly reduceMotion: ReduceMotionPref
+  readonly uiFont: UiFontPref
+  readonly codeFont: CodeFontPref
 
   // Microphone
   readonly inputDeviceId: string
@@ -81,6 +85,8 @@ export const DENSITY_PREFS: readonly DensityPref[] = ['compact', 'normal', 'comf
 export const CHAT_LAYOUT_PREFS: readonly ChatLayoutPref[] = ['cozy', 'compact'] as const
 export const CHAT_MEASURE_PREFS: readonly ChatMeasurePref[] = ['standard', 'wide'] as const
 export const REDUCE_MOTION_PREFS: readonly ReduceMotionPref[] = ['system', 'on', 'off'] as const
+export const UI_FONT_PREFS: readonly UiFontPref[] = ['system', 'mono', 'serif'] as const
+export const CODE_FONT_PREFS: readonly CodeFontPref[] = ['mono', 'sans'] as const
 
 export const DENSITY_SCALE_MAP: Readonly<Record<DensityPref, number>> = {
   compact: 0.82,
@@ -91,6 +97,17 @@ export const DENSITY_SCALE_MAP: Readonly<Record<DensityPref, number>> = {
 export const CHAT_MEASURE_MAP: Readonly<Record<ChatMeasurePref, string>> = {
   standard: '78ch',
   wide: '110ch',
+}
+
+export const UI_FONT_MAP: Readonly<Record<UiFontPref, string>> = {
+  system: 'var(--font-sans)',
+  mono: 'var(--font-mono)',
+  serif: 'ui-serif, Georgia, "Malgun Gothic", serif',
+}
+
+export const CODE_FONT_MAP: Readonly<Record<CodeFontPref, string>> = {
+  mono: 'var(--font-mono)',
+  sans: 'var(--font-sans)',
 }
 
 export const USER_PREFS_LIMITS = {
@@ -110,6 +127,8 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
   chatLayout: 'cozy',
   chatMeasure: 'standard',
   reduceMotion: 'system',
+  uiFont: 'system',
+  codeFont: 'mono',
 
   inputDeviceId: '',
   noiseSuppression: true,
@@ -185,6 +204,8 @@ export function sanitizeUserPrefs(raw: unknown): UserPrefs {
     chatLayout: pickEnum(raw.chatLayout, CHAT_LAYOUT_PREFS, DEFAULT_USER_PREFS.chatLayout),
     chatMeasure: pickEnum(raw.chatMeasure, CHAT_MEASURE_PREFS, DEFAULT_USER_PREFS.chatMeasure),
     reduceMotion: pickEnum(raw.reduceMotion, REDUCE_MOTION_PREFS, DEFAULT_USER_PREFS.reduceMotion),
+    uiFont: pickEnum(raw.uiFont, UI_FONT_PREFS, DEFAULT_USER_PREFS.uiFont),
+    codeFont: pickEnum(raw.codeFont, CODE_FONT_PREFS, DEFAULT_USER_PREFS.codeFont),
 
     inputDeviceId: pickDeviceId(raw.inputDeviceId),
     noiseSuppression: pickBoolean(raw.noiseSuppression, DEFAULT_USER_PREFS.noiseSuppression),
@@ -291,12 +312,16 @@ export function applyUserPrefsToDocument(
     root.dataset.chatLayout = prefs.chatLayout
     root.dataset.chatMeasure = prefs.chatMeasure
     root.dataset.reduceMotion = prefs.reduceMotion
+    root.dataset.uiFont = prefs.uiFont
+    root.dataset.codeFont = prefs.codeFont
 
     root.style.setProperty('--ui-scale', String(prefs.uiScale))
     root.style.setProperty('--chat-font-size', `${prefs.chatFontSize}px`)
     root.style.setProperty('--code-font-size', `${prefs.codeFontSize}px`)
     root.style.setProperty('--density-scale', String(DENSITY_SCALE_MAP[prefs.density]))
     root.style.setProperty('--chat-measure', CHAT_MEASURE_MAP[prefs.chatMeasure])
+    root.style.setProperty('--ui-font-family', UI_FONT_MAP[prefs.uiFont])
+    root.style.setProperty('--code-font-family', CODE_FONT_MAP[prefs.codeFont])
   } finally {
     applyingFromUserPrefs = false
   }
@@ -321,6 +346,8 @@ export function resetAppearancePrefs(): UserPrefs {
     chatLayout: DEFAULT_USER_PREFS.chatLayout,
     chatMeasure: DEFAULT_USER_PREFS.chatMeasure,
     reduceMotion: DEFAULT_USER_PREFS.reduceMotion,
+    uiFont: DEFAULT_USER_PREFS.uiFont,
+    codeFont: DEFAULT_USER_PREFS.codeFont,
   })
 }
 

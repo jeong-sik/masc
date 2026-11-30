@@ -159,6 +159,30 @@ describe('DialogOverlay behavior', () => {
     expect(document.body.style.overflow).toBe('auto')
   })
 
+  it('keeps body locked while a nested dialog is still open', async () => {
+    document.body.style.overflow = 'auto'
+    const inner = document.createElement('div')
+    document.body.appendChild(inner)
+    render(
+      html`<${DialogOverlay} labelledBy="outer" onClose=${() => {}}><h2 id="outer">Outer</h2><//>`,
+      container,
+    )
+    render(
+      html`<${DialogOverlay} labelledBy="inner" onClose=${() => {}}><h2 id="inner">Inner</h2><//>`,
+      inner,
+    )
+    await flushUi()
+    expect(document.body.style.overflow).toBe('hidden')
+
+    // Outer closes first: page stays locked because the inner dialog lives.
+    render(null, container)
+    expect(document.body.style.overflow).toBe('hidden')
+
+    render(null, inner)
+    expect(document.body.style.overflow).toBe('auto')
+    inner.remove()
+  })
+
   it('initialFocusRef target is focused on mount', async () => {
     const focusRef = { current: null as HTMLElement | null }
     function Probe(): unknown {

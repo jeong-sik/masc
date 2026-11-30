@@ -6,6 +6,7 @@
  * - 5 OKLCH Accent swatches (`brass`, `steel`, `jade`, `rose`, `iris`)
  * - Static High-Contrast (`auto | normal | high`) & Reduce Motion (`system | on | off`)
  * - UI Scale (`85%..135%`), Chat Font (`12..20px`), Code Font (`10..18px`) sliders
+ * - UI Font Family (`system | mono | serif`), Code Font Family (`mono | sans`)
  * - Density (`compact | normal | comfortable`), Chat Layout (`cozy | compact`), Chat Measure (`standard | wide`)
  * - Keeps `shell-state` `activeTheme` & `activeContrast` synchronized with `userPrefs`.
  */
@@ -30,10 +31,12 @@ import {
   type AccentId,
   type ChatLayoutPref,
   type ChatMeasurePref,
+  type CodeFontPref,
   type ContrastPref,
   type DensityPref,
   type ReduceMotionPref,
   type ThemePreset,
+  type UiFontPref,
 } from '../../lib/user-prefs'
 
 interface ThemeSwatchMeta {
@@ -319,6 +322,45 @@ export function AppearancePanel(): VNode {
               }}
             />
           </label>
+        </div>
+      </div>
+
+      <!-- Font Family -->
+      <div class="up-grid-2">
+        <div class="up-section">
+          <div class="up-section-title"><span>UI 글꼴 (Font Family)</span></div>
+          <div class="ap-viewseg" role="group" aria-label="UI 글꼴 선택">
+            ${(['system', 'mono', 'serif'] as readonly UiFontPref[]).map((f) => html`
+              <button
+                key=${f}
+                type="button"
+                class=${`ap-viewbtn ${prefs.uiFont === f ? 'on' : ''}`}
+                data-ui-font-option=${f}
+                aria-pressed=${prefs.uiFont === f}
+                onClick=${() => updateUserPrefs({ uiFont: f })}
+              >
+                ${f === 'system' ? 'System' : f === 'mono' ? 'Mono' : 'Serif'}
+              </button>
+            `)}
+          </div>
+        </div>
+
+        <div class="up-section">
+          <div class="up-section-title"><span>코드 글꼴 (Code Font)</span></div>
+          <div class="ap-viewseg" role="group" aria-label="코드 글꼴 선택">
+            ${(['mono', 'sans'] as readonly CodeFontPref[]).map((f) => html`
+              <button
+                key=${f}
+                type="button"
+                class=${`ap-viewbtn ${prefs.codeFont === f ? 'on' : ''}`}
+                data-code-font-option=${f}
+                aria-pressed=${prefs.codeFont === f}
+                onClick=${() => updateUserPrefs({ codeFont: f })}
+              >
+                ${f === 'mono' ? 'Mono' : 'Sans'}
+              </button>
+            `)}
+          </div>
         </div>
       </div>
 

@@ -975,6 +975,10 @@ type chat_stream_chunk =
       turn_ref : string option;
       reply : string option;
     }
+  | Chunk_run_cancelled of { operation_id : string option }
+      (** [RUN_FINISHED] with outcome [cancelled]: the operation was cancelled
+          while queued, so no turn ran and nothing was written. A running
+          turn's cancel ends with [RUN_ERROR] instead. *)
   | Chunk_error of {
       operation_id : string option;
       code : string option;

@@ -500,6 +500,7 @@ let decode_typed_event type_name json =
                   | Wire_fleet.Chunk_media_delta _
                   | Wire_fleet.Chunk_reply_details _
                   | Wire_fleet.Chunk_turn_done _
+                  | Wire_fleet.Chunk_run_cancelled _
                   | Wire_fleet.Chunk_error _ ->
                       Some c))
           | None -> None

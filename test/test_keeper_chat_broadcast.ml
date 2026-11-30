@@ -63,8 +63,11 @@ let test_projection_preserves_stream_identity () =
   ignore (projected_exn (state, message_started));
   let _, projected = project state (E.Text_delta {text="hello"; response=Unobserved_scope (None)}) in
   let json = Ag_ui.event_to_json (projected_exn (state, projected)) in
-  Alcotest.(check (option string)) "run identity"
+  Alcotest.(check (option string)) "run identity in metadata.masc"
     (Some "run-1")
+    Yojson.Safe.Util.(json |> member "metadata" |> member "masc" |> member "runId" |> to_string_option);
+  Alcotest.(check (option string)) "no runId at the top"
+    None
     (Yojson.Safe.Util.member "runId" json |> Yojson.Safe.Util.to_string_option);
   Alcotest.(check (option string)) "message identity"
     (Some "message-1")
@@ -103,14 +106,16 @@ let test_projection_covers_thinking_and_tool_args () =
   Alcotest.(check (option string)) "tool args event"
     (Some "TOOL_CALL_ARGS")
     (Yojson.Safe.Util.member "type" tool_args |> Yojson.Safe.Util.to_string_option);
-  Alcotest.(check (option int)) "tool stream scope"
+  let masc = Yojson.Safe.Util.(tool_args |> member "metadata" |> member "masc") in
+  Alcotest.(check (option int)) "tool stream scope in metadata.masc"
     (Some 3)
-    (Yojson.Safe.Util.member "toolStreamScope" tool_args
-     |> Yojson.Safe.Util.to_int_option);
-  Alcotest.(check (option int)) "tool block index"
+    (Yojson.Safe.Util.member "toolStreamScope" masc |> Yojson.Safe.Util.to_int_option);
+  Alcotest.(check (option int)) "tool block index in metadata.masc"
     (Some 7)
-    (Yojson.Safe.Util.member "toolCallBlockIndex" tool_args
-     |> Yojson.Safe.Util.to_int_option)
+    (Yojson.Safe.Util.member "toolCallBlockIndex" masc |> Yojson.Safe.Util.to_int_option);
+  Alcotest.(check (option int)) "no stream scope at the top"
+    None
+    (Yojson.Safe.Util.member "toolStreamScope" tool_args |> Yojson.Safe.Util.to_int_option)
 
 let test_tool_result_ready_projection_has_exact_identity () =
   let state, _ =

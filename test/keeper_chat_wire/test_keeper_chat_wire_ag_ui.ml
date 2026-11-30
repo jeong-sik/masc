@@ -33,15 +33,17 @@ let refuses name raw =
 
 let refusals =
   [ refuses "TEXT_MESSAGE_CONTENT without delta"
-      {|{"type":"TEXT_MESSAGE_CONTENT","threadId":"t","timestamp":1,"messageId":"m"}|}
+      {|{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"messageId":"m","metadata":{"masc":{"threadId":"t"}}}|}
   ; refuses "TOOL_CALL_START without toolCallName"
-      {|{"type":"TOOL_CALL_START","threadId":"t","timestamp":1,"toolStreamScope":1,"toolCallBlockIndex":0}|}
-  ; refuses "RUN_ERROR without message"
-      {|{"type":"RUN_ERROR","threadId":"t","timestamp":1}|}
+      {|{"type":"TOOL_CALL_START","timestamp":1,"metadata":{"masc":{"threadId":"t","toolStreamScope":1,"toolCallBlockIndex":0}}}|}
+  ; refuses "RUN_ERROR without message" {|{"type":"RUN_ERROR","timestamp":1}|}
   ; refuses "a timestamp with a fraction of a millisecond"
       {|{"type":"RUN_STARTED","threadId":"t","timestamp":1.5,"runId":"r"}|}
-  ; refuses "a frame kind the server does not write"
-      {|{"type":"STATE_SNAPSHOT","threadId":"t","timestamp":1}|}
+  ; refuses "a frame kind the server does not write" {|{"type":"STATE_SNAPSHOT","timestamp":1}|}
+  ; refuses "threadId at the top of a TEXT_MESSAGE_END, outside metadata.masc"
+      {|{"type":"TEXT_MESSAGE_END","threadId":"t","timestamp":1,"messageId":"m"}|}
+  ; refuses "metadata.masc without threadId"
+      {|{"type":"TEXT_MESSAGE_END","timestamp":1,"messageId":"m","metadata":{"masc":{}}}|}
   ]
 
 (* Frames carry whole milliseconds; a whole-millisecond time read back as

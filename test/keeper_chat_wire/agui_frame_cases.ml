@@ -27,11 +27,9 @@ let cases : (string * Ag_ui.event) list =
       run_finished ~timestamp ~thread_id:thread ~run_id:run () )
   ; ( "run_finished at a whole-second timestamp",
       run_finished ~timestamp:13.0 ~thread_id:thread ~run_id:run () )
-  ; ( "run_error with run_id and code",
-      run_error ~timestamp ~thread_id:thread ~run_id:run ~message:"stream cut"
-        ~code:"event_error" () )
-  ; ( "run_error without run_id or code",
-      run_error ~timestamp ~thread_id:thread ~message:"provider refused" () )
+  ; ( "run_error with code",
+      run_error ~timestamp ~message:"stream cut" ~code:"event_error" () )
+  ; ( "run_error without code", run_error ~timestamp ~message:"provider refused" () )
   ; ( "text_message_start",
       text_message_start ~timestamp ~thread_id:thread ~run_id:run ~message_id:"m-1"
         ~role:Assistant () )

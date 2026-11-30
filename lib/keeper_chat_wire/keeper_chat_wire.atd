@@ -30,69 +30,96 @@ type response_identity = {
   stream_scope : int;
 }
 
-(* timestamp is milliseconds since the Unix epoch, an integer, as AG-UI
-   1.0's BaseEvent reads it. *)
-type frame_base = {
+(* metadata.masc holds the masc fields a frame carries beside AG-UI 1.0's
+   own (RFC-agui-1-0-conformance D2). AG-UI 1.0 opens metadata by key and
+   reserves "ag-ui"; masc writes only "masc", and readers ignore the other
+   keys. threadId and runId are AG-UI fields of RUN_STARTED and RUN_FINISHED
+   only, so every other frame names its thread and run here. *)
+type masc_frame = {
   thread_id <json name="threadId"> : string;
-  timestamp : int;
-}
-
-type run_started = {
-  inherit frame_base;
-  run_id <json name="runId"> : string;
-}
-
-type run_finished = {
-  inherit frame_base;
-  run_id <json name="runId"> : string;
-}
-
-type run_error = {
-  inherit frame_base;
   ?run_id <json name="runId"> : string option;
-  message : string;
-  ?code : string option;
 }
 
-type text_message_start = {
-  inherit frame_base;
-  ?run_id <json name="runId"> : string option;
-  message_id <json name="messageId"> : string;
-  role : role;
+type frame_metadata = {
+  masc : masc_frame;
 }
 
 (* textStreamScope and textResponse never come together: a delta whose
    response is observed carries textResponse, any other carries at most
    textStreamScope. The reader accepts both. The server writes at most one
    because Ag_ui.text_response is one of the two. *)
-type text_message_content = {
-  inherit frame_base;
-  ?run_id <json name="runId"> : string option;
-  ?message_id <json name="messageId"> : string option;
-  delta : string;
+type masc_text_content = {
+  inherit masc_frame;
   ?text_stream_scope <json name="textStreamScope"> : int option;
   ?text_response <json name="textResponse"> : response_identity option;
 }
 
-type text_message_end = {
-  inherit frame_base;
-  ?run_id <json name="runId"> : string option;
-  ?message_id <json name="messageId"> : string option;
+type text_content_metadata = {
+  masc : masc_text_content;
 }
 
 (* The tool-call occurrence every TOOL_CALL_* frame names. *)
-type tool_occurrence = {
-  ?tool_call_id <json name="toolCallId"> : string option;
+type masc_tool_occurrence = {
+  inherit masc_frame;
   tool_stream_scope <json name="toolStreamScope"> : int;
   ?provider_message_id <json name="providerMessageId"> : string option;
   tool_call_block_index <json name="toolCallBlockIndex"> : int;
 }
 
+type tool_metadata = {
+  masc : masc_tool_occurrence;
+}
+
+(* timestamp is milliseconds since the Unix epoch, an integer, as AG-UI
+   1.0's BaseEvent reads it. *)
+type frame_base = {
+  timestamp : int;
+}
+
+type run_started = {
+  inherit frame_base;
+  thread_id <json name="threadId"> : string;
+  run_id <json name="runId"> : string;
+}
+
+type run_finished = {
+  inherit frame_base;
+  thread_id <json name="threadId"> : string;
+  run_id <json name="runId"> : string;
+}
+
+(* RUN_ERROR names no thread or run: it ends the run the stream has open. *)
+type run_error = {
+  inherit frame_base;
+  message : string;
+  ?code : string option;
+}
+
+type text_message_start = {
+  inherit frame_base;
+  message_id <json name="messageId"> : string;
+  role : role;
+  metadata : frame_metadata;
+}
+
+type text_message_content = {
+  inherit frame_base;
+  ?message_id <json name="messageId"> : string option;
+  delta : string;
+  metadata : text_content_metadata;
+}
+
+type text_message_end = {
+  inherit frame_base;
+  ?message_id <json name="messageId"> : string option;
+  metadata : frame_metadata;
+}
+
 type tool_call_start = {
   inherit frame_base;
-  inherit tool_occurrence;
-  ?run_id <json name="runId"> : string option;
+  ?tool_call_id <json name="toolCallId"> : string option;
   tool_call_name <json name="toolCallName"> : string;
+  metadata : tool_metadata;
 }
 
 (* An arguments frame carries a delta or a snapshot of the arguments so
@@ -101,16 +128,16 @@ type tool_call_start = {
    Keeper_chat_events keeps Tool_call_args and Tool_call_args_snapshot apart. *)
 type tool_call_args = {
   inherit frame_base;
-  inherit tool_occurrence;
-  ?run_id <json name="runId"> : string option;
+  ?tool_call_id <json name="toolCallId"> : string option;
   ?delta : string option;
   ?snapshot : string option;
+  metadata : tool_metadata;
 }
 
 type tool_call_end = {
   inherit frame_base;
-  inherit tool_occurrence;
-  ?run_id <json name="runId"> : string option;
+  ?tool_call_id <json name="toolCallId"> : string option;
+  metadata : tool_metadata;
 }
 
 (* MASC_EVENT is the one name of the /ag-ui/events stream; the rest are the
@@ -152,9 +179,9 @@ type custom_name = [
    screens that read them. *)
 type custom = {
   inherit frame_base;
-  ?run_id <json name="runId"> : string option;
   name : custom_name;
   value : json;
+  metadata : frame_metadata;
 }
 
 type frame = [

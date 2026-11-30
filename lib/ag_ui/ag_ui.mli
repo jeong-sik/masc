@@ -35,7 +35,10 @@ type event = private Keeper_chat_wire.Keeper_chat_wire_t.frame
 
     One constructor per frame kind. Each takes only the fields that kind
     carries on the wire (lib/keeper_chat_wire/keeper_chat_wire.atd), so a
-    frame without a required field cannot be built. [timestamp] is seconds
+    frame without a required field cannot be built. [thread_id] and
+    [run_id] are top-level fields of [RUN_STARTED] and [RUN_FINISHED] only;
+    the other kinds carry them, and masc's stream fields, in
+    [metadata.masc]. [timestamp] is seconds
     since the Unix epoch on the server clock and defaults to
     [Time_compat.now ()] at call time; the frame carries it as whole
     milliseconds ({!timestamp_ms}). *)
@@ -62,15 +65,10 @@ val run_started :
 val run_finished :
   ?timestamp:float -> thread_id:string -> run_id:string -> unit -> event
 
-val run_error :
-  ?timestamp:float ->
-  thread_id:string ->
-  ?run_id:string ->
-  message:string ->
-  ?code:string ->
-  unit ->
-  event
-(** @raise Invalid_argument when [message] is blank. *)
+val run_error : ?timestamp:float -> message:string -> ?code:string -> unit -> event
+(** A [RUN_ERROR] names no thread or run: it ends the run its stream has
+    open (AG-UI 1.0 [RunErrorEvent]).
+    @raise Invalid_argument when [message] is blank. *)
 
 val text_message_start :
   ?timestamp:float ->

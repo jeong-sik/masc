@@ -45,24 +45,38 @@ type tool_call_arguments =
    seconds ([ms /. 1000.]) gives the same frame again. *)
 let timestamp_ms seconds = Float.to_int (Float.round (seconds *. 1000.))
 
+(* masc's fields ride in metadata.masc (RFC-agui-1-0-conformance D2):
+   AG-UI 1.0 gives threadId and runId to RUN_STARTED and RUN_FINISHED only. *)
+let frame_metadata ~thread_id ?run_id () : Wire.frame_metadata = { masc = { thread_id; run_id } }
+
+let tool_metadata ~thread_id ?run_id (occurrence : tool_stream_occurrence) : Wire.tool_metadata =
+  { masc =
+      { thread_id
+      ; run_id
+      ; tool_stream_scope = occurrence.stream_scope
+      ; provider_message_id = occurrence.provider_message_id
+      ; tool_call_block_index = occurrence.block_index
+      }
+  }
+
 let run_started ?(timestamp = Time_compat.now ()) ~thread_id ~run_id () : event =
   let timestamp = timestamp_ms timestamp in
-  Run_started { thread_id; timestamp; run_id }
+  Run_started { timestamp; thread_id; run_id }
 
 let run_finished ?(timestamp = Time_compat.now ()) ~thread_id ~run_id () : event =
   let timestamp = timestamp_ms timestamp in
-  Run_finished { thread_id; timestamp; run_id }
+  Run_finished { timestamp; thread_id; run_id }
 
-let run_error ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~message ?code () : event =
+let run_error ?(timestamp = Time_compat.now ()) ~message ?code () : event =
   let timestamp = timestamp_ms timestamp in
   if String.equal (String.trim message) "" then
     invalid_arg "AG-UI RUN_ERROR requires a non-empty top-level message";
-  Run_error { thread_id; timestamp; run_id; message; code }
+  Run_error { timestamp; message; code }
 
 let text_message_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~message_id ~role ()
   : event =
   let timestamp = timestamp_ms timestamp in
-  Text_message_start { thread_id; timestamp; run_id; message_id; role }
+  Text_message_start { timestamp; message_id; role; metadata = frame_metadata ~thread_id ?run_id () }
 
 (* textResponse names the observed provider response; without one the frame
    carries at most textStreamScope. The wire names the two numbers
@@ -77,26 +91,20 @@ let text_message_content ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?m
     | Observed_response { response_generation; response_scope } ->
       None, Some { Wire.content_generation = response_generation; stream_scope = response_scope }
   in
-  Text_message_content
-    { thread_id; timestamp; run_id; message_id; delta; text_stream_scope; text_response = response }
+  let metadata : Wire.text_content_metadata =
+    { masc = { thread_id; run_id; text_stream_scope; text_response = response } }
+  in
+  Text_message_content { timestamp; message_id; delta; metadata }
 
 let text_message_end ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?message_id () : event =
   let timestamp = timestamp_ms timestamp in
-  Text_message_end { thread_id; timestamp; run_id; message_id }
+  Text_message_end { timestamp; message_id; metadata = frame_metadata ~thread_id ?run_id () }
 
 let tool_call_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_call_id
     ~tool_call_name (occurrence : tool_stream_occurrence) : event =
   let timestamp = timestamp_ms timestamp in
   Tool_call_start
-    { thread_id
-    ; timestamp
-    ; run_id
-    ; tool_call_id
-    ; tool_stream_scope = occurrence.stream_scope
-    ; provider_message_id = occurrence.provider_message_id
-    ; tool_call_block_index = occurrence.block_index
-    ; tool_call_name
-    }
+    { timestamp; tool_call_id; tool_call_name; metadata = tool_metadata ~thread_id ?run_id occurrence }
 
 let tool_call_args ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_call_id
     (occurrence : tool_stream_occurrence) arguments : event =
@@ -107,33 +115,16 @@ let tool_call_args ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_ca
     | Arguments_snapshot snapshot -> None, Some snapshot
   in
   Tool_call_args
-    { thread_id
-    ; timestamp
-    ; run_id
-    ; tool_call_id
-    ; tool_stream_scope = occurrence.stream_scope
-    ; provider_message_id = occurrence.provider_message_id
-    ; tool_call_block_index = occurrence.block_index
-    ; delta
-    ; snapshot
-    }
+    { timestamp; tool_call_id; delta; snapshot; metadata = tool_metadata ~thread_id ?run_id occurrence }
 
 let tool_call_end ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_call_id
     (occurrence : tool_stream_occurrence) : event =
   let timestamp = timestamp_ms timestamp in
-  Tool_call_end
-    { thread_id
-    ; timestamp
-    ; run_id
-    ; tool_call_id
-    ; tool_stream_scope = occurrence.stream_scope
-    ; provider_message_id = occurrence.provider_message_id
-    ; tool_call_block_index = occurrence.block_index
-    }
+  Tool_call_end { timestamp; tool_call_id; metadata = tool_metadata ~thread_id ?run_id occurrence }
 
 let custom ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~name value : event =
   let timestamp = timestamp_ms timestamp in
-  Custom { thread_id; timestamp; run_id; name; value }
+  Custom { timestamp; name; value; metadata = frame_metadata ~thread_id ?run_id () }
 
 let event_to_json (e : event) : Yojson.Safe.t =
   Yojson.Safe.from_string (Wire_json.string_of_frame e)

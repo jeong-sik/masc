@@ -47,7 +47,7 @@ let custom_event () =
   Ag_ui.of_custom ~name:Masc_event (`Assoc [ ("ok", `Bool true) ])
 
 let run_error_event () =
-  Ag_ui.run_error ~thread_id:"keeper:test" ~message:"boom" ()
+  Ag_ui.run_error ~message:"boom" ()
 
 let failed_execution detail =
   Keeper_owner.Operation_failed
@@ -123,11 +123,11 @@ let test_same_request_id_keeps_keeper_wire_audiences_separate () =
       check string "each Keeper journal carries a safe terminal" Events.public_error_message message;
       (match run_error_of event with
        | Some actual ->
+         (* RUN_ERROR names no thread; each Keeper's stream is told apart by
+            the counts above. *)
          let expected = Ag_ui.run_error ~timestamp:(Float.of_int actual.timestamp /. 1000.)
-           ~thread_id:("keeper:" ^ keeper_name)
-           ~run_id:("keeper-operation-run-" ^ operation_id)
            ~message ~code:Events.public_error_code () in
-         check string "wire carries only its Keeper's payload"
+         check string "wire carries only the public terminal"
            (Ag_ui.event_to_sse expected) (Ag_ui.event_to_sse event)
        | None -> fail "the terminal is not RUN_ERROR")
     | _ -> fail "each Keeper must own one independent terminal and seq-zero journal")
@@ -360,13 +360,12 @@ let test_production_glue_settles_claimed_operation () =
     ~execution:(failed_execution "glue path verdict");
   (match !events with
    | [ event ] ->
+     (* The sink registered for this Keeper and operation got the terminal;
+        RUN_ERROR itself names no thread or run (AG-UI 1.0). *)
+     check bool "the glue writes RUN_ERROR" true (is_run_error event);
      let sse = Ag_ui.event_to_sse event in
-     check bool "keeper name lands in thread_id position" true
-       (Astring.String.is_infix ~affix:"keeper:wire-glue" sse);
-     check bool "operation id lands in run_id position" true
-       (Astring.String.is_infix
-          ~affix:("keeper-operation-run-" ^ operation_id_string)
-          sse)
+     check bool "RUN_ERROR has no threadId" false (Astring.String.is_infix ~affix:"threadId" sse);
+     check bool "RUN_ERROR has no runId" false (Astring.String.is_infix ~affix:"runId" sse)
    | events ->
      fail
        (Printf.sprintf "expected one glue-synthesized event, got %d"
@@ -455,10 +454,10 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
   match frames with
   | [2, event] ->
     (match run_error_of event with
+     (* RUN_ERROR names no thread or run; the replay belongs to the
+        operation it was asked for. *)
      | Some error ->
-       check string "replay keeps Keeper identity" ("keeper:" ^ keeper_name) error.thread_id;
-       check (option string) "replay keeps request identity"
-         (Some ("keeper-operation-run-" ^ operation_id_string)) error.run_id
+       check (option string) "replay keeps the public code" (Some Events.public_error_code) error.code
      | None -> fail "reopening does not see RUN_ERROR")
   | _ -> fail "reconnect did not replay the interrupted terminal"
 

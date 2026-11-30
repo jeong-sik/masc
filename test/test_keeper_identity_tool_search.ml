@@ -972,7 +972,11 @@ let test_the_listing_names_a_placed_tool_too () =
 let test_placed_tools_follow_offering_order () =
   match
     placement
-      ~history:[ called "atlassian_jira_create"; called "atlassian_jira_search" ]
+      ~history:
+        [ called "atlassian_jira_create"
+        ; called "atlassian_jira_search"
+        ; called "atlassian_jira_create"
+        ]
       (offered three_offered)
   with
   | None -> fail "an attached service was offered and produced no placement"

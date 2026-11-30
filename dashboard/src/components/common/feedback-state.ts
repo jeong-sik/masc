@@ -216,7 +216,7 @@ interface ErrorFatalProps {
 
 /** Hard / bad tier — the underlying connection or session is gone and
     no retry of the in-flight operation will help. Reload is the path
-    forward (e.g. WebSocket closed, auth token expired). */
+    forward (e.g. event stream closed, auth token expired). */
 export function ErrorFatal({
   title,
   detail,

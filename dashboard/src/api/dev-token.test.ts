@@ -328,7 +328,7 @@ describe('ensureDevToken', () => {
     await expect(refreshDevTokenAfterAuthError('invalid_token')).resolves.toBe(true)
     expect(token).toBe('fresh-token')
     // Recovery replaces the token in place. Clearing first would be a second
-    // token-revision change, and each one re-dials the dashboard websocket.
+    // token-revision change, and each one restarts the observer stream.
     expect(clearStoredToken).not.toHaveBeenCalled()
     expect(setStoredToken).toHaveBeenCalledTimes(1)
     expect(fetchWithTimeout).toHaveBeenCalledTimes(1)
@@ -381,7 +381,7 @@ describe('ensureDevToken', () => {
   // A rejection the token cannot fix (server-side identity or policy) hands
   // back the same credential. Calling that "recovered" makes the caller retry
   // the identical request and refresh again on the identical failure, and
-  // every pass re-dials the websocket.
+  // every pass sends the request again.
   it('does not report recovery when the endpoint returns the same token', async () => {
     let token: string | null = 'current-token'
     let meta: { source: 'dev'; actor: 'dashboard'; role: 'admin' } | null = {

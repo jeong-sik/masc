@@ -337,11 +337,10 @@ async function refreshDevTokenAfterAuthErrorWithClaim(code: unknown, claim?: Man
   const refresh = (async () => {
     // Re-fetch in place instead of clearing first. `clearStoredToken()` +
     // `setStoredToken()` are two token-revision changes, and every change
-    // tears down and re-dials the dashboard websocket
-    // (`subscribeStoredTokenChanges` -> `reconnectAfterAuthTokenChange`), so
-    // one recovery produced two reconnects and two "서버 연결 복구됨"
-    // toasts. It also left a window where in-flight requests carried no
-    // Authorization header at all. `shouldRefreshDevToken()` already returns
+    // bumps the session epoch, which restarts the observer SSE stream
+    // (`subscribeStoredTokenChanges` -> `bumpSessionEpoch`), so one recovery
+    // restarted it twice. It also left a window where in-flight requests
+    // carried no Authorization header at all. `shouldRefreshDevToken()` already returns
     // true for a stored `dev` token, so dropping the clear does not stop the
     // re-fetch — and `ensureDevToken` only writes when the token differs.
     const rejectedToken = getStoredToken()
@@ -355,7 +354,7 @@ async function refreshDevTokenAfterAuthErrorWithClaim(code: unknown, claim?: Man
     // the same token back proves the token was not the reason the request
     // was rejected; reporting success there makes the caller retry the
     // identical request, fail identically, and refresh again — a loop that
-    // reconnects the websocket on every pass and never terminates.
+    // restarts the observer stream on every pass and never terminates.
     return applied !== null && applied.generation === generation
       && sameTokenOwner(applied.before, owner) && sameTokenOwner(applied.after, tokenOwner())
       && getStoredTokenMeta()?.source === 'dev' && applied.after.token !== rejectedToken

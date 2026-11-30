@@ -604,11 +604,8 @@ status: reference
   상태 변화. `keeper_composite_changed`, `internal_agent_runs_changed`,
   `fusion_run_status`, heartbeat, waiting-queue 변화가 그 예다. 터미널 클라이언트는 이런
   사건을 활동 행으로 그리지 않고, 그 사건이 가리키는 화면 값을 고치거나 다시 읽는다.
-  WebSocket 구독에서 slice로 가는 사건은 `Dashboard_event_slices`의 한 표가 정하고,
-  서버가 그 표로 보낸다. 위 예 가운데 표에 있는 것은 `keeper_composite_changed`
-  하나이고, 나머지는 slice 없이 그대로 전달된다. Keeper가 한 일(`action`)과 반대편이다.
-  → [Dashboard_event_slices](../../lib/dashboard_event_slices.mli),
-  [Sse_event](../../lib/sse_event/sse_event.mli)
+  Keeper가 한 일(`action`)과 반대편이다.
+  → [Sse_event](../../lib/sse_event/sse_event.mli)
 
 **SearXNG**
 : 웹 검색 제공자 가운데 하나. 런타임 `web_search` 절이 어디를 검색할지와 순서를

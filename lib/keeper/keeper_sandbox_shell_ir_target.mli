@@ -36,9 +36,11 @@ val observe_route_for_endpoint :
   observe_route
 (** Resolve actual shim capability on a provisioned endpoint. Docker accepts
     Observe only because its host mounts can write through. MicroVM rejects
-    Guest_local while volume ownership is unverified. OpenSSH Guest_local
-    requires the endpoint's [private_home] declaration. A refusal is [No_box]
-    and does not itself establish isolation of the underlying workspace. *)
+    Guest_local while volume ownership is unverified. OpenSSH Observe and
+    Guest_local both require the endpoint's [private_home] declaration: the
+    Observe box reads the whole account and returns what it reads, so on a
+    shared account the request keeps the judge. A refusal is [No_box] and does
+    not itself establish isolation of the underlying workspace. *)
 
 type guest_dispatch =
   { target : Masc_exec.Sandbox_target.t

@@ -47,6 +47,48 @@
  *   pipe (a plain pipe cannot carry a file descriptor), which is deferred
  *   to the PR that also adds the supervisor's read/decode/respond loop.
  *
+ * --- Effect box: an allowlist (RFC effect-mode-stays-inside-the-keeper-root) ---
+ *
+ * The Observe box grants "/" and takes writes away. An Effect payload has to
+ * write, so its box grants only what it names: every rule is one of the four
+ * primitives below, and a path with no rule is refused by the kernel.
+ *
+ * ocaml_shim_effect_support : unit -> int
+ *   The Landlock ABI this kernel enforces, or 0. Unlike
+ *   ocaml_shim_observe_support this asks nothing of seccomp: the Effect box
+ *   is a Landlock ruleset alone.
+ *
+ * ocaml_shim_effect_ruleset : unit -> Unix.file_descr
+ *   An empty, close-on-exec ruleset that handles every filesystem right the
+ *   ABI knows. Nothing is restricted yet: the descriptor is a box waiting to
+ *   be put on. Below ABI 3 it is EOPNOTSUPP: ABI 3 added
+ *   LANDLOCK_ACCESS_FS_TRUNCATE, without which one Keeper could empty
+ *   another Keeper's token file through a direct truncate(2).
+ *
+ * ocaml_shim_effect_grant : Unix.file_descr -> string -> bool -> bool -> unit
+ *   grant fd path writable nofollow: one LANDLOCK_RULE_PATH_BENEATH rule
+ *   under [path]. [writable] allows every right the ruleset handles;
+ *   otherwise execute, read and list only. [nofollow] refuses a link that
+ *   stands at [path] itself and requires a directory there; it is for the
+ *   roots a config or a request names, which a payload might otherwise
+ *   re-point through a link. Without it links are followed, as the system
+ *   roots need on a merged-/usr host.
+ *
+ * ocaml_shim_effect_grant_device : fd -> string -> bool -> major -> minor
+ *   The same rule bound to the character device at [path], which must be
+ *   exactly [major]:[minor]: O_PATH|O_NOFOLLOW plus fstat, as /dev/null
+ *   below. [writable] adds WRITE_FILE to READ_FILE.
+ *
+ * ocaml_shim_restrict_self_fd : Unix.file_descr -> unit
+ *   Puts a built ruleset on the calling process for good: no_new_privs, then
+ *   landlock_restrict_self. Called in the forked child right before execvpe.
+ *
+ * The parent builds the box before forking (ruleset, grant, grant, ...), so a
+ * path that cannot be granted is known while the request can still be refused
+ * with its reason. The child only puts it on. All four raise Unix.Unix_error
+ * naming the failing call. Non-Linux: ENOSYS, and effect_support reads 0 so
+ * the shim never gets there.
+ *
  * Constants are spelled here rather than taken from <linux/landlock.h> and
  * <linux/seccomp.h>: the static musl build (scripts/build-shim-static.sh)
  * has no linux-headers, and these are stable kernel ABI values.
@@ -115,6 +157,13 @@
 #define LL_FS_REFER       (1ULL << 13)  /* ABI 2 */
 #define LL_FS_TRUNCATE    (1ULL << 14)  /* ABI 3 */
 #define LL_FS_IOCTL_DEV   (1ULL << 15)  /* ABI 5 */
+
+/* The first ABI with LL_FS_TRUNCATE: the oldest kernel the Effect box runs
+ * on, since without it truncate(2) passes a ruleset that refuses writes. */
+#define LL_ABI_TRUNCATE 3
+
+/* What a read-only grant allows under its path. */
+#define LL_FS_READ_ONLY (LL_FS_EXECUTE | LL_FS_READ_FILE | LL_FS_READ_DIR)
 
 struct ll_ruleset_attr_v1 {
   uint64_t handled_access_fs;
@@ -572,4 +621,174 @@ CAMLprim value ocaml_shim_user_notif_drain_one(value vlistener)
 #else
   CAMLreturn(Val_int(-1));
 #endif
+}
+
+/* --- Effect box (RFC effect-mode-stays-inside-the-keeper-root) ------------ */
+
+#ifdef __linux__
+/* One LANDLOCK_RULE_PATH_BENEATH rule. [failed] names the call that failed,
+   so the OCaml side reports it rather than guessing it back from errno. The
+   descriptor is closed with errno preserved: the rule keeps its own
+   reference.
+
+   [nofollow] is for a root the endpoint's config names or the request
+   names: a link standing at that path is refused, and the entry must be a
+   directory. A payload that can write the link's directory could otherwise
+   point a granted root at another Keeper's root, and the rule would follow
+   it there. The system roots follow links, as a merged-/usr host needs. */
+static int grant_path(int ruleset_fd, const char *path, uint64_t allowed,
+                      int nofollow, const char **failed)
+{
+  struct ll_path_beneath_attr attr;
+  struct stat status;
+  int parent_fd = open(path, O_PATH | O_CLOEXEC | (nofollow ? O_NOFOLLOW : 0));
+  int rc, saved;
+  if (parent_fd < 0) { *failed = "open"; return -1; }
+  if (nofollow) {
+    if (fstat(parent_fd, &status) != 0) { *failed = "fstat"; goto fail; }
+    if (!S_ISDIR(status.st_mode)) { errno = ENOTDIR; *failed = "kind"; goto fail; }
+  }
+  attr.allowed_access = allowed;
+  attr.parent_fd = parent_fd;
+  rc = (int) syscall(SYS_landlock_add_rule, ruleset_fd, LL_RULE_PATH_BENEATH, &attr, 0);
+  saved = errno;
+  close(parent_fd);
+  errno = saved;
+  if (rc != 0) { *failed = "landlock_add_rule"; return -1; }
+  return 0;
+fail:
+  saved = errno;
+  close(parent_fd);
+  errno = saved;
+  return -1;
+}
+
+/* The same rule bound to one character device, identified by major:minor the
+   way /dev/null is above: what stands at [path] must be that device and not a
+   symlink or a file put there in its place. */
+static int grant_char_device(int ruleset_fd, const char *path, uint64_t allowed,
+                             dev_t device, const char **failed)
+{
+  struct stat status;
+  struct ll_path_beneath_attr attr;
+  int device_fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+  int rc, saved;
+  if (device_fd < 0) { *failed = "open"; return -1; }
+  if (fstat(device_fd, &status) != 0) { *failed = "fstat"; goto fail; }
+  if (!S_ISCHR(status.st_mode) || status.st_rdev != device) {
+    errno = ENODEV;
+    *failed = "device";
+    goto fail;
+  }
+  attr.allowed_access = allowed;
+  attr.parent_fd = device_fd;
+  rc = (int) syscall(SYS_landlock_add_rule, ruleset_fd, LL_RULE_PATH_BENEATH, &attr, 0);
+  saved = errno;
+  close(device_fd);
+  errno = saved;
+  if (rc != 0) { *failed = "landlock_add_rule"; return -1; }
+  return 0;
+fail:
+  saved = errno;
+  close(device_fd);
+  errno = saved;
+  return -1;
+}
+#endif /* __linux__ */
+
+CAMLprim value ocaml_shim_effect_support(value vunit)
+{
+  CAMLparam1(vunit);
+#ifdef __linux__
+  {
+    long abi = landlock_abi();
+    CAMLreturn(Val_int(abi < 1 ? 0 : (int) abi));
+  }
+#else
+  CAMLreturn(Val_int(0));
+#endif
+}
+
+CAMLprim value ocaml_shim_effect_ruleset(value vunit)
+{
+  CAMLparam1(vunit);
+#ifdef __linux__
+  {
+    long abi = landlock_abi();
+    struct ll_ruleset_attr_v1 attr;
+    int ruleset_fd;
+    if (abi < LL_ABI_TRUNCATE) unix_error(EOPNOTSUPP, "landlock_create_ruleset", Nothing);
+    attr.handled_access_fs = handled_fs_for_abi(abi);
+    ruleset_fd = (int) syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
+    if (ruleset_fd < 0) uerror("landlock_create_ruleset", Nothing);
+    /* The child needs the descriptor only until execvpe: a payload must not
+       inherit a handle on its own box. */
+    caml_enter_blocking_section();
+    int cloexec_rc = fcntl(ruleset_fd, F_SETFD, FD_CLOEXEC);
+    int cloexec_saved = errno;
+    caml_leave_blocking_section();
+    if (cloexec_rc != 0) {
+      close(ruleset_fd);
+      errno = cloexec_saved;
+      uerror("fcntl", Nothing);
+    }
+    CAMLreturn(Val_int(ruleset_fd));
+  }
+#else
+  unix_error(ENOSYS, "landlock_create_ruleset", Nothing);
+  CAMLreturn(Val_unit);
+#endif
+}
+
+CAMLprim value ocaml_shim_effect_grant(value vfd, value vpath, value vwritable,
+                                        value vnofollow)
+{
+  CAMLparam4(vfd, vpath, vwritable, vnofollow);
+#ifdef __linux__
+  {
+    long abi = landlock_abi();
+    uint64_t allowed = Bool_val(vwritable) ? handled_fs_for_abi(abi) : LL_FS_READ_ONLY;
+    const char *failed = "landlock_add_rule";
+    if (grant_path(Int_val(vfd), String_val(vpath), allowed, Bool_val(vnofollow), &failed) != 0)
+      uerror(failed, Nothing);
+  }
+#else
+  (void) vfd; (void) vpath; (void) vwritable; (void) vnofollow;
+  unix_error(ENOSYS, "landlock_add_rule", Nothing);
+#endif
+  CAMLreturn(Val_unit);
+}
+
+CAMLprim value ocaml_shim_effect_grant_device(value vfd, value vpath, value vwritable,
+                                              value vmajor, value vminor)
+{
+  CAMLparam5(vfd, vpath, vwritable, vmajor, vminor);
+#ifdef __linux__
+  {
+    uint64_t allowed =
+      LL_FS_READ_FILE | (Bool_val(vwritable) ? LL_FS_WRITE_FILE : 0);
+    const char *failed = "landlock_add_rule";
+    dev_t device = makedev((unsigned int) Int_val(vmajor), (unsigned int) Int_val(vminor));
+    if (grant_char_device(Int_val(vfd), String_val(vpath), allowed, device, &failed) != 0)
+      uerror(failed, Nothing);
+  }
+#else
+  (void) vfd; (void) vpath; (void) vwritable; (void) vmajor; (void) vminor;
+  unix_error(ENOSYS, "landlock_add_rule", Nothing);
+#endif
+  CAMLreturn(Val_unit);
+}
+
+CAMLprim value ocaml_shim_restrict_self_fd(value vfd)
+{
+  CAMLparam1(vfd);
+#ifdef __linux__
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) uerror("prctl", Nothing);
+  if (syscall(SYS_landlock_restrict_self, Int_val(vfd), 0) != 0)
+    uerror("landlock_restrict_self", Nothing);
+#else
+  (void) vfd;
+  unix_error(ENOSYS, "landlock_restrict_self", Nothing);
+#endif
+  CAMLreturn(Val_unit);
 }

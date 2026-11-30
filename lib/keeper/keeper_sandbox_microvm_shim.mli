@@ -41,6 +41,24 @@ val shim_mount_args : host_dir:string -> string list
 
 val shim_config_content : payload_path:string -> string
 
+(** The roots besides the request root that the guest's Effect box opens; both
+    are in the config {!shim_config_content} writes (RFC
+    effect-mode-stays-inside-the-keeper-root D6). *)
+val shim_read_roots : payload_path:string -> string list
+
+val shim_write_roots : string list
+
+(** [shim_read_roots ~payload_path]: what the guest's shim reads and runs for
+    that payload path. The rule of [MASC_KEEPER_MICROVM_SHIM_READ_ROOTS]
+    ({!Env_config_sandbox.Runtime.guest_read_roots}), [:]-separated: what the
+    setting states; by default the keeper image's opam directory while the
+    payload path is its own default; empty when another payload path states
+    nothing.
+
+    [shim_write_roots]: the build volume, which a guest's Effect commands
+    write. A backend that mounts no build volume has no such directory; the
+    shim then gives the entry no rule and the request runs. *)
+
 val remote_env_allowlist : string list
 
 val remote_connect_timeout_sec : int

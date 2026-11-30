@@ -184,7 +184,14 @@ let test_refusal_checks_every_fact () =
       Guest.Other_source
         { server = Source_identity.current; agent = Some other_source; agent_relay = Relay.version } ]
 
+(* The real shim runs a payload only where it can build the Effect box. On
+   another host it refuses the request with effect_box_unsupported, which is
+   the box working, not this transport failing. *)
+let need_effect_box () =
+  if not (Exec_shim.effect_box_supported ()) then skip ()
+
 let test_run_reaches_the_real_shim () =
+  need_effect_box ();
   let { socket; root } = the_agent () in
   let streamed_out = Buffer.create 64 and streamed_err = Buffer.create 64 in
   with_eio @@ fun ~net ~clock ->
@@ -242,6 +249,7 @@ let test_a_refused_agent_gets_nothing () =
 
 (* The budget closes the connection, and closing it cancels the payload. *)
 let test_a_spent_budget_cancels_the_payload () =
+  need_effect_box ();
   let { socket; root } = the_agent () in
   let pid_file = Filename.concat root "slow-pid" in
   with_eio @@ fun ~net ~clock ->

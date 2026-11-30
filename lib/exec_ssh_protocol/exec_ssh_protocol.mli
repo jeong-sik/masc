@@ -58,14 +58,17 @@ val protocol_version : int
 
 (** {1 Execution mode}
 
-    How the shim boxes the payload. [Effect] is unrestricted. [Observe]
-    denies filesystem writes outside the shim's per-run scratch directory
-    and verified /dev/null discard device (Landlock), and every [socket(2)]
-    (seccomp). [Guest_local] denies only
-    sockets: writes stay inside the box the payload runs in. Both boxes are
-    applied by the shim to itself before exec, unprivileged under
-    no_new_privs; a shim on a kernel without Landlock refuses them with
-    [shim_error = "observe_unsupported: ..."] rather than running unboxed.
+    How the shim boxes the payload. [Effect] runs in an allowlist box
+    (Landlock): the request root, /tmp and the endpoint's granted roots are
+    writable, the system read roots are read-only, and sockets are left alone.
+    [Observe] denies filesystem writes outside the shim's per-run scratch
+    directory and verified /dev/null discard device (Landlock), and every
+    [socket(2)] (seccomp). [Guest_local] denies only sockets: writes stay
+    inside the box the payload runs in. Every box is applied by the shim to
+    itself before exec, unprivileged under no_new_privs; a shim on a kernel
+    that cannot build one refuses it with [shim_error =
+    "observe_unsupported: ..."] or [shim_error = "effect_box_unsupported:
+    ..."] rather than running unboxed.
     The closed set on the wire is ["effect" | "observe" | "guest_local"]. *)
 type mode =
   | Effect
@@ -78,6 +81,11 @@ val mode_of_string : string -> mode option
 val observe_capability : string
 (** The probe capability a shim advertises when it can run [Observe] and
     [Guest_local] here: ["observe"]. *)
+
+val effect_box_capability : string
+(** The probe capability a shim advertises when it can box [Effect] here:
+    ["effect_box"], exactly when the kernel's Landlock ABI is 3 or later. Kept
+    apart from {!observe_capability}: the Effect box needs no seccomp. *)
 
 val user_notif_capability : string
 (** The probe capability a shim advertises when this kernel accepts

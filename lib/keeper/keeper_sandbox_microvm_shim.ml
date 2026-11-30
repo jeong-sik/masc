@@ -92,28 +92,74 @@ let shim_mount_args ~host_dir =
   [ "--volume"; host_dir ^ ":" ^ shim_guest_dir ^ ":ro" ]
 ;;
 
+(** Roots the guest's Effect box opens beside the request root (RFC
+    effect-mode-stays-inside-the-keeper-root, D6). The build volume takes
+    what a build writes on an Apple guest: a Keeper's [_build] is a link into
+    it ([Keeper_microvm_build_plan.build_link_target], a module of this
+    library that stays private), so a boxed build fails at its first write
+    without the grant. The other backends mount no build volume and keep
+    [_build] as a directory of the work volume; there the entry is not on the
+    host, and the shim gives it no rule. The toolchain root is read and run,
+    never written. Neither lies in the work volume, so neither opens another
+    Keeper's root; the shim refuses a declared root that covers the jail
+    root. *)
+let shim_write_roots = [ Keeper_microvm_build_plan.build_volume_guest_root ]
+;;
+
+(* The read roots for a payload path: the setting's rule, applied to the path
+   the config is written for. Read when the config is written: the setting is
+   the host's statement about the image, like the payload path, and both can
+   be set from the environment. [:]-separated there; an empty list says the
+   toolchain is all under the system roots. *)
+let shim_read_roots ~payload_path =
+  Env_config_sandbox.Runtime.guest_read_roots ~payload_path
+    ~stated:(Env_config_sandbox.Runtime.stated_shim_read_roots ())
+  |> String.split_on_char ':'
+  |> List.filter (fun root -> root <> "")
+;;
+
 (** The config the host writes for the guest's shim: the jail root is the
     work volume, the payload PATH is the image's, and the env allowlist
     names the config env the endpoint injects with every request
     ({!Keeper_sandbox_runtime.config_env_names}) -- the shim drops any
     request env it was not told to accept, and the guest is given the
-    config mount, so it must be told the names that point at it. No
-    [scratch_root] line: the boot mounts the guest's in-memory filesystem at
-    the shim's own default ({!Backend.scratch_guest_root} is that constant),
-    and a shim one release behind refuses a key it does not know, which
-    would fail every request on the guest. The host writes only the keys
-    every spoken shim reads. *)
+    config mount, so it must be told the names that point at it.
+    [read_roots] and [write_roots] are {!shim_read_roots} and
+    {!shim_write_roots}. The shim checks every [path] entry against them and
+    the system's read roots, so the toolchain the [payload_path] names has to
+    lie in one of the two. An image whose toolchain is all under the system
+    roots has no read root, and then there is no [read_roots] line: the shim
+    refuses an empty value, as it refuses every list that names nothing. No
+    [scratch_root] line: the boot mounts the
+    guest's in-memory filesystem at the shim's own default
+    ({!Backend.scratch_guest_root} is that constant), and a shim one release
+    behind refuses a key it does not know, which would fail every request on
+    the guest. That holds for [read_roots] and [write_roots] too: a guest
+    runs only the shim built from this server's own source
+    ({!Keeper_microvm_shim_readiness.verify}), so it reads the keys this
+    source reads. *)
 let shim_env_allowlist =
   Keeper_sandbox_runtime.config_env_names
   @ [ Keeper_github_identity.git_config_global_env_name ]
 ;;
 
+(* One line for a list that names something, none for one that names
+   nothing. *)
+let roots_line key roots =
+  match roots with
+  | [] -> []
+  | _ -> [ key ^ "=" ^ String.concat ":" roots ]
+;;
+
 let shim_config_content ~payload_path =
-  Printf.sprintf
-    "remote_root=%s\npath=%s\nenv_allowlist=%s\n"
-    work_volume_guest_root
-    payload_path
-    (String.concat "," shim_env_allowlist)
+  String.concat "\n"
+    ( [ "remote_root=" ^ work_volume_guest_root
+      ; "path=" ^ payload_path
+      ; "env_allowlist=" ^ String.concat "," shim_env_allowlist
+      ]
+    @ roots_line "read_roots" (shim_read_roots ~payload_path)
+    @ roots_line "write_roots" shim_write_roots
+    @ [ "" ] )
 ;;
 
 (** What the guest endpoint declares to the remote runner. No caller env

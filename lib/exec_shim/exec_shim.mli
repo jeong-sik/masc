@@ -276,21 +276,33 @@ val check_request_root_jail
 
     [read_roots] and [write_roots] are optional: [:]-separated lists of
     absolute directories, read like [path]. They are the endpoint operator's
-    granted roots (RFC effect-mode-stays-inside-the-keeper-root D2); absent
-    means none. Nothing grants them yet: the Effect box that opens them is
-    the next layer of that RFC, and until it lands the keys are read,
-    checked and written back, nothing more. An entry that is [remote_root],
-    holds it or lies inside it is rejected: a granted root cannot be
-    narrower than the jail it overlaps, so it would hand one payload the
-    jail or every Keeper's part of it. The two are compared as spelled
-    (repeated slashes, [.] and [..] folded), not resolved.
+    granted roots for the Effect box ({!build_effect_box}); absent means none.
+    The Effect box grants only what is named, and it must keep every Keeper
+    to its own root, so the config is refused when it is read for any of these
+    (RFC effect-mode-stays-inside-the-keeper-root D2 and D3; {!parse_config}
+    lists them with the rest):
+    a [read_roots] or [write_roots] entry that is [remote_root], holds it or
+    lies inside it, which would hand one payload the whole jail or a Keeper's
+    part of it; a [remote_root] that is, holds or lies inside a system read
+    root ({!effect_system_read_roots}); a granted root under the shared tmp
+    directory, or a [read_roots] entry under a [write_roots] entry, since
+    every payload of the endpoint can write there; a [path] entry under a
+    [write_roots] entry, for the same reason; a [path] entry outside the
+    system read roots and [read_roots], since a program the box cannot read
+    and execute fails every request before it starts; and an [env_file] under
+    the shared tmp directory or a [write_roots] entry, since a payload could
+    rewrite what the next one is given as its environment. Paths are compared
+    as spelled (repeated slashes, [.] and [..] folded), not resolved. A request
+    root that a link resolves under a system read root is refused when the
+    request runs ({!build_effect_box}). A path value that holds a NUL byte is
+    rejected: the kernel ends a path there.
 
     Unknown keys, duplicate keys, a missing/relative/empty [remote_root],
     a malformed [path], [read_roots] or [write_roots], a relative or empty
-    [env_file] or [scratch_root], a [read_roots] or [write_roots] entry that
-    overlaps [remote_root], or a config path that is not a regular file,
-    fails {!refuse_endpoint_file} or cannot be read are all rejected with
-    [remote_ssh_shim_config_error] and the shim refuses to execute.  Only a
+    [env_file] or [scratch_root], any of the refusals above, or a config
+    path that is not a regular file, fails {!refuse_endpoint_file} or cannot
+    be read are all rejected with [remote_ssh_shim_config_error] and the shim
+    refuses to execute.  Only a
     regular file is read, and that and its owner and mode are decided before
     reading, so a FIFO at the path is refused rather than waited on.  An
     error names a key or a line number, never text from the file. *)
@@ -324,6 +336,17 @@ val jail_for_request
     directory read as an escape. *)
 
 val parse_config : string -> (config, string) result
+(** The config text as the shim reads it, or [remote_ssh_shim_config_error]
+    with what is wrong. Besides a malformed line or value, it refuses what the
+    Effect box could not keep to one Keeper (RFC
+    effect-mode-stays-inside-the-keeper-root D2 and D3): a granted root that is
+    [remote_root], holds it or lies inside it; a [remote_root] inside a system
+    read root ({!effect_system_read_roots}); a granted root under the shared
+    tmp directory; a [read_roots] entry under a [write_roots] entry; a [path]
+    entry under a [write_roots] entry; a [path] entry outside the system read
+    roots and [read_roots]; and an [env_file] under the shared tmp directory or
+    a [write_roots] entry. An error names a key, a line or an entry's number,
+    never a path from the file. *)
 
 val render_config : config -> string
 (** Serialize a decoded config, including the endpoint-owned tool path,
@@ -381,9 +404,22 @@ val payload_env :
 (** {1 The box} *)
 
 val observe_supported : unit -> bool
-(** Whether this kernel lets the shim box a payload: Landlock ABI >= 1 and
-    seccomp filtering, read through the syscalls themselves. Always [false]
-    off Linux. *)
+(** Whether this kernel lets the shim box an Observe or Guest_local payload:
+    Landlock ABI >= 1 and seccomp filtering, read through the syscalls
+    themselves. Always [false] off Linux. *)
+
+val effect_box_minimum_abi : int
+(** [= 3]: the oldest Landlock ABI the Effect box runs on. ABI 3 added
+    LANDLOCK_ACCESS_FS_TRUNCATE; without it a direct truncate(2) passes a
+    ruleset that refuses writes, so one Keeper could empty another Keeper's
+    token file. *)
+
+val effect_box_supported : unit -> bool
+(** Whether this kernel lets the shim box an Effect payload: Landlock ABI >=
+    {!effect_box_minimum_abi}. The box is a Landlock ruleset alone and asks
+    nothing of seccomp. Whether this host lets the shim create the ruleset is
+    known when a request builds one ({!build_effect_box}). Always [false] off
+    Linux. *)
 
 val user_notif_supported : unit -> bool
 (** Whether this kernel accepts [SECCOMP_FILTER_FLAG_NEW_LISTENER] (Linux
@@ -398,19 +434,142 @@ val user_notif_supported : unit -> bool
     probed in-process without a side effect that outlives the probe).
     Always [false] off Linux. *)
 
-type execution_plan =
-  | Run_effect  (** unrestricted, as before v3 *)
-  | Run_boxed of
-      { deny_fs : bool  (** Landlock: writes only under scratch or to verified /dev/null *)
-      ; deny_net : bool  (** seccomp: [socket(2)] answers EPERM *)
-      }
-  | Refuse_observe_unsupported
+(** The box a payload runs in. *)
+type box =
+  | Observe_box
+      (** Landlock: writes only under the run's scratch or to the verified
+          /dev/null; seccomp: [socket(2)] answers EPERM. *)
+  | Guest_local_box  (** seccomp: [socket(2)] answers EPERM; writes stay in the box. *)
+  | Effect_box
+      (** A Landlock allowlist: the request root, /tmp and the granted roots
+          writable, the system read roots read-only, sockets left alone
+          ({!build_effect_box}). *)
 
-val plan_for_mode : supported:bool -> Exec_ssh_protocol.mode -> execution_plan
-(** [Effect] runs unboxed; [Observe] denies persistent filesystem writes and sockets,
-    allowing its scratch and the verified /dev/null discard device;
-    [Guest_local] denies sockets. Either box on an unsupported host is a
-    refusal. Pure, so the decision is pinned by a test on every host. *)
+type execution_plan =
+  | Run_boxed of box
+  | Refuse_observe_unsupported
+  | Refuse_effect_unsupported
+
+val plan_for_mode : supported:bool -> effect_supported:bool -> Exec_ssh_protocol.mode -> execution_plan
+(** [Effect] gets the Effect box; [Observe] and [Guest_local] get theirs.
+    There is no unboxed run: a box this kernel cannot build is a refusal.
+    Pure, so the decision is pinned by a test on every host. *)
+
+val effect_box_unsupported_code : string
+(** [= "effect_box_unsupported"]: the [shim_error] of an Effect request
+    refused because this host cannot build the box. *)
+
+val effect_box_error_code : string
+(** [= "effect_box_error"]: the [shim_error] of an Effect request refused
+    because a root of its box could not be granted. *)
+
+(** {2 The Effect box}
+
+    RFC effect-mode-stays-inside-the-keeper-root. Keepers on one endpoint run
+    as one Unix account, each with its own GitHub token under its root. The
+    Observe box grants "/" and takes writes away, which cannot hold a payload
+    that has to write; the Effect box grants only what it names, so another
+    Keeper's root is refused by the kernel. The parent builds the ruleset
+    before the fork, so a root that cannot be granted is known while the
+    request can still be refused with its reason; the child only puts it on,
+    and a failure there is the ordinary setup failure. *)
+
+val effect_system_read_roots : string list
+(** What the box opens read-only besides the request root, /tmp and the
+    granted roots. One list serves the box and the config check. A path this
+    host does not have gets no rule. *)
+
+type resolved_places = {
+  writable : string -> bool;
+      (** Under the shared tmp or a [write_roots] entry, as the paths resolve. *)
+  inside_jail : string -> bool;
+      (** The endpoint's [remote_root] itself or a path under it. *)
+  above_jail : string -> bool;
+      (** A directory that holds [remote_root]. *)
+}
+
+val resolved_places : jail:string -> write_roots:string list -> resolved_places
+(** Where the paths of one request resolve to. A [remote_root] that is not
+    on this host belongs to no place: both jail rules answer [false] for
+    every path. {!run} has already refused such a request before it comes
+    here. *)
+
+val check_resolved_targets :
+  places:resolved_places -> write_roots:string list -> read_roots:string list ->
+  payload_path:string list -> env_file:string option -> (unit, string) result
+(** The config's rules read again on the resolved paths, when the request
+    runs, before {!build_effect_box}. {!parse_config} compares spellings and
+    cannot see a link in a parent directory; the program lookup follows links.
+    So, of the entries that are on this host: no [write_roots] or [read_roots]
+    entry may resolve inside [remote_root] or to a directory above it, where
+    it would open another Keeper's root; no [read_roots] entry, [path] entry
+    or the [env_file] may resolve under a [write_roots] entry or the shared
+    tmp directory, where every payload of the endpoint can replace what the
+    next one runs or is given; no [path] entry may resolve inside
+    [remote_root] or to a directory above it, where every Keeper of the
+    endpoint could plant a program. [Ok] when none does. [Error] starts with
+    {!effect_box_error_code} and names the key and the entry's number, never a
+    path. Raises nothing: a path that is not on this host takes no part. *)
+
+val check_resolved_program : places:resolved_places -> string -> (unit, string) result
+(** The program a lookup in [path] has found for the name the request gives
+    without a slash, read again where it resolves. It may not resolve under a
+    [write_roots] entry or the shared tmp directory, nor inside
+    [remote_root]: a link in a clean directory can name a program where every
+    Keeper can write or in another Keeper's root. [Ok] for a program that
+    resolves elsewhere; [Error] for one that does not resolve at all, as the
+    lookup has just found it. The caller applies it to a looked-up program
+    only: one the request names with a slash is the Keeper's own choice, and
+    one that a shell or an interpreter the request runs looks up later is not
+    read. *)
+
+type effect_box = {
+  ruleset : Unix.file_descr;
+  absent_write_roots : int list;
+}
+(** One Effect request's box. [ruleset] is put on by the child and closed by
+    the caller. [absent_write_roots] are the numbers, ascending, of the
+    [write_roots] entries that are not on this host and so got no rule; []
+    when the box holds every entry the config declares. *)
+
+val build_effect_box :
+  request_root:string -> read_roots:string list -> write_roots:string list ->
+  (effect_box, string) result
+(** The ruleset of one Effect request, with every rule added: the system read
+    roots and character devices, the request root, /tmp, then [write_roots]
+    writable and [read_roots] read-only. The caller closes
+    [effect_box.ruleset] once the child has put the box on.
+
+    [Error] starts with {!effect_box_error_code}. A root the config declares
+    is named by its key and its entry's number, never its path. The system
+    roots, the devices and /tmp are fixed names of this shim, not config
+    text, and are named. Raises nothing else: a failed grant is an [Error].
+
+    The request root and the roots the config declares are opened without
+    following a link and must be directories: a link standing at one is
+    refused, not followed, because a payload that can write its directory
+    could point it at another Keeper's root. The system roots follow links,
+    as a merged-/usr host needs. The request root is also refused when it
+    resolves under a system read root, which the box opens to every payload.
+
+    A [write_roots] entry that is not on this host gets no rule, is listed in
+    {!effect_box.absent_write_roots}, and the box is still built: a guest has
+    its build volume on one backend and not on another, while the host's
+    config names it for both, and a write root only adds access. A [read_roots]
+    entry that is not there is an [Error], since [path] may name the toolchain
+    under it. *)
+
+val effect_tmp_directory : string -> string option
+(** The directory an Effect payload gets as TMPDIR, [.tmp] under its root,
+    made [0700] when missing. [None] when it is not there and cannot be made,
+    or when a file or a symlink stands at the path. *)
+
+val effect_env :
+  root:string -> ?tmpdir:string -> (string * string) list -> (string * string) list
+(** The payload environment with HOME at the request root and TMPDIR at
+    {!effect_tmp_directory}'s directory when there is one. Keepers on one
+    endpoint share an account, and a HOME they all may write lets one
+    Keeper's [.gitconfig] run a command inside another Keeper's box. *)
 
 val child_boundary_of_ack : string -> Exec_ssh_protocol.execution_boundary
 (** Decode the fixed child-owned status-pipe protocol: setup acknowledgement,
@@ -498,8 +657,10 @@ val probe : unit -> Exec_ssh_protocol.probe
     {!Exec_ssh_protocol.protocol_version}, which is the compatibility value
     checked by the SSH runner. [capabilities] carries
     {!Exec_ssh_protocol.observe_capability} exactly when {!observe_supported}
-    is true on this host, and {!Exec_ssh_protocol.interactive_stdin_capability}
-    for this build's interactive input contract. *)
+    is true on this host, {!Exec_ssh_protocol.effect_box_capability} exactly
+    when {!effect_box_supported} is, and
+    {!Exec_ssh_protocol.interactive_stdin_capability} for this build's
+    interactive input contract. *)
 
 val main : unit -> unit
 (** [masc-exec-shim --probe] prints {!probe} via

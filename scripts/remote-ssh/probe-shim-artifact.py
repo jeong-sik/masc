@@ -39,6 +39,54 @@ def source_identity(shim_bytes, source_commit):
     return f"{commit}/{state}"
 
 
+# The directory the candidate's Effect box opens to every payload. It is the
+# shim's own constant (effect_shared_tmp in lib/exec_shim/exec_shim.ml).
+SHARED_TMP = "/tmp"
+
+
+def outside_shared_tmp(path):
+    """False when [path] lies under the shared tmp, links followed."""
+    shared = os.path.realpath(SHARED_TMP)
+    target = os.path.realpath(path)
+    return not (target == shared or target.startswith(shared + os.sep))
+
+
+# A private directory for the probe's files, outside the shared tmp: the
+# candidate's Effect box opens /tmp to every payload, so its shim refuses a
+# config that keeps an env file there, and this probe writes one. The
+# account's home comes first; one that cannot hold the directory, or whose
+# directory lies under the shared tmp after all (kept there, or reached
+# through a link), is passed over for the directory the probe runs in. When
+# that one is not used either the process stops, naming each place and why.
+def scratch_tree():
+    try:
+        working = os.getcwd()
+    except OSError:
+        working = ""
+    home = os.environ.get("HOME")
+    places = (
+        ("the home directory", home, "is not set" if home is None else "is empty"),
+        ("the current directory", working, "cannot be read"),
+    )
+    set_aside = []
+    for name, parent, missing in places:
+        if not parent:
+            set_aside.append(f"{name} {missing}")
+            continue
+        try:
+            tree = tempfile.TemporaryDirectory(prefix="masc-shim-artifact-", dir=parent)
+        except OSError:
+            set_aside.append(f"{name} cannot hold a directory")
+            continue
+        if outside_shared_tmp(tree.name):
+            return tree
+        tree.cleanup()
+        set_aside.append(f"{name} keeps its files under {Path(SHARED_TMP).resolve()}")
+    raise SystemExit("the probe's files need a directory outside the shared tmp and none "
+                     "was found: run it from a directory outside it, with a home directory "
+                     "outside it. " + "; ".join(set_aside))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shim", type=Path, required=True)
@@ -59,7 +107,10 @@ def main():
     file_description = subprocess.check_output(["file", str(shim)], text=True).strip()
     if "statically linked" not in file_description:
         raise SystemExit("candidate shim is not statically linked")
-    with tempfile.TemporaryDirectory(prefix="masc-shim-artifact-") as directory:
+    # The tree goes under the account's home when there is one, outside the
+    # shared tmp (scratch_tree says why).
+    scratch = scratch_tree()
+    with scratch as directory:
         root = Path(directory)
         workspace = root / "workspace with spaces"
         workspace.mkdir()

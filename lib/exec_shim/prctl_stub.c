@@ -16,6 +16,19 @@
  * for development while the production artifact is the static musl Linux
  * binary from scripts/build-shim-static.sh.
  *
+ * ocaml_prctl_set_nondumpable : unit -> unit
+ *
+ * On Linux: prctl(PR_SET_DUMPABLE, 0).  A process that is not dumpable
+ * cannot be attached with ptrace by another process of the same account,
+ * and the /proc/<pid> entries that would open its descriptors belong to
+ * root.  The shim's parent holds the pipes and, for an Effect request, has
+ * just built the box without being in one: only the child it forks puts the
+ * box on.  A payload running under the same account could otherwise attach
+ * to that parent and read the endpoint through it.  The guest agent clears
+ * the flag the same way (agent_stub.c).  Raises Unix.Unix_error on failure.
+ *
+ * On non-Linux hosts: no-op.
+ *
  * ocaml_shim_host_signal_number : int -> int
  *
  * Converts an OCaml abstract signal code (as reported by
@@ -48,6 +61,16 @@ CAMLprim value ocaml_prctl_set_pdeathsig(value vunit)
 #ifdef __linux__
   if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0)
     uerror("prctl(PR_SET_PDEATHSIG)", Nothing);
+#endif
+  CAMLreturn(Val_unit);
+}
+
+CAMLprim value ocaml_prctl_set_nondumpable(value vunit)
+{
+  CAMLparam1(vunit);
+#ifdef __linux__
+  if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0)
+    uerror("prctl(PR_SET_DUMPABLE)", Nothing);
 #endif
   CAMLreturn(Val_unit);
 }

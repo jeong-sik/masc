@@ -243,7 +243,14 @@ let describe = function
       stdout stderr
   | Masc_exec.Sandbox_target.Transport_failed { reason; _ } -> "transport failed: " ^ reason
 
+(* The real shim runs a payload only where it can build the Effect box. On
+   another host it refuses the request with effect_box_unsupported, which is
+   the box working, not this transport failing. *)
+let need_effect_box () =
+  if not (Exec_shim.effect_box_supported ()) then skip ()
+
 let test_a_request_runs_through_the_agent () =
+  need_effect_box ();
   with_proxy
   @@ fun session ->
   let streamed_stdout = Buffer.create 16
@@ -276,6 +283,7 @@ let test_a_probe_reads_the_shim_through_the_agent () =
 
 (* The shim stops the payload at the request's own budget. *)
 let test_the_payload_budget_is_the_shims () =
+  need_effect_box ();
   with_proxy
   @@ fun session ->
   match run_request ~timeout_sec:1.0 session.endpoint [ "sleep"; "30" ] with
@@ -290,6 +298,7 @@ let test_the_payload_budget_is_the_shims () =
    connect budget. The request still has its own budget and the shim's
    margin after it, so the shim, not the host, stops the payload. *)
 let test_a_late_hello_leaves_the_request_its_budget () =
+  need_effect_box ();
   with_proxy ~mode:(Late_hello { answered_first = 1; silent_connections = 4 })
   @@ fun session ->
   (match Remote.For_testing.run_probe session.endpoint with
@@ -330,6 +339,7 @@ let test_a_connection_cut_after_the_request_is_a_transport_failure () =
 (* Cancelling the request's fiber closes its connection; the agent closes the
    shim's stdin and the shim stops the payload. *)
 let test_a_cancelled_request_stops_its_payload () =
+  need_effect_box ();
   let { root; _ } = the_agent () in
   let pid_file = Filename.concat (Filename.concat root keeper) "cancelled-payload.pid" in
   with_proxy

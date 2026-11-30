@@ -95,6 +95,7 @@ let major_of_probe (p : probe) : (major, string) result =
          (Printf.sprintf "the shim speaks v%d and this build speaks %s" n (majors_text ())))
 
 let observe_capability = "observe"
+let effect_box_capability = "effect_box"
 let user_notif_capability = "user_notif"
 let request_acceptance_capability = "request_acceptance_frame"
 let interactive_stdin_capability = "interactive_stdin"
@@ -468,6 +469,13 @@ let opt_json to_json = function
   | None -> `Null
   | Some x -> to_json x
 
+(* [plan] names the box the mode asks for. For [Effect] it keeps its wire
+   value "unrestricted" although the Effect box is a filesystem allowlist
+   (RFC effect-mode-stays-inside-the-keeper-root): a shim is replaced on its
+   endpoints before the server that reads its receipts, and a server that
+   knows only this name refuses any other. Renaming it needs a request-side
+   signal and belongs to a later protocol version. [boundary] says whether
+   the box was applied. *)
 let execution_receipt_to_yojson { mode; boundary } =
   let plan = match mode with
     | Effect -> "unrestricted"

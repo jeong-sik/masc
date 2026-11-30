@@ -538,13 +538,18 @@ val shim_config_guest_path : string
 val shim_mount_args : host_dir:string -> string list
 
 val shim_config_content : payload_path:string -> string
-(** [remote_root=<work root>], [path=<payload_path>] and
-    [env_allowlist=<config env names + GIT_CONFIG_GLOBAL>]: the lines the
-    guest's shim reads.
+(** [remote_root=<work root>], [path=<payload_path>],
+    [env_allowlist=<config env names + GIT_CONFIG_GLOBAL>], and the two roots
+    of the guest's Effect box, [read_roots=] and [write_roots=] (RFC
+    effect-mode-stays-inside-the-keeper-root D6; see the module that holds
+    them): the lines the guest's shim reads.
     No [scratch_root]: the boot mounts the scratch filesystem at the shim's
     default ({!Keeper_microvm_backend.scratch_guest_root}), and a shim one
     release behind refuses any key it does not know, failing every request
-    on the guest. *)
+    on the guest. The same holds for the two roots in the other direction: a
+    shim that reads them refuses a [path=] into the opam switch when the
+    config has no [read_roots=]. The server that writes these lines and the
+    shim that reads them are replaced in the same window. *)
 
 val remote_env_allowlist : string list
 val remote_connect_timeout_sec : int

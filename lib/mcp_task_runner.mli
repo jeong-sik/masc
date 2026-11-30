@@ -9,8 +9,8 @@
     a [result] is [Completed] (a tool-level [isError] result included, as
     the MCP schema says), an [error] is [Failed] with that code.
 
-    The fork runs on the server's switch, not the request's, so answering
-    the request does not cancel the work. An exception from the call is
+    The server's switch owns the fork, and each invocation receives its own
+    switch for resources and child fibers. An exception from the call is
     recorded as [Failed]; only [Eio.Cancel.Cancelled] propagates, which
     leaves the record [Working] when the server itself stops. *)
 
@@ -35,9 +35,9 @@ val start :
   tool_name:string ->
   now:(unit -> string) ->
   id:Yojson.Safe.t ->
-  (unit -> Yojson.Safe.t) ->
+  (Eio.Switch.t -> Yojson.Safe.t) ->
   Yojson.Safe.t
-(** Persist, fork [run] on [sw], and return the JSON-RPC response for the
+(** Persist, fork [run] in a new switch owned by [sw], and return the response for the
     request: [{ task }] on success, an [Internal_error] when the record
     could not be written (then [run] is never called). [on_settled] runs
     in the background fiber after the outcome was written (or refused

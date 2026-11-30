@@ -67,8 +67,9 @@ let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id
   | Ok record ->
     let task_id = record.task_id in
     Eio.Fiber.fork ~sw (fun () ->
+      Eio.Fiber.yield ();
       let status =
-        match run () with
+        match Eio.Switch.run run with
         | response -> status_of_response response
         | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
         | exception exn ->

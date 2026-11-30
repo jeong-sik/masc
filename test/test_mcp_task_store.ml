@@ -377,19 +377,23 @@ let started_task_id json =
 
 let test_start_answers_before_the_call_finishes () =
   with_base @@ fun base_path ->
-  Eio.Switch.run @@ fun sw ->
+  Eio.Switch.run @@ fun server_sw ->
   let release, set_release = Eio.Promise.create () in
   let calls = ref 0 in
-  let run () =
+  let released = ref false in
+  let run task_sw =
+    Eio.Switch.on_release task_sw (fun () -> released := true);
     incr calls;
     Eio.Promise.await release;
     `Assoc [ "jsonrpc", `String "2.0"; "id", `Int 9; "result", `Assoc [ "content", `List [] ] ]
   in
   let settled, set_settled = Eio.Promise.create () in
   let response =
-    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
+    Eio.Switch.run @@ fun _request_sw ->
+    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw:server_sw ~base_path ~owner
       ~tool_name:"masc_fusion" ~now:(fun () -> t0) ~id:(`Int 9) run
   in
+  check Alcotest.int "returned before executing the call" 0 !calls;
   let task_id = started_task_id response in
   check string_ "answered while the call runs" "working" (read_disk_status ~base_path task_id);
   check string_ "answer is the task" "working"
@@ -397,6 +401,7 @@ let test_start_answers_before_the_call_finishes () =
   Eio.Promise.resolve set_release ();
   Eio.Promise.await settled;
   check Alcotest.int "ran once" 1 !calls;
+  check Alcotest.bool "job resources released before settlement" true !released;
   check string_ "completed when the call returned" "completed" (read_disk_status ~base_path task_id)
 
 let test_a_raising_call_is_recorded_as_failed () =
@@ -406,7 +411,7 @@ let test_a_raising_call_is_recorded_as_failed () =
   let response =
     R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
       ~tool_name:"masc_fusion" ~now:(fun () -> t0) ~id:(`Int 9)
-      (fun () -> failwith "boom")
+      (fun _task_sw -> failwith "boom")
   in
   Eio.Promise.await settled;
   let task_id = started_task_id response in
@@ -424,7 +429,7 @@ let test_a_cancel_during_the_call_stands () =
   let response =
     R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
       ~tool_name:"masc_fusion" ~now:(fun () -> t0) ~id:(`Int 9)
-      (fun () ->
+      (fun _task_sw ->
         Eio.Promise.await release;
         `Assoc [ "result", `Assoc [] ])
   in

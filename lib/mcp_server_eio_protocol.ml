@@ -1071,7 +1071,7 @@ let handle_request
                          state
                          id)
               | "tools/call" ->
-                let handle_tools_call auth_token =
+                let handle_tools_call ~sw auth_token =
                   let operation_start_time = Eio.Time.now clock in
                   (* What the executor knows about the bearer: the door's
                      answer when it resolved one, the token otherwise. *)
@@ -1404,14 +1404,14 @@ let handle_request
                 in
                 let handle_tools_call_or_task auth_token =
                   match Mcp_task_runner.task_request_of_params req.params with
-                  | Mcp_task_runner.Not_requested -> handle_tools_call auth_token
+                  | Mcp_task_runner.Not_requested -> handle_tools_call ~sw auth_token
                   | Mcp_task_runner.Invalid message ->
                     make_error_typed ~id Mcp_error_code.Invalid_params message
                   | Mcp_task_runner.Requested ->
                     (match Mcp_server_eio_call_request.decode req.params, state.Mcp_server.sw with
                      | Error _, (Some _ | None) ->
                        (* The ordinary path words the decode error. *)
-                       handle_tools_call auth_token
+                       handle_tools_call ~sw auth_token
                      | Ok call, (Some _ | None)
                        when Mcp_elicitation.needs_confirmation
                               (Mcp_server_eio_call_request.requested_name call) ->
@@ -1432,7 +1432,7 @@ let handle_request
                          ~tool_name:(Mcp_server_eio_call_request.requested_name call)
                          ~now:Masc_domain.now_iso
                          ~id
-                         (fun () -> handle_tools_call auth_token))
+                         (fun task_sw -> handle_tools_call ~sw:task_sw auth_token))
                 in
                 with_required_auth
                   ~base_path

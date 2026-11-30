@@ -12,24 +12,17 @@ let read_board_quarantines ~now ~keeper (m : Model.t) =
     { m with knowledge = { m.knowledge with board_recovery } },
     [Cmd.Http_get { epoch = m.epoch; req = sent }]
 
-(* A re-read the server refused for good keeps the slot's value stale and
-   stops asking, like a [Failed] slot: a notice's [invalidate] makes the
-   failure retryable, and [force] asks anyway (RFC #55665 3.5). *)
 let needs_fetch ~force obs =
   if force then true
   else
     match obs with
-    | Observed.Value { reading = Observed.Read_failed { retryable; _ }; _ }
-    | Observed.Failed { retryable; _ } ->
-        retryable
-    | Observed.Value
-        { freshness = Observed.Fresh; reading = Observed.Idle | Observed.Reading _; _ } ->
-        false
+    | Observed.Value { freshness = Observed.Fresh; _ } -> false
+    | Observed.Failed { retryable = false; _ } -> false
     | Observed.Loading _
-    | Observed.Value
-        { freshness = Observed.Stale; reading = Observed.Idle | Observed.Reading _; _ }
+    | Observed.Value { freshness = Observed.Stale; _ }
     | Observed.Absent
-    | Observed.Unreported ->
+    | Observed.Unreported
+    | Observed.Failed { retryable = true; _ } ->
         true
 
 let needs_planning ~force (work : Work_store.t) =

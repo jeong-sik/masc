@@ -6046,6 +6046,145 @@ let bound_channel_label ~rt ~connector_id
   | Some name -> "#" ^ name
   | None -> b.channel_id
 
+let gateway_state_display ~lang = function
+  | Wire_runtime.Gateway_connected ->
+      (Theme.Status_ok, Say.resolve lang (Say.make ~ko:"연결됨" ~en:"connected"))
+  | Wire_runtime.Gateway_disconnected ->
+      ( Theme.Status_attention
+      , Say.resolve lang (Say.make ~ko:"끊김" ~en:"disconnected") )
+  | Wire_runtime.Gateway_awaiting_hello ->
+      ( Theme.Status_attention
+      , Say.resolve lang (Say.make ~ko:"hello 대기" ~en:"awaiting hello") )
+  | Wire_runtime.Gateway_identifying ->
+      ( Theme.Status_attention
+      , Say.resolve lang (Say.make ~ko:"인증 중" ~en:"identifying") )
+  | Wire_runtime.Gateway_resuming ->
+      ( Theme.Status_attention
+      , Say.resolve lang (Say.make ~ko:"세션 이어받는 중" ~en:"resuming") )
+  | Wire_runtime.Gateway_reconnect_pending ->
+      ( Theme.Status_attention
+      , Say.resolve lang (Say.make ~ko:"재연결 대기" ~en:"reconnect pending") )
+  | Wire_runtime.Gateway_failed ->
+      (Theme.Status_critical, Say.resolve lang (Say.make ~ko:"실패" ~en:"failed"))
+
+let directory_state_display ~lang = function
+  | Wire_runtime.Directory_not_started ->
+      Say.resolve lang (Say.make ~ko:"아직 안 읽음" ~en:"not started")
+  | Wire_runtime.Directory_refreshing ->
+      Say.resolve lang (Say.make ~ko:"읽는 중" ~en:"refreshing")
+  | Wire_runtime.Directory_complete ->
+      Say.resolve lang (Say.make ~ko:"모두 읽음" ~en:"complete")
+  | Wire_runtime.Directory_partial ->
+      Say.resolve lang (Say.make ~ko:"일부만 읽음" ~en:"partial")
+
+(* Status rows above the binding list, most urgent first: a short card keeps
+   the first ones. *)
+let connector_status_lines ~lang ~(theme : Theme.t)
+    (gateway : Wire_runtime.connector_gateway) =
+  let tone, state = gateway_state_display ~lang gateway.gateway_state in
+  let missing_token =
+    match gateway.bot_token_present, gateway.app_token_present with
+    | false, _ -> Some (Say.make ~ko:"봇 토큰 없음" ~en:"no bot token")
+    | true, Some false -> Some (Say.make ~ko:"앱 토큰 없음" ~en:"no app token")
+    | true, (Some true | None) -> None
+  in
+  let token =
+    Say.resolve lang
+      (Option.value missing_token
+         ~default:(Say.make ~ko:"토큰 있음" ~en:"token set"))
+  in
+  let tone =
+    if Option.is_some missing_token then Theme.Status_critical else tone
+  in
+  let ready =
+    Option.value
+      ~default:(Glyph.to_utf8 Glyph.Missing_absent)
+      gateway.last_ready_at
+  in
+  let socket_line =
+    ( Printf.sprintf "%s %s · %s · READY %s"
+        (Say.resolve lang (Say.make ~ko:"게이트웨이" ~en:"Gateway"))
+        state token ready
+    , H.status_style ~theme tone )
+  in
+  let trigger =
+    Printf.sprintf "%s %s"
+      (Say.resolve lang (Say.make ~ko:"트리거" ~en:"Trigger"))
+      gateway.trigger_policy
+  in
+  match gateway.server_directory with
+  | None -> [ socket_line; (trigger, H.secondary_style ~theme ()) ]
+  | Some d ->
+      let failures =
+        List.filter_map
+          (fun (label, scopes) ->
+            match scopes with
+            | [] -> None
+            | _ :: _ ->
+                Some
+                  (Printf.sprintf "%s: %s" (Say.resolve lang label)
+                     (String.concat ", " scopes)))
+          [
+            ( Say.make ~ko:"권한 거부" ~en:"permission denied"
+            , d.permission_denied );
+            ( Say.make ~ko:"인증 실패" ~en:"auth failed"
+            , d.authentication_failed );
+            (Say.make ~ko:"오류" ~en:"errors", d.directory_errors);
+          ]
+      in
+      let directory_style =
+        match failures with
+        | [] -> H.secondary_style ~theme ()
+        | _ :: _ -> H.status_style ~theme Theme.Status_attention
+      in
+      let directory_line =
+        ( String.concat " · "
+            (Printf.sprintf "%s %s"
+               (Say.resolve lang (Say.make ~ko:"디렉터리" ~en:"Directory"))
+               (directory_state_display ~lang d.directory_state)
+            :: failures)
+        , directory_style )
+      in
+      let bot =
+        match d.bot_user_name with
+        | Some name -> "@" ^ name
+        | None -> Glyph.to_utf8 Glyph.Missing_absent
+      in
+      let identity_line =
+        ( Printf.sprintf "%s %s · %s %d · %s"
+            (Say.resolve lang (Say.make ~ko:"봇" ~en:"Bot"))
+            bot
+            (Say.resolve lang (Say.make ~ko:"서버" ~en:"Servers"))
+            d.guild_count trigger
+        , H.secondary_style ~theme () )
+      in
+      [ socket_line; directory_line; identity_line ]
+
+(* The binding table needs its header, the rule under it and one row. *)
+let connector_binding_table_min_h = 3
+
+(* Draws the status rows that leave the table its minimum, and returns what is
+   left for the table. *)
+let draw_connector_status ~lang ~theme ~grid ~(rect : Rect.t)
+    (gateway : Wire_runtime.connector_gateway option) =
+  match gateway with
+  | None -> rect
+  | Some gateway ->
+      let room = Int.max 0 (rect.h - connector_binding_table_min_h) in
+      let lines =
+        List.filteri
+          (fun i _ -> i < room)
+          (connector_status_lines ~lang ~theme gateway)
+      in
+      List.iteri
+        (fun i (line, style) ->
+          ignore
+            (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:(rect.y + i)
+               ~max_w:rect.w ~style line))
+        lines;
+      let used = List.length lines in
+      Rect.make ~x:rect.x ~y:(rect.y + used) ~w:rect.w ~h:(rect.h - used)
+
 let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp ~focused grid =
   let lang = model.lang in
@@ -6068,6 +6207,9 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
     match selected with
     | None -> ()
     | Some c -> (
+        let inner =
+          draw_connector_status ~lang ~theme ~grid ~rect:inner c.gateway
+        in
         match c.configured_bindings with
         | Wire_runtime.Bindings_unreadable reason ->
             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme

@@ -40,6 +40,8 @@ import {
 } from '../../core'
 import { DataTable, RefreshButton, SplitHandle, UPlotChart, useSplitSize, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
+import { parseGateConnectorsResponse, type GateConnectorsResponse } from '../../api/schemas/gate-connectors'
+import { GateConnectorStatus } from './gate-connector-status'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -53,13 +55,16 @@ import {
   snapshotUnavailableReason,
   toObservedNumber,
   type DashboardToolRow,
-  type GateConnectorRow,
   type McpClientRow,
   type ToolMetricsSeriesPayload,
   type WorkspaceViewProps,
 } from './types'
 
 type ToolsSubSection = 'catalog' | 'skills' | 'connectors' | 'oauth' | 'clients'
+
+const fetchGateConnectors = (signal: AbortSignal) =>
+  apiGet<GateConnectorsResponse>('/api/v1/gate/connectors', { signal, decode: parseGateConnectorsResponse })
+
 type OAuthTarget = { readonly keeper: string; readonly epoch: number }
 
 interface SkillSummaryItem {
@@ -369,7 +374,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const seriesObs = resourceCache.observe<ToolMetricsSeriesPayload>(seriesKey).value
   const toolsObs = resourceCache.observe<unknown>('runtime:dashboard-tools').value
   const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
-  const connectorsObs = resourceCache.observe<{ readonly connectors?: readonly GateConnectorRow[] }>('runtime:gate-connectors').value
+  const connectorsObs = resourceCache.observe<GateConnectorsResponse>('runtime:gate-connectors').value
   const clientsObs = resourceCache.observe<{ readonly clients?: readonly McpClientRow[] }>('runtime:mcp-clients').value
 
   const utcOffsetMin = localUtcOffsetMin()
@@ -407,9 +412,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       )
     }
     if (targetSection === 'connectors') {
-      return resourceCache.fetch<{ readonly connectors?: readonly GateConnectorRow[] }>(
+      return resourceCache.fetch<GateConnectorsResponse>(
         'runtime:gate-connectors',
-        (signal) => apiGet('/api/v1/gate/connectors', { signal }),
+        fetchGateConnectors,
         { ttlMs: 15_000, topics: ['connectors', 'gate', 'gate_connector_changed'], reason },
       )
     }
@@ -854,9 +859,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     setBanner(null)
     pushShellToast(`${target.connectorId} 바인딩 완료.`, 'success')
     setBindTarget(null)
-    void resourceCache.fetch<{ readonly connectors?: readonly GateConnectorRow[] }>(
+    void resourceCache.fetch<GateConnectorsResponse>(
       'runtime:gate-connectors',
-      (signal) => apiGet('/api/v1/gate/connectors', { signal }),
+      fetchGateConnectors,
       { reason: 'manual' },
     )
   }
@@ -876,9 +881,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     }
     setBanner(null)
     pushShellToast(`${connectorId} 채널 ${channelId} 해제됨.`, 'success')
-    void resourceCache.fetch<{ readonly connectors?: readonly GateConnectorRow[] }>(
+    void resourceCache.fetch<GateConnectorsResponse>(
       'runtime:gate-connectors',
-      (signal) => apiGet('/api/v1/gate/connectors', { signal }),
+      fetchGateConnectors,
       { reason: 'manual' },
     )
   }
@@ -965,7 +970,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   }
 
   const skillsList = skillsObs.kind === 'value' ? (skillsObs.data.snapshot?.skills ?? []) : []
-  const connectorsList = connectorsObs.kind === 'value' ? (connectorsObs.data.connectors ?? []) : []
+  const connectorsList = connectorsObs.kind === 'value' ? connectorsObs.data.connectors : []
   const clientsList = clientsObs.kind === 'value' ? (clientsObs.data.clients ?? []) : []
 
   return html`
@@ -1226,14 +1231,17 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                       <div class="wka-h">
                         <h3>${c.display_name} (${c.channel})</h3>
                         <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: c.connected ? 'var(--ok-fg)' : 'var(--warn-fg)' }}>
-                          ${c.connected ? 'connected' : (c.status || 'offline')}
+                          ${c.connected ? 'connected' : c.status}
                         </span>
                       </div>
                       ${c.error && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>${c.error}</div>`}
+                      ${c.gateway && html`<${GateConnectorStatus} gateway=${c.gateway} />`}
                       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-                        ${(c.configured_bindings ?? []).length === 0
+                        ${c.bindings.kind === 'unreadable'
+                          ? html`<span class="ap-error" role="alert" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 저장소를 읽지 못함: ${c.bindings.error}</span>`
+                          : c.bindings.rows.length === 0
                           ? html`<span class="dtable-absent" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 없음</span>`
-                          : (c.configured_bindings ?? []).map((b) => html`
+                          : c.bindings.rows.map((b) => html`
                               <div key=${`${b.channel_id}:${b.keeper_name}`} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--fs-12)' }}>
                                 <span class="mono">${b.channel_id} → ${b.keeper_name}</span>
                                 ${canBroadcastTools && html`

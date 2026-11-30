@@ -1077,10 +1077,10 @@ let make_rich_model ~lang ~cols ~rows =
              connector_id = "slack-ops";
              display_name = "Slack #masc-ops";
              connection = Wire_runtime.Connector_connected;
-             channel = Some "masc-ops";
              error = None;
-             binding_count = 3;
-             configured_bindings = [];
+             configured_bindings =
+               Wire_runtime.Bindings_read
+                 [ { channel_id = "C0OPS"; keeper_name = "alpha" } ];
            };
          ]
     |> Runtime_store.apply_browser_lane ~observed_at:now_mono

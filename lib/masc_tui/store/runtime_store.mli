@@ -212,6 +212,9 @@ type t = {
   fusion_scroll_offset : int;
   connector_selected_index : int;
   connector_scroll_offset : int;
+  connector_binding_selected_index : int;
+      (** Row in the selected connector's binding list. *)
+  connector_binding_scroll_offset : int;
   mcp_client_selected_index : int;
   mcp_client_scroll_offset : int;
   addon_selected_index : int;
@@ -470,6 +473,13 @@ val filtered_browser_clients : t -> Wire_runtime.browser_client_row list
 val filtered_browser_tabs : t -> Wire_runtime.browser_tab_row list
 val selected_lane : t -> Wire_runtime.failover_lane option
 val selected_connector : t -> Wire_runtime.connector_row option
+
+val selected_connector_binding : t -> Wire_runtime.connector_binding option
+(** The selected row of the selected connector's binding list. *)
+
+val connector_channel_name :
+  connector_id:string -> channel_id:string -> t -> string option
+(** The channel name seen for [channel_id], from the fetched name page. *)
 val selected_addon_instance : t -> Wire_runtime.addon_instance option
 val selected_live_dos_screen : t -> bool
 val selected_browser_client : t -> Wire_runtime.browser_client_row option

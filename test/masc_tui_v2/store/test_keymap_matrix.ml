@@ -796,30 +796,30 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         connector_id = "slack-eng";
         display_name = "Slack #eng";
         connection = Wire_runtime.Connector_connected;
-        channel = Some "eng";
         error = None;
-        binding_count = 2;
         configured_bindings =
-          [ { channel_id = "C01ENG"; keeper_name = "alpha" } ];
+          Wire_runtime.Bindings_read
+            [
+              { channel_id = "C01ENG"; keeper_name = "alpha" };
+              { channel_id = "C02OPS"; keeper_name = "gamma" };
+            ];
       };
       {
         connector_id = "discord-ops";
         display_name = "Discord #ops";
         connection = Wire_runtime.Connector_connected;
-        channel = Some "ops";
         error = None;
-        binding_count = 1;
         configured_bindings =
-          [ { channel_id = "998877"; keeper_name = "beta" } ];
+          Wire_runtime.Bindings_read
+            [ { channel_id = "998877"; keeper_name = "beta" } ];
       };
       {
         connector_id = "github-webhook";
         display_name = "GitHub Hooks";
         connection = Wire_runtime.Connector_stale;
-        channel = None;
         error = Some "slow poll";
-        binding_count = 3;
-        configured_bindings = [];
+        configured_bindings =
+          Wire_runtime.Bindings_unreadable "binding store read failed";
       };
     ]
   in
@@ -6512,8 +6512,8 @@ let test_wave2_100pct_menu_reachability_matrix () =
   Alcotest.(check bool) "404 marks turn_transcript absent for turn_ref" true
     (Option.equal String.equal ks_a.absent_transcript_ref (Some "trace#1"));
 
-  (* 5e. Unbind_connector asks on the first U and sends the real channel_id from
-     configured_bindings on the second *)
+  (* 5e. Unbind_connector asks on the first U and sends the selected binding's
+     channel_id and Keeper on the second *)
   let m_conn =
     {
       base with
@@ -6571,7 +6571,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
                   };
               _;
             } ->
-            Option.equal String.equal sent expected
+            String.equal sent expected
         | _ -> false)
       cmds
   in
@@ -6583,7 +6583,8 @@ let test_wave2_100pct_menu_reachability_matrix () =
             {
               row with
               Wire_runtime.configured_bindings =
-                [ { Wire_runtime.channel_id = "C01ENG"; keeper_name } ];
+                Wire_runtime.Bindings_read
+                  [ { Wire_runtime.channel_id = "C01ENG"; keeper_name } ];
             }
           else row)
         (Runtime_store.filtered_connectors m.Model.runtime)
@@ -6600,7 +6601,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
   let m_in_window, in_window_cmds = u_at 3_400_000_000L m_conn_asked in
   Alcotest.(check bool) "second U 2.4 s later unbinds the Keeper the row names"
     true
-    (sends_unbind_naming (Some "alpha") in_window_cmds);
+    (sends_unbind_naming "alpha" in_window_cmds);
   Alcotest.(check bool) "the sent unbind clears the arm" true
     (Option.is_none m_in_window.Model.unbind_armed);
   let m_late, late_cmds = u_at 3_500_000_000L m_conn_asked in
@@ -6619,13 +6620,51 @@ let test_wave2_100pct_menu_reachability_matrix () =
     (Option.is_some m_rebound_asked.Model.unbind_armed);
   let _, rebound_cmds = step m_rebound_asked (char_key ~shift:true "U") in
   Alcotest.(check bool) "third U unbinds the new Keeper" true
-    (sends_unbind_naming (Some "beta") rebound_cmds);
-  let m_unnamed_asked, _ =
-    step (rebound_to "" m_conn) (char_key ~shift:true "U")
+    (sends_unbind_naming "beta" rebound_cmds);
+
+  (* 5e-3. Tab to the binding list, move down, and U cuts that row. Moving to
+     another connector starts its list at the first row again. *)
+  let key_step m k = fst (step m (mk_key k)) in
+  let m_second_row =
+    key_step (key_step m_conn Keymap.Input.Tab) Keymap.Input.Down
   in
-  let _, unnamed_cmds = step m_unnamed_asked (char_key ~shift:true "U") in
-  Alcotest.(check bool) "a binding with no Keeper name unbinds with none" true
-    (sends_unbind_naming None unnamed_cmds);
+  Alcotest.(check int) "Down on the binding pane selects the second binding" 1
+    m_second_row.Model.runtime.connector_binding_selected_index;
+  let m_second_asked, _ = step m_second_row (char_key ~shift:true "U") in
+  let _, second_cmds = step m_second_asked (char_key ~shift:true "U") in
+  Alcotest.(check bool) "U unbinds the selected binding" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_connector_unbind
+                   {
+                     connector = "slack-eng";
+                     channel_id = "C02OPS";
+                     keeper_name = "gamma";
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       second_cmds);
+  let m_back_on_list =
+    fst (step m_second_row (mk_key ~shift:true Keymap.Input.Tab))
+  in
+  let m_other_connector = key_step m_back_on_list Keymap.Input.Down in
+  Alcotest.(check int) "the connector moved" 1
+    m_other_connector.Model.runtime.connector_selected_index;
+  Alcotest.(check int) "its binding list starts at the first row" 0
+    m_other_connector.Model.runtime.connector_binding_selected_index;
+  let m_unreadable = key_step m_other_connector Keymap.Input.Down in
+  let m_unreadable_asked, unreadable_cmds =
+    step m_unreadable (char_key ~shift:true "U")
+  in
+  Alcotest.(check bool) "an unreadable binding store sends no unbind" false
+    (sends_any_unbind unreadable_cmds);
+  Alcotest.(check bool) "an unreadable binding store arms nothing" true
+    (Option.is_none m_unreadable_asked.Model.unbind_armed);
 
   (* 5f. Harness_overrule dive callsites refuse empty modal when no 64-hex verdict is linked,
      and reject 63-hex & task IDs while accepting exact 64-hex *)

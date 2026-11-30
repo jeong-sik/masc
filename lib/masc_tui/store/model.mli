@@ -243,7 +243,7 @@ type unbind_target =
   | Unbind_connector_channel of {
       connector : string;
       channel_id : string;
-      keeper_name : string option;
+      keeper_name : string;
     }
 
 type toast = {
@@ -507,6 +507,16 @@ val sync_sidebar_cursor : t -> t
 val body_top_y : t -> int
 val sidebar_rect : t -> Rect.t option
 val body_rect : t -> Rect.t
+val connector_column_rects :
+  bp:Masc_tui_ui.Layout.breakpoint ->
+  show_bindings:bool ->
+  t ->
+  Rect.t ->
+  Rect.t * Rect.t
+(** The connector list and binding list rectangles of the Connectors screen's
+    left column. Too short for both, the one [show_bindings] names gets the
+    whole column and the other is empty. *)
+
 val pane_rects : t -> Rect.t list
 (** Exact screen rectangles of interactive panes in focus index order
     ([0 .. focusable_pane_count m - 1]) for SSOT mouse hit-testing across 2/3/4

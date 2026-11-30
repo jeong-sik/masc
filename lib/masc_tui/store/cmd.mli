@@ -378,7 +378,7 @@ type post_request =
   | Post_connector_unbind of {
       connector : string;
       channel_id : string;
-      keeper_name : string option;
+      keeper_name : string;
     }
   | Post_repo_add of { url : string; branch : string option }
   | Post_task_cancel of {

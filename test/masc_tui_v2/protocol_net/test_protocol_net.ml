@@ -5653,6 +5653,7 @@ let test_wave2_live_wire_codecs () =
             "available": true,
             "connected": true,
             "channel": "slack",
+            "binding_store_read_ok": true,
             "configured_bindings": [
               { "channel_id": "C01ALPHA", "keeper_name": "alpha" }
             ]
@@ -5664,10 +5665,40 @@ let test_wave2_live_wire_codecs () =
     expect_ok "decode_connectors live configured_bindings"
       (Wire_runtime.decode_connectors conns_json)
   in
-  Alcotest.(check int) "1 configured binding decoded" 1
-    (List.length (List.hd conns).configured_bindings);
-  Alcotest.(check string) "configured binding channel_id" "C01ALPHA"
-    (List.hd (List.hd conns).configured_bindings).channel_id;
+  (match (List.hd conns).configured_bindings with
+   | Wire_runtime.Bindings_read [ binding ] ->
+       Alcotest.(check string) "configured binding channel_id" "C01ALPHA"
+         binding.channel_id
+   | Wire_runtime.Bindings_read _ | Wire_runtime.Bindings_unreadable _ ->
+       Alcotest.fail "expected one configured binding");
+
+  (* A binding row the TUI cannot read fails the decode instead of vanishing
+     from the list, and an unreadable store is not an empty one. *)
+  let connector_with ~read_ok ~error ~bindings =
+    parse_json
+      (Printf.sprintf
+         {|{"connectors":[{"connector_id":"discord","display_name":"Discord",
+             "status":"connected","available":true,"connected":true,
+             "binding_store_read_ok":%b,"binding_store_error":%S,
+             "configured_bindings":%s}]}|}
+         read_ok error bindings)
+  in
+  (match
+     Wire_runtime.decode_connectors
+       (connector_with ~read_ok:true ~error:""
+          ~bindings:{|[{"channel_id":"1"}]|})
+   with
+   | Ok _ -> Alcotest.fail "a binding without a keeper_name must not decode"
+   | Error _ -> ());
+  (match
+     Wire_runtime.decode_connectors
+       (connector_with ~read_ok:false ~error:"store broken" ~bindings:"[]")
+   with
+   | Ok [ { configured_bindings = Wire_runtime.Bindings_unreadable reason; _ } ]
+     ->
+       Alcotest.(check string) "unreadable reason" "store broken" reason
+   | Ok _ -> Alcotest.fail "an unreadable store must not read as no bindings"
+   | Error message -> Alcotest.fail message);
 
   (* Live board_comment votes_up/votes_down fallback when score absent *)
   let post_detail_json =

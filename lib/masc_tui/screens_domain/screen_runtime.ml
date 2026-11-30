@@ -6012,7 +6012,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
           detail_lines
       end
 
-(* --- 6. Sub-Tab 6: Connectors & MCP Clients (Dedicated 2-Pane Screen) --- *)
+(* --- 6. Sub-Tab 6: Connectors, their Bindings & MCP Clients (3 panes) --- *)
 
 let connector_status_display ~lang = function
   | Wire_runtime.Connector_connected ->
@@ -6035,6 +6035,119 @@ let connector_status_display ~lang = function
       ( Glyph.Transport_stale
       , Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"오래됨" ~en:"Stale") )
+
+(* The channel name when one has been seen, else the id the binding holds. *)
+let bound_channel_label ~rt ~connector_id
+    (b : Wire_runtime.connector_binding) =
+  match
+    Runtime_store.connector_channel_name ~connector_id
+      ~channel_id:b.channel_id rt
+  with
+  | Some name -> "#" ^ name
+  | None -> b.channel_id
+
+let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
+    ~(theme : Theme.t) ~bp ~focused grid =
+  let lang = model.lang in
+  let rt = model.runtime in
+  let selected = Runtime_store.selected_connector rt in
+  let inner =
+    Card.draw ~cache grid ~rect ~theme
+      (H.card_spec
+         ?subtitle:
+           (Option.map
+              (fun (c : Wire_runtime.connector_row) -> c.display_name)
+              selected)
+         ~focused
+         ~hotkey:
+           (Say.resolve lang (Say.make ~ko:"[U] 해제" ~en:"[U] Unbind"))
+         (Say.resolve lang
+            (Say.make ~ko:"채널 바인딩" ~en:"Channel Bindings")))
+  in
+  if not (Rect.is_empty inner) then
+    match selected with
+    | None -> ()
+    | Some c -> (
+        match c.configured_bindings with
+        | Wire_runtime.Bindings_unreadable reason ->
+            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
+              ~hint:reason
+              (Say.resolve lang
+                 (Say.make ~ko:"바인딩 저장소를 읽지 못함"
+                    ~en:"Binding store unreadable"))
+        | Wire_runtime.Bindings_read [] ->
+            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
+              ~hint:
+                (Say.resolve lang
+                   (Say.make ~ko:"[n] 키로 채널을 바인드하세요"
+                      ~en:"Press [n] to bind a channel"))
+              (Say.resolve lang
+                 (Say.make ~ko:"바인딩 없음" ~en:"No bound channels"))
+        | Wire_runtime.Bindings_read bindings ->
+            let columns : Table.column list =
+              [
+                {
+                  id = "name";
+                  header = Say.make ~ko:"채널" ~en:"Channel";
+                  priority = 1;
+                  min_width = 8;
+                  max_width = None;
+                  weight = 3;
+                  align = Table.Left;
+                };
+                {
+                  id = "id";
+                  header = Say.literal "ID";
+                  priority = 0;
+                  min_width = 8;
+                  max_width = None;
+                  weight = 3;
+                  align = Table.Left;
+                };
+                {
+                  id = "keeper";
+                  header = Say.make ~ko:"키퍼" ~en:"Keeper";
+                  priority = 0;
+                  min_width = 8;
+                  max_width = None;
+                  weight = 2;
+                  align = Table.Left;
+                };
+              ]
+            in
+            let rows =
+              List.map
+                (fun (b : Wire_runtime.connector_binding) ->
+                  let name =
+                    match
+                      Runtime_store.connector_channel_name
+                        ~connector_id:c.connector_id ~channel_id:b.channel_id rt
+                    with
+                    | Some name -> "#" ^ name
+                    | None -> Glyph.to_utf8 Glyph.Missing_unreported
+                  in
+                  {
+                    Table.id = b.channel_id;
+                    cells =
+                      [
+                        ("name", Table.text_cell name);
+                        ( "id"
+                        , Table.text_cell
+                            ~fg:(Color.of_rgb theme.text_secondary)
+                            b.channel_id );
+                        ("keeper", Table.text_cell ("@" ^ b.keeper_name));
+                      ];
+                  })
+                bindings
+            in
+            ignore
+              (Table.draw grid ~rect:inner ~theme ~caps:H.default_caps ~lang
+                 ~col_gap:(Layout.table_col_gap bp)
+                 ~scroll:rt.connector_binding_scroll_offset
+                 ~selected:
+                   (H.clamp_index (List.length bindings)
+                      rt.connector_binding_selected_index)
+                 ~focused ~columns rows))
 
 let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
@@ -6062,16 +6175,28 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
               (Printf.sprintf "%d named: %s" (List.length ns) preview))
     | None -> None
   in
+  let list_focused = Model.pane_focused model 0 in
+  let bindings_focused = Model.detail_pane_focused ~detail_index:1 model in
+  let list_rect, bindings_rect =
+    Model.connector_column_rects ~bp
+      ~show_bindings:(Int.equal model.nav.pane_index 1)
+      model left_rect
+  in
+  if not (Rect.is_empty bindings_rect) then
+    draw_connector_bindings ~model ~cache ~rect:bindings_rect ~theme ~bp
+      ~focused:bindings_focused grid;
   let left_inner =
-    Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ?subtitle:sel_conn_names_sub ~focused:(Model.pane_focused model 0)
-         ~hotkey:
+    if Rect.is_empty list_rect then Rect.empty
+    else
+      Card.draw ~cache grid ~rect:list_rect ~theme
+        (H.card_spec ?subtitle:sel_conn_names_sub ~focused:list_focused
+           ~hotkey:
+             (Say.resolve lang
+                (Say.make
+                   ~ko:"[n] 바인드 · [e] 설정"
+                   ~en:"[n] Bind · [e] Config"))
            (Say.resolve lang
-              (Say.make
-                 ~ko:"[n] 바인드 · [U] 해제 · [e] 설정"
-                 ~en:"[n] Bind · [U] Unbind · [e] Config"))
-         (Say.resolve lang
-            (Say.make ~ko:"채널 게이트 커넥터" ~en:"Channel Gate Connectors")))
+              (Say.make ~ko:"채널 게이트 커넥터" ~en:"Channel Gate Connectors")))
   in
   if not (Rect.is_empty left_inner) then begin
     let cs = Runtime_store.filtered_connectors rt in
@@ -6121,28 +6246,22 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
           List.map
             (fun (c : Wire_runtime.connector_row) ->
               let g, tone, st = connector_status_display ~lang c.connection in
-              let ch_names =
-                Runtime_store.connector_channel_names
-                  ~connector_id:c.connector_id rt
-              in
-              let ch =
-                match c.channel with
-                | Some s -> (
-                    match
-                      List.find_opt
-                        (fun (m : Wire_runtime.connector_name_mapping) ->
-                          String.equal m.id s)
-                        ch_names
-                    with
-                    | Some m -> Printf.sprintf "#%s (%s)" m.name s
-                    | None ->
-                        if String.starts_with ~prefix:"#" s then s else "#" ^ s)
-                | None -> (
-                    match ch_names with
-                    | [] -> Glyph.to_utf8 Glyph.Missing_absent
-                    | first :: _ ->
-                        Printf.sprintf "#%s (+%d)" first.name
-                          (Int.max 0 (List.length ch_names - 1)))
+              let ch, bind_count =
+                match c.configured_bindings with
+                | Wire_runtime.Bindings_unreadable _ ->
+                    let unread = Glyph.to_utf8 Glyph.Missing_unreported in
+                    (unread, unread)
+                | Wire_runtime.Bindings_read [] ->
+                    (Glyph.to_utf8 Glyph.Missing_absent, "0")
+                | Wire_runtime.Bindings_read (first :: rest) ->
+                    let label =
+                      bound_channel_label ~rt ~connector_id:c.connector_id first
+                    in
+                    ( (match rest with
+                       | [] -> label
+                       | _ :: _ ->
+                           Printf.sprintf "%s (+%d)" label (List.length rest))
+                    , Int.to_string (1 + List.length rest) )
               in
               let name_s =
                 match c.error with
@@ -6157,7 +6276,7 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
                     ("name", Table.text_cell name_s);
                     ( "ch"
                     , Table.text_cell ~fg:(Color.of_rgb theme.text_secondary) ch );
-                    ("bind", Table.text_cell (Int.to_string c.binding_count));
+                    ("bind", Table.text_cell bind_count);
                   ];
               })
             cs
@@ -6167,7 +6286,7 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
           (Table.draw grid ~rect:left_inner ~theme ~caps:H.default_caps ~lang
              ~col_gap:(Layout.table_col_gap bp)
              ~scroll:rt.connector_scroll_offset ~selected:sel
-             ~focused:(Model.pane_focused model 0) ~columns rows)
+             ~focused:list_focused ~columns rows)
     | Observed.Value _ ->
         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp left_inner) ~theme
           ~hint:
@@ -6189,7 +6308,7 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
          ~badge:
            (H.make_badge ~glyph:Glyph.Live_idle ~tone:Theme.Status_historical
               "SNAPSHOT · [r]")
-         ~focused:(Model.pane_focused model 1)
+         ~focused:(Model.pane_focused model 2)
          (Say.resolve lang
             (Say.make ~ko:"MCP 클라이언트 · 브라우저 레인"
                ~en:"MCP Clients & Browser Lane")))
@@ -6290,7 +6409,7 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
            (Table.draw grid ~rect:mcp_rect ~theme ~caps:H.default_caps ~lang
               ~col_gap:(Layout.table_col_gap bp)
               ~scroll:rt.mcp_client_scroll_offset ~selected:sel
-              ~focused:(Model.pane_focused model 1) ~columns rows)
+              ~focused:(Model.pane_focused model 2) ~columns rows)
      | Observed.Value _ ->
          H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp mcp_rect) ~theme
            (Say.resolve lang

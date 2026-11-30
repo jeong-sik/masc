@@ -217,7 +217,7 @@ type unbind_target =
   | Unbind_connector_channel of {
       connector : string;
       channel_id : string;
-      keeper_name : string option;
+      keeper_name : string;
     }
 
 type toast = {
@@ -562,7 +562,7 @@ let equal_unbind_target a b =
   | Unbind_connector_channel x, Unbind_connector_channel y ->
       String.equal x.connector y.connector
       && String.equal x.channel_id y.channel_id
-      && Option.equal String.equal x.keeper_name y.keeper_name
+      && String.equal x.keeper_name y.keeper_name
   | Unbind_oauth_provider _, Unbind_connector_channel _
   | Unbind_connector_channel _, Unbind_oauth_provider _ ->
       false
@@ -1736,10 +1736,10 @@ let focusable_pane_count m =
                   | Runtime_store.Tools_usage_calls
                   | Runtime_store.Tools_catalog_tree ->
                       1)
+              | Nav.Runtime_connectors -> 3
               | Nav.Runtime_quotas_credits
               | Nav.Runtime_failover_lanes
               | Nav.Runtime_fusion
-              | Nav.Runtime_connectors
               | Nav.Runtime_addons_browser ->
                   2)
           | Nav.Infra -> (
@@ -1768,6 +1768,31 @@ let split_v_ratio ~(gap : int) (r : Rect.t) (ratio : float) : Rect.t * Rect.t =
   let bh = max 0 (avail - th) in
   ( Rect.make ~x:r.x ~y:r.y ~w:r.w ~h:th
   , Rect.make ~x:r.x ~y:(r.y + th + gap) ~w:r.w ~h:bh )
+
+(* The Connectors screen draws the connector list above the selected
+   connector's bindings in its left column, and the mouse hit test splits that
+   column the same way. A card needs five rows; when two cards and their gap do
+   not fit, only the one [show_bindings] names is drawn. *)
+let connector_card_min_h = 5
+let connector_split_min_h = (2 * connector_card_min_h) + 1
+
+let connector_column_rects ~bp ~show_bindings m (rect : Rect.t) =
+  if rect.h >= connector_split_min_h then
+    let list_h =
+      Masc_tui_ui.Layout.adaptive_list_height
+        ~items:(List.length (Runtime_store.filtered_connectors m.runtime))
+        ~min_h:connector_card_min_h
+        ~max_h:(Int.max connector_card_min_h (rect.h / 2))
+        ()
+    in
+    match
+      Masc_tui_ui.Layout.split_v_bp bp rect
+        [ Masc_tui_ui.Layout.Fixed list_h; Masc_tui_ui.Layout.Flex 1 ]
+    with
+    | [ list; bindings ] -> (list, bindings)
+    | _ -> (rect, Rect.empty)
+  else if show_bindings then (Rect.empty, rect)
+  else (rect, Rect.empty)
 
 let pane_rects m =
   let br = body_rect m in
@@ -1982,9 +2007,22 @@ let pane_rects m =
                 let rl, rr = split_keeper_inner m.fleet.keeper_dive_tab r in
                 [ l; rl; rr ]
               else [ l; r ]
-        | Nav.Runtime ->
+        | Nav.Runtime -> (
             let a, b = split2 ~left_ratio:0.48 ~top_ratio:0.48 br in
-            [ a; b ]
+            match m.runtime.active_tab with
+            | Nav.Runtime_connectors ->
+                let list, bindings =
+                  connector_column_rects ~bp:(layout_breakpoint m)
+                    ~show_bindings:(Int.equal m.nav.pane_index 1) m a
+                in
+                [ list; bindings; b ]
+            | Nav.Runtime_quotas_credits
+            | Nav.Runtime_efficiency_spend
+            | Nav.Runtime_failover_lanes
+            | Nav.Runtime_fusion
+            | Nav.Runtime_tools_usage
+            | Nav.Runtime_addons_browser ->
+                [ a; b ])
         | Nav.Infra -> (
             match m.infra.active_tab with
             | Nav.Infra_sandboxes ->
@@ -2419,8 +2457,10 @@ let active_focus_label m =
                       pane_prefix ~ko:"도구 상세" ~en:"Tool Detail"
                     else pane_prefix ~ko:"도구·사용량" ~en:"Tools"
                 | Nav.Runtime_connectors ->
-                    if m.nav.pane_index = 1 then
+                    if m.nav.pane_index = 2 then
                       pane_prefix ~ko:"MCP·브라우저" ~en:"MCP & Browser"
+                    else if m.nav.pane_index = 1 then
+                      pane_prefix ~ko:"바인딩" ~en:"Bindings"
                     else pane_prefix ~ko:"커넥터" ~en:"Connectors"
                 | Nav.Runtime_addons_browser ->
                     if m.runtime.addon_catalog_mode then

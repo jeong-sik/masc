@@ -3009,26 +3009,36 @@ type connector_binding = {
   keeper_name : string;
 }
 
+type connector_bindings =
+  | Bindings_read of connector_binding list
+  | Bindings_unreadable of string
+
 type connector_row = {
   connector_id : string;
   display_name : string;
   connection : connector_connection;
-  channel : string option;
   error : string option;
-  binding_count : int;
-  configured_bindings : connector_binding list;
+  configured_bindings : connector_bindings;
 }
 
 let decode_connector_binding json =
-  match optional_nonblank_string json "channel_id" with
-  | Ok (Some channel_id) ->
-      let keeper_name =
-        match optional_nonblank_string json "keeper_name" with
-        | Ok (Some k) -> k
-        | Ok None | Error _ -> ""
-      in
-      Some { channel_id; keeper_name }
-  | Ok None | Error _ -> None
+  let* channel_id = required_nonblank_string json "channel_id" in
+  let* keeper_name = required_nonblank_string json "keeper_name" in
+  Ok { channel_id; keeper_name }
+
+(* The server sends an empty [configured_bindings] when it cannot read the
+   binding store, so [binding_store_read_ok] decides what the list means. *)
+let decode_connector_bindings json =
+  let* read_ok = required_bool_field json "binding_store_read_ok" in
+  if read_ok then
+    let* items = required_list_field json "configured_bindings" in
+    let* bindings =
+      decode_list "configured_bindings" decode_connector_binding items
+    in
+    Ok (Bindings_read bindings)
+  else
+    let* reason = required_nonblank_string json "binding_store_error" in
+    Ok (Bindings_unreadable reason)
 
 let decode_connector_row json =
   let* connector_id = required_nonblank_string json "connector_id" in
@@ -3049,22 +3059,9 @@ let decode_connector_row json =
              "connector %S status %S contradicts available=%b connected=%b"
              connector_id status available connected)
   in
-  let* channel = optional_nonblank_string json "channel" in
   let* error = optional_nonblank_string json "error" in
-  let* bindings_raw = optional_list_field json "configured_bindings" in
-  let configured_bindings =
-    List.filter_map decode_connector_binding bindings_raw
-  in
-  Ok
-    {
-      connector_id;
-      display_name;
-      connection;
-      channel;
-      error;
-      binding_count = List.length bindings_raw;
-      configured_bindings;
-    }
+  let* configured_bindings = decode_connector_bindings json in
+  Ok { connector_id; display_name; connection; error; configured_bindings }
 
 let decode_connectors json =
   let* _, body = unwrap_v2_or_raw json in

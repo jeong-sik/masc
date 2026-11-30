@@ -781,17 +781,23 @@ type connector_binding = {
   keeper_name : string;
 }
 
+type connector_bindings =
+  | Bindings_read of connector_binding list
+  | Bindings_unreadable of string
+      (** The server could not read the binding store; the string is its
+          reason. An unreadable store is not an unbound connector. *)
+
 type connector_row = {
   connector_id : string;
   display_name : string;
   connection : connector_connection;
-  channel : string option;
   error : string option;
-  binding_count : int;
-  configured_bindings : connector_binding list;
+  configured_bindings : connector_bindings;
 }
 
 val decode_connectors : Yojson.Safe.t -> (connector_row list, string) result
+(** A binding row without a non-blank [channel_id] and [keeper_name] fails the
+    whole decode, so the listed bindings and their count never disagree. *)
 
 val encode_connector_bind :
   channel_id:string -> keeper_name:string -> Yojson.Safe.t

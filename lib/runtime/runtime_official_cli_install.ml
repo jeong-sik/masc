@@ -1,4 +1,4 @@
-type client = Codex | Claude | Antigravity | Mistral_vibe | Kimi_code | Muse_code
+type client = Codex | Claude | Antigravity | Mistral_vibe | Kimi_code | Muse_code | Grok_build
 let name = function
   | Codex -> "codex"
   | Claude -> "claude"
@@ -6,6 +6,7 @@ let name = function
   | Mistral_vibe -> "vibe-acp"
   | Kimi_code -> "kimi"
   | Muse_code -> "muse"
+  | Grok_build -> "grok"
 let source_url = function
   | Codex -> "https://developers.openai.com/codex/cli/"
   | Claude -> "https://code.claude.com/docs/en/installation"
@@ -13,6 +14,7 @@ let source_url = function
   | Mistral_vibe -> "https://github.com/mistralai/mistral-vibe"
   | Kimi_code -> "https://www.kimi.com/coding/docs/en/kimi-cli.html"
   | Muse_code -> "https://dev.meta.ai/docs/muse-code"
+  | Grok_build -> "https://docs.x.ai/build/overview"
 let script = function
   | Codex -> "https://chatgpt.com/codex/install.sh", "sh"
   | Claude -> "https://claude.ai/install.sh", "bash"
@@ -20,6 +22,7 @@ let script = function
   | Mistral_vibe -> "https://mistral.ai/vibe/install.sh", "sh"
   | Kimi_code -> "https://code.kimi.com/install.sh", "sh"
   | Muse_code -> "https://dev.meta.ai/install.sh", "bash"
+  | Grok_build -> "https://x.ai/cli/install.sh", "bash"
 (* An executable regular file at [path], as the path was given. [stat] follows
    a link, so a link to such a file passes; the path returned is the link,
    not its target. The Claude Code installer keeps ~/.local/bin/claude as a
@@ -52,13 +55,15 @@ let install_dir_variable = function
   | Codex -> Some "CODEX_INSTALL_DIR"
   | Mistral_vibe | Kimi_code -> Some "UV_TOOL_BIN_DIR"
   | Muse_code -> Some "MUSE_INSTALL_DIR"
+  | Grok_build -> Some "GROK_BIN_DIR"
   | Claude | Antigravity -> None
 
 (* Where the vendor installer writes the client: the client's install
    directory variable when it is set, else ~/.local/bin (and ~/.cargo/bin for
-   uv-installed ACP clients such as vibe-acp and kimi). The Codex and Muse Code
-   installers write only to their variable's directory when it is set, so no
-   other directory is searched then. *)
+   uv-installed ACP clients such as vibe-acp and kimi, ~/.grok/bin for Grok
+   Build). The Codex, Muse Code and Grok Build installers write only to their
+   variable's directory when it is set, so no other directory is searched
+   then. *)
 let vendor_directories client =
   let explicit =
     match Option.bind (install_dir_variable client) Env_config_core.raw_value_opt with
@@ -76,12 +81,13 @@ let vendor_directories client =
       (match client with
        | Mistral_vibe | Kimi_code ->
          [ local_bin; Filename.concat home ".cargo/bin" ]
-       | Codex | Claude | Antigravity | Muse_code -> [ local_bin ])
+       | Codex | Claude | Antigravity | Muse_code -> [ local_bin ]
+       | Grok_build -> [ Filename.concat home ".grok/bin" ])
     | None -> []
   in
   match client, explicit with
-  | (Codex | Muse_code), _ :: _ -> explicit
-  | (Codex | Claude | Antigravity | Mistral_vibe | Kimi_code | Muse_code), _ ->
+  | (Codex | Muse_code | Grok_build), _ :: _ -> explicit
+  | (Codex | Claude | Antigravity | Mistral_vibe | Kimi_code | Muse_code | Grok_build), _ ->
     explicit @ home_fallbacks
 ;;
 

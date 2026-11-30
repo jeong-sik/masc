@@ -403,6 +403,7 @@ let resolve_media_capabilities
         [ Llm_provider.Provider_kind.OpenAI_compat, "opencode_go"
         ; Llm_provider.Provider_kind.Anthropic, "anthropic"
         ]
+      | Runtime_acp_client.Grok_build -> [ Llm_provider.Provider_kind.OpenAI_compat, "xai" ]
     in
     let catalog = lookup_official_catalog_caps ~providers model.api_name in
     let live_probe =

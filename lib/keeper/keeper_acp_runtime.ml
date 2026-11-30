@@ -2385,7 +2385,7 @@ let host_tool_profile ~driver native_posture =
   | Acp.Kimi_code, Runtime_native_tools.Native_none ->
     Some Runtime_kimi_agent_profile.surface_revision
   | Acp.Kimi_code, (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full)
-  | ( (Acp.Antigravity | Acp.Mistral_vibe | Acp.Muse_code)
+  | ( (Acp.Antigravity | Acp.Mistral_vibe | Acp.Muse_code | Acp.Grok_build)
     , ( Runtime_native_tools.Native_none
       | Runtime_native_tools.Native_read
       | Runtime_native_tools.Native_full ) ) -> None

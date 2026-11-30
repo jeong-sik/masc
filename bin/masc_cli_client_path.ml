@@ -8,6 +8,7 @@ let client_arg =
     ; "mistral-vibe", Install.Mistral_vibe
     ; "kimi-code", Install.Kimi_code
     ; "muse-code", Install.Muse_code
+    ; "grok-build", Install.Grok_build
     ]
 ;;
 
@@ -18,6 +19,7 @@ let client_name = function
   | Install.Mistral_vibe -> "mistral-vibe"
   | Install.Kimi_code -> "kimi-code"
   | Install.Muse_code -> "muse-code"
+  | Install.Grok_build -> "grok-build"
 ;;
 
 let to_json ~client ~command ~path =

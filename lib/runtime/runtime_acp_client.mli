@@ -1,6 +1,7 @@
 (** Unified persistent ACP v1 (Agent Client Protocol) JSON-RPC 2.0 over stdio
     client for official subscription CLIs: Antigravity ([agy acp]), Kimi Code
-    ([kimi acp]), Mistral Vibe ([vibe-acp]), and Muse Code ([muse acp]).
+    ([kimi acp]), Mistral Vibe ([vibe-acp]), Muse Code ([muse acp]) and Grok
+    Build ([grok agent stdio]).
 
     Each client value owns one persistent child process bound to a per-Keeper
     [Eio.Switch.t], amortizing CLI cold start across turns while keeping crash
@@ -13,6 +14,7 @@ type driver =
   | Kimi_code
   | Mistral_vibe
   | Muse_code
+  | Grok_build
 [@@deriving show, eq]
 
 val all_drivers : driver list
@@ -147,6 +149,10 @@ type usage_channel =
           estimate ({!Runtime_muse_session_log}), so [context_used] after a
           prompt, and [replayed_context_used] after a load or resume, are the
           newest request's counted input plus output from the journal. *)
+  | Usage_in_grok_prompt_meta
+      (** The host reports the turn's counts, summed over its model calls, in
+          the [session/prompt] result's [_meta.usage] (Grok Build 1.0.92). It
+          sends no [usage_update], so [context_used] stays unknown. *)
 
 (** Where {!prompt} sees that the host compacted its own session. *)
 type compaction_record =
@@ -182,6 +188,10 @@ type mcp_identifier_syntax =
           (Mistral Vibe). *)
   | Implicit_vendor_mcp_kind
       (** Unqualified tool name paired with wire [kind = "mcp"]. *)
+  | Grok_use_tool_wrapper
+      (** The host's native [use_tool], named in [_meta."x.ai/tool".name],
+          carrying [<server>__<tool>] in [rawInput.tool_name] (live-verified
+          against [grok 1.0.92]). *)
 [@@deriving show, eq]
 
 (** How a driver's host takes the name of the MCP server the Keeper passes with

@@ -40,10 +40,9 @@ let binding_audit_read_path () =
   configured_write_path "MASC_DISCORD_BINDING_AUDIT_PATH"
     ~filename:Common.connector_binding_audit_filename
 
-(* [Include_empty], not [Omit]: the audit wire shape carries a [guild_id]
-   key for Discord rows and the dashboard reads that shape. Nothing resolves
-   guild ids, so the constant-empty field is declared at the store level
-   instead of resolved per event. *)
+(* Discord writes its own rows and audit lines ([Channel_gate_discord_binding]):
+   every audit line has a [guild_id], filled for a server row and empty for a
+   channel row, which is the [Include_empty] shape the dashboard reads. *)
 let binding_store =
   Store.create ~connector_id ~binding_store_path ~binding_store_read_path ~binding_audit_path
     ~binding_audit_read_path ~guild_id_field:Store.Include_empty

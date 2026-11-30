@@ -245,7 +245,7 @@ let mutate store ~decide =
 let validate_target target =
   let id = String.trim (target_id target) in
   if String.equal id ""
-  then Error (Store.Mutation_rejected (target_kind target ^ " id is required"))
+  then Error (Store.Mutation_rejected (target_kind target ^ "_id is required"))
   else
     Ok
       (match target with

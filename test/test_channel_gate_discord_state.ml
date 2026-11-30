@@ -339,9 +339,8 @@ let test_connectors_json_uses_one_typed_observation () =
       check int "active count describes the rendered observations" rendered_active
         (aggregate |> U.member "active_count" |> U.to_int))
 
-(* The audit wire shape keeps a constant-empty [guild_id] key for Discord
-   rows: dashboards read that shape, and the sidecar that once resolved
-   real guild ids is gone. *)
+(* A channel row's audit line keeps an empty [guild_id]: dashboards read that
+   shape. A server row fills it. *)
 let test_bind_audit_carries_constant_empty_guild_id () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->

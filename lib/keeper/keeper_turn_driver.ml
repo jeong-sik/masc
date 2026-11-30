@@ -2680,7 +2680,6 @@ let run_named
     ?on_yield
     ?on_resume
     ?agent_ref
-    ?transport
     ?checkpoint_sidecar
     ?(cache_system_prompt = false)
     ?checkpoint_sink
@@ -3148,11 +3147,6 @@ let run_named
               ]))
        Keeper_runtime_manifest.Runtime_routed
    | Runtime_agent.No_reroute_needed | Runtime_agent.No_capable_runtime _ -> ());
-  let transport_resolved =
-    match transport with
-    | Some t -> t
-    | None -> Masc_grpc_transport.from_env ()
-  in
   (* The vision delegation must not spend candidates this walk has already
      tried (or the non-vision candidate currently executing). Excluding every
      declared lane candidate up front wrongly suppressed unattempted vision
@@ -4515,7 +4509,6 @@ let run_named
             ; hooks
             ; approval_gate
             ; raw_trace
-            ; transport_resolved
             ; checkpoint_sidecar
             ; cache_system_prompt
             ; checkpoint_sink =

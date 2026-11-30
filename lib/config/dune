@@ -25,7 +25,6 @@
   keeper_microvm_guest_size
   keeper_runtime_setting_registry
   keeper_sandbox_config
-  masc_grpc_transport
   masc_network_defaults
   masc_time_constants
   nickname_words

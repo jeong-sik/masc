@@ -497,7 +497,6 @@ val run_named :
   ?on_yield:(unit -> unit) ->
   ?on_resume:(unit -> unit) ->
   ?agent_ref:Agent_core.Agent.t option ref ->
-  ?transport:Masc_grpc_transport.t ->
   ?checkpoint_sidecar:Yojson.Safe.t ->
   ?cache_system_prompt:bool ->
   ?checkpoint_sink:Agent_core.Agent.checkpoint_sink ->

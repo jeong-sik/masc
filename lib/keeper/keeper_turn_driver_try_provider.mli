@@ -469,7 +469,6 @@ type try_provider_ctx =
             watching it to answer. *)
   ; raw_trace : Agent_core.Raw_trace.t option
   ; trace_link : (string * string) option
-  ; transport_resolved : Masc_grpc_transport.t
   ; checkpoint_sidecar : Yojson.Safe.t option
   ; cache_system_prompt : bool
   ; checkpoint_sink : Agent_core.Agent.checkpoint_sink option

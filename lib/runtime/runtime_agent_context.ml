@@ -111,7 +111,6 @@ type config =
   ; trace_link : (string * string) option
   ; enable_thinking : bool option
   ; preserve_thinking : bool option
-  ; transport : Masc_grpc_transport.t
   ; checkpoint_sidecar : Yojson.Safe.t option
   ; cache_system_prompt : bool
   ; yield_on_tool : bool
@@ -180,7 +179,6 @@ let default_config
   ; trace_link = None
   ; enable_thinking = None
   ; preserve_thinking = None
-  ; transport = Masc_grpc_transport.from_env ()
   ; checkpoint_sidecar = None
   ; cache_system_prompt = false
   ; yield_on_tool = false

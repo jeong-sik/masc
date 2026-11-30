@@ -154,17 +154,6 @@ let test_keepalive_sleep_chunk_default () =
   check (float 0.01) "default sleep chunk 0.5s" 0.5
     (Cfg.KeeperKeepalive.sleep_chunk_sec ())
 
-(* ── KeeperGrpc config defaults ────────────────────────── *)
-
-let test_grpc_backoff_default () =
-  check (float 0.1) "default grpc backoff 5.0s" 5.0
-    Cfg.KeeperGrpc.reconnect_backoff_sec
-
-let test_grpc_backoff_range () =
-  let v = Cfg.KeeperGrpc.reconnect_backoff_sec in
-  check bool "backoff >= 1.0" true (v >= 1.0);
-  check bool "backoff <= 60.0" true (v <= 60.0)
-
 (* ── KeeperProactive config defaults ──────────────────── *)
 (* max_attempts cases removed with the knob (masc#25123 dead-knob audit). *)
 
@@ -335,10 +324,6 @@ let () =
       test_case "interval has one resolved SSOT" `Quick
         test_keepalive_interval_has_one_resolved_ssot;
       test_case "sleep_chunk default" `Quick test_keepalive_sleep_chunk_default;
-    ];
-    "grpc_config", [
-      test_case "backoff default" `Quick test_grpc_backoff_default;
-      test_case "backoff range" `Quick test_grpc_backoff_range;
     ];
     "proactive_config", [
       test_case "timing_ring default" `Quick test_timing_ring_size_default;

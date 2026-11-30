@@ -1212,7 +1212,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="runtime-addons-tab"]')?.classList.contains('ov--split')).toBe(true)
   })
 
-  it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('refreshes provider accounts after key registration (%s) and requires a real single-user revision', async outcome => {
+  it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('handles the key registration result (%s) and requires a real single-user revision', async outcome => {
     authSession.value = {
       kind: 'multi_account_signed_in',
       mode: 'multi_account',
@@ -1229,11 +1229,14 @@ describe('workspaces/runtime', () => {
     const newAccount = { provider_account_id: 'pa-key-02', integration_id: 'openai_codex', kind: 'key' }
     let registered = false
     let authReads = 0
+    let finishAuthRead!: () => void
+    const authResponse = new Promise<void>(resolve => { finishAuthRead = resolve })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/auth/session') {
         authReads += 1
+        await authResponse
         return jsonResponse({}, 401)
       }
       if (init?.method === 'POST') {
@@ -1342,10 +1345,16 @@ describe('workspaces/runtime', () => {
     })
 
     if (outcome === 'session expired') {
+      try {
+        await vi.waitFor(() => {
+          expect(authReads).toBe(1)
+          expect(form.isConnected).toBe(false)
+        })
+        expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
+      } finally {
+        finishAuthRead()
+      }
       await vi.waitFor(() => expect(authSession.peek().kind).toBe('account_changed'))
-      expect(authReads).toBe(1)
-      expect(form.isConnected).toBe(false)
-      expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
       return
     }
     await vi.waitFor(() => expect(container.textContent).toContain(newAccount.provider_account_id))

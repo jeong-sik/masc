@@ -109,7 +109,7 @@ data class TextMessageStart(
 @Serializable
 data class TextMessageContent(
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("messageId") val messageId: String? = null,
+    @SerialName("messageId") val messageId: String,
     @SerialName("delta") val delta: String,
     @SerialName("metadata") val metadata: TextContentMetadata,
 )
@@ -117,8 +117,49 @@ data class TextMessageContent(
 @Serializable
 data class TextMessageEnd(
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("messageId") val messageId: String? = null,
+    @SerialName("messageId") val messageId: String,
     @SerialName("metadata") val metadata: FrameMetadata,
+)
+
+@Serializable
+data class MascReasoning(
+    @SerialName("threadId") val threadId: String,
+    @SerialName("runId") val runId: String? = null,
+    @SerialName("reasoningResponse") val reasoningResponse: ResponseIdentity,
+    @SerialName("thinkingBlockIndex") val thinkingBlockIndex: Long,
+)
+
+@Serializable
+data class ReasoningMetadata(
+    @SerialName("masc") val masc: MascReasoning,
+)
+
+@Serializable
+enum class ReasoningRole {
+    @SerialName("reasoning") Reasoning,
+}
+
+@Serializable
+data class ReasoningBoundary(
+    @SerialName("timestamp") val timestamp: Long,
+    @SerialName("messageId") val messageId: String,
+    @SerialName("metadata") val metadata: ReasoningMetadata,
+)
+
+@Serializable
+data class ReasoningMessageStart(
+    @SerialName("timestamp") val timestamp: Long,
+    @SerialName("messageId") val messageId: String,
+    @SerialName("role") val role: ReasoningRole,
+    @SerialName("metadata") val metadata: ReasoningMetadata,
+)
+
+@Serializable
+data class ReasoningMessageContent(
+    @SerialName("timestamp") val timestamp: Long,
+    @SerialName("messageId") val messageId: String,
+    @SerialName("delta") val delta: String,
+    @SerialName("metadata") val metadata: ReasoningMetadata,
 )
 
 @Serializable
@@ -191,10 +232,6 @@ sealed interface CustomName {
 
     data object KeeperModelContentActivity : CustomName {
         override val wireName: String = "masc.KEEPER_MODEL_CONTENT_ACTIVITY"
-    }
-
-    data object KeeperThinkingDelta : CustomName {
-        override val wireName: String = "masc.KEEPER_THINKING_DELTA"
     }
 
     data object KeeperThinkingSnapshot : CustomName {
@@ -291,7 +328,6 @@ object CustomNameSerializer : KSerializer<CustomName> {
             "masc.KEEPER_CONTENT_BLOCK_START" -> CustomName.KeeperContentBlockStart
             "masc.KEEPER_CONTENT_BLOCK_STOP" -> CustomName.KeeperContentBlockStop
             "masc.KEEPER_MODEL_CONTENT_ACTIVITY" -> CustomName.KeeperModelContentActivity
-            "masc.KEEPER_THINKING_DELTA" -> CustomName.KeeperThinkingDelta
             "masc.KEEPER_THINKING_SNAPSHOT" -> CustomName.KeeperThinkingSnapshot
             "masc.KEEPER_THINKING_SIGNATURE_DELTA" -> CustomName.KeeperThinkingSignatureDelta
             "masc.KEEPER_MEDIA_DELTA" -> CustomName.KeeperMediaDelta
@@ -333,6 +369,11 @@ sealed interface Frame {
     data class TextMessageStart(val value: masc.wire.generated.TextMessageStart) : Frame
     data class TextMessageContent(val value: masc.wire.generated.TextMessageContent) : Frame
     data class TextMessageEnd(val value: masc.wire.generated.TextMessageEnd) : Frame
+    data class ReasoningStart(val value: masc.wire.generated.ReasoningBoundary) : Frame
+    data class ReasoningMessageStart(val value: masc.wire.generated.ReasoningMessageStart) : Frame
+    data class ReasoningMessageContent(val value: masc.wire.generated.ReasoningMessageContent) : Frame
+    data class ReasoningMessageEnd(val value: masc.wire.generated.ReasoningBoundary) : Frame
+    data class ReasoningEnd(val value: masc.wire.generated.ReasoningBoundary) : Frame
     data class ToolCallStart(val value: masc.wire.generated.ToolCallStart) : Frame
     data class ToolCallArgs(val value: masc.wire.generated.ToolCallArgs) : Frame
     data class ToolCallEnd(val value: masc.wire.generated.ToolCallEnd) : Frame
@@ -360,6 +401,11 @@ object FrameDeserializer : DeserializationStrategy<Frame> {
             "TEXT_MESSAGE_START" -> Frame.TextMessageStart(WireJson.decodeFromJsonElement(TextMessageStart.serializer(), element))
             "TEXT_MESSAGE_CONTENT" -> Frame.TextMessageContent(WireJson.decodeFromJsonElement(TextMessageContent.serializer(), element))
             "TEXT_MESSAGE_END" -> Frame.TextMessageEnd(WireJson.decodeFromJsonElement(TextMessageEnd.serializer(), element))
+            "REASONING_START" -> Frame.ReasoningStart(WireJson.decodeFromJsonElement(ReasoningBoundary.serializer(), element))
+            "REASONING_MESSAGE_START" -> Frame.ReasoningMessageStart(WireJson.decodeFromJsonElement(ReasoningMessageStart.serializer(), element))
+            "REASONING_MESSAGE_CONTENT" -> Frame.ReasoningMessageContent(WireJson.decodeFromJsonElement(ReasoningMessageContent.serializer(), element))
+            "REASONING_MESSAGE_END" -> Frame.ReasoningMessageEnd(WireJson.decodeFromJsonElement(ReasoningBoundary.serializer(), element))
+            "REASONING_END" -> Frame.ReasoningEnd(WireJson.decodeFromJsonElement(ReasoningBoundary.serializer(), element))
             "TOOL_CALL_START" -> Frame.ToolCallStart(WireJson.decodeFromJsonElement(ToolCallStart.serializer(), element))
             "TOOL_CALL_ARGS" -> Frame.ToolCallArgs(WireJson.decodeFromJsonElement(ToolCallArgs.serializer(), element))
             "TOOL_CALL_END" -> Frame.ToolCallEnd(WireJson.decodeFromJsonElement(ToolCallEnd.serializer(), element))

@@ -24,6 +24,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import masc.wire.generated.CustomName
 import masc.wire.generated.Frame
 import masc.wire.generated.FrameDeserializer
+import masc.wire.generated.ReasoningRole
 import masc.wire.generated.Role
 import masc.wire.generated.WireJson
 
@@ -49,6 +50,11 @@ private fun kind(frame: Frame): String? = when (frame) {
     is Frame.TextMessageStart -> "TEXT_MESSAGE_START"
     is Frame.TextMessageContent -> "TEXT_MESSAGE_CONTENT"
     is Frame.TextMessageEnd -> "TEXT_MESSAGE_END"
+    is Frame.ReasoningStart -> "REASONING_START"
+    is Frame.ReasoningMessageStart -> "REASONING_MESSAGE_START"
+    is Frame.ReasoningMessageContent -> "REASONING_MESSAGE_CONTENT"
+    is Frame.ReasoningMessageEnd -> "REASONING_MESSAGE_END"
+    is Frame.ReasoningEnd -> "REASONING_END"
     is Frame.ToolCallStart -> "TOOL_CALL_START"
     is Frame.ToolCallArgs -> "TOOL_CALL_ARGS"
     is Frame.ToolCallEnd -> "TOOL_CALL_END"
@@ -98,6 +104,22 @@ class FrameDecodeTest {
             assertIs<Frame.TextMessageContent>(cases.frame("text_message_content, response observed")).value
         assertNotNull(observed.metadata.masc.textResponse)
         assertNull(observed.metadata.masc.textStreamScope)
+        // One provider response is one message: its start and content share the id.
+        assertEquals(start.messageId, observed.messageId)
+        val server =
+            assertIs<Frame.TextMessageContent>(cases.frame("text_message_content, server text")).value
+        assertTrue(server.messageId != start.messageId)
+
+        // One thinking block is one reasoning message, apart from the text of
+        // the same response.
+        val reasoningStart =
+            assertIs<Frame.ReasoningMessageStart>(cases.frame("reasoning_message_start")).value
+        assertEquals(ReasoningRole.Reasoning, reasoningStart.role)
+        assertTrue(reasoningStart.messageId != start.messageId)
+        val thought = assertIs<Frame.ReasoningMessageContent>(cases.frame("reasoning_message_content")).value
+        assertEquals(reasoningStart.messageId, thought.messageId)
+        assertTrue(thought.delta.isNotEmpty())
+        assertEquals(0L, thought.metadata.masc.thinkingBlockIndex)
 
         // The server names the call; the provider's id rides in metadata.masc.
         val toolStart = assertIs<Frame.ToolCallStart>(cases.frame("tool_call_start")).value
@@ -160,6 +182,21 @@ class FrameDecodeTest {
         assertFailsWith<SerializationException> {
             frame(
                 """{"type":"TOOL_CALL_END","timestamp":1,"metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}""",
+            )
+        }
+        // AG-UI 1.0 requires messageId on TEXT_MESSAGE_CONTENT.
+        assertIs<Frame.TextMessageContent>(
+            frame(
+                """{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"messageId":"m","delta":"d","metadata":{"masc":{"threadId":"t"}}}""",
+            ),
+        )
+        assertFailsWith<SerializationException> {
+            frame("""{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"delta":"d","metadata":{"masc":{"threadId":"t"}}}""")
+        }
+        // A reasoning message has the role reasoning and nothing else.
+        assertFailsWith<SerializationException> {
+            frame(
+                """{"type":"REASONING_MESSAGE_START","timestamp":1,"messageId":"r","role":"assistant","metadata":{"masc":{"threadId":"t","reasoningResponse":{"content_generation":1,"stream_scope":0},"thinkingBlockIndex":0}}}""",
             )
         }
     }

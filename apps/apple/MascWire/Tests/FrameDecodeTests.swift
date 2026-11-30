@@ -48,6 +48,11 @@ private func kind(_ frame: Frame) -> String? {
     case .textMessageStart: "TEXT_MESSAGE_START"
     case .textMessageContent: "TEXT_MESSAGE_CONTENT"
     case .textMessageEnd: "TEXT_MESSAGE_END"
+    case .reasoningStart: "REASONING_START"
+    case .reasoningMessageStart: "REASONING_MESSAGE_START"
+    case .reasoningMessageContent: "REASONING_MESSAGE_CONTENT"
+    case .reasoningMessageEnd: "REASONING_MESSAGE_END"
+    case .reasoningEnd: "REASONING_END"
     case .toolCallStart: "TOOL_CALL_START"
     case .toolCallArgs: "TOOL_CALL_ARGS"
     case .toolCallEnd: "TOOL_CALL_END"
@@ -100,6 +105,25 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     else { Issue.record("not TEXT_MESSAGE_CONTENT"); return }
     #expect(observed.metadata.masc.textResponse != nil)
     #expect(observed.metadata.masc.textStreamScope == nil)
+    // One provider response is one message: its start and content share the id.
+    #expect(observed.messageId == start.messageId)
+    guard case .textMessageContent(let server) = try frame(cases, "text_message_content, server text")
+    else { Issue.record("not TEXT_MESSAGE_CONTENT"); return }
+    #expect(server.messageId != start.messageId)
+
+    // One thinking block is one reasoning message, apart from the text of
+    // the same response.
+    guard case .reasoningMessageStart(let reasoningStart) = try frame(cases, "reasoning_message_start") else {
+        Issue.record("not REASONING_MESSAGE_START"); return
+    }
+    #expect(reasoningStart.role == .reasoning)
+    #expect(reasoningStart.messageId != start.messageId)
+    guard case .reasoningMessageContent(let thought) = try frame(cases, "reasoning_message_content") else {
+        Issue.record("not REASONING_MESSAGE_CONTENT"); return
+    }
+    #expect(thought.messageId == reasoningStart.messageId)
+    #expect(!thought.delta.isEmpty)
+    #expect(thought.metadata.masc.thinkingBlockIndex == 0)
 
     // The server names the call; the provider's id rides in metadata.masc.
     guard case .toolCallStart(let toolStart) = try frame(cases, "tool_call_start") else {
@@ -163,6 +187,23 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
         try decode(
             Frame.self,
             #"{"type":"TOOL_CALL_END","timestamp":1,"metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}"#)
+    }
+    // AG-UI 1.0 requires messageId on TEXT_MESSAGE_CONTENT.
+    #expect(throws: Never.self) {
+        try decode(
+            Frame.self,
+            #"{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"messageId":"m","delta":"d","metadata":{"masc":{"threadId":"t"}}}"#)
+    }
+    #expect(throws: DecodingError.self) {
+        try decode(
+            Frame.self,
+            #"{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"delta":"d","metadata":{"masc":{"threadId":"t"}}}"#)
+    }
+    // A reasoning message has the role reasoning and nothing else.
+    #expect(throws: DecodingError.self) {
+        try decode(
+            Frame.self,
+            #"{"type":"REASONING_MESSAGE_START","timestamp":1,"messageId":"r","role":"assistant","metadata":{"masc":{"threadId":"t","reasoningResponse":{"content_generation":1,"stream_scope":0},"thinkingBlockIndex":0}}}"#)
     }
 }
 

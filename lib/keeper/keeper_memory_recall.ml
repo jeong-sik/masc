@@ -88,39 +88,42 @@ let tail_lines_of_fd fd ~max_bytes ~max_lines =
   in
   { lines; completion; from_file_start }
 
-let with_open_tail fd ~max_bytes ~max_lines =
-  Fun.protect
-    ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
-    (fun () -> tail_lines_of_fd fd ~max_bytes ~max_lines)
+type tail_of_file =
+  | No_file
+  | Tail of tail_lines
+
+(* One read of the last lines of [path], opened, read and closed as one
+   job. The open does not wait: a blocking open of a FIFO waits for a writer
+   that may never come, and it would wait on the calling fiber's domain. A
+   path that is not a regular file is refused, not read. Under Eio, with the
+   filesystem installed ({!Fs_compat.set_fs}), the job runs on a system
+   thread, so a history file that is large or slow does not hold that domain
+   either. *)
+let read_tail_of_file path ~max_bytes ~max_lines :
+    (tail_of_file, Keeper_memory_recall_exn_class.t) result =
+  try
+    match
+      Fs_compat.with_regular_file_opt path (fun fd ->
+          tail_lines_of_fd fd ~max_bytes ~max_lines)
+    with
+    | Ok None -> Ok No_file
+    | Ok (Some tail) -> Ok (Tail tail)
+    (* Every caller of the readers below reports the refusal through
+       {!record_memory_recall_read_error}, so nothing is logged here. *)
+    | Error _error -> Error Keeper_memory_recall_exn_class.Io_error
+  with
+  | (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
+      Error (Keeper_memory_recall_exn_class.classify exn)
 
 let read_file_tail_lines_with_completion path ~max_bytes ~max_lines :
     (tail_lines, Keeper_memory_recall_exn_class.t) result =
   if max_lines <= 0
   then Ok { lines = []; completion = Complete; from_file_start = false }
-  else if not (Fs_compat.file_exists path)
-  then Ok { lines = []; completion = Complete; from_file_start = true }
   else
-    try
-      let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
-      Ok (with_open_tail fd ~max_bytes ~max_lines)
-    with
-    | (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
-        Error (Keeper_memory_recall_exn_class.classify exn)
-
-type tail_of_file =
-  | No_file
-  | Tail of tail_lines
-
-let read_tail_of_file path ~max_bytes ~max_lines :
-    (tail_of_file, Keeper_memory_recall_exn_class.t) result =
-  match Unix.openfile path [ Unix.O_RDONLY ] 0 with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok No_file
-  | exception (Unix.Unix_error _ as exn) ->
-    Error (Keeper_memory_recall_exn_class.classify exn)
-  | fd ->
-    (try Ok (Tail (with_open_tail fd ~max_bytes ~max_lines)) with
-     | (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
-       Error (Keeper_memory_recall_exn_class.classify exn))
+    match read_tail_of_file path ~max_bytes ~max_lines with
+    | Ok No_file -> Ok { lines = []; completion = Complete; from_file_start = true }
+    | Ok (Tail tail) -> Ok tail
+    | Error class_ -> Error class_
 
 (* The completion flag matters to exactly one caller (the decision-log reader,
    which must tell an in-flight append from corruption). Everyone else keeps

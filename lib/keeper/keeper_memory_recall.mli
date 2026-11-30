@@ -46,7 +46,16 @@ val read_file_tail_lines_with_completion :
     when that first byte is a line's first, the whole line goes. Blank lines
     are passed over after the drop, so a line is in [lines] whenever the
     newline before it is among the bytes read and the line is one of the
-    last [max_lines] that are not blank. *)
+    last [max_lines] that are not blank.
+
+    A [max_lines] of zero or less is no read: the path is not opened and the
+    answer is the empty tail. Otherwise the path is opened, read and closed
+    as one job, and the open does not wait: a path that is not a regular
+    file (a directory, a FIFO, a device, a socket) is [Error Io_error] and is
+    not read. Under Eio, with the filesystem installed ({!Fs_compat.set_fs}),
+    the job runs on a system thread and the calling fiber's domain is not
+    held by the read; without it the job runs where it is called. Every such
+    path is refused under the one class; which kind it was is not reported. *)
 
 val tail_chunk_bytes : int
 (** How many bytes a tail read goes back at a time. A read that stops before
@@ -61,9 +70,12 @@ val read_tail_of_file :
   -> (tail_of_file, Keeper_memory_recall_exn_class.t) result
 (** The tail of a file as {!read_file_tail_lines_with_completion} reads it,
     for a caller that keeps the answer. [No_file] is answered only when
-    opening the path says there is no such file ([ENOENT]); a path that
-    cannot be opened for any other reason is an [Error], where
-    {!read_file_tail_lines_with_completion} answers with no lines.
+    opening the path says there is no such file ([ENOENT]). A path that
+    cannot be opened for any other reason, or that is not a regular file, or
+    whose read fails with a system error, is [Error Io_error];
+    {!read_file_tail_lines_with_completion}
+    answers [Error Io_error] for the same paths. Only an absent path is
+    "nothing to read".
     [max_lines] is positive. *)
 
 val read_file_tail_lines_result :

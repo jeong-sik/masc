@@ -19,6 +19,14 @@ val regular_file_read_error_to_string : regular_file_read_error -> string
 val load_regular_file_opt :
   string -> (string option, regular_file_read_error) result
 
+val with_regular_file_opt :
+  string -> (Unix.file_descr -> 'a) -> ('a option, regular_file_read_error) result
+(** Read through a regular file with [use], or [Ok None] when the path is
+    absent at open; otherwise as {!load_regular_file_opt}, with the same
+    error. [use] must not close the descriptor: it is closed afterwards, also
+    when [use] raises, and what [use] raises is re-raised. Open, [use] and
+    close are one blocking job, as in {!load_file_opt}. *)
+
 val file_size : string -> int option
 
 val exchange_paths : string -> string -> unit

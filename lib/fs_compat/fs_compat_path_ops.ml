@@ -53,9 +53,11 @@ let regular_file_read_error_to_string = function
 (* A blocking open of a FIFO waits for a writer that may never come, so the
    open is nonblocking, and the kind is read from the descriptor that was
    opened: checking the path first would let the entry change before the
-   open. A link to a regular file is followed. *)
-let load_regular_file_opt_unix (path : string)
-  : (string option, regular_file_read_error) result
+   open. A link to a regular file is followed. The flag was for the open
+   alone: a regular file goes back to blocking mode before its reader sees
+   the descriptor, and the caller closes it. *)
+let open_regular_file_unix (path : string)
+  : (Unix.file_descr option, regular_file_read_error) result
   =
   let unreadable error = Error (Regular_file_unreadable (Unix.error_message error)) in
   match Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
@@ -70,12 +72,9 @@ let load_regular_file_opt_unix (path : string)
     (match Unix.fstat fd with
      | exception Unix.Unix_error (error, _, _) -> close_and (unreadable error)
      | { Unix.st_kind = Unix.S_REG; _ } ->
-       (match Unix.in_channel_of_descr fd with
-        | exception Unix.Unix_error (error, _, _) -> close_and (unreadable error)
-        | ic ->
-          (match read_channel_and_close ~before_read:ignore path ic with
-           | content -> Ok (Some content)
-           | exception Sys_error detail -> Error (Regular_file_unreadable detail)))
+       (match Unix.clear_nonblock fd with
+        | () -> Ok (Some fd)
+        | exception Unix.Unix_error (error, _, _) -> close_and (unreadable error))
      | { Unix.st_kind =
            (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) as
            kind
@@ -83,10 +82,51 @@ let load_regular_file_opt_unix (path : string)
        } -> close_and (Error (Not_a_regular_file kind)))
 ;;
 
+(* [use] reads through the descriptor of a regular file. It must not close
+   the descriptor: it is closed here, also when [use] raises, so its number
+   cannot be taken by another open and closed a second time. What [use]
+   raises is re-raised. *)
+let with_regular_file_opt_unix (path : string) (use : Unix.file_descr -> 'a)
+  : ('a option, regular_file_read_error) result
+  =
+  match open_regular_file_unix path with
+  | Ok (Some fd) ->
+    Ok
+      (Some
+         (Fun.protect
+            ~finally:(fun () -> (try Unix.close fd with Unix.Unix_error _ -> ()))
+            (fun () -> use fd)))
+  | (Ok None | Error _) as other -> other
+;;
+
+let load_regular_file_opt_unix (path : string)
+  : (string option, regular_file_read_error) result
+  =
+  let unreadable error = Error (Regular_file_unreadable (Unix.error_message error)) in
+  match open_regular_file_unix path with
+  | Ok (Some fd) ->
+    (match Unix.in_channel_of_descr fd with
+     | exception Unix.Unix_error (error, _, _) ->
+       (try Unix.close fd with
+        | Unix.Unix_error _ -> ());
+       unreadable error
+     | ic ->
+       (match read_channel_and_close ~before_read:ignore path ic with
+        | content -> Ok (Some content)
+        | exception Sys_error detail -> Error (Regular_file_unreadable detail)))
+  | (Ok None | Error _) as other -> other
+;;
+
 let load_regular_file_opt path =
   let read () = load_regular_file_opt_unix path in
   with_fs_or_fallback ~path ~fallback:read (fun _fs ->
     on_systhread ~label:(labelled "fs-compat-load-regular-file-opt" path) read)
+;;
+
+let with_regular_file_opt path use =
+  let read () = with_regular_file_opt_unix path use in
+  with_fs_or_fallback ~path ~fallback:read (fun _fs ->
+    on_systhread ~label:(labelled "fs-compat-with-regular-file-opt" path) read)
 ;;
 
 let file_size (path : string) : int option =

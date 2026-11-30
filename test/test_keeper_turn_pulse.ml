@@ -253,7 +253,17 @@ let test_seed_reads_what_the_logs_can_tell () =
     Alcotest.(check bool)
       "unreadable rotated log leaves the pulse unseeded"
       true
-      (seeded config "unreadable-rotated" = None))
+      (seeded config "unreadable-rotated" = None);
+    let loop_path = log_path "looped-primary" in
+    Masc.Keeper_fs.ensure_dir (Filename.dirname loop_path) |> ignore;
+    Unix.symlink loop_path loop_path;
+    Fun.protect
+      ~finally:(fun () -> try Unix.unlink loop_path with Unix.Unix_error _ -> ())
+      (fun () ->
+         Alcotest.(check bool)
+           "a link-loop primary leaves the pulse unseeded"
+           true
+           (seeded config "looped-primary" = None)))
 ;;
 
 let slot_count = function

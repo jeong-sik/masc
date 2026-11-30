@@ -261,8 +261,8 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
   - guest 가 꺼져 있으면 typed 오류로 거절한다. REST 와 proxy 는 guest 를 켜지 않는다. guest 의 수명은 그 Keeper 의 턴이 가진다.
 - `repo_id`·project 로 고른 호스트 트리는 typed 오류로 거절한다.
 - proxy 연결에는 Keeper root 의 endpoint 트리만 준다. 클라이언트에 알려 주는 root 는 endpoint 쪽 `realpath` 로 푼 Keeper root 다.
-  - 들어오는 문서 URI 의 포함 검사는 endpoint 쪽에서 푼다(호스트 `realpath` 로 맞추지 않는다). 클라이언트가 쓴 경로가 symlink 로 트리 밖을 가리키면 (지금 proxy 의 `resolve_relative`·`physical_relative_within` 와 같은 이유로) 거절한다.
-  - `rootUri`·`rootPath` 로 서버에 보내는 값과 `didOpen` params·서버 답의 URI 는 endpoint 경로를 바꾸지 않고 중계한다. `initialize` 결과의 `masc.workspaceRoot` 도 endpoint 트리로 준다. B4 의 확인은 「didOpen 뒤 `definition` 이 endpoint 트리의 위치를 돌려준다」로 둔다.
+  - 들어오는 문서 URI 의 포함 검사는 세션을 열기 전에 끝낸다(D3 의 「읽기는 세션 lease 를 잡기 전에」). 세션이 쥔 자리가 있는 동안 backend 명령으로 다시 풀지 않는다. 세션이 열린 뒤에 오는 `didOpen` URI 는 세션 오픈 때 캐시한 endpoint 트리에 이름으로 포함만 검사한다. 트리가 열린 뒤 symlink 으로 바뀌어도 이미 열린 세션은 그대로 둔다.
+  - `rootUri`·`rootPath` 로 서버에 보내는 값과 `didOpen` params·서버 답의 URI 는 endpoint 경로를 바꾸지 않고 중계한다. `initialize` 결과의 `masc.workspaceRoot` 도 endpoint 트리로 준다. B4 의 확인은 「didOpen 뒤 `definition` 이 endpoint 트리의 위치를 돌려준다」로 둔다. 상한 1인 endpoint 에서 `didOpen` 과 `definition` 이 끝나야 한다(추가 자리가 없다).
 - 그러면 호스트 갈래가 통째로 빠진다. 호스트에서 `Lsp_process_manager.spawn` 을 부르는 곳(`server_ide_lsp_proxy.ml:792-797`, `lsp_turn_pool.ml:14`), 환경 상속 문제(§1.3)가 같이 없어진다.
 - Docker 의 퇴보(D1)도 이 결정에서 나온다.
 - 호스트 트리를 남기려면 세 가지가 더 필요하다. `CanAdmin`, `Env_keeper_scrub` 환경, 호스트 쪽 상한이다. 이 RFC 는 세 번째를 설계하지 않는다. 운영자에게 묻는다(Q3).

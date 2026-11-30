@@ -1021,6 +1021,22 @@ let finish_fleet_sandboxes infra (m : Model.t) =
   in
   (next, cmds)
 
+(* A write changed what the view reads, and the ack does not say which answers
+   it changed. Each Work slot the forced refresh re-reads turns stale before the
+   GET goes out: the same slots [Update]'s step reserves for these GETs. *)
+let invalidate_reread_work_slot (work : Work_store.t) (cmd : Cmd.t) =
+  (match cmd with
+   | Cmd.Http_get { req = Cmd.Get_asks { keeper = None; include_resolved = false }; _ } ->
+       { work with asks = Observed.invalidate work.asks }
+   | Cmd.Http_get { req = Cmd.Get_tool_approvals; _ } ->
+       { work with tool_approvals = Observed.invalidate work.tool_approvals }
+   | Cmd.Http_get { req = Cmd.Get_gate_pending; _ } -> Work_store.invalidate_gate work
+   | Cmd.Http_get { req = Cmd.Get_planning; _ } -> Work_store.invalidate_planning work
+   | Cmd.Http_get { req = Cmd.Get_verifications _; _ } ->
+       { work with verifications = Observed.invalidate work.verifications }
+   | _ -> work)
+  [@warning "-4"]
+
 let apply_http_reply ~now (m : Model.t) reply =
   let failed_slot err slot =
     let reason =
@@ -7232,7 +7248,10 @@ let apply_http_reply ~now (m : Model.t) reply =
           View_fetches.fetches_for_current_view ~force:true next
         else []
       in
-      (next, cmds)
+      let work =
+        List.fold_left invalidate_reread_work_slot next.work (Cmd.flatten cmds)
+      in
+      ({ next with work }, cmds)
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result = Error err } ->
       let touches_modal =
         match ack_scope with

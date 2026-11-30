@@ -801,26 +801,29 @@ let schedule_summary_json state (request : Schedule_domain.schedule_request) =
     ]
 ;;
 
-(* A schedule tool reads schedule_id whole. Keepers write ids cut to their
-   first characters in comments and notes and later send the cut form
-   (2026-11-20..30: 30 refused calls passed a cut id, 26 of them the beginning
-   of one id a schedule tool had returned earlier). The refusal names that id
-   so the next call has it. The cut form still names nothing: update, cancel
-   and note_add do not pick a row by how many ids share a beginning today. *)
-let incomplete_schedule_id_refusal state ~schedule_id =
+(* A schedule tool reads schedule_id whole: a row is found by exactly the id
+   given and never by the beginning of one. When the caller has found no row
+   under the id it gave, the ledger still knows which ids begin with it. Those
+   are said, not chosen: a caller-chosen id can be the beginning of another
+   whole id, so the sentence leaves it to the caller whether the one id that
+   begins with the given id is the schedule it meant. Call this only after the
+   exact lookup found nothing. *)
+let id_begins_others_refusal state ~schedule_id =
   match Schedule_store.schedules_beginning_with state ~prefix:schedule_id with
   | Schedule_store.Begins_no_schedule -> None
   | Schedule_store.Begins_one_schedule request ->
     Some
       (Typed_refusal
-         { kind = Schedule_contract_values.Refusal_schedule_id_incomplete
+         { kind = Schedule_contract_values.Refusal_schedule_id_begins_another
          ; message =
              Printf.sprintf
-               "%s is the beginning of a schedule id, not a whole one. One \
-                schedule in the ledger has an id that begins with it: %s. Send \
-                that id as schedule_id; the schedule field of this result is \
-                its listing row."
+               "no schedule in the ledger has the id %s. One schedule's id \
+                begins with %s: %s. If %s is the schedule you meant, send %s \
+                as schedule_id."
                schedule_id
+               schedule_id
+               request.Schedule_domain.schedule_id
+               request.Schedule_domain.schedule_id
                request.Schedule_domain.schedule_id
          ; facts =
              [ "given", `String schedule_id
@@ -832,21 +835,22 @@ let incomplete_schedule_id_refusal state ~schedule_id =
     Some
       (Refusal
          (Printf.sprintf
-            "%s is the beginning of more than one schedule id, so it names no \
-             single schedule. Send the whole id as schedule_id; \
+            "no schedule in the ledger has the id %s. More than one schedule's \
+             id begins with %s, so it names no single schedule. \
              masc_schedule_list returns whole ids."
+            schedule_id
             schedule_id))
 ;;
 
 let absent_schedule_refusal state ~schedule_id =
-  match incomplete_schedule_id_refusal state ~schedule_id with
+  match id_begins_others_refusal state ~schedule_id with
   | Some refusal -> refusal
   | None ->
     Refusal
       (Printf.sprintf
          "no schedule in the ledger has the id %s, and no id there begins with \
-          it. The ledger drops the row of a finished schedule after a time and \
-          keeps its notes, which masc_schedule_notes_list still reads. \
+          it. The ledger drops the row of a finished schedule and keeps its \
+          notes, which masc_schedule_notes_list still reads. \
           masc_schedule_list returns the ids the ledger holds now."
          schedule_id)
 ;;
@@ -1665,15 +1669,28 @@ let handle_note_add ~tool_name ~start_time ctx args =
           | Schedule_store.Running_attempt_unavailable _) as err) ->
        runtime_error ~tool_name ~start_time (Schedule_store.store_error_to_string err)
      | Error Schedule_store.Schedule_not_found ->
-       (* The store found no row under its lock; the state read here is only
-          what names the id the caller probably meant. *)
+       (* The store found no row under its lock. The state read here only
+          says what the ledger holds around the id; a row created in between
+          is there now, and the note was not written. *)
        (match Schedule_store.read_state_result ctx.config with
         | Error err -> schedule_read_runtime_error ~tool_name ~start_time err
         | Ok state ->
-          refusal_result
-            ~tool_name
-            ~start_time
-            (absent_schedule_refusal state ~schedule_id))
+          (match Schedule_store.find_schedule state ~schedule_id with
+           | Some _ ->
+             refusal_result
+               ~tool_name
+               ~start_time
+               (Refusal
+                  (Printf.sprintf
+                     "schedule %s was not in the ledger when the note was \
+                      written and is there now. The note was not added; send \
+                      the call again."
+                     schedule_id))
+           | None ->
+             refusal_result
+               ~tool_name
+               ~start_time
+               (absent_schedule_refusal state ~schedule_id)))
      | Error
          ((Schedule_store.Schedule_already_exists
           | Schedule_store.Not_schedule_owner _
@@ -1840,11 +1857,13 @@ let handle_notes_list ~tool_name ~start_time ctx args =
      | Error (Schedule_store.Corrupt_notes_log detail) ->
        runtime_error ~tool_name ~start_time ("schedule notes read failed: " ^ detail)
      | Ok all_notes ->
-       (* An id with no notes reads as an empty page whether or not the
-          ledger holds its row: the ledger drops a finished row and keeps its
-          notes, so an id nothing else knows is still a real one. A cut id,
-          one that begins an id the ledger holds, is refused instead. *)
-       let cut_schedule_id =
+       (* An id with notes always reads its page, whether or not the ledger
+          still holds its row: the ledger drops a finished row and keeps its
+          notes. An id with no notes and no row reads an empty page, unless
+          ids in the ledger begin with it. Then the answer says what the
+          ledger holds. Nothing is withheld for lack of notes under the given
+          id: there are none to withhold. *)
+       let ids_begin_with_the_given =
          match all_notes with
          | _ :: _ -> Ok None
          | [] ->
@@ -1853,9 +1872,9 @@ let handle_notes_list ~tool_name ~start_time ctx args =
             | Ok state ->
               (match Schedule_store.find_schedule state ~schedule_id with
                | Some _ -> Ok None
-               | None -> Ok (incomplete_schedule_id_refusal state ~schedule_id)))
+               | None -> Ok (id_begins_others_refusal state ~schedule_id)))
        in
-       (match cut_schedule_id with
+       (match ids_begin_with_the_given with
         | Error err -> schedule_read_runtime_error ~tool_name ~start_time err
         | Ok (Some refusal) -> refusal_result ~tool_name ~start_time refusal
         | Ok None ->

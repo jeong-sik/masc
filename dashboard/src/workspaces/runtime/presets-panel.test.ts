@@ -4,9 +4,10 @@ import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { RuntimeWorkspace } from './index'
-import { listing, manifest, restored, show } from './presets-wire.test-fixture'
+import { committedRuntime, listing, manifest, restored, show } from './presets-wire.test-fixture'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -332,8 +333,20 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(container.querySelector('[data-testid="preset-refusal"]')).toBeNull()
   })
 
+  it('invalidates runtime editors after a preset commits runtime.toml', async () => {
+    serve(() => jsonResponse(restored('default', committedRuntime)))
+    const generation = runtimeTomlSourceGeneration.peek()
+    await open('default')
+    click('[data-testid="preset-restore"]')
+    await flushUi()
+    click('[data-testid="preset-restore-go"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')).not.toBeNull())
+    expect(runtimeTomlSourceGeneration.peek()).toBe(generation + 1)
+  })
+
   it('says the outcome is unknown and reads the lists again when no answer came back', async () => {
     const server = serve(() => { throw new TypeError('Failed to fetch') })
+    const generation = runtimeTomlSourceGeneration.peek()
     await open('default')
     click('[data-testid="preset-restore"]')
     await flushUi()
@@ -341,6 +354,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     click('[data-testid="preset-restore-go"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('결과를 알 수 없어요'))
     expect(server.reads('/api/v1/presets')).toBeGreaterThan(listingReads)
+    expect(runtimeTomlSourceGeneration.peek()).toBe(generation + 1)
     expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('목록을 다시 읽었어요')
   })
 
@@ -380,6 +394,7 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('restores only after the confirm, reports each surface and reads the prompts again', async () => {
     const server = serve(() => jsonResponse(restored('default')))
+    const generation = runtimeTomlSourceGeneration.peek()
     await open('default')
     click('[data-testid="preset-restore"]')
     await flushUi()
@@ -390,6 +405,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     click('[data-testid="preset-restore-go"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')).not.toBeNull())
     expect(server.posts).toEqual([{ url: '/api/v1/presets/restore', body: { name: 'default' } }])
+    expect(runtimeTomlSourceGeneration.peek()).toBe(generation)
     const report = container.querySelector('[data-testid="preset-restore-report"]')!.textContent!
     expect(report).toContain('keeper TOML not found')
     expect(report).toContain('capability catalog')

@@ -26,6 +26,7 @@
  *   the Prompts view uses.
  */
 
+import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
 import { html } from 'htm/preact'
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks'
 import { apiGet, apiMutate, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
@@ -169,6 +170,11 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     if (!beginWrite(epoch, { target, action: '복원' })) return
     const res = await apiMutate<PresetRestored>('POST', '/api/v1/presets/restore', { name: target }, { decode: decodePresetRestored })
     if (epoch !== sessionEpoch.peek()) return
+    if (res.ok && res.value.report.runtime.status === 'committed') {
+      announceRuntimeTomlWritten()
+    } else if (!res.ok && failureOutcome(res.error.kind) !== 'refused') {
+      announceRuntimeTomlWriteUncertain()
+    }
     const out = await settle(res, true)
     if (epoch !== sessionEpoch.peek()) return
     if (out.kind !== 'done') {

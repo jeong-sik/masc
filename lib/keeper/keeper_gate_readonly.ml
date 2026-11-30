@@ -405,27 +405,9 @@ module Ir = Masc_exec.Shell_ir
    time, so each keeps the judge. Everything the IR does show is judged by
    the same closed tables as a real argv. *)
 
-(* Only a literal the shell will hand over unchanged counts. A glob may
-   expand into flags a guard below inspects; a variable's value is not on
-   the line; a concatenation is literal only when every part is. *)
-let rec literal_of_arg = function
-  | Ir.Lit (_, { Ir.glob = true; _ }) -> None
-  | Ir.Lit (text, _) -> Some text
-  | Ir.Var _ -> None
-  (* A substitution is never a literal — the substituted text is not on the
-     line. [classify_simple] consults the child stages for the reason; this
-     [None] keeps the word itself unproven. *)
-  | Ir.Subst _ -> None
-  | Ir.Concat parts ->
-    let rec join acc = function
-      | [] -> Some (String.concat "" (List.rev acc))
-      | part :: rest ->
-        (match literal_of_arg part with
-         | Some text -> join (text :: acc) rest
-         | None -> None)
-    in
-    join [] parts
-;;
+(* The text of a word is [Ir.literal_text]'s: the path judgment reads the
+   same one, so the two cannot take different texts for one word. *)
+let literal_of_arg = Ir.literal_text
 
 let rec literals_of_args = function
   | [] -> Some []

@@ -154,6 +154,21 @@ and has_variable_expansion = function
     || List.exists (fun (_, stage) -> has_variable_expansion stage) tail
 ;;
 
+let rec literal_text = function
+  | Lit (_, { glob = true; _ }) -> None
+  | Lit (text, _) -> Some text
+  | Var _ | Subst _ -> None
+  | Concat parts ->
+    let rec join acc = function
+      | [] -> Some (String.concat "" (List.rev acc))
+      | part :: rest ->
+        (match literal_text part with
+         | Some text -> join (text :: acc) rest
+         | None -> None)
+    in
+    join [] parts
+;;
+
 let rec subst_children_of_arg = function
   | Subst child -> [ child ]
   | Concat parts -> List.concat_map subst_children_of_arg parts

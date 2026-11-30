@@ -881,6 +881,21 @@ let test_then_word_is_not_lexed () =
     assert (s.args = [ lit_word "a"; lit_word "it's; x y" ])
   | _ -> assert false
 
+let first_argument text =
+  match Bash.parse_string ("x " ^ text) with
+  | Parsed.Parsed (Shell_ir.Simple { args = [ arg ]; _ }) -> arg
+  | _ -> assert false
+
+let test_literal_text () =
+  assert (Shell_ir.literal_text (first_argument "/tmp/a") = Some "/tmp/a");
+  assert (Shell_ir.literal_text (first_argument "'mkdir '/tmp/a") = Some "mkdir /tmp/a");
+  assert (Shell_ir.literal_text (first_argument "''/tmp/a\"b c\"") = Some "/tmp/ab c");
+  assert (Shell_ir.literal_text (first_argument "'*'") = Some "*");
+  assert (Shell_ir.literal_text (first_argument "/tmp/*") = None);
+  assert (Shell_ir.literal_text (first_argument "'/tmp/'*") = None);
+  assert (Shell_ir.literal_text (first_argument "$(echo a)") = None);
+  assert (Shell_ir.literal_text (first_argument "'a'$(echo b)") = None)
+
 let () =
   test_ls_single_command ();
   test_ls_with_args ();
@@ -979,4 +994,5 @@ let () =
   test_then_word_after_an_empty_text_is_the_program ();
   test_then_word_after_an_unterminated_quote_is_a_parse_error ();
   test_then_word_is_not_lexed ();
+  test_literal_text ();
   print_endline "[test_bash_parser] all tests passed"

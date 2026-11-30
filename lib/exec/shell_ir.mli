@@ -95,6 +95,12 @@ val has_variable_expansion : t -> bool
 (** Includes argument concatenations, environment prefixes and every stage.
     A variable has no execution-target environment authority in this IR. *)
 
+val literal_text : arg -> string option
+(** The text the shell hands over for this word when that text is on the
+    line: a literal that is no glob pattern, or adjacent pieces that are all
+    such literals, joined (['mkdir '/tmp/x] is [mkdir /tmp/x]). [None] for a
+    glob pattern, a variable, a substitution, or a word holding one. *)
+
 val subst_children_of_arg : arg -> t list
 (** Direct [Subst] children of one arg, [Concat] flattened; children of
     children are reached by recursing on the result. *)

@@ -58,12 +58,10 @@ let looks_like_option (s : string) : bool =
   String.length s >= 2 && String.unsafe_get s 0 = '-'
 ;;
 
-let classify_arg = function
-  | Masc_exec.Shell_ir.Lit (s, meta) ->
-    if meta.glob then `Glob_or_dynamic else `Lit s
-  | Masc_exec.Shell_ir.Var _
-  | Masc_exec.Shell_ir.Concat _
-  | Masc_exec.Shell_ir.Subst _ -> `Glob_or_dynamic
+let classify_arg arg =
+  match Masc_exec.Shell_ir.literal_text arg with
+  | Some text -> `Lit text
+  | None -> `Glob_or_dynamic
 ;;
 
 let rec cd_operands = function
@@ -416,18 +414,16 @@ let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : destination
 (* Script pass (operator: cd_promote): re-open the [sh -c] subscript.  *)
 (* ------------------------------------------------------------------ *)
 
-let literal_text arg =
-  match classify_arg arg with
-  | `Lit text -> Some text
-  | `Glob_or_dynamic -> None
-;;
-
 (* What a shell stage runs from its arguments, as [Masc_exec.Shell_invocation]
-   reads it. The Gate reads an argv through the same module. *)
+   reads it. The Gate reads an argv through the same module, and both take
+   the text of a word from [Masc_exec.Shell_ir.literal_text]. *)
 let shell_reading (stage : Masc_exec.Shell_ir.simple)
   : Masc_exec.Shell_ir.arg Masc_exec.Shell_invocation.reading
   =
-  Masc_exec.Shell_invocation.read ~program:(bin_name stage.bin) ~text:literal_text stage.args
+  Masc_exec.Shell_invocation.read
+    ~program:(bin_name stage.bin)
+    ~text:Masc_exec.Shell_ir.literal_text
+    stage.args
 ;;
 
 let script_destinations ~(limit : int) (script : string) : named =
@@ -688,7 +684,7 @@ let judge_operands
     | [] -> Ok ()
     | arg :: rest ->
       (match
-         match literal_text arg with
+         match Masc_exec.Shell_ir.literal_text arg with
          | Some text -> walk_text ~parent_cwd ~parent_mkdir text
          | None -> Ok ()
        with

@@ -121,6 +121,15 @@ let judge_suite =
   ; judge_test "unnameable operand (glob) is left to the box, not rejected" ~expect_ok:true
       "mkdir /tmp/t634-*"
   ; judge_test "non-owning command is left alone" ~expect_ok:true "echo /etc/passwd"
+  ; judge_test "a destination written as adjacent quoted pieces is judged" ~expect_ok:false
+      "mkdir '/etc/'x"
+  ; judge_test "the same, inside" ~expect_ok:true "mkdir '/tmp/'x"
+  ; judge_test "a cd target written as adjacent quoted pieces is judged" ~expect_ok:false
+      "cd '/e'tc && ls"
+  ; judge_test "a command string written as adjacent quoted pieces is the script" ~expect_ok:false
+      "bash -c 'mkdir '/etc/x"
+  ; judge_test "a ksh operand written as adjacent quoted pieces is the line" ~expect_ok:false
+      "ksh 'mkdir '/etc/x"
   ; (* The bash subset refuses parameter expansion outright
        (`Parsed.Too_complex `Param_expansion`; lib/exec/test/test_bash_parser.ml
        asserts that on its own), so `$HOME` never reaches [judge_operands] and

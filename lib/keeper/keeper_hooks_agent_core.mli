@@ -264,7 +264,7 @@ val make_hooks :
   ?current_attempt_usage:(unit -> attempt_usage option) ->
   ?on_after_turn_response:(response:Agent_core.Types.api_response -> unit) ->
   ?on_agent_core_response_usage:(response_id:string -> ordinal:int -> model:string ->
-                                 Agent_core.Types.api_usage option -> unit) ->
+                                 Keeper_usage_resolution.sample option -> unit) ->
   ?attribute_tool_input:(Yojson.Safe.t -> Agent_observation.attribution) ->
   ?on_tool_executed:(tool_name:string ->
                      input:Yojson.Safe.t ->

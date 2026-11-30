@@ -10,13 +10,21 @@ type basis =
       }
   | Unavailable
 
-type sample = Agent_core.Types.api_usage =
+(** What one reading counted. [input_tokens] is inclusive, as in
+    {!Agent_core.Types.api_usage}. A cache count is [None] when the runtime
+    did not report it: the runtime did not say, which is not a count of
+    zero. *)
+type sample =
   { input_tokens : int
   ; output_tokens : int
-  ; cache_creation_input_tokens : int
-  ; cache_read_input_tokens : int
+  ; cache_creation_input_tokens : int option
+  ; cache_read_input_tokens : int option
   ; cost_usd : float option
   }
+
+(** What spend counts: a cache count the runtime did not report counts as
+    none. *)
+val spend_usage : sample -> Agent_core.Types.api_usage
 
 type cursor =
   { runtime_id : string
@@ -58,6 +66,11 @@ val status_to_string : status -> string
 val position_to_string : cumulative_position -> string
 val position_of_string : string -> (cumulative_position, string) result
 
+(** A resumed conversation's delta is its count less the cursor's count. A
+    cache count's delta is a count only when the count and the cursor both
+    reported it, and [None] otherwise. Whether the counter went back, and so
+    the status and the cost delta, is read from {!spend_usage} of both, so a
+    cache count that only one side reported does not change them. *)
 val resolve :
   cursor:cursor option ->
   basis:basis ->

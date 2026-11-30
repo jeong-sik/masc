@@ -10,13 +10,22 @@ type basis =
       }
   | Unavailable
 
-type sample = Agent_core.Types.api_usage =
+type sample =
   { input_tokens : int
   ; output_tokens : int
-  ; cache_creation_input_tokens : int
-  ; cache_read_input_tokens : int
+  ; cache_creation_input_tokens : int option
+  ; cache_read_input_tokens : int option
   ; cost_usd : float option
   }
+
+let spend_usage (sample : sample) : Agent_core.Types.api_usage =
+  { input_tokens = sample.input_tokens
+  ; output_tokens = sample.output_tokens
+  ; cache_creation_input_tokens = Option.value sample.cache_creation_input_tokens ~default:0
+  ; cache_read_input_tokens = Option.value sample.cache_read_input_tokens ~default:0
+  ; cost_usd = sample.cost_usd
+  }
+;;
 
 type cursor =
   { runtime_id : string
@@ -77,8 +86,8 @@ let sample_to_json sample =
   `Assoc
     [ "input_tokens", `Int sample.input_tokens
     ; "output_tokens", `Int sample.output_tokens
-    ; "cache_creation_input_tokens", `Int sample.cache_creation_input_tokens
-    ; "cache_read_input_tokens", `Int sample.cache_read_input_tokens
+    ; "cache_creation_input_tokens", Json_util.int_opt_to_json sample.cache_creation_input_tokens
+    ; "cache_read_input_tokens", Json_util.int_opt_to_json sample.cache_read_input_tokens
     ; "cost_usd", Json_util.float_opt_to_json sample.cost_usd
     ]
 ;;
@@ -96,6 +105,14 @@ let int_field name fields =
   match List.assoc_opt name fields with
   | Some (`Int value) -> Ok value
   | _ -> Error (Printf.sprintf "%s must be an integer" name)
+;;
+
+(* A cache count the runtime did not report is null. *)
+let count_field name fields =
+  match List.assoc_opt name fields with
+  | Some `Null -> Ok None
+  | Some (`Int value) -> Ok (Some value)
+  | _ -> Error (Printf.sprintf "%s must be null or an integer" name)
 ;;
 
 let string_field name fields =
@@ -123,8 +140,8 @@ let sample_of_json = function
            fields ->
     let* input_tokens = int_field "input_tokens" fields in
     let* output_tokens = int_field "output_tokens" fields in
-    let* cache_creation_input_tokens = int_field "cache_creation_input_tokens" fields in
-    let* cache_read_input_tokens = int_field "cache_read_input_tokens" fields in
+    let* cache_creation_input_tokens = count_field "cache_creation_input_tokens" fields in
+    let* cache_read_input_tokens = count_field "cache_read_input_tokens" fields in
     let* cost_usd =
       match List.assoc_opt "cost_usd" fields with
       | Some `Null -> Ok None
@@ -142,11 +159,13 @@ let sample_of_json = function
   | _ -> Error "usage sample fields are not exact"
 ;;
 
+let count_is_valid = Option.fold ~none:true ~some:(fun count -> count >= 0)
+
 let sample_is_valid sample =
   sample.input_tokens >= 0
   && sample.output_tokens >= 0
-  && sample.cache_creation_input_tokens >= 0
-  && sample.cache_read_input_tokens >= 0
+  && count_is_valid sample.cache_creation_input_tokens
+  && count_is_valid sample.cache_read_input_tokens
   && Option.fold
        ~none:true
        ~some:(fun cost -> cost >= 0.0 && Float.is_finite cost)
@@ -202,15 +221,7 @@ let cursor_of_json = function
       | None -> Error "cumulative is required"
     in
     let* cumulative = sample_of_json cumulative_json in
-    if
-      cumulative.input_tokens < 0
-      || cumulative.output_tokens < 0
-      || cumulative.cache_creation_input_tokens < 0
-      || cumulative.cache_read_input_tokens < 0
-      || Option.fold
-           ~none:false
-           ~some:(fun cost -> cost < 0.0 || not (Float.is_finite cost))
-           cumulative.cost_usd
+    if not (sample_is_valid cumulative)
     then Error "usage cursor cumulative sample must be non-negative and finite"
     else Ok { runtime_id; conversation_id; cumulative }
   | _ -> Error "usage cursor fields are not exact"
@@ -330,16 +341,31 @@ let of_json = function
   | _ -> Error "usage resolution fields are not exact"
 ;;
 
+(* A cache count's delta is a count only when both counts were reported: a
+   count the runtime did not report is not a count of zero. *)
+let reported_count_delta current previous =
+  match current, previous with
+  | Some current, Some previous -> Some (current - previous)
+  | None, (Some _ | None) | Some _, None -> None
+;;
+
 let subtract current previous =
+  (* Whether the counter went back decides the status and the cost delta, and
+     spend reads those. Spend's reading answers it, so a cache count that only
+     one side reported changes neither. *)
+  let spend_current = spend_usage current in
+  let spend_previous = spend_usage previous in
   let nonnegative a b = a >= b in
   if
     not
-      (nonnegative current.input_tokens previous.input_tokens
-       && nonnegative current.output_tokens previous.output_tokens
+      (nonnegative spend_current.input_tokens spend_previous.input_tokens
+       && nonnegative spend_current.output_tokens spend_previous.output_tokens
        && nonnegative
-            current.cache_creation_input_tokens
-            previous.cache_creation_input_tokens
-       && nonnegative current.cache_read_input_tokens previous.cache_read_input_tokens)
+            spend_current.cache_creation_input_tokens
+            spend_previous.cache_creation_input_tokens
+       && nonnegative
+            spend_current.cache_read_input_tokens
+            spend_previous.cache_read_input_tokens)
   then None
   else
     let cost_delta =
@@ -354,10 +380,13 @@ let subtract current previous =
          ( { input_tokens = current.input_tokens - previous.input_tokens
            ; output_tokens = current.output_tokens - previous.output_tokens
            ; cache_creation_input_tokens =
-               current.cache_creation_input_tokens
-               - previous.cache_creation_input_tokens
+               reported_count_delta
+                 current.cache_creation_input_tokens
+                 previous.cache_creation_input_tokens
            ; cache_read_input_tokens =
-               current.cache_read_input_tokens - previous.cache_read_input_tokens
+               reported_count_delta
+                 current.cache_read_input_tokens
+                 previous.cache_read_input_tokens
            ; cost_usd
            }
          , status ))

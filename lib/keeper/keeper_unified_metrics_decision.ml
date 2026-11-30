@@ -328,8 +328,10 @@ let append_decision_record
                     , `String (Runtime_usage_scope.to_string r.usage_scope) );
                     ("input_tokens", `Int delta.input_tokens);
                     ("output_tokens", `Int delta.output_tokens);
-                    ("cache_creation_tokens", `Int delta.cache_creation_input_tokens);
-                    ("cache_read_tokens", `Int delta.cache_read_input_tokens);
+                    ( "cache_creation_tokens"
+                    , Json_util.int_opt_to_json delta.cache_creation_input_tokens );
+                    ( "cache_read_tokens"
+                    , Json_util.int_opt_to_json delta.cache_read_input_tokens );
                     ("cost_usd", Json_util.float_opt_to_json delta.cost_usd);
                     ("usage_resolution", Keeper_usage_resolution.to_json resolution);
                     ( "tokens_per_second",

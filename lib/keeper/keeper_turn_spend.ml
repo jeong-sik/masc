@@ -56,9 +56,10 @@ let replace attempt (updated : reading) =
   }
 ;;
 
+(* The counts as the client reported them: a cache count it did not report
+   stays unreported, so a delta read from it is not a count of zero. *)
 let observation_of_count = function
-  | Keeper_client_usage_report.Running_count counts ->
-    Some (Keeper_client_usage_report.spend_usage counts)
+  | Keeper_client_usage_report.Running_count counts -> Some counts
   | Keeper_client_usage_report.Count_replaced -> None
 ;;
 
@@ -174,13 +175,14 @@ type resolved =
   ; resolution : Keeper_usage_resolution.t
   }
 
-(* Where a replaced count starts again. The cost starts from zero too, so a
-   later exact cost is its own delta. *)
+(* Where a replaced count starts again. Every count starts from zero, the
+   cache counts and the cost too, so a later reported count is its own
+   delta. *)
 let zero_count : Keeper_usage_resolution.sample =
   { input_tokens = 0
   ; output_tokens = 0
-  ; cache_creation_input_tokens = 0
-  ; cache_read_input_tokens = 0
+  ; cache_creation_input_tokens = Some 0
+  ; cache_read_input_tokens = Some 0
   ; cost_usd = Some 0.0
   }
 ;;

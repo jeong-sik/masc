@@ -3,11 +3,9 @@
     it before the turn has an outcome, so a turn that ends in an error still
     has it. The Keeper records it as a raw cost-ledger observation. *)
 
-(** The counts one report carries. [input_tokens] is inclusive, as in
-    {!Agent_core.Types.api_usage}. A cache count is [None] when the report
-    does not carry it: the client did not say, which is not a count of
-    zero. *)
-type counts =
+(** The counts one report carries, as {!Keeper_usage_resolution.sample}: a
+    cache count is [None] when the report does not carry it. *)
+type counts = Keeper_usage_resolution.sample =
   { input_tokens : int
   ; output_tokens : int
   ; cache_creation_input_tokens : int option
@@ -19,13 +17,9 @@ type counts =
     [usage], spend's reading, gives the input, output and cost; [reported],
     the reading its completion hook carries, gives each cache count. [usage]'s
     own cache counts are not read: spend's reading of them is
-    {!spend_usage} of the result. *)
+    {!Keeper_usage_resolution.spend_usage} of the result. *)
 val counts_of_usage :
   Agent_core.Types.api_usage -> reported:Agent_core.Types.reported_cache_usage -> counts
-
-(** What spend counts: a cache count the client did not report counts as
-    none. *)
-val spend_usage : counts -> Agent_core.Types.api_usage
 
 (** What one report counts. *)
 type count =

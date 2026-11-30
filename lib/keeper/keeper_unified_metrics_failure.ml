@@ -124,7 +124,7 @@ let with_attempt_spend (meta : keeper_meta)
          | Some delta ->
            ( input + delta.input_tokens
            , output + delta.output_tokens
-           , total + Inference_utils.total_tokens delta )
+           , total + Inference_utils.total_tokens (Keeper_usage_resolution.spend_usage delta) )
          | None -> input, output, total)
       (0, 0, 0)
       resolved

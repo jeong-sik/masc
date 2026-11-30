@@ -152,14 +152,25 @@ let emit_activity_graph
        let delta_field f =
          match delta with Some usage -> `Int (f usage) | None -> `Null
        in
+       (* A cache count the runtime did not report is null, as with no
+          delta. *)
+       let cache_field f =
+         match delta with
+         | Some usage -> Json_util.int_opt_to_json (f usage)
+         | None -> `Null
+       in
+       (* The turn's cost row reads a cache miss the same way: it needs a
+          reported cache read, and an unreported cache write adds none. *)
        let cache_miss_input_tokens =
-         Option.map
-           (fun usage ->
-              Keeper_hooks_agent_core.cache_miss_input_tokens
-                ~input_tokens:usage.Keeper_usage_resolution.input_tokens
-                ~cache_creation_input_tokens:usage.cache_creation_input_tokens
-                ~cache_read_input_tokens:usage.cache_read_input_tokens)
-           delta
+         Option.bind delta (fun (usage : Keeper_usage_resolution.sample) ->
+           Option.map
+             (fun cache_read_input_tokens ->
+                Keeper_hooks_agent_core.cache_miss_input_tokens
+                  ~input_tokens:usage.input_tokens
+                  ~cache_creation_input_tokens:
+                    (Option.value usage.cache_creation_input_tokens ~default:0)
+                  ~cache_read_input_tokens)
+             usage.cache_read_input_tokens)
        in
        let event =
          Activity_graph.emit
@@ -175,9 +186,9 @@ let emit_activity_graph
                ; ( "output_tokens"
                  , delta_field (fun usage -> usage.Keeper_usage_resolution.output_tokens) )
                ; ( "cache_creation_tokens"
-                 , delta_field (fun usage -> usage.Keeper_usage_resolution.cache_creation_input_tokens) )
+                 , cache_field (fun usage -> usage.Keeper_usage_resolution.cache_creation_input_tokens) )
                ; ( "cache_read_tokens"
-                 , delta_field (fun usage -> usage.Keeper_usage_resolution.cache_read_input_tokens) )
+                 , cache_field (fun usage -> usage.Keeper_usage_resolution.cache_read_input_tokens) )
                ; ( "cache_miss_input_tokens"
                  , Option.fold ~none:`Null ~some:(fun value -> `Int value) cache_miss_input_tokens )
                ; ( "cost_usd"
@@ -360,8 +371,8 @@ let emit_resolved_cost_event
     | None ->
       ( { Keeper_usage_resolution.input_tokens = 0
         ; output_tokens = 0
-        ; cache_creation_input_tokens = 0
-        ; cache_read_input_tokens = 0
+        ; cache_creation_input_tokens = None
+        ; cache_read_input_tokens = None
         ; cost_usd = None
         }
       , true )
@@ -377,8 +388,8 @@ let emit_resolved_cost_event
     ~input_tokens:usage.input_tokens
     ~output_tokens:usage.output_tokens
     ~cost_usd:(Keeper_usage_resolution.reported_cost_usd usage)
-    ~cache_creation_input_tokens:usage.cache_creation_input_tokens
-    ~cache_read_input_tokens:usage.cache_read_input_tokens
+    ?cache_creation_input_tokens:usage.cache_creation_input_tokens
+    ?cache_read_input_tokens:usage.cache_read_input_tokens
     ~usage_missing
     ~usage_projection:Cost_ledger.Resolved_delta
     ~usage_trust

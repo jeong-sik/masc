@@ -117,7 +117,7 @@ let install ~state ~sw ~mono_clock =
            | `Operation _ -> ());
           if is_current () then
             Workspace_dataset_event.announce_dashboard_observation
-              ~base_path ~scope:payload.scope payload.topic)
+              ~scope:payload.scope payload.topic)
       in
       let enqueue = Changes.start ~sw ~mono_clock ~publish:(function
         | Commit.Process topic -> publish { Sse_event.Types.topic; scope = `Workspace }

@@ -201,13 +201,12 @@ val announce : base_path:string -> dataset -> unit
     suspension point still sees a cancellation. *)
 
 val announce_dashboard_observation :
-  base_path:string -> scope:Sse_event.Types.dashboard_observation_scope ->
+  scope:Sse_event.Types.dashboard_observation_scope ->
   Sse_event.Types.dashboard_observation_topic -> unit
-(** Announce one typed input change through the existing runtime observer bus.
+(** Announce one typed input change through the observer bus.
     It carries no snapshot rows and follows {!announce}'s non-yielding contract. *)
 
-val announce_lane_addon :
-  base_path:string -> instance_id:string -> visibility:Yojson.Safe.t -> unit
+val announce_lane_addon : instance_id:string -> visibility:Yojson.Safe.t -> unit
 (** Announce an open Add-on with its durable reader visibility. Live and replay
     delivery rejects a missing or malformed visibility instead of exposing the
     instance. The failure metric and non-raising contract match {!announce}. *)

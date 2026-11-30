@@ -31,11 +31,11 @@ let test_source_notification_wakes_until_withdrawn () =
     let seen = ref 0 in
     Masc.Sse.subscribe_external ~runtime_authority:authority ~id
       ~callback:(fun notification -> if Stream.is_invalidation notification then incr seen) ();
-    Masc.Workspace_dataset_event.announce_dashboard_observation ~base_path
+    Masc.Workspace_dataset_event.announce_dashboard_observation
       ~scope:`Workspace `Tool_metrics;
     Alcotest.(check int) "committed observation wakes query" 1 !seen;
     Masc.Sse.unsubscribe_external id;
-    Masc.Workspace_dataset_event.announce_dashboard_observation ~base_path
+    Masc.Workspace_dataset_event.announce_dashboard_observation
       ~scope:`Workspace `Tool_metrics;
     Alcotest.(check int) "withdrawn query stays retired" 1 !seen)
 

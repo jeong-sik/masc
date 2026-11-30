@@ -184,19 +184,36 @@ describe('WikiEmbedPicker', () => {
     expect(onInsertEmbed).toHaveBeenCalledWith(`![[artifact:${ARTIFACT_ID}]]`)
   })
 
-  it('does not fetch /api/v1/published-artifacts in multi-account mode and shows honest notice', async () => {
+  it('lists published artifacts for a signed-in multi-account member', async () => {
     authSession.value = {
       kind: 'multi_account_signed_in',
       mode: 'multi_account',
-      accountId: 'acc-1',
-      email: 'admin@example.com',
-      displayName: 'Admin',
-      role: 'admin',
-      csrfToken: 'csrf-1',
+      accountId: 'acc-2',
+      email: 'worker@example.com',
+      displayName: 'Worker',
+      role: 'worker',
+      csrfToken: 'csrf-2',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
     }
-    const fetchMock = vi.fn<typeof fetch>()
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      expect(String(input)).toBe('/api/v1/published-artifacts')
+      return jsonResponse({
+        artifacts: [
+          {
+            id: ARTIFACT_ID,
+            revision: 1,
+            title: 'Shared Runbook',
+            summary: 'published for the workspace',
+            format: 'markdown',
+            author: 'sangsu',
+            created_at: '2026-11-26T00:00:00Z',
+            body: { _blob: { sha256: 'd'.repeat(64), bytes: 64 } },
+          },
+        ],
+        diagnostics: [],
+      })
+    })
     globalThis.fetch = fetchMock
 
     render(
@@ -207,10 +224,10 @@ describe('WikiEmbedPicker', () => {
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-tab-artifact"]')!.click()
-    await flushUi()
+    await flushUi(6)
 
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('싱글유저 로컬 세션')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(container.querySelector(`[data-testid="wiki-embed-option-artifact-${ARTIFACT_ID}"]`)).not.toBeNull()
   })
 
   it('clears artifact list cleanly on workspace epoch change', async () => {

@@ -273,6 +273,15 @@ export function canUseSingleUserTokenAdmin(session: AuthSession): boolean {
 }
 
 /**
+ * Whether the session may read published artifacts
+ * (`GET /api/v1/published-artifacts`): every signed-in member of the
+ * multi-account server, or a single-user token with `CanAdmin`.
+ */
+export function canReadPublishedArtifacts(session: AuthSession): boolean {
+  return session.kind === 'multi_account_signed_in' || canUseSingleUserTokenAdmin(session)
+}
+
+/**
  * Checks whether the current session satisfies `Token_permission CanAdmin` in
  * single-user mode OR `Admin_only` in multi-account mode (e.g. `/api/v1/config/schema`,
  * `/api/v1/config/patch`, `/api/v1/infra/sandboxes/probe`, `PUT /api/v1/wiki/:slug`,

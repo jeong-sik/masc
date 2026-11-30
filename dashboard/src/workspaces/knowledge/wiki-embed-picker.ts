@@ -8,8 +8,8 @@
  *   picker asks it to read the list when the wiki tab opens and from the retry
  *   button, so a failed read is shown and can be read again.
  * - Published artifacts lazily read `GET /api/v1/published-artifacts` via the shared
- *   `PUBLISHED_ARTIFACTS_LIST_KEY` `resourceCache` entry, gated strictly by
- *   `canUseSingleUserTokenAdmin(session)` (zero speculative 401/403 calls). The
+ *   `PUBLISHED_ARTIFACTS_LIST_KEY` `resourceCache` entry, gated by
+ *   `canReadPublishedArtifacts(session)` (zero speculative 401/403 calls). The
  *   list renders from that entry's state, so every outcome of a read is shown.
  */
 
@@ -17,7 +17,7 @@ import { html } from 'htm/preact'
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
   authSession,
-  canUseSingleUserTokenAdmin,
+  canReadPublishedArtifacts,
   sessionEpoch,
 } from '../../core/auth'
 import { resourceCache, type Observed } from '../../core/resource-cache'
@@ -109,8 +109,7 @@ export function WikiEmbedPicker({
 }: WikiEmbedPickerProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const isSingleUser = session.kind === 'single_user_local'
-  const canListArtifacts = canUseSingleUserTokenAdmin(session)
+  const canListArtifacts = canReadPublishedArtifacts(session)
 
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<EmbedPickerTab>('wiki')
@@ -242,13 +241,6 @@ export function WikiEmbedPicker({
   }
 
   const renderArtifacts = () => {
-    if (!isSingleUser) {
-      return html`
-        <div class="kn-notice kn-notice--info" role="status">
-          발행된 아티팩트 목록 조회는 싱글유저 로컬 세션에서 지원됩니다.
-        </div>
-      `
-    }
     if (!canListArtifacts || artifactsObs === null) {
       return html`
         <div class="kn-notice kn-notice--info" role="status">

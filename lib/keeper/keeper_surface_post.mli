@@ -150,6 +150,7 @@ val resolve_target :
   ?requested_thread_ts:string ->
   ?native_reply:Keeper_native_origin_reply.t ->
   ?discord_thread_parent:(string -> string option) ->
+  ?discord_server_covers:(string -> bool) ->
   ?bound_discord_channels:string list ->
   ?bound_slack_channels:string list ->
   unit ->
@@ -165,6 +166,10 @@ val resolve_target :
       the bound parent channel. A [channel_id] that [discord_thread_parent]
       knows as a thread of a bound channel is also accepted. An error names
       the bound channels when ambiguous, unbound, or foreign.
+      [discord_server_covers] is given when the Keeper has a server row; it
+      says whether a channel is in that server. Such a channel is accepted like
+      a bound one, but a server names no default target: without [channel_id]
+      and a continuation the post is refused.
     - ["slack"] → same semantics against [bound_slack_channels]. An explicit
       [requested_thread_ts] wins and travels with any bound channel. Otherwise
       a typed Slack continuation supplies its [thread_ts], which travels with

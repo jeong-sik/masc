@@ -120,6 +120,41 @@ let unregister_thread ~thread_id =
     Eio.Mutex.use_rw ~protect:true thread_parent_table_mu
     @@ fun () -> Hashtbl.remove thread_parent_table tid
 
+(* Channel→guild registry. A server row covers the channels of its guild, and
+   Discord names a channel's guild only on the messages and channel lists it
+   sends, so the relation is kept from those: a message seen at ingress and a
+   guild's channel list read by the directory refresh. Module-level mutable
+   state, same pattern as the thread registry. A restart empties it until the
+   next refresh, and a channel Discord never named stays uncovered. *)
+let channel_guild_table : (string, string) Hashtbl.t = Hashtbl.create 64
+let channel_guild_table_mu = Eio.Mutex.create ()
+
+let register_channel_guild ~channel_id ~guild_id =
+  let channel_id = String.trim channel_id in
+  let guild_id = String.trim guild_id in
+  if channel_id <> "" && guild_id <> "" then
+    Eio.Mutex.use_rw ~protect:true channel_guild_table_mu
+    @@ fun () -> Hashtbl.replace channel_guild_table channel_id guild_id
+
+let guild_of_channel ~channel_id =
+  let channel_id = String.trim channel_id in
+  if channel_id = "" then None
+  else
+    Eio.Mutex.use_ro channel_guild_table_mu
+    @@ fun () -> Hashtbl.find_opt channel_guild_table channel_id
+
+(* A thread is in its parent's guild when no message named it yet. *)
+let server_covers ~servers ~channel_id =
+  let guild_of id = guild_of_channel ~channel_id:id in
+  let guild =
+    match guild_of channel_id with
+    | Some _ as known -> known
+    | None -> Option.bind (parent_channel_of_thread ~channel_id) guild_of
+  in
+  match guild with
+  | Some guild -> List.exists (String.equal guild) servers
+  | None -> false
+
 let bot_token_opt () = Env_config_discord.bot_token_opt ()
 
 let gateway_state_label = function
@@ -490,6 +525,39 @@ let bound_channels ~keeper_name =
 
 let bound_channels_result ~keeper_name =
   bound_channels ~keeper_name
+  |> Result.map_error (fun error -> Binding_store_read_failed error)
+
+type bound_targets =
+  { channels : string list
+  ; servers : string list
+  }
+
+let bound_targets ~keeper_name =
+  let keeper_name = String.trim keeper_name in
+  if String.equal keeper_name "" then Ok { channels = []; servers = [] }
+  else
+    read_rows_result ()
+    |> Result.map (fun rows ->
+         let owned =
+           List.filter
+             (fun (row : Discord_binding.row) ->
+                String.equal row.keeper_name keeper_name)
+             rows
+         in
+         let ids kind =
+           List.filter_map
+             (fun (row : Discord_binding.row) ->
+                match row.target, kind with
+                | Discord_binding.Channel id, `Channel
+                | Discord_binding.Server id, `Server -> Some id
+                | Discord_binding.Channel _, `Server
+                | Discord_binding.Server _, `Channel -> None)
+             owned
+         in
+         { channels = ids `Channel; servers = ids `Server })
+
+let bound_targets_result ~keeper_name =
+  bound_targets ~keeper_name
   |> Result.map_error (fun error -> Binding_store_read_failed error)
 
 let connected () = gateway_connected (Discord_gateway_client.connection_state ())

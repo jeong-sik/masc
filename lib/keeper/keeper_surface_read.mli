@@ -29,14 +29,20 @@ val normalize_limit : int -> int
     it, labels the runtime can prove wrong are refused with the same
     error shape as [Keeper_surface_post] ([{"error": …}]) instead of a
     silent zero-row page: "slack"/"discord" when the keeper has no
-    bound channels there (post's doctrine, mirrored on the read side),
+    bound channels (nor, for discord, bound servers) there (post's doctrine, mirrored on the read side),
     and any other non-core label absent from the loaded page's lane
     labels when that page is the whole history (no requested [cursor] and
     no [next_cursor]) — the refusal names the labels the page does carry.
     On any other page such a label reads as an empty page. Core
     lanes (dashboard/agent/broadcast/webhook) always pass; absent
     bindings keep the projection pure and unverified. *)
-type connector_bindings = { slack : string list; discord : string list }
+type connector_bindings =
+  { slack : string list
+  ; discord : string list
+  ; discord_servers : string list
+        (** Server rows: a Keeper bound only to a server still has Discord
+            lanes to read. *)
+  }
 
 (** [respond] filters [page.history_messages] to
     rows whose typed [surface] ([Surface_ref.lane_label]) equals

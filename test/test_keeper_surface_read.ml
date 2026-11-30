@@ -189,7 +189,7 @@ let test_cursor_absent_when_page_empty () =
    wrong is refused with the post-shaped error JSON instead of a silent
    zero-row page. Without bindings the cases above keep the pure,
    unverified projection. *)
-let bindings = { SR.slack = []; discord = [ "9876543210" ] }
+let bindings = { SR.slack = []; discord = [ "9876543210" ]; discord_servers = [] }
 
 let contains s sub =
   let n = String.length sub in
@@ -207,6 +207,24 @@ let test_unbound_connector_label_is_error () =
   check bool "error names the label" true (contains error "surface slack");
   check bool "error names the binding state" true
     (contains error "no bound channels there (slack: [none]")
+
+(* A Keeper bound only to a server still has Discord lanes to read, and one
+   with neither a channel nor a server has none. *)
+let test_server_binding_keeps_the_discord_lane_readable () =
+  let server_only = { SR.slack = []; discord = []; discord_servers = [ "5550001" ] } in
+  let json =
+    answered
+      (respond ~bindings:server_only ~surface:"discord" ~cursor:None
+         ~next_cursor:None discord_fixture)
+  in
+  check bool "the lane reads" true (to_int (member "lane_row_count" json) > 0);
+  let nothing = { SR.slack = []; discord = []; discord_servers = [] } in
+  let error =
+    refused
+      (respond ~bindings:nothing ~surface:"discord" ~cursor:None ~next_cursor:None
+         discord_fixture)
+  in
+  check bool "the hint names servers too" true (contains error "discord servers: [none]")
 
 let test_unknown_label_is_error_with_page_labels () =
   let error =
@@ -310,6 +328,8 @@ let () =
         [
           test_case "unbound connector label is an error" `Quick
             test_unbound_connector_label_is_error;
+          test_case "a server binding keeps the discord lane readable" `Quick
+            test_server_binding_keeps_the_discord_lane_readable;
           test_case "unknown label names the page's labels" `Quick
             test_unknown_label_is_error_with_page_labels;
           test_case "gate label present on the page reads" `Quick

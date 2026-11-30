@@ -690,17 +690,21 @@ let discord_channel_selection_refusal error =
 ;;
 
 (* A thread is allowed when its parent is bound, whether the gateway has
-   registered the thread or [conversation] says (thread, parent). *)
+   registered the thread or [conversation] says (thread, parent). A channel
+   of a bound server is allowed once Discord has named its guild. *)
 let discord_bound_channel_of ?conversation ~(meta : keeper_meta) requested =
   match
-    Channel_gate_discord_state.bound_channels_result ~keeper_name:meta.name
+    Channel_gate_discord_state.bound_targets_result ~keeper_name:meta.name
   with
   | Error detail ->
     Error
       (Binding_lookup_failed
          (Channel_gate_discord_state.binding_lookup_error_to_string detail))
-  | Ok bound_channels ->
-    let bound parent = List.mem parent bound_channels in
+  | Ok { Channel_gate_discord_state.channels = bound_channels; servers } ->
+    let in_server channel_id =
+      Channel_gate_discord_state.server_covers ~servers ~channel_id
+    in
+    let bound parent = List.mem parent bound_channels || in_server parent in
     let allowed channel_id =
       bound channel_id
       || (match Channel_gate_discord_state.parent_channel_of_thread ~channel_id with
@@ -722,10 +726,15 @@ let discord_bound_channel_of ?conversation ~(meta : keeper_meta) requested =
                  channel_id meta.name))
      | Some _ -> Error (Invalid_channel_request "channel_id must not be empty")
      | None ->
-       (match bound_channels with
-        | [ channel_id ] -> Ok channel_id
-        | [] -> Error (No_channel_binding "this keeper has no bound Discord channel")
-        | channels ->
+       (match bound_channels, servers with
+        | [ channel_id ], [] -> Ok channel_id
+        | [], [] -> Error (No_channel_binding "this keeper has no bound Discord channel")
+        | [], _ :: _ ->
+          Error
+            (Invalid_channel_request
+               "this keeper is bound to a Discord server, which names no \
+                default channel; channel_id is required")
+        | channels, _ ->
           Error
             (Invalid_channel_request
                (Printf.sprintf
@@ -1218,11 +1227,12 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
               labels are refused (writes still fail hard on lookup errors). *)
            let bindings =
              match
-               Channel_gate_discord_state.bound_channels_result
+               Channel_gate_discord_state.bound_targets_result
                  ~keeper_name:meta.name
              with
              | Error _ -> None
-             | Ok bound_discord_channels ->
+             | Ok { Channel_gate_discord_state.channels = bound_discord_channels
+                  ; servers = bound_discord_servers } ->
                (match
                   Channel_gate_slack_state.bound_channels ~keeper_name:meta.name
                 with
@@ -1230,7 +1240,8 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
                 | Ok bound_slack_channels ->
                   Some
                     { Keeper_surface_read.slack = bound_slack_channels;
-                      discord = bound_discord_channels })
+                      discord = bound_discord_channels;
+                      discord_servers = bound_discord_servers })
            in
            (match
               Keeper_surface_read.respond ?bindings ~surface ~cursor page
@@ -2382,8 +2393,8 @@ let handle_surface_post_with_outcome
     | Ok () ->
     match
       (if String.equal surface Keeper_surface_post.discord_label then
-         Channel_gate_discord_state.bound_channels_result ~keeper_name:meta.name
-       else Ok [])
+         Channel_gate_discord_state.bound_targets_result ~keeper_name:meta.name
+       else Ok { Channel_gate_discord_state.channels = []; servers = [] })
     with
     | Error detail ->
       fail
@@ -2391,7 +2402,17 @@ let handle_surface_post_with_outcome
         ~effect_disposition:Tool_result.Proven_pre_effect
         (Keeper_surface_post.error_json
            (Channel_gate_discord_state.binding_lookup_error_to_string detail))
-    | Ok bound_discord_channels ->
+    | Ok { Channel_gate_discord_state.channels = bound_discord_channels
+         ; servers = bound_discord_servers } ->
+      (* Only a Keeper with a server row has a coverage question to ask. *)
+      let discord_server_covers =
+        match bound_discord_servers with
+        | [] -> None
+        | servers ->
+          Some
+            (fun channel_id ->
+              Channel_gate_discord_state.server_covers ~servers ~channel_id)
+      in
       (match (if String.equal surface Keeper_surface_post.slack_label then
                 Channel_gate_slack_state.bound_channels ~keeper_name:meta.name
               else Ok []) with
@@ -2414,16 +2435,27 @@ let handle_surface_post_with_outcome
          | Some requested
            when String.equal surface Keeper_surface_post.slack_label
                 || String.equal surface Keeper_surface_post.discord_label ->
-           let bound =
-             if String.equal surface Keeper_surface_post.slack_label
-             then bound_slack_channels
-             else bound_discord_channels
-           in
            let names =
              Keeper_connector_names.entries
                ~base_dir:config.Workspace.base_path
                ~connector:surface
                ~scope:Keeper_connector_names.Channel
+           in
+           let bound =
+             if String.equal surface Keeper_surface_post.slack_label
+             then bound_slack_channels
+             else
+               (* A named channel of a bound server resolves too. *)
+               match discord_server_covers with
+               | None -> bound_discord_channels
+               | Some covers ->
+                 bound_discord_channels
+                 @ List.filter_map
+                     (fun (id, _name) ->
+                        if List.mem id bound_discord_channels || not (covers id)
+                        then None
+                        else Some id)
+                     names
            in
            (match
               Keeper_surface_post.resolve_bound_channel_reference
@@ -2463,6 +2495,7 @@ let handle_surface_post_with_outcome
            ?requested_thread_ts
            ~discord_thread_parent:(fun channel_id ->
              Channel_gate_discord_state.parent_channel_of_thread ~channel_id)
+           ?discord_server_covers
            ~bound_slack_channels ~bound_discord_channels ()
        with
       (* One string covers a surface this tool does not post to and two

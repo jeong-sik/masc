@@ -116,6 +116,47 @@ let test_discord_thread_continuation_stays_in_thread () =
     (resolve ~surface:"discord" ~channel_id:(Some "thread-1")
        ~continuation_channel ~bound_discord_channels:[ "parent-1" ] ())
 
+(* A server row covers the channels [covers] names, names no default target,
+   and leaves a channel row exactly as it was. *)
+let test_discord_server_binding_covers_its_channels () =
+  let covers id = String.equal id "in-server" || String.equal id "server-parent" in
+  check (result target string) "a channel of the bound server"
+    (Ok (SP.To_discord { channel_id = "in-server" }))
+    (resolve ~surface:"discord" ~channel_id:(Some "in-server")
+       ~discord_server_covers:covers ~bound_discord_channels:[] ());
+  check (result target string) "a thread whose parent is in the server"
+    (Ok (SP.To_discord { channel_id = "thread-9" }))
+    (resolve ~surface:"discord" ~channel_id:(Some "thread-9")
+       ~discord_thread_parent:(function "thread-9" -> Some "server-parent" | _ -> None)
+       ~discord_server_covers:covers ~bound_discord_channels:[] ());
+  (match
+     resolve ~surface:"discord" ~channel_id:(Some "elsewhere")
+       ~discord_server_covers:covers ~bound_discord_channels:[ "111" ] ()
+   with
+   | Error message ->
+     check bool "the refusal says a server covers a channel once its guild is named"
+       true (Astring.String.is_infix ~affix:"nor in a bound server" message);
+     check bool "and still lists the bound channels" true
+       (Astring.String.is_infix ~affix:"111" message)
+   | Ok _ -> fail "a channel outside every bound target must not resolve");
+  (match
+     resolve ~surface:"discord" ~channel_id:None ~discord_server_covers:covers
+       ~bound_discord_channels:[] ()
+   with
+   | Error message ->
+     check bool "a server names no default channel" true
+       (Astring.String.is_infix ~affix:"bound to a Discord server" message)
+   | Ok _ -> fail "a server binding alone must not pick a channel");
+  (match
+     resolve ~surface:"discord" ~channel_id:None ~discord_server_covers:covers
+       ~bound_discord_channels:[ "111" ] ()
+   with
+   | Error _ -> ()
+   | Ok _ -> fail "one channel row beside a server row is no longer the only target");
+  check (result target string) "without a server row nothing changes"
+    (Ok (SP.To_discord { channel_id = "111" }))
+    (resolve ~surface:"discord" ~channel_id:None ~bound_discord_channels:[ "111" ] ())
+
 let test_discord_thread_foreign_explicit_channel_is_error () =
   let continuation_channel =
     match
@@ -1605,6 +1646,8 @@ let () =
             test_discord_continuation_selects_exact_bound_channel;
           test_case "Discord thread continuation stays in thread" `Quick
             test_discord_thread_continuation_stays_in_thread;
+          test_case "a server binding covers its channels" `Quick
+            test_discord_server_binding_covers_its_channels;
           test_case "foreign explicit thread is an error" `Quick
             test_discord_thread_foreign_explicit_channel_is_error;
           test_case "mismatched continuation stays ambiguous" `Quick

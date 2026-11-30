@@ -3,8 +3,8 @@ open Alcotest
 module Bridge = Discord_presence_bridge
 module Gateway = Discord_gateway_state
 
-let keeper ?(running = false) ?(bound_channels = []) keeper_name =
-  Bridge.{ keeper_name; running; bound_channels }
+let keeper ?(running = false) ?(bound_channels = []) ?(bound_servers = []) keeper_name =
+  Bridge.{ keeper_name; running; bound_channels; bound_servers }
 ;;
 
 let status_name = function
@@ -34,6 +34,22 @@ let test_running_bound_keeper_sets_online () =
     "active bound keeper"
     (Some Gateway.Online)
     (Bridge.presence_status_for_keepers ~gateway_connected:true keepers)
+;;
+
+(* A server row binds a Keeper as a channel row does. *)
+let test_running_server_bound_keeper_sets_online () =
+  check_status
+    "running keeper bound to a server"
+    (Some Gateway.Online)
+    (Bridge.presence_status_for_keepers
+       ~gateway_connected:true
+       [ keeper ~running:true ~bound_servers:[ "G-server" ] "server-keeper" ]);
+  check_status
+    "paused keeper bound to a server"
+    (Some Gateway.Idle)
+    (Bridge.presence_status_for_keepers
+       ~gateway_connected:true
+       [ keeper ~running:false ~bound_servers:[ "G-server" ] "server-keeper" ])
 ;;
 
 let test_no_running_bound_keeper_sets_idle () =
@@ -84,6 +100,10 @@ let () =
             "sets online when any running keeper has a Discord binding"
             `Quick
             test_running_bound_keeper_sets_online
+        ; test_case
+            "a server binding counts as a Discord binding"
+            `Quick
+            test_running_server_bound_keeper_sets_online
         ; test_case
             "sets idle when no running keeper has a Discord binding"
             `Quick

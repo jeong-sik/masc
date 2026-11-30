@@ -733,7 +733,9 @@ let format_surface_presence (p : Gate_surface.surface_presence) : string =
     | Gate_surface.Dashboard -> "dashboard"
     | Gate_surface.Discord { channel_id = Some channel; _ } ->
         Printf.sprintf "discord #%s" channel
-    | Gate_surface.Discord { channel_id = None; _ } -> "discord"
+    | Gate_surface.Discord { workspace_id = Some guild_id; channel_id = None } ->
+        Printf.sprintf "discord server %s" guild_id
+    | Gate_surface.Discord { workspace_id = None; channel_id = None } -> "discord"
     | Gate_surface.Slack { channel_id = Some channel; _ } ->
         Printf.sprintf "slack #%s" channel
     | Gate_surface.Slack { channel_id = None; _ } -> "slack"

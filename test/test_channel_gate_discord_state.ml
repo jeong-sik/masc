@@ -628,6 +628,27 @@ let test_recorded_thread_without_registry () =
         check (option string) "conflicting live topology refuses the reply"
           None (Result.get_ok (current_keeper ())))))
 
+(* A server row covers a channel once Discord has named its guild, and a thread
+   whose own guild is not known follows its parent. *)
+let test_server_covers_follows_the_registered_guild () =
+  Discord_state.register_channel_guild ~channel_id:"cover-channel-1" ~guild_id:"cover-guild-1";
+  Discord_state.register_channel_guild ~channel_id:"cover-channel-2" ~guild_id:"cover-guild-2";
+  Discord_state.register_thread ~thread_id:"cover-thread-1" ~parent_channel_id:"cover-channel-1";
+  let covers channel_id =
+    Discord_state.server_covers ~servers:[ "cover-guild-1" ] ~channel_id
+  in
+  check bool "a channel of the bound guild" true (covers "cover-channel-1");
+  check bool "a channel of another guild" false (covers "cover-channel-2");
+  check bool "a channel no guild is known for" false (covers "cover-channel-unknown");
+  check bool "a thread follows its parent" true (covers "cover-thread-1");
+  check bool "no bound server covers nothing" false
+    (Discord_state.server_covers ~servers:[] ~channel_id:"cover-channel-1");
+  Discord_state.register_channel_guild ~channel_id:"cover-channel-1" ~guild_id:"cover-guild-2";
+  check bool "the latest guild wins" false (covers "cover-channel-1");
+  Discord_state.register_channel_guild ~channel_id:"  " ~guild_id:"cover-guild-1";
+  check (option string) "a blank id is not kept" None
+    (Discord_state.guild_of_channel ~channel_id:"")
+
 let test_thread_registry_round_trip () =
   let suffix = Printf.sprintf "%d-%06d" (Unix.getpid ()) !temp_dir_counter in
   let thread_id = "thread-registry-" ^ suffix in
@@ -770,6 +791,8 @@ let () =
         [
           test_case "register lookup update unregister" `Quick
             test_thread_registry_round_trip;
+          test_case "a server covers the channels of its guild" `Quick
+            test_server_covers_follows_the_registered_guild;
         ] );
       ( "message_chunks",
         [

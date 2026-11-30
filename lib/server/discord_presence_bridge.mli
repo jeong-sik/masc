@@ -8,6 +8,7 @@ type keeper_presence =
   { keeper_name : string
   ; running : bool
   ; bound_channels : string list
+  ; bound_servers : string list
   }
 (** Runtime liveness and Discord binding snapshot for one keeper. *)
 

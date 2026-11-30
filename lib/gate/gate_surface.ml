@@ -108,7 +108,28 @@ let compare_presence_failure (a : presence_failure) (b : presence_failure) =
   let c = String.compare a.connector_id b.connector_id in
   if c <> 0 then c else compare_binding_store_error a.error b.error
 
+(* A Keeper bound to a Discord server is connected to every channel of it, so
+   the surface names the server and no channel. *)
+let discord_server_surfaces ~keeper_name =
+  match Channel_gate_connector.find Channel_gate_discord_state.connector_id with
+  | None -> [], []
+  | Some _ ->
+    (match Channel_gate_discord_state.bound_targets ~keeper_name with
+     | Error error ->
+       [], [ { connector_id = Channel_gate_discord_state.connector_id; error } ]
+     | Ok { servers; _ } ->
+       let alive = Channel_gate_discord_state.connected () in
+       ( List.map
+           (fun guild_id ->
+              { surface =
+                  Discord { workspace_id = Some guild_id; channel_id = None }
+              ; alive
+              })
+           servers
+       , [] ))
+
 let connected_surfaces_for_keeper ~keeper_name =
+  let server_surfaces, server_failures = discord_server_surfaces ~keeper_name in
   let connector_surfaces, failures =
     Channel_gate_connector.all ()
     |> List.fold_left
@@ -131,11 +152,13 @@ let connected_surfaces_for_keeper ~keeper_name =
          ([], [])
   in
   let surfaces =
-    connector_surfaces
+    server_surfaces @ connector_surfaces
     (* Registry iteration order is a Hashtbl fold; sort for stable
        prompt rendering. *)
     |> List.sort compare_surface_presence
   in
   { surfaces = { surface = Dashboard; alive = true } :: surfaces
-  ; failures = List.sort compare_presence_failure failures
+    (* The channel read and the server read can fail on the same file; one
+       line says so. *)
+  ; failures = List.sort_uniq compare_presence_failure (server_failures @ failures)
   }

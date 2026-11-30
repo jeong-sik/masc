@@ -144,6 +144,20 @@ val bound_channels_result :
 (** Typed bound-channel lookup. Store failures use the same error contract as
 single-channel lookup. *)
 
+type bound_targets =
+  { channels : string list  (** Channel rows: a channel, thread or DM id. *)
+  ; servers : string list  (** Server rows: guild ids. *)
+  }
+
+val bound_targets :
+  keeper_name:string ->
+  (bound_targets, Channel_gate_binding_store.binding_store_error) result
+(** Everything bound to [keeper_name], freshly read from one pass over the
+    binding store. {!bound_channels} is its [channels]. *)
+
+val bound_targets_result :
+  keeper_name:string -> (bound_targets, binding_lookup_error) result
+
 val configured_channel_ids_result :
   unit -> (string list, binding_lookup_error) result
 (** Every configured channel snowflake, freshly read from the authoritative
@@ -190,6 +204,23 @@ val record_directory_refresh_finished :
     events. Used by {!resolve_keeper_for_channel_result} to resolve bindings
     for messages in Discord threads (whose [channel_id] is the thread's
     snowflake, distinct from the parent channel). *)
+
+(** {2 Channel guilds}
+
+    Channel→guild relation kept from what Discord names: the guild of each
+    message the gateway reads and each guild's channel list. A server row
+    covers the channels of its guild. The registry is in memory, so a restart
+    empties it until the next directory refresh. *)
+
+val register_channel_guild : channel_id:string -> guild_id:string -> unit
+(** Overwrites on duplicate; blank ids are ignored. *)
+
+val guild_of_channel : channel_id:string -> string option
+
+val server_covers : servers:string list -> channel_id:string -> bool
+(** [true] when the guild registered for [channel_id], or for its thread
+    parent, is one of [servers]. A channel with no registered guild is not
+    covered. *)
 
 val register_thread : thread_id:string -> parent_channel_id:string -> unit
 (** Register a Discord thread's parent channel. Called from the gateway's

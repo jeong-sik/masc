@@ -405,6 +405,7 @@ let delivery_target_wire_key = "external_effect_target"
 let resolve_target ~surface ~channel_id ?continuation_channel
     ?requested_thread_ts ?native_reply
     ?(discord_thread_parent = fun (_ : string) -> None)
+    ?discord_server_covers
     ?(bound_discord_channels = [])
     ?(bound_slack_channels = []) () : (post_target, string) result =
   let surface = String.trim surface in
@@ -462,42 +463,64 @@ let resolve_target ~surface ~channel_id ?continuation_channel
   if String.equal surface dashboard_label then Ok To_dashboard
   else if String.equal surface discord_label then
     let bound = List.map String.trim bound_discord_channels in
+    (* A server binding covers the channels Discord has named a guild for. *)
+    let in_bound_server id =
+      match discord_server_covers with
+      | Some covers -> covers id
+      | None -> false
+    in
     let is_bound_channel requested =
       List.exists (String.equal requested) bound
+      || in_bound_server requested
       (* A binding covers the threads under its channel, including one that is
          also bound to another Keeper; the Gate still approves the post. *)
       || Option.fold ~none:false
-           ~some:(fun parent -> List.exists (String.equal parent) bound)
+           ~some:(fun parent ->
+             List.exists (String.equal parent) bound || in_bound_server parent)
            (discord_thread_parent requested)
       ||
       match continuation_channel_id, continuation_parent_channel_id with
       | Some continuation_id, Some parent_id
         when String.equal requested continuation_id ->
-        List.exists (String.equal parent_id) bound
+        List.exists (String.equal parent_id) bound || in_bound_server parent_id
       | _ -> false
     in
-    match (channel_id, bound) with
-    | _, [] ->
+    match (channel_id, bound, discord_server_covers) with
+    | _, [], None ->
         Error
           "this keeper has no Discord channel binding; bind a channel first \
            (posting to an unbound surface is an error, not a no-op)"
-    | None, [ only ] -> Ok (To_discord { channel_id = only })
-    | None, _ :: _ :: _ ->
+    | None, [ only ], None -> Ok (To_discord { channel_id = only })
+    | None, _ :: _ :: _, None ->
         Error
           (Printf.sprintf
              "multiple Discord channels are bound (%s); pass channel_id to \
               pick one"
              (String.concat ", " bound))
-    | Some requested, bound ->
+    | None, _, Some _ ->
+        Error
+          (Printf.sprintf
+             "this keeper is bound to a Discord server%s; pass channel_id to \
+              pick the channel"
+             (match bound with
+              | [] -> ""
+              | _ :: _ ->
+                Printf.sprintf " and to the channels %s" (String.concat ", " bound)))
+    | Some requested, bound, _ ->
         let requested = String.trim requested in
         if is_bound_channel requested then
           Ok (To_discord { channel_id = requested })
         else
           Error
             (Printf.sprintf
-               "channel_id %s is not bound to this keeper (bound: %s)"
+               "channel_id %s is not bound to this keeper (bound: %s%s)"
                requested
-               (String.concat ", " bound))
+               (match bound with [] -> "no channel" | _ :: _ -> String.concat ", " bound)
+               (match discord_server_covers with
+                | Some _ ->
+                  "; nor in a bound server, which covers a channel once \
+                   Discord has named its guild"
+                | None -> ""))
   else if String.equal surface slack_label then
     let bound = List.map String.trim bound_slack_channels in
     match (channel_id, bound) with

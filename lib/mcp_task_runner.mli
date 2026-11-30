@@ -10,9 +10,8 @@
     the MCP schema says), an [error] is [Failed] with that code.
 
     The server's switch owns the fork, and each invocation receives its own
-    switch for resources and child fibers. An exception from the call is
-    recorded as [Failed]; only [Eio.Cancel.Cancelled] propagates, which
-    leaves the record [Working] when the server itself stops. *)
+    switch for resources and child fibers. The worker records errors as
+    [Failed] and cancellation as [Cancelled] before exiting. *)
 
 type task_request =
   | Not_requested

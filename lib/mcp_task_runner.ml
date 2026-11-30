@@ -51,6 +51,7 @@ let record_outcome ~base_path ~task_id ~now status =
       (S.error_to_string e)
 
 let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id run =
+  Eio.Switch.check sw;
   match S.create ~base_path ~owner ~tool_name ~now:(now ()) with
   | Error e ->
     (* Internal_error: the request was valid; the server could not persist
@@ -66,18 +67,31 @@ let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id
       ]
   | Ok record ->
     let task_id = record.task_id in
-    Eio.Fiber.fork ~sw (fun () ->
-      Eio.Fiber.yield ();
-      let status =
-        match Eio.Switch.run run with
-        | response -> status_of_response response
-        | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-        | exception exn ->
-          internal_failure
-            (Printf.sprintf "tool call raised %s" (Printexc.to_string exn))
-      in
-      record_outcome ~base_path ~task_id ~now status;
-      on_settled ());
+    let settle status =
+      Eio.Cancel.protect (fun () ->
+        record_outcome ~base_path ~task_id ~now status)
+    in
+    (match Eio.Switch.get_error sw with
+     | Some exn ->
+       settle S.Cancelled;
+       raise exn
+     | None ->
+       Eio.Fiber.fork ~sw (fun () ->
+         match
+           Eio.Fiber.yield ();
+           Eio.Switch.run run
+         with
+         | response ->
+           settle (status_of_response response);
+           on_settled ()
+         | exception Eio.Cancel.Cancelled _ -> settle S.Cancelled
+         | exception exn ->
+           let status =
+             internal_failure
+               (Printf.sprintf "tool call raised %s" (Printexc.to_string exn))
+           in
+           settle status;
+           on_settled ()));
     `Assoc
       [ "jsonrpc", `String "2.0"
       ; "id", id

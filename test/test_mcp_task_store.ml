@@ -439,6 +439,36 @@ let test_a_cancel_during_the_call_stands () =
   Eio.Promise.await settled;
   check string_ "still cancelled" "cancelled" (read_disk_status ~base_path task_id)
 
+let test_worker_cancellation_is_recorded () =
+  with_base @@ fun base_path ->
+  let response =
+    Eio.Switch.run @@ fun sw ->
+    R.start ~sw ~base_path ~owner ~tool_name:"masc_fusion" ~now:(fun () -> t0)
+      ~id:(`Int 9) (fun _task_sw -> raise (Eio.Cancel.Cancelled Exit))
+  in
+  let task_id = started_task_id response in
+  check string_ "worker cancellation is terminal" "cancelled"
+    (read_disk_status ~base_path task_id)
+
+let test_shutdown_before_worker_starts_is_recorded () =
+  with_base @@ fun base_path ->
+  let task_id = ref None in
+  (match
+     Eio.Switch.run (fun sw ->
+       let response =
+         R.start ~sw ~base_path ~owner ~tool_name:"masc_fusion" ~now:(fun () -> t0)
+           ~id:(`Int 9) (fun _task_sw -> Alcotest.fail "worker ran after shutdown")
+       in
+       task_id := Some (started_task_id response);
+       Eio.Switch.fail sw Exit)
+   with
+   | () -> Alcotest.fail "expected server switch failure"
+   | exception Exit -> ());
+  match !task_id with
+  | Some task_id ->
+    check string_ "shutdown is terminal" "cancelled" (read_disk_status ~base_path task_id)
+  | None -> Alcotest.fail "expected a persisted task"
+
 let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -479,6 +509,10 @@ let () =
         ] )
     ; ( "runner"
       , [ Alcotest.test_case "params.task is read exactly" `Quick test_task_request_is_read_exactly
+        ; Alcotest.test_case "worker cancellation is recorded" `Quick
+            test_worker_cancellation_is_recorded
+        ; Alcotest.test_case "shutdown before worker starts is recorded" `Quick
+            test_shutdown_before_worker_starts_is_recorded
         ; Alcotest.test_case "a response becomes a terminal status" `Quick
             test_a_response_becomes_a_terminal_status
         ; Alcotest.test_case "start answers before the call finishes" `Quick

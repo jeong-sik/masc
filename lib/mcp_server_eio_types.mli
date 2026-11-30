@@ -23,10 +23,9 @@ type sender =
           and stdio. *)
   | Unadmitted
       (** No door admitted the request, and it carries no bearer: a message
-          on an upgraded WebSocket, whose [dashboard/hello] authenticates the
-          session rather than its messages, or a test that calls the
-          dispatcher directly. Public methods pass; the others need auth to
-          be off, which the gate reads. *)
+          on an upgraded WebSocket, which no door reads, or a test that
+          calls the dispatcher directly. Public methods pass; the others
+          need auth to be off, which the gate reads. *)
 
 (** The name a profile has in telemetry, error messages and the persisted
     session file: [full], [managed_agent], [operator_remote], [seat]. *)

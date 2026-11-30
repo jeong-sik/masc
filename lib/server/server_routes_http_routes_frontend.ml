@@ -79,9 +79,8 @@ let websocket_upgrade_authorized ~base_path ~request_authority request =
   let ( let* ) = Result.bind in
   let* () = ensure_same_origin_if_browser_request ~request_authority request in
   (* The /mcp verdict is the answer of this gate. The
-     gate only admits the upgrade. The socket's [dashboard/hello] carries its
-     own credential, which [Server_mcp_transport_ws] verifies, so the
-     upgrade's principal is not carried onto the socket. *)
+     gate only admits the upgrade. The upgrade's principal is not carried
+     onto the socket: its messages reach the dispatcher as [Unadmitted]. *)
   verify_mcp_auth_for_authority ~base_path ~request_authority request
   |> Result.map (fun (_ : Auth.request_principal) -> ())
 

@@ -198,11 +198,6 @@ let refused_methods =
   ; "subscriptions/listen"
   ; "prompts/list"
   ; "prompts/get"
-  ; "dashboard/hello"
-  ; "dashboard/subscribe"
-  ; "dashboard/unsubscribe"
-  ; "dashboard/ping"
-  ; "dashboard/ack"
   ]
 
 let test_the_seat_refuses_every_other_method () =
@@ -215,7 +210,7 @@ let test_the_seat_refuses_every_other_method () =
     check bool "the full door answers prompts/list" true
       (member "result" (handle ~profile:Mcp_eio.Full (request "prompts/list")) <> None);
     check bool "a refused notification gets no answer" true
-      (handle (request ~notification:true "dashboard/ack") = `Null))
+      (handle (request ~notification:true "prompts/list") = `Null))
 
 let test_the_seat_refuses_a_tool_it_does_not_list () =
   with_state (fun ~base_path:_ handle ->

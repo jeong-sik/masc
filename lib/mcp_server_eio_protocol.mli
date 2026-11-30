@@ -44,13 +44,6 @@
     [handle_list_prompts_eio], [handle_get_prompt_eio],
     [handle_resources_subscribe_eio],
     [handle_resources_unsubscribe_eio],
-    [optional_string_member], [string_list_member],
-    [dashboard_response_or_error],
-    [handle_dashboard_hello_eio] /
-    [handle_dashboard_subscribe_eio] /
-    [handle_dashboard_unsubscribe_eio] /
-    [handle_dashboard_ack_eio] /
-    [handle_dashboard_ack_notification],
     [tool_call_outcome],
     [jsonrpc_id_label],
     [mcp_tool_call_log_details],
@@ -151,8 +144,7 @@ val handle_request :
     (server/discover / initialize / tools/list / tools/call
     / resources/list / resources/read / resources/subscribe /
     unsubscribe / list_resource_templates / prompts/list /
-    prompts/get / dashboard/* family), and returns the response
-    envelope.
+    prompts/get), and returns the response envelope.
 
     Parse failures return a [-32700] Parse error envelope
     with the original error string in [data].
@@ -221,18 +213,3 @@ val run_stdio :
     Process termination or a failed stdout can still interrupt a frame. Once
     a write fails, the output is unusable and no later message is written.
     Cancellation cannot undo an effect already sent to an external service. *)
-
-val register_dashboard_ws_handlers :
-  hello:(base_path:string -> session_id:string -> ?token:string -> unit -> (Yojson.Safe.t, string) result) ->
-  subscribe:(session_id:string -> ?route:string -> slices:string list -> unit -> (Yojson.Safe.t, string) result) ->
-  unsubscribe:(session_id:string -> ?slices:string list -> unit -> (Yojson.Safe.t, string) result) ->
-  ping:(session_id:string -> unit -> (Yojson.Safe.t, string) result) ->
-  unit
-
-val register_dashboard_ack :
-  (session_id:string ->
-   seq:int ->
-   ?buffered_amount:int ->
-   unit ->
-   (Yojson.Safe.t, string) result) ->
-  unit

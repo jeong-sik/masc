@@ -22,10 +22,9 @@ type sender =
       (** A door ({!Auth.admit_request}) admitted the request: HTTP [/mcp]
           and stdio. *)
   | Unadmitted
-      (** No door admitted the request, and it carries no bearer: a message
-          on an upgraded WebSocket, which no door reads, or a test that
-          calls the dispatcher directly. Public methods pass; the others
-          need auth to be off, which the gate reads. *)
+      (** No door admitted the request, and it carries no bearer: a test
+          that calls the dispatcher directly. Public methods pass; the
+          others need auth to be off, which the gate reads. *)
 
 (** The name a profile has in telemetry, error messages and the persisted
     session file: [full], [managed_agent], [operator_remote], [seat]. *)

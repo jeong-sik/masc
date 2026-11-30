@@ -4,8 +4,8 @@
     The mark lives in an Eio fiber key, so fibers forked while a read is being
     answered inherit it. A read ends when {!with_read} returns or raises;
     from then on {!current} reports [Background] in every fiber that carries
-    the mark, so a fiber that outlives its request (a WebSocket heartbeat)
-    needs no list of exceptions.
+    the mark, so a fiber that outlives its request needs no list of
+    exceptions.
 
     A submission takes the lane its fiber has at the moment it submits. A
     fiber the request forked counts as [Read] for whatever it submits before

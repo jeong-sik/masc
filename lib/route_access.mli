@@ -17,10 +17,8 @@ type self_authenticated_reason =
       (** The OAuth endpoints, the discovery documents that go with them and the
           callback pages, which run before the caller has a credential. *)
   | Websocket_upgrade
-      (** An upgrade route ([/ws], the IDE LSP proxy): the handler checks the
-          credential before it upgrades. [/ws] checks it for an upgrade only: a
-          [GET /ws] that does not ask to upgrade gets the discovery document
-          without one. The IDE LSP proxy checks every request. *)
+      (** An upgrade route, the IDE LSP proxy: the handler checks the
+          credential on every request before it upgrades. *)
   | Browser_session
       (** The multi-account login routes and the routes a browser session calls
           ([/auth/...], [/api/v1/auth/allowlist], [/api/v1/auth/invites],

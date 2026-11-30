@@ -14,6 +14,15 @@ let occurrence : Ag_ui.tool_stream_occurrence =
 let bare_occurrence : Ag_ui.tool_stream_occurrence =
   { occurrence with provider_message_id = None }
 
+(* The journal seq of the turn's Run_started. *)
+let turn = 17
+
+let call : Ag_ui.tool_call =
+  { run_id = run; turn; occurrence; provider_tool_call_id = Some occurrence_id }
+
+let bare_call : Ag_ui.tool_call =
+  { call with occurrence = bare_occurrence; provider_tool_call_id = None }
+
 (* Every option combination the server's call sites pass to each
    constructor. The PR body lists the call sites. *)
 let cases : (string * Ag_ui.event) list =
@@ -47,20 +56,15 @@ let cases : (string * Ag_ui.event) list =
   ; ( "text_message_end without message_id",
       text_message_end ~timestamp ~thread_id:thread ~run_id:run () )
   ; ( "tool_call_start",
-      tool_call_start ~timestamp ~thread_id:thread ~run_id:run ~tool_call_id:occurrence_id
-        ~tool_call_name:"shell" occurrence )
-  ; ( "tool_call_start without tool_call_id or provider_message_id",
-      tool_call_start ~timestamp ~thread_id:thread ~run_id:run ~tool_call_name:"shell"
-        bare_occurrence )
+      tool_call_start ~timestamp ~thread_id:thread ~tool_call_name:"shell" call )
+  ; ( "tool_call_start without provider ids",
+      tool_call_start ~timestamp ~thread_id:thread ~tool_call_name:"shell" bare_call )
   ; ( "tool_call_args delta",
-      tool_call_args ~timestamp ~thread_id:thread ~run_id:run ~tool_call_id:occurrence_id
-        occurrence (Arguments_delta "{\"cmd\":") )
+      tool_call_args ~timestamp ~thread_id:thread call (Arguments_delta "{\"cmd\":") )
   ; ( "tool_call_args snapshot",
-      tool_call_args ~timestamp ~thread_id:thread ~run_id:run ~tool_call_id:occurrence_id
-        occurrence (Arguments_snapshot "{\"cmd\":\"ls\"}") )
+      tool_call_args ~timestamp ~thread_id:thread call (Arguments_snapshot "{\"cmd\":\"ls\"}") )
   ; ( "tool_call_end",
-      tool_call_end ~timestamp ~thread_id:thread ~run_id:run ~tool_call_id:occurrence_id
-        occurrence )
+      tool_call_end ~timestamp ~thread_id:thread call )
   ; ( "custom with run_id and null value",
       custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_connected `Null )
   (* scripts/keeper-first-turn-smoke.py reads this frame between

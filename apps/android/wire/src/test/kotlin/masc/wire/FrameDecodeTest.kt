@@ -99,6 +99,13 @@ class FrameDecodeTest {
         assertNotNull(observed.metadata.masc.textResponse)
         assertNull(observed.metadata.masc.textStreamScope)
 
+        // The server names the call; the provider's id rides in metadata.masc.
+        val toolStart = assertIs<Frame.ToolCallStart>(cases.frame("tool_call_start")).value
+        assertTrue(toolStart.toolCallId.startsWith("keeper-tool-"))
+        assertEquals("toolu_01", toolStart.metadata.masc.providerToolCallId)
+        val bareStart = assertIs<Frame.ToolCallStart>(cases.frame("tool_call_start without provider ids")).value
+        assertNull(bareStart.metadata.masc.providerToolCallId)
+
         val snapshot = assertIs<Frame.ToolCallArgs>(cases.frame("tool_call_args snapshot")).value
         assertNotNull(snapshot.snapshot)
         assertNull(snapshot.delta)
@@ -142,6 +149,18 @@ class FrameDecodeTest {
         // threadId at the top and no metadata.masc: the shape before AG-UI 1.0.
         assertFailsWith<SerializationException> {
             frame("""{"type":"TEXT_MESSAGE_END","threadId":"t","timestamp":1,"messageId":"m"}""")
+        }
+        // AG-UI 1.0 requires toolCallId on every TOOL_CALL frame. The same frame
+        // with one decodes, so the refusal is about the missing id.
+        assertIs<Frame.ToolCallEnd>(
+            frame(
+                """{"type":"TOOL_CALL_END","timestamp":1,"toolCallId":"c","metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}""",
+            ),
+        )
+        assertFailsWith<SerializationException> {
+            frame(
+                """{"type":"TOOL_CALL_END","timestamp":1,"metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}""",
+            )
         }
     }
 

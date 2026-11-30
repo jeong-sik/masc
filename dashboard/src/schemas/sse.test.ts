@@ -346,10 +346,18 @@ describe('SSEMessageSchema', () => {
     },
   })
 
+  // The server's id for the occurrence; a providerless call has no
+  // providerToolCallId but still has this.
+  const serverToolCallId = 'keeper-tool-keeper-operation-run-1-17-3-7'
+
   it.each([
-    { label: 'start', event: { type: 'TOOL_CALL_START', toolCallName: 'Read' }, masc: exactToolOccurrence },
-    { label: 'args', event: { type: 'TOOL_CALL_ARGS', delta: '{}' }, masc: exactToolOccurrence },
-    { label: 'end', event: { type: 'TOOL_CALL_END' }, masc: exactToolOccurrence },
+    {
+      label: 'start',
+      event: { type: 'TOOL_CALL_START', toolCallId: serverToolCallId, toolCallName: 'Read' },
+      masc: exactToolOccurrence,
+    },
+    { label: 'args', event: { type: 'TOOL_CALL_ARGS', toolCallId: serverToolCallId, delta: '{}' }, masc: exactToolOccurrence },
+    { label: 'end', event: { type: 'TOOL_CALL_END', toolCallId: serverToolCallId }, masc: exactToolOccurrence },
     {
       label: 'result',
       event: {
@@ -1246,8 +1254,13 @@ describe('SSEMessageSchema', () => {
 
 describe('AG-UI 1.0 metadata.masc', () => {
   const start = {
-    type: 'TOOL_CALL_START', timestamp: 1, toolCallId: 'tc-1', toolCallName: 'Read',
-    metadata: { masc: { threadId: 'keeper:sangsu', runId: 'run-1', toolStreamScope: 3, toolCallBlockIndex: 7 } },
+    type: 'TOOL_CALL_START', timestamp: 1, toolCallId: 'keeper-tool-run-1-17-3-7', toolCallName: 'Read',
+    metadata: {
+      masc: {
+        threadId: 'keeper:sangsu', runId: 'run-1', toolStreamScope: 3, toolCallBlockIndex: 7,
+        providerToolCallId: 'tc-1',
+      },
+    },
   }
 
   it('brings the metadata.masc fields up beside the AG-UI ones', () => {
@@ -1256,6 +1269,18 @@ describe('AG-UI 1.0 metadata.masc', () => {
       type: 'TOOL_CALL_START', timestamp: 1, toolCallId: 'tc-1', toolCallName: 'Read',
       threadId: 'keeper:sangsu', runId: 'run-1', toolStreamScope: 3, toolCallBlockIndex: 7,
     })
+  })
+
+  it('brings no toolCallId up for a call the provider gave no id', () => {
+    const { providerToolCallId: _, ...masc } = start.metadata.masc
+    const parsed = KeeperChatStreamEventSchema.safeParse({ ...start, metadata: { masc } })
+    expect(parsed.success).toBe(true)
+    expect(parsed.success && 'toolCallId' in parsed.data).toBe(false)
+  })
+
+  it('refuses a TOOL_CALL frame without the server toolCallId', () => {
+    const { toolCallId: _, ...withoutId } = start
+    expect(KeeperChatStreamEventSchema.safeParse(withoutId).success).toBe(false)
   })
 
   it('leaves the other metadata keys open', () => {

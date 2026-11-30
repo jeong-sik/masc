@@ -141,6 +141,7 @@
       "metadata": {
         "masc": {
           "providerMessageId": "msg_01",
+          "providerToolCallId": "toolu_01",
           "runId": "keeper-operation-run-op-1",
           "threadId": "keeper:imp",
           "toolCallBlockIndex": 1,
@@ -148,13 +149,13 @@
         }
       },
       "timestamp": 1795821563250,
-      "toolCallId": "toolu_01",
+      "toolCallId": "keeper-tool-keeper-operation-run-op-1-17-3-1",
       "toolCallName": "shell",
       "type": "TOOL_CALL_START"
     }
   },
   {
-    "case": "tool_call_start without tool_call_id or provider_message_id",
+    "case": "tool_call_start without provider ids",
     "frame": {
       "metadata": {
         "masc": {
@@ -165,6 +166,7 @@
         }
       },
       "timestamp": 1795821563250,
+      "toolCallId": "keeper-tool-keeper-operation-run-op-1-17-3-1",
       "toolCallName": "shell",
       "type": "TOOL_CALL_START"
     }
@@ -176,6 +178,7 @@
       "metadata": {
         "masc": {
           "providerMessageId": "msg_01",
+          "providerToolCallId": "toolu_01",
           "runId": "keeper-operation-run-op-1",
           "threadId": "keeper:imp",
           "toolCallBlockIndex": 1,
@@ -183,7 +186,7 @@
         }
       },
       "timestamp": 1795821563250,
-      "toolCallId": "toolu_01",
+      "toolCallId": "keeper-tool-keeper-operation-run-op-1-17-3-1",
       "type": "TOOL_CALL_ARGS"
     }
   },
@@ -193,6 +196,7 @@
       "metadata": {
         "masc": {
           "providerMessageId": "msg_01",
+          "providerToolCallId": "toolu_01",
           "runId": "keeper-operation-run-op-1",
           "threadId": "keeper:imp",
           "toolCallBlockIndex": 1,
@@ -201,7 +205,7 @@
       },
       "snapshot": "{\"cmd\":\"ls\"}",
       "timestamp": 1795821563250,
-      "toolCallId": "toolu_01",
+      "toolCallId": "keeper-tool-keeper-operation-run-op-1-17-3-1",
       "type": "TOOL_CALL_ARGS"
     }
   },
@@ -211,6 +215,7 @@
       "metadata": {
         "masc": {
           "providerMessageId": "msg_01",
+          "providerToolCallId": "toolu_01",
           "runId": "keeper-operation-run-op-1",
           "threadId": "keeper:imp",
           "toolCallBlockIndex": 1,
@@ -218,7 +223,7 @@
         }
       },
       "timestamp": 1795821563250,
-      "toolCallId": "toolu_01",
+      "toolCallId": "keeper-tool-keeper-operation-run-op-1-17-3-1",
       "type": "TOOL_CALL_END"
     }
   },

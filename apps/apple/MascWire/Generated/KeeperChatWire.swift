@@ -93,6 +93,7 @@ public struct MascToolOccurrence: Decodable, Equatable, Sendable {
     public let runId: String?
     public let toolStreamScope: Int
     public let providerMessageId: String?
+    public let providerToolCallId: String?
     public let toolCallBlockIndex: Int
 
     private enum CodingKeys: String, CodingKey {
@@ -100,6 +101,7 @@ public struct MascToolOccurrence: Decodable, Equatable, Sendable {
         case runId = "runId"
         case toolStreamScope = "toolStreamScope"
         case providerMessageId = "providerMessageId"
+        case providerToolCallId = "providerToolCallId"
         case toolCallBlockIndex = "toolCallBlockIndex"
     }
 }
@@ -190,7 +192,7 @@ public struct TextMessageEnd: Decodable, Equatable, Sendable {
 
 public struct ToolCallStart: Decodable, Equatable, Sendable {
     public let timestamp: Int
-    public let toolCallId: String?
+    public let toolCallId: String
     public let toolCallName: String
     public let metadata: ToolMetadata
 
@@ -204,7 +206,7 @@ public struct ToolCallStart: Decodable, Equatable, Sendable {
 
 public struct ToolCallArgs: Decodable, Equatable, Sendable {
     public let timestamp: Int
-    public let toolCallId: String?
+    public let toolCallId: String
     public let delta: String?
     public let snapshot: String?
     public let metadata: ToolMetadata
@@ -220,7 +222,7 @@ public struct ToolCallArgs: Decodable, Equatable, Sendable {
 
 public struct ToolCallEnd: Decodable, Equatable, Sendable {
     public let timestamp: Int
-    public let toolCallId: String?
+    public let toolCallId: String
     public let metadata: ToolMetadata
 
     private enum CodingKeys: String, CodingKey {

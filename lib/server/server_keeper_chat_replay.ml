@@ -7,6 +7,7 @@ let replay ?base_path ~redact_text ~since_seq entries =
          let projection, projected =
            Projection.project
              ?base_path
+             ~seq:entry.seq
              ~timestamp:entry.ts
              ~redact_text
              projection

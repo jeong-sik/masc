@@ -68,6 +68,7 @@ data class MascToolOccurrence(
     @SerialName("runId") val runId: String? = null,
     @SerialName("toolStreamScope") val toolStreamScope: Long,
     @SerialName("providerMessageId") val providerMessageId: String? = null,
+    @SerialName("providerToolCallId") val providerToolCallId: String? = null,
     @SerialName("toolCallBlockIndex") val toolCallBlockIndex: Long,
 )
 
@@ -123,7 +124,7 @@ data class TextMessageEnd(
 @Serializable
 data class ToolCallStart(
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("toolCallId") val toolCallId: String? = null,
+    @SerialName("toolCallId") val toolCallId: String,
     @SerialName("toolCallName") val toolCallName: String,
     @SerialName("metadata") val metadata: ToolMetadata,
 )
@@ -131,7 +132,7 @@ data class ToolCallStart(
 @Serializable
 data class ToolCallArgs(
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("toolCallId") val toolCallId: String? = null,
+    @SerialName("toolCallId") val toolCallId: String,
     @SerialName("delta") val delta: String? = null,
     @SerialName("snapshot") val snapshot: String? = null,
     @SerialName("metadata") val metadata: ToolMetadata,
@@ -140,7 +141,7 @@ data class ToolCallArgs(
 @Serializable
 data class ToolCallEnd(
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("toolCallId") val toolCallId: String? = null,
+    @SerialName("toolCallId") val toolCallId: String,
     @SerialName("metadata") val metadata: ToolMetadata,
 )
 

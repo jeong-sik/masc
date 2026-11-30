@@ -58,11 +58,16 @@ type text_content_metadata = {
   masc : masc_text_content;
 }
 
-(* The tool-call occurrence every TOOL_CALL_* frame names. *)
+(* The tool-call occurrence every TOOL_CALL_* frame names, and the
+   provider's ids for it. toolCallId is the server's id for the occurrence;
+   masc clients match approvals, history rows and tool outputs by
+   providerToolCallId, which the provider may leave out or reuse
+   (RFC-agui-1-0-conformance D2). *)
 type masc_tool_occurrence = {
   inherit masc_frame;
   tool_stream_scope <json name="toolStreamScope"> : int;
   ?provider_message_id <json name="providerMessageId"> : string option;
+  ?provider_tool_call_id <json name="providerToolCallId"> : string option;
   tool_call_block_index <json name="toolCallBlockIndex"> : int;
 }
 
@@ -117,7 +122,7 @@ type text_message_end = {
 
 type tool_call_start = {
   inherit frame_base;
-  ?tool_call_id <json name="toolCallId"> : string option;
+  tool_call_id <json name="toolCallId"> : string;
   tool_call_name <json name="toolCallName"> : string;
   metadata : tool_metadata;
 }
@@ -128,7 +133,7 @@ type tool_call_start = {
    Keeper_chat_events keeps Tool_call_args and Tool_call_args_snapshot apart. *)
 type tool_call_args = {
   inherit frame_base;
-  ?tool_call_id <json name="toolCallId"> : string option;
+  tool_call_id <json name="toolCallId"> : string;
   ?delta : string option;
   ?snapshot : string option;
   metadata : tool_metadata;
@@ -136,7 +141,7 @@ type tool_call_args = {
 
 type tool_call_end = {
   inherit frame_base;
-  ?tool_call_id <json name="toolCallId"> : string option;
+  tool_call_id <json name="toolCallId"> : string;
   metadata : tool_metadata;
 }
 

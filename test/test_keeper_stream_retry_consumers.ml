@@ -131,7 +131,7 @@ let test_tui_and_journal failure () =
   let wire_frames = ref [] in
   let events = E.create ~on_publish:(fun ~seq ~ts event ->
     Journal.append journal ~seq ~ts event;
-    let next, projected = Projection.project ~timestamp:ts ~redact_text:Fun.id !projection event in
+    let next, projected = Projection.project ~seq ~timestamp:ts ~redact_text:Fun.id !projection event in
     projection := next;
     Option.iter (fun ev ->
       let sse = Ag_ui.event_to_sse ~id:seq ev in

@@ -35,19 +35,19 @@ id: 12
 data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"timestamp":1795821563250,"type":"TEXT_MESSAGE_END"}
 
 id: 13
-data: {"metadata":{"masc":{"providerMessageId":"msg_01","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"timestamp":1795821563250,"toolCallId":"toolu_01","toolCallName":"shell","type":"TOOL_CALL_START"}
+data: {"metadata":{"masc":{"providerMessageId":"msg_01","providerToolCallId":"toolu_01","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"timestamp":1795821563250,"toolCallId":"keeper-tool-keeper-operation-run-op-1-17-3-1","toolCallName":"shell","type":"TOOL_CALL_START"}
 
 id: 14
-data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"timestamp":1795821563250,"toolCallName":"shell","type":"TOOL_CALL_START"}
+data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"timestamp":1795821563250,"toolCallId":"keeper-tool-keeper-operation-run-op-1-17-3-1","toolCallName":"shell","type":"TOOL_CALL_START"}
 
 id: 15
-data: {"delta":"{\"cmd\":","metadata":{"masc":{"providerMessageId":"msg_01","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"timestamp":1795821563250,"toolCallId":"toolu_01","type":"TOOL_CALL_ARGS"}
+data: {"delta":"{\"cmd\":","metadata":{"masc":{"providerMessageId":"msg_01","providerToolCallId":"toolu_01","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"timestamp":1795821563250,"toolCallId":"keeper-tool-keeper-operation-run-op-1-17-3-1","type":"TOOL_CALL_ARGS"}
 
 id: 16
-data: {"metadata":{"masc":{"providerMessageId":"msg_01","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"snapshot":"{\"cmd\":\"ls\"}","timestamp":1795821563250,"toolCallId":"toolu_01","type":"TOOL_CALL_ARGS"}
+data: {"metadata":{"masc":{"providerMessageId":"msg_01","providerToolCallId":"toolu_01","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"snapshot":"{\"cmd\":\"ls\"}","timestamp":1795821563250,"toolCallId":"keeper-tool-keeper-operation-run-op-1-17-3-1","type":"TOOL_CALL_ARGS"}
 
 id: 17
-data: {"metadata":{"masc":{"providerMessageId":"msg_01","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"timestamp":1795821563250,"toolCallId":"toolu_01","type":"TOOL_CALL_END"}
+data: {"metadata":{"masc":{"providerMessageId":"msg_01","providerToolCallId":"toolu_01","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","toolCallBlockIndex":1,"toolStreamScope":3}},"timestamp":1795821563250,"toolCallId":"keeper-tool-keeper-operation-run-op-1-17-3-1","type":"TOOL_CALL_END"}
 
 id: 18
 data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"KEEPER_CONNECTED","timestamp":1795821563250,"type":"CUSTOM","value":null}

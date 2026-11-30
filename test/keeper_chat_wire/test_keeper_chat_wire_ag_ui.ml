@@ -44,6 +44,58 @@ let refusals =
       {|{"type":"TEXT_MESSAGE_END","threadId":"t","timestamp":1,"messageId":"m"}|}
   ; refuses "metadata.masc without threadId"
       {|{"type":"TEXT_MESSAGE_END","timestamp":1,"messageId":"m","metadata":{"masc":{}}}|}
+  ; refuses "TOOL_CALL_END without toolCallId"
+      {|{"type":"TOOL_CALL_END","timestamp":1,"metadata":{"masc":{"threadId":"t","toolStreamScope":1,"toolCallBlockIndex":0}}}|}
+  ]
+
+let tool_frame_ids event =
+  match Wire_j.frame_of_string (Yojson.Safe.to_string (Ag_ui.event_to_json event)) with
+  | Wire_t.Tool_call_start { tool_call_id; metadata = { masc; _ }; _ }
+  | Wire_t.Tool_call_args { tool_call_id; metadata = { masc; _ }; _ }
+  | Wire_t.Tool_call_end { tool_call_id; metadata = { masc; _ }; _ } ->
+    tool_call_id, masc.provider_tool_call_id
+  | Wire_t.Run_started _ | Wire_t.Run_finished _ | Wire_t.Run_error _
+  | Wire_t.Text_message_start _ | Wire_t.Text_message_content _
+  | Wire_t.Text_message_end _ | Wire_t.Custom _ ->
+    Alcotest.fail "not a TOOL_CALL frame"
+
+(* The server names a tool call by its run, turn and occurrence
+   (RFC-agui-1-0-conformance D2), and the provider's id rides in
+   metadata.masc. *)
+let tool_call_ids =
+  let call = Agui_frame_cases.call in
+  [ Alcotest.test_case "every frame of a call carries the server id" `Quick (fun () ->
+      let expected = "keeper-tool-keeper-operation-run-op-1-17-3-1" in
+      Alcotest.(check string) "Ag_ui.tool_call_id" expected (Ag_ui.tool_call_id call);
+      List.iter (fun event ->
+        Alcotest.(check (pair string (option string))) "toolCallId, providerToolCallId"
+          (expected, Some "toolu_01") (tool_frame_ids event))
+        [ Ag_ui.tool_call_start ~thread_id:"t" ~tool_call_name:"shell" call
+        ; Ag_ui.tool_call_args ~thread_id:"t" call (Ag_ui.Arguments_delta "{")
+        ; Ag_ui.tool_call_args ~thread_id:"t" call (Ag_ui.Arguments_snapshot "{}")
+        ; Ag_ui.tool_call_end ~thread_id:"t" call ])
+  ; Alcotest.test_case "a call without a provider id still has the server id" `Quick (fun () ->
+      Alcotest.(check (pair string (option string))) "toolCallId, providerToolCallId"
+        ("keeper-tool-keeper-operation-run-op-1-17-3-1", None)
+        (tool_frame_ids
+           (Ag_ui.tool_call_end ~thread_id:"t" Agui_frame_cases.bare_call)))
+  ; Alcotest.test_case "no two calls share an id, even when the run id holds a -" `Quick
+      (fun () ->
+        let ids =
+          List.concat_map (fun run_id ->
+            List.concat_map (fun turn ->
+              List.concat_map (fun stream_scope ->
+                List.map (fun block_index ->
+                  Ag_ui.tool_call_id
+                    { call with run_id; turn
+                    ; occurrence = { call.occurrence with stream_scope; block_index } })
+                  [ 0; 1; 12 ])
+                [ 0; 1; 2 ])
+              [ 1; 12; 21 ])
+            [ "r"; "r-1"; "r-1-2"; "r-12" ]
+        in
+        Alcotest.(check int) "distinct ids" (List.length ids)
+          (List.length (List.sort_uniq String.compare ids)))
   ]
 
 (* Frames carry whole milliseconds; a whole-millisecond time read back as
@@ -61,4 +113,4 @@ let timestamp_ms =
 let () =
   Alcotest.run "keeper_chat_wire_ag_ui"
     [ "server frames decode", List.map test_case cases; "refused frames", refusals;
-      "timestamp", [ timestamp_ms ] ]
+      "timestamp", [ timestamp_ms ]; "tool call ids", tool_call_ids ]

@@ -3336,13 +3336,9 @@ let masc_metadata json =
 
 let scoped_tool_use_id scope block = Printf.sprintf "scope-%d-block-%d" scope block
 
-(* [ids] holds toolCallId or tool_use_id; [occurrence] holds toolStreamScope
-   and toolCallBlockIndex. A CUSTOM value and the snake_case chunks keep all
-   four in one object; a TOOL_CALL_* frame keeps the occurrence in
-   metadata.masc. *)
-let resolve_tool_reference_in ~ids ~occurrence =
-  let* provider_id = optional_nonblank_string ids "toolCallId" in
-  let* direct_id = optional_nonblank_string ids "tool_use_id" in
+(* [provider_id] is the provider's tool call id and [direct_id] a chunk's
+   tool_use_id; [occurrence] holds toolStreamScope and toolCallBlockIndex. *)
+let resolve_tool_reference_with ~provider_id ~direct_id ~occurrence =
   let provider_tool_call_id =
     match provider_id with Some _ as x -> x | None -> direct_id
   in
@@ -3359,12 +3355,25 @@ let resolve_tool_reference_in ~ids ~occurrence =
           Error
             "missing tool call identifier (toolCallId, tool_use_id, or toolStreamScope/toolCallBlockIndex)")
 
-let resolve_tool_reference json = resolve_tool_reference_in ~ids:json ~occurrence:json
+(* A CUSTOM value and the snake_case chunks keep the ids and the occurrence
+   in one object. *)
+let resolve_tool_reference json =
+  let* provider_id = optional_nonblank_string json "toolCallId" in
+  let* direct_id = optional_nonblank_string json "tool_use_id" in
+  resolve_tool_reference_with ~provider_id ~direct_id ~occurrence:json
 
-let resolve_tool_use_id_in ~ids ~occurrence =
-  Result.map (fun (id, _, _) -> id) (resolve_tool_reference_in ~ids ~occurrence)
+let resolve_tool_use_id json = Result.map (fun (id, _, _) -> id) (resolve_tool_reference json)
 
-let resolve_tool_use_id json = resolve_tool_use_id_in ~ids:json ~occurrence:json
+(* A TOOL_CALL_* frame keeps the occurrence and the provider's id in
+   metadata.masc. Its own toolCallId is the server's id for the occurrence,
+   which the TUI does not need: the row is named by the occurrence
+   (RFC-agui-1-0-conformance D2). *)
+let resolve_agui_tool_reference masc =
+  let* provider_id = optional_nonblank_string masc "providerToolCallId" in
+  resolve_tool_reference_with ~provider_id ~direct_id:None ~occurrence:masc
+
+let resolve_agui_tool_use_id masc =
+  Result.map (fun (id, _, _) -> id) (resolve_agui_tool_reference masc)
 
 let native_tool_id_prefix = "native:"
 
@@ -3848,11 +3857,9 @@ let decode_custom_chat_chunk json =
 
 (* [stream_fields] holds the run and the occurrence: the chunk itself for
    tool_start, metadata.masc for TOOL_CALL_START. *)
-let decode_tool_start ~stream_fields json =
+let decode_tool_start ~stream_fields ~reference json =
   let* operation_id = chunk_operation_id stream_fields in
-  let* tool_use_id, stream_scope, provider_tool_call_id =
-    resolve_tool_reference_in ~ids:json ~occurrence:stream_fields
-  in
+  let* tool_use_id, stream_scope, provider_tool_call_id = reference in
   let* name_camel = optional_nonblank_string json "toolCallName" in
   let* tool_name =
     match name_camel with
@@ -3943,14 +3950,15 @@ let decode_chat_stream_chunk json =
       let* delta = required_string_field json "delta" in
       let* owner = optional_thinking_owner json in
       Ok (Chunk_thinking_delta { operation_id; delta; owner })
-  | "tool_start" -> decode_tool_start ~stream_fields:json json
+  | "tool_start" ->
+      decode_tool_start ~stream_fields:json ~reference:(resolve_tool_reference json) json
   | "TOOL_CALL_START" ->
       let* masc = masc_metadata json in
-      decode_tool_start ~stream_fields:masc json
+      decode_tool_start ~stream_fields:masc ~reference:(resolve_agui_tool_reference masc) json
   | "TOOL_CALL_ARGS" ->
       let* masc = masc_metadata json in
       let* operation_id = chunk_operation_id masc in
-      let* tool_use_id = resolve_tool_use_id_in ~ids:json ~occurrence:masc in
+      let* tool_use_id = resolve_agui_tool_use_id masc in
       let* delta = optional_string_field json "delta" in
       let snapshot =
         match member "snapshot" json with
@@ -3962,7 +3970,7 @@ let decode_chat_stream_chunk json =
   | "TOOL_CALL_END" ->
       let* masc = masc_metadata json in
       let* operation_id = chunk_operation_id masc in
-      let* tool_use_id = resolve_tool_use_id_in ~ids:json ~occurrence:masc in
+      let* tool_use_id = resolve_agui_tool_use_id masc in
       Ok (Chunk_tool_block_end { operation_id; tool_use_id })
   | "tool_end" ->
       let* operation_id = chunk_operation_id json in

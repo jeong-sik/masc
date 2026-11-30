@@ -101,6 +101,17 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     #expect(observed.metadata.masc.textResponse != nil)
     #expect(observed.metadata.masc.textStreamScope == nil)
 
+    // The server names the call; the provider's id rides in metadata.masc.
+    guard case .toolCallStart(let toolStart) = try frame(cases, "tool_call_start") else {
+        Issue.record("not TOOL_CALL_START"); return
+    }
+    #expect(toolStart.toolCallId.hasPrefix("keeper-tool-"))
+    #expect(toolStart.metadata.masc.providerToolCallId == "toolu_01")
+    guard case .toolCallStart(let bareStart) = try frame(cases, "tool_call_start without provider ids") else {
+        Issue.record("not TOOL_CALL_START"); return
+    }
+    #expect(bareStart.metadata.masc.providerToolCallId == nil)
+
     guard case .toolCallArgs(let snapshot) = try frame(cases, "tool_call_args snapshot") else {
         Issue.record("not TOOL_CALL_ARGS"); return
     }
@@ -140,6 +151,18 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     // threadId at the top and no metadata.masc: the shape before AG-UI 1.0.
     #expect(throws: DecodingError.self) {
         try decode(Frame.self, #"{"type":"TEXT_MESSAGE_END","threadId":"t","timestamp":1,"messageId":"m"}"#)
+    }
+    // AG-UI 1.0 requires toolCallId on every TOOL_CALL frame. The same frame
+    // with one decodes, so the refusal is about the missing id.
+    #expect(throws: Never.self) {
+        try decode(
+            Frame.self,
+            #"{"type":"TOOL_CALL_END","timestamp":1,"toolCallId":"c","metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}"#)
+    }
+    #expect(throws: DecodingError.self) {
+        try decode(
+            Frame.self,
+            #"{"type":"TOOL_CALL_END","timestamp":1,"metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}"#)
     }
 }
 

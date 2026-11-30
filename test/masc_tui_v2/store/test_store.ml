@@ -17552,11 +17552,11 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   check_phase "a different request cannot stop this response" Phase_thinking other_request;
   let start_tool m =
     apply_json m
-      {|{"type":"TOOL_CALL_START","toolCallId":"provider-id","toolCallName":"Read","metadata":{"masc":{"toolStreamScope":2,"toolCallBlockIndex":2}}}|}
+      {|{"type":"TOOL_CALL_START","toolCallId":"keeper-tool-r-1-2-2","toolCallName":"Read","metadata":{"masc":{"toolStreamScope":2,"toolCallBlockIndex":2,"providerToolCallId":"provider-id"}}}|}
   in
   let close_tool_block m =
     apply_json m
-      {|{"type":"TOOL_CALL_END","toolCallId":"provider-id","metadata":{"masc":{"toolStreamScope":2,"toolCallBlockIndex":2}}}|}
+      {|{"type":"TOOL_CALL_END","toolCallId":"keeper-tool-r-1-2-2","metadata":{"masc":{"toolStreamScope":2,"toolCallBlockIndex":2,"providerToolCallId":"provider-id"}}}|}
   in
   let tool = start_tool (stop next 2) in
   let args_ended = close_tool_block tool in

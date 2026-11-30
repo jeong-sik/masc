@@ -33,8 +33,8 @@ let entries ending : L.journaled_event list =
 
 let test_public_terminal_is_safe_and_matches_replay () =
   let ending = E.Event_error {message=private_detail} in
-  let state,_ = Projection.project ~timestamp:10. ~redact_text:Fun.id Projection.initial started in
-  let _,live = Projection.project ~timestamp:11. ~redact_text:Fun.id state ending in
+  let state,_ = Projection.project ~seq:0 ~timestamp:10. ~redact_text:Fun.id Projection.initial started in
+  let _,live = Projection.project ~seq:1 ~timestamp:11. ~redact_text:Fun.id state ending in
   let live = Option.get live in
   let replayed = Replay.replay ~redact_text:Fun.id ~since_seq:(L.After_seq 0) (entries ending) in
   (match replayed with
@@ -141,7 +141,7 @@ let test_public_protocol_error_keeps_kind_without_diagnostic () =
        (Some E.public_protocol_error_message) safe.reason;
      check (option string) "provider diagnostic event text stays internal" None safe.event_type
    | _ -> fail "public projection changed the event kind");
-  let _,projected = Projection.project ~timestamp:11. ~redact_text:Fun.id Projection.initial original in
+  let _,projected = Projection.project ~seq:0 ~timestamp:11. ~redact_text:Fun.id Projection.initial original in
   assert_private_absent (Ag_ui.event_to_sse (Option.get projected));
   check bool "internal typed protocol diagnostic remains exact" true
     (E.redact_content ~redact_text:Fun.id original = original)
@@ -165,7 +165,7 @@ let test_public_protocol_error_uses_kind_specific_safe_messages () =
        check (option string) "kind-specific public message" (Some expected) safe.reason;
        check (option string) "internal event_type omitted" None safe.event_type
      | _ -> fail "public projection changed the event kind");
-    let _, projected = Projection.project ~timestamp:11. ~redact_text:Fun.id Projection.initial original in
+    let _, projected = Projection.project ~seq:0 ~timestamp:11. ~redact_text:Fun.id Projection.initial original in
     let wire = Ag_ui.event_to_sse (Option.get projected) in
     assert_private_absent wire;
     check bool "wire carries kind-specific safe message" true

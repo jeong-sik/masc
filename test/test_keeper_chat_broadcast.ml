@@ -41,8 +41,8 @@ let test_operation_event_has_singular_identity () =
     (fields |> List.map fst |> List.sort String.compare)
 ;;
 
-let project state event =
-  P.project ~timestamp:12.0 ~redact_text:Fun.id state event
+let project ~seq state event =
+  P.project ~seq ~timestamp:12.0 ~redact_text:Fun.id state event
 
 let projected_exn = function
   | _, Some event -> event
@@ -50,18 +50,18 @@ let projected_exn = function
 
 let test_projection_preserves_stream_identity () =
   let state, started =
-    project P.initial
+    project ~seq:0 P.initial
       (E.Run_started
          { run_id = "run-1"; thread_id = "keeper-consumer:fixture-keeper" })
   in
   ignore (projected_exn (state, started));
   let state, message_started =
-    project state
+    project ~seq:1 state
       (E.Text_message_start
          { message_id = "message-1"; role = E.Assistant })
   in
   ignore (projected_exn (state, message_started));
-  let _, projected = project state (E.Text_delta {text="hello"; response=Unobserved_scope (None)}) in
+  let _, projected = project ~seq:1 state (E.Text_delta {text="hello"; response=Unobserved_scope (None)}) in
   let json = Ag_ui.event_to_json (projected_exn (state, projected)) in
   Alcotest.(check (option string)) "run identity in metadata.masc"
     (Some "run-1")
@@ -78,12 +78,12 @@ let test_projection_preserves_stream_identity () =
 
 let test_projection_covers_thinking_and_tool_args () =
   let state, _ =
-    project P.initial
+    project ~seq:0 P.initial
       (E.Run_started
          { run_id = "run-2"; thread_id = "keeper-consumer:fixture-keeper" })
   in
   let _, thinking =
-    project state
+    project ~seq:1 state
       (E.Agent_core_thinking_delta {response=None; index = 0; delta = "inspect" })
   in
   let thinking = Ag_ui.event_to_json (projected_exn (state, thinking)) in
@@ -91,7 +91,7 @@ let test_projection_covers_thinking_and_tool_args () =
     (Some "KEEPER_THINKING_DELTA")
     (Yojson.Safe.Util.member "name" thinking |> Yojson.Safe.Util.to_string_option);
   let _, tool_args =
-    project state
+    project ~seq:1 state
       (E.Tool_call_args
          { occurrence =
              { E.stream_scope = 3
@@ -115,16 +115,63 @@ let test_projection_covers_thinking_and_tool_args () =
     (Yojson.Safe.Util.member "toolCallBlockIndex" masc |> Yojson.Safe.Util.to_int_option);
   Alcotest.(check (option int)) "no stream scope at the top"
     None
-    (Yojson.Safe.Util.member "toolStreamScope" tool_args |> Yojson.Safe.Util.to_int_option)
+    (Yojson.Safe.Util.member "toolStreamScope" tool_args |> Yojson.Safe.Util.to_int_option);
+  Alcotest.(check (option string)) "the server id names the call"
+    (Some "keeper-tool-run-2-0-3-7")
+    (Yojson.Safe.Util.member "toolCallId" tool_args |> Yojson.Safe.Util.to_string_option);
+  Alcotest.(check (option string)) "the provider id in metadata.masc"
+    (Some "tc-1")
+    (Yojson.Safe.Util.member "providerToolCallId" masc |> Yojson.Safe.Util.to_string_option)
+
+let tool_call_end : E.keeper_chat_event =
+  E.Tool_call_end
+    { occurrence = { E.stream_scope = 0; provider_message_id = None; block_index = 0 }
+    ; tool_call_id = Some "toolu_same"
+    }
+
+let tool_call_id_of (state, projected) =
+  Yojson.Safe.Util.(Ag_ui.event_to_json (projected_exn (state, projected))
+                    |> member "toolCallId" |> to_string)
+
+(* A continuation turn restarts its stream scopes at 0, and a provider may
+   reuse its call id, so the turn (its Run_started seq) keeps two calls
+   apart (RFC-agui-1-0-conformance D2). *)
+let test_tool_call_id_names_the_turn () =
+  let started ~seq state =
+    fst (project ~seq state
+           (E.Run_started { run_id = "run-4"; thread_id = "keeper-consumer:fixture-keeper" }))
+  in
+  let first = started ~seq:10 P.initial in
+  let second = started ~seq:20 first in
+  Alcotest.(check string) "first turn" "keeper-tool-run-4-10-0-0"
+    (tool_call_id_of (project ~seq:11 first tool_call_end));
+  Alcotest.(check string) "second turn" "keeper-tool-run-4-20-0-0"
+    (tool_call_id_of (project ~seq:21 second tool_call_end))
+
+let drops_tool_event state =
+  match project ~seq:99 state tool_call_end with
+  | _, None -> ()
+  | _, Some _ -> Alcotest.fail "a tool event outside an open turn got a frame"
+
+let test_tool_event_outside_a_turn_gets_no_frame () =
+  drops_tool_event P.initial;
+  (* A continuation turn whose Run_started missed the journal: replay meets
+     its tool events after the previous turn closed. *)
+  let started =
+    fst (project ~seq:10 P.initial
+           (E.Run_started { run_id = "run-5"; thread_id = "keeper-consumer:fixture-keeper" }))
+  in
+  drops_tool_event (fst (project ~seq:11 started (E.Run_finished { run_id = "run-5" })));
+  drops_tool_event (fst (project ~seq:11 started (E.Event_error { message = "failed" })))
 
 let test_tool_result_ready_projection_has_exact_identity () =
   let state, _ =
-    project P.initial
+    project ~seq:0 P.initial
       (E.Run_started
          { run_id = "run-3"; thread_id = "keeper-consumer:fixture-keeper" })
   in
   let _, ready =
-    project state
+    project ~seq:1 state
       (E.Tool_result_ready
          { occurrence =
              { E.stream_scope = 3
@@ -198,7 +245,7 @@ let test_projection_redacts_content_without_rewriting_protocol () =
       { occurrence = {stream_scope=2; block_index=3; provider_message_id=Some "call-secret"}
       ; tool_call_id=Some "call-secret"; tool_call_name=Some "Read" } in
     let value event =
-      let projected = P.project ~timestamp:12.0 ~redact_text P.initial event |> projected_exn in
+      let projected = P.project ~seq:0 ~timestamp:12.0 ~redact_text P.initial event |> projected_exn in
       Ag_ui.event_to_json projected |> Yojson.Safe.Util.member "value" in
     let heartbeat = value (E.Native_tool_progress
       (tool, Runtime_native_tools.Heartbeat_reported {elapsed_seconds=30})) in
@@ -238,6 +285,10 @@ let () =
             test_operation_event_carries_seq_when_given
         ; Alcotest.test_case "projection preserves stream identity" `Quick
             test_projection_preserves_stream_identity
+        ; Alcotest.test_case "tool call id names the turn" `Quick
+            test_tool_call_id_names_the_turn
+        ; Alcotest.test_case "tool event outside an open turn gets no frame" `Quick
+            test_tool_event_outside_a_turn_gets_no_frame
         ; Alcotest.test_case "projection covers thinking and tool args" `Quick
             test_projection_covers_thinking_and_tool_args
         ; Alcotest.test_case "protocol identity survives exact secret collisions" `Quick

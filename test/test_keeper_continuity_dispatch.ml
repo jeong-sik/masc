@@ -435,6 +435,46 @@ let test_a_refused_boundary_demotes_before_it_moves_past_the_failed_turn () =
      fail "the resend does not carry the body as a marker")
 ;;
 
+(* The Agent Core lane measures a turn's messages through the size table
+   of the Keeper the registry holds, under the key the registry reads
+   ([Keeper_registry.message_sizes]). A lane that looked under another key
+   would measure every message and keep nothing, and no answer would show
+   it: the charges on the process budget do. *)
+let test_a_registered_keeper_keeps_its_attempt_measurements () =
+  with_dispatch_fixture
+    ~refused_behavior:
+      (Fixture.Reply (Fixture.openai_response (`Assoc [ "answer", `String "Measured once." ])))
+  @@ fun ~sw ~net ~config:_ ~base_path ~refused ~accepted ->
+  Keeper_registry.For_testing.clear ();
+  Fun.protect ~finally:Keeper_registry.For_testing.clear @@ fun () ->
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc
+          [ ("name", `String keeper_name)
+          ; ("trace_id", `String trace_id)
+          ; ("activation_mode", `String "manual")
+          ])
+    with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  let (_ : Keeper_registry.registry_entry) =
+    Keeper_registry.For_testing.register ~base_path keeper_name meta
+  in
+  let reserved () =
+    Keeper_message_measurement_memo.reserved_bytes Keeper_message_measurement_memo.process_budget
+  in
+  let unreserved = reserved () in
+  let (_ : (string * Agent_core.Error.t) list) = dispatch ~sw ~net ~base_path () in
+  check int "the lane head answers the one attempt" 1 (Fixture.post_count refused);
+  check int "the next peer is not reached" 0 (Fixture.post_count accepted);
+  check bool "the Keeper's size table holds the attempt's measurements" true
+    (reserved () > unreserved);
+  Keeper_registry.For_testing.unregister ~base_path keeper_name;
+  check int "the charges come back when the registration ends" unreserved (reserved ())
+;;
+
 let () = run "continuity HTTP dispatch"
   ["real peer", [test_case "the writer's read end survives provider refusal and failover" `Quick
     test_real_dispatch_preserves_pair_across_refusal];
@@ -453,4 +493,7 @@ let () = run "continuity HTTP dispatch"
     test_case "a refused boundary demotes before it moves past the failed turn" `Quick
       test_a_refused_boundary_demotes_before_it_moves_past_the_failed_turn;
     test_case "a resumed turn does not resend past its own request" `Quick
-      test_a_resumed_turn_does_not_resend_past_its_own_request]]
+      test_a_resumed_turn_does_not_resend_past_its_own_request];
+   "size table", [
+    test_case "a registered Keeper keeps its attempt measurements" `Quick
+      test_a_registered_keeper_keeps_its_attempt_measurements]]

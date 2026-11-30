@@ -204,11 +204,6 @@ let consume_periodic ~now = After_periodic now
 
 include Keeper_stimulus_wake_policy
 
-type inbound_queue_mode = Keeper_arrived_stimuli.inbound_queue_mode =
-  | Steer
-  | FollowUp
-  | Coalesce
-
 type idle_backoff_stage =
   | Idle_30m
   | Idle_1h

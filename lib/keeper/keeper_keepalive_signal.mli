@@ -195,12 +195,9 @@ val consume_periodic : now:float -> periodic_cadence
 
 include module type of struct include Keeper_stimulus_wake_policy end
 
-type inbound_queue_mode = Keeper_arrived_stimuli.inbound_queue_mode =
-  | Steer
-  | FollowUp
-  | Coalesce
-
-(** Adaptive spontaneous idle backoff ladder (30m -> 1h -> 2h). *)
+(** Adaptive spontaneous idle backoff ladder: one, two and four times the
+    heartbeat's base interval ({!adaptive_idle_interval}). The constructor
+    names are those three intervals for a 30-minute base. *)
 type idle_backoff_stage =
   | Idle_30m
   | Idle_1h

@@ -1864,7 +1864,11 @@ let test_typed_wake_policy_and_inbound_queue_modes () =
   in
   let order = List.map (fun (r : Keeper_arrived_stimuli.row) -> r.arrival, r.mode) round.listed in
   check bool "Steer precedes FollowUp precedes Coalesce" true
-    (order = [ 3L, KKS.Steer; 2L, KKS.FollowUp; 1L, KKS.Coalesce ])
+    (order
+     = [ 3L, Keeper_arrived_stimuli.Steer
+       ; 2L, Keeper_arrived_stimuli.FollowUp
+       ; 1L, Keeper_arrived_stimuli.Coalesce
+       ])
 ;;
 
 let adaptive_due_at = KKS.adaptive_idle_due_at ~base_interval_sec:1800.0

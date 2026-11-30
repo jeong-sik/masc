@@ -50,6 +50,11 @@ val policy : string
     for the log of the server; [None] when it can. *)
 val unreadable : unit -> string option
 
+(** The [dashboard_bundle] section of [/health?full=1]: [ok] when the bundle
+    can give the dashboard page, [unavailable] with
+    [operator_action_required] and the failure kind otherwise (#51730). *)
+val bundle_health_json : unit -> Yojson.Safe.t
+
 (** Registers the unified dashboard SPA, asset, favicon, and [/accounts/console]
     redirect routes on [router]. *)
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

@@ -323,6 +323,28 @@ let test_typesafeai_payment_refusal_reaches_the_operator () =
     reasons
 ;;
 
+(* #51730: the console answers 503 without a reason, so the bundle section
+   carries the failure kind for the operator to see on /health. *)
+let test_dashboard_bundle_failure_reaches_the_operator () =
+  let section =
+    `Assoc
+      [ "status", `String "unavailable"
+      ; "operator_action_required", `Bool true
+      ; "reason_kind", `String "not_manifested"
+      ; ( "operator_action_reasons"
+        , `List
+            [ `String "the dashboard bundle of this server holds no index.html" ] )
+      ]
+  in
+  let status, action, reasons =
+    summary ~sections:[ "dashboard_bundle", section ] ()
+  in
+  check string "a broken bundle is the overall status" "unavailable" status;
+  check bool "the operator is asked to act" true action;
+  check (list string) "the rollup names the section and why"
+    [ "dashboard_bundle:the dashboard bundle of this server holds no index.html" ]
+    reasons
+
 let test_queue_action_preserves_ambiguous_ownership () =
   let module A = Masc.Operator_action_reason in
   let owner name count = `Assoc ["keeper_name",`String name; "pending_count",`Int count] in
@@ -374,6 +396,8 @@ let () =
             test_error_grade_raises_a_reason
         ; test_case "declared action reasons are the ones carried" `Quick
             test_declared_action_reasons_are_the_ones_carried
+        ; test_case "a broken dashboard bundle reaches the operator" `Quick
+            test_dashboard_bundle_failure_reaches_the_operator
         ; test_case "a section declaring no action reasons falls back" `Quick
             test_a_section_declaring_no_action_reasons_falls_back
         ; test_case "status_reasons win over the fallback" `Quick

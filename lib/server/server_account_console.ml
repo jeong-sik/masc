@@ -49,6 +49,37 @@ let unreadable () =
   | Error error -> Some (unreadable_reason error)
 ;;
 
+let unreadable_kind : Web_dashboard.asset_load_error -> string = function
+  | Web_dashboard.Asset_not_manifested -> "not_manifested"
+  | Web_dashboard.Asset_build_unavailable -> "build_unavailable"
+  | Web_dashboard.Asset_binding_invalid _ -> "binding_invalid"
+  | Web_dashboard.Asset_installed_invalid _ -> "installed_invalid"
+  | Web_dashboard.Asset_exact_read_failed _ -> "exact_read_failed"
+;;
+
+(* The [dashboard_bundle] section of [/health?full=1] (#51730). The page that
+   stands in for the dashboard discloses no reason, and its route is open, so
+   a bundle that breaks after the start leaves the operator with only a 503.
+   This puts the failure kind and the words the boot log prints on the health
+   payload, so the reason is visible there instead. *)
+let bundle_health_json () =
+  match Web_dashboard.load_dashboard_asset dashboard_bundle_page with
+  | Ok _ ->
+    `Assoc
+      [ "status", `String "ok"
+      ; "operator_action_required", `Bool false
+      ; "reason_kind", `Null
+      ]
+  | Error error ->
+    `Assoc
+      [ "status", `String "unavailable"
+      ; "operator_action_required", `Bool true
+      ; "reason_kind", `String (unreadable_kind error)
+      ; "status_reasons", `List [ `String (unreadable_reason error) ]
+      ; "operator_action_reasons", `List [ `String (unreadable_reason error) ]
+      ]
+;;
+
 (* The page that stands in for the dashboard when the bundle cannot give it.
    It names no file and no reason: anyone who reaches the listener reads it.
    The server writes the reason to its log once, when it starts

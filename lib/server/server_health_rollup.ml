@@ -35,6 +35,7 @@ let rolled_up_section_names =
     "keeper_terminal_effect_policy";
     "keeper_observability_artifacts";
     "skill_catalog";
+    "dashboard_bundle";
     "tla_source_observation";
     "auxiliary_startup";
     "paused_keepers";

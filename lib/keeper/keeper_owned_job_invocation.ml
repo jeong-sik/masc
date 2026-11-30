@@ -18,14 +18,6 @@ let invocation_of_source (source : Store.source) =
       else Ok (Some {trace_id;turn_ref;tool_use_id})
   | None, _, _ | _, None, _ | _, _, None -> Ok None
 
-let replay_of_source (source : Store.source) =
-  let* _ = Store.source_of_json (Store.source_to_json source)
-      |> Result.map_error Store.error_to_string in
-  let* invocation = invocation_of_source source in
-  match invocation with
-  | Some invocation -> Ok {invocation;source}
-  | None -> Error "interrupted launch requires its complete original invocation"
-
 let replay_source (replay : replay) = replay.source
 
 let invocation_json keeper_name invocation =

@@ -9,7 +9,6 @@ val invocation_of_source :
     unavailable. Contradictory identities are rejected instead of repaired. *)
 
 type replay
-val replay_of_source : Keeper_owned_job_store.source -> (replay, string) result
 val replay_source : replay -> Keeper_owned_job_store.source
 (** Exact original source for an interrupted launch. This carries identity,
     not permission to create a new invocation or replay a backend effect. *)

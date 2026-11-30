@@ -12009,8 +12009,9 @@ let test_queue_pages_keep_a_notice_from_the_first_page () =
        (View_fetches.overlay_fetches last))
 
 (* Two queue reads overlap after a notice. The newer read's first page takes
-   the queue, the older read's later page is dropped, and the newer read, sent
-   after the notice, answers fresh. *)
+   the queue and keeps the notice, since the store cannot tell whether it came
+   before the newer read went out. The older read's later page is dropped, and
+   the newer answer lands stale, so the queue is read once more. *)
 let test_a_newer_queue_read_takes_the_queue_between_pages () =
   let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
   let drafts = Drafts.set_active_keeper "alpha" model.drafts in
@@ -12045,10 +12046,10 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
           { (queue older) with read = Observed.invalidate (queue older).read } older.fleet }
   in
   let newer = receive ~requested_at:t2 "newer-row" None noticed in
-  Alcotest.(check bool) "the newer read's page takes the queue, without the older notice" true
+  Alcotest.(check bool) "the newer read's page takes the queue and keeps the notice" true
     (match (queue newer).read with
      | Observed.Loading (read : Observed.read) ->
-         Clock.Mono.equal read.since_ns t2 && not read.invalidated
+         Clock.Mono.equal read.since_ns t2 && read.invalidated
      | Observed.Value _ | Observed.Unreported | Observed.Absent
      | Observed.Failed _ ->
          false);
@@ -12056,8 +12057,69 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
   Alcotest.(check (list string)) "the older read's later page is dropped" [ "newer-row" ] (rows late);
   let last = receive ~requested_at:t2 "newer-row" (Some (Ok ())) late in
   Alcotest.(check (list string)) "the newer read's answer stands" [ "newer-row" ] (rows last);
-  Alcotest.(check bool) "the newer read's answer lands fresh" true
-    (Observed.is_value (queue last).read && not (Observed.is_stale (queue last).read))
+  Alcotest.(check bool) "the newer read's answer lands stale" true
+    (Observed.is_stale (queue last).read)
+
+(* A write's ack refreshes the view by force, and the ack does not say which
+   answers the write changed: each Work slot the refresh re-reads turns stale
+   before its GET goes out. *)
+let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let fresh x = Observed.settle (Observed.answer ~observed_at:t0 x) Observed.unreported in
+  let gate : Wire_work.gate_snapshot =
+    { generated_at = None; pending = []; pending_error = None; retry_meta = [];
+      rules = []; rules_error = None; recent_resolved = []; recent_resolved_error = None;
+      recent_resolved_partial = false; hitl = None }
+  in
+  let all_fresh tab =
+    { base with
+      nav = { base.nav with workspace = Nav.Work };
+      work =
+        Work_store.set_tab tab
+          { base.work with
+            asks = fresh [];
+            tool_approvals = fresh [];
+            gate_pending = fresh [];
+            gate_snapshot = fresh gate;
+            planning = fresh ({ goals = []; tasks = [] } : Wire_work.planning_snapshot);
+            planning_goals = fresh [] } }
+  in
+  let ack m =
+    Update.step ~now:t1 m
+      (Msg.Http_reply
+         { epoch = m.Model.epoch;
+           reply =
+             Msg.Reply_action_ack
+               { label = Say.literal "saved"; ack_scope = Msg.Ack_refresh_view;
+                 for_modal = None; result = Ok () } })
+  in
+  let check_tab label tab =
+    let m, cmds = ack (all_fresh tab) in
+    let reread =
+      List.filter_map
+        (function
+          | Cmd.Http_get { req = Cmd.Get_asks { keeper = None; include_resolved = false }; _ } ->
+              Some ("asks", Observed.is_stale m.work.asks)
+          | Cmd.Http_get { req = Cmd.Get_tool_approvals; _ } ->
+              Some ("tool approvals", Observed.is_stale m.work.tool_approvals)
+          | Cmd.Http_get { req = Cmd.Get_gate_pending; _ } ->
+              Some ("gate",
+                    Observed.is_stale m.work.gate_pending && Observed.is_stale m.work.gate_snapshot)
+          | Cmd.Http_get { req = Cmd.Get_planning; _ } ->
+              Some ("planning",
+                    Observed.is_stale m.work.planning && Observed.is_stale m.work.planning_goals)
+          | _ -> None)
+        (Cmd.flatten cmds)
+    in
+    Alcotest.(check bool) (label ^ ": the refresh re-reads planning") true
+      (List.mem_assoc "planning" reread);
+    List.iter
+      (fun (slot, stale) ->
+        Alcotest.(check bool) (Printf.sprintf "%s: %s turns stale" label slot) true stale)
+      reread
+  in
+  check_tab "Work pipeline" Nav.Work_pipeline;
+  check_tab "Work inbox" Nav.Work_inbox
 
 (* Each backlog notice sends the next verification generation, and the reply
    guard drops older generations' answers. The newer generation takes the slot,
@@ -26149,6 +26211,8 @@ let () =
             `Quick test_notices_turn_the_slots_they_reread_stale;
           Alcotest.test_case "A newer verification generation takes the slot"
             `Quick test_a_newer_verification_generation_takes_the_slot;
+          Alcotest.test_case "A write refresh turns the slots it re-reads stale"
+            `Quick test_a_write_refresh_turns_the_slots_it_rereads_stale;
           Alcotest.test_case "A goals failure ends the planning read"
             `Quick test_a_goals_failure_ends_the_planning_read;
           Alcotest.test_case
@@ -31599,6 +31663,32 @@ let () =
                             Config_store.equal_config_target target Wire_config.Target_runtime
                         | _ -> false)
                       (Cmd.flatten k_del_cmds));
+              (* The Keepers config tab alone, with the Settings target held:
+                 its Keeper's schema read goes out and the Settings slot does
+                 not wait on it. *)
+              let m_k_alone, k_alone_cmds =
+                Update.step ~now:t0
+                  { m_k_cfg with
+                    config =
+                      { (Config_store.set_target Wire_config.Target_runtime m_k_cfg.config) with
+                        schema = Observed.absent } }
+                  (Msg.Http_reply
+                     { epoch = m_k_cfg.epoch;
+                       reply =
+                         Msg.Reply_action_ack
+                           { label = Say.literal "saved"; ack_scope = Msg.Ack_refresh_view;
+                             for_modal = None; result = Ok () } })
+              in
+              Alcotest.(check bool)
+                "Keepers config tab alone asks for its Keeper's schema" true
+                (List.exists
+                   (function
+                     | Cmd.Http_get { req = Cmd.Get_config_schema (Wire_config.Target_keeper _); _ } -> true
+                     | _ -> false)
+                   (Cmd.flatten k_alone_cmds));
+              Alcotest.(check bool)
+                "a Keeper's schema read leaves the Settings schema slot alone" false
+                (Observed.is_loading m_k_alone.config.schema);
               (* 5. Knowledge Memory view mode switches do not reset keeper_detail_scroll_offset *)
               let m_kmem =
                 {

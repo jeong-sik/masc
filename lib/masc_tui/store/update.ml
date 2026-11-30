@@ -853,7 +853,8 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
                  { work with planning_goals = start (Work_store.goals_read work) }
                  |> Work_store.start_planning_tasks ~read
              (* The reply guard drops every older generation's answer, so the
-                next generation overtakes the read that is out. *)
+                next generation takes the slot from the read that is out. The
+                executor still sends it after that read. *)
              | Cmd.Get_verifications { view; generation; _ }
                when view = work.verification_view
                     && generation = work.verification_generation + 1 ->

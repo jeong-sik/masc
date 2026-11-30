@@ -16,8 +16,9 @@ type read = private {
   since_ns : Clock.Mono.t;
       (** When the read began. A paged read keeps the time of its first call. *)
   deadline_ns : Clock.Mono.t;
-      (** When the executor gives up on the call that is out now: that call's
-          send time plus its timeout. *)
+      (** When the executor gives up on the call that is out now, by the
+          store's clock: the time the store recorded that call, plus the
+          call's timeout. *)
   invalidated : bool;
       (** A notice that the question changed came while the request was out,
           so its answer may predate the change. Only [invalidate] sets it. *)
@@ -95,11 +96,11 @@ val reserve : read -> 'a t -> 'a t
     uses [supersede]. *)
 
 val extend : read -> 'a t -> 'a t
-(** [extend r t] moves the read out to [r], the next call of the same read:
-    the slot's read began at [r.since_ns]. The read keeps whether a notice
-    invalidated it. When the read out began at another time, [r] is a newer
-    read whose answer passed the store's guard, and [extend r t] is
-    [supersede r t]. *)
+(** [extend r t] moves the read out to [r], the call whose page just passed
+    the store's guard: the next call of the same read, or a newer read. The
+    slot keeps a notice it recorded on the read out, because the store cannot
+    tell whether the notice came before the newer read went out. A slot with
+    no read out is [supersede r t]. *)
 
 val supersede : read -> 'a t -> 'a t
 (** [supersede r t] replaces whatever read is out with [r], a request sent to

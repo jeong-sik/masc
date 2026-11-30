@@ -18,6 +18,16 @@ signed in. Two other guides go on from there:
   a personal access token themselves. No route of the single-user server is
   there, and it starts none of the operator's Keepers. The dashboard shows a
   signed-in person what the account server's own routes answer.
+- Every signed-in member reads what the workspace shares: Board posts with
+  their comments, hearths and sub-boards, wiki pages, published artifacts
+  and durable attachments. A `Direct` post opens only to the member who
+  wrote it, a member it addresses and the owner of a Keeper it addresses;
+  being an Admin does not open it. A durable attachment, though, opens to
+  every member who has its id, one that a `Direct` post carries too. The
+  account server takes no Board write; an Admin edits wiki pages.
+- The dashboard there previews an HTML artifact without its `<style>`
+  blocks, which the page's `style-src 'self'` refuses; `style` attributes
+  and embedded images show.
 - A workspace that is activated no longer boots as a single user. Turning
   the accounts off and taking `account_mode` out of `config.json` brings
   back a single-user boot (see [Turn the accounts off](#turn-the-accounts-off)),

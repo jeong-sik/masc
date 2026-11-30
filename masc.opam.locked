@@ -133,7 +133,6 @@ depends: [
   "odoc" {= "3.2.1" & with-doc}
   "odoc-parser" {= "3.2.1" & with-doc}
   "ohex" {= "0.2.0"}
-  "omd" {= "2.0.0~alpha4"}
   "opentelemetry" {= "0.13"}
   "optint" {= "0.3.0"}
   "otoml" {= "1.0.5"}

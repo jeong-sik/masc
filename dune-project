@@ -125,8 +125,10 @@
   (ppx_deriving_yojson (>= 3.6))
   (ppx_enumerate (>= v0.17.0))
   (ppx_let (>= v0.17.0))
+  (ppx_inline_test (>= v0.17.0))
   (ppx_deriving (>= 5.2))
   (ppxlib (>= 0.30))
+  (dune-build-info (>= 3.22))
   (sqlite3 (>= 5.4.2))
   ; 2.4.1 is the floor for the mirage-crypto family. Before 2.4.0 the NIST
   ; curves read their precomputed tables at secret-dependent offsets

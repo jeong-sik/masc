@@ -22,3 +22,11 @@
     other exception.  Call it first inside a catch-all handler, before
     logging and dropping the exception. *)
 val reraise_if_reserved : exn -> unit
+
+(** Tests for cancellation through the same cleanup and parallelism wrappers.
+    Handlers may use this to settle a cancelled operation before re-raising
+    the original exception. *)
+val contains_cancellation : exn -> bool
+
+(** Tests for any reserved cause through those wrappers. *)
+val contains_reserved : exn -> bool

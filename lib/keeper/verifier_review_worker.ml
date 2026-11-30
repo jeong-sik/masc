@@ -255,7 +255,8 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
       else Ok result
     with
     | Retention_failed error -> Error error
-    | Eio.Cancel.Cancelled _ as exn ->
+    | exn when Llm_provider.Reserved_exn.contains_cancellation exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
       Eio.Cancel.protect (fun () ->
         (* Reread after possible save cancellation: a saved judgment is kept,
            while a retained dispatch can only acquire uncertainty, not replay. *)
@@ -266,7 +267,7 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
             | Captured | Admission_wait _ | Judged _ | Committing _ | Commit_unknown _
             | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> ())
         | Error _ -> ());
-      raise exn
+      Printexc.raise_with_backtrace exn backtrace
   in
   Ok (original, result)
 

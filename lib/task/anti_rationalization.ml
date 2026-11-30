@@ -858,6 +858,7 @@ let run_with_execution_policy ~execution_policy
            with
            | Eio.Cancel.Cancelled _ as exn -> raise exn
            | exn ->
+             Llm_provider.Reserved_exn.reraise_if_reserved exn;
              Error
                (Agent_core.Error.Internal
                   (Printf.sprintf

@@ -277,8 +277,8 @@ let execution_owner_for_scope ~state (scope : Mcp_server.workspace_scope) =
   match Stdlib.Mutex.protect active_execution_owner_mu selected_unlocked with
   | Some owner -> owner
   | None ->
-      (* Runtime authority resolution may touch the filesystem. It precedes
-         admission and never runs under the publication/owner mutexes. *)
+      (* The candidate is built outside the owner mutex; the one installed
+         first wins. *)
       let candidate = create_execution_owner (Some (state, scope)) in
       Stdlib.Mutex.protect active_execution_owner_mu (fun () ->
         match selected_unlocked () with

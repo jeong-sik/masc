@@ -254,11 +254,12 @@ SSE 세션은 세 종류로 분류된다(`Sse.session_kind`):
 type broadcast_target =
   | All
   | Observers
-  | Runtime_observers of runtime_authority
-  | Scoped_runtime_observers of observer_scope
+  | Instance_observers of string
   | Presence_only
-  | Runtime_presence of runtime_authority
 ```
+
+서버 프로세스 하나는 base path 하나만 맡는다. 그래서 대상은 세션 종류로 고르고,
+`Instance_observers` 는 Observer 가 등록한 workspace instance 로 한 번 더 고른다.
 
 `broadcast json`은 `broadcast_to All json`과 동일하다 (하위 호환).
 

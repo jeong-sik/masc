@@ -111,8 +111,8 @@ val of_event : Sse.external_event -> t option
 val subscribe :
   sw:Eio.Switch.t -> base_path:string -> ?observer_instance_id:string ->
   (t -> unit) -> unit
-(** Subscribe before the initial read using the canonical runtime authority.
-    Scope and visibility selection belong to {!Sse.subscribe_publication_inputs}.
+(** Subscribe before the initial read.
+    Instance and visibility selection belong to {!Sse.subscribe_publication_inputs}.
     Non-external observer publications (Schedule, Goal, pending confirms and
     exports included) use that same exact publication boundary. Coverage gaps
     additionally use their exact after-append hook. Judgment append attempts

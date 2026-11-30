@@ -904,10 +904,11 @@ let test_subscribe_published_returns_seq_and_publish_ts () =
 
 let test_chat_frame_carries_its_position_as_sse_id () =
   let event =
-    Ag_ui.run_finished
+    Ag_ui.custom
       ~timestamp:13.0
       ~thread_id:"keeper:fixture"
-      ~run_id:"keeper-operation-run-fixture" ()
+      ~run_id:"keeper-operation-run-fixture"
+      ~name:Keeper_chat_wire.Keeper_chat_wire_t.Keeper_turn_finished (`Assoc [])
   in
   let frame = Ag_ui.chat_event_to_sse ~position:{ Chat_frame_position.seq = 3; index = 1 } event in
   Alcotest.(check bool)

@@ -7,14 +7,18 @@ module Projection = Server_keeper_chat_agui_projection
 module Replay = Server_keeper_chat_replay
 module Autonomous = Masc.Keeper_autonomous_stream
 
-(* The RUN_ERROR record of a frame, or None for every other kind. *)
-let run_error_of (event : Ag_ui.event) : Keeper_chat_wire.Keeper_chat_wire_t.run_error option =
+(* The message and code a masc.KEEPER_TURN_FAILED frame carries, or None for
+   every other frame. A journal Event_error is a turn's failure on the wire;
+   the run's RUN_ERROR comes from the operation record. *)
+let turn_failure_of (event : Ag_ui.event) =
   match (event :> Keeper_chat_wire.Keeper_chat_wire_t.frame) with
-  | Run_error error -> Some error
-  | Run_started _ | Run_finished _ | Text_message_start _ | Text_message_content _
-  | Text_message_end _ | Reasoning_start _ | Reasoning_message_start _
+  | Custom { name = Keeper_turn_failed; value; _ } ->
+    let open Yojson.Safe.Util in
+    Some (value |> member "message" |> to_string, value |> member "code" |> to_string)
+  | Custom _ | Run_started _ | Run_finished _ | Run_error _ | Text_message_start _
+  | Text_message_content _ | Text_message_end _ | Reasoning_start _ | Reasoning_message_start _
   | Reasoning_message_content _ | Reasoning_message_end _ | Reasoning_end _
-  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
+  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ -> None
 
 let private_secret = "orchid river seventy nine"
 let private_path = "/private/example/.masc/keepers/alpha/events"
@@ -48,11 +52,11 @@ let test_public_terminal_is_safe_and_matches_replay () =
    | [ _; (position, event) ] -> check string "live and replay share exact safe bytes"
        (Ag_ui.chat_event_to_sse ~position:live_position live) (Ag_ui.chat_event_to_sse ~position event)
    | _ -> fail "replay lost the actual terminal");
-  (match run_error_of live with
-   | Some error ->
-     check (option string) "stable public code" (Some E.public_error_code) error.code;
-     check string "fixed public message" E.public_error_message error.message
-   | None -> fail "the live terminal is not RUN_ERROR");
+  (match turn_failure_of live with
+   | Some (message, code) ->
+     check string "stable public code" E.public_error_code code;
+     check string "fixed public message" E.public_error_message message
+   | None -> fail "the live turn failure is not masc.KEEPER_TURN_FAILED");
   assert_private_absent (Ag_ui.event_to_sse live);
   check bool "public projection never mutates the private event" true
     (E.redact_content ~redact_text:Fun.id ending = E.Event_error {message=private_detail})
@@ -111,8 +115,8 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
      check string "internal bus still carries its original diagnostic" private_detail message
    | _ -> fail "internal event order or diagnostic changed");
   let frames = Replay.replay ~redact_text ~resume:Replay.Whole_turn persisted in
-  (* RUN_STARTED, the message's start and content, the end the error closes
-     it with, RUN_ERROR. *)
+  (* The turn's start, the message's start and content, the end the error
+     closes it with, the turn's failure. *)
   check int "safe journal remains replayable" 5 (List.length frames);
   List.iter (fun (position,event) -> assert_private_absent (Ag_ui.chat_event_to_sse ~position event)) frames
 ;;
@@ -125,11 +129,11 @@ let test_legacy_empty_error_has_safe_public_terminal () =
   let persisted = read_journal (L.journal_path ~base_dir:base_path ~keeper_name:"public" ~operation_id:"legacy-operation") in
   (match Replay.replay ~redact_text:Fun.id ~resume:(Replay.From_seq 0) persisted with
    | [ _; (_, event) ] ->
-     (match run_error_of event with
-      | Some error ->
+     (match turn_failure_of event with
+      | Some (message, _) ->
         check string "empty private diagnostic maps to safe message"
-          E.public_error_message error.message
-      | None -> fail "actual terminal fact is not RUN_ERROR")
+          E.public_error_message message
+      | None -> fail "actual turn failure is not masc.KEEPER_TURN_FAILED")
    | _ -> fail "empty diagnostic lost its valid terminal fact");
   check bool "malformed journal schema remains rejected" true
     (Result.is_error (L.journaled_event_of_json (`Assoc ["v",`Int 2;"seq",`Int 0])))

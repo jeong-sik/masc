@@ -148,11 +148,13 @@ let test_tui_and_journal failure () =
     if String.equal (frame_type json) "CUSTOM" then
       Some Yojson.Safe.Util.(json |> member "name" |> to_string)
     else None in
+  (* The turn's end the journal projects: the run's end comes from the
+     operation record, which this consumer does not hold. *)
   let terminals () = frames () |> List.filter_map (fun json ->
-    match frame_type json with
-    | "RUN_FINISHED" -> Some true
-    | "RUN_ERROR" -> Some false
-    | _ -> None) in
+    match custom_name json with
+    | Some "masc.KEEPER_TURN_FINISHED" -> Some true
+    | Some "masc.KEEPER_TURN_FAILED" -> Some false
+    | Some _ | None -> None) in
   let replies () = frames () |> List.filter_map (fun json ->
     if custom_name json = Some "masc.KEEPER_REPLY_DETAILS" then
       Some Yojson.Safe.Util.(json |> member "value" |> member "reply" |> to_string)
@@ -176,7 +178,7 @@ let test_tui_and_journal failure () =
   before_completion "next candidate MessageStop";
   List.iter (E.publish events) fixture.completion;
   E.close events;
-  check (list bool) "wire sees one successful authoritative terminal" [true] (terminals ());
+  check (list bool) "wire sees one successful authoritative turn end" [true] (terminals ());
   check (list string) "wire receives the next candidate's final answer" [answer] (replies ());
   let wire_attempts = frames () |> List.filter_map (fun json ->
     if custom_name json = Some "masc.KEEPER_RUNTIME_ATTEMPT_STARTED" then

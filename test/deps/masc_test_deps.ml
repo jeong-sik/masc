@@ -1,8 +1,6 @@
 (* Shared dependency re-export for MASC test suite.
    Also hosts tiny test helpers that need a single SSOT across files. *)
 
-module Server_grpc_tool_dispatch = Server_grpc_tool_dispatch
-
 (** Attention admission reads the authoritative Board parent, even for a
     retained post/vote/reaction candidate. These fixtures write real parents;
     a readable fixture label is never treated as proof of a stored post. *)
@@ -577,7 +575,7 @@ let door_bearer ~base_path auth_token =
     (door_sender ~base_path auth_token)
     ~auth_token ~internal_keeper_runtime:false
 
-(** A call that reaches the executor with no bearer, as gRPC does. *)
+(** A call that reaches the executor without a bearer. *)
 let no_bearer =
   Masc.Mcp_server_eio_caller_identity.unread None ~internal_keeper_runtime:false
 

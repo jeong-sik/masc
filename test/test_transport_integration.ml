@@ -1,109 +1,12 @@
 (** Transport Integration Tests
 
     Verifies cross-layer event flow without starting a full HTTP server:
-    1. SSE broadcast → gRPC Subscribe stream (via external subscriber)
-    2. SSE broadcast → WebSocket sessions (via external subscriber)
-    3. Dead external subscribers are dropped on the next broadcast
-    4. Transport enum consistency across modules *)
-
-module T = Masc_grpc_types
+    1. SSE broadcast → WebSocket sessions (via external subscriber)
+    2. Dead external subscribers are dropped on the next broadcast
+    3. Transport enum consistency across modules *)
 
 (* ============================================================
-   1. gRPC Subscribe ← SSE Broadcast Integration
-   ============================================================ *)
-
-let test_grpc_subscribe_receives_sse_broadcast () =
-  Eio_main.run (fun _env ->
-    (* Simulate what handle_subscribe does: create a gRPC stream and
-       register as SSE external subscriber *)
-    let stream = Grpc_eio.Stream.create 16 in
-    let sub_id = "integration-test-grpc" in
-    let seq_counter = Atomic.make 1 in
-    Masc.Sse.subscribe_external ~id:sub_id
-      ~callback:(fun (ev : Masc.Sse.external_event) ->
-        let sse_event = ev.Masc.Sse.ext_frame in
-        let seq = Int64.of_int (Atomic.fetch_and_add seq_counter 1) in
-        let event = T.Event.{
-          seq;
-          event_type = "sse_broadcast";
-          source_agent = "server";
-          timestamp_ms = 0L;
-          payload_json = sse_event;
-        } in
-        Grpc_eio.Stream.add stream (T.Event.to_bytes event)) ();
-    (* Stream should be empty before broadcast *)
-    Alcotest.(check bool) "empty before broadcast"
-      true (Grpc_eio.Stream.is_empty stream);
-    (* Fire an SSE broadcast *)
-    Masc.Sse.broadcast (`Assoc [("type", `String "task_update")]);
-    (* The gRPC stream should now have an event *)
-    Alcotest.(check bool) "not empty after broadcast"
-      false (Grpc_eio.Stream.is_empty stream);
-    (* Verify the event content *)
-    let raw = Grpc_eio.Stream.take stream in
-    let event = T.Event.of_bytes raw in
-    Alcotest.(check string) "event_type" "sse_broadcast" event.event_type;
-    Alcotest.(check bool) "payload contains data:"
-      true (try let _ = Str.search_forward
-        (Str.regexp_string "data:") event.payload_json 0 in true
-            with Not_found -> false);
-    (* Cleanup *)
-    Masc.Sse.unsubscribe_external sub_id;
-    Grpc_eio.Stream.close stream)
-
-let test_grpc_subscribe_multiple_broadcasts () =
-  Eio_main.run (fun _env ->
-    let stream = Grpc_eio.Stream.create 16 in
-    let sub_id = "integration-test-multi" in
-    let seq_counter = Atomic.make 1 in
-    Masc.Sse.subscribe_external ~id:sub_id
-      ~callback:(fun (ev : Masc.Sse.external_event) ->
-        let sse_event = ev.Masc.Sse.ext_frame in
-        let seq = Int64.of_int (Atomic.fetch_and_add seq_counter 1) in
-        let event = T.Event.{
-          seq; event_type = "sse_broadcast"; source_agent = "server";
-          timestamp_ms = 0L; payload_json = sse_event;
-        } in
-        Grpc_eio.Stream.add stream (T.Event.to_bytes event)) ();
-    (* Fire 3 broadcasts *)
-    Masc.Sse.broadcast (`Assoc [("n", `Int 1)]);
-    Masc.Sse.broadcast (`Assoc [("n", `Int 2)]);
-    Masc.Sse.broadcast (`Assoc [("n", `Int 3)]);
-    (* Should have 3 events *)
-    Alcotest.(check int) "3 events" 3 (Grpc_eio.Stream.length stream);
-    (* Events should be in order *)
-    let e1 = T.Event.of_bytes (Grpc_eio.Stream.take stream) in
-    let e2 = T.Event.of_bytes (Grpc_eio.Stream.take stream) in
-    let e3 = T.Event.of_bytes (Grpc_eio.Stream.take stream) in
-    Alcotest.(check bool) "seq ordering" true
-      (Int64.compare e1.seq e2.seq < 0
-       && Int64.compare e2.seq e3.seq < 0);
-    Masc.Sse.unsubscribe_external sub_id;
-    Grpc_eio.Stream.close stream)
-
-let test_grpc_unsubscribe_stops_events () =
-  Eio_main.run (fun _env ->
-    let stream = Grpc_eio.Stream.create 16 in
-    let sub_id = "integration-test-unsub" in
-    Masc.Sse.subscribe_external ~id:sub_id
-      ~callback:(fun (ev : Masc.Sse.external_event) ->
-        let sse_event = ev.Masc.Sse.ext_frame in
-        let event = T.Event.{
-          seq = 1L; event_type = "sse_broadcast"; source_agent = "server";
-          timestamp_ms = 0L; payload_json = sse_event;
-        } in
-        Grpc_eio.Stream.add stream (T.Event.to_bytes event)) ();
-    Masc.Sse.broadcast (`Assoc [("msg", `String "before")]);
-    Alcotest.(check int) "1 event" 1 (Grpc_eio.Stream.length stream);
-    (* Unsubscribe *)
-    Masc.Sse.unsubscribe_external sub_id;
-    Masc.Sse.broadcast (`Assoc [("msg", `String "after")]);
-    (* Should still have only 1 event *)
-    Alcotest.(check int) "still 1 event" 1 (Grpc_eio.Stream.length stream);
-    Grpc_eio.Stream.close stream)
-
-(* ============================================================
-   2. WebSocket ← SSE Broadcast Integration
+   1. WebSocket ← SSE Broadcast Integration
    ============================================================ *)
 
 let test_ws_external_subscriber_receives_broadcast () =
@@ -169,7 +72,7 @@ let test_ws_derives_dashboard_event_from_real_broadcast () =
               (parsed.broadcast_ts = ev.Masc.Sse.ext_emitted_at))
 
 (* ============================================================
-   3. Dead External Subscriber Removal
+   2. Dead External Subscriber Removal
    ============================================================ *)
 
 let test_dead_subscriber_auto_removed () =
@@ -195,36 +98,8 @@ let test_dead_subscriber_auto_removed () =
     let count_after = Masc.Sse.external_subscriber_count () in
     Alcotest.(check int) "no change from redundant unsub" count_before count_after)
 
-let test_grpc_stream_closed_triggers_cleanup () =
-  Eio_main.run (fun _env ->
-    let stream = Grpc_eio.Stream.create 16 in
-    let sub_id = "integration-test-stream-close" in
-    let seq_counter = Atomic.make 1 in
-    Masc.Sse.subscribe_external ~id:sub_id
-      ~is_alive:(fun () -> not (Grpc_eio.Stream.is_closed stream))
-      ~callback:(fun (ev : Masc.Sse.external_event) ->
-        let sse_event = ev.Masc.Sse.ext_frame in
-        if not (Grpc_eio.Stream.is_closed stream) then begin
-          let seq = Int64.of_int (Atomic.fetch_and_add seq_counter 1) in
-          let event = T.Event.{
-            seq; event_type = "sse_broadcast"; source_agent = "server";
-            timestamp_ms = 0L; payload_json = sse_event;
-          } in
-          Grpc_eio.Stream.add stream (T.Event.to_bytes event)
-        end)
-      ();
-    (* Broadcast while stream is open *)
-    Masc.Sse.broadcast (`Assoc [("n", `Int 1)]);
-    Alcotest.(check int) "1 event in stream" 1 (Grpc_eio.Stream.length stream);
-    (* Close the stream (simulates gRPC disconnect) *)
-    Grpc_eio.Stream.close stream;
-    (* Broadcast again — subscriber should be auto-removed via is_alive *)
-    Masc.Sse.broadcast (`Assoc [("n", `Int 2)]);
-    (* Stream should still have only 1 event *)
-    Alcotest.(check int) "still 1 after close" 1 (Grpc_eio.Stream.length stream))
-
 (* ============================================================
-   4. Transport Enum Consistency
+   3. Transport Enum Consistency
    ============================================================ *)
 
 let test_agent_transport_all_variants () =
@@ -238,14 +113,6 @@ let test_agent_transport_all_variants () =
 
 let () =
   Alcotest.run "Transport Integration" [
-    ("grpc_subscribe_sse", [
-      Alcotest.test_case "broadcast reaches gRPC stream" `Quick
-        test_grpc_subscribe_receives_sse_broadcast;
-      Alcotest.test_case "multiple broadcasts in order" `Quick
-        test_grpc_subscribe_multiple_broadcasts;
-      Alcotest.test_case "unsubscribe stops events" `Quick
-        test_grpc_unsubscribe_stops_events;
-    ]);
     ("ws_sse", [
       Alcotest.test_case "broadcast reaches WS subscriber" `Quick
         test_ws_external_subscriber_receives_broadcast;
@@ -255,8 +122,6 @@ let () =
     ("auto_cleanup", [
       Alcotest.test_case "dead subscriber auto-removed" `Quick
         test_dead_subscriber_auto_removed;
-      Alcotest.test_case "closed gRPC stream triggers cleanup" `Quick
-        test_grpc_stream_closed_triggers_cleanup;
     ]);
     ("transport_enum", [
       Alcotest.test_case "all agent transport variants" `Quick

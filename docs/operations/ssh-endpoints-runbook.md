@@ -362,10 +362,9 @@ the source copies it works in on the endpoint itself.
 
 ### What one endpoint separates, and what it does not
 
-Every keeper on an endpoint logs in as the same unix account. A keeper's
-Effect command runs in the Effect box, which opens its own root and refuses a
-neighbour's root by the kernel. The account still shares these, so the
-endpoint is not an OS boundary:
+Every Keeper on an endpoint logs in as the same Unix account. The Effect
+box grants direct filesystem access to the Keeper's root and the configured
+shared paths. Keepers on one endpoint share the following resources:
 
 - `/tmp` and the endpoint's `write_roots`. Every keeper can write there, so a
   keeper that runs a file another one put there runs it with its own token.
@@ -373,7 +372,10 @@ endpoint is not an OS boundary:
   an `env_file` under either.
 - signals and metadata. A keeper can still signal its neighbours' processes
   and change the mode of their files. Landlock does not restrict those calls.
-  It cannot read or write their contents.
+  Direct access to file contents is subject to the box's filesystem rules.
+- local IPC. The Effect ruleset leaves Unix socket connections available.
+  Use a dedicated endpoint account without access to host services that
+  accept privileged requests or execute commands on the account's behalf.
 - `/proc`. Every Effect command reads it, so a keeper sees its neighbours'
   process ids and command lines. Their `environ` and `maps` are refused
   between two boxes; a keeper running as root on the endpoint reads those
@@ -459,9 +461,10 @@ one window:
 
 Before the switch, run the new shim's `--probe` on the endpoint.
 `effect_box` in `capabilities` means the shim found Landlock ABI 3 or later.
-The probe does not test the filesystem: on a Docker Desktop bind mount a box
-was built that refused the Keeper's own root. So after the switch run one
-Effect command in a Keeper's root. Without `effect_box` every Effect command
+Before admitting Keepers, verify the endpoint account's local service
+access as described above. The probe reports kernel capability only. Verify
+own-root access after the switch with an Effect command. A Docker Desktop
+bind mount has produced a box that refused the Keeper's own root. Without `effect_box` every Effect command
 is refused with `effect_box_unsupported`, and the shim does not run it
 unboxed.
 

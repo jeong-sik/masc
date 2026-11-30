@@ -123,7 +123,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 | shim 설정 `read_roots=` | 읽기·디렉터리 읽기·실행 |
 | shim 설정 `write_roots=` | 상자가 다루는 권한 전부 |
 
-- 그 밖에는 허용 규칙이 없다. 이웃 Keeper root 는 읽기도 쓰기도 안 된다.
+- 그 밖에는 허용 규칙이 없다. 이웃 Keeper root 가 공유 허용 경로 밖에 있으면 Effect 프로세스의 직접 파일 읽기와 쓰기가 거절된다. 로컬 IPC의 운영 조건은 §5를 따른다.
 - 호스트에 없는 내장 경로(예: `/lib64`)는 규칙을 만들지 않는다. 열 것이 없다.
 - 호스트에 없는 `write_roots` 항목도 규칙을 만들지 않고 요청은 돈다. 쓰기 root 는 접근을 더하기만 하므로, 없으면 더해지는 것이 없을 뿐이다. guest 의 build volume 은 backend 에 따라 있다(D6). 호스트에 없는 `read_roots` 항목은 요청을 거절한다. `path=` 가 그 아래의 toolchain 을 가리킬 수 있고, 거절이 몇 번째 항목인지 말한다.
 - 건너뛴 `write_roots` 항목은 어디에도 남지 않으면 운영자가 volume 이름을 틀리게 적은 것을 payload 의 실패로만 알게 된다. 상자를 만든 결과에 항목 번호가 남고(오름차순), shim 의 요청 trace 에 `plan=effect_boxed_without_write_roots=<번호,…>` 줄이 요청 줄 다음에 하나 더 적힌다. 모든 항목이 있으면 그 줄이 없다. trace 는 shim 이 시작할 때의 `TMPDIR` 아래 `masc-shim-<uid>/requests.log` 다(보통 `/tmp`). build volume 이 없는 guest 에서는 이 줄이 요청마다 적힌다. 거기서는 이름을 틀렸다는 신호가 아니다.
@@ -211,6 +211,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 
 - **공유 `/tmp`.** 같은 uid 라 sticky bit 와 `protected_symlinks` 가 막지 못한다. (1) A 가 `/tmp` 의 파일을 바꾸고 B 가 그것을 실행하면 B 의 상자 안에서 B 의 토큰을 읽는다. B 가 직접 실행해야 열리는 길이다. D2 는 설정으로 여는 길을 막는다(`read_roots`·`path` 가 `/tmp` 아래면 거절). (2) B 가 글자로 `/tmp/<이름>` 에 쓴 출력은 A 가 읽는다. 열린 질문 1.
 - **Landlock 이 못 막는 호출.** `chdir`·`stat`·`flock`·`chmod`·`chown`·`setxattr`·`utime`·`fcntl`·`access` 다(kernel 문서 「Current limitations」). A 는 이웃 파일이 있는지 알고, 모드를 바꿀 수 있다. 내용은 읽지 못한다.
+- **로컬 IPC.** 현재 Effect ruleset은 Unix 소켓 연결을 제한하지 않는다. 공유 SSH endpoint는 호스트 권한으로 요청을 처리하거나 다른 프로세스에서 명령을 실행하는 로컬 서비스에 접근할 수 없는 전용 계정을 사용한다. `effect_box` probe는 커널 ABI를 확인하므로 서비스 접근 권한은 운영자가 별도로 확인한다. 경로형 Unix 소켓 연결을 다루는 Landlock 권한은 [ABI 9부터 제공된다](https://docs.kernel.org/userspace-api/landlock.html#pathname-unix-sockets-abi-9).
 - **신호.** 같은 uid 라 A 는 이웃 프로세스를 죽일 수 있다. 토큰 문제는 아니다. 열린 질문 3.
 - **이름이 같은 Keeper.** 다른 workspace 의 같은 이름 Keeper 가 한 endpoint 를 쓰면 Keeper root 가 같다. 이 RFC 는 그것을 나누지 않는다.
 - **`/tmp` 아래의 endpoint root.** 상자는 `/tmp` 를 모든 payload 에게 연다. `remote_root` 가 `/tmp` 아래면 Keeper root 들도 그 안이라 서로 읽고 쓴다. 운영 endpoint(`/masc-work`)는 해당하지 않는다. 설정 검사는 이 겹침을 막지 않는다. 막으면 시험 픽스처(remote root 를 임시 디렉터리로 둔다)가 전부 깨져서 따로 정한다. 시험 `test_exec_shim_effect_box` 는 endpoint root 를 home 아래에 둔다.

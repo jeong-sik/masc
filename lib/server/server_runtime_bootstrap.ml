@@ -1873,6 +1873,7 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
   let clock, mono_clock, net, domain_mgr, proc_mgr, fs =
     init_runtime_context env
   in
+  let (_ : Masc_grpc_transport.t) = Masc_grpc_transport.configure_from_env () in
   let configured_http_mode = Env_config.Transport.configure_h2_from_env () in
   (* 0. Dashboard bundle freshness — a stale bundle silently keeps calling
      routes the current binary already removed (#24332 governance->gate:

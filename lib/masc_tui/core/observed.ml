@@ -9,14 +9,28 @@ let freshness_is_stale = function
   | Fresh -> false
   | Stale -> true
 
-type read = { epoch : Epoch.t; since_ns : Clock.Mono.t; deadline_ns : Clock.Mono.t }
+type read = {
+  epoch : Epoch.t;
+  since_ns : Clock.Mono.t;
+  deadline_ns : Clock.Mono.t;
+  invalidated : bool;
+}
 
-let read ~epoch ~since_ns ~deadline_ns = { epoch; since_ns; deadline_ns }
+let read ~epoch ~since_ns ~deadline_ns = { epoch; since_ns; deadline_ns; invalidated = false }
 
 let equal_read a b =
   Epoch.equal a.epoch b.epoch
   && Clock.Mono.equal a.since_ns b.since_ns
   && Clock.Mono.equal a.deadline_ns b.deadline_ns
+  && Bool.equal a.invalidated b.invalidated
+
+(* [held] is still the read in flight when [next] is sent: an answer to it is
+   not dropped as another epoch's, and its call has not timed out yet. *)
+let still_out held ~next =
+  Epoch.equal held.epoch next.epoch && Clock.Mono.compare next.since_ns held.deadline_ns < 0
+
+(* A notice after [r] went out means its answer may predate the change. *)
+let freshness_after r = if r.invalidated then Stale else Fresh
 
 type failure = { reason : string; retryable : bool; at : Clock.Mono.t }
 
@@ -58,16 +72,59 @@ type 'a answer = { data : 'a; observed_at : Clock.Mono.t }
 
 let answer ~observed_at data = { data; observed_at }
 
-let settle (answer : 'a answer) (_ : 'a t) =
-  Value
-    { data = answer.data; observed_at = answer.observed_at; freshness = Fresh; reading = Idle }
+let settle (answer : 'a answer) held =
+  let freshness =
+    match held with
+    | Loading r | Value { reading = Reading r; data = _; observed_at = _; freshness = _ } ->
+        freshness_after r
+    | Value { reading = Idle | Read_failed _; data = _; observed_at = _; freshness = _ }
+    | Absent | Unreported | Failed _ ->
+        Fresh
+  in
+  Value { data = answer.data; observed_at = answer.observed_at; freshness; reading = Idle }
 
 let known ~observed_at data = Value { data; observed_at; freshness = Fresh; reading = Idle }
 
-let fetch_failed ~reason ~retryable ~at = function
-  | Value { data; observed_at; freshness = _; reading } ->
-      Value { data; observed_at; freshness = Stale; reading }
-  | Loading _ | Absent | Unreported | Failed _ -> Failed { reason; retryable; at }
+let fetch_failed ~reason ~retryable ~at held =
+  let failure = { reason; retryable; at } in
+  (* A notice during the read makes the next read a different question, so it
+     may succeed even when this failure says it would not. *)
+  let after r = if r.invalidated then { failure with retryable = true } else failure in
+  match held with
+  | Loading r -> Failed (after r)
+  | Value v ->
+      let failure =
+        match v.reading with
+        | Reading r -> after r
+        | Idle | Read_failed _ -> failure
+      in
+      Value { v with freshness = Stale; reading = Read_failed failure }
+  | Absent | Unreported | Failed _ -> Failed failure
+
+let reserve next held =
+  match held with
+  | Unreported | Absent | Failed _ -> Loading next
+  | Loading r -> if still_out r ~next then held else Loading next
+  | Value v -> (
+      match v.reading with
+      | Reading r when still_out r ~next -> held
+      | Reading _ | Idle | Read_failed _ -> Value { v with reading = Reading next })
+
+let extend next held =
+  match held with
+  | Loading r when Clock.Mono.equal r.since_ns next.since_ns ->
+      Loading { next with invalidated = r.invalidated }
+  | Value v -> (
+      match v.reading with
+      | Reading r when Clock.Mono.equal r.since_ns next.since_ns ->
+          Value { v with reading = Reading { next with invalidated = r.invalidated } }
+      | Reading _ | Idle | Read_failed _ -> reserve next held)
+  | Loading _ | Unreported | Absent | Failed _ -> reserve next held
+
+let supersede next held =
+  match held with
+  | Unreported | Absent | Failed _ | Loading _ -> Loading next
+  | Value v -> Value { v with reading = Reading next }
 
 let map f = function
   | Loading read -> Loading read
@@ -106,10 +163,17 @@ let is_failed = function
   | Loading _ | Value _ | Absent | Unreported -> false
 
 let invalidate = function
-  | Value { data; observed_at; freshness = _; reading } ->
-      Value { data; observed_at; freshness = Stale; reading }
+  | Value v ->
+      let reading =
+        match v.reading with
+        | Idle -> Idle
+        | Reading r -> Reading { r with invalidated = true }
+        | Read_failed failure -> Read_failed { failure with retryable = true }
+      in
+      Value { v with freshness = Stale; reading }
+  | Loading r -> Loading { r with invalidated = true }
   | Failed failure -> Failed { failure with retryable = true }
-  | (Loading _ | Absent | Unreported) as other -> other
+  | (Absent | Unreported) as other -> other
 
 let observed_at = function
   | Value { observed_at; data = _; freshness = _; reading = _ } -> Some observed_at

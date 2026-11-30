@@ -16,6 +16,9 @@ type read = private {
   since_ns : Clock.Mono.t;  (** When the request was sent. *)
   deadline_ns : Clock.Mono.t;
       (** When the executor gives up on it: [since_ns] plus its timeout. *)
+  invalidated : bool;
+      (** A notice that the question changed came while the request was out,
+          so its answer may predate the change. Only [invalidate] sets it. *)
 }
 (** A request whose answer will fill a slot. Build one with
     [Cmd.read_of_get] or [Cmd.read_of_post], which know each request's
@@ -32,7 +35,7 @@ type reading =
   | Reading of read  (** The slot keeps its answer while [read] is out. *)
   | Read_failed of failure  (** The slot keeps its answer; the last read failed. *)
 (** What the slot's reads are doing, apart from whether its answer still
-    stands ([freshness]). Nothing sets [Reading] or [Read_failed] yet. *)
+    stands ([freshness]). *)
 
 type +'a t = private
   | Loading of read  (** A request whose answer fills this slot is out. *)
@@ -60,8 +63,9 @@ val answer : observed_at:Clock.Mono.t -> 'a -> 'a answer
 val settle : 'a answer -> 'a t -> 'a t
 (** Put [answer] into the slot it answers, given as the second argument. A
     keyed slot passes the entry its key holds, or [unreported] when the key
-    has none. The slot then holds the answer, fresh, whatever it held
-    before. *)
+    has none. The slot then holds the answer with no read out. The answer is
+    stale when the slot was waiting on a read that a notice invalidated, and
+    fresh otherwise. *)
 
 val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 (** A value that is no slot's answer: a field a decoder read out of a
@@ -71,9 +75,28 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 
 val fetch_failed :
   reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t -> 'a t
-(** Record a failed fetch on a slot. A slot holding a [Value] keeps the data and
-    turns stale; any other slot becomes [Failed], so a panel that never loaded
-    shows the failure instead of looking like the server has not reported. *)
+(** Record a failed fetch on a slot. A slot holding a [Value] keeps the data,
+    turns stale and keeps the failure as [Read_failed]; any other slot becomes
+    [Failed], so a panel that never loaded shows the failure instead of looking
+    like the server has not reported. The failure is retryable when a notice
+    invalidated the read that failed. *)
+
+val reserve : read -> 'a t -> 'a t
+(** [reserve r t] records that request [r], whose answer fills [t], was sent.
+    A slot with a value keeps it and reads in [reading]; a slot without one
+    becomes [Loading r]. A read already out stays when [r] goes out in the same
+    epoch before that read's deadline, because the executor sends [r] after it
+    or merges the two. *)
+
+val extend : read -> 'a t -> 'a t
+(** [extend r t] moves the read out to [r], the next call of the same read:
+    the slot's read began at [r.since_ns]. The read keeps whether a notice
+    invalidated it. A slot with no such read is [reserve r t]. *)
+
+val supersede : read -> 'a t -> 'a t
+(** [supersede r t] replaces whatever read is out with [r], a request sent to
+    overtake it. The store's guard drops answers sent before [r.since_ns]. *)
+
 
 val map : ('a -> 'b) -> 'a t -> 'b t
 val bind : 'a t -> ('a -> 'b t) -> 'b t
@@ -88,9 +111,11 @@ val is_stale : 'a t -> bool
 val is_failed : 'a t -> bool
 val invalidate : 'a t -> 'a t
 (** The question behind the slot changed: new parameters, a reconnect, a
-    dataset event. A [Value] keeps its data and is marked stale. A [Failed]
-    keeps its reason and becomes retryable, because the next request is no
-    longer the one that failed. Other states are unchanged. *)
+    dataset event. A [Value] keeps its data and is marked stale. A read that
+    is out is marked invalidated, so its answer comes in stale and its
+    failure retryable. A [Failed] or [Read_failed] keeps its reason and becomes
+    retryable, because the next request is no longer the one that failed.
+    [Absent] and [Unreported] are unchanged. *)
 
 val observed_at : 'a t -> Clock.Mono.t option
 (** [Some observed_at] for [Value _]; [None] for all other states. *)

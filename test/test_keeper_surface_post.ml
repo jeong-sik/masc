@@ -1063,6 +1063,44 @@ let test_reaction_channel_comes_from_the_conversation () =
          (start ~continuation_channel:thread []);
        waits "a thread in a bound channel"
          (start [ "channel_id", `String "223456789012345678" ]);
+       (* A thread the gateway registered under a bound channel takes a post,
+          and no thread starts inside it. *)
+       let registered = "723456789012345678" in
+       Channel_gate_discord_state.register_thread ~thread_id:registered
+         ~parent_channel_id:"223456789012345678";
+       Fun.protect
+         ~finally:(fun () ->
+           Channel_gate_discord_state.unregister_thread ~thread_id:registered)
+         (fun () ->
+            waits "a post into a registered thread"
+              (Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config
+                 ~meta
+                 ~args:
+                   (`Assoc
+                      [ "surface", `String "discord"
+                      ; "channel_id", `String registered
+                      ; "content", `String "새 thread 첫 글"
+                      ])
+                 ());
+            refused "a thread inside a registered thread"
+              ~reason:"cannot start inside a thread"
+              (start [ "channel_id", `String registered ]));
+       let thread_summaries =
+         match
+           Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+             ~base_path:config.base_path
+         with
+         | Error error ->
+           fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+         | Ok entries ->
+           List.filter_map
+             (fun entry ->
+                Yojson.Safe.Util.(
+                  entry |> member "input" |> member "name" |> to_string_option))
+             entries
+       in
+       check (list string) "the queued thread keeps its name" [ "설계 논의" ]
+         thread_summaries;
        (* The binding is read again when an approved reaction runs. *)
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
@@ -1083,7 +1121,26 @@ let test_reaction_channel_comes_from_the_conversation () =
        Fs_compat.save_file bindings {|{"223456789012345678":"alice"}|};
        refused "a channel unbound since approval" ~reason:"is not bound to keeper"
          (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
-            ~config ~meta approved))
+            ~config ~meta approved);
+       let approved_thread =
+         match
+           Masc.Keeper_surface_thread.of_gate_input
+             (`Assoc
+                [ "connector", `String "discord"
+                ; "channel_id", `String "123456789012345678"
+                ; "message_id", `String "400000000000000001"
+                ; "name", `String "설계"
+                ])
+         with
+         | Ok thread -> thread
+         | Error detail -> fail detail
+       in
+       check string "the approval line shows the name as written"
+         "discord 123456789012345678 start thread \"설계\" from message 400000000000000001"
+         (Masc.Keeper_surface_thread.call_summary approved_thread);
+       refused "a thread channel unbound since approval" ~reason:"is not bound to keeper"
+         (Masc.Keeper_tool_in_process_runtime.replay_connector_thread_with_outcome
+            ~config ~meta approved_thread))
 
 let test_discord_files_args_decode () =
   let id c = "att_" ^ String.make 64 c in

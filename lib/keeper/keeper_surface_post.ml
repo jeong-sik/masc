@@ -464,7 +464,8 @@ let resolve_target ~surface ~channel_id ?continuation_channel
     let bound = List.map String.trim bound_discord_channels in
     let is_bound_channel requested =
       List.exists (String.equal requested) bound
-      (* A binding covers the threads of its channel, as inbound routing does. *)
+      (* A binding covers the threads under its channel, including one that is
+         also bound to another Keeper; the Gate still approves the post. *)
       || Option.fold ~none:false
            ~some:(fun parent -> List.exists (String.equal parent) bound)
            (discord_thread_parent requested)

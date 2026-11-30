@@ -217,6 +217,8 @@ let test_start_thread_request_and_response () =
        (name (String.concat "" (List.init 100 (fun _ -> "가")))));
   check bool "101 characters are refused" true
     (Result.is_error (R.thread_name_of_string (String.make 101 'a')));
+  check bool "a line break is refused" true
+    (Result.is_error (R.thread_name_of_string "첫 줄\n둘째 줄"));
   (match R.parse_thread_response ~status:201 ~body:{|{"id":"34","type":11}|} () with
    | Ok id -> check string "thread id" "34" (R.snowflake_to_string id)
    | Error _ -> fail "a created thread was not read");

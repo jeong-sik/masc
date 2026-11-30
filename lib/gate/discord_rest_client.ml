@@ -140,6 +140,8 @@ let thread_name_of_string source =
   if value = "" then Error "thread name must not be blank"
   else if not (String.is_valid_utf_8 value) then
     Error "thread name must be valid UTF-8"
+  else if String.exists (fun c -> Char.code c < 0x20 || Char.code c = 0x7f) value
+  then Error "thread name must not contain control characters"
   else if utf_8_characters value > thread_name_max_characters then
     Error
       (Printf.sprintf "thread name must be at most %d characters"

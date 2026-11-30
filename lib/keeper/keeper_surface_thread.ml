@@ -99,7 +99,7 @@ let of_gate_input input =
 
 let call_summary thread =
   Printf.sprintf
-    "%s %s start thread %S from message %s"
+    "%s %s start thread \"%s\" from message %s"
     Keeper_surface_post.discord_label
     (channel_text thread)
     (name_text thread)

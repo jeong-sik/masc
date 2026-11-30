@@ -145,7 +145,8 @@ val edit_message :
 type thread_name
 
 val thread_name_of_string : string -> (thread_name, string) result
-(** A thread name: 1 to 100 characters of non-blank UTF-8 text. *)
+(** A thread name: 1 to 100 characters of non-blank UTF-8 text without
+    control characters, so it reads as one line. *)
 
 val thread_name_to_string : thread_name -> string
 

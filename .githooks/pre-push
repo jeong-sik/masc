@@ -6,13 +6,23 @@
 # Note: this local hook intentionally checks against local trunk refs (`main`) for
 # fast offline feedback, whereas the required CI gate (`scripts/ci/pr_no_merge_commits.py`)
 # is authoritative for exact PR `base..head` and `same_repo` `release/v*` exemptions.
+#
+# Also refuse a push to a branch whose pull requests have all merged or closed.
+# Commits pushed after a squash merge never reach main, and a branch the merge
+# deleted comes back as a new branch. The check asks GitHub through `gh` for
+# the pull requests whose head is that branch in the repository being pushed to.
+# A branch with an open pull request, or with none yet, passes. When `gh` is
+# missing or its answer cannot be read, the push is refused rather than let through.
+# A remote outside github.com has no pull requests, so the check does not apply there.
 
 set -euo pipefail
 
 remote="${1:-}"
+url="${2:-}"
 zero="0000000000000000000000000000000000000000"
 
 failed=0
+branches=()
 while IFS=' ' read -r local_ref local_sha remote_ref remote_sha || [[ -n "${local_ref:-}" ]]; do
   [[ -z "${local_ref:-}" ]] && continue
   if [[ "$local_sha" == "$zero" ]] || [[ "$local_ref" == "(delete)" ]]; then
@@ -30,6 +40,7 @@ while IFS=' ' read -r local_ref local_sha remote_ref remote_sha || [[ -n "${loca
   esac
 
   branch="${remote_ref#refs/heads/}"
+  branches+=("$branch")
 
   # Exclude only trunk refs (covers fork upstream/main, origin/main, local main,
   # and URL remotes during --force-with-lease rebases). Sibling feature/release
@@ -66,5 +77,168 @@ while IFS=' ' read -r local_ref local_sha remote_ref remote_sha || [[ -n "${loca
     failed=1
   fi
 done
+
+# The URL with any user:password@ part masked, for messages.
+masked_url() {
+  local re='^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]+@(.*)$'
+  if [[ "$1" =~ $re ]]; then
+    printf '%s***@%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# Prints "OWNER NAME" of a github.com push URL. Returns 1 when the URL points
+# somewhere else, and 2 when it points at github.com without a readable OWNER/NAME.
+github_repo_of_url() {
+  local re_url='^(https?|ssh|git)://([^/@]+@)?(ssh\.)?github\.com(:[0-9]+)?/(.*)$'
+  local re_scp='^([^/@]+@)?github\.com:(.*)$'
+  local re_repo='^([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)$'
+  local path
+  if [[ "$1" =~ $re_url ]]; then
+    path="${BASH_REMATCH[5]}"
+  elif [[ "$1" =~ $re_scp ]]; then
+    path="${BASH_REMATCH[2]}"
+  else
+    return 1
+  fi
+  path="${path%/}"
+  path="${path%.git}"
+  if [[ "$path" =~ $re_repo ]]; then
+    printf '%s %s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  else
+    return 2
+  fi
+}
+
+refuse_unchecked() {
+  echo "ERROR: Cannot tell whether these branches belong to a merged or closed pull request:" >&2
+  printf '  - %s\n' "${branches[@]}" >&2
+  echo "Reason: $1" >&2
+  echo "" >&2
+  echo "This hook refuses a push it cannot check. Fix the reason above (gh auth status)" >&2
+  echo "and push again, or skip every pre-push check once with: git push --no-verify" >&2
+  failed=1
+}
+
+# One GraphQL query asks about every pushed branch, so a stack push costs one call.
+# Each branch gets its own alias (b0, b1, ...) and its name travels as a variable.
+check_pull_request_state() {
+  local owner="$1" name="$2"
+  # shellcheck disable=SC2016 # GraphQL variables, not shell expansions.
+  local query='query($owner: String!, $name: String!'
+  local fields=''
+  local gh_args=(-f "owner=${owner}" -f "name=${name}")
+  local i=0 b
+  for b in "${branches[@]}"; do
+    query+=", \$h${i}: String!"
+    fields+=" b${i}: pullRequests(headRefName: \$h${i}, first: 100) { totalCount nodes { number state isCrossRepository } }"
+    gh_args+=(-f "h${i}=${b}")
+    i=$((i + 1))
+  done
+  query+=") { repository(owner: \$owner, name: \$name) {${fields} } }"
+
+  # Lines: "count<TAB>bN<TAB>totalCount<TAB>nodes" once per branch, then
+  # "pr<TAB>bN<TAB>number<TAB>state<TAB>isCrossRepository" per pull request.
+  # shellcheck disable=SC2016 # jq variables, not shell expansions.
+  local jq_lines='.data.repository | to_entries[] | .key as $k
+    | "count\t\($k)\t\(.value.totalCount)\t\(.value.nodes | length)",
+      (.value.nodes[] | "pr\t\($k)\t\(.number)\t\(.state)\t\(.isCrossRepository)")'
+
+  local answer
+  if ! answer="$(gh api graphql --hostname github.com -f query="$query" "${gh_args[@]}" --jq "$jq_lines")"; then
+    refuse_unchecked "gh api graphql failed for ${owner}/${name}; its error is printed above."
+    return
+  fi
+
+  local answered=() open=() ended=()
+  local kind key f1 f2 f3 idx
+  while IFS=$'\t' read -r kind key f1 f2 f3; do
+    idx="${key#b}"
+    if [[ "$key" != b* ]] || ! [[ "$idx" =~ ^(0|[1-9][0-9]*)$ ]] || [[ "$idx" -ge ${#branches[@]} ]]; then
+      refuse_unchecked "unexpected line in the gh answer: '${kind} ${key}'"
+      return
+    fi
+    case "$kind" in
+      count)
+        # f1 = totalCount, f2 = how many of them the answer lists.
+        if [[ "$f1" != "$f2" ]]; then
+          refuse_unchecked "'${branches[idx]}' has ${f1} pull requests; this hook reads only the first ${f2}."
+          return
+        fi
+        answered[idx]=1
+        ;;
+      pr)
+        # f1 = number, f2 = state, f3 = isCrossRepository.
+        case "$f3" in
+          true)
+            # A pull request from a fork whose branch has the same name.
+            ;;
+          false)
+            case "$f2" in
+              OPEN) open[idx]="${open[idx]:-} #${f1}" ;;
+              MERGED|CLOSED) ended[idx]="${ended[idx]:-} #${f1} ${f2}" ;;
+              *)
+                refuse_unchecked "unknown pull request state '${f2}' for #${f1}"
+                return
+                ;;
+            esac
+            ;;
+          *)
+            refuse_unchecked "unknown isCrossRepository value '${f3}' for #${f1}"
+            return
+            ;;
+        esac
+        ;;
+      *)
+        refuse_unchecked "unexpected line in the gh answer: '${kind} ${key}'"
+        return
+        ;;
+    esac
+  done <<< "$answer"
+
+  local refused=0
+  for ((i = 0; i < ${#branches[@]}; i++)); do
+    if [[ -z "${answered[i]:-}" ]]; then
+      refuse_unchecked "the gh answer has nothing for '${branches[i]}'"
+      return
+    fi
+  done
+  for ((i = 0; i < ${#branches[@]}; i++)); do
+    if [[ -z "${open[i]:-}" ]] && [[ -n "${ended[i]:-}" ]]; then
+      echo "ERROR: '${branches[i]}' is the branch of pull request(s) that already ended:${ended[i]}" >&2
+      refused=1
+    fi
+  done
+  if [[ "$refused" -eq 1 ]]; then
+    echo "" >&2
+    echo "A merged or closed pull request takes no more commits. Commits pushed after a" >&2
+    echo "squash merge never reach main, and a branch the merge deleted comes back as new." >&2
+    echo "Put the commits on a new branch and open a new pull request:" >&2
+    echo "  git switch -c <new-branch> && git push -u $(masked_url "${remote:-origin}") <new-branch>" >&2
+    echo "To continue a closed (not merged) pull request, reopen it first: gh pr reopen <N>" >&2
+    failed=1
+  fi
+}
+
+if [[ ${#branches[@]} -gt 0 ]]; then
+  repo_rc=0
+  repo="$(github_repo_of_url "$url")" || repo_rc=$?
+  case "$repo_rc" in
+    0)
+      if command -v gh >/dev/null 2>&1; then
+        check_pull_request_state "${repo% *}" "${repo#* }"
+      else
+        refuse_unchecked "gh (GitHub CLI) is not on PATH."
+      fi
+      ;;
+    1)
+      echo "note: $(masked_url "$url") is not a github.com remote; pull request state not checked." >&2
+      ;;
+    *)
+      refuse_unchecked "cannot read OWNER/NAME from the github.com URL $(masked_url "$url")"
+      ;;
+  esac
+fi
 
 exit "$failed"

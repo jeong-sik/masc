@@ -152,6 +152,8 @@ Keeper 메시지와 위임 요청은 운영자의 채팅 화면에도 보입니�
 **Commit 경계.** `.githooks`가 활성화되어 있으면 pre-commit은 `main`·`master`·`develop`에
 하는 commit을 거절하고, pre-push는 일반 피처·스택 브랜치에 merge 커밋을 도입하는
 push를 거절합니다(로컬은 `release/*` 예외, GitHub 필수 `changes` 검사는 동일 저장소 `release/v*`만 예외).
+pre-push는 같은 저장소의 PR이 모두 병합되거나 닫힌 브랜치로 가는 push도 거절합니다.
+인증된 `gh`로 GitHub에 묻고, 답을 받지 못하면 거절합니다.
 두 hook 모두 빌드를 하지 않으므로 worktree 브랜치에서 hook을 켠 채로
 commit합니다. 독립 소스 리뷰는 그대로 받으세요.
 

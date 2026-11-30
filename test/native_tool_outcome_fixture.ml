@@ -64,7 +64,8 @@ let snapshots t =
   let _, wire = List.fold_left (fun (state, wire) (line : Journal.journaled_event) ->
     let state, projected = Projection.project ~seq:line.seq ~timestamp:line.ts
       ~redact_text:Fun.id state line.event in
-    state, wire ^ Option.fold ~none:"" ~some:(Ag_ui.event_to_sse ~id:line.seq) projected)
+    state, wire ^ String.concat ""
+      (List.map (fun (position, event) -> Ag_ui.chat_event_to_sse ~position event) projected))
     (Projection.initial, "") lines in
   let frames =
     Sse_wire.data_payloads_of_stream wire

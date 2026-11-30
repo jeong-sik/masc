@@ -709,13 +709,13 @@ let test_upload_first_ingress_agui_and_history_attachments () =
       Server_keeper_chat_agui_projection.initial media_delta_ev
   in
   (match projected_delta with
-   | Some ev ->
+   | [ (_, ev) ] ->
      let payload = attachment_payload "Agent_core_media_delta projects to KEEPER_ATTACHMENT" ev in
      check string "KEEPER_ATTACHMENT attachment_id" uploaded.id (json_string "attachment_id" payload);
      check string "KEEPER_ATTACHMENT url" url (json_string "url" payload);
      check string "KEEPER_ATTACHMENT kind" "image" (json_string "kind" payload);
      check int "KEEPER_ATTACHMENT width" 2 (json_int "width" payload)
-   | None -> fail "expected Agent_core_media_delta to project to KEEPER_ATTACHMENT");
+   | _ -> fail "expected Agent_core_media_delta to project to KEEPER_ATTACHMENT");
 
   let img_block_ev =
     Keeper_chat_events.Image_block
@@ -729,10 +729,10 @@ let test_upload_first_ingress_agui_and_history_attachments () =
       Server_keeper_chat_agui_projection.initial img_block_ev
   in
   (match projected_img with
-   | Some ev ->
+   | [ (_, ev) ] ->
      let payload = attachment_payload "Image_block no longer dropped; projects to KEEPER_ATTACHMENT" ev in
      check string "Image_block attachment_id" uploaded.id (json_string "attachment_id" payload)
-   | None -> fail "Image_block must not be dropped by AG-UI projection");
+   | _ -> fail "Image_block must not be dropped by AG-UI projection");
 
   (* 5b-ii. Live Attachment_emitted events for BOTH user uploads and tool outputs
      (and journal round-trip + replay parity + tool_result_attachment_ids filtering). *)
@@ -772,20 +772,20 @@ let test_upload_first_ingress_agui_and_history_attachments () =
       Server_keeper_chat_agui_projection.initial user_att_ev
   in
   (match projected_user_att with
-   | Some ev ->
+   | [ (_, ev) ] ->
      let payload = attachment_payload "user Attachment_emitted projects to KEEPER_ATTACHMENT" ev in
      check string "user attachment_id" uploaded.id (json_string "attachment_id" payload);
      check string "user role" "user" (json_string "role" payload);
      check string "user origin" "user_upload" (json_string "origin" payload);
      check bool "user tool_call_id is null" true (json_member "tool_call_id" payload = `Null)
-   | None -> fail "expected user Attachment_emitted to project to KEEPER_ATTACHMENT");
+   | _ -> fail "expected user Attachment_emitted to project to KEEPER_ATTACHMENT");
   let _, projected_tool_att =
     Server_keeper_chat_agui_projection.project
       ~base_path:base_dir ~seq:0 ~timestamp:1700000003.0 ~redact_text:Fun.id
       Server_keeper_chat_agui_projection.initial tool_att_ev
   in
   (match projected_tool_att with
-   | Some ev ->
+   | [ (_, ev) ] ->
      let payload = attachment_payload "tool Attachment_emitted projects to KEEPER_ATTACHMENT" ev in
      check string "tool attachment_id" generated.id (json_string "attachment_id" payload);
      check string "tool role" "tool" (json_string "role" payload);
@@ -793,7 +793,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
      check string "tool_call_id preserved" "tc-gen-1" (json_string "tool_call_id" payload);
      check string "generated filename preserved" "generated-1.png" (json_string "filename" payload);
      check int "generated width preserved" 2 (json_int "width" payload)
-   | None -> fail "expected tool Attachment_emitted to project to KEEPER_ATTACHMENT");
+   | _ -> fail "expected tool Attachment_emitted to project to KEEPER_ATTACHMENT");
   (* Journal round-trip & replay with ~base_path reproduces KEEPER_ATTACHMENT *)
   let roundtrip_ev ev =
     let encoded = Keeper_chat_event_log.keeper_chat_event_to_json ev in
@@ -805,7 +805,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
     Server_keeper_chat_replay.replay
       ~base_path:base_dir
       ~redact_text:Fun.id
-      ~since_seq:Keeper_chat_event_log.Whole_turn
+      ~resume:Server_keeper_chat_replay.Whole_turn
       [ { seq = 1; ts = 1700000002.0; event = roundtrip_ev user_att_ev }
       ; { seq = 2; ts = 1700000003.0; event = roundtrip_ev tool_att_ev }
       ]

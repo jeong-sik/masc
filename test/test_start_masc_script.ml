@@ -58,7 +58,6 @@ let scrubbed_env_names =
       "MASC_BASE_PATH";
       "MASC_BASE_PATH_RESOLUTION_SOURCE";
       "MASC_CONFIG_DIR";
-      "MASC_WS_ENABLED";
     ]
 
 let env_array overrides =
@@ -153,7 +152,6 @@ capture="${FAKE_CAPTURE_FILE:?}"
   printf 'MASC_BASE_PATH=%%s\n' "${MASC_BASE_PATH:-}"
   printf 'MASC_CONFIG_DIR=%%s\n' "${MASC_CONFIG_DIR:-}"
   printf 'MASC_KEEPER_AUTONOMOUS_ENABLED=%%s\n' "${MASC_KEEPER_AUTONOMOUS_ENABLED:-}"
-  printf 'MASC_WS_ENABLED=%%s\n' "${MASC_WS_ENABLED:-}"
   printf 'ARGS=%%s\n' "$*"
 } >"$capture"
 exit 0
@@ -397,7 +395,7 @@ let test_explicit_env_overrides_repo_env_files () =
       let script = Filename.concat dir "start-masc.sh" in
       copy_script (script_path ()) script;
       write_file (Filename.concat dir ".env.local")
-        "MASC_WS_ENABLED=0\n";
+        "MASC_KEEPER_AUTONOMOUS_ENABLED=0\n";
       make_fake_eio_exe dir;
       let capture = Filename.concat dir "captured-env.txt" in
       let code, stdout, stderr =
@@ -405,7 +403,7 @@ let test_explicit_env_overrides_repo_env_files () =
           ~env:
             [
               ("FAKE_CAPTURE_FILE", capture);
-              ("MASC_WS_ENABLED", "1");
+              ("MASC_KEEPER_AUTONOMOUS_ENABLED", "1");
               ("MASC_BASE_PATH", dir);
               ("MASC_CONFIG_DIR", Filename.concat dir "config");
             ]
@@ -416,15 +414,14 @@ let test_explicit_env_overrides_repo_env_files () =
           stderr;
       let captured = read_file capture in
       check bool "explicit env wins over env file" true
-        (String_util.contains_substring captured "MASC_WS_ENABLED=1");
+        (String_util.contains_substring captured "MASC_KEEPER_AUTONOMOUS_ENABLED=1");
       check bool "base path passed through" true
         (String_util.contains_substring captured
            ("MASC_BASE_PATH=" ^ canonical_path dir));
       check bool "explicit config dir preserved" true
         (String_util.contains_substring captured ("MASC_CONFIG_DIR=" ^ Filename.concat dir "config")))
 
-let test_realtime_transports_default_to_base_path_config_and_preserve_override ()
-    =
+let test_config_dir_defaults_to_base_path_config_and_preserves_override () =
   with_temp_dir "start-masc-script" (fun dir ->
       let script = Filename.concat dir "start-masc.sh" in
       copy_script (script_path ()) script;
@@ -452,8 +449,6 @@ let test_realtime_transports_default_to_base_path_config_and_preserve_override (
         failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s"
           code_default stdout_default stderr_default;
       let captured_default = read_file capture_default in
-      check bool "ws enabled by default" true
-        (String_util.contains_substring captured_default "MASC_WS_ENABLED=1");
       check bool "config dir defaults to base path config" true
         (String_util.contains_substring captured_default
            ("MASC_CONFIG_DIR=" ^ bootstrapped_config));
@@ -467,7 +462,6 @@ let test_realtime_transports_default_to_base_path_config_and_preserve_override (
               ("FAKE_CAPTURE_FILE", capture_override);
               ("MASC_BASE_PATH", dir);
               ("MASC_CONFIG_DIR", Filename.concat dir "custom-config");
-              ("MASC_WS_ENABLED", "0");
             ]
           [ "--http"; "--port"; "9957"; "--base-path"; dir ]
       in
@@ -477,9 +471,7 @@ let test_realtime_transports_default_to_base_path_config_and_preserve_override (
       let captured_override = read_file capture_override in
       check bool "config dir override preserved" true
         (String_util.contains_substring captured_override
-           ("MASC_CONFIG_DIR=" ^ Filename.concat dir "custom-config"));
-      check bool "ws override preserved" true
-        (String_util.contains_substring captured_override "MASC_WS_ENABLED=0"))
+           ("MASC_CONFIG_DIR=" ^ Filename.concat dir "custom-config")))
 
 let test_bootstraps_base_path_config_from_repo_when_unset () =
   with_temp_dir "start-masc-script" (fun dir ->
@@ -1105,9 +1097,9 @@ let () =
           test_case "explicit env overrides repo env files" `Quick
             test_explicit_env_overrides_repo_env_files;
           test_case
-            "realtime transports default to base path config and preserve override"
+            "config dir defaults to base path config and preserves override"
             `Quick
-            test_realtime_transports_default_to_base_path_config_and_preserve_override;
+            test_config_dir_defaults_to_base_path_config_and_preserves_override;
           test_case "bootstraps base path config from repo when unset" `Quick
             test_bootstraps_base_path_config_from_repo_when_unset;
           test_case "default base path requires explicit base path" `Quick

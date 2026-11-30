@@ -301,7 +301,6 @@ installed_version="$(capture_installed_version)"
   MASC_ADMIN_TOKEN= \
   MASC_INTERNAL_MCP_TOKEN= \
   MASC_TOKEN= \
-  MASC_WS_ENABLED=0 \
   MASC_KEEPER_AUTONOMOUS_ENABLED=false \
   "$installed_bin" --base-path "$base_path" --port "$PORT") >"$server_log" 2>&1 &
 SERVER_PID=$!

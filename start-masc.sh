@@ -498,8 +498,7 @@ for env_name in \
     MASC_PORT \
     MASC_HOST \
     MASC_BASE_PATH \
-    MASC_CONFIG_DIR \
-    MASC_WS_ENABLED
+    MASC_CONFIG_DIR
 do
     preserve_env_override "$env_name"
 done
@@ -519,8 +518,7 @@ for env_name in \
     MASC_PORT \
     MASC_HOST \
     MASC_BASE_PATH \
-    MASC_CONFIG_DIR \
-    MASC_WS_ENABLED
+    MASC_CONFIG_DIR
 do
     restore_env_override "$env_name"
 done
@@ -558,11 +556,6 @@ raise_open_file_limit() {
         echo "Warning: failed to raise open-file soft limit (current=$current target=$target)" >&2
     fi
 }
-
-# Default: enable realtime transports unless explicitly disabled.
-if [ -z "${MASC_WS_ENABLED+x}" ]; then
-    export MASC_WS_ENABLED=1
-fi
 
 
 # Default arguments

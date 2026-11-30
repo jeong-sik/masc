@@ -65,7 +65,7 @@ class StartupListenerAuthority(unittest.TestCase):
             env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'xdg'), TMPDIR=str(run),
                        MASC_BASE_PATH=str(base), MASC_BASE_PATH_LEASE_DIR=str(lease),
                        MASC_ADMIN_TOKEN=token, MASC_ASSETS_DIR=str(base / 'assets'),
-                       MASC_HTTP_AUTH_STRICT='true', MASC_WS_ENABLED='0',
+                       MASC_HTTP_AUTH_STRICT='true',
                        MASC_KEEPER_AUTONOMOUS_ENABLED='false')
             yield base, run, env, token
 

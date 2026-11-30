@@ -126,9 +126,10 @@ Keeper stop/pause 조건으로 사용하지 않는다. Cost, turn, tool-call 통
 
 ```
 Scenario -> goal + setup_messages + tool_expectations + graders
-Runner   -> 시나리오 실행, grader 적용, EvalResult 생산
+Tool 채점 -> check_tool_expectations_with_evidence 가 정의돼 있다. 지금 부르는 곳은 없다
 Grader   -> Deterministic (Exact/Contains/Regex/NotContains)
          -> ModelBased (LLM 프롬프트 + rubric)
+Summary  -> 호출자가 만든 run 목록에서 EvalResult 생산 (summarize_runs)
 Metrics  -> pass@k, mean score, consistency
 ```
 
@@ -146,13 +147,14 @@ type scenario = {
   tool_expectations : tool_expectation list;
   graders : grader list;
   tags : string list;             (* "regression" | "smoke" 등 *)
-  ownership : ownership;          (* Self_owned | Foreign *)
 }
 ```
 
 **Grader 타입**:
-- `Deterministic`: 필드(result/tool_name/error)에 대한 Exact/Contains/Regex/NotContains 매칭. 0 지연.
-- `ModelBased`: LLM에 rubric과 결과를 제출하여 0.0-1.0 점수 산출. 비용 발생.
+- `Deterministic`: 필드(result/tool_name/error)에 대한 Exact/Contains/Regex/NotContains 매칭 규칙을 담는다.
+- `ModelBased`: LLM 채점용 프롬프트 템플릿과 rubric을 담는다.
+
+이 모듈은 두 grader를 적용하지 않는다. `scenario.graders`를 읽는 코드가 없고, 점수는 호출자가 만든 run에 담겨 온다.
 
 ### 5.3 Trajectory (`lib/trajectory/trajectory.ml`)
 
@@ -304,10 +306,9 @@ bisect-ppx-report html --coverage-path _coverage
 
 ### 10.2 Keeper 행동 테스트 추가 시
 
-1. `eval_harness.scenario` 정의 (goal, tool_expectations, graders)
-2. 타입/경로/격리 같은 객관적 불변식은 deterministic assertion으로, 의미·품질 판단은 configured LLM grader로 검증.
-3. `trajectory` 로깅으로 재현성 확보.
-4. 외부 효과는 exact Always Allowed, configured LLM Auto Judge, nonblocking HITL의 Gate 계약을 검증.
+1. 타입/경로/격리 같은 객관적 불변식은 deterministic assertion으로 검증. 의미·품질 판단은 그 판단을 소유한 제품 계약의 시험(§5.4)에서 검증.
+2. `trajectory` 로깅으로 재현성 확보.
+3. 외부 효과는 exact Always Allowed, configured LLM Auto Judge, nonblocking HITL의 Gate 계약을 검증.
 
 ### 10.3 Keeper transcript read/cache truth
 

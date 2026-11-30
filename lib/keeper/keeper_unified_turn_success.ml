@@ -290,20 +290,24 @@ let emit_usage_metrics_and_log
       ~labels:[ "keeper", updated_meta.name; "model", runtime_lane_label ]
       ~delta:(float_of_int usage.output_tokens)
       ();
-    if usage.cache_creation_input_tokens > 0
-    then
-      Otel_metric_store.inc_counter
-        Keeper_metrics.(to_string CacheCreationTokens)
-        ~labels:[ "keeper", updated_meta.name; "model", runtime_lane_label ]
-        ~delta:(float_of_int usage.cache_creation_input_tokens)
-        ();
-    if usage.cache_read_input_tokens > 0
-    then
-      Otel_metric_store.inc_counter
-        Keeper_metrics.(to_string CacheReadTokens)
-        ~labels:[ "keeper", updated_meta.name; "model", runtime_lane_label ]
-        ~delta:(float_of_int usage.cache_read_input_tokens)
-        ()
+    (* A cache count the runtime did not report adds nothing to the
+       counter, as a reported 0 does. *)
+    (match usage.cache_creation_input_tokens with
+     | Some count when count > 0 ->
+       Otel_metric_store.inc_counter
+         Keeper_metrics.(to_string CacheCreationTokens)
+         ~labels:[ "keeper", updated_meta.name; "model", runtime_lane_label ]
+         ~delta:(float_of_int count)
+         ()
+     | Some _ | None -> ());
+    (match usage.cache_read_input_tokens with
+     | Some count when count > 0 ->
+       Otel_metric_store.inc_counter
+         Keeper_metrics.(to_string CacheReadTokens)
+         ~labels:[ "keeper", updated_meta.name; "model", runtime_lane_label ]
+         ~delta:(float_of_int count)
+         ()
+     | Some _ | None -> ())
    | None -> ());
   (match usage_trust with
    | Keeper_usage_trust.Usage_untrusted reasons ->

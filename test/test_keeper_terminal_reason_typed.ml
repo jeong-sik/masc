@@ -1770,7 +1770,7 @@ max-concurrent = 1
        separately from the synthetic-capable token metric updater. *)
     let reading : Masc.Keeper_turn_spend.reading =
       {reading_index=0; response_id="metric-fixture"; ordinal=1; model="fixture";
-       basis; observation=Some usage;
+       basis; observation=Some (reported_sample usage);
        count_after=Masc.Keeper_turn_spend.Count_continues} in
     let attempt : Masc.Keeper_turn_spend.attempt =
       {routing_run_id="metric-fixture";runtime_id="fixture";lane_attempt_index=0;readings=[reading]} in

@@ -3175,11 +3175,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let historyReads = 0
     const messages: object[] = [{ id: 'hist-0', role: 'assistant', content: 'Earlier reply', ts: 1 }]
     const frame = (event: object) => encoder.encode(`data: ${JSON.stringify(event)}\n\n`)
-    const opEvent = (name: string, operationId: string, agUiEvent: object, seq?: number) => frame({
+    const opEvent = (name: string, operationId: string, agUiEvent: object, seq?: number, frameIndex = 0) => frame({
       type: 'keeper_chat_operation_event',
       name,
       operation_id: operationId,
-      ...(seq !== undefined ? { seq } : {}),
+      ...(seq !== undefined ? { seq, frame_index: frameIndex } : {}),
       ag_ui_event: agUiEvent,
       ts_unix: 1_700_000_700,
     })
@@ -3256,10 +3256,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         toolCallBlockIndex: 0,
       }, 4))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'Hello ' }, 5))
-      // Duplicate seq=5 must NOT double-append
+      // The same position again must NOT double-append; the second frame of
+      // event 5 (position 5:1) is a new frame and applies.
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'Hello ' }, 5))
-      observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'from TUI!' }, 6))
-      observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'from TUI!' }, 6))
+      observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'from TUI!' }, 5, 1))
+      observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'from TUI!' }, 5, 1))
 
       await waitFor(() => {
         expect(view.container.textContent).toContain('Checking repository state')
@@ -3381,6 +3382,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       name,
       operation_id: operationId,
       seq,
+      frame_index: 0,
       ag_ui_event: agUiEvent,
       ts_unix: 1_700_000_800,
     })
@@ -3445,6 +3447,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       name: keeper.name,
       operation_id: operationId,
       seq,
+      frame_index: 0,
       ag_ui_event: agUiEvent,
       ts_unix: 1_700_000_900,
     })

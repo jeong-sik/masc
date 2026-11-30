@@ -1377,56 +1377,194 @@ let handle_request
                           Mcp_error_code.Method_not_found
                           (unavailable_tool_message name)
                       else (
-                        Log.Mcp.emit
-                          Log.Info
-                          ~details:
-                            (mcp_tool_call_log_details
-                               ~phase:"started"
-                               ~profile:call_profile
-                               ~tool_name:name
-                               ~id
-                               ?mcp_session_id
-                               ())
-                          (Printf.sprintf
-                             "tools/call: %s (id=%s, session=%s)"
-                             name
-                             (jsonrpc_id_label id)
-                             (match mcp_session_id with
-                              | Some s -> s
-                              | None -> "none"));
-                        let result =
-                          Otel_dispatch_hook.with_request_context
-                            otel_context
-                            (fun () ->
-                               handle_call_tool_eio
-                                 ~sw
-                                 ~clock
-                                 ~profile
-                                 ~protocol
-                                 ?mcp_session_id
-                                 ~bearer
-                                 state
-                                 id
-                                 call)
+                        let stateless =
+                          match protocol with
+                          | Mcp_transport_protocol.Stateless_protocol _ -> true
+                          | Mcp_transport_protocol.Legacy_protocol -> false
                         in
-                        let outcome = tool_call_outcome result in
-                        let outcome_s = Tool_result.string_of_tool_call_outcome outcome in
-                        Log.Mcp.emit
-                          (Tool_result.log_level_of_tool_call_outcome outcome)
-                          ~details:
-                            (mcp_tool_call_log_details
-                               ~phase:"completed"
-                               ~profile:call_profile
-                               ~tool_name:name
-                               ~id
-                               ?mcp_session_id
-                               ~outcome:outcome_s
-                               ())
-                          (Printf.sprintf
-                             "tools/call completed: %s (outcome=%s)"
-                             name
-                             outcome_s);
-                        result)
+                        let elicitation_owner, audit_agent =
+                          match sender with
+                          | Mcp_server_eio_types.Admitted
+                              (Auth.Bearer { agent_name; token; resolved = Auth.Token_credential _; _ }) ->
+                            let owner =
+                              if stateless && Mcp_elicitation.needs_confirmation name
+                              then
+                                Some (Mcp_elicitation.owner
+                                  ~workspace:base_path
+                                  ~profile:(Mcp_server_eio_types.tool_profile_to_string call_profile)
+                                  ~agent_name ~credential:token)
+                              else None
+                            in
+                            owner, agent_name
+                          | Mcp_server_eio_types.Admitted
+                              (Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ }
+                              | Auth.Auth_off | Auth.Anonymous)
+                          | Mcp_server_eio_types.Unadmitted -> None, "unauthenticated"
+                        in
+                        let elicitation_outcome =
+                          Mcp_elicitation.evaluate
+                            ~stateless
+                            ~supports_form_elicitation:
+                              (Mcp_transport_protocol.request_supports_form_elicitation req.params)
+                            ~owner:elicitation_owner
+                            ~tool_name:name
+                            ~arguments:
+                              (Mcp_server_eio_call_request.arguments call)
+                            ~request_state:
+                              (Mcp_server_eio_call_request.request_state call)
+                            ~input_responses:
+                              (Mcp_server_eio_call_request.input_responses call)
+                        in
+                        let audit_elicitation ~action ~outcome ~state_id =
+                          Audit_log.log_action
+                            (Mcp_server.workspace_config state)
+                            ~agent_id:audit_agent
+                            ~action:(Audit_log.Custom action)
+                            ~details:
+                              (`Assoc
+                                [
+                                  ("event_family", `String "elicitation");
+                                  ("tool_name", `String name);
+                                  ("arguments", Mcp_server_eio_call_request.arguments call);
+                                  ("outcome", `String outcome);
+                                  ( "request_state"
+                                  , match state_id with
+                                    | Some value -> `String value
+                                    | None -> `Null );
+                                ])
+                            ~outcome:Audit_log.Success
+                            ()
+                        in
+                        let proceed () =
+                          Log.Mcp.emit
+                            Log.Info
+                            ~details:
+                              (mcp_tool_call_log_details
+                                 ~phase:"started"
+                                 ~profile:call_profile
+                                 ~tool_name:name
+                                 ~id
+                                 ?mcp_session_id
+                                 ())
+                            (Printf.sprintf
+                               "tools/call: %s (id=%s, session=%s)"
+                               name
+                               (jsonrpc_id_label id)
+                               (match mcp_session_id with
+                                | Some s -> s
+                                | None -> "none"));
+                          let result =
+                            Otel_dispatch_hook.with_request_context
+                              otel_context
+                              (fun () ->
+                                 handle_call_tool_eio
+                                   ~sw
+                                   ~clock
+                                   ~profile
+                                   ~protocol
+                                   ?mcp_session_id
+                                   ~bearer
+                                   state
+                                   id
+                                   call)
+                          in
+                          let outcome = tool_call_outcome result in
+                          let outcome_s = Tool_result.string_of_tool_call_outcome outcome in
+                          Log.Mcp.emit
+                            (Tool_result.log_level_of_tool_call_outcome outcome)
+                            ~details:
+                              (mcp_tool_call_log_details
+                                 ~phase:"completed"
+                                 ~profile:call_profile
+                                 ~tool_name:name
+                                 ~id
+                                 ?mcp_session_id
+                                 ~outcome:outcome_s
+                                 ())
+                            (Printf.sprintf
+                               "tools/call completed: %s (outcome=%s)"
+                               name
+                               outcome_s);
+                          result
+                        in
+                        match elicitation_outcome with
+                        | Proceed false -> proceed ()
+                        | Proceed true ->
+                            audit_elicitation
+                              ~action:"elicitation_accepted"
+                              ~outcome:"accepted"
+                              ~state_id:
+                                (Mcp_server_eio_call_request.request_state call);
+                            proceed ()
+                        | Ask pending ->
+                            audit_elicitation
+                              ~action:"elicitation_requested"
+                              ~outcome:"requested"
+                              ~state_id:(Some pending.id);
+                            Otel_dispatch_hook.with_request_context
+                              otel_context
+                              (fun () ->
+                                 Mcp_server_eio_call_tool.record_mcp_server_operation_duration_sample
+                                   ~tool_name:name
+                                   ~success:true
+                                   ~duration_seconds:
+                                     (max 0.0 (Eio.Time.now clock -. operation_start_time));
+                                 make_response
+                                   ~id
+                                   (`Assoc
+                                     [
+                                       ("resultType", `String "input_required");
+                                       ( "inputRequests"
+                                       , Mcp_elicitation.input_requests_json pending );
+                                       ("requestState", `String pending.id);
+                                       ( "content"
+                                       , `List
+                                           [
+                                             `Assoc
+                                               [
+                                                 ("type", `String "text");
+                                                 ( "text"
+                                                 , `String
+                                                     (Mcp_elicitation.confirmation_message
+                                                        ~tool_name:name) );
+                                               ];
+                                           ] );
+                                       ("isError", `Bool false);
+                                     ]))
+                        | Refuse { message; decision } ->
+                            let action, outcome =
+                              match decision with
+                              | Some Mcp_elicitation.Decline ->
+                                  "elicitation_declined", "declined"
+                              | Some Mcp_elicitation.Cancel ->
+                                  "elicitation_cancelled", "cancelled"
+                              | Some Mcp_elicitation.Accept -> "elicitation_error", "error"
+                              | None -> "elicitation_refused", "refused"
+                            in
+                            audit_elicitation
+                              ~action
+                              ~outcome
+                              ~state_id:
+                                (Mcp_server_eio_call_request.request_state call);
+                            Log.Mcp.info "tools/call elicitation refused: %s" name;
+                            Otel_dispatch_hook.with_request_context
+                              otel_context
+                              (fun () ->
+                                 Mcp_server_eio_call_tool.record_mcp_server_operation_duration_sample
+                                   ~tool_name:name
+                                   ~success:false
+                                   ~duration_seconds:
+                                     (max 0.0 (Eio.Time.now clock -. operation_start_time));
+                                 make_response
+                                   ~id
+                                   (`Assoc
+                                     [
+                                       ("resultType", `String "complete");
+                                       ( "content"
+                                       , `List
+                                           [ `Assoc [ ("type", `String "text"); ("text", `String message) ] ] );
+                                       ("isError", `Bool true);
+                                     ])))
 	                    with
 	                    | Mcp_server_eio_call_tool.Managed_agent_translation_failed
 		                        reason ->

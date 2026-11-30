@@ -675,6 +675,24 @@ let request_has_continuation_fields = function
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
   | None -> false
 
+let request_supports_form_elicitation = function
+  | Some (`Assoc fields) -> (
+      match List.assoc_opt "_meta" fields with
+      | Some (`Assoc meta) -> (
+          match List.assoc_opt client_capabilities_meta_key meta with
+          | Some (`Assoc capabilities) ->
+            (match List.assoc_opt "elicitation" capabilities with
+             | Some (`Assoc []) -> true
+             | Some (`Assoc modes) ->
+               (match List.assoc_opt "form" modes with
+                | Some (`Assoc _) -> true
+                | Some _ | None -> false)
+             | Some _ | None -> false)
+          | Some _ | None -> false)
+      | Some _ | None -> false)
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
+  | None -> false
+
 let classify_request_protocol ~require_stateless ~method_ ~params =
   let values key fields =
     List.filter_map (fun (name, value) ->

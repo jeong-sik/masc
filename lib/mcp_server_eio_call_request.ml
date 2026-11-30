@@ -3,6 +3,8 @@
 type t =
   { requested_name : string
   ; arguments : Yojson.Safe.t
+  ; request_state : string option
+  ; input_responses : Yojson.Safe.t option
   }
 
 type error =
@@ -14,6 +16,10 @@ type error =
   | Duplicate_name
   | Arguments_must_be_object of string
   | Duplicate_arguments of string
+  | Request_state_must_be_string
+  | Duplicate_request_state
+  | Input_responses_must_be_object
+  | Duplicate_input_responses
 
 type field =
   | Absent
@@ -40,20 +46,57 @@ let decode = function
        else if not (String.equal canonical_name requested_name)
        then Error Name_has_surrounding_whitespace
        else (
-         match field "arguments" fields with
-         | Absent -> Ok { requested_name; arguments = `Assoc [] }
-         | Duplicate -> Error (Duplicate_arguments requested_name)
-         | Present (`Assoc _ as arguments) -> Ok { requested_name; arguments }
-         | Present
-             (`Null
-             | `Bool _
-             | `Int _
-             | `Intlit _
-             | `Float _
-             | `String _
-             | `List _)
-           ->
-           Error (Arguments_must_be_object requested_name))
+         let arguments =
+           match field "arguments" fields with
+           | Absent -> Ok (`Assoc [])
+           | Duplicate -> Error (Duplicate_arguments requested_name)
+           | Present (`Assoc _ as arguments) -> Ok arguments
+           | Present
+               (`Null
+               | `Bool _
+               | `Int _
+               | `Intlit _
+               | `Float _
+               | `String _
+               | `List _) ->
+               Error (Arguments_must_be_object requested_name)
+         in
+         let request_state =
+           match field "requestState" fields with
+           | Absent -> Ok None
+           | Duplicate -> Error Duplicate_request_state
+           | Present (`String state) -> Ok (Some state)
+           | Present
+               (`Null
+               | `Bool _
+               | `Int _
+               | `Intlit _
+               | `Float _
+               | `Assoc _
+               | `List _) ->
+               Error Request_state_must_be_string
+         in
+         let input_responses =
+           match field "inputResponses" fields with
+           | Absent -> Ok None
+           | Duplicate -> Error Duplicate_input_responses
+           | Present ((`Assoc _) as responses) -> Ok (Some responses)
+           | Present
+               (`Null
+               | `Bool _
+               | `Int _
+               | `Intlit _
+               | `Float _
+               | `String _
+               | `List _) ->
+               Error Input_responses_must_be_object
+         in
+         match arguments, request_state, input_responses with
+         | Ok arguments, Ok request_state, Ok input_responses ->
+             Ok { requested_name; arguments; request_state; input_responses }
+         | Error error, _, _ -> Error error
+         | _, Error error, _ -> Error error
+         | _, _, Error error -> Error error)
      | Present
          (`Null
          | `Bool _
@@ -76,6 +119,8 @@ let decode = function
 
 let requested_name (request : t) = request.requested_name
 let arguments (request : t) = request.arguments
+let request_state (request : t) = request.request_state
+let input_responses (request : t) = request.input_responses
 
 let error_message = function
   | Missing_params -> "Missing params"
@@ -87,6 +132,14 @@ let error_message = function
   | Duplicate_name -> "Invalid params: duplicate name field"
   | Arguments_must_be_object _ -> "Invalid params: arguments must be an object"
   | Duplicate_arguments _ -> "Invalid params: duplicate arguments field"
+  | Request_state_must_be_string ->
+    "Invalid params: requestState must be a string"
+  | Duplicate_request_state ->
+    "Invalid params: duplicate requestState field"
+  | Input_responses_must_be_object ->
+    "Invalid params: inputResponses must be an object"
+  | Duplicate_input_responses ->
+    "Invalid params: duplicate inputResponses field"
 ;;
 
 let error_requested_name = function
@@ -97,5 +150,9 @@ let error_requested_name = function
   | Name_must_be_string
   | Name_must_be_nonempty
   | Name_has_surrounding_whitespace
-  | Duplicate_name -> None
+  | Duplicate_name
+  | Request_state_must_be_string
+  | Duplicate_request_state
+  | Input_responses_must_be_object
+  | Duplicate_input_responses -> None
 ;;

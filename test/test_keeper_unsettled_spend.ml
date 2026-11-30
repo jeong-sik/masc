@@ -31,8 +31,8 @@ let landed = function
 let sample ?cost_usd input : Keeper_usage_resolution.sample =
   { input_tokens = input
   ; output_tokens = 10
-  ; cache_creation_input_tokens = 0
-  ; cache_read_input_tokens = input / 2
+  ; cache_creation_input_tokens = Some 0
+  ; cache_read_input_tokens = Some (input / 2)
   ; cost_usd
   }
 ;;
@@ -84,8 +84,8 @@ let raw
                  Keeper_client_usage_report.Running_count
                    { input_tokens = usage.input_tokens
                    ; output_tokens = usage.output_tokens
-                   ; cache_creation_input_tokens = Some usage.cache_creation_input_tokens
-                   ; cache_read_input_tokens = Some usage.cache_read_input_tokens
+                   ; cache_creation_input_tokens = usage.cache_creation_input_tokens
+                   ; cache_read_input_tokens = usage.cache_read_input_tokens
                    ; cost_usd = usage.cost_usd
                    })
           ; vendor_total_tokens = None

@@ -1,8 +1,13 @@
 open Alcotest
 open Masc
 
-let usage ~input ~output : Agent_core.Types.api_usage =
-  { Agent_core.Types.zero_api_usage with input_tokens = input; output_tokens = output }
+let usage ~input ~output : Keeper_usage_resolution.sample =
+  { input_tokens = input
+  ; output_tokens = output
+  ; cache_creation_input_tokens = Some 0
+  ; cache_read_input_tokens = Some 0
+  ; cost_usd = None
+  }
 ;;
 
 let report
@@ -526,6 +531,87 @@ let test_attempt_rows_decode_under_distinct_keys () =
       jsons)
 ;;
 
+(* A reading's row writes the cache counts its delta carries (#47538). A
+   count the client did not report is null, not a reported zero; a reported
+   zero is 0. A resumed thread's delta is a count only when the cursor
+   reported it too: the cursor's cache write was reported, so the write
+   delta is a count, and its cache read was not, so the read delta is null.
+   The input deltas show spend reads the same counts. *)
+let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
+  with_temp_dir (fun masc_root ->
+    let cache_counted ~input ~creation ~read =
+      Keeper_client_usage_report.Running_count
+        { input_tokens = input
+        ; output_tokens = 1
+        ; cache_creation_input_tokens = creation
+        ; cache_read_input_tokens = read
+        ; cost_usd = None
+        }
+    in
+    let cursor : Keeper_usage_resolution.cursor =
+      { runtime_id = "codex"
+      ; conversation_id = "thread-resumed"
+      ; cumulative =
+          { input_tokens = 40
+          ; output_tokens = 1
+          ; cache_creation_input_tokens = Some 5
+          ; cache_read_input_tokens = None
+          ; cost_usd = None
+          }
+      }
+    in
+    let t =
+      List.fold_left
+        observe
+        started
+        [ report
+            ~conversation_id:"thread-unreported"
+            (cache_counted ~input:100 ~creation:None ~read:(Some 30))
+        ; report
+            ~conversation_id:"thread-zero"
+            (cache_counted ~input:20 ~creation:(Some 0) ~read:(Some 0))
+        ; report
+            ~conversation_id:"thread-resumed"
+            ~position:Keeper_usage_resolution.Resumed
+            (cache_counted ~input:100 ~creation:(Some 12) ~read:(Some 9))
+        ]
+    in
+    let resolved, _ = resolve ~cursor t in
+    (match
+       Keeper_turn_spend_ledger.write
+         ~masc_root
+         ~agent_name:"spend-keeper"
+         ~task_id:None
+         ~trace_id:"trace-spend"
+         ~keeper_turn_id:7
+         resolved
+     with
+     | Ok () -> ()
+     | Error (_ : Keeper_hooks_agent_core.append_failure) -> fail "resolved rows not written");
+    let row_of json =
+      let field name = Yojson.Safe.to_string (Yojson.Safe.Util.member name json) in
+      match Cost_ledger.of_json json with
+      | Ok
+          { usage_projection = Cost_ledger.Resolved_attempt_delta { reading_index; _ }
+          ; usage = Cost_ledger.Usage_reported { input_tokens; _ }
+          ; _
+          } ->
+        reading_index, input_tokens, field "cache_creation_tokens", field "cache_read_tokens"
+      | Ok _ -> fail "a reading was not written as its resolved, reported delta"
+      | Error error -> failf "cost row: %s" (Cost_ledger.decode_error_to_string error)
+    in
+    let rows =
+      List.sort
+        compare
+        (List.map row_of (Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 10))
+    in
+    check
+      (list (pair (pair int int) (pair string string)))
+      "each row's input, cache write and cache read"
+      [ (0, 100), ("null", "30"); (1, 20), ("0", "0"); (2, 60), ("7", "null") ]
+      (List.map (fun (index, input, creation, read) -> (index, input), (creation, read)) rows))
+;;
+
 let with_owned_keeper f =
   Eio_main.run
   @@ fun env ->
@@ -683,8 +769,8 @@ let leave_raw_row config (meta : Keeper_meta_contract.keeper_meta) =
                Some
                  { Keeper_usage_resolution.input_tokens = 50
                  ; output_tokens = 5
-                 ; cache_creation_input_tokens = 0
-                 ; cache_read_input_tokens = 0
+                 ; cache_creation_input_tokens = Some 0
+                 ; cache_read_input_tokens = Some 0
                  ; cost_usd = None
                  }
            })
@@ -883,6 +969,8 @@ let () =
             test_a_failed_turns_spend_joins_the_totals
         ; test_case "attempt rows decode under distinct keys" `Quick
             test_attempt_rows_decode_under_distinct_keys
+        ; test_case "attempt rows keep an unreported cache count unreported" `Quick
+            test_attempt_rows_keep_an_unreported_cache_count_unreported
         ; test_case "an ended turn counts itself and its spend" `Quick
             test_an_ended_turn_counts_itself_and_its_spend
         ; test_case "a refused commit writes no rows" `Quick

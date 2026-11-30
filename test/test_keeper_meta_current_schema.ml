@@ -198,11 +198,13 @@ let test_v1_requires_reset_and_v2_usage_state_roundtrips () =
   expect_rejected
     "v1 schema"
     (current_json () |> replace_field "schema" (`String "masc.keeper_meta.v1"));
+  (* The cache write is unreported: the cursor and the resolution keep it
+     null through the meta. *)
   let sample : Keeper_usage_resolution.sample =
     { input_tokens = 160
     ; output_tokens = 20
-    ; cache_creation_input_tokens = 4
-    ; cache_read_input_tokens = 100
+    ; cache_creation_input_tokens = None
+    ; cache_read_input_tokens = Some 100
     ; cost_usd = Some 1.6
     }
   in
@@ -255,7 +257,7 @@ let test_client_turn_totals_do_not_use_the_conversation_cursor () =
   let module Usage = Keeper_usage_resolution in
   let sample : Usage.sample =
     { input_tokens = 160; output_tokens = 20
-    ; cache_creation_input_tokens = 4; cache_read_input_tokens = 100
+    ; cache_creation_input_tokens = Some 4; cache_read_input_tokens = Some 100
     ; cost_usd = None
     }
   in

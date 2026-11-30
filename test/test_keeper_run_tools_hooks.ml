@@ -1299,6 +1299,75 @@ let test_the_completion_hook_rows_by_attempt () =
     (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core.Agent_core_attempt) ~usage:None)
 ;;
 
+(* An AGENT_CORE response's reading carries the cache counts its raw row
+   writes (#47538). The wire reported a cache read and no cache write: the
+   row writes the write as null, and the reading the spend resolves from
+   keeps it unreported instead of a count of zero. *)
+let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
+  with_temp_base_path @@ fun base_path ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Time_compat.set_clock (Eio.Stdenv.clock env);
+  let config = Masc.Workspace.default_config base_path in
+  let masc_root = Masc.Workspace.masc_dir config in
+  let readings = ref [] in
+  let hooks = Masc.Keeper_hooks_agent_core.make_hooks
+      ~config
+      ~meta_ref:(ref (make_meta "ledger-keeper"))
+      ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
+      ~trace_id:"ledger-trace" ~keeper_turn_id:7
+      ~current_attempt_usage:(fun () -> Some Masc.Keeper_hooks_agent_core.Agent_core_attempt)
+      ~on_agent_core_response_usage:(fun ~response_id:_ ~ordinal:_ ~model:_ usage ->
+        readings := usage :: !readings)
+      ~trajectory_acc:
+        (Trajectory.create_accumulator
+           ~masc_root ~keeper_name:"ledger-keeper" ~trace_id:"ledger-trace" ())
+      () in
+  let after_turn = match hooks.Agent_core.Hooks.after_turn with
+    | Some hook -> hook | None -> fail "after_turn hook missing" in
+  let response : Agent_core.Types.api_response =
+    { id = "resp-ledger"; model = "model"; unreadable_tool_uses = []
+    ; stop_reason = Agent_core.Types.EndTurn
+    ; content = [ Llm_provider.Types.Text "done" ]
+    ; usage =
+        Some
+          { input_tokens = 900; output_tokens = 7; cache_creation_input_tokens = 0
+          ; cache_read_input_tokens = 800; cost_usd = None }
+    ; telemetry =
+        Some
+          (Agent_core.Types.with_reported_cache_usage
+             ~cache_creation_input_tokens:None
+             ~cache_read_input_tokens:(Some 800)
+             None) } in
+  ignore (after_turn (Agent_core.Hooks.AfterTurn { turn = 0; response; tool_source_map = None }));
+  let cache_counts (sample : Masc.Keeper_usage_resolution.sample) =
+    sample.cache_creation_input_tokens, sample.cache_read_input_tokens
+  in
+  let counts = option (pair (option int) (option int)) in
+  (match !readings with
+   | [ usage ] ->
+     check counts "the spend's reading" (Some (None, Some 800)) (Option.map cache_counts usage)
+   | readings -> failf "expected one reading, got %d" (List.length readings));
+  match Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 10 with
+  | [ (`Assoc fields as row) ] ->
+    let field name =
+      Yojson.Safe.to_string (Option.value (List.assoc_opt name fields) ~default:`Null)
+    in
+    check (pair string string) "the raw row's cache write and read" ("null", "800")
+      (field "cache_creation_tokens", field "cache_read_tokens");
+    (match
+       Option.map Masc.Keeper_spend_observation.of_json
+         (List.assoc_opt Masc.Keeper_spend_observation.field fields)
+     with
+     | Some (Ok (Masc.Keeper_spend_observation.Agent_core_response { usage; _ })) ->
+       check counts "the row's observation" (Some (None, Some 800)) (Option.map cache_counts usage)
+     | Some (Ok (Masc.Keeper_spend_observation.Client_report _)) ->
+       fail "an AGENT_CORE row recorded a client report"
+     | Some (Error error) -> failf "spend observation: %s" error
+     | None -> failf "the row has no spend observation: %s" (Yojson.Safe.to_string row))
+  | rows -> failf "expected one row, got %d" (List.length rows)
+;;
+
 (* The one raw row [emit_client_usage_report] writes for [report]. *)
 let client_report_row (report : Masc.Keeper_client_usage_report.t) =
   with_temp_base_path @@ fun base_path ->
@@ -2354,6 +2423,8 @@ let () =
             test_a_restored_turn_seals_a_fresh_collector
         ; test_case "the completion hook rows by attempt" `Quick
             test_the_completion_hook_rows_by_attempt
+        ; test_case "an AGENT_CORE reading keeps an unreported cache write unreported" `Quick
+            test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported
         ; test_case "a client report row records the report" `Quick
             test_a_client_report_row_records_the_report
         ; test_case "a client report row keeps an unreported cache write unreported" `Quick

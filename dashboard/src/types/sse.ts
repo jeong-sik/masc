@@ -263,8 +263,10 @@ export interface SSEEvent {
   // render a user-gesture play button when present.
   audio?: SSEAudioClip
   // keeper_chat_operation_event: the same AG-UI payload used by the accepted
-  // stream, correlated to exactly one durable operation.
+  // stream, correlated to exactly one durable operation. `seq` with
+  // `frame_index` is the frame's position (lib/keeper-chat-frame-position.ts).
   seq?: number
+  frame_index?: number
   ag_ui_event?: unknown
 }
 

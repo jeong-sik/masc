@@ -497,7 +497,8 @@ let test_block_and_claim_carry_the_receipt () =
 (* [Arrived.inbound_mode_of_stimulus] alone decides whether a queued row
    steers the running turn, follows it up, or is coalesced. It reads the row's
    urgency and payload. Each of its four branches is checked here on payloads
-   that branch names. *)
+   that branch names. Which urgency a connector message or an answered
+   question should arrive with is open (#55742); no row here fixes it. *)
 let test_urgency_and_payload_decide_the_mode_of_a_row () =
   let check name expected urgency payload =
     let row = { Queue.post_id = "mode"; urgency; arrived_at = run_started_at; payload } in
@@ -532,7 +533,8 @@ let test_urgency_and_payload_decide_the_mode_of_a_row () =
   check "an immediate Board row that waits for routing follows up" Arrived.FollowUp
     Queue.Immediate (Queue.Board_routing_pending board);
   check "a message that is not immediate is coalesced" Arrived.Coalesce Queue.Normal message;
-  check "a connector message at low urgency is coalesced" Arrived.Coalesce Queue.Low connector;
+  check "a Board signal at low urgency is coalesced" Arrived.Coalesce Queue.Low
+    (Queue.Board_signal board);
   check "a Board row that waits for routing and is not immediate is coalesced"
     Arrived.Coalesce Queue.Normal (Queue.Board_routing_pending board)
 ;;

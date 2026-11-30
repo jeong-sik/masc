@@ -1431,6 +1431,7 @@ let test_muse_bridge_tool_keeps_its_server_under_any_kind () =
           check string (tool ^ " keeps its name") tool tool_name
         | Runtime_acp_client.Mcp_tool { server = Runtime_acp_client.Implicit_mcp_kind; _ }
         | Runtime_acp_client.Managed_mcp_schema_read _
+        | Runtime_acp_client.Host_session_tool _
         | Runtime_acp_client.Native_tool _ ->
           failf "%s with kind %s was not read as a call to the bridge" tool kind);
        check bool (tool ^ " with kind " ^ kind ^ " is allowed under mcp-only") true
@@ -1444,7 +1445,9 @@ let test_muse_bridge_tool_keeps_its_server_under_any_kind () =
   in
   (match title_only with
    | Runtime_acp_client.Native_tool _ -> ()
-   | Runtime_acp_client.Mcp_tool _ | Runtime_acp_client.Managed_mcp_schema_read _ ->
+   | Runtime_acp_client.Mcp_tool _
+   | Runtime_acp_client.Managed_mcp_schema_read _
+   | Runtime_acp_client.Host_session_tool _ ->
      fail "a title alone named a bridge tool under kind read");
   check bool "a title alone is denied under mcp-only" false (allowed mcp_only title_only);
   (* The operator's own MASC entry serves the same tools under another

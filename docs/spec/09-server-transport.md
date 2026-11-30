@@ -16,14 +16,13 @@ status: reference
 
 ## 1. Purpose
 
-MCP(Model Context Protocol)를 다중 트랜스포트(HTTP/1.1, HTTP/2(h2c 와 TLS ALPN), WebSocket, stdio)로 제공하는 서버 레이어. JSON-RPC 2.0 기반 MCP 요청을 받아 도구 디스패치로 라우팅하고, SSE(Server-Sent Events)로 이벤트를 스트리밍한다.
+MCP(Model Context Protocol)를 다중 트랜스포트(HTTP/1.1, HTTP/2(h2c 와 TLS ALPN), stdio)로 제공하는 서버 레이어. JSON-RPC 2.0 기반 MCP 요청을 받아 도구 디스패치로 라우팅하고, SSE(Server-Sent Events)로 이벤트를 스트리밍한다.
 
 핵심 설계 결정:
 
 - **httpun-eio** 기반 HTTP/1.1이 canonical transport. Eio direct-style async.
 - SSE는 per-session `Eio.Stream.t` mailbox 패턴. broadcast 시 global write-lock 없음.
 - HTTP/2는 `h2-eio` 기반이다. cleartext 리스너(8935)는 `MASC_USE_H2=auto|1|0`로 mode 를 고르고, 기본값 `auto`는 HTTP/1.1과 h2c를 같은 포트에서 자동 감지한다. TLS 리스너(8938, `transport.https_port`)는 ALPN 으로 h2 또는 http/1.1 을 고른다. 두 리스너와 두 프로토콜은 경로 표 하나(`Server_http_ingress` → `Router`)를 탄다.
-- WebSocket은 기본 활성화(`MASC_WS_ENABLED=0`으로 비활성화)되는 보조 지원 트랜스포트다.
 - stdio 모드는 Claude Code 등 로컬 MCP 클라이언트의 표준 연결 방식.
 
 ---
@@ -37,7 +36,6 @@ graph TB
         GC[Antigravity<br/>MCP HTTP]
         CX[Codex<br/>MCP HTTP]
         DB[Dashboard<br/>Browser SSE]
-        EXT[외부 에이전트<br/>WS]
     end
 
     subgraph EntryPoints["Entry Points"]
@@ -48,7 +46,6 @@ graph TB
     subgraph TransportLayer["Transport Layer"]
         INGRESS[server_http_ingress<br/>HTTP/1.1 + HTTP/2, 경로 표 하나]
         MCP_HTTP[server_mcp_transport_http<br/>POST /mcp + GET /mcp SSE]
-        WS_T[server_mcp_transport_ws<br/>GET /ws same-origin upgrade]
     end
 
     subgraph CoreServer["Core Server"]
@@ -66,13 +63,11 @@ graph TB
     GC -->|HTTP POST| HTTP
     CX -->|HTTP POST| HTTP
     DB -->|HTTP GET SSE| HTTP
-    EXT -->|WS| WS_T
 
     STDIO --> MCP_EIO
-    HTTP --> INGRESS & WS_T
+    HTTP --> INGRESS
     INGRESS --> MCP_HTTP & ROUTES
     MCP_HTTP --> MCP_EIO
-    WS_T -.->|Sse.subscribe_external| SSE_MOD
 
     MCP_EIO --> TD
     MCP_EIO --> SSE_MOD
@@ -89,10 +84,7 @@ graph TB
 | HTTP/1.1 | httpun-eio | `server_http_ingress` + `server_mcp_transport_http` | 8935 | 기본값 | Canonical |
 | HTTP/2 (h2c) | h2-eio | `server_h2_gateway`(연결 어댑터) + `server_http_ingress` | 8935 | `MASC_USE_H2=auto` (기본) 또는 `1` | Available |
 | HTTPS (TLS 1.3, ALPN h2 또는 http/1.1) | tls-eio + h2-eio / httpun-eio | `server_bootstrap_http.serve_tls` + `server_http_ingress` | 8938 | 기본 켜짐, `transport.https_port = 0` 으로 끔 | Available |
-| WebSocket | ws-direct (`ws-direct-eio` / `ws-direct-gluten`) | `server_mcp_transport_ws` | HTTP 리스너의 `/ws` same-origin 업그레이드 | 기본값, `MASC_WS_ENABLED=0`으로 비활성화 | **Experimental** |
 | stdio | Eio stdin/stdout | `main_stdio_eio` + `mcp_server_eio.run_stdio` | N/A | `masc-stdio` 실행 | Available |
-
-**Experimental** 상태의 의미: 해당 transport는 코드가 존재하고 로컬 테스트에서 동작하지만, 프로덕션 interop 검증이 미완료. API/프로토콜은 향후 breaking change가 발생할 수 있음. 기본값으로 활성화되어 있으나, 주의해서 사용.
 
 ---
 
@@ -211,7 +203,7 @@ SSE는 per-session `Eio.Stream.t` mailbox 패턴으로 구현된다:
 ```
 broadcast() --> [registry snapshot under read-lock]
             --> for each client: Eio.Stream.add client.event_stream event
-            --> notify_external_subscribers(event)  // WS 등
+            --> notify_external_subscribers(event)  // play 방 이벤트·metrics 스트림 등
 
 SSE fiber --> loop: Sse.pop session_id --> send_raw to HTTP body writer
 ```
@@ -277,12 +269,12 @@ SSE 재연결 폭주(connection storm)를 방지하는 rate limiter:
 
 ### 5.6 External Subscriber Hook
 
-SSE가 아닌 소비자(WebSocket 등)가 broadcast 이벤트를 수신할 수 있다:
+SSE 레지스트리 밖의 소비자(play 방 이벤트 스트림, model·tool metrics 스트림)가 broadcast 이벤트를 수신할 수 있다:
 
 ```ocaml
-Sse.subscribe_external ~id:"ws-123"
-  ~is_alive:(fun () -> not session.closed)
-  ~callback:(fun sse_event -> send_text session sse_event)
+Sse.subscribe_external ~id:"play-123"
+  ~is_alive:(fun () -> not (Server_sse_response.is_closed response))
+  ~callback:(fun event -> Server_sse_pump.Queue.push queue event)
   ()
 ```
 
@@ -418,7 +410,6 @@ credential 을 확인하므로 다른 요청처럼 센다
 | DELETE | `/mcp/operator` | `handle_delete_mcp ~profile:Operator_remote` | Operator 세션 종료 |
 | POST | `/mcp/play` | `handle_post_mcp ~profile:Seat` | Seat MCP. GET 은 없다(405) |
 | DELETE | `/mcp/play` | `handle_delete_mcp ~profile:Seat` | Seat 세션 종료 |
-| GET | `/ws` | `websocket_handler` | `Upgrade: websocket` 이면 업그레이드, 아니면 discovery JSON (`enabled`, `ws_url`) |
 | OPTIONS | `*` | `options_handler` | CORS preflight. `Server_http_ingress` 가 라우팅 전에 답한다 |
 
 ### 6.2 REST API 라우트 (server_routes_http 조립)
@@ -557,7 +548,7 @@ TLS 리스너(8938, `transport.https_port`, 0 이면 끔): TLS 1.3 handshake 의
 
 H2 연결 설정은 `Server_bootstrap_http.h2_config` 하나가 만들고 cleartext·TLS 가 같이 쓴다: server push 끔(RFC 9113 §8.4), `transport.h2_max_concurrent_streams`(100), `transport.h2_initial_window_size`(기본 134217728 = 2^27, h2 라이브러리 기본). 최대 프레임 크기는 라이브러리 기본 16384 로 고정이고 키는 두지 않는다(#49940).
 
-HTTP/1.1 과 다른 점: 한 연결에 SSE 스트림을 여럿 둘 수 있다(브라우저의 origin 당 6연결 상한 밖). `/ws` 는 426 이다(h2 에 RFC 8441 extended CONNECT 가 없다). `subscriptions/listen` 의 막힌 구독자는 HTTP/1.1 과 같은 규칙으로 내려간다(stall 또는 reset). 스트림·연결 하나의 예외는 그 H2 연결 안에서만 처리되고 리스너나 다른 세션을 멈추지 않는다.
+HTTP/1.1 과 다른 점: 한 연결에 SSE 스트림을 여럿 둘 수 있다(브라우저의 origin 당 6연결 상한 밖). WebSocket 업그레이드 경로(`/api/v1/ide/lsp`)는 426 이다(h2 에 RFC 8441 extended CONNECT 가 없다). `subscriptions/listen` 의 막힌 구독자는 HTTP/1.1 과 같은 규칙으로 내려간다(stall 또는 reset). 스트림·연결 하나의 예외는 그 H2 연결 안에서만 처리되고 리스너나 다른 세션을 멈추지 않는다.
 
 ### 8.3 Cloudflare Tunnel
 
@@ -569,24 +560,17 @@ cloudflared 는 origin 에 HTTP/2 를 TLS 로만 보낸다. `service: https://12
 
 ---
 
-## 9. WebSocket Transport
+## 9. WebSocket 업그레이드
 
 **소스**: `lib/server/server_mcp_transport_ws.ml`
 
-### 9.1 활성화
+MCP 요청은 WebSocket 으로 받지 않는다. 이 모듈은 RFC 6455 업그레이드 도구만 둔다.
 
-기본값은 활성이다. `MASC_WS_ENABLED=0` 또는 `false`일 때만 비활성화된다. `GET /ws`는 두 가지로 동작한다 — `Upgrade: websocket` 헤더가 있으면 `POST /mcp` 와 같은 검사 둘을 같은 순서로 지난 뒤 업그레이드하고(`server_routes_http_routes_frontend.ml`의 `websocket_upgrade_authorized`), 헤더가 없으면 standalone WS 소켓 discovery JSON을 반환한다. 먼저 다른 사이트의 `Origin` 을 거절한다. 자격이 있어도 거절하고, `Origin` 이 없는 네이티브 클라이언트는 통과한다. 그다음 `/mcp` 의 자격 판정을 받는다. 같은 출처 `Origin` 은 bearer 를 대신하지 않는다.
+- `ws_upgrade_accept`: 업그레이드 요청의 `Sec-WebSocket-Key`(16바이트)와 `Sec-WebSocket-Version: 13` 을 검사하고 accept 토큰을 만든다.
+- `respond_and_drive_upgrade`: 101 을 보낸 뒤 소켓을 ws-direct 런타임에 넘긴다.
+- 인바운드 상한: `MASC_WS_MAX_INBOUND_FRAME_BYTES`(기본 1 MiB), `MASC_WS_MAX_INBOUND_MESSAGE_BYTES`(기본 2 MiB). 넘으면 close code 1009 로 닫는다.
 
-### 9.2 동작 방식
-
-1. `GET /ws`로 `enabled`, `ws_url`, `session_count`를 discovery
-2. 실제 연결은 같은 HTTP 리스너의 `GET /ws`로 HTTP 101 upgrade. token 이 필요한 workspace 에서는 업그레이드 요청에 `Authorization: Bearer` 를 싣는다
-3. WebSocket 연결 성공 후 `Sse.subscribe_external`로 broadcast 이벤트 수신 등록
-4. 인바운드 메시지: 부팅 때 `set_inbound_message_handler`로 등록한 dispatcher 가 받는다. 등록 전에 온 메시지는 경고 로그만 남긴다
-5. Ping/Pong 자동 처리
-6. 연결 종료 시 `cleanup_session`이 SSE 구독 해제 + 세션 제거
-
-WebSocket 세션은 `ws-{timestamp_ms}-{counter}` 형식 ID를 사용한다.
+이 도구를 부르는 경로는 IDE LSP 프록시(`/api/v1/ide/lsp`, `server_ide_lsp_proxy.ml`) 하나다.
 
 ---
 
@@ -728,7 +712,6 @@ sequenceDiagram
 | 환경변수 | 기본값 | 설명 |
 |---------|--------|------|
 | `MASC_USE_H2` | `auto` | HTTP listener mode (`auto`, `1`=`h2_only`, `0`=`h1_only`) |
-| `MASC_WS_ENABLED` | 1 | WebSocket 활성화 (`0`으로 비활성화) |
 
 ### 13.3 인증 설정
 
@@ -770,7 +753,7 @@ sequenceDiagram
 
 ## 15. Invariants
 
-**INV-SERVER-001**: cleartext 리스너는 기본(`MASC_USE_H2=auto`)으로 HTTP/1.1과 h2c를 함께 받는다. `1`/`h2_only`는 HTTP/2만, `0`/`h1_only`는 HTTP/1.1만 받는다. WS는 default-on이며 `MASC_WS_ENABLED=0`일 때만 비활성화된다.
+**INV-SERVER-001**: cleartext 리스너는 기본(`MASC_USE_H2=auto`)으로 HTTP/1.1과 h2c를 함께 받는다. `1`/`h2_only`는 HTTP/2만, `0`/`h1_only`는 HTTP/1.1만 받는다.
 
 **INV-SERVER-002**: 모든 MCP POST 요청은 `initialize`/`ping` 제외 `Mcp-Session-Id` 헤더 필수. 없으면 `validate_session_requirement`가 거부한다.
 
@@ -788,7 +771,7 @@ sequenceDiagram
 
 **INV-SERVER-009**: Credential 검증 레코드는 토큰의 SHA256 해시를 저장한다. `login`과 file-backed credential 경로는 클라이언트가 읽을 raw token을 별도 private 파일에도 저장하므로, 그 파일과 bearer가 포함된 URL·출력은 비밀로 취급한다.
 
-**INV-SERVER-010**: WebSocket은 `Sse.subscribe_external`로 broadcast를 수신한다. SSE 레지스트리와 독립적인 세션 관리를 유지하면서 이벤트 통합은 external subscriber hook으로 달성한다.
+**INV-SERVER-010**: SSE 레지스트리 밖의 소비자(play 방 이벤트, model·tool metrics 스트림)는 `Sse.subscribe_external`로 broadcast를 수신한다. SSE 레지스트리와 독립적인 세션 관리를 유지하면서 이벤트 통합은 external subscriber hook으로 달성한다.
 
 **INV-SERVER-011**: SIGTERM/SIGINT 수신 시 `force_timeout_s`(기본 10초) 안에 graceful shutdown을 마친다. 넘기면 exit code 124로 끝낸다. Shutdown notification이 모든 SSE 클라이언트에 broadcast된 후 종료한다.
 
@@ -827,7 +810,7 @@ sequenceDiagram
 | `server_mcp_transport_http_protocol.ml` | 프로토콜 버전/세션 유효성 |
 | `server_h2_gateway.ml` | HTTP/2 연결 어댑터 |
 | `server_http_ingress.ml` | HTTP/1.1·HTTP/2 공용 입구 |
-| `server_mcp_transport_ws.ml` | WebSocket 트랜스포트 |
+| `server_mcp_transport_ws.ml` | WebSocket 업그레이드 도구 (§9) |
 | `server_auth.ml` | HTTP 레벨 인증/권한 |
 | `server_routes_http.ml` | 라우트 조립 진입점 |
 | `server_routes_http_routes_dashboard.ml` | 대시보드 라우트 |

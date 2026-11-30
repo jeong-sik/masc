@@ -160,7 +160,7 @@ type request_principal = private
 | `Unadmitted` | 통과 | auth 가 꺼져 있으면 통과, 켜져 있으면 `Missing_token` | auth 설정 한 번 |
 
 - internal Keeper token 은 저장소에 credential 이 없다. 그래서 지금 dispatch 는 `Requires_auth` 메서드에서 `Invalid_token` 으로 답한다. 처음 초안은 `Bearer _` 를 모두 통과시켰다. 그대로 하면 이 거절이 사라지므로 조회를 남겼다. 저장소 안에는 `x-masc-keeper-name` 을 보내는 클라이언트가 없다. 이 경로를 어떻게 할지는 §7 의 열린 질문이다.
-- `Unadmitted` 는 WebSocket 메시지다. 메시지는 bearer 를 싣지 않고, 업그레이드 때 입구가 판정한 주체도 소켓에 남지 않는다. dispatch 를 직접 부르는 시험도 이것을 쓴다.
+- `Unadmitted` 는 입구를 지나지 않은 요청이다. dispatch 를 직접 부르는 시험이 이것을 쓴다.
 - `Anonymous` 를 입구 밖에서 만들 수 있게 열지 않는다. `Server_auth.authorize_principal` 이 `Anonymous` 를 통과시키기 때문이다.
 
 **D4. 신원 단계.**
@@ -192,7 +192,7 @@ type bearer = private
 | `Admitted Bearer`, internal Keeper token | `Unread`. D3 처럼 지금과 같이 읽는다 |
 | `Admitted Anonymous` | `Unread`, token 없음 |
 | `Admitted Auth_off` | `Unread`. 입구가 읽지 않았다 |
-| `Unadmitted`(WebSocket, dispatch 를 직접 부르는 시험) | `Unread` |
+| `Unadmitted`(dispatch 를 직접 부르는 시험) | `Unread` |
 
 - `private` 라서 `Admitted` 는 입구의 주체로만 만든다. 입구 없이 부르는 쪽은 `unread` 로 만든다.
 - 호출자 신원 단계는 credential 주인을 `Admitted` 에서 읽는다. `Unread` 면 token 을 한 번 조회한다. 지금은 주인 확인(264행)과 임시 이름 대체(157행)가 같은 token 을 두 번 조회한다. 한 번 읽은 답을 셋이 같이 쓰니, 두 답이 어긋날 수 없다.

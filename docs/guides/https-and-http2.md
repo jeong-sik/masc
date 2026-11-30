@@ -117,10 +117,8 @@ or `0` on the second.
 
 ## What stays as it was
 
-On the TLS port a WebSocket upgrade works over an HTTP/1.1 connection. An ordinary
-HTTP/2 `GET /ws` returns discovery JSON, so an HTTPS dashboard can discover its
-`wss://` endpoint before opening the HTTP/1.1 WebSocket connection. An actual
-upgrade without an upgrade-capable transport still answers 426; h2 has no
+On the TLS port a WebSocket upgrade (the IDE LSP route) works over an
+HTTP/1.1 connection. The same upgrade over h2 answers 426; h2 has no
 RFC 8441 extended CONNECT.
 
 The dashboard decodes `transport-health` strictly: a bundle built before

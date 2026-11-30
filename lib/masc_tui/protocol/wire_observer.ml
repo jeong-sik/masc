@@ -197,6 +197,7 @@ type event =
   | Pending_confirms_changed
   | Goal_projection_changed
   | Runtime_config_changed
+  | Internal_agent_runs_changed of Sse_event.Internal_agent_runs.registry
   | Transport_health_snapshot
   | Ignored_legacy of string
   | Other of string
@@ -339,12 +340,21 @@ let decode_agent_core json =
            execution_id;
          })
 
+let decode_internal_agent_runs json =
+  let* registry =
+    decode_enum ~field:"registry" Sse_event.Internal_agent_runs.registry_of_wire
+      json
+  in
+  Ok (Internal_agent_runs_changed registry)
+
 let decode_typed_event type_name json =
   if is_lane_addon_event_type type_name then
     Ok (Dataset_changed Dataset_lane_addons)
   else if is_legacy_stripped_type type_name then Ok (Ignored_legacy type_name)
   else if String.starts_with ~prefix:"agent_core:" type_name then
     decode_agent_core json
+  else if String.equal type_name Sse_event.Internal_agent_runs.event_type then
+    decode_internal_agent_runs json
   else
     match type_name with
     | "dashboard_observation_changed" ->

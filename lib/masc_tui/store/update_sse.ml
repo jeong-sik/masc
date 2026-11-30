@@ -773,6 +773,44 @@ let keeper_turns_changed ?keeper ?(preview_only = false) (m : Model.t) =
   let cmds = if wants_turns then [ get_cmd m.epoch Cmd.Get_keeper_turns ] else [] in
   ({ m with fleet = { m.fleet with turns } }, cmds)
 
+(* A run registry changed. Which slot each registry feeds follows the server's
+   endpoints: the run list, the lane table and a run's detail are built from
+   all three registries; each verifier run list from its own; and the
+   Verification queue's rows read their review from the verification
+   registry. *)
+let apply_internal_agent_runs_changed (m : Model.t)
+    (registry : Sse_event.Internal_agent_runs.registry) =
+  let m, queue_cmds =
+    match registry with
+    | Sse_event.Internal_agent_runs.Verification ->
+        apply_dataset_invalidation m Wire_observer.Dataset_verification_requests
+    | Sse_event.Internal_agent_runs.Goal_verification
+    | Sse_event.Internal_agent_runs.Exact_lane ->
+        (m, [])
+  in
+  let rt = m.runtime in
+  let rt =
+    {
+      rt with
+      exact_lane_runs = Observed.mark_stale rt.exact_lane_runs;
+      standalone_lanes = Observed.mark_stale rt.standalone_lanes;
+      exact_run_detail = Observed.mark_stale rt.exact_run_detail;
+    }
+  in
+  let rt =
+    match registry with
+    | Sse_event.Internal_agent_runs.Verification ->
+        { rt with verification_runs = Observed.mark_stale rt.verification_runs }
+    | Sse_event.Internal_agent_runs.Goal_verification ->
+        {
+          rt with
+          goal_verification_runs = Observed.mark_stale rt.goal_verification_runs;
+        }
+    | Sse_event.Internal_agent_runs.Exact_lane -> rt
+  in
+  let next = { m with runtime = rt } in
+  (next, queue_cmds @ View_fetches.internal_agent_run_fetches next)
+
 let apply_observer_event (m : Model.t) = function
   | Wire_observer.Observation_changed payload ->
       apply_observation_changed m payload
@@ -1178,6 +1216,8 @@ let apply_observer_event (m : Model.t) = function
       , [ get_cmd m.epoch Cmd.Get_planning ] )
   | Wire_observer.Runtime_config_changed ->
       apply_dataset_invalidation m Wire_observer.Dataset_runtime_config
+  | Wire_observer.Internal_agent_runs_changed registry ->
+      apply_internal_agent_runs_changed m registry
   | Wire_observer.Transport_health_snapshot ->
       (m, [ get_cmd m.epoch Cmd.Get_dashboard_shell ])
   | Wire_observer.Ignored_legacy _ | Wire_observer.Other _ -> (m, [])

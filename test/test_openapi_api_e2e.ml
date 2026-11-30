@@ -289,7 +289,6 @@ let test_invalid_authority_is_rejected_before_authority_routes () =
     ; "/api/v1/openapi.json"
     ; "/.well-known/agent.json"
     ; "/.well-known/agent-card.json"
-    ; "/ws"
     ; "/health"
     ; "/api/v1/dashboard/dev-token"
     ]

@@ -16,7 +16,6 @@ let starts run : Aux.starts =
   ; imessage_gateway = (fun () -> run Aux.Imessage_gateway)
   ; telegram_gateway = (fun () -> run Aux.Telegram_gateway)
   ; startup_banner = (fun () -> run Aux.Startup_banner)
-  ; websocket_handler = (fun () -> run Aux.Websocket_handler)
   ; transport_providers = (fun () -> run Aux.Transport_providers)
   ; execution_refresh = (fun () -> run Aux.Execution_refresh)
   ; transport_health_refresh = (fun () -> run Aux.Transport_health_refresh)
@@ -122,7 +121,7 @@ let test_inflight_and_multiple_failure_evidence () =
       | Shell_prewarm -> raise last
       | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
       | Slack_gateway | Slack_poll | Imessage_gateway | Telegram_gateway | Startup_banner
-      | Websocket_handler | Transport_providers
+      | Transport_providers
       | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
       | Mission_refresh | Operator_snapshot_refresh | Operator_digest_refresh -> probe ()))) in
   Eio.Promise.await entered;
@@ -170,7 +169,7 @@ let test_actual_cancellation_preserves_provenance_and_stops_new_starts () =
                      Printexc.raise_with_backtrace exn backtrace)
             | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
             | Slack_gateway | Slack_poll | Imessage_gateway | Telegram_gateway | Startup_banner
-            | Websocket_handler | Transport_providers
+            | Transport_providers
             | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
             | Mission_refresh | Operator_snapshot_refresh | Operator_digest_refresh
             | Shell_prewarm -> Alcotest.fail "cancelled sequence started later work"))));
@@ -257,7 +256,7 @@ let test_public_health_projection_and_rollup () =
     | Aux.Discord_gateway -> failwith private_detail
     | Ready_notification | Scheduler_probe | Full_health_refresh | Heap_roots
     | Owner_lanes | Slack_gateway | Slack_poll | Imessage_gateway | Telegram_gateway | Startup_banner
-    | Websocket_handler | Transport_providers
+    | Transport_providers
     | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
     | Mission_refresh | Operator_snapshot_refresh | Operator_digest_refresh
     | Shell_prewarm -> ())) in

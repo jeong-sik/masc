@@ -1935,7 +1935,6 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
     | Env_config.Transport.H1_only -> `H1_only
     | Env_config.Transport.Auto -> `Auto
   in
-  Transport_metrics.set_ws_same_origin_runtime_ready false;
   clear_server_state ();
   Server_startup_state.reset ();
   let listener_bound, publish_listener_bound = Eio.Promise.create () in
@@ -1981,122 +1980,13 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
       publish_server_state state;
       (* Global readiness is the transport-neutral owner capability, not a
          quorum over optional transports. Mark it before starting fallible
-         Discord/WS/dashboard auxiliaries so one transport cannot
+         Discord/dashboard auxiliaries so one transport cannot
          turn an already-published HTTP owner into a process-wide fatal
          pre-readiness failure. Each auxiliary owns its typed health state. *)
       (match mark_owner_state_ready () with
        | Ok () -> ()
        | Error error -> raise (Owner_initialization_failed error));
       boot_stage "owner_publication.end";
-      let dispatch_ws_inbound_message ws_session_id body_str =
-          let jsonrpc_id_opt body =
-            match Yojson.Safe.from_string body with
-            | `Assoc fields -> (
-                match List.assoc_opt "id" fields with
-                | Some ((`Int _ | `String _ | `Null) as id) -> Some id
-                | Some _ -> Some `Null
-                | None -> None)
-            | _ -> None
-            | exception _ -> None (* cancel-guard-ok: the scrutinee is a decoded JSON value and the arms only pattern-match on it, so no fiber work runs under this handler *)
-          in
-          let send_overloaded_response rejection =
-            Log.Server.debug
-              "WS inbound dispatch rejected: session=%s reason=%s in_flight=%d limit=%d"
-              ws_session_id
-              rejection.Server_mcp_transport_ws.reason
-              rejection.in_flight
-              rejection.limit;
-            match jsonrpc_id_opt body_str with
-            | None -> ()
-            | Some id ->
-                let response_json =
-                  `Assoc
-                    [
-                      ("jsonrpc", `String "2.0");
-                      ("id", id);
-                      ( "error",
-                        `Assoc
-                          [
-                            ("code", `Int (-32000));
-                            ( "message",
-                              `String
-                                "WebSocket inbound dispatch limit exceeded" );
-                            ( "data",
-                              `Assoc
-                                [
-                                  ("reason", `String rejection.reason);
-                                  ("limit", `Int rejection.limit);
-                                  ("in_flight", `Int rejection.in_flight);
-                                ] );
-                          ] );
-                    ]
-                in
-                let response_str = Yojson.Safe.to_string response_json in
-                ignore
-                  (Server_mcp_transport_ws.send_to_session_result
-                     ws_session_id response_str)
-          in
-          match Server_mcp_transport_ws.try_begin_inbound_dispatch ws_session_id with
-          | Server_mcp_transport_ws.Inbound_dispatch_session_gone ->
-              Log.Server.debug
-                "WS inbound dispatch dropped: session=%s gone before dispatch"
-                ws_session_id
-          | Server_mcp_transport_ws.Inbound_dispatch_rejected rejection ->
-              send_overloaded_response rejection
-          | Server_mcp_transport_ws.Inbound_dispatch_admitted session ->
-              (* A message arrives on its connection's fiber, which runs on
-                 the HTTP serving domain when that is on. The request is
-                 handled on the domain of [sw] either way: the owner's queue
-                 gives each task a fiber of its own under the root switch. *)
-              let on_owner handle =
-                match Eio_context.owner_post () with
-                | None -> Eio.Fiber.fork ~sw handle
-                | Some post -> post handle
-              in
-              on_owner (fun () ->
-                Eio_guard.protect
-                  ~finally:(fun () ->
-                    Server_mcp_transport_ws.finish_inbound_dispatch session)
-                  (fun () ->
-                    try
-                      match Server_mcp_transport_ws.session_mcp_auth ws_session_id with
-                      | None -> ()
-                      | Some (auth_token, internal_keeper_runtime) ->
-                      let response_json =
-                        Mcp_eio.handle_request ~clock ~sw
-                          ~mcp_session_id:ws_session_id
-                          ~sender:Mcp_eio.Unadmitted
-                          ?auth_token
-                          ~internal_keeper_runtime
-                          state body_str
-                      in
-                      let response_str = Yojson.Safe.to_string response_json in
-                      if response_str <> "null" then begin
-                        (* #10648: split the single conflated WARN into two paths so
-                           operators can distinguish "client disconnected" (expected,
-                           noise) from "transport write failed" (real bug warranting
-                           attention). *)
-                        match
-                          Server_mcp_transport_ws.send_to_session_result
-                            ws_session_id response_str
-                        with
-                        | Sent -> ()
-                        | Session_gone ->
-                            Log.Server.debug
-                              "WS send dropped: session=%s gone (client disconnected, \
-                               expected)"
-                              ws_session_id
-                        | Send_failed ->
-                            Log.Server.warn
-                              "WS send_to_session WRITE FAILED for session=%s \
-                               (transport-side error; session cleaned up)"
-                              ws_session_id
-                      end
-                    with
-                    | Eio.Cancel.Cancelled _ as e -> raise e
-                    | exn ->
-                      Log.Server.warn "WS dispatch error %s: %s" ws_session_id (Printexc.to_string exn)))
-      in
       (* Each synchronous start owns its attempt outcome. Returning can mean
          a worker was forked or disabled configuration was skipped; actual
          transport/gateway readiness remains with its existing owner. *)
@@ -2187,21 +2077,12 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
               ~masc_dir:(Workspace.masc_dir workspace_config)
               ~path_diagnostics:activated_owner.path_diagnostics;
             boot_stage "listening_banner.end")
-        ; websocket_handler = (fun () ->
-            Server_mcp_transport_ws.set_inbound_message_handler dispatch_ws_inbound_message;
-            Transport_metrics.set_ws_same_origin_runtime_ready true)
         ; transport_providers = (fun () ->
             Transport_bridge.register_provider (module struct
               let name = "sse"
               let protocol = Transport.Sse
               let is_enabled () = true  (* SSE is always enabled *)
               let session_count () = Sse.client_count ()
-            end);
-            Transport_bridge.register_provider (module struct
-              let name = "ws"
-              let protocol = Transport.Ws
-              let is_enabled () = Transport_metrics.ws_enabled ()
-              let session_count () = Server_mcp_transport_ws.session_count ()
             end);
             Transport_bridge.seal ())
         ; execution_refresh = (fun () ->

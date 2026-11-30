@@ -122,10 +122,7 @@ let print_startup_banner
      Printf.printf
        "   HTTPS :%d → TLS 1.3, ALPN h2 + http/1.1 (%s certificate)\n%!"
        https_port
-       (Https_listener_metrics.certificate_source_to_string certificate_source));
-  if Transport_metrics.ws_enabled ()
-  then
-    Printf.printf "   GET  /ws → same-origin WebSocket upgrade or discovery\n%!"
+       (Https_listener_metrics.certificate_source_to_string certificate_source))
 ;;
 
 (** Run a list of cleanups on [sw] release, executing all of them

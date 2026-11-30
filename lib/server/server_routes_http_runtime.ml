@@ -790,6 +790,7 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
     ("uptime", `String (health_uptime_string uptime_secs));
     ("sse_clients", `Int (Sse.client_count ()));
     ("startup", Server_startup_state.to_yojson ());
+    ("schedule_runner", schedule_runner_status_json ());
     ("runtime_startup_degradation", runtime_startup_degradation_json);
     ("dashboard_surface", Web_dashboard.surface_status_json ());
     ("subsystems", Subsystem_health.to_yojson ());

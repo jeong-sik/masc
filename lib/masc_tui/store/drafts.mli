@@ -70,6 +70,7 @@ type btw_status =
       keeper : string;
       prompt : string;
       started_at : Clock.Mono.t;
+      last_position : Chat_frame_position.t option;
     }
   | Btw_streaming of {
       request_id : string;
@@ -77,6 +78,7 @@ type btw_status =
       prompt : string;
       buffer : string;
       ownership : Cut_reply.ownership;
+      last_position : Chat_frame_position.t option;
     }
   | Btw_answered of { keeper : string; prompt : string; reply : string }
   | Btw_failed of { keeper : string; prompt : string; reason : string }

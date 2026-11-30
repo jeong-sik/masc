@@ -1058,29 +1058,29 @@ let retire_btw_attempt ~request_id t =
 
 (* The watermark of the last frame the [/btw] path applied. Resume re-sends
    from the seq it names, so a delta already applied would be appended twice. *)
+let btw_last_position ~request_id t =
+  match t.btw with
+  | Btw_sending { request_id = id; last_position; _ }
+  | Btw_streaming { request_id = id; last_position; _ } ->
+      if String.equal id request_id then last_position else None
+  | Btw_idle | Btw_answered _ | Btw_failed _ -> None
+
 let btw_already_applied ~request_id ~position t =
-  match position, t.btw with
-  | Some s, Btw_sending x when String.equal x.request_id request_id -> (
-      match x.last_position with
-      | Some last -> Chat_frame_position.compare s last <= 0
-      | None -> false)
-  | Some s, Btw_streaming x when String.equal x.request_id request_id -> (
-      match x.last_position with
-      | Some last -> Chat_frame_position.compare s last <= 0
-      | None -> false)
-  | _, _ -> false
+  match position, btw_last_position ~request_id t with
+  | Some position, Some last -> Chat_frame_position.compare position last <= 0
+  | Some _, None | None, (Some _ | None) -> false
 
 let record_btw_position ~request_id ~position t =
-  match position, t.btw with
-  | Some s, Btw_sending x when String.equal x.request_id request_id ->
-    (match x.last_position with
-     | Some last when Chat_frame_position.compare s last <= 0 -> t
-     | _ -> { t with btw = Btw_sending { x with last_position = Some s } })
-  | Some s, Btw_streaming x when String.equal x.request_id request_id ->
-    (match x.last_position with
-     | Some last when Chat_frame_position.compare s last <= 0 -> t
-     | _ -> { t with btw = Btw_streaming { x with last_position = Some s } })
-  | _, _ -> t
+  match position with
+  | None -> t
+  | Some _ when btw_already_applied ~request_id ~position t -> t
+  | Some position -> (
+      match t.btw with
+      | Btw_sending x when String.equal x.request_id request_id ->
+          { t with btw = Btw_sending { x with last_position = Some position } }
+      | Btw_streaming x when String.equal x.request_id request_id ->
+          { t with btw = Btw_streaming { x with last_position = Some position } }
+      | Btw_sending _ | Btw_streaming _ | Btw_idle | Btw_answered _ | Btw_failed _ -> t)
 
 let append_btw_delta ?(owner = Wire_chat_journal.Unobserved_scope None)
     ~request_id ~delta t =

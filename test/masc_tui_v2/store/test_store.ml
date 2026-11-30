@@ -12520,13 +12520,13 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
            (Wire_fleet.Chunk_turn_done
               { operation_id = Some btw_id; turn_ref = None; reply = None }))
   in
-  match m_btw.drafts.btw with
-  | Drafts.Btw_answered { reply; _ } ->
-      Alcotest.(check string) "/btw retires attempt 1 and keeps attempt 2"
-        "btw clean" reply
-  | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
-  | Drafts.Btw_failed _ ->
-      Alcotest.fail "expected Btw_answered";
+  (match m_btw.drafts.btw with
+   | Drafts.Btw_answered { reply; _ } ->
+       Alcotest.(check string) "/btw retires attempt 1 and keeps attempt 2"
+         "btw clean" reply
+   | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
+   | Drafts.Btw_failed _ ->
+       Alcotest.fail "expected Btw_answered");
   (* Resume re-sends from the seq it names, so the same position must not
      append twice to the [/btw] buffer. *)
   let drafts1, btw_id2 =

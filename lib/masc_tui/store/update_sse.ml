@@ -1476,7 +1476,7 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
           m.drafts
     in
     let drafts = Drafts.record_btw_position ~request_id ~position drafts in
-    ({ m with drafts }, []))
+    ({ m with drafts }, [])))
   else
     let allow_takeover = allow_stream_takeover ~keeper ~request_id m in
     let fleet =

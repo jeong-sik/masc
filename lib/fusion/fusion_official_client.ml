@@ -947,10 +947,25 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
                         ~session_id:session.session_id
                         ~blocks
                         ~permission_policy:
-                          (match host_tools with
-                           | No_host_tool -> Runtime_acp_client.Deny_all
-                           | Host_image_generation ->
-                             Runtime_acp_client.Allow_host_image_generation)
+                          (* Grok Build names every tool in [_meta]; a host
+                             without that structured name could have a
+                             model-shaped title read as the image tool's
+                             name, so only Grok Build gets the grant. *)
+                          (match host_tools, execution.driver with
+                           | ( No_host_tool
+                             , ( Runtime_acp_client.Antigravity
+                               | Runtime_acp_client.Kimi_code
+                               | Runtime_acp_client.Mistral_vibe
+                               | Runtime_acp_client.Muse_code
+                               | Runtime_acp_client.Grok_build ) ) -> Runtime_acp_client.Deny_all
+                           | Host_image_generation, Runtime_acp_client.Grok_build ->
+                             Runtime_acp_client.Allow_host_image_generation
+                           | ( Host_image_generation
+                             , ( Runtime_acp_client.Antigravity
+                               | Runtime_acp_client.Kimi_code
+                               | Runtime_acp_client.Mistral_vibe
+                               | Runtime_acp_client.Muse_code ) ) ->
+                             Runtime_acp_client.Deny_all)
                         ()
                     with
                     | Error err -> acp_failed err

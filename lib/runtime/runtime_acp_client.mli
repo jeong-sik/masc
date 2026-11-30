@@ -606,7 +606,8 @@ type permission_policy =
         session tool and every call whose frames conflict is refused. Only
         calls the host asks about are judged; Grok Build asks about all of
         them but its web search ({!Runtime_grok_home}). An image generation
-        run uses it on a host that asks before it draws (Grok Build). *)
+        run uses it only on Grok Build, which asks before it draws and names
+        every tool in [_meta]. *)
   | Deny_all
 
 val permission_policy_of_posture

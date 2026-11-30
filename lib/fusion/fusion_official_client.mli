@@ -193,10 +193,11 @@ type host_tool_grant =
   | No_host_tool
     (** Every call the host asks about is refused. *)
   | Host_image_generation
-    (** Only the host's own image tool
-        ({!Runtime_acp_client.Allow_host_image_generation}). A host that saves
-        the picture and answers with its path (Grok Build) has the file read
-        into [media_outputs]. *)
+    (** On Grok Build, only the host's own image tool
+        ({!Runtime_acp_client.Allow_host_image_generation}); Grok saves the
+        picture and answers with its path, and the file is read into
+        [media_outputs]. Another ACP host names tools without Grok's
+        structured name, so it gets {!No_host_tool}. *)
 type failure =
   | Missing_reply
       (** The provider turn completed without an assistant message required by this consumer. *)

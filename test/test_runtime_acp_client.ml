@@ -5779,7 +5779,8 @@ let test_grok_build_image_gen_file_becomes_media () =
   let perm_log_file = Filename.concat tmp "perm_outcomes.json" in
   let script_body =
     Printf.sprintf
-      {|import json, os, sys, urllib.parse
+      {|#!/usr/bin/env python3
+import json, os, sys, urllib.parse
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(24)
 
@@ -5879,6 +5880,7 @@ for line in sys.stdin:
       perm_log_file
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
+  Unix.chmod mock_script 0o755;
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     let host_grok_home =
       Eio_main.run (fun env ->
@@ -5888,8 +5890,8 @@ for line in sys.stdin:
         in
         let cfg =
           { (Runtime_acp_client.default_config ~driver:Grok_build ~cwd:tmp) with
-            cli_path = "python3"
-          ; args = [ mock_script; "agent"; "stdio" ]
+            cli_path = mock_script
+          ; args = [ "agent"; "stdio" ]
           }
         in
         Eio.Switch.run (fun sw ->

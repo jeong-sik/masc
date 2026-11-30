@@ -232,8 +232,7 @@ Every Effect command runs in the Effect box. The box opens the Keeper's own
 root and `/tmp` read-write; `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`,
 `/opt`, `/proc` and `/sys` read-only; `/dev/null` read-write and `/dev/zero`,
 `/dev/urandom`, `/dev/random` read-only; then `read_roots` read-only and
-`write_roots` read-write. Network is not restricted. Another Keeper's root on
-the same endpoint is refused by the kernel, however the path to it is spelled.
+`write_roots` read-write. Network is not restricted. Another Keeper's root on the same endpoint is refused by the kernel, however the path to it is spelled, provided remote_root is outside /tmp: the box opens /tmp read-write to every payload, and the config check does not refuse a remote_root under /tmp. Keep remote_root outside /tmp.
 `HOME` is the Keeper's root whatever the env file declares, so a Keeper no
 longer reads the account's `~/.gitconfig`, `~/.npmrc`, `~/.netrc` or
 `~/.ssh` as its own. `TMPDIR` is a `.tmp` directory under the root; when the

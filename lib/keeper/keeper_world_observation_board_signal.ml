@@ -531,9 +531,9 @@ let wake_policy ~sender_kind (reason : wake_reason) =
   Keeper_stimulus_wake_policy.stimulus_wake_policy_of ~input_kind ~sender_kind
 ;;
 
-(* The urgency is part of a queue row's identity. The live hook and the cursor
-   read both build the row here from the same two facts, so the row one of
-   them queued is the row the other finds already present. *)
+(* Both producers assign urgency with the same wake policy. A sender can
+   leave between observations, so admission matches the Board event and
+   keeps the existing row's urgency. *)
 let board_signal_stimulus
       ~sender_kind
       ~arrived_at
@@ -576,13 +576,10 @@ let board_discoverable_routing_pending_stimulus ~arrived_at
     { Board_dispatch.signal; audience = Board.Discoverable }
 ;;
 
-(* The row of an event whose route could not be read. It has the queue
-   identity of the [Board_signal] row the event becomes once the route reads,
-   so it carries that row's urgency: the cursor read then finds this row
-   already present. The route is unread, but the audience recorded at write
-   time and the event kind fix the reason a delivery would have. A comment to
-   thread participants is one of two reasons, and {!wake_policy} answers both
-   from one row of the wake table. *)
+(* The row of an event whose route could not be read. The audience recorded
+   at write time and the event kind give its expected urgency before routing
+   is retried. Both possible reasons for a comment to thread participants
+   share one wake policy. *)
 let board_routing_pending_stimulus ~sender_kind ~arrived_at
       (addressed : Board_dispatch.addressed_board_signal)
   =

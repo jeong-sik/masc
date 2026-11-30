@@ -408,10 +408,7 @@ let test_live_comment_and_catchup_share_identity_after_title_edit () =
   | _ -> fail "expected the original queued comment"
 ;;
 
-(* A queue row's urgency is part of its identity. The live hook and the cursor
-   read meet the same Board event, so they must give it the same urgency: the
-   wake table's answer for who wrote it. Otherwise the queue holds the event
-   twice. *)
+(* Inspect the admitted urgency after both producers observe an event. *)
 let queued_urgencies config keeper_name =
   match
     Keeper_registry_event_queue.snapshot_result
@@ -469,6 +466,27 @@ let test_a_keeper_written_mention_is_queued_once () =
     (queued_urgencies config reader.name);
   check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config reader);
   check (list string) "the cursor read finds that row already present" [ "normal" ]
+    (queued_urgencies config reader.name)
+;;
+
+let test_a_mention_stays_queued_once_after_its_writer_is_removed () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let reader = keeper_meta config "mentionreader" in
+  let writer = keeper_meta config "mentionwriter" in
+  register config reader;
+  register config writer;
+  let post_id = thread_with_cursor_at_head config ~author:"editor" ~meta:reader in
+  Board_dispatch.set_board_signal_hook (KKS.wakeup_relevant_keeper_for_board_signal ~config);
+  add_comment_by ~post_id ~author:writer.name "@mentionreader please look";
+  check (list string) "live admission uses the Keeper's urgency" [ "normal" ]
+    (queued_urgencies config reader.name);
+  Keeper_registry.For_testing.unregister ~base_path:config.base_path writer.name;
+  (match Keeper_meta_store.remove_snapshot config ~name:writer.name with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  check int "catchup reads the same comment" 1 (posts_met_by_cursor_read config reader);
+  check (list string) "catchup keeps the admitted row and its urgency" [ "normal" ]
     (queued_urgencies config reader.name)
 ;;
 
@@ -1173,6 +1191,8 @@ let () =
             test_live_comment_and_catchup_share_identity_after_title_edit
         ; test_case "a Keeper-written mention is queued once by live and catchup" `Quick
             test_a_keeper_written_mention_is_queued_once
+        ; test_case "a mention stays queued once after its writer is removed" `Quick
+            test_a_mention_stays_queued_once_after_its_writer_is_removed
         ; test_case "a reply on a Keeper's own post is queued once by live and catchup" `Quick
             test_a_reply_on_a_keepers_own_post_is_queued_once
         ; test_case "catchup alone reads who wrote" `Quick

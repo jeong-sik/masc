@@ -437,6 +437,11 @@ val stimulus_identity_equal : stimulus -> stimulus -> bool
     recovered-channel replay must not conflict. Result, run, and Board
     evidence must still match exactly. *)
 
+val admission_identity_equal : stimulus -> stimulus -> bool
+(** Match a direct or routing-pending Board delivery by its event identity
+    regardless of the urgency assigned by this producer. An existing row owns
+    its urgency. Other payloads use {!stimulus_identity_equal}. *)
+
 type stimulus_identity
 (** Canonical immutable identity projection for {!stimulus}, suitable as an
     ordered key in {!Stimulus_identity_set} and {!Stimulus_identity_map}. *)

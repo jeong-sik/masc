@@ -1012,6 +1012,21 @@ module Stimulus_identity_map = Map.Make (Stimulus_identity_order)
 let stimulus_identity_equal a b =
   Stimulus_identity_order.compare (stimulus_identity a) (stimulus_identity b) = 0
 
+let admission_identity (stimulus : stimulus) =
+  let identity = stimulus_identity stimulus in
+  match stimulus.payload with
+  | Board_signal _ | Board_routing_pending _ -> { identity with id_urgency = Normal }
+  | Board_attention _ | Bootstrap | Tool_result_ready _ | Fusion_completed _
+  | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
+  | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
+  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _
+  | Task_outcome _ -> identity
+;;
+
+let admission_identity_equal left right =
+  compare_stimulus_identity (admission_identity left) (admission_identity right) = 0
+;;
+
 let to_list (queue : t) : stimulus list =
   match queue.back_rev with
   | [] -> queue.front

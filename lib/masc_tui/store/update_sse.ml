@@ -1432,8 +1432,10 @@ let allow_stream_takeover ~keeper ~request_id (m : Model.t) =
 
 let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
     (m : Model.t) =
-  if is_btw then
-    let drafts =
+  if is_btw then (
+    if Drafts.btw_already_applied ~request_id ~position m.drafts then (m, [])
+    else (
+      let drafts =
       match chunk with
       | Wire_fleet.Chunk_run_started _ ->
           Drafts.reset_btw_run ~request_id m.drafts
@@ -1473,7 +1475,8 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
       | Wire_fleet.Chunk_ignored ->
           m.drafts
     in
-    ({ m with drafts }, [])
+    let drafts = Drafts.record_btw_position ~request_id ~position drafts in
+    ({ m with drafts }, []))
   else
     let allow_takeover = allow_stream_takeover ~keeper ~request_id m in
     let fleet =

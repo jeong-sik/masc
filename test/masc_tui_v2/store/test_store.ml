@@ -12526,7 +12526,36 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
         "btw clean" reply
   | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
   | Drafts.Btw_failed _ ->
-      Alcotest.fail "expected Btw_answered"
+      Alcotest.fail "expected Btw_answered";
+  (* Resume re-sends from the seq it names, so the same position must not
+     append twice to the [/btw] buffer. *)
+  let drafts1, btw_id2 =
+    Drafts.start_btw ~now:t0 ~keeper ~prompt:"dup?" Drafts.empty
+  in
+  let m_d0 = { (Model.initial ~auth_session:Rbac.single_user_local_admin ()) with drafts = drafts1 } in
+  let feed_pos ~seq m chunk =
+    let pos = { Chat_frame_position.seq; index = 0 } in
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Chat_stream_chunk
+            { epoch = m.epoch; keeper; request_id = btw_id2; is_btw = true; position = Some pos; chunk }))
+  in
+  let m_d1 =
+    m_d0
+    |> (fun m -> feed_pos ~seq:10 m (Wire_fleet.Chunk_run_started { operation_id = Some btw_id2 }))
+    |> (fun m -> feed_pos ~seq:11 m (delta ~owner:(obs 1 0) "dup-once"))
+    |> (fun m -> feed_pos ~seq:11 m (delta ~owner:(obs 1 0) "dup-once"))
+    |> (fun m ->
+         feed_pos ~seq:12 m
+           (Wire_fleet.Chunk_turn_done
+              { operation_id = Some btw_id2; turn_ref = None; reply = None }))
+  in
+  (match m_d1.drafts.btw with
+   | Drafts.Btw_answered { reply; _ } ->
+      Alcotest.(check string) "/btw drops a repeated position" "dup-once" reply
+   | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
+   | Drafts.Btw_failed _ ->
+      Alcotest.fail "expected Btw_answered")
 
 let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   let slot_now = 1_795_251_600 in

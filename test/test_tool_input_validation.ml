@@ -56,7 +56,7 @@ let validate_via_agent_core ~tool_name ~(schema : Yojson.Safe.t) ~(args : Yojson
       else Proceed coerced
     | Agent_core.Tool_input_validation.Invalid errors ->
       let msg =
-        Agent_core.Tool_input_validation.format_errors ~tool_name errors
+        Agent_core.Tool_input_validation.format_errors_inline ~tool_name ~args errors
       in
       Reject
         (Tool_result.Failed

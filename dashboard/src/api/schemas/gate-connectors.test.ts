@@ -54,6 +54,18 @@ describe('parseGateConnectorsResponse', () => {
     expect(connectors[2]?.bindings).toEqual({ kind: 'read', rows: [{ channel_id: '1001', keeper_name: 'alpha' }] })
   })
 
+  it('reads the targets of a connector that binds servers too', () => {
+    const targets = [
+      { target_kind: 'channel', target_id: '1001', keeper_name: 'alpha', trigger: null, unmentioned: 'wake' },
+      { target_kind: 'server', target_id: '2002', keeper_name: 'beta', trigger: 'mention_only', unmentioned: 'ignore' },
+    ]
+    const { connectors } = parseGateConnectorsResponse({
+      connectors: [{ ...discordRow, configured_targets: targets }, slackRow],
+    })
+    expect(connectors[0]?.targets).toEqual(targets)
+    expect(connectors[1]?.targets).toBeNull()
+  })
+
   it('keeps an unreadable binding store apart from an empty one', () => {
     const { connectors } = parseGateConnectorsResponse({
       connectors: [{ ...telegramRow, binding_store_read_ok: false, binding_store_error: 'broken', configured_bindings: [] }],
@@ -66,6 +78,14 @@ describe('parseGateConnectorsResponse', () => {
     ['a gateway block without bot_token_present', { ...slackRow, bot_token_present: undefined }],
     ['a directory block without guild_count', { ...discordRow, guild_count: undefined }],
     ['a binding without a keeper_name', { ...telegramRow, configured_bindings: [{ channel_id: '1001' }] }],
+    [
+      'a target of an unknown kind',
+      { ...discordRow, configured_targets: [{ target_kind: 'guild', target_id: '1', keeper_name: 'a', trigger: null, unmentioned: 'wake' }] },
+    ],
+    [
+      'a target without its stance',
+      { ...discordRow, configured_targets: [{ target_kind: 'server', target_id: '1', keeper_name: 'a' }] },
+    ],
   ])('rejects %s', (_label, row) => {
     expect(() => parseGateConnectorsResponse({ connectors: [row] })).toThrow(GateConnectorsSchemaDriftError)
   })

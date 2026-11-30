@@ -42,10 +42,10 @@ import { DataTable, RefreshButton, SplitHandle, UPlotChart, useSplitSize, type D
 import { KeeperBadge } from '../../components/keeper-badge'
 import {
   parseGateConnectorsResponse,
-  type GateConnectorBinding,
   type GateConnectorsResponse,
 } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
+import { ConnectorBindForm, ConnectorBindingRows, bindRequestBody, canSubmitBind, emptyBindForm, type BindForm } from './connector-bindings'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -290,7 +290,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const [skillBusy, setSkillBusy] = useState(false)
 
   // Connector bind form state
-  const [bindTarget, setBindTarget] = useState<{ connectorId: string; channelId: string; keeperName: string } | null>(null)
+  const [bindTarget, setBindTarget] = useState<BindForm | null>(null)
 
   // Keeper OAuth state (real keeper selector + auto popup/poll + GitHub device flow + client app drawer)
   const [keeperOptions, setKeeperOptions] = useState<readonly string[]>([])
@@ -847,13 +847,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   // Gate connector bind / unbind
   const handleConnectorBind = async (ev: Event) => {
     ev.preventDefault()
-    if (!hasBroadcastToolsAccess() || !bindTarget || !bindTarget.channelId.trim() || !bindTarget.keeperName.trim()) return
+    if (!hasBroadcastToolsAccess() || !bindTarget || !canSubmitBind(bindTarget)) return
     const startEpoch = currentSessionEpoch()
     const target = bindTarget
     const res = await apiMutate<unknown>(
       'POST',
       `/api/v1/gate/connector/bind?name=${encodeURIComponent(target.connectorId)}`,
-      { channel_id: target.channelId.trim(), keeper_name: target.keeperName.trim() },
+      bindRequestBody(target),
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
@@ -870,25 +870,25 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     )
   }
 
-  // The keeper shown on the row goes along, so the server refuses (409) when the
-  // channel has been bound to someone else since the list was read.
+  // The body carries the keeper shown on the row (see unbindRequestBody).
   const handleConnectorUnbind = async (
     connectorId: string,
-    { channel_id: channelId, keeper_name: keeperName }: GateConnectorBinding,
+    label: string,
+    body: Record<string, string>,
   ) => {
     if (!hasBroadcastToolsAccess()) return
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<unknown>(
       'POST',
       `/api/v1/gate/connector/unbind?name=${encodeURIComponent(connectorId)}`,
-      { channel_id: channelId, keeper_name: keeperName },
+      body,
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
       setBanner({ kind: 'err', text: `바인딩 해제 실패: ${res.error.message}` })
     } else {
       setBanner(null)
-      pushShellToast(`${connectorId} 채널 ${channelId} 해제됨.`, 'success')
+      pushShellToast(`${connectorId} ${label} 해제됨.`, 'success')
     }
     void resourceCache.fetch<GateConnectorsResponse>(
       'runtime:gate-connectors',
@@ -1200,33 +1200,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       ${section === 'connectors' && isSingleUser && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
           ${canBroadcastTools && bindTarget && html`
-            <form class="wka-card" onSubmit=${handleConnectorBind} style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-              <strong style=${{ fontSize: 'var(--fs-12)' }}>${bindTarget.connectorId} 바인딩:</strong>
-              <input
-                type="text"
-                placeholder="channel_id"
-                value=${bindTarget.channelId}
-                onInput=${(e: Event) => {
-                  const val = (e.target as HTMLInputElement).value
-                  setBindTarget((prev) => (prev ? { ...prev, channelId: val } : prev))
-                }}
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                required
-              />
-              <input
-                type="text"
-                placeholder="keeper_name"
-                value=${bindTarget.keeperName}
-                onInput=${(e: Event) => {
-                  const val = (e.target as HTMLInputElement).value
-                  setBindTarget((prev) => (prev ? { ...prev, keeperName: val } : prev))
-                }}
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                required
-              />
-              <button type="submit" class="btn-primary">바인딩</button>
-              <button type="button" class="btn-ghost" onClick=${() => setBindTarget(null)}>취소</button>
-            </form>
+            <${ConnectorBindForm}
+              form=${bindTarget}
+              onChange=${setBindTarget}
+              onSubmit=${handleConnectorBind}
+              onCancel=${() => setBindTarget(null)}
+            />
           `}
 
           ${connectorsObs.kind === 'failed'
@@ -1246,29 +1225,20 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                       ${c.error && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>${c.error}</div>`}
                       ${c.gateway && html`<${GateConnectorStatus} gateway=${c.gateway} />`}
                       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-                        ${c.bindings.kind === 'unreadable'
-                          ? html`<span class="ap-error" role="alert" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 저장소를 읽지 못함: ${c.bindings.error}</span>`
-                          : c.bindings.rows.length === 0
-                          ? html`<span class="dtable-absent" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 없음</span>`
-                          : c.bindings.rows.map((b) => html`
-                              <div key=${`${b.channel_id}:${b.keeper_name}`} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--fs-12)' }}>
-                                <span class="mono">${b.channel_id} → ${b.keeper_name}</span>
-                                ${canBroadcastTools && html`
-                                  <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => void handleConnectorUnbind(c.connector_id, b)}>
-                                    Unbind
-                                  </button>
-                                `}
-                              </div>
-                            `)}
+                        <${ConnectorBindingRows}
+                          row=${c}
+                          canUnbind=${canBroadcastTools}
+                          onUnbind=${(label: string, body: Record<string, string>) => void handleConnectorUnbind(c.connector_id, label, body)}
+                        />
                       </div>
                       ${canBroadcastTools && html`
                         <button
                           type="button"
                           class="btn-ghost"
                           style=${{ alignSelf: 'flex-start' }}
-                          onClick=${() => setBindTarget({ connectorId: c.connector_id, channelId: '', keeperName: '' })}
+                          onClick=${() => setBindTarget(emptyBindForm(c))}
                         >
-                          + 채널 바인딩
+                          ${c.targets !== null ? '+ 채널·서버 바인딩' : '+ 채널 바인딩'}
                         </button>
                       `}
                     </article>

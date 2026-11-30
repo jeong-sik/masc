@@ -152,6 +152,25 @@ let publish_workspace_root (workspace : Workspace_root.t) =
   Config_dir_resolver.reset ();
   Workspace_utils_backend_setup.cache_resolved_base_path workspace.Workspace_root.root
 
+(* voice-verify probes the workspace --base-path names, when one is named, and
+   runs without one otherwise, so it cannot take [base_path] below. The voice
+   loader finds runtime.toml through the environment, so a workspace set up
+   with `voice-local-setup --base-path` and never recorded as the default had
+   no way to be checked from that command: measured 2026-09-13 with only
+   HOME and PATH set, run inside that workspace, it answered "voice config
+   missing" while the section was there. Exported the way the server boot
+   exports it, and the resolver's cache is cleared because the tool registry
+   has already resolved once by the time a subcommand runs. *)
+let requested_workspace_published =
+  Term.(
+    const (fun requested_base_path ->
+      Option.iter
+        (fun raw ->
+          Unix.putenv Env_config_core.base_path_env_key (Env_config.normalize_masc_base_path_input raw);
+          Config_dir_resolver.reset ())
+        requested_base_path)
+    $ run_base_path)
+
 (* Every command that takes a workspace resolves it here, in Workspace_root's
    order, so `masc init` run inside a workspace finds it the way `masc start` does. *)
 let base_path =
@@ -2096,366 +2115,6 @@ let runtime_verify_cmd =
     Term.(const runtime_verify_cmd_exit $ base_path $ runtime_id $ timeout)
 
 
-let voice_probe_lines attempts =
-  List.map
-    (fun (attempt : Masc.Voice_bridge.probe_attempt) ->
-      Printf.sprintf
-        "  %-22s %-18s %s"
-        attempt.Masc.Voice_bridge.endpoint_id
-        (Voice_config.string_of_endpoint_kind attempt.Masc.Voice_bridge.kind)
-        (Masc.Voice_bridge.probe_outcome_to_string attempt.Masc.Voice_bridge.outcome))
-    attempts
-
-let voice_probe_answered attempts =
-  List.exists
-    (fun (attempt : Masc.Voice_bridge.probe_attempt) ->
-      match attempt.Masc.Voice_bridge.outcome with
-      | Masc.Voice_bridge.Answered _ -> true
-      | Masc.Voice_bridge.Refused _ | Masc.Voice_bridge.Skipped _ -> false)
-    attempts
-
-let voice_verify_show heading = function
-  | Ok [] ->
-    print_endline heading;
-    print_endline "  no endpoints are configured in this section"
-  | Ok attempts ->
-    print_endline heading;
-    List.iter print_endline (voice_probe_lines attempts)
-  | Error reason ->
-    print_endline heading;
-    print_endline ("  " ^ reason)
-
-let voice_verify_cmd_exit requested_base_path message audio agent as_json =
-  (* The workspace whose configuration is probed, when one is named. The voice
-     loader finds runtime.toml through the environment, so a workspace set up
-     with `voice-local-setup --base-path` and never recorded as the default had
-     no way to be checked from this command: measured 2026-09-13 with only
-     HOME and PATH set, run inside that workspace, it answered "voice config
-     missing" while the section was there. Exported the way the server boot
-     exports it, and the resolver's cache is cleared because the tool registry
-     has already resolved once by the time a subcommand runs. *)
-  Option.iter
-    (fun raw ->
-      Unix.putenv Env_config_core.base_path_env_key (Env_config.normalize_masc_base_path_input raw);
-      Config_dir_resolver.reset ())
-    requested_base_path;
-  (* The keeper whose voice is being checked, when one is named. A voice is
-     resolved per keeper and per endpoint, so "does this configuration work"
-     and "does this keeper have the voice I gave it" are different questions
-     -- and for say only the second one can catch a wrong name, because say
-     speaks in another voice rather than failing on one it does not have. The
-     probe looks the name up in say's own list and refuses one that is not
-     there. *)
-  (* Under an event loop, because a voice_mcp endpoint is asked over the same
-     MCP HTTP client a turn uses, and that client needs a switch, a clock and
-     a connection pool. The HTTP and command kinds run a process and do not
-     depend on it. *)
-  let tts, stt =
-    Eio_main.run (fun env ->
-      Eio.Switch.run (fun sw ->
-        Eio_context.set_env env;
-        Eio_context.set_switch sw;
-        Eio_context.set_net (Eio.Stdenv.net env);
-        Eio_context.set_clock (Eio.Stdenv.clock env);
-        Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-          let tts =
-            match agent with
-            | Some agent_id -> Masc.Voice_bridge.probe_tts ~agent_id ~message ()
-            | None -> Masc.Voice_bridge.probe_tts ~message ()
-          in
-          let stt =
-            Option.map
-              (fun audio_file -> audio_file, Masc.Voice_bridge.probe_stt ~audio_file ())
-              audio
-          in
-          tts, stt)))
-  in
-  let section name = function
-    | Ok attempts -> name, `List (List.map Masc.Voice_bridge.probe_attempt_json attempts)
-    | Error reason -> name, `Assoc [ "error", `String reason ]
-  in
-  if as_json
-  then
-    print_endline
-      (Yojson.Safe.to_string
-         (`Assoc
-           (section "tts" tts
-            :: (match stt with
-                | Some (_, result) -> [ section "stt" result ]
-                | None -> []))))
-  else (
-    voice_verify_show "tts" tts;
-    match stt with
-    | None ->
-      print_newline ();
-      print_endline "stt";
-      print_endline "  not probed. Pass --audio FILE to have each endpoint transcribe one."
-    | Some (audio_file, result) ->
-      print_newline ();
-      voice_verify_show (Printf.sprintf "stt  (%s)" audio_file) result);
-  let answered = function
-    | Ok attempts -> voice_probe_answered attempts
-    | Error _ -> false
-  in
-  let anything_answered =
-    answered tts
-    ||
-    match stt with
-    | Some (_, result) -> answered result
-    | None -> false
-  in
-  if anything_answered then 0 else 1
-
-let voice_verify_cmd =
-  let message =
-    Arg.(
-      value
-      & opt string "음성 연결을 확인합니다"
-      & info
-          [ "message" ]
-          ~docv:"TEXT"
-          ~doc:
-            "Sentence each TTS endpoint is asked to synthesize. Say it in the language \
-             you actually use: an endpoint can answer for one language and not another.")
-  in
-  let audio =
-    Arg.(
-      value
-      & opt (some string) None
-      & info
-          [ "audio" ]
-          ~docv:"FILE"
-          ~doc:
-            "Audio file each STT endpoint is asked to transcribe. Without it, only TTS \
-             is probed.")
-  in
-  let agent =
-    Arg.(
-      value
-      & opt (some string) None
-      & info
-          [ "agent" ]
-          ~docv:"KEEPER"
-          ~doc:
-            "Probe with the voice this keeper is mapped to, rather than the section \
-             default. A voice is resolved per keeper and per endpoint, so a mapping \
-             that names a voice an endpoint does not have is only visible this way.")
-  in
-  let as_json =
-    Arg.(
-      value
-      & flag
-      & info [ "json" ] ~doc:"Emit one JSON object instead of the readable report.")
-  in
-  Cmd.v
-    (Cmd.info
-       "voice-verify"
-       ~doc:"Ask every configured voice endpoint to answer, and report each separately."
-       ~man:
-         [ `S Manpage.s_description
-         ; `P
-             "The fallback chain stops at the first endpoint that answers, so a chain \
-              that works says nothing about the endpoints behind it: a dead fallback \
-              looks healthy until the one in front of it goes away. This asks every \
-              endpoint and reports each."
-         ; `P
-             "Exit status is 0 when at least one endpoint answered, 1 when none did. A \
-              configuration that does not load is reported as the loader's own sentence."
-         ])
-    Term.(const voice_verify_cmd_exit $ run_base_path $ message $ audio $ agent $ as_json)
-(* Turning voice on without a server running.
-
-   The setup journey runs before there is anything to talk to over HTTP, and
-   the two command kinds need no server of their own, so this writes the
-   section through the same writer the route uses -- same revision guard, same
-   refusal to publish a section the loader would reject.
-
-   It writes only what it was asked for: listing is a separate mode because the
-   journey has to show the voices before it can ask which one. *)
-let voice_local_endpoint ~id ~kind =
-  { Voice_config.id
-  ; kind
-  ; base_url = None
-  ; mcp_url = None
-  ; health_url = None
-  ; api_key_env = None
-  ; enabled = true
-  ; timeout_seconds = None
-  ; default_voice = None
-  ; agent_voices = []
-  ; command = None
-  ; model = None
-  }
-
-let voice_local_voices_exit () =
-  match
-    Masc.Voice_bridge.list_voices
-      (voice_local_endpoint ~id:"macos-say" ~kind:Voice_config.Macos_say)
-  with
-  | Error message ->
-    prerr_endline message;
-    1
-  | Ok voices ->
-    print_endline
-      (Yojson.Safe.to_string
-         (`Assoc
-           [ "voices", `List (List.map Masc.Voice_bridge.catalogue_voice_json voices) ]));
-    0
-
-(* The changes voice-local-setup makes, decided against [ground]: the
-   observation of the writer they go to. [Error] carries the exit code after
-   the reason has been printed. *)
-let voice_local_changes ~refuse (ground : Masc_cli_runtime_config_remote.voice_ground)
-    speak_voice hear_model =
-  match ground.standalone with
-  (* The writer refuses this too, under its lock; said here first so nothing
-     below is decided against a configuration this command cannot write. *)
-  | Some path ->
-    Error (refuse (Voice_setup.error_message (Voice_setup.Standalone_source_active path)))
-  | None ->
-    if Option.is_some speak_voice
-      && List.exists
-           (fun (id, kind) ->
-             String.equal id "macos-say" && kind <> Some Voice_config.Macos_say)
-           ground.speaking then
-      Error (refuse "The endpoint macos-say already names another provider; nothing was written.")
-    else
-      let speaking =
-        match speak_voice with
-        | None -> []
-        | Some voice ->
-          (* Where the choice is written decides whether per-keeper voices
-             still reach this endpoint. {!Voice_setup.voice_placement} carries
-             the reason and the measurement. *)
-          let alongside = List.map snd ground.speaking in
-          let endpoint_voice, section =
-            match Voice_setup.voice_placement ~alongside ~adding:Voice_config.Macos_say with
-            | Voice_setup.On_the_endpoint -> Some voice, []
-            | Voice_setup.On_the_section ->
-              None, [ Voice_setup.Set_tts_default_voice voice ]
-          in
-          let endpoint =
-            { (voice_local_endpoint ~id:"macos-say" ~kind:Voice_config.Macos_say)
-              with default_voice = endpoint_voice }
-          in
-          (Voice_setup.Put_endpoint (Voice_setup.Tts, endpoint) :: section)
-      in
-      let hearing =
-        match hear_model with
-        | None -> []
-        | Some model ->
-          (* The file goes on the whisper-cli endpoint. Written as the
-             section's default_model it became the model name every provider
-             endpoint in the section was asked for, which is why this used to
-             refuse whenever one was there. *)
-          [ Voice_setup.Put_endpoint
-              ( Voice_setup.Stt
-              , { (voice_local_endpoint ~id:"whisper-local" ~kind:Voice_config.Whisper_cli)
-                  with model = Some model } )
-          ]
-      in
-      match speaking @ hearing with
-      | [] ->
-          prerr_endline
-            "Nothing to set up: pass --voice to speak, --model to listen, or both.";
-          Error 2
-      | changes -> Ok changes
-
-(* With no process holding the workspace lease, the command is the writer: it
-   reads the file, decides, and writes it itself. Then nothing else writes it
-   and no reader is waiting to be told. *)
-let voice_local_setup_locally ~refuse ~base_path speak_voice hear_model =
-  let runtime_config_path = runtime_config_path_for_base_path base_path in
-  (* Voice is a section of the configuration [masc init] writes, so a directory
-     that was never initialized has nowhere to put one. Checked here, by the
-     file's existence, rather than read out of the writer's error: that error
-     carries the exception as text, and telling "absent" from "unreadable" in it
-     would mean matching a string. A file that exists and cannot be read still
-     falls through to the writer's own sentence.
-
-     Measured 2026-09-13 on an empty directory before this: exit 1 and
-     [Sys_error("<path>: No such file or directory")], with nothing created. *)
-  if not (Sys.file_exists runtime_config_path) then
-    refuse
-      (Printf.sprintf
-         "No masc workspace at %s: %s does not exist. Run masc init --base-path %s \
-          first, then this again."
-         base_path runtime_config_path (Filename.quote base_path))
-  else
-  let standalone_path = Voice_config.voice_config_file_in base_path in
-  match Voice_setup.observe ~runtime_config_path ~standalone_path with
-  | Error error -> refuse (Voice_setup.error_message error)
-  | Ok (revision, active) ->
-    let ground =
-      { Masc_cli_runtime_config_remote.revision
-      ; standalone =
-          (match active with
-           | Some (Voice_setup.Standalone_json path, _) -> Some path
-           | None | Some (Voice_setup.Runtime_toml, _) -> None)
-      ; speaking =
-          (match Option.bind active (fun (_, config) -> config.Voice_config.tts) with
-           | None -> []
-           | Some (tts : Voice_config.tts_config) ->
-             List.map
-               (fun (endpoint : Voice_config.endpoint) ->
-                 endpoint.Voice_config.id, Some endpoint.Voice_config.kind)
-               tts.Voice_config.endpoints)
-      }
-    in
-    match voice_local_changes ~refuse ground speak_voice hear_model with
-    | Error code -> code
-    | Ok changes ->
-      (match
-         Voice_setup.apply
-           ~check_command_voices:Masc.Voice_bridge.check_command_voices
-           ~runtime_config_path ~standalone_path
-           ~expected_revision:revision changes
-       with
-       | Error error -> refuse (Voice_setup.error_message error)
-       | Ok _revision ->
-           print_endline "voice is configured";
-           0)
-
-(* RFC-0482 §3.2: while the process that holds the workspace lease announces
-   the port as its server, it is the writer. The changes are decided against
-   what the server holds, read from its voice route, because the server may
-   resolve a different configuration file than this process would; they go
-   back to the same route with the revision they were decided on. *)
-let voice_local_setup_exit base_path ~port ~agent speak_voice hear_model =
-  let base_path = Env_config.normalize_masc_base_path_input base_path in
-  let refuse message = prerr_endline message; 1 in
-  let writer =
-    match Unix.realpath base_path with
-    | exception Unix.Unix_error _ -> Ok `Local
-    | real_base_path ->
-      Masc_cli_runtime_config_remote.with_client (fun ~clock ->
-        match
-          Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port ~agent
-        with
-        | Error message -> Error message
-        | Ok Masc_cli_runtime_config_remote.No_server -> Ok `Local
-        | Ok (Masc_cli_runtime_config_remote.Running_server server) ->
-          Result.map
-            (fun ground -> `Through_server (server, ground))
-            (Masc_cli_runtime_config_remote.fetch_voice_ground ~clock server))
-  in
-  match writer with
-  | Error message -> refuse message
-  | Ok `Local -> voice_local_setup_locally ~refuse ~base_path speak_voice hear_model
-  | Ok (`Through_server (server, (ground : Masc_cli_runtime_config_remote.voice_ground))) ->
-    (match voice_local_changes ~refuse ground speak_voice hear_model with
-     | Error code -> code
-     | Ok changes ->
-       (match
-          Masc_cli_runtime_config_remote.with_client (fun ~clock ->
-            Masc_cli_runtime_config_remote.apply_voice_setup ~clock server
-              ~revision:ground.revision changes)
-        with
-        | Error message -> refuse message
-        | Ok () ->
-            print_endline "voice is configured through the running server";
-            0))
-
 let browser_lane_setup_cmd =
   let modes =
     Arg.(
@@ -2664,7 +2323,7 @@ let voice_local_setup_cmd =
          ])
     Term.(
       const (fun base_path requested_base_path cli_port agent voice model list_voices ->
-        if list_voices then voice_local_voices_exit ()
+        if list_voices then Masc_cli_voice.voice_local_voices_exit ()
         else
           (* Resolved here rather than by the shared [port] term: listing
              voices talks to no server, so a port setting it cannot read
@@ -2674,7 +2333,8 @@ let voice_local_setup_cmd =
               prerr_endline (Workspace_connection.error_message error);
               1
           | Ok port ->
-              voice_local_setup_exit base_path ~port:(Workspace_connection.to_int port)
+              Masc_cli_voice.voice_local_setup_exit ~runtime_config_path_for_base_path base_path
+                ~port:(Workspace_connection.to_int port)
                 ~agent voice model)
       $ base_path
       $ run_base_path
@@ -4300,7 +3960,7 @@ let cmd =
     ; runtime_probe_cmd
     ; runtime_token_sample_cmd
     ; runtime_verify_cmd
-    ; voice_verify_cmd
+    ; Masc_cli_voice.voice_verify_cmd ~workspace_published:requested_workspace_published
     ; browser_lane_setup_cmd
     ; exact_addon_setup_cmd
     ; voice_local_setup_cmd

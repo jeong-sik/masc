@@ -1,0 +1,31 @@
+(** [masc voice-verify], and what [masc voice-local-setup] runs once its
+    arguments are resolved. *)
+
+val voice_verify_cmd : workspace_published:unit Cmdliner.Term.t -> int Cmdliner.Cmd.t
+(** The [voice-verify] command: ask every configured voice endpoint to answer
+    and report each one. [workspace_published] is the caller's term that makes
+    the workspace [--base-path] names, when one is named, the one in-process
+    readers find. The voice loader reads its configuration through those
+    readers, and the type alone does not say so. [main_eio] owns that
+    publication and passes its own term. *)
+
+val voice_local_voices_exit : unit -> int
+(** Print the voices macOS [say] has as one JSON object; returns an exit code.
+    Talks to no server. *)
+
+val voice_local_setup_exit :
+  runtime_config_path_for_base_path:(string -> string)
+  -> string
+  -> port:int
+  -> agent:string
+  -> string option
+  -> string option
+  -> int
+(** [voice_local_setup_exit ~runtime_config_path_for_base_path base_path ~port
+    ~agent speak_voice hear_model] writes the voice section for a local
+    speaking voice, a local transcription model, or both; returns an exit
+    code. While a server holds the workspace and announces [port], the changes
+    go through its voice route with the revision they were decided on.
+    Otherwise this process writes the file
+    [runtime_config_path_for_base_path] names for the normalized [base_path].
+    [main_eio] passes its own path function, which its other commands share. *)

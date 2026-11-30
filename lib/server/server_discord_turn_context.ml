@@ -340,6 +340,7 @@ let read_original ~clock ~recall ~keeper_name ~channel_id ~parent_channel_id ~me
   let* () =
     match
       State.resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id
+        ~guild_id:None
     with
     | Ok (Some binding) when String.equal binding.keeper_name keeper_name -> Ok ()
     | Ok (Some _ | None) -> Error Binding_changed

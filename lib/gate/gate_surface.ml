@@ -62,6 +62,14 @@ let compare_binding_decode_error
       (b : Channel_gate_binding_store.binding_decode_error)
   =
   match a, b with
+  | ( (Expected_array | Row_decode_failed _ | Duplicate_target _)
+    , (Expected_array | Row_decode_failed _ | Duplicate_target _) ) ->
+    (* Plain data; this order only keeps the prompt rendering stable. *)
+    Stdlib.compare a b
+  | ( (Expected_array | Row_decode_failed _ | Duplicate_target _)
+    , (Expected_object | Blank_channel_id | Non_canonical_channel_id _ | Keeper_name_not_string _ | Blank_keeper_name _ | Non_canonical_keeper_name _ | Duplicate_channel_id _) ) -> 1
+  | ( (Expected_object | Blank_channel_id | Non_canonical_channel_id _ | Keeper_name_not_string _ | Blank_keeper_name _ | Non_canonical_keeper_name _ | Duplicate_channel_id _)
+    , (Expected_array | Row_decode_failed _ | Duplicate_target _) ) -> -1
   | Expected_object, Expected_object -> 0
   | Expected_object, (Blank_channel_id | Non_canonical_channel_id _ | Keeper_name_not_string _ | Blank_keeper_name _ | Non_canonical_keeper_name _ | Duplicate_channel_id _) -> -1
   | (Blank_channel_id | Non_canonical_channel_id _ | Keeper_name_not_string _ | Blank_keeper_name _ | Non_canonical_keeper_name _ | Duplicate_channel_id _), Expected_object -> 1

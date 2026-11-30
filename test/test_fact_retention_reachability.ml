@@ -55,7 +55,12 @@ let write_discord_binding ~base_dir =
   Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
     output_string oc
       (Yojson.Safe.to_string
-         (`Assoc [ (discord_channel_id, `String keeper_name) ])))
+         (Channel_gate_discord_binding.encode
+            [ { Channel_gate_discord_binding.target = Channel discord_channel_id
+              ; keeper_name
+              ; stance = Channel_gate_discord_binding.default_stance
+              }
+            ])))
 
 let chat_path ~base_dir =
   Filename.concat

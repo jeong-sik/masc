@@ -620,7 +620,7 @@ let log_binding_lookup_failure ~channel_id error =
     detail
 
 let resolve_binding_for_message ~channel_id =
-  State.resolve_keeper_for_channel_result ~channel_id
+  State.resolve_keeper_for_channel_result ~channel_id ~guild_id:None
   |> Result.map (Option.map (fun resolution -> resolution, []))
 
 (* Mention rendering waits for the channel binding (#51900): one Discord
@@ -727,9 +727,17 @@ let accept_message_create ~resolved_binding ~dispatch_for_delivery
       ; ("external_message_id", message_id)
       ; ("discord.channel_id", channel_id)
       ; ("discord.message_id", message_id)
-      ; ("discord.bound_channel_id", resolution.bound_channel_id)
-      ; ("discord.binding_via_parent", string_of_bool resolution.via_parent)
+      ; ( "discord.binding_matched_by"
+        , Channel_gate_discord_binding.matched_by_to_string resolution.matched_by )
       ]
+      @ metadata_opt "discord.bound_channel_id"
+          (match resolution.bound with
+           | Channel_gate_discord_binding.Channel id -> Some id
+           | Channel_gate_discord_binding.Server _ -> None)
+      @ metadata_opt "discord.bound_server_id"
+          (match resolution.bound with
+           | Channel_gate_discord_binding.Server id -> Some id
+           | Channel_gate_discord_binding.Channel _ -> None)
       @ resolution_metadata
       @ metadata_opt "discord.guild_id" guild_id
       @ metadata_bool "discord.mentions_bot" mentions_bot
@@ -927,7 +935,7 @@ let handle_ambient ?resolved_binding ~base_dir
   let binding =
     match resolved_binding with
     | Some binding -> Ok (Some binding)
-    | None -> State.resolve_keeper_for_channel_result ~channel_id
+    | None -> State.resolve_keeper_for_channel_result ~channel_id ~guild_id:None
   in
   match binding with
   | Error error ->
@@ -1091,7 +1099,7 @@ let submit_ingress ingress ~lane ~event_id run =
 let submit_ambient_event ingress ~base_dir (ev : Gw.gateway_event) =
   match ev with
   | Gw.Message_create { channel_id; message_id; _ } ->
-    (match State.resolve_keeper_for_channel_result ~channel_id with
+    (match State.resolve_keeper_for_channel_result ~channel_id ~guild_id:None with
      | Error error ->
        log_binding_lookup_failure ~channel_id error;
        Discord_observability.record_ambient

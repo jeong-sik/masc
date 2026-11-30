@@ -99,7 +99,8 @@ let binding_allows ~(config : Workspace.config) ~keeper_name origin =
   in
   same_workspace
   && match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
-             ~channel_id:origin.channel_id ~parent_channel_id:origin.parent_channel_id with
+             ~channel_id:origin.channel_id ~parent_channel_id:origin.parent_channel_id
+             ~guild_id:None with
      | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
      | Ok None | Error _ -> false
 

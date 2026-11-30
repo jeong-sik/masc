@@ -73,8 +73,11 @@ val unbind_if_keeper :
 type keeper_binding_resolution = {
   keeper_name : string;
   incoming_channel_id : string;
-  bound_channel_id : string;
-  via_parent : bool;
+  bound : Channel_gate_discord_binding.target;
+      (** The row that answered: this channel, its thread parent or its
+          server. *)
+  matched_by : Channel_gate_discord_binding.matched_by;
+  stance : Channel_gate_discord_binding.stance;
   parent_channel_id : string option;
   (** The distinct parent observed at this lookup, if the registry knows it.
       Present even when the thread has its own exact binding. *)
@@ -93,12 +96,16 @@ val keeper_for_channel_result :
 
 val resolve_keeper_for_channel_result :
   channel_id:string ->
+  guild_id:string option ->
   (keeper_binding_resolution option, binding_lookup_error) result
-(** Resolve the keeper for [channel_id]. Exact bindings win. The same
-    thread-registry observation supplies the fallback and the returned parent. *)
+(** Resolve the keeper for [channel_id]. Exact bindings win, then the thread
+    parent's, then the server row for [guild_id]; [None] skips server rows.
+    The same thread-registry observation supplies the parent fallback and the
+    returned parent. *)
 
 val resolve_keeper_for_recorded_channel_result :
   channel_id:string -> parent_channel_id:string option ->
+  guild_id:string option ->
   (keeper_binding_resolution option, binding_lookup_error) result
 (** Resolve a channel and parent verified by the recorded Discord ingress.
     Exact current bindings still win. The recorded parent covers archives

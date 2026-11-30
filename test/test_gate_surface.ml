@@ -56,7 +56,14 @@ let test_current_variant_labels () =
 let with_binding_store entries f =
   let path = Filename.temp_file "gate-surface-bindings" ".json" in
   let json =
-    `Assoc (List.map (fun (ch, keeper) -> (ch, `String keeper)) entries)
+    Channel_gate_discord_binding.encode
+      (List.map
+         (fun (channel_id, keeper_name) ->
+            { Channel_gate_discord_binding.target = Channel channel_id
+            ; keeper_name
+            ; stance = Channel_gate_discord_binding.default_stance
+            })
+         entries)
   in
   let oc = open_out_bin path in
   Fun.protect

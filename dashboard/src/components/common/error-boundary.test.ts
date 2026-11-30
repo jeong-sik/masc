@@ -13,6 +13,11 @@ function BoomEmpty() {
   throw new Error('   ')
 }
 
+function BoomString() {
+  // eslint-disable-next-line @typescript-eslint/only-throw-error
+  throw 'string boom'
+}
+
 async function flushUi(): Promise<void> {
   await Promise.resolve()
   await Promise.resolve()
@@ -54,6 +59,18 @@ describe('ErrorBoundary', () => {
 
     const pre = container.querySelector('.error-card pre')
     expect(pre?.textContent).toContain('알 수 없는 오류가 발생했습니다.')
+  })
+
+  it('renders the string itself when a component throws a string, without failing the boundary', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(() => {
+      render(html`<${ErrorBoundary} label="string-throw"><${BoomString} /><//>`, container)
+    }).not.toThrow()
+    await flushUi()
+
+    const pre = container.querySelector('.error-card pre')
+    expect(pre?.textContent).toContain('string boom')
   })
 
   it('renders children untouched when no error is thrown', async () => {

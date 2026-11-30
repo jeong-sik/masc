@@ -139,9 +139,9 @@ function toErrorMessage(error: unknown): string {
 }
 
 export function isAbortError(error: unknown): boolean {
-  // Fetch/AbortController abort errors surface as DOMExceptions, which in
-  // browsers do not extend Error. Detect by name so aborts are never
-  // misreported as real failures regardless of the runtime's hierarchy.
+  // Fetch/AbortController abort errors surface with the name AbortError.
+  // Detect by name so aborts are never misreported as real failures
+  // regardless of the thrown value's hierarchy.
   return (
     typeof error === 'object'
     && error !== null

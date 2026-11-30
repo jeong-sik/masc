@@ -51,10 +51,17 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.error) {
-      const message = this.state.error.message.trim() || '알 수 없는 오류가 발생했습니다.'
       if (this.props.fallback) {
         return this.props.fallback(this.state.error, this.reset)
       }
+      const thrown: unknown = this.state.error
+      const raw =
+        thrown instanceof Error
+          ? thrown.message
+          : typeof thrown === 'string'
+            ? thrown
+            : String(thrown)
+      const message = raw.trim() || '알 수 없는 오류가 발생했습니다.'
 
       const severity: ErrorBoundarySeverity = this.props.severity ?? 'fatal'
       if (severity === 'recoverable') {

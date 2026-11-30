@@ -34,97 +34,260 @@ let watched_store_dirs =
 let max_walk_depth = 32
 let max_walk_entries_per_store = 50_000
 
-(* Directory walks are not free on a 0.5s export tick; recompute at most
-   once per minute and serve the cached samples in between. The walk itself
+(* Directory walks are not free on a 0.5s export tick; recompute each store
+   at its own interval (60s small, 300s medium, 900s heavy) and serve the
+   cached samples in between. The walk itself
    is one lstat per file and one readdir per directory over every watched
    store; on the live root it held the sampler's fiber, and with it the main
    domain, for about 200 ms per refresh (2026-09-05 stack sample, RFC
    main-domain-scheduler-latency §8.8). It runs as one job on the domain
    pool when one is installed and inline otherwise. *)
-let store_walk_min_interval_sec = 60.0
+let store_walk_small_interval_sec = 60.0
+let store_walk_medium_interval_sec = 300.0
+let store_walk_heavy_interval_sec = 900.0
+let medium_store_entry_threshold = 5_000
+
+let is_pruned_workspace_subdir ~store name =
+(String.equal store "playground" || String.equal store "keepers")
+&& (String.equal name ".git"
+|| String.equal name "_build"
+|| String.equal name "node_modules"
+|| String.equal name ".opam"
+|| String.equal name "target"
+|| String.equal name ".venv"
+|| String.equal name "__pycache__")
+;;
+
+let is_hex2_shard name =
+Int.equal (String.length name) 2
+&& (let is_hex = function
+| '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
+| _ -> false
+in
+is_hex name.[0] && is_hex name.[1])
+;;
+
+type immutable_shard_entry =
+{ dev : int
+; ino : int
+; mtime : float
+; ctime : float
+; bytes : float
+; files : int
+}
+
+type per_store_cache_entry =
+{ expires_at : float
+; samples : Otel_metrics.sample list
+}
+
+let store_cache_mu = Stdlib.Mutex.create ()
+let per_store_cache : (string, per_store_cache_entry) Hashtbl.t = Hashtbl.create 16
+let blob_shard_cache : (string, immutable_shard_entry) Hashtbl.t = Hashtbl.create 256
 
 let counter name value =
-  { Otel_metrics.name; value; labels = []; kind = Otel_metrics.Counter }
+{ Otel_metrics.name; value; labels = []; kind = Otel_metrics.Counter }
 ;;
 
 let counter_labeled ~labels name value =
-  { Otel_metrics.name; value; labels; kind = Otel_metrics.Counter }
+{ Otel_metrics.name; value; labels; kind = Otel_metrics.Counter }
 ;;
 
 let gauge ?(labels = []) name value =
-  { Otel_metrics.name; value; labels; kind = Otel_metrics.Gauge }
+{ Otel_metrics.name; value; labels; kind = Otel_metrics.Gauge }
 ;;
 
-let walk_dir_totals root =
-  (* (bytes, files) for regular files under [root], recursive without
-     following symlinks and bounded in depth and entry count. *)
-  let bytes = ref 0.0 in
-  let files = ref 0 in
-  let visited = ref 0 in
-  let rec go ~depth path =
-    if !visited >= max_walk_entries_per_store || depth > max_walk_depth
-    then ()
-    else (
-      incr visited;
-      match (Unix.LargeFile.lstat path : Unix.LargeFile.stats) with
-      | exception (Unix.Unix_error _ | Sys_error _) -> ()
-      | st ->
-        (match st.st_kind with
-         | Unix.S_REG ->
-           bytes := !bytes +. Int64.to_float st.st_size;
-           incr files
-         | Unix.S_DIR ->
-           if depth < max_walk_depth && !visited < max_walk_entries_per_store
-           then (
-             match Sys.readdir path with
-             | exception (Unix.Unix_error _ | Sys_error _) -> ()
-             | entries ->
-               let len = Array.length entries in
-               let i = ref 0 in
-               while !i < len && !visited < max_walk_entries_per_store do
-                 go ~depth:(depth + 1) (Filename.concat path entries.(!i));
-                 incr i
-               done)
-         | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> ()))
-  in
-  go ~depth:0 root;
-  (!bytes, !files)
+type walk_totals =
+{ bytes : float
+; files : int
+; visited : int
+; truncated : bool
+}
+
+let walk_immutable_blob_shard ~remaining_budget shard_path (st : Unix.LargeFile.stats) =
+let cached =
+Stdlib.Mutex.protect store_cache_mu (fun () ->
+Hashtbl.find_opt blob_shard_cache shard_path)
+in
+match cached with
+| Some c
+when Int.equal c.dev st.st_dev
+&& Int.equal c.ino st.st_ino
+&& Float.equal c.mtime st.st_mtime
+&& Float.equal c.ctime st.st_ctime ->
+c.bytes, c.files, 1, false
+| Some _ | None ->
+let s_bytes = ref 0.0 in
+let s_files = ref 0 in
+let s_entries = ref 1 in
+let s_truncated = ref false in
+let s_failed = ref false in
+(match Unix.opendir shard_path with
+| exception (Unix.Unix_error _ | Sys_error _) -> s_failed := true
+| dh ->
+Fun.protect
+~finally:(fun () -> try Unix.closedir dh with Unix.Unix_error _ -> ())
+(fun () ->
+try
+while not !s_truncated do
+let name = Unix.readdir dh in
+if not (String.equal name "." || String.equal name "..")
+then
+if !s_entries >= remaining_budget
+then s_truncated := true
+else (
+incr s_entries;
+let child = Filename.concat shard_path name in
+match (Unix.LargeFile.lstat child : Unix.LargeFile.stats) with
+| exception (Unix.Unix_error _ | Sys_error _) -> s_failed := true
+| cst ->
+(match cst.st_kind with
+| Unix.S_REG ->
+s_bytes := !s_bytes +. Int64.to_float cst.st_size;
+incr s_files
+| Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> ()))
+done
+with End_of_file -> ()));
+if not !s_truncated && not !s_failed
+then (
+let entry =
+{ dev = st.st_dev
+; ino = st.st_ino
+; mtime = st.st_mtime
+; ctime = st.st_ctime
+; bytes = !s_bytes
+; files = !s_files
+}
+in
+Stdlib.Mutex.protect store_cache_mu (fun () ->
+Hashtbl.replace blob_shard_cache shard_path entry));
+!s_bytes, !s_files, !s_entries, !s_truncated
 ;;
 
-let store_cache = Atomic.make (neg_infinity, [])
+let walk_dir_totals ~store root =
+let bytes = ref 0.0 in
+let files = ref 0 in
+let visited = ref 0 in
+let truncated = ref false in
+let rec go ~depth path =
+if !visited >= max_walk_entries_per_store
+then truncated := true
+else if depth > max_walk_depth
+then ()
+else (
+incr visited;
+match (Unix.LargeFile.lstat path : Unix.LargeFile.stats) with
+| exception (Unix.Unix_error _ | Sys_error _) -> ()
+| st ->
+(match st.st_kind with
+| Unix.S_REG ->
+bytes := !bytes +. Int64.to_float st.st_size;
+incr files
+| Unix.S_DIR ->
+if Int.equal depth 1
+&& String.equal store "tool_blobs"
+&& is_hex2_shard (Filename.basename path)
+then (
+let remaining_budget = Int.max 1 (max_walk_entries_per_store - !visited + 1) in
+let sb, sf, sv, st_trunc =
+walk_immutable_blob_shard ~remaining_budget path st
+in
+bytes := !bytes +. sb;
+files := !files + sf;
+visited := !visited + (sv - 1);
+if st_trunc then truncated := true)
+else if depth >= max_walk_depth
+then ()
+else if !visited >= max_walk_entries_per_store
+then truncated := true
+else (
+match Unix.opendir path with
+| exception (Unix.Unix_error _ | Sys_error _) -> ()
+| dh ->
+Fun.protect
+~finally:(fun () ->
+try Unix.closedir dh with Unix.Unix_error _ -> ())
+(fun () ->
+try
+while not !truncated do
+let name = Unix.readdir dh in
+if not (String.equal name "."
+|| String.equal name ".."
+|| is_pruned_workspace_subdir ~store name)
+then
+if !visited >= max_walk_entries_per_store
+then truncated := true
+else go ~depth:(depth + 1) (Filename.concat path name)
+done
+with End_of_file -> ()))
+| Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> ()))
+in
+go ~depth:0 root;
+{ bytes = !bytes; files = !files; visited = !visited; truncated = !truncated }
+;;
+
+let ttl_for_walk ~store (w : walk_totals) =
+if w.truncated || String.equal store "playground"
+then store_walk_heavy_interval_sec
+else if w.visited >= medium_store_entry_threshold
+then store_walk_medium_interval_sec
+else store_walk_small_interval_sec
+;;
 
 let is_existing_dir path =
-  match (Unix.LargeFile.lstat path : Unix.LargeFile.stats) with
-  | { st_kind = Unix.S_DIR; _ } -> true
-  | { st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
-    false
-  | exception (Unix.Unix_error _ | Sys_error _) -> false
+match (Unix.LargeFile.lstat path : Unix.LargeFile.stats) with
+| { st_kind = Unix.S_DIR; _ } -> true
+| { st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
+false
+| exception (Unix.Unix_error _ | Sys_error _) -> false
 ;;
 
-let rec store_samples ~masc_root () =
-  let now = Unix.gettimeofday () in
-  let ((last, cached) as current) = Atomic.get store_cache in
-  if now -. last < store_walk_min_interval_sec
-  then cached
-  else (
-    let samples =
-      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        List.concat_map
-          (fun store ->
-            let dir = Filename.concat masc_root store in
-            if is_existing_dir dir
-            then (
-              let bytes, files = walk_dir_totals dir in
-              [ gauge ~labels:[ "store", store ] Otel_metric_store.metric_store_bytes bytes
-              ; gauge ~labels:[ "store", store ] Otel_metric_store.metric_store_files (Float.of_int files)
-              ])
-            else [])
-          watched_store_dirs)
-    in
-    let next = now, samples in
-    if Atomic.compare_and_set store_cache current next
-    then samples
-    else store_samples ~masc_root ())
+let store_samples ~masc_root () =
+let now = Unix.gettimeofday () in
+let stale_stores =
+Stdlib.Mutex.protect store_cache_mu (fun () ->
+List.filter
+(fun store ->
+let key = Filename.concat masc_root store in
+match Hashtbl.find_opt per_store_cache key with
+| Some entry when now < entry.expires_at -> false
+| Some _ | None -> true)
+watched_store_dirs)
+in
+(match stale_stores with
+| [] -> ()
+| _ :: _ ->
+let refreshed =
+Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+List.map
+(fun store ->
+let dir = Filename.concat masc_root store in
+if is_existing_dir dir
+then (
+let w = walk_dir_totals ~store dir in
+let ttl = ttl_for_walk ~store w in
+let s =
+[ gauge ~labels:[ "store", store ] Otel_metric_store.metric_store_bytes w.bytes
+; gauge
+~labels:[ "store", store ]
+Otel_metric_store.metric_store_files
+(Float.of_int w.files)
+]
+in
+dir, { expires_at = now +. ttl; samples = s })
+else dir, { expires_at = now +. store_walk_small_interval_sec; samples = [] })
+stale_stores)
+in
+Stdlib.Mutex.protect store_cache_mu (fun () ->
+List.iter (fun (key, entry) -> Hashtbl.replace per_store_cache key entry) refreshed));
+Stdlib.Mutex.protect store_cache_mu (fun () ->
+List.concat_map
+(fun store ->
+let key = Filename.concat masc_root store in
+match Hashtbl.find_opt per_store_cache key with
+| Some entry -> entry.samples
+| None -> [])
+watched_store_dirs)
 ;;
 
 let fd_samples () =
@@ -294,7 +457,7 @@ let register_once ~masc_root () =
 
 (* One refresh per half minute keeps queue-depth and byte-size surfaces
    near-live while the directory walks stay amortized behind their own
-   60s cache. *)
+   per-store intervals (60s / 300s / 900s). *)
 let store_writer_interval_s = 30.0
 
 let start_store_writer ~sw ~clock ~masc_root () =
@@ -314,5 +477,8 @@ let start_store_writer ~sw ~clock ~masc_root () =
 module For_testing = struct
   let samples = samples
   let write_samples_to_store = write_samples_to_store
-  let reset_store_cache () = Atomic.set store_cache (neg_infinity, [])
+  let reset_store_cache () =
+    Stdlib.Mutex.protect store_cache_mu (fun () ->
+      Hashtbl.clear per_store_cache;
+      Hashtbl.clear blob_shard_cache)
 end

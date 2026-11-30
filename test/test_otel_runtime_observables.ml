@@ -4,7 +4,7 @@
     samples (present from process start: no absence-vs-zero ambiguity),
     omit bus/pool families when those subsystems are not running (unit
     test process), and report watched-store sizes from a real directory
-    walk with the 60s cache honored. *)
+    walk with the per-store cache honored. *)
 
 open Alcotest
 module Obs = Masc.Otel_runtime_observables
@@ -76,7 +76,7 @@ let test_store_bytes_from_walk () =
     | None -> fail "masc_store_bytes{store=tool_calls} missing"
     | Some s ->
       check bool "bytes counted" true (s.value > 0.0);
-      (* second call inside the 60s window serves the cache *)
+      (* second call inside the store's window serves the cache *)
       let again = Obs.For_testing.samples ~masc_root:root () in
       (match
          List.find_opt

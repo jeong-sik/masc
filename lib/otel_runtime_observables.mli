@@ -9,7 +9,7 @@
     HTTP pool occupancy (masc_pool_* from Pool_metrics.current_snapshot —
     this IS the pool export wiring), and on-disk telemetry store sizes
     (#20682: masc_store_bytes / masc_store_files, directory walks cached
-    for 60s).
+    per store for 60s / 300s / 900s).
 
     The first write happens synchronously before the store-writer fiber
     starts, so every sample is present from process start — no

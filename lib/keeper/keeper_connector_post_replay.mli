@@ -7,6 +7,7 @@ type connector_post_replay =
       ; content : string
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.discord_files
+      ; reply_to_message_id : string option
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
@@ -20,8 +21,8 @@ type connector_post_replay =
 val connector_post_gate_input :
   connector:string -> channel_id:string -> content:string ->
   mention_user_ids:string list -> ?thread_ts:string ->
-  ?blocks:Yojson.Safe.t list -> ?discord_files:Keeper_surface_post.discord_files ->
-  unit -> Yojson.Safe.t
+  ?blocks:Yojson.Safe.t list -> ?reply_to_message_id:string ->
+  ?discord_files:Keeper_surface_post.discord_files -> unit -> Yojson.Safe.t
 (** The approved input of one connector post. [discord_files] add the fields
     {!Keeper_surface_post.discord_files_to_fields} names; a text-only post
     has none. *)

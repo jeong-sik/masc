@@ -129,6 +129,22 @@ let thread_ts_of_args ~surface args =
      | _ -> Error "thread_ts must not be repeated")
   | _ -> Error "keeper_surface_post arguments must be an object"
 
+let reply_to_message_id_of_args ~surface args =
+  match args with
+  | `Assoc fields ->
+    (match List.filter (fun (name, _) -> name = "reply_to_message_id") fields with
+     | [] -> Ok None
+     | [ (_, `String value) ] ->
+       if not (String.equal surface discord_label)
+       then Error "reply_to_message_id is supported only for Discord posts"
+       else (
+         match Discord_rest_client.snowflake_of_string value with
+         | Ok id -> Ok (Some (Discord_rest_client.snowflake_to_string id))
+         | Error _ -> Error "reply_to_message_id must be a Discord message id")
+     | [ _ ] -> Error "reply_to_message_id must be a string"
+     | _ -> Error "reply_to_message_id must not be repeated")
+  | _ -> Error "keeper_surface_post arguments must be an object"
+
 (* The ids a Discord post attaches, in the order given. Each is a canonical
    attachment id; a repeat would upload the same file twice. *)
 let attachment_ids_of_json = function

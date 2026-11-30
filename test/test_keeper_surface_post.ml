@@ -425,6 +425,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ; content = "reply in discord thread"
            ; mention_user_ids = []
            ; files = SP.Text_only
+           ; reply_to_message_id = None
            }
        in
        let discord_result =
@@ -432,7 +433,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ~config
            ~meta
            ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~mention_user_ids:_ ~attachments ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments ->
              check bool "text-only post sends no files" true (Option.is_none attachments);
              Ok "discord-msg-1")
            discord_replay
@@ -461,18 +462,22 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
                Masc.Keeper_connector_post_replay.connector_post_gate_input
                  ~connector:"discord" ~channel_id:"discord-thread-9"
                  ~content:"악보와 그림이에요" ~mention_user_ids:[]
+                 ~reply_to_message_id:"400000000000000001"
                  ~discord_files:files ()
            ; channel_id = "discord-thread-9"
            ; content = "악보와 그림이에요"
            ; mention_user_ids = []
            ; files
+           ; reply_to_message_id = Some "400000000000000001"
            }
        in
        let sent_names = ref None in
        let file_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~mention_user_ids:_ ~attachments ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id ~mention_user_ids:_ ~attachments ->
+             check (option string) "the reply target reaches the send"
+               (Some "400000000000000001") reply_to_message_id;
              (match attachments with
               | Some (Channel_gate_discord_state.Uploads (first, rest)) ->
                 sent_names :=
@@ -495,7 +500,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let half_sent =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~mention_user_ids:_ ~attachments:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ->
              Error
                (Channel_gate_discord_state.Voice_failed_after_text
                   { text_message_id = "discord-text-7"
@@ -538,7 +543,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let missing_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~mention_user_ids:_ ~attachments:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ->
              fail "a post naming a missing file reached Discord")
            (file_replay (SP.Files (png_id, [ missing_id ])))
        in
@@ -555,7 +560,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let midi_voice_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~mention_user_ids:_ ~attachments:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ->
              fail "a MIDI voice message reached Discord")
            (file_replay (SP.Voice_message midi_id))
        in
@@ -812,6 +817,24 @@ let test_thread_ts_args_decode () =
   with
   | Error _ -> ()
   | Ok _ -> fail "non-string thread_ts was accepted"
+
+let test_reply_to_message_id_args_decode () =
+  let decode ?(surface = "discord") value =
+    SP.reply_to_message_id_of_args ~surface (`Assoc [ "reply_to_message_id", value ])
+  in
+  check (result (option string) string) "a message id"
+    (Ok (Some "400000000000000001")) (decode (`String "400000000000000001"));
+  check (result (option string) string) "absent" (Ok None)
+    (SP.reply_to_message_id_of_args ~surface:"discord" (`Assoc []));
+  List.iter
+    (fun (label, outcome) ->
+       match outcome with
+       | Error _ -> ()
+       | Ok _ -> fail (label ^ " was accepted"))
+    [ "a Slack reply", decode ~surface:"slack" (`String "400000000000000001")
+    ; "a non-numeric id", decode (`String "message-1")
+    ; "a number", decode (`Int 4)
+    ]
 
 let test_discord_files_args_decode () =
   let id c = "att_" ^ String.make 64 c in
@@ -1287,6 +1310,8 @@ let () =
             test_thread_ts_args_decode;
           test_case "blocks decode closes its domain" `Quick
             test_blocks_args_decode;
+          test_case "reply_to_message_id decode closes its domain" `Quick
+            test_reply_to_message_id_args_decode;
           test_case "attachment_ids and as_voice_message decode closes its domain" `Quick
             test_discord_files_args_decode;
           test_case "approved Discord input carries files and voice" `Quick

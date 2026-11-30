@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { runFinished, runStarted } from '../../test-support/keeper-run-frames'
 import type { AttachmentRef } from '../../api/attachments'
 import { currentSessionEpoch } from '../../core/auth'
 import { dedupeHistoryToolRows, groupTranscriptEntries, parseChatMessageBlocks, shouldRenderChatEntry, DEFAULT_CHAT_BLOCK_PREFS } from './chat-blocks'
@@ -235,7 +236,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
           response: { content_generation: 2, stream_scope: 1 },
         },
       },
-      { type: 'RUN_FINISHED' },
+      runFinished(),
     ]
 
     const onAttachment = vi.fn()
@@ -280,10 +281,10 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
       if (url.pathname === '/api/v1/keepers/chat/stream' && init?.method === 'POST') {
         chatPostBody = JSON.parse(String(init.body)) as Record<string, unknown>
         const sseEvents = [
-          { type: 'CUSTOM', name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', value: { operation_id: chatPostBody.request_id, state: 'Running', queued_count: 0 } },
+          runStarted({ operationId: String(chatPostBody.request_id), state: 'Running', queuedCount: 0 }),
           { type: 'TEXT_MESSAGE_CONTENT', delta: '이미지를 생성했습니다.', response: { content_generation: 1, stream_scope: 0 } },
           { type: 'CUSTOM', name: 'masc.KEEPER_ATTACHMENT', value: { ...ATT_GEN, role: 'assistant', response: { content_generation: 1, stream_scope: 0 } } },
-          { type: 'RUN_FINISHED' },
+          runFinished(),
         ]
         return new Response(
           sseEvents.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(''),

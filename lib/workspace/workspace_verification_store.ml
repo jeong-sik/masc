@@ -435,8 +435,30 @@ let inspect_producer_relative_artifact ?artifact_read ?request_id ?index ~base_p
         ~agent_name:worker
       |> Env_config_core.strip_trailing_slashes
     in
-    let target = Filename.concat ownership_root relative_path in
-    match read_host_artifact ~ownership_root target with
+    (* #27552: keepers emit repository-root-relative evidence ("lib/...") but
+       the sandbox root carries the repo under repos/<name>/. Read from the
+       sandbox root first, then fall back to the project root, so both
+       spellings resolve. Only a missing target falls through. *)
+    let read_from_root root =
+      if root = ""
+      then read_host_artifact ~ownership_root:project_root (Filename.concat project_root relative_path)
+      else read_host_artifact ~ownership_root:root (Filename.concat root relative_path)
+    in
+    let first = read_from_root ownership_root in
+    let resolved =
+      match first with
+      | Error Evidence_missing -> read_from_root project_root
+      | Error Evidence_not_regular_file -> first
+      | Error Evidence_outside_worker_playground -> first
+      | Error Evidence_invalid_utf8 -> first
+      | Error Evidence_symbolic_link -> first
+      | Error Evidence_changed_during_read -> first
+      | Error (Evidence_read_error _ as error) -> Error error
+      | Error (Too_large _ as error) -> Error error
+      | Error (Storage_failed _ as error) -> Error error
+      | Ok _ -> first
+    in
+    match resolved with
     | Ok (Text_payload { content; bytes }) ->
       store_text_artifact ~base_path ~reference ~content ~bytes
     | Ok (Binary_payload { data; bytes; sha256; format }) ->

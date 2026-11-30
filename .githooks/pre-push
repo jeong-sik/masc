@@ -7,13 +7,15 @@
 # fast offline feedback, whereas the required CI gate (`scripts/ci/pr_no_merge_commits.py`)
 # is authoritative for exact PR `base..head` and `same_repo` `release/v*` exemptions.
 #
-# Also refuse a push to a branch whose pull requests have all merged or closed.
-# Commits pushed after a squash merge never reach main, and a branch the merge
-# deleted comes back as a new branch. The check asks GitHub through `gh` for
-# the pull requests whose head is that branch in the repository being pushed to.
+# Also refuse a push to a branch that has a merged or closed pull request and no
+# open one. Commits pushed after a squash merge never reach main, and a branch the
+# merge deleted comes back as a new branch. The check asks GitHub through `gh` for
+# the pull requests opened in the repository being pushed to whose head is that
+# branch of that same repository. Pull requests from forks are not counted, and a
+# push to a fork is not checked against pull requests into the fork's parent.
 # A branch with an open pull request, or with none yet, passes. When `gh` is
 # missing or its answer cannot be read, the push is refused rather than let through.
-# A remote outside github.com has no pull requests, so the check does not apply there.
+# A remote whose host is not github.com is not checked.
 
 set -euo pipefail
 
@@ -80,7 +82,7 @@ done
 
 # The URL with any user:password@ part masked, for messages.
 masked_url() {
-  local re='^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]+@(.*)$'
+  local re='^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@(.*)$'
   if [[ "$1" =~ $re ]]; then
     printf '%s***@%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
   else
@@ -90,18 +92,35 @@ masked_url() {
 
 # Prints "OWNER NAME" of a github.com push URL. Returns 1 when the URL points
 # somewhere else, and 2 when it points at github.com without a readable OWNER/NAME.
+# An ssh URL may name a Host alias from the ssh config, so its host is resolved
+# with `ssh -G` (which reads the config and connects nowhere) before comparing.
 github_repo_of_url() {
-  local re_url='^(https?|ssh|git)://([^/@]+@)?(ssh\.)?github\.com(:[0-9]+)?/(.*)$'
-  local re_scp='^([^/@]+@)?github\.com:(.*)$'
-  local re_repo='^([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)$'
-  local path
+  local re_url='^(https?|git|ssh|git\+ssh|ssh\+git)://([^/]*@)?([^/:]+)(:[0-9]+)?/(.*)$'
+  local re_scp='^([^/@]+@)?([^/:]+):(.*)$'
+  local re_host='^((www|ssh)\.)?github\.com$'
+  local re_repo='^/*([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)$'
+  local host path over_ssh=0 resolved
   if [[ "$1" =~ $re_url ]]; then
+    host="${BASH_REMATCH[3]}"
     path="${BASH_REMATCH[5]}"
+    case "${BASH_REMATCH[1]}" in
+      ssh|git+ssh|ssh+git) over_ssh=1 ;;
+      *) ;;
+    esac
   elif [[ "$1" =~ $re_scp ]]; then
-    path="${BASH_REMATCH[2]}"
+    host="${BASH_REMATCH[2]}"
+    path="${BASH_REMATCH[3]}"
+    over_ssh=1
   else
     return 1
   fi
+  host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+  if ! [[ "$host" =~ $re_host ]] && [[ "$over_ssh" -eq 1 ]] && [[ "$host" != -* ]] \
+    && command -v ssh >/dev/null 2>&1; then
+    resolved="$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }')" || resolved=""
+    host="$(printf '%s' "$resolved" | tr '[:upper:]' '[:lower:]')"
+  fi
+  [[ "$host" =~ $re_host ]] || return 1
   path="${path%/}"
   path="${path%.git}"
   if [[ "$path" =~ $re_repo ]]; then

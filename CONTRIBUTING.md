@@ -78,9 +78,9 @@ running it.
 
 The `pre-commit` hook refuses a commit on `main`, `master` or `develop`, and
 `pre-push` refuses pushing merge commits on ordinary feature or stack branches
-(`release/*` is exempt) and pushing to a branch whose pull requests have all
-merged or closed (it asks GitHub through an authenticated `gh`). Neither hook
-runs a build.
+(`release/*` is exempt) and pushing to a branch that has a merged or closed
+same-repository pull request and no open one (it asks GitHub through an
+authenticated `gh`). Neither hook runs a build.
 
 ## Where things are
 

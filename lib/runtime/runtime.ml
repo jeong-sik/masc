@@ -3975,7 +3975,7 @@ let set_runtime_lane_candidates ?runtime_config_path ?expected_source_revision ~
   let* runtime_ids = validated_lane_candidates runtime_ids |> Result.map_error invalid in
   edit_runtime_lane_source ?runtime_config_path ?expected_source_revision
     (fun ~content _ ->
-       write_lane_candidates ~content ~lane_id ~runtime_ids |> closed_edit |> Result.map_error invalid)
+       write_lane_candidates ~content ~lane_id ~runtime_ids |> closed_edit)
 ;;
 
 let remove_runtime_lane_if_revision ?runtime_config_path ~expected_source_revision ~lane_id () =

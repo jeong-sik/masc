@@ -1064,6 +1064,18 @@ module For_testing : sig
   val parse_capabilities : Yojson.Safe.t -> agent_capabilities
   val parse_session_update : driver:driver -> Yojson.Safe.t -> stream_event option
   val parse_prompt_usage : Yojson.Safe.t -> usage
+
+  (** Grok Build's counts from the prompt result's [_meta.usage]. *)
+  val parse_grok_prompt_usage : Yojson.Safe.t -> usage
+
+  (** The [HOME] and [GROK_HOME] a Grok Build host is spawned with:
+      [isolated_home], and the operator's [GROK_HOME] from [env], else
+      [$HOME/.grok]. [Error] when neither is set or the result is relative. *)
+  val grok_home_environment
+    :  env:string array
+    -> isolated_home:string
+    -> ((string * string) list, string) result
+
   val parse_stop_reason : string -> stop_reason
   val max_prompt_stream_bytes : int
 end

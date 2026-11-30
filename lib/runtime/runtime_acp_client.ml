@@ -5417,6 +5417,8 @@ module For_testing = struct
   let parse_capabilities = parse_capabilities
   let parse_session_update = parse_session_update
   let parse_prompt_usage = parse_prompt_usage
+  let parse_grok_prompt_usage = parse_grok_prompt_usage
+  let grok_home_environment = grok_home_environment
   let parse_stop_reason = parse_stop_reason
   let max_prompt_stream_bytes = max_prompt_stream_bytes
 end

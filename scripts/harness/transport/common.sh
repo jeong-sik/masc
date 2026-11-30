@@ -9,7 +9,6 @@ ROOT_DIR="$(cd "${COMMON_DIR}/../../.." && pwd)"
 source "${ROOT_DIR}/scripts/harness/lib/server_bootstrap.sh"
 
 MASC_HTTP_PORT="${MASC_HTTP_PORT:-$(harness_pick_free_port)}"
-MASC_GRPC_PORT="${MASC_GRPC_PORT:-$(harness_pick_free_port)}"
 # The TLS listener defaults to 8938; a free port keeps the harness
 # server off an operator's listener instead of skipping with bind_failed.
 MASC_HTTPS_PORT="${MASC_HTTPS_PORT:-$(harness_pick_free_port)}"
@@ -18,14 +17,11 @@ MASC_HTTPS_PORT="${MASC_HTTPS_PORT:-$(harness_pick_free_port)}"
 # harness scripts use that same name directly so the probed endpoint matches
 # the configured server endpoint.
 MASC_HTTP_BASE_URL="${MASC_HTTP_BASE_URL:-http://127.0.0.1:${MASC_HTTP_PORT}}"
-MASC_GRPC_ADDR="127.0.0.1:${MASC_GRPC_PORT}"
 
 export ROOT_DIR
 export MASC_HTTP_PORT
-export MASC_GRPC_PORT
 export MASC_HTTPS_PORT
 export MASC_HTTP_BASE_URL
-export MASC_GRPC_ADDR
 
 PASS=0
 FAIL=0
@@ -123,8 +119,6 @@ ensure_server() {
 
   # shellcheck disable=SC2031
   export MASC_BASE_PATH="${TRANSPORT_SERVER_BASE_PATH}"
-  export MASC_GRPC_ENABLED="${MASC_GRPC_ENABLED:-1}"
-  export MASC_GRPC_PORT
   export MASC_WS_ENABLED="${MASC_WS_ENABLED:-1}"
   export MASC_HOST="${MASC_HOST:-127.0.0.1}"
   export MASC_HTTP_PORT

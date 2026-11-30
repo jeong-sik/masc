@@ -111,25 +111,6 @@ let websocket_discovery_json (ctx : http_context) =
   `Assoc fields
 ;;
 
-type runtime_registrations =
-  { grpc_service_name : string
-  ; grpc_health_service_name : string
-  }
-
-let runtime_registrations =
-  Atomic.make
-    { grpc_service_name = "MascGrpcService"
-    ; grpc_health_service_name = "grpc.health.v1.Health"
-    }
-
-let register_grpc_service_name name =
-  Atomic_util.update runtime_registrations (fun current ->
-    { current with grpc_service_name = name })
-
-let register_grpc_health_service_name name =
-  Atomic_util.update runtime_registrations (fun current ->
-    { current with grpc_health_service_name = name })
-
 let enabled_protocols_json () =
   let protocols =
     List.fold_left
@@ -142,11 +123,6 @@ let enabled_protocols_json () =
 ;;
 
 let transport_status_json (ctx : http_context) =
-  let registrations = Atomic.get runtime_registrations in
-  let grpc_enabled = Env_config.Transport.grpc_enabled () in
-  let grpc_port = Env_config.Transport.grpc_port in
-  let grpc_state = Transport_metrics.grpc_listener_snapshot () in
-  let grpc_reachable = Transport_metrics.grpc_listener_is_listening grpc_state in
   let streamable_auth_policy_present =
     Env_config.Transport.http_auth_strict_env_enabled ()
   in
@@ -162,25 +138,6 @@ let transport_status_json (ctx : http_context) =
              ; "mcp_url", `String (ctx.base_url ^ "/mcp")
              ; "sse_url", `String (ctx.base_url ^ "/mcp?sse_kind=observer")
              ]) )
-    ; ( "grpc"
-      , `Assoc
-          ([ "enabled", `Bool grpc_enabled ]
-           @ maybe_configured_fields
-               ~include_configured:ctx.include_configured
-               grpc_enabled
-           @ Transport_metrics.grpc_listener_fields grpc_state
-           @ [ "reachable", `Bool grpc_reachable
-             ; "port", `Int grpc_port
-             ; "service", `String registrations.grpc_service_name
-             ; "health_service", `String registrations.grpc_health_service_name
-             ]
-           @
-           if grpc_enabled
-           then [ "url", `String (Printf.sprintf
-                            "grpc://%s:%d"
-                            Masc_network_defaults.(url_host_to_string (url_host_of_string ctx.host))
-                            grpc_port) ]
-           else []) )
     ; "websocket", websocket_discovery_json ctx
     ; "total_sessions", `Int (Transport_bridge.total_session_count ())
     ; "enabled_protocols", enabled_protocols_json ()

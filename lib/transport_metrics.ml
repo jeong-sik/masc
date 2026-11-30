@@ -1,11 +1,10 @@
 (** Transport Observability Metrics for 50-agent monitoring.
 
-    Collects SSE, gRPC, and agent-health transport metrics in
+    Collects SSE and agent-health transport metrics in
     Otel_metric_store text format via the existing Otel_metric_store module.
 
     Metric naming follows Otel_metric_store conventions:
     - masc_sse_* for SSE transport
-    - masc_grpc_* for gRPC transport
     - masc_agent_heartbeat_* for agent liveness *)
 
 (** {1 SSE Metrics} *)
@@ -145,17 +144,17 @@ let inc_broadcast_failure ?target () =
   Otel_metric_store.inc_counter Otel_metric_store.metric_sse_broadcast_failures ~labels ()
 ;;
 
-(* P1 silent-failure fix (transport scan):
-   notify_external_subscribers in lib/sse.ml previously only logged
-   callback exceptions (Log.Misc.warn), leaving gRPC subscriber
-   flapping invisible to dashboards.  Counter is unlabelled because
-   the subscriber identity is high-cardinality (sub_id is gRPC stream
-   id); operators can correlate via the warn log line if needed. *)
 let inc_sse_broadcast_skipped_no_observer () =
   Otel_metric_store.inc_counter
     Otel_metric_store.metric_sse_broadcast_skipped_no_observer ()
 ;;
 
+(* P1 silent-failure fix (transport scan):
+   notify_external_subscribers in lib/sse.ml previously only logged
+   callback exceptions (Log.Misc.warn), leaving external subscriber
+   flapping invisible to dashboards.  Counter is unlabelled because
+   the subscriber identity is high-cardinality (each subscriber has its
+   own sub_id); operators can correlate via the warn log line if needed. *)
 let inc_external_subscriber_callback_failure () =
   Otel_metric_store.inc_counter Otel_metric_store.metric_sse_external_subscriber_callback_failures ()
 ;;
@@ -213,31 +212,6 @@ let inc_mcp_auth_reject ~endpoint ~reason =
 
 let inc_sse_reconnect () = Otel_metric_store.inc_counter Otel_metric_store.metric_sse_reconnects ()
 
-(** {1 gRPC Metrics} *)
-
-let set_grpc_active_streams count =
-  set_source_gauge Otel_metric_store.metric_grpc_active_streams (float_of_int count)
-;;
-
-let observe_grpc_heartbeat_latency seconds =
-  Otel_metric_store.observe_histogram Otel_metric_store.metric_grpc_heartbeat_latency seconds
-;;
-
-let set_grpc_subscribers count =
-  set_source_gauge Otel_metric_store.metric_grpc_subscribers (float_of_int count)
-;;
-
-let inc_grpc_events_delivered ?(delta = 1) () =
-  Otel_metric_store.inc_counter
-    Otel_metric_store.metric_grpc_events_delivered
-    ~delta:(float_of_int delta)
-    ()
-;;
-
-let inc_grpc_events_dropped () =
-  Otel_metric_store.inc_counter Otel_metric_store.metric_grpc_events_dropped ()
-;;
-
 (** {1 WebSocket Metrics} *)
 
 let set_ws_sessions count =
@@ -286,15 +260,6 @@ let observe_ws_message_bytes_sent n =
     Otel_metric_store.metric_ws_message_bytes
     ~labels:[ "direction", "send" ]
     bytes
-;;
-
-let inc_grpc_bytes_sent ~bytes =
-  if bytes > 0
-  then
-    Otel_metric_store.inc_counter
-      Otel_metric_store.metric_grpc_bytes_sent
-      ~delta:(float_of_int bytes)
-      ()
 ;;
 
 let inc_ws_delta_built () = Otel_metric_store.inc_counter Otel_metric_store.metric_ws_delta_built ()
@@ -511,59 +476,12 @@ let http_listener_json ?now () =
     ]
 ;;
 
-(** {1 Environment-derived Transport Config} *)
-
-type grpc_listener_failure =
-  | Initialization_failed
-  | Address_in_use
-  | Bind_failed
-  | Serve_failed
-
-type grpc_listener_state =
-  | Not_started
-  | Disabled
-  | Binding
-  | Listening
-  | Failed of grpc_listener_failure
-  | Stopped
-
-let grpc_listener_state = Atomic.make Not_started
-let set_grpc_listener_state state =
-  let previous = Atomic.exchange grpc_listener_state state in
-  if previous <> state then notify_source_changed ()
-;;
-let grpc_listener_snapshot () = Atomic.get grpc_listener_state
-
-let grpc_listener_is_listening = function
-  | Listening -> true
-  | Not_started | Disabled | Binding | Failed _ | Stopped -> false
-
-let grpc_listener_fields state =
-  let status, failure =
-    match state with
-    | Not_started -> "not_started", None
-    | Disabled -> "disabled", None
-    | Binding -> "binding", None
-    | Listening -> "listening", None
-    | Stopped -> "stopped", None
-    | Failed Address_in_use -> "bind_failed", Some "address_in_use"
-    | Failed Bind_failed -> "bind_failed", Some "bind_failed"
-    | Failed Initialization_failed -> "failed", Some "initialization_failed"
-    | Failed Serve_failed -> "failed", Some "serve_failed"
-  in
-  [ "listening", `Bool (grpc_listener_is_listening state)
-  ; "listen_status", `String status
-  ; "listen_failure", Json_util.string_opt_to_json failure
-  ]
+(** {1 WebSocket Runtime Readiness} *)
 
 let ws_same_origin_runtime_ready : bool Atomic.t = Atomic.make false
 let set_ws_same_origin_runtime_ready ready =
   let previous = Atomic.exchange ws_same_origin_runtime_ready ready in
   if previous <> ready then notify_source_changed ()
-
-let grpc_enabled () = Env_config.Transport.grpc_enabled ()
-let grpc_port () = Env_config.Transport.grpc_port
-let grpc_listening () = grpc_listener_is_listening (grpc_listener_snapshot ())
 
 (** {1 Agent Health Metrics} *)
 
@@ -584,29 +502,25 @@ let http_listener_mode () =
   Env_config.Transport.effective_h2_mode ()
 ;;
 
-(* Closed so the reader lands on the same four values the writer can produce.
+(* Closed so the reader lands on the same three values the writer can produce.
    Spelled as free strings, the TUI carried whatever arrived and rendered it,
    so a producer typo or a retired spelling reached the operator as a path
    name rather than as a decode failure (#27652). *)
 type primary_path_kind =
-  | Grpc_subscribe
   | Websocket
   | Sse
   | Streamable_http
 [@@deriving enumerate]
 
 let primary_path_kind_to_string = function
-  | Grpc_subscribe -> "grpc_subscribe"
   | Websocket -> "websocket"
   | Sse -> "sse"
   | Streamable_http -> "streamable_http"
 
 let primary_path_kind_of_string s = List.find_opt (fun v -> String.equal (primary_path_kind_to_string v) s) all_of_primary_path_kind
 
-let primary_path ~grpc_subscribers ~ws_sessions ~sse_sessions =
-  if grpc_subscribers > 0
-  then Grpc_subscribe
-  else if ws_sessions > 0
+let primary_path ~ws_sessions ~sse_sessions =
+  if ws_sessions > 0
   then Websocket
   else if sse_sessions > 0
   then Sse
@@ -719,23 +633,12 @@ let transport_health_json () =
   let broadcast_avg =
     if broadcast_count > 0.0 then broadcast_sum /. broadcast_count else 0.0
   in
-  let grpc_streams = v Otel_metric_store.metric_grpc_active_streams () in
-  let grpc_subscribers = v Otel_metric_store.metric_grpc_subscribers () in
-  let grpc_heartbeat_sum = v Otel_metric_store.metric_grpc_heartbeat_latency () in
-  let grpc_heartbeat_count = v Otel_metric_store.metric_grpc_heartbeat_latency_count () in
-  let grpc_heartbeat_avg =
-    if grpc_heartbeat_count > 0.0 then grpc_heartbeat_sum /. grpc_heartbeat_count else 0.0
-  in
-  let grpc_events = v Otel_metric_store.metric_grpc_events_delivered () in
-  let grpc_events_dropped = v Otel_metric_store.metric_grpc_events_dropped () in
   let stale_agents = v Otel_metric_store.metric_agent_stale_total () in
   let lifecycle_dispatch_rejections =
     int_of_float
       (Otel_metric_store.metric_total Keeper_metrics.(to_string LifecycleDispatchRejections))
   in
   let ws_sessions = int_of_float (v Otel_metric_store.metric_ws_sessions ()) in
-  let grpc_configured = grpc_enabled () in
-  let grpc_state = grpc_listener_snapshot () in
   let ws_configured = ws_enabled () in
   let ws_live = ws_same_origin_ready () in
   let listener_mode = http_listener_mode () in
@@ -747,10 +650,8 @@ let transport_health_json () =
     | Env_config.Transport.H1_only -> false
     | Env_config.Transport.Auto | Env_config.Transport.H2_only -> true
   in
-  let grpc_subscribers_i = int_of_float grpc_subscribers in
   let primary_path =
     primary_path
-      ~grpc_subscribers:grpc_subscribers_i
       ~ws_sessions
       ~sse_sessions:sse_total
   in
@@ -790,17 +691,6 @@ let transport_health_json () =
           ; ( "hot_sessions"
             , `List (List.map hot_session_json (Atomic.get sse_hot_sessions)) )
           ] )
-    ; ( "grpc"
-      , `Assoc
-          (grpc_listener_fields grpc_state
-           @ [ "configured", `Bool grpc_configured
-             ; "port", `Int (grpc_port ())
-             ; "active_streams", `Int (int_of_float grpc_streams)
-             ; "subscribers", `Int grpc_subscribers_i
-             ; "heartbeat_avg_seconds", `Float grpc_heartbeat_avg
-             ; "events_delivered", `Int (int_of_float grpc_events)
-             ; "events_dropped", `Int (int_of_float grpc_events_dropped)
-             ]) )
     ; ( "websocket"
       , `Assoc
           [ "configured", `Bool ws_configured

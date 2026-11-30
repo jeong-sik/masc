@@ -146,14 +146,6 @@ let test_typed_boot_values_skip_string_roundtrip () =
     Alcotest.(check bool) "type mismatch fails closed" true
       (raises_config_error (fun () -> C.get_int ~default:0 "MASC_TEST_TYPED_BOOL")))
 
-let test_port_malformed_fails_closed () =
-  List.iter
-    (fun raw ->
-       with_env "MASC_TEST_BAD_PORT" raw @@ fun () ->
-       Alcotest.(check bool) ("bad port " ^ raw ^ " raises Config_error") true
-         (raises_config_error (fun () -> C.get_port ~default:8080 "MASC_TEST_BAD_PORT")))
-    [ "0"; "70000"; "-1"; "abc" ]
-
 let () =
   Alcotest.run "Env_config_core_nonneg"
     [ ( "get_int_nonneg"
@@ -179,6 +171,5 @@ let () =
         ; Alcotest.test_case "bool case-insensitive synonyms" `Quick test_get_bool_case_insensitive_synonyms
         ; Alcotest.test_case "empty value → default (silent)" `Quick test_empty_value_is_unset_default
         ; Alcotest.test_case "typed boot values skip string roundtrip" `Quick test_typed_boot_values_skip_string_roundtrip
-        ; Alcotest.test_case "malformed port fails closed" `Quick test_port_malformed_fails_closed
         ] )
     ]

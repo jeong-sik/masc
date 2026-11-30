@@ -1,6 +1,6 @@
 (** Transport_bridge — Unified transport provider interface.
 
-    Each transport (SSE, WS, gRPC) implements {!PROVIDER}
+    Each transport (SSE, WS) implements {!PROVIDER}
     and registers at server bootstrap. The bridge centralizes:
     - Discovery: protocol enumeration, Agent Card generation
     - Metrics: aggregate session/connection counts
@@ -15,7 +15,7 @@
 (** Contract that every transport must satisfy. *)
 module type PROVIDER = sig
   val name : string
-  (** Short identifier: "sse", "ws", "grpc". *)
+  (** Short identifier: "sse", "ws". *)
 
   val protocol : Transport.protocol
   (** Which protocol enum this provider implements. *)

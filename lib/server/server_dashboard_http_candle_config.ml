@@ -1258,7 +1258,7 @@ let is_routing_failover_key (full_key : string) : bool =
    stay classified as [Restart_required]. *)
 let is_restart_only_section_segment seg_norm =
   match seg_norm with
-  | "server" | "http" | "grpc" | "listener" | "listeners" | "storage"
+  | "server" | "http" | "listener" | "listeners" | "storage"
   | "pool" | "pools" | "domain_pool" | "executor_pool" | "worker_pool"
   | "tls" | "ssl" | "socket" | "sockets" | "bind" -> true
   | _ -> false
@@ -1270,7 +1270,7 @@ let is_restart_only_runtime_key ~segs_norm ~leaf_norm =
     match leaf_norm with
     | "bind" | "bind_host" | "bind_addr" | "bind_address"
     | "listen" | "listen_addr" | "listen_address" | "listen_host" | "listen_port"
-    | "port" | "grpc_port" | "http_port"
+    | "port" | "http_port"
     | "storage_root" | "storage_dir" | "storage_path" | "storage_backend"
     | "data_root" | "data_dir" | "base_path" | "masc_root"
     | "socket" | "socket_path" | "unix_socket"

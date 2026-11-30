@@ -348,33 +348,6 @@ and masc_http_base_url_opt () =
   |> trim_opt
   |> Option.map strip_trailing_slashes
 
-(** {1 Additional Helpers} *)
-
-(** Read a TCP port from env or typed boot store, validated to [1, 65535].
-    Returns default on missing or blank values; raises [Config_error] on
-    out-of-range or non-integer values. *)
-let get_port ~default name =
-  let validate_port p =
-    if p > 0 && p < 65536 then p
-    else reject_malformed_env ~name ~raw:(string_of_int p) ~type_name:"TCP port in [1, 65535]"
-  in
-  match resolve_value name with
-  | Unset -> default
-  | From_toml (Config_boot_overrides.Int p) -> validate_port p
-  | From_toml (Config_boot_overrides.String raw)
-  | From_env raw ->
-    (match trim_opt (Some raw) with
-     | None -> default
-     | Some s ->
-       (match Safe_ops.int_of_string_safe s with
-        | Some p -> validate_port p
-        | None -> reject_malformed_env ~name ~raw:s ~type_name:"TCP port in [1, 65535]"))
-  | From_toml ((Config_boot_overrides.Bool _ | Float _) as v) ->
-    reject_malformed_env
-      ~name
-      ~raw:(Config_boot_overrides.typed_value_to_string v)
-      ~type_name:"TCP port in [1, 65535]"
-
 (** {1 Host pressure integration} *)
 
 let host_fd_pressure_state_file_env_key = "MASC_HOST_FD_PRESSURE_STATE_FILE"

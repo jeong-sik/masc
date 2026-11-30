@@ -56,35 +56,42 @@ let member name : Json_value.t -> Json_value.t option = function
   | Object members -> List.assoc_opt name members
   | Null | Bool _ | Number _ | String _ | Array _ -> None
 
-let ( let+ ) option f = Option.bind option f
+let rec at_path json = function
+  | [] -> Some json
+  | name :: rest -> Option.bind (member name json) (fun value -> at_path value rest)
+
+type definitions = { event : Json_schema.def; by_type : (string * Json_schema.def) list }
 
 (* The definition each frame type names, read from the schema itself: every
    Event branch is {"$ref": "#/$defs/<name>"} and that definition fixes
    properties.type to one const. *)
-let definitions_by_type schema_path schema =
-  let def name = let+ defs = member "$defs" schema in member name defs in
-  let type_const name =
-    let+ definition = def name in
-    let+ properties = member "properties" definition in
-    let+ type_schema = member "type" properties in
-    member "const" type_schema
+let definitions schema_path schema_json schema =
+  let find name =
+    match Json_schema.find_def schema name with
+    | Some def -> Ok def
+    | None -> errorf "%s: $defs has no %s" schema_path name
   in
-  match (let+ event = def event_def in member "oneOf" event) with
+  let* event = find event_def in
+  let branch json =
+    match member "$ref" json with
+    | Some (String reference) ->
+      (match String.split_on_char '/' reference with
+       | [ "#"; "$defs"; name ] ->
+         (match at_path schema_json [ "$defs"; name; "properties"; "type"; "const" ] with
+          | Some (String frame_type) ->
+            let* def = find name in
+            Ok (frame_type, def)
+          | Some (Null | Bool _ | Number _ | Array _ | Object _) | None ->
+            errorf "%s: %s has no string properties.type.const" schema_path name)
+       | [] | [ _ ] | [ _; _ ] | [ _; _; _ ] | _ :: _ :: _ :: _ :: _ ->
+         errorf "%s: Event branch $ref %S is not #/$defs/<name>" schema_path reference)
+    | Some (Null | Bool _ | Number _ | Array _ | Object _) | None ->
+      errorf "%s: an Event branch is not a $ref" schema_path
+  in
+  match at_path schema_json [ "$defs"; event_def; "oneOf" ] with
   | Some (Array branches) ->
-    map_result (fun branch ->
-      match member "$ref" branch with
-      | Some (String reference) ->
-        (match String.split_on_char '/' reference with
-         | [ "#"; "$defs"; name ] ->
-           (match type_const name with
-            | Some (String frame_type) -> Ok (frame_type, name)
-            | Some (Null | Bool _ | Number _ | Array _ | Object _) | None ->
-              errorf "%s: %s has no string properties.type.const" schema_path name)
-         | [] | [ _ ] | [ _; _ ] | [ _; _; _ ] | _ :: _ :: _ :: _ :: _ ->
-           errorf "%s: Event branch $ref %S is not #/$defs/<name>" schema_path reference)
-      | Some (Null | Bool _ | Number _ | Array _ | Object _) | None ->
-        errorf "%s: an Event branch is not a $ref" schema_path)
-      branches
+    let* by_type = map_result branch branches in
+    Ok { event; by_type }
   | Some (Null | Bool _ | Number _ | String _ | Object _) | None ->
     errorf "%s: $defs.%s.oneOf is not a list" schema_path event_def
 
@@ -185,11 +192,7 @@ let run schema_path source_path frames_path =
   in
   let* schema_json = parse_json ~path:schema_path schema_bytes in
   let* schema = Json_schema.compile schema_json |> Result.map_error Json_schema.compile_error_to_string in
-  let* by_type = definitions_by_type schema_path schema_json in
-  let* () =
-    if Json_schema.has_def schema event_def then Ok ()
-    else errorf "%s: $defs has no %s" schema_path event_def
-  in
+  let* { event; by_type } = definitions schema_path schema_json schema in
   let* cases = frames frames_path in
   let check (case, frame) =
     let frame_type =
@@ -201,14 +204,12 @@ let run schema_path source_path frames_path =
       match frame_type with
       | None -> Error "no string type"
       | Some t ->
-        (match Option.bind (List.assoc_opt t by_type) (fun def -> Json_schema.validate_def schema def frame) with
-         | Some violations -> Ok violations
+        (match List.assoc_opt t by_type with
+         | Some def -> Ok (Json_schema.validate_def schema def frame)
          | None -> Error (Printf.sprintf "type %S names no event definition" t))
     in
     let is_event =
-      match Json_schema.validate_def schema event_def frame with
-      | Some [] -> true
-      | Some (_ :: _) | None -> false
+      match Json_schema.validate_def schema event frame with [] -> true | _ :: _ -> false
     in
     { case; frame_type; own; is_event }
   in

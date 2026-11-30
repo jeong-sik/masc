@@ -40,7 +40,11 @@ val compile_error_to_string : compile_error -> string
 type t
 
 val compile : Json_value.t -> (t, compile_error) result
-val has_def : t -> string -> bool
+
+type def
+(** A definition under the root's [$defs]. *)
+
+val find_def : t -> string -> def option
 
 type violation = { at : string; kind : kind }
 (** [at] is the instance location as an RFC 6901 pointer. *)
@@ -69,9 +73,8 @@ val validate : t -> Json_value.t -> violation list
     included. A failing [oneOf] reports one {!One_of_mismatch}, not the
     errors of each branch. *)
 
-val validate_def : t -> string -> Json_value.t -> violation list option
-(** As {!validate}, against [$defs/<name>]; [None] when [$defs] has no such
-    name. *)
+val validate_def : t -> def -> Json_value.t -> violation list
+(** As {!validate}, against the definition. *)
 
 val type_name : json_type -> string
 

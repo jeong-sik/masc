@@ -50,6 +50,7 @@ let live_frames () =
       (fun (projection, acc) (entry : L.journaled_event) ->
          let projection, projected =
            Projection.project
+             ~seq:entry.seq
              ~timestamp:entry.ts
              ~redact_text:Fun.id
 
@@ -307,7 +308,7 @@ let live_events () =
     List.fold_left
       (fun (projection, acc) (entry : L.journaled_event) ->
          let projection, projected =
-           Projection.project ~timestamp:entry.ts ~redact_text:Fun.id projection entry.event
+           Projection.project ~seq:entry.seq ~timestamp:entry.ts ~redact_text:Fun.id projection entry.event
          in
          ( projection
          , match projected with

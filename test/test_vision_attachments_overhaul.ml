@@ -705,7 +705,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   in
   let _, projected_delta =
     Server_keeper_chat_agui_projection.project
-      ~base_path:base_dir ~timestamp:1700000000.0 ~redact_text:Fun.id
+      ~base_path:base_dir ~seq:0 ~timestamp:1700000000.0 ~redact_text:Fun.id
       Server_keeper_chat_agui_projection.initial media_delta_ev
   in
   (match projected_delta with
@@ -725,7 +725,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   in
   let _, projected_img =
     Server_keeper_chat_agui_projection.project
-      ~base_path:base_dir ~timestamp:1700000001.0 ~redact_text:Fun.id
+      ~base_path:base_dir ~seq:0 ~timestamp:1700000001.0 ~redact_text:Fun.id
       Server_keeper_chat_agui_projection.initial img_block_ev
   in
   (match projected_img with
@@ -768,7 +768,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   in
   let _, projected_user_att =
     Server_keeper_chat_agui_projection.project
-      ~base_path:base_dir ~timestamp:1700000002.0 ~redact_text:Fun.id
+      ~base_path:base_dir ~seq:0 ~timestamp:1700000002.0 ~redact_text:Fun.id
       Server_keeper_chat_agui_projection.initial user_att_ev
   in
   (match projected_user_att with
@@ -781,7 +781,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
    | None -> fail "expected user Attachment_emitted to project to KEEPER_ATTACHMENT");
   let _, projected_tool_att =
     Server_keeper_chat_agui_projection.project
-      ~base_path:base_dir ~timestamp:1700000003.0 ~redact_text:Fun.id
+      ~base_path:base_dir ~seq:0 ~timestamp:1700000003.0 ~redact_text:Fun.id
       Server_keeper_chat_agui_projection.initial tool_att_ev
   in
   (match projected_tool_att with

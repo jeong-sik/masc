@@ -62,7 +62,7 @@ let snapshots t =
     match Journal.journaled_event_of_json (Journal.journaled_event_to_json line) with
     | Ok decoded -> decoded | Error detail -> fail (Journal.decode_failure_to_string detail)) events in
   let _, wire = List.fold_left (fun (state, wire) (line : Journal.journaled_event) ->
-    let state, projected = Projection.project ~timestamp:line.ts
+    let state, projected = Projection.project ~seq:line.seq ~timestamp:line.ts
       ~redact_text:Fun.id state line.event in
     state, wire ^ Option.fold ~none:"" ~some:(Ag_ui.event_to_sse ~id:line.seq) projected)
     (Projection.initial, "") lines in

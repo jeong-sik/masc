@@ -519,7 +519,7 @@ let test_journal_skips_non_finite_floats () =
             (* The live projection bypasses the durable append guard. Its
                shared serializer must still produce valid JSON and retain
                the other reported counters. *)
-            let _, projected = Projection.project ~timestamp:1_762_300_001.0
+            let _, projected = Projection.project ~seq:(4 + i) ~timestamp:1_762_300_001.0
                 ~redact_text:Fun.id Projection.initial event in
             let json = match projected with
               | Some event -> Ag_ui.event_to_json event
@@ -537,7 +537,7 @@ let test_journal_skips_non_finite_floats () =
                {content_generation=None; stream_scope = 0
                ; stop_reason = None
                ; usage = Some { delta_usage_partial with cost_usd = Some charge } } in
-           let _, projected = Projection.project ~timestamp:1_762_300_001.0
+           let _, projected = Projection.project ~seq:0 ~timestamp:1_762_300_001.0
                ~redact_text:Fun.id Projection.initial event in
            let json = match projected with
              | Some event -> Ag_ui.event_to_json event
@@ -1315,9 +1315,10 @@ let golden_events : E.keeper_chat_event list =
 let projected_sse_bytes timed_events =
   let _, rev_bytes =
     List.fold_left
-      (fun (projection, acc) (ts, event) ->
+      (fun (projection, acc) (seq, ts, event) ->
          let projection, projected =
            Projection.project
+             ~seq
              ~timestamp:ts
              ~redact_text:Fun.id
 
@@ -1344,7 +1345,10 @@ let test_golden_replay_matches_live_stream_bytes () =
          List.mapi (fun i _ -> 1_762_300_000.0 +. (float_of_int i *. 0.25)) golden_events
        in
        (* Live path: fold the in-memory events with scripted injected time. *)
-       let live_bytes = projected_sse_bytes (List.combine timestamps golden_events) in
+       let live_bytes = projected_sse_bytes
+           (* The bus numbers the events from 0, as the journal below records. *)
+           (List.mapi (fun seq (ts, event) -> seq, ts, event)
+              (List.combine timestamps golden_events)) in
        (* Journal the whole turn through the real bus with a scripted clock. *)
        let journal =
          L.open_journal ~base_dir ~keeper_name:"golden" ~operation_id:"op-golden" ()
@@ -1373,7 +1377,7 @@ let test_golden_replay_matches_live_stream_bytes () =
          journaled;
        let replay_bytes =
          projected_sse_bytes
-           (List.map (fun (entry : L.journaled_event) -> entry.ts, entry.event) journaled)
+           (List.map (fun (entry : L.journaled_event) -> entry.seq, entry.ts, entry.event) journaled)
        in
        (* this check pins replay-consistency only: the journaled turn
           re-folded from [initial] must produce the same bytes as the live
@@ -1443,7 +1447,7 @@ let test_continued_short_reply_uses_monotonic_journal_ids () =
     Alcotest.(check int) "short final answer survives old cursor" (List.length final_events) (List.length replay);
     let frames entries =
       let _, frames = List.fold_left (fun (state, frames) (entry : L.journaled_event) ->
-        let state, event = Projection.project ~timestamp:entry.ts ~redact_text:Fun.id state entry.event in
+        let state, event = Projection.project ~seq:entry.seq ~timestamp:entry.ts ~redact_text:Fun.id state entry.event in
         state, (match event with None -> frames | Some event -> Ag_ui.event_to_sse ~id:entry.seq event :: frames))
         (Projection.initial, []) entries in
       String.concat "" (List.rev frames) in
@@ -1500,7 +1504,7 @@ let test_native_activity_survives_bridge_journal_and_projection () =
          | E.Tool_call_start _ | E.Tool_call_admitted _ | E.Tool_call_end _ | E.Tool_result_ready _ -> true
          | _ -> false) entries);
     let _, projected = List.fold_left (fun (projection, result) (entry : L.journaled_event) ->
-      let projection, event = Projection.project ~timestamp:entry.ts ~redact_text:Fun.id
+      let projection, event = Projection.project ~seq:entry.seq ~timestamp:entry.ts ~redact_text:Fun.id
            projection entry.event in
       let result = match entry.event, event with
         | (E.Native_tool_start _ | E.Native_tool_end _), Some event -> Ag_ui.event_to_json event :: result

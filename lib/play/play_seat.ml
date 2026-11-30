@@ -9,10 +9,11 @@ let keeper_names config =
 let eligible_credentials ~keepers ~now credentials =
   (* Worker credentials are excluded by role first: a Worker whose
      agent_name matches a configured Keeper is not that Keeper, so the
-     name membership must not carry it into the roster. *)
+     name membership must not carry it into the roster. A Reader is no seat
+     for the same reason. *)
   let eligible (cred : Masc_domain.agent_credential) =
     match cred.role with
-    | Masc_domain.Worker -> false
+    | Masc_domain.Worker | Masc_domain.Reader -> false
     | Masc_domain.Admin | Masc_domain.Player ->
       List.mem cred.agent_name keepers
       || (match Play_invite.expired ~now cred with

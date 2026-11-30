@@ -33,7 +33,7 @@ let role_of_request ~base_path request =
   match request_credential_standing ~base_path request with
   | Operator_credential -> Ok Masc_domain.Admin
   | Agent_credential -> Ok Masc_domain.Worker
-  | Player_credential | No_credential -> Ok Masc_domain.Player
+  | Player_credential | Reader_credential | No_credential -> Ok Masc_domain.Player
   | Unreadable_credential -> Error (Play_room.Unavailable "play room credential store is unavailable")
 
 let perform_bound ~config ~who ~role body =

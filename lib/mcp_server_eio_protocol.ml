@@ -47,11 +47,13 @@ type auth_rejection_reason =
   | Missing_token
   | Invalid_token
   | Token_expired of string
+  | Reader_refused
 
 let auth_rejection_message = function
   | Missing_token -> "Unauthorized: bearer token required"
   | Invalid_token -> "Unauthorized: invalid bearer token"
   | Token_expired agent -> Printf.sprintf "Unauthorized: bearer token expired for %s" agent
+  | Reader_refused -> "Forbidden: a reader credential reads the shared routes only"
 ;;
 
 let make_auth_error ~id reason =
@@ -92,7 +94,9 @@ let find_required_credential ~base_path ~id token =
 
    - [Auth_off]: every method passes, as the workspace runs without auth.
    - [Anonymous]: public methods pass; the others answer [Missing_token].
-   - a bearer a credential holds: every method passes, with that credential.
+   - a bearer a credential holds: every method passes, with that credential,
+     except for a Reader, which holds no MCP right and passes the public
+     methods only.
    - the internal Keeper bearer: the store holds no credential for the
      internal Keeper token unless one also holds it, so a method that
      requires auth asks the store, as it did before the door named it.
@@ -109,7 +113,11 @@ let require_auth ~base_path ~requirement ~id ~sender ?auth_token () =
   | T.Admitted Auth.Anonymous, Auth_requirement.Requires_auth -> Error (make_auth_error ~id Missing_token)
   | T.Admitted (Auth.Bearer { resolved = Auth.Token_credential credential; token; _ }),
     Auth_requirement.Requires_auth ->
-    Ok (Some token, Some (Auth.token_credential_agent_credential credential))
+    let agent_credential = Auth.token_credential_agent_credential credential in
+    (match agent_credential.Masc_domain.role with
+     | Masc_domain.Reader -> Error (make_auth_error ~id Reader_refused)
+     | Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player ->
+       Ok (Some token, Some agent_credential))
   | T.Admitted (Auth.Bearer { resolved = Auth.Internal_keeper_bearer; token; _ }),
     Auth_requirement.Requires_auth ->
     find_required_credential ~base_path ~id token
@@ -477,7 +485,7 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
           (match Keeper_meta_store.read_meta_resolved config credential.agent_name with
            | Ok (Some (keeper, _)) -> Lane_addon_sources.Keeper keeper
            | Ok None | Error _ -> Lane_addon_sources.Unauthenticated)
-      | Masc_domain.Player -> Lane_addon_sources.Unauthenticated in
+      | Masc_domain.Player | Masc_domain.Reader -> Lane_addon_sources.Unauthenticated in
     let principal = match access with
       | Lane_addon_sources.Keeper keeper -> Lane_addon_call_context.Keeper keeper
       | Operator_configuration | Unauthenticated ->
@@ -832,6 +840,9 @@ let resource_caller_for ~base_path ~(sender : Mcp_server_eio_types.sender)
   | Some cred ->
     (match cred.Masc_domain.role with
      | Masc_domain.Admin -> Mcp_server_eio_resource.Operator_admin
+     (* [require_auth] refuses a Reader before a resource is read. Were one to
+        arrive, it reads what an unauthenticated caller reads. *)
+     | Masc_domain.Reader -> Mcp_server_eio_resource.Anonymous_reader
      | Masc_domain.Worker | Masc_domain.Player ->
        Mcp_server_eio_resource.Authenticated_reader
          { agent_name = cred.agent_name
@@ -850,6 +861,7 @@ let resource_caller_for ~base_path ~(sender : Mcp_server_eio_types.sender)
      | Mcp_server_eio_types.Admitted (Auth.Bearer { agent_name; role; _ }) ->
        (match role with
         | Masc_domain.Admin -> Mcp_server_eio_resource.Operator_admin
+        | Masc_domain.Reader -> Mcp_server_eio_resource.Anonymous_reader
         | Masc_domain.Worker | Masc_domain.Player ->
           Mcp_server_eio_resource.Authenticated_reader
             { agent_name

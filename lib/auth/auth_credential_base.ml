@@ -1089,6 +1089,7 @@ let compare_agent_role (a : agent_role) (b : agent_role) =
     | Worker -> 0
     | Admin -> 1
     | Player -> 2
+    | Reader -> 3
   in
   Int.compare (rank a) (rank b)
 ;;

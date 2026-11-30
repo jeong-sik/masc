@@ -243,7 +243,10 @@ let pat_effect : Masc_domain.permission -> Effect.t option = function
   | Masc_domain.CanBroadcast
   | Masc_domain.CanVote
   | Masc_domain.CanPlayMachine -> Some Effect.Use_tool
-  | Masc_domain.CanInit | Masc_domain.CanReset | Masc_domain.CanAdmin -> None
+  | Masc_domain.CanInit
+  | Masc_domain.CanReset
+  | Masc_domain.CanAdmin
+  | Masc_domain.CanReadShared -> None
 ;;
 
 let holds (who : authenticated) permission =

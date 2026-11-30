@@ -47,7 +47,7 @@ let is_seat_tool tool_name =
     (match required_permission with
      | Masc_domain.CanPlayMachine -> true
      | Masc_domain.CanInit | CanReset | CanReadState | CanAddTask | CanClaimTask
-     | CanCompleteTask | CanBroadcast | CanVote | CanAdmin -> false)
+     | CanCompleteTask | CanBroadcast | CanVote | CanAdmin | CanReadShared -> false)
 
 let tool_schemas_for_profile ?(include_hidden = false)
     _state profile =

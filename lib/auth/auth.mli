@@ -386,7 +386,9 @@ val create_file_backed_login_token :
 (** Admit current target ownership before login bootstrap config and credential
     effects; enable required bearer auth and publish both files under one
     transaction, using the explicit lifetime. Player login is refused before
-    effects. Errors report partial publication; bootstrap config changes may
+    effects. So is a Reader login while bearer auth is off, over a credential
+    of another role, or with any lifetime but [No_expiry]. Errors report
+    partial publication; bootstrap config changes may
     survive failure. This operation does not promise crash rollback. *)
 
 val load_raw_token : string -> agent_name:string -> string option

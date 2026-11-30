@@ -538,6 +538,7 @@ let test_handoff_uses_same_name_reissue_current_role () =
     | Masc_domain.Player | Masc_domain.Admin ->
       ignore (handed handoff);
       check (option string) "current live seat can receive the controller" (Some "player") (controller ())
+    | Masc_domain.Reader -> failwith "a Reader is no seat and has no fixture here"
     | Masc_domain.Worker ->
       refused_target "current Worker is not a seat" handoff;
       check (option string) "prior Player identity cannot authorize a Worker handoff" (Some "operator") (controller ()))

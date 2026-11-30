@@ -447,6 +447,10 @@ type request_credential_standing =
           outsider who may play the shared machine and nothing else. The
           name is verified; the caller is neither the operator nor a
           keeper. *)
+  | Reader_credential
+      (** A bearer whose credential has the [Reader] role: a same-host reader
+          of the shared routes and nothing else. The name is verified; the
+          caller is neither the operator nor a keeper. *)
   | No_credential
       (** No bearer, or one that resolves to no credential: any name on the
           request is the caller's own claim. A bearer the store could not

@@ -40,7 +40,8 @@ let current ~transaction ~base_path ~name =
   | None -> Ok Connected
   (* A Worker credential is an agent's MCP client, not a seat (Play_seat
      excludes it from the roster by role), so it has no browser session to
-     depart. Its Keeper's input authority is the Keeper registry's. *)
-  | Some { Masc_domain.role = Masc_domain.Worker; _ } -> Ok Connected
+     depart. Its Keeper's input authority is the Keeper registry's. A Reader
+     reads the shared routes only and is no seat either. *)
+  | Some { Masc_domain.role = Masc_domain.Worker | Masc_domain.Reader; _ } -> Ok Connected
   | Some ({ Masc_domain.role = Masc_domain.Admin | Masc_domain.Player; _ } as credential) ->
     read ~transaction ~base_path credential

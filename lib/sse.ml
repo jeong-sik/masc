@@ -364,12 +364,13 @@ let visibility_permitted identity = function
   | Operator_only ->
       (match identity with
        | Some (_, Masc_domain.Admin) -> true
-       | Some (_, (Masc_domain.Worker | Masc_domain.Player)) | None -> false)
+       | Some (_, (Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader))
+       | None -> false)
   | Keeper_only owner ->
       (match identity with
        | Some (_, Masc_domain.Admin) -> true
        | Some (agent_name, Masc_domain.Worker) -> String.equal agent_name owner
-       | Some (_, Masc_domain.Player) | None -> false)
+       | Some (_, (Masc_domain.Player | Masc_domain.Reader)) | None -> false)
 
 let event_matches_session ?identity ~observer_instance_id ~session_id ~kind event =
   match event.audience with

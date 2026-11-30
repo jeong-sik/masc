@@ -229,6 +229,116 @@ let test_login_refuses_a_player () =
   check (array string) "nothing was written under the workspace" [||]
     (Sys.readdir base_path)
 
+let shared_reader = Auth_login.shared_reader_name
+
+(* Any first login turns bearer auth on, so a fixture that needs it on logs an
+   Admin in first. *)
+let log_in_operator ~base_path ~name =
+  match
+    Auth_login.mint ~base_path ~host:"127.0.0.1" ~port:8935 ~agent_name:name
+      ~role:Masc_domain.Admin ~token_env_var:"MASC_TOKEN"
+      ~token_lifetime:Auth_login.Long_lived ()
+  with
+  | Ok _ -> ()
+  | Error err ->
+      failf "operator login failed: %s" (Masc_domain.masc_error_to_string err)
+
+let check_forbidden ~what = function
+  | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden { agent; _ })) ->
+      check string (what ^ ": the refusal names the credential") shared_reader
+        agent
+  | Error err ->
+      failf "%s: unexpected error: %s" what (Masc_domain.masc_error_to_string err)
+  | Ok _ -> failf "%s: the credential was issued" what
+
+let persisted_shared_reader_token base_path =
+  match Auth_login.read_persisted_token ~base_path ~agent_name:shared_reader with
+  | Some token -> token
+  | None -> fail "no shared-reader token was persisted"
+
+(* The shared-reader credential is a Reader with no expiry, once bearer auth is
+   on, and its token goes to a file only this user reads. *)
+let test_shared_reader_is_a_non_expiring_reader_in_a_private_file () =
+  with_temp_dir "auth-login-shared-reader" @@ fun base_path ->
+  log_in_operator ~base_path ~name:"operator";
+  match Auth_login.mint_shared_reader ~base_path with
+  | Error err ->
+      failf "shared-reader issue failed: %s" (Masc_domain.masc_error_to_string err)
+  | Ok token_file ->
+      check string "the file is the credential's token file"
+        (Filename.basename (Auth.raw_token_file base_path shared_reader))
+        (Filename.basename token_file);
+      check int "no group or other access to the token file" 0
+        ((Unix.stat token_file).Unix.st_perm land 0o077);
+      (match
+         Auth.find_credential_by_token base_path
+           ~token:(persisted_shared_reader_token base_path)
+       with
+       | Ok cred ->
+           check bool "the credential is a Reader" true
+             (cred.role = Masc_domain.Reader);
+           check string "it is named shared-reader" shared_reader cred.agent_name;
+           check (option string) "a Reader has no expires_at" None cred.expires_at
+       | Error err ->
+           failf "the shared-reader token did not verify: %s"
+             (Masc_domain.masc_error_to_string err))
+
+(* A Reader token opens only routes that refuse a workspace with bearer auth
+   off, so issuing one there would turn auth on as a side effect. *)
+let test_shared_reader_is_refused_while_auth_is_off () =
+  with_temp_dir "auth-login-shared-reader-auth-off" @@ fun base_path ->
+  check_forbidden ~what:"auth off" (Auth_login.mint_shared_reader ~base_path);
+  check bool "auth stays off" false (Auth.is_auth_enabled base_path);
+  check (option string) "no token was written" None
+    (Auth_login.read_persisted_token ~base_path ~agent_name:shared_reader)
+
+(* One credential file per name: a Reader issued over another role's credential
+   would replace it. *)
+let test_shared_reader_never_replaces_another_role () =
+  with_temp_dir "auth-login-shared-reader-over-admin" @@ fun base_path ->
+  log_in_operator ~base_path ~name:shared_reader;
+  let admin_token = persisted_shared_reader_token base_path in
+  check_forbidden ~what:"over an Admin" (Auth_login.mint_shared_reader ~base_path);
+  check string "the Admin token file is untouched" admin_token
+    (persisted_shared_reader_token base_path);
+  match Auth.load_credential base_path shared_reader with
+  | Some cred ->
+      check bool "the credential is still Admin" true
+        (cred.role = Masc_domain.Admin)
+  | None -> fail "the Admin credential is gone"
+
+(* A Reader that expired would turn the shared view into a 502 a day later, so
+   the core refuses every lifetime but none. *)
+let test_a_reader_never_expires () =
+  with_temp_dir "auth-login-reader-expiring" @@ fun base_path ->
+  log_in_operator ~base_path ~name:"operator";
+  List.iter
+    (fun (what, lifetime) ->
+      check_forbidden ~what
+        (Auth.create_file_backed_login_token base_path ~agent_name:shared_reader
+           ~role:Masc_domain.Reader ~lifetime))
+    [ "the workspace window", Auth.Config_expiry
+    ; "a named window", Auth.Expires_in_hours 720 ];
+  check (option string) "no token was written" None
+    (Auth_login.read_persisted_token ~base_path ~agent_name:shared_reader)
+
+(* Running it again replaces the token; the name stays one Reader. *)
+let test_shared_reader_again_replaces_the_token () =
+  with_temp_dir "auth-login-shared-reader-again" @@ fun base_path ->
+  log_in_operator ~base_path ~name:"operator";
+  let issue () =
+    match Auth_login.mint_shared_reader ~base_path with
+    | Error err ->
+        failf "shared-reader issue failed: %s"
+          (Masc_domain.masc_error_to_string err)
+    | Ok _ -> persisted_shared_reader_token base_path
+  in
+  let first = issue () in
+  let second = issue () in
+  check bool "a second issue makes a new token" false (String.equal first second);
+  check bool "the new token verifies" true
+    (Result.is_ok (Auth.find_credential_by_token base_path ~token:second))
+
 (* The two flags that can name a lifetime name different ones, so asking for
    both is refused rather than resolved by precedence. A precedence rule would
    quietly hand back the policy the operator did not ask for, and how long a
@@ -591,6 +701,16 @@ let () =
             test_login_rejects_a_window_outside_the_bound;
           test_case "a player is invited, not logged in" `Quick
             test_login_refuses_a_player;
+          test_case "shared-reader is a non-expiring Reader in a private file" `Quick
+            test_shared_reader_is_a_non_expiring_reader_in_a_private_file;
+          test_case "shared-reader is refused while auth is off" `Quick
+            test_shared_reader_is_refused_while_auth_is_off;
+          test_case "shared-reader never replaces another role's credential" `Quick
+            test_shared_reader_never_replaces_another_role;
+          test_case "a Reader never expires" `Quick
+            test_a_reader_never_expires;
+          test_case "shared-reader again replaces the token" `Quick
+            test_shared_reader_again_replaces_the_token;
           test_case "URL uses URI components" `Quick
             test_login_url_uses_uri_components;
           test_case "URLs do not advertise a bind wildcard" `Quick

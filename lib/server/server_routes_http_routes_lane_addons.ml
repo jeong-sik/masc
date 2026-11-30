@@ -62,7 +62,8 @@ let source_access state request caller =
   match request_credential_standing ~base_path request with
   | Operator_credential -> Ok Lane_addon_sources.Operator_configuration
   | Agent_credential -> Ok (Lane_addon_sources.Keeper caller)
-  | Player_credential | No_credential -> Ok Lane_addon_sources.Unauthenticated
+  | Player_credential | Reader_credential | No_credential ->
+    Ok Lane_addon_sources.Unauthenticated
   (* The route admitted the request on an earlier read; narrowing an
      operator to Unauthenticated on a later read failure would silently
      shrink what they may see or change. Callers answer 503. *)
@@ -75,7 +76,7 @@ let broadcast_principal_for_standing standing caller =
   | Agent_credential when String.trim caller <> "" ->
       Ok ("principal:keeper:" ^ caller)
   | Operator_credential | Agent_credential
-  | Player_credential | No_credential ->
+  | Player_credential | Reader_credential | No_credential ->
       Error "Broadcast recovery requires an authenticated operator or Keeper principal"
   (* Fail closed for direct callers. The route screens this standing first
      and answers 503 (see [broadcast_principal]), so this arm never sets
@@ -85,7 +86,8 @@ let broadcast_principal_for_standing standing caller =
 let broadcast_principal ~base_path request caller =
   match request_credential_standing ~base_path request with
   | Unreadable_credential -> Error Credential_store_unreadable
-  | Operator_credential | Agent_credential | Player_credential | No_credential as standing ->
+  | Operator_credential | Agent_credential | Player_credential
+  | Reader_credential | No_credential as standing ->
     broadcast_principal_for_standing standing caller
     |> Result.map_error (fun detail -> Bad_request_detail detail)
 
@@ -628,7 +630,7 @@ let operator_control state _actor request reqd =
     match allowed, request_credential_standing ~base_path:config.Workspace.base_path request with
     | false, _ -> reply ~status:`Forbidden (error_json "private operator origin refused")
     | true, Unreadable_credential -> reply ~status:`Service_unavailable (error_json "operator credential unavailable")
-    | true, (Agent_credential | Player_credential | No_credential) ->
+    | true, (Agent_credential | Player_credential | Reader_credential | No_credential) ->
         reply ~status:`Forbidden (error_json "operator credential required")
     | true, Operator_credential ->
         Http.Request.read_body_async_with_limit reqd ~max_bytes:Http.Request.max_body_bytes

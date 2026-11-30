@@ -27,22 +27,25 @@ type agent_role =
   | Worker    (* Can claim tasks, lock files, broadcast *)
   | Admin     (* Full access: init, reset, manage agents *)
   | Player    (* An invited outsider: plays the shared machine, nothing else *)
+  | Reader    (* A same-host reader of what the operator chose to share, nothing else *)
 [@@deriving show { with_path = false }]
 
 let agent_role_to_string = function
   | Worker -> "worker"
   | Admin -> "admin"
   | Player -> "player"
+  | Reader -> "reader"
 
 let agent_role_of_string = function
   | "worker" -> Ok Worker
   | "admin" -> Ok Admin
   | "player" -> Ok Player
+  | "reader" -> Ok Reader
   | s -> Error ("Unknown agent role: " ^ s)
 
 let agent_role_to_yojson role = `String (agent_role_to_string role)
 
-let all_agent_roles = [ Worker; Admin; Player ]
+let all_agent_roles = [ Worker; Admin; Player; Reader ]
 let valid_agent_role_strings = List.map agent_role_to_string all_agent_roles
 
 let agent_role_of_yojson = function
@@ -422,6 +425,9 @@ type permission =
   | CanPlayMachine
       (* Watch the shared machine and take a hotseat turn on it. Which
          turn is the controller's; this only says who may sit down. *)
+  | CanReadShared
+      (* Read the Board hearths, wiki pages and artifacts the operator chose
+         to share, through the [/api/v1/shared] routes. *)
 [@@deriving show { with_path = false }]
 
 (** Stable wire format for [permission].  Returns the same string as
@@ -442,6 +448,7 @@ let permission_to_string = function
   | CanVote -> "CanVote"
   | CanAdmin -> "CanAdmin"
   | CanPlayMachine -> "CanPlayMachine"
+  | CanReadShared -> "CanReadShared"
 
 (** Get permissions for a role *)
 let permissions_for_role = function
@@ -459,8 +466,10 @@ let permissions_for_role = function
       CanBroadcast;
       CanVote; CanAdmin;
       CanPlayMachine;
+      CanReadShared;
     ]
   | Player -> [ CanPlayMachine ]
+  | Reader -> [ CanReadShared ]
 
 (* Direct (role, permission) variant match — O(1), no per-call list
    allocation.  Hot path: [Auth.check_permission] runs this on every
@@ -476,12 +485,15 @@ let permissions_for_role = function
 let has_permission role permission =
   match role, permission with
   | Admin, _ -> true
-  | Worker, (CanInit | CanReset | CanAdmin) -> false
+  | Worker, (CanInit | CanReset | CanAdmin | CanReadShared) -> false
   | Worker, ( CanReadState | CanAddTask | CanClaimTask | CanCompleteTask | CanBroadcast
             | CanVote | CanPlayMachine ) -> true
   | Player, CanPlayMachine -> true
   | Player, ( CanInit | CanReset | CanReadState | CanAddTask | CanClaimTask
-            | CanCompleteTask | CanBroadcast | CanVote | CanAdmin ) -> false
+            | CanCompleteTask | CanBroadcast | CanVote | CanAdmin | CanReadShared ) -> false
+  | Reader, CanReadShared -> true
+  | Reader, ( CanInit | CanReset | CanReadState | CanAddTask | CanClaimTask
+            | CanCompleteTask | CanBroadcast | CanVote | CanAdmin | CanPlayMachine ) -> false
 
 (* ============================================ *)
 (* Rate limit role integration                  *)
@@ -493,8 +505,9 @@ let multiplier_for_role config = function
   | Admin -> config.admin_multiplier
   (* A Player holds none of the permissions whose tools are rate limited
      today (only masc_broadcast is), so it takes the worker's share rather
-     than a config knob no call would read. *)
-  | Player -> config.worker_multiplier
+     than a config knob no call would read. A Reader holds none of them
+     either. *)
+  | Player | Reader -> config.worker_multiplier
 
 (** Compute effective limit for role and category *)
 let effective_limit config ~role ~category =

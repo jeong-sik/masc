@@ -534,7 +534,7 @@ let prepare_startup_admin_token config ~raw_token =
             Error (Auth (Auth_error.InvalidToken "Startup Admin bearer belongs to another owner"))
           else match credential.role with
             | Admin -> Ok (raw, credential, Stored_admin_token)
-            | Worker | Player ->
+            | Worker | Player | Reader ->
               Error (Auth (Auth_error.Forbidden
                 { agent = agent_name; action = "use a non-Admin credential for startup Admin" })))
   |> Result.join
@@ -555,21 +555,64 @@ let prepare_login_auth config auth_cfg ~agent_name ~role =
       save_auth_config config { cfg with enabled = true; require_token = true };
       (match role with
        | Admin when agent_name <> "" -> write_initial_admin config agent_name
-       | Admin | Worker | Player -> ());
+       | Admin | Worker | Player | Reader -> ());
       Auth_enabled)
+;;
+
+(* A reader credential opens only routes that refuse a workspace whose bearer
+   auth is off, so minting one there would turn auth on as a side effect of
+   issuing a token that cannot be used. *)
+let reader_needs_bearer_auth ~agent_name ~(role : agent_role) (auth_cfg : auth_config) =
+  match role with
+  | Reader when not (auth_cfg.enabled && auth_cfg.require_token) ->
+    Error (Auth (Auth_error.Forbidden
+      { agent = agent_name
+      ; action = "issue a reader credential while bearer auth is off" }))
+  | Reader | Admin | Worker | Player -> Ok ()
+;;
+
+(* A credential is one file per agent name, so minting a Reader under a name
+   that already holds another role would replace that credential. Under the
+   operator's own name that swaps the operator's Admin token for a Reader one
+   and locks the operator out. *)
+let reader_replaces_no_other_role ~agent_name ~(role : agent_role)
+    (current : agent_credential option) =
+  match role, current with
+  | Reader, Some { role = Admin | Worker | Player; _ } ->
+    Error (Auth (Auth_error.Forbidden
+      { agent = agent_name
+      ; action = "issue a reader credential over a credential of another role" }))
+  | Reader, (Some { role = Reader; _ } | None)
+  | (Admin | Worker | Player), (Some _ | None) -> Ok ()
+;;
+
+(* A reader credential feeds a relay that cannot renew it. An expiry would turn
+   the shared view into a 502 a day later, so a Reader never expires and is
+   closed by revoking it. *)
+let reader_never_expires ~agent_name ~(role : agent_role) lifetime =
+  match role, lifetime with
+  | Reader, (Config_expiry | Expires_in_hours _) ->
+    Error (Auth (Auth_error.Forbidden
+      { agent = agent_name
+      ; action = "issue an expiring reader credential; a reader token never expires" }))
+  | Reader, No_expiry
+  | (Admin | Worker | Player), (Config_expiry | No_expiry | Expires_in_hours _) -> Ok ()
 ;;
 
 let create_file_backed_login_token config ~agent_name ~role ~lifetime =
   match role with
   | Player -> Error (Auth (Auth_error.Forbidden
       { agent = agent_name; action = "log in as a player; a player is invited" }))
-  | Admin | Worker ->
+  | Admin | Worker | Reader ->
     with_credential_transaction config (fun transaction ->
       let ( let* ) = Result.bind in
-      let* _current = current_credential_in_transaction transaction agent_name in
+      let* current = current_credential_in_transaction transaction agent_name in
+      let* () = reader_replaces_no_other_role ~agent_name ~role current in
+      let* () = reader_never_expires ~agent_name ~role lifetime in
       let* _raw = raw_token_in_transaction transaction agent_name in
       let* expires_at = file_backed_expiry config lifetime in
       let* auth_cfg = credential_auth_config_result config in
+      let* () = reader_needs_bearer_auth ~agent_name ~role auth_cfg in
       let* auth_change = prepare_login_auth config auth_cfg ~agent_name ~role in
       let raw_token = generate_token () in
       let credential = raw_token_credential ~agent_name ~role ~raw_token ~expires_at in

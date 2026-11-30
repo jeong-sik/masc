@@ -255,7 +255,10 @@ let parse_login_role value =
   | Error msg -> Error (`Msg msg)
 
 let login_role =
-  let doc = "Role for the minted bearer token: admin or worker" in
+  let doc =
+    "Role for the minted bearer token: admin or worker. A reader credential \
+     is issued by `masc token shared-reader`."
+  in
   let role_printer fmt role =
     Format.pp_print_string fmt (Masc_domain.agent_role_to_string role)
   in
@@ -1104,6 +1107,16 @@ let run_cmd_exit host port base_path accept_store_quarantine provenance_path pro
       "all build provenance path, SHA-256, device, and inode fields must be provided together\n";
     Cmd.Exit.cli_error
 
+(* A Reader is issued by [masc token shared-reader], where its name and its
+   lifetime are fixed. Here [--agent] defaults to the operator's own name and
+   the default lifetime is a day: the first would replace the operator's
+   token, the second would close the shared view. *)
+let login_role_refusal ~(role : Masc_domain.agent_role) =
+  match role with
+  | Masc_domain.Reader ->
+      Error "a reader credential is issued by `masc token shared-reader`"
+  | Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player -> Ok ()
+
 let login_cmd_exit base_path host port agent role client_env no_expiry
     expiry_hours as_json as_shell =
   match Auth_login.lifetime_of_flags ~no_expiry ~expiry_hours with
@@ -1111,6 +1124,11 @@ let login_cmd_exit base_path host port agent role client_env no_expiry
       Printf.eprintf "login failed: %s\n" message;
       1
   | Ok token_lifetime -> (
+  match login_role_refusal ~role with
+  | Error message ->
+      Printf.eprintf "login failed: %s\n" message;
+      1
+  | Ok () -> (
   match
     Auth_login.mint ~base_path ~host ~port ~agent_name:agent ~role
       ~token_env_var:client_env ~token_lifetime ()
@@ -1128,7 +1146,7 @@ let login_cmd_exit base_path host port agent role client_env no_expiry
           Auth_login.render_text report
       in
       print_endline output;
-      0)
+      0))
 
 (* [masc token] — what bearer credentials this workspace holds, and retiring
    one. Auth.list_credentials and Auth.delete_credential have been here all
@@ -1188,6 +1206,23 @@ let token_revoke_cmd_exit base_path agent =
       agent agent;
     Cmd.Exit.ok
 
+(* The credential an account server holds to read what the operator chose to
+   share. Its name and its lifetime are fixed. Running it again replaces the
+   token, and [masc token revoke shared-reader] closes the door. The token
+   goes to a private file; only the path is printed. *)
+let token_shared_reader_cmd_exit base_path =
+  match Auth_login.mint_shared_reader ~base_path with
+  | Error error ->
+    Printf.eprintf "cannot issue %s: %s\n" Auth_login.shared_reader_name
+      (Masc_domain.masc_error_to_string error);
+    Cmd.Exit.some_error
+  | Ok token_file ->
+    Printf.printf
+      "issued %s. Its token is in %s, readable by this user only. Running this \
+       again replaces the token; `masc token revoke %s` closes it.\n"
+      Auth_login.shared_reader_name token_file Auth_login.shared_reader_name;
+    Cmd.Exit.ok
+
 (* Only expired credentials. Removing one that already authenticates nothing is
    garbage collection rather than a security decision, which is why this needs
    no confirmation while [revoke] names its target. *)
@@ -1245,6 +1280,13 @@ let token_cmd =
     Cmd.v (Cmd.info "prune" ~doc)
       Term.(const token_prune_cmd_exit $ base_path $ dry_run)
   in
+  let shared_reader_cmd =
+    let doc =
+      "Issue the credential an account server reads the shared records with."
+    in
+    Cmd.v (Cmd.info "shared-reader" ~doc)
+      Term.(const token_shared_reader_cmd_exit $ base_path)
+  in
   let doc = "Inspect and retire the workspace's bearer credentials." in
   let man =
     [ `S Manpage.s_description
@@ -1260,7 +1302,8 @@ let token_cmd =
          the only place it survives a mint."
     ]
   in
-  Cmd.group (Cmd.info "token" ~doc ~man) [ list_cmd; revoke_cmd; prune_cmd ]
+  Cmd.group (Cmd.info "token" ~doc ~man)
+    [ list_cmd; revoke_cmd; prune_cmd; shared_reader_cmd ]
 
 let oauth_client_id_arg =
   let doc = "Client id to revoke, as `masc oauth-client list` prints it." in

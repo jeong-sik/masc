@@ -39,7 +39,7 @@
     [fetch_provider], the atomic immutable [cache_entries] map,
     [cache_key], [cache_lookup], [cache_store],
     and [search_impl].  All consumed
-    only inside {!handle} / {!simulate_for_test} pipelines. *)
+    only inside the {!handle} pipeline. *)
 
 (** {1 Simulation outcome (test-only)} *)
 
@@ -173,33 +173,6 @@ val parse_zai_search_text : string -> ((string * string * row_text) list, provid
     array itself. Entries without a title or an http(s) [link] are dropped; a
     non-empty array with no usable entry is [Error (Parse _)]. *)
 
-val curl_mcp_post_with_for_test :
-  run:
-    (deadline:Monotonic_deadline.t ->
-     timeout_sec:int ->
-     headers:(string * string) list ->
-     url:string ->
-     body_json:string ->
-     unit ->
-     (Tool_local_runtime_http.http_header_response, string) result) ->
-  timeout_sec:int ->
-  Mcp_client.post
-(** The MCP transport the [Zai] provider uses, over a caller-supplied [run]
-    (in production, {!Tool_local_runtime_http.http_post_json_response_with_headers}).
-    It drops any [Content-Type] the client lists, since the helper writes its
-    own, forwards the shared deadline, and turns the helper's answer into the
-    client's response record. *)
-
-val search_via_zai_for_test :
-  post:Mcp_client.post ->
-  api_key:string ->
-  query:string ->
-  limit:int ->
-  ((string * string * string) list, provider_error) result
-(** One z.ai search as [(title, url, snippet)] rows: open an MCP session, call
-    [web_search_prime], parse the answer, keep [limit] rows. [post] is the
-    transport, so a test answers the three requests of the session itself. *)
-
 val parse_ollama_search_json : string -> ((string * string * row_text) list, provider_error) result
 (** Parse an Ollama web-search response from
     [{ "results": \[{title, url, content}, ...\] }]. *)
@@ -273,31 +246,18 @@ val addon_search_runner :
     registers this once via
     [Lane_addon_runtime.register_web_search_runner]. *)
 
-val simulate_for_test :
-  query:string ->
-  limit:int ->
-  (string * simulated_provider_outcome) list ->
-  Tool_result.result
-(** [simulate_for_test ~query ~limit outcomes] is a pure
-    deterministic projection of {!handle}'s fallback chain for
-    unit tests.  [outcomes] maps provider names to
-    {!simulated_provider_outcome}; the simulator iterates in
-    list order, returns the first nonempty result, or the first valid empty
-    response if no later provider finds hits. Provider errors remain visible
-    in the successful envelope; only an entirely failed chain is an error.
-
-    Bypasses cache, rate-limit, and secret detection — those
-    are tested separately at {!handle}.  Pinned in the .mli so
-    tests cannot rely on internal state cells. *)
-
 val with_simulated_search_for_test :
   outcomes:(string * simulated_provider_outcome) list ->
   (unit -> 'a) ->
   'a
 (** [with_simulated_search_for_test ~outcomes f] temporarily replaces
-    {!handle}'s provider boundary with the same deterministic simulator
-    used by {!simulate_for_test}, then restores the production provider
-    chain after [f] returns or raises.
+    {!handle}'s provider boundary with a deterministic simulator, then
+    restores the production provider chain after [f] returns or raises.
+    [outcomes] maps provider names to {!simulated_provider_outcome}; the
+    simulator iterates in list order, returns the first nonempty result, or
+    the first valid empty response if no later provider finds hits. Provider
+    errors remain visible in the successful envelope; only an entirely failed
+    chain is an error.
 
     Test-only: validation, cache, rate-limit, result construction, and
     dispatch wrappers still run; only the external web provider calls are

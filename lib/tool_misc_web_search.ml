@@ -767,15 +767,9 @@ let search_via_zai ~post ~api_key ~query ~limit =
            in
            Ok { engine = provider_to_string Zai; search_url; hits })
 
-let search_via_zai_for_test ~post ~api_key ~query ~limit =
-  search_via_zai ~post ~api_key ~query ~limit
-  |> Result.map (fun response ->
-         List.map (fun hit -> (hit.title, hit.url, hit.snippet)) response.hits)
-
 (* The same curl the other providers use, so the fetch runs wherever theirs do.
-   The one header the helper writes itself is dropped from the client's list.
-   [run] is the helper, passed in so a test sees what it is given. *)
-let curl_mcp_post_with ~run ~timeout_sec : Mcp_client.post =
+   The one header the helper writes itself is dropped from the client's list. *)
+let curl_mcp_post ~timeout_sec : Mcp_client.post =
  { deadline_s = float_of_int (max 1 timeout_sec)
  ; send = (fun ~deadline ~url ~headers ~body ->
   let headers =
@@ -783,19 +777,13 @@ let curl_mcp_post_with ~run ~timeout_sec : Mcp_client.post =
       (fun (name, _) -> not (String.equal (String.lowercase_ascii name) "content-type"))
       headers
   in
-  match run ~deadline ~timeout_sec ~headers ~url ~body_json:body () with
+  match
+    Tool_local_runtime_http.http_post_json_response_with_headers ~deadline ~timeout_sec
+      ~headers ~url ~body_json:body ()
+  with
   | Error detail -> Error detail
   | Ok { Tool_local_runtime_http.status; headers; body } ->
       Ok { Masc_http_client.status; headers; body }) }
-
-let curl_mcp_post ~timeout_sec =
-  curl_mcp_post_with
-    ~run:(fun ~deadline ~timeout_sec ~headers ~url ~body_json () ->
-      Tool_local_runtime_http.http_post_json_response_with_headers ~deadline ~timeout_sec ~headers ~url
-        ~body_json ())
-    ~timeout_sec
-
-let curl_mcp_post_with_for_test = curl_mcp_post_with
 
 let fetch_zai ~host ~timeout_sec ~query ~limit =
   match credential host Zai with
@@ -1092,9 +1080,7 @@ let with_simulated_search_for_test ~outcomes f =
 
    The two used to share [Runtime_failure]. A tool that says "it
    crashed" when it means "you have not configured me" tells the
-   model to retry something no retry can fix.
-
-   [simulate_for_test] uses the same boundary. *)
+   model to retry something no retry can fix. *)
 
 let data_ok ~tool_name ~start_time data : Tool_result.result =
   Tool_result.make_ok ~tool_name ~start_time ~data ()
@@ -1186,10 +1172,3 @@ let addon_search_runner ~query ~limit =
              cache_store key answer now;
              Ok (envelope answer)
          | Error failure -> Error (failure_message failure))
-
-let simulate_for_test ~query ~limit outcomes : Tool_result.result =
-  let start_time = Tool_timing.start () in
-  match simulated_search_impl ~outcomes ~query ~limit with
-  | Ok response ->
-      data_ok ~tool_name:"masc_web_search" ~start_time (answer_of ~query response).data
-  | Error failure -> failure_result ~tool_name:"masc_web_search" ~start_time failure

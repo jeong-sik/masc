@@ -285,7 +285,7 @@ describe('SSEMessageSchema', () => {
   it.each([0, 2, -1, 0.5, Number.MAX_SAFE_INTEGER + 1, undefined])('validates producer-owned tool transcript ordinal %s', ordinal => {
     const parsed = SSEMessageSchema.safeParse({ type: 'keeper_chat_operation_event', name: 'sangsu', operation_id: 'operation',
       ag_ui_event: { type: 'CUSTOM', timestamp: 1,
-        name: 'KEEPER_TOOL_TRANSCRIPT_COMMITTED', value: { deliveryKey: { kind: 'operation', operation_id: 'operation' }, executionId: 'execution', ordinal },
+        name: 'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED', value: { deliveryKey: { kind: 'operation', operation_id: 'operation' }, executionId: 'execution', ordinal },
         metadata: { masc: { threadId: 'keeper:sangsu', runId: 'run' } } } })
     expect(parsed.success).toBe(ordinal === 0 || ordinal === 2)
   })
@@ -297,7 +297,7 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'CUSTOM',
-        name: 'KEEPER_TOOL_RESULT_READY',
+        name: 'masc.KEEPER_TOOL_RESULT_READY',
         value: {
           toolStreamScope: 3,
           toolCallBlockIndex: 7,
@@ -319,7 +319,7 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'CUSTOM',
-        name: 'KEEPER_TOOL_RESULT_READY',
+        name: 'masc.KEEPER_TOOL_RESULT_READY',
         value: { toolStreamScope: 3, toolCallBlockIndex: 7 },
         timestamp: 1_712_000_000,
         metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
@@ -362,7 +362,7 @@ describe('SSEMessageSchema', () => {
       label: 'result',
       event: {
         type: 'CUSTOM',
-        name: 'KEEPER_TOOL_RESULT_READY',
+        name: 'masc.KEEPER_TOOL_RESULT_READY',
         value: { ...exactToolOccurrence, executionId: 'exec-7' },
       },
       masc: {},
@@ -377,7 +377,7 @@ describe('SSEMessageSchema', () => {
     { type: 'TOOL_CALL_END' },
     {
       type: 'CUSTOM',
-      name: 'KEEPER_TOOL_RESULT_READY',
+      name: 'masc.KEEPER_TOOL_RESULT_READY',
       value: { executionId: 'exec-7' },
     },
   ])('rejects a tool event without its exact stream occurrence: %o', event => {
@@ -399,7 +399,7 @@ describe('SSEMessageSchema', () => {
     {
       event: {
         type: 'CUSTOM',
-        name: 'KEEPER_TOOL_RESULT_READY',
+        name: 'masc.KEEPER_TOOL_RESULT_READY',
         value: { ...exactToolOccurrence, toolCallBlockIndex: -1, executionId: 'exec-7' },
       },
       masc: {},
@@ -414,7 +414,7 @@ describe('SSEMessageSchema', () => {
     {
       event: {
         type: 'CUSTOM',
-        name: 'KEEPER_TOOL_RESULT_READY',
+        name: 'masc.KEEPER_TOOL_RESULT_READY',
         value: { ...exactToolOccurrence, providerMessageId: '', executionId: 'exec-7' },
       },
       masc: {},
@@ -426,7 +426,7 @@ describe('SSEMessageSchema', () => {
   it('rejects legacy snake_case result identity fields', () => {
     expect(SSEMessageSchema.safeParse(toolOperationEvent({
       type: 'CUSTOM',
-      name: 'KEEPER_TOOL_RESULT_READY',
+      name: 'masc.KEEPER_TOOL_RESULT_READY',
       value: {
         tool_stream_scope: 3,
         tool_call_block_index: 7,
@@ -456,13 +456,13 @@ describe('SSEMessageSchema', () => {
 
   it('accepts the checkpoint frame the server projects, whose message is empty', () => {
     const value = { message: '', request_id: 'kmsg-operation-1' }
-    const broadcast = SSEMessageSchema.safeParse(customEvent('KEEPER_CONTINUATION_CHECKPOINT', value))
+    const broadcast = SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CONTINUATION_CHECKPOINT', value))
     expect(broadcast.success).toBe(true)
     expect(KeeperChatStreamEventSchema.safeParse(
-      customEvent('KEEPER_CONTINUATION_CHECKPOINT', value).ag_ui_event,
+      customEvent('masc.KEEPER_CONTINUATION_CHECKPOINT', value).ag_ui_event,
     ).success).toBe(true)
     expect(KeeperChatStreamEventSchema.safeParse(
-      customEvent('KEEPER_CONTINUATION_CHECKPOINT', { message: 3 }).ag_ui_event,
+      customEvent('masc.KEEPER_CONTINUATION_CHECKPOINT', { message: 3 }).ag_ui_event,
     ).success).toBe(false)
   })
 
@@ -490,7 +490,7 @@ describe('SSEMessageSchema', () => {
   ])('accepts exact %s content %s metadata with or without provider correlation', (channel, state) => {
     const activity = { generation: 17, stream_scope: 0, block_index: 2, channel, state }
     for (const value of [activity, { ...activity, provider_message_id: 'reused-id' }]) {
-      const event = customEvent('KEEPER_MODEL_CONTENT_ACTIVITY', value)
+      const event = customEvent('masc.KEEPER_MODEL_CONTENT_ACTIVITY', value)
       const result = SSEMessageSchema.safeParse(event)
       expect(result.success).toBe(true)
       if (result.success) expect(result.data.ag_ui_event).toEqual(event.ag_ui_event)
@@ -513,11 +513,11 @@ describe('SSEMessageSchema', () => {
       { ...valid, provider_message_id: undefined }, { ...valid, delta: 'not body text' },
     ]
     for (const value of malformed) {
-      expect(SSEMessageSchema.safeParse(customEvent('KEEPER_MODEL_CONTENT_ACTIVITY', value)).success).toBe(false)
+      expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_MODEL_CONTENT_ACTIVITY', value)).success).toBe(false)
     }
     for (const field of ['generation', 'stream_scope', 'block_index', 'channel', 'state']) {
       const value = Object.fromEntries(Object.entries(valid).filter(([key]) => key !== field))
-      expect(SSEMessageSchema.safeParse(customEvent('KEEPER_MODEL_CONTENT_ACTIVITY', value)).success).toBe(false)
+      expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_MODEL_CONTENT_ACTIVITY', value)).success).toBe(false)
     }
   })
 
@@ -526,7 +526,7 @@ describe('SSEMessageSchema', () => {
       { toolStreamScope: 0, toolCallBlockIndex: 0 },
       { toolStreamScope: 2, toolCallBlockIndex: 7, providerMessageId: 'reused', toolCallId: 'native', toolCallName: 'Read' },
     ]) {
-      const event = customEvent('KEEPER_NATIVE_TOOL_START', value)
+      const event = customEvent('masc.KEEPER_NATIVE_TOOL_START', value)
       const parsed = parseSSEMessage(event)
       expect(parsed?.ag_ui_event).toEqual(event.ag_ui_event)
     }
@@ -546,7 +546,7 @@ describe('SSEMessageSchema', () => {
     { kind: 'unrecognized_status', exit_code: null, status: '' },
     { kind: 'completion_unrecorded', exit_code: null },
   ])('preserves native completion facts without a success inference: %j', completion => {
-    const event = customEvent('KEEPER_NATIVE_TOOL_END', {
+    const event = customEvent('masc.KEEPER_NATIVE_TOOL_END', {
       toolStreamScope: 2, toolCallBlockIndex: 7, completion,
     })
     const parsed = parseSSEMessage(event)
@@ -554,7 +554,7 @@ describe('SSEMessageSchema', () => {
   })
 
   it('accepts an older native end without inventing completion metadata', () => {
-    const event = customEvent('KEEPER_NATIVE_TOOL_END', { toolStreamScope: 0, toolCallBlockIndex: 0 })
+    const event = customEvent('masc.KEEPER_NATIVE_TOOL_END', { toolStreamScope: 0, toolCallBlockIndex: 0 })
     const parsed = parseSSEMessage(event)
     expect(parsed?.ag_ui_event).toEqual(event.ag_ui_event)
   })
@@ -573,7 +573,7 @@ describe('SSEMessageSchema', () => {
     { kind: 'message_reported', message: '' },
     { kind: 'message_reported', message: 'provider progress \n다음' },
   ])('accepts and retains typed native progress: %j', progress => {
-    const event = customEvent('KEEPER_NATIVE_TOOL_PROGRESS', {
+    const event = customEvent('masc.KEEPER_NATIVE_TOOL_PROGRESS', {
       toolStreamScope: 2, toolCallBlockIndex: 7, toolCallName: 'Read', progress,
     })
     expect(parseSSEMessage(event)?.ag_ui_event).toEqual(event.ag_ui_event)
@@ -583,14 +583,14 @@ describe('SSEMessageSchema', () => {
     const note = { kind: 'retry_reported', agent_id: 'child', subagent_type: 'Explore',
       attempt: 1, max_retries: 3, retry_delay_ms: 1500, error_status: 529, error_category: 'overloaded' }
     for (const field of ['agent_id', 'subagent_type', 'error_category']) {
-      const event = customEvent('KEEPER_NATIVE_TOOL_PROGRESS', {
+      const event = customEvent('masc.KEEPER_NATIVE_TOOL_PROGRESS', {
         toolStreamScope: 0, toolCallBlockIndex: 1, toolCallName: 'Agent',
         progress: { ...note, [field]: value },
       })
       expect(parseSSEMessage(event)?.ag_ui_event).toEqual(event.ag_ui_event)
     }
     for (const field of ['agent_id', 'subagent_type']) {
-      const event = customEvent('KEEPER_NATIVE_TOOL_PROGRESS', {
+      const event = customEvent('masc.KEEPER_NATIVE_TOOL_PROGRESS', {
         toolStreamScope: 0, toolCallBlockIndex: 1, toolCallName: 'Agent',
         progress: { kind: 'retry_cleared', agent_id: 'child', subagent_type: 'Explore', [field]: value },
       })
@@ -619,7 +619,7 @@ describe('SSEMessageSchema', () => {
       { kind: 'completion_unrecorded', exit_code: 0 },
       { kind: 'completion_unrecorded' },
     ]) {
-      expect(SSEMessageSchema.safeParse(customEvent('KEEPER_NATIVE_TOOL_END', {
+      expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_NATIVE_TOOL_END', {
         toolStreamScope: 0, toolCallBlockIndex: 0, completion,
       })).success).toBe(false)
     }
@@ -658,11 +658,11 @@ describe('SSEMessageSchema', () => {
       { kind: 'retry_reported', agent_id: 'child', subagent_type: 'Explore', attempt: 1,
         max_retries: 3, retry_delay_ms: 1500, error_status: null, error_category: ' \t\n\r\f' },
     ]) {
-      expect(SSEMessageSchema.safeParse(customEvent('KEEPER_NATIVE_TOOL_PROGRESS', {
+      expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_NATIVE_TOOL_PROGRESS', {
         toolStreamScope: 0, toolCallBlockIndex: 0, progress,
       })).success).toBe(false)
     }
-    expect(SSEMessageSchema.safeParse(customEvent('KEEPER_NATIVE_TOOL_PROGRESS', {
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_NATIVE_TOOL_PROGRESS', {
       toolStreamScope: 0, toolCallBlockIndex: 0,
     })).success).toBe(false)
   })
@@ -678,31 +678,31 @@ describe('SSEMessageSchema', () => {
       { ...occurrence, completion: { kind: 'end_observed', exit_code: null } },
       { ...occurrence, progress: { kind: 'output_observed', byte_count: 1 } },
     ]) {
-      expect(SSEMessageSchema.safeParse(customEvent('KEEPER_NATIVE_TOOL_START', value)).success).toBe(false)
+      expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_NATIVE_TOOL_START', value)).success).toBe(false)
     }
-    expect(SSEMessageSchema.safeParse(customEvent('KEEPER_NATIVE_TOOL_END', {
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_NATIVE_TOOL_END', {
       ...occurrence, progress: { kind: 'output_observed', byte_count: 1 },
     })).success).toBe(false)
-    expect(SSEMessageSchema.safeParse(customEvent('KEEPER_NATIVE_TOOL_PROGRESS', {
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_NATIVE_TOOL_PROGRESS', {
       ...occurrence, progress: { kind: 'message_reported', message: '' },
       completion: { kind: 'end_observed', exit_code: null },
     })).success).toBe(false)
-    const malformed = parseSSEMessage(customEvent('KEEPER_NATIVE_TOOL_END', {
+    const malformed = parseSSEMessage(customEvent('masc.KEEPER_NATIVE_TOOL_END', {
       ...occurrence, completion: null,
     }))
-    expect(malformed?.ag_ui_event).toEqual(expect.objectContaining({ type: 'CUSTOM', name: 'KEEPER_STREAM_PROTOCOL_ERROR', value: expect.objectContaining({ kind: 'sse_parse_failed' }) }))
+    expect(malformed?.ag_ui_event).toEqual(expect.objectContaining({ type: 'CUSTOM', name: 'masc.KEEPER_STREAM_PROTOCOL_ERROR', value: expect.objectContaining({ kind: 'sse_parse_failed' }) }))
   })
 
   it('accepts the null runtime-attempt boundary event', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_RUNTIME_ATTEMPT_STARTED', null),
+      customEvent('masc.KEEPER_RUNTIME_ATTEMPT_STARTED', null),
     )
     expect(r.success).toBe(true)
   })
 
   it('accepts the runtime-attempt boundary event with runtime_id and attempt_index', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_RUNTIME_ATTEMPT_STARTED', {
+      customEvent('masc.KEEPER_RUNTIME_ATTEMPT_STARTED', {
         runtime_id: 'claude-3-7-sonnet',
         attempt_index: 1,
       }),
@@ -712,7 +712,7 @@ describe('SSEMessageSchema', () => {
 
   it('accepts an exact quarantined occurrence on a stream protocol error', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_STREAM_PROTOCOL_ERROR', {
+      customEvent('masc.KEEPER_STREAM_PROTOCOL_ERROR', {
         kind: 'tool_args_without_start',
         reason: 'quarantined exact occurrence',
         quarantined_occurrence: {
@@ -734,7 +734,7 @@ describe('SSEMessageSchema', () => {
     'accepts the %s typed quarantine kind',
     kind => {
       const r = SSEMessageSchema.safeParse(
-        customEvent('KEEPER_STREAM_PROTOCOL_ERROR', {
+        customEvent('masc.KEEPER_STREAM_PROTOCOL_ERROR', {
           kind,
           reason: 'exact occurrence terminalized',
           quarantined_occurrence: exactToolOccurrence,
@@ -751,7 +751,7 @@ describe('SSEMessageSchema', () => {
     { toolStreamScope: 3, toolCallBlockIndex: 7, toolCallId: 'not-allowed' },
   ])('rejects a malformed quarantined occurrence: %o', quarantinedOccurrence => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_STREAM_PROTOCOL_ERROR', {
+      customEvent('masc.KEEPER_STREAM_PROTOCOL_ERROR', {
         kind: 'tool_args_without_start',
         quarantined_occurrence: quarantinedOccurrence,
       }),
@@ -765,7 +765,7 @@ describe('SSEMessageSchema', () => {
     'accepts the %s attempt-failure kind without a quarantined occurrence',
     kind => {
       const r = SSEMessageSchema.safeParse(
-        customEvent('KEEPER_STREAM_PROTOCOL_ERROR', {
+        customEvent('masc.KEEPER_STREAM_PROTOCOL_ERROR', {
           kind,
           reason: 'the attempt ended; the next one follows',
         }),
@@ -776,7 +776,7 @@ describe('SSEMessageSchema', () => {
 
   it('rejects a stream protocol error kind outside the contract list', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_STREAM_PROTOCOL_ERROR', {
+      customEvent('masc.KEEPER_STREAM_PROTOCOL_ERROR', {
         kind: 'sse_not_a_kind',
         reason: 'never emitted by the backend',
       }),
@@ -786,7 +786,7 @@ describe('SSEMessageSchema', () => {
 
   it('accepts a tool approval request with the fields the server sends', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_TOOL_APPROVAL_REQUESTED', { approval_id: 'approval-1',
+      customEvent('masc.KEEPER_TOOL_APPROVAL_REQUESTED', { approval_id: 'approval-1',
         tool_call_id: 'tool-use-7',
         tool_call_name: 'execute',
         args: '{"command":"ls"}',
@@ -799,7 +799,7 @@ describe('SSEMessageSchema', () => {
 
   it('accepts an older tool approval request without because', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_TOOL_APPROVAL_REQUESTED', { approval_id: 'approval-1',
+      customEvent('masc.KEEPER_TOOL_APPROVAL_REQUESTED', { approval_id: 'approval-1',
         tool_call_id: 'tool-use-old',
         tool_call_name: 'execute',
         args: '{}',
@@ -811,7 +811,7 @@ describe('SSEMessageSchema', () => {
 
   it('rejects a non-string tool approval reason', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_TOOL_APPROVAL_REQUESTED', { approval_id: 'approval-1',
+      customEvent('masc.KEEPER_TOOL_APPROVAL_REQUESTED', { approval_id: 'approval-1',
         tool_call_id: 'tool-use-7',
         tool_call_name: 'execute',
         args: '{}',
@@ -827,7 +827,7 @@ describe('SSEMessageSchema', () => {
   // keeper_chat_event_log.ml optional_stream_scope accepts absence and a
   // nonnegative integer and rejects everything else, including null.
   const replyDetails = (value: Record<string, unknown>) =>
-    customEvent('KEEPER_REPLY_DETAILS', value)
+    customEvent('masc.KEEPER_REPLY_DETAILS', value)
 
   const validReplyDetails = {
     reply: 'Done.',
@@ -867,7 +867,7 @@ describe('SSEMessageSchema', () => {
 
   it('accepts a settled tool approval', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_TOOL_APPROVAL_SETTLED', { approval_id: 'approval-1',
+      customEvent('masc.KEEPER_TOOL_APPROVAL_SETTLED', { approval_id: 'approval-1',
         tool_call_id: 'tool-use-7',
         outcome: 'approved',
       }),
@@ -876,8 +876,8 @@ describe('SSEMessageSchema', () => {
   })
 
   it.each([undefined, null, 1, '', ' '])('rejects missing or malformed approval identity %s on both events', approvalId => {
-    for (const name of ['KEEPER_TOOL_APPROVAL_REQUESTED', 'KEEPER_TOOL_APPROVAL_SETTLED']) {
-      const value = name === 'KEEPER_TOOL_APPROVAL_REQUESTED'
+    for (const name of ['masc.KEEPER_TOOL_APPROVAL_REQUESTED', 'masc.KEEPER_TOOL_APPROVAL_SETTLED']) {
+      const value = name === 'masc.KEEPER_TOOL_APPROVAL_REQUESTED'
         ? { approval_id: approvalId, tool_call_id: 'call-1', tool_call_name: 'Execute', args: '{}', question: 'run?' }
         : { approval_id: approvalId, tool_call_id: 'call-1', outcome: 'Approved' }
       expect(SSEMessageSchema.safeParse(customEvent(name, value)).success).toBe(false)
@@ -886,9 +886,9 @@ describe('SSEMessageSchema', () => {
 
   it('accepts a shared execution binding and rejects unknown fields', () => {
     const binding = { operation_id: 'member-1', execution_id: 'leader-1' }
-    expect(SSEMessageSchema.safeParse(customEvent('KEEPER_CHAT_BATCH_BOUND', binding)).success).toBe(true)
-    expect(SSEMessageSchema.safeParse(customEvent('KEEPER_CHAT_BATCH_BOUND', { ...binding, guessed: true })).success).toBe(false)
-    expect(SSEMessageSchema.safeParse(customEvent('KEEPER_CHAT_BATCH_BOUND', { operation_id: 'member-1' })).success).toBe(false)
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_BATCH_BOUND', binding)).success).toBe(true)
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_BATCH_BOUND', { ...binding, guessed: true })).success).toBe(false)
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_BATCH_BOUND', { operation_id: 'member-1' })).success).toBe(false)
   })
 
   it('retains interactive acceptance facts without inventing effects', () => {
@@ -898,8 +898,8 @@ describe('SSEMessageSchema', () => {
       signalled: false, resumed: false, interrupt_error: null,
       interrupt_error_code: null, interrupt_incident_id: null,
     }
-    expect(SSEMessageSchema.safeParse(customEvent('KEEPER_CHAT_OPERATION_ACCEPTED', { ...accepted, interactive })).success).toBe(true)
-    expect(SSEMessageSchema.safeParse(customEvent('KEEPER_CHAT_OPERATION_ACCEPTED', { ...accepted, interactive: { ...interactive, resumed: true } })).success).toBe(false)
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', { ...accepted, interactive })).success).toBe(true)
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', { ...accepted, interactive: { ...interactive, resumed: true } })).success).toBe(false)
   })
 
   it('accepts a public interrupt failure with its actual operation correlation', () => {
@@ -909,7 +909,7 @@ describe('SSEMessageSchema', () => {
       interrupt_error: 'The active turn could not be interrupted.',
       interrupt_error_code: 'interrupt_failed', interrupt_incident_id: 'actual-operation-7',
     }
-    const wire = customEvent('KEEPER_CHAT_OPERATION_ACCEPTED', {
+    const wire = customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', {
       operation_id: 'actual-operation-7', state: 'Queued', queued_count: 1, interactive,
     })
     const result = SSEMessageSchema.safeParse(wire)
@@ -929,14 +929,14 @@ describe('SSEMessageSchema', () => {
       outcome: 'applied', chat_control_token: 'actual-control-token',
       signalled: false, resumed: false, ...errorFields,
     }
-    expect(SSEMessageSchema.safeParse(customEvent('KEEPER_CHAT_OPERATION_ACCEPTED', {
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', {
       operation_id: 'actual-operation-7', state: 'Queued', queued_count: 1, interactive,
     })).success).toBe(false)
   })
 
   it('accepts a durable chat operation acceptance', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_CHAT_OPERATION_ACCEPTED', {
+      customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', {
         operation_id: 'kmsg-operation-1',
         state: 'Running',
         queued_count: 2,
@@ -947,7 +947,7 @@ describe('SSEMessageSchema', () => {
 
   it('still rejects a field the approval contract does not carry', () => {
     const r = SSEMessageSchema.safeParse(
-      customEvent('KEEPER_TOOL_APPROVAL_REQUESTED', { approval_id: 'approval-1',
+      customEvent('masc.KEEPER_TOOL_APPROVAL_REQUESTED', { approval_id: 'approval-1',
         tool_call_id: 'tool-use-7',
         tool_call_name: 'execute',
         args: '{}',
@@ -965,7 +965,7 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'CUSTOM',
-        name: 'KEEPER_STREAM_MESSAGE_DELTA',
+        name: 'masc.KEEPER_STREAM_MESSAGE_DELTA',
         value: { stream_scope: 4, stop_reason: 'end_turn', usage },
         timestamp: 1_712_000_000,
         metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
@@ -1004,7 +1004,7 @@ describe('SSEMessageSchema', () => {
       type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'operation',
       ag_ui_event: {
         type: 'CUSTOM',
-        name: 'KEEPER_STREAM_MESSAGE_START',
+        name: 'masc.KEEPER_STREAM_MESSAGE_START',
         value: { content_generation, stream_scope: 4, provider_message_id: 'message', model: 'model' },
         timestamp: 1_712_000_000,
         metadata: { masc: { threadId: 'fixture', runId: 'run' } },
@@ -1018,7 +1018,7 @@ describe('SSEMessageSchema', () => {
     }
   })
 
-  it.each(['KEEPER_STREAM_MESSAGE_START', 'KEEPER_STREAM_MESSAGE_DELTA'])(
+  it.each(['masc.KEEPER_STREAM_MESSAGE_START', 'masc.KEEPER_STREAM_MESSAGE_DELTA'])(
     'retains a response identity on %s frames and rejects invalid identities', name => {
       const event = (stream_scope: unknown) => ({
         type: 'keeper_chat_operation_event',
@@ -1027,7 +1027,7 @@ describe('SSEMessageSchema', () => {
         ag_ui_event: {
           type: 'CUSTOM',
           name,
-          value: name === 'KEEPER_STREAM_MESSAGE_START'
+          value: name === 'masc.KEEPER_STREAM_MESSAGE_START'
             ? { stream_scope, provider_message_id: 'pm-1', model: 'observed-model' }
             : { stream_scope, stop_reason: 'end_turn' },
           timestamp: 1_712_000_000,
@@ -1068,7 +1068,7 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'CUSTOM',
-        name: 'KEEPER_EXTERNAL_EFFECT_COMPLETED',
+        name: 'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED',
         value,
         timestamp: 1_712_000_000,
         metadata: { masc: { threadId: 'keeper-consumer:sangsu' } },
@@ -1581,7 +1581,7 @@ describe('schema drift log aggregation', () => {
 describe('Keeper response stop ownership protocol', () => {
   const event = (value: unknown) => ({
     type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
-    ag_ui_event: { type: 'CUSTOM', name: 'KEEPER_STREAM_MESSAGE_STOP', value, timestamp: 1712000000,
+    ag_ui_event: { type: 'CUSTOM', name: 'masc.KEEPER_STREAM_MESSAGE_STOP', value, timestamp: 1712000000,
       metadata: { masc: { threadId: 'keeper-consumer:fixture', runId: 'run-1' } } },
   })
   it('retains an observed response identity', () => {
@@ -1601,7 +1601,7 @@ describe('Keeper response stop ownership protocol', () => {
 describe('Keeper response details generation protocol', () => {
   const event = (value: unknown) => ({
     type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
-    ag_ui_event: { type: 'CUSTOM', name: 'KEEPER_STREAM_MESSAGE_DELTA', value, timestamp: 1712000000,
+    ag_ui_event: { type: 'CUSTOM', name: 'masc.KEEPER_STREAM_MESSAGE_DELTA', value, timestamp: 1712000000,
       metadata: { masc: { threadId: 'keeper-consumer:fixture', runId: 'run-1' } } },
   })
   it('accepts owned identity even without counters', () => {
@@ -1619,11 +1619,11 @@ describe('Keeper response details generation protocol', () => {
 })
 
 
-describe.each(['KEEPER_THINKING_DELTA', 'KEEPER_MEDIA_DELTA'] as const)('Keeper %s response ownership protocol', name => {
+describe.each(['masc.KEEPER_THINKING_DELTA', 'masc.KEEPER_MEDIA_DELTA'] as const)('Keeper %s response ownership protocol', name => {
   const event = (response: unknown) => ({
     type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
     ag_ui_event: { type: 'CUSTOM', name,
-      value: name === 'KEEPER_THINKING_DELTA'
+      value: name === 'masc.KEEPER_THINKING_DELTA'
         ? { index: 0, delta: 'reason', response }
         : { index: 0, media_type: 'image/png', source_type: 'url', media_ref: 'https://example.com/generated.png', response },
       timestamp: 1712000000,
@@ -1636,7 +1636,7 @@ describe.each(['KEEPER_THINKING_DELTA', 'KEEPER_MEDIA_DELTA'] as const)('Keeper 
     })
   })
   it('requires ownership for media while retaining optional thinking ownership', () => {
-    expect(SSEMessageSchema.safeParse(event(undefined)).success).toBe(name === 'KEEPER_THINKING_DELTA')
+    expect(SSEMessageSchema.safeParse(event(undefined)).success).toBe(name === 'masc.KEEPER_THINKING_DELTA')
   })
   it.each([null, {}, { content_generation: 7 }, { stream_scope: 0 },
     { content_generation: -1, stream_scope: 0 },
@@ -1681,7 +1681,7 @@ describe('provider retry observation transport', () => {
   }
   const parse = (payload: unknown) => SSEMessageSchema.safeParse({
     type: 'keeper_chat_operation_event', name: 'keeper', operation_id: 'operation',
-    ag_ui_event: { type: 'CUSTOM', timestamp: 1, name: 'KEEPER_PROVIDER_RETRY', value: payload,
+    ag_ui_event: { type: 'CUSTOM', timestamp: 1, name: 'masc.KEEPER_PROVIDER_RETRY', value: payload,
       metadata: { masc: { threadId: 'keeper:keeper', runId: 'run' } } },
   })
   it('preserves canonical retry metadata without assistant content', () => {
@@ -1702,7 +1702,7 @@ describe('provider retry observation transport', () => {
 
 
 describe('admitted tool identity', () => {
-  const event = { type: 'CUSTOM', timestamp: 1712000000, name: 'KEEPER_TOOL_CALL_ADMITTED', value: {
+  const event = { type: 'CUSTOM', timestamp: 1712000000, name: 'masc.KEEPER_TOOL_CALL_ADMITTED', value: {
     toolStreamScope: 3, toolCallBlockIndex: 2, toolCallId: 'call',
     providerToolName: 'keeper_skill1', toolCallName: 'keeper_skill',
   }, metadata: { masc: { threadId: 'thread' } } }
@@ -1760,7 +1760,7 @@ describe('KEEPER_ATTACHMENT wire contract (Attachment_store.meta_to_wire_json pa
   const streamEvent = (value: Record<string, unknown>) => ({
     type: 'CUSTOM',
     timestamp: 1712000000,
-    name: 'KEEPER_ATTACHMENT',
+    name: 'masc.KEEPER_ATTACHMENT',
     value,
     metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
   })
@@ -1776,7 +1776,7 @@ describe('KEEPER_ATTACHMENT wire contract (Attachment_store.meta_to_wire_json pa
     const sseResult = SSEMessageSchema.safeParse(sseEnvelope(fullMetaPayload))
     expect(sseResult.success).toBe(true)
     if (sseResult.success) {
-      expect(sseResult.data.ag_ui_event).toMatchObject({ name: 'KEEPER_ATTACHMENT', value: fullMetaPayload })
+      expect(sseResult.data.ag_ui_event).toMatchObject({ name: 'masc.KEEPER_ATTACHMENT', value: fullMetaPayload })
     }
   })
 

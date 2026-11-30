@@ -204,17 +204,17 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
   it('dispatches canonical KEEPER_ATTACHMENT events (user, tool, assistant) with response ownership and compat KEEPER_MEDIA_DELTA', async () => {
     const legacyMedia = `/api/v1/media/${'f'.repeat(64)}`
     const events = [
-      { type: 'CUSTOM', name: 'KEEPER_ATTACHMENT', value: { ...ATT_USER, role: 'user' } },
-      { type: 'CUSTOM', name: 'KEEPER_ATTACHMENT', value: { ...ATT_TOOL, role: 'tool', tool_call_id: 'tc-1' } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_ATTACHMENT', value: { ...ATT_USER, role: 'user' } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_ATTACHMENT', value: { ...ATT_TOOL, role: 'tool', tool_call_id: 'tc-1' } },
       {
         type: 'CUSTOM',
-        name: 'KEEPER_ATTACHMENT',
+        name: 'masc.KEEPER_ATTACHMENT',
         value: { ...ATT_GEN, role: 'assistant', block_index: 0, response: { content_generation: 2, stream_scope: 1 } },
       },
       // Stale response generation must be ignored
       {
         type: 'CUSTOM',
-        name: 'KEEPER_ATTACHMENT',
+        name: 'masc.KEEPER_ATTACHMENT',
         value: {
           attachment_id: `att_${'9'.repeat(64)}`,
           url: `/api/v1/attachments/att_${'9'.repeat(64)}`,
@@ -226,7 +226,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
       },
       {
         type: 'CUSTOM',
-        name: 'KEEPER_MEDIA_DELTA',
+        name: 'masc.KEEPER_MEDIA_DELTA',
         value: {
           index: 0,
           media_type: 'image/png',
@@ -280,9 +280,9 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
       if (url.pathname === '/api/v1/keepers/chat/stream' && init?.method === 'POST') {
         chatPostBody = JSON.parse(String(init.body)) as Record<string, unknown>
         const sseEvents = [
-          { type: 'CUSTOM', name: 'KEEPER_CHAT_OPERATION_ACCEPTED', value: { operation_id: chatPostBody.request_id, state: 'Running', queued_count: 0 } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', value: { operation_id: chatPostBody.request_id, state: 'Running', queued_count: 0 } },
           { type: 'TEXT_MESSAGE_CONTENT', delta: '이미지를 생성했습니다.', response: { content_generation: 1, stream_scope: 0 } },
-          { type: 'CUSTOM', name: 'KEEPER_ATTACHMENT', value: { ...ATT_GEN, role: 'assistant', response: { content_generation: 1, stream_scope: 0 } } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_ATTACHMENT', value: { ...ATT_GEN, role: 'assistant', response: { content_generation: 1, stream_scope: 0 } } },
           { type: 'RUN_FINISHED' },
         ]
         return new Response(

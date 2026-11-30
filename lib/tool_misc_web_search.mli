@@ -38,8 +38,9 @@
     [result_object], the per-provider \[fetch_*\] HTTP fetchers,
     [fetch_provider], the atomic immutable [cache_entries] map,
     [cache_key], [cache_lookup], [cache_store],
-    and [search_impl].  All consumed
-    only inside the {!handle} pipeline. *)
+    and [search_impl].  Consumed inside this module: by the {!handle}
+    pipeline and by {!addon_search_runner}, which reads the cache and the
+    current search implementation itself. *)
 
 (** {1 Simulation outcome (test-only)} *)
 
@@ -256,8 +257,9 @@ val with_simulated_search_for_test :
     [outcomes] maps provider names to {!simulated_provider_outcome}; the
     simulator iterates in list order, returns the first nonempty result, or
     the first valid empty response if no later provider finds hits. Provider
-    errors remain visible in the successful envelope; only an entirely failed
-    chain is an error.
+    errors remain visible in the successful envelope. A chain in which every
+    provider failed is an error, and so is an empty [outcomes] list, which
+    reads as no provider configured.
 
     Test-only: validation, cache, rate-limit, result construction, and
     dispatch wrappers still run; only the external web provider calls are

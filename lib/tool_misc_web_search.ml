@@ -723,8 +723,8 @@ let lift_zai_failure_code ~refused (post : Mcp_client.post) : Mcp_client.post =
        | exception Yojson.Json_error _ -> Ok response)
   | Ok response -> Ok response) }
 
-(* The session and the call, over a transport the caller supplies so a test can
-   answer both. [initialize], the [initialized] notification and the
+(* The session and the call, over the transport [fetch_zai] supplies.
+   [initialize], the [initialized] notification and the
    [tools/call] are three requests; the session id the first returns rides on
    the others. Handshake requests have their own windows. Catalog pages and
    the tool request share one provider timeout. *)
@@ -942,8 +942,7 @@ let cache_store key answer now =
       Cache_by_key.add key { answer; expires_at = now +. ttl } trimmed)
 
 (* Rendered when the provider chain is empty — the operator-facing
-   remedy travels with the failure instead of a bare symptom. Shared
-   with the test simulator so both boundaries report the same fact. *)
+   remedy travels with the failure instead of a bare symptom. *)
 (* Why the chain produced nothing. An empty chain and an exhausted one read
    the same in prose but are not the same failure: nothing was tried in the
    first, so the retry-safety argument below does not apply to it. *)
@@ -1105,7 +1104,6 @@ let failure_message = function
   | All_providers_failed detail -> detail
   | Host_keys_refused refusal -> host_keys_refused_message refusal
 
-(* One boundary for the tool and its simulator. *)
 let failure_result ~tool_name ~start_time failure =
   let message = failure_message failure in
   match failure with

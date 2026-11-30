@@ -9,7 +9,7 @@
 
     All hostname / IP / URI manipulation helpers stay private —
     operator-visible surface is the {!http_context} record + its
-    constructors + the two JSON projections + the configured
+    constructors + the JSON projection + the configured
     host/port env readers. *)
 
 (** {1 HTTP context} *)
@@ -61,15 +61,9 @@ val make_http_context :
 
 (** {1 JSON projections} *)
 
-val websocket_discovery_json : http_context -> Yojson.Safe.t
-(** [websocket_discovery_json ctx] returns the WebSocket
-    discovery payload used by browser dashboards to learn the
-    same-origin [ws://]/[wss://] upgrade URL.  Includes the
-    [configured] field when [ctx.include_configured] is [true]. *)
-
 val transport_status_json : http_context -> Yojson.Safe.t
 (** [transport_status_json ctx] returns the full transport
-    status JSON (HTTP + WebSocket + protocol set), used by
+    status JSON (HTTP + protocol set), used by
     [masc_status] / dashboard / [transport_status] tool.
 
     Includes [configured: <bool>] sub-fields when

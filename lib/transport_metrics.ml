@@ -212,62 +212,6 @@ let inc_mcp_auth_reject ~endpoint ~reason =
 
 let inc_sse_reconnect () = Otel_metric_store.inc_counter Otel_metric_store.metric_sse_reconnects ()
 
-(** {1 WebSocket Metrics} *)
-
-let set_ws_sessions count =
-  set_source_gauge Otel_metric_store.metric_ws_sessions (float_of_int count)
-;;
-
-let inc_ws_bytes_cache_hit () =
-  Otel_metric_store.inc_counter Otel_metric_store.metric_ws_bytes_cache_hits ()
-;;
-
-let inc_ws_bytes_cache_miss () =
-  Otel_metric_store.inc_counter Otel_metric_store.metric_ws_bytes_cache_misses ()
-;;
-
-let observe_ws_dashboard_hello_latency ~success seconds =
-  let outcome = if success then "success" else "error" in
-  Otel_metric_store.observe_histogram
-    Otel_metric_store.metric_ws_dashboard_hello_latency_seconds
-    ~labels:[ "outcome", outcome ]
-    (max 0.0 seconds)
-;;
-
-let observe_ws_client_buffered_bytes n =
-  let bytes = float_of_int (max 0 n) in
-  Otel_metric_store.observe_histogram Otel_metric_store.metric_ws_client_buffered_bytes bytes;
-  Otel_metric_store.inc_counter Otel_metric_store.metric_ws_client_acks ()
-;;
-
-let inc_ws_throttled_delivery () =
-  Otel_metric_store.inc_counter Otel_metric_store.metric_ws_throttled_deliveries ()
-;;
-
-let inc_ws_slice_fanout_skipped () =
-  Otel_metric_store.inc_counter Otel_metric_store.metric_ws_slice_fanout_skipped ()
-;;
-
-let inc_ws_bytes_sent ~bytes =
-  if bytes > 0
-  then
-    Otel_metric_store.inc_counter Otel_metric_store.metric_ws_bytes_sent ~delta:(float_of_int bytes) ()
-;;
-
-let observe_ws_message_bytes_sent n =
-  let bytes = float_of_int (max 0 n) in
-  Otel_metric_store.observe_histogram
-    Otel_metric_store.metric_ws_message_bytes
-    ~labels:[ "direction", "send" ]
-    bytes
-;;
-
-let inc_ws_delta_built () = Otel_metric_store.inc_counter Otel_metric_store.metric_ws_delta_built ()
-
-let inc_ws_delta_payload_serialization () =
-  Otel_metric_store.inc_counter Otel_metric_store.metric_ws_delta_payload_serializations ()
-;;
-
 (** {1 Primary HTTP listener state} *)
 
 type http_protocol =
@@ -476,13 +420,6 @@ let http_listener_json ?now () =
     ]
 ;;
 
-(** {1 WebSocket Runtime Readiness} *)
-
-let ws_same_origin_runtime_ready : bool Atomic.t = Atomic.make false
-let set_ws_same_origin_runtime_ready ready =
-  let previous = Atomic.exchange ws_same_origin_runtime_ready ready in
-  if previous <> ready then notify_source_changed ()
-
 (** {1 Agent Health Metrics} *)
 
 let set_agent_heartbeat_age ~agent_name age_seconds =
@@ -502,27 +439,23 @@ let http_listener_mode () =
   Env_config.Transport.effective_h2_mode ()
 ;;
 
-(* Closed so the reader lands on the same three values the writer can produce.
+(* Closed so the reader lands on the same two values the writer can produce.
    Spelled as free strings, the TUI carried whatever arrived and rendered it,
    so a producer typo or a retired spelling reached the operator as a path
    name rather than as a decode failure (#27652). *)
 type primary_path_kind =
-  | Websocket
   | Sse
   | Streamable_http
 [@@deriving enumerate]
 
 let primary_path_kind_to_string = function
-  | Websocket -> "websocket"
   | Sse -> "sse"
   | Streamable_http -> "streamable_http"
 
 let primary_path_kind_of_string s = List.find_opt (fun v -> String.equal (primary_path_kind_to_string v) s) all_of_primary_path_kind
 
-let primary_path ~ws_sessions ~sse_sessions =
-  if ws_sessions > 0
-  then Websocket
-  else if sse_sessions > 0
+let primary_path ~sse_sessions =
+  if sse_sessions > 0
   then Sse
   else Streamable_http
 ;;
@@ -556,10 +489,6 @@ let queue_pressure ~sse_queue_max ~relay_queue_depth =
   then Watch
   else Steady
 ;;
-
-let ws_enabled () = Env_config.Transport.ws_enabled ()
-let ws_same_origin_ready () =
-  ws_enabled () && Atomic.get ws_same_origin_runtime_ready
 
 let hot_session_json (session : hot_queue_session) =
   `Assoc
@@ -638,9 +567,6 @@ let transport_health_json () =
     int_of_float
       (Otel_metric_store.metric_total Keeper_metrics.(to_string LifecycleDispatchRejections))
   in
-  let ws_sessions = int_of_float (v Otel_metric_store.metric_ws_sessions ()) in
-  let ws_configured = ws_enabled () in
-  let ws_live = ws_same_origin_ready () in
   let listener_mode = http_listener_mode () in
   let listener_mode_label =
     Env_config.Transport.h2_mode_to_string listener_mode
@@ -652,7 +578,6 @@ let transport_health_json () =
   in
   let primary_path =
     primary_path
-      ~ws_sessions
       ~sse_sessions:sse_total
   in
   `Assoc
@@ -690,39 +615,6 @@ let transport_health_json () =
           ; "relay_drop_broadcast", `Int relay_drop_broadcast
           ; ( "hot_sessions"
             , `List (List.map hot_session_json (Atomic.get sse_hot_sessions)) )
-          ] )
-    ; ( "websocket"
-      , `Assoc
-          [ "configured", `Bool ws_configured
-          ; "listening", `Bool ws_live
-          ; (* Sessions ride the HTTP listener's same-origin /ws upgrade,
-               so there is no WebSocket-specific port to report. *)
-            "mode", `String "same_origin"
-          ; "sessions", `Int ws_sessions
-          ; "relay_source", `String "sse_external_subscriber"
-          ; ( "delivery"
-            , `Assoc
-                [ ( "bytes_cache_hits"
-                  , `Int
-                      (int_of_float
-                         (v Otel_metric_store.metric_ws_bytes_cache_hits ())) )
-                ; ( "bytes_cache_misses"
-                  , `Int
-                      (int_of_float
-                         (v Otel_metric_store.metric_ws_bytes_cache_misses ())) )
-                ; ( "client_acks"
-                  , `Int (int_of_float (v Otel_metric_store.metric_ws_client_acks ())) )
-                ; ( "throttled_deliveries"
-                  , `Int
-                      (int_of_float
-                         (v Otel_metric_store.metric_ws_throttled_deliveries ())) )
-                ; ( "client_buffered_bytes_sum"
-                  , `Float (v Otel_metric_store.metric_ws_client_buffered_bytes ()) )
-                ; ( "client_buffered_bytes_count"
-                  , `Int
-                      (int_of_float
-                         (v Otel_metric_store.metric_ws_client_buffered_bytes_count ())) )
-                ] )
           ] )
     ; ( "streamable_http"
       , `Assoc

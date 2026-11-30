@@ -1,4 +1,4 @@
-(** Transport, websocket, HTTP, dashboard, and cache metric-name
+(** Transport, HTTP, dashboard, and cache metric-name
     constants.
 
     Included by {!Otel_metric_store} so existing callers keep using
@@ -24,13 +24,6 @@ val metric_sse_client_evictions : string
 val metric_workspace_broadcast_duration : string
 val metric_file_lock_retries : string
 val metric_file_lock_acquire_seconds : string
-val metric_ws_sessions : string
-val metric_ws_bytes_cache_hits : string
-val metric_ws_bytes_cache_misses : string
-
-(** Histogram of dashboard/hello JSON-RPC processing latency in seconds.
-    Labels: [outcome = success | error]. *)
-val metric_ws_dashboard_hello_latency_seconds : string
 
 (** Discord gateway events emitted from the in-process WSS client.
     Labels: [event], [route]. *)
@@ -139,24 +132,6 @@ val metric_cache_stuck_evictions_total : string
     Labels: cache=dashboard. Quantiles surface whether stuck slots are
     just past the watchdog ceiling or pathologically older. *)
 val metric_cache_stuck_elapsed_seconds : string
-
-(** Companion to {!metric_cache_hits_total}; same [cache] label values. *)
-val metric_ws_client_buffered_bytes : string
-val metric_ws_client_buffered_bytes_count : string
-
-val metric_ws_client_acks : string
-val metric_ws_throttled_deliveries : string
-val metric_ws_slice_fanout_skipped : string
-val metric_ws_bytes_sent : string
-val metric_ws_delta_built : string
-val metric_ws_delta_payload_serializations : string
-
-(** Histogram of WebSocket message payload size in bytes, observed at
-    the wire boundary. Labels: [direction = send | recv]. Complements
-    the [masc_ws_bytes_sent_total] counter by exposing per-message
-    distribution (p50/p95/p99) so operators can distinguish a few
-    large frames from many small frames. *)
-val metric_ws_message_bytes : string
 
 (** Primary HTTP listener accepted TCP connections. Labels: [mode]. *)
 val metric_http_accepts : string

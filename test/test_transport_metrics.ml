@@ -66,13 +66,7 @@ let test_init () =
       String.equal m.name "masc_http_rate_limit_responses_total")
   in
   check int "typed HTTP rate-limit cells zero-filled" 6
-    (List.length rate_limit_cells);
-  TM.set_ws_sessions 0;
-  check bool "ws sessions gauge appears once set" true
-    (has_metric "masc_ws_sessions_total");
-  TM.observe_ws_dashboard_hello_latency ~success:true 0.0;
-  check bool "ws hello latency appears once observed" true
-    (has_metric "masc_ws_dashboard_hello_latency_seconds")
+    (List.length rate_limit_cells)
 
 (* ============================================================
    SSE Metrics
@@ -137,57 +131,6 @@ let test_sse_reconnect () =
   let after = Otel_metric_store.metric_value_or_zero
     "masc_sse_reconnects_total" () in
   check (float 0.01) "reconnect delta" 1.0 (after -. before)
-
-let test_ws_sessions () =
-  TM.set_ws_sessions 4;
-  let v = Otel_metric_store.metric_value_or_zero
-    "masc_ws_sessions_total" () in
-  check (float 0.01) "ws sessions" 4.0 v
-
-let test_ws_dashboard_hello_latency () =
-  let metric = Otel_metric_store.metric_ws_dashboard_hello_latency_seconds in
-  let success_labels = [ ("outcome", "success") ] in
-  let error_labels = [ ("outcome", "error") ] in
-  let success_before = Otel_metric_store.metric_value_or_zero metric ~labels:success_labels () in
-  let success_count_before =
-    Otel_metric_store.metric_value_or_zero (metric ^ "_count") ~labels:success_labels ()
-  in
-  let error_before = Otel_metric_store.metric_value_or_zero metric ~labels:error_labels () in
-  let error_count_before =
-    Otel_metric_store.metric_value_or_zero (metric ^ "_count") ~labels:error_labels ()
-  in
-  TM.observe_ws_dashboard_hello_latency ~success:true 0.25;
-  TM.observe_ws_dashboard_hello_latency ~success:false (-1.0);
-  let success_after = Otel_metric_store.metric_value_or_zero metric ~labels:success_labels () in
-  let success_count_after =
-    Otel_metric_store.metric_value_or_zero (metric ^ "_count") ~labels:success_labels ()
-  in
-  let error_after = Otel_metric_store.metric_value_or_zero metric ~labels:error_labels () in
-  let error_count_after =
-    Otel_metric_store.metric_value_or_zero (metric ^ "_count") ~labels:error_labels ()
-  in
-  check (float 0.001) "success latency sum delta" 0.25 (success_after -. success_before);
-  check
-    (float 0.001)
-    "success latency count delta"
-    1.0
-    (success_count_after -. success_count_before);
-  check (float 0.001) "negative error latency clamped" 0.0 (error_after -. error_before);
-  check
-    (float 0.001)
-    "error latency count delta"
-    1.0
-    (error_count_after -. error_count_before)
-
-let test_ws_enabled_blank_env_matches_runtime () =
-  with_env "MASC_WS_ENABLED" (Some "") (fun () ->
-    check bool "transport metrics treats blank as enabled" true
-      (TM.ws_enabled ()))
-
-let test_ws_enabled_normalized_env_matches_runtime () =
-  with_env "MASC_WS_ENABLED" (Some " FALSE ") (fun () ->
-    check bool "transport metrics normalizes false env" false
-      (TM.ws_enabled ()))
 
 let test_http_listener_state_json () =
   let accepts_before =
@@ -395,7 +338,6 @@ let test_transport_health_json () =
   in
   let sse_json = json |> U.member "sse" in
   let streamable_json = json |> U.member "streamable_http" in
-  let ws_json = json |> U.member "websocket" in
   let http2_json = json |> U.member "http2" in
   let summary_json = json |> U.member "summary" in
   let http_listener_json = json |> U.member "http_listener" in
@@ -406,7 +348,6 @@ let test_transport_health_json () =
     ; "http_listener"
     ; "https_listener"
     ; "sse"
-    ; "websocket"
     ; "streamable_http"
     ; "http2"
     ; "agent_health"
@@ -448,26 +389,6 @@ let test_transport_health_json () =
     ]
     sse_json;
   check_assoc_keys
-    "WebSocket exact keys"
-    [ "configured"
-    ; "listening"
-    ; "mode"
-    ; "sessions"
-    ; "relay_source"
-    ; "delivery"
-    ]
-    ws_json;
-  check_assoc_keys
-    "WebSocket delivery exact keys"
-    [ "bytes_cache_hits"
-    ; "bytes_cache_misses"
-    ; "client_acks"
-    ; "throttled_deliveries"
-    ; "client_buffered_bytes_sum"
-    ; "client_buffered_bytes_count"
-    ]
-    (ws_json |> U.member "delivery");
-  check_assoc_keys
     "streamable HTTP exact keys"
     [ "endpoint"
     ; "observer_stream"
@@ -501,10 +422,6 @@ let test_transport_health_json () =
     (sse_json |> U.member "relay_drop_total" |> U.to_int);
   check string "presence stream endpoint" "/events/presence"
     (streamable_json |> U.member "presence_stream" |> U.to_string);
-  check bool "websocket listening field exists" true
-    (match ws_json |> U.member "listening" with `Bool _ -> true | _ -> false);
-  check bool "websocket section exists" true
-    (match ws_json with `Assoc _ -> true | _ -> false);
   check string "http2 reports the startup mode" "h1_only"
     (http2_json |> U.member "listener_mode" |> U.to_string);
   check bool "h1-only is not multiplex ready" false
@@ -524,21 +441,6 @@ let test_transport_health_json () =
     (agent_health_json
      |> U.member "lifecycle_dispatch_rejections_total"
      |> U.to_int);
-  let delivery_json = ws_json |> U.member "delivery" in
-  check bool "websocket delivery sub-object present" true
-    (match delivery_json with `Assoc _ -> true | _ -> false);
-  List.iter (fun (field, label) ->
-    check bool (Printf.sprintf "%s field present (int)" label) true
-      (match delivery_json |> U.member field with `Int _ -> true | _ -> false))
-    [ "bytes_cache_hits", "bytes_cache_hits"
-    ; "bytes_cache_misses", "bytes_cache_misses"
-    ; "client_acks", "client_acks"
-    ; "throttled_deliveries", "throttled_deliveries"
-    ; "client_buffered_bytes_count", "client_buffered_bytes_count"
-    ];
-  check bool "client_buffered_bytes_sum field present (float)" true
-    (match delivery_json |> U.member "client_buffered_bytes_sum" with
-     | `Float _ | `Int _ -> true | _ -> false);
   ignore (Masc.Sse.close_all_clients ());
   cleanup_dir base_dir
 
@@ -582,8 +484,7 @@ let test_summary_words_round_trip () =
          (Printf.sprintf "primary_path %s round trips" word)
          true
          (Masc.Transport_metrics.primary_path_kind_of_string word = Some kind))
-    [ Masc.Transport_metrics.Websocket
-    ; Masc.Transport_metrics.Sse
+    [ Masc.Transport_metrics.Sse
     ; Masc.Transport_metrics.Streamable_http
     ];
   List.iter
@@ -655,13 +556,13 @@ let test_source_lifecycle_and_mirror_boundary () =
     TM.observe_broadcast_duration 0.001;
     ignore (TM.transport_health_json ());
     check int "delivery mirrors and explicit reads do not notify" before (List.length !received);
-    let sessions = TM.transport_health_json () |> U.member "websocket" |> U.member "sessions" |> U.to_int in
-    TM.set_ws_sessions (sessions + 1);
-    check int "a new session count is a source" (before + 1) (List.length !received);
-    TM.set_ws_sessions (sessions + 1);
+    let subscribers = TM.transport_health_json () |> U.member "sse" |> U.member "external_subscribers" |> U.to_int in
+    TM.set_sse_external_subscribers (subscribers + 1);
+    check int "a new subscriber count is a source" (before + 1) (List.length !received);
+    TM.set_sse_external_subscribers (subscribers + 1);
     check int "maintenance of an unchanged gauge is not a source" (before + 1) (List.length !received);
     remove (); remove ();
-    TM.set_ws_sessions (sessions + 2);
+    TM.set_sse_external_subscribers (subscribers + 2);
     check int "release is idempotent and removes only this subscriber" (before + 1) (List.length !received))
 ;;
 
@@ -708,15 +609,6 @@ let () =
       test_case "inc_sse_idle_evicted increments" `Quick test_sse_idle_evicted;
       test_case "inc_sse_reject by reason label" `Quick test_sse_reject_labelled;
       test_case "inc_sse_reconnect increments" `Quick test_sse_reconnect;
-    ]);
-    ("websocket", [
-      test_case "set_ws_sessions" `Quick test_ws_sessions;
-      test_case "observe dashboard hello latency" `Quick
-        test_ws_dashboard_hello_latency;
-      test_case "blank env stays enabled" `Quick
-        test_ws_enabled_blank_env_matches_runtime;
-      test_case "normalized env matches runtime" `Quick
-        test_ws_enabled_normalized_env_matches_runtime;
     ]);
     ("http_listener", [
       test_case "primary listener state json" `Quick

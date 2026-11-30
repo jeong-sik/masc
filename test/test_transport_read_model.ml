@@ -1,7 +1,6 @@
 open Alcotest
 
 module TRM = Masc.Transport_read_model
-module TM = Masc.Transport_metrics
 
 let with_env name value_opt f =
   let original = Sys.getenv_opt name in
@@ -32,23 +31,6 @@ let make_context ?(include_configured = false) () =
   TRM.make_http_context ~include_configured ~base_url:"http://127.0.0.1:8935"
     ~host:"127.0.0.1" ()
 
-let with_ws_same_origin_ready f =
-  TM.set_ws_same_origin_runtime_ready true;
-  Fun.protect ~finally:(fun () -> TM.set_ws_same_origin_runtime_ready false) f
-
-let test_websocket_discovery_http_shape_extends_tool_shape () =
-  let tool_json = TRM.websocket_discovery_json (make_context ()) in
-  let http_json =
-    TRM.websocket_discovery_json (make_context ~include_configured:true ())
-  in
-  check bool "http surface adds configured"
-    true
-    (match Yojson.Safe.Util.member "configured" http_json with
-    | `Bool _ -> true
-    | _ -> false);
-  check bool "tool and http surfaces match after stripping configured"
-    true (tool_json = strip_configured http_json)
-
 let test_transport_status_http_shape_extends_tool_shape () =
   let tool_json = TRM.transport_status_json (make_context ()) in
   let http_json =
@@ -78,13 +60,6 @@ let test_transport_status_http_shape_extends_tool_shape () =
   check string "http surface reports canonical observer SSE URL"
     "http://127.0.0.1:8935/mcp?sse_kind=observer"
     Yojson.Safe.Util.(http_json |> member "http" |> member "sse_url" |> to_string);
-  check bool "websocket surface exposes reachability"
-    true
-    (match
-       Yojson.Safe.Util.(http_json |> member "websocket" |> member "reachable")
-     with
-    | `Bool _ -> true
-    | _ -> false);
   check bool "tool and http transport status match after stripping configured"
      true (tool_json = strip_configured http_json)
 
@@ -97,89 +72,12 @@ let test_transport_status_reports_streamable_http_protocol () =
   check bool "enabled_protocols includes canonical json-rpc path" true
     (List.mem "json-rpc" enabled_protocols)
 
-let test_websocket_discovery_uses_same_origin_url () =
-  with_env "MASC_WS_ENABLED" (Some "true") (fun () ->
-    with_ws_same_origin_ready (fun () ->
-      (
-          let json = TRM.websocket_discovery_json (make_context ()) in
-          check string "mode" "same_origin"
-            Yojson.Safe.Util.(json |> member "mode" |> to_string);
-          check string "upgrade path" "/ws"
-            Yojson.Safe.Util.(json |> member "upgrade_path" |> to_string);
-          check string "ws_url uses same-origin listener" "ws://127.0.0.1:8935/ws"
-            Yojson.Safe.Util.(json |> member "ws_url" |> to_string);
-          check bool "same-origin upgrade is marked enabled" true
-            Yojson.Safe.Util.(json |> member "same_origin_upgrade_enabled" |> to_bool);
-          check string "same-origin retained for diagnostics" "ws://127.0.0.1:8935/ws"
-            Yojson.Safe.Util.(json |> member "same_origin_ws_url" |> to_string))))
-
-let test_websocket_discovery_advertises_same_origin_ws_to_remote_host () =
-  with_env "MASC_WS_ENABLED" (Some "true") (fun () ->
-    with_ws_same_origin_ready (fun () ->
-      (
-          let ctx =
-            TRM.make_http_context
-              ~base_url:"http://192.0.2.10:8935"
-              ~host:"192.0.2.10"
-              ()
-          in
-          let json = TRM.websocket_discovery_json ctx in
-          check bool "same-origin listener is reachable from request origin" true
-            Yojson.Safe.Util.(json |> member "reachable" |> to_bool);
-          check string "primary client ws_url uses same-origin"
-            "ws://192.0.2.10:8935/ws"
-            Yojson.Safe.Util.(json |> member "ws_url" |> to_string);
-          check bool "loopback-only reason is absent when same-origin is primary"
-            true
-            (match Yojson.Safe.Util.member "unavailable_reason" json with
-             | `Null -> true
-             | _ -> false))))
-
-let test_websocket_discovery_waits_for_same_origin_dispatcher () =
-  with_env "MASC_WS_ENABLED" (Some "true") (fun () ->
-    TM.set_ws_same_origin_runtime_ready false;
-    let ctx =
-      TRM.make_http_context
-        ~base_url:"http://192.0.2.10:8935"
-        ~host:"192.0.2.10"
-        ()
-    in
-    let json = TRM.websocket_discovery_json ctx in
-    check bool "websocket remains configured" true
-      Yojson.Safe.Util.(json |> member "enabled" |> to_bool);
-    check bool "same-origin upgrade is not advertised before dispatcher" false
-      Yojson.Safe.Util.(json |> member "same_origin_upgrade_enabled" |> to_bool);
-    check bool "no primary listener is advertised before dispatcher" false
-      Yojson.Safe.Util.(json |> member "listening" |> to_bool);
-    check bool "remote host has no reachable websocket before dispatcher" false
-      Yojson.Safe.Util.(json |> member "reachable" |> to_bool);
-    check bool "primary client ws_url is withheld"
-      true
-      (match Yojson.Safe.Util.member "ws_url" json with
-       | `Null -> true
-       | _ -> false))
-
-let test_websocket_discovery_retains_same_origin_wss_diagnostic () =
-  with_env "MASC_WS_ENABLED" (Some "true") (fun () ->
-    with_ws_same_origin_ready (fun () ->
-      let ctx =
-        TRM.make_http_context
-          ~base_url:"https://example.com/root/"
-          ~host:"example.com"
-          ()
-      in
-      let json = TRM.websocket_discovery_json ctx in
-      check string "wss preserves base path" "wss://example.com/root/ws"
-        Yojson.Safe.Util.(json |> member "same_origin_ws_url" |> to_string);
-      check string "primary ws_url uses same-origin wss" "wss://example.com/root/ws"
-        Yojson.Safe.Util.(json |> member "ws_url" |> to_string)))
-
 let test_advertised_base_url_uses_typed_trusted_scheme () =
   let headers =
     Httpun.Headers.of_list
       [ "host", "masc.example.com"; "x-forwarded-proto", "http" ]
   in
-  let request = Httpun.Request.create ~headers `GET "/ws" in
+  let request = Httpun.Request.create ~headers `GET "/" in
   let request_authority =
     let trust_policy =
       match
@@ -267,20 +165,10 @@ let () =
     [
       ( "json",
         [
-           test_case "websocket discovery parity" `Quick
-             test_websocket_discovery_http_shape_extends_tool_shape;
            test_case "transport status parity" `Quick
              test_transport_status_http_shape_extends_tool_shape;
            test_case "transport status includes json-rpc protocol" `Quick
              test_transport_status_reports_streamable_http_protocol;
-           test_case "websocket same-origin URL" `Quick
-             test_websocket_discovery_uses_same_origin_url;
-           test_case "websocket remote host gets same-origin URL" `Quick
-             test_websocket_discovery_advertises_same_origin_ws_to_remote_host;
-           test_case "websocket waits for same-origin dispatcher" `Quick
-             test_websocket_discovery_waits_for_same_origin_dispatcher;
-           test_case "websocket HTTPS diagnostic URL" `Quick
-             test_websocket_discovery_retains_same_origin_wss_diagnostic;
            test_case "typed trusted base URL" `Quick
              test_advertised_base_url_uses_typed_trusted_scheme;
          ] );

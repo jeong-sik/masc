@@ -147,7 +147,7 @@ let test_canonical_keeper_commit_keeps_its_reader_scope () =
             Eio.Stream.add notices payload
         | Some _ | None -> ());
       Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
-      Keeper_row_broadcast.changed ~base_path:config.base_path ~keeper_name:"exact-keeper";
+      Keeper_row_broadcast.changed ~keeper_name:"exact-keeper";
       let first = Eio.Stream.take notices in
       let second = Eio.Stream.take notices in
       check bool "canonical row publication preserves the exact Keeper" true

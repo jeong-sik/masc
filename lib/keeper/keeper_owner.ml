@@ -878,7 +878,7 @@ let set_metadata_fault t detail =
       "keeper Owner metadata store fenced: %s" detail;
     (* A failed durable replace or remove can still have changed the file
        before its durability became uncertain. Revalidate that observation. *)
-    Keeper_row_broadcast.changed ~base_path:t.base_path ~keeper_name:t.keeper_name;
+    Keeper_row_broadcast.changed ~keeper_name:t.keeper_name;
     memory_health_moved ~base_path:t.base_path ~keeper_name:t.keeper_name;
     notify_state_change_observer ~keeper_name:t.keeper_name
 ;;
@@ -939,7 +939,7 @@ let health_metadata_equal before after =
    cancellation of this fiber, and the row's readers must still hear. *)
 let observe_uncertain_write ~unsettled ~base_path ~keeper_name () =
   Atomic.set unsettled true;
-  Keeper_row_broadcast.changed ~base_path ~keeper_name;
+  Keeper_row_broadcast.changed ~keeper_name;
   memory_health_moved ~base_path ~keeper_name;
   notify_state_change_observer ~keeper_name
 ;;
@@ -975,7 +975,7 @@ let apply_transition t store old_state transition =
     (match transition.persistence with
      | Keeper_owner_reducer.No_persistence -> ()
      | Keeper_owner_reducer.Replace_snapshot _ | Keeper_owner_reducer.Remove_snapshot _ ->
-       Keeper_row_broadcast.changed ~base_path:t.base_path ~keeper_name:t.keeper_name);
+       Keeper_row_broadcast.changed ~keeper_name:t.keeper_name);
     (* Only a new trace, a created meta or a removed one moves the memory
        health row. *)
     let trace =

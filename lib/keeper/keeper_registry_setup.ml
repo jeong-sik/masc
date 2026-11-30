@@ -56,7 +56,7 @@ let swap_in ~current ~key (entry : registry_entry) =
   if Atomic.compare_and_set registry current (StringMap.add key entry current)
   then begin
     (match before with
-     | None -> Keeper_row_broadcast.changed ~base_path:entry.base_path ~keeper_name:entry.name
+     | None -> Keeper_row_broadcast.changed ~keeper_name:entry.name
      | Some before ->
        (* An update keeps the entry's sizes owner. A registration that
           replaces the entry brings a fresh one, and nothing else would drop
@@ -64,7 +64,7 @@ let swap_in ~current ~key (entry : registry_entry) =
        if before.message_sizes != entry.message_sizes
        then Keeper_message_measurement_memo.release before.message_sizes;
        if row_fields_changed before entry
-       then Keeper_row_broadcast.changed ~base_path:entry.base_path ~keeper_name:entry.name);
+       then Keeper_row_broadcast.changed ~keeper_name:entry.name);
     true
   end
   else false
@@ -73,7 +73,7 @@ let swap_in ~current ~key (entry : registry_entry) =
 let swap_out ~current ~key (entry : registry_entry) =
   if Atomic.compare_and_set registry current (StringMap.remove key current)
   then begin
-    Keeper_row_broadcast.changed ~base_path:entry.base_path ~keeper_name:entry.name;
+    Keeper_row_broadcast.changed ~keeper_name:entry.name;
     true
   end
   else false

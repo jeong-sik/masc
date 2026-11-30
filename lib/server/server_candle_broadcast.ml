@@ -1,8 +1,8 @@
-let announce ~base_path events =
+let announce ~base_path:_ events =
   match Candle_observe.keepers_touched events with
   | Candle_observe.Every_keeper -> Keeper_row_broadcast.roster_changed ()
   | Candle_observe.Keepers keepers ->
-    List.iter (fun keeper_name -> Keeper_row_broadcast.changed ~base_path ~keeper_name) keepers
+    List.iter (fun keeper_name -> Keeper_row_broadcast.changed ~keeper_name) keepers
 ;;
 
 let install () = Candle_ledger.install_append_observer announce

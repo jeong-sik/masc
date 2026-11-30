@@ -13,6 +13,7 @@ from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/keeper-first-turn-smoke.py'
+FRAMES = Path(__file__).resolve().parents[1] / 'apps/fixtures/keeper_chat/agui_frames.json'
 SPEC = importlib.util.spec_from_file_location('keeper_first_turn_smoke', SCRIPT)
 smoke = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(smoke)
@@ -168,27 +169,33 @@ class CheckpointProofTest(unittest.TestCase):
                 smoke.require_checkpoint_resume(bad, 'trace', initial, resumed)
 
     def test_chat_stream_requires_a_successful_matching_run(self):
+        # The frames are the server encoder's (apps/fixtures/keeper_chat), so a
+        # change to the wire shape reaches this test: keeper "imp", operation "op-1".
         stream = self.base / 'chat.sse'
-        run, thread = 'keeper-operation-run-request', 'keeper:keeper'
-        events = [{'type': 'CUSTOM', 'name': 'KEEPER_CHAT_OPERATION_ACCEPTED',
-                   'value': {'operation_id': 'request'}},
-                  {'type': 'RUN_STARTED', 'runId': run, 'threadId': thread},
-                  {'type': 'CUSTOM', 'runId': run, 'threadId': thread, 'name': 'KEEPER_REPLY_DETAILS',
-                   'value': {'reply': 'final', 'turn_outcome': 'visible_reply'}},
-                  {'type': 'RUN_FINISHED', 'runId': run, 'threadId': thread}]
+        frames = {case['case']: case['frame'] for case in json.loads(FRAMES.read_text(encoding='utf-8'))}
+        accepted, started, details, finished, failed = (copy.deepcopy(frames[name]) for name in (
+            'of_custom accepted', 'run_started', 'custom KEEPER_REPLY_DETAILS', 'run_finished',
+            'run_error with code'))
+        events = [accepted, started, details, finished]
         def write(items):
             stream.write_text(''.join('data: ' + json.dumps(item) + '\n\n' for item in items))
         write(events)
-        smoke.require_chat_completion(stream, 'final', 'keeper', 'request')
-        variants = [events[:-1], events + [{'type': 'RUN_ERROR', 'runId': run}],
-                    events[:3] + [dict(events[3], runId='other')],
-                    events[:2] + [dict(events[2], value={'reply': 'other', 'turn_outcome': 'visible_reply'}), events[3]],
-                    [dict(events[0], value={'operation_id': 'other'})] + events[1:],
-                    [events[0], dict(events[1], threadId='keeper:other')] + events[2:]]
+        smoke.require_chat_completion(stream, 'final', 'imp', 'op-1')
+        details_masc = details['metadata']['masc']
+        # The shape before AG-UI 1.0: the thread and run at the top of the CUSTOM.
+        details_at_top = {key: value for key, value in details.items() if key != 'metadata'}
+        details_at_top.update(threadId=details_masc['threadId'], runId=details_masc['runId'])
+        variants = [events[:-1], events + [failed],
+                    events[:3] + [dict(finished, runId='other')],
+                    events[:2] + [dict(details, value={'reply': 'other', 'turn_outcome': 'visible_reply'}), finished],
+                    events[:2] + [dict(details, metadata={'masc': dict(details_masc, runId='other')}), finished],
+                    events[:2] + [details_at_top, finished],
+                    [dict(accepted, value=dict(accepted['value'], operation_id='other'))] + events[1:],
+                    [accepted, dict(started, threadId='keeper:other')] + events[2:]]
         for variant in variants:
             with self.subTest(variant=variant), self.assertRaises(smoke.SmokeError):
                 write(variant)
-                smoke.require_chat_completion(stream, 'final', 'keeper', 'request')
+                smoke.require_chat_completion(stream, 'final', 'imp', 'op-1')
 
 
 def check_real_fixture(binary, root, *, expect_open=False):

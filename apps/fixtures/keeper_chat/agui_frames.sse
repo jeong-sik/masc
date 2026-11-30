@@ -53,11 +53,14 @@ id: 18
 data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"KEEPER_CONNECTED","timestamp":1795821563250,"type":"CUSTOM","value":null}
 
 id: 19
-data: {"metadata":{"masc":{"threadId":"default"}},"name":"KEEPER_ATTACHMENT","timestamp":1795821563250,"type":"CUSTOM","value":{"attachment_id":"att_1","role":"assistant"}}
+data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"KEEPER_REPLY_DETAILS","timestamp":1795821563250,"type":"CUSTOM","value":{"reply":"final","turn_outcome":"visible_reply"}}
 
 id: 20
-data: {"metadata":{"masc":{"threadId":"default"}},"name":"KEEPER_CHAT_OPERATION_ACCEPTED","timestamp":1795821563250,"type":"CUSTOM","value":{"operation_id":"op-1","queued_count":0,"state":"queued"}}
+data: {"metadata":{"masc":{"threadId":"default"}},"name":"KEEPER_ATTACHMENT","timestamp":1795821563250,"type":"CUSTOM","value":{"attachment_id":"att_1","role":"assistant"}}
 
 id: 21
+data: {"metadata":{"masc":{"threadId":"default"}},"name":"KEEPER_CHAT_OPERATION_ACCEPTED","timestamp":1795821563250,"type":"CUSTOM","value":{"operation_id":"op-1","queued_count":0,"state":"queued"}}
+
+id: 22
 data: {"metadata":{"masc":{"threadId":"default"}},"name":"MASC_EVENT","timestamp":1795821563250,"type":"CUSTOM","value":{"type":"task_updated"}}
 

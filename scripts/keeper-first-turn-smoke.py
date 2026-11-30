@@ -196,6 +196,14 @@ def request(url, token=None, body=None, timeout=30):
         return response.read()
 
 
+def masc_metadata(event):
+    """masc keeps a frame's threadId and runId in metadata.masc on every kind
+    but RUN_STARTED and RUN_FINISHED (RFC-agui-1-0-conformance D2)."""
+    metadata = event.get('metadata')
+    masc = metadata.get('masc') if isinstance(metadata, dict) else None
+    return masc if isinstance(masc, dict) else {}
+
+
 def require_chat_completion(output, expected_reply, keeper, request_id):
     """A closed HTTP stream can still carry an unsuccessful Keeper run."""
     state = 0
@@ -221,7 +229,8 @@ def require_chat_completion(output, expected_reply, keeper, request_id):
               and event.get('runId') == run_id):
             state = 2
         elif (state == 2 and kind == 'CUSTOM' and event.get('name') == 'KEEPER_REPLY_DETAILS'
-              and event.get('threadId') == thread_id and event.get('runId') == run_id
+              and masc_metadata(event).get('threadId') == thread_id
+              and masc_metadata(event).get('runId') == run_id
               and isinstance(event.get('value'), dict)
               and event['value'].get('reply') == expected_reply
               and event['value'].get('turn_outcome') == 'visible_reply'):

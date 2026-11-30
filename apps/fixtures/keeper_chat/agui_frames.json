@@ -238,6 +238,21 @@
     }
   },
   {
+    "case": "custom KEEPER_REPLY_DETAILS",
+    "frame": {
+      "metadata": {
+        "masc": {
+          "runId": "keeper-operation-run-op-1",
+          "threadId": "keeper:imp"
+        }
+      },
+      "name": "KEEPER_REPLY_DETAILS",
+      "timestamp": 1795821563250,
+      "type": "CUSTOM",
+      "value": { "reply": "final", "turn_outcome": "visible_reply" }
+    }
+  },
+  {
     "case": "custom before RUN_STARTED (no run_id)",
     "frame": {
       "metadata": { "masc": { "threadId": "default" } },

@@ -395,6 +395,21 @@ wake_prompt = """
     | Ok _ -> Alcotest.fail "a header must not be opened beside dotted keys"
     | Error error -> Alcotest.fail (Web_search_setup.error_message error))
 
+(* A value left open in [web_search] runs to the end of the file, so every
+   table after it reads as part of that value. Setting the open key used to
+   write the rest of the file back as that one line: the text that came out
+   loaded, read back, and lost every provider. The edit is refused instead,
+   and the refusal names the line. *)
+let test_a_value_left_open_is_refused_not_cut_off () =
+  let unclosed = "[web_search]\nprovider = \"searxng\"\ntimeout_sec = [20,\n\n" ^ runtime_base in
+  match Web_search_setup.edit_text [ Web_search_setup.Set_timeout_sec 30 ] unclosed with
+  | Ok edited ->
+    Alcotest.failf "a value left open must be refused, but the edit produced:\n%s" edited
+  | Error error ->
+    let message = Web_search_setup.error_message error in
+    Alcotest.(check bool) ("the refusal names the open line: " ^ message) true
+      (contains message "line 3 (timeout_sec)")
+
 (* A file that is not TOML is unreadable, not an edit that failed: the same
    observe backs the no-option status. *)
 let test_a_file_that_does_not_parse_is_unreadable () =
@@ -542,6 +557,8 @@ let () =
             test_an_inline_table_is_refused_not_half_written
         ; Alcotest.test_case "dotted keys at the root" `Quick
             test_dotted_keys_at_the_root_are_refused_not_written_beside
+        ; Alcotest.test_case "a value left open" `Quick
+            test_a_value_left_open_is_refused_not_cut_off
         ] )
     ; ( "the shared provider table"
       , [ Alcotest.test_case "every key is a registry row" `Quick

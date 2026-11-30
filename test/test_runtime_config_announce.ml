@@ -93,7 +93,9 @@ let test_committed_text_announces_and_publications_do_not () =
   let pick () =
     match
       Runtime.edit_config_text_if_changed ~runtime_config_path:path
-        (Tui_preference.edit (Tui_preference.Theme_chosen (Some "ayu-dark")))
+        (fun content ->
+           Tui_preference.edit (Tui_preference.Theme_chosen (Some "ayu-dark")) content
+           |> Result.map_error (fun _ -> "the preference text has a value left open"))
     with
     | Ok (Runtime.Config_text_committed _) -> `Committed
     | Ok (Runtime.Config_text_unchanged _) -> `Unchanged

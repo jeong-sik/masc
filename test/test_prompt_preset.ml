@@ -136,6 +136,25 @@ let or_fail = function
   | Error message -> Alcotest.fail message
 ;;
 
+(* The fixtures here close every value, so a writer's refusal fails the case. *)
+module Edited = struct
+  let edited = function
+    | Ok text -> text
+    | Error unclosed -> Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
+
+  let edit_table_bool text ~path ~key ~value =
+    edited (Toml_line_editor.edit_table_bool text ~path ~key ~value)
+
+  let edit_table_int text ~path ~key ~value =
+    edited (Toml_line_editor.edit_table_int text ~path ~key ~value)
+
+  let edit_table_multiline_array text ~path ~key ~values =
+    edited (Toml_line_editor.edit_table_multiline_array text ~path ~key ~values)
+
+  let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes text =
+    edited (Preset.runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes text)
+end
+
 let set_override ~base_path value =
   match Prompt_registry.set_override_persisted ~base_path prompt_key value with
   | Ok () -> ()
@@ -701,7 +720,7 @@ let test_a_manifest_naming_another_preset_does_not_load () =
 let test_runtime_text_transform () =
   let open Alcotest in
   let text =
-    Preset.runtime_text_with
+    Edited.runtime_text_with
       ~current_assignments:[ "routingtest", "openai.gpt"; "budgettest", "openai.gpt" ]
       ~current_lanes:
         [ { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian); enabled = true; slots = [ "openai.gpt"; "runpod_mtp.qwen" ]; cli_slots = []; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
@@ -753,7 +772,7 @@ let test_runtime_text_carries_addon_lanes () =
     (List.exists (fun (lane : Preset.lane) ->
          lane.Preset.owner = Preset.Current_lane author) captured);
   let text =
-    Preset.runtime_text_with ~current_assignments:[] ~current_lanes:captured ~assignments:[]
+    Edited.runtime_text_with ~current_assignments:[] ~current_lanes:captured ~assignments:[]
       ~lanes:[ { Preset.owner = Preset.Current_lane author; enabled = false; slots = [ "runpod_mtp.qwen" ]; cli_slots = []; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None } ]
       source
   in
@@ -791,7 +810,7 @@ let test_runtime_text_carries_the_lane_request_settings () =
   in
   let apply ~current ~wanted content =
     let text =
-      Preset.runtime_text_with
+      Edited.runtime_text_with
         ~current_assignments:[]
         ~current_lanes:[ current ]
         ~assignments:[]
@@ -831,7 +850,7 @@ let test_runtime_text_carries_the_lane_request_settings () =
   (* A setting that already holds is not rewritten: the integer writer replaces
      the whole line, so rewriting an unchanged budget would drop its comment. *)
   let commented =
-    Toml_line_editor.edit_table_int runtime_fixture
+    Edited.edit_table_int runtime_fixture
       ~path:"runtime.exact_output_lanes.librarian_exact" ~key:"max_output_tokens" ~value:4096
     |> fun text ->
     let marker = "max_output_tokens = 4096" in
@@ -845,7 +864,7 @@ let test_runtime_text_carries_the_lane_request_settings () =
   let text, found =
     apply ~current:declared
       ~wanted:(lane ~max_output_tokens:(Some 4096) ~thinking:(Some true))
-      (Toml_line_editor.edit_table_bool commented
+      (Edited.edit_table_bool commented
          ~path:"runtime.exact_output_lanes.librarian_exact" ~key:"thinking" ~value:false)
   in
   check (option int) "the unchanged budget still reads 4096" (Some 4096) (recorded_value found.Preset.max_output_tokens);
@@ -930,7 +949,7 @@ let test_restore_preserves_a_healthy_assignment_when_saved_catalog_row_is_missin
     let current = or_fail (Preset.capture ~base_path ~name:"missing-catalog" ~description:"") in
     let target = { current with assignments =
       ["routingtest", "openai.removed"; "budgettest", "openai.gpt"] } in
-    let candidate = Preset.runtime_text_with ~current_assignments:current.assignments
+    let candidate = Edited.runtime_text_with ~current_assignments:current.assignments
       ~current_lanes:current.lanes ~assignments:target.assignments ~lanes:target.lanes baseline in
     or_fail (Runtime.validate_config_text ~runtime_config_path:path candidate);
     or_fail (Preset.save ~base_path target);
@@ -952,8 +971,8 @@ let test_saved_lane_request_settings_shape () =
     let librarian = "runtime.exact_output_lanes.librarian_exact" in
     let fixture = runtime_fixture ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n" in
     write_file path
-      (Toml_line_editor.edit_table_bool
-         (Toml_line_editor.edit_table_int fixture ~path:librarian
+      (Edited.edit_table_bool
+         (Edited.edit_table_int fixture ~path:librarian
             ~key:"max_output_tokens" ~value:4096)
          ~path:librarian ~key:"thinking" ~value:false);
     let saved = or_fail (Preset.capture ~base_path ~name:"settings" ~description:"") in
@@ -1017,8 +1036,8 @@ let test_saved_lane_request_settings_shape () =
           (Preset.list ~base_path).presets);
       let original_bytes = Fs_compat.load_file runtime_json in
       write_file path
-        (Toml_line_editor.edit_table_bool
-          (Toml_line_editor.edit_table_int fixture ~path:librarian
+        (Edited.edit_table_bool
+          (Edited.edit_table_int fixture ~path:librarian
              ~key:"max_output_tokens" ~value:8192)
           ~path:librarian ~key:"thinking" ~value:true);
       let report = or_fail (Preset.restore ~base_path "settings") in
@@ -1127,7 +1146,7 @@ let test_restore_preserves_lane_activity_and_autosave () =
   List.iter (fun saved_enabled ->
     with_base (fun ~base_path ~keepers:_ ~config ->
       let path = Filename.concat config "runtime.toml" in
-      let fixture = Toml_line_editor.edit_table_multiline_array
+      let fixture = Edited.edit_table_multiline_array
         (runtime_fixture ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n")
         ~path:"runtime.exact_output_lanes.librarian_exact" ~key:"slots"
         ~values:["openai.gpt"; "runpod_mtp.qwen"] in
@@ -1138,7 +1157,7 @@ let test_restore_preserves_lane_activity_and_autosave () =
         | [] -> fail "fixture has no candidate array" in
       let fixture = String.concat "\n" (add_note (String.split_on_char '\n' fixture)) in
       let set_activity enabled =
-        write_file path (Toml_line_editor.edit_table_bool fixture
+        write_file path (Edited.edit_table_bool fixture
           ~path:"runtime.exact_output_lanes.librarian_exact" ~key:"enabled" ~value:enabled)
       in
       set_activity saved_enabled;
@@ -1431,7 +1450,7 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
     write_file path baseline;
     let target = or_fail (Preset.capture ~base_path ~name:"commit-proof" ~description:"") in
     or_fail (Preset.save ~base_path target);
-    let drifted = Preset.runtime_text_with
+    let drifted = Edited.runtime_text_with
       ~current_assignments:target.assignments ~current_lanes:target.lanes
       ~assignments:["routingtest", "runpod_mtp.qwen"] ~lanes:target.lanes baseline in
     ignore (or_fail (Runtime.save_config_text ~runtime_config_path:path drifted));

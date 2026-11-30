@@ -820,17 +820,17 @@ let initialize_owner_state_blocking
        (Owner_initialization_failed
           (Run_registry_already_installed `Exact_lane)));
   let broadcast_internal_agent_runs_changed registry () =
-    Sse.broadcast (Internal_agent_runs_event.to_json registry)
+    Sse.broadcast (Sse_event.Internal_agent_runs.to_json registry)
   in
   Atomic.set
     Verification_run_registry.change_observer_fn
-    (broadcast_internal_agent_runs_changed Internal_agent_runs_event.Verification);
+    (broadcast_internal_agent_runs_changed Sse_event.Internal_agent_runs.Verification);
   Atomic.set
     Goal_verification_run_registry.change_observer_fn
-    (broadcast_internal_agent_runs_changed Internal_agent_runs_event.Goal_verification);
+    (broadcast_internal_agent_runs_changed Sse_event.Internal_agent_runs.Goal_verification);
   Atomic.set
     Exact_lane_run_registry.change_observer_fn
-    (broadcast_internal_agent_runs_changed Internal_agent_runs_event.Exact_lane);
+    (broadcast_internal_agent_runs_changed Sse_event.Internal_agent_runs.Exact_lane);
   (* [main_eio] caches the normalized operator input before entering Eio.
      Replace that preflight value with the canonical owner identity before
      [Workspace.default_config_uncached] constructs its backend, otherwise the

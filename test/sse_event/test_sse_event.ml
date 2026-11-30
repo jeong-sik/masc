@@ -92,6 +92,46 @@ let test_dashboard_observation_rejects_invalid_authority () =
       (Result.is_error decoded)) invalid
 ;;
 
+module Runs = Sse_event.Internal_agent_runs
+
+(* The run-registry frame is spelled out by hand, so a renamed type, field or
+   registry word fails here. [registry_word] names every registry: one added
+   to the type stops this file compiling until its word is written down. *)
+let registry_word = function
+  | Runs.Verification -> "verification"
+  | Runs.Goal_verification -> "goal_verification"
+  | Runs.Exact_lane -> "exact_lane"
+;;
+
+let every_registry = [ Runs.Verification; Runs.Goal_verification; Runs.Exact_lane ]
+
+let test_internal_agent_runs_frame () =
+  List.iter
+    (fun registry ->
+       let spelled =
+         `Assoc
+           [ "type", `String "internal_agent_runs_changed"
+           ; "registry", `String (registry_word registry)
+           ]
+       in
+       Alcotest.(check string)
+         "frame"
+         (Yojson.Safe.to_string spelled)
+         (Yojson.Safe.to_string (Runs.to_json registry)))
+    every_registry
+;;
+
+let test_internal_agent_runs_registry_reads_back () =
+  List.iter
+    (fun registry ->
+       Alcotest.(check bool)
+         "written word reads back"
+         true
+         (Runs.registry_of_wire (registry_word registry) = Some registry))
+    every_registry;
+  Alcotest.(check bool) "unknown word" true (Runs.registry_of_wire "elsewhere" = None)
+;;
+
 let () =
   Alcotest.run
     "sse_event"
@@ -104,6 +144,11 @@ let () =
             test_dashboard_observation_roundtrip
         ; Alcotest.test_case "reject invalid authority" `Quick
             test_dashboard_observation_rejects_invalid_authority
+        ] )
+    ; ( "internal agent runs"
+      , [ Alcotest.test_case "frame" `Quick test_internal_agent_runs_frame
+        ; Alcotest.test_case "registry reads back" `Quick
+            test_internal_agent_runs_registry_reads_back
         ] )
     ]
 ;;

@@ -162,6 +162,7 @@ type event =
   | Pending_confirms_changed
   | Goal_projection_changed
   | Runtime_config_changed
+  | Internal_agent_runs_changed of Sse_event.Internal_agent_runs.registry
   | Transport_health_snapshot
   | Ignored_legacy of string
   | Other of string

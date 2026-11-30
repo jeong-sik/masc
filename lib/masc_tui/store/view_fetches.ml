@@ -43,6 +43,75 @@ let verification_requests_read (work : Work_store.t) =
 
 let add_if cond req acc = if cond then req :: acc else acc
 
+let exact_lane_runs_read = Cmd.Get_exact_lane_runs { lane = None; limit = Some 30 }
+
+let standalone_lanes_due ~force (rt : Runtime_store.t) =
+  (force || ((not rt.standalone_lanes_absent) && not rt.standalone_lanes_auth_denied))
+  && needs_fetch ~force rt.standalone_lanes
+
+let exact_run_detail_due ~force ~run_id (rt : Runtime_store.t) =
+  match rt.exact_run_detail with
+  | Observed.Value { data = rid, _; freshness = Observed.Fresh; _ } ->
+      force || not (String.equal rid run_id)
+  | Observed.Loading _
+  | Observed.Value { freshness = Observed.Stale; _ }
+  | Observed.Absent
+  | Observed.Unreported
+  | Observed.Failed _ ->
+      needs_fetch ~force rt.exact_run_detail
+
+(* The run-registry slots the Failover and Fusion tabs draw. The tab planner
+   and the run-registry push both ask through these, so the two cannot name
+   different slots for a tab. *)
+let add_failover_run_reads ~force (rt : Runtime_store.t) acc =
+  acc
+  |> add_if (needs_fetch ~force rt.exact_lane_runs) exact_lane_runs_read
+  |> add_if (standalone_lanes_due ~force rt) Cmd.Get_standalone_lanes
+  |> add_if (needs_fetch ~force rt.verification_runs) Cmd.Get_verification_runs
+  |> add_if
+       (needs_fetch ~force rt.goal_verification_runs)
+       Cmd.Get_goal_verification_runs
+
+let add_fusion_run_reads ~force (rt : Runtime_store.t) acc =
+  acc |> add_if (needs_fetch ~force rt.exact_lane_runs) exact_lane_runs_read
+
+let internal_agent_run_fetches (m : Model.t) =
+  let force = false in
+  let rt = m.runtime in
+  let tab_reqs =
+    match m.nav.workspace with
+    | Nav.Runtime -> (
+        match rt.active_tab with
+        | Nav.Runtime_failover_lanes -> add_failover_run_reads ~force rt []
+        | Nav.Runtime_fusion -> add_fusion_run_reads ~force rt []
+        | Nav.Runtime_quotas_credits
+        | Nav.Runtime_efficiency_spend
+        | Nav.Runtime_tools_usage
+        | Nav.Runtime_connectors
+        | Nav.Runtime_addons_browser ->
+            [])
+    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+  in
+  let detail_reqs =
+    match Model.active_inspector m with
+    | Some (Nav.Exact_run_inspector run_id) ->
+        []
+        |> add_if
+             (exact_run_detail_due ~force ~run_id rt)
+             (Cmd.Get_exact_lane_run_detail { run_id })
+    | Some
+        ( Nav.Verification_inspector _
+        | Nav.Tool_inspector _
+        | Nav.Skill_inspector _
+        | Nav.File_inspector _ )
+    | None ->
+        []
+  in
+  List.map
+    (fun req -> Cmd.Http_get { epoch = m.epoch; req })
+    (tab_reqs @ detail_reqs)
+  |> Rbac_policy.filter_cmds m.auth_session
+
 let sandbox_detail_fetch ?keeper (m : Model.t) =
   let target =
     match Model.active_inspector m with
@@ -659,18 +728,10 @@ let fetches_for_inspector ~force (m : Model.t) =
            && needs_fetch ~force m.runtime.skill_editor_tools)
            Cmd.Get_skill_editor_tools
   | Some (Nav.Exact_run_inspector run_id) ->
-      let detail_needed =
-        match m.runtime.exact_run_detail with
-        | Observed.Value { data = rid, _; freshness = Observed.Fresh; _ } ->
-            force || not (String.equal rid run_id)
-        | Observed.Loading _
-        | Observed.Value { freshness = Observed.Stale; _ }
-        | Observed.Absent
-        | Observed.Unreported
-        | Observed.Failed _ ->
-            needs_fetch ~force m.runtime.exact_run_detail
-      in
-      [] |> add_if detail_needed (Cmd.Get_exact_lane_run_detail { run_id })
+      []
+      |> add_if
+           (exact_run_detail_due ~force ~run_id m.runtime)
+           (Cmd.Get_exact_lane_run_detail { run_id })
   | Some (Nav.File_inspector peek) ->
       let read =
         Infra_store.file_peek_state ~keeper:peek.keeper ~path:peek.path m.infra
@@ -1116,27 +1177,13 @@ let fetches_for_workspace ~force (m : Model.t) =
           |> add_if
                (needs_fetch ~force m.runtime.runtime_probe)
                (Cmd.Get_runtime_probe { force = false })
-          |> add_if
-               (needs_fetch ~force m.runtime.exact_lane_runs)
-               (Cmd.Get_exact_lane_runs { lane = None; limit = Some 30 })
+          |> add_failover_run_reads ~force m.runtime
           |> add_if
                ((force
                 || (not m.runtime.lanes_inventory_absent)
                    && not m.runtime.lanes_inventory_auth_denied)
                && needs_fetch ~force m.runtime.lanes_inventory)
                Cmd.Get_lanes_inventory
-          |> add_if
-               ((force
-                || (not m.runtime.standalone_lanes_absent)
-                   && not m.runtime.standalone_lanes_auth_denied)
-               && needs_fetch ~force m.runtime.standalone_lanes)
-               Cmd.Get_standalone_lanes
-          |> add_if
-               (needs_fetch ~force m.runtime.verification_runs)
-               Cmd.Get_verification_runs
-          |> add_if
-               (needs_fetch ~force m.runtime.goal_verification_runs)
-               Cmd.Get_goal_verification_runs
           |> add_if
                (needs_fetch ~force m.runtime.fusion_runs)
                Cmd.Get_fusion_runs
@@ -1189,9 +1236,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                ((force || not m.runtime.fusion_config_auth_denied)
                 && needs_fetch ~force m.runtime.fusion_config)
                Cmd.Get_fusion_config
-          |> add_if
-               (needs_fetch ~force m.runtime.exact_lane_runs)
-               (Cmd.Get_exact_lane_runs { lane = None; limit = Some 30 }))
+          |> add_fusion_run_reads ~force m.runtime)
           @ detail_req
       | Nav.Runtime_tools_usage ->
           let bucket, since_hours =

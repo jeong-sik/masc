@@ -61,14 +61,16 @@ import './pulse.css'
 function PulseReadWarning({ observation, late }: { observation: Observed<unknown>; late: boolean }) {
   const error = observation.kind === 'value' ? observation.refreshError : undefined
   const visible = late || error !== undefined
+  const failedLabel = '갱신 실패'
   return html`
     <span
-      class="pulse-pill"
+      class="pulse-pill pulse-read-warning"
       data-tone="warn"
       data-stale=${visible ? 'true' : 'false'}
+      data-width-label=${failedLabel}
       aria-hidden=${visible ? undefined : 'true'}
       title=${error?.message}
-    >${error ? '갱신 실패' : '지연됨'}</span>
+    ><span>${error ? failedLabel : '지연됨'}</span></span>
   `
 }
 

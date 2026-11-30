@@ -141,78 +141,36 @@ let reject_for_process (router : t) ~proc (reason : string) =
     owned
 ;;
 
-(** Parse a JSON-RPC response, extracting [id] and [result]/[error]. *)
-let parse_response (json : Yojson.Safe.t) : (int * (Yojson.Safe.t, string) result) option =
-  try
-    let obj =
-      match json with
-      | `Assoc m -> m
-      | _ -> raise Exit
-    in
-    let id =
-      match List.assoc_opt "id" obj with
-      | Some (`Int n) -> n
-      | _ -> raise Exit
-    in
-    let result =
-      match List.assoc_opt "result" obj with
-      | Some v -> Ok v
-      | None ->
-        (match List.assoc_opt "error" obj with
-         | Some (`Assoc err_fields) ->
-           let msg =
-             match List.assoc_opt "message" err_fields with
-             | Some (`String s) -> s
-             | _ -> "unknown LSP error"
-           in
-           (* ocamllsp answers an internal failure with the bare message
-              "uncaught exception" and puts the exception itself under
-              [data.exn] (e.g. a cmi magic-number mismatch from a build made
-              by another compiler). Carry it, or the operator only sees the
-              bare message. *)
-           let detail =
-             match List.assoc_opt "data" err_fields with
-             | Some (`Assoc data) ->
-               (match List.assoc_opt "exn" data with
-                | Some (`String exn) -> " (" ^ exn ^ ")"
-                | _ -> "")
-             | _ -> ""
-           in
-           Error (Printf.sprintf "LSP error for request %d: %s%s" id msg detail)
-         | Some _ -> Error (Printf.sprintf "LSP error for request %d" id)
-         | None -> Error (Printf.sprintf "LSP response missing result/error for %d" id))
-    in
-    Some (id, result)
-  with
-  | Exit -> None
+(** Answer one request the language server sent this client.
+
+    The answer is written from its own fiber so the reader keeps draining the
+    server's stdout. Another writer can hold [write_mutex] while the server's
+    stdin is full; a server blocked on a full stdout reads no stdin, and a
+    reader waiting behind that writer would never empty it. *)
+let answer_server_request ~sw (proc : Lsp_process_manager.lsp_process) ~id request =
+  let payload = Yojson.Safe.to_string (Lsp_jsonrpc.response ~id request) in
+  Eio.Fiber.fork ~sw (fun () ->
+    try Lsp_process_manager.write_message proc payload with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | Lsp_process_manager.Closed_transport ->
+      (* Already retired: its reader ends and rejects what it owned. *)
+      ()
+    | exn ->
+      (* A partial frame cannot be reused. Retiring the process ends its
+         reader, which rejects every request this process owned. *)
+      Eio.Cancel.protect (fun () ->
+        match Atomic.get proc.transport_state with
+        | Closed -> Lsp_process_manager.shutdown proc
+        | Open -> ());
+      Log.Server.warn
+        "LSP router: answer to a %s server request failed: %s"
+        proc.lang_id
+        (Printexc.to_string exn))
 ;;
 
-(** Parse a JSON-RPC notification from the server. *)
-let parse_notification (json : Yojson.Safe.t) : (string * Yojson.Safe.t) option =
-  try
-    let obj =
-      match json with
-      | `Assoc m -> m
-      | _ -> raise Exit
-    in
-    match List.assoc_opt "id" obj with
-    | Some _ -> None (* has an ID, not a notification *)
-    | None ->
-      (match List.assoc_opt "method" obj with
-       | Some (`String m) ->
-         let params =
-           match List.assoc_opt "params" obj with
-           | Some p -> p
-           | None -> `Null
-         in
-         Some (m, params)
-       | _ -> None)
-  with
-  | Exit -> None
-;;
-
-(** Start a fiber that reads responses from the LSP process stdout,
-    resolves pending request promises, and forwards notifications. *)
+(** Start a fiber that reads the LSP process stdout: it resolves pending
+    request promises, answers the server's own requests and forwards
+    notifications. *)
 let start_response_reader
       ~sw
       (router : t)
@@ -226,13 +184,15 @@ let start_response_reader
         while true do
           let raw = Lsp_process_manager.read_message proc.stdout_r in
           let json = Yojson.Safe.from_string raw in
-          match parse_response json with
-          | Some (server_id, result) -> resolve_pending router ~proc server_id result
-          | None ->
-            (match parse_notification json with
-             | Some (method_, params) -> on_notification ~client_id:(-1) ~method_ params
-             | None ->
-               Log.Server.warn "LSP router: unparseable message from %s" proc.lang_id)
+          match Lsp_jsonrpc.parse json with
+          | Ok (Lsp_jsonrpc.Response { id; outcome }) ->
+            resolve_pending router ~proc id outcome
+          | Ok (Lsp_jsonrpc.Server_request { id; request }) ->
+            answer_server_request ~sw proc ~id request
+          | Ok (Lsp_jsonrpc.Notification { method_; params }) ->
+            on_notification ~client_id:(-1) ~method_ params
+          | Error reason ->
+            Log.Server.warn "LSP router: unreadable message from %s: %s" proc.lang_id reason
         done
       with
       | exn -> (* cancel-guard-ok: the loop exits and the fiber ends here; cleanup runs under Cancel.protect so contended mutex locks never skip teardown *)

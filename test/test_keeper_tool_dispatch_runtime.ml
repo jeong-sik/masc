@@ -681,7 +681,16 @@ let test_discord_surface_read_channel_selection_causes () =
           fail (label ^ " unexpectedly completed")
       in
       check_failure "no binding" [] "precondition_failed" "workflow_rejection";
-      write_file path {|{"123":"keeper-exec-tools","456":"keeper-exec-tools"}|};
+      write_file path
+        (Yojson.Safe.to_string
+           (Channel_gate_discord_binding.encode
+              (List.map
+                 (fun channel_id ->
+                    { Channel_gate_discord_binding.target = Channel channel_id
+                    ; keeper_name = "keeper-exec-tools"
+                    ; stance = Channel_gate_discord_binding.default_stance
+                    })
+                 [ "123"; "456" ])));
       check_failure "ambiguous binding" [] "validation_error" "policy_rejection";
       check_failure "foreign channel" [ "channel_id", `String "999" ]
         "validation_error" "policy_rejection";

@@ -39,6 +39,16 @@ let create ~connector_id ~binding_store_path ~binding_store_read_path
     mutation_lock = Cross_context_mutex.create ();
   }
 
+type row_error =
+  | Row_not_object
+  | Missing_field of string
+  | Unexpected_field of string
+  | Field_not_object of string
+  | Field_not_string of string
+  | Blank_field of string
+  | Non_canonical_field of { field : string; value : string }
+  | Unknown_value of { field : string; value : string }
+
 type binding_decode_error =
   | Expected_object
   | Blank_channel_id
@@ -50,6 +60,9 @@ type binding_decode_error =
       keeper_name : string;
     }
   | Duplicate_channel_id of string
+  | Expected_array
+  | Row_decode_failed of { index : int; error : row_error }
+  | Duplicate_target of { kind : string; id : string }
 
 type binding_store_error =
   | Binding_store_io_failed of string
@@ -75,6 +88,18 @@ type mutation_error =
       binding_rollback_error : string option;
     }
 
+let row_error_to_string = function
+  | Row_not_object -> "expected an object"
+  | Missing_field field -> Printf.sprintf "missing field %S" field
+  | Unexpected_field field -> Printf.sprintf "unknown or repeated field %S" field
+  | Field_not_object field -> Printf.sprintf "field %S must be an object" field
+  | Field_not_string field -> Printf.sprintf "field %S must be a string" field
+  | Blank_field field -> Printf.sprintf "field %S must not be blank" field
+  | Non_canonical_field { field; value } ->
+    Printf.sprintf "field %S must not contain surrounding whitespace: %S" field value
+  | Unknown_value { field; value } ->
+    Printf.sprintf "field %S has an unknown value %S" field value
+
 let binding_decode_error_to_string = function
   | Expected_object -> "expected a JSON object mapping channel ids to keeper names"
   | Blank_channel_id -> "channel id must not be blank"
@@ -91,6 +116,11 @@ let binding_decode_error_to_string = function
       keeper_name
   | Duplicate_channel_id channel_id ->
     Printf.sprintf "channel id %S must occur at most once" channel_id
+  | Expected_array -> "expected a JSON array of binding rows"
+  | Row_decode_failed { index; error } ->
+    Printf.sprintf "binding row %d: %s" index (row_error_to_string error)
+  | Duplicate_target { kind; id } ->
+    Printf.sprintf "%s %S must be bound at most once" kind id
 
 let binding_store_error_to_string = function
   | Binding_store_io_failed detail -> detail
@@ -191,15 +221,18 @@ let normalize_bindings_json (json : Yojson.Safe.t) :
     decode String_set.empty [] items
   | _ -> Error Expected_object
 
-let read_bindings_result store : (binding list, binding_store_error) result =
+let read_document_result store ~decode ~empty =
   let path = store.binding_store_read_path () in
   match read_json_file_result path with
   | Error msg -> Error (Binding_store_io_failed msg)
-  | Ok None -> Ok []
+  | Ok None -> Ok empty
   | Ok (Some json) ->
-    normalize_bindings_json json
+    decode json
     |> Result.map_error (fun error ->
          Binding_store_decode_failed { path; error })
+
+let read_bindings_result store : (binding list, binding_store_error) result =
+  read_document_result store ~decode:normalize_bindings_json ~empty:[]
 
 let bound_channels_result store ~keeper_name =
   let normalized = String.trim keeper_name in
@@ -230,21 +263,18 @@ let binding_json (binding : binding) =
 (* Durable atomic write delegated to the Fs_compat durability SSOT:
    tmp -> fsync(tmp) -> rename -> best-effort fsync(parent dir), the same
    primitive board/event-queue/Memory-OS persistence use. *)
-let save_bindings_result store (bindings : binding list) =
+let channel_map_json (bindings : binding list) =
+  bindings
+  |> List.sort (fun (a : binding) (b : binding) ->
+         String.compare a.channel_id b.channel_id)
+  |> List.map (fun (binding : binding) ->
+         binding.channel_id, `String binding.keeper_name)
+  |> fun items -> `Assoc items
+
+let save_document_result store (document : Yojson.Safe.t) =
   let path = store.binding_store_path () in
-  let normalized =
-    bindings
-    |> List.sort (fun (a : binding) (b : binding) ->
-           String.compare a.channel_id b.channel_id)
-    |> List.fold_left
-         (fun acc (binding : binding) ->
-           (binding.channel_id, `String binding.keeper_name) :: acc)
-         []
-    |> List.rev
-    |> fun items -> `Assoc items
-  in
   let dir = Filename.dirname path in
-  let content = Yojson.Safe.pretty_to_string normalized ^ "\n" in
+  let content = Yojson.Safe.pretty_to_string document ^ "\n" in
   try
     Fs_compat.mkdir_p dir;
     Fs_compat.save_file_atomic path content
@@ -273,9 +303,9 @@ let audit_event_json store event =
         ("previous_keeper", `String event.previous_keeper);
       ])
 
-let append_audit_event_result store event =
+let append_audit_row_result store (row : Yojson.Safe.t) =
   let path = store.binding_audit_path () in
-  let suffix = Yojson.Safe.to_string (audit_event_json store event) ^ "\n" in
+  let suffix = Yojson.Safe.to_string row ^ "\n" in
   try
     match Fs_compat.append_private_jsonl_durable_locked_result path suffix with
     | Private_file_succeeded () -> Ok ()
@@ -296,7 +326,7 @@ let append_audit_event_result store event =
 
 (* A mutation that reached the write may have replaced the bindings file
    even when it then reports an error, so every such attempt is announced. *)
-let mutate_bindings store ~decide =
+let mutate_document store ~decode ~empty ~encode ~decide =
   let reached_write = ref false in
   Fun.protect
     ~finally:(fun () ->
@@ -304,27 +334,38 @@ let mutate_bindings store ~decide =
         Gate_connector_announce.changed ~connector_id:store.connector_id)
   @@ fun () ->
   Cross_context_mutex.with_durable_lock store.mutation_lock (fun () ->
-    match read_bindings_result store with
+    match read_document_result store ~decode ~empty with
     | Error error -> Error (Mutation_read_failed error)
-    | Ok original_bindings ->
-      (match decide original_bindings with
+    | Ok original ->
+      (match decide original with
        | Error detail -> Error (Mutation_rejected detail)
-       | Ok (updated_bindings, audit_event, committed_value) ->
+       | Ok (updated, audit_row, committed_value) ->
          reached_write := true;
-         (match save_bindings_result store updated_bindings with
+         (match save_document_result store (encode updated) with
           | Error detail -> Error (Mutation_write_failed detail)
           | Ok () ->
-            (match append_audit_event_result store audit_event with
+            (match append_audit_row_result store audit_row with
              | Ok () -> Ok committed_value
              | Error audit_error ->
                let binding_rollback_error =
-                 match save_bindings_result store original_bindings with
+                 match save_document_result store (encode original) with
                  | Ok () -> None
                  | Error detail -> Some detail
                in
                Error
                  (Mutation_audit_failed
                     { audit_error; binding_rollback_error })))))
+
+let mutate_bindings store ~decide =
+  mutate_document
+    store
+    ~decode:normalize_bindings_json
+    ~empty:[]
+    ~encode:channel_map_json
+    ~decide:(fun bindings ->
+      Result.map
+        (fun (updated, event, value) -> updated, audit_event_json store event, value)
+        (decide bindings))
 
 let binding_audit_event ~action ~channel_id ~keeper_name ~actor_name
     ~previous_keeper =

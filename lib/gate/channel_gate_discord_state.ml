@@ -1,5 +1,6 @@
 module U = Yojson.Safe.Util
 module Store = Channel_gate_binding_store
+module Discord_binding = Channel_gate_discord_binding
 
 type binding = Store.binding = {
   channel_id : string;
@@ -39,15 +40,19 @@ let binding_audit_read_path () =
   configured_write_path "MASC_DISCORD_BINDING_AUDIT_PATH"
     ~filename:Common.connector_binding_audit_filename
 
-(* [Include_empty], not [Omit]: the audit wire shape carries a [guild_id]
-   key for Discord rows and the dashboard reads that shape. Nothing resolves
-   guild ids, so the constant-empty field is declared at the store level
-   instead of resolved per event. *)
+(* Discord writes its own rows and audit lines ([Channel_gate_discord_binding]):
+   every audit line has a [guild_id], filled for a server row and empty for a
+   channel row, which is the [Include_empty] shape the dashboard reads. *)
 let binding_store =
   Store.create ~connector_id ~binding_store_path ~binding_store_read_path ~binding_audit_path
     ~binding_audit_read_path ~guild_id_field:Store.Include_empty
 
-let read_bindings_result () = Store.read_bindings_result binding_store
+let read_rows_result () = Discord_binding.read binding_store
+
+(* The shared channel view the status JSON, the directory refresh and presence
+   read; a server row names no channel. *)
+let read_bindings_result () =
+  read_rows_result () |> Result.map Discord_binding.channel_bindings
 let read_recent_audit ~limit = Store.read_recent_audit binding_store ~limit
 
 type binding_lookup_error =
@@ -65,6 +70,10 @@ let binding_lookup_error_to_string error =
 
 let read_bindings_lookup_result () =
   read_bindings_result ()
+  |> Result.map_error (fun detail -> Binding_store_read_failed detail)
+
+let read_rows_lookup_result () =
+  read_rows_result ()
   |> Result.map_error (fun detail -> Binding_store_read_failed detail)
 
 let configured_channel_ids_result () =
@@ -376,12 +385,22 @@ let connector_json ?audit_limit () =
     (snapshot ?audit_limit ())
 
 let bind ~channel_id ~keeper_name ~actor_name =
-  Store.bind binding_store ~channel_id ~keeper_name ~actor_name
+  Discord_binding.bind
+    binding_store
+    ~target:(Discord_binding.Channel channel_id)
+    ~keeper_name
+    ~stance:Discord_binding.default_stance
+    ~actor_name
   |> Result.map_error Store.mutation_error_to_string
   |> Result.map (fun () -> status_json ())
 
 let unbind_internal ?expected_keeper_name ~channel_id ~actor_name () =
-  Store.unbind binding_store ?expected_keeper_name ~channel_id ~actor_name ()
+  Discord_binding.unbind
+    binding_store
+    ?expected_keeper_name
+    ~target:(Discord_binding.Channel channel_id)
+    ~actor_name
+    ()
   |> Result.map_error Store.mutation_error_to_string
   |> Result.map (fun () -> status_json ())
 
@@ -398,8 +417,9 @@ let unbind_if_keeper ~channel_id ~expected_keeper_name ~actor_name =
 type keeper_binding_resolution = {
   keeper_name : string;
   incoming_channel_id : string;
-  bound_channel_id : string;
-  via_parent : bool;
+  bound : Discord_binding.target;
+  matched_by : Discord_binding.matched_by;
+  stance : Discord_binding.stance;
   parent_channel_id : string option;
 }
 
@@ -408,49 +428,55 @@ let current_thread_parent ~channel_id =
   | Some parent when not (String.equal parent channel_id) -> Some parent
   | Some _ | None -> None
 
-let resolve_keeper_binding ~channel_id ~parent_channel_id =
+let resolve_keeper_binding ~channel_id ~parent_channel_id ~guild_id =
   if String.equal channel_id "" then Ok None
   else
-    match read_bindings_lookup_result () with
-    | Error _ as error -> error
-    | Ok candidates ->
-      let binding, via_parent =
-        match Store.find_binding_by_channel_id candidates ~channel_id with
-        | Some binding -> Some binding, false
-        | None ->
-          Option.bind parent_channel_id
-            (fun parent -> Store.find_binding_by_channel_id candidates ~channel_id:parent),
-          true
-      in
-      Ok (Option.map
-        (fun (binding : binding) ->
-          { keeper_name = binding.keeper_name; incoming_channel_id = channel_id
-          ; bound_channel_id = binding.channel_id; via_parent; parent_channel_id })
-        binding)
+    read_rows_lookup_result ()
+    |> Result.map (fun rows ->
+         Discord_binding.resolve rows ~channel_id ~parent_channel_id ~guild_id
+         |> Option.map (fun ((row : Discord_binding.row), matched_by) ->
+              { keeper_name = row.keeper_name
+              ; incoming_channel_id = channel_id
+              ; bound = row.target
+              ; matched_by
+              ; stance = row.stance
+              ; parent_channel_id
+              }))
 
-let resolve_keeper_for_channel_result ~channel_id =
+let resolve_keeper_for_channel_result ~channel_id ~guild_id =
   let channel_id = String.trim channel_id in
-  resolve_keeper_binding ~channel_id ~parent_channel_id:(current_thread_parent ~channel_id)
+  resolve_keeper_binding
+    ~channel_id
+    ~parent_channel_id:(current_thread_parent ~channel_id)
+    ~guild_id
 
-let resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id =
+let resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id ~guild_id =
   match current_thread_parent ~channel_id with
   | Some live_parent when parent_channel_id <> Some live_parent -> Ok None
-  | Some _ | None -> resolve_keeper_binding ~channel_id ~parent_channel_id
+  | Some _ | None -> resolve_keeper_binding ~channel_id ~parent_channel_id ~guild_id
 
 let keeper_for_channel_result ~channel_id =
-  resolve_keeper_for_channel_result ~channel_id
+  resolve_keeper_for_channel_result ~channel_id ~guild_id:None
   |> Result.map
        (Option.map (fun resolution -> resolution.keeper_name))
 
 (* Presence surface. Both recomputed per call — no cached
    presence state. *)
 
-let bound_channels_result ~keeper_name =
-  Store.bound_channels_result binding_store ~keeper_name
-  |> Result.map_error (fun error -> Binding_store_read_failed error)
-
 let bound_channels ~keeper_name =
-  Store.bound_channels_result binding_store ~keeper_name
+  let keeper_name = String.trim keeper_name in
+  if String.equal keeper_name "" then Ok []
+  else
+    read_bindings_result ()
+    |> Result.map
+         (List.filter_map (fun (binding : binding) ->
+            if String.equal binding.keeper_name keeper_name
+            then Some binding.channel_id
+            else None))
+
+let bound_channels_result ~keeper_name =
+  bound_channels ~keeper_name
+  |> Result.map_error (fun error -> Binding_store_read_failed error)
 
 let connected () = gateway_connected (Discord_gateway_client.connection_state ())
 

@@ -55,6 +55,28 @@ Channel→keeper bindings: `Channel_gate_discord_state.bind` / `unbind` write to
 HTTP routes `/api/v1/gate/connector/bind?name=discord` and
 `/api/v1/gate/connector/unbind?name=discord`, which remain functional.
 
+The Discord file is an array of rows. Slack, Telegram and iMessage keep their
+channel → keeper object.
+
+```json
+[
+  { "target": { "kind": "channel", "id": "123" }, "keeper_name": "k1",
+    "unmentioned": "wake" },
+  { "target": { "kind": "server", "id": "456" }, "keeper_name": "k2",
+    "trigger": "mention_only", "unmentioned": "ignore" }
+]
+```
+
+`target.kind` is `channel` or `server`. `trigger` takes the values of
+`[discord].trigger_policy` and is absent when the row inherits it.
+`unmentioned` is `wake` or `ignore`. An unknown field or value, a repeated
+target, and the former object shape are decode errors: the connector status
+reports them and no row answers until the file is rewritten. Upgrading from
+the former shape: move the old `bindings.json` away (or delete it) before
+re-binding. Bind and unbind read the file first, so while it is still in the
+old shape they are refused without overwriting it. A missing file reads as
+the empty list, so no converter is needed.
+
 Discord-specific setup (cannot be driven from dashboard — operator must do):
 
 1. https://discord.com/developers/applications → New Application.

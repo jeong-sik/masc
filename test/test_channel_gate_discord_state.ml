@@ -1,6 +1,7 @@
 open Alcotest
 
 module Discord_state = Channel_gate_discord_state
+module Discord_binding = Channel_gate_discord_binding
 module U = Yojson.Safe.Util
 module Registry_test_connector_a = struct
   let connector_id = "registry-test-connector"
@@ -338,9 +339,8 @@ let test_connectors_json_uses_one_typed_observation () =
       check int "active count describes the rendered observations" rendered_active
         (aggregate |> U.member "active_count" |> U.to_int))
 
-(* The audit wire shape keeps a constant-empty [guild_id] key for Discord
-   rows: dashboards read that shape, and the sidecar that once resolved
-   real guild ids is gone. *)
+(* A channel row's audit line keeps an empty [guild_id]: dashboards read that
+   shape. A server row fills it. *)
 let test_bind_audit_carries_constant_empty_guild_id () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
@@ -365,13 +365,15 @@ let test_resolve_keeper_for_thread_parent_binding () =
       ~parent_channel_id:"parent-1";
     match
       Discord_state.resolve_keeper_for_channel_result ~channel_id:"thread-1"
+        ~guild_id:None
     with
     | Error _ | Ok None -> fail "expected registered parent binding to resolve"
     | Ok (Some resolution) ->
         check string "keeper" "luna" resolution.keeper_name;
         check string "incoming" "thread-1" resolution.incoming_channel_id;
-        check string "bound" "parent-1" resolution.bound_channel_id;
-        check bool "via parent" true resolution.via_parent)
+        check string "bound" "parent-1" (Discord_binding.target_id resolution.bound);
+        check string "matched the parent" "thread_parent"
+          (Discord_binding.matched_by_to_string resolution.matched_by))
 
 let test_resolve_keeper_exact_binding_wins_over_parent () =
   with_temp_dir @@ fun dir ->
@@ -384,13 +386,136 @@ let test_resolve_keeper_exact_binding_wins_over_parent () =
          ~actor_name:"dashboard");
     match
       Discord_state.resolve_keeper_for_channel_result ~channel_id:"thread-1"
+        ~guild_id:None
     with
     | Error _ | Ok None -> fail "expected exact binding to resolve"
     | Ok (Some resolution) ->
         check string "keeper" "alpha" resolution.keeper_name;
         check string "incoming" "thread-1" resolution.incoming_channel_id;
-        check string "bound" "thread-1" resolution.bound_channel_id;
-        check bool "not via parent" false resolution.via_parent)
+        check string "bound" "thread-1" (Discord_binding.target_id resolution.bound);
+        check string "matched itself" "channel"
+          (Discord_binding.matched_by_to_string resolution.matched_by))
+
+let row ?trigger ?(unmentioned = Discord_binding.Wake) target keeper_name =
+  { Discord_binding.target; keeper_name; stance = { trigger; unmentioned } }
+
+let write_rows dir rows =
+  Fs_compat.save_file
+    (Filename.concat dir "bindings.json")
+    (Yojson.Safe.to_string (Discord_binding.encode rows))
+
+let test_server_binding_answers_after_channel_and_parent () =
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir (fun () ->
+    write_rows dir
+      [ row (Discord_binding.Server "guild-1") "server-keeper"
+      ; row (Discord_binding.Channel "parent-1") "parent-keeper"
+      ; row (Discord_binding.Channel "channel-1") "channel-keeper"
+      ];
+    Discord_state.register_thread ~thread_id:"thread-1" ~parent_channel_id:"parent-1";
+    Fun.protect
+      ~finally:(fun () -> Discord_state.unregister_thread ~thread_id:"thread-1")
+      (fun () ->
+        let resolve ~channel_id ~guild_id =
+          match
+            Discord_state.resolve_keeper_for_channel_result ~channel_id ~guild_id
+          with
+          | Error error -> fail (Discord_state.binding_lookup_error_to_string error)
+          | Ok resolution ->
+            Option.map
+              (fun (r : Discord_state.keeper_binding_resolution) ->
+                 ( r.keeper_name
+                 , Discord_binding.matched_by_to_string r.matched_by ))
+              resolution
+        in
+        let found = check (option (pair string string)) in
+        found "its own row" (Some ("channel-keeper", "channel"))
+          (resolve ~channel_id:"channel-1" ~guild_id:(Some "guild-1"));
+        found "the thread parent before the server"
+          (Some ("parent-keeper", "thread_parent"))
+          (resolve ~channel_id:"thread-1" ~guild_id:(Some "guild-1"));
+        found "any other channel of the server" (Some ("server-keeper", "server"))
+          (resolve ~channel_id:"channel-9" ~guild_id:(Some "guild-1"));
+        found "another server" None
+          (resolve ~channel_id:"channel-9" ~guild_id:(Some "guild-2"));
+        found "no guild, as in a direct message" None
+          (resolve ~channel_id:"channel-9" ~guild_id:None);
+        check (result (list string) string) "a server row names no channel"
+          (Ok [])
+          (Discord_state.bound_channels_result ~keeper_name:"server-keeper"
+           |> Result.map_error Discord_state.binding_lookup_error_to_string)))
+
+let test_binding_file_is_decoded_strictly () =
+  let decode text = Discord_binding.decode (Yojson.Safe.from_string text) in
+  let refused label text =
+    check bool label true (Result.is_error (decode text))
+  in
+  let stored =
+    {|[{"target":{"kind":"server","id":"123"},"keeper_name":"k1","trigger":"mention_only","unmentioned":"ignore"},
+       {"target":{"kind":"channel","id":"456"},"keeper_name":"k2","unmentioned":"wake"}]|}
+  in
+  (match decode stored with
+   | Error error ->
+     fail (Channel_gate_binding_store.binding_store_error_to_string
+             (Binding_store_decode_failed { path = "bindings.json"; error }))
+   | Ok rows ->
+     check string "rows are written channel first, then server"
+       {|[{"target":{"kind":"channel","id":"456"},"keeper_name":"k2","unmentioned":"wake"},{"target":{"kind":"server","id":"123"},"keeper_name":"k1","trigger":"mention_only","unmentioned":"ignore"}]|}
+       (Yojson.Safe.to_string (Discord_binding.encode rows)));
+  refused "the former channel map" {|{"456":"k2"}|};
+  refused "an unknown target kind"
+    {|[{"target":{"kind":"guild","id":"1"},"keeper_name":"k","unmentioned":"wake"}]|};
+  refused "an unknown unmentioned value"
+    {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k","unmentioned":"passive"}]|};
+  refused "a missing unmentioned"
+    {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k"}]|};
+  refused "an unknown trigger"
+    {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k","trigger":"sometimes","unmentioned":"wake"}]|};
+  refused "an unknown field"
+    {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k","unmentioned":"wake","note":"x"}]|};
+  refused "a repeated field"
+    {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k","keeper_name":"j","unmentioned":"wake"}]|};
+  refused "one target bound twice"
+    {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k","unmentioned":"wake"},
+       {"target":{"kind":"channel","id":"1"},"keeper_name":"j","unmentioned":"wake"}]|}
+
+let test_server_bind_is_audited_with_its_guild () =
+  with_temp_dir @@ fun dir ->
+  let path () = Filename.concat dir "server-bindings.json" in
+  let audit () = Filename.concat dir "server-audit.jsonl" in
+  let store =
+    Channel_gate_binding_store.create ~connector_id:"discord" ~binding_store_path:path
+      ~binding_store_read_path:path ~binding_audit_path:audit
+      ~binding_audit_read_path:audit
+      ~guild_id_field:Channel_gate_binding_store.Include_empty
+  in
+  let ok = function
+    | Ok () -> ()
+    | Error error ->
+      fail (Channel_gate_binding_store.mutation_error_to_string error)
+  in
+  let target = Discord_binding.Server "guild-1" in
+  ok
+    (Discord_binding.bind store ~target ~keeper_name:"luna"
+       ~stance:{ trigger = None; unmentioned = Ignore } ~actor_name:"operator");
+  check bool "another owner is not removed" true
+    (Result.is_error
+       (Discord_binding.unbind store ~expected_keeper_name:"alpha" ~target
+          ~actor_name:"operator" ()));
+  ok (Discord_binding.unbind store ~target ~actor_name:"operator" ());
+  check (result int string) "the row is gone" (Ok 0)
+    (Discord_binding.read store
+     |> Result.map List.length
+     |> Result.map_error Channel_gate_binding_store.binding_store_error_to_string);
+  let entries = Channel_gate_binding_store.read_recent_audit store ~limit:10 in
+  check (list (list string)) "newest first, keyed by guild"
+    [ [ "unbind"; "guild-1"; ""; "ignore" ]; [ "bind"; "guild-1"; ""; "ignore" ] ]
+    (List.map
+       (fun entry ->
+          List.map
+            (fun key -> U.member key entry |> U.to_string)
+            [ "action"; "guild_id"; "channel_id"; "unmentioned" ])
+       entries)
 
 let test_binding_store_failures_are_not_empty_state () =
   with_temp_dir @@ fun dir ->
@@ -401,6 +526,7 @@ let test_binding_store_failures_are_not_empty_state () =
       | Ok _ -> fail label
     in
     Discord_state.resolve_keeper_for_channel_result ~channel_id:"channel-1"
+      ~guild_id:None
     |> expect_error "lookup reduced malformed store to unbound";
     Discord_state.bind ~channel_id:"channel-1" ~keeper_name:"luna"
       ~actor_name:"dashboard"
@@ -409,6 +535,21 @@ let test_binding_store_failures_are_not_empty_state () =
     |> expect_error "unbind overwrote malformed store";
     Discord_state.bound_channels_result ~keeper_name:"luna"
     |> expect_error "presence reduced malformed store to empty")
+
+let test_bind_on_former_object_shape_is_refused_without_rewriting () =
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir (fun () ->
+    let former = "{\"123\":\"keeper\"}\n" in
+    Fs_compat.save_file (Filename.concat dir "bindings.json") former;
+    (match Discord_state.bind ~channel_id:"123" ~keeper_name:"luna" ~actor_name:"dashboard" with
+     | Error _ -> ()
+     | Ok _ -> fail "bind overwrote former object shape");
+    (match Discord_state.unbind ~channel_id:"123" ~actor_name:"dashboard" with
+     | Error _ -> ()
+     | Ok _ -> fail "unbind overwrote former object shape");
+    let after = Fs_compat.load_file (Filename.concat dir "bindings.json")
+    in
+    check string "the former file is unchanged" former after)
 
 let test_recorded_thread_without_registry () =
   with_temp_dir (fun dir -> with_discord_paths dir (fun () ->
@@ -419,7 +560,7 @@ let test_recorded_thread_without_registry () =
         ~actor_name:"operator"));
     let current_keeper () =
       Discord_state.resolve_keeper_for_recorded_channel_result ~channel_id:thread
-        ~parent_channel_id:(Some "recorded-parent")
+        ~parent_channel_id:(Some "recorded-parent") ~guild_id:None
       |> Result.map (Option.map (fun binding -> binding.Discord_state.keeper_name))
     in
     check (option string) "recorded parent survives an empty thread registry"
@@ -545,6 +686,8 @@ let () =
             test_conditional_unbind_preserves_reassigned_binding;
           test_case "binding-store failures remain explicit" `Quick
             test_binding_store_failures_are_not_empty_state;
+          test_case "bind on former object shape is refused without rewriting" `Quick
+            test_bind_on_former_object_shape_is_refused_without_rewriting;
           test_case "connectors json advertises connector descriptor" `Quick
             test_connectors_json_advertises_gate_connector_descriptor;
           test_case "registry register replaces and all snapshots" `Quick
@@ -562,6 +705,12 @@ let () =
             test_recorded_thread_without_registry;
           test_case "exact binding wins over parent" `Quick
             test_resolve_keeper_exact_binding_wins_over_parent;
+          test_case "a server row answers last" `Quick
+            test_server_binding_answers_after_channel_and_parent;
+          test_case "the binding file is decoded strictly" `Quick
+            test_binding_file_is_decoded_strictly;
+          test_case "a server bind is audited with its guild" `Quick
+            test_server_bind_is_audited_with_its_guild;
         ] );
       ( "thread_registry",
         [

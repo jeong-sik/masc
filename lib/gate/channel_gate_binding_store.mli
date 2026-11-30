@@ -22,6 +22,17 @@ type audit_event = {
 
 type t
 
+type row_error =
+  | Row_not_object
+  | Missing_field of string
+  | Unexpected_field of string  (** Unknown, or written twice. *)
+  | Field_not_object of string
+  | Field_not_string of string
+  | Blank_field of string
+  | Non_canonical_field of { field : string; value : string }
+  | Unknown_value of { field : string; value : string }
+(** Why one row of an array document is refused. *)
+
 type binding_decode_error =
   | Expected_object
   | Blank_channel_id
@@ -33,6 +44,9 @@ type binding_decode_error =
       keeper_name : string;
     }
   | Duplicate_channel_id of string
+  | Expected_array
+  | Row_decode_failed of { index : int; error : row_error }
+  | Duplicate_target of { kind : string; id : string }
 
 type binding_store_error =
   | Binding_store_io_failed of string
@@ -85,6 +99,25 @@ val find_binding_by_channel_id :
 
 val binding_json : binding -> Yojson.Safe.t
 val audit_event_json : t -> audit_event -> Yojson.Safe.t
+val read_document_result :
+  t ->
+  decode:(Yojson.Safe.t -> ('document, binding_decode_error) result) ->
+  empty:'document ->
+  ('document, binding_store_error) result
+(** Read the store file with a connector's own format. A missing file is
+    [empty]. *)
+
+val mutate_document :
+  t ->
+  decode:(Yojson.Safe.t -> ('document, binding_decode_error) result) ->
+  empty:'document ->
+  encode:('document -> Yojson.Safe.t) ->
+  decide:('document -> ('document * Yojson.Safe.t * 'a, string) result) ->
+  ('a, mutation_error) result
+(** The durable change every store makes: read under the lock, write the
+    decided document atomically, append the decided audit row, and restore the
+    previous document if the audit append fails. *)
+
 val mutate_bindings :
   t ->
   decide:(binding list -> (binding list * audit_event * 'a, string) result) ->

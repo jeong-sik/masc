@@ -947,6 +947,19 @@ let test_a_bound_channels_thread_takes_a_post () =
   | Error _ -> ()
   | Ok _ -> fail "an unknown channel was accepted"
 
+(* A binding file with channel rows only, as the connector writes it. *)
+let discord_channel_bindings_json rows =
+  Yojson.Safe.to_string
+    (Channel_gate_discord_binding.encode
+       (List.map
+          (fun (channel_id, keeper_name) ->
+             { Channel_gate_discord_binding.target = Channel channel_id
+             ; keeper_name
+             ; stance = Channel_gate_discord_binding.default_stance
+             })
+          rows))
+;;
+
 (* Two channels are bound, so a reaction without channel_id resolves only
    through the conversation in hand: a thread under a bound channel. The gate
    is Manual, so an accepted reaction waits there instead of reaching Discord. *)
@@ -968,7 +981,8 @@ let test_reaction_channel_comes_from_the_conversation () =
        let config = Masc.Workspace.default_config base_path in
        ignore (Masc.Workspace.init config ~agent_name:(Some "reaction-test"));
        Fs_compat.save_file bindings
-         {|{"123456789012345678":"alice","223456789012345678":"alice"}|};
+         (discord_channel_bindings_json
+            [ "123456789012345678", "alice"; "223456789012345678", "alice" ]);
        let meta =
          match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
          | Ok meta -> meta
@@ -1118,7 +1132,8 @@ let test_reaction_channel_comes_from_the_conversation () =
          | Ok reaction -> reaction
          | Error detail -> fail detail
        in
-       Fs_compat.save_file bindings {|{"223456789012345678":"alice"}|};
+       Fs_compat.save_file bindings
+         (discord_channel_bindings_json [ "223456789012345678", "alice" ]);
        refused "a channel unbound since approval" ~reason:"is not bound to keeper"
          (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
             ~config ~meta approved);
@@ -1289,7 +1304,8 @@ let test_files_become_durable_only_at_the_gate () =
        if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
        let config = Masc.Workspace.default_config base_path in
        ignore (Masc.Workspace.init config ~agent_name:(Some "refused-post-test"));
-       Fs_compat.save_file bindings {|{"123456789012345678":"alice"}|};
+       Fs_compat.save_file bindings
+         (discord_channel_bindings_json [ "123456789012345678", "alice" ]);
        let meta =
          match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
          | Ok meta -> meta

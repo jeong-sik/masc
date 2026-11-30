@@ -177,7 +177,7 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
        let is_bound () =
          same_workspace
          && match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
-                    ~channel_id ~parent_channel_id with
+                    ~channel_id ~parent_channel_id ~guild_id:None with
             | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
             | Ok None | Error _ -> false
        in

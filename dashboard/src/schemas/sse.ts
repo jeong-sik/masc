@@ -2,7 +2,7 @@ import { decodeKeeperChatDeliveryProvenance } from '../api/schemas/keeper-chat-d
 // Lightweight schema-at-boundary for SSE events from the MCP server.
 //
 // This module intentionally avoids pulling a generic schema runtime into the
-// dashboard hot path. SSE and WebSocket push streams import this parser during
+// dashboard hot path. The SSE push stream imports this parser during
 // boot, so keep validation direct and limited to the boundary guarantees the
 // handlers rely on.
 

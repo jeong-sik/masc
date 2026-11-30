@@ -76,7 +76,7 @@ related: ["0340", "main-domain-scheduler-latency"]
 
 auth 설정과 internal hash 도 단계마다 다시 읽는다. `tools/call` 하나가 auth 설정을 3~4번, internal hash 를 2~4번 읽는다.
 
-stdio 는 `Mcp_server_eio.run_stdio`(`mcp_server_eio.ml:161`)가 요청마다 auth 설정을 읽고 bearer 를 한 번 조회한다. dashboard WebSocket 은 `dashboard/hello` 에서 한 번 판정하고 세션에 남긴다. 두 경로는 이미 요청마다 한 번이다.
+stdio 는 `Mcp_server_eio.run_stdio`(`mcp_server_eio.ml:161`)가 요청마다 auth 설정을 읽고 bearer 를 한 번 조회한다. 이 경로는 이미 요청마다 한 번이다.
 
 ### 1.3 왜 이렇게 되었나
 
@@ -160,7 +160,7 @@ type request_principal = private
 | `Unadmitted` | 통과 | auth 가 꺼져 있으면 통과, 켜져 있으면 `Missing_token` | auth 설정 한 번 |
 
 - internal Keeper token 은 저장소에 credential 이 없다. 그래서 지금 dispatch 는 `Requires_auth` 메서드에서 `Invalid_token` 으로 답한다. 처음 초안은 `Bearer _` 를 모두 통과시켰다. 그대로 하면 이 거절이 사라지므로 조회를 남겼다. 저장소 안에는 `x-masc-keeper-name` 을 보내는 클라이언트가 없다. 이 경로를 어떻게 할지는 §7 의 열린 질문이다.
-- `Unadmitted` 는 WebSocket 메시지다. 소켓은 `dashboard/hello` 가 판정하고, 메시지는 bearer 를 싣지 않는다. dispatch 를 직접 부르는 시험도 이것을 쓴다.
+- `Unadmitted` 는 WebSocket 메시지다. 메시지는 bearer 를 싣지 않고, 업그레이드 때 입구가 판정한 주체도 소켓에 남지 않는다. dispatch 를 직접 부르는 시험도 이것을 쓴다.
 - `Anonymous` 를 입구 밖에서 만들 수 있게 열지 않는다. `Server_auth.authorize_principal` 이 `Anonymous` 를 통과시키기 때문이다.
 
 **D4. 신원 단계.**
@@ -223,7 +223,6 @@ type bearer = private
 | 파일 | 이유 |
 |---|---|
 | `lib/server/server_auth.ml` | HTTP 입구. `/mcp`, seat, observer, operator, dashboard, credential 관리 경로 |
-| `lib/server/server_mcp_transport_ws.ml` | dashboard WebSocket 입구(`dashboard/hello`) |
 | `lib/sse.ml` | SSE 등록 입구 |
 | `lib/server/server_routes_http_dashboard_dev_token.ml` | dashboard 개발용 token 저장소가 자기가 가진 token 을 가른다 |
 | `lib/mcp_server_eio_protocol.ml` | D3 의 internal Keeper bearer 조회, 3b 의 Add-on 노출이 `Unread` token 을 읽는 자리 |

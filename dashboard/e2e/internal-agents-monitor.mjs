@@ -15,7 +15,7 @@ if (!fixtureUrl) throw new Error('INTERNAL_AGENTS_FIXTURE_URL is required')
 const artifactDir = process.env.INTERNAL_AGENTS_ARTIFACT_DIR ?? '/tmp'
 const screenshot = `${artifactDir}/internal-agents-monitor-evidence.png`
 
-const PROXIED_PATHS = ['/health', '/api', '/mcp', '/sse', '/ws', '/yjs']
+const PROXIED_PATHS = ['/health', '/api', '/mcp', '/sse', '/ws']
 const GENERATED_AT = '2026-08-09T13:00:00Z'
 const KEEPER = 'keeper-e2e'
 const LIBRARIAN_TRACE = 'trace-e2e'

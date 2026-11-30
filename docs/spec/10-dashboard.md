@@ -129,7 +129,7 @@ complete ledger.
 
 ## 6. Transport isolation
 
-HTTP snapshots use cursor-based reads. SSE/WebSocket events carry typed event
+HTTP snapshots use cursor-based reads. SSE events carry typed event
 names and payload codecs shared with the backend. A slow or disconnected client
 affects only that connection; it cannot block publishers, Keeper lanes, or other
 clients.

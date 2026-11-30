@@ -52,7 +52,7 @@ let changes_heard stream =
 let test_a_change_reaches_the_workspace_observers () =
   with_workspace @@ fun config ->
   observing ~config @@ fun stream ->
-  Masc.Lane_addon_exports_broadcast.changed ~base_path:config.base_path;
+  Masc.Lane_addon_exports_broadcast.changed ();
   check int "one change, one announcement" 1 (changes_heard stream)
 
 let () =

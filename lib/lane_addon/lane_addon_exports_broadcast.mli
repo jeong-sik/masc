@@ -2,8 +2,8 @@
     (RFC-0480 §3.4).
 
     The event is [{"type":"lane_addon_exports_changed","ts_unix":...}] and goes
-    to the observer sessions of [base_path]'s runtime only, not to external
-    subscribers, since the caller may hold a lane add-on mutex. A reader that
+    to the observer sessions only, not to external subscribers, since the
+    caller may hold a lane add-on mutex. A reader that
     shows the tools a Keeper can call ([GET /api/v1/dashboard/tools]) reads
     them again.
 
@@ -13,9 +13,8 @@
     Like [tools/list_changed], only a package that exports tools announces: a
     package with none changes no Keeper's tools.
     It must not yield and must not raise: an exception from
-    [Sse.broadcast_to_sse_runtime_observers] or from resolving the runtime, a
-    [Cancelled] included, is counted on [keeper_sse_broadcast_failures] and
-    logged at WARN. The caller still has steps after the announcement: it
+    [Sse.broadcast_to_sse_observers], a [Cancelled] included, is counted on
+    [keeper_sse_broadcast_failures] and logged at WARN. The caller still has steps after the announcement: it
     persists the entry, wakes its waiters or stops it
     ([Lane_addon_runtime.detach_entry], the operator call's retire). A raise
     would skip them. The fiber's cancellation is still seen at its next
@@ -23,4 +22,4 @@
 
 val changed_event : string
 
-val changed : base_path:string -> unit
+val changed : unit -> unit

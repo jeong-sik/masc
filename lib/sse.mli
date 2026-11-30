@@ -291,7 +291,7 @@ type external_event = {
 }
 
 val subscribe_publication_inputs :
-  runtime_authority:runtime_authority ->
+  ?runtime_authority:runtime_authority ->
   ?observer_instance_id:string ->
   (external_event -> unit) -> (unit -> unit)
 (** Observe committed observer publications inside the server, including

@@ -191,7 +191,6 @@ let register
          ~sw
          ~clock:(Eio.Stdenv.clock env)
          ~login
-         ~base_path
          ~engine_state:dashboard_state
   in
   (* The routes whose subject is a Keeper of the engine are added by the layer

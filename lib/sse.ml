@@ -984,12 +984,12 @@ let external_matches_target target (subscriber : external_subscriber) =
 
 let publication_inputs : external_subscriber list Atomic.t = Atomic.make []
 
-let subscribe_publication_inputs ~runtime_authority ?observer_instance_id callback =
-  let observer_scope = Option.map
-      (fun instance_id -> observer_scope ~runtime_authority ~instance_id)
-      observer_instance_id in
+let subscribe_publication_inputs ?runtime_authority ?observer_instance_id callback =
+  let observer_scope = match runtime_authority, observer_instance_id with
+    | Some runtime_authority, Some instance_id -> Some (observer_scope ~runtime_authority ~instance_id)
+    | None, _ | Some _, None -> None in
   let subscription =
-    { sub_id = "runtime-publication-input"; runtime_authority = Some runtime_authority
+    { sub_id = "runtime-publication-input"; runtime_authority
     ; observer_scope; observer_instance_id; callback; is_alive = (fun () -> true) } in
   Lockfree_atomic.update publication_inputs (fun current -> subscription :: current);
   fun () -> Lockfree_atomic.update publication_inputs

@@ -41,9 +41,9 @@ type state =
   | Cancelled of { completed_at : float }
 
 (** The state's name without its facts: the word the operation API writes in
-    [state]. The operation object, the queued operation list and the stream's
-    [KEEPER_CHAT_OPERATION_ACCEPTED] event spell it with {!to_wire}, and
-    {!of_wire} reads it back. *)
+    [state]. The operation object and the queued operation list spell it with
+    {!to_wire}, and {!of_wire} reads it back. The chat stream's [RUN_STARTED]
+    writes the same words through the wire type [operation_state]. *)
 module State_name : sig
   type t =
     | Queued

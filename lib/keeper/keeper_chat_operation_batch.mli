@@ -4,6 +4,10 @@
     of messages admitted after it. The store excludes continuations. *)
 val select : Keeper_chat_operation_store.batch_selector
 
+val run_id : Keeper_chat_operation.Operation_id.t -> string
+(** [keeper-operation-run-<operation id>]: the run an operation is, which its
+    turns' [Run_started] and the wire's [RUN_STARTED] and run end name. *)
+
 val event_for_member : operation_id:Keeper_chat_operation.Operation_id.t ->
   Keeper_chat_events.keeper_chat_event -> Keeper_chat_events.keeper_chat_event
 (** One shared computation, separate request-bound live/replay event identities. *)

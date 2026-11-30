@@ -73,14 +73,16 @@ let select head candidates =
         ~turn_instructions:first.turn_instructions ~surface_context:first.surface_context in
       Ok (Some { Keeper_chat_operation_store.members = List.rev members; input })
 
+let run_id operation_id = "keeper-operation-run-" ^ Operation.Operation_id.to_string operation_id
+
 let event_for_member ~operation_id event =
   let id = Operation.Operation_id.to_string operation_id in
   match event with
   | Keeper_chat_events.Batch_bound binding -> Keeper_chat_events.Batch_bound {binding with operation_id}
   | Keeper_chat_events.Run_started { thread_id; _ } ->
-    Keeper_chat_events.Run_started { thread_id; run_id = "keeper-operation-run-" ^ id }
+    Keeper_chat_events.Run_started { thread_id; run_id = run_id operation_id }
   | Keeper_chat_events.Run_finished _ ->
-    Keeper_chat_events.Run_finished { run_id = "keeper-operation-run-" ^ id }
+    Keeper_chat_events.Run_finished { run_id = run_id operation_id }
   | Keeper_chat_events.Text_message_start { role; _ } ->
     Keeper_chat_events.Text_message_start { role; message_id = "keeper-operation-message-" ^ id }
   | Keeper_chat_events.Continuation_checkpoint checkpoint ->

@@ -284,10 +284,6 @@ val token_credential_agent_credential : token_credential -> agent_credential
 val find_token_credential :
   string -> token:string -> (token_credential, masc_error) result
 
-val find_static_token_credential :
-  string -> token:string -> (token_credential, masc_error) result
-(** {!find_static_credential_by_token}, as a [Static_bearer]. *)
-
 val find_credential_by_token :
   string -> token:string -> (agent_credential, masc_error) result
 

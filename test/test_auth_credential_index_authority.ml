@@ -29,7 +29,8 @@ let mcp base_path token =
   let request_authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok authority -> authority
     | Error `Malformed -> fail "fixture request authority must be valid" in
-  Server_auth.verify_mcp_auth_for_authority ~base_path ~request_authority (request token "/mcp")
+  Server_request_authority.with_current request_authority (fun () ->
+    Server_auth.verify_mcp_auth ~base_path (request token "/mcp"))
 
 let denied label = function
   | Error _ -> ()

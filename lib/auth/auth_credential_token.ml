@@ -336,12 +336,6 @@ let token_credential_agent_credential = function
   | Oauth_access credential | Static_bearer credential -> credential
 ;;
 
-let find_static_token_credential config ~token : (token_credential, masc_error) result =
-  Result.map
-    (fun credential -> Static_bearer credential)
-    (find_static_credential_by_token config ~token)
-;;
-
 let find_token_credential config ~token : (token_credential, masc_error) result =
   let token_hash = sha256_hash token in
   match Auth_oauth.find_access_credential_by_hash ~base_path:config ~token_hash with

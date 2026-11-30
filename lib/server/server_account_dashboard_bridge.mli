@@ -17,10 +17,14 @@
       (browser sessions, PATs with [Read_state], and service credentials).
       Board reads always use {!Masc_board_handlers.Board_access.Workspace_member}
       derived from the authorized principal and its owned Keepers so an Admin
-      never reads another principal's [Direct] posts. Keeper-scoped memory
-      diffs enforce strict Keeper ownership ({!can_read_keeper_memory}), and
-      Keeper-scoped sandbox reads require Admin or Keeper ownership
-      ({!can_read_keeper_sandbox}).
+      never reads another principal's [Direct] posts. Shared reads open to
+      every member: Board post detail, hearths and sub-boards, wiki pages,
+      published artifacts (a member who is not an Admin is told that the store
+      failed, not which host files it names) and durable attachments (a
+      Keeper's ephemeral frame opens only to the owner of a Keeper that pins
+      it). None of them writes. Keeper-scoped memory diffs enforce strict
+      Keeper ownership ({!can_read_keeper_memory}), and Keeper-scoped sandbox
+      reads require Admin or Keeper ownership ({!can_read_keeper_sandbox}).
     - {!Admin_only}: judged as [Route_access.Permission Masc_domain.CanAdmin]
       via {!Auth_gate.decide}. Permits only active [Admin] browser sessions
       (with Same-Origin and CSRF enforcement on unsafe methods); [Worker]

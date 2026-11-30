@@ -3148,6 +3148,276 @@ let dashboard_bridge_live_engine_regressions () =
           .status))
 ;;
 
+(* A GIF header the attachment store accepts; the marker keeps records apart. *)
+let gif_marked marker = "GIF89a\001\000\001\000\000\000\000;" ^ marker
+
+(* A member of the account server reads what the workspace shares. A Direct
+   post and a Keeper's transient frame open only to their readers, and these
+   routes write nothing. *)
+let a_member_reads_what_the_workspace_shares () =
+  with_installation (fun t ->
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fun.protect
+      ~finally:(fun () ->
+        match previous_fs with
+        | Some fs -> Fs_compat.set_fs fs
+        | None -> Fs_compat.clear_fs ())
+    @@ fun () ->
+    Fs_compat.set_fs (Eio.Stdenv.fs t.env);
+    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board.reset_global_for_test
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
+    @@ fun () ->
+    Eio.Switch.run (fun sw ->
+      let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
+      let config = Masc.Mcp_server.workspace_config state in
+      ignore (Masc.Workspace.init config ~agent_name:None);
+      Masc.Board.reset_global_for_test ();
+      Masc.Board_dispatch.reset_for_test ();
+      let every_name_declared =
+        Masc.Recipient_lookup.make (fun candidate ->
+          Ok
+            (Result.to_option
+               (Masc.Board.Agent_id.parse
+                  (Masc.Recipient_lookup.Candidate.to_string candidate))))
+      in
+      Result.get_ok
+        (Masc.Board_dispatch.init_jsonl
+           ~base_path:(Env_config_core.base_path ())
+           ~recipient_lookup:every_name_declared
+           ());
+      let operator = Masc_board_handlers.Board_access.Operator in
+      let create_post ?visibility ?hearth ~title content =
+        match
+          Masc.Board_dispatch.create_post
+            ~author:"author-a"
+            ~title
+            ~content
+            ?visibility
+            ?hearth
+            ~post_kind:Masc.Board.Human_post
+            ()
+        with
+        | Ok post -> Masc.Board.Post_id.to_string post.Masc.Board.id
+        | Error failure ->
+          Alcotest.fail (Masc.Board.Post_publication_failure.to_string failure)
+      in
+      let post_id = create_post ~hearth:"kitchen" ~title:"Shared post" "shared board body" in
+      (match
+         Masc.Board_dispatch.add_comment
+           ~reader:operator
+           ~post_id
+           ~author:"author-b"
+           ~content:"first shared comment"
+           ()
+       with
+       | Ok (_ : Masc.Board.comment) -> ()
+       | Error error -> Alcotest.fail (Masc.Board.show_board_error error));
+      let direct_id =
+        create_post
+          ~visibility:Masc.Board.Direct
+          ~title:"Direct post"
+          "@someone-else a private note"
+      in
+      let sub_board_id =
+        match
+          Masc.Board_dispatch.create_sub_board
+            ~reader:operator
+            ~slug:"announcements"
+            ~name:"Announcements"
+            ~description:"shared news"
+            ~owner:"author-a"
+            ()
+        with
+        | Ok sub_board -> Masc.Board.Sub_board_id.to_string sub_board.Masc.Board.id
+        | Error error -> Alcotest.fail (Masc.Board.show_board_error error)
+      in
+      let artifact_id =
+        let request =
+          Masc.Published_artifact.request_of_json
+            (`Assoc
+               [ "title", `String "Shared doc"
+               ; "summary", `String "published for the workspace"
+               ; "format", `String "markdown"
+               ; "content", `String "# Shared doc body"
+               ])
+          |> Result.get_ok
+        in
+        match
+          Masc.Published_artifact_store.publish ~base_path:t.base ~author:"author-a" request
+        with
+        | Ok (artifact, _) -> artifact.Masc.Published_artifact.id
+        | Error error ->
+          Alcotest.fail (Masc.Published_artifact_store.error_message error)
+      in
+      let corrupt_id = "artifact-" ^ String.make 32 'c' in
+      Fs_compat.save_file
+        (Filename.concat
+           (Filename.concat
+              (Common.masc_dir_from_base_path ~base_path:t.base)
+              "published_artifacts")
+           (corrupt_id ^ ".json"))
+        "{corrupt";
+      let attachments = Attachment_store.create ~base_path:t.base in
+      let put ~retention bytes =
+        match
+          Attachment_store.put
+            ~origin:Attachment_store.User_upload
+            ~created_by:"author-a"
+            ~retention
+            attachments
+            ~bytes
+        with
+        | Ok meta -> meta.Attachment_store.id
+        | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+      in
+      let durable = put ~retention:Attachment_store.Durable (gif_marked "durable") in
+      let others_frame =
+        put
+          ~retention:(Attachment_store.Ephemeral { keeper = "kp-someone-else" })
+          (gif_marked "others")
+      in
+      let router =
+        Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router
+        |> Server_account_dashboard_bridge.add_routes
+             ~sw
+             ~clock:(Eio.Stdenv.clock t.env)
+             ~login:t.routes
+             ~engine_state:(fun () -> Some state)
+      in
+      let admin = fresh_browser () in
+      Alcotest.(check int)
+        "Admin signs in"
+        200
+        (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:601).status;
+      let admin_csrf = csrf_of t admin in
+      let (_ : string) =
+        registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":602}|})
+      in
+      let worker = fresh_browser () in
+      Alcotest.(check int) "Worker joins" 200 (sign_in t worker ~user_id:602).status;
+      let worker_csrf = csrf_of t worker in
+      let made =
+        send
+          worker
+          router
+          ~meth:"POST"
+          ~path:Masc.Auth_preview_keeper.keepers_path
+          ~headers:(("Content-Type", "application/json") :: changing ~csrf:worker_csrf ())
+          ~body:{|{"keeper_id":"keeper-1"}|}
+      in
+      Alcotest.(check int) ("the member makes a Keeper: " ^ made.body) 200 made.status;
+      let engine_name =
+        match Authz_zone.read t.routes.R.zone with
+        | Error (_ : Authz_zone.uncertain) -> Alcotest.fail "the zone is unreadable"
+        | Ok trusted ->
+          let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          (match
+             Authz_keeper_state.owned_by authz.Authz_state.keepers (user_of t worker)
+           with
+           | [ (_, (keeper : Authz_keeper_state.keeper)) ] ->
+             Engine_name.to_string keeper.engine_name
+           | keepers -> Alcotest.failf "%d Keepers of the member" (List.length keepers))
+      in
+      let own_frame =
+        put
+          ~retention:(Attachment_store.Ephemeral { keeper = engine_name })
+          (gif_marked "own")
+      in
+      let get browser path = send browser router ~meth:"GET" ~path in
+      let status_of browser path = (get browser path).status in
+      let read label path =
+        let reply = get worker path in
+        Alcotest.(check int) (label ^ ": " ^ reply.body) 200 reply.status;
+        reply.body
+      in
+      let has label sub body =
+        Alcotest.(check bool) (label ^ ": " ^ body) true (contains ~sub body)
+      in
+      let post_path = "/api/v1/board/" ^ post_id ^ "?format=flat" in
+      let post = read "a post with its comments" post_path in
+      has "the post body" "shared board body" post;
+      has "the comment" "first shared comment" post;
+      let direct_path = "/api/v1/board/" ^ direct_id ^ "?format=flat" in
+      Alcotest.(check int)
+        "a Direct post addressed to someone else is not the member's"
+        404
+        (status_of worker direct_path);
+      Alcotest.(check int)
+        "nor the Admin's"
+        404
+        (status_of admin direct_path);
+      has "the hearths" "kitchen" (read "hearths" "/api/v1/board/hearths");
+      has "the sub-boards" "announcements" (read "sub-boards" "/api/v1/board/sub-boards");
+      has
+        "one sub-board"
+        "Announcements"
+        (read "a sub-board" ("/api/v1/board/sub-boards/" ^ sub_board_id));
+      let listing = read "published artifacts" "/api/v1/published-artifacts" in
+      has "the artifact" artifact_id listing;
+      has "a member is not told why the store failed" "artifact store unavailable" listing;
+      Alcotest.(check bool)
+        "the Admin is told"
+        false
+        (contains ~sub:"artifact store unavailable"
+           (get admin "/api/v1/published-artifacts").body);
+      has
+        "the artifact source"
+        "# Shared doc body"
+        (read "one artifact" ("/api/v1/published-artifacts/" ^ artifact_id));
+      let corrupt = get worker ("/api/v1/published-artifacts/" ^ corrupt_id) in
+      Alcotest.(check int) ("an unreadable artifact: " ^ corrupt.body) 503 corrupt.status;
+      has "with no host detail" "artifact store unavailable" corrupt.body;
+      let attachment_path id = Attachment_store.url_prefix ^ id in
+      Alcotest.(check string)
+        "a durable attachment's bytes"
+        (gif_marked "durable")
+        (read "a durable attachment" (attachment_path durable));
+      let (_ : string) = read "its metadata" (attachment_path durable ^ "/meta") in
+      let (_ : string) = read "the member's own Keeper frame" (attachment_path own_frame) in
+      Alcotest.(check int)
+        "another Keeper's frame"
+        403
+        (status_of worker (attachment_path others_frame));
+      Alcotest.(check int)
+        "the Admin does not read the member's Keeper frame"
+        403
+        (status_of admin (attachment_path own_frame));
+      List.iter
+        (fun path ->
+          Alcotest.(check int)
+            ("anonymous GET " ^ path)
+            401
+            (status_of (fresh_browser ()) path))
+        [ post_path
+        ; "/api/v1/board/hearths"
+        ; "/api/v1/board/sub-boards"
+        ; "/api/v1/board/sub-boards/" ^ sub_board_id
+        ; "/api/v1/published-artifacts"
+        ; "/api/v1/published-artifacts/" ^ artifact_id
+        ; attachment_path durable
+        ];
+      List.iter
+        (fun (path, expected) ->
+          let reply =
+            send
+              admin
+              router
+              ~meth:"POST"
+              ~path
+              ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
+              ~body:{|{}|}
+          in
+          Alcotest.(check int) ("no write route at POST " ^ path) expected reply.status)
+        [ "/api/v1/published-artifacts", 405
+        ; "/api/v1/board/sub-boards", 405
+        ; "/api/v1/board/" ^ post_id, 404
+        ; "/api/v1/attachments", 404
+        ]))
+;;
+
 let preview_return_to_and_http_diagnostic () =
   with_installation (fun t ->
     let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
@@ -3295,6 +3565,10 @@ let () =
             "dashboard bridge live engine regressions"
             `Quick
             dashboard_bridge_live_engine_regressions
+        ; Alcotest.test_case
+            "a member reads what the workspace shares"
+            `Quick
+            a_member_reads_what_the_workspace_shares
         ] )
     ]
 ;;

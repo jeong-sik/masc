@@ -16,10 +16,12 @@ let dashboard_bundle_page = "index.html"
 let dashboard_bundle_assets = "assets/"
 let legacy_bundle_assets = "accounts/assets/"
 
+(* The dashboard fetches an attachment with the session cookie and draws it
+   from a [blob:] URL, so images and media may come from one. *)
 let policy =
   "default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; \
-   style-src-attr 'unsafe-inline'; object-src 'none'; img-src 'self' data:; font-src 'self'; \
-   connect-src 'self'; "
+   style-src-attr 'unsafe-inline'; object-src 'none'; img-src 'self' data: blob:; \
+   media-src 'self' blob:; font-src 'self'; connect-src 'self'; "
   ^ Account_page.formless_limits
 ;;
 

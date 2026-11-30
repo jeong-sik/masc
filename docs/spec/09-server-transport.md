@@ -16,14 +16,14 @@ status: reference
 
 ## 1. Purpose
 
-MCP(Model Context Protocol)를 다중 트랜스포트(HTTP/1.1, HTTP/2(h2c 와 TLS ALPN), WebSocket, gRPC, stdio)로 제공하는 서버 레이어. JSON-RPC 2.0 기반 MCP 요청을 받아 도구 디스패치로 라우팅하고, SSE(Server-Sent Events)로 이벤트를 스트리밍한다.
+MCP(Model Context Protocol)를 다중 트랜스포트(HTTP/1.1, HTTP/2(h2c 와 TLS ALPN), WebSocket, stdio)로 제공하는 서버 레이어. JSON-RPC 2.0 기반 MCP 요청을 받아 도구 디스패치로 라우팅하고, SSE(Server-Sent Events)로 이벤트를 스트리밍한다.
 
 핵심 설계 결정:
 
 - **httpun-eio** 기반 HTTP/1.1이 canonical transport. Eio direct-style async.
 - SSE는 per-session `Eio.Stream.t` mailbox 패턴. broadcast 시 global write-lock 없음.
 - HTTP/2는 `h2-eio` 기반이다. cleartext 리스너(8935)는 `MASC_USE_H2=auto|1|0`로 mode 를 고르고, 기본값 `auto`는 HTTP/1.1과 h2c를 같은 포트에서 자동 감지한다. TLS 리스너(8938, `transport.https_port`)는 ALPN 으로 h2 또는 http/1.1 을 고른다. 두 리스너와 두 프로토콜은 경로 표 하나(`Server_http_ingress` → `Router`)를 탄다.
-- WebSocket은 기본 활성화(`MASC_WS_ENABLED=0`으로 비활성화), gRPC는 기본 비활성화(`MASC_GRPC_ENABLED=1`로 활성화)되는 보조 지원 트랜스포트다.
+- WebSocket은 기본 활성화(`MASC_WS_ENABLED=0`으로 비활성화)되는 보조 지원 트랜스포트다.
 - stdio 모드는 Claude Code 등 로컬 MCP 클라이언트의 표준 연결 방식.
 
 ---
@@ -37,7 +37,7 @@ graph TB
         GC[Antigravity<br/>MCP HTTP]
         CX[Codex<br/>MCP HTTP]
         DB[Dashboard<br/>Browser SSE]
-        EXT[외부 에이전트<br/>gRPC / WS]
+        EXT[외부 에이전트<br/>WS]
     end
 
     subgraph EntryPoints["Entry Points"]
@@ -49,7 +49,6 @@ graph TB
         INGRESS[server_http_ingress<br/>HTTP/1.1 + HTTP/2, 경로 표 하나]
         MCP_HTTP[server_mcp_transport_http<br/>POST /mcp + GET /mcp SSE]
         WS_T[server_mcp_transport_ws<br/>GET /ws same-origin upgrade]
-        GRPC_S[masc_grpc_server<br/>:8936 h2c]
     end
 
     subgraph CoreServer["Core Server"]
@@ -67,14 +66,13 @@ graph TB
     GC -->|HTTP POST| HTTP
     CX -->|HTTP POST| HTTP
     DB -->|HTTP GET SSE| HTTP
-    EXT -->|gRPC / WS| GRPC_S & WS_T
+    EXT -->|WS| WS_T
 
     STDIO --> MCP_EIO
     HTTP --> INGRESS & WS_T
     INGRESS --> MCP_HTTP & ROUTES
     MCP_HTTP --> MCP_EIO
     WS_T -.->|Sse.subscribe_external| SSE_MOD
-    GRPC_S --> MCP_EIO
 
     MCP_EIO --> TD
     MCP_EIO --> SSE_MOD
@@ -92,29 +90,9 @@ graph TB
 | HTTP/2 (h2c) | h2-eio | `server_h2_gateway`(연결 어댑터) + `server_http_ingress` | 8935 | `MASC_USE_H2=auto` (기본) 또는 `1` | Available |
 | HTTPS (TLS 1.3, ALPN h2 또는 http/1.1) | tls-eio + h2-eio / httpun-eio | `server_bootstrap_http.serve_tls` + `server_http_ingress` | 8938 | 기본 켜짐, `transport.https_port = 0` 으로 끔 | Available |
 | WebSocket | ws-direct (`ws-direct-eio` / `ws-direct-gluten`) | `server_mcp_transport_ws` | HTTP 리스너의 `/ws` same-origin 업그레이드 | 기본값, `MASC_WS_ENABLED=0`으로 비활성화 | **Experimental** |
-| gRPC | grpc-direct (h2c) | `masc_grpc_server` | 8936 | 기본 비활성, `MASC_GRPC_ENABLED=1`로 활성화 | Available |
 | stdio | Eio stdin/stdout | `main_stdio_eio` + `mcp_server_eio.run_stdio` | N/A | `masc-stdio` 실행 | Available |
 
 **Experimental** 상태의 의미: 해당 transport는 코드가 존재하고 로컬 테스트에서 동작하지만, 프로덕션 interop 검증이 미완료. API/프로토콜은 향후 breaking change가 발생할 수 있음. 기본값으로 활성화되어 있으나, 주의해서 사용.
-
-### 3.1 Transport 값 (아직 아무것도 고르지 않는다)
-
-`lib/config/masc_grpc_transport.ml`이 값을 정의한다:
-
-```ocaml
-type t = Http | Grpc | Ws | Local
-```
-
-`MASC_AGENT_TRANSPORT` 로 값을 정하고 기본은 `Local` 이다. **그런데 값을 바꿔도
-에이전트가 서버에 닿는 경로는 달라지지 않는다.** 에이전트 실행 쪽은 값이
-`Local` 이 아닐 때 로그 한 줄만 남긴다(`lib/runtime/runtime_agent.ml`).
-
-`grpc` 로 두면 서버 부팅 때 gRPC keeper client 가 생기고
-(`server_runtime_bootstrap.ml`), Keeper heartbeat fiber 가 그 client 로 돈다
-(`lib/server/keeper_grpc_heartbeat.ml`). 그 외 에이전트 트래픽은 값과 무관하게
-같은 경로로 간다.
-
-배선 여부와 방향은 #30370 에서 다룬다.
 
 ---
 
@@ -233,7 +211,7 @@ SSE는 per-session `Eio.Stream.t` mailbox 패턴으로 구현된다:
 ```
 broadcast() --> [registry snapshot under read-lock]
             --> for each client: Eio.Stream.add client.event_stream event
-            --> notify_external_subscribers(event)  // gRPC, WS 등
+            --> notify_external_subscribers(event)  // WS 등
 
 SSE fiber --> loop: Sse.pop session_id --> send_raw to HTTP body writer
 ```
@@ -299,7 +277,7 @@ SSE 재연결 폭주(connection storm)를 방지하는 rate limiter:
 
 ### 5.6 External Subscriber Hook
 
-SSE가 아닌 소비자(gRPC Subscribe stream, WebSocket 등)가 broadcast 이벤트를 수신할 수 있다:
+SSE가 아닌 소비자(WebSocket 등)가 broadcast 이벤트를 수신할 수 있다:
 
 ```ocaml
 Sse.subscribe_external ~id:"ws-123"
@@ -612,50 +590,11 @@ WebSocket 세션은 `ws-{timestamp_ms}-{counter}` 형식 ID를 사용한다.
 
 ---
 
-## 10. gRPC Service
-
-**소스**: `lib/server/masc_grpc_server.ml`, `lib/server/masc_grpc_service.ml`, `lib/server/masc_grpc_client.ml`, `lib/server/masc_grpc_types.ml`, `lib/config/masc_grpc_transport.ml`
-
-### 10.1 활성화
-
-기본값은 **비활성**이다 (2026-08-25부터). `MASC_GRPC_ENABLED=1`일 때만 뜬다. 포트는 `MASC_GRPC_PORT` (기본값: 8936). 활성화 시 리스닝 소켓 바인드가 실제로 완료된 뒤에만 gRPC readiness를 공개하므로, 부트스트랩 직후 내부/외부 클라이언트가 바인드 전 포트에 연결해 실패하는 경쟁 조건을 방지한다.
-
-껐다기보다 **아무도 켠 적이 없었다**: 서버 자신의 transport-health 집계가 이 표면이 듣고 있던 내내 `subscribers: 0`, `events_delivered: 0`을 보고했다. 그동안 websocket이 `primary_path`를 맡고 SSE가 브로드캐스트를 날랐다. 코드는 그대로이므로 되돌리는 건 환경변수 하나다.
-
-### 10.2 Service 정의
-
-```
-Service: masc.workspace.v1.MascWorkspace
-
-RPCs:
-  Heartbeat(stream HeartbeatPing) -> stream HeartbeatAck // Bidirectional streaming
-  Subscribe(SubscribeRequest) -> stream Event       // Server streaming
-  ToolCall(ToolCallRequest) -> ToolCallResponse     // Unary
-  Broadcast(BroadcastRequest) -> BroadcastResponse  // Unary
-  GetStatus(StatusRequest) -> StatusResponse        // Unary
-```
-
-### 10.3 Wire Format
-
-Protobuf 바이너리를 gRPC 프레이밍으로 전송. 타입은 `proto/masc_workspace.proto`에서 `ocaml-protoc-plugin`으로 생성되며, 생성된 모듈은 `Masc_proto.Masc_workspace.Masc.Workspace.V1` 아래에 있다. 각 메시지 타입은 `to_bytes`/`of_bytes`로 직렬화/역직렬화한다.
-
-### 10.4 Subscribe Streaming
-
-`Subscribe` RPC는 server-streaming으로 SSE broadcast 이벤트를 gRPC 스트림으로 전달한다. `Sse.subscribe_external`을 통해 이벤트를 받아 gRPC 응답 스트림에 기록한다.
-
-### 10.5 Health & Reflection
-
-- `grpc.health.v1.Health/Check` 지원
-- `grpc.reflection.v1.ServerReflection` 지원
-- transport harness는 `grpc_health_v1.proto`를 사용해 health check를 검증한다
-
----
-
-## 12. Stdio Transport
+## 10. Stdio Transport
 
 **소스**: `bin/main_stdio_eio.ml`, `lib/mcp_server_eio.ml` (`run_stdio`), `lib/mcp_server_eio_protocol.ml` (`detect_mode`)
 
-### 12.1 Protocol Detection
+### 10.1 Protocol Detection
 
 ```ocaml
 type transport_mode = Framed | LineDelimited
@@ -665,7 +604,7 @@ stdin의 첫 줄을 읽어 Content-Length 프레이밍 여부를 판단한다:
 - `Content-Length:` 로 시작: `Framed` 모드 (표준 MCP)
 - 그 외: `LineDelimited` 모드 (한 줄 = 한 JSON-RPC 메시지)
 
-### 12.2 동작
+### 10.2 동작
 
 - stdin에서 JSON-RPC 요청을 읽고, `mcp_server_eio.handle_request`로 처리한 후 stdout으로 응답을 쓴다.
 - 서버 상태 초기화는 HTTP 서버와 동일하게 `Server_runtime_bootstrap`를 통해 수행한다.
@@ -674,9 +613,9 @@ stdin의 첫 줄을 읽어 Content-Length 프레이밍 여부를 판단한다:
 
 ---
 
-## 13. Request Flow
+## 11. Request Flow
 
-### 13.1 HTTP/1.1 POST /mcp 처리 흐름
+### 11.1 HTTP/1.1 POST /mcp 처리 흐름
 
 ```mermaid
 sequenceDiagram
@@ -716,7 +655,7 @@ sequenceDiagram
     end
 ```
 
-### 13.2 SSE 연결 흐름
+### 11.2 SSE 연결 흐름
 
 ```mermaid
 sequenceDiagram
@@ -748,7 +687,7 @@ sequenceDiagram
 
 ---
 
-## 14. Server Bootstrap
+## 12. Server Bootstrap
 
 **소스**: `lib/server/server_runtime_bootstrap.ml`
 
@@ -761,7 +700,7 @@ sequenceDiagram
 5. `start_background_maintenance`: 주기적 cleanup fiber 시작
 6. HTTP 서버 listen 시작
 
-### 14.1 Graceful Shutdown
+### 12.1 Graceful Shutdown
 
 `main_eio.ml`에서 SIGTERM/SIGINT 핸들러로 구현:
 
@@ -774,9 +713,9 @@ sequenceDiagram
 
 ---
 
-## 15. Configuration
+## 13. Configuration
 
-### 15.1 서버 설정
+### 13.1 서버 설정
 
 | 환경변수 | 기본값 | 설명 |
 |---------|--------|------|
@@ -784,24 +723,21 @@ sequenceDiagram
 | `--port` / `-p` | `8935` | 리스닝 포트 |
 | `--base-path` | `$MASC_BASE_PATH` or `cwd` | workspace/base 경로. runtime root는 `<base-path>/.masc` |
 
-### 15.2 트랜스포트 설정
+### 13.2 트랜스포트 설정
 
 | 환경변수 | 기본값 | 설명 |
 |---------|--------|------|
 | `MASC_USE_H2` | `auto` | HTTP listener mode (`auto`, `1`=`h2_only`, `0`=`h1_only`) |
 | `MASC_WS_ENABLED` | 1 | WebSocket 활성화 (`0`으로 비활성화) |
-| `MASC_GRPC_ENABLED` | 0 | gRPC 활성화 (`1`로 활성화) |
-| `MASC_GRPC_PORT` | 8936 | gRPC 포트 |
-| `MASC_AGENT_TRANSPORT` | `local` | 값만 정한다. 경로는 안 바뀐다 (§3.1) |
 
-### 15.3 인증 설정
+### 13.3 인증 설정
 
 | 환경변수 | 기본값 | 설명 |
 |---------|--------|------|
 | `MASC_HTTP_AUTH_STRICT` | non-loopback시 자동 | MCP 경로 토큰 인증 강제 |
 | `MASC_ADMIN_TOKEN` | 미설정 시 시작 단계에서 발급 시도 | 초기 Admin credential 동기화 입력 (§7.5); 요청은 저장된 bearer 신원·권한으로 검증 |
 
-### 15.4 SSE 설정
+### 13.4 SSE 설정
 
 | 환경변수 | 기본값 | 설명 |
 |---------|--------|------|
@@ -809,7 +745,7 @@ sequenceDiagram
 | `MASC_SSE_CONNECT_WINDOW_S` | 60.0 | Rate limit window (`<= 0`이면 비활성화) |
 | `MASC_SSE_CONNECT_MAX_IN_WINDOW` | 10 | Window 내 최대 연결 수 (`<= 0`이면 비활성화) |
 
-### 15.5 HTTP Compression
+### 13.5 HTTP Compression
 
 `Http_response_payload` 모듈이 `Accept-Encoding` 을 보고 응답 본문을 압축한다:
 
@@ -820,7 +756,7 @@ sequenceDiagram
 
 ---
 
-## 16. OpenAPI Document Generation
+## 14. OpenAPI Document Generation
 
 `Transport.Rest.generate_openapi_document`가 OpenAPI 3.1 문서를 런타임에 생성한다:
 
@@ -832,9 +768,9 @@ sequenceDiagram
 
 ---
 
-## 17. Invariants
+## 15. Invariants
 
-**INV-SERVER-001**: cleartext 리스너는 기본(`MASC_USE_H2=auto`)으로 HTTP/1.1과 h2c를 함께 받는다. `1`/`h2_only`는 HTTP/2만, `0`/`h1_only`는 HTTP/1.1만 받는다. gRPC는 `MASC_GRPC_ENABLED=1`일 때만 뜨고, WS는 default-on이며 `MASC_WS_ENABLED=0`일 때만 비활성화된다.
+**INV-SERVER-001**: cleartext 리스너는 기본(`MASC_USE_H2=auto`)으로 HTTP/1.1과 h2c를 함께 받는다. `1`/`h2_only`는 HTTP/2만, `0`/`h1_only`는 HTTP/1.1만 받는다. WS는 default-on이며 `MASC_WS_ENABLED=0`일 때만 비활성화된다.
 
 **INV-SERVER-002**: 모든 MCP POST 요청은 `initialize`/`ping` 제외 `Mcp-Session-Id` 헤더 필수. 없으면 `validate_session_requirement`가 거부한다.
 
@@ -852,7 +788,7 @@ sequenceDiagram
 
 **INV-SERVER-009**: Credential 검증 레코드는 토큰의 SHA256 해시를 저장한다. `login`과 file-backed credential 경로는 클라이언트가 읽을 raw token을 별도 private 파일에도 저장하므로, 그 파일과 bearer가 포함된 URL·출력은 비밀로 취급한다.
 
-**INV-SERVER-010**: WebSocket/gRPC는 `Sse.subscribe_external`로 broadcast를 수신한다. SSE 레지스트리와 독립적인 세션 관리를 유지하면서 이벤트 통합은 external subscriber hook으로 달성한다.
+**INV-SERVER-010**: WebSocket은 `Sse.subscribe_external`로 broadcast를 수신한다. SSE 레지스트리와 독립적인 세션 관리를 유지하면서 이벤트 통합은 external subscriber hook으로 달성한다.
 
 **INV-SERVER-011**: SIGTERM/SIGINT 수신 시 `force_timeout_s`(기본 10초) 안에 graceful shutdown을 마친다. 넘기면 exit code 124로 끝낸다. Shutdown notification이 모든 SSE 클라이언트에 broadcast된 후 종료한다.
 
@@ -860,9 +796,9 @@ sequenceDiagram
 
 ---
 
-## 18. Module Inventory
+## 16. Module Inventory
 
-### 18.1 Core Server (lib/)
+### 16.1 Core Server (lib/)
 
 | Module | 역할 |
 |--------|------|
@@ -879,7 +815,7 @@ sequenceDiagram
 | `auth/auth.ml` | 인증/인가 코어 |
 | `server_utils.ml` | 공용 유틸리티 |
 
-### 18.2 Server Sub-library (lib/server/)
+### 16.2 Server Sub-library (lib/server/)
 
 | Module | 역할 |
 |--------|------|
@@ -898,25 +834,14 @@ sequenceDiagram
 | `server_routes_http_routes_keeper_gate.ml` | Keeper Gate 대시보드 라우트 |
 | `server_dashboard_http.ml` | Dashboard API 핸들러 |
 
-### 18.3 gRPC
-
-| Module | 역할 |
-|--------|------|
-| `lib/server/masc_grpc_types.ml` | gRPC 메시지 타입 (protobuf wire format) |
-| `lib/server/masc_grpc_service.ml` | gRPC 서비스 핸들러 |
-| `lib/server/masc_grpc_server.ml` | gRPC 서버 시작 |
-| `lib/server/masc_grpc_client.ml` | gRPC 클라이언트 |
-| `lib/config/masc_grpc_transport.ml` | transport 값 정의 (§3.1) |
-
 ---
 
-## 19. References
+## 17. References
 
 | 문서 | 위치 |
 |------|------|
 | MCP Specification | https://modelcontextprotocol.io/specification |
 | httpun-eio | https://github.com/anmonteiro/httpun |
 | h2-eio | https://github.com/anmonteiro/ocaml-h2 |
-| grpc-direct | `workspace/yousleepwhen/grpc-direct` |
 | Cloudflare Tunnel | `docs/spec/01-system-overview.md` |
 | README quickstart | `README.md#start-here` |

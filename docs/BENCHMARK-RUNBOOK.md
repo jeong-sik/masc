@@ -24,10 +24,9 @@ threshold.
 ## Isolated Server Ports
 
 An isolated benchmark or campaign server must not bind the production ports
-8935 (HTTP), 8936 (gRPC), or 8937 (WebSocket). Pick a port at 9400 or above,
-the way the harness smoke runners already do. A campaign that binds 8937
-blocks the production server from restarting: on 2026-08-29 an E0 campaign
-server holding `--port=8937` had to be killed to bring the workspace back.
+8935 (HTTP) or 8938 (HTTPS). Pick a port at 9400 or above,
+the way the harness smoke runners already do. A server that already holds
+either port keeps the production server from binding it.
 
 ## Evidence Boundary
 

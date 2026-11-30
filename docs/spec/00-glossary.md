@@ -2106,7 +2106,7 @@ status: reference
   - **이름 경계**: `transport`는 이 문서에서 여러 축으로 쓰인다. 이 항목은 연결된 브라우저와
     통신하는 수단(`Browser_lane.live_transport`, `Ego_task_space`)만 가리킨다.
     서버·MCP 계층의 전송 통로는 `lib/transport.ml`과 `09-server-transport.md`의
-    HTTP·WebSocket·gRPC가 다루는 별개 축이고, 악기 재생을 앞으로 진행시키는 운반은
+    HTTP·WebSocket이 다루는 별개 축이고, 악기 재생을 앞으로 진행시키는 운반은
     `tools/alphatex/ARRANGEMENT.md`의 "WAV arrangement transport"·"Expressive MIDI
     arrangement transport" 절이 다루는 재생 축이다. `Sandbox Target`의 `Transport_failed`는
     명령 실행 결과에서 원격 런타임 전송 장애만 가리키는 코드다. 문장에서 축이 정해지지
@@ -2570,8 +2570,7 @@ status: reference
   ~audience:Workspace_broadcast.Fleet_conversation`으로 모든 Keeper의 대화창에 닿는
   발화. 입구는 Keeper 도구 `keeper_broadcast`, MCP 도구 `masc_broadcast`, 운영자
   제어(`lib/operator/operator_control.ml`), dashboard HTTP
-  (`lib/server/server_routes_http_dashboard_handlers.ml`),
-  gRPC(`lib/server/masc_grpc_service.ml`)다. (2) SSE broadcast: 서버가 연결된 client
+  (`lib/server/server_routes_http_dashboard_handlers.ml`)다. (2) SSE broadcast: 서버가 연결된 client
   전부의 stream에 event를 밀어 넣는 전송 동작(`09-server-transport.md`).
   (3) Board `audience`의 `Broadcast`: 글을 특정 대상 없이 모두에게 라우팅하는 값
   (`lib/board_types/board_types.mli`). 이 값은 제목·본문의 `@@all` 주소에서 나온다

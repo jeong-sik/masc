@@ -86,7 +86,7 @@ related: []
 - 서버 안의 frame 타입 `Ag_ui.event` 는 `event_type` 하나와 option 필드 열네 개를 가진 record 다(`lib/ag_ui/ag_ui.ml:58-77`). `TEXT_MESSAGE_CONTENT` 에 `delta` 가 없는 값도 타입으로는 만들 수 있다.
 - Dashboard: `dashboard/src/workspaces/keepers/keepers-api.ts`, `dashboard/src/api/schemas/keeper-chat-history.ts`(손으로 쓴 valibot).
 - TUI: `lib/masc_tui/protocol/wire_fleet.ml:2668`(요청), `:3172`(기록 쪽), `:3464`(CUSTOM), `:3838`(스트림 조각). 손으로 쓴 decoder 다.
-- `/api/v1/openapi.json`(`lib/transport.ml:353`)에는 대화·첨부 길이 없다. `proto/masc_workspace.proto` 는 agent gRPC 이고 대화가 아니다.
+- `/api/v1/openapi.json`(`lib/transport.ml:353`)에는 대화·첨부 길이 없다.
 
 ### 1.3 화면 성능
 

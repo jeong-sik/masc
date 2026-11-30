@@ -24,7 +24,7 @@
   - server executable 기반 SSE reconnect e2e
 - transport harness suite
   - `scripts/harness/transport/run_all.sh`
-  - self-bootstrapping local server + gRPC/WS/h2c smoke
+  - self-bootstrapping local server + WS/h2c smoke
 - contract harness
   - `scripts/harness/contract/streamable_http_contract.sh`
   - `scripts/harness/contract/golden_path_1_contract.sh`

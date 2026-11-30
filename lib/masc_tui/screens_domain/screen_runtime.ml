@@ -6175,15 +6175,11 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
               (Printf.sprintf "%d named: %s" (List.length ns) preview))
     | None -> None
   in
-  (* Zoomed, the arrows move the binding list, so it carries the focus. *)
-  let list_focused =
-    (not (Model.is_zoomed_active model)) && Model.pane_focused model 0
-  in
+  let list_focused = Model.pane_focused model 0 in
   let bindings_focused = Model.detail_pane_focused ~detail_index:1 model in
   let list_rect, bindings_rect =
     Model.connector_column_rects ~bp
-      ~show_bindings:
-        (Model.is_zoomed_active model || Int.equal model.nav.pane_index 1)
+      ~show_bindings:(Int.equal model.nav.pane_index 1)
       model left_rect
   in
   if not (Rect.is_empty bindings_rect) then

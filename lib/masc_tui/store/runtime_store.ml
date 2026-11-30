@@ -1143,13 +1143,6 @@ let apply_runtime_params ~observed_at rp t =
   }
   |> clamp_pp_selection
 
-let apply_connectors ~observed_at connectors t =
-  {
-    t with
-    connectors =
-      Observed.settle (Observed.answer ~observed_at connectors) t.connectors;
-  }
-
 let apply_browser_lane ~observed_at lane t =
   {
     t with
@@ -2255,6 +2248,31 @@ let selected_connector_binding t =
     let bindings = connector_bindings c in
     List.nth_opt bindings
       (clamp_index (List.length bindings) t.connector_binding_selected_index))
+
+(* A refresh can shrink the selected connector's binding list; the stored index
+   stays on a row the screen draws. *)
+let apply_connectors ~observed_at connectors t =
+  let t =
+    {
+      t with
+      connectors =
+        Observed.settle (Observed.answer ~observed_at connectors) t.connectors;
+    }
+  in
+  let length =
+    match selected_connector t with
+    | Some c -> List.length (connector_bindings c)
+    | None -> 0
+  in
+  let connector_binding_selected_index =
+    clamp_index length t.connector_binding_selected_index
+  in
+  {
+    t with
+    connector_binding_selected_index;
+    connector_binding_scroll_offset =
+      Int.min t.connector_binding_scroll_offset connector_binding_selected_index;
+  }
 
 let subscription_window_count t =
   List.fold_left

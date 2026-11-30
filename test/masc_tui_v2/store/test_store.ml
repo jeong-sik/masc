@@ -5781,6 +5781,23 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
         |> Runtime_store.apply_mcp_clients ~observed_at:t0 mcps2;
     }
   in
+  (* A refresh that shrinks the selected connector's bindings keeps the stored
+     index on a binding that exists. *)
+  let with_bindings count =
+    let bindings =
+      List.init count (fun i : Wire_runtime.connector_binding ->
+          { channel_id = string_of_int i; keeper_name = "sangsu" })
+    in
+    [ { (List.hd conns6) with configured_bindings = Wire_runtime.Bindings_read bindings } ]
+  in
+  let shrunk =
+    { (Runtime_store.apply_connectors ~observed_at:t0 (with_bindings 3) Runtime_store.empty) with
+      connector_binding_selected_index = 2
+    }
+    |> Runtime_store.apply_connectors ~observed_at:t0 (with_bindings 2)
+  in
+  Alcotest.(check int) "the binding selection follows a shorter list" 1
+    shrunk.connector_binding_selected_index;
   let m_tc_end, _ =
     Update.step ~now:t0 m_tc (Msg.Key_event (key Keymap.Input.End))
   in

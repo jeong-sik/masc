@@ -2457,9 +2457,7 @@ let active_focus_label m =
                       pane_prefix ~ko:"도구 상세" ~en:"Tool Detail"
                     else pane_prefix ~ko:"도구·사용량" ~en:"Tools"
                 | Nav.Runtime_connectors ->
-                    if zoomed then
-                      Say.make ~ko:"확대 · 바인딩" ~en:"ZOOM · Bindings"
-                    else if m.nav.pane_index = 2 then
+                    if m.nav.pane_index = 2 then
                       pane_prefix ~ko:"MCP·브라우저" ~en:"MCP & Browser"
                     else if m.nav.pane_index = 1 then
                       pane_prefix ~ko:"바인딩" ~en:"Bindings"

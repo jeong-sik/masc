@@ -25,6 +25,7 @@ import {
   formatObserved,
   isEpochCurrent,
   markViewSynced,
+  refreshMultiAccountCsrf,
   resourceCache,
   sendSetupLoginInput,
   sessionEpoch,
@@ -678,6 +679,15 @@ export function QuotasTab(props: WorkspaceViewProps) {
         : result.error.status === null
           ? { kind: 'unreachable' }
           : readKeyAddAnswer(result.error.status, result.error.body)
+      if (sent.kind === 'signed_out') {
+        if (mountedRef.current) {
+          setActionBusy(null)
+          setCredForm(null)
+          setActionBanner({ kind: 'err', text: '세션이 만료됐어요. 다시 로그인한 뒤 키를 등록하세요.' })
+        }
+        void refreshMultiAccountCsrf()
+        return
+      }
       const uncertain = sent.kind === 'unreachable' || sent.kind === 'unreadable' || sent.kind === 'server_failed'
       const refresh = sent.kind === 'stored' || uncertain
         || (sent.kind === 'refused' && keyAddRefusalNeedsRefresh(sent.code))
@@ -696,8 +706,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           text: '개인 API 키가 등록됐는지 확인하지 못했어요. 다시 등록하기 전에 계정 목록을 확인하세요.',
         })
       } else {
-        const reason = sent.kind === 'refused' ? sent.reason : null
-        const accountId = sent.kind === 'refused' ? sent.accountId : null
+        const { reason, accountId } = sent
         const detail = reason ?? (result.ok ? '응답을 확인하지 못했어요.' : result.error.message)
         setActionBanner({
           kind: 'err',

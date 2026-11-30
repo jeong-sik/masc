@@ -1212,7 +1212,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="runtime-addons-tab"]')?.classList.contains('ov--split')).toBe(true)
   })
 
-  it.each(['receipt received', 'receipt lost', 'rollback failed'] as const)('refreshes provider accounts after key registration (%s) and requires a real single-user revision', async outcome => {
+  it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('refreshes provider accounts after key registration (%s) and requires a real single-user revision', async outcome => {
     authSession.value = {
       kind: 'multi_account_signed_in',
       mode: 'multi_account',
@@ -1228,12 +1228,18 @@ describe('workspaces/runtime', () => {
     const postBodies: { url: string; body: Record<string, unknown> }[] = []
     const newAccount = { provider_account_id: 'pa-key-02', integration_id: 'openai_codex', kind: 'key' }
     let registered = false
+    let authReads = 0
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/auth/session') {
+        authReads += 1
+        return jsonResponse({}, 401)
+      }
       if (init?.method === 'POST') {
         postBodies.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> })
         if (url === '/api/v1/setup/accounts/key') {
+          if (outcome === 'session expired') return jsonResponse({}, 401)
           registered = true
           if (outcome === 'receipt lost') throw new TypeError('connection closed')
           if (outcome === 'rollback failed') {
@@ -1335,6 +1341,13 @@ describe('workspaces/runtime', () => {
       body: { integration_id: 'openai_codex', key: 'sk-test-1234' },
     })
 
+    if (outcome === 'session expired') {
+      await vi.waitFor(() => expect(authSession.peek().kind).toBe('account_changed'))
+      expect(authReads).toBe(1)
+      expect(form.isConnected).toBe(false)
+      expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
+      return
+    }
     await vi.waitFor(() => expect(container.textContent).toContain(newAccount.provider_account_id))
     expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
     if (outcome === 'receipt lost') {

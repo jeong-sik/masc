@@ -78,7 +78,6 @@ MASC가 명시적으로 **하지 않는 것**:
 | JSON | yojson | JSON 파싱/생성. `Yojson.Safe.t` 표준 사용. |
 | SQLite | sqlite3 | 로컬 경량 저장 (일부 모듈). |
 | Protocol | MCP JSON-RPC | `tools/call`, `tools/list` over SSE + POST (`/mcp`, `/mcp/operator`, `/mcp/managed`, `/mcp/play`). |
-| gRPC | grpc-direct (h2-eio) | Agent-to-Agent 통신. proto 정의: `proto/`. |
 | AI | `agent_core` (`packages/agent_core`) | Finite `Agent.run`, typed providers, tools, resource-bound wave scheduler, reasoning, multimodal values. |
 | Inference | Multi-Provider Runtime (`lib/runtime_model/`, `lib/runtime/`) | `runtime.toml`에 선언된 HTTP API 바인딩 및 공식 CLI 레인(Claude Code, Codex, Antigravity, ACP) 순서대로 failover; 할당량 소진 프로바이더는 후보 순서 뒤로 감우선순위화(#43375). |
 | Build | dune 3.13+ | `dune-project` 기반. opam package: `masc`. |
@@ -103,7 +102,6 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `lib/goal/`, `lib/candle*/` | Goal phase 상태 기계, 측정값, Candle 원장 및 정산 |
 | `lib/lane_addon/`, `lib/msx_lane/`, `lib/dos_lane/`, `lib/browser_lane/` | Lane Add-on 호스트, MSX/DOS 공유 머신 레인, Browser 레인 |
 | `lib/operator/` | Operator 제어 및 관측 표면 |
-| `lib/server/masc_grpc_server.ml`, `lib/server/masc_grpc_service.ml` | gRPC transport (`MascWorkspace` 서비스) |
 | `lib/voice/` | Voice/TTS 브리지 |
 | `lib/` (root 및 기타 하위 디렉터리) | Tool dispatch, types, Memory OS, Wiki, Schedule, Fusion 등 |
 
@@ -113,7 +111,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 
 | Executable | Public Name | Entry Point | 역할 |
 |------------|-------------|-------------|------|
-| `main_eio` | `masc` | `bin/main_eio.ml` | HTTP 서버 및 CLI(`web-search-setup`, `browser-lane-setup` 등). httpun-eio(HTTP/1.1), h2-eio(HTTP/2), tls-eio(8938 TLS 리스너). Dashboard 서빙, SSE, MCP JSON-RPC, gRPC, REST API. |
+| `main_eio` | `masc` | `bin/main_eio.ml` | HTTP 서버 및 CLI(`web-search-setup`, `browser-lane-setup` 등). httpun-eio(HTTP/1.1), h2-eio(HTTP/2), tls-eio(8938 TLS 리스너). Dashboard 서빙, SSE, MCP JSON-RPC, REST API. |
 | `main_stdio_eio` | `masc-stdio` | `bin/main_stdio_eio.ml` | Stdio 기반 MCP 서버. Claude Code 등 `--mcp` 모드 연동. |
 | `masc_cost` | `masc-cost` | `bin/masc_cost.ml` | Token 사용량 집계, 비용 계산 CLI. |
 | `masc_trace` | `masc-trace` | `bin/masc_trace.ml` | 실행 트레이스 조회 및 분석 CLI. |
@@ -199,4 +197,4 @@ MASC의 현재 canonical front door는 3가지다.
 | OQ-SYS-001 | Sub-library 경계를 어디까지 세분화할 것인가? | `lib/keeper/`, `lib/server/` | Open |
 | OQ-SYS-002 | HTTP/2 h2c를 기본 transport로 전환할 시점은? | `lib/server/server_bootstrap_http.ml` | Closed: 경로 표가 하나라 전환할 것이 없다. 브라우저와 cloudflared 는 TLS 리스너 8938 의 ALPN 으로 HTTP/2 를 고르고, h2c 는 prior-knowledge 클라이언트용으로 8935 에 남는다. |
 | OQ-SYS-003 | MASC와 `packages/agent_core` 사이의 장기 경계는 어떻게 유지할 것인가? | `packages/agent_core/`, `lib/keeper/` | Open |
-| OQ-SYS-004 | Multi-protocol transport(SSE/gRPC/WebSocket) 중 어디를 canonical으로 수렴할 것인가? | `lib/server/masc_grpc_server.ml`, `lib/config/masc_grpc_transport.ml` | Open |
+| OQ-SYS-004 | Multi-protocol transport(SSE/WebSocket) 중 어디를 canonical으로 수렴할 것인가? | `lib/sse.ml`, `lib/server/server_mcp_transport_ws.ml` | Open |

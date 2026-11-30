@@ -68,8 +68,7 @@ connection ends (RFC-0518 D4).
 
 The bound is a code constant, not a setting:
 `Server_mcp_transport_http_headers.sse_stalled_after_s`, the same 90 seconds
-an SSE frame gets on HTTP/1.1. gRPC listener responses are written by
-`Grpc_eio` and are outside it.
+an SSE frame gets on HTTP/1.1.
 
 An error answer h2 opened for a failed request ends differently when it
 stalls: the client gets the bytes its window allowed and an empty

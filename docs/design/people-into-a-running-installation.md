@@ -708,7 +708,7 @@ RFC §4 가 S1 앞에 남긴 읽지 않은 것을 읽었다. "조사만 함"은 
 ### 20.1 stdio 서버와 단일 사용자 서버가 엔진을 띄우는 방식
 
 - stdio 서버는 listener 없이 엔진만 조립한다(`bin/main_stdio_eio.ml:125-204`). 순서는 준비 상태 초기화, owner state 초기화, 활성화(`:161`), 준비 표시(`:182`), 준비 뒤 lane(`:189-194`), serve(`:204`)다. serve 앞까지는 그 자리에서 끝까지 돈다. 하나가 실패하면 `[FATAL]` 을 남기고 프로세스를 끝낸다(`:146-179, 183-188`).
-- stdio 서버는 server state 를 전역에 올리지 않고, gateway, gRPC, WebSocket, Dashboard loop 를 띄우는 `Server_auxiliary_startup.run_all` 도 부르지 않는다. 준비 뒤 lane 을 띄우는 함수의 주석은 HTTP 와 stdio 가 같은 순서를 쓴다고 적는다(`lib/server/server_runtime_bootstrap.ml:1520-1522`).
+- stdio 서버는 server state 를 전역에 올리지 않고, gateway, WebSocket, Dashboard loop 를 띄우는 `Server_auxiliary_startup.run_all` 도 부르지 않는다. 준비 뒤 lane 을 띄우는 함수의 주석은 HTTP 와 stdio 가 같은 순서를 쓴다고 적는다(`lib/server/server_runtime_bootstrap.ml:1520-1522`).
 - owner state 초기화(`:712`)가 부르는 `create_server_state`(`:392, 957`)가 `Eio_context` 의 switch, net, clock 을 놓는다(`:408-411`). environment 는 받았을 때만 놓는다(`:422`). stdio 서버는 초기화에 environment 를 넘기고(`bin/main_stdio_eio.ml:132`) 초기화는 그것을 그대로 넘긴다(`:966`).
 - 계정 서버는 포트를 알린 뒤에 접근 값을 올린다(`lib/server/server_accounts.ml:311-333`). 주석은 알림이 boot 를 멈출 수 있는 검사 뒤에 온다고 적고, 알림 뒤에 거절할 수 있는 단계로 접근 값 올리기 하나를 든다(`:307-310`). 접근 값 올리기 뒤에는 거절하는 단계가 없다고 주석이 적는다(`:334-335`). 조사만 함: socket 은 그 앞에서 이미 잡혀 있다(`:246-253`).
 - 계정 서버는 `Eio_context` 의 environment 와 switch 를 직접 놓는다(`:340-341`). 주석은 단일 사용자 boot 가 owner state 에서 놓는 것을 이 서버가 만들지 않아서라고 적는다(`:336-339`). 엔진을 띄우면 둘이 같은 것을 놓는다. 조사만 함: 같은 switch 로 두 번 놓으면 stream 과 daemon 이 둘 남고 일은 한 번만 돈다(`lib/eio_context/eio_context.ml:99-138`).
@@ -767,7 +767,7 @@ config root 와 `runtime.toml` 두 줄은 직접 읽었다. 나머지는 조사�
 - stdio 서버와 단일 사용자 HTTP 서버는 같은 넷을 부른다. `initialize_owner_state_blocking`, `activate_owner_state`, `mark_owner_state_ready`, `start_post_ready_owner_lanes` 다(`bin/main_stdio_eio.ml:125-204`, `lib/server/server_runtime_bootstrap.ml:1836, 1840, 1860, 2055-2058`).
 - 활성화는 prompt 상태, Gate 저장소, MCP session, lazy task 를 차례로 놓고 Keeper persistence 를 claim 해 시작한다(`:1660-1702`). 조사만 함: Keeper loop 는 그 마지막 단계에서 뜬다.
 - 준비 뒤 lane 은 model setup resume, Candle, Librarian wake, completion authority, goal verifier, memory curator, 정리 넷, 보고 셋, background maintenance 다(`:1540-1581`).
-- HTTP 서버에만 있는 것은 server state 공개(`:1854`), gateway·gRPC·WebSocket·Dashboard 를 띄우는 단계(`:2001`), 시작 감시(`:2198`)다.
+- HTTP 서버에만 있는 것은 server state 공개(`:1854`), gateway·WebSocket·Dashboard 를 띄우는 단계(`:2001`), 시작 감시(`:2198`)다.
 
 ### 21.2 host 의 자격으로는 모델을 부르지 못한다
 

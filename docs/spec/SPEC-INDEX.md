@@ -15,7 +15,7 @@ MASC (Multi-Agent Shared Context)는 OCaml 5.x / Eio 기반 MCP 서버로, 여�
 graph TB
     L6["Layer 6: Integration<br/>agent core bridge, research loop"]
     L5["Layer 5: Surface<br/>dashboard, operator, TUI, web"]
-    L4["Layer 4: Protocol<br/>MCP server, HTTP transport, gRPC, SSE"]
+    L4["Layer 4: Protocol<br/>MCP server, HTTP transport, SSE"]
     L3["Layer 3: Engine<br/>keeper, scheduling, execution"]
     L2["Layer 2: Domain<br/>workspace, goal, task, board"]
     L1["Layer 1: Storage<br/>backend, dated_jsonl, memory"]

@@ -192,7 +192,7 @@ type bearer = private
 | `Admitted Bearer`, internal Keeper token | `Unread`. D3 처럼 지금과 같이 읽는다 |
 | `Admitted Anonymous` | `Unread`, token 없음 |
 | `Admitted Auth_off` | `Unread`. 입구가 읽지 않았다 |
-| `Unadmitted`(WebSocket, gRPC, dispatch 를 직접 부르는 시험) | `Unread` |
+| `Unadmitted`(WebSocket, dispatch 를 직접 부르는 시험) | `Unread` |
 
 - `private` 라서 `Admitted` 는 입구의 주체로만 만든다. 입구 없이 부르는 쪽은 `unread` 로 만든다.
 - 호출자 신원 단계는 credential 주인을 `Admitted` 에서 읽는다. `Unread` 면 token 을 한 번 조회한다. 지금은 주인 확인(264행)과 임시 이름 대체(157행)가 같은 token 을 두 번 조회한다. 한 번 읽은 답을 셋이 같이 쓰니, 두 답이 어긋날 수 없다.
@@ -223,7 +223,6 @@ type bearer = private
 | 파일 | 이유 |
 |---|---|
 | `lib/server/server_auth.ml` | HTTP 입구. `/mcp`, seat, observer, operator, dashboard, credential 관리 경로 |
-| `lib/server/masc_grpc_server.ml` | gRPC 입구. bearer 가 없는 호출을 workspace 설정대로 받는다(`~token:None`) |
 | `lib/server/server_mcp_transport_ws.ml` | dashboard WebSocket 입구(`dashboard/hello`) |
 | `lib/sse.ml` | SSE 등록 입구 |
 | `lib/server/server_routes_http_dashboard_dev_token.ml` | dashboard 개발용 token 저장소가 자기가 가진 token 을 가른다 |

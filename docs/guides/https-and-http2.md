@@ -117,7 +117,7 @@ or `0` on the second.
 
 ## What stays as it was
 
-gRPC (8936) and the standalone WebSocket listener (8937) are cleartext. On
+The standalone WebSocket listener (8937) is cleartext. On
 the TLS port a WebSocket upgrade works over an HTTP/1.1 connection. An ordinary
 HTTP/2 `GET /ws` returns discovery JSON, so an HTTPS dashboard can discover its
 `wss://` endpoint before opening the HTTP/1.1 WebSocket connection. An actual

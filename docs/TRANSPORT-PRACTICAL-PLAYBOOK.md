@@ -7,7 +7,6 @@
 | 시나리오 | 권장 transport | 이유 | 대시보드에서 볼 것 |
 | --- | --- | --- | --- |
 | 현황판, wallboard, read-mostly viewer | `observer SSE` (`GET /mcp?sse_kind=observer`) | 브라우저 친화적이고 단방향 freshness에 충분함 | `SSE observer`, `queue max`, `broadcast avg` |
-| agent heartbeat, subscribe, fast fanout | `gRPC` (`:8936`) | 양방향 스트림, backlog replay, typed contract | `gRPC subscribers`, `active streams` |
 | operator·script duplex bridge | `WebSocket` (`/ws` upgrade, 업그레이드 요청에 bearer) **Experimental** | request/response를 한 socket에서 처리하기 좋음. 브라우저 WebSocket 은 header 를 못 실어서 token 이 필요한 workspace 에서는 열지 못함 | `WebSocket sessions` |
 | stateless scripting, queue trigger, worker bootstrap | `Streamable HTTP` (`POST /mcp`) | curl/harness에서 가장 단순하고 canonical | `primary path`, `recent messages`, `active ops` |
 | 브라우저 다중 탭 / 다중 stream | `HTTPS :8938` (TLS, ALPN h2) | 브라우저는 TLS 에서만 HTTP/2 를 말한다. 한 연결에 SSE 스트림 여럿, origin 당 6연결 상한 밖 | `https_listener.status`, `https_listener.alpn_h2_total` |
@@ -36,7 +35,6 @@ Streamable HTTP를 쓴다. 단방향 observer SSE와 finite POST SSE 응답은 �
 이 surface는 다음을 한 번에 보여준다.
 
 - live SSE observer/agent stream 수
-- gRPC subscriber/heartbeat 상태
 - WebSocket 활성도
 - queue/backpressure hot session
 - 현재 workspace / active operation
@@ -61,10 +59,10 @@ It bootstraps an isolated server when needed and compares:
 - `/health`
 - dashboard read model: `/api/v1/dashboard/transport-health`
 - MCP read model: `masc_transport_status`
-- live reachability probes for Streamable HTTP, observer SSE, gRPC TCP, WebSocket handshake, and h2c when advertised
+- live reachability probes for Streamable HTTP, observer SSE, WebSocket handshake, and h2c when advertised
 
 Mismatch output names the transport and the disagreeing surfaces, for example:
-`grpc truth mismatch: dashboard=true tool=true actual=false tcp=127.0.0.1:8936`.
+`websocket truth mismatch: dashboard=true tool=true actual=false url=ws://127.0.0.1:8935/ws`.
 Use that output as the regression proof before and after transport truth fixes.
 
 ## Recipes
@@ -134,16 +132,7 @@ curl -k --http2 -sS https://127.0.0.1:8938/mcp \
 
 같은 경로 표라 응답은 8935 와 같다. 자체 서명 인증서면 `-k`. 포트·인증서·cloudflared 설정은 `docs/guides/https-and-http2.md`.
 
-### 4. gRPC health and subscribe
-
-```bash
-grpcurl -plaintext 127.0.0.1:8936 list
-grpcurl -plaintext 127.0.0.1:8936 grpc.health.v1.Health/Check
-```
-
-`Subscribe` / `Heartbeat`는 `proto/masc_workspace.proto` 기준으로 client를 붙인다. dashboard `transport-health`에서 `subscribers`, `active_streams`가 즉시 증가해야 한다.
-
-### 5. WebSocket discovery
+### 4. WebSocket discovery
 
 ```bash
 curl -sS http://127.0.0.1:8935/ws
@@ -154,6 +143,5 @@ curl -sS http://127.0.0.1:8935/ws
 ## Operating Notes
 
 - queue pressure가 `watch` 이상이면 먼저 SSE `hot_sessions`를 본다.
-- `gRPC subscribers`가 높고 `broadcast avg`도 같이 오르면 fanout source는 SSE bridge일 가능성이 크다.
-- canonical public control path는 여전히 `POST /mcp`다. WS/gRPC는 특정 latency/duplex 문제가 있을 때 올린다.
+- canonical public control path는 여전히 `POST /mcp`다. WS는 특정 latency/duplex 문제가 있을 때 올린다.
 - 브라우저 탭이 HTTP/2 로 붙었는지는 DevTools 의 Protocol 열이나 `https_listener.alpn_h2_total` 로 본다. `https_listener.status` 가 `bind_failed` 면 cleartext 8935 만 산다.

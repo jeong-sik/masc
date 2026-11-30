@@ -21,7 +21,7 @@ related: []
 - 먼저 있는 결정:
   - 대화 스트림은 AG-UI 모양의 SSE 다. frame 은 `type` 필드를 가진 평평한 JSON 객체다(`lib/ag_ui/ag_ui.ml:141`).
   - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 이미 보낸 seq 를 다시 내지 않는다(`lib/server/server_routes_http_keeper_stream.ml:3527`). TUI 가 이 길을 쓴다(`lib/masc_tui/app/cmd_executor.ml:4239-4356`).
-  - `MASC_HTTP_BASE_URL` 이 loopback 이 아니면 strict auth 가 켜진다(`docs/spec/09-server-transport.md:410-412`).
+  - `MASC_HTTP_BASE_URL` 이 loopback 이 아니면 strict auth 가 켜진다(`docs/spec/09-server-transport.md:391-392`).
   - ATD 선례: `lib/sse_event/sse_event.atd` 는 dune 의 atdgen 으로 OCaml 을 만든다. TypeScript 는 `dashboard/scripts/gen-sse-types.sh` 가 만들고, `--check` 가 어긋남을 본다.
   - 성능 목표 `docs/PERFORMANCE-SLO.md`: SSE 연결 1초 미만, 이벤트 전달 P95 500ms 미만.
 - 코드 좌표는 `origin/main` `43b3fb7eb7fa` 에서 읽었다. ATD 는 이 Mac 의 opam switch `5.5.2` 에 있는 4.2.0 이다.
@@ -86,7 +86,7 @@ related: []
 - 서버 안의 frame 타입 `Ag_ui.event` 는 `event_type` 하나와 option 필드 열네 개를 가진 record 다(`lib/ag_ui/ag_ui.ml:58-77`). `TEXT_MESSAGE_CONTENT` 에 `delta` 가 없는 값도 타입으로는 만들 수 있다.
 - Dashboard: `dashboard/src/workspaces/keepers/keepers-api.ts`, `dashboard/src/api/schemas/keeper-chat-history.ts`(손으로 쓴 valibot).
 - TUI: `lib/masc_tui/protocol/wire_fleet.ml:2668`(요청), `:3172`(기록 쪽), `:3464`(CUSTOM), `:3838`(스트림 조각). 손으로 쓴 decoder 다.
-- `/api/v1/openapi.json`(`lib/transport.ml:353`)에는 대화·첨부 길이 없다. `proto/masc_workspace.proto` 는 agent gRPC 이고 대화가 아니다.
+- `/api/v1/openapi.json`(`lib/transport.ml:353`)에는 대화·첨부 길이 없다.
 
 ### 1.3 화면 성능
 

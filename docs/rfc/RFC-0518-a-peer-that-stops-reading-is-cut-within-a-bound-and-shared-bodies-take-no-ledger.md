@@ -43,7 +43,7 @@ related: ["0512", "0493", "0350"]
   - 아니면 `H2.Reqd.report_exn` 을 부른다. 응답이 시작된 스트림이면 h2 는 본문을 닫고 RST_STREAM(INTERNAL_ERROR)을 보낸다(355줄). RST_STREAM 은 흐름 제어를 받지 않아 창 0 에서도 나간다(RFC 9113 §6.9). 응답 전이면 h2 는 error handler 로 500 을 연다(345줄).
   - 이 호출이 `Eio.Cancel.Cancelled` 가 아닌 예외를 내면 잡아서 warn 으로 남긴다. error handler 는 masc 코드라 예외를 낼 수 있다. 그 예외가 연결의 모든 스트림이 도는 switch 를 실패시키면 안 된다.
   - `reset ~stream_sw reqd cause` 는 보고한 뒤 스트림 switch 를 `Stream_reset cause` 로 실패시킨다(`end_scope`). 보고가 취소돼도 실패시킨다. `Eio.Switch.get_error` 가 이미 있으면 건너뛴다. 이미 실패했거나 끝난 switch 다. 그래서 reset 끼리는 `Eio.Exn.Multiple` 을 만들지 않는다. fork 한 fiber 의 예외와 release hook 의 예외는 지금처럼 합쳐진다(eio exn.ml 96~103줄).
-  - 스트림 일이 낸 예외(`Raised`)는 `report_failure` 로 보고하고 error 로 한 번 남긴다. h2 는 응답도 오류도 없는 스트림의 보고만 error handler 에 넘긴다(reqd.ml 345줄). masc 가 다는 error handler 둘(gateway, grpc-direct)은 받은 예외를 스스로 남기므로, 그때는 여기서 남기지 않는다. 응답이 시작된 뒤에는 h2 가 error handler 없이 스트림을 끊는다. 그 예외는 여기서 남기지 않으면 아무도 남기지 않는다.
+  - 스트림 일이 낸 예외(`Raised`)는 `report_failure` 로 보고하고 error 로 한 번 남긴다. h2 는 응답도 오류도 없는 스트림의 보고만 error handler 에 넘긴다(reqd.ml 345줄). masc 가 다는 error handler(gateway)는 받은 예외를 스스로 남기므로, 그때는 여기서 남기지 않는다. 응답이 시작된 뒤에는 h2 가 error handler 없이 스트림을 끊는다. 그 예외는 여기서 남기지 않으면 아무도 남기지 않는다.
   - 스트림 switch 가 없는 두 곳은 switch 를 끝내지 않고 보고한다. frame tap 이 스트림 번호를 주지 못한 요청은 `report` 로 보고만 한다(`serve_h2_connection`). switch 가 끝난 뒤 그 위 fiber 가 낸 예외는 레지스트리 `dispatch` 가 `report_failure` 로 보고하고 error 로 남긴다.
   - peer 가 보낸 RST_STREAM 과 h2 가 쓴 RST_STREAM 에는 보고하지 않고 switch 만 끝낸다. RST_STREAM 에 RST_STREAM 으로 답하지 않는다(RFC 9113 §5.4.2).
 - **응답 전에 보고하면 오류 응답이 스트림을 가진다.** h2 는 error handler 로 응답을 연다. 그 응답의 END_STREAM 이 레지스트리로 범위를 끝낸다. h2 는 오류 응답 뒤에 RST_STREAM 을 하나 더 쓰고, 그것도 범위를 끝낸다. 코드는 저장한 오류 코드(INTERNAL_ERROR)이고, 요청이 열려 있든 반쯤 닫혔든 같다(reqd.ml 456~457줄). 그래서 `Raised`·`Out_of_capacity` 는 이때 switch 를 실패시키지 않는다. 먼저 끝내면 D2 의 `Stream_end` 가 그 응답의 flush 에 `` `Closed `` 로 답한다. 창이 본문보다 작으면 h2#278 처럼 본문이 잘린다. `Stalled` 는 이때도 끝낸다. 멈춘 것이 바로 그 응답이다.
@@ -57,7 +57,7 @@ related: ["0512", "0493", "0350"]
   - `Http_reqd` 는 `respond_with_streaming` 이 연 writer 를 기억한다. 두 라이브러리 모두 그 writer 를 돌려주지 않는다.
 - **내보낸 RST_STREAM 도 스트림을 끝낸다.** frame tap 은 나가는 RST_STREAM 과 END_STREAM 을 이미 가른다(`server_h2_frame_tap.ml` 197·198줄). 나가는 RST_STREAM 이면 레지스트리가 그 항목을 지우고 스트림 switch 를 `Stream_reset Reset_by_us` 로 실패시킨다(같은 조건).
   - 아직 범위를 열지 않은(`Admitted`) 항목도 지운다. 그 fiber 는 일을 건너뛴다. 지우지 않으면 handler 가 닫힌 스트림에서 `H2.Reqd.request` 의 `assert false`(reqd.ml 107줄)를 만난다.
-  - h2 가 스스로 보낸 stream error, masc 의 reset, 완결한 응답 뒤의 RST_STREAM(NO_ERROR, reqd.ml 443~452줄)이 같은 길로 끝난다. frame tap 은 오류 코드를 읽지 않는다. 마지막 경우는 응답이 이미 끝났으므로 남은 fiber 를 취소한다. gRPC 리스너도 같은 연결 함수를 쓴다(`server_grpc_listener.ml` 49줄).
+  - h2 가 스스로 보낸 stream error, masc 의 reset, 완결한 응답 뒤의 RST_STREAM(NO_ERROR, reqd.ml 443~452줄)이 같은 길로 끝난다. frame tap 은 오류 코드를 읽지 않는다. 마지막 경우는 응답이 이미 끝났으므로 남은 fiber 를 취소한다.
   - 지금은 daemon 이 아닌 fiber 가 flush 를 기다리면, 정체 감시(90초)가 끝낼 때까지 switch 가 풀리지 않는다(추정).
 - **reset 이유는 타입 하나다.** `Peer_reset_stream` 을 지우고 `Http_h2_stream.Stream_reset of reset_cause` 로 합친다. `Http_h2_stream.dispatch` 가 예외를 reset 하므로 타입은 그 모듈에 둔다. `Http_reqd` 는 그 위에 있다.
 
@@ -102,7 +102,6 @@ related: ["0512", "0493", "0350"]
   - 레지스트리 없이 gateway 나 `of_h2` 를 부르는 시험은 `Stream_end.create` 로 요청마다 하나 만든다(예: `test_dashboard_http_core.ml` 의 `stream_end_of`). 이 시험들은 연결 없이 h2 를 메모리 안에서 돌려서 frame tap 과 레지스트리가 없다.
   - 정체를 보지 않는 시험은 아무도 움직이지 않는 mock 시계나, 시험이 90초 안에 끝나는 실제 시계를 쓴다.
 - **원장 예약은 범위가 끝나면 풀린다.** `with_request` 의 release hook 이 남은 예약을 모두 푼다(`http_h2_response_ledger.ml` 52~60줄). 그래서 D1 이 범위를 끝내면 예약도 풀린다. 원장의 `write_reserved` 가 거는 flush 는 `Stream_end` 를 거치지 않는다(69줄). 이 함수는 gateway 의 오류 진단 한 줄만 쓴다(D3).
-- **gRPC 응답의 flush 도 `Stream_end` 를 거치지 않는다.** gRPC 리스너의 응답은 `Grpc_eio` 가 h2 에 바로 쓴다. 그 flush 는 D2 상한을 받지 않는다. 스트림 switch 는 레지스트리가 주므로, D1 으로 스트림이 끝나면 그 fiber 도 끝난다.
 - **h2 가 연결 reader fiber 에서 여는 오류 응답은 masc 범위 밖이다.** 프레임 해석 중 오류에 h2 는 reader fiber 에서 error handler 를 부른다(server_connection.ml 157~160줄). 그 `close_after_flush` 에는 `Stream_end` 가 묶이지 않는다. 본문은 고정 진단 문구 하나다(`server_h2_gateway.ml` 17~24줄). 창을 열지 않는 상대가 쥐는 이 응답은 연결 단위 상한(§7.4)에 맡긴다.
 - **SSE `send` 의 자체 타이머는 HTTP/1.1 에서만 돈다.** HTTP/2 에서 같은 상한의 타이머 둘이 겨루지 않는다. 로그 스트림의 자체 send 와 정체 판정은 지우고 `Server_sse_response` 를 쓴다.
 - **상한은 lib/ 의 상수 하나다.** 값은 지금과 같은 90초다. `sse_stalled_after_s`(`server_mcp_transport_http_headers.ml` 294줄)다. HTTP/2 리스너의 레지스트리가 이 값을 기본으로 쓰고, `observer_idle_timeout_ms`(299줄)와 SSE 응답도 이 값을 쓴다. 로그 스트림은 `Server_sse_response` 를 거쳐 같은 값을 쓴다. 이름은 SSE 에서 왔다. 이 값을 바꾸면 HTTP/2 응답 전체의 최소 배출 속도(§5)도 같이 바뀐다. `server_mcp_transport_http_agui.ml` 16줄의 따로 적은 `30.0` 은 `sse_ping_interval_s` 로 바꾼다. 핑 간격(30초)은 상한보다 짧다.
@@ -153,7 +152,6 @@ related: ["0512", "0493", "0350"]
 - **서버가 보내기 쪽을 닫은 뒤에도 같은 상한을 둔다.** 그 안에 상대가 닫지 않으면 연결을 끊는다. gluten 의 마지막 EOF 읽기에는 기한이 없다(gluten_eio.ml 122~145줄).
   - TLS 연결에서는 감싸개가 이 shutdown 을 보지 못한다. tls-eio 의 `shutdown` 은 close_notify 만 쓰고 아래 flow 를 닫지 않는다(tls_eio.ml 177~185줄). `Tls_stream_socket.shutdown` 도 tls 로만 넘긴다(tls_stream_socket.ml 11줄).
   - 그래서 TLS 의 이 상한은 `Tls_stream_socket.shutdown` 이 감싸개에 알려서 건다. 리스너가 `Tls_stream_socket.wrap ~on_send_shutdown` 에 `Server_connection_socket.send_side_closed` 를 넘긴다.
-- **gRPC 리스너의 accept 루프도 같은 감싸개를 쓴다**(`server_grpc_listener.ml` `serve_socket`, #50487). accept 한 소켓을 감싸고, 감싼 소켓만 `serve_h2_connection` 에 넘긴다. 상수와 함수는 HTTP 리스너와 같다. 응답 본문의 D2·D3 은 여전히 밖이다(§7.9).
 
 ### D5. 바뀌지 않는 본문은 참조로 보내고 원장을 쓰지 않는다
 
@@ -181,7 +179,7 @@ related: ["0512", "0493", "0350"]
 
 - 상한을 거는 곳: TLS handshake, 평문 프로토콜 판별, HTTP/1.1 전용·h2c 리스너의 첫 바이트. 모두 `Server_connection_socket.prepare` 를 거친다(`server_bootstrap_http.ml` 의 `serve_tls`·`serve_auto`·`serve`·`serve_h2`).
 - TLS 는 handshake 뒤 첫 요청에도 같은 30초를 다시 건다. auto 리스너처럼 `Http_protocol_detect.detect` 로 기다린다. handshake 가 끝난 때부터 센다. 판별한 프로토콜이 ALPN 이 정한 것과 다르면 어느 쪽으로도 받지 않고 끊는다. handshake 실패 카운터는 올리지 않는다(#50483).
-- HTTP/1.1 전용·h2c 리스너는 첫 바이트를 읽지 않고, 읽을 수 있을 때까지만 기다린다(`await_first_bytes`). 바이트는 httpun 과 h2 가 읽는다. gRPC 리스너도 h2c 리스너와 같은 방법으로 첫 바이트를 기다린다(`server_grpc_listener.ml` `serve_socket`).
+- HTTP/1.1 전용·h2c 리스너는 첫 바이트를 읽지 않고, 읽을 수 있을 때까지만 기다린다(`await_first_bytes`). 바이트는 httpun 과 h2 가 읽는다.
 - 기한을 넘기면 연결을 끊고(D4 와 같은 방법) debug 한 줄을 남긴다. TLS 는 리스너의 handshake 실패 카운터도 올린다.
 - 근거: piaf `accept_timeout` 30 s, nginx `client_header_timeout` 60 s. Go 는 `ReadTimeout`·`ReadHeaderTimeout`·`WriteTimeout` 중 양수 최솟값을 handshake 에 건다(조사 §2.3, §3.1).
 
@@ -282,7 +280,6 @@ upstream tls-eio main 도 같은 4 KiB 경로다(조사 §1.8). 고칠 곳은 `w
 - 서버가 보내기 쪽을 닫은 뒤 90초 안에 닫지 않는 연결은 끊긴다. info 한 줄이 남는다. TLS 연결에서는 서버가 close_notify 를 보낸 때부터 센다(D4).
 - HTTP/1.1 SSE 프레임이 나가길 기다리는 동안 클라이언트가 떠나면, 그 `send` 는 바로 `Closed` 로 끝난다. 전에는 90초 뒤 `Stalled` 로 끝났고 warn 한 줄이 남았다. 쓰기가 EPIPE·ECONNRESET 으로 실패하면 이제 gluten 이 기다리던 flush 에 답하기 때문이다(D4).
 - TLS 연결은 handshake 가 30초 안에 끝나지 않으면 끊긴다. 평문 연결은 30초 안에 첫 바이트를 보내지 않으면 끊긴다. auto 리스너는 30초 안에 HTTP/1.1 요청 줄인지 HTTP/2 preface 인지 가릴 만큼 받지 못해도 끊는다. 셋 다 debug 한 줄이 남는다. TLS 연결은 handshake 가 끝난 뒤 30초 안에 첫 요청을 보내지 않거나, ALPN 이 정한 것과 다른 프로토콜로 시작해도 끊긴다. 이것도 debug 한 줄이다(#50483).
-- gRPC 리스너의 연결에도 같은 상한이 걸린다. 30초 안에 첫 바이트를 보내지 않는 연결은 debug 한 줄을 남기고 끊긴다. 쓰기 조각을 90초 동안 받지 않는 연결은 `[grpc]` 로 시작하는 warn 한 줄을 남기고 끊긴다(D4, D6).
 - 대시보드 asset 응답은 원장을 쓰지 않는다. 압축은 asset 판마다 한 번 한다.
 - TLS 처리량과 서버 CPU 가 바뀐다. 설치 뒤 같은 탐침으로 잰 값을 기록한다.
 - 설정 칸은 더하지 않는다. 상한은 코드 상수다.
@@ -294,22 +291,21 @@ upstream tls-eio main 도 같은 4 KiB 경로다(조사 §1.8). 고칠 곳은 `w
 - **바쁜 스케줄러에서의 처리량.** 연결 writer 는 소켓 쓰기마다 스케줄러 한 턴을 쓴다. eio_posix 가 쓰기 syscall 앞에서 한 번 양보하기 때문이다(low_level.ml 46~48줄). 큐는 한 턴에 한 본문의 조각 둘(32 KiB)까지만 넘긴다. 그래서 그 domain 이 바쁘면 큰 본문의 처리량이 32 KiB ÷ 턴 시간에 묶인다. 다른 fiber 가 턴마다 CPU 1 ms 를 쓰게 하고 8 MiB 를 보내면 0.28~0.32초(약 27 MiB/s)였다. 통째로 넣으면 0.03초다. 한가할 때는 32 MiB 가 조각 둘로 0.04~0.06초, 통째로 0.02~0.08초다(D3 의 측정 조건, 스트림 창 6 MiB·연결 창 15 MiB). 실제 서버의 턴 시간은 재지 않았다. 설치 뒤에 잰다. 모자라면 h2 가 쥐는 조각 수(`slices_in_h2`)를 늘린다. 늘리면 쓰기 한 번이 커져서 위의 최소 속도와 다른 스트림이 기다리는 양도 같이 늘어난다.
 - **큰 프레임을 받겠다는 상대.** 상대가 SETTINGS_MAX_FRAME_SIZE 를 16,384 보다 크게 알리면 h2 는 그 크기까지 프레임을 채운다(server_connection.ml 940~949줄). 큐는 h2 에 32 KiB 까지만 두므로 프레임은 그보다 길어지지 않는다. 통째로 넣는 main 은 상대가 허락한 크기까지 채운다. 그런 클라이언트가 얼마나 있는지는 확인하지 않았다.
 - **조각마다 버퍼 하나.** h2 의 본문 버퍼는 다 비어야 다시 쓰인다(faraday.ml 231~237줄, 375~382줄). 조각 둘을 두면 앞 조각이 남은 채 다음 조각을 쓰므로, 조각마다 16 KiB Bigstring 을 새로 만든다. 본문 전체로 보면 통째로 복사할 때 만드는 양과 같다. 처리량 측정에서 조각 하나보다 느리지 않았다. GC 에 주는 영향은 따로 재지 않았다.
-- **`Http_reqd` 밖에서 쓴 본문.** h2 는 한 번에 넘기는 양에 스트림별 상한이 없다(scheduler.ml 351~378줄). gRPC 리스너의 응답과 gateway 의 오류 진단은 h2 에 한 번에 들어간다. 진단은 한 줄이다. gRPC 연결에서는 큰 메시지 하나가 다 나갈 때까지 같은 연결의 다른 스트림이 기다린다. 그 연결의 flush 에는 D2 상한이 없어서 끊기지는 않는다. 스트림별 몫은 h2 포크에서 고친다(§7).
+- **`Http_reqd` 밖에서 쓴 본문.** h2 는 한 번에 넘기는 양에 스트림별 상한이 없다(scheduler.ml 351~378줄). gateway 의 오류 진단은 h2 에 한 번에 들어간다. 진단은 한 줄이다. 스트림별 몫은 h2 포크에서 고친다(§7).
 - **시계.** 기다림 자체는 벽시계를 따라가지 않는다. Eio 의 두 백엔드는 float 시계의 sleep 을 단조 시계의 상대 sleep 으로 바꾼다(eio_posix time.ml 21~25줄, eio_linux v1.3 도 같다). D6 의 30초와 보내기 쪽을 닫은 뒤의 90초는 sleep 하나라서 시계가 바뀌어도 그대로다. 벽시계를 타는 것은 `Eio.Time.now` 두 값을 비교하는 자리다.
   - D2 는 조용해진 시각과 지금을 비교한다(`http_h2_stream.ml` 181~183줄). 시계가 앞으로 뛰면 그만큼 일찍 끊고, 뒤로 가면 그만큼 늦게 끊는다.
   - D4 는 조각이 나가기 시작한 시각을 적어 둔다. 시계가 뒤로 가면 기다린 시간을 0 으로 보므로 최대 한 상한(90초)만큼 늦게 끊는다. 앞으로 뛰면 그만큼 일찍 끊는다.
-  - 둘을 단조 시계(`Eio.Time.Mono`)로 옮기려면 리스너를 여는 곳부터 시계를 하나 더 넘겨야 한다. 따로 한다(§7.10, #51174).
+  - 둘을 단조 시계(`Eio.Time.Mono`)로 옮기려면 리스너를 여는 곳부터 시계를 하나 더 넘겨야 한다. 따로 한다(§7.9, #51174).
 - **원장이 거절한 응답.** handler 가 답을 다 만든 뒤에 거절된다. 통째 본문은 빈 503 이 나가고 스트리밍 쓰기는 스트림이 끊긴다. 요청이 한 일은 되돌리지 않는다. warn 한 줄이 남는다(D3).
 - **연결 단위 최소 속도.** D4 는 256 KiB 이상이 밀려 있으면 90초에 256 KiB 를 요구한다. 약 2.9 KB/s 다.
 - **TLS 연결의 쓰기 조각.** tls-eio 의 암호문은 D8 전까지 4 KiB 씩 감싸개에 온다(`Eio.Flow.Pi.simple_copy` 의 버퍼). 조각마다 90초이므로 TLS 연결이 끊기지 않는 최소 속도는 약 46 B/s 다(4,096 B ÷ 90초). D8 이 조각을 키우면 평문과 같아진다.
 - **EPIPE·ECONNRESET 이 아닌 쓰기 오류.** gluten 이 `report_exn` 으로 넘긴다. 기다리던 flush 는 답을 받지 못한다. 그때 HTTP/1.1 SSE 프레임은 90초 뒤 `Stalled` 로 끝난다.
-- **연결 fiber 의 예외.** accept 루프는 `serve_connection` 본문의 예외만 잡는다. 연결 switch 의 다른 fiber 가 낸 예외는 그 switch 를 실패시키고, accept 루프의 fiber 를 거쳐 리스너 switch 까지 간다. D4 의 감시 fiber 는 잰 커널 답(ENOTCONN, EINVAL)을 넘기므로 그 길로 가지 않는다. accept 루프가 연결 하나로 가두는 일은 따로 한다(§7.11, #51173).
+- **연결 fiber 의 예외.** accept 루프는 `serve_connection` 본문의 예외만 잡는다. 연결 switch 의 다른 fiber 가 낸 예외는 그 switch 를 실패시키고, accept 루프의 fiber 를 거쳐 리스너 switch 까지 간다. D4 의 감시 fiber 는 잰 커널 답(ENOTCONN, EINVAL)을 넘기므로 그 길로 가지 않는다. accept 루프가 연결 하나로 가두는 일은 따로 한다(§7.10, #51173).
 - **그 속도 바로 위로 읽는 상대.** 소유 본문의 예약을 오래 쥔다. 861,256 B 본문이면 약 79분이고, 32 MiB 본문이면 약 51시간이다(계산값). 32 MiB 둘이면 그동안 원장 64 MiB 가 다 차서, 원장을 쓰는 다른 응답은 503 이거나 끊긴다. 조각마다 상한을 재면 꾸준히 읽는 느린 상대가 끊기지 않는 대신 이 시간이 길어진다. D5 가 정적 asset 을 이 경우에서 뺀다. artifact 와 MCP 결과 같은 소유 본문은 인증 뒤에만 받는다. artifact 를 범위로 읽으면(§7 의 2, #50481) 예약이 본문 전체가 아니게 된다.
 - **keep-alive HTTP/1.1 이탈.** keep-alive 응답 중에는 쓰기 실패로만 안다. `Connection: close` 응답(masc SSE 대부분)은 gluten 의 마지막 읽기가 FIN 을 보고 본문을 닫는다(조사 §1.6).
 - **reset 코드.** INTERNAL_ERROR 하나다(§3.4).
 - **h2 안에서 끊은 스트림.** RST_STREAM 바이트가 소켓을 떠난 뒤에야 범위가 끝난다(D1).
 - **완결한 응답 뒤의 RST_STREAM(NO_ERROR).** 요청 쪽이 아직 열려 있을 때만 나간다(reqd.ml 443~452줄). 반쯤 닫힌 요청에는 나가지 않는다(453~454줄). 그래서 응답 뒤 스트림 switch 에서 도는 fiber 는 요청 쪽이 열려 있었을 때만 취소된다. frame tap 의 콜백은 gluten 이 h2 에 쓰기를 알리기 전에 돈다(gluten_eio.ml 155~156줄). 그래서 마지막 flush 를 기다리는 fiber 는 바이트가 나간 뒤에도 h2 의 `` `Written `` 보다 먼저 취소되거나 `` `Closed `` 를 받는다. 응답 뒤에 스트림 switch 에서 일하는 masc handler 는 찾지 못했다.
-- **응답을 열지 않는 error handler.** gRPC 리스너의 error handler(grpc-direct)는 응답을 열지 않는다. 응답 전에 실패한 스트림은 응답도 RST_STREAM 도 없이 열린 채 남는다. masc 는 다시 보고할 수 없고, h2 에는 다른 reset API 가 없다(#50515).
 - **h2 가 다시 보고하는 스트림.** masc 가 보고해 오류 응답이 아직 나가는 중인 스트림에, 클라이언트가 h2 의 보고를 부르는 프레임을 보내면 h2 의 `NYI` 가 연결 전체를 끊는다(#50514).
 - **h2 가 reader fiber 에서 연 오류 응답.** 그 응답(400 등)에는 masc 범위와 상한이 없다(D2). 그 스트림의 masc handler 가 응답을 열려다 `currently handling error` 로 예외를 내면, 응답 전 보고 규칙대로 범위는 그 오류 응답이 끝날 때까지 남는다(D1). 쥐는 것은 fiber 하나와 레지스트리 항목이고 원장 예약은 없다(D3). 창을 열지 않는 상대에게는 연결이 끝날 때까지다. 연결 단위 상한(§7.4)이 덮는다.
 - **범위가 끝난 뒤의 보고.** 스트림 switch 에 fork 한 fiber 가 응답 전에 예외를 내면, 범위가 먼저 끝나고 레지스트리가 그 뒤에 보고한다. 그때 h2 가 여는 오류 응답에는 `Stream_end` 가 묶이지 않아 상한이 없다. 창을 열지 않는 상대에게는 연결이 끝날 때까지 남는다. 그 보고를 새 범위 안에서 하면 상한이 걸린다. 응답 전에 스트림 switch 에 fork 하는 masc 코드를 찾지 못해서 넣지 않았다. 포크에 reset API 를 두면(§7.3) 오류 응답 대신 RST_STREAM 으로 끝낼 수 있다.
@@ -378,9 +374,8 @@ upstream tls-eio main 도 같은 4 KiB 경로다(조사 §1.8). 고칠 곳은 `w
 6. HTTP/2 DoS 완화: rapid reset(양방향 reset 세기), CONTINUATION, 헤더 개수(#50485).
 7. keep-alive HTTP/1.1 스트리밍 중 이탈 감지(#50486).
 8. pump 와 HTTP/1.1 생산자의 domain 문제(#48907 의 나머지).
-9. gRPC 리스너 응답 본문의 flush 상한(D2)과 본문 큐(D3). 연결 쓰기·준비 상한(D4·D6)은 이 리스너에도 건다(#50487).
-10. D2·D4 의 상한을 단조 시계로 잰다(§5 의 시계, #51174).
-11. accept 루프가 연결 switch 의 예외를 연결 하나로 가둔다(§5 의 연결 fiber 의 예외, #51173).
+9. D2·D4 의 상한을 단조 시계로 잰다(§5 의 시계, #51174).
+10. accept 루프가 연결 switch 의 예외를 연결 하나로 가둔다(§5 의 연결 fiber 의 예외, #51173).
 
 ## 8. 층
 

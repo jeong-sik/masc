@@ -206,6 +206,115 @@ let test_unreadable_records_are_errors_not_defaults () =
   close_out oc;
   check string_ "not json" "corrupt_record" (error_name (S.get ~base_path ~owner r.task_id))
 
+
+(* --- JSON-RPC methods ------------------------------------------------------ *)
+
+module M = Masc.Mcp_task_methods
+
+let rpc_id = `Int 7
+let no_wait ~ms:_ = Alcotest.fail "this call must not wait"
+let call ?(wait = no_wait) ~base_path ?(as_ = owner) method_ params =
+  M.handle ~base_path ~owner:as_ ~now:(fun () -> t2) ~wait ~id:rpc_id method_ params
+
+let task_param task_id = Some (`Assoc [ "taskId", `String task_id ])
+let member = Yojson.Safe.Util.member
+
+let error_code json =
+  match member "error" json with
+  | `Null -> None
+  | e -> Some (Yojson.Safe.Util.to_int (member "code" e))
+
+let test_method_names_are_exact () =
+  check bool_ "get" true (M.method_of_string "tasks/get" = Some M.Get);
+  check bool_ "result" true (M.method_of_string "tasks/result" = Some M.Result);
+  check bool_ "cancel" true (M.method_of_string "tasks/cancel" = Some M.Cancel);
+  check bool_ "list" true (M.method_of_string "tasks/list" = Some M.List);
+  List.iter
+    (fun name -> check bool_ name true (M.method_of_string name = None))
+    [ "tasks/Get"; "tasks/get "; "tasks"; "tasks/getx"; "" ]
+
+let test_get_answers_from_disk () =
+  with_base @@ fun base_path ->
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let json = call ~base_path M.Get (task_param r.task_id) in
+  check yojson "result is the task" (S.to_task_json r) (member "result" json);
+  check yojson "id echoed" rpc_id (member "id" json)
+
+let test_result_waits_without_a_deadline_until_terminal () =
+  with_base @@ fun base_path ->
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let waits = ref [] in
+  let wait ~ms =
+    waits := ms :: !waits;
+    match List.length !waits with
+    | 1 ->
+      ignore (ok_or_fail (S.transition ~base_path ~task_id:r.task_id ~now:t1 S.Input_required))
+    | 2 ->
+      ignore (ok_or_fail (S.transition ~base_path ~task_id:r.task_id ~now:t1 S.Working))
+    | _ ->
+      ignore
+        (ok_or_fail
+           (S.transition ~base_path ~task_id:r.task_id ~now:t2
+              (S.Completed (`Assoc [ "content", `List [ `String "done" ] ]))))
+  in
+  let json = call ~wait ~base_path M.Result (task_param r.task_id) in
+  check (Alcotest.list Alcotest.int) "waited at pollInterval each time"
+    [ S.default_poll_interval_ms; S.default_poll_interval_ms; S.default_poll_interval_ms ]
+    !waits;
+  check yojson "result with related-task meta"
+    (`Assoc
+        [ ( "_meta"
+          , `Assoc
+              [ ( "io.modelcontextprotocol/related-task"
+                , `Assoc [ "taskId", `String r.task_id ] )
+              ] )
+        ; "content", `List [ `String "done" ]
+        ])
+    (member "result" json)
+
+let test_result_of_failed_and_cancelled_tasks () =
+  with_base @@ fun base_path ->
+  let failed = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  ignore
+    (ok_or_fail
+       (S.transition ~base_path ~task_id:failed.task_id ~now:t1
+          (S.Failed { code = -32004; message = "reviewer crashed" })));
+  check (Alcotest.option Alcotest.int) "failed passes its code" (Some (-32004))
+    (error_code (call ~base_path M.Result (task_param failed.task_id)));
+  let cancelled = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  let c = call ~base_path M.Cancel (task_param cancelled.task_id) in
+  check string_ "cancel returns the task" "cancelled"
+    (Yojson.Safe.Util.to_string (member "status" (member "result" c)));
+  check (Alcotest.option Alcotest.int) "cancelled has no result" (Some (-32602))
+    (error_code (call ~base_path M.Result (task_param cancelled.task_id)));
+  check (Alcotest.option Alcotest.int) "second cancel refused" (Some (-32602))
+    (error_code (call ~base_path M.Cancel (task_param cancelled.task_id)))
+
+let test_bad_requests_are_invalid_params () =
+  with_base @@ fun base_path ->
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  List.iter
+    (fun (label, json) ->
+       check (Alcotest.option Alcotest.int) label (Some (-32602)) (error_code json))
+    [ "no params", call ~base_path M.Get None
+    ; "taskId not a string", call ~base_path M.Get (Some (`Assoc [ "taskId", `Int 1 ]))
+    ; "malformed id", call ~base_path M.Get (task_param "../x")
+    ; "never issued", call ~base_path M.Get (task_param ("mcptask-" ^ String.make 32 'b'))
+    ; "someone else's", call ~base_path ~as_:stranger M.Get (task_param r.task_id)
+    ; "someone else's cancel", call ~base_path ~as_:stranger M.Cancel (task_param r.task_id)
+    ; "list cursor", call ~base_path M.List (Some (`Assoc [ "cursor", `String "x" ]))
+    ];
+  check string_ "stranger's cancel changed nothing" "working"
+    (read_disk_status ~base_path r.task_id)
+
+let test_list_shows_only_the_callers_tasks () =
+  with_base @@ fun base_path ->
+  let mine = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let _theirs = ok_or_fail (S.create ~base_path ~owner:stranger ~tool_name:"masc_fusion" ~now:t1) in
+  let json = call ~base_path M.List None in
+  check yojson "only mine" (`List [ S.to_task_json mine ])
+    (member "tasks" (member "result" json))
+
 let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -231,5 +340,17 @@ let () =
             test_another_caller_sees_not_found
         ; Alcotest.test_case "ids are checked before any path is built" `Quick
             test_ids_are_checked_before_any_path_is_built
+        ] )
+    ; ( "methods"
+      , [ Alcotest.test_case "method names are exact" `Quick test_method_names_are_exact
+        ; Alcotest.test_case "tasks/get answers from disk" `Quick test_get_answers_from_disk
+        ; Alcotest.test_case "tasks/result waits without a deadline until terminal" `Quick
+            test_result_waits_without_a_deadline_until_terminal
+        ; Alcotest.test_case "tasks/result of failed and cancelled tasks" `Quick
+            test_result_of_failed_and_cancelled_tasks
+        ; Alcotest.test_case "bad requests are invalid params" `Quick
+            test_bad_requests_are_invalid_params
+        ; Alcotest.test_case "tasks/list shows only the caller's tasks" `Quick
+            test_list_shows_only_the_callers_tasks
         ] )
     ]

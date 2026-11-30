@@ -209,6 +209,11 @@ type response =
   ; usage : Fusion_types.usage
   ; media_outputs : media_output list
   }
+
+type host_tool_grant =
+  | No_host_tool
+  | Host_image_generation
+
 type failure =
   | Missing_reply
   | Setup_failure of string
@@ -570,7 +575,7 @@ let acp_standing_of_error ~now :
   | Runtime_acp_client.Message_over_client_limit _ -> None
 ;;
 
-let run_with_images ?(on_usage = fun _ -> ()) ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
+let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
   let open Result.Syntax in
   (* The Codex and Claude adapters take the system prompt as an option and
      treat [None] as "client default"; Antigravity, Muse Code and Vibe get it
@@ -941,7 +946,26 @@ let run_with_images ?(on_usage = fun _ -> ()) ~images ~base_dir ~(runtime : Runt
                         client
                         ~session_id:session.session_id
                         ~blocks
-                        ~permission_policy:Runtime_acp_client.Deny_all
+                        ~permission_policy:
+                          (* Grok Build names every tool in [_meta]; a host
+                             without that structured name could have a
+                             model-shaped title read as the image tool's
+                             name, so only Grok Build gets the grant. *)
+                          (match host_tools, execution.driver with
+                           | ( No_host_tool
+                             , ( Runtime_acp_client.Antigravity
+                               | Runtime_acp_client.Kimi_code
+                               | Runtime_acp_client.Mistral_vibe
+                               | Runtime_acp_client.Muse_code
+                               | Runtime_acp_client.Grok_build ) ) -> Runtime_acp_client.Deny_all
+                           | Host_image_generation, Runtime_acp_client.Grok_build ->
+                             Runtime_acp_client.Allow_host_image_generation
+                           | ( Host_image_generation
+                             , ( Runtime_acp_client.Antigravity
+                               | Runtime_acp_client.Kimi_code
+                               | Runtime_acp_client.Mistral_vibe
+                               | Runtime_acp_client.Muse_code ) ) ->
+                             Runtime_acp_client.Deny_all)
                         ()
                     with
                     | Error err -> acp_failed err

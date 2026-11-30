@@ -383,9 +383,24 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
 - Effort is the session option `reasoning_effort` (`xhigh`, `high`, `medium`,
   `low`). The subscription offered `grok-4.7` (256k window by default),
   `grok-4.7-build-fast`, `grok-4.6` and `grok-4.5`.
-- `/imagine` runs the host's `image_gen` tool, which saves the picture under
-  `$GROK_HOME/sessions/<cwd>/<session>/images/` and returns only its path.
-  MASC does not pick that file up yet.
+- `/imagine` runs the host's `image_gen` tool, which asks before it draws,
+  saves the picture under `$GROK_HOME/sessions/<cwd>/<session>/images/` and
+  returns only its path. `$GROK_HOME` is the host's own (above), so the
+  picture is removed with the host. A `keeper_generate_image` run on this
+  host allows `image_gen` and refuses every other tool call the host asks
+  about; the `ask` rule above makes it ask about every call, and web
+  search is removed at that run's `none` posture. Only a Grok Build host
+  gets this: Grok names every tool in `_meta`, while another ACP host's
+  title could be shaped by the model, so on those hosts the run still
+  refuses every call. In any Grok Build turn where `image_gen` ran, which outside
+  `keeper_generate_image` means the `full` posture, the client reads the
+  saved file into the turn's images. It reads only a regular file that
+  resolves inside that session's `images/` folder, is within
+  `MASC_KEEPER_VISION_MAX_IMAGE_BYTES` and reads as an image, once per tool
+  call. A refused file is named with the reason in a warning log line, and
+  the run returns no picture for it. The model catalog has no Grok Build
+  row, so a binding that should draw declares `supports-image-output = true`
+  under `[models.<id>.capabilities]`.
 
 ### `[providers.<id>.credentials]`
 

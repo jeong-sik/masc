@@ -574,6 +574,7 @@ let run_single_target
        in
        (match
           Fusion_official_client.run_with_images
+            ~host_tools:Fusion_official_client.Host_image_generation
             ~images:[]
             ~base_dir
             ~runtime

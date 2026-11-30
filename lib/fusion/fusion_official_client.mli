@@ -185,6 +185,19 @@ type response =
   ; usage : Fusion_types.usage
   ; media_outputs : media_output list
   }
+
+(** The host tools a run may use when the host asks MASC before each call.
+    Only an ACP host asks; Codex, Claude Code and Antigravity CLI runs do not,
+    so for them the grant changes nothing. *)
+type host_tool_grant =
+  | No_host_tool
+    (** Every call the host asks about is refused. *)
+  | Host_image_generation
+    (** On Grok Build, only the host's own image tool
+        ({!Runtime_acp_client.Allow_host_image_generation}); Grok saves the
+        picture and answers with its path, and the file is read into
+        [media_outputs]. Another ACP host names tools without Grok's
+        structured name, so it gets {!No_host_tool}. *)
 type failure =
   | Missing_reply
       (** The provider turn completed without an assistant message required by this consumer. *)
@@ -213,6 +226,7 @@ val panel_failure : runtime_id:string -> failure -> Fusion_types.panel_failure
 
 val run_with_images
   :  ?on_usage:(Fusion_types.usage -> unit)
+  -> ?host_tools:host_tool_grant
   -> images:image_input list
   -> base_dir:string
   -> runtime:Runtime_instance.t

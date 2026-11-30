@@ -283,16 +283,13 @@ type page =
   }
 
 (** Why a cursor could not be placed in the journal's rows. The wire spelling
-    is the [error] code of the 400 the events endpoint answers with, so the
-    server and the TUI name these three the same way. *)
+    is the [error] code of the 400 the events endpoint answers with. *)
 type cursor_refusal =
   | Offset_past_rows
   | Offset_inside_row
   | Cursor_pair_mismatch
 
-val all_of_cursor_refusal : cursor_refusal list
 val cursor_refusal_to_wire : cursor_refusal -> string
-val cursor_refusal_of_wire : string -> cursor_refusal option
 
 (** How a held offset and a held seq failed to be the two halves of one page's
     answer. Both ends are checked: an offset behind its seq would serve rows

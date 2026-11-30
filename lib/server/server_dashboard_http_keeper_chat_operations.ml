@@ -289,8 +289,7 @@ let parse_since_offset request =
    refusal's own name; a corrupt row is the journal, the same 503 a whole read
    reports. An unsupported persisted codec is a stable 409 refusal. The three
    cursor codes are spelled once, in the journal
-   ([Keeper_chat_event_log.cursor_refusal_to_wire]), so this and the TUI's
-   decoder cannot drift. *)
+   ([Keeper_chat_event_log.cursor_refusal_to_wire]). *)
 let page_failure_error failure =
   let message = Keeper_chat_event_log.page_failure_to_string failure in
   let cursor refusal = public_error (Public_error.Cursor_refusal refusal) message

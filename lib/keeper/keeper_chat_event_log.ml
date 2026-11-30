@@ -1397,15 +1397,11 @@ type cursor_refusal =
   | Offset_past_rows
   | Offset_inside_row
   | Cursor_pair_mismatch
-[@@deriving enumerate]
 
 let cursor_refusal_to_wire = function
   | Offset_past_rows -> "since_offset_past_rows"
   | Offset_inside_row -> "since_offset_inside_row"
   | Cursor_pair_mismatch -> "cursor_mismatch"
-;;
-
-let cursor_refusal_of_wire s = List.find_opt (fun v -> String.equal (cursor_refusal_to_wire v) s) all_of_cursor_refusal
 ;;
 
 type cursor_mismatch =

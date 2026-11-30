@@ -49,12 +49,12 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
     | Some { reported_cache_usage = Some reported; _ } ->
       let creation =
         match reported.cache_creation_input_tokens with
-        | Some _ -> `Int delta.cache_creation_input_tokens
+        | Some _ -> Json_util.int_opt_to_json delta.cache_creation_input_tokens
         | None -> `Null
       in
       let read =
         match reported.cache_read_input_tokens with
-        | Some _ -> `Int delta.cache_read_input_tokens
+        | Some _ -> Json_util.int_opt_to_json delta.cache_read_input_tokens
         | None -> `Null
       in
       creation, read
@@ -73,7 +73,7 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
           ("cache_creation_tokens", cache_creation_json);
           ("cache_read_tokens", cache_read_json);
           ("total_tokens",
-           `Int (Inference_utils.total_tokens delta));
+           `Int (Inference_utils.total_tokens (Keeper_usage_resolution.spend_usage delta)));
           ( "resolution_status"
           , `String
               (Keeper_usage_resolution.status_to_string usage_resolution.status) );

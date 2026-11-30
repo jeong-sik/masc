@@ -163,8 +163,8 @@ let accounted_meta name : Meta.keeper_meta =
   let sample : Usage.sample =
     { input_tokens = 1_200
     ; output_tokens = 340
-    ; cache_creation_input_tokens = 16
-    ; cache_read_input_tokens = 900
+    ; cache_creation_input_tokens = Some 16
+    ; cache_read_input_tokens = Some 900
     ; cost_usd = Some 0.125
     }
   in

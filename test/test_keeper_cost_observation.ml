@@ -39,7 +39,9 @@ let capture state =
   get (Spend.cost_coverage ~resolved attempts)
 
 let actual_readings_and_empty_attempts () =
-  let usage price = {Agent_core.Types.zero_api_usage with cost_usd=price} in
+  let usage price : Keeper_usage_resolution.sample =
+    {input_tokens=0;output_tokens=0;cache_creation_input_tokens=Some 0;
+     cache_read_input_tokens=Some 0;cost_usd=price} in
   let zero = capture (response started "zero" (Some (usage (Some 0.)))) in
   check bool "real zero is fully priced" true (Cost.knowledge zero = Cost.Fully_priced);
   let unpriced = capture (response started "unpriced" (Some (usage None))) in
@@ -58,8 +60,8 @@ let actual_readings_and_empty_attempts () =
 
 let unavailable_price_baseline_is_unresolved () =
   let sample : Keeper_usage_resolution.sample =
-    {input_tokens=10;output_tokens=0;cache_creation_input_tokens=0;
-     cache_read_input_tokens=0;cost_usd=None} in
+    {input_tokens=10;output_tokens=0;cache_creation_input_tokens=Some 0;
+     cache_read_input_tokens=Some 0;cost_usd=None} in
   let cursor : Keeper_usage_resolution.cursor =
     {runtime_id="client";conversation_id="conversation";cumulative=sample} in
   let report : Keeper_client_usage_report.t =

@@ -65,7 +65,7 @@ val observe_agent_core_response
   -> response_id:string
   -> ordinal:int
   -> model:string
-  -> Agent_core.Types.api_usage option
+  -> Keeper_usage_resolution.sample option
   -> (t, unplaced) result
 
 val attempts : t -> attempt list

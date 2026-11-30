@@ -66,7 +66,7 @@ let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
     | Some delta ->
       ( delta.input_tokens
       , delta.output_tokens
-      , Inference_utils.total_tokens delta )
+      , Inference_utils.total_tokens (Keeper_usage_resolution.spend_usage delta) )
     | None -> 0, 0, 0
   in
   let has_substantive_tools = has_substantive_tool_calls tool_names in

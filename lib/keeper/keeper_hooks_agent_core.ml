@@ -47,6 +47,12 @@ let broadcast_resolved_turn_complete
     | Some usage -> `Int (field usage)
     | None -> `Null
   in
+  (* A cache count the runtime did not report is null, as with no delta. *)
+  let cache_field field =
+    match usage_resolution.delta with
+    | Some usage -> Json_util.int_opt_to_json (field usage)
+    | None -> `Null
+  in
   let cost_usd =
     match usage_resolution.delta with
     | Some { cost_usd = Some cost; _ } -> `Float cost
@@ -65,9 +71,9 @@ let broadcast_resolved_turn_complete
       ; key_cost_usd, cost_usd
       ; key_tool_calls_made, `Int tool_calls_made
       ; ( key_cache_read_tokens
-        , usage_field (fun usage -> usage.Keeper_usage_resolution.cache_read_input_tokens) )
+        , cache_field (fun usage -> usage.Keeper_usage_resolution.cache_read_input_tokens) )
       ; ( key_cache_creation_tokens
-        , usage_field (fun usage ->
+        , cache_field (fun usage ->
             usage.Keeper_usage_resolution.cache_creation_input_tokens) )
       ; key_cache_n, wire_field fst
       ; key_prompt_n, wire_field snd
@@ -210,7 +216,7 @@ let emit_client_usage_report
   let usage, cache_creation_input_tokens, cache_read_input_tokens =
     match report.count with
     | Keeper_client_usage_report.Running_count counts ->
-      ( Keeper_client_usage_report.spend_usage counts
+      ( Keeper_usage_resolution.spend_usage counts
       , counts.cache_creation_input_tokens
       , counts.cache_read_input_tokens )
     | Keeper_client_usage_report.Count_replaced ->
@@ -322,7 +328,7 @@ let make_hooks
         fun ~response:_ -> ())
     ?(on_agent_core_response_usage :
         response_id:string -> ordinal:int -> model:string ->
-        Agent_core.Types.api_usage option -> unit =
+        Keeper_usage_resolution.sample option -> unit =
         fun ~response_id:_ ~ordinal:_ ~model:_ _ -> ())
     ?attribute_tool_input
     ?(on_tool_executed :
@@ -449,7 +455,20 @@ let make_hooks
         let spend_observation =
           match current_attempt_usage () with
           | Some Agent_core_attempt ->
-            let usage = if usage_missing then None else response.usage in
+            (* The cache counts are the ones the raw row below writes: a
+               count the wire did not report stays unreported. *)
+            let usage =
+              match response.usage with
+              | Some usage when not usage_missing ->
+                Some
+                  { Keeper_usage_resolution.input_tokens = usage.input_tokens
+                  ; output_tokens = usage.output_tokens
+                  ; cache_creation_input_tokens = raw_cache_creation_input_tokens
+                  ; cache_read_input_tokens = raw_cache_read_input_tokens
+                  ; cost_usd = usage.cost_usd
+                  }
+              | Some _ | None -> None
+            in
             on_agent_core_response_usage
               ~response_id:response.id
               ~ordinal:turn

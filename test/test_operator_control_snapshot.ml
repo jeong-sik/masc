@@ -87,8 +87,8 @@ let test_usage_does_not_create_context_snapshot () =
   let cumulative_sample : Keeper_usage_resolution.sample =
     { input_tokens = 1_200
     ; output_tokens = 30
-    ; cache_creation_input_tokens = 0
-    ; cache_read_input_tokens = 0
+    ; cache_creation_input_tokens = Some 0
+    ; cache_read_input_tokens = Some 0
     ; cost_usd = Some 0.25
     }
   in

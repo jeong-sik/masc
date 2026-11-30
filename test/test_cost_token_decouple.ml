@@ -218,8 +218,8 @@ let test_turn_complete_carries_both_cache_counts () =
   let sample : R.sample =
     { input_tokens = 3_716_155
     ; output_tokens = 6_622
-    ; cache_creation_input_tokens = 159_783
-    ; cache_read_input_tokens = 3_556_362
+    ; cache_creation_input_tokens = Some 159_783
+    ; cache_read_input_tokens = Some 3_556_362
     ; cost_usd = None
     }
   in

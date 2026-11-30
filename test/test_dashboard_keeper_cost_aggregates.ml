@@ -902,10 +902,18 @@ let test_metrics_snapshot_unreported_cache_roundtrip () =
         ~meta
         ~active_goals:(Ok [])
     in
+    (* The reading carries the cache counts the telemetry reports. *)
+    let reported : Agent_core.Types.reported_cache_usage =
+      match inference_telemetry with
+      | Some { Agent_core.Types.reported_cache_usage = Some reported; _ } -> reported
+      | Some { reported_cache_usage = None; _ } | None ->
+        { cache_creation_input_tokens = None; cache_read_input_tokens = None }
+    in
+    let sample = Masc.Keeper_client_usage_report.counts_of_usage usage ~reported in
     let usage_resolution : Masc.Keeper_usage_resolution.t =
-      { observation = Some usage
+      { observation = Some sample
       ; basis = Masc.Keeper_usage_resolution.Per_request
-      ; delta = Some usage
+      ; delta = Some sample
       ; status = Masc.Keeper_usage_resolution.Exact
       ; observed_at = Time_compat.now ()
       }

@@ -1501,8 +1501,8 @@ max-concurrent = 1
                           Some
                             { Masc.Keeper_usage_resolution.input_tokens = 50
                             ; output_tokens = 5
-                            ; cache_creation_input_tokens = 0
-                            ; cache_read_input_tokens = 0
+                            ; cache_creation_input_tokens = Some 0
+                            ; cache_read_input_tokens = Some 0
                             ; cost_usd = None
                             }
                       })
@@ -1524,7 +1524,13 @@ max-concurrent = 1
                       ~routing_run_id:"run-left" ~runtime_id:"test_provider.test_model"
                       ~lane_attempt_index:0)
                    ~response_id:"" ~ordinal:1 ~model:"test-model"
-                   (Some { Agent_core.Types.zero_api_usage with input_tokens = 50; output_tokens = 5 })
+                   (Some
+                      { Masc.Keeper_usage_resolution.input_tokens = 50
+                      ; output_tokens = 5
+                      ; cache_creation_input_tokens = Some 0
+                      ; cache_read_input_tokens = Some 0
+                      ; cost_usd = None
+                      })
                with
                | Ok spend -> Masc.Keeper_turn_spend.attempts spend
                | Error Masc.Keeper_turn_spend.No_attempt_started ->
@@ -1666,6 +1672,17 @@ max-concurrent = 1
     "direct projects through reactive metrics channel"
     (Masc.Keeper_execution_outcome.metrics_channel direct_outcome
      = Masc.Keeper_world_observation.Reactive);
+  (* The fixtures' usage reports every cache count. *)
+  let reported_sample (usage : Agent_core.Types.api_usage)
+    : Masc.Keeper_usage_resolution.sample
+    =
+    { input_tokens = usage.input_tokens
+    ; output_tokens = usage.output_tokens
+    ; cache_creation_input_tokens = Some usage.cache_creation_input_tokens
+    ; cache_read_input_tokens = Some usage.cache_read_input_tokens
+    ; cost_usd = usage.cost_usd
+    }
+  in
   let reactive_success
         ?(prior = meta)
         ?(usage = Masc.Inference_utils.zero_usage)
@@ -1736,7 +1753,7 @@ max-concurrent = 1
       Masc.Keeper_usage_resolution.resolve
         ~cursor:prior.runtime.usage_cursor
         ~basis
-        ~observation:(Some usage)
+        ~observation:(Some (reported_sample usage))
         ~observed_at:42.0
     in
     let updated = Masc.Keeper_unified_metrics.update_metrics_from_result
@@ -1753,7 +1770,7 @@ max-concurrent = 1
        separately from the synthetic-capable token metric updater. *)
     let reading : Masc.Keeper_turn_spend.reading =
       {reading_index=0; response_id="metric-fixture"; ordinal=1; model="fixture";
-       basis; observation=Some usage;
+       basis; observation=Some (reported_sample usage);
        count_after=Masc.Keeper_turn_spend.Count_continues} in
     let attempt : Masc.Keeper_turn_spend.attempt =
       {routing_run_id="metric-fixture";runtime_id="fixture";lane_attempt_index=0;readings=[reading]} in
@@ -1916,7 +1933,7 @@ max-concurrent = 1
            ; conversation_id = "conversation-after-restart"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
-      ~observation:(Some cumulative_usage)
+      ~observation:(Some (reported_sample cumulative_usage))
       ~observed_at:43.0
   in
   check
@@ -1934,7 +1951,7 @@ max-concurrent = 1
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
-      ~observation:(Some regressed_usage)
+      ~observation:(Some (reported_sample regressed_usage))
       ~observed_at:44.0
   in
   check
@@ -1947,7 +1964,7 @@ max-concurrent = 1
      = Some
          { Masc.Keeper_usage_resolution.runtime_id = "antigravity"
          ; conversation_id = "conversation-1"
-         ; cumulative = regressed_usage
+         ; cumulative = reported_sample regressed_usage
          });
   (* #32463: after a regression the counter climbs again from the lower
      value. The next round stays below the old peak (9_000), so against a
@@ -2000,7 +2017,7 @@ max-concurrent = 1
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
-      ~observation:(Some climbing_usage)
+      ~observation:(Some (reported_sample climbing_usage))
       ~observed_at:44.25
   in
   check
@@ -2071,7 +2088,7 @@ max-concurrent = 1
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
-      ~observation:(Some cost_regressed_usage)
+      ~observation:(Some (reported_sample cost_regressed_usage))
       ~observed_at:44.5
   in
   check
@@ -2087,13 +2104,13 @@ max-concurrent = 1
            ; conversation_id = "conversation-2"
            ; position = Masc.Keeper_usage_resolution.Fresh
            })
-      ~observation:(Some cumulative_usage)
+      ~observation:(Some (reported_sample cumulative_usage))
       ~observed_at:45.0
   in
   check
     "runtime and conversation switch with Fresh replaces the cursor"
     ( switched.delta
-      = Some cumulative_usage
+      = Some (reported_sample cumulative_usage)
       && Option.fold
            ~none:false
            ~some:(fun cursor ->

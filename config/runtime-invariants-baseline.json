@@ -5,12 +5,6 @@
     {
       "rule_id": "MASC-EIO-003",
       "path": "bin/main_eio.ml",
-      "signature": "arm:_",
-      "count": 1
-    },
-    {
-      "rule_id": "MASC-EIO-003",
-      "path": "bin/main_eio.ml",
       "signature": "arm:exn",
       "count": 3
     },

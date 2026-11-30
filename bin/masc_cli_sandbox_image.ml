@@ -110,7 +110,10 @@ let sandbox_image_build_on_stdin_exit ~command ~tag ~labels ~dockerfile =
     (try
        output_string oc dockerfile;
        close_out oc
-     with Sys_error _ -> (try close_out_noerr oc with _ -> ()));  (* @observe-allowed: the write already failed; close_out_noerr is the no-raise form and there is no second failure to report *)
+     with Sys_error _ ->
+       (* The write already failed and the build's exit status reports it.
+          [close_out_noerr] raises nothing, so there is no second failure. *)
+       close_out_noerr oc);
     sandbox_image_report_build ~cli:bin ~tag (Masc_cli_setup.wait_for_child pid))
 
 type sandbox_image_presence =

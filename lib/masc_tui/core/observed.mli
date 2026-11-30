@@ -42,13 +42,16 @@ type 'a answer
 val answer : observed_at:Clock.Mono.t -> 'a -> 'a answer
 
 val settle : 'a answer -> 'a t -> 'a t
-(** Put [answer] into the slot it answers, given as the second argument. The
-    slot then holds the answer, fresh, whatever it held before. *)
+(** Put [answer] into the slot it answers, given as the second argument. A
+    keyed slot passes the entry its key holds, or [unreported] when the key
+    has none. The slot then holds the answer, fresh, whatever it held
+    before. *)
 
 val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 (** A value that is no slot's answer: a field a decoder read out of a
-    response, a number a store or screen worked out from other values, or a
-    test's seed. *)
+    response, a field one reply fills in inside another slot's data, a number
+    a store or screen worked out from other values, a placeholder a widget
+    draws, or a test's seed. *)
 
 val fetch_failed :
   reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t -> 'a t

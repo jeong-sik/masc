@@ -1384,7 +1384,8 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
             put_tool_result_cache ~execution_id
               (Observed.settle
                  (Observed.answer ~observed_at merged_resp)
-                 (tool_result_for_execution ~execution_id ks))
+                 (Option.value ~default:Observed.unreported
+                    (String_map.find_opt execution_id ks.tool_results)))
               ks
           in
           let matches =

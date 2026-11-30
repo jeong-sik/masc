@@ -269,7 +269,8 @@ jobs:
       # `enabled-except-user-rules` stored nothing, so every run compiled
       # from scratch (issue #51365).
       DUNE_CACHE: enabled
-      # @check links nothing and runs nothing it builds, and no build rule
+      # The executables @check links and runs (tools/atd-native-gen and
+      # test/keeper_chat_wire) need only OCaml libraries, and no build rule
       # calls protoc (proto/dune), so a switch restored from the cache needs
       # no system package. Without "skip", opam fetched conf-protoc's two apt
       # packages on every run and every PR's type-check failed for as long

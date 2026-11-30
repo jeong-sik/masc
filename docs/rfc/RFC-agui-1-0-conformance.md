@@ -150,8 +150,11 @@ related: []
     - 닫힌 run 뒤에는 `RUN_STARTED` 만 온다. `RUN_FINISHED` 뒤의 늦은 `RUN_ERROR` 는 예외다.
   - 녹화하는 응답: 턴 하나, continuation 으로 턴 둘, 큐에서 취소, 턴 중 provider 재시도, 턴 중 실패.
 - 도는 곳: 필수 `type-check`(`dune build --root . @check`)다.
-  - fixture 어긋남 규칙(스택의 `apps/fixtures/keeper_chat/dune`)은 지금 `runtest` alias 라 PR 마다 돌지 않는다. 네이티브 생성물 규칙처럼 `check` alias 로 옮긴다.
-  - 스키마 검사기는 Q4 다. 운영자가 job 변경을 받지 않으면 스키마 시험은 PR 마다 돌지 않는다. 그때는 층마다 로컬 실행 결과를 PR 본문에 남기고, 병합 전 확인 항목으로 둔다. fixture 어긋남 규칙과 순서 시험은 OCaml 이라 그대로 `check` 에서 돈다.
+  - fixture 어긋남 규칙(`apps/fixtures/keeper_chat/dune`)은 네이티브 생성물 규칙처럼 `check` alias 에 둔다.
+  - 스키마 검사기는 OCaml 이다(Q4). `test/agui_schema` 의 JSON Schema 2020-12 검사기는 이 스키마가 쓰는 키워드만 받는다. 모르는 키워드가 나오면 스키마 컴파일이 실패한다. `pattern` 은 ECMA-262 문법 가운데 검사기가 아는 부분만 받는다.
+  - 검사기는 yojson 과 digestif 만 링크한다. system package 가 필요 없으니 `type-check` job 은 그대로이고, 스키마 시험·fixture 어긋남 규칙·순서 시험이 모두 `check` 에서 돈다.
+  - 스키마 시험은 단계 2-c 까지 `agui_schema` alias 에 둔다. 지금 fixture 는 21개 중 20개가 실패하기 때문이다(§1.1).
+  - 검사기 자체 시험은 `runtest` 에서만 돈다. PR 마다 돌지 않는다.
 - `schema-files.md` 는 strict 스키마를 받는 쪽 검사에 쓰지 말고 작성과 시험에 쓰라고 한다. 이 RFC 는 서버 출력 시험에만 쓴다.
 
 ### D2. wire 를 1.0 모양으로 한 번에 바꾼다
@@ -429,7 +432,7 @@ related: []
 
 1. **스키마 사본과 검사기**
    - 사본, `SOURCE`, 검사기를 넣는다. fixture 어긋남 규칙을 `check` alias 로 옮긴다. 시험은 모든 fixture 가 통과하는 층에서 켠다. 그 전 층은 위반 수를 PR 본문에 남긴다.
-   - 확인: 검사기가 지금 fixture 에서 §1.1 과 같은 수를 낸다.
+   - 확인: 검사기가 지금 fixture 에서 §1.1 과 같은 수를 낸다. 같은 입력에서 Python `jsonschema`(측정에 쓴 것)와 판정이 같다. 이 비교는 로컬에서만 한다.
 2. **wire 를 1.0 모양으로**
    - 층마다 서버, masc 클라이언트 셋, fixture 를 같이 바꾼다. 각 층의 CI 가 깨지지 않게 하기 위해서다.
    - 층 2-a: timestamp, `metadata.masc`, `toolCallId` 와 `providerToolCallId`, role.
@@ -448,7 +451,7 @@ related: []
 - **Q1. 승인과 interrupt.** masc 는 턴을 그 호출에서 멈추고 운영자 답을 기다린다. 1.0 은 run 을 interrupt 로 끝내고 클라이언트가 새 run 으로 답한다. 외부 클라이언트가 승인하게 하려면 run 의 끝과 턴의 끝을 나눠야 한다. 운영자가 승인할 곳(TUI, Dashboard, 외부 클라이언트)을 먼저 정한다.
 - **Q2. 도구 결과.** `TOOL_CALL_RESULT` 는 `content` 가 필수다. tool-call 저장소에서 결과를 읽어 실을지 정한다. 결과 크기와, 결과에 든 비밀값을 가리는 규칙이 같이 정해져야 한다.
 - **Q3. provider native 도구, 큐 대기와 `ACTIVITY_*`.** `ACTIVITY_*` 는 `messages` 로 되돌아가지 않는 진행 표시다. native 도구의 진행과 큐 대기가 그 뜻에 맞는지 이벤트마다 본다.
-- **Q4. 검사기.** 2026-11-28 `opam search` 로 JSON Schema 2020-12 검사기를 찾지 못했다. Dashboard 의존성에도 없다. Python `jsonschema`(측정에 쓴 것)를 쓰면 `type-check` job 에 설치가 는다. 헌장은 운영자 요청 없이 PR 마다 도는 검사를 늘리지 않게 하므로, 고른 도구와 job 변경을 운영자에게 확인받는다.
+- **Q4. 검사기.** 정함(2026-11-30 운영자): pip 를 쓰지 않는다. 2026-11-28 `opam search` 로 JSON Schema 2020-12 검사기를 찾지 못했고, Python `jsonschema` 를 쓰면 `type-check` job 에 설치가 는다. 그래서 이 스키마가 쓰는 키워드만 OCaml 로 검사한다(D1).
 - **Q5. 인자 `snapshot`.** `snapshot` 이 오는 경우 그 call 에 `delta` 를 보낸 적이 있는지 본다. 없으면 `snapshot` 을 그대로 `delta` 로 보내면 된다. 있으면 1.0 에는 담을 자리가 없다.
 - **Q6. CopilotKit 이 기본으로 보내는 값.** 단계 3 전에 실제 요청으로 본다. 볼 것은 `tools`·`context`·`forwardedProps` 의 값, threadId 를 정하는 설정, `protocolVersion` 이다. `context` 를 모델에 넘길지는 이 측정 뒤 정한다.
 - **Q7. 실행 중 다시 붙기의 이어 흘리기.** 첫 버전은 끝날 때 snapshot 으로 보낸다. 실행 중에 이어 흘리려면 그 시점까지의 내용을 journal 에서 만들어야 하고, 아래가 같이 정해져야 한다.

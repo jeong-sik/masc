@@ -30,8 +30,3 @@ val within : now:float -> facts_at_hour list -> facts_at_hour list
 
 val facts_by_hour_to_json : facts_at_hour list -> Yojson.Safe.t
 (** An array of [{"recorded_at", "facts"}] objects in the order given. *)
-
-val facts_by_hour_of_json : Yojson.Safe.t -> (facts_at_hour list, string) result
-(** Takes an array of at most {!trend_hours} objects with exactly those two
-    members: a finite [recorded_at] and a non-negative int [facts]. Each point
-    must be in a later clock hour than the one before it. *)

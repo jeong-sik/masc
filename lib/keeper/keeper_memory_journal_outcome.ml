@@ -1,5 +1,3 @@
-open Result.Syntax
-
 type facts_at_hour =
   { recorded_at : float
   ; facts : int
@@ -142,58 +140,4 @@ let facts_by_hour_to_json points =
        (fun point ->
           `Assoc [ "recorded_at", `Float point.recorded_at; "facts", `Int point.facts ])
        points)
-;;
-
-let point_of_json = function
-  | `Assoc [ ("recorded_at", recorded_at); ("facts", facts) ]
-  | `Assoc [ ("facts", facts); ("recorded_at", recorded_at) ] ->
-    let* recorded_at =
-      match recorded_at with
-      | `Float time when Float.is_finite time -> Ok time
-      | `Int time -> Ok (Float.of_int time)
-      | other ->
-        Error
-          (Printf.sprintf
-             "recorded_at must be a finite number, got %s"
-             (Yojson.Safe.to_string other))
-    in
-    (match facts with
-     | `Int facts when facts >= 0 -> Ok { recorded_at; facts }
-     | other ->
-       Error
-         (Printf.sprintf
-            "facts must be a non-negative int, got %s"
-            (Yojson.Safe.to_string other)))
-  | other ->
-    Error
-      (Printf.sprintf
-         "a point must hold exactly recorded_at and facts, got %s"
-         (Yojson.Safe.to_string other))
-;;
-
-let facts_by_hour_of_json = function
-  | `List items when List.compare_length_with items trend_hours <= 0 ->
-    let rec decode index points = function
-      | [] -> Ok (List.rev points)
-      | item :: rest ->
-        (match point_of_json item with
-         | Ok point -> decode (index + 1) (point :: points) rest
-         | Error detail -> Error (Printf.sprintf "facts_by_hour[%d]: %s" index detail))
-    in
-    let* points = decode 0 [] items in
-    let rec ascending = function
-      | earlier :: (later :: _ as rest) ->
-        hour earlier.recorded_at < hour later.recorded_at && ascending rest
-      | [ _ ] | [] -> true
-    in
-    if ascending points
-    then Ok points
-    else Error "facts_by_hour points must stand in later clock hours, one per hour"
-  | `List _ ->
-    Error (Printf.sprintf "facts_by_hour holds more than %d points" trend_hours)
-  | other ->
-    Error
-      (Printf.sprintf
-         "facts_by_hour must be an array, got %s"
-         (Yojson.Safe.to_string other))
 ;;

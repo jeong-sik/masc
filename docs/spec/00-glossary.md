@@ -4016,9 +4016,9 @@ status: reference
 
 **Origin**
 : Fact를 누가 적었나. `authored`는 Keeper가 `keeper_memory_write`로 직접 적은 것,
-  `injected`는 Librarian이 대화에서 뽑아 넣은 것이다. Keeper는 자신이 직접 적은
-  Fact만 `supersedes`로 대체할 수 있고, Librarian이 넣은 `injected` Fact는 current든
-  이미 지워졌든 대체할 수 없다(#38122). `keeper_memory_search`의 현재 Fact 결과는
+  `injected`는 Librarian이 대화에서 뽑아 넣은 것이다. Keeper는 `authored` Fact 든
+  `injected` Fact 든 current 인 ordinary Fact 하나를 `supersedes`로 대체할 수 있다.
+  이미 떠난 Fact는 대체할 수 없다(#53463). `keeper_memory_search`의 현재 Fact 결과는
   memory_id와 함께 `origin`을 보여 준다.
 
 **Basis**

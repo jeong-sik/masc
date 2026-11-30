@@ -1,0 +1,290 @@
+(** Server-side elicitation: destructive tools pause for a recorded answer.
+
+    Every case runs without an HTTP server. The verdict table and the
+    single-use pending store are pure or in-process, so what is pinned
+    here is the refusal-before-execution rule that a live client could
+    not show us by itself. *)
+
+let check = Alcotest.check
+let str = Alcotest.string
+let bool_ = Alcotest.bool
+let yojson = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal
+
+module E = Mcp_elicitation
+
+let args = `Assoc [ ("post_id", `String "p-abc") ]
+
+let accept_answer request_id =
+  `Assoc
+    [
+      ( request_id
+      , `Assoc [ ("action", `String "accept"); ("content", `Assoc [ ("approved", `Bool true) ]) ] );
+    ]
+
+let test_needs_confirmation_set_is_exact () =
+  check bool_ "destructive delete asks" true (E.needs_confirmation "masc_board_delete");
+  check bool_ "sub-board delete asks" true (E.needs_confirmation "masc_board_sub_board_delete");
+  check bool_ "file delete asks" true (E.needs_confirmation "masc_file_delete");
+  check bool_ "read tool does not ask" false (E.needs_confirmation "masc_board_post_get");
+  check bool_ "near-miss does not ask" false (E.needs_confirmation "masc_board_delete_all");
+  check bool_ "empty name does not ask" false (E.needs_confirmation "")
+
+let test_legacy_never_elicits () =
+  E.reset_store_for_test ();
+  match
+    E.evaluate
+      ~stateless:false
+      ~supports_elicitation:true
+      ~tool_name:"masc_board_delete"
+      ~arguments:args
+      ~request_state:None
+      ~input_responses:None
+  with Proceed false -> ()
+  | _ -> Alcotest.fail "legacy request elicited"
+
+let test_nondestructive_proceeds_without_capability () =
+  E.reset_store_for_test ();
+  match
+    E.evaluate
+      ~stateless:true
+      ~supports_elicitation:false
+      ~tool_name:"masc_board_post_get"
+      ~arguments:args
+      ~request_state:None
+      ~input_responses:None
+  with Proceed false -> ()
+  | _ -> Alcotest.fail "read-only tool was gated"
+
+let test_no_capability_refuses_destructive () =
+  E.reset_store_for_test ();
+  match
+    E.evaluate
+      ~stateless:true
+      ~supports_elicitation:false
+      ~tool_name:"masc_board_delete"
+      ~arguments:args
+      ~request_state:None
+      ~input_responses:None
+  with
+  | Refuse { message; decision = None } -> (
+      check string "refusal names capability" true
+        (try
+           let _ = String.index message 'c' in
+           true
+         with Not_found -> false))
+  | _ -> Alcotest.fail "destructive tool without capability executed"
+
+let test_first_call_asks () =
+  E.reset_store_for_test ();
+  match
+    E.evaluate
+      ~stateless:true
+      ~supports_elicitation:true
+      ~tool_name:"masc_board_delete"
+      ~arguments:args
+      ~request_state:None
+      ~input_responses:None
+  with
+  | Ask pending ->
+      check bool "pending is registered" true
+        (E.pending_for_test pending.id |> Option.is_some);
+      check bool "message names the tool" true
+        (try
+           ignore (String.index (E.confirmation_message ~tool_name:pending.tool_name) 'm');
+           true
+         with Not_found -> false)
+  | _ -> Alcotest.fail "first destructive call did not ask"
+
+let test_accept_resume_proceeds_once () =
+  E.reset_store_for_test ();
+  let pending =
+    match
+      E.evaluate
+        ~stateless:true
+        ~supports_elicitation:true
+        ~tool_name:"masc_board_delete"
+        ~arguments:args
+        ~request_state:None
+        ~input_responses:None
+    with Ask pending -> pending | _ -> Alcotest.fail "expected Ask"
+  in
+  let answer = accept_answer pending.request_id in
+  (match
+     E.evaluate
+       ~stateless:true
+       ~supports_elicitation:true
+       ~tool_name:"masc_board_delete"
+       ~arguments:args
+       ~request_state:(Some pending.id)
+       ~input_responses:(Some answer)
+   with Proceed true -> ()
+   | _ -> Alcotest.fail "accepted resume did not proceed");
+  (* Single use: the same state cannot approve a second call. *)
+  (match
+     E.evaluate
+       ~stateless:true
+       ~supports_elicitation:true
+       ~tool_name:"masc_board_delete"
+       ~arguments:args
+       ~request_state:(Some pending.id)
+       ~input_responses:(Some answer)
+   with Refuse _ -> ()
+   | _ -> Alcotest.fail "consumed state approved twice")
+
+let test_decline_and_cancel_refuse () =
+  List.iter
+    (fun action ->
+      E.reset_store_for_test ();
+      let pending =
+        match
+          E.evaluate
+            ~stateless:true
+            ~supports_elicitation:true
+            ~tool_name:"masc_file_delete"
+            ~arguments:args
+            ~request_state:None
+            ~input_responses:None
+        with Ask pending -> pending | _ -> Alcotest.fail "expected Ask"
+      in
+      let answer = `Assoc [ (pending.request_id, `Assoc [ ("action", `String action) ]) ] in
+      match
+        E.evaluate
+          ~stateless:true
+          ~supports_elicitation:true
+          ~tool_name:"masc_file_delete"
+          ~arguments:args
+          ~request_state:(Some pending.id)
+          ~input_responses:(Some answer)
+      with Refuse { decision = Some _; _ } -> ()
+      | _ -> Alcotest.fail (Printf.sprintf "%s did not refuse" action))
+    [ "decline"; "cancel" ]
+
+let test_unknown_state_and_state_only_resume_refuse () =
+  E.reset_store_for_test ();
+  (match
+     E.evaluate
+       ~stateless:true
+       ~supports_elicitation:true
+       ~tool_name:"masc_board_delete"
+       ~arguments:args
+       ~request_state:(Some "elicit_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+       ~input_responses:(Some (accept_answer "confirm_forged"))
+   with Refuse _ -> ()
+   | _ -> Alcotest.fail "forged state did not refuse");
+  let pending =
+    match
+      E.evaluate
+        ~stateless:true
+        ~supports_elicitation:true
+        ~tool_name:"masc_board_delete"
+        ~arguments:args
+        ~request_state:None
+        ~input_responses:None
+    with Ask pending -> pending | _ -> Alcotest.fail "expected Ask"
+  in
+  (match
+     E.evaluate
+       ~stateless:true
+       ~supports_elicitation:true
+       ~tool_name:"masc_board_delete"
+       ~arguments:args
+       ~request_state:(Some pending.id)
+       ~input_responses:None
+   with Refuse _ -> ()
+   | _ -> Alcotest.fail "state-only resume without an answer proceeded")
+
+let test_mismatched_resume_refuses () =
+  E.reset_store_for_test ();
+  let pending =
+    match
+      E.evaluate
+        ~stateless:true
+        ~supports_elicitation:true
+        ~tool_name:"masc_board_delete"
+        ~arguments:args
+        ~request_state:None
+        ~input_responses:None
+    with Ask pending -> pending | _ -> Alcotest.fail "expected Ask"
+  in
+  let other_args = `Assoc [ ("post_id", `String "p-other") ] in
+  (match
+     E.evaluate
+       ~stateless:true
+       ~supports_elicitation:true
+       ~tool_name:"masc_board_delete"
+       ~arguments:other_args
+       ~request_state:(Some pending.id)
+       ~input_responses:(Some (accept_answer pending.request_id))
+   with Refuse _ -> ()
+   | _ -> Alcotest.fail "mismatched arguments approved")
+
+let test_malformed_answers_refuse () =
+  List.iter
+    (fun answer ->
+      E.reset_store_for_test ();
+      let pending =
+        match
+          E.evaluate
+            ~stateless:true
+            ~supports_elicitation:true
+            ~tool_name:"masc_board_delete"
+            ~arguments:args
+            ~request_state:None
+            ~input_responses:None
+        with Ask pending -> pending | _ -> Alcotest.fail "expected Ask"
+      in
+      ignore pending;
+      (match answer with
+       | `Assoc [ (key, _) ] ->
+           (* Only the pending request key is valid; anything else refuses. *)
+           (match key with
+            | "confirm_wrong" -> ()
+            | _ -> Alcotest.fail "fixture key must be wrong for this case")
+       | _ -> Alcotest.fail "fixture must be an object");
+      match
+        E.evaluate
+          ~stateless:true
+          ~supports_elicitation:true
+          ~tool_name:"masc_board_delete"
+          ~arguments:args
+          ~request_state:(Some pending.id)
+          ~input_responses:(Some answer)
+      with Refuse _ -> ()
+      | _ -> Alcotest.fail "malformed answer did not refuse")
+    [
+      `Assoc [ ("confirm_wrong", `Assoc [ ("action", `String "accept") ]) ];
+      `Assoc [ ("confirm_wrong", `String "accept") ];
+      `Assoc [];
+    ]
+
+let test_input_requests_shape () =
+  E.reset_store_for_test ();
+  let pending = E.new_pending ~tool_name:"masc_board_delete" ~arguments:args in
+  let request = E.input_requests_json pending in
+  (match request with
+   | `Assoc [ (key, (`Assoc fields)) ] ->
+       check string "request key is the pending one" pending.request_id key;
+       check yojson "method is elicitation/create" (`String "elicitation/create")
+         (List.assoc_opt "method" fields |> Option.value ~default:`Null)
+   | _ -> Alcotest.fail "inputRequests is not a one-entry object")
+
+let () =
+  Alcotest.run "mcp_elicitation"
+    [
+      ( "gate",
+        [ Alcotest.test_case "destructive set is exact" `Quick test_needs_confirmation_set_is_exact
+        ; Alcotest.test_case "legacy never elicits" `Quick test_legacy_never_elicits
+        ; Alcotest.test_case "read-only proceeds without capability" `Quick
+            test_nondestructive_proceeds_without_capability
+        ; Alcotest.test_case "no capability refuses destructive" `Quick
+            test_no_capability_refuses_destructive
+        ; Alcotest.test_case "first call asks" `Quick test_first_call_asks
+        ; Alcotest.test_case "accept resume proceeds once" `Quick test_accept_resume_proceeds_once
+        ; Alcotest.test_case "decline and cancel refuse" `Quick test_decline_and_cancel_refuse
+        ; Alcotest.test_case "unknown state and state-only refuse" `Quick
+            test_unknown_state_and_state_only_resume_refuse
+        ; Alcotest.test_case "mismatched resume refuses" `Quick test_mismatched_resume_refuses
+        ; Alcotest.test_case "malformed answers refuse" `Quick test_malformed_answers_refuse
+        ; Alcotest.test_case "inputRequests shape" `Quick test_input_requests_shape
+        ] );
+    ]

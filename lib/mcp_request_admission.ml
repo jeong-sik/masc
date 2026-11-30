@@ -41,11 +41,6 @@ let removed_from_stateless_protocol = function
   | _ -> false
 ;;
 
-let takes_continuation = function
-  | "tools/call" | "resources/read" | "prompts/get" -> true
-  | _ -> false
-;;
-
 let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_request) =
   let id = P.get_id request in
   if not (method_allowed request.method_)
@@ -78,15 +73,11 @@ let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_reques
     | Ok (P.Stateless_protocol (_ : string)) when removed_from_stateless_protocol request.method_
       ->
       Answer (error ~id Mcp_error_code.Method_not_found ("Method not found: " ^ request.method_))
-    | Ok (P.Stateless_protocol (_ : string))
-      when takes_continuation request.method_ && P.request_has_continuation_fields request.params
-      ->
-      Answer
-        (error
-           ~id
-           Mcp_error_code.Invalid_params
-           "This server has no resumable request for the supplied continuation")
     | Ok ((P.Legacy_protocol | P.Stateless_protocol (_ : string)) as protocol) ->
+      (* Continuation fields ([requestState]/[inputResponses]) pass admission
+         here. The issuing handler verifies that the [requestState] names a
+         pending request it minted and refuses anything else, so a forged
+         state never reaches execution. *)
       Request { id; message; request; protocol })
 ;;
 

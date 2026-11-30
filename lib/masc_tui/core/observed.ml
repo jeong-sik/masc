@@ -114,19 +114,19 @@ let supersede next held =
   | Unreported | Absent | Failed _ | Loading _ -> Loading next
   | Value v -> Value { v with reading = Reading next }
 
-(* A read that began at another time is not the one out. Its page reached the
-   store past the guard that drops older reads, so it is the newer read and
-   takes the slot. *)
+(* A page reaches the store past the guard that drops older reads, so its
+   read takes the slot, whether it is the read out or a newer one. A notice
+   the slot recorded stays: the store cannot tell whether it came before or
+   after the newer read went out, and one more read costs less than a lost
+   notice. *)
 let extend next held =
   match held with
-  | Loading r when Clock.Mono.equal r.since_ns next.since_ns ->
-      Loading { next with invalidated = r.invalidated }
+  | Loading r -> Loading { next with invalidated = r.invalidated }
   | Value v -> (
       match v.reading with
-      | Reading r when Clock.Mono.equal r.since_ns next.since_ns ->
-          Value { v with reading = Reading { next with invalidated = r.invalidated } }
-      | Reading _ | Idle | Read_failed _ -> supersede next held)
-  | Loading _ | Unreported | Absent | Failed _ -> supersede next held
+      | Reading r -> Value { v with reading = Reading { next with invalidated = r.invalidated } }
+      | Idle | Read_failed _ -> supersede next held)
+  | Unreported | Absent | Failed _ -> supersede next held
 
 let map f = function
   | Loading read -> Loading read

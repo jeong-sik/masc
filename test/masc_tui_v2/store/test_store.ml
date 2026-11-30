@@ -12123,6 +12123,110 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
   check_tab "Work pipeline" Nav.Work_pipeline;
   check_tab "Work inbox" Nav.Work_inbox
 
+(* A re-read the server refuses for good keeps the slot's value stale and
+   stops asking until a notice or r. A failure worth retrying asks again. *)
+let test_a_refused_reread_keeps_the_value_and_stops_asking () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let held =
+    { base with
+      nav = { base.nav with workspace = Nav.Pulse };
+      runtime =
+        { base.runtime with
+          lane_addon_asks =
+            Observed.settle (Observed.answer ~observed_at:t0 []) Observed.unreported } }
+  in
+  let answer (m : Model.t) status =
+    fst
+      (Update.step ~now:t1 m
+         (Msg.Http_reply
+            { epoch = m.epoch;
+              reply =
+                Msg.Reply_lane_addon_asks
+                  (Error (Msg.Http_error { status; body = "no"; api_error = None })) }))
+  in
+  let asks_again ~force (m : Model.t) =
+    List.exists
+      (function
+        | Cmd.Http_get { req = Cmd.Get_lane_addon_asks { include_resolved = false }; _ } -> true
+        | _ -> false)
+      (Cmd.flatten (View_fetches.fetches_for_current_view ~force m))
+  in
+  Alcotest.(check bool) "a fresh value is not asked again" false
+    (asks_again ~force:false held);
+  let refused = answer held 403 in
+  (match refused.runtime.lane_addon_asks with
+   | Observed.Value
+       { data = []; freshness = Observed.Stale;
+         reading = Observed.Read_failed { retryable = false; _ }; observed_at = _ } -> ()
+   | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported
+   | Observed.Failed _ ->
+       Alcotest.fail "a refused re-read keeps the value stale with its failure");
+  Alcotest.(check bool) "a refused re-read is not asked again" false
+    (asks_again ~force:false refused);
+  Alcotest.(check bool) "r asks again" true (asks_again ~force:true refused);
+  let noticed =
+    { refused with
+      runtime =
+        { refused.runtime with
+          lane_addon_asks = Observed.invalidate refused.runtime.lane_addon_asks } }
+  in
+  Alcotest.(check bool) "a notice asks again" true (asks_again ~force:false noticed);
+  Alcotest.(check bool) "a failure worth retrying asks again" true
+    (asks_again ~force:false (answer held 503))
+
+(* RFC #55665 2.3: a list whose re-read fails to decode keeps its rows stale
+   and is not asked again on every plan. The next notice asks again. *)
+let test_a_list_reread_that_fails_to_decode_waits_for_a_notice () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let fresh x = Observed.settle (Observed.answer ~observed_at:t0 x) Observed.unreported in
+  let m0 =
+    { base with
+      nav = { base.nav with workspace = Nav.Knowledge };
+      knowledge =
+        { (Knowledge_store.set_tab Nav.Knowledge_artifacts base.knowledge) with
+          artifacts = fresh [];
+          artifact_checks = fresh [] } }
+  in
+  let fail (m : Model.t) err =
+    fst
+      (Update.step ~now:t1 m
+         (Msg.Http_reply
+            { epoch = m.epoch;
+              reply =
+                Msg.Reply_artifacts
+                  { generation = m.knowledge.artifact_list_generation; result = Error err } }))
+  in
+  let names_list cmds =
+    List.exists
+      (function Cmd.Http_get { req = Cmd.Get_artifacts _; _ } -> true | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  let plans_list (m : Model.t) =
+    names_list (View_fetches.fetches_for_current_view ~force:false m)
+  in
+  let undecoded = fail m0 (Msg.Decode_error "artifacts[0]: drift") in
+  Alcotest.(check bool) "the rows stay" true
+    (match Observed.to_option undecoded.knowledge.artifacts with
+     | Some [] -> true
+     | Some (_ :: _) | None -> false);
+  Alcotest.(check bool) "a list that fails to decode is not asked again" false
+    (plans_list undecoded);
+  let _, notice_cmds =
+    Update.step ~now:t1 undecoded
+      (Msg.Sse_event
+         { epoch = undecoded.epoch;
+           event =
+             Msg.Sse_observer_delivery
+               { cursor = None;
+                 decoded =
+                   Wire_observer.Event
+                     (Wire_observer.Observation_changed
+                        { topic = `Published_artifacts; scope = `Workspace }) } })
+  in
+  Alcotest.(check bool) "a notice asks again" true (names_list notice_cmds);
+  Alcotest.(check bool) "a failure worth retrying asks again" true
+    (plans_list (fail m0 (Msg.Http_error { status = 503; body = "busy"; api_error = None })))
+
 (* Each backlog notice sends the next verification generation, and the reply
    guard drops older generations' answers. The newer generation takes the slot,
    so its answer does not inherit the notice on a read whose answer is
@@ -26215,6 +26319,10 @@ let () =
             `Quick test_a_newer_verification_generation_takes_the_slot;
           Alcotest.test_case "A write refresh turns the slots it re-reads stale"
             `Quick test_a_write_refresh_turns_the_slots_it_rereads_stale;
+          Alcotest.test_case "A refused re-read keeps the value and stops asking"
+            `Quick test_a_refused_reread_keeps_the_value_and_stops_asking;
+          Alcotest.test_case "A list re-read that fails to decode waits for a notice"
+            `Quick test_a_list_reread_that_fails_to_decode_waits_for_a_notice;
           Alcotest.test_case "A goals failure ends the planning read"
             `Quick test_a_goals_failure_ends_the_planning_read;
           Alcotest.test_case

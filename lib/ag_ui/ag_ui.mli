@@ -52,7 +52,26 @@ type tool_stream_occurrence =
   ; provider_message_id : string option
   ; block_index : int
   }
-(** The streamed tool call a [TOOL_CALL_*] frame names. *)
+(** Where a streamed tool call sits in its provider response. *)
+
+type tool_call =
+  { run_id : string
+  ; turn : int
+  ; occurrence : tool_stream_occurrence
+  ; provider_tool_call_id : string option
+  }
+(** The streamed tool call a [TOOL_CALL_*] frame names. [turn] is the
+    journal seq of the turn's [Run_started]. [provider_tool_call_id] is the
+    provider's id for the call, which it may leave out or reuse; the frame
+    carries it in [metadata.masc.providerToolCallId]. *)
+
+val tool_call_id : tool_call -> string
+(** [keeper-tool-<run_id>-<turn>-<stream_scope>-<block_index>], the
+    [toolCallId] of the call's frames (RFC-agui-1-0-conformance D2). The run
+    id is one per thread, the turn one per run, the stream scope fresh on
+    every runtime attempt and the block index one per scope, so no two calls
+    of a thread share it. The three integers end the id, so it reads one way
+    even when the run id holds a [-]. *)
 
 type tool_call_arguments =
   | Arguments_delta of string
@@ -99,30 +118,12 @@ val text_message_end :
   event
 
 val tool_call_start :
-  ?timestamp:float ->
-  thread_id:string ->
-  ?run_id:string ->
-  ?tool_call_id:string ->
-  tool_call_name:string ->
-  tool_stream_occurrence ->
-  event
+  ?timestamp:float -> thread_id:string -> tool_call_name:string -> tool_call -> event
 
 val tool_call_args :
-  ?timestamp:float ->
-  thread_id:string ->
-  ?run_id:string ->
-  ?tool_call_id:string ->
-  tool_stream_occurrence ->
-  tool_call_arguments ->
-  event
+  ?timestamp:float -> thread_id:string -> tool_call -> tool_call_arguments -> event
 
-val tool_call_end :
-  ?timestamp:float ->
-  thread_id:string ->
-  ?run_id:string ->
-  ?tool_call_id:string ->
-  tool_stream_occurrence ->
-  event
+val tool_call_end : ?timestamp:float -> thread_id:string -> tool_call -> event
 
 val custom :
   ?timestamp:float ->

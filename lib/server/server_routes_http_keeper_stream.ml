@@ -2902,7 +2902,7 @@ let project_and_emit_operation_member ~base_path ~keeper_name ~redact_text ~seq 
   in
   let projection, projected =
     Server_keeper_chat_agui_projection.project
-      ~base_path ~timestamp:ts ~redact_text projection member_event
+      ~base_path ~seq ~timestamp:ts ~redact_text projection member_event
   in
   Option.iter (fun event ->
     let operation_id = Keeper_chat_operation.Operation_id.to_string member_id in

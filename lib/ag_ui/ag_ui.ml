@@ -37,6 +37,13 @@ type tool_stream_occurrence =
   ; block_index : int
   }
 
+type tool_call =
+  { run_id : string
+  ; turn : int
+  ; occurrence : tool_stream_occurrence
+  ; provider_tool_call_id : string option
+  }
+
 type tool_call_arguments =
   | Arguments_delta of string
   | Arguments_snapshot of string
@@ -49,13 +56,18 @@ let timestamp_ms seconds = Float.to_int (Float.round (seconds *. 1000.))
    AG-UI 1.0 gives threadId and runId to RUN_STARTED and RUN_FINISHED only. *)
 let frame_metadata ~thread_id ?run_id () : Wire.frame_metadata = { masc = { thread_id; run_id } }
 
-let tool_metadata ~thread_id ?run_id (occurrence : tool_stream_occurrence) : Wire.tool_metadata =
+let tool_call_id (call : tool_call) =
+  Printf.sprintf "keeper-tool-%s-%d-%d-%d" call.run_id call.turn
+    call.occurrence.stream_scope call.occurrence.block_index
+
+let tool_metadata ~thread_id (call : tool_call) : Wire.tool_metadata =
   { masc =
       { thread_id
-      ; run_id
-      ; tool_stream_scope = occurrence.stream_scope
-      ; provider_message_id = occurrence.provider_message_id
-      ; tool_call_block_index = occurrence.block_index
+      ; run_id = Some call.run_id
+      ; tool_stream_scope = call.occurrence.stream_scope
+      ; provider_message_id = call.occurrence.provider_message_id
+      ; provider_tool_call_id = call.provider_tool_call_id
+      ; tool_call_block_index = call.occurrence.block_index
       }
   }
 
@@ -100,14 +112,13 @@ let text_message_end ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?messa
   let timestamp = timestamp_ms timestamp in
   Text_message_end { timestamp; message_id; metadata = frame_metadata ~thread_id ?run_id () }
 
-let tool_call_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_call_id
-    ~tool_call_name (occurrence : tool_stream_occurrence) : event =
+let tool_call_start ?(timestamp = Time_compat.now ()) ~thread_id ~tool_call_name call : event =
   let timestamp = timestamp_ms timestamp in
   Tool_call_start
-    { timestamp; tool_call_id; tool_call_name; metadata = tool_metadata ~thread_id ?run_id occurrence }
+    { timestamp; tool_call_id = tool_call_id call; tool_call_name
+    ; metadata = tool_metadata ~thread_id call }
 
-let tool_call_args ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_call_id
-    (occurrence : tool_stream_occurrence) arguments : event =
+let tool_call_args ?(timestamp = Time_compat.now ()) ~thread_id call arguments : event =
   let timestamp = timestamp_ms timestamp in
   let delta, snapshot =
     match arguments with
@@ -115,12 +126,13 @@ let tool_call_args ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_ca
     | Arguments_snapshot snapshot -> None, Some snapshot
   in
   Tool_call_args
-    { timestamp; tool_call_id; delta; snapshot; metadata = tool_metadata ~thread_id ?run_id occurrence }
+    { timestamp; tool_call_id = tool_call_id call; delta; snapshot
+    ; metadata = tool_metadata ~thread_id call }
 
-let tool_call_end ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_call_id
-    (occurrence : tool_stream_occurrence) : event =
+let tool_call_end ?(timestamp = Time_compat.now ()) ~thread_id call : event =
   let timestamp = timestamp_ms timestamp in
-  Tool_call_end { timestamp; tool_call_id; metadata = tool_metadata ~thread_id ?run_id occurrence }
+  Tool_call_end
+    { timestamp; tool_call_id = tool_call_id call; metadata = tool_metadata ~thread_id call }
 
 let custom ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~name value : event =
   let timestamp = timestamp_ms timestamp in

@@ -539,7 +539,7 @@ export async function loadPulseBundle(
       : resourceCache.fetch<readonly PulseKeeperRow[]>(
           PULSE_CACHE_KEYS.keepers,
           (signal) => wrapResult(apiGet('/api/v1/gate/keepers?detailed=true', { signal, decode: decodePulseKeepers })),
-          { ttlMs: 12_000, topics: PULSE_RESOURCE_TOPICS.keepers, reason },
+          { ttlMs: 12_000, topics: PULSE_RESOURCE_TOPICS.keepers, reason, retainOnRetryableError: true },
         ),
     isMultiAccount
       ? Promise.resolve(observedAbsent<readonly PulseKeeperCostRow[]>('multi_account_unbridged'))
@@ -572,12 +572,12 @@ export async function loadPulseBundle(
     resourceCache.fetch<PulseGoalsSnapshot>(
       PULSE_CACHE_KEYS.goals,
       (signal) => wrapResult(apiGet('/api/v1/dashboard/goals', { signal, decode: decodeGoals })),
-      { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.goals, reason },
+      { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.goals, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<readonly PulseBoardPost[]>(
       PULSE_CACHE_KEYS.board,
       (signal) => wrapResult(apiGet('/api/v1/dashboard/board?sort_by=recent&limit=24&exclude_system=true', { signal, decode: decodeBoardPosts })),
-      { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.board, reason },
+      { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.board, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<PulseWorldMemoryDigest>(
       PULSE_CACHE_KEYS.worldMemory,

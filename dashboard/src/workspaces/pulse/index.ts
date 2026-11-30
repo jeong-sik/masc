@@ -58,6 +58,22 @@ import type {
 } from './types'
 import './pulse.css'
 
+function PulseReadWarning({ observation, late }: { observation: Observed<unknown>; late: boolean }) {
+  const error = observation.kind === 'value' ? observation.refreshError : undefined
+  const visible = late || error !== undefined
+  const failedLabel = '갱신 실패'
+  return html`
+    <span
+      class="pulse-pill pulse-read-warning"
+      data-tone="warn"
+      data-stale=${visible ? 'true' : 'false'}
+      data-width-label=${failedLabel}
+      aria-hidden=${visible ? undefined : 'true'}
+      title=${error?.message}
+    ><span>${error ? failedLabel : '지연됨'}</span></span>
+  `
+}
+
 const SPARKLINE_SERIES: readonly UPlotSeriesSpec[] = [
   {
     label: 'Turns',
@@ -327,7 +343,11 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const attentionErrors: string[] = []
   if (bundle.approvals.kind === 'failed') attentionErrors.push(`도구 승인 조회 실패: ${bundle.approvals.error.message}`)
   if (bundle.asks.kind === 'failed') attentionErrors.push(`Keeper 질문 조회 실패: ${bundle.asks.error.message}`)
-  if (bundle.keepers.kind === 'failed') attentionErrors.push(`Keeper 상태 조회 실패: ${bundle.keepers.error.message}`)
+  if (bundle.keepers.kind === 'failed') {
+    attentionErrors.push(`Keeper 상태 조회 실패: ${bundle.keepers.error.message}`)
+  } else if (bundle.keepers.kind === 'value' && bundle.keepers.refreshError) {
+    attentionErrors.push(`Keeper 상태 갱신 실패: ${bundle.keepers.refreshError.message}`)
+  }
   const attentionUnchecked: string[] = []
   if (bundle.approvals.kind === 'absent' || bundle.approvals.kind === 'unreported') {
     attentionUnchecked.push(
@@ -419,7 +439,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             <div class="pulse-card-head">
               <div class="pulse-card-title-group">
                 <h2>Company Fleet · 24h Activity</h2>
-                <span class="pulse-pill" data-tone="warn" data-stale=${late.keepers ? 'true' : 'false'} aria-hidden=${late.keepers ? undefined : 'true'}>지연됨</span>
+                <${PulseReadWarning} observation=${bundle.keepers} late=${late.keepers} />
               </div>
               <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/keepers')}>
                 전체 Keeper →
@@ -583,7 +603,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             <div class="pulse-card-head">
               <div class="pulse-card-title-group">
                 <h2>Team Handoff & Succession Pulse</h2>
-                <span class="pulse-pill" data-tone="warn" data-stale=${late.board ? 'true' : 'false'} aria-hidden=${late.board ? undefined : 'true'}>지연됨</span>
+                <${PulseReadWarning} observation=${bundle.board} late=${late.board} />
               </div>
               <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/knowledge/board')}>
                 Board 열기 →
@@ -718,7 +738,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             <div class="pulse-card-head">
               <div class="pulse-card-title-group">
                 <h2>Active Goals</h2>
-                <span class="pulse-pill" data-tone="warn" data-stale=${late.goals ? 'true' : 'false'} aria-hidden=${late.goals ? undefined : 'true'}>지연됨</span>
+                <${PulseReadWarning} observation=${bundle.goals} late=${late.goals} />
               </div>
               <div class="pulse-header-meta">
                 ${goalsSnapshot?.state === 'approval_queue_unavailable' && html`

@@ -517,6 +517,74 @@ describe('PulseWorkspace DOM Integration', () => {
 
   })
 
+  it('keeps Pulse lists visible through retryable refresh failures and replaces them on recovery', async () => {
+    let unavailable: 'none' | 'keepers' | 'all' = 'none'
+    let revision = 'first'
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      })
+      const fail = () => json({ error: 'source temporarily unavailable' }, 503)
+      if (path.includes('/api/v1/gate/keepers')) {
+        return unavailable !== 'none' ? fail() : json({
+          keepers: [{ name: `keeper-${revision}`, phase: 'idle', health: 'healthy' }],
+        })
+      }
+      if (path.includes('/api/v1/dashboard/board')) {
+        return unavailable === 'all' ? fail() : json({
+          posts: [{ id: 'b1', title: `Handoff ${revision}`, body: 'Over to @code-reviewer-uncle', author: 'code-reviewer-sister', comment_count: 2 }],
+        })
+      }
+      if (path.includes('/api/v1/dashboard/goals')) {
+        return unavailable === 'all' ? fail() : json({
+          approval_queue_state: { state: 'ready' },
+          tree: [{ id: 'g1', title: `Goal ${revision}`, phase: 'Executing' }],
+        })
+      }
+      if (path.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
+      if (path.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      return json({})
+    }))
+
+    const { container, getAllByText, getByRole, findByRole } = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const expectLists = (value: string) => {
+      expect(container.textContent).toContain(`keeper-${value}`)
+      expect(container.textContent).toContain(`Handoff ${value}`)
+      expect(container.textContent).toContain(`Goal ${value}`)
+    }
+    await waitFor(() => expectLists('first'))
+
+    const attention = getByRole('region', { name: '주의 필요 대기열' })
+    const activeKeepers = container.querySelector('[data-kpi-id="active_keepers"]')
+    await waitFor(() => expect(attention.textContent).toContain('Keeper 오류 없음'))
+
+    unavailable = 'keepers'
+    fireEvent.click(await findByRole('button', { name: '새로고침' }))
+    await waitFor(() => {
+      expect(attention.textContent).toContain('Keeper 상태 갱신 실패')
+      expect(attention.textContent).toContain('대기열을 확정할 수 없습니다')
+      expect(activeKeepers?.textContent).toContain('마지막 조회 · 갱신 실패')
+    })
+    expect(attention.textContent).not.toContain('Keeper 오류 없음')
+    expectLists('first')
+
+    unavailable = 'all'
+    fireEvent.click(await findByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(getAllByText('갱신 실패')).toHaveLength(3))
+    expectLists('first')
+
+    unavailable = 'none'
+    revision = 'second'
+    fireEvent.click(await findByRole('button', { name: '새로고침' }))
+    await waitFor(() => expectLists('second'))
+    expect(container.textContent).not.toContain('갱신 실패')
+    expect(attention.textContent).toContain('Keeper 오류 없음')
+  })
+
   it('clamps /api/v1/dashboard/keeper-costs?window=1440 on 7d and 30d windows (P1-4)', async () => {
     const requestedUrls: string[] = []
     vi.stubGlobal(

@@ -241,6 +241,21 @@
   color: var(--info-fg);
 }
 
+/* Reserve room for the wider status so a failure cannot wrap the card actions. */
+.pulse-read-warning {
+  display: inline-grid;
+}
+
+.pulse-read-warning::before,
+.pulse-read-warning > span {
+  grid-area: 1 / 1;
+}
+
+.pulse-read-warning::before {
+  content: attr(data-width-label);
+  visibility: hidden;
+}
+
 .pulse-pill[data-stale="false"] {
   visibility: hidden;
 }

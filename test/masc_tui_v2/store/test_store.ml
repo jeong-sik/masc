@@ -9917,6 +9917,16 @@ let test_infra_changes_follow_the_selected_repository () =
     | None ->
         false
   in
+  let has_no_answer inf =
+    match Infra_store.selected_repo_activity inf with
+    | Some (_, Observed.Unreported) -> true
+    | Some
+        ( _,
+          ( Observed.Value _ | Observed.Absent | Observed.Loading _
+          | Observed.Failed _ ) )
+    | None ->
+        false
+  in
   let masc_answer =
     activity
       [ change ~path:"lib/a.ml" ~keeper:"alpha"; change ~path:"lib/b.ml" ~keeper:"beta" ]
@@ -9982,8 +9992,9 @@ let test_infra_changes_follow_the_selected_repository () =
   Alcotest.(check (list string))
     "moving to another repository hides the previous answer" []
     (paths inf2);
-  Alcotest.(check bool) "the moved-to repository waits for its own answer" true
-    (is_waiting inf2);
+  Alcotest.(check bool)
+    "the moved-to repository has no answer until its read goes out" true
+    (has_no_answer inf2);
   let inf3 =
     Infra_store.request_repo_activity ~repo_id:"docs" inf2
     |> Infra_store.apply_repo_activity ~repo_id:"masc" ~observed_at:t1
@@ -9994,7 +10005,7 @@ let test_infra_changes_follow_the_selected_repository () =
   Alcotest.(check (list string))
     "a late answer for the previous repository is dropped" [] (paths inf3);
   Alcotest.(check bool) "a failure for the previous repository is dropped"
-    true (is_waiting inf3);
+    true (has_no_answer inf3);
   let inf4 =
     Infra_store.apply_repo_activity ~repo_id:"docs" ~observed_at:t1 docs_answer
       inf3
@@ -10018,8 +10029,49 @@ let test_infra_changes_follow_the_selected_repository () =
   Alcotest.(check (list string))
     "a filter that moves the cursor asks for that repository's activity"
     [ "docs" ] (activity_gets cmds_docs);
-  Alcotest.(check bool) "the changes panel waits for docs" true
-    (is_waiting m_docs.infra);
+  Alcotest.(check bool) "the changes panel has no answer for docs yet" true
+    (has_no_answer m_docs.infra);
+  let m_docs_sent, cmds_docs_sent =
+    Update.step ~now:t1 m_docs
+      (Msg.Http_reply
+         {
+           epoch = m_docs.epoch;
+           reply =
+             Msg.Reply_action_ack
+               {
+                 label = Say.literal "refresh";
+                 ack_scope = Msg.Ack_refresh_view;
+                 for_modal = None;
+                 result = Ok ();
+               };
+         })
+  in
+  Alcotest.(check (list string)) "a refresh sends the docs read"
+    [ "docs" ] (activity_gets (Cmd.flatten cmds_docs_sent));
+  Alcotest.(check bool) "once its read is sent, the changes panel waits for docs"
+    true (is_waiting m_docs_sent.infra);
+  (* A repositories reply can move the cursor without pointing the panel. *)
+  let m_moved, cmds_moved =
+    Update.step ~now:t1 { on_repos with infra = inf2 }
+      (Msg.Http_reply
+         {
+           epoch = on_repos.epoch;
+           reply =
+             Msg.Reply_action_ack
+               {
+                 label = Say.literal "refresh";
+                 ack_scope = Msg.Ack_refresh_view;
+                 for_modal = None;
+                 result = Ok ();
+               };
+         })
+  in
+  Alcotest.(check (list string)) "the moved-to repository is read"
+    [ "docs" ] (activity_gets (Cmd.flatten cmds_moved));
+  Alcotest.(check (list string))
+    "the panel keeps masc's answer while the docs read is out"
+    [ "lib/a.ml"; "lib/b.ml" ]
+    (paths (Infra_store.move_selection ~pane_index:0 ~delta:(-1) m_moved.infra));
   let _, cmds_doc = Update_nav.set_active_filter_query "doc" m_docs in
   Alcotest.(check (list string))
     "a filter edit that keeps the cursor asks for nothing" []
@@ -11787,6 +11839,95 @@ let in_alpha_chat (m : Model.t) =
       };
   }
 
+(* A slot nobody has answered waits on the GET the step sent: that GET's
+   epoch, send time and deadline. A slot holding a failure keeps it. *)
+let test_first_reads_wait_on_the_get_that_went_out () =
+  let refresh (m : Model.t) =
+    Update.step ~now:t1 m
+      (Msg.Http_reply
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_action_ack
+               {
+                 label = Say.literal "refresh";
+                 ack_scope = Msg.Ack_refresh_view;
+                 for_modal = None;
+                 result = Ok ();
+               };
+         })
+  in
+  let sent (m : Model.t) cmds req =
+    List.mem (Cmd.Http_get { epoch = m.epoch; req }) (Cmd.flatten cmds)
+  in
+  let waits_on (m : Model.t) req = function
+    | Observed.Loading (read : Observed.read) ->
+        let expected = Cmd.read_of_get ~epoch:m.epoch ~now:t1 req in
+        Epoch.equal read.epoch expected.epoch
+        && Clock.Mono.equal read.since_ns expected.since_ns
+        && Clock.Mono.equal read.deadline_ns expected.deadline_ns
+    | Observed.Value _ | Observed.Unreported | Observed.Absent
+    | Observed.Failed _ ->
+        false
+  in
+  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let pulse, cmds = refresh m0 in
+  Alcotest.(check bool) "Pulse sends the shell and roster reads" true
+    (sent pulse cmds Cmd.Get_dashboard_shell
+     && sent pulse cmds Cmd.Get_keepers_roster);
+  Alcotest.(check bool) "the shell waits on the read that went out" true
+    (waits_on pulse Cmd.Get_dashboard_shell pulse.fleet.shell);
+  Alcotest.(check bool) "the roster waits on the read that went out" true
+    (waits_on pulse Cmd.Get_keepers_roster pulse.fleet.keepers);
+  let earlier =
+    Observed.loading
+      (Observed.read ~epoch:m0.epoch ~since_ns:t0 ~deadline_ns:t0)
+  in
+  let next_epoch = Epoch.next m0.epoch in
+  let moved, _ =
+    refresh { m0 with epoch = next_epoch; fleet = { m0.fleet with shell = earlier } }
+  in
+  Alcotest.(check bool) "a read from an earlier epoch gives way to this epoch's"
+    true (waits_on moved Cmd.Get_dashboard_shell moved.fleet.shell);
+  let failed = Observed.failed ~reason:"HTTP 503" ~retryable:true ~at:t0 in
+  let refailed, _ = refresh { m0 with fleet = { m0.fleet with shell = failed } } in
+  Alcotest.(check bool) "a failed shell keeps its failure while it is read again"
+    true (Observed.is_failed refailed.fleet.shell);
+  let history_req =
+    Cmd.Get_chat_history { keeper = "alpha"; limit = Some 80; cursor = None }
+  in
+  let chat, chat_cmds = refresh (in_alpha_chat m0) in
+  Alcotest.(check bool) "the chat tab sends the first history page" true
+    (sent chat chat_cmds history_req);
+  Alcotest.(check bool) "a history nobody has read waits on that page" true
+    (match Fleet_store.String_map.find_opt "alpha" chat.fleet.chat_histories with
+     | Some history -> waits_on chat history_req history
+     | None -> false)
+
+(* Goals came back and the executor asks for tasks with a timeout of its own. *)
+let test_planning_tasks_wait_on_the_call_that_is_out () =
+  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let first = Cmd.read_of_get ~epoch:m0.epoch ~now:t0 Cmd.Get_planning in
+  let sent =
+    { m0 with work = Work_store.start_planning_tasks ~read:first m0.work }
+  in
+  let goals, _ =
+    Update.step ~now:t2 sent
+      (Msg.Http_reply
+         { epoch = sent.epoch; reply = Msg.Reply_planning_goals [ sample_goal () ] })
+  in
+  let tasks_call = Cmd.read_of_get ~epoch:sent.epoch ~now:t2 Cmd.Get_planning in
+  Alcotest.(check bool)
+    "the tasks read keeps when it began and takes the tasks call's deadline" true
+    (match goals.work.planning with
+     | Observed.Loading (read : Observed.read) ->
+         Epoch.equal read.epoch sent.epoch
+         && Clock.Mono.equal read.since_ns t0
+         && Clock.Mono.equal read.deadline_ns tasks_call.deadline_ns
+     | Observed.Value _ | Observed.Unreported | Observed.Absent
+     | Observed.Failed _ ->
+         false)
+
 let test_reopen_keeper_queue_and_reconcile () =
   let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
   let drafts = Drafts.set_active_keeper "alpha" model.drafts in
@@ -11804,6 +11945,20 @@ let test_reopen_keeper_queue_and_reconcile () =
     Update.step ~now:t2 model (Msg.Http_reply { epoch = model.Model.epoch;
        reply = Msg.Reply_chat_queue { keeper; requested_at; operations; running_batch = None; result } }) |> fst in
   let progress = receive model ~keeper:"alpha" ~requested_at:t1 [op] None in
+  Alcotest.(check bool)
+    "a partial receipt keeps when its read began and waits for the next page"
+    true
+    (match (Fleet_store.chat_queue_for ~keeper:"alpha" progress.fleet).read with
+     | Observed.Loading (read : Observed.read) ->
+         let next_page =
+           Cmd.read_of_get ~epoch:progress.epoch ~now:t2
+             (Cmd.Get_chat_queue { keeper = "alpha" })
+         in
+         Clock.Mono.equal read.since_ns t1
+         && Clock.Mono.equal read.deadline_ns next_page.deadline_ns
+     | Observed.Value _ | Observed.Unreported | Observed.Absent
+     | Observed.Failed _ ->
+         false);
   Alcotest.(check bool) "a partial receipt keeps its active read"
     false (List.exists (function Cmd.Http_get { req = Cmd.Get_chat_queue _; _ } -> true | _ -> false)
              (View_fetches.overlay_fetches progress));
@@ -15048,7 +15203,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
         revision = 1;
         kind = Knowledge_store.Diagram_pele_card;
         mode = Knowledge_store.Diagram_mode_auto;
-        payload = Observed.loading ~since_ns:t0;
+        render = Knowledge_store.Diagram_rendering;
         scroll = 0;
         copy_source = "";
       }
@@ -17178,15 +17333,18 @@ let test_ux_sweep_12_fixes () =
      | _ -> false);
   (* mark_thread_loading preserves matching loaded Value and settled non-retryable 404 unless force=true *)
   let k_keep_loaded =
-    Knowledge_store.mark_thread_loading ~post_id:"post-a" ~since_ns:t0
+    Knowledge_store.mark_thread_loading ~post_id:"post-a"
+      ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0)
       m_thread_a.knowledge
   in
   let k_keep_404 =
-    Knowledge_store.mark_thread_loading ~post_id:"post-1" ~since_ns:t0
+    Knowledge_store.mark_thread_loading ~post_id:"post-1"
+      ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0)
       m_board_404.knowledge
   in
   let k_force_404 =
-    Knowledge_store.mark_thread_loading ~force:true ~post_id:"post-1" ~since_ns:t0
+    Knowledge_store.mark_thread_loading ~force:true ~post_id:"post-1"
+      ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0)
       m_board_404.knowledge
   in
   Alcotest.(check bool)
@@ -25582,6 +25740,10 @@ let () =
             `Quick test_cut_reply_reads_the_operation_journal;
           Alcotest.test_case "reopened queue reads the server and preserves input provenance"
             `Quick test_reopen_keeper_queue_and_reconcile;
+          Alcotest.test_case "A first read waits on the GET that went out"
+            `Quick test_first_reads_wait_on_the_get_that_went_out;
+          Alcotest.test_case "Planning tasks wait on the call that is out"
+            `Quick test_planning_tasks_wait_on_the_call_that_is_out;
           Alcotest.test_case
             "A pruned journal draws nothing; a failed read is an incident"
             `Quick test_cut_reply_journal_failures;
@@ -28283,7 +28445,7 @@ let () =
                     {
                       m1.runtime with
                       mcp_call_form = Some (1, Nav.Schedule_form);
-                      mcp_call_result = Observed.loading ~since_ns:t0;
+                      mcp_call_result = Observed.loading (Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0);
                       pending_addon_decl_path = Some "addons/test.toml";
                     };
                 }
@@ -31092,6 +31254,9 @@ let () =
                             true
                         | _ -> false)
                       (Cmd.flatten cmds_e));
+              Alcotest.(check bool)
+                "[e] the keeper schema waits on the read it sent" true
+                (Observed.is_loading m_e.config.schema);
               let m_s, cmds_s = step_k m_sb (char_key "S") in
               Alcotest.(check bool)
                 "[S] on Infra_sandboxes opens Settings_sandbox_ssh for Target_runtime, clears search_query, and fetches runtime schema"
@@ -31117,6 +31282,9 @@ let () =
                             true
                         | _ -> false)
                       (Cmd.flatten cmds_s));
+              Alcotest.(check bool)
+                "[S] the runtime schema waits on the read it sent" true
+                (Observed.is_loading m_s.config.schema);
               let m_sb_sidebar =
                 { m_sb with nav = { m_sb.nav with sidebar_focused = true } }
               in

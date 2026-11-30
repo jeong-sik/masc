@@ -77,6 +77,26 @@ let paint_selected_row ~grid ~clip ~(row_rect : Rect.t) ~(theme : Theme.t)
     ~style:(Style.make ~fg:rail_fg ~bg ~attrs:Attr.bold ())
     Glyph.Left_rail
 
+let draw_failed_notice ~grid ~(rect : Rect.t) ~(theme : Theme.t)
+    ~(lang : Say.lang) ~bg ~cy ~reason ~retryable =
+  let suffix =
+    if retryable then say lang ~ko:" (재시도 가능 · [r])" ~en:" (retryable · [r])"
+    else ""
+  in
+  Card.draw_left_rail ~bg ~tone:Theme.Status_critical grid ~x:rect.x ~y:cy
+    ~h:1 ~theme;
+  let txt =
+    Glyph.to_utf8 Glyph.Live_failing ^ " "
+    ^ say lang
+        ~ko:("조회 실패: " ^ reason ^ suffix)
+        ~en:("Fetch failed: " ^ reason ^ suffix)
+  in
+  ignore
+    (put_clipped ~grid ~clip:rect ~x:(rect.x + 2) ~y:cy
+       ~max_w:(Int.max 0 (rect.w - 2))
+       ~style:(Typography.status ~bg ~bold:true theme Theme.Status_critical)
+       txt)
+
 let draw_observed_notice ~grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(lang : Say.lang) ~bg (obs : 'a Observed.t) =
   if Rect.is_empty rect then ()
@@ -108,23 +128,7 @@ let draw_observed_notice ~grid ~(rect : Rect.t) ~(theme : Theme.t)
           (put_clipped ~grid ~clip:rect ~x:rect.x ~y:cy ~max_w:rect.w
              ~style:(Typography.whisper ~bg theme) txt)
     | Observed.Failed { reason; retryable; _ } ->
-        let suffix =
-          if retryable then say lang ~ko:" (재시도 가능 · [r])" ~en:" (retryable · [r])"
-          else ""
-        in
-        Card.draw_left_rail ~bg ~tone:Theme.Status_critical grid ~x:rect.x ~y:cy
-          ~h:1 ~theme;
-        let txt =
-          Glyph.to_utf8 Glyph.Live_failing ^ " "
-          ^ say lang
-              ~ko:("조회 실패: " ^ reason ^ suffix)
-              ~en:("Fetch failed: " ^ reason ^ suffix)
-        in
-        ignore
-          (put_clipped ~grid ~clip:rect ~x:(rect.x + 2) ~y:cy
-             ~max_w:(Int.max 0 (rect.w - 2))
-             ~style:(Typography.status ~bg ~bold:true theme Theme.Status_critical)
-             txt)
+        draw_failed_notice ~grid ~rect ~theme ~lang ~bg ~cy ~reason ~retryable
     | Observed.Value _ -> ()
 
 let activity_kind_spec ~lang = function
@@ -279,7 +283,7 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
     let mode_lbl =
       match diagram.mode with
       | Knowledge_store.Diagram_mode_auto -> (
-          match Observed.to_option diagram.payload with
+          match Knowledge_store.memory_diagram_rendered diagram with
           | Some (Knowledge_store.Diagram_pele_png { format_label; _ }) ->
               "Auto · " ^ format_label
           | Some (Knowledge_store.Diagram_text _) | None -> "Auto")
@@ -341,8 +345,8 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             (Store_scroll.drop skip lines)
         end
       in
-      match diagram.payload with
-      | Observed.Value { data = Knowledge_store.Diagram_pele_png { fallback_lines; _ }; _ } ->
+      match diagram.render with
+      | Knowledge_store.Diagram_rendered (Knowledge_store.Diagram_pele_png { fallback_lines; _ }) ->
           if Memory_diagram.can_render_png_in_rect ~content_rect:rect diagram
           then
             (* Clean surface canvas so Kitty/iTerm2 pixel overlay paints without text bleed *)
@@ -355,12 +359,12 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                  ~en:"Viewport narrow · showing text fallback");
             draw_text_lines fallback_lines
           end
-      | Observed.Value { data = Knowledge_store.Diagram_text { lines; note }; _ } ->
+      | Knowledge_store.Diagram_rendered (Knowledge_store.Diagram_text { lines; note }) ->
           (match note with
           | Some n when not (String.equal (String.trim n) "") -> draw_note n
           | Some _ | None -> ());
           draw_text_lines lines
-      | Observed.Loading _ ->
+      | Knowledge_store.Diagram_rendering ->
           let msg =
             Glyph.to_utf8 Glyph.Transport_reconnecting ^ " "
             ^ say lang ~ko:"다이어그램 렌더링 중..." ~en:"Rendering diagram..."
@@ -370,8 +374,12 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                ~max_w:body_rect.w
                ~style:(Typography.whisper ~bg theme)
                msg)
-      | (Observed.Absent | Observed.Unreported | Observed.Failed _) as obs ->
-          draw_observed_notice ~grid ~rect:body_rect ~theme ~lang ~bg obs
+      | Knowledge_store.Diagram_render_failed reason ->
+          (* Same notice a failed read draws, so the screen reads as before. *)
+          if not (Rect.is_empty body_rect) then
+            let cy = body_rect.y + Int.min 1 (Int.max 0 (body_rect.h / 2)) in
+            draw_failed_notice ~grid ~rect:body_rect ~theme ~lang ~bg ~cy ~reason
+              ~retryable:true
     end
 
 (* --- Mode Switch Pills Bar --- *)

@@ -2905,8 +2905,11 @@ let rec execute_slash ~now (m : Model.t) cmd =
       match Yojson.Safe.from_string raw_args with
       | `Assoc _ as arguments ->
           let runtime, rpc_id = Runtime_store.next_mcp_rpc_id m.runtime in
+          let req = Cmd.Post_mcp_tools_call { rpc_id; tool_name; arguments } in
           let runtime =
-            { runtime with mcp_call_result = Observed.loading ~since_ns:now }
+            { runtime with
+              mcp_call_result =
+                Observed.loading (Cmd.read_of_post ~epoch:m.epoch ~now req) }
           in
           let m_exec = { m with runtime } in
           let insp = Nav.Tool_inspector tool_name in
@@ -2919,15 +2922,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
               (Say.make ~ko:("MCP 도구 실행 중: " ^ tool_name)
                  ~en:("Executing MCP tool: " ^ tool_name))
               m_dive
-          , dive_cmds
-            @ [
-                Cmd.Http_post
-                  {
-                    epoch = m.epoch;
-                    req =
-                      Cmd.Post_mcp_tools_call { rpc_id; tool_name; arguments };
-                  };
-              ] )
+          , dive_cmds @ [ Cmd.Http_post { epoch = m.epoch; req } ] )
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
           ( Model.with_toast ~now ~level:Model.Toast_error
               (Say.make
@@ -7947,8 +7942,6 @@ and execute_action ~now (m : Model.t) action =
                           else
                             m.fleet
                             |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-                            |> Fleet_store.mark_chat_history_loading
-                                 ~keeper:name
                         in
                         let config =
                           if already_chat then m.config
@@ -9640,8 +9633,10 @@ and execute_action ~now (m : Model.t) action =
             | Rbac.Allowed ->
             match Runtime_store.selected_browser_client m.runtime with
             | Some cl ->
+                let req = Cmd.Post_browser_tabs { client_id = cl.client_id } in
                 let runtime =
-                  Runtime_store.mark_browser_tabs_loading ~since:now
+                  Runtime_store.mark_browser_tabs_loading
+                    ~read:(Cmd.read_of_post ~epoch:m.epoch ~now req)
                     ~client_id:cl.client_id m.runtime
                 in
                 ( Model.with_toast ~now ~level:Model.Toast_info
@@ -9650,11 +9645,7 @@ and execute_action ~now (m : Model.t) action =
                        ~en:("Refreshing browser tabs: " ^ cl.client_id))
                     { m with runtime }
                 , [
-                    Cmd.Http_post
-                      {
-                        epoch = m.epoch;
-                        req = Cmd.Post_browser_tabs { client_id = cl.client_id };
-                      };
+                    Cmd.Http_post { epoch = m.epoch; req };
                   ] )
             | None ->
                 ( Model.with_toast ~now ~level:Model.Toast_info

@@ -415,7 +415,7 @@ let can_render_png_in_rect ~(content_rect : Rect.t)
   if not (Knowledge_store.equal_memory_diagram_mode d.mode Diagram_mode_auto)
   then false
   else
-    match Observed.to_option d.payload with
+    match Knowledge_store.memory_diagram_rendered d with
     | Some (Knowledge_store.Diagram_pele_png _) ->
         let _, after_hdr = Rect.split_v content_rect ~top_h:1 in
         after_hdr.w >= min_graphic_cols && after_hdr.h >= min_graphic_rows
@@ -429,7 +429,7 @@ let diagram_body_rect ~(content_rect : Rect.t)
     if Rect.is_empty after_hdr then (Rect.empty, false)
     else
       let has_note =
-        match Observed.to_option d.payload with
+        match Knowledge_store.memory_diagram_rendered d with
         | Some (Knowledge_store.Diagram_text { note = Some n; _ })
           when not (String.equal (String.trim n) "") ->
             after_hdr.h >= 2

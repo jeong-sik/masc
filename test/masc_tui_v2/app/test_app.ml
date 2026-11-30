@@ -1202,7 +1202,7 @@ let test_ma_personal_keepers_loopback_http () =
   (* Loopback HTTP roundtrip for all 7 /api/v1/auth/keepers routes via Cmd_executor *)
   let module Wpk = Masc_tui_protocol.Wire_personal_keepers in
   Alcotest.(check bool) "Post_auth_keeper_turn timeout budget > 120s" true
-    (Cmd_executor.timeout_sec_for_post
+    (Cmd.timeout_sec_for_post
        (Cmd.Post_auth_keeper_turn { keeper_id = "alpha"; message = "hi" })
      > 120.0);
   let tmp = make_temp_dir () in
@@ -3901,9 +3901,9 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
 
 let test_timeout_budgets_and_reattach_on_timeout_detail () =
   Alcotest.(check (float 0.001)) "standard_timeout_sec" 12.0
-    Cmd_executor.standard_timeout_sec;
+    Cmd.standard_timeout_sec;
   Alcotest.(check (float 0.001)) "heavy_timeout_sec" 30.0
-    Cmd_executor.heavy_timeout_sec;
+    Cmd.heavy_timeout_sec;
   Alcotest.(check (float 0.001)) "chat_stream_header_timeout_sec" 45.0
     Cmd_executor.chat_stream_header_timeout_sec;
 
@@ -3960,7 +3960,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   List.iter
     (fun (label, req) ->
       Alcotest.(check (float 0.001)) ("heavy GET: " ^ label) 30.0
-        (Cmd_executor.timeout_sec_for_get req))
+        (Cmd.timeout_sec_for_get req))
     heavy_gets;
 
   let fast_gets =
@@ -3983,7 +3983,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   List.iter
     (fun (label, req) ->
       Alcotest.(check (float 0.001)) ("fast GET: " ^ label) 12.0
-        (Cmd_executor.timeout_sec_for_get req))
+        (Cmd.timeout_sec_for_get req))
     fast_gets;
 
   let heavy_posts =
@@ -4065,7 +4065,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   List.iter
     (fun (label, req) ->
       Alcotest.(check (float 0.001)) ("heavy POST: " ^ label) 30.0
-        (Cmd_executor.timeout_sec_for_post req))
+        (Cmd.timeout_sec_for_post req))
     heavy_posts;
 
   let fast_posts =
@@ -4118,7 +4118,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   List.iter
     (fun (label, req) ->
       Alcotest.(check (float 0.001)) ("fast POST: " ^ label) 12.0
-        (Cmd_executor.timeout_sec_for_post req))
+        (Cmd.timeout_sec_for_post req))
     fast_posts;
 
   (* Chat stream reattach treats Timeout_detail identically to retryable Timeout/Stream_eof *)

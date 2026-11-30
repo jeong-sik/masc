@@ -297,7 +297,7 @@ type t = {
 let current_inspected_image (st : image_inspector_state) =
   List.nth_opt st.images st.index
 
-let open_image_inspector ~now ~(images : Wire_fleet.retained_image list) ?index
+let open_image_inspector ~read ~(images : Wire_fleet.retained_image list) ?index
     (m : t) =
   match images with
   | [] -> { m with image_inspector = None }
@@ -315,7 +315,7 @@ let open_image_inspector ~now ~(images : Wire_fleet.retained_image list) ?index
           zoom = 1.0;
           pan_x = 0.5;
           pan_y = 0.5;
-          fetched = Observed.loading ~since_ns:now;
+          fetched = Observed.loading read;
         }
       in
       { m with image_inspector = Some st }
@@ -345,7 +345,7 @@ let inspector_pan_by ~dx ~dy (st : image_inspector_state) =
       pan_y = clamp_unit (st.pan_y +. (dy *. step_scale));
     }
 
-let inspector_select_delta ~now ~delta (st : image_inspector_state) =
+let inspector_select_delta ~read ~delta (st : image_inspector_state) =
   let n = List.length st.images in
   if n <= 1 then st
   else
@@ -358,7 +358,7 @@ let inspector_select_delta ~now ~delta (st : image_inspector_state) =
         zoom = 1.0;
         pan_x = 0.5;
         pan_y = 0.5;
-        fetched = Observed.loading ~since_ns:now;
+        fetched = Observed.loading read;
       }
 
 let inspector_viewport_window ~img_px:(img_w, img_h) ~zoom ~pan_x ~pan_y ~cols

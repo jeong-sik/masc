@@ -5,9 +5,12 @@ let read_board_quarantines ~now ~keeper (m : Model.t) =
   let req = Cmd.Get_board_quarantines { keeper; generation = 0 } in
   if not (Rbac_policy.can_fetch_get m.auth_session req) then (m, [])
   else
-    let board_recovery, generation = Board_recovery.read ~keeper ~now m.knowledge.board_recovery in
+    let generation = (Board_recovery.entry ~keeper m.knowledge.board_recovery).generation + 1 in
+    let sent = Cmd.Get_board_quarantines { keeper; generation } in
+    let read = Cmd.read_of_get ~epoch:m.epoch ~now sent in
+    let board_recovery, _ = Board_recovery.read ~keeper ~read m.knowledge.board_recovery in
     { m with knowledge = { m.knowledge with board_recovery } },
-    [Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_board_quarantines { keeper; generation } }]
+    [Cmd.Http_get { epoch = m.epoch; req = sent }]
 
 let needs_fetch ~force obs =
   if force then true
@@ -1416,8 +1419,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                  (needs_fetch ~force m.infra.repository_pulls)
                  Cmd.Get_repository_pulls
           in
-          (* A slot holding another repository's answer reads as waiting,
-             so [needs_fetch] asks for the selected one. *)
+          (* A slot holding another repository's answer reads as unreported
+             for the selected one, so [needs_fetch] asks for it. *)
           match Infra_store.selected_repo_activity m.infra with
           | Some (repo, activity) ->
               let detail_obs =

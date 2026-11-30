@@ -905,15 +905,29 @@ let apply_planning_goals ~observed_at goals t =
   preserve_pipeline_selection t
     { t with planning_goals = Observed.value ~observed_at goals }
 
-let start_planning_tasks ~now t =
+let start_planning_tasks ~read t =
   let planning =
     match t.planning with
-    | Observed.Value _ as read -> Observed.mark_stale read
-    | Observed.Loading _ as read -> read
+    | Observed.Value _ as kept -> Observed.mark_stale kept
+    | Observed.Loading _ as kept -> kept
     | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
-        Observed.loading ~since_ns:now
+        Observed.loading read
   in
   { t with planning }
+
+(* Goals came back, and the executor now asks for tasks with a timeout of its
+   own. A tasks read already out keeps when it began and waits until the
+   deadline of the call that is out now. *)
+let await_planning_tasks ~(read : Observed.read) t =
+  match t.planning with
+  | Observed.Loading began ->
+      { t with
+        planning =
+          Observed.loading
+            (Observed.read ~epoch:read.epoch ~since_ns:began.since_ns
+               ~deadline_ns:read.deadline_ns) }
+  | Observed.Value _ | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
+      start_planning_tasks ~read t
 
 let apply_planning_tasks ~observed_at planning t =
   preserve_pipeline_selection t
@@ -1535,11 +1549,11 @@ let apply_harness_health ~observed_at hh t =
       harness_read = Observed.value ~observed_at ();
     }
 
-let start_harness_read ~since_ns t =
+let start_harness_read ~read t =
   {
     t with
     harness_health = Observed.mark_stale t.harness_health;
-    harness_read = Observed.loading ~since_ns;
+    harness_read = Observed.loading read;
   }
 
 let fail_harness_read ~at ~reason ~retryable t =

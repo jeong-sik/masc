@@ -133,7 +133,11 @@ val cycle_tab : Keymap.cycle_dir -> t -> t
 val apply_planning :
   observed_at:Clock.Mono.t -> Wire_work.planning_snapshot -> t -> t
 
-val start_planning_tasks : now:Clock.Mono.t -> t -> t
+val start_planning_tasks : read:Observed.read -> t -> t
+
+val await_planning_tasks : read:Observed.read -> t -> t
+(** The tasks call that follows a Goals receipt went out with [read]. A tasks
+    read already out keeps its start time and takes [read]'s deadline. *)
 
 val apply_planning_tasks :
   observed_at:Clock.Mono.t -> Wire_work.planning_snapshot -> t -> t
@@ -295,7 +299,7 @@ val cycle_verification_dive_tab : t -> t
 val set_verification_dive_tab : verification_dive_tab -> t -> t
 val apply_harness_health :
   observed_at:Clock.Mono.t -> Wire_work.harness_health -> t -> t
-val start_harness_read : since_ns:Clock.Mono.t -> t -> t
+val start_harness_read : read:Observed.read -> t -> t
 val fail_harness_read : at:Clock.Mono.t -> reason:string -> retryable:bool -> t -> t
 val detach_harness : t -> t
 val filtered_harness_verdicts : t -> Wire_work.harness_verdict_row list

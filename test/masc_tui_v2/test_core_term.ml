@@ -484,7 +484,7 @@ let test_observed_and_format_val () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let unrep : float Observed.t = Observed.unreported in
   let abs_v : float Observed.t = Observed.absent in
-  let load_v : float Observed.t = Observed.loading ~since_ns:t0 in
+  let load_v : float Observed.t = Observed.loading (Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) in
   let fail_v : float Observed.t =
     Observed.failed ~reason:"timeout" ~retryable:true ~at:t0
   in

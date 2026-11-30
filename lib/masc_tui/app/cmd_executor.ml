@@ -101,268 +101,7 @@ let msg_error_of_http = function
       Msg.Http_error { status; body; api_error }
   | Http_client.Decode_error msg -> Msg.Decode_error msg
 
-let standard_timeout_sec = 12.0
-let heavy_timeout_sec = 30.0
 let chat_stream_header_timeout_sec = 45.0
-let provider_verify_timeout_sec = 125.0
-
-let timeout_sec_for_get : Cmd.get_request -> float = function
-  (* Standard tier: lightweight state reads and single-entity lookups *)
-  | Cmd.Get_health
-  | Cmd.Get_auth_whoami
-  | Cmd.Get_auth_provider_accounts
-  | Cmd.Get_auth_integrations
-  | Cmd.Get_auth_keepers
-  | Cmd.Get_auth_keeper_conversation _
-  | Cmd.Get_keeper_turns
-  | Cmd.Get_chat_queue _
-  | Cmd.Get_chat_status _
-  | Cmd.Get_chat_operation_events _
-  | Cmd.Get_schedules _
-  | Cmd.Get_asks _
-  | Cmd.Get_tool_approvals
-  | Cmd.Get_gate_pending
-  | Cmd.Get_board_hearths
-  | Cmd.Get_wiki_page _
-  | Cmd.Get_artifact_checks
-  | Cmd.Get_setup_login_status _
-  | Cmd.Get_connectors
-  | Cmd.Get_mcp_clients
-  | Cmd.Get_tui_preferences
-  | Cmd.Get_workspace_children _
-  | Cmd.Get_oauth_providers
-  | Cmd.Get_oauth_attached_tools _
-  | Cmd.Get_oauth_attempt_status _
-  | Cmd.Get_board_quarantines _
-  | Cmd.Get_keeper_operator_note _
-  | Cmd.Get_tool_approval_modes
-  | Cmd.Get_late_approval_attempts
-  | Cmd.Get_keeper_waiting_inventory _
-  | Cmd.Get_skill_editor_sources
-  | Cmd.Get_skill_editor_tools
-  | Cmd.Get_async_requests
-  | Cmd.Get_prompts
-  | Cmd.Get_presets
-  | Cmd.Get_preset_show _
-  | Cmd.Get_runtime_params
-  | Cmd.Get_lanes_inventory
-  | Cmd.Get_standalone_lanes
-  | Cmd.Get_exact_lane_run_detail _
-  | Cmd.Get_verification_runs
-  | Cmd.Get_goal_verification_runs
-  | Cmd.Get_goal_confirmation _
-  | Cmd.Get_keeper_board_attention_quarantines _
-  | Cmd.Get_lane_addon_declaration _
-  | Cmd.Get_lane_addon_action_status _
-  | Cmd.Get_lane_addon_slice _
-  | Cmd.Get_lane_addon_asks _ ->
-      standard_timeout_sec
-  (* Heavy tier: dashboard/analytics aggregates, disk/git/ripgrep scans,
-     memory/keeper context & history reads, probes, and published artifacts *)
-  | Cmd.Get_dashboard_shell
-  | Cmd.Get_keepers_roster
-  | Cmd.Get_keeper_turn_records _
-  | Cmd.Get_chat_history _
-  | Cmd.Get_planning
-  | Cmd.Get_verifications _
-  | Cmd.Get_candle_ledger _
-  | Cmd.Get_board_feed _
-  | Cmd.Get_board_thread _
-  | Cmd.Get_wiki_index _
-  | Cmd.Get_wiki_log _
-  | Cmd.Get_wiki_search _
-  | Cmd.Get_wiki_lint
-  | Cmd.Get_artifacts _
-  | Cmd.Get_artifact_detail _
-  | Cmd.Get_world_memory
-  | Cmd.Get_memory_diff _
-  | Cmd.Get_keeper_memory_os_internals _
-  | Cmd.Get_keeper_memory_facts _
-  | Cmd.Get_keeper_memory_activity _
-  | Cmd.Get_keeper_memory_health _
-  | Cmd.Get_keeper_context_turn_records _
-  | Cmd.Get_keeper_provider_input _
-  | Cmd.Get_keeper_provider_input_part _
-  | Cmd.Get_keeper_cache_outcome _
-  | Cmd.Get_keeper_next_request _
-  | Cmd.Get_keeper_last_prompt _
-  | Cmd.Get_keeper_turn_transcript _
-  | Cmd.Get_keeper_tool_stats _
-  | Cmd.Get_keeper_tool_calls _
-  | Cmd.Get_keeper_tool_result _
-  | Cmd.Get_provider_usage _
-  | Cmd.Get_keeper_costs _
-  | Cmd.Get_efficiency _
-  | Cmd.Get_models_metrics _
-  | Cmd.Get_runtime_metrics
-  | Cmd.Get_runtime_resolved
-  | Cmd.Get_runtime_config_raw
-  | Cmd.Get_setup_inventory
-  | Cmd.Get_runtime_probe _
-  | Cmd.Get_exact_lane_runs _
-  | Cmd.Get_fusion_runs
-  | Cmd.Get_tool_series _
-  | Cmd.Get_tool_series_filtered _
-  | Cmd.Get_tools_catalog _
-  | Cmd.Get_skills
-  | Cmd.Get_browser_lane
-  | Cmd.Get_lane_addons
-  | Cmd.Get_sandboxes
-  | Cmd.Get_keeper_sandbox _
-  | Cmd.Get_repositories
-  | Cmd.Get_repository_pulls
-  | Cmd.Get_repository_detail _
-  | Cmd.Get_repository_activity _
-  | Cmd.Get_system_logs _
-  | Cmd.Get_config_schema _
-  | Cmd.Get_fusion_run_detail _
-  | Cmd.Get_fusion_config
-  | Cmd.Get_fusion_board_evidence _
-  | Cmd.Get_harness_health
-  | Cmd.Get_verification_evidence _
-  | Cmd.Get_verification_summary
-  | Cmd.Get_verification_specs
-  | Cmd.Get_verification_tlc_results
-  | Cmd.Get_activity_events _
-  | Cmd.Get_keeper_runtime_trace _
-  | Cmd.Get_keeper_metrics _
-  | Cmd.Get_keeper_sandbox_logs _
-  | Cmd.Get_workspace_files _
-  | Cmd.Get_workspace_search _
-  | Cmd.Get_workspace_file _
-  | Cmd.Get_git_branches _
-  | Cmd.Get_git_worktrees _
-  | Cmd.Get_git_status _
-  | Cmd.Get_git_blame _
-  | Cmd.Get_git_log _
-  | Cmd.Get_git_diff _
-  | Cmd.Get_workspace_memory_ledger
-  | Cmd.Get_workspace_memory_context
-  | Cmd.Get_keeper_memory_journal _
-  | Cmd.Get_github_identity _
-  | Cmd.Get_addon_package_catalog _
-  | Cmd.Get_addon_package_preview _
-  | Cmd.Get_connector_names _
-  | Cmd.Get_keeper_turn_flow _
-  | Cmd.Get_keeper_checkpoints _
-  | Cmd.Get_tool_quality _
-  | Cmd.Get_gate_tool_events _ ->
-      heavy_timeout_sec
-
-let timeout_sec_for_post : Cmd.post_request -> float = function
-  (* Standard tier: quick mutations *)
-  | Cmd.Post_setup_account_verify _ -> provider_verify_timeout_sec
-  | Cmd.Post_auth_keeper_turn _ -> Wire_personal_keepers.turn_timeout_sec
-  | Cmd.Post_ask_answer _
-  | Cmd.Post_tool_approval _
-  | Cmd.Post_gate_resolution _
-  | Cmd.Post_goal_transition _
-  | Cmd.Post_goal_confirmation _
-  | Cmd.Post_task_create _
-  | Cmd.Post_task_transition _
-  | Cmd.Post_task_link_goal _
-  | Cmd.Post_goal_upsert _
-  | Cmd.Post_board_pin _
-  | Cmd.Post_board_delete _
-  | Cmd.Post_verification_verdict _
-  | Cmd.Post_runtime_assignment _
-  | Cmd.Post_runtime_default_route _
-  | Cmd.Post_runtime_lane_create _
-  | Cmd.Post_runtime_lane_update _
-  | Cmd.Post_runtime_lane_delete _
-  | Cmd.Post_setup_account_key _
-  | Cmd.Post_ma_setup_account_key _
-  | Cmd.Post_setup_login_input _
-  | Cmd.Post_setup_login_cancel _
-  | Cmd.Post_auth_keeper_create _
-  | Cmd.Post_auth_keeper_assign _
-  | Cmd.Post_auth_keeper_conversation_start _
-  | Cmd.Post_tui_preference _
-  | Cmd.Post_keeper_turn_interrupt _
-  | Cmd.Post_keeper_lifecycle
-      { op = Wire_fleet.(Keeper_wakeup | Keeper_pause); _ }
-  | Cmd.Post_keeper_purge _
-  | Cmd.Post_lane_addon_attach _
-  | Cmd.Post_lane_addon_detach _
-  | Cmd.Post_lane_addon_action _
-  | Cmd.Post_lane_addon_ask_answer _
-  | Cmd.Post_board_create _
-  | Cmd.Post_board_comment _
-  | Cmd.Post_board_vote _
-  | Cmd.Post_board_comment_vote _
-  | Cmd.Post_artifact_check _
-  | Cmd.Post_artifact_share _
-  | Cmd.Post_schedule_create _
-  | Cmd.Post_connector_bind _
-  | Cmd.Post_connector_unbind _
-  | Cmd.Post_task_cancel _
-  | Cmd.Post_harness_overrule _
-  | Cmd.Post_oauth_identity_switch _
-  | Cmd.Post_oauth_disconnect _
-  | Cmd.Post_board_recovery _
-  | Cmd.Post_keeper_directive _
-  | Cmd.Post_discord_reply _
-  | Cmd.Post_keeper_operator_note _
-  | Cmd.Post_keeper_run_next _
-  | Cmd.Post_gate_resolution_policy _
-  | Cmd.Post_gate_mode _
-  | Cmd.Post_gate_rule_delete _
-  | Cmd.Post_gate_retry _
-  | Cmd.Post_keeper_tool_approval_mode _
-  | Cmd.Post_hitl_ack_uncertain _
-  | Cmd.Post_hitl_late_approval_restore
-  | Cmd.Post_skill_editor_read _
-  | Cmd.Post_skill_editor_preview_new _
-  | Cmd.Post_skill_editor_create _
-  | Cmd.Post_skill_editor_preview _
-  | Cmd.Post_skill_editor_save _
-  | Cmd.Post_skills_refresh
-  | Cmd.Post_prompt_override _
-  | Cmd.Post_preset_save _
-  | Cmd.Post_preset_create _
-  | Cmd.Post_preset_restore _
-  | Cmd.Post_preset_delete _
-  | Cmd.Post_runtime_param_set _
-  | Cmd.Post_runtime_param_clear _
-  | Cmd.Post_runtime_routing_action _
-  | Cmd.Post_runtime_config_raw_preview _
-  | Cmd.Post_board_attention_quarantine_recovery _
-  | Cmd.Post_lane_addon_declaration_save _
-  | Cmd.Post_lane_addon_observe _
-  | Cmd.Post_lane_addon_retain _
-  | Cmd.Post_lane_addon_evidence _
-  | Cmd.Post_lane_addon_act _
-  | Cmd.Post_lane_addon_operator _ ->
-      standard_timeout_sec
-  (* Heavy tier: probes, fusion launches, config patches, memory recovery,
-     OAuth/GitHub/repo/browser CLI or external-service calls *)
-  | Cmd.Post_sandbox_probe _
-  | Cmd.Post_fusion_launch _
-  | Cmd.Post_config_patch _
-  | Cmd.Post_memory_act _
-  | Cmd.Post_oauth_identity_refresh _
-  | Cmd.Post_oauth_login _
-  | Cmd.Post_browser_tabs _
-  | Cmd.Post_setup_login_start _
-  | Cmd.Post_repo_add _
-  | Cmd.Post_github_token _
-  | Cmd.Post_keeper_control_lifecycle _
-  | Cmd.Post_keeper_clear _
-  | Cmd.Post_keeper_checkpoints _
-  | Cmd.Post_mcp_tools_list _
-  | Cmd.Post_mcp_tools_call _
-  | Cmd.Post_browser_scene _
-  | Cmd.Post_browser_screenshot _
-  | Cmd.Post_browser_command _
-  | Cmd.Post_browser_interact _
-  | Cmd.Post_keeper_lifecycle
-      {
-        op =
-          Wire_fleet.(
-            Keeper_boot | Keeper_shutdown | Keeper_resume _ | Keeper_reset);
-        _;
-      } ->
-      heavy_timeout_sec
 
 let stream_spec_of_id = function
   | Subscriptions.Stream_observer -> Sse_hub.Stream_spec.default_observer
@@ -1310,7 +1049,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
 
 let rec execute_get t ~epoch req =
   let path = Cmd.get_request_path req in
-  let timeout_sec = timeout_sec_for_get req in
+  let timeout_sec = Cmd.timeout_sec_for_get req in
   let fetch_and_decode_get t ~path ~decode =
     fetch_and_decode_get ~timeout_sec t ~path ~decode
   in
@@ -2909,7 +2648,7 @@ let run_setup_login_stream
 let execute_post t ~epoch req =
   let path = Cmd.post_request_path req in
   let body = Cmd.post_request_body req in
-  let timeout_sec = timeout_sec_for_post req in
+  let timeout_sec = Cmd.timeout_sec_for_post req in
   let post_and_decode t ~path ~body ~decode =
     post_and_decode ~timeout_sec t ~path ~body ~decode
   in
@@ -3984,7 +3723,7 @@ let execute_put t ~epoch req =
               let body_str = Yojson.Safe.to_string body in
               match
                 Http_client.put_raw ~io:t.io ~clock:t.clock
-                  ~timeout_sec:standard_timeout_sec
+                  ~timeout_sec:Cmd.standard_timeout_sec
                   ~content_type:"application/json" ~body:body_str ep ~path
               with
               | Error err -> Error (msg_error_of_http err)
@@ -4008,7 +3747,7 @@ let execute_put t ~epoch req =
               let body_str = Yojson.Safe.to_string body in
               match
                 Http_client.put_raw ~io:t.io ~clock:t.clock
-                  ~timeout_sec:standard_timeout_sec
+                  ~timeout_sec:Cmd.standard_timeout_sec
                   ~content_type:"application/json" ~body:body_str ep ~path
               with
               | Error err -> Error (msg_error_of_http err)
@@ -4072,7 +3811,7 @@ let execute_delete t ~epoch req =
             match
               match
                 Http_client.delete_raw ~io:t.io ~clock:t.clock
-                  ~timeout_sec:standard_timeout_sec ep ~path
+                  ~timeout_sec:Cmd.standard_timeout_sec ep ~path
               with
               | Error err -> Error (msg_error_of_http err)
               | Ok raw ->
@@ -4754,7 +4493,7 @@ let execute_editor_escape_hatch t target =
         fork_safe t (fun () ->
             match
               fetch_and_decode_get
-                ~timeout_sec:(timeout_sec_for_get (Cmd.Get_wiki_page { page }))
+                ~timeout_sec:(Cmd.timeout_sec_for_get (Cmd.Get_wiki_page { page }))
                 t ~path ~decode:Wire_knowledge.decode_wiki_page_detail
             with
             | Error err ->
@@ -5294,7 +5033,7 @@ let rec execute t = function
       fork_safe t (fun () ->
           let path = Wire_knowledge.published_artifact_detail_path ~id ?revision () in
           match
-            fetch_and_decode_get ~timeout_sec:heavy_timeout_sec t ~path
+            fetch_and_decode_get ~timeout_sec:Cmd.heavy_timeout_sec t ~path
               ~decode:Wire_knowledge.decode_published_artifact_detail
           with
           | Ok detail ->
@@ -5339,7 +5078,7 @@ let rec execute t = function
                   Wire_knowledge.published_artifact_detail_path ~id ?revision ()
                 in
                 match
-                  fetch_and_decode_get ~timeout_sec:heavy_timeout_sec t ~path
+                  fetch_and_decode_get ~timeout_sec:Cmd.heavy_timeout_sec t ~path
                     ~decode:Wire_knowledge.decode_published_artifact_detail
                 with
                 | Ok detail ->
@@ -5518,8 +5257,8 @@ let rec execute t = function
           in
           let res =
             match
-              Http_client.get_attachment_bytes ~io:t.io ~clock:t.clock ep
-                ~path:fetch_path
+              Http_client.get_attachment_bytes ~io:t.io ~clock:t.clock
+                ~timeout_sec:Cmd.inspector_image_timeout_sec ep ~path:fetch_path
             with
             | Error err -> Error (Http_client.http_error_to_string err)
             | Ok bytes ->

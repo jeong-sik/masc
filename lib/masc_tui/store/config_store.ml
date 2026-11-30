@@ -942,7 +942,7 @@ let set_target target t =
     {
       t with
       target;
-      schema = Observed.loading ~since_ns:Clock.Mono.zero;
+      schema = Observed.unreported;
       field_meta = String_map.empty;
       dirty_fields = restored_dirty;
       dirty_by_target;

@@ -20,10 +20,10 @@ let entry ~keeper t = Option.value (Keeper_map.find_opt keeper t.keepers)
     ~default:{ generation = 0; inventory = Observed.unreported; selected = None; command = Idle }
 let set ~keeper row t = { t with keepers = Keeper_map.add keeper row t.keepers }
 
-let read ~keeper ~now t =
+let read ~keeper ~read t =
   let previous = entry ~keeper t in
   let generation = previous.generation + 1 in
-  let inventory = Observed.loading ~since_ns:now in
+  let inventory = Observed.loading read in
   let next = set ~keeper { previous with generation; inventory } t in
   next, generation
 

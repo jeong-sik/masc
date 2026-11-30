@@ -187,9 +187,9 @@ type t = {
 
 let empty =
   {
-    shell = Observed.loading ~since_ns:Clock.Mono.zero;
+    shell = Observed.unreported;
     raw_shell_scorecard = None;
-    keepers = Observed.loading ~since_ns:Clock.Mono.zero;
+    keepers = Observed.unreported;
     unreadable_keepers = [];
     turns = Observed.unreported;
     turn_preview_updates = String_map.empty;
@@ -3318,18 +3318,6 @@ let cut_replies_by_row ~keeper t =
       | None -> acc)
     String_map.empty
     (cut_reply_rows ~keeper t)
-
-let mark_chat_history_loading ~keeper t =
-  match String_map.find_opt keeper t.chat_histories with
-  | None ->
-      {
-        t with
-        chat_histories =
-          String_map.add keeper
-            (Observed.loading ~since_ns:Clock.Mono.zero)
-            t.chat_histories;
-      }
-  | Some _ -> t
 
 let mark_chat_history_failed ~at ~keeper ~reason ~retryable t =
   match String_map.find_opt keeper t.chat_histories with

@@ -98,6 +98,12 @@ type memory_diagram_payload =
       note : string option;
     }
 
+type memory_diagram_render =
+  | Diagram_rendering  (** The render job is running. *)
+  | Diagram_rendered of memory_diagram_payload
+  | Diagram_render_failed of string
+      (** The render job's reason. [r] starts a new job. *)
+
 type memory_diagram_source =
   | Diagram_source_event of string
   | Diagram_source_fact_snapshot of string
@@ -110,7 +116,7 @@ type memory_diagram_state = {
   revision : int;
   kind : memory_diagram_kind;
   mode : memory_diagram_mode;
-  payload : memory_diagram_payload Observed.t;
+  render : memory_diagram_render;
   scroll : int;
   copy_source : string;
 }
@@ -403,8 +409,10 @@ val close_memory_diagram : t -> t
 val memory_diagram_matches_scope :
   keeper_opt:string option -> memory_diagram_state -> bool
 val scroll_memory_diagram : max_scroll:int -> delta:int -> t -> t
+val memory_diagram_rendered : memory_diagram_state -> memory_diagram_payload option
+(** The finished diagram; [None] while the job runs or after it failed. *)
+
 val apply_memory_diagram_result :
-  observed_at:Clock.Mono.t ->
   request_id:int ->
   keeper:string ->
   event_identity:string ->
@@ -463,7 +471,7 @@ val apply_thread :
   t ->
   t
 val mark_thread_loading :
-  ?force:bool -> post_id:string -> since_ns:Clock.Mono.t -> t -> t
+  ?force:bool -> post_id:string -> read:Observed.read -> t -> t
 (** Mark [active_thread] as [Observed.Loading] for [post_id] and clear stale
     comment selection / armed vote. Unless [force = true], preserves an
     already-loaded [Value], already-[Loading] slot, or settled non-retryable
@@ -650,7 +658,7 @@ val memory_flow_input_of_diff :
   Masc_tui_ui.Memory_flow.input
 
 val select_post_by_id :
-  since_ns:Clock.Mono.t -> post_id:string -> t -> t
+  read:Observed.read -> post_id:string -> t -> t
 (** Select [post_id] on [Knowledge_board], unfolding its succession chain or
     clearing blocking filters if needed, resetting thread view, and marking
     [active_thread] loading. *)

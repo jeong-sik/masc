@@ -929,14 +929,12 @@ let selected_repository t =
   List.nth_opt repos (clamp_index (List.length repos) t.selected_index)
 
 (* The changes panel shows one repository's activity at a time: the slot
-   names the repository it answers for, and a slot for any other repository
-   is a wait for the selected one. *)
-let waiting_activity = Observed.loading ~since_ns:Clock.Mono.zero
-
+   names the repository it answers for. Any other repository has no read of
+   its own, so it is unreported until its read goes out. *)
 let activity_for ~repo_id t =
   match t.repo_activity with
   | Some slot when String.equal slot.repo_id repo_id -> slot.activity
-  | Some _ | None -> waiting_activity
+  | Some _ | None -> Observed.unreported
 
 let is_selected_repository ~repo_id t =
   match selected_repository t with
@@ -951,7 +949,23 @@ let request_repo_activity ~repo_id t =
   | Some slot when String.equal slot.repo_id repo_id -> t
   | Some _ | None ->
       reset_change_cursor
-        { t with repo_activity = Some { repo_id; activity = waiting_activity } }
+        { t with repo_activity = Some { repo_id; activity = Observed.unreported } }
+
+let reserve_repo_activity ~(read : Observed.read) ~repo_id t =
+  let waiting = Some { repo_id; activity = Observed.loading read } in
+  match t.repo_activity with
+  | Some slot when String.equal slot.repo_id repo_id -> (
+      match slot.activity with
+      | Observed.Unreported -> { t with repo_activity = waiting }
+      | Observed.Loading (held : Observed.read)
+        when not (Epoch.equal held.epoch read.epoch) ->
+          { t with repo_activity = waiting }
+      | Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Failed _ ->
+          t)
+  | None -> { t with repo_activity = waiting }
+  (* Another repository's answer stays until [repo_id]'s answer replaces it, so
+     moving back to that repository shows it again without a read. *)
+  | Some _ -> t
 
 let apply_repo_activity ~repo_id ~observed_at activity t =
   if is_selected_repository ~repo_id t then
@@ -1816,12 +1830,12 @@ let apply_file_peek ~observed_at ~keeper ~path content t =
 
 let fail_file_peek ~keeper ~path ~failure t = update_file_peek ~keeper ~path failure t
 
-let reserve_file_peek ~since_ns ~keeper ~path t =
+let reserve_file_peek ~read ~keeper ~path t =
   update_file_peek ~keeper ~path
     (function
       | (Observed.Value _ | Observed.Loading _) as kept -> kept
       | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
-          Observed.loading ~since_ns)
+          Observed.loading read)
     t
 
 let drop_file_peek_content t =

@@ -229,8 +229,9 @@ val tool_result_for_execution :
   keeper_state ->
   Wire_keeper_context.tool_result_response Observed.t
 (** Look up the per-keeper cached [/tool-result] observation for
-    [execution_id], returning [Observed.loading] while an initial fetch is
-    in flight and [Observed.unreported] when never fetched. *)
+    [execution_id]. It is [Observed.unreported] until the first answer
+    lands, in flight or not; {!is_tool_result_inflight} says whether a fetch
+    is out. *)
 
 val is_tool_result_inflight : execution_id:string -> keeper_state -> bool
 
@@ -457,7 +458,8 @@ val apply_purge_result :
 val start_operator_note_write : keeper:string -> t -> t
 
 val settle_operator_note_write :
-  now:Clock.Mono.t -> keeper:string -> t -> t * note_write_settlement
+  now:Clock.Mono.t ->
+  reread:Observed.read -> keeper:string -> t -> t * note_write_settlement
 
 val apply_operator_note :
   observed_at:Clock.Mono.t ->

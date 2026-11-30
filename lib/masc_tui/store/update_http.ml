@@ -956,7 +956,13 @@ let apply_operator_note_save ~now ~keeper ~modal_submission_id result (m : Model
   in
   let owned = Option.exists owns_modal m.inline_modal in
   let keeper_context, settlement =
-    Keeper_context_store.settle_operator_note_write ~now ~keeper m.keeper_context
+    (* A re-read sends Get_keeper_operator_note for this keeper; its modal
+       prefill id does not change the request's timeout. *)
+    let reread =
+      Cmd.read_of_get ~epoch:m.epoch ~now
+        (Cmd.Get_keeper_operator_note { keeper; modal_prefill_id = None })
+    in
+    Keeper_context_store.settle_operator_note_write ~now ~reread ~keeper m.keeper_context
   in
   let m = { m with keeper_context } in
   let followup m =
@@ -2206,7 +2212,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_chat_queue { keeper; requested_at; operations; running_batch; result } ->
       let prior = Fleet_store.chat_queue_for ~keeper m.fleet in
       let previous = match prior.read with
-        | Observed.Loading { since_ns } -> Some since_ns
+        | Observed.Loading { since_ns; _ } -> Some since_ns
         | Observed.Value { observed_at; _ } -> Some observed_at
         | Observed.Failed { at; _ } -> Some at
         | Observed.Unreported | Observed.Absent -> None in
@@ -2228,7 +2234,15 @@ let apply_http_reply ~now (m : Model.t) reply =
               else drafts) m.drafts (Drafts.pending_txs_for_keeper ~keeper m.drafts) in
           { m with drafts; fleet = Fleet_store.set_chat_queue ~keeper { operations; running_batch; read } m.fleet } in
         (match result with
-         | None -> (set (Observed.loading ~since_ns:requested_at), [])
+         | None ->
+             (* A partial page: the read that began at [requested_at] is still
+                out, and the executor gives the next page a timeout of its own. *)
+             let next_page = Cmd.read_of_get ~epoch:m.epoch ~now (Cmd.Get_chat_queue { keeper }) in
+             let read =
+               Observed.read ~epoch:m.epoch ~since_ns:requested_at
+                 ~deadline_ns:next_page.deadline_ns
+             in
+             (set (Observed.loading read), [])
          | Some (Ok ()) -> (set (Observed.value ~observed_at:requested_at ()), [])
          | Some (Error err) ->
              let read = Observed.failed ~at:requested_at ~reason:(Msg.http_error_detail err)
@@ -2712,7 +2726,8 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_planning_goals goals ->
       let work =
         Work_store.apply_planning_goals ~observed_at:now goals m.work
-        |> Work_store.start_planning_tasks ~now
+        |> Work_store.await_planning_tasks
+             ~read:(Cmd.read_of_get ~epoch:m.epoch ~now Cmd.Get_planning)
       in
       (Model.rebuild_attention { m with work }, [])
   | Msg.Reply_planning (Ok planning) ->
@@ -3048,20 +3063,12 @@ let apply_http_reply ~now (m : Model.t) reply =
               in
               if already_settled then (next0, [])
               else
+                let req = Cmd.Get_board_thread { post_id; comment_limit = Some 100 } in
                 let knowledge =
                   Knowledge_store.mark_thread_loading ~post_id
-                    ~since_ns:now next0.knowledge
+                    ~read:(Cmd.read_of_get ~epoch:m.epoch ~now req) next0.knowledge
                 in
-                ( { next0 with knowledge }
-                , [
-                    Cmd.Http_get
-                      {
-                        epoch = m.epoch;
-                        req =
-                          Cmd.Get_board_thread
-                            { post_id; comment_limit = Some 100 };
-                      };
-                  ] )
+                ({ next0 with knowledge }, [ Cmd.Http_get { epoch = m.epoch; req } ])
         else (next0, [])
       in
       (next, thread_cmds)
@@ -5001,9 +5008,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       apply_operator_note_save ~now ~keeper ~modal_submission_id result m
   | Msg.Reply_keeper_run_next { keeper; result; _ } ->
       let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
-      let queue = { queue with read = Observed.loading ~since_ns:now } in
+      let refresh_req = Cmd.Get_chat_queue { keeper } in
+      let read = Observed.loading (Cmd.read_of_get ~epoch:m.epoch ~now refresh_req) in
+      let queue = { queue with read } in
       let fleet = Fleet_store.set_chat_queue ~keeper queue m.fleet in
-      let refresh = Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_chat_queue { keeper } } in
+      let refresh = Cmd.Http_get { epoch = m.epoch; req = refresh_req } in
       let next = { m with fleet } in
       (match result with
        | Ok () ->
@@ -6136,7 +6145,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_tools_catalog (Ok Wire_runtime.Tools_warming) ->
       ( {
           m with
-          runtime = Runtime_store.apply_tools_warming ~observed_at:now m.runtime;
+          runtime = Runtime_store.apply_tools_warming m.runtime;
         }
       , [] )
   | Msg.Reply_tools_catalog (Error err) ->
@@ -7670,7 +7679,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~source:Health.Source_client_http ~ko:"퓨전 보드 증거 조회"
         ~en:"Fusion board evidence fetch" err
   | Msg.Reply_harness_health_started since_ns ->
-      ( { m with work = Work_store.start_harness_read ~since_ns m.work }
+      ( { m with
+          work =
+            Work_store.start_harness_read
+              ~read:(Cmd.read_of_get ~epoch:m.epoch ~now:since_ns Cmd.Get_harness_health)
+              m.work }
       , [] )
   | Msg.Reply_harness_health (Ok hh) ->
       ( {

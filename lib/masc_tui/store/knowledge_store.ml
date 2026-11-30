@@ -112,6 +112,12 @@ type memory_diagram_payload =
       note : string option;
     }
 
+type memory_diagram_render =
+  | Diagram_rendering  (** The render job is running. *)
+  | Diagram_rendered of memory_diagram_payload
+  | Diagram_render_failed of string
+      (** The render job's reason. [r] starts a new job. *)
+
 type memory_diagram_source =
   | Diagram_source_event of string
   | Diagram_source_fact_snapshot of string
@@ -124,7 +130,7 @@ type memory_diagram_state = {
   revision : int;
   kind : memory_diagram_kind;
   mode : memory_diagram_mode;
-  payload : memory_diagram_payload Observed.t;
+  render : memory_diagram_render;
   scroll : int;
   copy_source : string;
 }
@@ -1333,8 +1339,13 @@ let scroll_memory_diagram ~max_scroll ~delta t =
       in
       { t with memory_diagram = Some { d with scroll } }
 
-let apply_memory_diagram_result ~observed_at ~request_id ~keeper ~event_identity
-    ~kind ~mode result t =
+let memory_diagram_rendered d =
+  match d.render with
+  | Diagram_rendered p -> Some p
+  | Diagram_rendering | Diagram_render_failed _ -> None
+
+let apply_memory_diagram_result ~request_id ~keeper ~event_identity ~kind ~mode
+    result t =
   match t.memory_diagram with
   | Some d
     when Int.equal d.request_id request_id
@@ -1342,13 +1353,12 @@ let apply_memory_diagram_result ~observed_at ~request_id ~keeper ~event_identity
          && String.equal d.event_identity event_identity
          && equal_memory_diagram_kind d.kind kind
          && equal_memory_diagram_mode d.mode mode ->
-      let payload =
+      let render =
         match result with
-        | Ok p -> Observed.value ~observed_at p
-        | Error reason ->
-            Observed.failed ~reason ~retryable:true ~at:observed_at
+        | Ok p -> Diagram_rendered p
+        | Error reason -> Diagram_render_failed reason
       in
-      { t with memory_diagram = Some { d with payload; scroll = 0 } }
+      { t with memory_diagram = Some { d with render; scroll = 0 } }
   | Some _ | None -> t
 
 type reading_line_tone =
@@ -1853,7 +1863,7 @@ let apply_thread ~observed_at (((p : Wire_knowledge.board_post), _) as thread) t
     armed_vote = None;
   }
 
-let mark_thread_loading ?(force = false) ~post_id ~since_ns t =
+let mark_thread_loading ?(force = false) ~post_id ~read t =
   let keep_existing =
     (not force)
     &&
@@ -1875,7 +1885,7 @@ let mark_thread_loading ?(force = false) ~post_id ~since_ns t =
     in
     {
       t with
-      active_thread = Observed.loading ~since_ns;
+      active_thread = Observed.loading read;
       active_thread_target = Some post_id;
       board_thread_meta =
         (if same_thread then t.board_thread_meta else None);
@@ -2035,7 +2045,7 @@ let selected_artifact t =
   let items = artifacts_filtered t in
   List.nth_opt items (clamp_index (List.length items) t.selected_index)
 
-let select_post_by_id ~since_ns ~post_id t =
+let select_post_by_id ~read ~post_id t =
   let base0 = set_tab Nav.Knowledge_board t in
   let base1 =
     match Observed.to_option base0.board with
@@ -2084,7 +2094,7 @@ let select_post_by_id ~since_ns ~post_id t =
   in
   { base1 with selected_index; scroll_offset }
   |> reset_thread_view
-  |> mark_thread_loading ~post_id ~since_ns
+  |> mark_thread_loading ~post_id ~read
 
 let select_wiki_slug ~slug t =
   let base0 = set_tab Nav.Knowledge_wiki t in

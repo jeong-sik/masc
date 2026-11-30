@@ -753,3 +753,32 @@ val put_request_body : put_request -> Yojson.Safe.t
 val delete_request_path : delete_request -> string
 val delete_request_body : delete_request -> Yojson.Safe.t
 val flatten : t list -> t list
+
+val standard_timeout_sec : float
+(** Default per-request HTTP timeout ([12.0]s) for lightweight state reads and
+    quick mutations. *)
+
+val heavy_timeout_sec : float
+(** Extended per-request HTTP timeout ([30.0]s) for aggregate dashboards, disk
+    or git/ripgrep scans, probes, and heavy mutations. *)
+
+val timeout_sec_for_get : get_request -> float
+(** Exhaustive per-endpoint HTTP timeout budget for {!get_request}. The
+    executor gives each GET this budget. *)
+
+val timeout_sec_for_post : post_request -> float
+(** Exhaustive per-endpoint HTTP timeout budget for {!post_request}. The
+    executor gives each POST this budget. *)
+
+val inspector_image_timeout_sec : float
+(** HTTP timeout ([20.0]s) for {!Fetch_inspector_image}. *)
+
+val read_of_get : epoch:Epoch.t -> now:Clock.Mono.t -> get_request -> Observed.read
+(** The read a slot waits on while [req] is out, sent at [now]. Its deadline
+    is [now] plus {!timeout_sec_for_get}. *)
+
+val read_of_post : epoch:Epoch.t -> now:Clock.Mono.t -> post_request -> Observed.read
+(** As {!read_of_get}, for a POST whose answer fills a slot. *)
+
+val read_of_inspector_image : epoch:Epoch.t -> now:Clock.Mono.t -> Observed.read
+(** As {!read_of_get}, for {!Fetch_inspector_image}. *)

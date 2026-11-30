@@ -480,7 +480,7 @@ let tool_result_for_execution ~execution_id ks =
   | Some obs -> obs
   | None -> (
       if String_set.mem execution_id ks.tool_result_inflight then
-        Observed.loading ~since_ns:Clock.Mono.zero
+        Observed.unreported
       else
         match ks.tool_result with
         | Observed.Value { data = stored_eid, res; observed_at; freshness }
@@ -1664,7 +1664,7 @@ let start_operator_note_write ~keeper t =
 
 (* With overlapping writes, the order of HTTP receipts does not establish which
    note the server stored last. The last receipt releases one fresh read. *)
-let settle_operator_note_write ~now ~keeper t =
+let settle_operator_note_write ~now ~reread ~keeper t =
   let ks = get_keeper ~keeper t in
   let operator_note_writes, settlement =
     match ks.operator_note_writes with
@@ -1677,7 +1677,7 @@ let settle_operator_note_write ~now ~keeper t =
     | (Isolated_note_write | Await_note_writes), note -> note
     | Reread_note, (Observed.Value _ as note) -> Observed.mark_stale note
     | Reread_note, (Observed.Absent | Observed.Unreported | Observed.Failed _ | Observed.Loading _) ->
-        Observed.loading ~since_ns:now
+        Observed.loading reread
   in
   let operator_note_read_after = Clock.Mono.max ks.operator_note_read_after now in
   let t =

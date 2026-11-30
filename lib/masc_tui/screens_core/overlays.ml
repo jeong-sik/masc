@@ -2955,7 +2955,7 @@ let context_gauge_reading (k : Wire_fleet.keeper_summary) =
             Fleet_store.context_unavailable_label reason
       in
       (used, Some hint, estimated)
-  | Observed.Loading { since_ns } -> (Observed.loading ~since_ns, None, false)
+  | Observed.Loading read -> (Observed.loading read, None, false)
   | Observed.Absent -> (Observed.absent, None, false)
   | Observed.Unreported -> (Observed.unreported, None, false)
   | Observed.Failed { reason; retryable; at } ->

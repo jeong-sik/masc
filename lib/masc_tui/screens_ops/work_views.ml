@@ -5964,7 +5964,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         Some { glyph = Some glyph; text; tone = Some tone }
       in
       match model.work.harness_read, hh_opt with
-      | Observed.Loading { since_ns }, _ ->
+      | Observed.Loading { since_ns; _ }, _ ->
           let elapsed =
             Clock.Mono.seconds_since model.freshness.last_mono ~since:since_ns
             |> Float.max 0. |> Format_val.format_duration_s

@@ -682,16 +682,6 @@ let sync_config_for_keeper_tab ~name ~tab (config : Config_store.t) =
   | Nav.Keeper_identity ->
       Config_store.cancel_edit_field config
 
-let sync_fleet_for_keeper_tab ~name ~tab fleet =
-  match tab with
-  | Nav.Keeper_chat -> Fleet_store.mark_chat_history_loading ~keeper:name fleet
-  | Nav.Keeper_trace
-  | Nav.Keeper_memory
-  | Nav.Keeper_work_sandbox
-  | Nav.Keeper_config
-  | Nav.Keeper_identity ->
-      fleet
-
 let close_board_recovery (k : Knowledge_store.t) =
   { k with board_recovery = Board_recovery.close k.board_recovery }
 
@@ -745,9 +735,6 @@ let sync_config_for_keeper_view (m : Model.t) =
                 config =
                   sync_config_for_keeper_tab ~name
                     ~tab:m.fleet.keeper_dive_tab m.config;
-                fleet =
-                  sync_fleet_for_keeper_tab ~name
-                    ~tab:m.fleet.keeper_dive_tab m.fleet;
                 knowledge;
               }
           | Nav.Keepers, None ->
@@ -976,7 +963,6 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
     fleet0
     |> Fleet_store.select_keeper name
     |> Fleet_store.set_keeper_dive_tab target_tab
-    |> sync_fleet_for_keeper_tab ~name ~tab:target_tab
   in
   let drafts =
     m.drafts |> Drafts.set_active_keeper name |> Drafts.set_focus false
@@ -1116,7 +1102,10 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
     |> Knowledge_store.clear_armed_vote
     |> Knowledge_store.clear_pending_artifact_revision
     |> close_board_recovery
-    |> Knowledge_store.select_post_by_id ~since_ns:m.freshness.last_mono
+    |> Knowledge_store.select_post_by_id
+         ~read:
+           (Cmd.read_of_get ~epoch:m.epoch ~now:m.freshness.last_mono
+              (Cmd.Get_board_thread { post_id; comment_limit = Some 100 }))
          ~post_id
   in
   let next0 =
@@ -3566,7 +3555,7 @@ let selected_event_of_activity ~keeper (act : Wire_knowledge.keeper_memory_activ
           List.nth_opt evs
             (clamp_index (List.length evs) k.selected_activity_index))
 
-let launch_memory_diagram_chart ~now ~keeper ~(content_rect : Rect.t) ~kind
+let launch_memory_diagram_chart ~keeper ~(content_rect : Rect.t) ~kind
     ~mode ~source ~event_identity ~revision ~chart (m : Model.t) =
   let ko = Say.equal_lang m.lang Say.Lang_ko in
   let max_width = Int.max 24 content_rect.w in
@@ -3587,7 +3576,7 @@ let launch_memory_diagram_chart ~now ~keeper ~(content_rect : Rect.t) ~kind
       revision;
       kind;
       mode;
-      payload = Observed.loading ~since_ns:now;
+      render = Knowledge_store.Diagram_rendering;
       scroll = 0;
       copy_source;
     }
@@ -3650,7 +3639,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
               m
           , [] )
       | Some chart ->
-          launch_memory_diagram_chart ~now ~keeper ~content_rect ~kind ~mode
+          launch_memory_diagram_chart ~keeper ~content_rect ~kind ~mode
             ~source:(Knowledge_store.Diagram_source_event selected.identity)
             ~event_identity:selected.identity ~revision:selected.revision
             ~chart:(Masc_tui_ui.Memory_lineage.Lineage chart)
@@ -3660,7 +3649,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
         Masc_tui_ui.Memory_lineage.Current_snapshot
           (Memory_diagram.snapshot_of_ordinary_fact ~revision ~activity fact)
       in
-      launch_memory_diagram_chart ~now ~keeper ~content_rect ~kind ~mode
+      launch_memory_diagram_chart ~keeper ~content_rect ~kind ~mode
         ~source:(Knowledge_store.Diagram_source_fact_snapshot fact.memory_id)
         ~event_identity:("snapshot:" ^ fact.memory_id) ~revision ~chart m
 
@@ -6716,23 +6705,17 @@ let submit_inline_modal ~now (m : Model.t) =
                     let runtime, rpc_id =
                       Runtime_store.next_mcp_rpc_id m.runtime
                     in
+                    let req = Cmd.Post_mcp_tools_call { rpc_id; tool_name; arguments } in
                     let runtime =
                       {
                         runtime with
-                        mcp_call_result = Observed.loading ~since_ns:now;
+                        mcp_call_result =
+                          Observed.loading (Cmd.read_of_post ~epoch:m.epoch ~now req);
                         mcp_call_form = Some (rpc_id, modal.kind);
                       }
                     in
                     ( mark_submitting { m with runtime }
-                    , [
-                        Cmd.Http_post
-                          {
-                            epoch = m.epoch;
-                            req =
-                              Cmd.Post_mcp_tools_call
-                                { rpc_id; tool_name; arguments };
-                          };
-                      ] )
+                    , [ Cmd.Http_post { epoch = m.epoch; req } ] )
                 | `Null
                 | `Bool _
                 | `Int _
@@ -10997,7 +10980,7 @@ let memory_diagram_max_scroll (m : Model.t) =
       if Rect.is_empty body_rect then 0
       else
         let total =
-          match Observed.to_option d.payload with
+          match Knowledge_store.memory_diagram_rendered d with
           | Some (Knowledge_store.Diagram_text { lines; _ }) ->
               List.length lines
           | Some (Knowledge_store.Diagram_pele_png { fallback_lines; _ }) ->
@@ -14117,21 +14100,19 @@ let apply_move (m : Model.t) dir =
                                       (Some post_id)))
                                 || not thread_matches
                               then
+                                let req =
+                                  Cmd.Get_board_thread { post_id; comment_limit = Some 100 }
+                                in
                                 let knowledge' =
                                   Knowledge_store.mark_thread_loading
                                     ~post_id
-                                    ~since_ns:m.freshness.last_mono knowledge
+                                    ~read:
+                                      (Cmd.read_of_get ~epoch:m.epoch
+                                         ~now:m.freshness.last_mono req)
+                                    knowledge
                                 in
                                 ( { next0 with knowledge = knowledge' }
-                                , [
-                                    Cmd.Http_get
-                                      {
-                                        epoch = m.epoch;
-                                        req =
-                                          Cmd.Get_board_thread
-                                            { post_id; comment_limit = Some 100 };
-                                      };
-                                  ] )
+                                , [ Cmd.Http_get { epoch = m.epoch; req } ] )
                               else (next0, [])
                           | None -> (next0, []))
                       | Nav.Knowledge_wiki, _

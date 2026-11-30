@@ -777,13 +777,13 @@ let apply_tools_dashboard ~observed_at
 let apply_tools_catalog ~observed_at catalog t =
   { t with tools_catalog = Observed.value ~observed_at catalog }
 
-let apply_tools_warming ~observed_at t =
+let apply_tools_warming t =
   let tools_catalog =
     match t.tools_catalog with
     | Observed.Value _ as loaded -> Observed.mark_stale loaded
     | Observed.Loading _ | Observed.Absent | Observed.Unreported
     | Observed.Failed _ ->
-        Observed.loading ~since_ns:observed_at
+        Observed.unreported
   in
   { t with tools_catalog }
 
@@ -1085,11 +1085,11 @@ let browser_tabs_for ~client_id t =
   | Some obs -> obs
   | None -> Observed.absent
 
-let mark_browser_tabs_loading ~since ~client_id t =
+let mark_browser_tabs_loading ~read ~client_id t =
   {
     t with
     browser_tabs =
-      String_map.add client_id (Observed.loading ~since_ns:since) t.browser_tabs;
+      String_map.add client_id (Observed.loading read) t.browser_tabs;
   }
 
 let mark_browser_tabs_failed ~at ~client_id ~reason ~retryable t =

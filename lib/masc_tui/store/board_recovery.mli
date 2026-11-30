@@ -17,7 +17,7 @@ val shown : keeper:string -> t -> bool
 val open_view : keeper:string -> t -> t
 val close : t -> t
 val entry : keeper:string -> t -> entry
-val read : keeper:string -> now:Clock.Mono.t -> t -> t * int
+val read : keeper:string -> read:Observed.read -> t -> t * int
 val observe : keeper:string -> generation:int -> Board_quarantine.inventory Observed.t -> t -> t
 val move : keeper:string -> direction:Masc_tui_keymap.Keymap.move_dir -> page_rows:int -> t -> t
 val selection_index : entry -> int option

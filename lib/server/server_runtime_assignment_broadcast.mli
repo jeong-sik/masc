@@ -10,9 +10,8 @@
     is read from the catalogue, so an empty or setup-required catalogue cannot
     stop the fiber.
 
-    [install ~sw ~base_path] forks a fiber on [sw] that waits for each
-    publication without polling. Publications that land together send one
-    signal. The runtime state belongs to the process; the signal goes to
-    [base_path]'s observers only. *)
+    [install ~sw] forks a fiber on [sw] that waits for each publication
+    without polling. Publications that land together send one signal. The
+    runtime state belongs to the process, and so do the observers it tells. *)
 
-val install : sw:Eio.Switch.t -> base_path:string -> unit
+val install : sw:Eio.Switch.t -> unit

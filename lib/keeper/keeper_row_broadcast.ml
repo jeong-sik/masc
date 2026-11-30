@@ -5,7 +5,7 @@ type target =
   | One_row of string
   | Every_row
 
-let announce ~base_path target =
+let announce sse_target target =
   let event, fields, keeper_label =
     match target with
     | One_row keeper_name ->
@@ -28,8 +28,7 @@ let announce ~base_path target =
      raised here would skip that bookkeeping, so it is reported like any
      failure; the caller's next suspension point still sees it. *)
   match
-    let authority = Sse.runtime_authority_exn ~base_path in
-    Sse.broadcast_to (Sse.Runtime_observers authority)
+    Sse.broadcast_to (sse_target ())
       (`Assoc
         (("type", `String event) :: fields
          @ [ "ts_unix", `Float (Time_compat.now ()) ]))
@@ -38,5 +37,9 @@ let announce ~base_path target =
   | exception exn -> report exn
 ;;
 
-let changed ~base_path ~keeper_name = announce ~base_path (One_row keeper_name)
-let roster_changed ~base_path = announce ~base_path Every_row
+let changed ~base_path ~keeper_name =
+  announce (fun () -> Sse.Runtime_observers (Sse.runtime_authority_exn ~base_path))
+    (One_row keeper_name)
+;;
+
+let roster_changed () = announce (fun () -> Sse.Observers) Every_row

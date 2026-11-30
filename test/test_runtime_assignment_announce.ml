@@ -69,7 +69,7 @@ let test_each_publication_announces_every_row () =
     (fun () ->
       let heard = Eio.Stream.create max_int in
       let id = "runtime-assignment-announce" in
-      Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+      Sse.subscribe_external ~id
         ~callback:(fun (event : Sse.external_event) ->
           match Json_util.assoc_string_opt "type" event.ext_payload with
           | Some kind when String.equal kind Keeper_row_broadcast.roster_changed_event ->
@@ -78,7 +78,7 @@ let test_each_publication_announces_every_row () =
         ();
       Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
         Eio.Switch.run @@ fun sw ->
-        Server_runtime_assignment_broadcast.install ~sw ~base_path;
+        Server_runtime_assignment_broadcast.install ~sw;
         let expect_roster_change label =
           match Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (Eio.Stream.take heard)) with
           | Ok () -> ()

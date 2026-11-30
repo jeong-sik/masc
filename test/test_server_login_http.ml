@@ -3215,12 +3215,23 @@ let a_member_reads_what_the_workspace_shares () =
        with
        | Ok (_ : Masc.Board.comment) -> ()
        | Error error -> Alcotest.fail (Masc.Board.show_board_error error));
+      (* A hearth of its own, so that hearths read by the wrong reader name it. *)
       let direct_id =
         create_post
           ~visibility:Masc.Board.Direct
+          ~hearth:"private-hearth"
           ~title:"Direct post"
           "@someone-else a private note"
       in
+      (match
+         Masc.Board_dispatch.vote
+           ~reader:operator
+           ~voter:"author-b"
+           ~post_id
+           ~direction:Masc.Board.Up
+       with
+       | Ok (_ : int) -> ()
+       | Error error -> Alcotest.fail (Masc.Board.show_board_error error));
       let sub_board_id =
         match
           Masc.Board_dispatch.create_sub_board
@@ -3326,6 +3337,18 @@ let a_member_reads_what_the_workspace_shares () =
           ~retention:(Attachment_store.Ephemeral { keeper = engine_name })
           (gif_marked "own")
       in
+      let for_the_member =
+        create_post
+          ~visibility:Masc.Board.Direct
+          ~title:"For the member"
+          ("@" ^ User_id.to_string (user_of t worker) ^ " a note for you")
+      in
+      let for_the_keeper =
+        create_post
+          ~visibility:Masc.Board.Direct
+          ~title:"For the member's Keeper"
+          ("@" ^ engine_name ^ " a note for your Keeper")
+      in
       let get browser path = send browser router ~meth:"GET" ~path in
       let status_of browser path = (get browser path).status in
       let read label path =
@@ -3349,7 +3372,30 @@ let a_member_reads_what_the_workspace_shares () =
         "nor the Admin's"
         404
         (status_of admin direct_path);
-      has "the hearths" "kitchen" (read "hearths" "/api/v1/board/hearths");
+      List.iter
+        (fun (label, direct, sub) ->
+          let path = "/api/v1/board/" ^ direct ^ "?format=flat" in
+          has label sub (read label path);
+          Alcotest.(check int) (label ^ ", closed to the Admin") 404 (status_of admin path))
+        [ "a Direct post addressed to the member", for_the_member, "a note for you"
+        ; "one addressed to the member's Keeper", for_the_keeper, "a note for your Keeper"
+        ];
+      let spoofed = read "a voter named in the query" (post_path ^ "&voter=author-b") in
+      has "is not taken" {|"has_voted":false|} spoofed;
+      Alcotest.(check bool)
+        "and no vote of theirs is shown"
+        false
+        (contains ~sub:{|"has_voted":true|} spoofed);
+      List.iter
+        (fun (label, browser) ->
+          let reply = get browser "/api/v1/board/hearths" in
+          Alcotest.(check int) (label ^ " reads hearths: " ^ reply.body) 200 reply.status;
+          has (label ^ " sees the shared hearth") "kitchen" reply.body;
+          Alcotest.(check bool)
+            (label ^ " does not see a Direct post's hearth")
+            false
+            (contains ~sub:"private-hearth" reply.body))
+        [ "the member", worker; "the Admin", admin ];
       has "the sub-boards" "announcements" (read "sub-boards" "/api/v1/board/sub-boards");
       has
         "one sub-board"
@@ -3358,11 +3404,13 @@ let a_member_reads_what_the_workspace_shares () =
       let listing = read "published artifacts" "/api/v1/published-artifacts" in
       has "the artifact" artifact_id listing;
       has "a member is not told why the store failed" "artifact store unavailable" listing;
+      let told = get admin "/api/v1/published-artifacts" in
+      Alcotest.(check int) ("the Admin lists them: " ^ told.body) 200 told.status;
+      has "the Admin is told which one failed" corrupt_id told.body;
       Alcotest.(check bool)
-        "the Admin is told"
+        "and why"
         false
-        (contains ~sub:"artifact store unavailable"
-           (get admin "/api/v1/published-artifacts").body);
+        (contains ~sub:"artifact store unavailable" told.body);
       has
         "the artifact source"
         "# Shared doc body"
@@ -3376,15 +3424,23 @@ let a_member_reads_what_the_workspace_shares () =
         (gif_marked "durable")
         (read "a durable attachment" (attachment_path durable));
       let (_ : string) = read "its metadata" (attachment_path durable ^ "/meta") in
-      let (_ : string) = read "the member's own Keeper frame" (attachment_path own_frame) in
+      let own = get worker (attachment_path own_frame) in
+      Alcotest.(check int) ("the member's own Keeper frame: " ^ own.body) 200 own.status;
+      Alcotest.(check bool)
+        "a browser asks again for another session"
+        true
+        (List.mem "Cookie" (all "vary" own));
       Alcotest.(check int)
         "another Keeper's frame"
         403
         (status_of worker (attachment_path others_frame));
-      Alcotest.(check int)
-        "the Admin does not read the member's Keeper frame"
-        403
-        (status_of admin (attachment_path own_frame));
+      List.iter
+        (fun path ->
+          Alcotest.(check int)
+            ("the Admin does not read " ^ path)
+            403
+            (status_of admin path))
+        [ attachment_path own_frame; attachment_path own_frame ^ "/meta" ];
       List.iter
         (fun path ->
           Alcotest.(check int)
@@ -3398,6 +3454,8 @@ let a_member_reads_what_the_workspace_shares () =
         ; "/api/v1/published-artifacts"
         ; "/api/v1/published-artifacts/" ^ artifact_id
         ; attachment_path durable
+        ; attachment_path own_frame
+        ; attachment_path own_frame ^ "/meta"
         ];
       List.iter
         (fun (path, expected) ->

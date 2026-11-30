@@ -43,6 +43,7 @@ val serve_attachment_by_sha256 :
 
 val serve_get_subpath :
   may_read:(Attachment_store.t -> Attachment_store.meta -> bool) ->
+  extra_headers:(string * string) list ->
   base_path:string ->
   Httpun.Request.t ->
   Http_reqd.t ->
@@ -50,6 +51,9 @@ val serve_get_subpath :
 (** [GET /api/v1/attachments/<id>] and [<id>/meta] for a caller the route has
     already admitted. [may_read] decides each attachment found; a refusal
     answers [403 forbidden_ephemeral_scope]. The single-user route passes the
-    token rule above; {!Server_account_dashboard_bridge} passes its own. *)
+    token rule above; {!Server_account_dashboard_bridge} passes its own.
+    [extra_headers] go on every byte response and its [304]; the account
+    server adds [Vary: Cookie] so that a browser asks again once the session
+    cookie changes. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

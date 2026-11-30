@@ -756,6 +756,9 @@ let handle_attachment ~login ~engine_state req reqd =
   with_engine ~login ~engine_state ~tier:Workspace_read req reqd (fun state auth ->
     Server_routes_http_routes_attachments.serve_get_subpath
       ~may_read:(member_may_read_attachment ~state:auth.state auth.caller)
+      (* The answer depends on who asks and may stay in a browser for a year;
+         the next member to sign in on that browser must ask again. *)
+      ~extra_headers:[ "vary", "Cookie" ]
       ~base_path:(Mcp_server.workspace_config state).base_path
       req
       reqd)

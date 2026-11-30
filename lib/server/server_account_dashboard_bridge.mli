@@ -22,7 +22,11 @@
       published artifacts (a member who is not an Admin is told that the store
       failed, not which host files it names) and durable attachments (a
       Keeper's ephemeral frame opens only to the owner of a Keeper that pins
-      it). None of them writes. Keeper-scoped memory diffs enforce strict
+      it). None of them changes a record. As on the single-user server, a read
+      may still do a store's own upkeep: an attachment transform ([max_px],
+      [format], [poster]) keeps its derivative in the cache, an artifact read
+      finishes an interrupted share change, and a Board read may sweep expired
+      posts. Keeper-scoped memory diffs enforce strict
       Keeper ownership ({!can_read_keeper_memory}), and Keeper-scoped sandbox
       reads require Admin or Keeper ownership ({!can_read_keeper_sandbox}).
     - {!Admin_only}: judged as [Route_access.Permission Masc_domain.CanAdmin]

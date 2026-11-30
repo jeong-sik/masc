@@ -8,7 +8,7 @@ import { DialogOverlay } from './dialog'
 import {
   authSession,
   canAccessMemberWorkspace,
-  canUseSingleUserTokenAdmin,
+  canReadPublishedArtifacts,
   isEpochCurrent,
 } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
@@ -121,7 +121,7 @@ async function fetchWikiEmbedMeta(slug: string, epoch: number, signal: AbortSign
 }
 
 async function fetchArtifactEmbedMeta(id: string, epoch: number, signal: AbortSignal): Promise<EmbedMetadata | null> {
-  if (!canUseSingleUserTokenAdmin(authSession.peek()) || !isEpochCurrent(epoch)) return null
+  if (!canReadPublishedArtifacts(authSession.peek()) || !isEpochCurrent(epoch)) return null
   const obs = await resourceCache.fetch<Map<string, EmbedMetadata>>(
     ARTIFACT_EMBED_META_KEY,
     loadArtifactIndexMetaMap,
@@ -202,7 +202,7 @@ export function hydrateEmbedCards(container: HTMLElement, epoch: number): () => 
         load()
       }
     } else if (kind === 'artifact' && isValidPublishedArtifactId(target) && href === `#/knowledge/artifacts/${encodeURIComponent(target)}`) {
-      if (!canUseSingleUserTokenAdmin(authSession.peek())) continue
+      if (!canReadPublishedArtifacts(authSession.peek())) continue
       const load = () => {
         const controller = new AbortController()
         controllers.push(controller)

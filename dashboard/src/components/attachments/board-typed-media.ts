@@ -15,8 +15,8 @@
  * - stored bytes: `GET /api/v1/artifact-bytes/<sha256>`, which needs admin.
  *
  * Single-user installations only. The multi-account dashboard does not serve
- * the artifact route, and its CSP (`connect-src 'self'`, no `media-src`)
- * blocks external and blob media, so there the card says it cannot play.
+ * the artifact route, and its CSP (`media-src 'self' blob:`) blocks external
+ * media, so there the card says it cannot play.
  */
 
 import { html } from 'htm/preact'

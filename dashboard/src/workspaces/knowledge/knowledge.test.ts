@@ -54,14 +54,14 @@ async function flushUi(rounds = 6): Promise<void> {
   }
 }
 
-function setMultiAccountSessionForTest(): void {
+function setMultiAccountSessionForTest(role: 'admin' | 'worker' = 'admin'): void {
   authSession.value = {
     kind: 'multi_account_signed_in',
     mode: 'multi_account',
     accountId: 'acc-1',
     email: 'operator@example.com',
     displayName: 'Operator',
-    role: 'admin',
+    role,
     csrfToken: 'csrf-tok-1',
     authMethods: { google: true, github: false, dev_token: false },
     workspaceId: 'default',
@@ -340,27 +340,43 @@ describe('workspaces/knowledge', () => {
     expect(detailReads).toHaveLength(readsBeforeReceipt)
   })
 
-  it('Board routes to GET /api/v1/dashboard/board in multi_account_signed_in mode with 0 calls to single-user /api/v1/board*', async () => {
+  it('Board in multi_account_signed_in mode reads the member feed and post detail with no write controls', async () => {
     setMultiAccountSessionForTest()
     const fetchedUrls: string[] = []
+    const post = {
+      id: 'ma-post-1',
+      title: 'Multi-Account Design Sync',
+      body: 'Read-only bridge payload',
+      author: 'sangsu',
+      hearth: 'architecture',
+      post_kind: 'direct',
+      votes_up: 3,
+      votes_down: 0,
+      comment_count: 1,
+      supported_reaction_emojis: ['👍', '🔥'],
+      created_at: '2026-11-24T05:00:00Z',
+    }
+    const listeners = new Set<observer.ObserverListener>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    const reconnectListeners = new Set<() => void>()
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.add(listener)
+      return () => { reconnectListeners.delete(listener) }
+    })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       fetchedUrls.push(url)
-      if (url.startsWith('/api/v1/dashboard/board')) {
+      if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: [post] })
+      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [{ name: 'architecture', count: 1 }] })
+      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
+      if (url.startsWith('/api/v1/board/ma-post-1?')) {
         return jsonResponse({
-          posts: [
-            {
-              id: 'ma-post-1',
-              title: 'Multi-Account Design Sync',
-              body: 'Read-only bridge payload',
-              author: 'sangsu',
-              hearth: 'architecture',
-              post_kind: 'direct',
-              votes_up: 3,
-              votes_down: 0,
-              comment_count: 1,
-              created_at: '2026-11-24T05:00:00Z',
-            },
+          post,
+          comments: [
+            { id: 'ma-comment-1', post_id: 'ma-post-1', author: 'minsu', content: 'Member visible reply', votes_up: 7, votes_down: 0, reactions: [{ emoji: '👍', count: 2, reacted: false }], created_at: '2026-11-24T06:00:00Z' },
           ],
         })
       }
@@ -371,14 +387,139 @@ describe('workspaces/knowledge', () => {
       html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
     )
-    await flushUi()
+    await flushUi(10)
 
+    // The member feed replaces the single-user list route.
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/board'))).toBe(true)
-    // Zero 404 calls to unmounted single-user routes
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board'))).toBe(false)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board?'))).toBe(false)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board/ma-post-1?'))).toBe(true)
     expect(container.textContent).toContain('Multi-Account Design Sync')
     expect(container.textContent).toContain('#architecture')
-    expect(container.textContent).toContain('/api/v1/dashboard/board')
+    expect(container.textContent).toContain('Member visible reply')
+    expect(container.textContent).toContain('읽기 전용입니다')
+    const buttons = [...container.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim())
+    expect(buttons.some((t) => t === '답글' || t === '댓글 등록' || t === '+ 새 글')).toBe(false)
+    expect(container.querySelector('form.kn-reply-form')).toBeNull()
+    // Counts stay readable; nothing offers to add a reaction or a vote.
+    expect(container.querySelector('.kn-comment')?.textContent).toContain('▲ 7')
+    expect(container.querySelector('.kn-comment')?.textContent).toContain('👍2')
+    expect(container.querySelector('button[aria-label="반응 추가"]')).toBeNull()
+    expect(container.querySelector<HTMLButtonElement>('.kn-comment .kn-react-pill')?.disabled).toBe(true)
+    expect(container.querySelector('button[aria-label="비추천"], button[aria-label="댓글 비추천"]')).toBeNull()
+    expect(buttons.some((t) => t === '고정' || t === '삭제')).toBe(false)
+
+    // The account server's only board event carries no post id; the open post
+    // is read again.
+    const detailReads = () => fetchedUrls.filter((u) => u.startsWith('/api/v1/board/ma-post-1?')).length
+    const before = detailReads()
+    for (const listener of listeners) {
+      listener({
+        event: 'message',
+        id: null,
+        data: { jsonrpc: '2.0', method: 'notifications/board', params: { type: 'board_changed', event_type: 'board.changed' } },
+        raw: '',
+      })
+    }
+    await vi.waitFor(() => { expect(detailReads()).toBeGreaterThan(before) }, { timeout: 2000 })
+
+    // A reconnected stream reads the open post again too.
+    const beforeReconnect = detailReads()
+    for (const listener of reconnectListeners) listener()
+    await vi.waitFor(() => { expect(detailReads()).toBeGreaterThan(beforeReconnect) }, { timeout: 2000 })
+  })
+
+  it('a failed hearth or sub-board read keeps the posts and names each failure', async () => {
+    const post = {
+      id: 'filter-post-1',
+      title: 'Filter Post',
+      body: 'Visible despite a failed filter read',
+      author: 'sangsu',
+      hearth: 'architecture',
+      post_kind: 'direct',
+      votes_up: 1,
+      votes_down: 0,
+      comment_count: 0,
+      created_at: '2026-11-24T05:00:00Z',
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ error: 'source temporarily unavailable' }, 503)
+      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ error: 'source temporarily unavailable' }, 503)
+      if (url.startsWith('/api/v1/board/filter-post-1?')) return jsonResponse({ post, comments: [] })
+      if (url.startsWith('/api/v1/board')) return jsonResponse({ posts: [post] })
+      return jsonResponse({ error: 'unexpected route' }, 404)
+    }) as typeof fetch
+
+    render(
+      html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(10)
+
+    expect(container.textContent).toContain('Filter Post')
+    expect(container.textContent).toContain('Hearth 목록 조회 실패')
+    expect(container.textContent).toContain('Sub-board 목록 조회 실패')
+  })
+
+  it('keeps the way back to all hearths when the hearth list fails under a selected hearth', async () => {
+    let hearthsUp = true
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/board/hearths')) {
+        return hearthsUp
+          ? jsonResponse({ hearths: [{ name: 'architecture', count: 1 }] })
+          : jsonResponse({ error: 'source temporarily unavailable' }, 503)
+      }
+      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
+      if (url.startsWith('/api/v1/board')) return jsonResponse({ posts: [] })
+      return jsonResponse({ error: 'unexpected route' }, 404)
+    }) as typeof fetch
+
+    render(
+      html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(10)
+    hearthsUp = false
+    const chip = (label: string) =>
+      [...container.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim().startsWith(label))
+    chip('#architecture')?.click()
+    await vi.waitFor(() => { expect(container.textContent).toContain('Hearth 목록 조회 실패') }, { timeout: 2000 })
+    expect(chip('전체 Hearth')).toBeDefined()
+  })
+
+  it('Artifacts reads a published document for a multi-account member', async () => {
+    setMultiAccountSessionForTest('worker')
+    const artifact = {
+      id: 'artifact-0123456789abcdef0123456789abcdef',
+      revision: 1,
+      title: 'Shared Runbook',
+      summary: 'published for the workspace',
+      format: 'markdown',
+      author: 'sangsu',
+      created_at: '2026-11-26T00:00:00Z',
+      body: { _blob: { sha256: 'e'.repeat(64), bytes: 32 } },
+      task_id: null,
+      goal_id: null,
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/published-artifacts') return jsonResponse({ artifacts: [artifact], diagnostics: [] })
+      if (url === `/api/v1/published-artifacts/${artifact.id}`) {
+        return jsonResponse({ artifact, content: 'Member readable runbook body', revisions: [] })
+      }
+      return jsonResponse({ error: 'unexpected route' }, 404)
+    }) as typeof fetch
+
+    render(
+      html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(10)
+
+    expect(container.querySelector('[data-testid="artifacts-admin-locked"]')).toBeNull()
+    expect(container.textContent).toContain('Shared Runbook')
+    expect(container.textContent).toContain('Member readable runbook body')
   })
 
   it('shows Wiki lint and revision-log failures and recovers on retry', async () => {
@@ -2409,7 +2550,7 @@ describe('workspaces/knowledge', () => {
     })
   })
 
-  it('skips unbridged Artifacts and workspace-memory-inventory fallback in multi_account_signed_in and hides CanAdmin Board/Memory controls for single-user workers', async () => {
+  it('reads Artifacts but skips the workspace-memory-inventory fallback in multi_account_signed_in and hides CanAdmin Board/Memory controls for single-user workers', async () => {
     const seenUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -2443,11 +2584,11 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
 
-    // 1. Multi-account Admin: Artifacts skips /api/v1/published-artifacts; Memory skips /workspace-memory-inventory fallback
+    // 1. Multi-account Admin: Artifacts reads /api/v1/published-artifacts; Memory skips /workspace-memory-inventory fallback
     setMultiAccountSessionForTest()
     render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(8)
-    expect(seenUrls.some((u) => u.includes('/api/v1/published-artifacts'))).toBe(false)
+    expect(seenUrls.some((u) => u === '/api/v1/published-artifacts')).toBe(true)
 
     render(null, container)
     resourceCache.clearAll()

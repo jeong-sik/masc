@@ -3,12 +3,13 @@
  *
  * - `MasterDetail` + `VirtualList` (zero eager 200-post DOM explosion).
  * - Signal-only default filter ON (matching TUI `#6`), toggleable to All.
- * - Multi-account capability gating: routes to `GET /api/v1/dashboard/board` in
- *   `multi_account_signed_in` sessions and derives hearths from posts (0× 404).
- * - Sub-boards & Hearths filter (`/api/v1/board/hearths`, `/api/v1/board/sub-boards` in single-user mode).
+ * - Multi-account sessions read the feed from `GET /api/v1/dashboard/board` and
+ *   post detail, hearths and sub-boards from the same routes as single-user
+ *   ones; write controls are hidden there.
+ * - Sub-boards & Hearths filter (`/api/v1/board/hearths`, `/api/v1/board/sub-boards`).
  * - Succession Chain folding (closed posts with `successor_id` fold into head thread).
  * - Zero-count emoji reactions collapsed behind a single `[+☺]` trigger (`#29` V2!).
- * - Full CRUD: create post, reply/comment, upvote/downvote, react, pin, delete.
+ * - Full CRUD in single-user mode: create post, reply/comment, upvote/downvote, react, pin, delete.
  */
 
 import { html } from 'htm/preact'
@@ -69,6 +70,7 @@ interface BoardBundle {
   readonly hasMore: boolean
   readonly filteredOutCount: number
   readonly signalScanTruncated: boolean
+  readonly filterError: string | null
 }
 
 interface BoardDetailData {
@@ -127,22 +129,13 @@ function renderAudienceBadges(audience: BoardAudience | null | undefined, compac
   return null
 }
 
-function deriveHearthsFromPosts(posts: readonly BoardPostItem[]): readonly BoardHearthItem[] {
-  const counts = new Map<string, number>()
-  for (const p of posts) {
-    if (!p.hearth) continue
-    counts.set(p.hearth, (counts.get(p.hearth) ?? 0) + 1)
-  }
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name, count]) => ({ name, count }))
-}
-
 function ReactionBar(props: {
   readonly reactions: readonly BoardReactionSummary[]
   readonly supportedEmojis: readonly string[]
   readonly onToggle: (emoji: string) => void
   readonly disabled?: boolean
+  /** A read-only view shows the counts and offers no way to add one. */
+  readonly readOnly?: boolean
 }) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -150,6 +143,7 @@ function ReactionBar(props: {
     () => partitionReactions(props.reactions, props.supportedEmojis),
     [props.reactions, props.supportedEmojis],
   )
+  const canAdd = !props.readOnly && collapsedZero.length > 0
 
   useEffect(() => {
     if (!pickerOpen) return
@@ -194,7 +188,7 @@ function ReactionBar(props: {
           <span class="tnum">${r.count}</span>
         </button>
       `)}
-      ${collapsedZero.length > 0 && html`
+      ${canAdd && html`
         <button
           type="button"
           class="kn-react-pill"
@@ -206,7 +200,7 @@ function ReactionBar(props: {
           +☺
         </button>
       `}
-      ${pickerOpen && collapsedZero.length > 0 && html`
+      ${pickerOpen && canAdd && html`
         <div class="kn-react-picker" role="group" aria-label="이모지 선택">
           ${collapsedZero.map((emoji) => html`
             <button
@@ -235,6 +229,7 @@ const EMPTY_BOARD_BUNDLE: BoardBundle = {
   hasMore: false,
   filteredOutCount: 0,
   signalScanTruncated: false,
+  filterError: null,
 }
 
 function boardCacheKeyFor(
@@ -339,29 +334,11 @@ export function BoardTab(props: WorkspaceViewProps) {
     const obs = await resourceCache.fetch<BoardBundle>(
       cacheKey,
       async (signal) => {
-        if (multiAccountNow) {
-          const postsRes = await apiGet<unknown>(`/api/v1/dashboard/board?${params.toString()}`, { signal })
-          if (!postsRes.ok) return postsRes
-          const rawFeed = isRecord(postsRes.value) ? postsRes.value : null
-          const posts: BoardPostItem[] = []
-          if (rawFeed && Array.isArray(rawFeed.posts)) {
-            for (const raw of rawFeed.posts) {
-              const p = decodeBoardPost(raw)
-              if (p) posts.push(p)
-            }
-          }
-          return ok({
-            posts,
-            hearths: deriveHearthsFromPosts(posts),
-            subBoards: [],
-            hasMore: rawFeed?.has_more === true,
-            filteredOutCount: asSafeInt(rawFeed?.filtered_out_count) ?? 0,
-            signalScanTruncated: rawFeed?.signal_scan_truncated === true,
-          })
-        }
-
+        // Members of the account server read a feed projected for them; the
+        // other board reads are the same routes in both modes.
+        const feedPath = multiAccountNow ? '/api/v1/dashboard/board' : '/api/v1/board'
         const [postsRes, hearthsRes, subBoardsRes] = await Promise.all([
-          apiGet<unknown>(`/api/v1/board?${params.toString()}`, { signal }),
+          apiGet<unknown>(`${feedPath}?${params.toString()}`, { signal }),
           apiGet<unknown>('/api/v1/board/hearths', { signal }),
           apiGet<unknown>('/api/v1/board/sub-boards', { signal }),
         ])
@@ -377,12 +354,17 @@ export function BoardTab(props: WorkspaceViewProps) {
         }
 
         const hearths: BoardHearthItem[] = []
+        const filterFailures: string[] = []
         if (hearthsRes.ok && isRecord(hearthsRes.value) && Array.isArray(hearthsRes.value.hearths)) {
           for (const h of hearthsRes.value.hearths) {
             if (!isRecord(h)) continue
             const name = asNonEmptyString(h.name)
             if (name) hearths.push({ name, count: asSafeInt(h.count) ?? 0 })
           }
+        } else {
+          filterFailures.push(
+            `Hearth 목록 조회 실패: ${hearthsRes.ok ? '응답 형식이 예상과 다릅니다' : hearthsRes.error.message}`,
+          )
         }
 
         const subBoards: SubBoardItem[] = []
@@ -402,6 +384,10 @@ export function BoardTab(props: WorkspaceViewProps) {
               postCount: asSafeInt(sb.post_count) ?? 0,
             })
           }
+        } else {
+          filterFailures.push(
+            `Sub-board 목록 조회 실패: ${subBoardsRes.ok ? '응답 형식이 예상과 다릅니다' : subBoardsRes.error.message}`,
+          )
         }
         return ok({
           posts,
@@ -410,6 +396,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           hasMore: rawFeed?.has_more === true,
           filteredOutCount: asSafeInt(rawFeed?.filtered_out_count) ?? 0,
           signalScanTruncated: rawFeed?.signal_scan_truncated === true,
+          filterError: filterFailures.length > 0 ? filterFailures.join(' · ') : null,
         })
       },
       { ttlMs: 10_000, topics: ['board', 'board_post', 'board_comment'], reason },
@@ -447,14 +434,6 @@ export function BoardTab(props: WorkspaceViewProps) {
       const seq = ++detailSeqRef.current
       loadMoreAbortRef.current?.abort()
       setLoadingMoreComments(false)
-      if (authSession.peek().kind === 'multi_account_signed_in') {
-        detailRefreshingRef.current = false
-        setDetailRefreshing(false)
-        setDetail(null)
-        setDetailLoading(false)
-        setDetailError(null)
-        return
-      }
       const existing = detailRef.current
       const samePost = existing !== null && existing.post.id === postId
       const targetLoadedCount =
@@ -623,7 +602,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         pendingCommentReload = false
         void loadBoard('sse')
         const activeId = selectedPostIdRef.current
-        if (reloadDetail && activeId && authSession.peek().kind !== 'multi_account_signed_in') {
+        if (reloadDetail && activeId) {
           detailAbortRef.current?.abort()
           const ctrl = new AbortController()
           detailAbortRef.current = ctrl
@@ -639,7 +618,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       pendingCommentReload = false
       void loadBoard('sse')
       const activeId = selectedPostIdRef.current
-      if (activeId && authSession.peek().kind !== 'multi_account_signed_in') {
+      if (activeId) {
         detailAbortRef.current?.abort()
         const ctrl = new AbortController()
         detailAbortRef.current = ctrl
@@ -1141,7 +1120,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           aria-label="게시판 검색"
         />
 
-        ${allHearthOptions.length > 0 && html`
+        ${(allHearthOptions.length > 0 || selectedHearth !== '') && html`
           <div class="kn-hearth-bar">
             <div class="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
               <button
@@ -1248,6 +1227,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       `}
 
       ${loadError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
+      ${bundle.filterError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${bundle.filterError}</div>`}
 
       ${(bundle.signalScanTruncated || bundle.hasMore || bundle.filteredOutCount > 0) && html`
         <div class="kn-notice kn-notice--info kn-inset" role="note">
@@ -1294,6 +1274,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     postAttachments,
     busy,
     loadError,
+    bundle.filterError,
     bundle.signalScanTruncated,
     bundle.hasMore,
     bundle.filteredOutCount,
@@ -1310,7 +1291,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           ${detailError && html`<div class="kn-notice kn-notice--err" role="alert">${detailError}</div>`}
           ${isMultiAccount && html`
             <div class="kn-notice kn-notice--info" role="note">
-              멀티-계정 대시보드 세션: <code>/api/v1/dashboard/board</code> 읽기 전용 피드를 표시합니다. 댓글·반응·편집은 단일-사용자 로컬 세션에서 지원됩니다.
+              멀티-계정 대시보드 세션은 읽기 전용입니다. 글·댓글 작성, 투표, 반응, 편집은 단일-사용자 로컬 세션에서 지원됩니다.
             </div>
           `}
           <div class="kn-section-head">
@@ -1414,141 +1395,141 @@ export function BoardTab(props: WorkspaceViewProps) {
             reactions=${activePost.reactions}
             supportedEmojis=${activePost.supportedReactionEmojis}
             disabled=${busy || !canReactBoard}
+            readOnly=${isMultiAccount}
             onToggle=${(emoji: string) => void handleToggleReaction('post', activePost.id, emoji)}
           />
 
-          ${!isMultiAccount && html`
-            <section class="kn-section" aria-label="댓글 스레드">
-              <h3 class="kn-section-title">
-                Comments (${activeDetail ? `${activeDetail.comments.length}${activeDetail.commentPage && activeDetail.commentPage.total > activeDetail.comments.length ? ` / ${activeDetail.commentPage.total}` : ''}` : activePost.commentCount})
-              </h3>
-              ${detailLoading && !activeDetail && html`<span class="dtable-absent">댓글 불러오는 중…</span>`}
-              ${activeDetail && activeDetail.comments.length === 0 && html`<span class="dtable-absent">아직 댓글이 없습니다.</span>`}
-              ${activeDetail && commentWindowStart > 0 && html`
-                <div class="kn-actions">
-                  <button
-                    type="button"
-                    class="btn-ghost"
-                    onClick=${() => setCommentWindowStart((s) => Math.max(0, s - MAX_RENDERED_COMMENTS))}
-                  >
-                    이전 댓글 보기 (${commentWindowStart}건 접힘)
-                  </button>
-                </div>
-              `}
-              ${visibleComments.map((c) => html`
-                <div key=${c.id} ref=${c.id === focusedComment?.id ? focusedCommentRef : undefined} class=${`kn-comment ${c.parentId ? 'kn-comment--nested' : ''}`.trim()}>
-                  <div class="kn-row-top">
-                    <div class="kn-row-meta">
-                      <${KeeperBadge} id=${c.author} size="sm" />
-                      ${renderAudienceBadges(c.audience)}
-                      <span>${formatRelativeTime(c.createdAt)}</span>
-                    </div>
-                    <div class="kn-actions">
-                      <button type="button" class="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'up')}>
-                        ▲ ${c.votes}
-                      </button>
-                      <button type="button" class="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'down')} aria-label="댓글 비추천">
-                        ▼
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-ghost kn-btn-compact"
-                        onClick=${() => {
-                          setReplyParentId(c.id)
-                          queueMicrotask(() => {
-                            replyTextareaRef.current?.focus()
-                            replyTextareaRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
-                          })
-                        }}
-                      >
-                        답글
-                      </button>
-                    </div>
-                  </div>
-                  <${MarkdownContent} class="kn-body-md" text=${c.content} document />
-                  ${c.attachments.length > 0 && html`
-                    <${AttachmentGallery} attachments=${c.attachments} workspaceEpoch=${currentSessionEpoch()} compact=${true} />
-                  `}
-                  <${ReactionBar}
-                    reactions=${c.reactions}
-                    supportedEmojis=${activePost.supportedReactionEmojis}
-                    disabled=${busy || !canReactBoard}
-                    onToggle=${(emoji: string) => void handleToggleReaction('comment', c.id, emoji)}
-                  />
-                </div>
-              `)}
-              ${activeDetail && (commentWindowStart + MAX_RENDERED_COMMENTS < activeDetail.comments.length) && html`
-                <div class="kn-actions">
-                  <button
-                    type="button"
-                    class="btn-ghost"
-                    onClick=${() => setCommentWindowStart((s) => Math.min(activeDetail.comments.length - MAX_RENDERED_COMMENTS, s + MAX_RENDERED_COMMENTS))}
-                  >
-                    다음 로드된 댓글 보기
-                  </button>
-                </div>
-              `}
-              ${activeDetail && activeDetail.commentPage && activeDetail.commentPage.nextOffset !== null && html`
-                <div class="kn-actions">
-                  <button
-                    type="button"
-                    class="btn-ghost"
-                    disabled=${loadingMoreComments || detailRefreshing}
-                    onClick=${() => void handleLoadMoreComments()}
-                  >
-                    ${loadingMoreComments
-                      ? '댓글 불러오는 중…'
-                      : `댓글 더 불러오기 (${activeDetail.comments.length} / ${activeDetail.commentPage.total})`}
-                  </button>
-                </div>
-              `}
-
-              <div ref=${commentsEndRef} />
-
-              <form class="kn-reply-form" onSubmit=${handleReply}>
-                ${replyParentId && html`
-                  <div class="kn-notice kn-notice--info">
-                    댓글 <span class="mono">${replyParentId}</span>에 답글 작성 중
-                    <button type="button" class="btn-ghost kn-btn-ml" onClick=${() => setReplyParentId(null)}>
-                      취소
-                    </button>
-                  </div>
-                `}
-                <${AttachmentComposer}
-                  items=${replyAttachments}
-                  onChange=${setReplyAttachments}
-                  disabled=${busy}
-                  triggerLabel="댓글 파일 첨부"
-                  onError=${(message: string) => setFeedback({ kind: 'err', message })}
+          <section class="kn-section" aria-label="댓글 스레드">
+            <h3 class="kn-section-title">
+              Comments (${activeDetail ? `${activeDetail.comments.length}${activeDetail.commentPage && activeDetail.commentPage.total > activeDetail.comments.length ? ` / ${activeDetail.commentPage.total}` : ''}` : activePost.commentCount})
+            </h3>
+            ${detailLoading && !activeDetail && html`<span class="dtable-absent">댓글 불러오는 중…</span>`}
+            ${activeDetail && activeDetail.comments.length === 0 && html`<span class="dtable-absent">아직 댓글이 없습니다.</span>`}
+            ${activeDetail && commentWindowStart > 0 && html`
+              <div class="kn-actions">
+                <button
+                  type="button"
+                  class="btn-ghost"
+                  onClick=${() => setCommentWindowStart((s) => Math.max(0, s - MAX_RENDERED_COMMENTS))}
                 >
-                  <textarea
-                    ref=${replyTextareaRef}
-                    class="kn-textarea kn-textarea--reply"
-                    required
-                    placeholder="댓글 내용을 입력하세요 (필수 · Markdown · 이미지 붙여넣기/드롭 · ⌘↵ 등록)…"
-                    value=${replyText}
-                    onInput=${(e: Event) => setReplyText((e.target as HTMLTextAreaElement).value)}
-                    onKeyDown=${(e: KeyboardEvent) => {
-                      if (e.isComposing || e.keyCode === 229) return
-                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy && replyText.trim()) {
-                        e.preventDefault()
-                        void handleReply(e)
-                      }
-                    }}
-                  />
-                <//>
-                <div class="kn-actions">
-                  <button
-                    type="submit"
-                    class="btn-primary"
-                    disabled=${busy || !replyText.trim() || hasUploadingAttachments(replyAttachments) || hasFailedAttachments(replyAttachments)}
-                  >
-                    댓글 등록
+                  이전 댓글 보기 (${commentWindowStart}건 접힘)
+                </button>
+              </div>
+            `}
+            ${visibleComments.map((c) => html`
+              <div key=${c.id} ref=${c.id === focusedComment?.id ? focusedCommentRef : undefined} class=${`kn-comment ${c.parentId ? 'kn-comment--nested' : ''}`.trim()}>
+                <div class="kn-row-top">
+                  <div class="kn-row-meta">
+                    <${KeeperBadge} id=${c.author} size="sm" />
+                    ${renderAudienceBadges(c.audience)}
+                    <span>${formatRelativeTime(c.createdAt)}</span>
+                  </div>
+                  ${isMultiAccount ? html`<span class="tnum">▲ ${c.votes}</span>` : html`<div class="kn-actions">
+                    <button type="button" class="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'up')}>
+                      ▲ ${c.votes}
+                    </button>
+                    <button type="button" class="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'down')} aria-label="댓글 비추천">
+                      ▼
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-ghost kn-btn-compact"
+                      onClick=${() => {
+                        setReplyParentId(c.id)
+                        queueMicrotask(() => {
+                          replyTextareaRef.current?.focus()
+                          replyTextareaRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+                        })
+                      }}
+                    >
+                      답글
+                    </button>
+                  </div>`}
+                </div>
+                <${MarkdownContent} class="kn-body-md" text=${c.content} document />
+                ${c.attachments.length > 0 && html`
+                  <${AttachmentGallery} attachments=${c.attachments} workspaceEpoch=${currentSessionEpoch()} compact=${true} />
+                `}
+                <${ReactionBar}
+                  reactions=${c.reactions}
+                  supportedEmojis=${activePost.supportedReactionEmojis}
+                  disabled=${busy || !canReactBoard}
+                  readOnly=${isMultiAccount}
+                  onToggle=${(emoji: string) => void handleToggleReaction('comment', c.id, emoji)}
+                />
+              </div>
+            `)}
+            ${activeDetail && (commentWindowStart + MAX_RENDERED_COMMENTS < activeDetail.comments.length) && html`
+              <div class="kn-actions">
+                <button
+                  type="button"
+                  class="btn-ghost"
+                  onClick=${() => setCommentWindowStart((s) => Math.min(activeDetail.comments.length - MAX_RENDERED_COMMENTS, s + MAX_RENDERED_COMMENTS))}
+                >
+                  다음 로드된 댓글 보기
+                </button>
+              </div>
+            `}
+            ${activeDetail && activeDetail.commentPage && activeDetail.commentPage.nextOffset !== null && html`
+              <div class="kn-actions">
+                <button
+                  type="button"
+                  class="btn-ghost"
+                  disabled=${loadingMoreComments || detailRefreshing}
+                  onClick=${() => void handleLoadMoreComments()}
+                >
+                  ${loadingMoreComments
+                    ? '댓글 불러오는 중…'
+                    : `댓글 더 불러오기 (${activeDetail.comments.length} / ${activeDetail.commentPage.total})`}
+                </button>
+              </div>
+            `}
+
+            <div ref=${commentsEndRef} />
+
+            ${!isMultiAccount && html`<form class="kn-reply-form" onSubmit=${handleReply}>
+              ${replyParentId && html`
+                <div class="kn-notice kn-notice--info">
+                  댓글 <span class="mono">${replyParentId}</span>에 답글 작성 중
+                  <button type="button" class="btn-ghost kn-btn-ml" onClick=${() => setReplyParentId(null)}>
+                    취소
                   </button>
                 </div>
-              </form>
-            </section>
-          `}
+              `}
+              <${AttachmentComposer}
+                items=${replyAttachments}
+                onChange=${setReplyAttachments}
+                disabled=${busy}
+                triggerLabel="댓글 파일 첨부"
+                onError=${(message: string) => setFeedback({ kind: 'err', message })}
+              >
+                <textarea
+                  ref=${replyTextareaRef}
+                  class="kn-textarea kn-textarea--reply"
+                  required
+                  placeholder="댓글 내용을 입력하세요 (필수 · Markdown · 이미지 붙여넣기/드롭 · ⌘↵ 등록)…"
+                  value=${replyText}
+                  onInput=${(e: Event) => setReplyText((e.target as HTMLTextAreaElement).value)}
+                  onKeyDown=${(e: KeyboardEvent) => {
+                    if (e.isComposing || e.keyCode === 229) return
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy && replyText.trim()) {
+                      e.preventDefault()
+                      void handleReply(e)
+                    }
+                  }}
+                />
+              <//>
+              <div class="kn-actions">
+                <button
+                  type="submit"
+                  class="btn-primary"
+                  disabled=${busy || !replyText.trim() || hasUploadingAttachments(replyAttachments) || hasFailedAttachments(replyAttachments)}
+                >
+                  댓글 등록
+                </button>
+              </div>
+            </form>`}
+          </section>
         </div>
       `
     // A post is selected and is not there: the pane says whether it is on its way.

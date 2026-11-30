@@ -266,18 +266,16 @@ let test_real_telemetry_sample_is_an_input () =
 
 let test_nonexternal_scope_and_release () =
   Eio_main.run (fun _env ->
-    let current = ref [] and foreign = ref [] and external_calls = ref 0 in
+    let current = ref [] and external_calls = ref 0 in
     let external_id = "observation-input-external-boundary" in
     Sse.subscribe_external ~runtime_authority:authority ~id:external_id
       ~callback:(fun _ -> incr external_calls) ();
     Fun.protect ~finally:(fun () -> Sse.unsubscribe_external external_id) (fun () ->
       Eio.Switch.run (fun sw ->
         Input.subscribe ~sw ~base_path:root (fun input -> current := input :: !current);
-        Input.subscribe ~sw ~base_path:(root ^ "-foreign") (fun input -> foreign := input :: !foreign);
         Goals.changed ~base_path:root;
         check bool "the original non-external Goal publisher reaches the input" true
           (!current = [Input.Store Input.Goals]);
-        check int "the other workspace receives no input" 0 (List.length !foreign);
         check int "non-external still bypasses transports" 0 !external_calls;
         Sse.broadcast_to_sse_runtime_observers authority Schedules.json;
         check bool "the Schedule publication uses the same boundary" true

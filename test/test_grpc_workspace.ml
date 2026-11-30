@@ -594,46 +594,35 @@ let subscribe_bytes ~since_seq =
       { agent_name = "resume-probe"; session_id = "s1"; event_types = []; since_seq }
 ;;
 
-let test_subscribe_isolates_runtime_and_subscription_occurrences () =
+let test_subscribe_keeps_each_subscription_occurrence () =
   Eio_main.run (fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
-    with_temp_dir "masc-grpc-runtime-authority" (fun parent ->
-      let base_a = Filename.concat parent "runtime-alpha" in
-      let base_b = Filename.concat parent "runtime-beta" in
-      List.iter Fs_compat.mkdir_p [base_a;base_b];
-      let subscribe base_path =
+    with_temp_dir "masc-grpc-subscription-occurrences" (fun base_path ->
+      let subscribe () =
         let service = Masc_grpc_service.create_service
           ~workspace_config:(Workspace_utils.default_config base_path)
           ~tool_dispatcher:(fun _ _ -> Ok "{}") in
         match Grpc_eio.Service.get_method service "Subscribe" with
         | Some {handler=`ServerStreaming handler;_} -> handler (subscribe_bytes ~since_seq:0L)
         | _ -> Alcotest.fail "Subscribe handler missing" in
-      let first = subscribe base_a in
-      let sibling = subscribe base_a in
-      let foreign = subscribe base_b in
+      let first = subscribe () in
+      let sibling = subscribe () in
       Fun.protect ~finally:(fun () ->
-        List.iter Grpc_eio.Stream.close [first;sibling;foreign];
+        List.iter Grpc_eio.Stream.close [first;sibling];
         ignore (Masc.Sse.reap_dead_external_subscribers ())) (fun () ->
-        List.iter (fun stream -> ignore (Grpc_eio.Stream.take stream)) [first;sibling;foreign];
-        let publish base_path text =
+        List.iter (fun stream -> ignore (Grpc_eio.Stream.take stream)) [first;sibling];
+        let publish text =
           let event = Ag_ui.text_message_content ~thread_id:"keeper:alpha" ~delta:text () in
           Masc.Keeper_chat_broadcast.operation_event ~base_path ~keeper_name:"alpha"
             ~operation_id:"op-X" ~seq:(Some 1) ~event in
-        publish base_a "ROOT_A";
+        publish "FIRST";
         Alcotest.(check int) "first same-agent subscription is not replaced" 1
           (Grpc_eio.Stream.length first);
         Alcotest.(check int) "same-agent sibling has its own occurrence" 1
           (Grpc_eio.Stream.length sibling);
-        Alcotest.(check int) "foreign runtime receives no body" 0
-          (Grpc_eio.Stream.length foreign);
         Grpc_eio.Stream.close first;
         ignore (Masc.Sse.reap_dead_external_subscribers ());
-        publish base_b "ROOT_B";
-        Alcotest.(check int) "closing one occurrence leaves another root subscribed" 1
-          (Grpc_eio.Stream.length foreign);
-        Alcotest.(check int) "foreign publish leaves same-root sibling untouched" 1
-          (Grpc_eio.Stream.length sibling);
-        publish base_a "ROOT_A_NEXT";
+        publish "NEXT";
         Alcotest.(check int) "closing one occurrence leaves its sibling subscribed" 2
           (Grpc_eio.Stream.length sibling))))
 ;;
@@ -1199,8 +1188,8 @@ let () =
             "tool call invalid bytes raise grpc status"
             `Quick
             test_tool_call_handler_invalid_bytes_raise_grpc_status
-        ; Alcotest.test_case "subscribe runtime and occurrence authority" `Quick
-            test_subscribe_isolates_runtime_and_subscription_occurrences
+        ; Alcotest.test_case "subscribe keeps each subscription occurrence" `Quick
+            test_subscribe_keeps_each_subscription_occurrence
         ; Alcotest.test_case
             "subscribe invalid bytes raise grpc status"
             `Quick

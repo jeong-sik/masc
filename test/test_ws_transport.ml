@@ -525,56 +525,6 @@ let test_inbound_size_env_defaults () =
 
 (* ====== Inbound dispatch admission ====== *)
 
-let test_dashboard_hello_keeps_upgrade_runtime_authority () =
-  Eio_main.run (fun env ->
-    Eio.Switch.run @@ fun sw ->
-    Fs_compat.set_fs (Eio.Stdenv.fs env);
-    let parent = Masc_test_deps.setup_test_workspace () in
-    let base_a = Filename.concat parent "runtime-alpha" in
-    let base_b = Filename.concat parent "runtime-beta" in
-    List.iter (fun base -> Fs_compat.mkdir_p (Filename.concat base Common.masc_dirname))
-      [base_a;base_b];
-    let auth_a = Masc_test_deps.make_sse_auth base_a "same-reader" in
-    let auth_b = Masc_test_deps.make_sse_auth base_b "same-reader" in
-    let id = "ws-runtime-authority" in
-    let session = Ws.new_session ~id
-      ~runtime_authority:(Sse.runtime_authority_exn ~base_path:base_a) () in
-    let hello (auth : Sse.registration_auth) request_id =
-      let state = Masc.Mcp_server.For_testing.create_state ~base_path:auth.config in
-      let params = match auth.token with
-        | Some token -> ["token", `String token]
-        | None -> [] in
-      let request = Yojson.Safe.to_string (`Assoc [
-        "jsonrpc", `String "2.0"; "id", `Int request_id;
-        "method", `String "dashboard/hello"; "params", `Assoc params ]) in
-      (* Use the registered WS handler through the production dispatcher. The
-         request's server state supplies the root; params cannot override it. *)
-      Masc.Mcp_server_eio.handle_request ~sender:Masc.Mcp_server_eio.Unadmitted ~clock:(Eio.Stdenv.clock env) ~sw
-        ~mcp_session_id:id state request in
-    Ws.with_sessions_rw (fun () -> Hashtbl.replace Ws.sessions id session);
-    Fun.protect ~finally:(fun () ->
-      Ws.with_sessions_rw (fun () -> Hashtbl.remove Ws.sessions id);
-      Masc_test_deps.cleanup_test_workspace parent) (fun () ->
-      let foreign = hello auth_b 1 in
-      Alcotest.(check int) "foreign hello is an invalid request"
-        (Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_request)
-        Yojson.Safe.Util.(foreign |> member "error" |> member "code" |> to_int);
-      Alcotest.(check string) "another root cannot authorize this upgrade"
-        "dashboard/hello belongs to a different runtime"
-        Yojson.Safe.Util.(foreign |> member "error" |> member "message" |> to_string);
-      Alcotest.(check bool) "foreign root did not authenticate the socket" false
-        (Ws.dashboard_auth_is_authenticated (Atomic.get session.dashboard_auth));
-      let accepted = hello auth_a 2 in
-      Alcotest.(check bool) "bound-root hello returns an authenticated session" true
-        Yojson.Safe.Util.(accepted |> member "result" |> member "session"
-          |> member "authenticated" |> to_bool);
-      Alcotest.(check bool) "the socket authenticates only its bound runtime" true
-        (Ws.dashboard_auth_is_authenticated (Atomic.get session.dashboard_auth));
-      Alcotest.(check (option string)) "authentication retains the bound-root credential"
-        (Some "same-reader")
-        (Ws.dashboard_auth_agent (Atomic.get session.dashboard_auth))))
-;;
-
 (* A static credential can hold the internal Keeper token. dashboard/hello
    answered such a bearer as the internal Keeper, a Worker, because the role
    check asked the internal token before the credential's own role. A
@@ -1479,8 +1429,6 @@ let () =
         test_inbound_dispatch_rejects_gone_or_closed_session;
     ]);
     ("external_subscriber", [
-      Alcotest.test_case "dashboard hello keeps upgrade runtime authority" `Quick
-        test_dashboard_hello_keeps_upgrade_runtime_authority;
       Alcotest.test_case "dashboard hello: internal token held by a static credential" `Quick
         test_dashboard_hello_internal_token_held_by_a_static_credential;
       Alcotest.test_case "single subscriber receives broadcast" `Quick

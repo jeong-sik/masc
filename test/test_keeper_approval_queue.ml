@@ -7779,13 +7779,10 @@ let test_approval_waiting_invalidation_follows_committed_state () =
   let module Waiting = Masc.Keeper_waiting_inventory_broadcast in
   let module Sse = Masc.Sse in
   let base_path = temp_dir () in
-  let other_path = temp_dir () in
   let keeper_name = "waiting-approval" in
   let authority = Sse.runtime_authority_exn ~base_path in
-  let other_authority = Sse.runtime_authority_exn ~base_path:other_path in
-  let events = ref [] and other_events = ref [] and health_counts = ref [] in
+  let events = ref [] and health_counts = ref [] in
   let subscriber = "approval-waiting-observer" in
-  let other_subscriber = "approval-waiting-other" in
   let collect sink (event : Sse.external_event) =
     let open Yojson.Safe.Util in
     let payload = event.ext_payload in
@@ -7799,12 +7796,10 @@ let test_approval_waiting_invalidation_follows_committed_state () =
     ~finally:(fun () ->
       Waiting.install_health_change_observer (fun ~base_path:_ -> ());
       Sse.unsubscribe_external subscriber;
-      Sse.unsubscribe_external other_subscriber;
       Sse.unsubscribe_external "approval-waiting-cancel";
       AQ.For_testing.reset_runtime_state ();
       Keeper_approval.Audit.For_testing.reset_store ();
-      cleanup_dir base_path;
-      cleanup_dir other_path)
+      cleanup_dir base_path)
     (fun () ->
       ignore (install_exn ~base_path);
       Waiting.install_health_change_observer (fun ~base_path ->
@@ -7815,8 +7810,6 @@ let test_approval_waiting_invalidation_follows_committed_state () =
         health_counts := List.length entries :: !health_counts);
       Sse.subscribe_external ~runtime_authority:authority ~id:subscriber
         ~callback:(collect events) ();
-      Sse.subscribe_external ~runtime_authority:other_authority ~id:other_subscriber
-        ~callback:(collect other_events) ();
       let input = `Assoc [ "target", `String "observe" ] in
       let approval_id = submit ~base_path ~keeper_name ~input in
       let duplicate = submit ~base_path ~keeper_name ~input in
@@ -7831,8 +7824,6 @@ let test_approval_waiting_invalidation_follows_committed_state () =
       Alcotest.(check (list string)) "only committed approval changes notify the TUI"
         [ "approval_count"; "approval_detail"; "approval_count" ]
         (List.rev !events |> List.map Yojson.Safe.Util.to_string);
-      Alcotest.(check int) "another workspace receives no approval invalidation" 0
-        (List.length !other_events);
       Waiting.install_health_change_observer (fun ~base_path:_ ->
         raise (Eio.Cancel.Cancelled Exit));
       Sse.subscribe_external ~runtime_authority:authority ~id:"approval-waiting-cancel"

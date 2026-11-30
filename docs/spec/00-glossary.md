@@ -601,13 +601,13 @@ status: reference
 
 **Server Push (서버가 밀어 보내는 사건)**
 : 서버가 클라이언트로 밀어 보내는 사건으로, Keeper가 한 일이 아니라 서버가 보고하는
-  상태 변화. Activity 화면은 이런 사건을 `everything` scope 아래 조용한 회색 행으로
-  그리고 `turns`·`actions`에는 세지 않는다. whole-projection 스냅숏(`composite`),
-  `internal_agent_runs_changed`, `Fusion_run_status`, heartbeat, waiting-queue 변화가 그
-  예다. 어느 사건이 어느 slice로 가는지는 `Dashboard_event_slices`의 한 표가 정하고,
-  서버 라우팅과 터미널 분류가 그 표를 함께 읽는다. Keeper가 한 일(`action`)과 반대편이다.
+  상태 변화. `keeper_composite_changed`, `internal_agent_runs_changed`,
+  `fusion_run_status`, heartbeat, waiting-queue 변화가 그 예다. 터미널 클라이언트는 이런
+  사건을 활동 행으로 그리지 않고, 그 사건이 가리키는 화면 값을 고치거나 다시 읽는다.
+  WebSocket 구독에서 어느 사건이 어느 slice로 가는지는 `Dashboard_event_slices`의 한 표가
+  정하고, 서버가 그 표로 보낸다. Keeper가 한 일(`action`)과 반대편이다.
   → [Dashboard_event_slices](../../lib/dashboard_event_slices.mli),
-  [TUI 안내](../TUI-GUIDE.md)
+  [Sse_event](../../lib/sse_event/sse_event.mli)
 
 **SearXNG**
 : 웹 검색 제공자 가운데 하나. 런타임 `web_search` 절이 어디를 검색할지와 순서를

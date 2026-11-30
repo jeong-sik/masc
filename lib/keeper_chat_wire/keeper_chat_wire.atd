@@ -15,11 +15,12 @@
 
 type json <ocaml module="Yojson.Safe" t="t"> = abstract
 
+(* The four roles AG-UI 1.0 gives TEXT_MESSAGE_START. *)
 type role = [
-  | User <json name="user">
-  | Assistant <json name="assistant">
+  | Developer <json name="developer">
   | System <json name="system">
-  | Tool <json name="tool">
+  | Assistant <json name="assistant">
+  | User <json name="user">
 ] <ocaml repr="classic">
 
 (* textResponse on TEXT_MESSAGE_CONTENT: the provider response this text
@@ -29,9 +30,11 @@ type response_identity = {
   stream_scope : int;
 }
 
+(* timestamp is milliseconds since the Unix epoch, an integer, as AG-UI
+   1.0's BaseEvent reads it. *)
 type frame_base = {
   thread_id <json name="threadId"> : string;
-  timestamp : float;
+  timestamp : int;
 }
 
 type run_started = {

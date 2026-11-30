@@ -25,7 +25,7 @@ type text_response =
   | Unobserved_scope of int option
   | Observed_response of response_identity
 
-type role = Wire.role = User | Assistant | System | Tool
+type role = Wire.role = Developer | System | Assistant | User
 
 type custom_name = Wire.custom_name
 
@@ -41,19 +41,27 @@ type tool_call_arguments =
   | Arguments_delta of string
   | Arguments_snapshot of string
 
+(* Rounding, not truncation, so a whole-millisecond time read back as
+   seconds ([ms /. 1000.]) gives the same frame again. *)
+let timestamp_ms seconds = Float.to_int (Float.round (seconds *. 1000.))
+
 let run_started ?(timestamp = Time_compat.now ()) ~thread_id ~run_id () : event =
+  let timestamp = timestamp_ms timestamp in
   Run_started { thread_id; timestamp; run_id }
 
 let run_finished ?(timestamp = Time_compat.now ()) ~thread_id ~run_id () : event =
+  let timestamp = timestamp_ms timestamp in
   Run_finished { thread_id; timestamp; run_id }
 
 let run_error ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~message ?code () : event =
+  let timestamp = timestamp_ms timestamp in
   if String.equal (String.trim message) "" then
     invalid_arg "AG-UI RUN_ERROR requires a non-empty top-level message";
   Run_error { thread_id; timestamp; run_id; message; code }
 
 let text_message_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~message_id ~role ()
   : event =
+  let timestamp = timestamp_ms timestamp in
   Text_message_start { thread_id; timestamp; run_id; message_id; role }
 
 (* textResponse names the observed provider response; without one the frame
@@ -62,6 +70,7 @@ let text_message_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~mes
    response_generation and response_scope. *)
 let text_message_content ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?message_id
     ?(text_response = Unobserved_scope None) ~delta () : event =
+  let timestamp = timestamp_ms timestamp in
   let text_stream_scope, response =
     match text_response with
     | Unobserved_scope scope -> scope, None
@@ -72,10 +81,12 @@ let text_message_content ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?m
     { thread_id; timestamp; run_id; message_id; delta; text_stream_scope; text_response = response }
 
 let text_message_end ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?message_id () : event =
+  let timestamp = timestamp_ms timestamp in
   Text_message_end { thread_id; timestamp; run_id; message_id }
 
 let tool_call_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_call_id
     ~tool_call_name (occurrence : tool_stream_occurrence) : event =
+  let timestamp = timestamp_ms timestamp in
   Tool_call_start
     { thread_id
     ; timestamp
@@ -89,6 +100,7 @@ let tool_call_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_c
 
 let tool_call_args ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_call_id
     (occurrence : tool_stream_occurrence) arguments : event =
+  let timestamp = timestamp_ms timestamp in
   let delta, snapshot =
     match arguments with
     | Arguments_delta delta -> Some delta, None
@@ -108,6 +120,7 @@ let tool_call_args ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_ca
 
 let tool_call_end ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_call_id
     (occurrence : tool_stream_occurrence) : event =
+  let timestamp = timestamp_ms timestamp in
   Tool_call_end
     { thread_id
     ; timestamp
@@ -119,6 +132,7 @@ let tool_call_end ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ?tool_cal
     }
 
 let custom ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~name value : event =
+  let timestamp = timestamp_ms timestamp in
   Custom { thread_id; timestamp; run_id; name; value }
 
 let event_to_json (e : event) : Yojson.Safe.t =

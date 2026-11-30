@@ -123,7 +123,7 @@ let test_same_request_id_keeps_keeper_wire_audiences_separate () =
       check string "each Keeper journal carries a safe terminal" Events.public_error_message message;
       (match run_error_of event with
        | Some actual ->
-         let expected = Ag_ui.run_error ~timestamp:actual.timestamp
+         let expected = Ag_ui.run_error ~timestamp:(Float.of_int actual.timestamp /. 1000.)
            ~thread_id:("keeper:" ^ keeper_name)
            ~run_id:("keeper-operation-run-" ^ operation_id)
            ~message ~code:Events.public_error_code () in

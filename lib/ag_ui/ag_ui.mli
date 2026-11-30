@@ -16,10 +16,10 @@ type text_response =
   | Observed_response of response_identity
 
 type role = Keeper_chat_wire.Keeper_chat_wire_t.role =
-  | User
-  | Assistant
+  | Developer
   | System
-  | Tool
+  | Assistant
+  | User
 
 type custom_name = Keeper_chat_wire.Keeper_chat_wire_t.custom_name
 (** What a [CUSTOM] frame's value holds. *)
@@ -35,8 +35,14 @@ type event = private Keeper_chat_wire.Keeper_chat_wire_t.frame
 
     One constructor per frame kind. Each takes only the fields that kind
     carries on the wire (lib/keeper_chat_wire/keeper_chat_wire.atd), so a
-    frame without a required field cannot be built. [timestamp] defaults to
-    [Time_compat.now ()] at call time. *)
+    frame without a required field cannot be built. [timestamp] is seconds
+    since the Unix epoch on the server clock and defaults to
+    [Time_compat.now ()] at call time; the frame carries it as whole
+    milliseconds ({!timestamp_ms}). *)
+
+val timestamp_ms : float -> int
+(** Seconds since the Unix epoch as the whole milliseconds a frame carries,
+    rounded to the nearest millisecond. *)
 
 type tool_stream_occurrence =
   { stream_scope : int

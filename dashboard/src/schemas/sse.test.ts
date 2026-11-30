@@ -479,6 +479,14 @@ describe('SSEMessageSchema', () => {
     expect(KeeperChatStreamEventSchema.safeParse({ ...future.ag_ui_event, type: 'STEP_STARTED' }).success).toBe(false)
   })
 
+  it('accepts an AG-UI timestamp only in whole milliseconds', () => {
+    const event = customEvent('KEEPER_FUTURE_EVENT', {}).ag_ui_event
+    expect(KeeperChatStreamEventSchema.safeParse({ ...event, timestamp: 1_795_821_563_250 }).success).toBe(true)
+    for (const timestamp of [1_795_821_563.25, Number.MAX_SAFE_INTEGER + 1, Number.POSITIVE_INFINITY, '1795821563250']) {
+      expect(KeeperChatStreamEventSchema.safeParse({ ...event, timestamp }).success).toBe(false)
+    }
+  })
+
   it.each([
     ['text', 'observed'], ['thinking', 'observed'], ['text', 'ended'], ['thinking', 'ended'],
   ])('accepts exact %s content %s metadata with or without provider correlation', (channel, state) => {

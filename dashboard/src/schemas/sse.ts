@@ -1056,8 +1056,9 @@ function validateKeeperChatAgUiEvent(
   if (typeof value.threadId !== 'string' || value.threadId.trim() === '') {
     return fail('ag_ui_event.threadId', 'Expected non-empty AG-UI threadId')
   }
-  if (typeof value.timestamp !== 'number' || !Number.isFinite(value.timestamp)) {
-    return fail('ag_ui_event.timestamp', 'Expected finite AG-UI timestamp')
+  // AG-UI 1.0 BaseEvent: whole milliseconds since the Unix epoch.
+  if (typeof value.timestamp !== 'number' || !Number.isSafeInteger(value.timestamp)) {
+    return fail('ag_ui_event.timestamp', 'Expected AG-UI timestamp in whole milliseconds')
   }
   for (const key of [
     'runId',

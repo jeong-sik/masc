@@ -32,10 +32,10 @@ public enum JSONValue: Decodable, Equatable, Sendable {
 }
 
 public enum Role: String, Decodable, Equatable, Sendable {
-    case user = "user"
-    case assistant = "assistant"
+    case developer = "developer"
     case system = "system"
-    case tool = "tool"
+    case assistant = "assistant"
+    case user = "user"
 }
 
 public struct ResponseIdentity: Decodable, Equatable, Sendable {
@@ -50,7 +50,7 @@ public struct ResponseIdentity: Decodable, Equatable, Sendable {
 
 public struct RunStarted: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let runId: String
 
     private enum CodingKeys: String, CodingKey {
@@ -62,7 +62,7 @@ public struct RunStarted: Decodable, Equatable, Sendable {
 
 public struct RunFinished: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let runId: String
 
     private enum CodingKeys: String, CodingKey {
@@ -74,7 +74,7 @@ public struct RunFinished: Decodable, Equatable, Sendable {
 
 public struct RunError: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let runId: String?
     public let message: String
     public let code: String?
@@ -90,7 +90,7 @@ public struct RunError: Decodable, Equatable, Sendable {
 
 public struct TextMessageStart: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let runId: String?
     public let messageId: String
     public let role: Role
@@ -106,7 +106,7 @@ public struct TextMessageStart: Decodable, Equatable, Sendable {
 
 public struct TextMessageContent: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let runId: String?
     public let messageId: String?
     public let delta: String
@@ -126,7 +126,7 @@ public struct TextMessageContent: Decodable, Equatable, Sendable {
 
 public struct TextMessageEnd: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let runId: String?
     public let messageId: String?
 
@@ -140,7 +140,7 @@ public struct TextMessageEnd: Decodable, Equatable, Sendable {
 
 public struct ToolCallStart: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let toolCallId: String?
     public let toolStreamScope: Int
     public let providerMessageId: String?
@@ -162,7 +162,7 @@ public struct ToolCallStart: Decodable, Equatable, Sendable {
 
 public struct ToolCallArgs: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let toolCallId: String?
     public let toolStreamScope: Int
     public let providerMessageId: String?
@@ -186,7 +186,7 @@ public struct ToolCallArgs: Decodable, Equatable, Sendable {
 
 public struct ToolCallEnd: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let toolCallId: String?
     public let toolStreamScope: Int
     public let providerMessageId: String?
@@ -279,7 +279,7 @@ public enum CustomName: Decodable, Equatable, Sendable {
 
 public struct Custom: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Double
+    public let timestamp: Int
     public let runId: String?
     public let name: CustomName
     public let value: JSONValue

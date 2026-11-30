@@ -88,9 +88,11 @@ class FrameDecodeTest {
         assertTrue(bare.message.isNotEmpty())
 
         val whole = assertIs<Frame.RunFinished>(cases.frame("run_finished at a whole-second timestamp")).value
-        assertEquals(13.0, whole.timestamp)
+        assertEquals(13_000L, whole.timestamp)
 
         val start = assertIs<Frame.TextMessageStart>(cases.frame("text_message_start")).value
+        // Milliseconds since the epoch, past what 32 bits hold.
+        assertEquals(1_795_821_563_250L, start.timestamp)
         assertEquals(Role.Assistant, start.role)
 
         val observed =

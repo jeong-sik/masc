@@ -148,6 +148,14 @@ val apply_verifications :
   ?coverage:Wire_work.verification_coverage ->
   observed_at:Clock.Mono.t -> Wire_work.verification_request list -> t -> t
 val invalidate_verifications : t -> t
+
+val invalidate_gate : t -> t
+(** A notice or a write changed the gate. The pending list and the snapshot,
+    which one [Get_gate_pending] answers, turn stale. *)
+
+val invalidate_planning : t -> t
+(** A notice or a write changed goals or tasks. Both slots that one
+    [Get_planning] answers turn stale. *)
 val fail_verifications :
   ?coverage:Wire_work.verification_coverage ->
   now:Clock.Mono.t -> reason:string -> retryable:bool -> t -> t

@@ -5854,7 +5854,7 @@ let test_pillar3_keeper_chat_empty_loading_and_korean_ime () =
         f0 with
         chat_histories =
           Fleet_store.String_map.add "fresh"
-            (Observed.loading (Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0))
+            (Observed.reserve (Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) Observed.unreported)
             f0.chat_histories;
       }
     in

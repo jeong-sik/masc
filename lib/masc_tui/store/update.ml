@@ -817,14 +817,6 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
 (* The view planner only returns commands. Reserve its inventory read before the
    next UI event can plan the same generation or submit from the previous read.
    Explicit refreshes and post-command read-backs have already reserved theirs. *)
-(* A slot with an answer keeps it, marked stale, while the read is out; a slot
-   already waiting keeps its read; any other slot waits on [read]. *)
-let start ~read = function
-  | Observed.Value _ as kept -> Observed.invalidate kept
-  | Observed.Loading _ as kept -> kept
-  | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
-      Observed.loading read
-
 let reserve_board_view_read ~now (m : Model.t) flat_cmds =
   let recovery = m.knowledge.board_recovery in
   match flat_cmds, Board_recovery.viewed_keeper recovery with
@@ -847,7 +839,7 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
         | Cmd.Http_get { epoch; req } when Epoch.equal epoch m.epoch ->
             let read = Cmd.read_of_get ~epoch ~now req in
             (* Eta-expanded so each slot keeps its own element type. *)
-            let start obs = start ~read obs in
+            let start obs = Observed.reserve read obs in
             (match req with
              | Cmd.Get_asks { keeper = None; include_resolved = false } ->
                  { work with asks = start work.asks }
@@ -860,11 +852,13 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
              | Cmd.Get_planning ->
                  { work with planning_goals = start (Work_store.goals_read work) }
                  |> Work_store.start_planning_tasks ~read
+             (* The reply guard drops every older generation's answer, so the
+                next generation overtakes the read that is out. *)
              | Cmd.Get_verifications { view; generation; _ }
                when view = work.verification_view
                     && generation = work.verification_generation + 1 ->
                  { work with
-                   verifications = start work.verifications;
+                   verifications = Observed.supersede read work.verifications;
                    verification_generation = generation;
                  }
              | _ -> work)
@@ -917,8 +911,10 @@ let reserve_workspace_file_read ~now (m : Model.t) flat_cmds =
       | Some req ->
           let open_file =
             match Infra_store.open_file_for_current m.infra with
-            | Some _ -> Observed.invalidate code.open_file
-            | None -> Observed.loading (Cmd.read_of_get ~epoch:m.epoch ~now req)
+            | Some _ -> Observed.reserve (Cmd.read_of_get ~epoch:m.epoch ~now req) code.open_file
+            (* The slot holds another file's answer: this file starts with none. *)
+            | None ->
+                Observed.reserve (Cmd.read_of_get ~epoch:m.epoch ~now req) Observed.unreported
           in
           { m with infra = { m.infra with code = { code with open_file } } }
       | None -> m
@@ -957,7 +953,7 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
         | Cmd.Http_get { epoch; req = Cmd.Get_wiki_page { page } as req }
           when Epoch.equal epoch m.epoch ->
             Knowledge_store.set_wiki_page ~slug:page
-              (start ~read:(Cmd.read_of_get ~epoch ~now req)
+              (Observed.reserve (Cmd.read_of_get ~epoch ~now req)
                  (Knowledge_store.wiki_page_for ~slug:page k))
               k
         | _ -> k)
@@ -968,25 +964,17 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
 
 (* The shell, the Keeper roster, the config schema, a chat history and the
    selected repository's changes start with no answer. Planner, SSE and reply
-   paths all send their GETs, so each is reserved here once it is sent. A slot
-   nobody has answered waits on that read, and so does one still waiting on a
-   read from an earlier epoch, whose reply is dropped. One that holds an answer,
-   a failure or a read of this epoch keeps it until the reply, as before. *)
+   paths all send their GETs, so each is reserved here once it is sent
+   ([Observed.reserve]). A slot with an answer keeps it while it is re-read. A
+   slot with none, an absence or a failure waits on that read, and so does one
+   still waiting on a read from an earlier epoch, whose reply is dropped. A
+   read of this epoch still out stays. *)
 let reserve_first_reads ~now (m : Model.t) flat_cmds =
   let reserve (m : Model.t) cmd =
     (match cmd with
      | Cmd.Http_get { epoch; req } when Epoch.equal epoch m.epoch -> (
          let read = Cmd.read_of_get ~epoch ~now req in
-         let wait slot set =
-           match slot with
-           | Observed.Unreported -> set (Observed.loading read)
-           | Observed.Loading (held : Observed.read)
-             when not (Epoch.equal held.epoch epoch) ->
-               set (Observed.loading read)
-           | Observed.Loading _ | Observed.Value _ | Observed.Absent
-           | Observed.Failed _ ->
-               m
-         in
+         let wait slot set = set (Observed.reserve read slot) in
          match req with
          | Cmd.Get_dashboard_shell ->
              wait m.fleet.shell (fun shell -> { m with fleet = { m.fleet with shell } })
@@ -1028,12 +1016,12 @@ let reserve_account_reads ~now (m : Model.t) flat_cmds =
           when Epoch.equal epoch m.epoch ->
             { acct with
               provider_accounts =
-                start ~read:(Cmd.read_of_get ~epoch ~now req) acct.provider_accounts }
+                Observed.reserve (Cmd.read_of_get ~epoch ~now req) acct.provider_accounts }
         | Cmd.Http_get { epoch; req = Cmd.Get_auth_integrations as req }
           when Epoch.equal epoch m.epoch ->
             { acct with
               integrations =
-                start ~read:(Cmd.read_of_get ~epoch ~now req) acct.integrations }
+                Observed.reserve (Cmd.read_of_get ~epoch ~now req) acct.integrations }
         | _ -> acct)
         [@warning "-4"]
       in

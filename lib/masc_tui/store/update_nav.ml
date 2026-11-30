@@ -6709,8 +6709,10 @@ let submit_inline_modal ~now (m : Model.t) =
                     let runtime =
                       {
                         runtime with
+                        (* A new call: the previous call's result is not this one's. *)
                         mcp_call_result =
-                          Observed.loading (Cmd.read_of_post ~epoch:m.epoch ~now req);
+                          Observed.reserve (Cmd.read_of_post ~epoch:m.epoch ~now req)
+                            Observed.unreported;
                         mcp_call_form = Some (rpc_id, modal.kind);
                       }
                     in

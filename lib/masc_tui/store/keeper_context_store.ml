@@ -1700,9 +1700,10 @@ let settle_operator_note_write ~now ~reread ~keeper t =
   let operator_note =
     match settlement, ks.operator_note with
     | (Isolated_note_write | Await_note_writes), note -> note
-    | Reread_note, (Observed.Value _ as note) -> Observed.invalidate note
-    | Reread_note, (Observed.Absent | Observed.Unreported | Observed.Failed _ | Observed.Loading _) ->
-        Observed.loading reread
+    | Reread_note, note ->
+        (* Our write changed the note, and [reread] overtakes any read already
+           out: [operator_note_read_after] drops that read's answer. *)
+        Observed.supersede reread (Observed.invalidate note)
   in
   let operator_note_read_after = Clock.Mono.max ks.operator_note_read_after now in
   let t =

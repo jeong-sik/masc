@@ -2244,7 +2244,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                Observed.read ~epoch:m.epoch ~since_ns:requested_at
                  ~deadline_ns:next_page.deadline_ns
              in
-             (set (Observed.loading read), [])
+             (set (Observed.extend read (Fleet_store.queue_read_slot prior)), [])
          | Some (Ok ()) ->
              let held = (Fleet_store.chat_queue_for ~keeper m.fleet).read in
              ( set (Observed.settle (Observed.answer ~observed_at:requested_at ()) held),
@@ -2754,7 +2754,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                let planning =
                  match work.planning with
                  | Observed.Loading _ -> Observed.unreported
-                 | Observed.Value _ as read -> Observed.invalidate read
+                 (* The tasks call never goes out: the planning read ends here. *)
+                 | Observed.Value _ as read -> failed_slot error read
                  | (Observed.Unreported | Observed.Absent | Observed.Failed _) as read ->
                      read
                in
@@ -2926,9 +2927,12 @@ let apply_http_reply ~now (m : Model.t) reply =
         | Some
             ( Work_store.Decision_gate_approved
             | Work_store.Decision_gate_rejected ) ->
-            work, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ]
+            ( Work_store.invalidate_gate work,
+              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ] )
         | Some (Work_store.Decision_verification_approved | Work_store.Decision_verification_rejected) ->
-            let work = Work_store.invalidate_verifications work in
+            let work =
+              Work_store.invalidate_verifications work |> Work_store.invalidate_planning
+            in
             work,
             [ Cmd.Http_get { epoch = m.epoch; req = View_fetches.verification_requests_read work };
               Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_planning } ]
@@ -5033,7 +5037,10 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_keeper_run_next { keeper; result; _ } ->
       let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
       let refresh_req = Cmd.Get_chat_queue { keeper } in
-      let read = Observed.loading (Cmd.read_of_get ~epoch:m.epoch ~now refresh_req) in
+      let read =
+        Observed.supersede (Cmd.read_of_get ~epoch:m.epoch ~now refresh_req)
+          (Fleet_store.queue_read_slot queue)
+      in
       let queue = { queue with read } in
       let fleet = Fleet_store.set_chat_queue ~keeper queue m.fleet in
       let refresh = Cmd.Http_get { epoch = m.epoch; req = refresh_req } in
@@ -9012,6 +9019,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       , cmds )
   | Msg.Reply_gate_mutation
       { label; refresh_gate; refresh_modes; refresh_late; result = Ok () } ->
+      let m = if refresh_gate then { m with work = Work_store.invalidate_gate m.work } else m in
       let cmds =
         (if refresh_gate then
            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ]

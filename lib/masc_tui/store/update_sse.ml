@@ -132,11 +132,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
   in
   match ds with
   | Wire_observer.Dataset_goals | Wire_observer.Dataset_backlog ->
-      let work =
-        { m.work with
-          planning = Observed.invalidate m.work.planning;
-          planning_goals = Observed.invalidate m.work.planning_goals }
-      in
+      let work = Work_store.invalidate_planning m.work in
       let wants_planning =
         Option.is_some (keeper_queue_target m)
         || (match ws with
@@ -441,13 +437,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
       ({ m with work }, cmds)
   | Wire_observer.Dataset_gate ->
       (* Global attention surface always stays fresh. *)
-      let work =
-        {
-          m.work with
-          gate_pending = Observed.invalidate m.work.gate_pending;
-          gate_snapshot = Observed.invalidate m.work.gate_snapshot;
-        }
-      in
+      let work = Work_store.invalidate_gate m.work in
       ({ m with work }, [ get_cmd e Cmd.Get_gate_pending ])
   | Wire_observer.Dataset_keepers ->
       let fleet = Fleet_store.mark_keepers_stale m.fleet in
@@ -699,7 +689,7 @@ let apply_agent_core (m : Model.t) (ev : Wire_observer.agent_core_event) =
           }
           m.infra
       in
-      ( { m with infra }
+      ( { m with infra; work = { m.work with asks = Observed.invalidate m.work.asks } }
       , [
           get_cmd m.epoch
             (Cmd.Get_asks { keeper = None; include_resolved = false });
@@ -1166,9 +1156,13 @@ let apply_observer_event (m : Model.t) = function
       | Wire_observer.Approval_queue_changed
       | Wire_observer.Approval_rules_changed
       | Wire_observer.Gate_mode_changed ->
-          (m, [ get_cmd m.epoch Cmd.Get_gate_pending ])
+          ( { m with work = Work_store.invalidate_gate m.work },
+            [ get_cmd m.epoch Cmd.Get_gate_pending ] )
       | Wire_observer.Tool_approval_waits_changed _ ->
-          (m, [ get_cmd m.epoch Cmd.Get_tool_approvals ])
+          ( { m with
+              work =
+                { m.work with tool_approvals = Observed.invalidate m.work.tool_approvals } },
+            [ get_cmd m.epoch Cmd.Get_tool_approvals ] )
       | Wire_observer.Tool_approval_mode_changed _ ->
           let work =
             {
@@ -1180,7 +1174,7 @@ let apply_observer_event (m : Model.t) = function
           in
           ({ m with work }, [ get_cmd m.epoch Cmd.Get_tool_approval_modes ])
       | Wire_observer.Keeper_asks_changed _ ->
-          ( m
+          ( { m with work = { m.work with asks = Observed.invalidate m.work.asks } }
           , [
               get_cmd m.epoch
                 (Cmd.Get_asks { keeper = None; include_resolved = false });
@@ -1212,7 +1206,7 @@ let apply_observer_event (m : Model.t) = function
       apply_dataset_invalidation m Wire_observer.Dataset_scheduled_automation
   | Wire_observer.Pending_confirms_changed
   | Wire_observer.Goal_projection_changed ->
-      ( m
+      ( { m with work = Work_store.invalidate_planning m.work }
       , [ get_cmd m.epoch Cmd.Get_planning ] )
   | Wire_observer.Runtime_config_changed ->
       apply_dataset_invalidation m Wire_observer.Dataset_runtime_config

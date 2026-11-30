@@ -1878,19 +1878,19 @@ let test_empty_loading_and_failed_observed_states () =
           m_empty.knowledge with
           board =
             Observed.failed ~reason:"http 503" ~retryable:true ~at:now_mono;
-          world_memory = Observed.loading (Observed.read ~epoch:Epoch.initial ~since_ns:now_mono ~deadline_ns:now_mono);
+          world_memory = Observed.reserve (Observed.read ~epoch:Epoch.initial ~since_ns:now_mono ~deadline_ns:now_mono) Observed.unreported;
         };
       runtime =
         {
           m_empty.runtime with
-          usage_windows = Observed.loading (Observed.read ~epoch:Epoch.initial ~since_ns:now_mono ~deadline_ns:now_mono);
+          usage_windows = Observed.reserve (Observed.read ~epoch:Epoch.initial ~since_ns:now_mono ~deadline_ns:now_mono) Observed.unreported;
           efficiency =
             Observed.failed ~reason:"timeout" ~retryable:true ~at:now_mono;
         };
       infra =
         {
           m_empty.infra with
-          sandboxes = Observed.loading (Observed.read ~epoch:Epoch.initial ~since_ns:now_mono ~deadline_ns:now_mono);
+          sandboxes = Observed.reserve (Observed.read ~epoch:Epoch.initial ~since_ns:now_mono ~deadline_ns:now_mono) Observed.unreported;
           repositories = Observed.absent;
         };
     }

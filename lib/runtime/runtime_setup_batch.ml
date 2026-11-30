@@ -245,11 +245,12 @@ let prepare ~default_lane_id ~original_text ~expected_revision ~specs ~selected 
         |> Result.map_error (fun _ -> Invalid_configuration)
     | Ok _ | Error _ -> Ok text) (Ok original_text) parsed.providers in
   let runtime_text = preserved ^ (if added="" then "" else "\n" ^ added) in
-  let runtime_text = match default_lane_id with
-    | None -> runtime_text
+  let* runtime_text = match default_lane_id with
+    | None -> Ok runtime_text
     | Some lane_id -> Toml_line_editor.edit_table_multiline_array runtime_text
         ~path:(Runtime_toml_namespace.(path Runtime) ("lanes." ^ Toml_line_editor.render_key lane_id))
-        ~key:"candidates" ~values:selected in
+        ~key:"candidates" ~values:selected
+        |> Result.map_error (fun (_ : Toml_line_editor.unclosed_value) -> Invalid_configuration) in
   Ok { runtime_text; specs; existing; previous_primary }
 
 (* The prepared text validated by a MASC child in a scratch workspace, and the

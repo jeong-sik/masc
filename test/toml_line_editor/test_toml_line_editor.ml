@@ -20,6 +20,35 @@ judge = "old-judge"
 judge_max_output_tokens = 4096
 |}
 
+(* Every case outside the "values left open" group edits a file whose values
+   all close, so an [Error] from an editor fails that case. *)
+let edited = function
+  | Ok text -> text
+  | Error unclosed -> Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
+
+module Editor = struct
+  let edit_table_scalar content ~path ~key ~value =
+    edited (Toml_line_editor.edit_table_scalar content ~path ~key ~value)
+
+  let edit_table_int content ~path ~key ~value =
+    edited (Toml_line_editor.edit_table_int content ~path ~key ~value)
+
+  let edit_table_bool content ~path ~key ~value =
+    edited (Toml_line_editor.edit_table_bool content ~path ~key ~value)
+
+  let edit_table_float content ~path ~key ~value =
+    edited (Toml_line_editor.edit_table_float content ~path ~key ~value)
+
+  let edit_table_multiline_array content ~path ~key ~values =
+    edited (Toml_line_editor.edit_table_multiline_array content ~path ~key ~values)
+
+  let edit_root_bool content ~key ~value =
+    edited (Toml_line_editor.edit_root_bool content ~key ~value)
+
+  let remove_table_array_entry content ~path ~id_key ~id =
+    edited (Toml_line_editor.remove_table_array_entry content ~path ~id_key ~id)
+end
+
 let comment_lines content =
   fst (Toml_line_editor.split_lines content)
   |> List.filter (fun line ->
@@ -36,7 +65,7 @@ let check_comments_unchanged before after =
 
 let test_scalar_edit_preserves_comments () =
   let out =
-    Toml_line_editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
       ~key:"judge" ~value:(Some "new-judge")
   in
   check_comments_unchanged fixture out;
@@ -51,7 +80,7 @@ let test_scalar_edit_preserves_comments () =
 
 let test_scalar_remove () =
   let out =
-    Toml_line_editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
       ~key:"judge" ~value:None
   in
   check_comments_unchanged fixture out;
@@ -67,7 +96,7 @@ let test_float_edit_on_a_quoted_table () =
     "[\"providers\".\"setup_x\"]\n\"endpoint\" = \"http://h/v1\"\n\n[models.m]\n"
   in
   let out =
-    Toml_line_editor.edit_table_float content ~path:"providers.setup_x"
+    Editor.edit_table_float content ~path:"providers.setup_x"
       ~key:"exact-body-timeout-s" ~value:1200.0
   in
   Alcotest.(check bool) "float written in the provider table" true
@@ -81,7 +110,7 @@ let test_float_edit_on_a_quoted_table () =
 let test_a_new_key_goes_below_the_last_value () =
   let source = "[first]\nkept = true\n\n# board settings\n[board]\nmode = 1\n" in
   let out =
-    Toml_line_editor.edit_table_scalar source ~path:"first"
+    Editor.edit_table_scalar source ~path:"first"
       ~key:"added" ~value:(Some "all")
   in
   let lines = fst (Toml_line_editor.split_lines out) in
@@ -101,7 +130,7 @@ let test_a_new_key_goes_below_the_last_value () =
    value, so the key goes after it, not inside the string. *)
 let test_a_new_key_goes_after_a_multiline_string () =
   let source = "[t]\nprompt = \"\"\"\ntext\n# heading\"\"\"\n\n# next doc\n[next]\n" in
-  let out = Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "v") in
+  let out = Editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "v") in
   match Otoml.Parser.from_string_result out with
   | Error message -> Alcotest.failf "the result does not load: %s" message
   | Ok document ->
@@ -112,7 +141,7 @@ let test_a_new_key_goes_after_a_multiline_string () =
 
 let test_multiline_array_edit_preserves_comments () =
   let out =
-    Toml_line_editor.edit_table_multiline_array fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_multiline_array fixture ~path:"fusion.presets.trio"
       ~key:"panel" ~values:[ "provider.x"; "provider.y"; "provider.z" ]
   in
   check_comments_unchanged fixture out;
@@ -143,7 +172,7 @@ next_key = 1
 |}
   in
   let out =
-    Toml_line_editor.edit_table_multiline_array commented
+    Editor.edit_table_multiline_array commented
       ~path:"runtime.exact_output_lanes.verifier_exact" ~key:"slots"
       ~values:[ "provider.z" ]
   in
@@ -161,7 +190,7 @@ next_key = 1
    and must not be touched when editing [fusion.presets.trio]. *)
 let test_scalar_edit_is_table_scoped () =
   let out =
-    Toml_line_editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
       ~key:"judge" ~value:(Some "new-judge")
   in
   Alcotest.(check bool) "[fusion] scalar untouched" true
@@ -183,35 +212,35 @@ panel = [
 |}
   in
   let out1 =
-    Toml_line_editor.edit_table_int source ~path:"heartbeat" ~key:"interval_sec" ~value:45
+    Editor.edit_table_int source ~path:"heartbeat" ~key:"interval_sec" ~value:45
   in
   Alcotest.(check bool) "int edit keeps trailing comment" true
     (has_line out1 "interval_sec = 45 # 측정값");
   let out2 =
-    Toml_line_editor.edit_table_float out1 ~path:"heartbeat" ~key:"ratio" ~value:0.75
+    Editor.edit_table_float out1 ~path:"heartbeat" ~key:"ratio" ~value:0.75
   in
   Alcotest.(check bool) "float edit keeps trailing comment" true
     (has_line out2 "ratio = 0.75  # tuned");
   let out3 =
-    Toml_line_editor.edit_table_scalar out2 ~path:"keeper" ~key:"network_mode"
+    Editor.edit_table_scalar out2 ~path:"keeper" ~key:"network_mode"
       ~value:(Some "inherit")
   in
   Alcotest.(check bool) "string edit keeps trailing comment" true
     (has_line out3 {|network_mode = "inherit"  # 메모|});
   let out4 =
-    Toml_line_editor.edit_table_scalar out3 ~path:"keeper" ~key:"url"
+    Editor.edit_table_scalar out3 ~path:"keeper" ~key:"url"
       ~value:(Some "https://example.test/next")
   in
   Alcotest.(check bool) "hash inside string is ignored and comment stays" true
     (has_line out4 {|url = "https://example.test/next"  # endpoint|});
   let out5 =
-    Toml_line_editor.edit_table_scalar out4 ~path:"keeper" ~key:"plain_hash"
+    Editor.edit_table_scalar out4 ~path:"keeper" ~key:"plain_hash"
       ~value:(Some "https://example.test/updated")
   in
   Alcotest.(check bool) "hash inside string without comment stays comment-free" true
     (has_line out5 {|plain_hash = "https://example.test/updated"|});
   let out6 =
-    Toml_line_editor.edit_table_multiline_array out5 ~path:"keeper" ~key:"panel"
+    Editor.edit_table_multiline_array out5 ~path:"keeper" ~key:"panel"
       ~values:[ "b" ]
   in
   Alcotest.(check bool) "multiline array edit keeps closing trailing comment" true
@@ -312,7 +341,7 @@ judge = "duo-judge"
 |}
   in
   let out =
-    Toml_line_editor.edit_table_scalar hand_spelled ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar hand_spelled ~path:"fusion.presets.trio"
       ~key:"judge" ~value:(Some "new-judge")
   in
   check_comments_unchanged hand_spelled out;
@@ -478,7 +507,7 @@ let test_an_id_inside_fields_is_ignored () =
 
 let test_remove_drops_the_entry_and_its_fields () =
   let out =
-    Toml_line_editor.remove_table_array_entry endpoints_fixture ~path:endpoints
+    Editor.remove_table_array_entry endpoints_fixture ~path:endpoints
       ~id_key:"id" ~id:"whisper-local"
   in
   Alcotest.(check (list string)) "only the sibling remains" [ "elevenlabs-stt" ]
@@ -493,14 +522,14 @@ let test_remove_drops_the_entry_and_its_fields () =
    delete the measured reason the setting exists. *)
 let test_remove_keeps_the_notes_written_above_the_header () =
   let out =
-    Toml_line_editor.remove_table_array_entry endpoints_fixture ~path:endpoints
+    Editor.remove_table_array_entry endpoints_fixture ~path:endpoints
       ~id_key:"id" ~id:"whisper-local"
   in
   check_comments_unchanged endpoints_fixture out
 
 let test_removing_an_absent_id_changes_nothing () =
   let out =
-    Toml_line_editor.remove_table_array_entry endpoints_fixture ~path:endpoints
+    Editor.remove_table_array_entry endpoints_fixture ~path:endpoints
       ~id_key:"id" ~id:"never-configured"
   in
   Alcotest.(check (list string)) "both entries stay" [ "whisper-local"; "elevenlabs-stt" ]
@@ -530,6 +559,8 @@ let removed content ~path =
   match Toml_line_editor.remove_table content ~path with
   | Toml_line_editor.Table_removed out -> out
   | Toml_line_editor.Table_absent -> Alcotest.failf "no table %s was found" path
+  | Toml_line_editor.Table_removal_unclosed unclosed ->
+    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
 
 let test_remove_table_drops_one_lane () =
   let out = removed lanes_fixture ~path:{|runtime.lanes."a.one"|} in
@@ -550,6 +581,8 @@ let test_rename_table_moves_only_the_header () =
       ~path:{|runtime.lanes."a.one"|} ~to_path:"pairing"
   with
   | Toml_line_editor.Table_rename_absent -> Alcotest.fail "the header was not found"
+  | Toml_line_editor.Table_rename_unclosed unclosed ->
+    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
   | Toml_line_editor.Table_rename_conflict -> Alcotest.fail "the new name is free"
   | Toml_line_editor.Table_renamed out ->
     Alcotest.(check bool) "the old header is gone" false
@@ -570,6 +603,8 @@ let test_rename_table_refuses_a_name_the_file_declares () =
   | Toml_line_editor.Table_renamed _ ->
     Alcotest.fail "renaming onto a declared table went through"
   | Toml_line_editor.Table_rename_absent -> Alcotest.fail "the header was not found"
+  | Toml_line_editor.Table_rename_unclosed unclosed ->
+    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
 
 let test_rename_table_of_an_absent_path_is_absent () =
   match
@@ -577,7 +612,8 @@ let test_rename_table_of_an_absent_path_is_absent () =
       ~to_path:"runtime.lanes.present"
   with
   | Toml_line_editor.Table_rename_absent -> ()
-  | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_conflict ->
+  | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_conflict
+  | Toml_line_editor.Table_rename_unclosed _ ->
     Alcotest.fail "an absent table was renamed"
 
 let test_rename_table_ignores_target_header_inside_multiline_string () =
@@ -594,6 +630,8 @@ wake_prompt = """
       ~path:{|runtime.lanes."a.one"|} ~to_path:"runtime.lanes.pairing"
   with
   | Toml_line_editor.Table_rename_absent -> Alcotest.fail "the header was not found"
+  | Toml_line_editor.Table_rename_unclosed unclosed ->
+    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
   | Toml_line_editor.Table_rename_conflict ->
     Alcotest.fail "a non-structural line inside a multiline string was treated as a conflict"
   | Toml_line_editor.Table_renamed out ->
@@ -606,7 +644,8 @@ let test_rename_table_absent_source_precedes_existing_target () =
       ~to_path:"runtime.lanes.coding"
   with
   | Toml_line_editor.Table_rename_absent -> ()
-  | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_conflict ->
+  | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_conflict
+  | Toml_line_editor.Table_rename_unclosed _ ->
     Alcotest.fail "an absent source path should report Table_rename_absent"
 
 let test_rename_table_allows_canonicalizing_same_path () =
@@ -618,7 +657,8 @@ let test_rename_table_allows_canonicalizing_same_path () =
   | Toml_line_editor.Table_renamed out ->
     Alcotest.(check bool) "canonical header written" true
       (has_line out "[runtime.lanes.coding]")
-  | Toml_line_editor.Table_rename_absent | Toml_line_editor.Table_rename_conflict ->
+  | Toml_line_editor.Table_rename_absent | Toml_line_editor.Table_rename_conflict
+  | Toml_line_editor.Table_rename_unclosed _ ->
     Alcotest.fail "canonicalizing a single table to its own path should succeed"
 
 let test_rename_table_refuses_table_array_and_inline_key_conflicts () =
@@ -630,7 +670,8 @@ let test_rename_table_refuses_table_array_and_inline_key_conflicts () =
        ~path:"runtime.lanes.old" ~to_path:"runtime.lanes.taken"
    with
    | Toml_line_editor.Table_rename_conflict -> ()
-   | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent ->
+   | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent
+   | Toml_line_editor.Table_rename_unclosed _ ->
      Alcotest.fail "renaming onto a table array must report Table_rename_conflict");
   let with_inline =
     "[runtime.lanes]\ntaken = { candidates = [\"b.two\"] }\n\n[runtime.lanes.old]\ncandidates = [\"a.one\"]\n"
@@ -640,7 +681,8 @@ let test_rename_table_refuses_table_array_and_inline_key_conflicts () =
       ~path:"runtime.lanes.old" ~to_path:"runtime.lanes.taken"
   with
   | Toml_line_editor.Table_rename_conflict -> ()
-  | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent ->
+  | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent
+  | Toml_line_editor.Table_rename_unclosed _ ->
     Alcotest.fail "renaming onto an inline parent key must report Table_rename_conflict"
 
 let test_rename_table_refuses_duplicate_source_tables () =
@@ -652,13 +694,14 @@ let test_rename_table_refuses_duplicate_source_tables () =
       ~path:"runtime.lanes.dup" ~to_path:"runtime.lanes.fresh"
   with
   | Toml_line_editor.Table_rename_conflict -> ()
-  | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent ->
+  | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent
+  | Toml_line_editor.Table_rename_unclosed _ ->
     Alcotest.fail "renaming duplicate source tables must report Table_rename_conflict"
 
 let is_absent content ~path =
   match Toml_line_editor.remove_table content ~path with
   | Toml_line_editor.Table_absent -> true
-  | Toml_line_editor.Table_removed _ -> false
+  | Toml_line_editor.Table_removed _ | Toml_line_editor.Table_removal_unclosed _ -> false
 
 let test_remove_table_of_an_absent_path_is_absent () =
   Alcotest.(check bool) "absent" true (is_absent lanes_fixture ~path:"runtime.lanes.absent")
@@ -738,7 +781,7 @@ let test_add_then_remove_restores_the_file () =
         ]
   in
   let back =
-    Toml_line_editor.remove_table_array_entry added ~path:endpoints ~id_key:"id"
+    Editor.remove_table_array_entry added ~path:endpoints ~id_key:"id"
       ~id:"mlx-audio"
   in
   Alcotest.(check string) "the file comes back byte-for-byte" endpoints_fixture back
@@ -819,7 +862,7 @@ id = "elevenlabs-stt"
    whole file. *)
 let test_removing_an_entry_takes_its_sub_table () =
   let out =
-    Toml_line_editor.remove_table_array_entry sub_table_fixture ~path:endpoints ~id_key:"id"
+    Editor.remove_table_array_entry sub_table_fixture ~path:endpoints ~id_key:"id"
       ~id:"whisper-local"
   in
   check_loads "removing an entry that owns a sub-table" out;
@@ -868,7 +911,7 @@ let test_an_assignment_inside_a_multiline_string_is_not_a_field () =
 let test_removing_beside_a_multiline_string_leaves_it_closed () =
   let trailing = "\n[[voice.stt.endpoints]]\nid = \"other\"\n" in
   let out =
-    Toml_line_editor.remove_table_array_entry (multiline_fixture ^ trailing) ~path:endpoints
+    Editor.remove_table_array_entry (multiline_fixture ^ trailing) ~path:endpoints
       ~id_key:"id" ~id:"other"
   in
   check_loads "removing an entry that follows a multi-line string" out;
@@ -985,7 +1028,7 @@ let test_a_new_entry_lands_above_a_comment_documenting_the_next_table () =
   Alcotest.(check bool) "the new entry sits above the comment" true
     (index_of out {|id = "added"|} < index_of out note);
   let back =
-    Toml_line_editor.remove_table_array_entry out ~path:endpoints ~id_key:"id" ~id:"added"
+    Editor.remove_table_array_entry out ~path:endpoints ~id_key:"id" ~id:"added"
   in
   Alcotest.(check string) "and removing it restores the file" source back
 
@@ -1006,7 +1049,7 @@ let test_a_duplicated_id_addresses_every_match () =
   check_loads "editing a duplicated id" out;
   Alcotest.(check int) "every entry carrying the id took the field" 2 (count_line out "port = 9");
   let removed =
-    Toml_line_editor.remove_table_array_entry source ~path:endpoints ~id_key:"id"
+    Editor.remove_table_array_entry source ~path:endpoints ~id_key:"id"
       ~id:"whisper-local"
   in
   Alcotest.(check (list string)) "and every one of them is removed" [] (ids removed)
@@ -1022,7 +1065,7 @@ let test_a_duplicated_id_addresses_every_match () =
    never produced one, which is why such a key could not round-trip. *)
 let test_a_key_that_is_not_bare_is_quoted () =
   let out =
-    Toml_line_editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
       ~key:"edgar.a.poe" ~value:(Some "Yuna")
   in
   Alcotest.(check bool) "the key is written quoted" true
@@ -1034,11 +1077,11 @@ let test_a_key_that_is_not_bare_is_quoted () =
    appended a duplicate instead of replacing the first. *)
 let test_a_quoted_key_is_found_again () =
   let once =
-    Toml_line_editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
       ~key:"edgar.a.poe" ~value:(Some "Yuna")
   in
   let twice =
-    Toml_line_editor.edit_table_scalar once ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar once ~path:"fusion.presets.trio"
       ~key:"edgar.a.poe" ~value:(Some "Jamie")
   in
   Alcotest.(check bool) "the second edit replaced the first" true
@@ -1050,7 +1093,7 @@ let test_a_quoted_key_is_found_again () =
    reads, for nothing. *)
 let test_a_bare_key_is_left_alone () =
   let out =
-    Toml_line_editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
       ~key:"judge" ~value:(Some "new-judge")
   in
   Alcotest.(check bool) "no quotes were added" true
@@ -1060,7 +1103,7 @@ let test_a_bare_key_is_left_alone () =
    line it lands on still parses. *)
 let test_a_key_with_a_quote_is_escaped () =
   let out =
-    Toml_line_editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
       ~key:"say \"hi\"" ~value:(Some "Yuna")
   in
   Alcotest.(check bool) "the inner quotes are escaped" true
@@ -1071,7 +1114,7 @@ let test_a_key_with_a_quote_is_escaped () =
 let check_set_twice_keeps_one_line ~key =
   let source = "[voice.tts.agent_voices]\n" in
   let set text value =
-    Toml_line_editor.edit_table_scalar text ~path:"voice.tts.agent_voices" ~key
+    Editor.edit_table_scalar text ~path:"voice.tts.agent_voices" ~key
       ~value:(Some value)
   in
   let twice = set (set source "first") "second" in
@@ -1088,7 +1131,7 @@ let check_set_twice_keeps_one_line ~key =
 let test_an_equals_sign_in_a_quoted_key_is_not_the_separator () =
   check_set_twice_keeps_one_line ~key:"a=b";
   let cleared =
-    Toml_line_editor.edit_table_scalar "[t]\n\"a=b\" = \"v\"\nother = 1\n" ~path:"t"
+    Editor.edit_table_scalar "[t]\n\"a=b\" = \"v\"\nother = 1\n" ~path:"t"
       ~key:"a=b" ~value:None
   in
   Alcotest.(check string) "removing it finds the line" "[t]\nother = 1\n" cleared
@@ -1109,7 +1152,7 @@ let test_a_unicode_escape_before_hex_letters_reads_back_as_written () =
   let key = Printf.sprintf "%ccafe" (Char.chr 1) in
   let source = "[voice.tts.agent_voices]\n" in
   let set text value =
-    Toml_line_editor.edit_table_scalar text ~path:"voice.tts.agent_voices" ~key
+    Editor.edit_table_scalar text ~path:"voice.tts.agent_voices" ~key
       ~value:(Some value)
   in
   Alcotest.(check (list string)) "the header and one key line"
@@ -1123,7 +1166,7 @@ let test_a_unicode_escape_before_hex_letters_reads_back_as_written () =
    a file that loads with bar gone would say nothing. *)
 let test_setting_a_key_leaves_a_dotted_path_under_it () =
   let source = "[t]\n\"foo\".bar = 1\nother = 2\n" in
-  let out = Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"foo" ~value:(Some "z") in
+  let out = Editor.edit_table_scalar source ~path:"t" ~key:"foo" ~value:(Some "z") in
   Alcotest.(check bool) "the dotted line is not rewritten" true (has_line out {|"foo".bar = 1|});
   Alcotest.(check bool) "the sibling is untouched" true (has_line out "other = 2");
   Alcotest.(check bool) "the conflict does not load" true
@@ -1137,7 +1180,7 @@ let test_setting_a_key_leaves_a_dotted_path_under_it () =
 let test_an_array_closes_after_a_string_ending_in_a_quote () =
   let source = "[t]\narr = [\"\"\"\nx\"\"\"\", \"y\"]\nk = \"old\"\n" in
   check_loads "the source" source;
-  let out = Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new") in
+  let out = Editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new") in
   Alcotest.(check string) "only k changes" "[t]\narr = [\"\"\"\nx\"\"\"\", \"y\"]\nk = \"new\"\n" out;
   check_loads "the edit" out
 
@@ -1150,14 +1193,16 @@ let test_an_unclosed_one_line_string_ends_at_its_line () =
   let source = "[t]\nk = \"old\nother = 1\n\n[u]\nx = 2\n" in
   Alcotest.(check string) "setting the key replaces that line only"
     "[t]\nk = \"new\"\nother = 1\n\n[u]\nx = 2\n"
-    (Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new"));
+    (Editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new"));
   Alcotest.(check string) "removing it removes that line only"
     "[t]\nother = 1\n\n[u]\nx = 2\n"
-    (Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:None);
+    (Editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:None);
   match Toml_line_editor.remove_table "[b]\ny = tru\n\n[c]\nz = 1\n" ~path:"b" with
   | Toml_line_editor.Table_removed out ->
     Alcotest.(check bool) "removing its table leaves the next one" true (has_line out "[c]")
   | Toml_line_editor.Table_absent -> Alcotest.fail "the table was not found"
+  | Toml_line_editor.Table_removal_unclosed unclosed ->
+    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
 
 (* The scanner is a lexer; Otoml is the judge. On a file the
    loader reads, every structural line starts a block that parses alone, and
@@ -1206,12 +1251,12 @@ let test_bool_edits_preserve_inline_comments () =
       let line = spelling ^ " = true" ^ suffix in
       let expected = Toml_line_editor.render_key key ^ " = false" ^ suffix in
       let source = "[machines.msx]\n" ^ line ^ "\n[machines.dos]\nenabled = true\n" in
-      let out = Toml_line_editor.edit_table_bool source ~path:"machines.msx" ~key ~value:false in
+      let out = Editor.edit_table_bool source ~path:"machines.msx" ~key ~value:false in
       Alcotest.(check string) "table bool keeps its exact comment suffix"
         ("[machines.msx]\n" ^ expected ^ "\n[machines.dos]\nenabled = true\n") out;
       check_loads "comment-preserving table bool" out;
       let root = line ^ "\n[nested]\nenabled = true\n" in
-      let out = Toml_line_editor.edit_root_bool root ~key ~value:false in
+      let out = Editor.edit_root_bool root ~key ~value:false in
       Alcotest.(check string) "root bool keeps the same suffix contract"
         (expected ^ "\n[nested]\nenabled = true\n") out;
       check_loads "comment-preserving root bool" out)
@@ -1223,7 +1268,7 @@ let test_bool_comment_edit_ignores_multiline_content () =
   List.iter (fun quote ->
     let prefix = "[machines.msx]\nnotes = " ^ quote ^ "\n[machines.msx]\nenabled = true # string data\n" ^ quote ^ "\n" in
     let source = prefix ^ "enabled = true\t# real operator note\n" in
-    let out = Toml_line_editor.edit_table_bool source ~path:"machines.msx" ~key:"enabled" ~value:false in
+    let out = Editor.edit_table_bool source ~path:"machines.msx" ~key:"enabled" ~value:false in
     Alcotest.(check string) "only the structural boolean changes"
       (prefix ^ "enabled = false\t# real operator note\n") out;
     check_loads "comment edit beside a multiline string" out)
@@ -1343,6 +1388,122 @@ let test_the_same_declaration_is_recognised_after_its_line_moves () =
   Alcotest.(check (pair int int)) "the report names both lines" (4, 3)
     (moved.line, moved.first_defined_at)
 ;;
+
+(* ── values left open ── *)
+
+(* A value still open when the file ends: every later key and header reads as
+   part of it. A guess at where it ends would set [k] by writing the rest of the
+   file back as one line, and the file that comes out loads, so no check of the
+   result would see what was lost. Every editor refuses such a file instead and
+   names the line the value opens on. *)
+let check_refused what ~line ~key = function
+  | Ok produced ->
+    Alcotest.failf "%s: a value left open must be refused, but the edit produced:\n%s"
+      what produced
+  | Error (unclosed : Toml_line_editor.unclosed_value) ->
+    Alcotest.(check (pair int (option string))) what (line, key)
+      (unclosed.line, unclosed.key)
+
+let check_every_editor_refuses source ~line ~key =
+  let refused what result = check_refused what ~line ~key result in
+  refused "setting the open key"
+    (Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new"));
+  refused "removing the open key"
+    (Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:None);
+  refused "setting the key after it"
+    (Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"other" ~value:(Some "2"));
+  refused "setting a key in the next table"
+    (Toml_line_editor.edit_table_int source ~path:"u" ~key:"x" ~value:3);
+  refused "a bool" (Toml_line_editor.edit_table_bool source ~path:"t" ~key:"k" ~value:true);
+  refused "a float" (Toml_line_editor.edit_table_float source ~path:"t" ~key:"k" ~value:1.5);
+  refused "a multi-line array"
+    (Toml_line_editor.edit_table_multiline_array source ~path:"t" ~key:"k" ~values:[ "a" ]);
+  refused "a root bool" (Toml_line_editor.edit_root_bool source ~key:"enabled" ~value:true);
+  refused "removing an entry"
+    (Toml_line_editor.remove_table_array_entry source ~path:"t" ~id_key:"id" ~id:"a");
+  (match
+     Toml_line_editor.upsert_table_array_entry source ~path:"e" ~id_key:"id" ~id:"a" ~fields:[]
+   with
+   | Error (Toml_line_editor.Unclosed_value unclosed) ->
+     Alcotest.(check (pair int (option string))) "adding an entry" (line, key)
+       (unclosed.line, unclosed.key)
+   | Error other ->
+     Alcotest.failf "adding an entry: wrong refusal: %s"
+       (Toml_line_editor.entry_error_message other)
+   | Ok produced -> Alcotest.failf "adding an entry: produced:\n%s" produced);
+  (match Toml_line_editor.remove_table source ~path:"t" with
+   | Toml_line_editor.Table_removal_unclosed unclosed ->
+     Alcotest.(check (pair int (option string))) "removing the table" (line, key)
+       (unclosed.line, unclosed.key)
+   | Toml_line_editor.Table_removed produced ->
+     Alcotest.failf "removing the table: produced:\n%s" produced
+   | Toml_line_editor.Table_absent -> Alcotest.fail "removing the table: absent");
+  (match Toml_line_editor.rename_table source ~path:"t" ~to_path:"v" with
+   | Toml_line_editor.Table_rename_unclosed unclosed ->
+     Alcotest.(check (pair int (option string))) "renaming the table" (line, key)
+       (unclosed.line, unclosed.key)
+   | Toml_line_editor.Table_renamed produced ->
+     Alcotest.failf "renaming the table: produced:\n%s" produced
+   | Toml_line_editor.Table_rename_absent | Toml_line_editor.Table_rename_conflict ->
+     Alcotest.fail "renaming the table: refused for another reason");
+  match Toml_line_editor.edit_nested_bool source ~path:[ "t"; "deep" ] ~key:"on" ~value:true with
+  | Error Toml_line_editor.Invalid_document -> ()
+  | Error Toml_line_editor.Unreachable_table ->
+    Alcotest.fail "a nested bool: refused for another reason"
+  | Ok produced -> Alcotest.failf "a nested bool: produced:\n%s" produced
+
+let test_an_array_left_open_refuses_every_edit () =
+  check_every_editor_refuses "[t]\nk = [1, 2\nother = 1\n\n[u]\nx = 2\n" ~line:2 ~key:(Some "k")
+
+let test_a_multi_line_string_left_open_refuses_every_edit () =
+  check_every_editor_refuses
+    "[t]\nk = \"\"\"\nhello\nother = 1\n\n[u]\nx = 2\n" ~line:2 ~key:(Some "k");
+  check_every_editor_refuses
+    "# note\n[t]\nk = '''\nhello\n[u]\nx = 2\n" ~line:3 ~key:(Some "k")
+
+(* The last value may close on the last line, with or without a newline after
+   it: that is a file whose values all close, and it is edited. *)
+let test_a_value_that_closes_on_the_last_line_is_edited () =
+  let source = "[t]\nother = 1\nk = [\n  1,\n]" in
+  Alcotest.(check string) "the key before it is set"
+    "[t]\nother = 2\nk = [\n  1,\n]\n"
+    (Editor.edit_table_int source ~path:"t" ~key:"other" ~value:2);
+  Alcotest.(check string) "the closed value is replaced whole"
+    "[t]\nother = 1\nk = \"z\"\n"
+    (Editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "z"))
+
+let test_the_redefinition_reader_reports_a_value_left_open () =
+  match Redefinition.violations "[t]\nk = [1,\n[u]\nx = 2\n" with
+  | Error unreadable ->
+    Alcotest.(check int) "the line the value opens on" 2 unreadable.unreadable_line
+  | Ok _ -> Alcotest.fail "a value left open must not read as declarations"
+
+(* ── key escapes the loader reads ── *)
+
+(* [\b] and [\f] are TOML escapes the loader decodes. Read as a plain [b], the
+   key an operator wrote by hand names another key, and setting it appends a
+   second line the loader then refuses as a duplicate. *)
+let test_a_backspace_escape_in_a_key_reads_as_the_loader_reads_it () =
+  Alcotest.(check (option (list string))) "\\b decodes" (Some [ "a\bc" ])
+    (Toml_line_editor.key_path_of_line {|"a\bc" = 1|});
+  Alcotest.(check (option (list string))) "\\f decodes" (Some [ "a\012c" ])
+    (Toml_line_editor.key_path_of_line {|"a\fc" = 1|});
+  let out =
+    Editor.edit_table_scalar "[t]\n\"a\\bc\" = \"old\"\n" ~path:"t" ~key:"a\bc"
+      ~value:(Some "new")
+  in
+  Alcotest.(check (list string)) "the line is replaced, not repeated"
+    [ "[t]"; {|"a\u0008c" = "new"|} ] (lines_of out);
+  check_loads "the edit" out
+
+(* An escape TOML does not have, or a [\u] that names no scalar value, makes the
+   loader refuse the line. The editor does not read it as some other key. *)
+let test_an_escape_the_loader_refuses_reads_as_no_key () =
+  List.iter
+    (fun line ->
+       Alcotest.(check (option (list string))) line None
+         (Toml_line_editor.key_path_of_line line))
+    [ {|"a\qb" = 1|}; {|"a\uD800" = 1|}; {|"a\uZZZZ" = 1|}; {|"a\U00110000" = 1|} ]
 
 let () =
   Alcotest.run "toml_line_editor"
@@ -1512,5 +1673,21 @@ let () =
             test_an_unclosed_one_line_string_ends_at_its_line
         ; Alcotest.test_case "the scanner agrees with the grammar" `Quick
             test_the_scanner_agrees_with_the_grammar
+        ] )
+    ; ( "values left open"
+      , [ Alcotest.test_case "an array left open refuses every edit" `Quick
+            test_an_array_left_open_refuses_every_edit
+        ; Alcotest.test_case "a multi-line string left open refuses every edit" `Quick
+            test_a_multi_line_string_left_open_refuses_every_edit
+        ; Alcotest.test_case "a value that closes on the last line is edited" `Quick
+            test_a_value_that_closes_on_the_last_line_is_edited
+        ; Alcotest.test_case "the redefinition reader reports a value left open" `Quick
+            test_the_redefinition_reader_reports_a_value_left_open
+        ] )
+    ; ( "key escapes the loader reads"
+      , [ Alcotest.test_case "a backspace escape in a key reads as the loader reads it" `Quick
+            test_a_backspace_escape_in_a_key_reads_as_the_loader_reads_it
+        ; Alcotest.test_case "an escape the loader refuses reads as no key" `Quick
+            test_an_escape_the_loader_refuses_reads_as_no_key
         ] )
     ]

@@ -4646,7 +4646,7 @@ let test_off_exact_lanes_retain_unavailable_candidates () =
     let active = exact_lane_runtime_toml ~lane ~slot:"local.absent"
       ^ "cli_slots = [\"local.missing-client\"]\n" in
     let off = Toml_line_editor.edit_table_bool active
-      ~path:("runtime.exact_output_lanes." ^ lane) ~key:"enabled" ~value:false in
+      ~path:("runtime.exact_output_lanes." ^ lane) ~key:"enabled" ~value:false |> Result.get_ok in
     with_temp_runtime_toml off (fun path ->
       match load_list_text ~config_path:path with
       | Ok _ -> ()
@@ -4654,7 +4654,7 @@ let test_off_exact_lanes_retain_unavailable_candidates () =
     check bool "unavailable well-formed dormant targets remain admissible" true (Result.is_ok (admission off));
     let malformed = exact_lane_runtime_toml ~lane ~slot:"../target"
       |> fun text -> Toml_line_editor.edit_table_bool text
-        ~path:("runtime.exact_output_lanes." ^ lane) ~key:"enabled" ~value:false in
+        ~path:("runtime.exact_output_lanes." ^ lane) ~key:"enabled" ~value:false |> Result.get_ok in
     (match admission malformed with
      | Error (Runtime_exact_output_registry.Invalid_lane_slot {cause=Exact_output.Invalid_target_ref;_}) -> ()
      | _ -> failf "off %s did not reject malformed target reference through publication admission" lane);

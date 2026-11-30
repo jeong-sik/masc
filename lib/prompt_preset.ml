@@ -921,60 +921,63 @@ let lane_holds ~current_lanes lane =
    already match is not rewritten either: the array writer drops comment
    lines inside the block, and the live file keeps its lane notes there. *)
 let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes content =
-  let content =
+  let* content =
     List.fold_left
       (fun content (keeper_name, _) ->
+        let* content = content in
         if List.mem_assoc keeper_name assignments
-        then content
+        then Ok content
         else Runtime_config_text.remove_runtime_assignment_text content ~keeper_name)
-      content
+      (Ok content)
       current_assignments
   in
-  let content =
+  let* content =
     List.fold_left
       (fun content (keeper_name, runtime_id) ->
+        let* content = content in
         Runtime_config_text.update_runtime_assignment_text content ~keeper_name ~runtime_id)
-      content
+      (Ok content)
       assignments
   in
   List.fold_left
     (fun content lane ->
+      let* content = content in
       match lane.owner with
-      | Unavailable_lane _ -> content
+      | Unavailable_lane _ -> Ok content
       | Current_lane owner ->
       if lane_holds ~current_lanes lane
-      then content
+      then Ok content
       else (
         let path = Runtime_schema.exact_lane_table_name owner in
         let current = List.find_opt (fun current -> current.owner = lane.owner) current_lanes in
-        let content = Toml_line_editor.edit_table_bool content ~path ~key:"enabled" ~value:lane.enabled in
+        let* content = Toml_line_editor.edit_table_bool content ~path ~key:"enabled" ~value:lane.enabled in
         (* A request setting is written only where it differs, like the slots
            below: the integer writer replaces the whole line, so rewriting an
            unchanged budget would drop its trailing comment. *)
-        let content =
+        let* content =
           if setting_holds ~current:(Option.fold ~none:Unrecorded
                ~some:(fun l -> l.max_output_tokens) current) lane.max_output_tokens
-          then content
+          then Ok content
           else (
             match lane.max_output_tokens with
-            | Unrecorded -> content
+            | Unrecorded -> Ok content
             | Recorded (Some value) -> Toml_line_editor.edit_table_int content ~path ~key:"max_output_tokens" ~value
             | Recorded None -> Toml_line_editor.edit_table_scalar content ~path ~key:"max_output_tokens" ~value:None)
         in
-        let content =
+        let* content =
           if setting_holds ~current:(Option.fold ~none:Unrecorded
                ~some:(fun l -> l.thinking) current) lane.thinking
-          then content
+          then Ok content
           else (
             match lane.thinking with
-            | Unrecorded -> content
+            | Unrecorded -> Ok content
             | Recorded (Some value) -> Toml_line_editor.edit_table_bool content ~path ~key:"thinking" ~value
             | Recorded None -> Toml_line_editor.edit_table_scalar content ~path ~key:"thinking" ~value:None)
         in
         match current with
-        | Some current when current.slots = lane.slots && current.cli_slots = lane.cli_slots -> content
+        | Some current when current.slots = lane.slots && current.cli_slots = lane.cli_slots -> Ok content
         | Some _ | None ->
-          let content =
+          let* content =
             Toml_line_editor.edit_table_multiline_array content ~path ~key:"slots" ~values:lane.slots
           in
           Toml_line_editor.edit_table_multiline_array
@@ -982,7 +985,7 @@ let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes co
             ~path
             ~key:"cli_slots"
             ~values:lane.cli_slots))
-    content
+    (Ok content)
     lanes
 ;;
 
@@ -1052,26 +1055,32 @@ let restore_runtime ~commit ~base_path ~assignments ~lanes =
        then Runtime_unchanged, unavailable, skipped_lanes lanes
        else (
        let validate = Runtime.validate_config_text ~runtime_config_path:path in
-       let text = runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes content in
-       let accepted_text, skipped_assignments, skipped_runtime_lanes =
+       let unclosed = Toml_line_editor.unclosed_value_message in
+       match runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes content with
+       | Error value -> failed (unclosed value)
+       | Ok text ->
+       let accepted =
          match validate text with
-         | Ok () -> text, unavailable, skipped_lanes lanes
+         | Ok () -> Ok (text, unavailable, skipped_lanes lanes)
          | Error _ ->
            (* Use the writer's complete precondition, including catalog-only
               slots and CLI capabilities. A rejected saved declaration keeps
               its current value; it does not choose a substitute or discard a
               subset of a lane's ordered candidates. *)
-           let base = List.fold_left (fun text (keeper_name, _) ->
-             if List.mem_assoc keeper_name assignments then text
+           let* base = List.fold_left (fun text (keeper_name, _) ->
+             let* text = text in
+             if List.mem_assoc keeper_name assignments then Ok text
              else Runtime_config_text.remove_runtime_assignment_text text ~keeper_name)
-             content current_assignments in
+             (Ok content) current_assignments in
            let text, skipped_assignments = List.fold_left
              (fun (text, skipped) (keeper_name, runtime_id) ->
                if List.assoc_opt keeper_name current_assignments = Some runtime_id
                then text, skipped
                else (
-               let candidate = Runtime_config_text.update_runtime_assignment_text
-                 text ~keeper_name ~runtime_id in
+               match Runtime_config_text.update_runtime_assignment_text
+                 text ~keeper_name ~runtime_id with
+               | Error value -> text, (keeper_name, unclosed value) :: skipped
+               | Ok candidate ->
                match validate candidate with
                | Ok () -> candidate, skipped
                | Error reason -> text, (keeper_name, reason) :: skipped))
@@ -1082,15 +1091,20 @@ let restore_runtime ~commit ~base_path ~assignments ~lanes =
                | Current_lane _ ->
                  if lane_holds ~current_lanes lane then text, skipped
                  else (
-                 let candidate = runtime_text_with ~current_assignments:[]
-                   ~current_lanes ~assignments:[] ~lanes:[lane] text in
+                 match runtime_text_with ~current_assignments:[]
+                   ~current_lanes ~assignments:[] ~lanes:[lane] text with
+                 | Error value -> text, (lane_key lane.owner, unclosed value) :: skipped
+                 | Ok candidate ->
                  match validate candidate with
                  | Ok () -> candidate, skipped
                  | Error reason -> text, (lane_key lane.owner, reason) :: skipped))
              (text, []) lanes in
-           text, unavailable @ List.rev skipped_assignments,
-             skipped_lanes lanes @ List.rev skipped_runtime_lanes
+           Ok (text, unavailable @ List.rev skipped_assignments,
+             skipped_lanes lanes @ List.rev skipped_runtime_lanes)
        in
+       match accepted with
+       | Error value -> failed (unclosed value)
+       | Ok (accepted_text, skipped_assignments, skipped_runtime_lanes) ->
        let result =
          if String.equal accepted_text content then Runtime_unchanged
          else match commit ~runtime_config_path:path accepted_text with

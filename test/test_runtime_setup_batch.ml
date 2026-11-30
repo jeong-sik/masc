@@ -267,18 +267,21 @@ let test_named_default_lane () = fixture (fun base runtime binary spec original 
   let added_id = (Runtime_setup_spec.render added).runtime_id in
   let lane_id = "conversation.priority" in
   let table lane candidates content = Toml_line_editor.edit_table_multiline_array content
-    ~path:("runtime.lanes." ^ Toml_line_editor.render_key lane) ~key:"candidates" ~values:candidates in
+    ~path:("runtime.lanes." ^ Toml_line_editor.render_key lane) ~key:"candidates" ~values:candidates
+    |> Result.get_ok in
   let configured = Toml_line_editor.edit_table_scalar (original ^ second.runtime_toml)
     ~path:"runtime" ~key:"default" ~value:(Some lane_id)
+    |> Result.get_ok
     |> table lane_id [second.runtime_id; first]
     |> table "other-lane" [first] in
   let configured = Toml_line_editor.edit_table_scalar configured
-    ~path:"runtime.assignments" ~key:"imp" ~value:(Some "other-lane") in
+    ~path:"runtime.assignments" ~key:"imp" ~value:(Some "other-lane") |> Result.get_ok in
   (* A cli slot's binding declares its seats, or the file does not load. *)
   let configured = Toml_line_editor.edit_table_int configured
-    ~path:first ~key:"max-concurrent" ~value:2 in
+    ~path:first ~key:"max-concurrent" ~value:2 |> Result.get_ok in
   let configured = Toml_line_editor.edit_table_multiline_array configured
-    ~path:"runtime.exact_output_lanes.hitl_auto_judge" ~key:"cli_slots" ~values:[first] in
+    ~path:"runtime.exact_output_lanes.hitl_auto_judge" ~key:"cli_slots" ~values:[first]
+    |> Result.get_ok in
   save runtime configured;
   let parsed () = match Runtime_toml.parse_file runtime with
     | Ok config -> config | Error _ -> Alcotest.fail "named route fixture must parse" in

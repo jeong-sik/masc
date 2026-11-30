@@ -231,7 +231,9 @@ let handle_tui_preference_post state agent_name req reqd body_str =
     (match
        Runtime.edit_config_text_if_changed
          ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-         (Tui_preference.edit change)
+         (fun content ->
+            Tui_preference.edit change content
+            |> Result.map_error Toml_line_editor.unclosed_value_message)
      with
      | Error msg ->
        audit_runtime_config_write state agent_name ~operation ~text:body_str

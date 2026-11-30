@@ -11,6 +11,12 @@ let keeper name =
   | Ok name -> name
   | Error detail -> failf "keeper name fixture: %s" detail
 
+(* The fixtures close every value, so a refusal fails the case. *)
+let edit change text =
+  match P.edit change text with
+  | Ok edited -> edited
+  | Error _ -> fail "the preference edit refused a text whose values close"
+
 let change = testable (fun ppf change -> Yojson.Safe.pp ppf (P.change_to_yojson change)) ( = )
 
 let parse text =
@@ -82,28 +88,28 @@ let stored key text = Toml.toml_string_opt (doc_of text) (P.Key.doc_path key)
 
 let test_each_change_writes_its_key () =
   let original = "# reader's note\n[runtime]\ndefault = \"x.y\"\n" in
-  let edited = P.edit (P.Theme_chosen (Some "ayu-dark")) original in
+  let edited = edit (P.Theme_chosen (Some "ayu-dark")) original in
   check (option string) "theme" (Some "ayu-dark") (stored P.Key.Theme edited);
   check bool "the comment stays" true
     (List.mem "# reader's note" (String.split_on_char '\n' edited));
   check (option string) "other tables stay" (Some "x.y")
     (Toml.toml_string_opt (doc_of edited) "runtime.default");
   check (option string) "no theme goes back to none" None
-    (stored P.Key.Theme (P.edit (P.Theme_chosen None) edited));
+    (stored P.Key.Theme (edit (P.Theme_chosen None) edited));
   check (option string) "language" (Some "en")
-    (stored P.Key.Language (P.edit (P.Language_chosen P.Lang_en) original));
+    (stored P.Key.Language (edit (P.Language_chosen P.Lang_en) original));
   check (option string) "board sort" (Some "discussed")
-    (stored P.Key.Board_sort (P.edit (P.Board_sort_chosen Masc.Board_dispatch.Discussed) original));
+    (stored P.Key.Board_sort (edit (P.Board_sort_chosen Masc.Board_dispatch.Discussed) original));
   check (option string) "candle" (Some "dotted")
-    (stored P.Key.Candle (P.edit (P.Candle_chosen P.Dotted) original));
+    (stored P.Key.Candle (edit (P.Candle_chosen P.Dotted) original));
   check (option bool) "the help hint is a bare boolean" (Some true)
-    (Toml.toml_bool_opt (doc_of (P.edit P.Help_hint_retired original))
+    (Toml.toml_bool_opt (doc_of (edit P.Help_hint_retired original))
        (P.Key.doc_path P.Key.Help_hint_shown))
 
 (* The server skips a commit whose text did not move; these are the picks a
    reader repeats. *)
 let test_a_repeated_pick_leaves_the_text_as_it_is () =
-  let once change text = P.edit change text in
+  let once change text = edit change text in
   List.iter
     (fun change ->
        let first = once change "[runtime]\ndefault = \"x.y\"\n" in
@@ -114,7 +120,7 @@ let test_a_repeated_pick_leaves_the_text_as_it_is () =
     ]
 
 let test_a_chat_visit_moves_the_opening_target_only_on_last () =
-  let visit text = P.edit (P.Chat_visited (keeper "analyst")) text in
+  let visit text = edit (P.Chat_visited (keeper "analyst")) text in
   let on_last = visit "[tui]\nopening = \"last\"\nopening_keeper = \"scout\"\n" in
   check (option string) "last chat" (Some "analyst") (stored P.Key.Last_chat_keeper on_last);
   check (option string) "opening target follows on last" (Some "analyst")

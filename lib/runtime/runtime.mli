@@ -995,12 +995,13 @@ type config_edit =
 
 val edit_config_text_if_changed :
   ?runtime_config_path:string ->
-  (string -> string) ->
+  (string -> (string, string) result) ->
   (config_edit, string) result
 (** {!edit_config_text}, except that an edit returning the stored text
     commits nothing: no write, no publication and no
     [runtime_config_changed]. The comparison is made under the same write
-    lock as the read. *)
+    lock as the read. An edit that answers [Error] commits nothing and its
+    message is the result. *)
 
 val validate_config_text :
   ?runtime_config_path:string -> string -> (unit, string) result

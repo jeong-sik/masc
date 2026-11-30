@@ -41,6 +41,7 @@ type error =
   | Table_not_reachable
   | Not_read_back of key
   | Configuration_rejected of string
+  | Value_left_open of Toml_line_editor.unclosed_value
 
 (* The keeper runtime settings own their table name through the registry rows
    ([web_search.searxng_url] ...); a test holds [key_name] to those rows. *)
@@ -79,12 +80,14 @@ let error_message = function
        was written: the line editor and the loader disagree about where it is"
       (dotted key)
   | Configuration_rejected detail -> "the commit was refused: " ^ detail
+  | Value_left_open unclosed -> Toml_line_editor.unclosed_value_message unclosed
 ;;
 
 exception Revision_changed
 exception Section_refused of string
 exception Not_visible of key
 exception Unreachable
+exception Value_unclosed of Toml_line_editor.unclosed_value
 
 let change_key = function
   | Set_searxng_url _ -> Searxng_url
@@ -118,12 +121,18 @@ let providers_csv (first, rest) =
   String.concat "," (List.map Web_search_provider.label unique)
 ;;
 
+let closed = function
+  | Ok updated -> updated
+  | Error unclosed -> raise (Value_unclosed unclosed)
+;;
+
 let edit_string contents key value =
   Toml_line_editor.edit_table_scalar
     contents
     ~path:table
     ~key:(key_name key)
     ~value
+  |> closed
 ;;
 
 let apply_change contents = function
@@ -140,12 +149,14 @@ let apply_change contents = function
       ~path:table
       ~key:(key_name Timeout_sec)
       ~value:seconds
+    |> closed
   | Set_cache_ttl_sec seconds ->
     Toml_line_editor.edit_table_float
       contents
       ~path:table
       ~key:(key_name Cache_ttl_sec)
       ~value:seconds
+    |> closed
   | Unset key -> edit_string contents key None
 ;;
 
@@ -313,7 +324,8 @@ let edit_text changes contents =
      | updated -> Ok updated
      | exception Section_refused message -> Error (Section_invalid message)
      | exception Unreachable -> Error Table_not_reachable
-     | exception Not_visible key -> Error (Not_read_back key))
+     | exception Not_visible key -> Error (Not_read_back key)
+     | exception Value_unclosed unclosed -> Error (Value_left_open unclosed))
 ;;
 
 exception Edit_refused of error

@@ -139,12 +139,20 @@ let violations content =
        | Some (Toml_line_editor.Table_array path) ->
          read (open_array_entry scope ~line path) ~line:(line + 1) rest
        | None ->
-         let after = Toml_line_editor.skip_value ~opening rest in
-         let continuation_count = List.length rest - List.length after in
-         let continuation, _ = Toml_line_editor.split_at continuation_count rest in
-         (match declare_statement scope ~line (String.concat "\n" (opening :: continuation)) with
-          | Error unreadable -> Error unreadable
-          | Ok scope -> read scope ~line:(line + 1 + continuation_count) after))
+         (match Toml_line_editor.skip_value ~opening rest with
+          | None ->
+            Error
+              { unreadable_line = line
+              ; detail = "its value is still open at the end of the file"
+              }
+          | Some after ->
+            let continuation_count = List.length rest - List.length after in
+            let continuation, _ = Toml_line_editor.split_at continuation_count rest in
+            (match
+               declare_statement scope ~line (String.concat "\n" (opening :: continuation))
+             with
+             | Error unreadable -> Error unreadable
+             | Ok scope -> read scope ~line:(line + 1 + continuation_count) after)))
   in
   read { context = []; inline = []; dotted = []; found = [] } ~line:1 lines
 ;;

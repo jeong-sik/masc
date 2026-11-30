@@ -141,15 +141,15 @@ let edit change content =
   match change with
   | Chat_visited keeper ->
     let name = Some (Keeper_id.Keeper_name.to_string keeper) in
-    let content = scalar content Key.Last_chat_keeper name in
-    (* Remember the target as the opening one only while the reader opens on
-       the last chat; the other openings keep their own target. *)
-    (match Keeper_toml_loader.parse_toml content with
-     | Ok doc ->
-       (match opening_of_doc doc with
-        | Ok (Last _) -> scalar content Key.Opening_keeper name
-        | Ok (Overview | Keeper _) | Error _ -> content)
-     | Error _ -> content)
+    Result.bind (scalar content Key.Last_chat_keeper name) (fun content ->
+      (* Remember the target as the opening one only while the reader opens on
+         the last chat; the other openings keep their own target. *)
+      match Keeper_toml_loader.parse_toml content with
+      | Ok doc ->
+        (match opening_of_doc doc with
+         | Ok (Last _) -> scalar content Key.Opening_keeper name
+         | Ok (Overview | Keeper _) | Error _ -> Ok content)
+      | Error _ -> Ok content)
   | Theme_chosen theme -> scalar content Key.Theme theme
   | Language_chosen language -> scalar content Key.Language (Some (language_to_string language))
   | Board_sort_chosen sort ->

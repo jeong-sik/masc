@@ -249,7 +249,10 @@ let parse_dotted_key raw =
       if index + count > len then None else loop 0 0
     in
     (* One basic-string segment at [start]; [(_, next)] is the index just
-       past its closing quote. *)
+       past its closing quote. The escapes are TOML 1.0's, read as the loader
+       reads them; any other escape, or a [\\u] that names no scalar value,
+       makes the loader refuse the line, so the key is unreadable here too
+       rather than read as a different key. *)
     let quoted_segment start =
       let buf = Buffer.create (len - start) in
       let rec loop index =
@@ -259,27 +262,24 @@ let parse_dotted_key raw =
           | '"' -> Some (Buffer.contents buf, index + 1)
           | '\\' when index + 1 < len ->
             let next = index + 2 in
+            let unicode digits =
+              match hex_at next digits with
+              | Some code when Uchar.is_valid code ->
+                Buffer.add_utf_8_uchar buf (Uchar.of_int code);
+                loop (next + digits)
+              | Some _ | None -> None
+            in
             (match raw.[index + 1] with
              | '"' -> Buffer.add_char buf '"'; loop next
              | '\\' -> Buffer.add_char buf '\\'; loop next
              | 'n' -> Buffer.add_char buf '\n'; loop next
              | 'r' -> Buffer.add_char buf '\r'; loop next
              | 't' -> Buffer.add_char buf '\t'; loop next
-             | 'u' ->
-               (match hex_at next 4 with
-                | Some code ->
-                  (try Buffer.add_utf_8_uchar buf (Uchar.of_int code)
-                   with Invalid_argument _ -> Buffer.add_char buf 'u');
-                  loop (index + 6)
-                | None -> Buffer.add_char buf 'u'; loop next)
-             | 'U' ->
-               (match hex_at next 8 with
-                | Some code ->
-                  (try Buffer.add_utf_8_uchar buf (Uchar.of_int code)
-                   with Invalid_argument _ -> Buffer.add_char buf 'U');
-                  loop (index + 10)
-                | None -> Buffer.add_char buf 'U'; loop next)
-             | c -> Buffer.add_char buf c; loop next)
+             | 'b' -> Buffer.add_char buf '\b'; loop next
+             | 'f' -> Buffer.add_char buf '\012'; loop next
+             | 'u' -> unicode 4
+             | 'U' -> unicode 8
+             | _ -> None)
           | c -> Buffer.add_char buf c; loop (index + 1))
       in
       loop (start + 1)
@@ -558,7 +558,45 @@ let find_structural_index pred lines =
   loop 0 outside lines
 ;;
 
+(* ── values left open ─────────────────────────────────────────────────── *)
 
+(* A value whose opening the scanner saw and whose end it never reached. Every
+   later header and key then reads as part of that value, so an edit can only
+   guess where the value was meant to end: setting the key would replace the
+   rest of the file with one line, and removing a table would take every table
+   after it. The output of such a guess loads, so a check of the result does
+   not catch it. Every edit below refuses such a file instead. *)
+type unclosed_value =
+  { line : int
+  ; key : string option
+  }
+
+let unclosed_value_message { line; key } =
+  let named = match key with Some key -> Printf.sprintf " (%s)" key | None -> "" in
+  Printf.sprintf
+    "line %d%s opens a value that is still open at the end of the file, so the \
+     editor cannot tell where it ends and changed nothing; close the value, then retry"
+    line named
+;;
+
+(* The value still open when [lines] run out, named by the line it opened on.
+   Only the line number and key are kept: the line itself may carry a secret. *)
+let find_unclosed_value lines =
+  let rec loop index open_since state = function
+    | [] -> open_since
+    | line :: rest ->
+      let next = scan_line state line in
+      let open_since =
+        if is_structural next
+        then None
+        else if is_structural state
+        then Some { line = index + 1; key = key_of_line line }
+        else open_since
+      in
+      loop (index + 1) open_since next rest
+  in
+  loop 0 None outside lines
+;;
 
 (* ── typed values ─────────────────────────────────────────────────────── *)
 
@@ -614,25 +652,29 @@ let value_line ~key ~value =
    section body (the lines up to the next table header of any kind, including
    array-of-tables), and reassembles. [on_missing] produces the whole updated
    line list when the table is absent. Trailing newline is normalized to true,
-   matching the runtime editor. *)
+   matching the runtime editor. A file with a value left open is refused
+   before anything is located. *)
 let with_table content ~path ~on_missing ~edit =
   let lines, _trailing = split_lines content in
-  let updated =
-    match find_structural_index (is_table ~path) lines with
-    | None -> on_missing lines
-    | Some header_index ->
-      let before, from_header = split_at header_index lines in
-      (match from_header with
-       | [] -> on_missing lines
-       | header :: after_header ->
-         let section_lines, after_section =
-           match find_structural_index is_table_header after_header with
-           | None -> after_header, []
-           | Some next -> split_at next after_header
-         in
-         before @ (header :: edit section_lines) @ after_section)
-  in
-  join_lines updated ~trailing_newline:true
+  match find_unclosed_value lines with
+  | Some unclosed -> Error unclosed
+  | None ->
+    let updated =
+      match find_structural_index (is_table ~path) lines with
+      | None -> on_missing lines
+      | Some header_index ->
+        let before, from_header = split_at header_index lines in
+        (match from_header with
+         | [] -> on_missing lines
+         | header :: after_header ->
+           let section_lines, after_section =
+             match find_structural_index is_table_header after_header with
+             | None -> after_header, []
+             | Some next -> split_at next after_header
+           in
+           before @ (header :: edit section_lines) @ after_section)
+    in
+    Ok (join_lines updated ~trailing_newline:true)
 ;;
 
 let has_key ~key line =
@@ -641,26 +683,36 @@ let has_key ~key line =
   | None -> false
 ;;
 
-(* The lines left after the value opening on [opening] finishes. A value can run
-   past its own line -- a bracketed array, a triple-quoted string -- and a
-   replacement that took only the first line would leave the rest of the old
-   value behind as loose text the loader cannot read. *)
-let split_value ~opening rest =
+(* The continuation lines of the value opening on [opening], and the lines after
+   it. A value can run past its own line -- a bracketed array, a triple-quoted
+   string -- and a replacement that took only the first line would leave the
+   rest of the old value behind as loose text the loader cannot read. [None]
+   when [rest] runs out with the value still open. *)
+let value_span ~opening rest =
   let state = scan_line outside opening in
   if is_structural state
-  then [], rest
+  then Some ([], rest)
   else (
     let rec consume acc state = function
-      | [] -> List.rev acc, []
+      | [] -> None
       | line :: tail ->
         let next = scan_line state line in
-        if is_structural next then List.rev (line :: acc), tail
+        if is_structural next then Some (List.rev (line :: acc), tail)
         else consume (line :: acc) next tail
     in
     consume [] state rest)
 ;;
 
-let skip_value ~opening rest = snd (split_value ~opening rest)
+let skip_value ~opening rest = Option.map snd (value_span ~opening rest)
+
+(* [value_span] for the section editors below. They run only on content that
+   {!find_unclosed_value} passed, so every value closes before the lines run
+   out; were one not to, keeping [rest] whole would lose nothing. *)
+let split_value ~opening rest =
+  match value_span ~opening rest with
+  | Some span -> span
+  | None -> [], rest
+;;
 
 let boolean_assignment ~key line =
   match Otoml.Parser.from_string_result (String.trim line) with
@@ -785,7 +837,7 @@ let remove_key section_lines ~key =
     let before, from_key = split_at index section_lines in
     (match from_key with
      | [] -> before
-     | opening :: rest -> before @ skip_value ~opening rest)
+     | opening :: rest -> before @ snd (split_value ~opening rest))
 ;;
 
 let edit_table_value content ~path ~key ~value =
@@ -819,18 +871,21 @@ let edit_table_bool content ~path ~key ~value =
 
 let edit_root_bool content ~key ~value =
   let lines, trailing_newline = split_lines content in
-  let root, rest = match find_structural_index is_table_header lines with
-    | None -> lines, [] | Some index -> split_at index lines in
-  let line = value_line ~key ~value:(Bool value) in
-  let root = match find_structural_index (boolean_assignment ~key) root with
-    | None -> line :: root
-    | Some index ->
-        let before, found = split_at index root in
-        match found with
-        | [] -> line :: root
-        | opening :: after ->
-            before @ ((line ^ boolean_trailing_comment ~key opening) :: after) in
-  join_lines (root @ rest) ~trailing_newline
+  match find_unclosed_value lines with
+  | Some unclosed -> Error unclosed
+  | None ->
+    let root, rest = match find_structural_index is_table_header lines with
+      | None -> lines, [] | Some index -> split_at index lines in
+    let line = value_line ~key ~value:(Bool value) in
+    let root = match find_structural_index (boolean_assignment ~key) root with
+      | None -> line :: root
+      | Some index ->
+          let before, found = split_at index root in
+          match found with
+          | [] -> line :: root
+          | opening :: after ->
+              before @ ((line ^ boolean_trailing_comment ~key opening) :: after) in
+    Ok (join_lines (root @ rest) ~trailing_newline)
 ;;
 
 type nested_edit_error = Invalid_document | Unreachable_table
@@ -886,6 +941,10 @@ let edit_nested_bool content ~path ~key ~value =
   let path_text path = String.concat "." (List.map render_key path) in
   match parse content with
   | Error _ -> Error Invalid_document
+  | Ok _ when Option.is_some (find_unclosed_value (fst (split_lines content))) ->
+    (* Otoml read a file in which the scanner sees a value left open: the two
+       disagree on where values end, and no line edit of it is safe. *)
+    Error Invalid_document
   | Ok original ->
     match set ~create:true ~inline:false path original with
     | None -> Error Unreachable_table
@@ -910,8 +969,9 @@ let edit_nested_bool content ~path ~key ~value =
       (find_structural_index (is_table ~path:(path_text path)) lines) in
     let simple_allowed = header_exists ||
       (T.find_opt original Fun.id path = None && not (inline_ancestor path original)) in
-    let simple = edit_table_bool content ~path:(path_text path) ~key ~value in
-    if simple_allowed && confirms simple then Ok simple else
+    match edit_table_bool content ~path:(path_text path) ~key ~value with
+    | Ok simple when simple_allowed && confirms simple -> Ok simple
+    | Ok _ | Error _ ->
     let comment statement parsed =
       let rec find from = match String.index_from_opt statement from '#' with
         | None -> ""
@@ -932,7 +992,9 @@ let edit_nested_bool content ~path ~key ~value =
         | Some (Table context) -> assignments context outside (line :: before) rest
         | Some (Table_array _) -> assignments [] outside (line :: before) rest
         | None ->
-          let tail = skip_value ~opening:line rest in
+          match skip_value ~opening:line rest with
+          | None -> None
+          | Some tail ->
           let count = List.length rest - List.length tail in
           let continuation, _ = split_at count rest in
           let block = line :: continuation in
@@ -971,10 +1033,13 @@ let edit_nested_bool content ~path ~key ~value =
       let remaining = match relative ancestor path with Some path -> path | None -> path in
       let assignment = path_text (remaining @ [key]) ^ " = " ^ string_of_bool value in
       let candidate = if ancestor = [] then
-          join_lines (assignment :: lines) ~trailing_newline
+          Ok (join_lines (assignment :: lines) ~trailing_newline)
         else with_table content ~path:(path_text ancestor) ~on_missing:Fun.id
           ~edit:(fun body -> insert_into_section body [assignment]) in
-      if confirms candidate then Ok candidate else Error Unreachable_table
+      (match candidate with
+       | Ok candidate when confirms candidate -> Ok candidate
+       | Ok _ -> Error Unreachable_table
+       | Error _ -> Error Invalid_document)
 ;;
 
 let edit_table_float content ~path ~key ~value =
@@ -1032,6 +1097,7 @@ let edit_table_multiline_array content ~path ~key ~values =
 type entry_error =
   | Inline_key_at_path of string
   | Standard_table_at_path of string
+  | Unclosed_value of unclosed_value
 
 let entry_error_message = function
   | Inline_key_at_path path ->
@@ -1045,6 +1111,7 @@ let entry_error_message = function
       "%s already exists as a standard table, so an entry cannot be added under it: \
        the two spellings cannot both describe one path"
       path
+  | Unclosed_value unclosed -> unclosed_value_message unclosed
 ;;
 
 let is_table_array ~path line =
@@ -1243,9 +1310,10 @@ let path_conflict lines ~path =
 
 let upsert_table_array_entry content ~path ~id_key ~id ~fields =
   let lines, _trailing = split_lines content in
-  match path_conflict lines ~path with
-  | Some error -> Error error
-  | None ->
+  match find_unclosed_value lines, path_conflict lines ~path with
+  | Some unclosed, (Some _ | None) -> Error (Unclosed_value unclosed)
+  | None, Some error -> Error error
+  | None, None ->
     let segments = path_segments path in
     (* [id] is the entry's identity; a second spelling of it in [fields] could
        disagree with the entry this call just addressed. *)
@@ -1306,6 +1374,9 @@ let documentation_of_next_header body =
 
 let remove_table_array_entry content ~path ~id_key ~id =
   let lines, _trailing = split_lines content in
+  match find_unclosed_value lines with
+  | Some unclosed -> Error unclosed
+  | None ->
   let segments = path_segments path in
   let rec loop acc state = function
     | [] -> List.rev acc
@@ -1317,12 +1388,13 @@ let remove_table_array_entry content ~path ~id_key ~id =
       else loop (List.rev_append body (line :: acc)) outside after
     | line :: rest -> loop (line :: acc) (scan_line state line) rest
   in
-  join_lines (loop [] outside lines) ~trailing_newline:true
+  Ok (join_lines (loop [] outside lines) ~trailing_newline:true)
 ;;
 
 type table_removal =
   | Table_removed of string
   | Table_absent
+  | Table_removal_unclosed of unclosed_value
 
 (* Whether a header was matched is decided while walking the lines, not by
    comparing the result with the input: the join adds a final newline the input
@@ -1330,6 +1402,9 @@ type table_removal =
    was removed. *)
 let remove_table content ~path =
   let lines, _trailing = split_lines content in
+  match find_unclosed_value lines with
+  | Some unclosed -> Table_removal_unclosed unclosed
+  | None ->
   let segments = path_segments path in
   let rec loop acc ~removed state = function
     | [] -> List.rev acc, removed
@@ -1349,6 +1424,7 @@ type table_rename =
   | Table_renamed of string
   | Table_rename_absent
   | Table_rename_conflict
+  | Table_rename_unclosed of unclosed_value
 
 (* Rename one standard table's header, leaving its body and the comments
    around it where they are. Only the header line changes, so a rename cannot
@@ -1361,6 +1437,9 @@ type table_rename =
    than left with the name twice, which would fail the whole load. *)
 let rename_table content ~path ~to_path =
   let lines, _trailing = split_lines content in
+  match find_unclosed_value lines with
+  | Some unclosed -> Table_rename_unclosed unclosed
+  | None ->
   let renamed_header = Printf.sprintf "[%s]" to_path in
   let to_segments = path_segments to_path in
   let rec loop acc ~matched ~other_conflict state = function

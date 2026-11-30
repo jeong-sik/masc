@@ -171,7 +171,8 @@ let respond_voice_setup_error request reqd error =
         ( Voice_setup.Voice_section_invalid _
         | Voice_setup.Endpoint_path_unusable _
         | Voice_setup.Configuration_rejected _
-        | Voice_setup.Voice_not_on_endpoint _ ) -> `Bad_request
+        | Voice_setup.Voice_not_on_endpoint _
+        | Voice_setup.Value_left_open _ ) -> `Bad_request
   in
   respond_json_value_with_cors ~status request reqd
     (`Assoc

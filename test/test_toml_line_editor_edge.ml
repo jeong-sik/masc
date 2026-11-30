@@ -45,6 +45,7 @@ let test_edit_leaves_quoted_dotted_spelling_alone () =
   let content = "[t]\n\"a\".b = 1\n\"a.b\" = 2\n" in
   let out =
     Toml_line_editor.edit_table_scalar content ~path:"t" ~key:"a.b" ~value:(Some "9")
+    |> Result.get_ok
   in
   check string "only the same-path line is replaced"
     "[t]\n\"a\".b = 1\n\"a.b\" = \"9\"\n" out

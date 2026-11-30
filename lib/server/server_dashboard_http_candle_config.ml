@@ -2657,27 +2657,29 @@ let parse_target_json fields =
   | _ -> Error ("target", "target is required")
 ;;
 
-let apply_patch_op text = function
+let apply_patch_op text op =
+  let closed = Result.map_error Toml_line_editor.unclosed_value_message in
+  match op with
   | Op_remove { table; key } ->
     if String.equal table ""
     then Error "removing a root-level key is not supported; specify table"
-    else Ok (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value:None)
+    else closed (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value:None)
   | Op_set { table; key; value } ->
     if String.equal table ""
     then (
       match value with
-      | Val_bool b -> Ok (Toml_line_editor.edit_root_bool text ~key ~value:b)
+      | Val_bool b -> closed (Toml_line_editor.edit_root_bool text ~key ~value:b)
       | Val_string _ | Val_int _ | Val_float _ | Val_string_list _ ->
         Error "table is required for non-boolean root keys")
     else (
       match value with
       | Val_string s ->
-        Ok (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value:(Some s))
-      | Val_int i -> Ok (Toml_line_editor.edit_table_int text ~path:table ~key ~value:i)
-      | Val_float f -> Ok (Toml_line_editor.edit_table_float text ~path:table ~key ~value:f)
-      | Val_bool b -> Ok (Toml_line_editor.edit_table_bool text ~path:table ~key ~value:b)
+        closed (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value:(Some s))
+      | Val_int i -> closed (Toml_line_editor.edit_table_int text ~path:table ~key ~value:i)
+      | Val_float f -> closed (Toml_line_editor.edit_table_float text ~path:table ~key ~value:f)
+      | Val_bool b -> closed (Toml_line_editor.edit_table_bool text ~path:table ~key ~value:b)
       | Val_string_list xs ->
-        Ok (Toml_line_editor.edit_table_multiline_array text ~path:table ~key ~values:xs))
+        closed (Toml_line_editor.edit_table_multiline_array text ~path:table ~key ~values:xs))
 ;;
 
 let reload_scope_for_ops ?known_provider_ids ~target ops =
@@ -3015,12 +3017,15 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                          Error ("runtime.toml read failed: " ^ msg)
                        | rt_before ->
                          let rt_before_sha = Env.sha256_hex rt_before in
-                         let rt_after =
+                         let* rt_after =
                            Toml_line_editor.edit_table_scalar
                              rt_before
                              ~path:"runtime.assignments"
                              ~key:keeper_name
                              ~value:assign_val
+                           |> Result.map_error (fun unclosed ->
+                             "runtime assignment edit refused: "
+                             ^ Toml_line_editor.unclosed_value_message unclosed)
                          in
                          let* () =
                            Runtime.validate_config_text
@@ -3230,13 +3235,18 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                                                        ; "current_runtime_sha256", `String cur_rt_sha
                                                        ] )
                                                else (
-                                                 let rt_after =
+                                                 match
                                                    Toml_line_editor.edit_table_scalar
                                                      cur_rt
                                                      ~path:"runtime.assignments"
                                                      ~key:keeper_name
                                                      ~value:assign_val
-                                                 in
+                                                 with
+                                                 | Error unclosed ->
+                                                   error_result
+                                                     Env.Validation_failed
+                                                     (Toml_line_editor.unclosed_value_message unclosed)
+                                                 | Ok rt_after ->
                                                  match write_keeper () with
                                                  | Error _ as err -> err
                                                  | Ok () ->

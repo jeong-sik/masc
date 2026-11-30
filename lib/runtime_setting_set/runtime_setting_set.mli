@@ -49,6 +49,9 @@ type error =
       (** The commit was refused. The whole file is validated on every commit,
           so an unrelated table that is already broken refuses this edit too;
           the message says which. *)
+  | Value_left_open of Toml_line_editor.unclosed_value
+      (** The file has a value that is still open at its end, so the line
+          editor cannot tell where that value stops. Nothing was written. *)
 
 val error_message : error -> string
 

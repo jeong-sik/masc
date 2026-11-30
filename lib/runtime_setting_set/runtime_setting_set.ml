@@ -18,6 +18,7 @@ type error =
   | Not_valid of string
   | Not_read_back of string
   | Configuration_rejected of string
+  | Value_left_open of Toml_line_editor.unclosed_value
 
 exception Refused of error
 
@@ -44,6 +45,7 @@ let error_message = function
        was written: the line editor and the loader disagree about where it is"
       key
   | Configuration_rejected detail -> "the commit was refused: " ^ detail
+  | Value_left_open unclosed -> Toml_line_editor.unclosed_value_message unclosed
 ;;
 
 let toml_key { table; key; _ } = table ^ "." ^ key
@@ -135,15 +137,20 @@ let conflicting changes =
 ;;
 
 let apply_change contents { table; key; value; _ } =
-  match value with
-  | Toml_line_editor.Bool flag ->
-    Toml_line_editor.edit_table_bool contents ~path:table ~key ~value:flag
-  | Toml_line_editor.Int number ->
-    Toml_line_editor.edit_table_int contents ~path:table ~key ~value:number
-  | Toml_line_editor.Float number ->
-    Toml_line_editor.edit_table_float contents ~path:table ~key ~value:number
-  | Toml_line_editor.String text ->
-    Toml_line_editor.edit_table_scalar contents ~path:table ~key ~value:(Some text)
+  let edited =
+    match value with
+    | Toml_line_editor.Bool flag ->
+      Toml_line_editor.edit_table_bool contents ~path:table ~key ~value:flag
+    | Toml_line_editor.Int number ->
+      Toml_line_editor.edit_table_int contents ~path:table ~key ~value:number
+    | Toml_line_editor.Float number ->
+      Toml_line_editor.edit_table_float contents ~path:table ~key ~value:number
+    | Toml_line_editor.String text ->
+      Toml_line_editor.edit_table_scalar contents ~path:table ~key ~value:(Some text)
+  in
+  match edited with
+  | Ok edited -> edited
+  | Error unclosed -> raise (Refused (Value_left_open unclosed))
 ;;
 
 (* A table reached by dotted keys at the root, or written as an inline table,

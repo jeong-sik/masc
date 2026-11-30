@@ -323,11 +323,15 @@ let inspect ~run ~base_path =
   | json -> json
 
 let stage_contents ~path ~contents selection =
-  let edit contents key value = Toml_line_editor.edit_table_scalar contents ~path:"keeper" ~key ~value in
-  let next = edit contents "sandbox_profile" (Some (Keeper_sandbox_config.sandbox_profile_to_string (profile selection.backend))) in
-  let next = edit next "microvm_backend" (Option.map Keeper_microvm_backend.to_string (microvm_backend selection.backend)) in
-  let next = edit next "network_mode" (Some (Keeper_types_profile_sandbox.network_mode_to_string selection.network_mode)) in
-  let next = edit next "remote_endpoint" selection.remote_endpoint in
+  let ( let* ) = Result.bind in
+  let edit contents key value =
+    Toml_line_editor.edit_table_scalar contents ~path:"keeper" ~key ~value
+    |> Result.map_error Toml_line_editor.unclosed_value_message
+  in
+  let* next = edit contents "sandbox_profile" (Some (Keeper_sandbox_config.sandbox_profile_to_string (profile selection.backend))) in
+  let* next = edit next "microvm_backend" (Option.map Keeper_microvm_backend.to_string (microvm_backend selection.backend)) in
+  let* next = edit next "network_mode" (Some (Keeper_types_profile_sandbox.network_mode_to_string selection.network_mode)) in
+  let* next = edit next "remote_endpoint" selection.remote_endpoint in
   Keeper_types_profile.materialization_defaults_of_content ~path next
   |> Result.map (fun _ -> next)
   |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string

@@ -645,9 +645,9 @@ let test_named_lane_save () = fixture (fun base runtime binary _net ->
   let primary = Option.get config.default_runtime_id in
   let configured = In_channel.with_open_bin runtime In_channel.input_all in
   let configured = Toml_line_editor.edit_table_scalar configured ~path:"runtime"
-    ~key:"default" ~value:(Some "conversation") in
+    ~key:"default" ~value:(Some "conversation") |> Result.get_ok in
   let configured = Toml_line_editor.edit_table_multiline_array configured
-    ~path:"runtime.lanes.conversation" ~key:"candidates" ~values:[primary] in
+    ~path:"runtime.lanes.conversation" ~key:"candidates" ~values:[primary] |> Result.get_ok in
   save runtime configured;
   let revision=Runtime_setup_batch.observe ~base_path:base |> Result.get_ok |> Runtime_setup_batch.revision_to_string in
   let request route = `Assoc ["revision",`String revision;"default_runtime_id",route;

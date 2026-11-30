@@ -150,8 +150,7 @@ let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential 
       let expiry_mu = Stdlib.Mutex.create () in
       let wake_expiry () = Stdlib.Mutex.protect expiry_mu (fun () ->
         if Eio.Stream.is_empty expiry_wake then Eio.Stream.add expiry_wake ()) in
-      let authority = Sse.runtime_authority_exn ~base_path:config.base_path in
-      Sse.subscribe_external ~runtime_authority:authority
+      Sse.subscribe_external
         ~observer_instance_id:(Server_observer_scope.instance_id scope) ~id
         ~is_alive:(fun () -> not (Server_sse_response.is_closed response))
         ~callback:(fun event -> Option.iter (fun change ->

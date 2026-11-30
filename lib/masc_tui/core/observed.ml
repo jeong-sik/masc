@@ -83,6 +83,12 @@ let noticed = function
   | Absent | Unreported | Failed _ ->
       false
 
+let without_value = function
+  | Value { reading = Reading r; data = _; observed_at = _; freshness = _ } -> Loading r
+  | Value { reading = Idle | Read_failed _; data = _; observed_at = _; freshness = _ } ->
+      Unreported
+  | (Loading _ | Absent | Unreported | Failed _) as held -> held
+
 let settle answer held =
   let noticed = noticed held in
   match answer with

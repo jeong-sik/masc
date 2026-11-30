@@ -92,6 +92,15 @@ val settle : 'a answer -> 'a t -> 'a t
     - Not ready keeps a [Value]'s data and turns it stale, leaves a slot that
       was loading [Unreported], and makes a [Failed] retryable. *)
 
+val without_value : 'a t -> 'a t
+(** The slot an answer settles when the answer replaces the value. A read the
+    value carries stays out with its notice, as [Loading]; a settled value
+    counts as no answer. Other slots are unchanged.
+    The branches that wrote a failure straight into the slot pass this, so
+    their failure still replaces a value. Kept stale as [Read_failed], the
+    value would be asked for again on every plan, because [needs_fetch] reads
+    only [freshness] until RFC #55665 stage 2. *)
+
 val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 (** A value that is no slot's answer: a field a decoder read out of a
     response, a field one reply fills in inside another slot's data, a number

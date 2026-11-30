@@ -710,6 +710,22 @@ let test_observed_transitions () =
       ("rereading, timed out", "absent");
       ("rereading, invalidated", "unreported");
     ];
+  check "without_value" Observed.without_value
+    [
+      ("unreported", "unreported");
+      ("absent", "absent");
+      ("failed", "failed final");
+      ("waiting", "loading r0-9");
+      ("waiting, timed out", "loading r0-0");
+      ("waiting, other epoch", "loading r0-9'");
+      ("waiting, invalidated", "loading r0-9!");
+      ("fresh", "unreported");
+      ("stale", "unreported");
+      ("read failed", "unreported");
+      ("rereading", "loading r0-9");
+      ("rereading, timed out", "loading r0-0");
+      ("rereading, invalidated", "loading r0-9!");
+    ];
   check "settle answer_not_ready" (Observed.settle Observed.answer_not_ready)
     [
       ("unreported", "unreported");

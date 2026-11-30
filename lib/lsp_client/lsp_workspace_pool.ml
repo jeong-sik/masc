@@ -164,11 +164,14 @@ let await_request ~clock ~timeout ~what (promise, cancel_pending) =
 
 (* A frame the server has not taken within [timeout] retires the process. A
    deadline that fires mid-frame closes the transport already. One that fires
-   while this write still waits for [write_mutex] leaves it open: the holder
-   is an answer to a server request, which has no deadline of its own, stuck
-   on the same unread stdin, because every pool write queued ahead of this one
-   has an earlier deadline. Retiring ends the reader, which drops the process
-   from the table and rejects what it owned; the next [ensure] starts anew. *)
+   while this write still waits for [write_mutex] leaves it open. The holder
+   is then an answer to a server request, which has no deadline of its own,
+   stuck on the same unread stdin: once a process is installed, every write
+   here and the didClose in [ask_document] use [request_timeout_sec], and
+   [Eio.Mutex] hands the lock over in arrival order, so every pool write
+   queued ahead of this one has an earlier deadline. Retiring ends the
+   reader, which drops the process from the table and rejects what it owned;
+   the next [ensure] starts anew. *)
 let transmit t proc ~timeout ~what f =
   try Ok (Eio.Time.with_timeout_exn t.clock timeout f) with
   | Eio.Time.Timeout ->

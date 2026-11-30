@@ -205,11 +205,11 @@ let run schema_path source_path frames_path =
       | None -> Error "no string type"
       | Some t ->
         (match List.assoc_opt t by_type with
-         | Some def -> Ok (Json_schema.validate_def schema def frame)
+         | Some def -> Ok (Json_schema.validate_def def frame)
          | None -> Error (Printf.sprintf "type %S names no event definition" t))
     in
     let is_event =
-      match Json_schema.validate_def schema event frame with [] -> true | _ :: _ -> false
+      match Json_schema.validate_def event frame with [] -> true | _ :: _ -> false
     in
     { case; frame_type; own; is_event }
   in

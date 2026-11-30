@@ -73,8 +73,9 @@ val validate : t -> Json_value.t -> violation list
     included. A failing [oneOf] reports one {!One_of_mismatch}, not the
     errors of each branch. *)
 
-val validate_def : t -> def -> Json_value.t -> violation list
-(** As {!validate}, against the definition. *)
+val validate_def : def -> Json_value.t -> violation list
+(** As {!validate}, against the definition, with its [$ref]s resolved in
+    the schema {!find_def} found it in. *)
 
 val type_name : json_type -> string
 

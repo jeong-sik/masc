@@ -52,7 +52,8 @@ let literal cp = Set { negated = false; ranges = [ (cp, cp) ] }
 let dot = Set { negated = true; ranges = [ (0x0A, 0x0A); (0x0D, 0x0D); (0x2028, 0x2029) ] }
 
 (* compile refuses a pattern whose counted repetitions expand it past this
-   many states, so the automaton and one pass over a string stay small. *)
+   many states, so building the automaton and one pass over a string stay
+   small. *)
 let max_states = 100_000
 
 (* The states [node] expands to, capped just past [max_states] so a count
@@ -64,7 +65,9 @@ let rec size node =
   | Seq nodes -> cap (List.fold_left (fun acc node -> acc + size node) 0 nodes)
   | Alt (first, rest) -> cap (List.fold_left (fun acc node -> acc + size node + 1) (size first) rest)
   | Repeat { body; min; max } ->
-    let body = size body in
+    (* An iteration of a body with no state still costs [emit] a step, so it
+       counts as one: ((){999999}){999} would otherwise pass the cap. *)
+    let body = Int.max 1 (size body) in
     let optional = match max with None -> body + 1 | Some max -> (body + 1) * (max - min) in
     cap ((body * min) + optional)
 

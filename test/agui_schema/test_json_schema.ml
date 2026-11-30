@@ -159,6 +159,8 @@ let refusals =
       ("/pattern", {|schema "/pattern": pattern "[a-]": at code point 2: escape - inside a class unless it joins a range|}) );
     ( document {|"pattern": "a{100001}"|},
       ("/pattern", {|schema "/pattern": pattern "a{100001}": expands to more than 100000 states|}) );
+    ( document {|"pattern": "((){999999}){999}"|},
+      ("/pattern", {|schema "/pattern": pattern "((){999999}){999}": expands to more than 100000 states|}) );
     ( document {|"pattern": "^*"|},
       ("/pattern", {|schema "/pattern": pattern "^*": at code point 1: an anchor cannot be repeated|}) );
     ( document {|"$defs": {"A": {"allOf": [{"$ref": "#/$defs/B"}]}, "B": {"$ref": "#/$defs/A"}}|},
@@ -224,7 +226,7 @@ let pinned_schema () =
   in
   let against name frame =
     match Json_schema.find_def schema name with
-    | Some def -> List.map label (Json_schema.validate_def schema def (json frame))
+    | Some def -> List.map label (Json_schema.validate_def def (json frame))
     | None -> Alcotest.failf "$defs has no %s" name
   in
   let check frame own event =

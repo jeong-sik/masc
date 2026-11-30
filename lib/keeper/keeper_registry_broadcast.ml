@@ -1,4 +1,4 @@
-(** SSE broadcast helpers for keeper lifecycle events: scoped SSE broadcasts
+(** SSE broadcast helpers for keeper lifecycle events: Observer broadcasts
     with an Otel_metric_store counter and a log line on failure. No registry
     state touched. *)
 
@@ -28,9 +28,8 @@ let composite_changed ~base_path ~name ~ts_unix =
         ; "ts_unix", `Float ts_unix
         ]
     in
-    let authority = Sse.runtime_authority_exn ~base_path in
-    Sse.broadcast_to (Sse.Runtime_observers authority) json;
-    Sse.broadcast_presence_to_runtime authority json
+    Sse.broadcast_to Sse.Observers json;
+    Sse.broadcast_presence json
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->

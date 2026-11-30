@@ -682,7 +682,7 @@ let deliver_pending_with
 
 (* The reference keeps the location beside the handle so a failed append can
    open the same store again. *)
-let deliver_pending ?store_ref ~loss_target (pending : pending_relay) =
+let deliver_pending ?store_ref (pending : pending_relay) =
   let append_json =
     match store_ref with
     | None -> fun _json -> ()
@@ -699,7 +699,7 @@ let deliver_pending ?store_ref ~loss_target (pending : pending_relay) =
   in
   let target = match pending.relay_class with
     | Source_event -> Sse.All
-    | Subscription_loss -> loss_target
+    | Subscription_loss -> Sse.Observers
   in
   let broadcast_json ~on_committed json =
     Sse.broadcast_to_with_commit target ~on_committed json
@@ -729,11 +729,11 @@ let report_subscription_loss = function
 
 let prepare_pending_events events = List.filter_map prepare_pending_event events
 
-let rec process_pending ?store_ref ~loss_target ~next_loss acc = function
+let rec process_pending ?store_ref ~next_loss acc = function
   | [] -> List.rev acc
   | pending :: rest ->
-    (match deliver_pending ?store_ref ~loss_target pending with
-     | Delivered -> process_pending ?store_ref ~loss_target ~next_loss acc rest
+    (match deliver_pending ?store_ref pending with
+     | Delivered -> process_pending ?store_ref ~next_loss acc rest
      | Retryable_failure (pending, stage, exn) ->
        let attempt = if pending.attempts = max_int then max_int else pending.attempts + 1 in
        Keeper_fd_pressure.note_exception ~site:"keeper_event_bridge.relay" exn;
@@ -751,7 +751,7 @@ let rec process_pending ?store_ref ~loss_target ~next_loss acc = function
            Otel_metric_store.metric_agent_core_sse_relay_drops
            ~labels:[ "stage", relay_stage_to_string stage ] ();
          emit_relay_drop_log ~pending ~stage_label:(relay_stage_to_string stage) ~attempts:attempt;
-         process_pending ?store_ref ~loss_target ~next_loss acc rest)
+         process_pending ?store_ref ~next_loss acc rest)
        else if attempt >= relay_max_attempts
        then (
          Otel_metric_store.inc_counter
@@ -766,9 +766,9 @@ let rec process_pending ?store_ref ~loss_target ~next_loss acc = function
            ~pending
            ~attempts:attempt;
          (* The diagnostic marker is best effort and is not the observer's
-            continuity contract. Queue the scoped loss notice ahead of later
+            continuity contract. Queue the loss notice ahead of later
             source events; it retries until SSE has committed it. *)
-         process_pending ?store_ref ~loss_target ~next_loss acc
+         process_pending ?store_ref ~next_loss acc
            (next_loss 1 :: rest))
        else (
          Otel_metric_store.inc_counter
@@ -785,7 +785,7 @@ let rec process_pending ?store_ref ~loss_target ~next_loss acc = function
           | Subscription_loss ->
             (* The notice already reached observers; a failing debug-store
                append may be retried without holding up later events. *)
-            process_pending ?store_ref ~loss_target ~next_loss (retry :: acc) rest)))
+            process_pending ?store_ref ~next_loss (retry :: acc) rest)))
 ;;
 
 let agent_core_event_store ~config =
@@ -799,9 +799,6 @@ let agent_core_event_store ~config =
 
 let start_impl ~before_prepare ~interval_s ~sw ~clock ~(config : Workspace.config) ~bus =
   let store = ref (agent_core_event_store ~config) in
-  let loss_target =
-    Sse.Runtime_observers (Sse.runtime_authority_exn ~base_path:config.base_path)
-  in
   let loss_source_id = ref (Random_id.uuid_v7 ()) in
   let loss_sequence = ref 0 in
   let next_loss count =
@@ -828,7 +825,7 @@ let start_impl ~before_prepare ~interval_s ~sw ~clock ~(config : Workspace.confi
       let retry_iteration = ref false in
       let continue =
         try
-         pending := process_pending ~store_ref:store ~loss_target ~next_loss [] !pending;
+         pending := process_pending ~store_ref:store ~next_loss [] !pending;
          update_relay_queue_depth !pending;
          if should_drain_subscription !pending
          then (
@@ -903,7 +900,7 @@ let start_impl ~before_prepare ~interval_s ~sw ~clock ~(config : Workspace.confi
              []
            in
            pending := !pending @ prepared;
-           pending := process_pending ~store_ref:store ~loss_target ~next_loss [] !pending;
+           pending := process_pending ~store_ref:store ~next_loss [] !pending;
            update_relay_queue_depth !pending;
            true)
          else (

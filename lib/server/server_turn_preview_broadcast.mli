@@ -7,8 +7,8 @@
 
     [install ~sw ~clock] installs the preview observer, which only records the
     workspace and Keeper and wakes a fiber forked on [sw]. On each wake the
-    fiber sends the active Owner's redacted preview to the observers of that
-    workspace's runtime, once for each Keeper recorded since the last send,
+    fiber sends the active Owner's redacted preview to the observers, once for
+    each Keeper recorded since the last send,
     then waits {!post_interval_s} before it sends again. A first write is sent
     at once. The writes during the wait are sent together when it ends. An
     observation carries an Owner correlation key and a preview revision.

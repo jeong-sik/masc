@@ -1,7 +1,6 @@
 let announce (base_path, keeper_name) =
   match
-    let authority = Sse.runtime_authority_exn ~base_path in
-    Sse.broadcast_to (Sse.Runtime_observers authority)
+    Sse.broadcast_to Sse.Observers
       (Keeper_event_queue_changed_event.to_json ~keeper_name)
   with
   | () -> ()

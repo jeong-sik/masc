@@ -7,5 +7,5 @@ val install : sw:Eio.Switch.t -> unit
     event queue under the Keeper's queue owner lock: it drops the cached
     [/health] snapshot and the workspace's cached fleet schedule list, then
     wakes the fiber, which sends one {!Keeper_event_queue_changed_event} per
-    changed Keeper to that workspace's observers. A failed broadcast is
+    changed Keeper to the observers. A failed broadcast is
     counted on [SseBroadcastFailures] and logged. *)

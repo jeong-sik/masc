@@ -20,8 +20,6 @@
 
 - `dune test --root .`
   - 기본 단위/통합 테스트 묶음 (`make test` 또는 `scripts/ci-run-tests.sh "opam exec -- dune test"`)
-- `MASC_E2E_TESTS=true scripts/dune-local.sh build @test/runtest-test_sse_storm_e2e`
-  - server executable 기반 SSE reconnect e2e
 - transport harness suite
   - `scripts/harness/transport/run_all.sh`
   - self-bootstrapping local server + h2c smoke
@@ -36,7 +34,6 @@ dune build --root .
 make test
 make test-transport
 make test-contract
-MASC_E2E_TESTS=true scripts/dune-local.sh build @test/runtest-test_sse_storm_e2e
 ```
 
 의도:

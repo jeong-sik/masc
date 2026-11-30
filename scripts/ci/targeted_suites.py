@@ -16,10 +16,9 @@ affects suite discovery or resolution) so shard enumeration and explicit
   - Only `runtest-<name>` rules referenced by `(alias (name runtest) (deps ...))`
     bundles in `test/dune` (and its includes) are enumerated for shard runs,
     excluding unbundled opt-in/benchmark rules and non-suite helper `.py` files.
-  - `(enabled_if ...)` predicates using `%{system}` and `%{env:VAR=DEFAULT}`
-    are evaluated against the host platform and environment so shard runs do
-    not pass disabled targets (e.g. macOS-only or `MASC_E2E_TESTS=true`-gated
-    tests) to `dune build`.
+  - `(enabled_if ...)` predicates using `%{system}` are evaluated against the
+    host platform so shard runs do not pass disabled targets (e.g. macOS-only
+    or Linux-only tests) to `dune build`.
 """
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ import os
 import pathlib
 import re
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from typing import TypeAlias
 
 Sexp: TypeAlias = "str | list[Sexp]"
@@ -49,7 +48,6 @@ _SKIP_DIR_NAMES = frozenset(
     }
 )
 _VAR_RE = re.compile(r"%\{")
-_ENV_VAR_RE = re.compile(r"%\{env:([^=}]+)=([^}]*)\}")
 
 
 class StanzaError(Exception):
@@ -184,22 +182,16 @@ def host_dune_system() -> str:
     return sys.platform
 
 
-def _expand_dune_atom(atom: str, *, system: str, env: Mapping[str, str]) -> str | None:
+def _expand_dune_atom(atom: str, *, system: str) -> str | None:
     expanded = atom.replace("%{system}", system)
-
-    def _replace_env(match: re.Match[str]) -> str:
-        var_name, default_val = match.group(1), match.group(2)
-        return env.get(var_name, default_val)
-
-    expanded = _ENV_VAR_RE.sub(_replace_env, expanded)
     if "%{" in expanded:
         return None
     return expanded
 
 
-def _eval_enabled_if(expr: Sexp, *, system: str, env: Mapping[str, str]) -> bool | None:
+def _eval_enabled_if(expr: Sexp, *, system: str) -> bool | None:
     if isinstance(expr, str):
-        val = _expand_dune_atom(expr, system=system, env=env)
+        val = _expand_dune_atom(expr, system=system)
         if val == "true":
             return True
         if val == "false":
@@ -214,18 +206,18 @@ def _eval_enabled_if(expr: Sexp, *, system: str, env: Mapping[str, str]) -> bool
         and isinstance(expr[1], str)
         and isinstance(expr[2], str)
     ):
-        lhs = _expand_dune_atom(expr[1], system=system, env=env)
-        rhs = _expand_dune_atom(expr[2], system=system, env=env)
+        lhs = _expand_dune_atom(expr[1], system=system)
+        rhs = _expand_dune_atom(expr[2], system=system)
         if lhs is None or rhs is None:
             return None
         return (lhs == rhs) if op == "=" else (lhs != rhs)
     if op == "not" and len(expr) == 2:
-        inner = _eval_enabled_if(expr[1], system=system, env=env)
+        inner = _eval_enabled_if(expr[1], system=system)
         return None if inner is None else (not inner)
     if op == "and":
         saw_unknown = False
         for item in expr[1:]:
-            res = _eval_enabled_if(item, system=system, env=env)
+            res = _eval_enabled_if(item, system=system)
             if res is False:
                 return False
             if res is None:
@@ -234,7 +226,7 @@ def _eval_enabled_if(expr: Sexp, *, system: str, env: Mapping[str, str]) -> bool
     if op == "or":
         saw_unknown = False
         for item in expr[1:]:
-            res = _eval_enabled_if(item, system=system, env=env)
+            res = _eval_enabled_if(item, system=system)
             if res is True:
                 return True
             if res is None:
@@ -243,12 +235,12 @@ def _eval_enabled_if(expr: Sexp, *, system: str, env: Mapping[str, str]) -> bool
     return None
 
 
-def stanza_enabled(form: list[Sexp], *, system: str, env: Mapping[str, str]) -> bool:
+def stanza_enabled(form: list[Sexp], *, system: str) -> bool:
     """Evaluate `(enabled_if ...)` fields on a stanza; unknown predicates stay enabled."""
     for ef in _fields(form, "enabled_if"):
         if len(ef) != 2:
             continue
-        verdict = _eval_enabled_if(ef[1], system=system, env=env)
+        verdict = _eval_enabled_if(ef[1], system=system)
         if verdict is False:
             return False
     return True
@@ -292,7 +284,6 @@ def enumerate_suites(
     repo_root: pathlib.Path,
     *,
     system: str,
-    env: Mapping[str, str],
 ) -> list[str]:
     """Enumerate all runnable `@runtest` suites in deterministic sorted order."""
     suites: set[str] = set()
@@ -307,7 +298,7 @@ def enumerate_suites(
                 continue
             head = form[0]
             if head in ("test", "tests"):
-                if not stanza_enabled(form, system=system, env=env):
+                if not stanza_enabled(form, system=system):
                     continue
                 # A `(test)`/`(tests)` stanza defaults to the `runtest` alias;
                 # skip stanzas explicitly moved to a custom non-`runtest` alias.
@@ -319,7 +310,7 @@ def enumerate_suites(
                 for nm in _stanza_test_names(form):
                     suites.add(nm if rel_dir == "test" else f"{rel_dir}/{nm}")
             elif rel_dir == "test" and head == "rule":
-                enabled = stanza_enabled(form, system=system, env=env)
+                enabled = stanza_enabled(form, system=system)
                 for af in _fields(form, "alias"):
                     for alias_name in _atoms(af):
                         if alias_name.startswith("runtest-"):
@@ -327,7 +318,7 @@ def enumerate_suites(
                             rule_enabled[stem] = rule_enabled.get(stem, False) or enabled
             elif rel_dir == "test" and head == "alias":
                 is_runtest = any("runtest" in _atoms(nf) for nf in _fields(form, "name"))
-                if not is_runtest or not stanza_enabled(form, system=system, env=env):
+                if not is_runtest or not stanza_enabled(form, system=system):
                     continue
                 for df in _fields(form, "deps"):
                     for item in df[1:]:
@@ -412,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "enumerate":
             system: str = args.system if args.system else host_dune_system()
-            for suite in enumerate_suites(repo_root, system=system, env=os.environ):
+            for suite in enumerate_suites(repo_root, system=system):
                 print(suite)
             return 0
 

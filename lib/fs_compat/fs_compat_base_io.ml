@@ -161,9 +161,22 @@ let write_all_and_close (fd : Unix.file_descr) (content : string) : unit =
     Printexc.raise_with_backtrace exn backtrace
 ;;
 
+(* [save_file] documents [Sys_error] for every I/O failure, and callers such
+   as [Planning_eio.persist_current_task] match only that. An open failure
+   (EISDIR on a directory, ENOTDIR on a file parent, EACCES) came back as
+   [Unix.Unix_error] and escaped them (task-3741). The open error is raised as
+   [Sys_error] in the [Stdlib.open_out] message shape ["<path>: <reason>"]. *)
 let save_file_unix (path : string) (content : string) : unit =
   let fd =
-    Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC; Unix.O_CLOEXEC ] save_file_mode
+    match
+      Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC; Unix.O_CLOEXEC ] save_file_mode
+    with
+    | fd -> fd
+    | exception Unix.Unix_error (err, _fn, _arg) ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      Printexc.raise_with_backtrace
+        (Sys_error (Printf.sprintf "%s: %s" path (Unix.error_message err)))
+        backtrace
   in
   write_all_and_close fd content
 ;;

@@ -278,7 +278,6 @@ let test_surface_serializer_error_preserves_context () =
 let placement
       ?(agent_cell = ref None)
       ?(history = [])
-      ?(carry_window = 0)
       ?(placement_policy = Keeper_identity_tool_search.History_carry)
       ?receipts
       offering
@@ -303,16 +302,15 @@ let placement
           offering
     ; agent_cell
     ; history
-    ; carry_window
     ; receipts
     }
 ;;
 
-let search ?agent_cell ?history ?carry_window ?receipts offering =
+let search ?agent_cell ?history ?receipts offering =
   Option.map
     (fun (p : Keeper_identity_tool_search.placement) ->
        p.Keeper_identity_tool_search.tool)
-    (placement ?agent_cell ?history ?carry_window ?receipts offering)
+    (placement ?agent_cell ?history ?receipts offering)
 ;;
 
 let the_tool offering =
@@ -711,8 +709,8 @@ let asked_for names =
   }
 ;;
 
-let already_used ?history ?carry_window ?receipts offering =
-  match placement ?history ?carry_window ?receipts offering with
+let already_used ?history ?receipts offering =
+  match placement ?history ?receipts offering with
   | Some p ->
     List.map
       (fun (t : Agent_core.Tool.t) -> t.Agent_core.Tool.schema.name)
@@ -806,7 +804,7 @@ let test_a_loaded_tool_takes_the_slot_the_next_turn_places_it_in () =
 
 (* The listing names placed tools too. Asking for one the agent already holds
    answers that it is callable and records no load: a receipt would keep the
-   tool placed past the carry window with nothing having been loaded. *)
+   tool placed with nothing having been loaded. *)
 let test_naming_a_held_tool_records_no_load () =
   Eio_main.run
   @@ fun env ->
@@ -925,9 +923,8 @@ let test_a_builtin_call_is_not_mistaken_for_an_attached_one () =
     (already_used ~history:[ called "Read" ] (offered two_offered))
 ;;
 
-(* [n] calls to a built-in, which advance the carry clock without being
-   carried themselves -- the shape a Keeper leaves between two pieces of
-   attached work. *)
+(* [n] calls to a built-in, which are not carried themselves -- the shape a
+   Keeper leaves between two pieces of attached work. *)
 let filler n = List.init n (fun _ -> called "Read")
 
 let three_offered =
@@ -937,152 +934,60 @@ let three_offered =
   ]
 ;;
 
-(* Carrying everything ever run has no upper bound: measured over 19,100 turns
-   2026-09-01..03 the per-keeper median carried was 32.1 KB of schema and
-   reached 51.9 KB, while the median gap between two uses of one tool is 2
-   turns. A tool whose last call is further back than the window is not
-   placed. *)
-let test_a_tool_outside_the_window_is_not_placed () =
-  (* Append-only session tool loading: tools called earlier in the session stay
-     placed in stable offering order so the position-0 [tools] prefix is never
-     invalidated mid-session by LRU eviction. *)
+(* A called tool stays placed however far back its call is. Within a
+   compaction span the carry only grows, so the tool array keeps the same
+   bytes and the provider's cache prefix is not forfeited. *)
+let test_a_called_tool_stays_placed_however_far_back () =
   check
     (list string)
-    "append-only carry preserves both tools in offering order"
+    "both tools stay placed"
     [ "atlassian_confluence_search"; "atlassian_jira_search" ]
     (already_used
-       ~carry_window:10
        ~history:
          ((called "atlassian_jira_search" :: filler 40)
           @ [ called "atlassian_confluence_search" ])
        (offered two_offered))
 ;;
 
-(* A dropped tool is not stranded: the listing names it on the same request,
-   one load away. *)
-let test_a_dropped_tool_is_still_named_in_the_listing () =
+(* The listing names every offered tool, placed or not. *)
+let test_the_listing_names_a_placed_tool_too () =
   let tool =
     match
       search
-        ~carry_window:10
-        ~history:
-          ((called "atlassian_jira_search" :: filler 40)
-           @ [ called "atlassian_confluence_search" ])
+        ~history:[ called "atlassian_jira_search" ]
         (offered two_offered)
     with
     | Some tool -> tool
     | None -> fail "expected a listing tool"
   in
   let description = tool.Agent_core.Tool.schema.description in
-  check bool "the dropped tool is named" true
+  check bool "the placed tool is named" true
     (contains description "atlassian_jira_search");
-  check bool "the carried tool is named too" true
+  check bool "the unplaced tool is named too" true
     (contains description "atlassian_confluence_search")
 ;;
 
-(* The window is not read at the end of the fold. Nothing grows the carry
-   after the one call here, so the tool is still placed 40 calls later even
-   though the window is 10. *)
-let test_the_carry_is_not_cut_without_a_new_tool () =
-  check
-    (list string)
-    "a tool stays placed while nothing new is loaded"
-    [ "atlassian_jira_search" ]
-    (already_used
-       ~carry_window:10
-       ~history:(called "atlassian_jira_search" :: filler 40)
-       (offered three_offered))
-;;
-
-(* The cut rides a change the request was already paying for. A call to a name
-   the carry already holds only moves that name's ordinal, so the tool array
-   is byte-identical and cutting there would forfeit the provider's cache
-   prefix for a change nothing asked for.
-
-   [A; B; 40 fillers; A] at a window of 10: the second A is already carried,
-   so no cut runs and B stays placed 41 calls after its own last use. This is
-   the freeze [carry_window] documents -- a cut on every call would drop B
-   here. *)
-let test_a_call_to_a_carried_tool_does_not_cut () =
-  check
-    (list string)
-    "a tool stale past the window stays placed while the carry does not grow"
-    [ "atlassian_confluence_search"; "atlassian_jira_search" ]
-    (already_used
-       ~carry_window:10
-       ~history:
-         ([ called "atlassian_jira_search"; called "atlassian_confluence_search" ]
-          @ filler 40
-          @ [ called "atlassian_jira_search" ])
-       (offered three_offered))
-;;
-
-(* The cut measures the whole carry, not only the name that arrives. A tool
-   the window dropped and the model then called again re-enters the carry, and
-   that re-entry grows the array exactly as a name new to the conversation
-   does -- so it is cut on, and whatever went stale while it was away leaves.
-
-   Cutting only at a name's first use in the conversation instead would let
-   the carry regrow to every tool the conversation ever ran, with no later
-   call able to cut it: once every name has been seen once, no call is a first
-   use. That is the unbounded set the window replaces, so this is the case
-   that separates the two rules.
-
-   [A; 40 fillers; B; 40 fillers; A] at a window of 10: B is 41 calls stale
-   when A returns, so only A is placed. *)
-let test_a_returning_tool_is_cut_on_like_a_new_one () =
-  (* Append-only carry retains all session-used tools in canonical offering
-     order without evicting previously loaded tools. *)
-  check
-    (list string)
-    "append-only carry keeps previously used tools placed"
-    [ "atlassian_confluence_search"; "atlassian_jira_search" ]
-    (already_used
-       ~carry_window:10
-       ~history:
-         ((called "atlassian_jira_search" :: filler 40)
-          @ (called "atlassian_confluence_search" :: filler 40)
-          @ [ called "atlassian_jira_search" ])
-       (offered three_offered))
-;;
-
-(* The array is keyed by its exact bytes in the exact order sent, so a tool
-   that leaves the window and comes back must come back in the slot it left
-   rather than at the head of the carry. Here the carry order is the reverse
-   of the offering order. *)
-let test_a_returning_tool_keeps_its_place () =
+(* The array is keyed by its exact bytes in the exact order sent, so placed
+   tools follow offering order and not the order they were called in. *)
+let test_placed_tools_follow_offering_order () =
   match
     placement
-      ~carry_window:10
       ~history:
-        ((called "atlassian_jira_create" :: filler 40)
-         @ [ called "atlassian_jira_search"; called "atlassian_jira_create" ])
+        [ called "atlassian_jira_create"
+        ; called "atlassian_jira_search"
+        ; called "atlassian_jira_create"
+        ]
       (offered three_offered)
   with
   | None -> fail "an attached service was offered and produced no placement"
   | Some p ->
     check
       (list string)
-      "the returning tool is placed in offering order"
+      "the tools are placed in offering order"
       [ "atlassian_jira_search"; "atlassian_jira_create" ]
       (List.map
          (fun (t : Agent_core.Tool.t) -> t.Agent_core.Tool.schema.name)
          p.Keeper_identity_tool_search.already_used)
-;;
-
-(* 0 places every tool the conversation has run, which is what shipped before
-   the window. The knob's off position, not a special case in the fold. *)
-let test_a_zero_window_places_everything () =
-  check
-    (list string)
-    "an unbounded window places both"
-    [ "atlassian_confluence_search"; "atlassian_jira_search" ]
-    (already_used
-       ~carry_window:0
-       ~history:
-         ((called "atlassian_jira_search" :: filler 40)
-          @ [ called "atlassian_confluence_search" ])
-       (offered two_offered))
 ;;
 
 let loaded_output result =
@@ -1550,7 +1455,7 @@ let test_scoped_dispatch_survives_loading_and_preparation_refusal_keeps_receipt 
     { Keeper_identity_tool_search.deferred =
         List.map (fun offer ->
           { Keeper_identity_tool_search.tool = build_tool offer; summary = "fixture" }) offering
-    ; agent_cell = ref (Some agent); history = []; receipts; carry_window = 0 } in
+    ; agent_cell = ref (Some agent); history = []; receipts } in
   let placed = Keeper_identity_tool_search.make ~keeper_name:"search-test" surface
       |> require_placement in
   execute placed.tool (names_input [ "atlassian_prepared"; "atlassian_unavailable" ])
@@ -1712,7 +1617,6 @@ let test_reference_history_places_tools_without_carry_or_receipts () =
   let with_reference =
     placement
       ~placement_policy:policy
-      ~carry_window:1
       ~history:[ reference_result "atlassian_jira_search" ]
       (offered two_offered)
     |> require_placement
@@ -1723,7 +1627,7 @@ let test_reference_history_places_tools_without_carry_or_receipts () =
     [ "atlassian_jira_search" ]
     (placed_names with_reference);
   let without_reference =
-    placement ~placement_policy:policy ~carry_window:1 ~history:[] (offered two_offered)
+    placement ~placement_policy:policy ~history:[] (offered two_offered)
     |> require_placement
   in
   check (list string) "losing the reference drops the next placement" [] (placed_names without_reference)
@@ -1763,7 +1667,7 @@ let test_compaction_anchor_resets_history_carry_while_keeping_epoch_append_only 
     (list string)
     "inline compaction anchor resets pre-compaction History_carry tools"
     [ "atlassian_jira_create" ]
-    (already_used ~carry_window:10 ~history:history_after_compaction (offered three_offered));
+    (already_used ~history:history_after_compaction (offered three_offered));
   (* Within the post-compaction epoch, carry remains strictly append-only so
      prompt cache never busts mid-epoch. *)
   let history_same_epoch_grown =
@@ -1773,7 +1677,7 @@ let test_compaction_anchor_resets_history_carry_while_keeping_epoch_append_only 
     (list string)
     "post-compaction epoch stays append-only without mid-epoch eviction"
     [ "atlassian_jira_create"; "atlassian_jira_search" ]
-    (already_used ~carry_window:10 ~history:history_same_epoch_grown (offered three_offered));
+    (already_used ~history:history_same_epoch_grown (offered three_offered));
   (* A second compaction anchor resets the carry again to empty when no tool
      calls follow it. *)
   let history_after_second_compaction = history_same_epoch_grown @ [ anchor2 ] in
@@ -1782,7 +1686,6 @@ let test_compaction_anchor_resets_history_carry_while_keeping_epoch_append_only 
     "latest compaction anchor scopes carry strictly to the post-anchor tail"
     []
     (already_used
-       ~carry_window:10
        ~history:history_after_second_compaction
        (offered three_offered))
 ;;
@@ -1850,21 +1753,13 @@ let () =
         ; test_case "invalid restore preserves live state" `Quick
             test_invalid_restore_does_not_replace_live_state
         ] )
-    ; ( "the carry window"
-      , [ test_case "drops a tool whose last call is outside it" `Quick
-            test_a_tool_outside_the_window_is_not_placed
-        ; test_case "still names a dropped tool in the listing" `Quick
-            test_a_dropped_tool_is_still_named_in_the_listing
-        ; test_case "does not cut without a new tool" `Quick
-            test_the_carry_is_not_cut_without_a_new_tool
-        ; test_case "does not cut on a call to a tool it already carries" `Quick
-            test_a_call_to_a_carried_tool_does_not_cut
-        ; test_case "cuts on a returning tool as it does on a new one" `Quick
-            test_a_returning_tool_is_cut_on_like_a_new_one
-        ; test_case "keeps a returning tool in offering order" `Quick
-            test_a_returning_tool_keeps_its_place
-        ; test_case "places everything when it is zero" `Quick
-            test_a_zero_window_places_everything
+    ; ( "the carry"
+      , [ test_case "keeps a called tool placed however far back it is" `Quick
+            test_a_called_tool_stays_placed_however_far_back
+        ; test_case "names a placed tool in the listing" `Quick
+            test_the_listing_names_a_placed_tool_too
+        ; test_case "places tools in offering order" `Quick
+            test_placed_tools_follow_offering_order
         ; test_case "compaction anchor resets History_carry while keeping epoch append-only" `Quick
             test_compaction_anchor_resets_history_carry_while_keeping_epoch_append_only
         ] )

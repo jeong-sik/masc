@@ -33,7 +33,6 @@ type surface =
   ; agent_cell : Agent_core.Agent.t option ref
   ; history : Agent_core.Types.message list
   ; receipts : Keeper_tool_load_receipts.t
-  ; carry_window : int
   }
 
 type entry =
@@ -276,7 +275,8 @@ let load ~held_schemas ~keeper_name ~agent_cell ~entries ~usage ~receipts ~invoc
     in
     (* The listing names placed tools too, so asking for one the agent already
        holds is expected. Loading it again would add nothing, record a receipt
-       that keeps it placed past the carry window, and report it loaded. *)
+       that keeps it placed without any call to justify it, and report it
+       loaded. *)
     let found, found_held =
       List.partition
         (fun entry ->
@@ -363,47 +363,6 @@ let observe_turn ~keeper_name ~usage () =
     Loaded_unused loaded
 ;;
 
-(* Which attached tools this conversation carries with their schemas, and
-   which of the ones it ran are no longer carried.
-
-   Read off the tools' own ToolUse blocks: a call the model made is a call the
-   model needed, and the block carries the tool's name directly. Nothing about
-   the listing is parsed -- the request for a tool is not evidence that the
-   tool was wanted, only that it looked wanted. Carrying every requested tool
-   grows the surface back toward the full attached list: measured 2026-08-30
-   after one hour, polisher was at 111 tools of a possible 133 and still
-   climbing.
-
-   Carrying everything ever used has no upper bound either, only a slower one.
-   Measured over 19,100 turns 2026-09-01..03, the per-keeper median carried
-   was 32.1 KB of schema and reached 51.9 KB, against a re-use gap whose
-   median is 2 turns and whose p90 is 24: most of what was carried was last
-   used far outside the work still in progress.
-
-   So the carry is cut back to [carry_window], and cut on the calls that grow
-   it -- a call to a name the carry does not already hold. The tool array is
-   the head of the provider's cache prefix, so every turn whose array differs
-   from the turn before pays the whole prefix again. A call to a name already
-   carried only moves that name's ordinal, which leaves the array identical,
-   so cutting there would forfeit the prefix for a change nothing else asked
-   for. A call to a name not carried adds it to the array the turn started
-   with, which forfeits the prefix anyway, so the cut rides an invalidation
-   already being paid -- except when that name was loaded through the listing
-   during the turn. Its later requests already held it in the slot this turn
-   places it in, so there the cut is the only change at the boundary. That
-   cost is kept: measured 2026-09-17 it was about 0.2% of the fleet's uncached
-   input a day, on one provider (#36947).
-
-   The consequence is that the window is sampled at those calls and not
-   continuously: between two of them the carried set is frozen, so a tool can
-   age past [carry_window] and stay placed until the next call grows the
-   carry. A Keeper that stops reaching for tools it is not already carrying
-   stops evicting. The alternative is cutting on every call, which pays a full
-   prefix on turns whose array would otherwise be byte-identical.
-
-   [ordinal] counts every ToolUse block, not only the offered ones: the window
-   measures distance back through the conversation, and a built-in call fills
-   the conversation the same way an attached one does. *)
 module Tool_name_set = Set.Make (String)
 
 (* Scope [History_carry] discovery to the current compaction epoch: if [history]
@@ -427,83 +386,55 @@ let live_tail_after_compaction_anchor (history : Agent_core.Types.message list) 
   | None -> history
 ;;
 
-let carry_from_history ~carry_window ~entries history =
+(* Which attached tools this conversation carries with their schemas: the
+   offered ones it called since the latest compaction anchor.
+
+   Read off the tools' own ToolUse blocks: a call the model made is a call the
+   model needed, and the block carries the tool's name directly. Nothing about
+   the listing is parsed -- the request for a tool is not evidence that the
+   tool was wanted, only that it looked wanted. Carrying every requested tool
+   grows the surface back toward the full attached list: measured 2026-08-30
+   after one hour, polisher was at 111 tools of a possible 133 and still
+   climbing.
+
+   A called tool stays carried until the next compaction anchor. The carry
+   only grows within that span because the tool array is the head of the
+   provider's cache prefix: every turn whose array differs from the turn
+   before pays the whole prefix again, history included. Taking a tool out
+   mid-span changes the array, and so does the next call to that tool.
+
+   So the carry is bounded by compaction and not by the age of a call. *)
+let carry_from_history ~entries history =
   let live_history = live_tail_after_compaction_anchor history in
-  (* One membership set for the offering rather than a scan per block:
-     [observe] runs on every ToolUse block in the current compaction epoch,
-     built-ins included. *)
   let offered_names =
     List.fold_left
       (fun acc (entry : entry) -> Tool_name_set.add entry.name acc)
       Tool_name_set.empty
       entries
   in
-  let offered name = Tool_name_set.mem name offered_names in
-  (* Name and the ordinal of its most recent call. A list because the largest
-     carried set measured over three days was 41 tools. *)
-  let observe (carried, ever_set, ever_rev, ordinal) name =
-    let ordinal = ordinal + 1 in
-    if not (offered name)
-    then carried, ever_set, ever_rev, ordinal
-    else (
-      let ever_set, ever_rev =
-        if Tool_name_set.mem name ever_set
-        then ever_set, ever_rev
-        else Tool_name_set.add name ever_set, name :: ever_rev
-      in
-      let others =
-        List.filter (fun (carried_name, _) -> not (String.equal carried_name name)) carried
-      in
-      (* [others] is [carried] without [name], so it is shorter exactly when
-         the carry already held it. That is the test for whether this call
-         grows the array, and it is true again for a name the window dropped
-         earlier -- which is what keeps a re-used name from re-entering the
-         carry without the rest of it being measured. *)
-      let grown = (name, ordinal) :: others in
-      (* Append-only within a compaction epoch: never evict previously loaded
-         tools mid-epoch. Evicting tools from the position-0 [tools] array
-         invalidated the entire prompt cache (system prompt + full conversation
-         history) on every LRU boundary. Tool sets reset cleanly when
-         [live_tail_after_compaction_anchor] (or a persisted compaction anchor
-         cut in [Keeper_tools_agent_core_bundle]) advances past a compaction
-         boundary. *)
-      let _ = carry_window in
-      grown, ever_set, ever_rev, ordinal)
-  in
-  let carried, _ever_set, ever_rev, _ordinal =
-    List.fold_left
-      (fun acc (message : Agent_core.Types.message) ->
-         List.fold_left
-           (fun acc (block : Agent_core.Types.content_block) ->
-              match block with
-              | Agent_core.Types.ToolUse { name; _ } -> observe acc name
-              | Agent_core.Types.Text _
-              | Agent_core.Types.Thinking _
-              | Agent_core.Types.RedactedThinking _
-              | Agent_core.Types.ToolResult _
-              | Agent_core.Types.ToolReference _
-              | Agent_core.Types.Image _
-              | Agent_core.Types.Document _
-              | Agent_core.Types.ReasoningDetails _
-              | Agent_core.Types.Audio _ -> acc)
-           acc
-           message.Agent_core.Types.content)
-      ([], Tool_name_set.empty, [], 0)
-      live_history
-  in
-  let carried_names = List.map (fun (carried_name, _) -> carried_name) carried in
-  let held_set = Tool_name_set.of_list carried_names in
-  (* Ran at some point in this conversation and not carried now. The only
-     input an operator has for deciding whether the window is too tight. *)
-  let dropped =
-    List.filter (fun name -> not (Tool_name_set.mem name held_set)) (List.rev ever_rev)
-  in
-  carried_names, dropped
+  List.fold_left
+    (fun acc (message : Agent_core.Types.message) ->
+       List.fold_left
+         (fun acc (block : Agent_core.Types.content_block) ->
+            match block with
+            | Agent_core.Types.ToolUse { name; _ } when Tool_name_set.mem name offered_names ->
+              Tool_name_set.add name acc
+            | Agent_core.Types.ToolUse _
+            | Agent_core.Types.Text _
+            | Agent_core.Types.Thinking _
+            | Agent_core.Types.RedactedThinking _
+            | Agent_core.Types.ToolResult _
+            | Agent_core.Types.ToolReference _
+            | Agent_core.Types.Image _
+            | Agent_core.Types.Document _
+            | Agent_core.Types.ReasoningDetails _
+            | Agent_core.Types.Audio _ -> acc)
+         acc
+         message.Agent_core.Types.content)
+    Tool_name_set.empty
+    live_history
 ;;
 
-(* [entries] order, not carry order: the tool array is a cache prefix keyed by
-   the exact bytes in the exact order sent, so a tool that leaves the window
-   and comes back must come back in the slot it left. *)
 let referenced_names history =
   let rec collect_block names = function
     | Agent_core.Types.ToolReference { tool_name } -> Tool_name_set.add tool_name names
@@ -526,38 +457,36 @@ let referenced_names history =
     history
 ;;
 
-let already_used_from_history ~placement_policy ~carry_window ~entries ~receipts history =
+(* Placed tools follow [entries] order, not call order: the tool array is a
+   cache prefix keyed by the exact bytes in the exact order sent. *)
+let already_used_from_history ~placement_policy ~entries ~receipts history =
   match placement_policy with
   | Tool_references ->
     let references = referenced_names history in
-    let placed =
-      List.filter_map
-        (fun entry ->
-           if Tool_name_set.mem entry.name references then Some entry.callable else None)
-        entries
-    in
-    placed, [], []
+    List.filter_map
+      (fun entry ->
+         if Tool_name_set.mem entry.name references then Some entry.callable else None)
+      entries
   | History_carry ->
-    let carried_names, dropped = carry_from_history ~carry_window ~entries history in
+    let called = carry_from_history ~entries history in
     (* Successful loads stay callable until their own dispatch, a changed
        work/surface scope, or the end of the turn after the one that made them
        ([Keeper_tool_load_receipts.create]). Sibling calls say nothing about
-       whether a loaded tool is still needed. Carry diagnostics describe actual
-       use separately. *)
+       whether a loaded tool is still needed. Actual use is reported separately
+       by [observe_turn]. *)
     let pending = Keeper_tool_load_receipts.pending_names receipts in
     let placed_name name =
-      List.exists (String.equal name) carried_names
-      || List.exists (String.equal name) pending
+      Tool_name_set.mem name called || List.exists (String.equal name) pending
     in
     let placed =
       List.filter_map
         (fun entry -> if placed_name entry.name then Some entry.callable else None)
         entries
     in
-    placed, carried_names, dropped
+    placed
 ;;
 
-let make ?(placement_policy = History_carry) ?(carried=[]) ?held_schemas ~keeper_name { deferred; agent_cell; history; carry_window; receipts } =
+let make ?(placement_policy = History_carry) ?(carried=[]) ?held_schemas ~keeper_name { deferred; agent_cell; history; receipts } =
   match deferred with
   | [] -> None
   | _ :: _ ->
@@ -571,8 +500,8 @@ let make ?(placement_policy = History_carry) ?(carried=[]) ?held_schemas ~keeper
            })
         deferred
     in
-    let already_used, carried_names, dropped =
-      already_used_from_history ~placement_policy ~carry_window ~entries ~receipts history
+    let already_used =
+      already_used_from_history ~placement_policy ~entries ~receipts history
     in
     (* Resolve prior loaded names only inside this view. Never transplant a
        previous attempt's callable or its broader listing into the new one. *)
@@ -584,37 +513,6 @@ let make ?(placement_policy = History_carry) ?(carried=[]) ?held_schemas ~keeper
            if holds already_used || holds carried then Some entry.callable else None)
         entries
     in
-    (match dropped with
-     | [] -> ()
-     | _ :: _ ->
-       (* State, not an event, and named as one. [dropped] is recomputed by
-          replaying the whole history every turn, so once a tool is outside
-          the window every later turn recomputes the same answer: this line
-          says what the carry holds now, and it says it on every turn of the
-          rest of the conversation. It cannot say "a cut happened this turn",
-          because the turn boundary is not recoverable from a flat message
-          list -- the same reason the window is counted in tool calls.
-
-          [Debug] for that reason rather than [Info]: a per-turn line for the
-          life of a conversation is not an event an operator should be shown
-          by default, and a tool ageing out of the window is what the window
-          is for. The names rather than a count -- a count cannot say whether
-          the window is too tight for this Keeper, which is the only question
-          an operator tuning it has.
-
-          [error_kind] is the key every other emit in this directory uses. *)
-       Log.Keeper.emit
-         Log.Debug
-         ~keeper_name
-         ~category:Log.Tool
-         ~details:
-           (`Assoc
-               [ "error_kind", `String "keeper_attached_tool_carry_state"
-               ; "carry_window", `Int carry_window
-               ; "carried", `Int (List.length carried_names)
-               ; "dropped", Json_util.json_string_list dropped
-               ])
-         "Tools this conversation ran are outside the carry window");
     let schema =
       match
         Agent_core.Types.tool_schema_of_input_schema

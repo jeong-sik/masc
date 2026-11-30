@@ -194,7 +194,7 @@ let test_live_owner_child_and_registered_lane_are_refused () =
     let release, finish = Eio.Promise.create () in
     let ended = Eio.Stream.create 1 in
     Eio.Fiber.fork ~sw (fun () ->
-      let result = Keeper_owner.run_autonomous_turn ~input:(fun () -> Keeper_owner.No_autonomous_input) owner (fun () ->
+      let result = Keeper_owner.run_autonomous_turn owner (fun () ->
         Eio.Promise.resolve start (); Eio.Promise.await release) in
       Eio.Stream.add ended result);
     Eio.Promise.await started;

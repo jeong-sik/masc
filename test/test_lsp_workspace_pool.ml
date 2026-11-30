@@ -217,6 +217,10 @@ references = []
 hold_references = False
 held_references = []
 reference_checks = []
+# Answers the client sent to this server's own requests, keyed by the
+# serialized id so 7 and "7" stay apart.
+replies = {}
+awaiting_replies = None
 def send(value):
     body = json.dumps(dict(jsonrpc='2.0', **value)).encode()
     sys.stdout.buffer.write(('Content-Length: %d\r\n\r\n' % len(body)).encode() + body)
@@ -238,6 +242,14 @@ while True:
         key, value = line.decode().split(':', 1)
         headers[key.lower()] = value.strip()
     msg = json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
+    if 'method' not in msg:
+        replies[json.dumps(msg.get('id'))] = msg
+        if awaiting_replies is not None:
+            original, asked = awaiting_replies
+            if all(json.dumps(ident) in replies for ident in asked):
+                awaiting_replies = None
+                send(dict(id=original, result=[replies[json.dumps(ident)] for ident in asked]))
+        continue
     method = msg.get('method')
     params = msg.get('params') or {}
     if method == 'initialize':
@@ -293,6 +305,34 @@ while True:
     elif method == 'textDocument/didClose':
         closes.append(active['version'])
         active = None
+    elif method == 'proof/collide':
+        # The server's own request reuses the id of the client request it
+        # answers right after.
+        send(dict(id=msg['id'], method='workspace/configuration',
+                  params=dict(items=[dict(section='python')])))
+        send(dict(id=msg['id'], result='collide-answer'))
+    elif method == 'proof/serverRequests':
+        # Like a server that reads its settings before it answers: the client
+        # request waits until every request below has its own answer.
+        asked = [
+            ('configuration', 'workspace/configuration',
+             dict(items=[dict(section='python'), dict(scopeUri='file:///w', section='python.analysis')])),
+            ('register', 'client/registerCapability',
+             dict(registrations=[dict(id='watch', method='workspace/didChangeWatchedFiles',
+                                      registerOptions=dict(watchers=[]))])),
+            ('unregister', 'client/unregisterCapability',
+             dict(unregisterations=[dict(id='watch', method='workspace/didChangeWatchedFiles')])),
+            ('progress', 'window/workDoneProgress/create', dict(token='indexing')),
+            ('choice', 'window/showMessageRequest',
+             dict(type=3, message='Reload?', actions=[dict(title='Reload')])),
+            (1000000 + msg['id'], 'proof/unknownServerRequest', None),
+            ('bad-configuration', 'workspace/configuration', dict()),
+        ]
+        awaiting_replies = (msg['id'], [ident for ident, _, _ in asked])
+        for ident, name, request_params in asked:
+            request = dict(id=ident, method=name)
+            if request_params is not None: request['params'] = request_params
+            send(request)
     elif method == 'shutdown': send(dict(id=msg['id'], result=None))
     elif method == 'exit': sys.exit(0)
 |py}
@@ -496,6 +536,55 @@ let test_cancel_queued_writer_preserves_active_frame () = with_analysis_server (
     (match Eio.Promise.await active with Ok (Ok _) -> true | Ok (Error _) | Error _ -> false))
 ;;
 
+(* A language server sends the client requests of its own, and their ids come
+   from the server's counter, not the client's. A request carries [method] and
+   an answer never does (JSON-RPC 2.0 §4, §5), so a server request that reuses
+   a waiting client request's id is not that request's answer. *)
+let test_a_server_request_is_not_an_answer () = with_analysis_server (fun _sw pool root _path ->
+  match
+    Lsp_workspace_pool.ask pool ~language:Lsp_process_manager.Python ~workspace_root:root
+      ~method_:"proof/collide" ~params:(`Assoc [])
+  with
+  | Ok answer ->
+    check string "the client request gets the answer the server sent for it"
+      {|"collide-answer"|} (Yojson.Safe.to_string answer)
+  | Error error -> failf "the server's own request ended the client request: %a"
+                     Lsp_workspace_pool.pp_error error)
+;;
+
+(* Every request gets a response (LSP 3.17 Request Message), so a server that
+   waits for its settings before answering is not left waiting. Each line is
+   [jsonrpc result] or [jsonrpc error <code>], in the order the server asked. *)
+let test_server_requests_are_answered () = with_analysis_server (fun _sw pool root _path ->
+  let replies =
+    Lsp_workspace_pool.ask pool ~language:Lsp_process_manager.Python ~workspace_root:root
+      ~method_:"proof/serverRequests" ~params:(`Assoc []) |> pool_result
+  in
+  let summary reply =
+    let fields = Yojson.Safe.Util.to_assoc reply in
+    let jsonrpc = match List.assoc_opt "jsonrpc" fields with
+      | Some value -> Yojson.Safe.to_string value
+      | None -> "no-jsonrpc" in
+    match List.assoc_opt "result" fields, List.assoc_opt "error" fields with
+    | Some result, None -> Printf.sprintf "%s result %s" jsonrpc (Yojson.Safe.to_string result)
+    | None, Some error ->
+      Printf.sprintf "%s error %s" jsonrpc
+        (Yojson.Safe.to_string (Yojson.Safe.Util.member "code" error))
+    | Some _, Some _ -> jsonrpc ^ " both result and error"
+    | None, None -> jsonrpc ^ " neither result nor error"
+  in
+  check (list string) "one spec answer per server request"
+    [ {|"2.0" result [null,null]|} (* workspace/configuration: null per item it cannot provide *)
+    ; {|"2.0" result null|} (* client/registerCapability *)
+    ; {|"2.0" result null|} (* client/unregisterCapability *)
+    ; {|"2.0" result null|} (* window/workDoneProgress/create *)
+    ; {|"2.0" result null|} (* window/showMessageRequest: no action chosen *)
+    ; {|"2.0" error -32601|} (* MethodNotFound *)
+    ; {|"2.0" error -32602|} (* InvalidParams: configuration without items *)
+    ]
+    (List.map summary (Yojson.Safe.Util.to_list replies)))
+;;
+
 (* #36431: an answer whose last byte and the deadline land in the same
    scheduler pass. The mock clock queues the watcher's wake ahead of the
    work's on purpose -- set_time past the deadline, then resolve -- so an
@@ -585,6 +674,10 @@ let () =
         ; test_case "peer EOF preserves another process request" `Quick test_other_process_exit_preserves_request
         ; test_case "a blocked writer does not hold another process" `Quick test_blocked_writer_does_not_hold_other_process
         ; test_case "queued cancellation preserves the active frame" `Quick test_cancel_queued_writer_preserves_active_frame
+        ] )
+    ; ( "server requests"
+      , [ test_case "a server request is not an answer" `Quick test_a_server_request_is_not_an_answer
+        ; test_case "every server request is answered" `Quick test_server_requests_are_answered
         ] )
     ; ( "initialize deadline"
       , [ test_case

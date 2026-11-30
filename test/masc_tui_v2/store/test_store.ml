@@ -17352,7 +17352,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   in
   let custom m name value =
     apply_json m
-      (Printf.sprintf {|{"type":"CUSTOM","name":"%s","value":%s}|} name value)
+      (Printf.sprintf {|{"type":"CUSTOM","name":"%s","value":%s,"metadata":{"masc":{}}}|} name value)
   in
   let content m ~scope ~block channel state =
     custom m "KEEPER_MODEL_CONTENT_ACTIVITY"
@@ -17372,7 +17372,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   in
   let m =
     apply_json model
-      {|{"type":"TEXT_MESSAGE_CONTENT","delta":"Earlier reply text","textResponse":{"content_generation":3,"stream_scope":1}}|}
+      {|{"type":"TEXT_MESSAGE_CONTENT","delta":"Earlier reply text","metadata":{"masc":{"textResponse":{"content_generation":3,"stream_scope":1}}}}|}
   in
   let m = content m ~scope:1 ~block:0 "text" "observed" in
   let thinking = content m ~scope:1 ~block:1 "thinking" "observed" in
@@ -17393,11 +17393,11 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   check_phase "a different request cannot stop this response" Phase_thinking other_request;
   let start_tool m =
     apply_json m
-      {|{"type":"TOOL_CALL_START","toolStreamScope":2,"toolCallBlockIndex":2,"toolCallId":"provider-id","toolCallName":"Read"}|}
+      {|{"type":"TOOL_CALL_START","toolCallId":"provider-id","toolCallName":"Read","metadata":{"masc":{"toolStreamScope":2,"toolCallBlockIndex":2}}}|}
   in
   let close_tool_block m =
     apply_json m
-      {|{"type":"TOOL_CALL_END","toolStreamScope":2,"toolCallBlockIndex":2,"toolCallId":"provider-id"}|}
+      {|{"type":"TOOL_CALL_END","toolCallId":"provider-id","metadata":{"masc":{"toolStreamScope":2,"toolCallBlockIndex":2}}}|}
   in
   let tool = start_tool (stop next 2) in
   let args_ended = close_tool_block tool in
@@ -17454,7 +17454,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
     Phase_streaming (content legacy_next ~scope:3 ~block:0 "text" "observed");
   let delta m scope text =
     apply_json m (Printf.sprintf
-      {|{"type":"TEXT_MESSAGE_CONTENT","delta":"%s","textResponse":{"content_generation":3,"stream_scope":%d}}|}
+      {|{"type":"TEXT_MESSAGE_CONTENT","delta":"%s","metadata":{"masc":{"textResponse":{"content_generation":3,"stream_scope":%d}}}}|}
       text scope)
   in
   let thoughts m name key scope value =
@@ -17465,7 +17465,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   Alcotest.(check string) "a prelude excludes stale bytes before its first content"
     "Earlier reply text" (buffer (delta next_response 2 " late")).text;
   let old_run = apply_json next_response
-      {|{"type":"TEXT_MESSAGE_CONTENT","runId":"keeper-operation-run-other","delta":"late","textResponse":{"content_generation":3,"stream_scope":2}}|} in
+      {|{"type":"TEXT_MESSAGE_CONTENT","delta":"late","metadata":{"masc":{"runId":"keeper-operation-run-other","textResponse":{"content_generation":3,"stream_scope":2}}}}|} in
   Alcotest.(check (option string)) "a rejected delta cannot bind its operation to the live request"
     (buffer next_response).operation_id (buffer old_run).operation_id;
   let owned_activity = content fresh_run ~scope:3 ~block:0 "thinking" "observed" in
@@ -17510,7 +17510,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   Alcotest.(check bool) "an invalid generation cannot become a scope-only prelude" true
     (Result.is_error (Wire_fleet.decode_chat_stream_chunk
       (Yojson.Safe.from_string
-         {|{"type":"CUSTOM","name":"KEEPER_STREAM_MESSAGE_START","value":{"content_generation":-1,"stream_scope":9}}|})));
+         {|{"type":"CUSTOM","name":"KEEPER_STREAM_MESSAGE_START","value":{"content_generation":-1,"stream_scope":9},"metadata":{"masc":{}}}|})));
   check_phase "a newer response prelude retires the earlier tool before any content"
     Phase_awaiting_turn next_response;
   check_phase "the first content sets activity after the new response prelude"
@@ -17518,7 +17518,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   check_phase "fresh content can follow an unadmitted tool in the next response"
     Phase_thinking (content args_ended ~scope:3 ~block:1 "thinking" "observed");
   let next_tool = apply_json args_ended
-      {|{"type":"TOOL_CALL_START","toolStreamScope":3,"toolCallBlockIndex":1,"toolCallName":"Write"}|} in
+      {|{"type":"TOOL_CALL_START","toolCallName":"Write","metadata":{"masc":{"toolStreamScope":3,"toolCallBlockIndex":1}}}|} in
   check_phase "a tool-only response also retires the earlier unadmitted tool"
     Phase_awaiting_turn
     (custom next_tool "KEEPER_TOOL_RESULT_READY"

@@ -301,7 +301,7 @@ let test_wire_fleet_bidirectional_media () =
   let custom_att_sse =
     Yojson.Safe.from_string
       (Printf.sprintf
-         {|{"type":"CUSTOM","name":"KEEPER_ATTACHMENT","value":{"attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/png","kind":"image","bytes":1024}}|}
+         {|{"type":"CUSTOM","name":"KEEPER_ATTACHMENT","value":{"attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/png","kind":"image","bytes":1024},"metadata":{"masc":{}}}|}
          sample_att_id sample_att_id)
   in
   (match Wire_fleet.decode_chat_stream_chunk custom_att_sse with

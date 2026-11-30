@@ -48,6 +48,15 @@ describe('isAbortError', () => {
   it('returns false for regular Error', () => { expect(isAbortError(new Error('x'))).toBe(false) })
   it('returns false for non-Error', () => { expect(isAbortError('str')).toBe(false) })
   it('returns false for null', () => { expect(isAbortError(null)).toBe(false) })
+  it('detects AbortError on non-Error throwables (browser DOMException shape)', () => {
+    // fetch/AbortController aborts arrive as non-Error throwables on some
+    // runtimes, whose only reliable marker is the name.
+    const browserAbort = Object.create(null) as { name: string }
+    browserAbort.name = 'AbortError'
+    expect(isAbortError(browserAbort)).toBe(true)
+    const plain = { name: 'other', message: 'nope' }
+    expect(isAbortError(plain)).toBe(false)
+  })
 })
 
 describe('managed read failure', () => {

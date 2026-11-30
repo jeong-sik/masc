@@ -139,7 +139,15 @@ function toErrorMessage(error: unknown): string {
 }
 
 export function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError'
+  // Fetch/AbortController abort errors surface with the name AbortError.
+  // Detect by name so aborts are never misreported as real failures
+  // regardless of the thrown value's hierarchy.
+  return (
+    typeof error === 'object'
+    && error !== null
+    && 'name' in error
+    && (error as { name: unknown }).name === 'AbortError'
+  )
 }
 
 export function createManagedAsyncResource<T>(initialData: T | null = null): ManagedAsyncResource<T> {

@@ -31,17 +31,6 @@ export function decodeKeeperApprovalQueueState(
   return null
 }
 
-export function approvalQueueProblem(
-  state: KeeperApprovalQueueState | null | undefined,
-): Exclude<KeeperApprovalQueueState, { state: 'ready' }> | null {
-  if (!state) return null
-  switch (state.state) {
-    case 'ready': return null
-    case 'unavailable':
-    case 'observation_error': return state
-  }
-}
-
 type GateObservationErrorState = Extract<
   KeeperApprovalQueueState,
   { state: 'observation_error' }

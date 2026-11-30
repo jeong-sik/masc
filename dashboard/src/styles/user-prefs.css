@@ -6,6 +6,8 @@
   --chat-font-size: 14px;
   --code-font-size: 12px;
   --chat-measure: 78ch;
+  --ui-font-family: var(--font-sans);
+  --code-font-family: var(--font-mono);
 }
 
 /* ── Concrete OKLCH Theme Presets ────────────────────────────────────── */
@@ -479,7 +481,7 @@
   border: 1px solid var(--line-1);
   background: var(--bg-1);
   color: var(--fg-1);
-  font-family: var(--font-mono);
+  font-family: var(--code-font-family, var(--font-mono));
   font-size: var(--code-font-size, 12px);
   overflow-x: auto;
 }

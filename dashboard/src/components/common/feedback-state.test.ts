@@ -276,4 +276,22 @@ describe('EmptyState DOM', () => {
     render(h(EmptyState, { action: h('button', null, 'Retry') }), container)
     expect(container.textContent).toContain('Retry')
   })
+
+  it('renders fallback text when neither message nor children are given', () => {
+    const container = document.createElement('div')
+    render(h(EmptyState, {}), container)
+    expect(container.textContent).toContain('표시할 내용이 없습니다.')
+  })
+
+  it('renders fallback text when children is an empty string', () => {
+    const container = document.createElement('div')
+    render(h(LoadingState, {}, ''), container)
+    expect(container.textContent).toContain('불러오는 중...')
+  })
+
+  it('renders fallback text when the error message is empty', () => {
+    const container = document.createElement('div')
+    render(h(ErrorState, { message: '' }), container)
+    expect(container.textContent).toContain('오류가 발생했습니다.')
+  })
 })

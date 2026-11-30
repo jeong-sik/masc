@@ -218,3 +218,23 @@ describe('pauseToastTimer / resumeToastTimer', () => {
     expect(() => pauseToastTimer(999_999)).not.toThrow()
   })
 })
+
+describe('cap eviction timer cleanup', () => {
+  beforeEach(() => { _testResetToasts(); vi.useFakeTimers() })
+  afterEach(() => { _testResetToasts(); vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('cancels the evicted toast dismiss timer when the cap pushes one out', () => {
+    const clearSpy = vi.spyOn(window, 'clearTimeout')
+    for (let i = 0; i < 5; i++) showToast(`t${i}`, 'success', 60_000)
+    clearSpy.mockClear()
+
+    showToast('t5', 'success', 60_000) // 6th toast evicts t0
+
+    expect(_testGetToasts().map(t => t.message)).toEqual(['t1', 't2', 't3', 't4', 't5'])
+    expect(clearSpy).toHaveBeenCalled()
+
+    // Advancing past t0's old deadline must not dismiss the retained toasts.
+    vi.advanceTimersByTime(60_000)
+    expect(_testGetToasts().length).toBe(0)
+  })
+})

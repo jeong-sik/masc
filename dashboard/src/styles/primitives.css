@@ -18,7 +18,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-0) var(--sp-2) var(--sp-0) var(--sp-1);
+  padding: var(--sp-0) var(--sp-2) var(--sp-0) var(--sp-2);
   border-radius: var(--radius-pill);
   background: var(--kb-bg);
   border: 1px solid var(--kb-bd);
@@ -31,8 +31,8 @@
   min-width: 0;
 }
 
-.kb-chip--sm { font-size: var(--fs-11); padding: var(--sp-0) var(--sp-2) var(--sp-0) var(--sp-0); gap: var(--sp-1); }
-.kb-chip--lg { font-size: var(--fs-13); padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-1); gap: var(--sp-2); }
+.kb-chip--sm { font-size: var(--fs-11); padding: var(--sp-0) var(--sp-2) var(--sp-0) var(--sp-2); gap: var(--sp-1); }
+.kb-chip--lg { font-size: var(--fs-13); padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-3); gap: var(--sp-2); }
 
 .kb-label {
   overflow: hidden;

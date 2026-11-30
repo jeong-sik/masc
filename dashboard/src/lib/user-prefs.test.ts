@@ -32,6 +32,8 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     document.documentElement.removeAttribute('data-chat-layout')
     document.documentElement.removeAttribute('data-chat-measure')
     document.documentElement.removeAttribute('data-reduce-motion')
+    document.documentElement.removeAttribute('data-ui-font')
+    document.documentElement.removeAttribute('data-code-font')
     resetUserPrefs()
   })
 
@@ -55,6 +57,8 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
       chatLayout: 'wide',
       chatMeasure: 'narrow',
       reduceMotion: 'maybe',
+      uiFont: 'comic-sans',
+      codeFont: 'typewriter',
       inputDeviceId: 12345,
       echoCancellation: false,
       noiseSuppression: 'yes',
@@ -70,6 +74,8 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     expect(sanitized.chatLayout).toBe('cozy')
     expect(sanitized.chatMeasure).toBe('standard')
     expect(sanitized.reduceMotion).toBe('system')
+    expect(sanitized.uiFont).toBe('system')
+    expect(sanitized.codeFont).toBe('mono')
     expect(sanitized.inputDeviceId).toBe('')
     expect(sanitized.echoCancellation).toBe(false)
     expect(sanitized.noiseSuppression).toBe(true)
@@ -87,6 +93,8 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
       chatLayout: 'compact',
       chatMeasure: 'wide',
       reduceMotion: 'on',
+      uiFont: 'mono',
+      codeFont: 'sans',
     })
 
     const root = document.documentElement
@@ -98,12 +106,16 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     expect(root.dataset.chatLayout).toBe('compact')
     expect(root.dataset.chatMeasure).toBe('wide')
     expect(root.dataset.reduceMotion).toBe('on')
+    expect(root.dataset.uiFont).toBe('mono')
+    expect(root.dataset.codeFont).toBe('sans')
 
     expect(root.style.getPropertyValue('--ui-scale')).toBe('1.15')
     expect(root.style.getPropertyValue('--chat-font-size')).toBe('16px')
     expect(root.style.getPropertyValue('--code-font-size')).toBe('14px')
     expect(root.style.getPropertyValue('--density-scale')).toBe('0.82')
     expect(root.style.getPropertyValue('--chat-measure')).toBe('110ch')
+    expect(root.style.getPropertyValue('--ui-font-family')).toBe('var(--font-mono)')
+    expect(root.style.getPropertyValue('--code-font-family')).toBe('var(--font-sans)')
   })
 
   it('reacts to OS prefers-color-scheme changes when theme is system and syncs theme.ts', () => {

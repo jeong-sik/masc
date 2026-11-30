@@ -207,7 +207,7 @@ export function keeperActivityDisplay(
 
   return {
     source: 'none',
-    label: '최근 활동',
+    label: '활동 기록 없음',
     detail: null,
     timestamp: null,
     ageSeconds: null,

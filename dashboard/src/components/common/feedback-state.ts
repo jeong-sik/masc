@@ -69,6 +69,7 @@ export function EmptyState({
   children,
 }: EmptyStateProps) {
   const content = children ?? message
+  const fallback = content ? content : '표시할 내용이 없습니다.'
   const summary = summarizeFeedbackState('empty', { compact, icon, action })
 
   return html`
@@ -88,7 +89,7 @@ export function EmptyState({
             </span>
           `
         : null}
-      ${content ? html`<span class="leading-relaxed">${content}</span>` : null}
+      <span class="leading-relaxed">${fallback}</span>
       ${action ?? null}
     </div>
   `
@@ -116,7 +117,7 @@ export function LoadingState({ class: cx, children }: LoadingStateProps) {
       >
         LD
       </span>
-      <span>${children ?? '불러오는 중...'}</span>
+      <span>${children ? children : '불러오는 중...'}</span>
     </div>
   `
 }
@@ -137,7 +138,7 @@ export function ErrorState({ message, class: cx }: ErrorStateProps) {
       <span class="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--bad-30)] px-1 font-mono text-[10px]" aria-hidden="true" data-feedback-icon>
         ER
       </span>
-      <span>${message}</span>
+      <span>${message || '오류가 발생했습니다.'}</span>
     </div>
   `
 }

@@ -1539,11 +1539,7 @@ let chat_queue_for ~keeper t =
 let set_chat_queue ~keeper queue t =
   { t with chat_queues = String_map.add keeper queue t.chat_queues }
 
-let queue_read_slot (queue : chat_queue) =
-  match queue.read with
-  | Observed.Value _ -> Observed.unreported
-  | (Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) as held ->
-      held
+let queue_read_slot (queue : chat_queue) = Observed.without_value queue.read
 
 let note_model_content current (event : Wire_fleet.model_content_activity) =
   let compare = Wire_chat_journal.compare_response_owner in

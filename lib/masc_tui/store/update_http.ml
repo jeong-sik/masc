@@ -1038,14 +1038,21 @@ let invalidate_reread_work_slot (work : Work_store.t) (cmd : Cmd.t) =
   [@warning "-4"]
 
 let apply_http_reply ~now (m : Model.t) reply =
-  let settle_failed ~reason ~retryable slot =
-    Observed.settle (Observed.answer_failed { reason; retryable; at = now }) slot
-  in
   let failed_slot err slot =
     let reason =
       Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
     in
-    settle_failed ~reason ~retryable:(Msg.http_error_retryable err) slot
+    Observed.settle
+      (Observed.answer_failed
+         { reason; retryable = Msg.http_error_retryable err; at = now })
+      slot
+  in
+  (* The branches that wrote their failure straight into the slot. The
+     failure still replaces a value (see [Observed.without_value]). *)
+  let settle_failed ~reason ~retryable slot =
+    Observed.settle
+      (Observed.answer_failed { reason; retryable; at = now })
+      (Observed.without_value slot)
   in
   (* Every read failure lands on the slot its panel renders, so a failed fetch
      shows "조회 실패: <reason>" instead of the "서버 미보고" placeholder.
@@ -6150,7 +6157,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               {
                 m.runtime with
                 tools_dashboard =
-                  Observed.invalidate m.runtime.tools_dashboard;
+                  Observed.settle Observed.answer_not_ready
+                    m.runtime.tools_dashboard;
               };
           }
         , [] )
@@ -8760,8 +8768,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Work_store.t) ->
                 {
                   x with
-                  tool_approval_modes =
-                    Observed.settle Observed.answer_absent x.tool_approval_modes;
+                  tool_approval_modes = Observed.absent;
                   tool_approval_modes_absent = true;
                 })
               m
@@ -8789,8 +8796,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Work_store.t) ->
                 {
                   x with
-                  late_approval_attempts =
-                    Observed.settle Observed.answer_absent x.late_approval_attempts;
+                  late_approval_attempts = Observed.absent;
                   late_approval_absent = true;
                 })
               m
@@ -8843,8 +8849,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  gate_tool_events =
-                    Observed.settle Observed.answer_absent x.gate_tool_events;
+                  gate_tool_events = Observed.absent;
                   gate_tool_events_absent = true;
                 })
               m
@@ -8872,8 +8877,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  tool_quality =
-                    Observed.settle Observed.answer_absent x.tool_quality;
+                  tool_quality = Observed.absent;
                   tool_quality_absent = true;
                 })
               m
@@ -8942,12 +8946,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   Runtime_store.mark_keeper_waiting_inventory_absent ~keeper x
                 in
                 if is_expected then
-                  {
-                    x with
-                    keeper_waiting_inventory =
-                      Observed.settle Observed.answer_absent
-                        x.keeper_waiting_inventory;
-                  }
+                  { x with keeper_waiting_inventory = Observed.absent }
                 else x)
               m
           , [] )
@@ -9104,8 +9103,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  skill_editor_sources =
-                    Observed.settle Observed.answer_absent x.skill_editor_sources;
+                  skill_editor_sources = Observed.absent;
                   skill_editor_sources_absent = true;
                 })
               m
@@ -9144,8 +9142,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  skill_editor_tools =
-                    Observed.settle Observed.answer_absent x.skill_editor_tools;
+                  skill_editor_tools = Observed.absent;
                   skill_editor_tools_absent = true;
                 })
               m
@@ -9578,8 +9575,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  async_requests =
-                    Observed.settle Observed.answer_absent x.async_requests;
+                  async_requests = Observed.absent;
                   async_requests_absent = true;
                 })
               m
@@ -9614,8 +9610,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  prompts_catalog =
-                    Observed.settle Observed.answer_absent x.prompts_catalog;
+                  prompts_catalog = Observed.absent;
                   prompts_absent = true;
                 })
               m
@@ -9844,8 +9839,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  presets_listing =
-                    Observed.settle Observed.answer_absent x.presets_listing;
+                  presets_listing = Observed.absent;
                   presets_absent = true;
                 })
               m
@@ -9855,8 +9849,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  presets_listing =
-                    Observed.settle Observed.answer_absent x.presets_listing;
+                  presets_listing = Observed.absent;
                   presets_auth_denied = true;
                 })
               m
@@ -10138,8 +10131,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  runtime_params =
-                    Observed.settle Observed.answer_absent x.runtime_params;
+                  runtime_params = Observed.absent;
                   runtime_params_absent = true;
                 })
               m
@@ -10338,8 +10330,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  lanes_inventory =
-                    Observed.settle Observed.answer_absent x.lanes_inventory;
+                  lanes_inventory = Observed.absent;
                   lanes_inventory_absent = true;
                 })
               m
@@ -10349,8 +10340,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  lanes_inventory =
-                    Observed.settle Observed.answer_absent x.lanes_inventory;
+                  lanes_inventory = Observed.absent;
                   lanes_inventory_auth_denied = true;
                 })
               m
@@ -10379,8 +10369,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  standalone_lanes =
-                    Observed.settle Observed.answer_absent x.standalone_lanes;
+                  standalone_lanes = Observed.absent;
                   standalone_lanes_absent = true;
                 })
               m
@@ -10390,8 +10379,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               (fun (x : Runtime_store.t) ->
                 {
                   x with
-                  standalone_lanes =
-                    Observed.settle Observed.answer_absent x.standalone_lanes;
+                  standalone_lanes = Observed.absent;
                   standalone_lanes_auth_denied = true;
                 })
               m

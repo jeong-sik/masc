@@ -265,10 +265,10 @@ let path_entries =
 
 let session_entries =
   [
-    entry ~default:"3600.0" "MASC_SESSION_MAX_AGE_SEC"
-      "Maximum session age before cleanup (seconds, 1 hour)";
-    entry ~default:"300.0" "MASC_SESSION_SSE_GRACE_PERIOD_SEC"
-      "Grace period after SSE disconnect before reaping transport session (seconds, 5 min)";
+    entry ~default:"21600.0" "MASC_SESSION_MAX_AGE_SEC"
+      "Maximum session age before cleanup (seconds, 6 hours)";
+    entry ~default:"3600.0" "MASC_SESSION_SSE_GRACE_PERIOD_SEC"
+      "Grace period after SSE disconnect before reaping transport session (seconds, 1 hour)";
   ]
 
 let shutdown_entries =

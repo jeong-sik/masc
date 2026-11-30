@@ -3,14 +3,20 @@ open Env_config_core
 (** {1 Session Configuration} *)
 
 module Session = struct
-  (** Maximum session age before cleanup (seconds) *)
+  (** Maximum session age before cleanup (seconds).
+
+      The transport cleanup reaps by last-activity grace (below), not by this
+      cap; kept as the documented upper bound for operator sessions. *)
   let max_age_seconds =
-    get_float ~default:3600.0 "MASC_SESSION_MAX_AGE_SEC"
+    get_float ~default:21600.0 "MASC_SESSION_MAX_AGE_SEC"
 
   (** Grace period after SSE disconnect before reaping transport session (seconds).
-      Prevents "Unknown Mcp-Session-Id" errors on brief SSE interruptions. *)
+      Prevents "Unknown Mcp-Session-Id" errors on brief SSE interruptions.
+      Agent runs routinely pause longer than 5 minutes (long tool calls, CI
+      waits, builds), which used to reap a live session in the middle of a
+      run and surface as "MCP HTTP session expired" on the next call. *)
   let sse_grace_period_seconds =
-    get_float ~default:300.0 "MASC_SESSION_SSE_GRACE_PERIOD_SEC"
+    get_float ~default:3600.0 "MASC_SESSION_SSE_GRACE_PERIOD_SEC"
 end
 
 (** {1 SSE Reconnect Guard} *)

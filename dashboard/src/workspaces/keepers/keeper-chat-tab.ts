@@ -1028,7 +1028,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             : appendStreamNotice(m.streamNotices, { kind: 'interrupt', text: interruptProblem }),
         }))
       },
-      onRunStarted: () => {
+      onTurnStarted: () => {
         markUserDelivered()
         updateAssistant((m) => ({ ...m, deliveryState: 'Pending_processing' }), 'Pending_processing')
       },
@@ -1464,6 +1464,17 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           toolCalls: snapshotTools ?? m.toolCalls?.map(settleOnError),
         }), 'Failed')
       },
+      onCancelled: () => {
+        // Cancelled while queued: no turn ran, so no tool is open. The row
+        // reads the same as a response that opened on a Cancelled operation.
+        markUserDelivered()
+        const cancelled = acceptedReplyState('Cancelled')
+        updateAssistant((m) => ({
+          ...m,
+          deliveryState: cancelled.delivery,
+          errorDetail: cancelled.detail ?? m.errorDetail,
+        }), cancelled.delivery)
+      },
       onFinished: () => {
         markUserDelivered()
         flushPendingDeltas()
@@ -1669,13 +1680,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         const agType = nonBlankStr(agUiEvent.type)
         const agCustomName = agType === 'CUSTOM' ? nonBlankStr(agUiEvent.name) : null
         const agCustomVal = agType === 'CUSTOM' && isRecordLike(agUiEvent.value) ? agUiEvent.value : null
-        const isLoneTerminalFinish =
-          agType === 'RUN_FINISHED'
-          || (agCustomName === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED'
-            && agCustomVal !== null
-            && (agCustomVal.state === 'Succeeded'
-              || agCustomVal.state === 'Failed'
-              || agCustomVal.state === 'Cancelled'))
+        // The observer never gets a response head (RUN_STARTED): a lone run
+        // end is how it learns that an operation it did not follow settled.
+        const isLoneTerminalFinish = agType === 'RUN_FINISHED'
 
         if (isLoneTerminalFinish) {
           const settledMarker: ObserverOperationStream = {
@@ -2200,6 +2207,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         onFinished: () => {
           if (!isStillActive()) return
           setBtw((cur) => ({ ...cur, status: cur.status === 'error' ? 'error' : 'done' }))
+        },
+        onCancelled: () => {
+          if (!isStillActive()) return
+          setBtw((cur) => ({ ...cur, status: 'error', error: acceptedReplyState('Cancelled').detail }))
         },
       },
     })

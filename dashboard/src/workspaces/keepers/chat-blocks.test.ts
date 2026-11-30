@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { runFinished, runStarted, turnStarted } from '../../test-support/keeper-run-frames'
 import { html } from 'htm/preact'
 import { render, fireEvent, waitFor, cleanup } from '@testing-library/preact'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
@@ -426,7 +427,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       { type: 'CUSTOM', name: 'masc.KEEPER_NATIVE_TOOL_PROGRESS', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search', progress: { kind: 'heartbeat_reported', elapsed_seconds: 5 } } },
       { type: 'CUSTOM', name: 'masc.KEEPER_NATIVE_TOOL_END', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search', completion: { kind: 'completion_reported', exit_code: 0 } } },
       { type: 'TEXT_MESSAGE_CONTENT', delta: 'Done.' },
-      { type: 'RUN_FINISHED' },
+      runFinished(),
     ]
     const sse = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')
     const mockFetch = vi.fn(async () => new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
@@ -477,7 +478,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       { type: 'CUSTOM', name: 'masc.KEEPER_NATIVE_TOOL_START', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search' } },
       { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', executionId: 'exec-err-1', isError: true } },
       { type: 'CUSTOM', name: 'masc.KEEPER_NATIVE_TOOL_END', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search', completion: { kind: 'completion_reported', exit_code: 0 } } },
-      { type: 'RUN_FINISHED' },
+      runFinished(),
     ]
     const sse = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')
     const mockFetch = vi.fn(async () => new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
@@ -569,7 +570,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
           { type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-live-1' } },
           { type: 'TEXT_MESSAGE_CONTENT', delta: 'All clean.' },
-          { type: 'RUN_FINISHED' },
+          runFinished(),
         ]
         const sse = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')
         return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
@@ -925,7 +926,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
             type: 'keeper_chat_operation_event',
             name: 'code-reviewer-sister',
             operation_id: 'op-tui-2',
-            ag_ui_event: { type: 'RUN_STARTED' },
+            ag_ui_event: runFinished(),
           },
         },
         'code-reviewer-sister',
@@ -934,7 +935,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       kind: 'chat_operation_event',
       operationId: 'op-tui-2',
       position: null,
-      agUiEvent: { type: 'RUN_STARTED' },
+      agUiEvent: runFinished(),
     })
 
     // Reject wrong keeper, missing operation_id, missing/invalid ag_ui_event, a
@@ -1005,7 +1006,8 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       operationId: 'op-shared-1',
       startEpoch: 1,
       callbacks: {
-        onRunStarted: () => seen.push('started'),
+        onAccepted: (info) => seen.push(`accepted:${info.operationId}:${info.state}:${info.queuedCount}`),
+        onTurnStarted: () => seen.push('started'),
         onThinkingDelta: (delta) => seen.push(`think:${delta}`),
         onToolStart: (name, id) => seen.push(`tool-start:${name}:${id ?? ''}`),
         onToolEnd: (id) => seen.push(`tool-end:${id ?? ''}`),
@@ -1014,7 +1016,9 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       },
     })
 
-    expect(dispatcher.dispatch({ type: 'RUN_STARTED' })).toEqual({ terminal: false })
+    expect(dispatcher.dispatch(runStarted({ operationId: 'op-shared-1', state: 'Queued', queuedCount: 1 })))
+      .toEqual({ terminal: false })
+    expect(dispatcher.dispatch(turnStarted())).toEqual({ terminal: false })
     expect(dispatcher.dispatch({
       type: 'REASONING_MESSAGE_CONTENT', messageId: 'keeper-reasoning-run-1-1-0-0', delta: 'plan',
       metadata: { masc: { reasoningResponse: { content_generation: 1, stream_scope: 0 }, thinkingBlockIndex: 0 } },
@@ -1028,12 +1032,37 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     expect(dispatcher.dispatch({ type: 'TOOL_CALL_END', toolCallId: 'keeper-tool-run-1-0-0-0', metadata: toolMetadata }))
       .toEqual({ terminal: false })
     expect(dispatcher.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'answer' })).toEqual({ terminal: false })
-    expect(dispatcher.dispatch({ type: 'RUN_FINISHED' })).toEqual({ terminal: true })
+    expect(dispatcher.dispatch(runFinished())).toEqual({ terminal: true })
     expect(dispatcher.isTerminal()).toBe(true)
     // Post-terminal frames must be ignored
     expect(dispatcher.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'late' })).toEqual({ terminal: true })
 
-    expect(seen).toEqual(['started', 'think:plan', 'tool-start:Read:tc-1', 'tool-end:tc-1', 'text:answer', 'finished'])
+    expect(seen).toEqual(['accepted:op-shared-1:Queued:1', 'started', 'think:plan', 'tool-start:Read:tc-1', 'tool-end:tc-1', 'text:answer', 'finished'])
+  })
+
+  it('ends a cancelled run as cancelled, a run with no acceptance as an error, and draws no turn end', () => {
+    const seen: string[] = []
+    const callbacks = {
+      onFinished: () => seen.push('finished'),
+      onCancelled: () => seen.push('cancelled'),
+      onError: (message: string) => seen.push(`error:${message}`),
+    }
+    const cancelled = createChatStreamFrameDispatcher({ operationId: 'op-c', startEpoch: 1, callbacks })
+    cancelled.dispatch(runStarted({ operationId: 'op-c', state: 'Queued', queuedCount: 1 }))
+    expect(cancelled.dispatch(runFinished('cancelled'))).toEqual({ terminal: true })
+    expect(seen).toEqual(['cancelled'])
+
+    seen.length = 0
+    const turnEnds = createChatStreamFrameDispatcher({ operationId: 'op-t', startEpoch: 1, callbacks })
+    const turnFailed = { ...turnStarted(), name: 'masc.KEEPER_TURN_FAILED', value: { message: 'The Keeper turn failed.', code: 'event_error' } }
+    expect(turnEnds.dispatch(turnFailed)).toEqual({ terminal: false })
+    expect(turnEnds.dispatch({ ...turnStarted(), name: 'masc.KEEPER_TURN_FINISHED' })).toEqual({ terminal: false })
+    expect(seen).toEqual([])
+
+    const headless = createChatStreamFrameDispatcher({ operationId: 'op-h', startEpoch: 1, callbacks })
+    const { metadata: _acceptance, ...prime } = runStarted({ operationId: 'op-h', state: 'Running', queuedCount: 0 })
+    expect(headless.dispatch(prime)).toEqual({ terminal: true })
+    expect(seen).toEqual(['error:RUN_STARTED without the acceptance'])
   })
 
   it('reads a tool occurrence from metadata.masc and not from the top of the frame', () => {

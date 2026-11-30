@@ -3441,6 +3441,9 @@ let assignment_state_to_string = function
   | Assignment_present runtime_id -> Printf.sprintf "assigned to %S" runtime_id
 ;;
 
+(* A text writer refused a file with a value left open, and changed nothing. *)
+let closed_edit result = Result.map_error Toml_line_editor.unclosed_value_message result
+
 (* The assignment writer edits the rows under a [\[runtime.assignments\]]
    header. A file that holds the rows in an inline table or in dotted keys
    has no such header, so a removal finds nothing to remove and returns the
@@ -3449,9 +3452,6 @@ let assignment_state_to_string = function
    rather than reported as "unchanged" while the keeper keeps its old route
    (#46981). A text that does not load at all is the commit's to refuse,
    with the loader's own message. *)
-(* A text writer refused a file with a value left open, and changed nothing. *)
-let closed_edit result = Result.map_error Toml_line_editor.unclosed_value_message result
-
 let assignment_edit_read_back ~path ~keeper_name ~requested text =
   match Runtime_toml.parse_string text with
   | Error (_ : Runtime_toml.parse_error list) -> Ok text

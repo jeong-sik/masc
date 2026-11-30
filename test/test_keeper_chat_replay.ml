@@ -131,6 +131,47 @@ let test_projection_state_before_the_cut_is_kept () =
     (live_frames () |> List.filter (fun (seq, _) -> seq > 4) |> List.map snd)
     full_fold
 
+(* A continuation turn whose [Run_started] missed the fail-open journal puts
+   its tool events after the previous turn closed. Those frames are dropped
+   (no open turn, no seq to name them), but the body, earlier turns and the
+   terminal frame of the same operation must still replay; the fold must
+   not take the whole replay with the one unprojectable event. *)
+let test_a_tool_event_with_no_open_turn_drops_only_its_frame () =
+  let orphan : E.keeper_chat_event list =
+    [ E.Run_started { run_id = "run-orphan"; thread_id = "keeper:orphan" }
+    ; E.Text_message_start { message_id = "msg-orphan"; role = E.Assistant }
+    ; E.Text_delta { text = "before"; response = Unobserved_scope None }
+    ; E.Text_message_end
+    ; E.Run_finished { run_id = "run-orphan" }
+    ; E.Tool_call_start
+        { occurrence = { stream_scope = 0; provider_message_id = None; block_index = 0 }
+        ; tool_call_id = Some "orphan-call"
+        ; tool_call_name = "Read"
+        }
+    ; E.Text_message_start { message_id = "msg-orphan-2"; role = E.Assistant }
+    ; E.Text_delta { text = "after"; response = Unobserved_scope None }
+    ; E.Text_message_end
+    ; E.Run_finished { run_id = "run-orphan" }
+    ]
+  in
+  let orphan_journaled : L.journaled_event list =
+    List.mapi
+      (fun seq event ->
+        { L.seq; ts = 1_762_300_000.0 +. (float_of_int seq *. 0.25); event })
+      orphan
+  in
+  let replayed =
+    Replay.replay ~redact_text:Fun.id ~since_seq:L.Whole_turn orphan_journaled
+  in
+  Alcotest.(check (list int))
+    "every projected seq except the unprojectable tool frame"
+    [ 0; 1; 2; 3; 4; 6; 7; 8; 9 ]
+    (seqs replayed);
+  Alcotest.(check bool)
+    "the terminal frame survived"
+    true
+    (List.exists (fun (seq, _) -> seq = 9) replayed)
+
 let body ?since_seq () =
   let base =
     {|"request_id":"req-replay-fixture","name":"luna","message":"hello"|}
@@ -681,6 +722,8 @@ let () =
             test_frame_id_is_the_journal_seq
         ; Alcotest.test_case "projection state before the cut is kept" `Quick
             test_projection_state_before_the_cut_is_kept
+        ; Alcotest.test_case "a tool event with no open turn drops only its frame" `Quick
+            test_a_tool_event_with_no_open_turn_drops_only_its_frame
         ] )
     ; ( "request"
       , [ Alcotest.test_case "parser reads since_seq" `Quick

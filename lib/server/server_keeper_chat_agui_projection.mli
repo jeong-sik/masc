@@ -21,9 +21,12 @@ val initial : t
     A turn opens at its [Run_started] and closes at [Run_finished] or
     [Event_error].
 
-    @raise Invalid_argument when a [Tool_call_*] event comes outside an open
-    turn: the stream bridge emits tool events only inside one, and a closed
-    turn's seq would name another call. *)
+    A [Tool_call_*] event outside an open turn projects to [None] and leaves
+    the state unchanged: the stream bridge emits tool events only inside a
+    turn, and a closed turn's seq would name another call. Dropping the one
+    frame keeps replay and the live adapter going; raising here would take
+    the whole replay with it when a continuation turn's [Run_started]
+    missed the journal. *)
 val project :
   ?base_path:string ->
   seq:int ->

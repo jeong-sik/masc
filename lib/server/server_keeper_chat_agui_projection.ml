@@ -25,13 +25,16 @@ let initial =
 (* Tool events come only from the stream bridge inside a turn, after the
    route or the autonomous stream published that turn's Run_started. With no
    open turn, as when a continuation turn's Run_started missed the journal,
-   the previous turn's seq would name another call, so the event is refused
-   (RFC-agui-1-0-conformance D2). *)
-let tool_call ~event state occurrence provider_tool_call_id : Ag_ui.tool_call =
+   the previous turn's seq would name another call, so the frame is dropped
+   (RFC-agui-1-0-conformance D2). Dropping keeps replay and the live
+   adapter going: a whole-replay failure here would take the body, earlier
+   turns and the terminal frame with it. *)
+let tool_call state occurrence provider_tool_call_id :
+    Ag_ui.tool_call option =
   match state.open_turn with
   | Some { turn_run_id; turn } ->
-    { run_id = turn_run_id; turn; occurrence; provider_tool_call_id }
-  | None -> invalid_arg (event ^ " came outside an open turn")
+    Some { run_id = turn_run_id; turn; occurrence; provider_tool_call_id }
+  | None -> None
 
 let json_opt key value =
   match value with
@@ -307,10 +310,13 @@ let project ?base_path ~seq ~timestamp ~redact_text state event =
       let value = native_tool_to_json ~completion tool in
       state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_native_tool_end value)
   | Tool_call_start { occurrence; tool_call_id; tool_call_name } ->
-      ( state
-      , Some
-          (Ag_ui.tool_call_start ~timestamp ~thread_id:state.thread_id ~tool_call_name
-             (tool_call ~event:"Tool_call_start" state occurrence tool_call_id)) )
+      (match tool_call state occurrence tool_call_id with
+       | None -> state, None
+       | Some tool_call ->
+         ( state
+         , Some
+             (Ag_ui.tool_call_start ~timestamp ~thread_id:state.thread_id ~tool_call_name
+                tool_call) ))
   | Tool_call_admitted { occurrence; tool_call_id; provider_tool_name; tool_call_name } ->
       state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_call_admitted
         (`Assoc ([ "toolStreamScope", `Int occurrence.stream_scope
@@ -320,22 +326,31 @@ let project ?base_path ~seq ~timestamp ~redact_text state event =
                  @ json_opt "providerMessageId" (Option.map (fun value -> `String value) occurrence.provider_message_id)
                  @ json_opt "toolCallId" (Option.map (fun value -> `String value) tool_call_id))))
   | Tool_call_args { occurrence; tool_call_id; delta } ->
-      ( state
-      , Some
-          (Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
-             (tool_call ~event:"Tool_call_args" state occurrence tool_call_id)
-             (Ag_ui.Arguments_delta delta)) )
+      (match tool_call state occurrence tool_call_id with
+       | None -> state, None
+       | Some tool_call ->
+         ( state
+         , Some
+             (Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
+                tool_call
+                (Ag_ui.Arguments_delta delta)) ))
   | Tool_call_args_snapshot { occurrence; tool_call_id; snapshot } ->
-      ( state
-      , Some
-          (Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
-             (tool_call ~event:"Tool_call_args_snapshot" state occurrence tool_call_id)
-             (Ag_ui.Arguments_snapshot snapshot)) )
+      (match tool_call state occurrence tool_call_id with
+       | None -> state, None
+       | Some tool_call ->
+         ( state
+         , Some
+             (Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
+                tool_call
+                (Ag_ui.Arguments_snapshot snapshot)) ))
   | Tool_call_end { occurrence; tool_call_id } ->
-      ( state
-      , Some
-          (Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id
-             (tool_call ~event:"Tool_call_end" state occurrence tool_call_id)) )
+      (match tool_call state occurrence tool_call_id with
+       | None -> state, None
+       | Some tool_call ->
+         ( state
+         , Some
+             (Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id
+                tool_call) ))
   | Tool_approval_requested { tool_call_id; approval_id; tool_call_name; args; question; because } ->
       ( state
       , Some

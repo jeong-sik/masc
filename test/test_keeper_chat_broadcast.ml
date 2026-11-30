@@ -148,21 +148,21 @@ let test_tool_call_id_names_the_turn () =
   Alcotest.(check string) "second turn" "keeper-tool-run-4-20-0-0"
     (tool_call_id_of (project ~seq:21 second tool_call_end))
 
-let refuses_tool_event state =
+let drops_tool_event state =
   match project ~seq:99 state tool_call_end with
-  | exception Invalid_argument _ -> ()
-  | _ -> Alcotest.fail "a tool event outside an open turn got an id"
+  | _, None -> ()
+  | _, Some _ -> Alcotest.fail "a tool event outside an open turn got a frame"
 
-let test_tool_event_outside_a_turn_is_refused () =
-  refuses_tool_event P.initial;
+let test_tool_event_outside_a_turn_gets_no_frame () =
+  drops_tool_event P.initial;
   (* A continuation turn whose Run_started missed the journal: replay meets
      its tool events after the previous turn closed. *)
   let started =
     fst (project ~seq:10 P.initial
            (E.Run_started { run_id = "run-5"; thread_id = "keeper-consumer:fixture-keeper" }))
   in
-  refuses_tool_event (fst (project ~seq:11 started (E.Run_finished { run_id = "run-5" })));
-  refuses_tool_event (fst (project ~seq:11 started (E.Event_error { message = "failed" })))
+  drops_tool_event (fst (project ~seq:11 started (E.Run_finished { run_id = "run-5" })));
+  drops_tool_event (fst (project ~seq:11 started (E.Event_error { message = "failed" })))
 
 let test_tool_result_ready_projection_has_exact_identity () =
   let state, _ =
@@ -287,8 +287,8 @@ let () =
             test_projection_preserves_stream_identity
         ; Alcotest.test_case "tool call id names the turn" `Quick
             test_tool_call_id_names_the_turn
-        ; Alcotest.test_case "tool event outside an open turn is refused" `Quick
-            test_tool_event_outside_a_turn_is_refused
+        ; Alcotest.test_case "tool event outside an open turn gets no frame" `Quick
+            test_tool_event_outside_a_turn_gets_no_frame
         ; Alcotest.test_case "projection covers thinking and tool args" `Quick
             test_projection_covers_thinking_and_tool_args
         ; Alcotest.test_case "protocol identity survives exact secret collisions" `Quick

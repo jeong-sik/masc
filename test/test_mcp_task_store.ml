@@ -315,6 +315,125 @@ let test_list_shows_only_the_callers_tasks () =
   check yojson "only mine" (`List [ S.to_task_json mine ])
     (member "tasks" (member "result" json))
 
+
+(* --- task-augmented tools/call -------------------------------------------- *)
+
+module R = Masc.Mcp_task_runner
+
+let request_name = function
+  | R.Not_requested -> "not_requested"
+  | R.Requested -> "requested"
+  | R.Invalid _ -> "invalid"
+
+let test_task_request_is_read_exactly () =
+  List.iter
+    (fun (label, params, expected) ->
+       check string_ label expected (request_name (R.task_request_of_params params)))
+    [ "no params", None, "not_requested"
+    ; "no task", Some (`Assoc [ "name", `String "masc_fusion" ]), "not_requested"
+    ; "task object", Some (`Assoc [ "task", `Assoc [ "ttl", `Int 60000 ] ]), "requested"
+    ; "empty task object", Some (`Assoc [ "task", `Assoc [] ]), "requested"
+    ; "task true", Some (`Assoc [ "task", `Bool true ]), "invalid"
+    ; "task null", Some (`Assoc [ "task", `Null ]), "invalid"
+    ; ( "task twice"
+      , Some (`Assoc [ "task", `Assoc []; "task", `Assoc [] ])
+      , "invalid" )
+    ]
+
+let status_name status =
+  match status with
+  | S.Completed _ | S.Failed _ | S.Cancelled | S.Working | S.Input_required ->
+    S.status_wire_name status
+
+let test_a_response_becomes_a_terminal_status () =
+  let ok = `Assoc [ "jsonrpc", `String "2.0"; "id", `Int 1; "result", `Assoc [ "isError", `Bool true ] ] in
+  (match R.status_of_response ok with
+   | S.Completed result ->
+     check yojson "tool-level error is still completed" (`Assoc [ "isError", `Bool true ]) result
+   | other -> Alcotest.failf "expected completed, got %s" (status_name other));
+  let err =
+    `Assoc
+      [ "jsonrpc", `String "2.0"; "id", `Int 1
+      ; "error", `Assoc [ "code", `Int (-32602); "message", `String "bad args" ] ]
+  in
+  (match R.status_of_response err with
+   | S.Failed { code; message } ->
+     check Alcotest.int "code" (-32602) code;
+     check string_ "message" "bad args" message
+   | other -> Alcotest.failf "expected failed, got %s" (status_name other));
+  List.iter
+    (fun (label, json) ->
+       match R.status_of_response json with
+       | S.Failed { code; _ } -> check Alcotest.int label (-32603) code
+       | other -> Alcotest.failf "%s: expected failed, got %s" label (status_name other))
+    [ "not an object", `String "x"
+    ; "neither", `Assoc [ "id", `Int 1 ]
+    ; "both", `Assoc [ "result", `Null; "error", `Assoc [] ]
+    ; "error without code", `Assoc [ "error", `Assoc [ "message", `String "m" ] ]
+    ]
+
+let started_task_id json =
+  Yojson.Safe.Util.(json |> member "result" |> member "task" |> member "taskId" |> to_string)
+
+let test_start_answers_before_the_call_finishes () =
+  with_base @@ fun base_path ->
+  Eio.Switch.run @@ fun sw ->
+  let release, set_release = Eio.Promise.create () in
+  let calls = ref 0 in
+  let run () =
+    incr calls;
+    Eio.Promise.await release;
+    `Assoc [ "jsonrpc", `String "2.0"; "id", `Int 9; "result", `Assoc [ "content", `List [] ] ]
+  in
+  let settled, set_settled = Eio.Promise.create () in
+  let response =
+    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
+      ~tool_name:"masc_fusion" ~now:(fun () -> t0) ~id:(`Int 9) run
+  in
+  let task_id = started_task_id response in
+  check string_ "answered while the call runs" "working" (read_disk_status ~base_path task_id);
+  check string_ "answer is the task" "working"
+    Yojson.Safe.Util.(response |> member "result" |> member "task" |> member "status" |> to_string);
+  Eio.Promise.resolve set_release ();
+  Eio.Promise.await settled;
+  check Alcotest.int "ran once" 1 !calls;
+  check string_ "completed when the call returned" "completed" (read_disk_status ~base_path task_id)
+
+let test_a_raising_call_is_recorded_as_failed () =
+  with_base @@ fun base_path ->
+  Eio.Switch.run @@ fun sw ->
+  let settled, set_settled = Eio.Promise.create () in
+  let response =
+    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
+      ~tool_name:"masc_fusion" ~now:(fun () -> t0) ~id:(`Int 9)
+      (fun () -> failwith "boom")
+  in
+  Eio.Promise.await settled;
+  let task_id = started_task_id response in
+  check string_ "failed" "failed" (read_disk_status ~base_path task_id);
+  match S.result_view (ok_or_fail (S.get ~base_path ~owner task_id)) with
+  | S.Result_error { code; _ } -> check Alcotest.int "internal error" (-32603) code
+  | S.Result_ready _ | S.Result_cancelled | S.Result_pending _ ->
+    Alcotest.fail "a raising call must leave an error result"
+
+let test_a_cancel_during_the_call_stands () =
+  with_base @@ fun base_path ->
+  Eio.Switch.run @@ fun sw ->
+  let release, set_release = Eio.Promise.create () in
+  let settled, set_settled = Eio.Promise.create () in
+  let response =
+    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
+      ~tool_name:"masc_fusion" ~now:(fun () -> t0) ~id:(`Int 9)
+      (fun () ->
+        Eio.Promise.await release;
+        `Assoc [ "result", `Assoc [] ])
+  in
+  let task_id = started_task_id response in
+  ignore (ok_or_fail (S.cancel ~base_path ~owner ~task_id ~now:t1));
+  Eio.Promise.resolve set_release ();
+  Eio.Promise.await settled;
+  check string_ "still cancelled" "cancelled" (read_disk_status ~base_path task_id)
+
 let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -352,5 +471,16 @@ let () =
             test_bad_requests_are_invalid_params
         ; Alcotest.test_case "tasks/list shows only the caller's tasks" `Quick
             test_list_shows_only_the_callers_tasks
+        ] )
+    ; ( "runner"
+      , [ Alcotest.test_case "params.task is read exactly" `Quick test_task_request_is_read_exactly
+        ; Alcotest.test_case "a response becomes a terminal status" `Quick
+            test_a_response_becomes_a_terminal_status
+        ; Alcotest.test_case "start answers before the call finishes" `Quick
+            test_start_answers_before_the_call_finishes
+        ; Alcotest.test_case "a raising call is recorded as failed" `Quick
+            test_a_raising_call_is_recorded_as_failed
+        ; Alcotest.test_case "a cancel during the call stands" `Quick
+            test_a_cancel_during_the_call_stands
         ] )
     ]

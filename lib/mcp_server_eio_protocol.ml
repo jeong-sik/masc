@@ -120,6 +120,17 @@ let require_auth ~base_path ~requirement ~id ~sender ?auth_token () =
     else Ok (auth_token, None)
 ;;
 
+(* A protocol task belongs to the workspace and the agent the door admitted;
+   another bearer's poll answers as if the id was never issued. *)
+let mcp_task_owner ~base_path (sender : Mcp_server_eio_types.sender) =
+  let agent_name =
+    match sender with
+    | Mcp_server_eio_types.Admitted (Auth.Bearer { agent_name; _ }) -> agent_name
+    | Mcp_server_eio_types.Admitted (Auth.Auth_off | Auth.Anonymous)
+    | Mcp_server_eio_types.Unadmitted -> "unauthenticated"
+  in
+  { Mcp_task_store.workspace = base_path; agent_name }
+
 let with_required_auth ~base_path ~id ~requirement ~sender ?auth_token f =
   match require_auth ~base_path ~requirement ~id ~sender ?auth_token () with
   | Error e -> e
@@ -1391,12 +1402,44 @@ let handle_request
 	                           "managed agent tool translation failed: %s"
 	                           reason)))
                 in
+                let handle_tools_call_or_task auth_token =
+                  match Mcp_task_runner.task_request_of_params req.params with
+                  | Mcp_task_runner.Not_requested -> handle_tools_call auth_token
+                  | Mcp_task_runner.Invalid message ->
+                    make_error_typed ~id Mcp_error_code.Invalid_params message
+                  | Mcp_task_runner.Requested ->
+                    (match Mcp_server_eio_call_request.decode req.params, state.Mcp_server.sw with
+                     | Error _, (Some _ | None) ->
+                       (* The ordinary path words the decode error. *)
+                       handle_tools_call auth_token
+                     | Ok call, (Some _ | None)
+                       when Mcp_elicitation.needs_confirmation
+                              (Mcp_server_eio_call_request.requested_name call) ->
+                       make_error_typed ~id Mcp_error_code.Invalid_params
+                         (Printf.sprintf
+                            "%s asks for confirmation before it runs; call it without params.task"
+                            (Mcp_server_eio_call_request.requested_name call))
+                     | Ok _, None ->
+                       (* Internal_error: without the server's switch a background
+                          call would end with this request. *)
+                       make_error_typed ~id Mcp_error_code.Internal_error
+                         "this server has no long-lived switch for background tasks"
+                     | Ok call, Some server_sw ->
+                       Mcp_task_runner.start
+                         ~sw:server_sw
+                         ~base_path
+                         ~owner:(mcp_task_owner ~base_path sender)
+                         ~tool_name:(Mcp_server_eio_call_request.requested_name call)
+                         ~now:Masc_domain.now_iso
+                         ~id
+                         (fun () -> handle_tools_call auth_token))
+                in
                 with_required_auth
                   ~base_path
                   ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
-                  handle_tools_call
+                  handle_tools_call_or_task
               | method_ when Mcp_sdk_adapter_masc.handles_method method_ ->
                 with_required_auth
                   ~base_path
@@ -1428,19 +1471,9 @@ let handle_request
                        make_error_typed ~id Mcp_error_code.Method_not_found
                          ("Method not found: " ^ method_name)
                      | Some task_method ->
-                       (* A task belongs to the workspace and the agent the
-                          door admitted; another bearer's poll answers as if
-                          the id was never issued. *)
-                       let agent_name =
-                         match sender with
-                         | Mcp_server_eio_types.Admitted (Auth.Bearer { agent_name; _ }) ->
-                           agent_name
-                         | Mcp_server_eio_types.Admitted (Auth.Auth_off | Auth.Anonymous)
-                         | Mcp_server_eio_types.Unadmitted -> "unauthenticated"
-                       in
                        Mcp_task_methods.handle
                          ~base_path
-                         ~owner:{ Mcp_task_store.workspace = base_path; agent_name }
+                         ~owner:(mcp_task_owner ~base_path sender)
                          ~now:Masc_domain.now_iso
                          ~wait:(fun ~ms ->
                            Eio.Time.sleep clock (float_of_int ms /. 1000.))

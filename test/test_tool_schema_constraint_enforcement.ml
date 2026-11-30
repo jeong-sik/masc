@@ -645,11 +645,27 @@ let test_projection_bound_is_checked_before_translation () =
 (* A projection is a declared schema. Under the host-tool contract an
    underscore-prefixed member is a protocol marker that is dropped before
    the check, so [masc_heartbeat] would accept [{"_x": 1}] as an empty
-   call. The declared-schema contract keeps the member and refuses it. *)
+   call. The declared-schema contract keeps the member and refuses it. The
+   empty call comes first, so a binding that refuses every input fails here. *)
 let test_projection_keeps_underscore_members () =
+  let agent_name = "constraint-suite" in
+  (match
+     Agent_core_tool_contract.resolve_requested_tool_call
+       ~agent_name
+       ~requested_name:"masc_heartbeat"
+       ~arguments:(`Assoc [])
+   with
+   | Ok (operation, translated) ->
+     Alcotest.(check string) "empty call: operation" "masc_heartbeat" operation;
+     Alcotest.(check bool)
+       "empty call: caller identity is injected"
+       true
+       (Yojson.Safe.equal translated (`Assoc [ "agent_name", `String agent_name ]))
+   | Error message ->
+     Alcotest.failf "expected the empty heartbeat to be accepted, got: %s" message);
   match
     Agent_core_tool_contract.resolve_requested_tool_call
-      ~agent_name:"constraint-suite"
+      ~agent_name
       ~requested_name:"masc_heartbeat"
       ~arguments:(`Assoc [ "_x", `Int 1 ])
   with

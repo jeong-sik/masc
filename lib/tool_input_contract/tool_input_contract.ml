@@ -388,8 +388,8 @@ let schema_shape_error schema args =
 (* Agent-Core's check reads type/enum/const/required and closed        *)
 (* objects. Every bound reachable through properties and object        *)
 (* items is read here and by no other tool-input checker on the        *)
-(* check_arguments path. A schema that never reaches it, such as       *)
-(* an identity-attached remote tool's, is bounded by its server.       *)
+(* check_arguments path. An identity-attached remote tool's schema     *)
+(* never reaches it and is bounded by its server.                      *)
 (* ---------------------------------------------------------------- *)
 
 let numeric_keyword_json_name = function

@@ -246,11 +246,10 @@ module Transport = struct
       Accessor-shaped reader; listener lifecycle is still decided at boot. *)
   let ws_enabled () = get_bool ~default:true "MASC_WS_ENABLED"
 
-  (** HTTPS listener port: TLS 1.3 with ALPN [h2] and
-      [http/1.1] on one port. 8937 is the WebSocket listener's default, so
-      the next port is the default here. ["0"] turns the listener off. A
-      value that is not a port falls back to the default, as {!get_port}
-      does for the other listeners. Read once at boot. *)
+  (** HTTPS listener port: TLS 1.3 with ALPN [h2] and [http/1.1] on one
+      port. Unset or blank uses 8938, and ["0"] turns the listener off. Any
+      other value that is not a port in [\[1, 65535\]] raises
+      {!Env_config_core.Config_error}. Read once at boot. *)
   let https_port_default = 8938
 
   let https_port () =

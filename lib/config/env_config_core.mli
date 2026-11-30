@@ -159,13 +159,6 @@ val masc_http_base_url_opt : unit -> string option
 val masc_http_base_url : unit -> string
 val masc_http_base_url_result : unit -> (string, string) result
 
-(** {1 Port helper} *)
-
-val get_port : default:int -> string -> int
-(** Read a TCP port from [name], validated to [\[1, 65535\]].
-    Returns [default] on missing or empty values; raises {!Config_error} on
-    out-of-range or non-integer values. *)
-
 (** {1 Host pressure integration} *)
 
 val host_fd_pressure_state_file_env_key : string

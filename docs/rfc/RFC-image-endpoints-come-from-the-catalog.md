@@ -210,7 +210,17 @@ image_output = "zai_images_v4"
 1. **`api.x.ai` 갈래를 하나 더 쓴다.** 가장 작다. 저장소 규칙의 문자열 분류기 보강이라 거절했다. 코드와 카탈로그의 어긋남도 그대로다.
 2. **이미지 모델을 runtime binding 으로 직접 건다.** 문자열은 늘지 않지만 binding 마다 지어낸 context window 가 필요하다(§1.2 창 검사). 이미지 task 모델을 창 검사에서 빼는 일은 따로 다룰 수 있다. 이 RFC 범위 밖이다.
 3. **runtime.toml provider 마다 이미지 endpoint 를 운영자가 적는다.** 자동 유도가 사라져서, 지금 sibling 을 쓰는 운영자가 설정을 더 해야 한다. 카탈로그 유도 위에 덮어쓰기로 나중에 더할 수 있다.
-4. **구독으로 로그인한 Grok Build 를 ACP host 로 붙인다.** Grok Build(`grok`)는 `grok agent stdio` 로 ACP 에이전트가 되고, `/imagine`·`/imagine-video` 가 있다(docs.x.ai `build/cli/reference`, `build/modes-and-commands`, 2026-11-30 읽음). 구독 계정으로 로그인하면 Grok 과 Cursor 가 함께 쓰는 주간 사용량에서 빠지고, 장당 API 요금이 없다(`x-subscription/usage-limits`). 이 RFC 를 대신하지 않는다. API 키 경로와 별개인 runtime 이고, 새 ACP driver 가 필요하다. 그 결과 이미지가 ACP 로 어떻게 오는지는 아직 재지 않았다. 따로 다룬다.
+4. **구독으로 로그인한 Grok Build 를 ACP host 로 붙인다.** Grok Build(`grok`)는 `grok agent stdio` 로 ACP 에이전트가 되고, `/imagine`·`/imagine-video` 가 있다(docs.x.ai `build/cli/reference`, `build/modes-and-commands`, 2026-11-30 읽음). 구독 계정으로 로그인하면 Grok 과 Cursor 가 함께 쓰는 주간 사용량에서 빠지고, 장당 API 요금이 없다(`x-subscription/usage-limits`). 이 RFC 를 대신하지 않는다. API 키 경로와 별개인 runtime 이고, 새 ACP driver 가 필요하다. driver 는 #55770 에서 다룬다.
+
+   2026-11-30 에 구독 계정으로 로그인한 grok 1.0.92 를 ACP 로 직접 불러 쟀다.
+   - `/imagine` 한 턴은 28.4초 걸렸고 모델 호출이 세 번이었다. 모델은 번들 skill `imagine/SKILL.md` 를 읽은 뒤 Grok 의 `image_gen` 도구를 {prompt, aspect_ratio "1:1", filename} 으로 불렀다.
+   - 그림은 ACP 로 오지 않는다. `image_gen` 이 1024×1024 JPEG(126 KB)를 `$GROK_HOME/sessions/<url-encoded cwd>/<session id>/images/<filename>` 에 저장한다.
+   - tool_call_update 의 `rawOutput` 은 `{type: "ImageGen", path, filename, session_folder: "images"}` 이다. `content` 는 같은 경로와 "Do not re-display it" 문구가 든 텍스트다. ACP image 블록은 없다.
+   - 그래서 MASC 가 그림을 쓰려면 host 가 알려 준 경로의 파일을 읽어 가져와야 한다. 그 경로가 그 세션의 `images/` 안에 있는지 확인하는 일도 필요하다. #55770 위의 후속 PR 이 이 일을 한다.
+   - 같은 날 텍스트 턴은 4.3초, PNG 읽기는 정답 그대로 2.8초였다. 구독으로 쓸 수 있는 모델은 `grok-4.7`, `grok-4.7-build-fast`, `grok-4.6`, `grok-4.5` 였다.
+   - 이 경로의 비용은 장당 API 요금이 아니다. 구독의 주간 사용량에서 빠진다. 턴의 `_meta.usage.costUsdTicks` 가 무엇을 세는지는 확인하지 못했다.
+
+   그래서 두 경로는 서로를 대신하지 않는다. API 키 runtime 은 이 RFC 의 `xai-image` sibling 으로 그림을 만든다. 구독 runtime 은 Grok Build host 안의 `image_gen` 으로 그림을 만든다.
 
 ## 7. 검증
 

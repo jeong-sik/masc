@@ -16,15 +16,8 @@ val escape_invisible : string -> string
     gives a subdivision code, then the terminator U+E007F -- which is kept
     whole or escaped whole. Tag characters outside that shape are drawn even
     behind a flag: the wider grammar spells sentences, and a flag is all a
-    reader would see of them. {!sanitize_terminal_text} and the Keeper chat
-    boundary both route through here, so the rule lives in one place. *)
-
-val is_plain_scalar : int -> bool
-(** Printable ASCII and the Hangul syllables U+AC00-U+D7A3: scalars that
-    {!escape_invisible} copies without consulting Unicode properties because
-    none of them is default-ignorable, a variation selector, extended
-    pictographic or an emoji modifier. Exposed so a test can hold the set to
-    those four properties. *)
+    reader would see of them. {!sanitize_terminal_text} routes through here,
+    so the rule lives in one place. *)
 
 val sanitize_terminal_text : string -> string
 (** Escape C0, DEL, raw C1 bytes, UTF-8 encoded C1 code points, malformed

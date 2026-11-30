@@ -116,9 +116,9 @@ let escape_text code =
    Hangul syllables are not Default_Ignorable, not variation selectors, not
    extended pictographic and not emoji modifiers, so for them the walk's
    verdict is always "copy, base is this scalar, no pictograph in progress".
-   [is_plain_scalar] names exactly that set; the test enumerates it against
-   the four Unicode properties. Skipping the property lookups matters for
-   Korean text, where every scalar would otherwise take about five. *)
+   [is_plain_scalar] names exactly that set. Skipping the property lookups
+   matters for Korean text, where every scalar would otherwise take about
+   five. *)
 let is_plain_scalar code =
   (code >= 0x20 && code <= 0x7E) || (code >= 0xAC00 && code <= 0xD7A3)
 
@@ -181,7 +181,7 @@ let emit_invisible ~copy ~replace text =
           && not (joins_two_pictographs || selects_its_base)
         in
         if escaped
-        then replace index (escape_text code)
+        then replace (escape_text code)
         else copy index step;
         let base =
           if valid && (not escaped) && not (is_invisible_codepoint code)
@@ -261,7 +261,7 @@ let escape_invisible text =
     let output = Buffer.create (String.length text) in
     emit_invisible text
       ~copy:(Buffer.add_substring output text)
-      ~replace:(fun _ replacement -> Buffer.add_string output replacement);
+      ~replace:(Buffer.add_string output);
     Buffer.contents output
 ;;
 
@@ -331,7 +331,7 @@ let emit_terminal_controls ~copy ~replace text =
       if
         byte < 0x20 || (byte >= 0x7F && byte <= 0x9F)
       then (
-        replace index (escaped_byte_table.(byte));
+        replace escaped_byte_table.(byte);
         append (index + 1))
       else if byte < 0x80
       then (
@@ -343,7 +343,7 @@ let emit_terminal_controls ~copy ~replace text =
         && let next = Char.code text.[index + 1] in
            next >= 0x80 && next <= 0x9F
       then (
-        replace index (escaped_c1_codepoint_table.(Char.code text.[index + 1]));
+        replace escaped_c1_codepoint_table.(Char.code text.[index + 1]);
         append (index + 2))
       else
         match valid_utf8_length index with
@@ -351,7 +351,7 @@ let emit_terminal_controls ~copy ~replace text =
           copy index length;
           append (index + length)
         | None ->
-          replace index (escaped_byte_table.(byte));
+          replace escaped_byte_table.(byte);
           append (index + 1))
   in
   append 0
@@ -368,7 +368,7 @@ let sanitize_terminal_text text =
     let output = Buffer.create (String.length visible) in
     emit_terminal_controls visible
       ~copy:(Buffer.add_substring output visible)
-      ~replace:(fun _ replacement -> Buffer.add_string output replacement);
+      ~replace:(Buffer.add_string output);
     Buffer.contents output
 ;;
 

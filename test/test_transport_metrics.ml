@@ -67,6 +67,9 @@ let test_init () =
   in
   check int "typed HTTP rate-limit cells zero-filled" 6
     (List.length rate_limit_cells);
+  TM.set_ws_sessions 0;
+  check bool "ws sessions gauge appears once set" true
+    (has_metric "masc_ws_sessions_total");
   TM.observe_ws_dashboard_hello_latency ~success:true 0.0;
   check bool "ws hello latency appears once observed" true
     (has_metric "masc_ws_dashboard_hello_latency_seconds")

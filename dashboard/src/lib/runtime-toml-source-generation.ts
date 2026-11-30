@@ -4,7 +4,7 @@ import { signal } from '@preact/signals'
 // unanswered write. A generation change alone does not prove a file commit.
 // The request that receives a write receipt announces it (see
 // receiveRuntimeTomlCommit), so a screen that stopped waiting cannot drop it;
-// the screen that sent a write announces only its unanswered doubt.
+// the code that handles an unanswered write announces its uncertainty.
 export const runtimeTomlSourceGeneration = signal(0)
 
 export function announceRuntimeTomlWritten(): void {

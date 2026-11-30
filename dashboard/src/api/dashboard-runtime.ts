@@ -6,7 +6,7 @@ import { batch } from '@preact/signals'
 import { ApiRequestError, get, post, type AbortableRequestOptions } from './core'
 import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import { apiMutate } from '../core/transport'
-import { announceRuntimeTomlWritten } from '../lib/runtime-toml-source-generation'
+import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../lib/runtime-toml-source-generation'
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString, asStringArray } from '../components/common/normalize'
 import { ensureDevToken } from './dev-token'
 import { decodeCachedInput, type CachedInputMetric } from '../lib/cached-input'
@@ -2216,8 +2216,15 @@ export async function saveRuntimeSetupCredential(
     secret,
     source_revision: sourceRevision,
   })
-  if (result.ok && isEpochCurrent(epoch)) announceRuntimeTomlCommit(result.value)
-  return result
+  if (result.ok) {
+    if (isEpochCurrent(epoch)) announceRuntimeTomlCommit(result.value)
+    return result
+  }
+  const { kind, status } = result.error
+  const outcomeUncertain = kind === 'network' || kind === 'timeout' || kind === 'decode'
+    || (status !== null && status >= 500)
+  if (outcomeUncertain && isEpochCurrent(epoch)) announceRuntimeTomlWriteUncertain()
+  return { ...result, outcomeUncertain }
 }
 
 function appliedAt(raw: unknown): string | number | null {

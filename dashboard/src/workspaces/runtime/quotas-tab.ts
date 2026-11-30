@@ -702,7 +702,13 @@ export function QuotasTab(props: WorkspaceViewProps) {
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setActionBusy(null)
     if (!res.ok) {
-      setActionBanner({ kind: 'err', text: `키 저장 실패: ${res.error.message}` })
+      setActionBanner({
+        kind: 'err',
+        text: res.outcomeUncertain
+          ? '자격 증명이 저장됐는지 확인하지 못했어요. 다시 저장하기 전에 현재 설정을 확인하세요.'
+          : `키 저장 실패: ${res.error.message}`,
+      })
+      if (res.outcomeUncertain) void loadAll('manual')
       return
     }
     setActionBanner(null)

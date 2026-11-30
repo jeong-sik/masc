@@ -603,7 +603,7 @@ candidates = ["safe.model"]
     expect(container.textContent).toContain(source.source_revision.slice(0, 12))
   })
 
-  it('invalidates a lane preview when credential commit returns after Quotas unmounts', async () => {
+  it.each(['confirmed', 'response lost'] as const)('invalidates a lane preview after Quotas unmounts with credential save %s', async outcome => {
     const path = '/fixture/runtime.toml'
     const originalRevision = 'a'.repeat(64)
     const newRevision = 'b'.repeat(64)
@@ -640,6 +640,7 @@ candidates = ["safe.model"]
         credentials.push(JSON.parse(String(init.body)))
         await pendingCredential
         revision = credentialRevision
+        if (outcome === 'response lost') throw new TypeError('connection closed')
         return jsonResponse({ ok: true })
       }
       if (url === '/api/v1/runtime/resolved') {

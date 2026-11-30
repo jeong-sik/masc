@@ -250,6 +250,8 @@ type driver_profile =
   ; default_args : string list
   ; env_set : (string * string) list
   ; default_strip_env : string list
+  ; default_strip_env_prefixes : string list
+      (** Every variable whose name starts with one of these is left out too. *)
   ; mcp_wiring : mcp_wiring
   ; bridge_naming : bridge_naming
   ; mcp_identifier_syntaxes : mcp_identifier_syntax list
@@ -1093,10 +1095,8 @@ module For_testing : sig
     -> ((string * string) list, string) result
 
   (** [args] with [--agent-profile profile_path] right after the [agent]
-      subcommand. [Error] when [args] has no [agent], or carries an argument
-      that approves calls without asking or names another profile
-      ([--always-approve], [--yolo], [--dangerously-skip-permissions],
-      [--permission-mode], [--agent-profile], also in [--flag=value] form). *)
+      subcommand. [Error] when [args] has no [agent], or carries any word
+      but [--no-auto-update], [agent] and [stdio]. *)
   val grok_agent_args : profile_path:string -> string list -> (string list, string) result
 
   val parse_stop_reason : string -> stop_reason

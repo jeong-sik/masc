@@ -11,6 +11,23 @@ let settings =
 ;;
 
 let agent_profile_file = "masc-agent.md"
+let config_relative_path = Filename.concat grok_home_directory "config.toml"
+
+type web_search =
+  | Web_search_kept
+  | Web_search_removed
+
+(* [disable_web_search] drops the web_search tool for the process (Grok Build
+   configuration reference). Grok keeps the key when it adds its own
+   settings to the file at start (grok 1.0.92, 2026-11-30). *)
+let config ~web_search =
+  let disabled =
+    match web_search with
+    | Web_search_kept -> false
+    | Web_search_removed -> true
+  in
+  Printf.sprintf "disable_web_search = %b\n" disabled
+;;
 
 let agent_profile =
   String.concat
@@ -46,7 +63,7 @@ let create_file path content =
   | exception Sys_error detail -> Error detail
 ;;
 
-let prepare ~home =
+let prepare ~home ~web_search =
   let empty =
     match Sys.readdir home with
     | [||] -> Ok ()
@@ -57,6 +74,7 @@ let prepare ~home =
   let result =
     let* () = empty in
     let* () = make_directory (Filename.concat home grok_home_directory) in
+    let* () = create_file (Filename.concat home config_relative_path) (config ~web_search) in
     let* () = make_directory (Filename.concat home claude_directory) in
     let* () = create_file (Filename.concat home settings_relative_path) settings in
     let* () = create_file profile_path agent_profile in

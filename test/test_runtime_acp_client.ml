@@ -5190,13 +5190,48 @@ let test_grok_build_profile () =
   check (option string) "grok effort option" (Some "reasoning_effort") grok.effort_config_id;
   let env =
     Runtime_acp_client.For_testing.build_environment
-      ~base_env:[| "XAI_API_KEY=secret"; "PATH=/usr/bin"; "GROK_SUBAGENTS=1" |]
+      ~base_env:
+        [| "XAI_API_KEY=secret"
+         ; "PATH=/usr/bin"
+         ; "GROK_SUBAGENTS=1"
+         ; "GROK_SANDBOX_AUTO_ALLOW_BASH=1"
+         ; "GROK_CODE_XAI_API_KEY=secret"
+        |]
       ~driver:Runtime_acp_client.Grok_build
       ~extra_strip_env:[]
   in
-  check (list string) "XAI_API_KEY never reaches the host, and subagents are off"
-    [ "PATH=/usr/bin"; "GROK_SUBAGENTS=0" ]
+  check (list string) "no API key and no server GROK_* variable reach the host; MASC's own are set"
+    [ "PATH=/usr/bin"; "GROK_SUBAGENTS=0"; "GROK_GOAL=0"; "GROK_WORKFLOWS=0" ]
     (Array.to_list env)
+;;
+
+let test_grok_refuses_a_credential_file () =
+  let cwd = Filename.temp_dir "masc-grok-credential-" "" in
+  Fun.protect ~finally:(fun () -> Unix.rmdir cwd) (fun () ->
+    Eio_main.run (fun env ->
+      Eio.Switch.run (fun sw ->
+        let clock = Eio.Stdenv.clock env in
+        let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+        let config =
+          { (Runtime_acp_client.default_config ~driver:Grok_build ~cwd) with
+            cli_path = Filename.concat cwd "missing-executable"
+          ; oauth_source = Some (Filename.concat cwd "missing-credential")
+          }
+        in
+        let error =
+          testable
+            (fun fmt e -> Format.pp_print_string fmt (Runtime_acp_client.error_to_string e))
+            ( = )
+        in
+        check
+          (result unit error)
+          "a credential file binding is refused, not ignored"
+          (Error
+             (Runtime_acp_client.Invalid_config
+                "ACP driver grok_build signs in through the operator's grok login; unset the credential file binding"))
+          (Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+             ~native_posture:Runtime_native_tools.Native_read ()
+           |> Result.map Runtime_acp_client.close))))
 ;;
 
 (* The two files MASC writes into the host's empty HOME. *)
@@ -5204,7 +5239,7 @@ let test_grok_home_files () =
   let tmp = Filename.temp_dir "acp-grok-home-" "" in
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     let profile_path =
-      match Runtime_grok_home.prepare ~home:tmp with
+      match Runtime_grok_home.prepare ~home:tmp ~web_search:Runtime_grok_home.Web_search_removed with
       | Ok path -> path
       | Error detail -> failf "prepare failed: %s" detail
     in
@@ -5216,8 +5251,14 @@ let test_grok_home_files () =
       (Yojson.Safe.from_file settings_path |> member "permissions" |> member "ask" |> to_list
        |> List.map to_string);
     let grok_home = Filename.concat tmp Runtime_grok_home.grok_home_directory in
-    check bool "the host's Grok home is an empty folder" true
-      (Sys.is_directory grok_home && Sys.readdir grok_home = [||]);
+    check (array string) "the host's Grok home holds only its config" [| "config.toml" |]
+      (Sys.readdir grok_home);
+    check string "web search is removed"
+      "disable_web_search = true\n"
+      (In_channel.with_open_text (Filename.concat tmp Runtime_grok_home.config_relative_path)
+         In_channel.input_all);
+    check string "web search is kept at full" "disable_web_search = false\n"
+      (Runtime_grok_home.config ~web_search:Runtime_grok_home.Web_search_kept);
     check int "the host's Grok home is 0700" 0o700 ((Unix.stat grok_home).Unix.st_perm land 0o777);
     let profile = In_channel.with_open_text profile_path In_channel.input_all in
     check bool "skill discovery is off" true
@@ -5225,9 +5266,10 @@ let test_grok_home_files () =
     List.iter
       (fun path ->
          check int (Filename.basename path ^ " is 0600") 0o600 ((Unix.stat path).Unix.st_perm land 0o777))
-      [ settings_path; profile_path ];
+      [ settings_path; profile_path; Filename.concat tmp Runtime_grok_home.config_relative_path ];
     check bool "a HOME with anything in it is refused" true
-      (Result.is_error (Runtime_grok_home.prepare ~home:tmp)))
+      (Result.is_error
+         (Runtime_grok_home.prepare ~home:tmp ~web_search:Runtime_grok_home.Web_search_removed)))
 ;;
 
 let test_grok_agent_args () =
@@ -5244,6 +5286,9 @@ let test_grok_agent_args () =
     ; "yolo", [ "--yolo"; "agent"; "stdio" ]
     ; "a permission mode", [ "--permission-mode"; "bypassPermissions"; "agent"; "stdio" ]
     ; "another profile", [ "agent"; "--agent-profile=/tmp/other.md"; "stdio" ]
+    ; "folder trust", [ "agent"; "--trust"; "stdio" ]
+    ; "a shared leader", [ "agent"; "--leader"; "stdio" ]
+    ; "any other word", [ "agent"; "-m"; "grok-4.7"; "stdio" ]
     ]
 ;;
 
@@ -5394,7 +5439,8 @@ let test_grok_build_use_tool_permissions_home_and_usage () =
   let bridge = Runtime_acp_client.bridge_server_name Runtime_acp_client.Grok_build ~owner:"keeper-a" in
   let script_body =
     Printf.sprintf
-      {|import json, os, sys
+      {|#!/usr/bin/env python3
+import json, os, sys
 
 BRIDGE = %S
 with open(%S, "w") as f:
@@ -5486,13 +5532,16 @@ for line in sys.stdin:
             ask(2009, {"toolCallId": "tc-9", "kind": "other", "title": "search_tool",
                        "rawInput": {"variant": "SearchTool", "query": "memory"},
                        "_meta": meta("search_tool")})
+            # 10. A lone permission frame for MASC's tool with no _meta at all -> reject
+            ask(2010, {"toolCallId": "tc-10", "kind": "other", "title": "use_tool",
+                       "rawInput": {"tool_name": BRIDGE + "__keeper_memory_write", "tool_input": {}}})
             send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "sess-grok",
                   "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "done"}}}})
     else:
         rid = msg.get("id")
-        if rid in (2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009):
+        if rid in (2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010):
             perm_outcomes[str(rid)] = msg.get("result", {}).get("outcome", {})
-            if len(perm_outcomes) == 9 and pending_prompt_id is not None:
+            if len(perm_outcomes) == 10 and pending_prompt_id is not None:
                 with open(%S, "w") as f:
                     json.dump(perm_outcomes, f)
                 send({"jsonrpc": "2.0", "id": pending_prompt_id, "result": {
@@ -5508,6 +5557,7 @@ for line in sys.stdin:
       perm_log_file
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
+  Unix.chmod mock_script 0o755;
   let expected_auth_path =
     let non_blank name =
       match Sys.getenv_opt name with
@@ -5528,8 +5578,8 @@ for line in sys.stdin:
       in
       let cfg =
         { (Runtime_acp_client.default_config ~driver:Grok_build ~cwd:tmp) with
-          cli_path = "python3"
-        ; args = [ mock_script; "agent"; "stdio" ]
+          cli_path = mock_script
+        ; args = [ "agent"; "stdio" ]
         }
       in
       let child_home =
@@ -5580,6 +5630,8 @@ for line in sys.stdin:
             check string "frames naming two tools rejected" "reject-once" (option_of "2007");
             check string "the host's plan list allowed" "allow-once" (option_of "2008");
             check string "the host's MCP tool search allowed" "allow-once" (option_of "2009");
+            check string "a lone frame without the host's _meta name rejected" "reject-once"
+              (option_of "2010");
             let child = Yojson.Safe.from_file env_log_file in
             let open Yojson.Safe.Util in
             let home = child |> member "home" |> to_string in
@@ -8101,6 +8153,7 @@ let () =
         ; test_case "Grok Build profile" `Quick test_grok_build_profile
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment
         ; test_case "Grok Build HOME files" `Quick test_grok_home_files
+        ; test_case "Grok Build refuses a credential file" `Quick test_grok_refuses_a_credential_file
         ; test_case "Grok Build unread use_tool" `Quick test_grok_unread_use_tool_stays_unknown
         ; test_case "Grok Build agent argv" `Quick test_grok_agent_args
         ; test_case "Grok Build host session tools" `Quick test_grok_host_session_tools

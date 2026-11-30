@@ -323,8 +323,17 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   host's `HOME` and `GROK_AUTH_PATH` to the operator's sign-in file
   (`GROK_AUTH_PATH` from the server's environment, else
   `$GROK_HOME/auth.json`, else `$HOME/.grok/auth.json`). That file is all
-  the two homes share; the sign-in held and the read asked. None of the
-  operator's Grok settings apply to a Keeper. Grok unpacks its bundled
+  the two homes share; the sign-in held and the read asked. Grok also
+  reads `GROK_*` variables above every configuration file, and some of
+  them change what the host asks about (`GROK_SANDBOX_AUTO_ALLOW_BASH`) or
+  carry credentials (`GROK_CODE_XAI_API_KEY`, `GROK_AUTH`). MASC therefore
+  passes none of the server's `GROK_*` variables to the host and sets its
+  own. The operator's `config.toml`, hooks and saved approvals and the
+  server's `GROK_*` variables thus do not reach a Keeper. The machine-wide
+  admin files (`/etc/grok/managed_config.toml`, `/etc/grok/requirements.toml`
+  and device management) still apply, as Grok intends. A credential file
+  binding is refused: the host signs in only through `grok login`. Grok
+  unpacks its bundled
   files into the new home at start (about 15 MB). The host's sessions and
   saved pictures live there and are removed with the host. A session
   therefore cannot be reopened after the host restarts: an ordinary turn
@@ -345,10 +354,12 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   profile with `discoverSkills: false`, named by
   `grok agent --agent-profile`, so the host does not read its bundled skill
   files first. MASC also sets `GROK_SUBAGENTS=0`, which removes
-  `spawn_subagent`. `args` must name the `agent` subcommand. MASC refuses
-  `--always-approve`, `--yolo`, `--dangerously-skip-permissions`,
-  `--permission-mode` and `--agent-profile` there, because each would
-  skip MASC's answer or replace the profile.
+  `spawn_subagent`, and `GROK_GOAL=0` and `GROK_WORKFLOWS=0`, which remove
+  Grok's own goal tool and background workflows with their `Execute`
+  tool. `args` may hold only `--no-auto-update`, `agent` and `stdio`, and
+  must name `agent`. Many of Grok's flags change what the host asks about
+  (`--always-approve`, `--yolo`, `--trust`, `--leader`,
+  `--agent-profile`), so MASC refuses any other word there.
 - The host advertises no session modes. MASC sets `default` (the ask mode)
   at every posture and answers each permission request by the posture.
   The host's plan list (`todo_write`) and MCP tool search (`search_tool`)
@@ -357,7 +368,9 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   native tool therefore loses that turn. An unqualified `use_tool` name,
   which the host itself refuses, also ends the turn.
 - The host's web search runs on xAI's side (`"backend": true`) and asks
-  nothing. It reaches no local file.
+  nothing. MASC therefore writes `disable_web_search = true` into the
+  host's `config.toml` at every posture but `full`, and when no posture is
+  given. A turn told to search then answered that it had no search tool.
 - The host calls an MCP tool through its own `use_tool`, with
   `rawInput.tool_name` = `<server>__<tool>`; MASC reads the server and tool
   from there. `<server>` is the bridge's per-Keeper name (`masc_` and eight

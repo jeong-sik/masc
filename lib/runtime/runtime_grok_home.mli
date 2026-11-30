@@ -7,9 +7,11 @@
     no permission request. The host reads Claude-compatible permission rules
     from [$HOME/.claude/settings.json], and an [ask] rule [*] makes it ask
     before every tool call, including those read-only ones. MASC then decides
-    each call with the Keeper's permission policy. Rules merge as
-    [deny] > [ask] > [allow], so an [allow] rule in the operator's
-    [GROK_HOME/config.toml] does not skip the question.
+    each call with the Keeper's permission policy.
+
+    Grok's web search runs on xAI's side and asks nothing. The host's
+    [config.toml] removes it unless the Keeper's posture is [full]: with it
+    removed, a turn told to search answered that it had no search tool.
 
     Grok reads a bundled skill file before it draws ([imagine/SKILL.md]), and
     a refused call ends the whole turn ([stopReason: "cancelled"]). The agent
@@ -40,12 +42,22 @@ val settings : string
 val agent_profile_file : string
 (** [masc-agent.md], directly under the host's [HOME]. *)
 
+val config_relative_path : string
+(** [.grok/config.toml], under the host's [HOME]. *)
+
+type web_search =
+  | Web_search_kept  (** The Keeper may use native tools ([full]). *)
+  | Web_search_removed  (** Any other posture, or none given. *)
+
+val config : web_search:web_search -> string
+(** The host's [config.toml]: [disable_web_search] set by [web_search]. *)
+
 val agent_profile : string
 (** An agent profile with [discoverSkills: false] and no body, so the host
     keeps its default system prompt. *)
 
-val prepare : home:string -> (string, string) result
-(** Make the empty folder {!grok_home_directory}, write {!settings} at
+val prepare : home:string -> web_search:web_search -> (string, string) result
+(** Make the folder {!grok_home_directory} holding {!config}, write {!settings} at
     {!settings_relative_path} and {!agent_profile} at
     {!agent_profile_file} under [home], and return the profile's path for
     [grok agent --agent-profile]. [home] is an empty folder MASC made for this

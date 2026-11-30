@@ -170,9 +170,12 @@ let decode_responses ~request_id responses =
 
 let evaluate ~stateless ~supports_form_elicitation ~owner ~tool_name ~arguments
     ~request_state ~input_responses =
+  let dry_cleanup =
+    String.equal tool_name "masc_board_cleanup" && cleanup_is_dry arguments
+  in
   if not stateless
   then Proceed false
-  else if not (needs_confirmation tool_name)
+  else if dry_cleanup || not (needs_confirmation tool_name)
   then (
     (* A continuation is only valid for a pending this server minted, which
        only exists for a destructive tool. A state or answer on any other
@@ -185,8 +188,6 @@ let evaluate ~stateless ~supports_form_elicitation ~owner ~tool_name ~arguments
           decision = None;
         }
     else Proceed false)
-  else if String.equal tool_name "masc_board_cleanup" && cleanup_is_dry arguments
-  then Proceed false
   else if not supports_form_elicitation
   then
     Refuse
@@ -197,17 +198,23 @@ let evaluate ~stateless ~supports_form_elicitation ~owner ~tool_name ~arguments
         decision = None;
       }
   else
-    match owner, request_state with
-    | None, _ ->
+    match owner, request_state, input_responses with
+    | None, _, _ ->
       Refuse
         { message = "destructive tool confirmation requires an authenticated client"
         ; decision = None
         }
-    | Some owner, None ->
+    | Some _, None, Some _ ->
+        Refuse
+          {
+            message = "elicitation answer requires an issued request state";
+            decision = None;
+          }
+    | Some owner, None, None ->
         let pending = new_pending ~owner ~tool_name ~arguments in
         register_pending pending;
         Ask pending
-    | Some owner, Some state_id -> (
+    | Some owner, Some state_id, _ -> (
         match take_pending ~owner state_id with
         | None ->
             Refuse

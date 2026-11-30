@@ -97,7 +97,8 @@ val evaluate :
 
     [stateless=false] (a pre-Multi Round-Trip request) never elicits:
     there is no wire for the answer. On the stateless protocol the verdict
-    is [Proceed false] for non-destructive tools, [Ask] for a first call
+    is [Proceed false] for non-destructive calls, including dry-run cleanup,
+    with neither continuation field, [Ask] for a first call
     to a destructive tool, and on resume only an [Accept] matching the
     pending call [Proceed true]. Every other resume is [Refuse], and a
     stateless client without form capability or an authenticated owner

@@ -300,14 +300,13 @@ let test_dry_cleanup_proceeds_and_live_cleanup_asks () =
    with Ask _ -> ()
    | _ -> Alcotest.fail "live cleanup did not ask")
 
-let test_nondestructive_continuation_refuses () =
-  E.reset_store_for_test ();
+let check_unissued_continuation_refused ~tool_name ~arguments =
   (match
      evaluate
        ~stateless:true
        ~supports_form_elicitation:true
-       ~tool_name:"masc_status"
-       ~arguments:args
+       ~tool_name
+       ~arguments
        ~request_state:(Some "opaque")
        ~input_responses:None
    with Refuse _ -> ()
@@ -316,12 +315,33 @@ let test_nondestructive_continuation_refuses () =
      evaluate
        ~stateless:true
        ~supports_form_elicitation:true
-       ~tool_name:"masc_status"
-       ~arguments:args
+       ~tool_name
+       ~arguments
        ~request_state:None
        ~input_responses:(Some (`Assoc []))
    with Refuse _ -> ()
    | _ -> Alcotest.fail "unissued answer executed")
+
+let test_nondestructive_continuation_refuses () =
+  E.reset_store_for_test ();
+  check_unissued_continuation_refused ~tool_name:"masc_status" ~arguments:args;
+  check_unissued_continuation_refused ~tool_name:"masc_board_cleanup"
+    ~arguments:(`Assoc []);
+  check_unissued_continuation_refused ~tool_name:"masc_board_cleanup"
+    ~arguments:(`Assoc [ ("dry_run", `Bool true) ])
+
+let test_answer_without_state_refuses () =
+  E.reset_store_for_test ();
+  match
+    evaluate
+      ~stateless:true
+      ~supports_form_elicitation:true
+      ~tool_name:"masc_board_delete"
+      ~arguments:args
+      ~request_state:None
+      ~input_responses:(Some (`Assoc []))
+  with Refuse { decision = None; _ } -> ()
+  | _ -> Alcotest.fail "answer without state did not refuse"
 
 let test_form_capability () =
   let declares modes =
@@ -375,5 +395,7 @@ let () =
             test_dry_cleanup_proceeds_and_live_cleanup_asks
         ; Alcotest.test_case "nondestructive continuation refuses" `Quick
             test_nondestructive_continuation_refuses
+        ; Alcotest.test_case "answer without state refuses" `Quick
+            test_answer_without_state_refuses
         ] );
     ]

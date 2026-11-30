@@ -132,15 +132,51 @@ let ok json = { status = `OK; json }
 let artifact_error error = response_of_pair (error_response error)
 let check_error error = response_of_pair (check_error_response error)
 
-let list ~base_path =
+type host_detail = Shown | Withheld
+
+(* A store failure names files of the host. A reader who is not shown them
+   still learns which kind of failure it was. *)
+let withheld_message = "artifact store unavailable"
+
+let error_for host_detail (error : Store.error) =
+  match host_detail with
+  | Shown -> error
+  | Withheld ->
+    (match error with
+     | Store.Unavailable _ -> Store.Unavailable withheld_message
+     | Store.Commit_uncertain { id; revision; message = _ } ->
+       Store.Commit_uncertain { id; revision; message = withheld_message }
+     | Store.Invalid _ | Store.Missing | Store.Conflict _ -> error)
+
+let share_error_for host_detail (error : Store.share_error) =
+  match host_detail with
+  | Shown -> error
+  | Withheld ->
+    (match error with
+     | Store.Share_unavailable _ -> Store.Share_unavailable withheld_message
+     | Store.Share_invalid _ | Store.Share_missing | Store.Share_operation_reused
+     | Store.Share_commit_uncertain _ -> error)
+
+(* A listing diagnostic names a file in the store and says why it could not be
+   read. Both are host detail. *)
+let withheld_file = "withheld"
+
+let diagnostic_for host_detail (file, message) =
+  match host_detail with
+  | Shown -> file, message
+  | Withheld -> withheld_file, withheld_message
+
+let list ~host_detail ~base_path =
   match Eio_unix.run_in_systhread (fun () -> Store.list ~base_path) with
-  | Error error -> artifact_error error
+  | Error error -> artifact_error (error_for host_detail error)
   | Ok listing -> ok (`Assoc
       ["artifacts", `List listing.artifacts;
-       "diagnostics", `List (List.map (fun (id, message) ->
-         `Assoc ["id", `String id; "error", `String message]) listing.diagnostics)])
+       "diagnostics", `List (List.map (fun diagnostic ->
+         let id, error = diagnostic_for host_detail diagnostic in
+         `Assoc ["id", `String id; "error", `String error])
+         listing.diagnostics)])
 
-let read ~base_path ~actor ~request =
+let read ~host_detail ~base_path ~actor ~request =
   match extract_path_param ~prefix:"/api/v1/published-artifacts/" (Http.Request.path request),
         revision_param request with
   | None, _ -> Response (artifact_error (Store.Invalid "artifact id required"))
@@ -152,8 +188,8 @@ let read ~base_path ~actor ~request =
     | Error (`Share (( Store.Share_invalid _ | Store.Share_missing
                      | Store.Share_operation_reused | Store.Share_unavailable _
                      | Store.Share_commit_uncertain _ ) as error)) ->
-      Response (response_of_pair (share_error_response error))
-    | Error (`Artifact error) -> Response (artifact_error error)
+      Response (response_of_pair (share_error_response (share_error_for host_detail error)))
+    | Error (`Artifact error) -> Response (artifact_error (error_for host_detail error))
     | Ok `Private -> Private
     | Ok (`Allowed (snapshot, artifact, selected, content)) ->
       let media_refs =
@@ -232,14 +268,14 @@ let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/published-artifacts" (fun state _actor request reqd ->
     let base_path = (Mcp_server.workspace_config state).base_path in
-    respond_operation request reqd (list ~base_path))
+    respond_operation request reqd (list ~host_detail:Shown ~base_path))
   (* A capability-addressed link: the 128-bit random artifact-<32hex> id is the
      capability, so the read stays open under strict auth and [capability_read]
      takes an optional token. A private artifact still answers 401, and the
      catalog listing above needs CanAdmin. *)
   |> Server_route.prefix_get Server_route.Public_read_open_when_strict "/api/v1/published-artifacts/" (capability_read (fun state actor request reqd ->
     let base_path = (Mcp_server.workspace_config state).base_path in
-    match read ~base_path ~actor ~request with
+    match read ~host_detail:Shown ~base_path ~actor ~request with
     | Response response -> respond_operation request reqd response
     | Private ->
       respond_auth_error request reqd

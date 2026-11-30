@@ -10,10 +10,14 @@ let exact_lane_run_page_default = 50
 let exact_lane_run_page_max = 200
 let exact_lane_run_detail_prefix = "/api/v1/dashboard/exact-lane-runs/"
 let wiki_slug_prefix = "/api/v1/wiki/"
+let board_post_prefix = "/api/v1/board/"
+let published_artifacts_path = "/api/v1/published-artifacts"
+let published_artifact_prefix = published_artifacts_path ^ "/"
 let sandbox_keeper_prefix = "/api/v1/infra/sandboxes/"
 
 type access_tier =
   | Workspace_read
+  | Member_read
   | Admin_only
   | Browser_observer_sse
 
@@ -34,7 +38,7 @@ let gate_error_answer reason =
 ;;
 
 let route_access_of_tier = function
-  | Workspace_read | Browser_observer_sse -> Route_access.Read_auth
+  | Workspace_read | Member_read | Browser_observer_sse -> Route_access.Read_auth
   | Admin_only -> Route_access.Permission Masc_domain.CanAdmin
 ;;
 
@@ -47,6 +51,14 @@ let authorize (trusted : Authz_zone.trusted) ~now_ms tier (request : Auth_gate.r
   | Ok (Auth_gate.Authenticated caller) ->
     (match tier with
      | Workspace_read | Admin_only -> Ok { caller; state }
+     | Member_read ->
+       (match caller.Auth_gate.principal with
+        | Authz_types.Principal.Human (_ : Authz_types.User_id.t) -> Ok { caller; state }
+        | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) ->
+          Error
+            (refused
+               Login_routes.Forbidden_403
+               "service credentials do not read what members share"))
      | Browser_observer_sse ->
        (match caller.Auth_gate.binding, request.Auth_gate.origin with
         | ( Auth_gate.Session (_ : Authz_types.Session_id.t)
@@ -637,6 +649,128 @@ let handle_board ~login ~engine_state req reqd =
       ~request:req
       reqd
       (Server_dashboard_http.dashboard_memory_http_payload ~config ~reader ~actor req))
+;;
+
+let handle_board_post ~login ~engine_state req reqd =
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
+    match
+      Server_utils.extract_path_param ~prefix:board_post_prefix (Http.Request.path req)
+    with
+    | None -> respond_json_error ~request:req reqd "post_id is required"
+    | Some post_id ->
+      (* The member is both the reader and the person whose reactions and votes
+         the body marks. *)
+      let actor = Some (actor_of_principal auth.caller.Auth_gate.principal) in
+      Server_routes_http_routes_activity.respond_board_post_detail
+        ~reader:(board_reader_of ~state:auth.state auth.caller)
+        ~reaction_actor:actor
+        ~voter:actor
+        ~config:(Mcp_server.workspace_config state)
+        ~post_id
+        req
+        reqd)
+;;
+
+let handle_board_hearths ~login ~engine_state req reqd =
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
+    Server_routes_http_routes_activity.respond_board_hearths
+      ~reader:(board_reader_of ~state:auth.state auth.caller)
+      ~config:(Mcp_server.workspace_config state)
+      req
+      reqd)
+;;
+
+let handle_board_sub_boards ~login ~engine_state req reqd =
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun _state auth ->
+    Server_routes_http_routes_activity.respond_board_sub_boards
+      reqd
+      ~reader:(board_reader_of ~state:auth.state auth.caller))
+;;
+
+let handle_board_sub_board ~login ~engine_state req reqd =
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun _state auth ->
+    let status, json =
+      Server_routes_http_runtime.board_sub_board_detail_json
+        ~reader:(board_reader_of ~state:auth.state auth.caller)
+        ~path:(Http.Request.path req)
+    in
+    Http.Response.json_value ~status ~request:req json reqd)
+;;
+
+(* ---- Published artifacts and attachments ---- *)
+
+(* A member who is not an Admin learns that the store failed, not which files
+   of the host it names. *)
+let artifact_host_detail (caller : Auth_gate.authenticated) =
+  if is_admin caller
+  then Server_routes_http_routes_published_artifacts.Shown
+  else Server_routes_http_routes_published_artifacts.Withheld
+;;
+
+let respond_artifact ~request reqd
+    (response : Server_routes_http_routes_published_artifacts.response) =
+  Http.Response.json_value
+    ~status:response.status
+    ~compress:true
+    ~request
+    ~extra_headers:[ "cache-control", "private, no-store" ]
+    response.json
+    reqd
+;;
+
+let handle_published_artifacts ~login ~engine_state req reqd =
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
+    respond_artifact
+      ~request:req
+      reqd
+      (Server_routes_http_routes_published_artifacts.list
+         ~host_detail:(artifact_host_detail auth.caller)
+         ~base_path:(Mcp_server.workspace_config state).base_path))
+;;
+
+let handle_published_artifact ~login ~engine_state req reqd =
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
+    match
+      Server_routes_http_routes_published_artifacts.read
+        ~host_detail:(artifact_host_detail auth.caller)
+        ~base_path:(Mcp_server.workspace_config state).base_path
+        ~actor:(Some (actor_of_principal auth.caller.Auth_gate.principal))
+        ~request:req
+    with
+    | Server_routes_http_routes_published_artifacts.Response response ->
+      respond_artifact ~request:req reqd response
+    | Server_routes_http_routes_published_artifacts.Private ->
+      (* A member reads private revisions too; refuse if the store still
+         withholds one. *)
+      Server_login_http.respond
+        reqd
+        (refused Login_routes.Forbidden_403 "artifact is private"))
+;;
+
+(* Durable attachments are shared with the workspace. A transient frame of a
+   Keeper opens only to the member who owns a Keeper that still pins it. *)
+let member_may_read_attachment ~state caller store (meta : Attachment_store.meta) =
+  match meta.retention with
+  | Attachment_store.Durable -> true
+  | Attachment_store.Ephemeral _ ->
+    let owned = owned_keeper_names ~state caller in
+    Eio_unix.run_in_systhread (fun () ->
+      List.exists
+        (fun keeper ->
+           Attachment_store.has_ephemeral_pin store ~keeper ~sha256:meta.sha256)
+        owned)
+;;
+
+let handle_attachment ~login ~engine_state req reqd =
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
+    Server_routes_http_routes_attachments.serve_get_subpath
+      ~may_read:(member_may_read_attachment ~state:auth.state auth.caller)
+      (* The answer depends on who asks and may stay in a browser for a year;
+         the next member to sign in on that browser must ask again. *)
+      ~extra_headers:[ "vary", "Cookie" ]
+      ~base_path:(Mcp_server.workspace_config state).base_path
+      req
+      reqd)
 ;;
 
 let handle_planning ~login ~engine_state req reqd =
@@ -1321,6 +1455,36 @@ let add_routes ~sw ~clock ~login ~engine_state router =
        "/api/v1/dashboard/execution-trust"
        (handle_execution_trust ~sw ~clock ~login ~engine_state)
   |> Server_route.get dashboard_access "/api/v1/dashboard/board" (handle_board ~login ~engine_state)
+  (* Shared reads: Board posts and sub-boards, published artifacts and
+     attachments. Writing them stays on the single-user server. *)
+  |> Server_route.get
+       dashboard_access
+       "/api/v1/board/hearths"
+       (handle_board_hearths ~login ~engine_state)
+  |> Server_route.get
+       dashboard_access
+       "/api/v1/board/sub-boards"
+       (handle_board_sub_boards ~login ~engine_state)
+  |> Server_route.prefix_get
+       dashboard_access
+       Server_routes_http_runtime.board_sub_board_detail_prefix
+       (handle_board_sub_board ~login ~engine_state)
+  |> Server_route.prefix_get
+       dashboard_access
+       board_post_prefix
+       (handle_board_post ~login ~engine_state)
+  |> Server_route.get
+       dashboard_access
+       published_artifacts_path
+       (handle_published_artifacts ~login ~engine_state)
+  |> Server_route.prefix_get
+       dashboard_access
+       published_artifact_prefix
+       (handle_published_artifact ~login ~engine_state)
+  |> Server_route.prefix_get
+       dashboard_access
+       Attachment_store.url_prefix
+       (handle_attachment ~login ~engine_state)
   |> Server_route.get
        dashboard_access
        "/api/v1/dashboard/planning"

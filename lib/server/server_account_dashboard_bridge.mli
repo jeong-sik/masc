@@ -21,6 +21,16 @@
       diffs enforce strict Keeper ownership ({!can_read_keeper_memory}), and
       Keeper-scoped sandbox reads require Admin or Keeper ownership
       ({!can_read_keeper_sandbox}).
+    - {!Member_read}: {!Workspace_read} for people only; a service credential
+      is refused with 403. Covers what the workspace's members share: Board
+      post detail, hearths and sub-boards, published artifacts (a member who
+      is not an Admin is told that the store failed, not which host files it
+      names) and durable attachments (a Keeper's ephemeral frame opens only to
+      the owner of a Keeper that pins it). None of them changes a record. As
+      on the single-user server, a read may still do a store's own upkeep: an
+      attachment transform ([max_px], [format], [poster]) keeps its derivative
+      in the cache, an artifact read finishes an interrupted share change, and
+      a Board read may sweep expired posts.
     - {!Admin_only}: judged as [Route_access.Permission Masc_domain.CanAdmin]
       via {!Auth_gate.decide}. Permits only active [Admin] browser sessions
       (with Same-Origin and CSRF enforcement on unsafe methods); [Worker]
@@ -57,6 +67,7 @@ val observer_events_path : string
 
 type access_tier =
   | Workspace_read
+  | Member_read
   | Admin_only
   | Browser_observer_sse
 

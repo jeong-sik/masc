@@ -904,6 +904,69 @@ let respond_board_sub_boards reqd ~reader =
   | Error error -> Http.Response.json_value ~status:`Service_unavailable
       (`Assoc [("error", `String (Board_tool.board_error_to_string error))]) reqd
 
+(* [GET /api/v1/board/<post_id>] once the route has decided who is reading.
+   The single-user and the multi-account servers both answer with this. *)
+let respond_board_post_detail ~reader ~reaction_actor ~voter ~config ~post_id request reqd =
+  match
+    Server_board_post_response_format.of_query (query_param request "format")
+  with
+  | Error error ->
+    respond_json_value_with_cors
+      ~status:`Bad_request
+      request
+      reqd
+      (Server_board_post_response_format.error_json error)
+  | Ok response_format ->
+    (match
+       board_comment_request_of_query
+         ~offset:(query_param request "comment_offset")
+         ~limit:(query_param request "comment_limit")
+     with
+     | Error error ->
+       respond_json_value_with_cors ~status:`Bad_request request reqd error
+     | Ok comment_request ->
+       let status, body =
+         board_post_detail_json ~reader ~comment_request
+           ?focused_comment:(query_param request "comment_focus")
+           ~voter ~reaction_actor ~config:(Some config)
+           ~response_format ~post_id ()
+       in
+       respond_json_with_cors ~status request reqd body)
+
+(* [GET /api/v1/board/hearths], answered the same way by both servers. *)
+let respond_board_hearths ~reader ~(config : Workspace.config) request reqd =
+  let exclude_system = bool_query_param request "exclude_system" ~default:false in
+  let exclude_automation =
+    bool_query_param request "exclude_automation" ~default:false
+  in
+  let cache_key =
+    Printf.sprintf "board:hearths:%s:reader=%s:exclude-system=%b:exclude-automation=%b"
+      (Keeper_api_types.cache_key_string_segment config.Workspace.base_path)
+      (Keeper_api_types.cache_key_string_segment
+         (Masc_board_handlers.Board_access.cache_key reader))
+      exclude_system
+      exclude_automation
+  in
+  let payload =
+    Dashboard_cache.get_or_compute_payload
+      ~preparation:Dashboard_cache.Http_encodings
+      cache_key
+      ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+         let hearths =
+           Board_dispatch.list_hearths ~reader ~exclude_system ~exclude_automation ()
+         in
+         `Assoc
+           [ ( "hearths"
+             , `List
+                 (List.map
+                    (fun (name, count) ->
+                       `Assoc [ "name", `String name; "count", `Int count ])
+                    hearths) )
+           ]))
+  in
+  Server_cached_read_http.respond ~request reqd payload
+
 let activity_events_http_cache_mu = Stdlib.Mutex.create ()
 type cached_activity_events_http = {
   base_events : Yojson.Safe.t;
@@ -1132,36 +1195,7 @@ let add_routes ~sw ~clock router =
          Server_auth.with_board_access
            ~base_path:(Mcp_server.workspace_config state).base_path
            req reqd (fun reader _board_reader_actor ->
-         let config = Mcp_server.workspace_config state in
-         let exclude_system = bool_query_param req "exclude_system" ~default:false in
-         let exclude_automation =
-           bool_query_param req "exclude_automation" ~default:false
-         in
-         let cache_key =
-           Printf.sprintf "board:hearths:%s:reader=%s:exclude-system=%b:exclude-automation=%b"
-             (Keeper_api_types.cache_key_string_segment config.base_path)
-             (Keeper_api_types.cache_key_string_segment
-                (Masc_board_handlers.Board_access.cache_key reader))
-             exclude_system
-             exclude_automation
-         in
-         let payload =
-           Dashboard_cache.get_or_compute_payload
-             ~preparation:Dashboard_cache.Http_encodings
-             cache_key
-             ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s
-             (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                let hearths =
-                  Board_dispatch.list_hearths ~reader
-                    ~exclude_system ~exclude_automation ()
-                in
-                `Assoc [
-                  ("hearths", `List (List.map (fun (name, count) ->
-                    `Assoc [("name", `String name); ("count", `Int count)]
-                  ) hearths));
-                ]))
-         in
-         Server_cached_read_http.respond ~request:req reqd payload
+         respond_board_hearths ~reader ~config:(Mcp_server.workspace_config state) req reqd
        ))
 
   |> Server_route.get Server_route.Public_read "/api/v1/board/curation" (fun state req reqd ->
@@ -1345,34 +1379,13 @@ let add_routes ~sw ~clock router =
           | Some post_id ->
               let config = Mcp_server.workspace_config state in
               let reaction_actor = board_reader_actor in
-                   match
-                     Server_board_post_response_format.of_query
-                       (query_param req "format")
-                   with
-                   | Error error ->
-                     respond_json_value_with_cors
-                       ~status:`Bad_request
-                       request
-                       reqd
-                       (Server_board_post_response_format.error_json error)
-                   | Ok response_format ->
-                     (match
-                        board_comment_request_of_query
-                          ~offset:(query_param req "comment_offset")
-                          ~limit:(query_param req "comment_limit")
-                      with
-                      | Error error ->
-                        respond_json_value_with_cors ~status:`Bad_request
-                          request reqd error
-                      | Ok comment_request ->
-                        let voter = match reaction_actor with Some _ -> reaction_actor | None -> board_voter_query req in
-                        let status, body =
-                          board_post_detail_json ~reader ~comment_request
-                            ?focused_comment:(query_param req "comment_focus")
-                            ~voter ~reaction_actor ~config:(Some config)
-                            ~response_format ~post_id ()
-                        in
-                        respond_json_with_cors ~status request reqd body))
+              let voter =
+                match reaction_actor with
+                | Some _ -> reaction_actor
+                | None -> board_voter_query req
+              in
+              respond_board_post_detail ~reader ~reaction_actor ~voter ~config
+                ~post_id request reqd)
        ))
 
   (* The four Board post/comment/vote routes below consume the auth resolver's

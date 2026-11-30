@@ -10,6 +10,37 @@ val add_routes :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   Http_server_eio.Router.t -> Http_server_eio.Router.t
 
+(** {1 Board reads shared with the multi-account server}
+
+    A route decides who is reading, then answers with these, so the
+    single-user server and {!Server_account_dashboard_bridge} give the same
+    body for the same reader. *)
+
+val respond_board_post_detail :
+  reader:Masc_board_handlers.Board_access.reader ->
+  reaction_actor:string option ->
+  voter:string option ->
+  config:Workspace.config ->
+  post_id:string ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+(** [GET /api/v1/board/<post_id>]: reads [format], [comment_offset],
+    [comment_limit] and [comment_focus] from the request and answers
+    {!Server_routes_http_runtime.board_post_detail_json}. *)
+
+val respond_board_hearths :
+  reader:Masc_board_handlers.Board_access.reader ->
+  config:Workspace.config ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+(** [GET /api/v1/board/hearths]. *)
+
+val respond_board_sub_boards :
+  Http_reqd.t -> reader:Masc_board_handlers.Board_access.reader -> unit
+(** [GET /api/v1/board/sub-boards]. *)
+
 val runtime_prompt_assets_json :
   prompts_dir:string -> embedded_files:string list -> Yojson.Safe.t list
 (** Read-only managed [*.txt] prompt assets. [embedded_files] is the binary

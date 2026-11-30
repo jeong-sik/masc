@@ -95,12 +95,6 @@ test_helpers=(
 # keeps it running exactly as it did before this script existed.
 contract_test=test/test_tool_contract_truth.exe
 
-# Pinned rather than "latest": ubuntu 22.04 ships protoc 3.12, which rejects
-# this repo's protos ("proto3 optional fields, but
-# --experimental_allow_proto3_optional was not set"). The runner image happened
-# to carry a new enough copy, which is why the workflow never installed one.
-protoc_version=25.1
-
 out_dir=""
 floor=2.35
 image="ocaml/opam:ubuntu-22.04-ocaml-5.5"
@@ -141,8 +135,8 @@ fi
 
 host_arch="$(uname -m)"
 case "$host_arch" in
-  x86_64) arch_label=x64; protoc_arch=x86_64 ;;
-  aarch64|arm64) arch_label=arm64; protoc_arch=aarch_64 ;;
+  x86_64) arch_label=x64 ;;
+  aarch64|arm64) arch_label=arm64 ;;
   *) echo "build-linux-release: unsupported host architecture '$host_arch'" >&2; exit 2 ;;
 esac
 
@@ -205,14 +199,12 @@ docker run -d --name "$container" \
   -e LIBRARY_PATH=/usr/local/lib -e CPATH=/usr/local/include \
   "$image" sleep infinity >/dev/null
 
-# libncurses-dev and libprotobuf-dev are here for the opam solve, not for the
-# link. conf-ncurses runs `pkg-config ncurses`, which needs the .pc file that
-# only libncurses-dev carries, and its depext name for Ubuntu is
-# "lib64ncurses-dev" -- not a package here, so opam cannot repair the miss on
-# its own. sandbox-images/ocaml/README.md records the same solve failing that way
-# (exit 20 out of the opam stage, measured 2026-08-26). conf-protoc lists
-# libprotobuf-dev and protobuf-compiler as its depexts; naming them keeps the
-# apt run here instead of somewhere inside `opam install`.
+# libncurses-dev is here for the opam solve, not for the link. conf-ncurses
+# runs `pkg-config ncurses`, which needs the .pc file that only libncurses-dev
+# carries, and its depext name for Ubuntu is "lib64ncurses-dev" -- not a
+# package here, so opam cannot repair the miss on its own.
+# sandbox-images/ocaml/README.md records the same solve failing that way
+# (exit 20 out of the opam stage, measured 2026-08-26).
 echo "== system dependencies"
 docker exec -u root "$container" bash -c '
   set -e
@@ -222,25 +214,8 @@ docker exec -u root "$container" bash -c '
     pkg-config m4 git curl ca-certificates unzip binutils python3 \
     ripgrep poppler-utils ffmpeg \
     libgmp-dev libssl-dev libzstd-dev libsqlite3-dev libpq-dev \
-    libev-dev libffi-dev zlib1g-dev libncurses-dev \
-    libprotobuf-dev protobuf-compiler
+    libev-dev libffi-dev zlib1g-dev libncurses-dev
 '
-
-echo "== protoc $protoc_version"
-docker exec -u root "$container" bash -c "
-  set -e
-  curl -fsSL -o /tmp/protoc.zip \
-    'https://github.com/protocolbuffers/protobuf/releases/download/v${protoc_version}/protoc-${protoc_version}-linux-${protoc_arch}.zip'
-  unzip -q -o /tmp/protoc.zip -d /usr/local
-  chmod +x /usr/local/bin/protoc
-  rm -f /tmp/protoc.zip
-  # apt just put 22.04's protoc 3.12 in /usr/bin as one of conf-protoc's
-  # depexts. /usr/local/bin comes first on PATH, so the pinned copy is what
-  # dune runs -- asserted rather than assumed, because the 3.12 failure is a
-  # proto parse error far from here.
-  protoc --version
-  protoc --version | grep -q '${protoc_version}\$'
-"
 
 echo "== copy tracked sources"
 tracked="$(mktemp)"

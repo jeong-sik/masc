@@ -9,7 +9,7 @@ log_elapsed() {
   echo "${label} in ${elapsed}s"
 }
 
-# opam's depext step (e.g. conf-protoc -> libprotobuf-dev protobuf-compiler)
+# opam's depext step (e.g. conf-gmp -> libgmp-dev)
 # runs apt-get install even when no OS_PACKAGES are requested. A stale runner
 # image index then points at superseded .deb versions and every fetch 404s,
 # so refresh the index unconditionally before any apt or opam install.

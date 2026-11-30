@@ -66,7 +66,7 @@ project rather than the registry's "latest".
 
 The -dev packages are the depexts opam reports for this dependency set
 (`opam install --deps-only --depext-only --dry-run`): libgmp-dev,
-libprotobuf-dev, libsqlite3-dev, libssl-dev, pkg-config, protobuf-compiler.
+libsqlite3-dev, libssl-dev, pkg-config.
 They are installed by apt rather than opam because the opam stage runs as a
 non-root user and the container has no package manager access at run time.
 

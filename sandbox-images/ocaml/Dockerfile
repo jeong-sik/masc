@@ -62,12 +62,10 @@ RUN apt-get update \
       python3-yaml \
       libev-dev \
       libgmp-dev \
-      libprotobuf-dev \
       libsqlite3-dev \
       libssl-dev \
       libzstd-dev \
       libncurses-dev \
-      protobuf-compiler \
       zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
 

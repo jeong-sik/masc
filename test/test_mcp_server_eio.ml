@@ -3895,6 +3895,34 @@ let test_handle_request_routes_task_methods_to_the_store () =
     Yojson.Safe.Util.(unknown |> member "error" |> member "code" |> to_int);
   cleanup_dir base_path
 
+let test_handle_request_routes_skill_methods_to_the_catalog () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let rpc meth params =
+    Mcp_eio.handle_request ~sender:Mcp_eio.Unadmitted ~clock ~sw state
+      (Yojson.Safe.to_string
+         (`Assoc
+           [ ("jsonrpc", `String "2.0"); ("id", `Int 51); ("method", `String meth);
+             ("params", params) ]))
+  in
+  (* A fresh workspace has no skill publication: the request must reach the
+     skill surface (snapshot unavailable), not fall through to
+     Method_not_found. *)
+  let listed = rpc "skills/list" (`Assoc []) in
+  Alcotest.(check int) "skills/list routes to the skill surface" (-32002)
+    Yojson.Safe.Util.(listed |> member "error" |> member "code" |> to_int);
+  let got = rpc "skills/get" (`Assoc [ ("name", `String "demo-skill") ]) in
+  Alcotest.(check int) "skills/get routes to the skill surface" (-32002)
+    Yojson.Safe.Util.(got |> member "error" |> member "code" |> to_int);
+  let other = rpc "skills/purge" (`Assoc []) in
+  Alcotest.(check int) "other skills/ names stay unknown" (-32601)
+    Yojson.Safe.Util.(other |> member "error" |> member "code" |> to_int);
+  cleanup_dir base_path
+
 let test_handle_request_task_augmented_tools_call_branches () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5117,6 +5145,7 @@ let eio_tests = [
   "handle prompts/get tool_help", `Quick, test_handle_request_prompts_get_tool_help;
   "handle resources/list includes tool-help", `Quick, test_handle_request_resources_list_includes_tool_help;
   "handle tasks/* routes to the task store", `Quick, test_handle_request_routes_task_methods_to_the_store;
+  "handle skills/* routes to the skill catalog", `Quick, test_handle_request_routes_skill_methods_to_the_catalog;
   "handle tools/call with params.task branches", `Quick, test_handle_request_task_augmented_tools_call_branches;
   "handle resources/list includes wiki pages", `Quick,
     test_handle_request_resources_list_includes_wiki_pages;

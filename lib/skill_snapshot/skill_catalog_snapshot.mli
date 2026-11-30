@@ -68,6 +68,10 @@ type entry = private
         (** SHA-256 identity of the exact [SKILL.md] bytes. Resource files are
             intentionally outside this revision until resource snapshots are
             introduced. *)
+  ; byte_size : int
+        (** Byte length of the exact [SKILL.md] source text, recorded by the
+            same read that produced {!content_revision}, so a metadata
+            projection can offer a size pin taken from one observation. *)
   }
 
 type rejection_reason =

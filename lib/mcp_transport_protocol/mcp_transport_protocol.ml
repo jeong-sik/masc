@@ -675,12 +675,19 @@ let request_has_continuation_fields = function
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
   | None -> false
 
-let request_supports_elicitation = function
+let request_supports_form_elicitation = function
   | Some (`Assoc fields) -> (
       match List.assoc_opt "_meta" fields with
       | Some (`Assoc meta) -> (
           match List.assoc_opt client_capabilities_meta_key meta with
-          | Some (`Assoc capabilities) -> List.mem_assoc "elicitation" capabilities
+          | Some (`Assoc capabilities) ->
+            (match List.assoc_opt "elicitation" capabilities with
+             | Some (`Assoc []) -> true
+             | Some (`Assoc modes) ->
+               (match List.assoc_opt "form" modes with
+                | Some (`Assoc _) -> true
+                | Some _ | None -> false)
+             | Some _ | None -> false)
           | Some _ | None -> false)
       | Some _ | None -> false)
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)

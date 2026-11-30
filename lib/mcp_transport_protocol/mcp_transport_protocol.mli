@@ -281,10 +281,9 @@ val request_has_continuation_fields : Yojson.Safe.t option -> bool
 (** Whether params contain [requestState] or [inputResponses], regardless of
     field values; the server decides whether it issued a resumable request. *)
 
-val request_supports_elicitation : Yojson.Safe.t option -> bool
-(** Whether the client's declared capabilities include elicitation, i.e. the
-    [clientCapabilities] object in [params._meta] has an [elicitation] key.
-    Absent, malformed, or non-object capabilities answer [false]. *)
+val request_supports_form_elicitation : Yojson.Safe.t option -> bool
+(** A declared [elicitation.form] object or the protocol's empty shorthand
+    supports the form mode. URL-only or malformed declarations do not. *)
 
 val classify_request_protocol :
   require_stateless:bool -> method_:string -> params:Yojson.Safe.t option ->

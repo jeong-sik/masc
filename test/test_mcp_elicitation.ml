@@ -12,6 +12,12 @@ let yojson = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal
 
 module E = Masc.Mcp_elicitation
 
+let owner =
+  E.owner ~workspace:"fixture" ~profile:"full" ~agent_name:"fixture-user"
+    ~credential:"fixture-client-credential"
+
+let evaluate = E.evaluate ~owner:(Some owner)
+
 let args = `Assoc [ ("post_id", `String "p-abc") ]
 
 let accept_answer request_id =
@@ -34,9 +40,9 @@ let test_needs_confirmation_set_is_exact () =
 let test_legacy_never_elicits () =
   E.reset_store_for_test ();
   match
-    E.evaluate
+    evaluate
       ~stateless:false
-      ~supports_elicitation:true
+      ~supports_form_elicitation:true
       ~tool_name:"masc_board_delete"
       ~arguments:args
       ~request_state:None
@@ -47,9 +53,9 @@ let test_legacy_never_elicits () =
 let test_nondestructive_proceeds_without_capability () =
   E.reset_store_for_test ();
   match
-    E.evaluate
+    evaluate
       ~stateless:true
-      ~supports_elicitation:false
+      ~supports_form_elicitation:false
       ~tool_name:"masc_board_post_get"
       ~arguments:args
       ~request_state:None
@@ -60,9 +66,9 @@ let test_nondestructive_proceeds_without_capability () =
 let test_no_capability_refuses_destructive () =
   E.reset_store_for_test ();
   match
-    E.evaluate
+    evaluate
       ~stateless:true
-      ~supports_elicitation:false
+      ~supports_form_elicitation:false
       ~tool_name:"masc_board_delete"
       ~arguments:args
       ~request_state:None
@@ -79,9 +85,9 @@ let test_no_capability_refuses_destructive () =
 let test_first_call_asks () =
   E.reset_store_for_test ();
   match
-    E.evaluate
+    evaluate
       ~stateless:true
-      ~supports_elicitation:true
+      ~supports_form_elicitation:true
       ~tool_name:"masc_board_delete"
       ~arguments:args
       ~request_state:None
@@ -101,9 +107,9 @@ let test_accept_resume_proceeds_once () =
   E.reset_store_for_test ();
   let pending =
     match
-      E.evaluate
+      evaluate
         ~stateless:true
-        ~supports_elicitation:true
+        ~supports_form_elicitation:true
         ~tool_name:"masc_board_delete"
         ~arguments:args
         ~request_state:None
@@ -112,9 +118,9 @@ let test_accept_resume_proceeds_once () =
   in
   let answer = accept_answer pending.request_id in
   (match
-     E.evaluate
+     evaluate
        ~stateless:true
-       ~supports_elicitation:true
+       ~supports_form_elicitation:true
        ~tool_name:"masc_board_delete"
        ~arguments:args
        ~request_state:(Some pending.id)
@@ -123,9 +129,9 @@ let test_accept_resume_proceeds_once () =
    | _ -> Alcotest.fail "accepted resume did not proceed");
   (* Single use: the same state cannot approve a second call. *)
   (match
-     E.evaluate
+     evaluate
        ~stateless:true
-       ~supports_elicitation:true
+       ~supports_form_elicitation:true
        ~tool_name:"masc_board_delete"
        ~arguments:args
        ~request_state:(Some pending.id)
@@ -139,9 +145,9 @@ let test_decline_and_cancel_refuse () =
       E.reset_store_for_test ();
       let pending =
         match
-          E.evaluate
+          evaluate
             ~stateless:true
-            ~supports_elicitation:true
+            ~supports_form_elicitation:true
             ~tool_name:"masc_file_delete"
             ~arguments:args
             ~request_state:None
@@ -150,9 +156,9 @@ let test_decline_and_cancel_refuse () =
       in
       let answer = `Assoc [ (pending.request_id, `Assoc [ ("action", `String action) ]) ] in
       match
-        E.evaluate
+        evaluate
           ~stateless:true
-          ~supports_elicitation:true
+          ~supports_form_elicitation:true
           ~tool_name:"masc_file_delete"
           ~arguments:args
           ~request_state:(Some pending.id)
@@ -164,9 +170,9 @@ let test_decline_and_cancel_refuse () =
 let test_unknown_state_and_state_only_resume_refuse () =
   E.reset_store_for_test ();
   (match
-     E.evaluate
+     evaluate
        ~stateless:true
-       ~supports_elicitation:true
+       ~supports_form_elicitation:true
        ~tool_name:"masc_board_delete"
        ~arguments:args
        ~request_state:(Some "elicit_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
@@ -175,9 +181,9 @@ let test_unknown_state_and_state_only_resume_refuse () =
    | _ -> Alcotest.fail "forged state did not refuse");
   let pending =
     match
-      E.evaluate
+      evaluate
         ~stateless:true
-        ~supports_elicitation:true
+        ~supports_form_elicitation:true
         ~tool_name:"masc_board_delete"
         ~arguments:args
         ~request_state:None
@@ -185,9 +191,9 @@ let test_unknown_state_and_state_only_resume_refuse () =
     with Ask pending -> pending | _ -> Alcotest.fail "expected Ask"
   in
   (match
-     E.evaluate
+     evaluate
        ~stateless:true
-       ~supports_elicitation:true
+       ~supports_form_elicitation:true
        ~tool_name:"masc_board_delete"
        ~arguments:args
        ~request_state:(Some pending.id)
@@ -199,9 +205,9 @@ let test_mismatched_resume_refuses () =
   E.reset_store_for_test ();
   let pending =
     match
-      E.evaluate
+      evaluate
         ~stateless:true
-        ~supports_elicitation:true
+        ~supports_form_elicitation:true
         ~tool_name:"masc_board_delete"
         ~arguments:args
         ~request_state:None
@@ -210,9 +216,9 @@ let test_mismatched_resume_refuses () =
   in
   let other_args = `Assoc [ ("post_id", `String "p-other") ] in
   (match
-     E.evaluate
+     evaluate
        ~stateless:true
-       ~supports_elicitation:true
+       ~supports_form_elicitation:true
        ~tool_name:"masc_board_delete"
        ~arguments:other_args
        ~request_state:(Some pending.id)
@@ -222,46 +228,40 @@ let test_mismatched_resume_refuses () =
 
 let test_malformed_answers_refuse () =
   List.iter
-    (fun answer ->
+    (fun answer_for ->
       E.reset_store_for_test ();
       let pending =
         match
-          E.evaluate
+          evaluate
             ~stateless:true
-            ~supports_elicitation:true
+            ~supports_form_elicitation:true
             ~tool_name:"masc_board_delete"
             ~arguments:args
             ~request_state:None
             ~input_responses:None
         with Ask pending -> pending | _ -> Alcotest.fail "expected Ask"
       in
-      ignore pending;
-      (match answer with
-       | `Assoc [ (key, _) ] ->
-           (* Only the pending request key is valid; anything else refuses. *)
-           (match key with
-            | "confirm_wrong" -> ()
-            | _ -> Alcotest.fail "fixture key must be wrong for this case")
-       | _ -> Alcotest.fail "fixture must be an object");
       match
-        E.evaluate
+        evaluate
           ~stateless:true
-          ~supports_elicitation:true
+          ~supports_form_elicitation:true
           ~tool_name:"masc_board_delete"
           ~arguments:args
           ~request_state:(Some pending.id)
-          ~input_responses:(Some answer)
+          ~input_responses:(Some (answer_for pending.request_id))
       with Refuse _ -> ()
       | _ -> Alcotest.fail "malformed answer did not refuse")
     [
-      `Assoc [ ("confirm_wrong", `Assoc [ ("action", `String "accept") ]) ];
-      `Assoc [ ("confirm_wrong", `String "accept") ];
-      `Assoc [];
+      (fun request_id ->
+        `Assoc [ (request_id, `Assoc [ ("action", `String "accept") ]) ]);
+      (fun request_id -> `Assoc [ (request_id, `String "accept") ]);
+      (fun _ -> accept_answer "confirm_wrong");
+      (fun _ -> `Assoc []);
     ]
 
 let test_input_requests_shape () =
   E.reset_store_for_test ();
-  let pending = E.new_pending ~tool_name:"masc_board_delete" ~arguments:args in
+  let pending = E.new_pending ~owner ~tool_name:"masc_board_delete" ~arguments:args in
   let request = E.input_requests_json pending in
   (match request with
    | `Assoc [ (key, (`Assoc fields)) ] ->
@@ -281,9 +281,9 @@ let test_input_requests_shape () =
 let test_dry_cleanup_proceeds_and_live_cleanup_asks () =
   E.reset_store_for_test ();
   (match
-     E.evaluate
+     evaluate
        ~stateless:true
-       ~supports_elicitation:true
+       ~supports_form_elicitation:true
        ~tool_name:"masc_board_cleanup"
        ~arguments:(`Assoc [ ("dry_run", `Bool true) ])
        ~request_state:None
@@ -291,9 +291,9 @@ let test_dry_cleanup_proceeds_and_live_cleanup_asks () =
    with Proceed false -> ()
    | _ -> Alcotest.fail "dry cleanup asked");
   (match
-     E.evaluate
+     evaluate
        ~stateless:true
-       ~supports_elicitation:true
+       ~supports_form_elicitation:true
        ~tool_name:"masc_board_cleanup"
        ~arguments:(`Assoc [ ("dry_run", `Bool false) ])
        ~request_state:None
@@ -304,9 +304,9 @@ let test_dry_cleanup_proceeds_and_live_cleanup_asks () =
 let test_nondestructive_continuation_refuses () =
   E.reset_store_for_test ();
   (match
-     E.evaluate
+     evaluate
        ~stateless:true
-       ~supports_elicitation:true
+       ~supports_form_elicitation:true
        ~tool_name:"masc_status"
        ~arguments:args
        ~request_state:(Some "opaque")
@@ -314,9 +314,9 @@ let test_nondestructive_continuation_refuses () =
    with Refuse _ -> ()
    | _ -> Alcotest.fail "unissued continuation executed");
   (match
-     E.evaluate
+     evaluate
        ~stateless:true
-       ~supports_elicitation:true
+       ~supports_form_elicitation:true
        ~tool_name:"masc_status"
        ~arguments:args
        ~request_state:None
@@ -324,11 +324,41 @@ let test_nondestructive_continuation_refuses () =
    with Refuse _ -> ()
    | _ -> Alcotest.fail "unissued answer executed")
 
+let test_form_capability () =
+  let declares modes =
+    Some
+      (`Assoc
+        [ "_meta",
+          `Assoc
+            [ Mcp_transport_protocol.client_capabilities_meta_key,
+              `Assoc [ "elicitation", modes ]
+            ]
+        ])
+  in
+  let supports params = Mcp_transport_protocol.request_supports_form_elicitation params in
+  check bool_ "form declared" true (supports (declares (`Assoc [ "form", `Assoc [] ])));
+  check bool_ "empty shorthand" true (supports (declares (`Assoc [])));
+  check bool_ "URL only" false (supports (declares (`Assoc [ "url", `Assoc [] ])));
+  check bool_ "malformed form capability" false
+    (supports (declares (`Assoc [ "form", `Bool true ])))
+;;
+
+let test_authentication_required () =
+  match E.evaluate ~stateless:true ~supports_form_elicitation:true ~owner:None
+    ~tool_name:"masc_board_delete" ~arguments:args ~request_state:None ~input_responses:None with
+  | E.Refuse { decision = None; _ } -> ()
+  | E.Proceed _ | E.Ask _ | E.Refuse { decision = Some _; _ } ->
+    Alcotest.fail "confirmation requires an authenticated request"
+;;
+
 let () =
   Alcotest.run "mcp_elicitation"
     [
       ( "gate",
-        [ Alcotest.test_case "destructive set is exact" `Quick test_needs_confirmation_set_is_exact
+        [ Alcotest.test_case "client declares form mode" `Quick test_form_capability
+        ; Alcotest.test_case "confirmation requires an authenticated request" `Quick
+            test_authentication_required
+        ; Alcotest.test_case "destructive set is exact" `Quick test_needs_confirmation_set_is_exact
         ; Alcotest.test_case "legacy never elicits" `Quick test_legacy_never_elicits
         ; Alcotest.test_case "read-only proceeds without capability" `Quick
             test_nondestructive_proceeds_without_capability

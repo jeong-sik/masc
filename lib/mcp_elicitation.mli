@@ -25,12 +25,20 @@ type decision =
 val decision_to_string : decision -> string
 val decision_of_string : string -> (decision, string) result
 
-type pending = {
+type owner
+(** The verified workspace, endpoint profile, caller and client credential
+    of a request. The credential itself is never stored on the pending row. *)
+
+val owner :
+  workspace:string -> profile:string -> agent_name:string -> credential:string -> owner
+
+type pending = private {
   id : string;  (** Opaque [requestState] minted by the server. *)
   request_id : string;  (** The single [inputRequests] key for this round. *)
   tool_name : string;
   arguments : Yojson.Safe.t;
   created_iso : string;
+  owner : owner;
 }
 (** One unanswered confirmation. The tool and arguments the client must
     replay verbatim on resume; a resume naming a different tool or
@@ -47,13 +55,8 @@ val needs_confirmation : string -> bool
 val confirmation_message : tool_name:string -> string
 (** The user-facing question for [tool_name]. *)
 
-val new_pending : tool_name:string -> arguments:Yojson.Safe.t -> pending
-(** Mint and register a fresh pending confirmation. *)
-
-val register_pending : pending -> unit
-val take_pending : string -> pending option
-(** Single-use store. [take_pending] atomically removes the entry, so one
-    [requestState] can resume at most one call. *)
+val new_pending : owner:owner -> tool_name:string -> arguments:Yojson.Safe.t -> pending
+(** Mint a fresh pending confirmation. *)
 
 val pending_for_test : string -> pending option
 (** Read-only lookup for tests; production code uses [take_pending]. *)
@@ -83,7 +86,8 @@ type gate_outcome =
 
 val evaluate :
   stateless:bool ->
-  supports_elicitation:bool ->
+  supports_form_elicitation:bool ->
+  owner:owner option ->
   tool_name:string ->
   arguments:Yojson.Safe.t ->
   request_state:string option ->
@@ -96,5 +100,6 @@ val evaluate :
     is [Proceed false] for non-destructive tools, [Ask] for a first call
     to a destructive tool, and on resume only an [Accept] matching the
     pending call [Proceed true]. Every other resume is [Refuse], and a
-    stateless client without elicitation capability gets [Refuse] rather
-    than a silent execution of a destructive tool. *)
+    stateless client without form capability or an authenticated owner
+    gets [Refuse]. Only a resume with the same owner can consume its
+    pending confirmation. *)

@@ -1382,12 +1382,31 @@ let handle_request
                           | Mcp_transport_protocol.Stateless_protocol _ -> true
                           | Mcp_transport_protocol.Legacy_protocol -> false
                         in
+                        let elicitation_owner, audit_agent =
+                          match sender with
+                          | Mcp_server_eio_types.Admitted
+                              (Auth.Bearer { agent_name; token; resolved = Auth.Token_credential _; _ }) ->
+                            let owner =
+                              if stateless && Mcp_elicitation.needs_confirmation name
+                              then
+                                Some (Mcp_elicitation.owner
+                                  ~workspace:base_path
+                                  ~profile:(Mcp_server_eio_types.tool_profile_to_string call_profile)
+                                  ~agent_name ~credential:token)
+                              else None
+                            in
+                            owner, agent_name
+                          | Mcp_server_eio_types.Admitted
+                              (Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ }
+                              | Auth.Auth_off | Auth.Anonymous)
+                          | Mcp_server_eio_types.Unadmitted -> None, "unauthenticated"
+                        in
                         let elicitation_outcome =
                           Mcp_elicitation.evaluate
                             ~stateless
-                            ~supports_elicitation:
-                              (Mcp_transport_protocol.request_supports_elicitation
-                                 req.params)
+                            ~supports_form_elicitation:
+                              (Mcp_transport_protocol.request_supports_form_elicitation req.params)
+                            ~owner:elicitation_owner
                             ~tool_name:name
                             ~arguments:
                               (Mcp_server_eio_call_request.arguments call)
@@ -1396,16 +1415,10 @@ let handle_request
                             ~input_responses:
                               (Mcp_server_eio_call_request.input_responses call)
                         in
-                        let claimed_agent =
-                          Option.value
-                            ~default:"unknown"
-                            (Mcp_server_eio_caller_identity.caller_agent_name_from_arguments
-                               (Mcp_server_eio_call_request.arguments call))
-                        in
                         let audit_elicitation ~action ~outcome ~state_id =
                           Audit_log.log_action
                             (Mcp_server.workspace_config state)
-                            ~agent_id:claimed_agent
+                            ~agent_id:audit_agent
                             ~action:(Audit_log.Custom action)
                             ~details:
                               (`Assoc

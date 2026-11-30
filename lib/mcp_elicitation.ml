@@ -5,12 +5,35 @@ type decision =
   | Decline
   | Cancel
 
+type owner =
+  { workspace : string
+  ; profile : string
+  ; agent_name : string
+  ; credential_fingerprint : Agent_core_sha256.t
+  }
+
+let owner ~workspace ~profile ~agent_name ~credential =
+  { workspace
+  ; profile
+  ; agent_name
+  ; credential_fingerprint = Agent_core_sha256.digest_string credential
+  }
+;;
+
+let same_owner left right =
+  String.equal left.workspace right.workspace
+  && String.equal left.profile right.profile
+  && String.equal left.agent_name right.agent_name
+  && Agent_core_sha256.equal left.credential_fingerprint right.credential_fingerprint
+;;
+
 type pending = {
   id : string;
   request_id : string;
   tool_name : string;
   arguments : Yojson.Safe.t;
   created_iso : string;
+  owner : owner;
 }
 
 type gate_outcome =
@@ -51,13 +74,14 @@ let confirmation_message ~tool_name =
                   without recovery. Answer Approved only if you mean it."
     tool_name
 
-let new_pending ~tool_name ~arguments =
+let new_pending ~owner ~tool_name ~arguments =
   {
     id = Random_id.prefixed ~prefix:"elicit_" ~bytes:24;
     request_id = "confirm_" ^ Random_id.hex ~bytes:8;
     tool_name;
     arguments;
     created_iso = Masc_domain.now_iso ();
+    owner;
   }
 
 (* Single-use pending store. Module-level mutable state is deliberate: the
@@ -76,11 +100,13 @@ let with_pending_lock f =
 let register_pending (p : pending) =
   with_pending_lock (fun () -> Hashtbl.replace pending p.id p)
 
-let take_pending id =
+let take_pending ~owner id =
   with_pending_lock (fun () ->
       match Hashtbl.find_opt pending id with
-      | None -> None
-      | Some p -> Hashtbl.remove pending id; Some p)
+      | Some p when same_owner p.owner owner ->
+        Hashtbl.remove pending id;
+        Some p
+      | Some _ | None -> None)
 
 let pending_for_test id =
   with_pending_lock (fun () -> Hashtbl.find_opt pending id)
@@ -142,8 +168,8 @@ let decode_responses ~request_id responses =
       | _ -> Error "inputResponses must carry exactly the pending request")
   | Some _ -> Error "inputResponses must be an object"
 
-let evaluate ~stateless ~supports_elicitation ~tool_name ~arguments ~request_state
-    ~input_responses =
+let evaluate ~stateless ~supports_form_elicitation ~owner ~tool_name ~arguments
+    ~request_state ~input_responses =
   if not stateless
   then Proceed false
   else if not (needs_confirmation tool_name)
@@ -161,23 +187,28 @@ let evaluate ~stateless ~supports_elicitation ~tool_name ~arguments ~request_sta
     else Proceed false)
   else if String.equal tool_name "masc_board_cleanup" && cleanup_is_dry arguments
   then Proceed false
-  else if not supports_elicitation
+  else if not supports_form_elicitation
   then
     Refuse
       {
         message =
           "destructive tool requires user confirmation, and this client's \
-           capabilities do not declare elicitation; the call was not executed";
+           capabilities do not declare form elicitation; the call was not executed";
         decision = None;
       }
   else
-    match request_state with
-    | None ->
-        let pending = new_pending ~tool_name ~arguments in
+    match owner, request_state with
+    | None, _ ->
+      Refuse
+        { message = "destructive tool confirmation requires an authenticated client"
+        ; decision = None
+        }
+    | Some owner, None ->
+        let pending = new_pending ~owner ~tool_name ~arguments in
         register_pending pending;
         Ask pending
-    | Some state_id -> (
-        match take_pending state_id with
+    | Some owner, Some state_id -> (
+        match take_pending ~owner state_id with
         | None ->
             Refuse
               {

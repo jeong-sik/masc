@@ -215,28 +215,32 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 | `settle answer_absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` |
 | `settle (answer_failed f)` | `Failed f` | `Failed f`. `r.invalidated` 면 `retryable = true` | `freshness = Stale`, `reading = Read_failed f` | `freshness = Stale`, `reading = Read_failed f`. `r.invalidated` 면 `retryable = true` |
 | `settle answer_not_ready` | `invalidate` 와 같아요 | `Unreported` | `freshness = Stale`, `reading = Idle` | `freshness = Stale`, `reading = Idle` |
-| `extend r'` (같은 읽기의 다음 호출) | `reserve r'` 와 같아요 | `r.since_ns = r'.since_ns` 면 `Loading { r' with invalidated = r.invalidated }`, 아니면 `reserve r'` 와 같아요 | `reserve r'` 와 같아요 | `r.since_ns = r'.since_ns` 면 `reading = Reading { r' with invalidated = r.invalidated }`, 아니면 `reserve r'` 와 같아요 |
+| `extend r'` (같은 읽기의 다음 호출) | `supersede r'` 와 같아요 | `r.since_ns = r'.since_ns` 면 `Loading { r' with invalidated = r.invalidated }`, 아니면 `supersede r'` 와 같아요 | `supersede r'` 와 같아요 | `r.since_ns = r'.since_ns` 면 `reading = Reading { r' with invalidated = r.invalidated }`, 아니면 `supersede r'` 와 같아요 |
 | `supersede r'` (앞지르는 요청) | `Loading r'` | `Loading r'` | `reading = Reading r'` | `reading = Reading r'` |
 | `invalidate` (바뀌었다는 알림) | `Failed` 는 `retryable = true` 로, 나머지는 그대로 | `Loading { r with invalidated = true }` | `freshness = Stale`. `Read_failed f` 는 `retryable = true` 로 | `freshness = Stale`, `reading = Reading { r with invalidated = true }` |
 
 - `Value Fresh Idle` 은 `freshness = Fresh`, `reading = Idle` 인 값이에요.
-- 다시 읽기는 `freshness` 를 바꾸지 않아요. 알림 없이 다시 읽는 최신 값은 답이 올 때까지 최신으로, 알림 뒤 다시 읽는 값은 stale 로 보여요.
+- 다시 읽기는 `freshness` 를 바꾸지 않아요. 알림 없이 다시 읽는 최신 값은 답이 올 때까지 최신으로, 알림 뒤 다시 읽는 값은 stale 로 보여요. 알림이나 쓰기를 받은 자리는 GET 을 보내기 전에 `invalidate` 해요.
 - r 키는 다시 읽기 전에 모든 칸을 `invalidate` 해요(`Model.mark_all_domains_stale`). 그래서 r 키로 다시 읽는 값은 지금처럼 stale 로 보여요.
 - 다시 읽기의 실패는 지금 `fetch_failed` 처럼 값을 stale 로 두고, 실패를 `reading` 에 남겨요.
 
 - 「살아 있음」은 3.3 이 정해요. `reserve` 는 새 읽기 `r'` 의 epoch 와 `since_ns` 로 옛 읽기 `r` 가 살아 있는지 봐요.
-- `extend` 는 같은 읽기가 이어질 때 epoch 와 기한만 다음 호출의 것으로 옮겨요. 같은 읽기인지는 `since_ns` 로 봐요. 그래서 부르는 쪽은 첫 호출을 보낸 시각을 `r'.since_ns` 로 넣어요(지금 `Reply_chat_queue` 의 `requested_at`). `invalidated` 는 읽기 전체에 대한 사실이라 그대로 둬요.
+- `extend` 는 같은 읽기가 이어질 때 epoch 와 기한만 다음 호출의 것으로 옮겨요. 같은 읽기인지는 `since_ns` 로 봐요. 그래서 부르는 쪽은 첫 호출을 보낸 시각을 `r'.since_ns` 로 넣어요(지금 `Reply_chat_queue` 의 `requested_at`). `invalidated` 는 읽기 전체에 대한 사실이라 그대로 둬요. 시각이 다르면 `r'` 는 store 의 가드를 지난 새 읽기라서 `supersede r'` 와 같아요. 앞 읽기에 온 알림은 새 읽기로 넘어가지 않아요. 새 읽기는 그 알림 뒤에 나갔으니까요.
 - `supersede` 는 나가 있는 읽기를 버려요. 버린 읽기의 답은 store 의 가드가 `since_ns` 로 버려요. `Reply_chat_queue` 는 칸에 적힌 시각(읽기의 `since_ns`, 값의 관측 시각, 실패 시각)보다 먼저 보낸 요청의 답을 버려요(`update_http.ml` 의 `Reply_chat_queue` 첫 가드). 새 읽기는 알림 뒤에 나갔으니 `invalidated` 가 거짓이에요.
 
 | 보내는 자리 | 전이 |
 |---|---|
 | planner·SSE·답 처리가 보내는 GET(`step` 의 예약) | `reserve` |
+| 알림·쓰기 뒤의 다시 읽기(아래 목록) | `invalidate` 뒤 `reserve` |
+| 검증 목록의 다음 generation(`step` 의 `Get_verifications` 예약) | `supersede`. 지난 generation 의 답은 store 가 버려요 |
 | chat queue 의 다음 쪽(`Reply_chat_queue`, `result = None`) | `extend` |
 | planning 의 Goals 답 뒤 Tasks(`Work_store.await_planning_tasks`) | `extend` |
 | run-next POST(`update_input.ml`)와 그 답 뒤의 다시 읽기(`Reply_keeper_run_next`) | `supersede` |
 | 운영자 메모를 쓴 뒤의 다시 읽기(`Keeper_context_store.settle_operator_note_write`) | `invalidate` 뒤 `supersede`. `operator_note_read_after` 가 앞 읽기의 답을 버려요 |
 | board 복구 목록의 다음 generation(`Board_recovery.read`) | `supersede`. 지난 generation 의 답은 store 가 버려요 |
 
+- 알림·쓰기 뒤의 다시 읽기는 이래요. asks 는 `Agent_input_required`·`Keeper_asks_changed`, gate 는 승인 대기열·규칙·gate 모드 알림과 gate 결정·gate 변경 결과(`Work_store.invalidate_gate`), tool approvals 는 `Tool_approval_waits_changed`, planning 은 `Pending_confirms_changed`·`Goal_projection_changed`·검증 결정(`Work_store.invalidate_planning`)이에요. 1e-2a 까지는 `Update.start` 가 이 칸의 GET 을 예약할 때 값을 stale 로 둬서, 이 자리들은 `invalidate` 를 부르지 않았어요.
+- 알림 없는 다시 읽기는 최신으로 남아요. 이미 연 파일을 다시 여는 운영자, gate 재시도(`Slash.Gate_retry`), 권한이 바뀐 뒤와 설정을 바꾼 뒤의 force 읽기, Keeper 수명 작업 뒤 Keeper 탭의 force 읽기예요.
 - key 를 data 에 두는 칸은 key 가 같을 때만 그 칸을 넘기고, 다르면 `unreported` 를 넘겨요. 열린 파일(`Infra_store.open_file_for_current`)과 저장소 변경(`repo_id`)이 이렇게 해요.
 - 아래 자리는 지금처럼 값을 버리고 「불러오는 중」으로 읽어요. 칸 대신 `unreported` 를 넘겨서 `Loading r` 가 돼요.
   - 대기열 읽기(`Fleet_store.queue_read_slot`), board 복구 목록, harness 읽기(`harness_read`): data 가 없거나, `view_fetches.ml` 의 `is_loading` 가드(대기열·board 복구·harness)가 `Loading` 만 읽기로 봐요. 값을 두면 읽는 동안 planner 가 다시 요청해요.
@@ -395,8 +399,9 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 1e-2b·1e-3 은 조금 바꿔요.
 
 - 읽는 동안 알림이 온 답은 지금처럼 `Fresh` 가 아니라 `Stale` 로 들어가서, 다음 계획에서 한 번 더 읽어요. 그 사이 실패한 답은 다시 해 볼 실패가 돼요.
-- force 로 예약한 최신 값은 stale 이 되지 않아요. 1e-2a 까지의 `Update.start` 는 예약한 값을 stale 로 둬서, 읽는 동안 planner 가 같은 GET 을 다시 보냈어요. 1e-2b 부터는 보내지 않아요.
+- 알림 없이 예약한 최신 값은 stale 이 되지 않아요. 1e-2a 까지의 `Update.start` 는 예약한 값을 stale 로 둬서, 읽는 동안 planner 가 같은 GET 을 다시 보냈어요. 1e-2b 부터는 보내지 않아요. 알림이나 쓰기 뒤의 다시 읽기는 그 자리가 먼저 `invalidate` 해서 지금처럼 stale 로 보여요.
 - 실패·없음 칸을 다시 읽는 동안 실패 문구 대신 「불러오는 중」을 그려요. 1c 의 다섯 칸, 저장소 변경, 파일 미리보기예요.
+- 그 다시 읽기는 GET 이 하나 늘어요. 지금의 `needs_fetch` 는 `Loading` 을 다시 요청할 칸으로 보고, 다시 해 볼 수 없는 실패(`retryable = false`)는 보지 않아요. 그래서 읽는 동안 계획마다 같은 GET 이 들어가고, executor 가 이것을 하나로 합쳐 앞 읽기 뒤에 한 번 더 보내요.
 - `fetch_failed` 는 값 칸에 실패를 `Read_failed` 로 남겨요. 값은 지금처럼 stale 이고, 지금의 `needs_fetch` 는 `freshness` 만 봐서 요청은 같아요.
 
 2단계 전까지 지금의 `needs_fetch` 는 `reading` 을 보지 않고 `freshness` 만 봐요. 그래서 다시 읽기를 예약해도 요청은 지금과 같고, 실패한 다시 읽기를 계속 요청하는 2.3 은 2단계에서 닫혀요. 1c 의 화면 차이는 #55772 본문에, 1e-2b 의 것은 위 목록과 그 PR 본문에 적었어요. 1d·1e-1·1e-2a 는 화면을 바꾸지 않아요.
@@ -404,6 +409,8 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 ## 6. 열린 질문
 
 - 1e-3: 다른 칸의 답에서 만든 값이나 로컬 편집을 칸에 쓰는 곳도 지금은 `settle` 이에요. sandboxes 대체 값(`Infra_store.apply_sandboxes_fallback`, roster·tool series 답마다 다시 계산), candle 대체 값(`Work_store.apply_candle_ledger_fallback`), 설정 편집(`Config_store.apply_tui_pref_op`), POST 결과 덧붙이기(`Knowledge_store` 의 artifact check·공유 결과)예요. 1e-2b 의 `settle` 은 칸의 읽기를 끝내요. 알림 뒤 이런 쓰기가 먼저 오면 쓴 값이 stale 로 들어가고, 뒤에 온 진짜 답은 읽기가 끝난 칸에 fresh 로 들어가요. 알림을 잃는 것은 지금과 같아요. 나가 있는 읽기를 끝내면 안 되는 칸은 1e-3 에서 다른 전이를 둬요.
+- 1e-3: 실패를 `Observed.failed` 로 바로 쓰는 자리는 읽기의 `invalidated` 를 보지 않아요. 대기열(`Reply_chat_queue`), harness(`Work_store.fail_harness_read`), 대화 기록(`Fleet_store.mark_chat_history_failed`), board 글, 브라우저 탭이에요. 알림 뒤의 실패도 최종 실패로 남고, 대화 기록은 값 칸에 `Reading` 을 남겨요. 1e-3 이 이 자리를 `settle (answer_failed f)` 로 바꿔요.
+- 2단계: 쓰기 뒤의 다시 읽기 가운데 1e-2a 까지도 stale 로 두지 않던 자리는 그대로예요. provider 계정·integration, tool approval mode, 늦은 승인 시도예요. `Read_slot` 과 같이 쓰기 뒤 읽기를 봐요.
 - 2단계: executor 는 나가 있는 GET 과 같은 GET 을 뒤에 한 번 더 보내요(1절). 칸은 그 뒤 호출을 몰라요. `reserve` 는 살아 있는 앞 읽기를 두고, 그 답이 `settle` 로 읽기를 끝낸 뒤 뒤 호출이 나가요. 그 사이 온 알림은 값을 stale 로만 두고, 뒤 호출의 답이 fresh 로 덮어요. 뒤 호출을 칸에 적을지(앞 읽기의 답이 그 칸을 뒤 읽기로 넘김), executor 의 다시 보내기도 `step` 의 예약을 지나게 할지 `Read_slot` 과 같이 정해요.
 
 - 3단계를 E 의 `shown` 으로 갈지, C 의 레코드로 바꿀지. 2단계가 들어간 뒤 화면 자리를 다시 세고 정해요.

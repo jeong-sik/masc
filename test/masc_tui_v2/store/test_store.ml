@@ -31480,30 +31480,36 @@ let () =
                      })
               in
               Alcotest.(check bool)
-                "Skill delete with Settings overlay over Keepers Config keeps Settings overlay and Target_runtime untouched"
+                "Skill delete with Settings overlay over Keepers Config closes the inspector"
+                true (Option.is_none m_k_del.nav.inspector);
+              Alcotest.(check bool)
+                "Skill delete with Settings overlay over Keepers Config keeps Settings overlay"
                 true
-                (Option.is_none m_k_del.nav.inspector
-                 && Option.equal Nav.equal_overlay m_k_del.nav.overlay
-                      (Some (Nav.Settings Nav.Settings_providers_models))
-                 && (match m_k_del.config.target with
-                    | Wire_config.Target_runtime -> true
-                    | Wire_config.Target_keeper _
-                    | Wire_config.Target_keeper_create ->
-                        false)
-                 (* The schema slot may wait on the Settings target's own
-                    read (an absent slot waits on the read that went out),
-                    never on the Keepers config target's. *)
-                 && (let schema_reads =
-                       List.filter_map
-                         (function
-                           | Cmd.Http_get { req = Cmd.Get_config_schema target; _ } -> Some target
-                           | _ -> None)
-                         (Cmd.flatten k_del_cmds)
-                     in
-                     List.for_all
-                       (Config_store.equal_config_target Wire_config.Target_runtime)
-                       schema_reads
-                     && (schema_reads <> [] || not (Observed.is_loading m_k_del.config.schema))));
+                (Option.equal Nav.equal_overlay m_k_del.nav.overlay
+                   (Some (Nav.Settings Nav.Settings_providers_models)));
+              Alcotest.(check bool)
+                "Skill delete with Settings overlay over Keepers Config keeps Target_runtime"
+                true
+                (match m_k_del.config.target with
+                 | Wire_config.Target_runtime -> true
+                 | Wire_config.Target_keeper _
+                 | Wire_config.Target_keeper_create ->
+                     false);
+              (* The Keepers config tab under the overlay may ask for its own
+                 target's schema. The Settings schema slot waits only on a
+                 Settings-target read: an absent slot waits on the read that
+                 went out, and the step reserves the slot only for its own
+                 target. *)
+              Alcotest.(check bool)
+                "Skill delete with Settings overlay over Keepers Config leaves the schema waiting only on a Target_runtime read"
+                true
+                (not (Observed.is_loading m_k_del.config.schema)
+                 || List.exists
+                      (function
+                        | Cmd.Http_get { req = Cmd.Get_config_schema target; _ } ->
+                            Config_store.equal_config_target target Wire_config.Target_runtime
+                        | _ -> false)
+                      (Cmd.flatten k_del_cmds));
               (* 5. Knowledge Memory view mode switches do not reset keeper_detail_scroll_offset *)
               let m_kmem =
                 {

@@ -464,9 +464,11 @@ val set_chat_queue :
 
 val queue_read_slot : chat_queue -> unit Observed.t
 (** The slot a queue read's transition starts from. The queue read holds no
-    data, so a finished read counts as no answer: the slot is [Loading] while a
-    read is out, which the planner's [is_loading] guard and
-    [Reply_chat_queue]'s [since_ns] guard read. *)
+    data, so a finished read counts as no answer. The slot is [Loading] from a
+    read's first partial page, or from run-next's read-back, until the answer;
+    the queue GETs the planner and the SSE handler send are not reserved.
+    [Reply_chat_queue]'s guard drops pages of a read sent before the one the
+    slot holds. *)
 
 val turn_records_for :
   keeper:string -> t -> Wire_fleet.keeper_turn_records Observed.t

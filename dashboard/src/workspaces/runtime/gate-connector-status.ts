@@ -28,6 +28,11 @@ const DIRECTORY_STATE_LABEL: Record<DirectoryState, string> = {
 export function GateConnectorStatus({ gateway }: { readonly gateway: GateConnectorGateway }) {
   const state = GATEWAY_STATE_DISPLAY[gateway.gateway_state]
   const directory = gateway.directory
+  const missingToken = !gateway.bot_token_present
+    ? '봇 토큰 없음'
+    : gateway.app_token_present === false
+      ? '앱 토큰 없음'
+      : null
   const failures: readonly (readonly [string, readonly string[]])[] = directory
     ? [
         ['권한 거부', directory.directory_permission_denied],
@@ -39,9 +44,9 @@ export function GateConnectorStatus({ gateway }: { readonly gateway: GateConnect
     <div data-testid="gate-connector-status" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', fontSize: 'var(--fs-11)' }}>
       <div>
         게이트웨이 <span style=${{ color: state.color }}>${state.label}</span>
-        ${' · '}${gateway.bot_token_present
-          ? '토큰 있음'
-          : html`<span style=${{ color: 'var(--err-fg)' }}>토큰 없음</span>`}
+        ${' · '}${missingToken
+          ? html`<span style=${{ color: 'var(--err-fg)' }}>${missingToken}</span>`
+          : '토큰 있음'}
         ${' · '}READY ${formatIsoTime(gateway.last_ready_at)}
       </div>
       <div>

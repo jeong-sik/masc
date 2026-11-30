@@ -818,6 +818,8 @@ type server_directory = {
 type connector_gateway = {
   gateway_state : gateway_state;
   bot_token_present : bool;
+  app_token_present : bool option;
+      (** Slack only: its Socket Mode connection also needs an app token. *)
   trigger_policy : string;  (** As configured, e.g. [mention_only]. *)
   last_ready_at : string option;
   server_directory : server_directory option;  (** Discord only. *)

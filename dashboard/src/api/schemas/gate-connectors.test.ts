@@ -35,6 +35,7 @@ const slackRow = {
   channel: 'slack',
   gateway_state: 'connected',
   bot_token_present: true,
+  app_token_present: false,
   trigger_policy: 'all',
   last_ready_at: '2026-11-30T01:00:00Z',
 }
@@ -47,6 +48,8 @@ describe('parseGateConnectorsResponse', () => {
     expect(connectors[0]?.gateway?.gateway_state).toBe('resuming')
     expect(connectors[0]?.gateway?.directory?.directory_permission_denied).toEqual(['channels'])
     expect(connectors[1]?.gateway?.directory).toBeNull()
+    expect(connectors[1]?.gateway?.app_token_present).toBe(false)
+    expect(connectors[0]?.gateway?.app_token_present).toBeUndefined()
     expect(connectors[2]?.gateway).toBeNull()
     expect(connectors[2]?.bindings).toEqual({ kind: 'read', rows: [{ channel_id: '1001', keeper_name: 'alpha' }] })
   })

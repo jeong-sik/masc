@@ -3040,6 +3040,7 @@ type server_directory = {
 type connector_gateway = {
   gateway_state : gateway_state;
   bot_token_present : bool;
+  app_token_present : bool option;
   trigger_policy : string;
   last_ready_at : string option;
   server_directory : server_directory option;
@@ -3113,6 +3114,7 @@ let decode_connector_gateway json =
       decode_enum ~field:"gateway_state" gateway_state_of_wire json
     in
     let* bot_token_present = required_bool_field json "bot_token_present" in
+    let* app_token_present = optional_bool_field json "app_token_present" in
     let* trigger_policy = required_nonblank_string json "trigger_policy" in
     let* last_ready_at = required_blank_as_none json "last_ready_at" in
     let* server_directory = decode_server_directory json in
@@ -3121,6 +3123,7 @@ let decode_connector_gateway json =
          {
            gateway_state;
            bot_token_present;
+           app_token_present;
            trigger_policy;
            last_ready_at;
            server_directory;

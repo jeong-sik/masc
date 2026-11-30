@@ -6082,13 +6082,19 @@ let directory_state_display ~lang = function
 let connector_status_lines ~lang ~(theme : Theme.t)
     (gateway : Wire_runtime.connector_gateway) =
   let tone, state = gateway_state_display ~lang gateway.gateway_state in
+  let missing_token =
+    match gateway.bot_token_present, gateway.app_token_present with
+    | false, _ -> Some (Say.make ~ko:"봇 토큰 없음" ~en:"no bot token")
+    | true, Some false -> Some (Say.make ~ko:"앱 토큰 없음" ~en:"no app token")
+    | true, (Some true | None) -> None
+  in
   let token =
-    if gateway.bot_token_present then
-      Say.resolve lang (Say.make ~ko:"토큰 있음" ~en:"token set")
-    else Say.resolve lang (Say.make ~ko:"토큰 없음" ~en:"no token")
+    Say.resolve lang
+      (Option.value missing_token
+         ~default:(Say.make ~ko:"토큰 있음" ~en:"token set"))
   in
   let tone =
-    if gateway.bot_token_present then tone else Theme.Status_critical
+    if Option.is_some missing_token then Theme.Status_critical else tone
   in
   let ready =
     Option.value

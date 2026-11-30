@@ -5725,6 +5725,7 @@ let test_wave2_live_wire_codecs () =
              Some
                {
                  gateway_state = Wire_runtime.Gateway_resuming;
+                 app_token_present = None;
                  last_ready_at = None;
                  server_directory =
                    Some

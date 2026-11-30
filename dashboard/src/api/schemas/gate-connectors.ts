@@ -14,6 +14,7 @@ import {
   nonEmpty,
   number,
   object,
+  optional,
   picklist,
   pipe,
   record,
@@ -56,6 +57,8 @@ const GatewaySchema = object({
     'failed',
   ]),
   bot_token_present: boolean(),
+  // Slack only: its Socket Mode connection also needs an app token.
+  app_token_present: optional(boolean()),
   trigger_policy: NonBlankString,
   // "" until the gateway has reported READY.
   last_ready_at: string(),

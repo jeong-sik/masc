@@ -209,6 +209,11 @@ type response =
   ; usage : Fusion_types.usage
   ; media_outputs : media_output list
   }
+
+type host_tool_grant =
+  | No_host_tool
+  | Host_image_generation
+
 type failure =
   | Missing_reply
   | Setup_failure of string
@@ -570,7 +575,7 @@ let acp_standing_of_error ~now :
   | Runtime_acp_client.Message_over_client_limit _ -> None
 ;;
 
-let run_with_images ?(on_usage = fun _ -> ()) ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
+let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
   let open Result.Syntax in
   (* The Codex and Claude adapters take the system prompt as an option and
      treat [None] as "client default"; Antigravity, Muse Code and Vibe get it
@@ -941,7 +946,11 @@ let run_with_images ?(on_usage = fun _ -> ()) ~images ~base_dir ~(runtime : Runt
                         client
                         ~session_id:session.session_id
                         ~blocks
-                        ~permission_policy:Runtime_acp_client.Deny_all
+                        ~permission_policy:
+                          (match host_tools with
+                           | No_host_tool -> Runtime_acp_client.Deny_all
+                           | Host_image_generation ->
+                             Runtime_acp_client.Allow_host_image_generation)
                         ()
                     with
                     | Error err -> acp_failed err

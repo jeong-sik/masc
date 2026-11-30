@@ -5666,6 +5666,271 @@ for line in sys.stdin:
       check bool "the host's HOME is removed with the host" false (Sys.file_exists child_home)))
 ;;
 
+(* [Allow_host_image_generation] admits the host's own image tool and nothing
+   else: no other native tool, no MCP tool, no call whose frames conflict. *)
+let test_host_image_generation_policy () =
+  let allowed identity =
+    Runtime_acp_client.should_allow_tool_call
+      ~policy:Runtime_acp_client.Allow_host_image_generation
+      identity
+  in
+  let native ?kind name : Runtime_acp_client.tool_call_identity =
+    Native_tool { name; kind; locations = [] }
+  in
+  check bool "image_gen with kind other" true
+    (allowed (native ~kind:Runtime_acp_client.Tool_other (Some "image_gen")));
+  check bool "image_gen with no kind" true (allowed (native (Some "image_gen")));
+  check bool "generate_image with kind other" true
+    (allowed (native ~kind:Runtime_acp_client.Tool_other (Some "generate_image")));
+  check bool "image_gen that runs a command" false
+    (allowed (native ~kind:Runtime_acp_client.Tool_execute (Some "image_gen")));
+  check bool "image_gen that edits" false
+    (allowed (native ~kind:Runtime_acp_client.Tool_edit (Some "image_gen")));
+  check bool "image_gen whose frames conflict" false
+    (allowed (native ~kind:(Runtime_acp_client.Tool_unknown "conflict:identity") (Some "image_gen")));
+  check bool "a write" false (allowed (native ~kind:Runtime_acp_client.Tool_other (Some "write")));
+  check bool "a read" false (allowed (native ~kind:Runtime_acp_client.Tool_read (Some "read_file")));
+  check bool "a nameless call" false (allowed (native ~kind:Runtime_acp_client.Tool_other None));
+  check bool "an MCP tool named image_gen" false
+    (allowed
+       (Mcp_tool { server = Runtime_acp_client.Explicit_server "masc"; tool_name = "image_gen" }))
+;;
+
+let test_host_saved_image_path () =
+  let path json = Runtime_acp_client.For_testing.host_saved_image_path (Yojson.Safe.from_string json) in
+  check (option string) "ImageGen rawOutput" (Some "/g/sessions/c/s/images/a.jpg")
+    (path {|{"type": "ImageGen", "path": "/g/sessions/c/s/images/a.jpg", "filename": "a.jpg", "session_folder": "images"}|});
+  check (option string) "another rawOutput type" None
+    (path {|{"type": "ReadFile", "path": "/g/sessions/c/s/images/a.jpg"}|});
+  check (option string) "an empty path" None (path {|{"type": "ImageGen", "path": " "}|});
+  check (option string) "no type" None (path {|{"path": "/g/a.jpg"}|})
+;;
+
+let png_bytes = "\x89PNG\r\n\x1a\n" ^ String.make 24 '\x00'
+
+let write_file path content =
+  Out_channel.with_open_bin path (fun oc -> output_string oc content)
+;;
+
+(* The picture is read only from [<root>/<one folder>/<session>/images/],
+   after links are resolved, and only when its bytes read as an image. *)
+let test_read_host_saved_image () =
+  let tmp = Filename.temp_dir "acp-grok-image-" "" in
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    let root = Filename.concat tmp "sessions" in
+    let images = Filename.concat (Filename.concat (Filename.concat root "%2Fwork") "sess-1") "images" in
+    List.iter
+      (fun d -> Unix.mkdir d 0o700)
+      [ root
+      ; Filename.dirname (Filename.dirname images)
+      ; Filename.dirname images
+      ; images
+      ];
+    let read ?(session_id = "sess-1") path =
+      Runtime_acp_client.For_testing.read_host_saved_image
+        ~sessions_root:root
+        ~session_id
+        ~tool_call_id:"tc-1"
+        path
+    in
+    let good = Filename.concat images "a.png" in
+    write_file good png_bytes;
+    (match read good with
+     | Ok media ->
+       check string "mime from the bytes" "image/png" media.mime_type;
+       check string "bytes" png_bytes media.data_bytes;
+       check (option string) "tool call id" (Some "tc-1") media.tool_call_id
+     | Error reason -> failf "the session's picture was refused: %s" reason);
+    check bool "another session's folder" true (Result.is_error (read ~session_id:"sess-2" good));
+    let outside = Filename.concat tmp "outside.png" in
+    write_file outside png_bytes;
+    check bool "a file outside the sessions folder" true (Result.is_error (read outside));
+    let link = Filename.concat images "link.png" in
+    Unix.symlink outside link;
+    check bool "a link that leads out of the images folder" true (Result.is_error (read link));
+    let text = Filename.concat images "notes.png" in
+    write_file text "not an image";
+    check bool "bytes that are not an image" true (Result.is_error (read text));
+    let dir = Filename.concat images "folder.png" in
+    Unix.mkdir dir 0o700;
+    check bool "a folder" true (Result.is_error (read dir));
+    check bool "a relative path" true (Result.is_error (read "images/a.png"));
+    check bool "a missing file" true (Result.is_error (read (Filename.concat images "gone.png"))))
+;;
+
+let with_grok_home dir f =
+  let previous = Sys.getenv_opt "GROK_HOME" in
+  Unix.putenv "GROK_HOME" dir;
+  Fun.protect
+    ~finally:(fun () ->
+      match previous with
+      | Some value -> Unix.putenv "GROK_HOME" value
+      | None -> Unix.unsetenv "GROK_HOME")
+    f
+;;
+
+(* End-to-end mock of Grok Build's /imagine (grok 1.0.92, 2026-11-30): the
+   host asks before [image_gen], saves the picture under
+   [$GROK_HOME/sessions/<cwd>/<session>/images/] and answers with its path
+   only. Under [Allow_host_image_generation] the client allows the image tool,
+   refuses a write and an MCP call, and returns the saved file as media; a path
+   outside the session's images folder and a link out of it are not read. *)
+let test_grok_build_image_gen_file_becomes_media () =
+  let tmp = Filename.temp_dir "acp-grok-imagine-" "" in
+  let grok_home = Filename.concat tmp "grok-home" in
+  Unix.mkdir grok_home 0o700;
+  let mock_script = Filename.concat tmp "mock_grok.py" in
+  let perm_log_file = Filename.concat tmp "perm_outcomes.json" in
+  let script_body =
+    Printf.sprintf
+      {|import json, os, sys, urllib.parse
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(24)
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def meta(name):
+    return {"x.ai/tool": {"version": 1, "name": name, "kind": name, "namespace": "grok_build"}}
+
+def update(u):
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "sess-grok", "update": u}})
+
+def ask(rid, tool_call):
+    send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": {
+        "sessionId": "sess-grok", "toolCall": tool_call, "options": [
+            {"optionId": "allow-once", "kind": "allow_once"},
+            {"optionId": "reject-once", "kind": "reject_once"}]}})
+
+def image_gen(rid, call_id, filename):
+    raw = {"prompt": "a blue glass sphere", "aspect_ratio": "1:1", "filename": filename}
+    update({"sessionUpdate": "tool_call", "toolCallId": call_id, "title": "image_gen",
+            "rawInput": raw, "_meta": meta("image_gen")})
+    later = {"toolCallId": call_id, "kind": "other", "title": "imagine: a blue glass sphere",
+             "locations": [], "rawInput": dict(raw, variant="ImageGen"), "_meta": meta("image_gen")}
+    update(dict(later, sessionUpdate="tool_call_update"))
+    ask(rid, later)
+
+def saved(call_id, path):
+    update({"sessionUpdate": "tool_call_update", "toolCallId": call_id, "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": json.dumps(
+                {"path": path, "message": "Do not re-display it"})}}],
+            "rawOutput": {"type": "ImageGen", "path": path, "filename": os.path.basename(path),
+                          "session_folder": "images"}})
+
+grok_home = os.environ["GROK_HOME"]
+cwd = None
+outcomes = {}
+pending_prompt_id = None
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if "method" in msg:
+        m = msg["method"]
+        req_id = msg.get("id")
+        if m == "initialize":
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+        elif m == "session/new":
+            cwd = msg["params"]["cwd"]
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": "sess-grok"}})
+        elif m == "session/prompt":
+            pending_prompt_id = req_id
+            # 1. The host's image tool -> allow
+            image_gen(3001, "tc-img", "sphere.png")
+            # 2. A write -> reject
+            ask(3002, {"toolCallId": "tc-write", "kind": "edit", "title": "Write `/tmp/x`",
+                       "rawInput": {"variant": "Write", "file_path": "/tmp/x", "content": "hi"},
+                       "_meta": meta("write")})
+            # 3. An MCP call through use_tool -> reject
+            ask(3003, {"toolCallId": "tc-mcp", "kind": "other", "title": "masc_x__keeper_memory_write",
+                       "rawInput": {"variant": "UseTool", "tool_name": "masc_x__keeper_memory_write",
+                                    "tool_input": {}}, "_meta": meta("use_tool")})
+    else:
+        rid = msg.get("id")
+        if rid in (3001, 3002, 3003):
+            outcomes[str(rid)] = msg.get("result", {}).get("outcome", {})
+            if len(outcomes) == 3 and pending_prompt_id is not None:
+                with open(%S, "w") as f:
+                    json.dump(outcomes, f)
+                session_dir = os.path.join(grok_home, "sessions", urllib.parse.quote(cwd, safe=""), "sess-grok")
+                images = os.path.join(session_dir, "images")
+                os.makedirs(images)
+                if outcomes["3001"].get("optionId") == "allow-once":
+                    path = os.path.join(images, "sphere.png")
+                    with open(path, "wb") as f:
+                        f.write(PNG)
+                    saved("tc-img", path)
+                # Not in the session's images folder -> not read
+                outside = os.path.join(session_dir, "elsewhere.png")
+                with open(outside, "wb") as f:
+                    f.write(PNG + b"outside")
+                image_gen(3004, "tc-outside", "elsewhere.png")
+                saved("tc-outside", outside)
+                # A link in the images folder that leads out of it -> not read
+                link = os.path.join(images, "link.png")
+                os.symlink(outside, link)
+                saved("tc-outside", link)
+                update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "done"}})
+                send({"jsonrpc": "2.0", "id": pending_prompt_id, "result": {"stopReason": "end_turn"}})
+                pending_prompt_id = None
+|}
+      perm_log_file
+  in
+  Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    with_grok_home grok_home (fun () ->
+      Eio_main.run (fun env ->
+        let clock = Eio.Stdenv.clock env in
+        let proc_mgr =
+          Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
+        in
+        let cfg =
+          { (Runtime_acp_client.default_config ~driver:Grok_build ~cwd:tmp) with
+            cli_path = "python3"
+          ; args = [ mock_script; "agent"; "stdio" ]
+          }
+        in
+        Eio.Switch.run (fun sw ->
+          let client =
+            match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
+            | Ok c -> c
+            | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+          in
+          Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+            let sess =
+              match Runtime_acp_client.new_session client ~cwd:tmp () with
+              | Ok s -> s
+              | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+            in
+            (match
+               Runtime_acp_client.prompt
+                 client
+                 ~session_id:sess.session_id
+                 ~blocks:[ Runtime_acp_client.Text_block "Generate the requested image." ]
+                 ~permission_policy:Runtime_acp_client.Allow_host_image_generation
+                 ()
+             with
+             | Ok r ->
+               check string "prompt reply" "done" r.text;
+               (match r.media_outputs with
+                | [ media ] ->
+                  check string "the saved picture's type" "image/png" media.mime_type;
+                  check string "the saved picture's bytes" png_bytes media.data_bytes;
+                  check (option string) "the image tool's call" (Some "tc-img") media.tool_call_id
+                | other -> failf "expected the one saved picture, got %d" (List.length other))
+             | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err));
+            let outcomes = Yojson.Safe.from_file perm_log_file in
+            let option_of id =
+              Yojson.Safe.Util.(outcomes |> member id |> member "optionId" |> to_string)
+            in
+            check string "the host's image tool allowed" "allow-once" (option_of "3001");
+            check string "a write refused" "reject-once" (option_of "3002");
+            check string "an MCP call refused" "reject-once" (option_of "3003"))))))
+;;
+
 let test_layer3_policy_mode_redaction_and_oauth_security () =
   let tmp = Filename.temp_dir ~perms:0o700 "masc-acp-l3-" "" in
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
@@ -8169,6 +8434,14 @@ let () =
             test_grok_prompt_usage_reads_the_turn_sum
         ; test_case "Grok Build use_tool permissions, own HOME and usage" `Quick
             test_grok_build_use_tool_permissions_home_and_usage
+        ; test_case "host image generation policy admits only the image tool" `Quick
+            test_host_image_generation_policy
+        ; test_case "host-saved image path from ImageGen rawOutput" `Quick
+            test_host_saved_image_path
+        ; test_case "host-saved image read only from the session's images folder" `Quick
+            test_read_host_saved_image
+        ; test_case "Grok Build image_gen file becomes media" `Quick
+            test_grok_build_image_gen_file_becomes_media
         ] )
     ; ( "quota_and_vision"
       , [ test_case "ACP RPC quota/429/401/403/5xx classification, pool preservation & scopes" `Quick

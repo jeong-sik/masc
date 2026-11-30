@@ -520,7 +520,8 @@ type tool_call_identity =
   | Host_session_tool of host_session_tool
       (** Recognized only from the host's structured tool name under a driver
           that has such tools, with no kind, [think] or [other]. A policy that
-          admits MASC's MCP tools admits it; [Deny_all] does not. *)
+          admits MASC's MCP tools admits it; [Allow_host_image_generation]
+          and [Deny_all] do not. *)
   | Native_tool of
       { name : string option
       ; kind : tool_kind option
@@ -598,6 +599,12 @@ type permission_policy =
       { mcp_server_name : string
       ; allowed_tool_names : string list
       }
+  | Allow_host_image_generation
+    (** Only the host's own image tool: a native tool named as one
+        ([image_gen], [generate_image], ...) whose frames say kind [other] or
+        no kind. Every other native call, every MCP call and every call
+        whose frames conflict is refused. An image generation run uses it
+        on a host that asks before it draws (Grok Build). *)
   | Deny_all
 
 val permission_policy_of_posture
@@ -1098,6 +1105,21 @@ module For_testing : sig
       [agent] subcommand. [Error] when [args] has no [agent], or carries any word
       but [--no-auto-update], [agent] and [stdio]. *)
   val grok_agent_args : profile_path:string -> string list -> (string list, string) result
+
+  (** The path in a completed image tool's [rawOutput]
+      [{type: "ImageGen"; path; ...}], the form Grok Build answers with. *)
+  val host_saved_image_path : Yojson.Safe.t -> string option
+
+  (** The picture at [path], when it is a regular file in
+      [<sessions_root>/<one folder>/<session_id>/images/] after both are
+      resolved, within the Keeper image byte limit, and its bytes read as an
+      image. [Error] says which check refused it. *)
+  val read_host_saved_image
+    :  sessions_root:string
+    -> session_id:string
+    -> tool_call_id:string
+    -> string
+    -> (media_output, string) result
 
   val parse_stop_reason : string -> stop_reason
   val max_prompt_stream_bytes : int

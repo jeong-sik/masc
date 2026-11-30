@@ -980,6 +980,7 @@ type permission_policy =
       { mcp_server_name : string
       ; allowed_tool_names : string list
       }
+  | Allow_host_image_generation
   | Deny_all
 
 let permission_policy_of_posture ~mcp_server_name ~allowed_tool_names = function
@@ -2253,6 +2254,54 @@ let classify_tool_call_json ~driver ?managed_schema_root ?mcp_server_name json =
   parse_tool_call_wire json |> classify_tool_call ~driver ?managed_schema_root ?mcp_server_name
 ;;
 
+let is_acp_image_generation_tool_name raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "image_generation"
+  | "generate_image"
+  | "image_gen"
+  | "create_image"
+  | "dall_e"
+  | "imagen" -> true
+  | _ -> false
+;;
+
+let acp_tool_identity_emits_generated_media = function
+  | Mcp_tool _ | Managed_mcp_schema_read _ | Host_session_tool _ -> false
+  | Native_tool { name = Some name; _ } -> is_acp_image_generation_tool_name name
+  | Native_tool { name = None; _ } -> false
+;;
+
+(* A host's own image tool under [Allow_host_image_generation]: a native tool
+   named as one ({!is_acp_image_generation_tool_name}) whose frames carry no
+   kind or [other]. Grok Build 1.0.92 asked for [image_gen] with kind
+   [other] (2026-11-30). A kind that reads, edits, deletes, moves, runs or
+   fetches, or the conflict mark [Tool_unknown], is not an image call. *)
+let is_host_image_generation_call = function
+  | Native_tool { name = Some name; kind = None | Some Tool_other; _ } ->
+    is_acp_image_generation_tool_name name
+  | Native_tool
+      { name = Some _
+      ; kind =
+          Some
+            ( Tool_read
+            | Tool_edit
+            | Tool_delete
+            | Tool_move
+            | Tool_search
+            | Tool_execute
+            | Tool_think
+            | Tool_fetch
+            | Tool_switch_mode
+            | Tool_vendor_mcp
+            | Tool_unknown _ )
+      ; _
+      }
+  | Native_tool { name = None; _ }
+  | Mcp_tool _
+  | Managed_mcp_schema_read _
+  | Host_session_tool _ -> false
+;;
+
 let should_allow_tool_call
       ?(server_isolation = Shared_or_multi_server)
       ~policy
@@ -2287,6 +2336,8 @@ let should_allow_tool_call
   match policy with
   | Allow_all -> true
   | Deny_all -> false
+  (* HIGH-RISK-UNREVIEWED: admits a native tool by its name and kind. *)
+  | Allow_host_image_generation -> is_host_image_generation_call identity
   | Allow_masc_mcp_only { mcp_server_name; allowed_tool_names } ->
     matches_pinned ~mcp_server_name ~allowed_tool_names identity
     || is_host_session_tool identity
@@ -2322,7 +2373,7 @@ let should_allow_permission ~driver ~policy ~title ~kind =
     match policy with
     | Allow_masc_mcp_only { mcp_server_name; _ }
     | Allow_read_and_masc_mcp { mcp_server_name; _ } -> Some mcp_server_name
-    | Allow_all | Deny_all -> None
+    | Allow_all | Allow_host_image_generation | Deny_all -> None
   in
   let wire =
     { tool_call_id = ""
@@ -2459,23 +2510,6 @@ let rec extract_acp_image_blocks ?message_id ?tool_call_id (json : Yojson.Safe.t
      | _ -> [])
 ;;
 
-let is_acp_image_generation_tool_name raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "image_generation"
-  | "generate_image"
-  | "image_gen"
-  | "create_image"
-  | "dall_e"
-  | "imagen" -> true
-  | _ -> false
-;;
-
-let acp_tool_identity_emits_generated_media = function
-  | Mcp_tool _ | Managed_mcp_schema_read _ | Host_session_tool _ -> false
-  | Native_tool { name = Some name; _ } -> is_acp_image_generation_tool_name name
-  | Native_tool { name = None; _ } -> false
-;;
-
 let dedupe_media_outputs (items : media_output list) : media_output list =
   let seen = Hashtbl.create 4 in
   List.filter
@@ -2486,6 +2520,106 @@ let dedupe_media_outputs (items : media_output list) : media_output list =
          Hashtbl.add seen key ();
          true))
     items
+;;
+
+(* Grok Build's [image_gen] saves its picture and answers only with the path:
+   the completed tool_call_update's [rawOutput] is {type: "ImageGen"; path;
+   filename; session_folder: "images"}, and no frame carries an image block
+   (grok 1.0.92, 2026-11-30). *)
+let host_saved_image_path raw_output =
+  match json_string_opt "type" raw_output, json_string_opt "path" raw_output with
+  | Some "ImageGen", Some path when String.trim path <> "" -> Some path
+  | (Some _ | None), (Some _ | None) -> None
+;;
+
+let host_saved_images_dir = "images"
+
+(* The picture a host's image tool saved, read only when it is a regular file
+   inside [<sessions_root>/<one folder>/<session_id>/images/], is no larger
+   than the Keeper's image limit, and its bytes read as an image. Both the
+   root and the path are resolved first, so a link that leads out of that
+   folder is refused, and a path to any other kind of file yields nothing. *)
+let read_host_saved_image ~sessions_root ~session_id ~tool_call_id path =
+  let resolve p =
+    try Ok (Unix.realpath p) with
+    | Unix.Unix_error (err, _, _) ->
+      Error (Printf.sprintf "cannot resolve %s: %s" p (Unix.error_message err))
+  in
+  if Filename.is_relative path
+  then Error (Printf.sprintf "the host gave a relative path %S" path)
+  else (
+    let* root = resolve sessions_root in
+    let* real = resolve path in
+    let images_dir = Filename.dirname real in
+    let session_dir = Filename.dirname images_dir in
+    let cwd_dir = Filename.dirname session_dir in
+    if (not (String.equal (Filename.dirname cwd_dir) root))
+       || (not (String.equal (Filename.basename images_dir) host_saved_images_dir))
+       || not (String.equal (Filename.basename session_dir) session_id)
+    then
+      Error
+        (Printf.sprintf
+           "%s is not in session %s's %s folder under %s"
+           real
+           session_id
+           host_saved_images_dir
+           root)
+    else (
+      let max_bytes = Env_config_keeper.KeeperVision.max_image_bytes () in
+      let too_large size =
+        Error (Printf.sprintf "%s has %d bytes; the limit is %d" real size max_bytes)
+      in
+      let unix_error what (err, _, _) =
+        Error (Printf.sprintf "cannot %s %s: %s" what real (Unix.error_message err))
+      in
+      let as_media data_bytes =
+        match sniff_image_mime_opt data_bytes with
+        | Some mime_type ->
+          Ok
+            { mime_type
+            ; data_bytes
+            ; message_id = None
+            ; tool_call_id = (if tool_call_id = "" then None else Some tool_call_id)
+            }
+        | None -> Error (Printf.sprintf "%s does not read as an image" real)
+      in
+      (* Read at most [size + 1] bytes from the descriptor checked by [fstat],
+         so a file that grows after the check is refused, not read whole. *)
+      let read_checked fd size =
+        let buf = Bytes.create (size + 1) in
+        let rec fill off =
+          if off > size
+          then off
+          else (
+            match Unix.read fd buf off (size + 1 - off) with
+            | 0 -> off
+            | n -> fill (off + n))
+        in
+        match fill 0 with
+        | exception Unix.Unix_error (err, fn, arg) -> unix_error "read" (err, fn, arg)
+        | n when n <> size -> Error (Printf.sprintf "%s changed while it was read" real)
+        | n -> as_media (Bytes.sub_string buf 0 n)
+      in
+      match Unix.openfile real [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+      | exception Unix.Unix_error (err, fn, arg) -> unix_error "open" (err, fn, arg)
+      | fd ->
+        Fun.protect
+          ~finally:(fun () ->
+            try Unix.close fd with
+            | Unix.Unix_error _ -> ())
+          (fun () ->
+             (* [Unix] has no [O_NOFOLLOW]: the opened file must be the same
+                regular file that [lstat] finds at the resolved path, so a link
+                put there after [realpath] is refused. *)
+             match Unix.fstat fd, Unix.lstat real with
+             | exception Unix.Unix_error (err, fn, arg) -> unix_error "stat" (err, fn, arg)
+             | ( { Unix.st_kind = Unix.S_REG; st_dev; st_ino; st_size; _ }
+               , { Unix.st_kind = Unix.S_REG; st_dev = path_dev; st_ino = path_ino; _ } )
+               when st_dev = path_dev && st_ino = path_ino ->
+               if st_size > max_bytes then too_large st_size else read_checked fd st_size
+             | ( { Unix.st_kind = Unix.S_REG | S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK; _ }
+               , { Unix.st_kind = Unix.S_REG | S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK; _ } )
+               -> Error (Printf.sprintf "%s is not one regular file" real))))
 ;;
 
 let parse_session_update_with ~driver ?managed_schema_root ?mcp_server_name ?merged_wire params =
@@ -2954,6 +3088,9 @@ let grok_web_search = function
     Runtime_grok_home.Web_search_removed
 ;;
 
+(* Grok Build keeps each session under [$GROK_HOME/sessions/<cwd>/<id>]. *)
+let grok_sessions_dir = "sessions"
+
 let grok_home_environment ~env ~isolated_home =
   Result.map
     (fun auth_path ->
@@ -3406,6 +3543,9 @@ type t =
   ; managed_schema_root : (string * string) option
   ; mcp_server_name : string option
   ; mcp_server_isolation : mcp_server_isolation
+  ; host_saved_media_root : string option
+    (* Where the host saves the files its image tool makes, for a host that
+       returns only their path ({!read_host_saved_image}). *)
   ; usage_journal : usage_journal
   ; compaction_journal : compaction_journal
   ; mutable stderr_secrets : string list
@@ -4294,7 +4434,7 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
         ?mcp_server
         native_posture
     in
-    let* env, grok_agent_profile =
+    let* env, grok_agent_profile, host_saved_media_root =
       match config.driver with
       | Grok_build ->
         let* isolated_home = create_isolated_workspace ~sw ~prefix:"grok-home" () in
@@ -4303,11 +4443,16 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
            , grok_home_environment ~env:server_env ~isolated_home )
          with
          | Ok profile_path, Ok entries ->
-           Ok (Runtime_child_environment.set entries env, Some profile_path)
+           Ok
+             ( Runtime_child_environment.set entries env
+             , Some profile_path
+             , Option.map
+                 (fun grok_home -> Filename.concat grok_home grok_sessions_dir)
+                 (List.assoc_opt grok_home_env entries) )
          | Error detail, (Ok _ | Error _) | Ok _, Error detail ->
            cleanup_gemini_dir ();
            Error (Invalid_config detail))
-      | Antigravity | Kimi_code | Mistral_vibe | Muse_code -> Ok (env, None)
+      | Antigravity | Kimi_code | Mistral_vibe | Muse_code -> Ok (env, None, None)
     in
     let* host_args =
       match grok_agent_profile with
@@ -4470,6 +4615,7 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
                   ; managed_schema_root
                   ; mcp_server_name
                   ; mcp_server_isolation
+                  ; host_saved_media_root
                   ; usage_journal
                   ; compaction_journal
                   ; stderr_secrets
@@ -5331,6 +5477,7 @@ let prompt
   let agent_media_rev = ref [] in
   let tool_media_by_id : (string, media_output list) Hashtbl.t = Hashtbl.create 4 in
   let tool_media_order_rev = ref [] in
+  let host_saved_rev = ref [] in
   let tool_calls = ref 0 in
   let last_context_used = ref None in
   let last_context_size = ref None in
@@ -5357,7 +5504,7 @@ let prompt
      | Media_output media -> agent_media_rev := media :: !agent_media_rev
      | Thought_delta s -> append_bounded thought_buf s
      | Tool_call_started _ -> incr tool_calls
-     | Tool_call_updated { tool_call_id; media_outputs; _ } ->
+     | Tool_call_updated { tool_call_id; media_outputs; raw_output; identity; _ } ->
        if media_outputs <> [] then (
          if String.trim tool_call_id = "" then
            List.iter (fun media -> agent_media_rev := media :: !agent_media_rev) media_outputs
@@ -5365,6 +5512,15 @@ let prompt
            if not (Hashtbl.mem tool_media_by_id tool_call_id) then
              tool_media_order_rev := tool_call_id :: !tool_media_order_rev;
            Hashtbl.replace tool_media_by_id tool_call_id media_outputs))
+       else (
+         (* A host that saves its picture to a file names the file instead;
+            it is read when the prompt ends ({!read_host_saved_image}). *)
+         match t.host_saved_media_root, identity, raw_output with
+         | Some _, Some id, Some raw when acp_tool_identity_emits_generated_media id ->
+           Option.iter
+             (fun path -> host_saved_rev := (tool_call_id, path) :: !host_saved_rev)
+             (host_saved_image_path raw)
+         | (Some _ | None), (Some _ | None), (Some _ | None) -> ())
      | Mode_updated _ | Config_options_updated _ -> ()
      | Usage_updated
          { used
@@ -5399,7 +5555,7 @@ let prompt
     match permission_policy with
     | Allow_masc_mcp_only { mcp_server_name; _ }
     | Allow_read_and_masc_mcp { mcp_server_name; _ } -> Some mcp_server_name
-    | Allow_all | Deny_all -> t.mcp_server_name
+    | Allow_all | Allow_host_image_generation | Deny_all -> t.mcp_server_name
   in
   with_state_lock t (fun () ->
     t.active_turn <-
@@ -5582,7 +5738,23 @@ let prompt
              |> List.concat_map (fun id ->
                Option.value (Hashtbl.find_opt tool_media_by_id id) ~default:[])
            in
-           dedupe_media_outputs (List.rev !agent_media_rev @ tool_media))
+           let host_saved =
+             match t.host_saved_media_root with
+             | None -> []
+             | Some sessions_root ->
+               List.rev !host_saved_rev
+               |> List.filter_map (fun (tool_call_id, path) ->
+                 match read_host_saved_image ~sessions_root ~session_id ~tool_call_id path with
+                 | Ok media -> Some media
+                 | Error reason ->
+                   Log.Runtime_agent.warn
+                     "acp: %s image file not taken: tool_call_id=%s %s"
+                     (driver_to_string t.driver)
+                     tool_call_id
+                     reason;
+                   None)
+           in
+           dedupe_media_outputs (List.rev !agent_media_rev @ tool_media @ host_saved))
       ; usage
       ; usage_source
       ; context_compaction
@@ -5612,6 +5784,8 @@ module For_testing = struct
   let parse_grok_prompt_usage = parse_grok_prompt_usage
   let grok_home_environment = grok_home_environment
   let grok_agent_args = grok_agent_args
+  let host_saved_image_path = host_saved_image_path
+  let read_host_saved_image = read_host_saved_image
   let parse_stop_reason = parse_stop_reason
   let max_prompt_stream_bytes = max_prompt_stream_bytes
 end

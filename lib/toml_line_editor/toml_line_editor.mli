@@ -57,9 +57,28 @@ val structural_lines : string list -> bool list
     line. A header, key or comment is structure only on such a line: inside a
     triple-quoted string or a multi-line array the same text is data. *)
 
-val skip_value : opening:string -> string list -> string list
+val skip_value : opening:string -> string list -> string list option
 (** Advance past the continuation lines of an assignment opened on [opening],
-    returning the remaining lines starting at the next structural line. *)
+    returning the remaining lines starting at the next structural line. [None]
+    when the lines run out with that value still open: the caller cannot tell
+    where it ends, and taking every remaining line as the value would drop
+    them. *)
+
+type unclosed_value =
+  { line : int  (** 1-based line the value opens on *)
+  ; key : string option  (** its key, as {!key_of_line} reads it *)
+  }
+(** A value still open at the end of the file. Every later header and key then
+    reads as part of that value, so the editors below refuse the file rather
+    than guess where the value ends: a guess drops the lines after it and still
+    loads. The opening line itself is not kept, since it may carry a secret. *)
+
+val unclosed_value_message : unclosed_value -> string
+
+val find_unclosed_value : string list -> unclosed_value option
+(** The value still open when [lines] (from {!split_lines}) run out. A writer
+    that replaces a span it located by {!structural_lines} checks this first:
+    a value left open runs that span to the end of the file. *)
 
 val key_path_of_line : string -> string list option
 (** Return the key path of a [key = value] line, if present. A bare dotted key
@@ -71,26 +90,31 @@ val key_of_line : string -> string option
     path segments joined by ['.']. Prefer {!key_path_of_line} for comparison. *)
 
 val edit_table_scalar :
-  string -> path:string -> key:string -> value:string option -> string
+  string -> path:string -> key:string -> value:string option ->
+  (string, unclosed_value) result
 (** Set or remove a scalar key inside [[path]]. A key the table does not hold
     yet goes below its last value line, above the blank lines and comments
     that trail the table; the other [edit_table_*] setters place one the same
-    way. *)
+    way. Every [edit_table_*] setter and {!edit_root_bool} answer [Error] for
+    a file with a value left open, and change nothing. *)
 
 val edit_table_multiline_array :
-  string -> path:string -> key:string -> values:string list -> string
+  string -> path:string -> key:string -> values:string list ->
+  (string, unclosed_value) result
 (** Set a multi-line string array key inside [[path]]. *)
 
-val edit_table_int : string -> path:string -> key:string -> value:int -> string
+val edit_table_int :
+  string -> path:string -> key:string -> value:int -> (string, unclosed_value) result
 (** Set a typed integer while retaining unrelated lines and comments. *)
 
-val edit_table_bool : string -> path:string -> key:string -> value:bool -> string
+val edit_table_bool :
+  string -> path:string -> key:string -> value:bool -> (string, unclosed_value) result
 (** Set a typed boolean while retaining unrelated lines and comments. Bare
     [true]/[false], not a quoted string: a reader that expects a boolean
     refuses ["true"]. When replacing an existing boolean, its trailing
     comment and preceding whitespace are retained. *)
 
-val edit_root_bool : string -> key:string -> value:bool -> string
+val edit_root_bool : string -> key:string -> value:bool -> (string, unclosed_value) result
 (** Update a boolean in the root table, before any table header. Unrelated
     bytes and the key's trailing comment are retained. The caller validates
     the document and boolean type before editing and parses the result. *)
@@ -102,9 +126,11 @@ val edit_nested_bool :
 (** Set a boolean on a standard, inline, dotted, or absent table. Only its
     existing inline assignment is reprinted when necessary; every other
     declaration stays in place. Read back the complete document to verify
-    that precisely the requested typed value changed. *)
+    that precisely the requested typed value changed. A file with a value
+    left open is [Invalid_document]. *)
 
-val edit_table_float : string -> path:string -> key:string -> value:float -> string
+val edit_table_float :
+  string -> path:string -> key:string -> value:float -> (string, unclosed_value) result
 (** Set a typed float while retaining unrelated lines and comments. The value
     always carries a decimal point or exponent, so a reader that expects a
     float does not read it back as an integer. *)
@@ -134,6 +160,8 @@ type entry_error =
   | Standard_table_at_path of string
       (** The path already exists as a standard table [[a.b]]. One path cannot
           be both spellings, and a line editor cannot merge them. *)
+  | Unclosed_value of unclosed_value
+      (** The file has a value left open; see {!unclosed_value}. *)
 
 val entry_error_message : entry_error -> string
 
@@ -187,7 +215,7 @@ val remove_table_array_entry
   -> path:string
   -> id_key:string
   -> id:string
-  -> string
+  -> (string, unclosed_value) result
 (** Drop the [\[\[path\]\]] entry whose [id_key] is [id]: its header, its body,
     and any table named under its path, which is that entry's own.
 
@@ -207,6 +235,8 @@ type table_removal =
       (** No line opens [[path]] as a standard table. A table written inline in
           its parent ([[a]] then [b = { ... }]) is absent here: this editor
           removes only a table that has its own header. *)
+  | Table_removal_unclosed of unclosed_value
+      (** The file has a value left open, so nothing was removed. *)
 
 val remove_table : string -> path:string -> table_removal
 (** Drop the standard table [[path]]: its header, its body, and any table named
@@ -218,6 +248,7 @@ type table_rename =
   | Table_renamed of string
   | Table_rename_absent
   | Table_rename_conflict
+  | Table_rename_unclosed of unclosed_value
 
 val rename_table : string -> path:string -> to_path:string -> table_rename
 (** Rewrite the header of the standard table at [path] to name [to_path],

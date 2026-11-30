@@ -263,43 +263,6 @@ let wakeup_keeper_by_agent_name ~base_path ~agent_name =
     (fun entry -> wakeup_keeper ~base_path:entry.base_path entry.name)
 ;;
 
-let assign_keeper_task_from_directive ~base_path ~agent_name ~task_id =
-  with_keeper_entry_by_identity ~base_path
-    ~identity:agent_name
-    ~on_missing:(fun () ->
-      Otel_metric_store.inc_counter
-        Keeper_metrics.(to_string DirectiveFailures)
-        ~labels:[ "keeper", agent_name; "site", "claim_not_in_registry" ]
-        ();
-      log_directive_agent_not_in_registry ~agent_name ~action:"claim")
-    (fun entry ->
-       let task_id_string = Keeper_id.Task_id.to_string task_id in
-       match
-         apply_owner_meta
-           entry
-           (Keeper_owner_reducer.Set_current_task
-              { task_id = Some task_id; updated_at = now_iso () })
-       with
-       | Error err ->
-         Otel_metric_store.inc_counter
-           Keeper_metrics.(to_string DirectiveFailures)
-           ~labels:[ "keeper", entry.name; "site", "claim_persist" ]
-           ();
-         Log.Keeper.error
-           "task assignment directive: meta persist failed for %s task=%s: %s"
-           entry.name
-           task_id_string
-           err
-       | Ok committed_meta ->
-         (* SubmitTask post-action
-            guard pins that the directive successfully attached the
-            [task_id] to the keeper's meta. The [@@fsm_guard] PPX
-            routes the assertion through [wrap_unit ~stage:"guard"]
-            automatically. *)
-         post_submit_task ~meta:committed_meta ~task_id;
-         wakeup_keeper ~base_path:entry.base_path entry.name)
-;;
-
 (** Apply one typed runtime directive. Parsing belongs to the transport
     boundary; this domain path cannot receive an unknown command. *)
 let process_directive ~base_path ~agent_name directive =
@@ -322,22 +285,6 @@ let process_directive ~base_path ~agent_name directive =
       ~details:(`Assoc [ "agent_name", `String agent_name; "action", `String "wakeup" ])
       (Printf.sprintf "directive: waking up %s" agent_name);
     wakeup_keeper_by_agent_name ~base_path ~agent_name
-  | Keeper_directive.Assign_task task_id ->
-    let task_id_string = Keeper_id.Task_id.to_string task_id in
-    Log.Keeper.emit
-      Log.Info
-      ~category:Log.Directive
-      ~details:
-        (`Assoc
-          [ "agent_name", `String agent_name
-          ; "action", `String "claim"
-          ; "task_id", `String task_id_string
-          ])
-      (Printf.sprintf
-         "directive: server assigned task %s to %s"
-         task_id_string
-         agent_name);
-    assign_keeper_task_from_directive ~base_path ~agent_name ~task_id
 ;;
 
 (* Ambient Board judgment is a sibling worker on the Keeper lifecycle switch:

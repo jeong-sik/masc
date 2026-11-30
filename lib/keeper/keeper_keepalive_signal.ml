@@ -149,17 +149,6 @@ let post_turn_complete_heartbeat ~(turn_running : bool ref) = ignore turn_runnin
 let post_wakeup_signal ~(wakeup : bool Atomic.t) = ignore wakeup
   [@@fsm_guard "Atomic.get wakeup = true"]
 
-(* SubmitTask: an external
-   producer (operator directive in this case) attaches a task_id to the
-   keeper's [current_task_id]. The post-action invariant is that the
-   meta carries the assigned id after [apply_owner_meta] returns. The
-   honest path is trivially true; the guard catches a regression where
-   someone updates [apply_owner_meta] to skip the [current_task_id]
-   field or persist a different id. *)
-let post_submit_task ~(meta : keeper_meta) ~(task_id : Keeper_id.Task_id.t) =
-  ignore meta; ignore task_id
-  [@@fsm_guard "meta.current_task_id = Some task_id"]
-
 (* HeartbeatTick: the [compare_and_set wakeup true false] in
    [interruptible_sleep] succeeded — wakeup transitioned TRUE -> FALSE
    and the sleep returned so the loop can dispatch. Spec post-condition

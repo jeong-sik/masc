@@ -745,7 +745,7 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
   in
   let dashboard_bundle_json =
     compute_section ~name:"dashboard_bundle" ?section_timings_ref
-      Server_account_console.bundle_health_json
+      Server_dashboard_bundle_health.to_yojson
   in
   let runtime_startup_degradation_json =
     Runtime.startup_degradation_to_yojson

@@ -12,7 +12,7 @@ let base_sheet_path = page_path ^ "/base.css"
 
 (* Unified dashboard SPA root inside the dashboard bundle, plus legacy account
    console assets kept readable for already-loaded tabs. *)
-let dashboard_bundle_page = "index.html"
+let dashboard_bundle_page = Server_dashboard_bundle_health.page
 let dashboard_bundle_assets = "assets/"
 let legacy_bundle_assets = "accounts/assets/"
 
@@ -32,53 +32,7 @@ let no_store = "cache-control", "no-store"
    ([Auth_preview]). *)
 let referrer_policy = "referrer-policy", "same-origin"
 
-let unreadable_reason : Web_dashboard.asset_load_error -> string = function
-  | Web_dashboard.Asset_not_manifested ->
-    Printf.sprintf "the dashboard bundle of this server holds no %s" dashboard_bundle_page
-  | Web_dashboard.Asset_build_unavailable -> "this launch has no dashboard bundle"
-  | Web_dashboard.Asset_binding_invalid (_ : Build_identity.dashboard_asset_invalid_reason) ->
-    "the dashboard bundle bound to this launch is not valid"
-  | Web_dashboard.Asset_installed_invalid (_ : Installed_dashboard.error) ->
-    "the installed dashboard bundle is not valid"
-  | Web_dashboard.Asset_exact_read_failed detail -> detail
-;;
-
-let unreadable () =
-  match Web_dashboard.load_dashboard_asset dashboard_bundle_page with
-  | Ok (_ : Web_dashboard.loaded_asset) -> None
-  | Error error -> Some (unreadable_reason error)
-;;
-
-let unreadable_kind : Web_dashboard.asset_load_error -> string = function
-  | Web_dashboard.Asset_not_manifested -> "not_manifested"
-  | Web_dashboard.Asset_build_unavailable -> "build_unavailable"
-  | Web_dashboard.Asset_binding_invalid _ -> "binding_invalid"
-  | Web_dashboard.Asset_installed_invalid _ -> "installed_invalid"
-  | Web_dashboard.Asset_exact_read_failed _ -> "exact_read_failed"
-;;
-
-(* The [dashboard_bundle] section of [/health?full=1] (#51730). The page that
-   stands in for the dashboard discloses no reason, and its route is open, so
-   a bundle that breaks after the start leaves the operator with only a 503.
-   This puts the failure kind and the words the boot log prints on the health
-   payload, so the reason is visible there instead. *)
-let bundle_health_json () =
-  match Web_dashboard.load_dashboard_asset dashboard_bundle_page with
-  | Ok _ ->
-    `Assoc
-      [ "status", `String "ok"
-      ; "operator_action_required", `Bool false
-      ; "reason_kind", `Null
-      ]
-  | Error error ->
-    `Assoc
-      [ "status", `String "unavailable"
-      ; "operator_action_required", `Bool true
-      ; "reason_kind", `String (unreadable_kind error)
-      ; "status_reasons", `List [ `String (unreadable_reason error) ]
-      ; "operator_action_reasons", `List [ `String (unreadable_reason error) ]
-      ]
-;;
+let unreadable () = Server_dashboard_bundle_health.unreadable ()
 
 (* The page that stands in for the dashboard when the bundle cannot give it.
    It names no file and no reason: anyone who reaches the listener reads it.

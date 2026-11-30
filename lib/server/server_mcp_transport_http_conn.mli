@@ -116,8 +116,9 @@ val stop_sse_conn_if_current : sse_conn_info -> unit
 val stop_removed_sse_conn :
   session_id:string -> sse_conn_info option Atomic.t -> Sse.removal -> unit
 (** The body of a connection's {!Sse.register} [on_disconnect].  It closes the
-    connection held in the cell with {!stop_sse_conn_if_current} and never
-    looks [session_id] up, so a successor that reused the id stays open.  An
+    connection held in the cell with {!stop_sse_conn_if_current}.  It finds
+    no connection by [session_id], so a successor that reused the id stays
+    open.  An
     empty cell closes nothing: the transport publishes the connection later
     and checks its own disconnected flag then.
 

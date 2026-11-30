@@ -134,9 +134,10 @@ val register :
 
     [on_disconnect] is part of the client published atomically in the
     registry, so a removal wakes that client even if its session is reused.
-    The registry calls it once the removal is committed, with the
-    {!removal} reason, and a cap eviction runs the evicted client's hook
-    the same way; no session id is handed back to stop again.
+    Every removal except {!close_all_clients} (shutdown) calls it once the
+    removal is committed, with the {!removal} reason. A cap eviction runs the
+    evicted client's hook the same way; no session id is handed back to stop
+    again.
 
     [?observer_instance_id] binds an Observer to its server-advertised
     workspace generation. The authenticated base path is always derived from

@@ -4160,7 +4160,7 @@ let pause_recovery_keeper config keeper_name =
   let paused = { meta with
     Keeper_meta_contract.paused = true;
     latched_reason = Some (Keeper_latched_reason.Operator_paused
-      { operator_actor = Keeper_latched_reason.operator_actor_grpc_directive }) } in
+      { operator_actor = Keeper_latched_reason.operator_actor_directive }) } in
   match Keeper_meta_store.replace_snapshot config paused with
   | Ok () -> () | Error detail -> fail detail
 ;;

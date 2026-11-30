@@ -119,7 +119,7 @@ let with_source_terminal_lane f =
          ; latched_reason =
              Some
                (Keeper_latched_reason.Operator_paused
-                  { operator_actor = Keeper_latched_reason.operator_actor_grpc_directive })
+                  { operator_actor = Keeper_latched_reason.operator_actor_directive })
          }
        in
        Keeper_meta_store.replace_snapshot config meta |> require_ok "persist source-terminal metadata";
@@ -354,7 +354,7 @@ let test_inventory_exposes_exact_durable_fences () =
         ; latched_reason =
             Some
               (Keeper_latched_reason.Operator_paused
-                 { operator_actor = Keeper_latched_reason.operator_actor_grpc_directive })
+                 { operator_actor = Keeper_latched_reason.operator_actor_directive })
         }
       in
       Keeper_meta_store.replace_snapshot config meta |> require_ok "persist inventory metadata";

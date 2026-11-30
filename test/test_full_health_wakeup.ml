@@ -267,7 +267,7 @@ let test_owner_metadata_wakes_fleet_subscriber () =
             | Error error -> fail (Owner.error_to_string error)
           in
           apply (Masc.Keeper_owner_reducer.Pause
-            { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }
+            { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
             ; updated_at = "2026-11-02T00:00:00Z" });
           check bool "registry health reads the paused Owner overlay" true
             (List.mem meta.name (Server_routes_http_runtime_fleet_scan.registry_paused_keeper_names ()));

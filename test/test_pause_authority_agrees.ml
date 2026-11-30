@@ -18,7 +18,7 @@ module Latched = Keeper_latched_reason
 
 let latches =
   [ ("none", None)
-  ; ("grpc directive", Some (Latched.Operator_paused { operator_actor = Latched.Grpc_directive }))
+  ; ("directive", Some (Latched.Operator_paused { operator_actor = Latched.Directive }))
   ; ("keeper down", Some (Latched.Operator_paused { operator_actor = Latched.Keeper_down }))
   ]
 ;;

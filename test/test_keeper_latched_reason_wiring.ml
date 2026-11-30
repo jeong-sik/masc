@@ -2,7 +2,7 @@
     the status bridge without any stale-snapshot merge path.
 
     Sites under test:
-    - gRPC pause directive -> Owner [Pause]
+    - pause directive -> Owner [Pause]
     - keeper_down retain -> Owner [Retain_shutdown_latch Operator_stopped]
 
     Observability only: these tests assert the {i reason} annotation, not
@@ -50,10 +50,10 @@ let bridge_latched_reason config (meta : Keeper_meta_contract.keeper_meta) =
   | Some _ -> failf "latched_reason surfaced as a non-string, non-null JSON value"
   | None -> failf "attention_fields_json did not surface a latched_reason field"
 
-let wire_grpc_directive =
+let wire_directive =
   Keeper_latched_reason.to_wire
     (Keeper_latched_reason.Operator_paused
-       { operator_actor = Keeper_latched_reason.operator_actor_grpc_directive })
+       { operator_actor = Keeper_latched_reason.operator_actor_directive })
 
 let wire_keeper_down =
   Keeper_latched_reason.to_wire
@@ -201,9 +201,9 @@ let test_a_paused_keeper_keeps_its_pause_reason () =
        check (option string) "and keeps the pause reason" (Some "paused") reason)
 ;;
 
-(* ── Site 3: gRPC pause directive ───────────────────────────── *)
+(* ── Site 3: pause directive ────────────────────────────────── *)
 
-let test_grpc_pause_directive_records_reason () =
+let test_pause_directive_records_reason () =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -216,7 +216,7 @@ let test_grpc_pause_directive_records_reason () =
     (fun () ->
        let config = Masc.Workspace.default_config base_path in
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
-       let keeper_name = "grpc-directive-keeper" in
+       let keeper_name = "directive-keeper" in
        let meta = make_meta keeper_name in
        Keeper_meta_store.replace_snapshot config meta
        |> Result.get_ok;
@@ -233,8 +233,8 @@ let test_grpc_pause_directive_records_reason () =
           check bool "pause directive pauses keeper" true entry.meta.paused;
           check
             (option string)
-            "pause directive records grpc_directive operator pause"
-            (Some wire_grpc_directive)
+            "pause directive records directive operator pause"
+            (Some wire_directive)
             (latched_reason_wire entry.meta)
         | None -> fail "expected registered keeper after pause directive");
        Keeper_keepalive.process_directive ~base_path:config.base_path
@@ -246,7 +246,7 @@ let test_grpc_pause_directive_records_reason () =
           check
             (option string)
             "wakeup preserves the operator pause receipt boundary"
-            (Some wire_grpc_directive)
+            (Some wire_directive)
             (latched_reason_wire entry.meta)
         | None -> fail "expected registered keeper after wakeup directive");
        ())
@@ -282,7 +282,7 @@ let test_reflected_operator_pause_reconciles_registry_phase () =
          ; latched_reason =
              Some
                (Keeper_latched_reason.Operator_paused
-                  { operator_actor = Keeper_latched_reason.operator_actor_grpc_directive })
+                  { operator_actor = Keeper_latched_reason.operator_actor_directive })
          }
        in
        Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
@@ -305,7 +305,7 @@ let test_reflected_operator_pause_reconciles_registry_phase () =
          check
            (option string)
            "reflected pause preserves the durable latch"
-           (Some wire_grpc_directive)
+           (Some wire_directive)
            (latched_reason_wire entry.meta)
        | None -> fail "expected registered keeper after reflected pause")
 
@@ -344,8 +344,8 @@ let () =
             test_a_paused_keeper_keeps_its_pause_reason
         ] )
     ; ( "pause sites record reason"
-      , [ test_case "gRPC pause directive records grpc_directive reason" `Quick
-            test_grpc_pause_directive_records_reason
+      , [ test_case "pause directive records directive reason" `Quick
+            test_pause_directive_records_reason
         ; test_case "keeper_down retain records keeper_down reason" `Quick
             test_keeper_down_retain_records_reason
 

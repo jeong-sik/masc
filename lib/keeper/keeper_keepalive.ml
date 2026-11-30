@@ -209,7 +209,7 @@ let set_keeper_paused_state ~base_path ~agent_name paused =
                { reason =
                    Keeper_latched_reason.Operator_paused
                      { operator_actor =
-                         Keeper_latched_reason.operator_actor_grpc_directive
+                         Keeper_latched_reason.operator_actor_directive
                      }
                ; updated_at = now_iso ()
                }

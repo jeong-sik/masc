@@ -832,7 +832,7 @@ status: reference
 **Latched Reason (멈춰 둔 이유)**
 : Keeper가 durable pause에 들어간 typed 이유
   (`Keeper_latched_reason.t`). 현재는 `Operator_paused of { operator_actor }` 하나뿐이고,
-  `operator_actor`는 `Grpc_directive`·`Keeper_down` 둘 중 하나다. 일반적인 turn·
+  `operator_actor`는 `Directive`·`Keeper_down` 둘 중 하나다. 일반적인 turn·
   provider·task 실패는 관측으로만 남고 이 latch를 만들지 못한다 — 실패는 스케줄링
   게이트가 아니라 증거다. 폐기되거나 알 수 없는 latch 문자열은 명시적으로 거절한다.
   **Turn Configuration Error**처럼 registry가 기록하는 실행 실패 원인과는 다른

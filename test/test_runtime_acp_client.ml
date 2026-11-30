@@ -5693,7 +5693,11 @@ let test_host_image_generation_policy () =
   check bool "a nameless call" false (allowed (native ~kind:Runtime_acp_client.Tool_other None));
   check bool "an MCP tool named image_gen" false
     (allowed
-       (Mcp_tool { server = Runtime_acp_client.Explicit_server "masc"; tool_name = "image_gen" }))
+       (Mcp_tool { server = Runtime_acp_client.Explicit_server "masc"; tool_name = "image_gen" }));
+  check bool "the host's plan list" false
+    (allowed (Host_session_tool Runtime_acp_client.Plan_list));
+  check bool "the host's MCP tool search" false
+    (allowed (Host_session_tool Runtime_acp_client.Mcp_tool_search))
 ;;
 
 let test_host_saved_image_path () =

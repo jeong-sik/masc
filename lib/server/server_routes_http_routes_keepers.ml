@@ -95,7 +95,12 @@ let add_routes ~sw ~clock router =
          with_private_token_permission_auth
            ~permission:Keeper_memory_personal.permission
            (fun state actor req reqd ->
-              Keeper_memory_personal.handle_get state ~actor req reqd name)
+              (* A read bound to another workspace is refused, as on the other
+                 authenticated reads. *)
+              with_read_workspace_precondition state
+                (fun state _req reqd ->
+                   Keeper_memory_personal.handle_get state ~actor reqd name)
+                req reqd)
            request reqd
        | None ->
        match Keeper_items.route (Http.Request.path request) with

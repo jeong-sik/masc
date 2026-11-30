@@ -168,11 +168,11 @@ let with_fixture f =
          Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
            (Http.Router.create ())
        in
-       f ~router ~admin ~worker)
+       f ~base_path:config.base_path ~router ~admin ~worker)
 ;;
 
 let test_only_an_admin_token_reads () =
-  with_fixture @@ fun ~router ~admin:_ ~worker ->
+  with_fixture @@ fun ~base_path:_ ~router ~admin:_ ~worker ->
   List.iter
     (fun (label, token, expected) ->
        let status, raw = get ~router ?token personal_path in
@@ -185,12 +185,61 @@ let test_only_an_admin_token_reads () =
     ]
 ;;
 
+(* The private wrapper refuses when auth is off or tokens are not required, so
+   an unprotected workspace never serves these rows. *)
+let test_an_unprotected_workspace_reads_nothing () =
+  with_fixture @@ fun ~base_path ~router ~admin ~worker:_ ->
+  List.iter
+    (fun (label, config) ->
+       Auth.save_auth_config base_path config;
+       let status, raw = get ~router ~token:admin personal_path in
+       check int label 401 status;
+       check bool (label ^ " carries no claim") false
+         (contains ~needle:personal_claim raw))
+    [ "auth disabled", { Masc_domain.default_auth_config with enabled = false }
+    ; ( "token not required"
+      , { Masc_domain.default_auth_config with enabled = true; require_token = false } )
+    ]
+;;
+
+let test_another_workspace_is_refused () =
+  with_fixture @@ fun ~base_path:_ ~router ~admin ~worker:_ ->
+  let status, raw =
+    get ~router ~token:admin
+      (personal_path ^ "?expected_base_path=%2Felsewhere&expected_masc_root=%2Felsewhere")
+  in
+  check int "bound to another workspace" 409 status;
+  check bool "carries no claim" false (contains ~needle:personal_claim raw)
+;;
+
+let occurrences ~needle haystack =
+  let wanted = String.length needle and length = String.length haystack in
+  let rec count index found =
+    if index + wanted > length
+    then found
+    else if String.equal (String.sub haystack index wanted) needle
+    then count (index + wanted) (found + 1)
+    else count (index + 1) found
+  in
+  count 0 0
+;;
+
 let test_the_row_carries_account_destination_and_evidence () =
-  with_fixture @@ fun ~router ~admin ~worker:_ ->
+  with_fixture @@ fun ~base_path ~router ~admin ~worker:_ ->
+  Keeper_connector_names.remember
+    ~base_dir:base_path
+    ~connector:Channel_gate_discord_state.channel
+    ~scope:Keeper_connector_names.Person
+    ~id:account_id
+    ~name:"person one"
+    ();
   let status, raw = get ~router ~token:admin personal_path in
   check int "admin reads" 200 status;
+  let headers = String.lowercase_ascii raw in
+  check int "one cache policy" 1 (occurrences ~needle:"cache-control:" headers);
   check bool "the answer is not cached" true
-    (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
+    (contains ~needle:"cache-control: no-store" headers);
+  check bool "no validator" false (contains ~needle:"etag:" headers);
   let open Yojson.Safe.Util in
   let body = json_body raw in
   check string "keeper" keeper_name (body |> member "keeper" |> to_string);
@@ -201,6 +250,11 @@ let test_the_row_carries_account_destination_and_evidence () =
       (String.sub (fact |> member "memory_id" |> to_string) 0
          (String.length "sha256-personal:"));
     check string "account" account_id (fact |> member "account" |> member "user_id" |> to_string);
+    check string "seen account name" "person one" (fact |> member "account_name" |> to_string);
+    check (option string) "unseen server name" None
+      (fact |> member "server_name" |> to_string_option);
+    check (option string) "unseen channel name" None
+      (fact |> member "channel_name" |> to_string_option);
     check string "connector kind" "discord_user"
       (fact |> member "account" |> member "kind" |> to_string);
     check string "guild" guild_id
@@ -214,7 +268,7 @@ let test_the_row_carries_account_destination_and_evidence () =
 ;;
 
 let test_the_ordinary_read_does_not_carry_it () =
-  with_fixture @@ fun ~router ~admin ~worker:_ ->
+  with_fixture @@ fun ~base_path:_ ~router ~admin ~worker:_ ->
   let status, raw = get ~router ~token:admin facts_path in
   check int "admin reads ordinary facts" 200 status;
   check bool "the ordinary claim is there" true (contains ~needle:ordinary_claim raw);
@@ -226,6 +280,10 @@ let () =
   run "Keeper personal memory read"
     [ ( "route"
       , [ test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
+        ; test_case "an unprotected workspace reads nothing" `Quick
+            test_an_unprotected_workspace_reads_nothing
+        ; test_case "another workspace is refused" `Quick
+            test_another_workspace_is_refused
         ; test_case "a row carries account, destination and evidence" `Quick
             test_the_row_carries_account_destination_and_evidence
         ; test_case "the ordinary read does not carry it" `Quick

@@ -16,6 +16,8 @@ let matches_actor (Discord_user id) ~surface ~actor_id =
   | (Surface_ref.Dashboard _ | Discord _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _), _ ->
     false
 
+let discord_user_id (Discord_user id) = Printf.sprintf "%Lu" id
+
 let to_json (Discord_user id) : Yojson.Safe.t =
   `Assoc
     [ "kind", `String "discord_user"

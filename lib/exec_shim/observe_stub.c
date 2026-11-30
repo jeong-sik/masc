@@ -723,10 +723,13 @@ CAMLprim value ocaml_shim_effect_ruleset(value vunit)
     if (ruleset_fd < 0) uerror("landlock_create_ruleset", Nothing);
     /* The child needs the descriptor only until execvpe: a payload must not
        inherit a handle on its own box. */
-    if (fcntl(ruleset_fd, F_SETFD, FD_CLOEXEC) != 0) {
-      int saved = errno;
+    caml_enter_blocking_section();
+    int cloexec_rc = fcntl(ruleset_fd, F_SETFD, FD_CLOEXEC);
+    int cloexec_saved = errno;
+    caml_leave_blocking_section();
+    if (cloexec_rc != 0) {
       close(ruleset_fd);
-      errno = saved;
+      errno = cloexec_saved;
       uerror("fcntl", Nothing);
     }
     CAMLreturn(Val_int(ruleset_fd));

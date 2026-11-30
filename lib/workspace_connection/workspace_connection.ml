@@ -57,7 +57,10 @@ let save ~base_path ~port =
         | None -> "",0o600
         | Some value -> value.Fs_compat.content,value.snapshot.permissions in
       let* _ = parse contents in
-      let updated = Toml_line_editor.edit_table_int contents ~path:"server" ~key:"http_port" ~value:port in
+      let* updated =
+        Toml_line_editor.edit_table_int contents ~path:"server" ~key:"http_port" ~value:port
+        |> Result.map_error (fun (_ : Toml_line_editor.unclosed_value) -> Invalid_configuration)
+      in
       let* stored = parse updated in
       let* () = if stored = Some port then Ok () else Error Invalid_configuration in
       match Fs_compat.write_file_atomic_strict_staged file ~write:(fun channel ->

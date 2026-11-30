@@ -91,6 +91,9 @@ type error =
           rather than reported. The message is the endpoint's own refusal,
           naming the voice. Only names this edit newly asks of an endpoint
           are checked. *)
+  | Value_left_open of Toml_line_editor.unclosed_value
+      (** runtime.toml has a value still open at its end, so the line editor
+          cannot tell where that value stops. Nothing was written. *)
 
 val error_message : error -> string
 

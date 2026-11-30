@@ -3337,17 +3337,13 @@ let a_member_reads_what_the_workspace_shares () =
           ~retention:(Attachment_store.Ephemeral { keeper = engine_name })
           (gif_marked "own")
       in
+      (* No Direct post here names the member's Keeper: a Keeper's engine name
+         is longer than a Board recipient id may be. *)
       let for_the_member =
         create_post
           ~visibility:Masc.Board.Direct
           ~title:"For the member"
           ("@" ^ User_id.to_string (user_of t worker) ^ " a note for you")
-      in
-      let for_the_keeper =
-        create_post
-          ~visibility:Masc.Board.Direct
-          ~title:"For the member's Keeper"
-          ("@" ^ engine_name ^ " a note for your Keeper")
       in
       let get browser path = send browser router ~meth:"GET" ~path in
       let status_of browser path = (get browser path).status in
@@ -3372,14 +3368,12 @@ let a_member_reads_what_the_workspace_shares () =
         "nor the Admin's"
         404
         (status_of admin direct_path);
-      List.iter
-        (fun (label, direct, sub) ->
-          let path = "/api/v1/board/" ^ direct ^ "?format=flat" in
-          has label sub (read label path);
-          Alcotest.(check int) (label ^ ", closed to the Admin") 404 (status_of admin path))
-        [ "a Direct post addressed to the member", for_the_member, "a note for you"
-        ; "one addressed to the member's Keeper", for_the_keeper, "a note for your Keeper"
-        ];
+      let own_direct = "/api/v1/board/" ^ for_the_member ^ "?format=flat" in
+      has
+        "a Direct post addressed to the member"
+        "a note for you"
+        (read "their Direct post" own_direct);
+      Alcotest.(check int) "closed to the Admin" 404 (status_of admin own_direct);
       let spoofed = read "a voter named in the query" (post_path ^ "&voter=author-b") in
       has "is not taken" {|"has_voted":false|} spoofed;
       Alcotest.(check bool)

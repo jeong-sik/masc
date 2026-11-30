@@ -311,12 +311,30 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   `GROK_CURSOR_*_ENABLED` switches left the plugins, the hook and the write
   in place. MASC therefore starts the host with `HOME` set to an empty
   temporary folder (`masc-acp-iso-grok-home-<pid>-*`, removed with the
-  host) and `GROK_HOME` set to the operator's Grok home (`$GROK_HOME`, else
-  `$HOME/.grok`). The sign-in held, no hook ran, only the host's own commands
-  loaded, and every write and MCP call sent a permission request. A shell
-  command the host runs sees the empty `HOME` too, so it has none of the
-  operator's git, ssh or `gh` settings. Sessions stay in
-  `$GROK_HOME/sessions`, shared with the operator's own sessions.
+  host). The sign-in held, no hook ran, only the host's own commands
+  loaded, and every write and MCP call sent a permission request.
+- The operator's Grok home holds Grok's own configuration: `config.toml`
+  with `[ui] permission_mode`, permission rules, hooks, MCP servers and
+  per-model keys, and saved approvals. With
+  `[ui] permission_mode = "always-approve"` in the host's `config.toml`,
+  `read_file` read a file outside its working directory with no permission
+  request, though MASC had set mode `default` and the `ask` rule below
+  applied. MASC therefore also sets `GROK_HOME` to `.grok` inside the
+  host's `HOME` and `GROK_AUTH_PATH` to the operator's sign-in file
+  (`GROK_AUTH_PATH` from the server's environment, else
+  `$GROK_HOME/auth.json`, else `$HOME/.grok/auth.json`). That file is all
+  the two homes share; the sign-in held and the read asked. None of the
+  operator's Grok settings apply to a Keeper. Grok unpacks its bundled
+  files into the new home at start (about 15 MB). The host's sessions and
+  saved pictures live there and are removed with the host. A session
+  therefore cannot be reopened after the host restarts: an ordinary turn
+  opens a new session that starts from the history MASC stored, and a Gate
+  continuation is refused as unresumable.
+- A shell command the host runs sees the empty `HOME` for settings it finds
+  through `HOME`, such as git's global settings. OpenSSH finds its settings
+  and keys through the password database instead, `SSH_AUTH_SOCK` passes
+  through, and an `XDG_CONFIG_HOME` or `GH_CONFIG_DIR` in the server's
+  environment still applies.
 - The empty `HOME` alone still let the host run its read-only tools without
   asking: `read_file` read a file outside its working directory and the
   model answered with its content. Grok Build also runs `list_dir`, `grep`,

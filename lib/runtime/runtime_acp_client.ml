@@ -453,10 +453,11 @@ let profile_of_driver = function
     (* [--no-auto-update] keeps a Keeper child from replacing the installed
        binary under its siblings; the operator updates through [grok update]. *)
     ; default_args = [ "--no-auto-update"; "agent"; "stdio" ]
-    (* [start] also gives the child its own empty [HOME] and the operator's
-       [GROK_HOME] ({!grok_home_environment}), writes the permission rules
-       and agent profile into that [HOME] ({!Runtime_grok_home}) and names
-       the profile in the argv ({!grok_agent_args}).
+    (* [start] also gives the child its own empty [HOME] with its own Grok
+       home inside, shares only the operator's sign-in file
+       ({!grok_home_environment}), writes the permission rules and agent
+       profile into that [HOME] ({!Runtime_grok_home}) and names the profile
+       in the argv ({!grok_agent_args}).
        [GROK_SUBAGENTS=0] removes [spawn_subagent] (grok 1.0.92: "no
        subagent tool"); a child session's permission request names a
        session MASC did not open, which MASC refuses and Grok answers by
@@ -1537,6 +1538,10 @@ let grok_tool_meta_key = "x.ai/tool"
 (* The native tool through which Grok Build calls an MCP tool. *)
 let grok_use_tool_name = "use_tool"
 
+(* The kind a Grok [use_tool] keeps when MASC cannot read it as an MCP
+   call, so no kind the host sent can make it pass as a read. *)
+let grok_unread_use_tool_kind = "use_tool:unread"
+
 let parse_tool_call_wire (json : Yojson.Safe.t) : tool_call_wire =
   let tool_call_id =
     Option.value (trim_nonempty_opt (json_string_opt "toolCallId" json)) ~default:""
@@ -2048,9 +2053,13 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
   (* 0. Grok Build's [use_tool] (see the Grok_build profile): the host names
         the MCP tool as [<server>__<tool>] in [rawInput.tool_name]. Only a
         frame whose [_meta."x.ai/tool".name] is [use_tool] and only under a
-        driver that declares the wrapper is read this way; a title that names
-        a different tool, or a name that does not split, leaves the call a
-        native [use_tool], which only [Allow_all] admits.
+        driver that declares the wrapper is read this way. [rawInput.tool_name]
+        is the call's identity; {!merge_tool_call_wire} marks frames that
+        disagree on it. The title is checked only as the frames' merge kept
+        it, which is the first frame's: it catches a lone permission frame
+        whose title names another tool. A call that is not read as an MCP
+        tool stays a native [use_tool] of kind [Tool_unknown], which only
+        [Allow_all] admits, whatever kind the host sent.
         HIGH-RISK-UNREVIEWED: decides which server and tool a Grok MCP call
         is judged as. *)
   let is_grok_use_tool =
@@ -2073,6 +2082,13 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
       | None -> true
       | Some title -> String.equal title grok_use_tool_name || String.equal title qualified
     in
+    let unread () =
+      Native_tool
+        { name = Some grok_use_tool_name
+        ; kind = Some (Tool_unknown grok_unread_use_tool_kind)
+        ; locations = wire.locations
+        }
+    in
     match qualified with
     | Some qualified
       when is_allowed_explicit_mcp_wrapper_kind wire.kind
@@ -2083,8 +2099,8 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
          let srv = String.sub qualified 0 idx in
          let tool_name = String.sub qualified (idx + 2) (String.length qualified - idx - 2) in
          Mcp_tool { server = Explicit_server srv; tool_name }
-       | Some _ | None -> fallback ())
-    | Some _ | None -> fallback ())
+       | Some _ | None -> unread ())
+    | Some _ | None -> unread ())
   else if is_call_mcp_tool
   then (
     if not (driver_allows_mcp_syntax driver Mcp_call_wrapper)
@@ -2848,11 +2864,24 @@ let host_environment ~base_env ~driver ~extra_strip_env ~git_author_environment 
    [GROK_HOME] the operator's Grok home, the sign-in held, no hook ran, only
    the host's own 29 commands loaded, and the write and the MCP call each
    sent a permission frame; the folder stayed empty. So the host gets a
-   [HOME] of its own and keeps the operator's [GROK_HOME], where its sign-in
-   and sessions live. A shell command the host runs sees that empty [HOME]
-   too, without the operator's git, ssh or gh settings. *)
+   [HOME] of its own.
+   The operator's [GROK_HOME] holds Grok's own configuration, whose
+   [[ui] permission_mode = "always-approve"] made the host read a file with
+   no permission frame ({!Runtime_grok_home}). So the host's [GROK_HOME] is
+   [<HOME>/.grok] too, and [GROK_AUTH_PATH] (Grok Build docs, configuration
+   reference) names the operator's sign-in file, the one file the two
+   homes share: [GROK_AUTH_PATH] from the server's environment, else
+   [$GROK_HOME/auth.json], else [$HOME/.grok/auth.json]. Measured on grok
+   1.0.92 (2026-11-30): the sign-in held and the read asked. The host's
+   sessions and saved pictures live in its own home and are removed with it.
+   A shell command the host runs sees the empty [HOME] for settings found
+   through [HOME]. OpenSSH finds its settings and keys through the password
+   database instead, [SSH_AUTH_SOCK] passes through, and an
+   [XDG_CONFIG_HOME] or [GH_CONFIG_DIR] in the server's environment still
+   applies. *)
 let grok_home_env = "GROK_HOME"
-let grok_default_home_dir = ".grok"
+let grok_auth_path_env = "GROK_AUTH_PATH"
+let grok_auth_file = "auth.json"
 
 let environment_value ~env name =
   Array.find_map
@@ -2864,30 +2893,44 @@ let environment_value ~env name =
     env
 ;;
 
-let operator_grok_home ~env =
+let operator_grok_auth_path ~env =
   let absolute_or_error ~source path =
     if Filename.is_relative path
     then
       Error
         (Printf.sprintf
-           "ACP driver grok_build needs an absolute Grok home; %s gives %S"
+           "ACP driver grok_build needs an absolute path to the operator's sign-in; %s gives %S"
            source
            path)
     else Ok path
   in
-  match environment_value ~env grok_home_env, environment_value ~env "HOME" with
-  | Some home, _ when String.trim home <> "" ->
-    absolute_or_error ~source:grok_home_env home
-  | (Some _ | None), Some home when String.trim home <> "" ->
-    absolute_or_error ~source:"HOME" (Filename.concat home grok_default_home_dir)
-  | (Some _ | None), (Some _ | None) ->
-    Error "ACP driver grok_build needs GROK_HOME or HOME to find the operator's sign-in"
+  let non_blank name =
+    match environment_value ~env name with
+    | Some value when String.trim value <> "" -> Some value
+    | Some _ | None -> None
+  in
+  match non_blank grok_auth_path_env, non_blank grok_home_env, non_blank "HOME" with
+  | Some path, (Some _ | None), (Some _ | None) ->
+    absolute_or_error ~source:grok_auth_path_env path
+  | None, Some grok_home, (Some _ | None) ->
+    absolute_or_error ~source:grok_home_env (Filename.concat grok_home grok_auth_file)
+  | None, None, Some home ->
+    absolute_or_error
+      ~source:"HOME"
+      (Filename.concat (Filename.concat home Runtime_grok_home.grok_home_directory) grok_auth_file)
+  | None, None, None ->
+    Error
+      "ACP driver grok_build needs GROK_AUTH_PATH, GROK_HOME or HOME to find the operator's sign-in"
 ;;
 
 let grok_home_environment ~env ~isolated_home =
   Result.map
-    (fun grok_home -> [ "HOME", isolated_home; grok_home_env, grok_home ])
-    (operator_grok_home ~env)
+    (fun auth_path ->
+       [ "HOME", isolated_home
+       ; grok_home_env, Filename.concat isolated_home Runtime_grok_home.grok_home_directory
+       ; grok_auth_path_env, auth_path
+       ])
+    (operator_grok_auth_path ~env)
 ;;
 
 (* [grok agent] takes [--agent-profile] after its own name and before

@@ -1082,9 +1082,11 @@ module For_testing : sig
   (** Grok Build's counts from the prompt result's [_meta.usage]. *)
   val parse_grok_prompt_usage : Yojson.Safe.t -> usage
 
-  (** The [HOME] and [GROK_HOME] a Grok Build host is spawned with:
-      [isolated_home], and the operator's [GROK_HOME] from [env], else
-      [$HOME/.grok]. [Error] when neither is set or the result is relative. *)
+  (** The [HOME], [GROK_HOME] and [GROK_AUTH_PATH] a Grok Build host is
+      spawned with: [isolated_home], [isolated_home/.grok], and the
+      operator's sign-in file from [env] ([GROK_AUTH_PATH], else
+      [$GROK_HOME/auth.json], else [$HOME/.grok/auth.json]). [Error] when
+      none is set or the path is relative. *)
   val grok_home_environment
     :  env:string array
     -> isolated_home:string

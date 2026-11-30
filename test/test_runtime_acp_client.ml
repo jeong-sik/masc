@@ -5215,6 +5215,10 @@ let test_grok_home_files () =
     check (list string) "every tool call asks" [ "*" ]
       (Yojson.Safe.from_file settings_path |> member "permissions" |> member "ask" |> to_list
        |> List.map to_string);
+    let grok_home = Filename.concat tmp Runtime_grok_home.grok_home_directory in
+    check bool "the host's Grok home is an empty folder" true
+      (Sys.is_directory grok_home && Sys.readdir grok_home = [||]);
+    check int "the host's Grok home is 0700" 0o700 ((Unix.stat grok_home).Unix.st_perm land 0o777);
     let profile = In_channel.with_open_text profile_path In_channel.input_all in
     check bool "skill discovery is off" true
       (List.mem "discoverSkills: false" (String.split_on_char '\n' profile));
@@ -5290,20 +5294,69 @@ let test_grok_home_environment () =
   let home_env ~env =
     Runtime_acp_client.For_testing.grok_home_environment ~env ~isolated_home:"/tmp/iso"
   in
+  let own ~auth = Ok [ "HOME", "/tmp/iso"; "GROK_HOME", "/tmp/iso/.grok"; "GROK_AUTH_PATH", auth ] in
   check
     (result (list (pair string string)) string)
-    "GROK_HOME wins over HOME"
-    (Ok [ "HOME", "/tmp/iso"; "GROK_HOME", "/srv/grok" ])
+    "GROK_AUTH_PATH names the sign-in"
+    (own ~auth:"/srv/auth.json")
+    (home_env ~env:[| "HOME=/Users/op"; "GROK_HOME=/srv/grok"; "GROK_AUTH_PATH=/srv/auth.json" |]);
+  check
+    (result (list (pair string string)) string)
+    "else the operator's GROK_HOME holds it"
+    (own ~auth:"/srv/grok/auth.json")
     (home_env ~env:[| "HOME=/Users/op"; "GROK_HOME=/srv/grok" |]);
   check
     (result (list (pair string string)) string)
-    "without GROK_HOME the operator's ~/.grok"
-    (Ok [ "HOME", "/tmp/iso"; "GROK_HOME", "/Users/op/.grok" ])
+    "else the operator's ~/.grok"
+    (own ~auth:"/Users/op/.grok/auth.json")
     (home_env ~env:[| "HOME=/Users/op" |]);
   check bool "a relative GROK_HOME is refused" true
     (Result.is_error (home_env ~env:[| "HOME=/Users/op"; "GROK_HOME=grok" |]));
-  check bool "neither HOME nor GROK_HOME is refused" true
+  check bool "a relative GROK_AUTH_PATH is refused" true
+    (Result.is_error (home_env ~env:[| "HOME=/Users/op"; "GROK_AUTH_PATH=auth.json" |]));
+  check bool "none of the three is refused" true
     (Result.is_error (home_env ~env:[| "PATH=/usr/bin" |]))
+;;
+
+(* A Grok [use_tool] that MASC cannot read as an MCP call keeps no kind the
+   host sent: a read kind would otherwise pass it at the read posture. *)
+let test_grok_unread_use_tool_stays_unknown () =
+  let classify json =
+    Runtime_acp_client.For_testing.classify_tool_call_json
+      ~driver:Runtime_acp_client.Grok_build
+      (Yojson.Safe.from_string json)
+  in
+  let frame ~kind ~tool_name =
+    Printf.sprintf
+      {|{"toolCallId": "t", "title": "use_tool", "kind": %S,
+         "rawInput": {"tool_name": %S, "tool_input": {}},
+         "_meta": {"x.ai/tool": {"name": "use_tool"}}}|}
+      kind tool_name
+  in
+  let is_unread = function
+    | Runtime_acp_client.Native_tool { name = Some "use_tool"; kind = Some (Tool_unknown _); _ } -> true
+    | Runtime_acp_client.Native_tool _
+    | Runtime_acp_client.Mcp_tool _
+    | Runtime_acp_client.Managed_mcp_schema_read _
+    | Runtime_acp_client.Host_session_tool _ -> false
+  in
+  let read_kind = classify (frame ~kind:"read" ~tool_name:"other__write_file") in
+  let bare = classify (frame ~kind:"other" ~tool_name:"probe_echo") in
+  check bool "a read kind leaves it unread" true (is_unread read_kind);
+  check bool "a name without a server leaves it unread" true (is_unread bare);
+  let read_and_masc =
+    Runtime_acp_client.Allow_read_and_masc_mcp
+      { mcp_server_name = "masc_x"; allowed_tool_names = [ "keeper_memory_write" ] }
+  in
+  check bool "the read posture refuses it" false
+    (Runtime_acp_client.should_allow_tool_call ~policy:read_and_masc read_kind);
+  check bool "a qualified name with kind other is MASC's MCP call" true
+    (match classify (frame ~kind:"other" ~tool_name:"masc_x__keeper_memory_write") with
+     | Runtime_acp_client.Mcp_tool { server = Explicit_server "masc_x"; tool_name = "keeper_memory_write" } -> true
+     | Runtime_acp_client.Mcp_tool _
+     | Runtime_acp_client.Native_tool _
+     | Runtime_acp_client.Managed_mcp_schema_read _
+     | Runtime_acp_client.Host_session_tool _ -> false)
 ;;
 
 let test_grok_prompt_usage_reads_the_turn_sum () =
@@ -5331,7 +5384,8 @@ let test_grok_prompt_usage_reads_the_turn_sum () =
 (* End-to-end mock of Grok Build's frames (grok 1.0.92, 2026-11-30): MCP
    calls arrive as the native [use_tool], named in [_meta."x.ai/tool"], whose
    later frames add a [variant] tag to [rawInput]. The host is spawned with
-   its own HOME, the operator's GROK_HOME and no XAI_API_KEY. *)
+   its own HOME and Grok home, the operator's sign-in file and no
+   XAI_API_KEY. *)
 let test_grok_build_use_tool_permissions_home_and_usage () =
   let tmp = Filename.temp_dir "acp-grok-perm-" "" in
   let mock_script = Filename.concat tmp "mock_grok.py" in
@@ -5350,6 +5404,7 @@ with open(%S, "w") as f:
                "argv": sys.argv[1:],
                "subagents": os.environ.get("GROK_SUBAGENTS"),
                "grok_home": os.environ.get("GROK_HOME"),
+               "grok_auth_path": os.environ.get("GROK_AUTH_PATH"),
                "has_xai_key": "XAI_API_KEY" in os.environ}, f)
 
 def send(obj):
@@ -5453,13 +5508,17 @@ for line in sys.stdin:
       perm_log_file
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
-  let expected_grok_home =
-    match Sys.getenv_opt "GROK_HOME" with
-    | Some home when String.trim home <> "" -> home
-    | Some _ | None ->
-      (match Sys.getenv_opt "HOME" with
-       | Some home -> Filename.concat home ".grok"
-       | None -> fail "the test needs HOME or GROK_HOME")
+  let expected_auth_path =
+    let non_blank name =
+      match Sys.getenv_opt name with
+      | Some value when String.trim value <> "" -> Some value
+      | Some _ | None -> None
+    in
+    match non_blank "GROK_AUTH_PATH", non_blank "GROK_HOME", non_blank "HOME" with
+    | Some path, _, _ -> path
+    | None, Some grok_home, _ -> Filename.concat grok_home "auth.json"
+    | None, None, Some home -> Filename.concat (Filename.concat home ".grok") "auth.json"
+    | None, None, None -> fail "the test needs GROK_AUTH_PATH, GROK_HOME or HOME"
   in
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     Eio_main.run (fun env ->
@@ -5528,15 +5587,18 @@ for line in sys.stdin:
               (Some home <> Sys.getenv_opt "HOME");
             check bool "the host's HOME is a folder" true (child |> member "home_is_dir" |> to_bool);
             check (list string) "the host's HOME holds only what MASC wrote"
-              [ ".claude"; Runtime_grok_home.agent_profile_file ]
+              [ ".claude"; Runtime_grok_home.grok_home_directory; Runtime_grok_home.agent_profile_file ]
               (child |> member "home_entries" |> to_list |> List.map to_string);
             check (list string) "the argv names MASC's profile after the agent subcommand"
               [ "agent"; "--agent-profile"; Filename.concat home Runtime_grok_home.agent_profile_file; "stdio" ]
               (child |> member "argv" |> to_list |> List.map to_string);
             check (option string) "subagents are off" (Some "0")
               (child |> member "subagents" |> to_string_option);
-            check (option string) "the host keeps the operator's Grok home"
-              (Some expected_grok_home) (child |> member "grok_home" |> to_string_option);
+            check (option string) "the host's Grok home is inside its own HOME"
+              (Some (Filename.concat home Runtime_grok_home.grok_home_directory))
+              (child |> member "grok_home" |> to_string_option);
+            check (option string) "the host shares only the operator's sign-in file"
+              (Some expected_auth_path) (child |> member "grok_auth_path" |> to_string_option);
             check bool "XAI_API_KEY never reaches the host" false
               (child |> member "has_xai_key" |> to_bool);
             home))
@@ -8039,6 +8101,7 @@ let () =
         ; test_case "Grok Build profile" `Quick test_grok_build_profile
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment
         ; test_case "Grok Build HOME files" `Quick test_grok_home_files
+        ; test_case "Grok Build unread use_tool" `Quick test_grok_unread_use_tool_stays_unknown
         ; test_case "Grok Build agent argv" `Quick test_grok_agent_args
         ; test_case "Grok Build host session tools" `Quick test_grok_host_session_tools
         ; test_case "Grok Build turn usage from _meta.usage" `Quick

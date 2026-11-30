@@ -16,7 +16,20 @@
     profile turns skill discovery off, so the host calls [image_gen] without
     that read. With the profile a one-word turn took 13,429 input tokens
     against 16,568 without it: the skill list is gone and the default system
-    prompt stays. *)
+    prompt stays.
+
+    The host's Grok home holds Grok's own configuration: [config.toml] with
+    its [[ui] permission_mode], permission rules, hooks, MCP servers and
+    per-model keys, and the approvals a person saved. On 2026-11-30, with
+    [[ui] permission_mode = "always-approve"] in that [config.toml], the host
+    read a file outside its working directory with no permission request,
+    though the [ask] rule [*] applied and MASC had set mode [default]. So
+    the host's Grok home is {!grok_home_directory} inside this [HOME], not
+    the operator's; only the sign-in file is shared
+    ([Runtime_acp_client], [GROK_AUTH_PATH]). *)
+
+val grok_home_directory : string
+(** [.grok], directly under the host's [HOME]: the host's [GROK_HOME]. *)
 
 val settings_relative_path : string
 (** [.claude/settings.json], under the host's [HOME]. *)
@@ -32,9 +45,10 @@ val agent_profile : string
     keeps its default system prompt. *)
 
 val prepare : home:string -> (string, string) result
-(** Write {!settings} at {!settings_relative_path} and {!agent_profile} at
+(** Make the empty folder {!grok_home_directory}, write {!settings} at
+    {!settings_relative_path} and {!agent_profile} at
     {!agent_profile_file} under [home], and return the profile's path for
     [grok agent --agent-profile]. [home] is an empty folder MASC made for this
     host ([Runtime_acp_client.create_isolated_workspace]); a [home] with
-    anything in it is an [Error] with nothing written. Files are created
-    [0600] and never replaced. *)
+    anything in it is an [Error] with nothing written. Folders are created
+    [0700], files [0600], and nothing is replaced. *)

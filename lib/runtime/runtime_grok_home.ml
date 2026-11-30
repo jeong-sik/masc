@@ -1,4 +1,5 @@
 let ( let* ) = Result.bind
+let grok_home_directory = ".grok"
 let claude_directory = ".claude"
 let settings_relative_path = Filename.concat claude_directory "settings.json"
 
@@ -55,6 +56,7 @@ let prepare ~home =
   let profile_path = Filename.concat home agent_profile_file in
   let result =
     let* () = empty in
+    let* () = make_directory (Filename.concat home grok_home_directory) in
     let* () = make_directory (Filename.concat home claude_directory) in
     let* () = create_file (Filename.concat home settings_relative_path) settings in
     let* () = create_file profile_path agent_profile in

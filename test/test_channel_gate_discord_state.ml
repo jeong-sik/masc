@@ -547,8 +547,7 @@ let test_bind_on_former_object_shape_is_refused_without_rewriting () =
     (match Discord_state.unbind ~channel_id:"123" ~actor_name:"dashboard" with
      | Error _ -> ()
      | Ok _ -> fail "unbind overwrote former object shape");
-    let after =
-      Fs_compat.read_full_file_result (Filename.concat dir "bindings.json") |> Result.get_ok
+    let after = Fs_compat.load_file (Filename.concat dir "bindings.json")
     in
     check string "the former file is unchanged" former after)
 

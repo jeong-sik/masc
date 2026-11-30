@@ -263,7 +263,10 @@ let apply_verifications
                    unreadable_total = None; truncated = false })
     ~observed_at requests t =
   { t with
-    verifications = Observed.value ~observed_at { Wire_work.requests; coverage };
+    verifications =
+      Observed.settle
+        (Observed.answer ~observed_at { Wire_work.requests; coverage })
+        t.verifications;
     verification_failure = None;
   }
 
@@ -280,21 +283,34 @@ let invalidate_verifications t =
   }
 
 let apply_schedules ~observed_at schedules t =
-  { t with schedules = Observed.value ~observed_at schedules }
+  {
+    t with
+    schedules =
+      Observed.settle (Observed.answer ~observed_at schedules) t.schedules;
+  }
 
 let apply_asks ~observed_at asks t =
-  { t with asks = Observed.value ~observed_at asks }
+  { t with asks = Observed.settle (Observed.answer ~observed_at asks) t.asks }
 
 let apply_tool_approvals ~observed_at tool_approvals t =
-  { t with tool_approvals = Observed.value ~observed_at tool_approvals }
+  {
+    t with
+    tool_approvals =
+      Observed.settle (Observed.answer ~observed_at tool_approvals) t.tool_approvals;
+  }
 
 let apply_gate_pending ~observed_at gate_pending t =
-  { t with gate_pending = Observed.value ~observed_at gate_pending }
+  {
+    t with
+    gate_pending =
+      Observed.settle (Observed.answer ~observed_at gate_pending) t.gate_pending;
+  }
 
 let apply_candle_ledger ~observed_at candle_ledger t =
   {
     t with
-    candle_ledger = Observed.value ~observed_at candle_ledger;
+    candle_ledger =
+      Observed.settle (Observed.answer ~observed_at candle_ledger) t.candle_ledger;
     candle_fallback_404 = false;
   }
 
@@ -353,7 +369,9 @@ let apply_candle_ledger_fallback ~observed_at
   let candle_ledger =
     match summary with
     | Some (Wire_fleet.Candle_ready supply) ->
-        Observed.value ~observed_at (fallback_ledger ~supply ~balances)
+        Observed.settle
+          (Observed.answer ~observed_at (fallback_ledger ~supply ~balances))
+          t.candle_ledger
     | Some Wire_fleet.Candle_off -> Observed.absent
     | Some (Wire_fleet.Candle_disabled { reason }) ->
         Observed.failed
@@ -903,7 +921,11 @@ let preserve_pipeline_selection previous next =
 
 let apply_planning_goals ~observed_at goals t =
   preserve_pipeline_selection t
-    { t with planning_goals = Observed.value ~observed_at goals }
+    {
+      t with
+      planning_goals =
+        Observed.settle (Observed.answer ~observed_at goals) t.planning_goals;
+    }
 
 let start_planning_tasks ~read t =
   let planning =
@@ -931,13 +953,18 @@ let await_planning_tasks ~(read : Observed.read) t =
 
 let apply_planning_tasks ~observed_at planning t =
   preserve_pipeline_selection t
-    { t with planning = Observed.value ~observed_at planning }
+    {
+      t with
+      planning =
+        Observed.settle (Observed.answer ~observed_at planning) t.planning;
+    }
 
 let apply_planning ~observed_at (planning : Wire_work.planning_snapshot) t =
   preserve_pipeline_selection t
     { t with
-      planning_goals = Observed.value ~observed_at planning.goals;
-      planning = Observed.value ~observed_at planning }
+      planning_goals =
+        Observed.settle (Observed.answer ~observed_at planning.goals) t.planning_goals;
+      planning = Observed.settle (Observed.answer ~observed_at planning) t.planning }
 
 let selected_task t =
   let ts = filtered_tasks t in
@@ -1545,8 +1572,8 @@ let apply_harness_health ~observed_at hh t =
   preserve_harness_selection t
     {
       t with
-      harness_health = Observed.value ~observed_at hh;
-      harness_read = Observed.value ~observed_at ();
+      harness_health = Observed.settle (Observed.answer ~observed_at hh) t.harness_health;
+      harness_read = Observed.settle (Observed.answer ~observed_at ()) t.harness_read;
     }
 
 let start_harness_read ~read t =
@@ -1575,7 +1602,10 @@ let detach_harness t =
 let apply_verification_evidence ~observed_at ~verification_id bundle t =
   {
     t with
-    verification_evidence = Observed.value ~observed_at (verification_id, bundle);
+    verification_evidence =
+      Observed.settle
+        (Observed.answer ~observed_at (verification_id, bundle))
+        t.verification_evidence;
     verification_evidence_auth_denied = false;
   }
 
@@ -1592,13 +1622,25 @@ let verification_evidence_for ~verification_id t =
   | Some _ | None -> None
 
 let apply_verification_summary ~observed_at summary t =
-  { t with verification_summary = Observed.value ~observed_at summary }
+  {
+    t with
+    verification_summary =
+      Observed.settle (Observed.answer ~observed_at summary) t.verification_summary;
+  }
 
 let apply_verification_specs ~observed_at specs t =
-  { t with verification_specs = Observed.value ~observed_at specs }
+  {
+    t with
+    verification_specs =
+      Observed.settle (Observed.answer ~observed_at specs) t.verification_specs;
+  }
 
 let apply_verification_tlc_results ~observed_at tlc t =
-  { t with verification_tlc_results = Observed.value ~observed_at tlc }
+  {
+    t with
+    verification_tlc_results =
+      Observed.settle (Observed.answer ~observed_at tlc) t.verification_tlc_results;
+  }
 
 let equal_inbox_subview a b =
   match (a, b) with
@@ -1658,7 +1700,7 @@ let apply_gate_snapshot ~observed_at (snap : Wire_work.gate_snapshot) t =
   in
   let gate_pending =
     match snap.pending_error with
-    | None -> Observed.value ~observed_at snap.pending
+    | None -> Observed.settle (Observed.answer ~observed_at snap.pending) t.gate_pending
     | Some reason ->
         Observed.fetch_failed ~reason ~retryable:true ~at:observed_at
           t.gate_pending
@@ -1666,7 +1708,7 @@ let apply_gate_snapshot ~observed_at (snap : Wire_work.gate_snapshot) t =
   let base =
     {
       t with
-      gate_snapshot = Observed.value ~observed_at snap;
+      gate_snapshot = Observed.settle (Observed.answer ~observed_at snap) t.gate_snapshot;
       gate_pending;
     }
   in
@@ -1716,14 +1758,16 @@ let apply_gate_snapshot ~observed_at (snap : Wire_work.gate_snapshot) t =
 let apply_tool_approval_modes ~observed_at modes t =
   {
     t with
-    tool_approval_modes = Observed.value ~observed_at modes;
+    tool_approval_modes =
+      Observed.settle (Observed.answer ~observed_at modes) t.tool_approval_modes;
     tool_approval_modes_absent = false;
   }
 
 let apply_late_approval_attempts ~observed_at attempts t =
   {
     t with
-    late_approval_attempts = Observed.value ~observed_at attempts;
+    late_approval_attempts =
+      Observed.settle (Observed.answer ~observed_at attempts) t.late_approval_attempts;
     late_approval_absent = false;
     late_approval_auth_denied = false;
   }

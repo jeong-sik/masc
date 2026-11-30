@@ -738,7 +738,8 @@ let apply_turn_records ~observed_at ~keeper
       let next_ks =
         {
           ks with
-          turn_records = Observed.value ~observed_at page;
+          turn_records =
+            Observed.settle (Observed.answer ~observed_at page) ks.turn_records;
           selected_turn_idx;
         }
       in
@@ -770,7 +771,10 @@ let apply_provider_input ~observed_at ~keeper ~turn_ref
         in
         {
           ks with
-          provider_input = Observed.value ~observed_at (turn_ref, mf);
+          provider_input =
+            Observed.settle
+              (Observed.answer ~observed_at (turn_ref, mf))
+              ks.provider_input;
           provider_input_auth_denied = false;
           absent_provider_input_ref = None;
           selected_part_idx;
@@ -983,7 +987,10 @@ let apply_provider_input_part ~observed_at ~keeper ~turn_ref ~index content t =
       else
         {
           ks with
-          part_content = Observed.value ~observed_at (turn_ref, index, content);
+          part_content =
+            Observed.settle
+              (Observed.answer ~observed_at (turn_ref, index, content))
+              ks.part_content;
         })
     t
 
@@ -999,7 +1006,10 @@ let apply_cache_outcome ~observed_at ~keeper ~turn_ref reading t =
       else
         {
           ks with
-          cache_outcome = Observed.value ~observed_at (turn_ref, reading);
+          cache_outcome =
+            Observed.settle
+              (Observed.answer ~observed_at (turn_ref, reading))
+              ks.cache_outcome;
           absent_cache_outcome_ref = None;
         })
     t
@@ -1009,7 +1019,8 @@ let apply_next_request ~observed_at ~keeper forecast t =
     (fun ks ->
       {
         ks with
-        next_request = Observed.value ~observed_at forecast;
+        next_request =
+          Observed.settle (Observed.answer ~observed_at forecast) ks.next_request;
         next_request_absent = false;
       })
     t
@@ -1019,7 +1030,8 @@ let apply_last_prompt ~observed_at ~keeper capture t =
     (fun ks ->
       {
         ks with
-        last_prompt = Observed.value ~observed_at capture;
+        last_prompt =
+          Observed.settle (Observed.answer ~observed_at capture) ks.last_prompt;
         last_prompt_absent = false;
       })
     t
@@ -1036,7 +1048,10 @@ let apply_turn_transcript ~observed_at ~keeper ~turn_ref trs t =
       else
         {
           ks with
-          turn_transcript = Observed.value ~observed_at (turn_ref, trs);
+          turn_transcript =
+            Observed.settle
+              (Observed.answer ~observed_at (turn_ref, trs))
+              ks.turn_transcript;
           absent_transcript_ref = None;
         })
     t
@@ -1053,7 +1068,10 @@ let apply_call_evidence ~observed_at ~keeper ~turn_ref rows t =
       else
         {
           ks with
-          call_evidence = Observed.value ~observed_at (turn_ref, rows);
+          call_evidence =
+            Observed.settle
+              (Observed.answer ~observed_at (turn_ref, rows))
+              ks.call_evidence;
           call_evidence_auth_denied = false;
           absent_call_evidence_ref = None;
         })
@@ -1081,7 +1099,7 @@ let apply_tool_stats ~observed_at ~keeper stats t =
     (fun ks ->
       {
         ks with
-        tool_stats = Observed.value ~observed_at stats;
+        tool_stats = Observed.settle (Observed.answer ~observed_at stats) ks.tool_stats;
         tool_stats_absent = false;
       })
     t
@@ -1096,7 +1114,7 @@ let apply_tool_calls ~observed_at ~keeper page t =
       in
       {
         ks with
-        tool_calls = Observed.value ~observed_at page;
+        tool_calls = Observed.settle (Observed.answer ~observed_at page) ks.tool_calls;
         tool_calls_auth_denied = false;
         tool_calls_absent = false;
         selected_call_idx;
@@ -1364,7 +1382,9 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
       | Some merged_resp ->
           let ks =
             put_tool_result_cache ~execution_id
-              (Observed.value ~observed_at merged_resp)
+              (Observed.settle
+                 (Observed.answer ~observed_at merged_resp)
+                 (tool_result_for_execution ~execution_id ks))
               ks
           in
           let matches =
@@ -1376,7 +1396,10 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
           else
             {
               ks with
-              tool_result = Observed.value ~observed_at (execution_id, merged_resp);
+              tool_result =
+                Observed.settle
+                  (Observed.answer ~observed_at (execution_id, merged_resp))
+                  ks.tool_result;
               tool_result_auth_denied = false;
             })
     t
@@ -1471,7 +1494,8 @@ let apply_turn_flow ~observed_at ~keeper ~turn_ref flow t =
       else
         {
           ks with
-          turn_flow = Observed.value ~observed_at (turn_ref, flow);
+          turn_flow =
+            Observed.settle (Observed.answer ~observed_at (turn_ref, flow)) ks.turn_flow;
           absent_turn_flow_ref = None;
         })
     t
@@ -1514,7 +1538,7 @@ let apply_checkpoints ~observed_at ~keeper inv t =
     (fun ks ->
       {
         ks with
-        checkpoints = Observed.value ~observed_at inv;
+        checkpoints = Observed.settle (Observed.answer ~observed_at inv) ks.checkpoints;
         checkpoints_auth_denied = false;
         checkpoints_absent = false;
       })
@@ -1638,7 +1662,7 @@ let apply_purge_result ~observed_at ~keeper (res : Wire_keeper_context.checkpoin
     (fun ks ->
       let checkpoints =
         match res.inventory with
-        | Some inv -> Observed.value ~observed_at inv
+        | Some inv -> Observed.settle (Observed.answer ~observed_at inv) ks.checkpoints
         | None -> ks.checkpoints
       in
       { ks with checkpoints; last_purge_preview = Some res })
@@ -1694,7 +1718,8 @@ let apply_operator_note ~observed_at ~requested_at ~keeper note t =
     (fun ks ->
       {
         ks with
-        operator_note = Observed.value ~observed_at note;
+        operator_note =
+          Observed.settle (Observed.answer ~observed_at note) ks.operator_note;
         operator_note_absent = false;
         operator_note_read_after = Clock.Mono.max ks.operator_note_read_after requested_at;
       })
@@ -1747,7 +1772,11 @@ let move_logs_scroll ~keeper ?(max_scroll = 0) ~delta t =
 
 let apply_metrics ~observed_at ~keeper snap t =
   update_keeper ~keeper
-    (fun ks -> { ks with metrics = Observed.value ~observed_at snap })
+    (fun ks ->
+      {
+        ks with
+        metrics = Observed.settle (Observed.answer ~observed_at snap) ks.metrics;
+      })
     t
 
 let mark_metrics_failed ~at ~keeper ~reason ~retryable t =
@@ -1757,7 +1786,12 @@ let mark_metrics_failed ~at ~keeper ~reason ~retryable t =
 
 let apply_sandbox_logs ~observed_at ~keeper logs t =
   update_keeper ~keeper
-    (fun ks -> { ks with sandbox_logs = Observed.value ~observed_at logs })
+    (fun ks ->
+      {
+        ks with
+        sandbox_logs =
+          Observed.settle (Observed.answer ~observed_at logs) ks.sandbox_logs;
+      })
     t
 
 let mark_sandbox_logs_failed ~at ~keeper ~reason ~retryable t =
@@ -1766,14 +1800,19 @@ let mark_sandbox_logs_failed ~at ~keeper ~reason ~retryable t =
     t
 
 let apply_oauth_providers ~observed_at snap t =
-  { t with oauth_providers = Observed.value ~observed_at snap }
+  {
+    t with
+    oauth_providers =
+      Observed.settle (Observed.answer ~observed_at snap) t.oauth_providers;
+  }
 
 let apply_oauth_attached_tools ~observed_at ~keeper snap t =
   update_keeper ~keeper
     (fun ks ->
       {
         ks with
-        oauth_attached = Observed.value ~observed_at snap;
+        oauth_attached =
+          Observed.settle (Observed.answer ~observed_at snap) ks.oauth_attached;
         oauth_auth_denied = false;
       })
     t
@@ -1931,7 +1970,8 @@ let apply_github_identity ~observed_at ~keeper obs t =
     (fun ks ->
       {
         ks with
-        github_identity = Observed.value ~observed_at obs;
+        github_identity =
+          Observed.settle (Observed.answer ~observed_at obs) ks.github_identity;
         github_auth_denied = false;
       })
     t

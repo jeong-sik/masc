@@ -1030,7 +1030,12 @@ let apply_preferences ~observed_at preferences t =
     | Observed.Failed _ ->
         t.schema
   in
-  { t with preferences = Observed.value ~observed_at preferences; schema }
+  {
+    t with
+    preferences =
+      Observed.settle (Observed.answer ~observed_at preferences) t.preferences;
+    schema;
+  }
 
 let sync_live_tui_values ?theme_preset ?lang ?board_sort t =
   let theme_str = Option.map Theme.preset_name theme_preset in
@@ -1186,7 +1191,8 @@ let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t
     let next =
       {
         t with
-        schema = Observed.value ~observed_at normalized_schema;
+        schema =
+          Observed.settle (Observed.answer ~observed_at normalized_schema) t.schema;
         field_meta;
       }
     in
@@ -1555,7 +1561,7 @@ let apply_tui_pref_op ~observed_at ~full_key op t =
   let next =
     {
       t with
-      preferences = Observed.value ~observed_at prefs;
+      preferences = Observed.settle (Observed.answer ~observed_at prefs) t.preferences;
       live_theme_fallback;
       live_lang_fallback;
     }

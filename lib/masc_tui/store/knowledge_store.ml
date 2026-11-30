@@ -1044,7 +1044,11 @@ let toggle_artifact_view_mode t =
   { t with artifact_view_mode; detail_scroll_offset = 0 }
 
 let apply_artifact_checks ~observed_at checks t =
-  { t with artifact_checks = Observed.value ~observed_at checks }
+  {
+    t with
+    artifact_checks =
+      Observed.settle (Observed.answer ~observed_at checks) t.artifact_checks;
+  }
 
 let apply_artifact_check_update ~observed_at
     (chk : Wire_knowledge.artifact_check) t =
@@ -1057,7 +1061,11 @@ let apply_artifact_check_update ~observed_at
         not (String.equal c.id chk.id && Int.equal c.revision chk.revision))
       prev
   in
-  { t with artifact_checks = Observed.value ~observed_at (chk :: without) }
+  {
+    t with
+    artifact_checks =
+      Observed.settle (Observed.answer ~observed_at (chk :: without)) t.artifact_checks;
+  }
 
 let artifact_check_for ~id ?revision t =
   match Observed.to_option t.artifact_checks with
@@ -1100,8 +1108,10 @@ let apply_artifact_share_result ~observed_at
   let active_artifact_detail =
     match Observed.to_option t.active_artifact_detail with
     | Some d when String.equal d.artifact.id res.id ->
-        Observed.value ~observed_at
-          { d with shared = res.shared; share_version = res.version }
+        Observed.settle
+          (Observed.answer ~observed_at
+             { d with shared = res.shared; share_version = res.version })
+          t.active_artifact_detail
     | Some _ | None -> t.active_artifact_detail
   in
   { t with active_artifact_detail }
@@ -1829,7 +1839,9 @@ let apply_board ~observed_at feed t =
         ]
     else []
   in
-  let next = { t with board = Observed.value ~observed_at feed } in
+  let next =
+    { t with board = Observed.settle (Observed.answer ~observed_at feed) t.board }
+  in
   if not (Nav.equal_knowledge_tab next.active_tab Nav.Knowledge_board) then next
   else
     let display = board_display_posts next in
@@ -1846,7 +1858,11 @@ let apply_board ~observed_at feed t =
     { next with selected_index; scroll_offset }
 
 let apply_board_hearths ~observed_at hearths t =
-  { t with board_hearths = Observed.value ~observed_at hearths }
+  {
+    t with
+    board_hearths =
+      Observed.settle (Observed.answer ~observed_at hearths) t.board_hearths;
+  }
 
 let apply_thread ~observed_at (((p : Wire_knowledge.board_post), _) as thread) t =
   let board_thread_meta =
@@ -1856,7 +1872,7 @@ let apply_thread ~observed_at (((p : Wire_knowledge.board_post), _) as thread) t
   in
   {
     t with
-    active_thread = Observed.value ~observed_at thread;
+    active_thread = Observed.settle (Observed.answer ~observed_at thread) t.active_thread;
     active_thread_target = Some p.Wire_knowledge.id;
     board_thread_meta;
     thread_selected_comment = None;
@@ -1922,7 +1938,12 @@ let apply_wiki_index ~observed_at idx t =
         (selected_wiki_page t)
     else None
   in
-  let next = { t with wiki_index = Observed.value ~observed_at idx } in
+  let next =
+    {
+      t with
+      wiki_index = Observed.settle (Observed.answer ~observed_at idx) t.wiki_index;
+    }
+  in
   if not on_wiki then next
   else
     let display = wiki_display_pages next in
@@ -1959,34 +1980,53 @@ let apply_wiki_index ~observed_at idx t =
     }
 
 let apply_wiki_log ~observed_at log t =
-  { t with wiki_log = Observed.value ~observed_at log }
+  { t with wiki_log = Observed.settle (Observed.answer ~observed_at log) t.wiki_log }
 
 let apply_wiki_search ~observed_at search t =
-  { t with wiki_search = Observed.value ~observed_at search }
+  {
+    t with
+    wiki_search =
+      Observed.settle (Observed.answer ~observed_at search) t.wiki_search;
+  }
 
 let apply_wiki_lint ~observed_at lint t =
-  { t with wiki_lint = Observed.value ~observed_at lint }
+  { t with wiki_lint = Observed.settle (Observed.answer ~observed_at lint) t.wiki_lint }
 
 let invalidate_artifacts t =
   { t with
     artifacts = Observed.mark_stale t.artifacts;
     artifact_list_generation = t.artifact_list_generation + 1 }
 
-let apply_artifacts ?freshness ~observed_at artifacts t =
-  { t with artifacts = Observed.value ?freshness ~observed_at artifacts }
+let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
+  let settled = Observed.settle (Observed.answer ~observed_at artifacts) t.artifacts in
+  let artifacts =
+    match freshness with
+    | Observed.Fresh -> settled
+    | Observed.Stale -> Observed.mark_stale settled
+  in
+  { t with artifacts }
 
 let apply_world_memory ~observed_at mem t =
-  { t with world_memory = Observed.value ~observed_at mem }
+  {
+    t with
+    world_memory =
+      Observed.settle (Observed.answer ~observed_at mem) t.world_memory;
+  }
 
 let apply_keeper_memory_facts ~observed_at ?keeper
     (facts : Wire_knowledge.keeper_memory_facts) t =
   let keeper_key = Option.value ~default:facts.keeper keeper in
   set_keeper_memory_facts ~keeper:keeper_key
-    (Observed.value ~observed_at facts)
+    (Observed.settle (Observed.answer ~observed_at facts)
+       (keeper_memory_facts_for ~keeper:keeper_key t))
     t
 let apply_keeper_memory_health ~observed_at
     (fleet : Wire_knowledge.keeper_memory_health_fleet) t =
-  { t with keeper_memory_health = Observed.value ~observed_at fleet }
+  {
+    t with
+    keeper_memory_health =
+      Observed.settle (Observed.answer ~observed_at fleet) t.keeper_memory_health;
+  }
 
 let fail_keeper_memory_health ~reason ~retryable ~at t =
   let keeper_memory_health =
@@ -2392,7 +2432,8 @@ let toggle_memory_flow_mode t =
 let apply_artifact_detail ~observed_at detail t =
   {
     t with
-    active_artifact_detail = Observed.value ~observed_at detail;
+    active_artifact_detail =
+      Observed.settle (Observed.answer ~observed_at detail) t.active_artifact_detail;
     active_artifact_detail_target = Some detail.artifact.id;
     pending_artifact_revision = None;
   }
@@ -3185,7 +3226,11 @@ let keeper_matches_slot ~active_keeper ~keeper slot t =
   | Some exp -> String.equal exp keeper
 
 let apply_memory_health_keeper ~observed_at ~keeper row t =
-  { t with memory_health_keeper = Observed.value ~observed_at (keeper, row) }
+  {
+    t with
+    memory_health_keeper =
+      Observed.settle (Observed.answer ~observed_at (keeper, row)) t.memory_health_keeper;
+  }
 
 let mark_memory_health_keeper_failed ~at ?active_keeper ~keeper ~reason
     ~retryable t =
@@ -3197,7 +3242,8 @@ let mark_memory_health_keeper_failed ~at ?active_keeper ~keeper ~reason
 let apply_workspace_memory_ledger ~observed_at ledger t =
   {
     t with
-    workspace_memory_ledger = Observed.value ~observed_at ledger;
+    workspace_memory_ledger =
+      Observed.settle (Observed.answer ~observed_at ledger) t.workspace_memory_ledger;
     workspace_memory_ledger_auth_denied = false;
   }
 
@@ -3212,7 +3258,8 @@ let mark_workspace_memory_ledger_failed ~at ~reason ~retryable ~auth_denied t =
 let apply_workspace_memory_context ~observed_at ctx t =
   {
     t with
-    workspace_memory_context = Observed.value ~observed_at ctx;
+    workspace_memory_context =
+      Observed.settle (Observed.answer ~observed_at ctx) t.workspace_memory_context;
     workspace_memory_context_auth_denied = false;
   }
 
@@ -3242,7 +3289,10 @@ let mark_keeper_memory_facts_failed ~at ?active_keeper ~keeper ~reason
 let apply_keeper_memory_journal ~observed_at ~keeper journal t =
   {
     t with
-    keeper_memory_journal = Observed.value ~observed_at (keeper, journal);
+    keeper_memory_journal =
+      Observed.settle
+        (Observed.answer ~observed_at (keeper, journal))
+        t.keeper_memory_journal;
     keeper_memory_journal_auth_denied =
       String_set.remove keeper t.keeper_memory_journal_auth_denied;
   }

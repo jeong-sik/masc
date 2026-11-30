@@ -603,36 +603,61 @@ let sync_efficiency_cache_pct t =
     { t with efficiency }
 
 let apply_usage_windows ~observed_at usage_windows t =
-  { t with usage_windows = Observed.value ~observed_at usage_windows }
+  {
+    t with
+    usage_windows =
+      Observed.settle (Observed.answer ~observed_at usage_windows) t.usage_windows;
+  }
 
 let apply_usage_history ~observed_at usage_history t =
-  { t with usage_history = Observed.value ~observed_at usage_history }
+  {
+    t with
+    usage_history =
+      Observed.settle (Observed.answer ~observed_at usage_history) t.usage_history;
+  }
 
 let apply_keeper_costs ~observed_at keeper_costs t =
-  { t with keeper_costs = Observed.value ~observed_at keeper_costs }
+  {
+    t with
+    keeper_costs =
+      Observed.settle (Observed.answer ~observed_at keeper_costs) t.keeper_costs;
+  }
 
 let apply_efficiency ~observed_at efficiency t =
-  { t with efficiency = Observed.value ~observed_at efficiency }
+  {
+    t with
+    efficiency =
+      Observed.settle (Observed.answer ~observed_at efficiency) t.efficiency;
+  }
   |> sync_efficiency_cache_pct
 
 let apply_models_metrics ~observed_at models_metrics t =
-  { t with models_metrics = Observed.value ~observed_at models_metrics }
+  {
+    t with
+    models_metrics =
+      Observed.settle (Observed.answer ~observed_at models_metrics) t.models_metrics;
+  }
   |> sync_efficiency_cache_pct
 
 let apply_runtime_metrics ~observed_at runtime_metrics t =
-  { t with runtime_metrics = Observed.value ~observed_at runtime_metrics }
+  {
+    t with
+    runtime_metrics =
+      Observed.settle (Observed.answer ~observed_at runtime_metrics) t.runtime_metrics;
+  }
   |> sync_efficiency_cache_pct
 
 let apply_runtime_resolved ~observed_at (snap : Wire_runtime.runtime_resolved_snapshot) t =
   let usage_windows =
     match snap.usage_windows with
-    | Some uw -> Observed.value ~observed_at uw
+    | Some uw -> Observed.settle (Observed.answer ~observed_at uw) t.usage_windows
     | None -> t.usage_windows
   in
   let base =
     {
       t with
-      runtime_resolved = Observed.value ~observed_at snap;
+      runtime_resolved =
+        Observed.settle (Observed.answer ~observed_at snap) t.runtime_resolved;
       usage_windows;
     }
   in
@@ -657,10 +682,18 @@ let apply_runtime_resolved ~observed_at (snap : Wire_runtime.runtime_resolved_sn
       | None -> { base with pending_lane_id = None })
 
 let apply_runtime_config_raw ~observed_at meta t =
-  { t with runtime_config_raw = Observed.value ~observed_at meta }
+  {
+    t with
+    runtime_config_raw =
+      Observed.settle (Observed.answer ~observed_at meta) t.runtime_config_raw;
+  }
 
 let apply_setup_inventory ~observed_at inv t =
-  { t with setup_inventory = Observed.value ~observed_at inv }
+  {
+    t with
+    setup_inventory =
+      Observed.settle (Observed.answer ~observed_at inv) t.setup_inventory;
+  }
 
 let is_terminal_setup_login_status status =
   Wire_runtime.is_terminal_setup_login_status
@@ -720,24 +753,42 @@ let mark_setup_login_input_ready ready t =
   { t with setup_login_input_ready = ready }
 
 let apply_runtime_probe ~observed_at probe t =
-  { t with runtime_probe = Observed.value ~observed_at probe }
+  {
+    t with
+    runtime_probe =
+      Observed.settle (Observed.answer ~observed_at probe) t.runtime_probe;
+  }
 
 let apply_exact_lane_runs ~observed_at runs t =
-  { t with exact_lane_runs = Observed.value ~observed_at runs }
+  {
+    t with
+    exact_lane_runs =
+      Observed.settle (Observed.answer ~observed_at runs) t.exact_lane_runs;
+  }
 
 let apply_fusion_runs ~observed_at runs t =
-  { t with fusion_runs = Observed.value ~observed_at runs }
+  {
+    t with
+    fusion_runs =
+      Observed.settle (Observed.answer ~observed_at runs) t.fusion_runs;
+  }
 
 let apply_tool_series ~observed_at series t =
-  { t with tool_series = Observed.value ~observed_at series }
+  {
+    t with
+    tool_series =
+      Observed.settle (Observed.answer ~observed_at series) t.tool_series;
+  }
 
 let apply_tool_series_summary ?(update_24h = true) ~observed_at
     (summary : Wire_runtime.tool_series_summary) t =
   {
     t with
-    tool_series_summary = Observed.value ~observed_at summary;
+    tool_series_summary =
+      Observed.settle (Observed.answer ~observed_at summary) t.tool_series_summary;
     tool_series =
-      if update_24h then Observed.value ~observed_at summary.series
+      if update_24h then
+        Observed.settle (Observed.answer ~observed_at summary.series) t.tool_series
       else t.tool_series;
   }
 
@@ -746,14 +797,20 @@ let apply_live_tool_series_summary ~observed_at
   let _, current_hours = tools_window_params t.tools_window in
   {
     t with
-    tool_series = Observed.value ~observed_at summary.series;
+    tool_series =
+      Observed.settle (Observed.answer ~observed_at summary.series) t.tool_series;
     tool_series_summary =
-      if Int.equal current_hours 24 then Observed.value ~observed_at summary
+      if Int.equal current_hours 24 then
+        Observed.settle (Observed.answer ~observed_at summary) t.tool_series_summary
       else t.tool_series_summary;
   }
 
 let apply_tool_detail_series ~observed_at ~tool summary t =
-  { t with tool_detail_series = Observed.value ~observed_at (tool, summary) }
+  {
+    t with
+    tool_detail_series =
+      Observed.settle (Observed.answer ~observed_at (tool, summary)) t.tool_detail_series;
+  }
 
 let apply_tools_dashboard ~observed_at
     (snap : Wire_runtime.tools_dashboard_snapshot) t =
@@ -770,8 +827,10 @@ let apply_tools_dashboard ~observed_at
   in
   {
     t with
-    tools_dashboard = Observed.value ~observed_at snap;
-    tools_catalog = Observed.value ~observed_at catalog;
+    tools_dashboard =
+      Observed.settle (Observed.answer ~observed_at snap) t.tools_dashboard;
+    tools_catalog =
+      Observed.settle (Observed.answer ~observed_at catalog) t.tools_catalog;
   }
 
 let filtered_skill_surfaces t =
@@ -812,7 +871,9 @@ let find_skill_surface ~reference t =
             sk.surfaces)
 
 let apply_skills ~observed_at snap t =
-  let base = { t with skills = Observed.value ~observed_at snap } in
+  let base =
+    { t with skills = Observed.settle (Observed.answer ~observed_at snap) t.skills }
+  in
   let len = List.length (filtered_skill_surfaces base) in
   let skill_selected_index = clamp_index len base.skill_selected_index in
   let skill_scroll_offset =
@@ -823,7 +884,8 @@ let apply_skills ~observed_at snap t =
 let apply_skill_editor_sources ~observed_at sources t =
   {
     t with
-    skill_editor_sources = Observed.value ~observed_at sources;
+    skill_editor_sources =
+      Observed.settle (Observed.answer ~observed_at sources) t.skill_editor_sources;
     skill_editor_sources_absent = false;
     skill_editor_sources_auth_denied = false;
   }
@@ -831,7 +893,8 @@ let apply_skill_editor_sources ~observed_at sources t =
 let apply_skill_editor_tools ~observed_at tools t =
   {
     t with
-    skill_editor_tools = Observed.value ~observed_at tools;
+    skill_editor_tools =
+      Observed.settle (Observed.answer ~observed_at tools) t.skill_editor_tools;
     skill_editor_tools_absent = false;
     skill_editor_tools_auth_denied = false;
   }
@@ -839,7 +902,10 @@ let apply_skill_editor_tools ~observed_at tools t =
 let apply_skill_editor_loaded ~observed_at ~reference loaded t =
   {
     t with
-    skill_editor_loaded = Observed.value ~observed_at (reference, loaded);
+    skill_editor_loaded =
+      Observed.settle
+        (Observed.answer ~observed_at (reference, loaded))
+        t.skill_editor_loaded;
   }
 
 let skill_editor_loaded_for ~reference t =
@@ -877,7 +943,11 @@ let skill_mutation_target ~reference t =
     | ([] | [ { reference_json = None; _ } ]), None -> None
 
 let apply_skill_editor_preview ~observed_at preview t =
-  { t with skill_editor_preview = Observed.value ~observed_at preview }
+  {
+    t with
+    skill_editor_preview =
+      Observed.settle (Observed.answer ~observed_at preview) t.skill_editor_preview;
+  }
 
 let filtered_prompts t =
   match Observed.to_option t.prompts_catalog with
@@ -1009,7 +1079,7 @@ let clamp_pp_selection t =
 let apply_async_requests ~observed_at snap t =
   {
     t with
-    async_requests = Observed.value ~observed_at snap;
+    async_requests = Observed.settle (Observed.answer ~observed_at snap) t.async_requests;
     async_requests_absent = false;
     async_requests_auth_denied = false;
   }
@@ -1018,7 +1088,8 @@ let apply_async_requests ~observed_at snap t =
 let apply_prompts_catalog ~observed_at cat t =
   {
     t with
-    prompts_catalog = Observed.value ~observed_at cat;
+    prompts_catalog =
+      Observed.settle (Observed.answer ~observed_at cat) t.prompts_catalog;
     prompts_absent = false;
   }
   |> clamp_pp_selection
@@ -1027,7 +1098,8 @@ let apply_presets_listing ~observed_at listing t =
   let base =
     {
       t with
-      presets_listing = Observed.value ~observed_at listing;
+      presets_listing =
+        Observed.settle (Observed.answer ~observed_at listing) t.presets_listing;
       presets_absent = false;
       presets_auth_denied = false;
     }
@@ -1046,7 +1118,11 @@ let apply_presets_listing ~observed_at listing t =
   | None -> clamp_pp_selection base
 
 let apply_preset_detail ~observed_at ~name detail t =
-  { t with preset_detail = Observed.value ~observed_at (name, detail) }
+  {
+    t with
+    preset_detail =
+      Observed.settle (Observed.answer ~observed_at (name, detail)) t.preset_detail;
+  }
 
 let preset_detail_for ~name t =
   match Observed.to_option t.preset_detail with
@@ -1056,16 +1132,24 @@ let preset_detail_for ~name t =
 let apply_runtime_params ~observed_at rp t =
   {
     t with
-    runtime_params = Observed.value ~observed_at rp;
+    runtime_params = Observed.settle (Observed.answer ~observed_at rp) t.runtime_params;
     runtime_params_absent = false;
   }
   |> clamp_pp_selection
 
 let apply_connectors ~observed_at connectors t =
-  { t with connectors = Observed.value ~observed_at connectors }
+  {
+    t with
+    connectors =
+      Observed.settle (Observed.answer ~observed_at connectors) t.connectors;
+  }
 
 let apply_browser_lane ~observed_at lane t =
-  { t with browser_lane = Observed.value ~observed_at lane }
+  {
+    t with
+    browser_lane =
+      Observed.settle (Observed.answer ~observed_at lane) t.browser_lane;
+  }
 
 let browser_tabs_for ~client_id t =
   match String_map.find_opt client_id t.browser_tabs with
@@ -1089,10 +1173,18 @@ let mark_browser_tabs_failed ~at ~client_id ~reason ~retryable t =
   }
 
 let apply_lane_addons ~observed_at snap t =
-  { t with lane_addons = Observed.value ~observed_at snap }
+  {
+    t with
+    lane_addons =
+      Observed.settle (Observed.answer ~observed_at snap) t.lane_addons;
+  }
 
 let apply_lane_addon_asks ~observed_at asks t =
-  { t with lane_addon_asks = Observed.value ~observed_at asks }
+  {
+    t with
+    lane_addon_asks =
+      Observed.settle (Observed.answer ~observed_at asks) t.lane_addon_asks;
+  }
 
 let lane_addon_asks_list t =
   match Observed.to_option t.lane_addon_asks with
@@ -1108,7 +1200,11 @@ let open_lane_addon_asks t =
     (lane_addon_asks_list t)
 
 let apply_mcp_clients ~observed_at clients t =
-  { t with mcp_clients = Observed.value ~observed_at clients }
+  {
+    t with
+    mcp_clients =
+      Observed.settle (Observed.answer ~observed_at clients) t.mcp_clients;
+  }
 
 let toggle_browser_right_focus t =
   let browser_right_focus =
@@ -1359,7 +1455,7 @@ let keeper_attributed_spend_24h_usd t =
             | Some _ | None -> (acc, any))
           (0.0, false) data.rows
       in
-      if seen then Observed.value ~observed_at sum else Observed.unreported
+      if seen then Observed.known ~observed_at sum else Observed.unreported
   | Observed.Loading _ | Observed.Absent | Observed.Unreported
   | Observed.Failed _ ->
       Observed.unreported
@@ -2057,7 +2153,13 @@ let apply_browser_tabs ~observed_at ~client_id resp t =
     else None
   in
   let next_map =
-    String_map.add client_id (Observed.value ~observed_at resp) t.browser_tabs
+    let held =
+      Option.value ~default:Observed.unreported
+        (String_map.find_opt client_id t.browser_tabs)
+    in
+    String_map.add client_id
+      (Observed.settle (Observed.answer ~observed_at resp) held)
+      t.browser_tabs
   in
   if not selected_client_matches then
     { t with browser_tabs = next_map }
@@ -2724,7 +2826,8 @@ let apply_fusion_runs_snapshot ~observed_at
   let next =
     {
       t with
-      fusion_runs = Observed.value ~observed_at snap.runs;
+      fusion_runs =
+        Observed.settle (Observed.answer ~observed_at snap.runs) t.fusion_runs;
       fusion_replay = snap.replay;
       fusion_historical_evidence = snap.historical_evidence;
     }
@@ -2746,7 +2849,11 @@ let apply_fusion_runs_snapshot ~observed_at
             fusion_scroll_offset = Int.max 0 (t.fusion_scroll_offset + delta) })
 
 let apply_fusion_detail ~observed_at ~run_id detail t =
-  { t with fusion_detail = Observed.value ~observed_at (run_id, detail) }
+  {
+    t with
+    fusion_detail =
+      Observed.settle (Observed.answer ~observed_at (run_id, detail)) t.fusion_detail;
+  }
 
 let fusion_detail_for ~run_id t =
   match Observed.to_option t.fusion_detail with
@@ -2754,7 +2861,13 @@ let fusion_detail_for ~run_id t =
   | Some _ | None -> None
 
 let apply_fusion_board_evidence ~observed_at ~post_id post t =
-  { t with fusion_board_evidence = Observed.value ~observed_at (post_id, post) }
+  {
+    t with
+    fusion_board_evidence =
+      Observed.settle
+        (Observed.answer ~observed_at (post_id, post))
+        t.fusion_board_evidence;
+  }
 
 let fusion_board_evidence_for ~post_id t =
   match Observed.to_option t.fusion_board_evidence with
@@ -2778,7 +2891,7 @@ let historical_evidence_for_run ~run_id t =
 let apply_fusion_config ~observed_at cfg t =
   {
     t with
-    fusion_config = Observed.value ~observed_at cfg;
+    fusion_config = Observed.settle (Observed.answer ~observed_at cfg) t.fusion_config;
     fusion_config_auth_denied = false;
   }
 
@@ -2801,14 +2914,18 @@ let apply_addon_package_catalog ~observed_at cat t =
   let len = List.length cat.Wire_runtime.entries in
   {
     t with
-    addon_package_catalog = Observed.value ~observed_at cat;
+    addon_package_catalog =
+      Observed.settle (Observed.answer ~observed_at cat) t.addon_package_catalog;
     addon_catalog_selected_index = clamp_index len t.addon_catalog_selected_index;
   }
 
 let apply_addon_package_preview ~observed_at ~manifest_path prev t =
   {
     t with
-    addon_package_preview = Observed.value ~observed_at (manifest_path, prev);
+    addon_package_preview =
+      Observed.settle
+        (Observed.answer ~observed_at (manifest_path, prev))
+        t.addon_package_preview;
   }
 
 let filtered_addon_catalog_entries t =
@@ -2856,21 +2973,25 @@ let connector_channel_names ~connector_id t =
 let apply_tool_quality ~observed_at tq t =
   {
     t with
-    tool_quality = Observed.value ~observed_at tq;
+    tool_quality = Observed.settle (Observed.answer ~observed_at tq) t.tool_quality;
     tool_quality_absent = false;
   }
 
 let apply_gate_tool_events ~observed_at ev t =
   {
     t with
-    gate_tool_events = Observed.value ~observed_at ev;
+    gate_tool_events =
+      Observed.settle (Observed.answer ~observed_at ev) t.gate_tool_events;
     gate_tool_events_absent = false;
   }
 
 let apply_keeper_waiting_inventory ~observed_at ~keeper inv t =
   {
     t with
-    keeper_waiting_inventory = Observed.value ~observed_at (keeper, inv);
+    keeper_waiting_inventory =
+      Observed.settle
+        (Observed.answer ~observed_at (keeper, inv))
+        t.keeper_waiting_inventory;
     keeper_waiting_inventory_absent_keepers =
       String_set.remove keeper t.keeper_waiting_inventory_absent_keepers;
   }
@@ -2928,7 +3049,11 @@ let degraded_standings ~now_unix t =
   |> List.rev
 
 let apply_mcp_tools_list ~observed_at tools t =
-  { t with mcp_tools_list = Observed.value ~observed_at tools }
+  {
+    t with
+    mcp_tools_list =
+      Observed.settle (Observed.answer ~observed_at tools) t.mcp_tools_list;
+  }
 
 let mcp_tool_schema_for ~name t =
   match Observed.to_option t.mcp_tools_list with
@@ -2940,7 +3065,11 @@ let mcp_tool_schema_for ~name t =
         xs
 
 let apply_mcp_call_result ~observed_at res t =
-  { t with mcp_call_result = Observed.value ~observed_at res }
+  {
+    t with
+    mcp_call_result =
+      Observed.settle (Observed.answer ~observed_at res) t.mcp_call_result;
+  }
 
 let next_mcp_rpc_id t =
   let id = t.mcp_next_rpc_id in
@@ -2949,7 +3078,8 @@ let next_mcp_rpc_id t =
 let apply_lanes_inventory ~observed_at inv t =
   {
     t with
-    lanes_inventory = Observed.value ~observed_at inv;
+    lanes_inventory =
+      Observed.settle (Observed.answer ~observed_at inv) t.lanes_inventory;
     lanes_inventory_absent = false;
     lanes_inventory_auth_denied = false;
   }
@@ -2957,13 +3087,18 @@ let apply_lanes_inventory ~observed_at inv t =
 let apply_standalone_lanes ~observed_at snap t =
   {
     t with
-    standalone_lanes = Observed.value ~observed_at snap;
+    standalone_lanes =
+      Observed.settle (Observed.answer ~observed_at snap) t.standalone_lanes;
     standalone_lanes_absent = false;
     standalone_lanes_auth_denied = false;
   }
 
 let apply_exact_run_detail ~observed_at ~run_id detail t =
-  { t with exact_run_detail = Observed.value ~observed_at (run_id, detail) }
+  {
+    t with
+    exact_run_detail =
+      Observed.settle (Observed.answer ~observed_at (run_id, detail)) t.exact_run_detail;
+  }
 
 let exact_run_detail_for ~run_id t =
   match Observed.to_option t.exact_run_detail with
@@ -2971,32 +3106,54 @@ let exact_run_detail_for ~run_id t =
   | Some _ | None -> None
 
 let apply_verification_runs ~observed_at snap t =
-  { t with verification_runs = Observed.value ~observed_at snap }
+  {
+    t with
+    verification_runs =
+      Observed.settle (Observed.answer ~observed_at snap) t.verification_runs;
+  }
 
 let apply_goal_verification_runs ~observed_at snap t =
-  { t with goal_verification_runs = Observed.value ~observed_at snap }
+  {
+    t with
+    goal_verification_runs =
+      Observed.settle (Observed.answer ~observed_at snap) t.goal_verification_runs;
+  }
 
 let apply_board_attention_quarantines ~observed_at ~keeper snap t =
   {
     t with
-    board_attention_quarantines = Observed.value ~observed_at (keeper, snap);
+    board_attention_quarantines =
+      Observed.settle
+        (Observed.answer ~observed_at (keeper, snap))
+        t.board_attention_quarantines;
   }
 
 let apply_runtime_raw_preview ~observed_at res t =
-  { t with runtime_raw_preview = Observed.value ~observed_at res }
+  {
+    t with
+    runtime_raw_preview =
+      Observed.settle (Observed.answer ~observed_at res) t.runtime_raw_preview;
+  }
 
 let apply_addon_declaration_doc ~observed_at ~source_path doc t =
   {
     t with
-    addon_declaration_doc = Observed.value ~observed_at (source_path, doc);
+    addon_declaration_doc =
+      Observed.settle
+        (Observed.answer ~observed_at (source_path, doc))
+        t.addon_declaration_doc;
     pending_addon_decl_path = None;
   }
 
 let apply_addon_action_receipt ~observed_at recp t =
-  { t with addon_last_action_receipt = Observed.value ~observed_at recp }
+  {
+    t with
+    addon_last_action_receipt =
+      Observed.settle (Observed.answer ~observed_at recp) t.addon_last_action_receipt;
+  }
 
 let apply_addon_slice ~observed_at sl t =
-  { t with addon_slice = Observed.value ~observed_at sl }
+  { t with addon_slice = Observed.settle (Observed.answer ~observed_at sl) t.addon_slice }
 
 let addon_request_nonce =
   let pid = Unix.getpid () in
@@ -3009,10 +3166,22 @@ let next_addon_request_id t =
     Printf.sprintf "tui-addon-%s-%d" addon_request_nonce n )
 
 let apply_browser_scene ~observed_at ~tab_id sc t =
-  { t with browser_scene = Observed.value ~observed_at (tab_id, sc) }
+  {
+    t with
+    browser_scene =
+      Observed.settle (Observed.answer ~observed_at (tab_id, sc)) t.browser_scene;
+  }
 
 let apply_browser_screenshot ~observed_at ~tab_id shot t =
-  { t with browser_screenshot = Observed.value ~observed_at (tab_id, shot) }
+  {
+    t with
+    browser_screenshot =
+      Observed.settle (Observed.answer ~observed_at (tab_id, shot)) t.browser_screenshot;
+  }
 
 let apply_browser_op_receipt ~observed_at recp t =
-  { t with browser_last_receipt = Observed.value ~observed_at recp }
+  {
+    t with
+    browser_last_receipt =
+      Observed.settle (Observed.answer ~observed_at recp) t.browser_last_receipt;
+  }

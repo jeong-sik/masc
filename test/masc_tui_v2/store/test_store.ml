@@ -11988,6 +11988,205 @@ let test_queue_pages_keep_a_notice_from_the_first_page () =
          | _ -> false)
        (View_fetches.overlay_fetches last))
 
+(* Two queue reads overlap after a notice. The newer read's first page takes
+   the queue, the older read's later page is dropped, and the newer read, sent
+   after the notice, answers fresh. *)
+let test_a_newer_queue_read_takes_the_queue_between_pages () =
+  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let drafts = Drafts.set_active_keeper "alpha" model.drafts in
+  let model, _ = Update.execute_action ~now:t0 { model with drafts } Keymap.Open_queue_context in
+  let row id : Wire_fleet.chat_operation = {
+    id = Result.get_ok (Keeper_chat_operation.Operation_id.of_string id);
+    state = Keeper_chat_operation.State_name.Queued;
+    sequence = 1L; message = Some id; failure_detail = None;
+    batch_execution_id = None } in
+  let receive ~requested_at id result model =
+    Update.step ~now:t2 model
+      (Msg.Http_reply
+         { epoch = model.Model.epoch;
+           reply =
+             Msg.Reply_chat_queue
+               { keeper = "alpha"; requested_at; operations = [ row id ];
+                 running_batch = None; result } })
+    |> fst
+  in
+  let queue (m : Model.t) = Fleet_store.chat_queue_for ~keeper:"alpha" m.fleet in
+  let rows m =
+    List.map
+      (fun (op : Wire_fleet.chat_operation) ->
+        Keeper_chat_operation.Operation_id.to_string op.id)
+      (queue m).operations
+  in
+  let older = receive ~requested_at:t1 "older-row" None model in
+  let noticed =
+    { older with
+      fleet =
+        Fleet_store.set_chat_queue ~keeper:"alpha"
+          { (queue older) with read = Observed.invalidate (queue older).read } older.fleet }
+  in
+  let newer = receive ~requested_at:t2 "newer-row" None noticed in
+  Alcotest.(check bool) "the newer read's page takes the queue, without the older notice" true
+    (match (queue newer).read with
+     | Observed.Loading (read : Observed.read) ->
+         Clock.Mono.equal read.since_ns t2 && not read.invalidated
+     | Observed.Value _ | Observed.Unreported | Observed.Absent
+     | Observed.Failed _ ->
+         false);
+  let late = receive ~requested_at:t1 "older-row" None newer in
+  Alcotest.(check (list string)) "the older read's later page is dropped" [ "newer-row" ] (rows late);
+  let last = receive ~requested_at:t2 "newer-row" (Some (Ok ())) late in
+  Alcotest.(check (list string)) "the newer read's answer stands" [ "newer-row" ] (rows last);
+  Alcotest.(check bool) "the newer read's answer lands fresh" true
+    (Observed.is_value (queue last).read && not (Observed.is_stale (queue last).read))
+
+(* Each backlog notice sends the next verification generation, and the reply
+   guard drops older generations' answers. The newer generation takes the slot,
+   so its answer does not inherit the notice on a read whose answer is
+   dropped. *)
+let test_a_newer_verification_generation_takes_the_slot () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 =
+    { base with
+      nav = { base.nav with workspace = Nav.Work };
+      work = { base.work with verification_view = `Pending } }
+  in
+  let backlog_notice ~now (m : Model.t) =
+    Update.step ~now m
+      (Msg.Sse_event
+         { epoch = m.epoch;
+           event =
+             Msg.Sse_observer_delivery
+               { cursor = None;
+                 decoded =
+                   Wire_observer.Event
+                     (Wire_observer.Dataset_changed Wire_observer.Dataset_backlog) } })
+  in
+  let sent (m, cmds) =
+    match
+      List.find_map
+        (function
+          | Cmd.Http_get { req = Cmd.Get_verifications { view; generation; _ }; _ } ->
+              Some (view, generation)
+          | _ -> None)
+        (Cmd.flatten cmds)
+    with
+    | Some request -> (m, request)
+    | None -> Alcotest.fail "expected a verification GET"
+  in
+  let first, _ = sent (backlog_notice ~now:t0 m0) in
+  let second, (view, generation) = sent (backlog_notice ~now:t1 first) in
+  let snapshot =
+    match
+      Wire_work.decode_verification_snapshot
+        (`Assoc [ ("requests", `List []); ("awaiting_unresolved_total", `Int 0) ])
+    with
+    | Ok data -> data
+    | Error message -> Alcotest.fail message
+  in
+  let answered, _ =
+    Update.step ~now:t2 second
+      (Msg.Http_reply
+         { epoch = second.epoch;
+           reply = Msg.Reply_verifications { view; generation; result = Ok snapshot } })
+  in
+  Alcotest.(check bool) "the newer generation's answer lands fresh" true
+    (Observed.is_value answered.work.verifications
+     && not (Observed.is_stale answered.work.verifications))
+
+(* A goals failure ends the planning read: the tasks call never goes out, so
+   the tasks keep their data, turn stale and keep the failure. *)
+let test_a_goals_failure_ends_the_planning_read () =
+  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let tasks =
+    Observed.settle
+      (Observed.answer ~observed_at:t0 ({ goals = []; tasks = [] } : Wire_work.planning_snapshot))
+      Observed.unreported
+  in
+  let read = Cmd.read_of_get ~epoch:m0.epoch ~now:t1 Cmd.Get_planning in
+  let reading =
+    { m0 with work = Work_store.start_planning_tasks ~read { m0.work with planning = tasks } }
+  in
+  let failed, _ =
+    Update.step ~now:t2 reading
+      (Msg.Http_reply
+         { epoch = reading.epoch;
+           reply =
+             Msg.Reply_planning
+               (Error
+                  (Msg.Planning_goals_failed
+                     (Msg.Http_error { status = 503; body = ""; api_error = None }))) })
+  in
+  Alcotest.(check bool) "the tasks turn stale and the read ends failed" true
+    (match failed.work.planning with
+     | Observed.Value
+         { freshness = Observed.Stale; reading = Observed.Read_failed _; data = _; observed_at = _ } ->
+         true
+     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported
+     | Observed.Failed _ ->
+         false)
+
+(* A notice says the answer a slot holds may no longer stand, so the slot shows
+   it stale while the read the notice sends is out, and a reply that never
+   comes leaves it for the planner. *)
+let test_notices_turn_the_slots_they_reread_stale () =
+  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let fresh x = Observed.settle (Observed.answer ~observed_at:t0 x) Observed.unreported in
+  let gate : Wire_work.gate_snapshot =
+    { generated_at = None; pending = []; pending_error = None; retry_meta = [];
+      rules = []; rules_error = None; recent_resolved = []; recent_resolved_error = None;
+      recent_resolved_partial = false; hitl = None }
+  in
+  let all_fresh =
+    { m0 with
+      work =
+        { m0.work with
+          asks = fresh [];
+          tool_approvals = fresh [];
+          gate_pending = fresh [];
+          gate_snapshot = fresh gate;
+          planning = fresh ({ goals = []; tasks = [] } : Wire_work.planning_snapshot);
+          planning_goals = fresh [] } }
+  in
+  let notice event =
+    Update.step ~now:t1 all_fresh
+      (Msg.Sse_event
+         { epoch = all_fresh.epoch;
+           event =
+             Msg.Sse_observer_delivery
+               { cursor = Some 1; decoded = Wire_observer.Event event } })
+    |> fst
+  in
+  let input_required =
+    Wire_observer.Agent_core
+      { kind = Wire_observer.Agent_input_required
+                 { elapsed_s = 0.5; request_id = "r1"; question = "Proceed?" };
+        agent = Some "beta"; tool = None; task = None; turn = None; tool_use_id = None;
+        at_unix = 100.0; run_id = None; execution_id = None }
+  in
+  let stale label slot_is_stale event =
+    Alcotest.(check bool) label true (slot_is_stale (notice event).Model.work)
+  in
+  let asks (w : Work_store.t) = Observed.is_stale w.asks in
+  let gate_slots (w : Work_store.t) =
+    Observed.is_stale w.gate_pending && Observed.is_stale w.gate_snapshot
+  in
+  let planning_slots (w : Work_store.t) =
+    Observed.is_stale w.planning && Observed.is_stale w.planning_goals
+  in
+  stale "asks after Agent_input_required" asks input_required;
+  stale "asks after Keeper_asks_changed" asks
+    (Wire_observer.Approval_changed (Wire_observer.Keeper_asks_changed { keeper = "alpha" }));
+  List.iter
+    (fun (label, ev) -> stale label gate_slots (Wire_observer.Approval_changed ev))
+    [ ("gate after Approval_queue_changed", Wire_observer.Approval_queue_changed);
+      ("gate after Approval_rules_changed", Wire_observer.Approval_rules_changed);
+      ("gate after Gate_mode_changed", Wire_observer.Gate_mode_changed) ];
+  stale "tool approvals after Tool_approval_waits_changed"
+    (fun w -> Observed.is_stale w.tool_approvals)
+    (Wire_observer.Approval_changed (Wire_observer.Tool_approval_waits_changed { keeper = "alpha" }));
+  stale "planning after Pending_confirms_changed" planning_slots Wire_observer.Pending_confirms_changed;
+  stale "planning after Goal_projection_changed" planning_slots Wire_observer.Goal_projection_changed
+
 (* The queue read after run-next overtakes a queue read already out: that
    read's answer, which may hold the old order, does not reach the queue. *)
 let test_run_next_overtakes_the_queue_read_out () =
@@ -25855,6 +26054,14 @@ let () =
             `Quick test_queue_pages_keep_a_notice_from_the_first_page;
           Alcotest.test_case "Run-next overtakes the queue read out"
             `Quick test_run_next_overtakes_the_queue_read_out;
+          Alcotest.test_case "A newer queue read takes the queue between pages"
+            `Quick test_a_newer_queue_read_takes_the_queue_between_pages;
+          Alcotest.test_case "Notices turn the slots they re-read stale"
+            `Quick test_notices_turn_the_slots_they_reread_stale;
+          Alcotest.test_case "A newer verification generation takes the slot"
+            `Quick test_a_newer_verification_generation_takes_the_slot;
+          Alcotest.test_case "A goals failure ends the planning read"
+            `Quick test_a_goals_failure_ends_the_planning_read;
           Alcotest.test_case
             "A pruned journal draws nothing; a failed read is an incident"
             `Quick test_cut_reply_journal_failures;

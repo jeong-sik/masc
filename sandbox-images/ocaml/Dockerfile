@@ -21,7 +21,7 @@ RUN apt-get update \
  && gpg --dearmor -o /usr/share/keyrings/nodesource.gpg \
       < /usr/share/keyrings/nodesource.gpg.armor \
  && chmod go+r /usr/share/keyrings/nodesource.gpg \
- && printf 'deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main\n' \
+ && printf 'deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main\n' \
       > /etc/apt/sources.list.d/nodesource.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends \

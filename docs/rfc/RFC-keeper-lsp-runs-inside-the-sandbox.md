@@ -402,7 +402,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
 1. **어떤 언어 서버부터 할까.** 제안은 `ocamllsp` 다.
    - 08-25 에 Keeper 가 Grep·Read 로 이름 붙인 파일의 65.8% 가 `.ml`·`.mli` 였다(지운 RFC §1.4).
-   - `pyright-langserver` 와 `typescript-language-server` 는 Node 가 필요하다. `ocaml` 이미지에는 Node 22 가 있고, `base` 이미지에는 없다.
+   - `pyright-langserver` 와 `typescript-language-server` 는 Node 가 필요하다. `ocaml` 이미지에는 Node 24 가 있고, `base` 이미지에는 없다.
    - OCaml 하나로 끝낼 생각이면 §4 (c5) 가 더 짧다. 그 답이면 Keeper 도구는 (c5) 로, proxy 만 세션으로 간다.
 2. **VM 이미지에 넣을까.** 제안은 `sandbox-images/ocaml` 에 `ocaml-lsp-server`(opam)를 넣는 것이다.
    - 1번에서 Node 서버를 고르면 같은 이미지에 npm 으로 넣는다.

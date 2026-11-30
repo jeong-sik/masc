@@ -418,7 +418,7 @@ let decoded_mention ~bot_user_id ~channel_id ~message_id =
   | Error detail -> fail detail
 ;;
 
-let with_bound_luna ?thread_id f =
+let with_bound_luna ?thread_id ?rows f =
   with_temp_dir @@ fun base_dir ->
   with_env Env_config_core.base_path_env_key base_dir @@ fun () ->
   with_env "MASC_DISCORD_BINDING_STORE_PATH"
@@ -427,9 +427,14 @@ let with_bound_luna ?thread_id f =
   with_env "MASC_DISCORD_BINDING_AUDIT_PATH"
     (Filename.concat base_dir "audit.jsonl")
   @@ fun () ->
-  (match State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test" with
-   | Error detail -> fail detail
-   | Ok _ -> ());
+  (match rows with
+   | None ->
+     (match State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test" with
+      | Error detail -> fail detail
+      | Ok _ -> ())
+   | Some rows ->
+     write_file (Filename.concat base_dir "bindings.json")
+       (Yojson.Safe.to_string (Channel_gate_discord_binding.encode rows)));
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
   Option.iter
@@ -492,9 +497,15 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
       (List.rev !delivered)
 ;;
 
+let no_turn _delivery ~channel:_ ~channel_user_id:_ ~channel_user_name:_
+    ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_
+    ~content:_ =
+  fail "an unmentioned message started a turn"
+
 let test_ambient_own_bot_mention_reads_as_the_bound_keeper () =
   with_bound_luna @@ fun ~base_dir ingress ->
   G.For_testing.submit_ambient_event ingress ~base_dir
+    ~dispatch_for_delivery:no_turn
     (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
        ~message_id:"9103");
   fun () ->
@@ -557,27 +568,27 @@ let test_thread_and_guild_nickname_survive_ingress () =
            (fun () -> Eio.Promise.await release) with
    | Ok () -> ()
    | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
-  G.For_testing.submit_ambient_event ingress ~base_dir
+  G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery
     (event ~message_id:"m1" ~author_id:first_user ~global_name:"First" ~nickname:"Nickname" ());
-  G.For_testing.submit_ambient_event ingress ~base_dir
+  G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery
     (event ~message_id:"m2" ~author_id:second_user ~global_name:"Second" ~nickname:"Nickname" ());
   G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery ~base_dir
     (event ~message_type:19 ~message_id:"m3" ~author_id:first_user ~global_name:"First"
        ~nickname:"New nickname" ());
-  G.For_testing.submit_ambient_event ingress ~base_dir
+  G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery
     (event ~webhook_id:(`String "900000000000000003") ~message_id:"m4" ~author_id:first_user
        ~global_name:"First" ~nickname:"Nickname" ());
-  G.For_testing.submit_ambient_event ingress ~base_dir
+  G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery
     (event ~bot:(`String "false") ~message_id:"m5" ~author_id:first_user
        ~global_name:"First" ~nickname:"Nickname" ());
-  G.For_testing.submit_ambient_event ingress ~base_dir
+  G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery
     (event ~message_type:7 ~message_id:"m6" ~author_id:first_user
        ~global_name:"First" ~nickname:"Nickname" ());
-  G.For_testing.submit_ambient_event ingress ~base_dir
+  G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery
     (event ~system:(`Bool true) ~message_id:"m7" ~author_id:first_user
        ~global_name:"First" ~nickname:"Nickname" ());
-  G.For_testing.submit_ambient_event ingress ~base_dir
+  G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery
     (event ~flags:(`Int 2) ~message_id:"m8" ~author_id:first_user
        ~global_name:"First" ~nickname:"Nickname" ());
   State.unregister_thread ~thread_id;
@@ -622,6 +633,87 @@ let test_thread_and_guild_nickname_survive_ingress () =
       (Keeper_connector_names.recall ~base_dir ~connector:"discord"
          ~scope:Keeper_connector_names.Person ~id:first_user)
 ;;
+
+(* A message that does not mention the bot, as the state machine would hand
+   it to the ambient path under the connector policy. *)
+let plain_message ?(guild = true) ~channel_id ~message_id () =
+  let guild_fields = if guild then [ "guild_id", `String "G123" ] else [] in
+  let payload =
+    `Assoc
+      ([ "id", `String message_id
+       ; "type", `Int 0
+       ; "channel_id", `String channel_id
+       ; "content", `String "그냥 말"
+       ; ( "author"
+         , `Assoc
+             [ "id", `String "900000000000000007"; "username", `String "operator" ] )
+       ]
+       @ guild_fields)
+  in
+  match
+    Discord_gateway_state.decode_dispatch ~bot_user_id:(Some discord_bot_id)
+      ~event_name:"MESSAGE_CREATE" ~payload
+  with
+  | Ok event -> event
+  | Error detail -> fail detail
+
+let row ?trigger ?(unmentioned = Channel_gate_discord_binding.Wake) target =
+  { Channel_gate_discord_binding.target
+  ; keeper_name = "luna"
+  ; stance = { trigger; unmentioned }
+  }
+
+let recorded_message_ids ~base_dir =
+  Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna"
+  |> List.filter_map (fun (Keeper_external_attention.Recorded item) ->
+    Option.map
+      (fun (message : Keeper_external_attention.external_message_ref) ->
+         message.message_id)
+      item.external_message)
+  |> List.sort String.compare
+
+(* Runs one plain message through [rows] and reports whether it started a
+   turn and what was recorded. *)
+let route_plain_message ~rows ?guild ~channel_id () =
+  let turns = ref 0 in
+  let recorded = ref [] in
+  with_bound_luna ~rows (fun ~base_dir ingress ->
+    let dispatch_for_delivery _delivery ~channel:_ ~channel_user_id:_
+        ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
+        ~idempotency_key:_ ~metadata:_ ~content:_ =
+      incr turns;
+      Gate_protocol.Reply
+        { content = ""; structured = None; stats = None; message_request = None }
+    in
+    G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
+      ~dispatch_for_delivery
+      (plain_message ?guild ~channel_id ~message_id:"9200" ());
+    fun () -> recorded := recorded_message_ids ~base_dir);
+  !turns, !recorded
+
+let test_row_stance_decides_an_unmentioned_message () =
+  let outcome = check (pair int (list string)) in
+  let channel = Channel_gate_discord_binding.Channel "C123" in
+  outcome "an inheriting row records it" (0, [ "9200" ])
+    (route_plain_message ~rows:[ row channel ] ~channel_id:"C123" ());
+  outcome "a row trigger replaces the connector policy" (1, [ "9200" ])
+    (route_plain_message
+       ~rows:[ row ~trigger:Discord_gateway_state.All channel ]
+       ~channel_id:"C123" ());
+  outcome "an ignoring row records nothing" (0, [])
+    (route_plain_message
+       ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Ignore channel ]
+       ~channel_id:"C123" ());
+  outcome "a server row answers an unbound channel" (0, [ "9200" ])
+    (route_plain_message
+       ~rows:[ row (Channel_gate_discord_binding.Server "G123") ]
+       ~channel_id:"C777" ());
+  outcome "a bound direct message starts a turn" (1, [ "9200" ])
+    (route_plain_message ~rows:[ row channel ] ~guild:false ~channel_id:"C123" ());
+  outcome "a server row never answers a direct message" (0, [])
+    (route_plain_message
+       ~rows:[ row (Channel_gate_discord_binding.Server "G123") ]
+       ~guild:false ~channel_id:"C123" ())
 
 module Gw = Discord_gateway_state
 
@@ -904,6 +996,8 @@ let () =
             test_own_bot_mention_reads_as_the_bound_keeper
         ; test_case "ambient own bot mention reads as the bound Keeper" `Quick
             test_ambient_own_bot_mention_reads_as_the_bound_keeper
+        ; test_case "the row's stance decides an unmentioned message" `Quick
+            test_row_stance_decides_an_unmentioned_message
         ; test_case "Discord thread and guild nickname survive ingress" `Quick
             test_thread_and_guild_nickname_survive_ingress
         ] )

@@ -333,6 +333,18 @@ val parse_trigger_policy : string -> (trigger_policy, string) result
     ["mention_only"], ["mention_or_thread"], ["user_only:<snowflake>"], ["all"]. Anything
     else returns [Error] — no string-classifier inference. *)
 
+val message_starts_turn :
+  trigger_policy ->
+  author_id:string ->
+  author_is_bot:bool ->
+  explicit_mentions_bot:bool ->
+  is_thread:bool ->
+  bool
+(** Whether a message someone else wrote starts a turn under [policy]. Bot
+    and webhook authors start one only under [User_only] naming them. The
+    state machine judges the connector policy with it; the ingress judges
+    again when the channel's binding sets its own. *)
+
 val trigger_policy_to_string : trigger_policy -> string
 (** Inverse of {!parse_trigger_policy}. Used for diagnostics and API exposure. *)
 

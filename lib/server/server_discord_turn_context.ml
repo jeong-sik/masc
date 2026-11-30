@@ -335,12 +335,13 @@ let message_lines ~message_id { reply; mentioned } =
 
 (* The wait is bounded by one request timeout, so an unreachable Discord delays
    the turn by that much and no more. *)
-let read_original ~clock ~recall ~keeper_name ~channel_id ~parent_channel_id ~message_id =
+let read_original ~clock ~recall ~keeper_name ~guild_id ~channel_id ~parent_channel_id
+      ~message_id =
   let open Result.Syntax in
   let* () =
     match
       State.resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id
-        ~guild_id:None
+        ~guild_id
     with
     | Ok (Some binding) when String.equal binding.keeper_name keeper_name -> Ok ()
     | Ok (Some _ | None) -> Error Binding_changed
@@ -386,9 +387,11 @@ let read_original ~clock ~recall ~keeper_name ~channel_id ~parent_channel_id ~me
     message
 ;;
 
-let read_message ~clock ~recall ~keeper_name ~channel_id ~parent_channel_id ~message_id =
+let read_message ~clock ~recall ~keeper_name ~guild_id ~channel_id ~parent_channel_id
+      ~message_id =
   match
-    read_original ~clock ~recall ~keeper_name ~channel_id ~parent_channel_id ~message_id
+    read_original ~clock ~recall ~keeper_name ~guild_id ~channel_id ~parent_channel_id
+      ~message_id
   with
   | Ok message -> message
   | Error unread ->
@@ -428,6 +431,7 @@ let load
                    ~clock
                    ~recall
                    ~keeper_name
+                   ~guild_id
                    ~channel_id
                    ~parent_channel_id
                    ~message_id ))

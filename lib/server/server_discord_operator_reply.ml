@@ -69,14 +69,15 @@ let origin_from_chat ~chat_id (row : Keeper_chat_store.chat_message) =
   then None
   else
     match row.surface, row.external_message_id with
-    | Some (Surface_ref.Discord { channel_id; parent_channel_id; thread_id; _ }), Some message_id ->
+    | ( Some (Surface_ref.Discord { guild_id; channel_id; parent_channel_id; thread_id; _ })
+      , Some message_id ) ->
       let valid_thread =
         match parent_channel_id with
         | None -> thread_id = None
         | Some parent -> canonical_snowflake parent && parent <> channel_id && thread_id = Some channel_id
       in
       if canonical_snowflake channel_id && canonical_snowflake message_id && valid_thread
-      then Some { channel_id; message_id; parent_channel_id }
+      then Some ({ channel_id; message_id; parent_channel_id }, guild_id)
       else None
     | None, _ | _, None
     | Some (Dashboard _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _), _ -> None
@@ -88,11 +89,13 @@ let observe_origin ~(config : Workspace.config) (request : request) =
   | Ok [ captured ] ->
     (match origin_from_chat ~chat_id:request.chat_id
              (Keeper_chat_store.captured_row_message captured) with
-     | Some origin -> Ok origin
+     | Some observed -> Ok observed
      | None -> Error "The selected record has no verified Discord reply address")
   | Ok ([] | _ :: _ :: _) -> Error "The original chat record is missing or ambiguous"
 
-let binding_allows ~(config : Workspace.config) ~keeper_name origin =
+(* [guild_id] is the observed row's server, so a server binding answers. The
+   receipt does not keep it: only a fresh observation is checked and sent. *)
+let binding_allows ~(config : Workspace.config) ~keeper_name ~guild_id origin =
   let same_workspace =
     try String.equal (Unix.realpath config.base_path) (Unix.realpath (Env_config_core.base_path ()))
     with Unix.Unix_error _ -> false
@@ -100,7 +103,7 @@ let binding_allows ~(config : Workspace.config) ~keeper_name origin =
   same_workspace
   && match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
              ~channel_id:origin.channel_id ~parent_channel_id:origin.parent_channel_id
-             ~guild_id:None with
+             ~guild_id with
      | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
      | Ok None | Error _ -> false
 
@@ -306,9 +309,10 @@ let send_response ~sw ~root ~actor ~resolve_origin ~is_current ~send json =
     | Ok None ->
       (match resolve_origin request with
        | Error detail -> error `Conflict detail
-       | Ok origin when not (is_current ~keeper_name:request.keeper_name origin) ->
+       | Ok (origin, guild_id)
+         when not (is_current ~keeper_name:request.keeper_name ~guild_id origin) ->
          error `Conflict "The original Discord conversation is no longer bound to this Keeper"
-       | Ok origin ->
+       | Ok (origin, guild_id) ->
          let admission =
            { actor; keeper_name = request.keeper_name; chat_id = request.chat_id
            ; digest = sha256 request.content; worker = Random_id.uuid_v7 (); origin }
@@ -340,7 +344,7 @@ let send_response ~sw ~root ~actor ~resolve_origin ~is_current ~send json =
              | Ok (Some prior) -> unregister admission.worker; existing prior
              | Ok None ->
                if dispatch ~sw ~root ~path admission (fun () ->
-                    if is_current ~keeper_name:request.keeper_name origin
+                    if is_current ~keeper_name:request.keeper_name ~guild_id origin
                     then send ~content:request.content origin
                     else Refused Binding_changed)
                then `Accepted, public_receipt request.operation_id receipt
@@ -413,16 +417,20 @@ let handle_status ~state ~actor request reqd =
 
 module For_testing = struct
   let origin_from_chat ~chat_id row =
-    Option.map (fun origin -> origin.channel_id, origin.message_id, origin.parent_channel_id)
+    Option.map
+      (fun (origin, _guild_id) ->
+         origin.channel_id, origin.message_id, origin.parent_channel_id)
       (origin_from_chat ~chat_id row)
 
   let submit ~sw ~root ~actor ~resolve_origin ~binding_allows ~send =
     let resolve_origin (request : request) =
       resolve_origin ~keeper_name:request.keeper_name ~chat_id:request.chat_id
       |> Result.map (fun (channel_id, message_id, parent_channel_id) ->
-        { channel_id; message_id; parent_channel_id })
+        { channel_id; message_id; parent_channel_id }, None)
     in
-    let is_current ~keeper_name origin = binding_allows ~keeper_name ~channel_id:origin.channel_id in
+    let is_current ~keeper_name ~guild_id:_ origin =
+      binding_allows ~keeper_name ~channel_id:origin.channel_id
+    in
     let send ~content origin =
       send ~channel_id:origin.channel_id ~message_id:origin.message_id ~content |> outcome_of_send
     in

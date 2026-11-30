@@ -873,18 +873,24 @@ let with_trigger_policy t trigger_policy =
    [apply_dispatch] defers those events rather than judge them. *)
 let is_self ~bot_user_id actor_id = String.equal bot_user_id actor_id
 
+(* The verdict for a message someone else wrote. The ingress asks it again
+   when a binding row carries its own policy. *)
+let message_starts_turn policy ~author_id ~author_is_bot
+      ~explicit_mentions_bot ~is_thread =
+  match policy with
+  (* Bot/webhook authors never start a turn under the ambient policies
+     (loop prevention). [User_only id] is an explicit per-snowflake
+     opt-in, so it is honored even when the target is a bot/webhook. *)
+  | All -> not author_is_bot
+  | Mention_only -> explicit_mentions_bot && not author_is_bot
+  | Mention_or_thread -> (explicit_mentions_bot || is_thread) && not author_is_bot
+  | User_only id -> String.equal author_id id
+
 let message_passes_policy policy ~bot_user_id ~author_id ~author_is_bot
       ~explicit_mentions_bot ~is_thread =
-  if is_self ~bot_user_id author_id then false
-  else
-    match policy with
-    (* Bot/webhook authors never start a turn under the ambient policies
-       (loop prevention). [User_only id] is an explicit per-snowflake
-       opt-in, so it is honored even when the target is a bot/webhook. *)
-    | All -> not author_is_bot
-    | Mention_only -> explicit_mentions_bot && not author_is_bot
-    | Mention_or_thread -> (explicit_mentions_bot || is_thread) && not author_is_bot
-    | User_only id -> String.equal author_id id
+  (not (is_self ~bot_user_id author_id))
+  && message_starts_turn policy ~author_id ~author_is_bot
+       ~explicit_mentions_bot ~is_thread
 
 let reaction_passes_policy policy ~bot_user_id ~user_id =
   if is_self ~bot_user_id user_id then false

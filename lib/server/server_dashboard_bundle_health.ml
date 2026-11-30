@@ -27,13 +27,17 @@ let unreadable () =
   | Error error -> Some (unreadable_reason error)
 ;;
 
-let to_yojson () =
-  match Web_dashboard.load_dashboard_asset page with
+(** The section for one bundle read. A bundle that cannot be read is an
+    operator action wherever the launch is: a release binary built without
+    its dashboard bundle is a broken install, while a source tree has the
+    bundle and reads ok. *)
+let to_yojson = function
   | Ok _ ->
     `Assoc
       [ "status", `String "ok"
       ; "operator_action_required", `Bool false
       ; "reason_kind", `Null
+      ; "status_reasons", `List []
       ]
   | Error error ->
     `Assoc

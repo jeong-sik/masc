@@ -13,7 +13,12 @@ val page : string
     it can. *)
 val unreadable : unit -> string option
 
-val to_yojson : unit -> Yojson.Safe.t
-(** [status] is [ok] when the bundle can give the dashboard page, and
-    [unavailable] with [operator_action_required], [reason_kind] and the
-    reason otherwise. *)
+val to_yojson :
+  (Web_dashboard.loaded_asset, Web_dashboard.asset_load_error) result ->
+  Yojson.Safe.t
+(** The section for one bundle read. [status] is [ok] when the read succeeded,
+    and [unavailable] with [operator_action_required] and [reason_kind]
+    otherwise. [reason_kind] is one of [not_manifested], [build_unavailable],
+    [binding_invalid], [installed_invalid] or [exact_read_failed], and [null]
+    when the read succeeded. [status_reasons] is always present and empty
+    when the read succeeded. *)

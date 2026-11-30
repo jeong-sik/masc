@@ -744,8 +744,10 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
           ~status:"snapshot_not_ready" ())
   in
   let dashboard_bundle_json =
-    compute_section ~name:"dashboard_bundle" ?section_timings_ref
+    compute_section ~name:"dashboard_bundle" ?section_timings_ref (fun () ->
       Server_dashboard_bundle_health.to_yojson
+        (Web_dashboard.load_dashboard_asset
+           Server_dashboard_bundle_health.page))
   in
   let runtime_startup_degradation_json =
     Runtime.startup_degradation_to_yojson

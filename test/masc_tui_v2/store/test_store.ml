@@ -12575,7 +12575,42 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
       Alcotest.(check string) "/btw drops a repeated position" "dup-once" reply
    | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
    | Drafts.Btw_failed _ ->
-      Alcotest.fail "expected Btw_answered")
+      Alcotest.fail "expected Btw_answered");
+  (* A response's first text sends TEXT_MESSAGE_START at (seq, 0) and its
+     content at (seq, 1). The content passes the watermark (seq, 0) the start
+     left; resuming from that seq re-sends both and drops both. *)
+  let drafts2, btw_id3 =
+    Drafts.start_btw ~now:t0 ~keeper ~prompt:"index?" Drafts.empty
+  in
+  let m_i0 = { (Model.initial ~auth_session:Rbac.single_user_local_admin ()) with drafts = drafts2 } in
+  let feed_at ~seq ~index m chunk =
+    let pos = { Chat_frame_position.seq; index } in
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Chat_stream_chunk
+            { epoch = m.epoch; keeper; request_id = btw_id3; is_btw = true; position = Some pos; chunk }))
+  in
+  let m_i1 =
+    m_i0
+    |> (fun m -> feed_at ~seq:20 ~index:0 m (Wire_fleet.Chunk_run_started { operation_id = Some btw_id3 }))
+    |> (fun m -> feed_at ~seq:21 ~index:0 m Wire_fleet.Chunk_ignored)
+    |> (fun m -> feed_at ~seq:21 ~index:1 m (delta ~owner:(obs 1 0) "first"))
+    |> (fun m -> feed_at ~seq:21 ~index:0 m Wire_fleet.Chunk_ignored)
+    |> (fun m -> feed_at ~seq:21 ~index:1 m (delta ~owner:(obs 1 0) "first"))
+    |> (fun m -> feed_at ~seq:22 ~index:0 m (delta ~owner:(obs 1 0) " second"))
+    |> (fun m ->
+         feed_at ~seq:23 ~index:0 m
+           (Wire_fleet.Chunk_turn_done
+              { operation_id = Some btw_id3; turn_ref = None; reply = None }))
+  in
+  match m_i1.drafts.btw with
+  | Drafts.Btw_answered { reply; _ } ->
+      Alcotest.(check string)
+        "/btw keeps a higher index of the same seq and drops its resend"
+        "first second" reply
+  | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
+  | Drafts.Btw_failed _ ->
+      Alcotest.fail "expected Btw_answered"
 
 let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   let slot_now = 1_795_251_600 in
@@ -17670,6 +17705,11 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
       {|{"index":0,"%s":"%s","response":{"content_generation":3,"stream_scope":%d}}|}
       key value scope)
   in
+  let reasoning m scope value =
+    apply_json m (Printf.sprintf
+      {|{"type":"REASONING_MESSAGE_CONTENT","messageId":"keeper-reasoning-run-3-%d-0","delta":"%s","metadata":{"masc":{"threadId":"keeper:alpha","reasoningResponse":{"content_generation":3,"stream_scope":%d},"thinkingBlockIndex":0}}}|}
+      scope value scope)
+  in
   Alcotest.(check string) "a prelude excludes stale bytes before its first content"
     "Earlier reply text" (buffer (delta next_response 2 " late")).text;
   let old_run = apply_json next_response
@@ -17693,9 +17733,9 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   Alcotest.(check string) "only this response can append text after its prelude"
     "Earlier reply text fresh" (buffer (delta current_bytes 2 " late")).text;
   let current_thought = thoughts next_response "masc.KEEPER_THINKING_SNAPSHOT" "snapshot" 3 "current" in
-  let current_thought = thoughts current_thought "masc.KEEPER_THINKING_DELTA" "delta" 3 "+" in
+  let current_thought = reasoning current_thought 3 "+" in
   let late = thoughts current_thought "masc.KEEPER_THINKING_SNAPSHOT" "snapshot" 2 "stale" in
-  let late = thoughts late "masc.KEEPER_THINKING_DELTA" "delta" 2 "stale" in
+  let late = reasoning late 2 "stale" in
   Alcotest.(check string) "late reasoning cannot replace or append to the current thought"
     "current+" (buffer late).thinking;
   let retrying =
@@ -17704,7 +17744,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
          { operation_id = None; runtime_id = None; attempt = 1;
            max_retries = 2; retry_delay_ms = 125; error_status = None })
   in
-  let retrying = thoughts retrying "masc.KEEPER_THINKING_DELTA" "delta" 2 "stale" in
+  let retrying = reasoning retrying 2 "stale" in
   Alcotest.(check (option string)) "stale reasoning preserves the retry notice"
     (Some "retry 1/2 (125ms)") (buffer retrying).retry_notice;
   let resumed = thoughts retrying "masc.KEEPER_THINKING_SNAPSHOT" "snapshot" 3 "resumed" in

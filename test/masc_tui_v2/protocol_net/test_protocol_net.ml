@@ -1595,19 +1595,19 @@ let test_wire_observer_keeper_chat_operation_event () =
   | _ -> Alcotest.fail "expected TEXT_MESSAGE_CONTENT to decode into Chunk_text_delta");
   (match
      (decode_op ~seq:2
-        {|{"type":"CUSTOM","name":"masc.KEEPER_THINKING_DELTA","value":{"delta":"plan"},"metadata":{"masc":{}}}|})
+        {|{"type":"REASONING_MESSAGE_CONTENT","messageId":"keeper-reasoning-r-1-0-0","delta":"plan","metadata":{"masc":{"reasoningResponse":{"content_generation":1,"stream_scope":0},"thinkingBlockIndex":0}}}|})
        .decoded
    with
   | Wire_observer.Event
       (Wire_observer.Keeper_chat_stream_frame
          {
            position = Some { Chat_frame_position.seq = 2; index = 0 };
-           frame = Some "CUSTOM masc.KEEPER_THINKING_DELTA";
-           chunk = Some (Wire_fleet.Chunk_thinking_delta { delta = "plan"; _ });
+           frame = Some "REASONING_MESSAGE_CONTENT";
+           chunk = Some (Wire_fleet.Chunk_thinking_delta { delta = "plan"; owner = Some _; _ });
            _;
          }) ->
       ()
-  | _ -> Alcotest.fail "expected KEEPER_THINKING_DELTA to decode into Chunk_thinking_delta");
+  | _ -> Alcotest.fail "expected REASONING_MESSAGE_CONTENT to decode into Chunk_thinking_delta");
   (match
      (decode_op ~seq:3
         {|{"type":"TOOL_CALL_START","toolCallId":"keeper-tool-keeper-operation-run-op-1-17-0-0","toolCallName":"masc_status","metadata":{"masc":{"providerToolCallId":"tc-1"}}}|})
@@ -3680,31 +3680,43 @@ let test_agui_chat_stream_and_history_provenance () =
                  }
                }
              }|})));
+  let reasoning_frame ?(masc_extra = {|,"reasoningResponse":{"content_generation":4,"stream_scope":2}|}) kind =
+    Printf.sprintf
+      {|{"type":"%s","timestamp":1795252001200,"messageId":"keeper-reasoning-keeper-operation-run-tui-99-1-4-2-0",%s"metadata":{"masc":{"threadId":"keeper:alpha-leader","runId":"keeper-operation-run-tui-99-1","thinkingBlockIndex":0%s}}}|}
+      kind
+      (if String.equal kind "REASONING_MESSAGE_CONTENT" then {|"delta":"checking logs",|}
+       else if String.equal kind "REASONING_MESSAGE_START" then {|"role":"reasoning",|}
+       else "")
+      masc_extra
+  in
   let think_delta =
-    expect_ok "CUSTOM KEEPER_THINKING_DELTA"
-      (Wire_fleet.decode_chat_stream_chunk
-         (parse_json
-            {|{
-              "type": "CUSTOM",
-              "timestamp": 1795252001.2,
-              "name": "masc.KEEPER_THINKING_DELTA",
-              "value": {
-                "index": 0,
-                "delta": "checking logs"
-              },
-              "metadata": {
-                "masc": {
-                  "threadId": "keeper:alpha-leader",
-                  "runId": "keeper-operation-run-tui-99-1"
-                }
-              }
-            }|}))
+    expect_ok "REASONING_MESSAGE_CONTENT"
+      (Wire_fleet.decode_chat_stream_chunk (parse_json (reasoning_frame "REASONING_MESSAGE_CONTENT")))
   in
   (match think_delta with
-  | Wire_fleet.Chunk_thinking_delta { operation_id = Some "tui-99-1"; delta = "checking logs"; owner = None }
+  | Wire_fleet.Chunk_thinking_delta { operation_id = Some "tui-99-1"; delta = "checking logs"; owner = Some _ }
     ->
       ()
   | _ -> Alcotest.fail "expected Chunk_thinking_delta");
+  List.iter
+    (fun kind ->
+      match Wire_fleet.decode_chat_stream_chunk (parse_json (reasoning_frame kind)) with
+      | Ok Wire_fleet.Chunk_ignored -> ()
+      | Ok _ | Error _ -> Alcotest.failf "expected %s to decode as Chunk_ignored" kind)
+    [ "REASONING_START"; "REASONING_MESSAGE_START"; "REASONING_MESSAGE_END"; "REASONING_END" ];
+  (match
+     Wire_fleet.decode_chat_stream_chunk
+       (parse_json (reasoning_frame ~masc_extra:"" "REASONING_MESSAGE_CONTENT"))
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "reasoning content without reasoningResponse decoded");
+  (match
+     Wire_fleet.decode_chat_stream_chunk
+       (parse_json
+          {|{"type":"CUSTOM","timestamp":1,"name":"masc.KEEPER_THINKING_DELTA","value":{"index":0,"delta":"x"},"metadata":{"masc":{"threadId":"t"}}}|})
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "the removed thinking CUSTOM decoded");
   let think_snap =
     expect_ok "CUSTOM KEEPER_THINKING_SNAPSHOT"
       (Wire_fleet.decode_chat_stream_chunk

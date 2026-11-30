@@ -166,7 +166,7 @@ public struct TextMessageStart: Decodable, Equatable, Sendable {
 
 public struct TextMessageContent: Decodable, Equatable, Sendable {
     public let timestamp: Int
-    public let messageId: String?
+    public let messageId: String
     public let delta: String
     public let metadata: TextContentMetadata
 
@@ -180,12 +180,78 @@ public struct TextMessageContent: Decodable, Equatable, Sendable {
 
 public struct TextMessageEnd: Decodable, Equatable, Sendable {
     public let timestamp: Int
-    public let messageId: String?
+    public let messageId: String
     public let metadata: FrameMetadata
 
     private enum CodingKeys: String, CodingKey {
         case timestamp = "timestamp"
         case messageId = "messageId"
+        case metadata = "metadata"
+    }
+}
+
+public struct MascReasoning: Decodable, Equatable, Sendable {
+    public let threadId: String
+    public let runId: String?
+    public let reasoningResponse: ResponseIdentity
+    public let thinkingBlockIndex: Int
+
+    private enum CodingKeys: String, CodingKey {
+        case threadId = "threadId"
+        case runId = "runId"
+        case reasoningResponse = "reasoningResponse"
+        case thinkingBlockIndex = "thinkingBlockIndex"
+    }
+}
+
+public struct ReasoningMetadata: Decodable, Equatable, Sendable {
+    public let masc: MascReasoning
+
+    private enum CodingKeys: String, CodingKey {
+        case masc = "masc"
+    }
+}
+
+public enum ReasoningRole: String, Decodable, Equatable, Sendable {
+    case reasoning = "reasoning"
+}
+
+public struct ReasoningBoundary: Decodable, Equatable, Sendable {
+    public let timestamp: Int
+    public let messageId: String
+    public let metadata: ReasoningMetadata
+
+    private enum CodingKeys: String, CodingKey {
+        case timestamp = "timestamp"
+        case messageId = "messageId"
+        case metadata = "metadata"
+    }
+}
+
+public struct ReasoningMessageStart: Decodable, Equatable, Sendable {
+    public let timestamp: Int
+    public let messageId: String
+    public let role: ReasoningRole
+    public let metadata: ReasoningMetadata
+
+    private enum CodingKeys: String, CodingKey {
+        case timestamp = "timestamp"
+        case messageId = "messageId"
+        case role = "role"
+        case metadata = "metadata"
+    }
+}
+
+public struct ReasoningMessageContent: Decodable, Equatable, Sendable {
+    public let timestamp: Int
+    public let messageId: String
+    public let delta: String
+    public let metadata: ReasoningMetadata
+
+    private enum CodingKeys: String, CodingKey {
+        case timestamp = "timestamp"
+        case messageId = "messageId"
+        case delta = "delta"
         case metadata = "metadata"
     }
 }
@@ -244,7 +310,6 @@ public enum CustomName: Decodable, Equatable, Sendable {
     case keeperContentBlockStart
     case keeperContentBlockStop
     case keeperModelContentActivity
-    case keeperThinkingDelta
     case keeperThinkingSnapshot
     case keeperThinkingSignatureDelta
     case keeperMediaDelta
@@ -281,7 +346,6 @@ public enum CustomName: Decodable, Equatable, Sendable {
         case "masc.KEEPER_CONTENT_BLOCK_START": self = .keeperContentBlockStart
         case "masc.KEEPER_CONTENT_BLOCK_STOP": self = .keeperContentBlockStop
         case "masc.KEEPER_MODEL_CONTENT_ACTIVITY": self = .keeperModelContentActivity
-        case "masc.KEEPER_THINKING_DELTA": self = .keeperThinkingDelta
         case "masc.KEEPER_THINKING_SNAPSHOT": self = .keeperThinkingSnapshot
         case "masc.KEEPER_THINKING_SIGNATURE_DELTA": self = .keeperThinkingSignatureDelta
         case "masc.KEEPER_MEDIA_DELTA": self = .keeperMediaDelta
@@ -326,6 +390,11 @@ public enum Frame: Decodable, Equatable, Sendable {
     case textMessageStart(TextMessageStart)
     case textMessageContent(TextMessageContent)
     case textMessageEnd(TextMessageEnd)
+    case reasoningStart(ReasoningBoundary)
+    case reasoningMessageStart(ReasoningMessageStart)
+    case reasoningMessageContent(ReasoningMessageContent)
+    case reasoningMessageEnd(ReasoningBoundary)
+    case reasoningEnd(ReasoningBoundary)
     case toolCallStart(ToolCallStart)
     case toolCallArgs(ToolCallArgs)
     case toolCallEnd(ToolCallEnd)
@@ -347,6 +416,11 @@ public enum Frame: Decodable, Equatable, Sendable {
         case "TEXT_MESSAGE_START": self = .textMessageStart(try TextMessageStart(from: decoder))
         case "TEXT_MESSAGE_CONTENT": self = .textMessageContent(try TextMessageContent(from: decoder))
         case "TEXT_MESSAGE_END": self = .textMessageEnd(try TextMessageEnd(from: decoder))
+        case "REASONING_START": self = .reasoningStart(try ReasoningBoundary(from: decoder))
+        case "REASONING_MESSAGE_START": self = .reasoningMessageStart(try ReasoningMessageStart(from: decoder))
+        case "REASONING_MESSAGE_CONTENT": self = .reasoningMessageContent(try ReasoningMessageContent(from: decoder))
+        case "REASONING_MESSAGE_END": self = .reasoningMessageEnd(try ReasoningBoundary(from: decoder))
+        case "REASONING_END": self = .reasoningEnd(try ReasoningBoundary(from: decoder))
         case "TOOL_CALL_START": self = .toolCallStart(try ToolCallStart(from: decoder))
         case "TOOL_CALL_ARGS": self = .toolCallArgs(try ToolCallArgs(from: decoder))
         case "TOOL_CALL_END": self = .toolCallEnd(try ToolCallEnd(from: decoder))

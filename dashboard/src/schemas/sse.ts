@@ -247,6 +247,11 @@ const KEEPER_CHAT_AG_UI_EVENT_TYPES = new Set([
   'TEXT_MESSAGE_START',
   'TEXT_MESSAGE_CONTENT',
   'TEXT_MESSAGE_END',
+  'REASONING_START',
+  'REASONING_MESSAGE_START',
+  'REASONING_MESSAGE_CONTENT',
+  'REASONING_MESSAGE_END',
+  'REASONING_END',
   'TOOL_CALL_START',
   'TOOL_CALL_ARGS',
   'TOOL_CALL_END',
@@ -271,6 +276,11 @@ const KEEPER_CHAT_AG_UI_FIELDS_BY_TYPE = new Map<string, ReadonlySet<string>>([
   ['TEXT_MESSAGE_START', new Set(['type', 'timestamp', 'messageId', 'role', 'metadata'])],
   ['TEXT_MESSAGE_CONTENT', new Set(['type', 'timestamp', 'messageId', 'delta', 'metadata'])],
   ['TEXT_MESSAGE_END', new Set(['type', 'timestamp', 'messageId', 'metadata'])],
+  ['REASONING_START', new Set(['type', 'timestamp', 'messageId', 'metadata'])],
+  ['REASONING_MESSAGE_START', new Set(['type', 'timestamp', 'messageId', 'role', 'metadata'])],
+  ['REASONING_MESSAGE_CONTENT', new Set(['type', 'timestamp', 'messageId', 'delta', 'metadata'])],
+  ['REASONING_MESSAGE_END', new Set(['type', 'timestamp', 'messageId', 'metadata'])],
+  ['REASONING_END', new Set(['type', 'timestamp', 'messageId', 'metadata'])],
   ['TOOL_CALL_START', new Set(['type', 'timestamp', 'toolCallId', 'toolCallName', 'metadata'])],
   ['TOOL_CALL_ARGS', new Set(['type', 'timestamp', 'toolCallId', 'delta', 'snapshot', 'metadata'])],
   ['TOOL_CALL_END', new Set(['type', 'timestamp', 'toolCallId', 'metadata'])],
@@ -284,10 +294,20 @@ const KEEPER_CHAT_MASC_TOOL_FIELDS = [
   'providerMessageId',
   'providerToolCallId',
 ] as const
+const KEEPER_CHAT_MASC_REASONING_FIELDS = [
+  ...KEEPER_CHAT_MASC_FRAME_FIELDS,
+  'reasoningResponse',
+  'thinkingBlockIndex',
+] as const
 const KEEPER_CHAT_MASC_FIELDS_BY_TYPE = new Map<string, ReadonlySet<string>>([
   ['TEXT_MESSAGE_START', new Set(KEEPER_CHAT_MASC_FRAME_FIELDS)],
   ['TEXT_MESSAGE_CONTENT', new Set([...KEEPER_CHAT_MASC_FRAME_FIELDS, 'textStreamScope', 'textResponse'])],
   ['TEXT_MESSAGE_END', new Set(KEEPER_CHAT_MASC_FRAME_FIELDS)],
+  ['REASONING_START', new Set(KEEPER_CHAT_MASC_REASONING_FIELDS)],
+  ['REASONING_MESSAGE_START', new Set(KEEPER_CHAT_MASC_REASONING_FIELDS)],
+  ['REASONING_MESSAGE_CONTENT', new Set(KEEPER_CHAT_MASC_REASONING_FIELDS)],
+  ['REASONING_MESSAGE_END', new Set(KEEPER_CHAT_MASC_REASONING_FIELDS)],
+  ['REASONING_END', new Set(KEEPER_CHAT_MASC_REASONING_FIELDS)],
   ['TOOL_CALL_START', new Set(KEEPER_CHAT_MASC_TOOL_FIELDS)],
   ['TOOL_CALL_ARGS', new Set(KEEPER_CHAT_MASC_TOOL_FIELDS)],
   ['TOOL_CALL_END', new Set(KEEPER_CHAT_MASC_TOOL_FIELDS)],
@@ -440,6 +460,36 @@ function validateToolCallFrame(
     return fail('ag_ui_event.toolCallId', 'Expected non-empty AG-UI toolCallId')
   }
   return validateToolStreamOccurrence(masc, path)
+}
+
+// Every REASONING frame names its reasoning message, and in metadata.masc the
+// provider response and the thinking block the message belongs to.
+function validateReasoningFrame(
+  frame: Record<string, unknown>,
+  masc: Record<string, unknown>,
+  path: string,
+): SafeParseResult<true> {
+  if (typeof frame.messageId !== 'string' || frame.messageId.trim() === '') {
+    return fail('ag_ui_event.messageId', 'Expected non-empty AG-UI messageId')
+  }
+  const response = exactCustomObject(
+    masc.reasoningResponse,
+    'reasoningResponse',
+    ['content_generation', 'stream_scope'],
+    `${path}.reasoningResponse`,
+  )
+  if (!response.success) return response
+  for (const [record, field, fieldPath] of [
+    [response.data, 'content_generation', `${path}.reasoningResponse.content_generation`],
+    [response.data, 'stream_scope', `${path}.reasoningResponse.stream_scope`],
+    [masc, 'thinkingBlockIndex', `${path}.thinkingBlockIndex`],
+  ] as const) {
+    const fieldValue = record[field]
+    if (typeof fieldValue !== 'number' || !Number.isSafeInteger(fieldValue) || fieldValue < 0) {
+      return fail(fieldPath, `Expected ${field} non-negative integer`)
+    }
+  }
+  return ok(true)
 }
 
 function validateQuarantinedToolOccurrence(value: unknown): SafeParseResult<true> {
@@ -723,7 +773,6 @@ function validateKeeperCustomPayload(
     'masc.KEEPER_MODEL_CONTENT_ACTIVITY': [
       'generation', 'stream_scope', 'block_index', 'provider_message_id', 'channel', 'state',
     ],
-    'masc.KEEPER_THINKING_DELTA': ['index', 'delta', 'response'],
     'masc.KEEPER_THINKING_SNAPSHOT': ['index', 'snapshot', 'response'],
     'masc.KEEPER_THINKING_SIGNATURE_DELTA': ['index', 'signature_bytes'],
     'masc.KEEPER_ATTACHMENT': [
@@ -963,14 +1012,6 @@ function validateKeeperCustomPayload(
       const index = requiredInteger(value, 'index')
       return index.success ? requiredString(value, 'snapshot', true) : index
     }
-    case 'masc.KEEPER_THINKING_DELTA': {
-      if (value.response !== undefined) {
-        const owner = validateResponseOwner(value.response)
-        if (!owner.success) return owner
-      }
-      const index = requiredInteger(value, 'index')
-      return index.success ? requiredString(value, 'delta', true) : index
-    }
     case 'masc.KEEPER_THINKING_SIGNATURE_DELTA': {
       const index = requiredInteger(value, 'index')
       return index.success ? requiredInteger(value, 'signature_bytes') : index
@@ -1141,6 +1182,9 @@ function validateKeeperChatAgUiEvent(
         ? ok(true)
         : fail('ag_ui_event.role', 'Expected assistant or user AG-UI role')
     case 'TEXT_MESSAGE_CONTENT':
+      if (typeof value.messageId !== 'string' || value.messageId.trim() === '') {
+        return fail('ag_ui_event.messageId', 'Expected non-empty AG-UI messageId')
+      }
       if ('textResponse' in owner) {
         if ('textStreamScope' in owner) return fail(`${ownerPath}.textResponse`, 'Conflicting text ownership fields')
         const response = exactCustomObject(owner.textResponse, 'textResponse', ['content_generation', 'stream_scope'], `${ownerPath}.textResponse`)
@@ -1164,6 +1208,24 @@ function validateKeeperChatAgUiEvent(
       return typeof value.messageId === 'string' && value.messageId.trim() !== ''
         ? ok(true)
         : fail('ag_ui_event.messageId', 'Expected non-empty AG-UI messageId')
+    case 'REASONING_START':
+    case 'REASONING_MESSAGE_END':
+    case 'REASONING_END':
+      return validateReasoningFrame(value, owner, ownerPath)
+    case 'REASONING_MESSAGE_START': {
+      const reasoning = validateReasoningFrame(value, owner, ownerPath)
+      if (!reasoning.success) return reasoning
+      return value.role === 'reasoning'
+        ? ok(true)
+        : fail('ag_ui_event.role', 'Expected the reasoning AG-UI role')
+    }
+    case 'REASONING_MESSAGE_CONTENT': {
+      const reasoning = validateReasoningFrame(value, owner, ownerPath)
+      if (!reasoning.success) return reasoning
+      return typeof value.delta === 'string'
+        ? ok(true)
+        : fail('ag_ui_event.delta', 'Expected AG-UI reasoning delta')
+    }
     case 'TOOL_CALL_START':
       {
         const call = validateToolCallFrame(value, owner, ownerPath)

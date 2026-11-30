@@ -488,8 +488,15 @@ describe('keeperResponseEventOf', () => {
     expect(keeperResponseEventOf(custom('masc.KEEPER_STREAM_MESSAGE_DELTA', { stream_scope: 2 })))
       .toEqual({ kind: 'observe', source: 'details', scope: 2, owner: null })
     expect(keeperResponseEventOf(custom('masc.KEEPER_STREAM_MESSAGE_STOP', owner(3)))).toEqual({ kind: 'stop', owner: owner(3) })
-    expect(keeperResponseEventOf(custom('masc.KEEPER_THINKING_DELTA', { index: 0, delta: 'x', response: owner(4) })))
-      .toEqual({ kind: 'observe', source: 'body', scope: null, owner: owner(4) })
+    expect(keeperResponseEventOf({
+      type: 'REASONING_MESSAGE_CONTENT', messageId: 'keeper-reasoning-run-1-4-0-0', delta: 'x',
+      reasoningResponse: owner(4), thinkingBlockIndex: 0,
+    })).toEqual({ kind: 'observe', source: 'body', scope: null, owner: owner(4) })
+    for (const type of ['REASONING_START', 'REASONING_MESSAGE_END', 'REASONING_END'] as const) {
+      expect(keeperResponseEventOf({
+        type, messageId: 'keeper-reasoning-run-1-4-0-0', reasoningResponse: owner(4), thinkingBlockIndex: 0,
+      })).toBeNull()
+    }
     expect(keeperResponseEventOf(custom('masc.KEEPER_MODEL_CONTENT_ACTIVITY', { generation: 5, stream_scope: 1, state: 'observed' })))
       .toEqual({ kind: 'observe', source: 'content', scope: 1, owner: owner(5, 1) })
   })

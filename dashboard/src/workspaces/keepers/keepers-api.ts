@@ -1905,6 +1905,12 @@ export function createChatStreamFrameDispatcher(params: {
     } else if (type === 'TEXT_MESSAGE_CONTENT' && typeof parsed.delta === 'string') {
       if (!admitMediaOwner(decodeTextOwner(parsed))) return { terminal }
       params.callbacks.onTextDelta?.(parsed.delta)
+    } else if (type === 'REASONING_MESSAGE_CONTENT' && typeof parsed.delta === 'string') {
+      // The reasoning's response and thinking block ride in metadata.masc;
+      // the other REASONING_* frames only open and close it.
+      const thought = { index: parsed.thinkingBlockIndex, response: parsed.reasoningResponse }
+      if (!admitMediaOwner(decodeTextOwner(thought))) return { terminal }
+      params.callbacks.onThinkingDelta?.(parsed.delta, extractThinkingBlockKey(thought))
     } else if (type === 'TOOL_CALL_START') {
       params.callbacks.onToolStart?.(
         asStr(parsed.toolCallName) ?? 'tool',
@@ -1954,9 +1960,6 @@ export function createChatStreamFrameDispatcher(params: {
         if (ch === 'thinking' || ch === 'text') {
           params.callbacks.onModelActivity?.(ch)
         }
-      } else if (name === 'masc.KEEPER_THINKING_DELTA' && val && typeof val.delta === 'string') {
-        if (!admitMediaOwner(decodeTextOwner(val))) return { terminal }
-        params.callbacks.onThinkingDelta?.(val.delta, extractThinkingBlockKey(val))
       } else if (name === 'masc.KEEPER_THINKING_SNAPSHOT' && val && typeof val.snapshot === 'string') {
         if (!admitMediaOwner(decodeTextOwner(val))) return { terminal }
         params.callbacks.onThinkingSnapshot?.(val.snapshot, extractThinkingBlockKey(val))

@@ -45,7 +45,9 @@ let ag_ui_terminal_event (event : Ag_ui.event) =
   match (event :> Keeper_chat_wire.Keeper_chat_wire_t.frame) with
   | Run_finished _ | Run_error _ -> true
   | Run_started _ | Text_message_start _ | Text_message_content _
-  | Text_message_end _ | Tool_call_start _ | Tool_call_args _ | Tool_call_end _
+  | Text_message_end _ | Reasoning_start _ | Reasoning_message_start _
+  | Reasoning_message_content _ | Reasoning_message_end _ | Reasoning_end _
+  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _
   | Custom _ -> false
 
 let note_operation_wire_opened key =
@@ -3413,6 +3415,37 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
   | execution -> execution
 ;;
 
+let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
+  let path =
+    Keeper_chat_event_log.journal_path ~base_dir:base_path ~keeper_name ~operation_id
+  in
+  let skipped detail =
+    Log.Keeper.warn
+      "keeper chat replay skipped operation=%s since_seq=%s: %s"
+      operation_id
+      (Server_keeper_chat_replay.resume_to_string resume)
+      detail;
+    []
+  in
+  match Keeper_chat_event_log.read_journal_path_result path with
+  | Error Keeper_chat_event_log.Journal_missing -> []
+  | Error (Journal_unreadable detail | Journal_corrupt detail) -> skipped detail
+  | Error (Journal_unsupported_version version) ->
+      skipped (Keeper_chat_event_log.version_mismatch_to_string version)
+  | Ok entries ->
+    (match
+       let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+       Server_keeper_chat_replay.replay
+         ~base_path
+         ~redact_text:(Keeper_secret_redaction.redact_text redaction)
+         ~resume
+         entries
+     with
+     | frames -> frames
+     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+     | exception exn -> skipped (Printexc.to_string exn))
+;;
+
 (* The child and its journal publisher have ended before the Owner invokes
    this hook; no successor can claim until the hook returns. A prior segment's
    Run_finished is a continuation boundary, not evidence of this failure. *)
@@ -3446,22 +3479,37 @@ let synthesize_wire_terminal_on_settle ~base_path ~keeper_name ~operation_id ~ex
      | (Some Wire_started | None),
        Ok ((Keeper_chat_event_log.Existing_terminal_error _
            | Keeper_chat_event_log.Recorded_terminal_error _) as receipt) ->
-       (* The journaled [Event_error] projects to this one frame, so live,
-          observer and replay carry it at the same position. *)
-       let position, timestamp = match receipt with
-         | Keeper_chat_event_log.Existing_terminal_error { seq; ts; _ } ->
-           Some (Chat_frame_position.first ~seq), ts
-         | Keeper_chat_event_log.Recorded_terminal_error { seq; ts } ->
-           Some (Chat_frame_position.first ~seq), ts in
-       let event = Ag_ui.run_error ~timestamp
-         ~message:Keeper_chat_events.public_error_message
-         ~code:Keeper_chat_events.public_error_code () in
+       (* Live, observer and replay carry the journaled [Event_error] as the
+          frames replay projects at its seq: the ends of the items it closes,
+          then RUN_ERROR. Reading them back from the journal keeps the
+          positions equal. When the journal gives none, a reconnecting client
+          gets the RUN_ERROR the operation record builds, with no position
+          ([operation_terminal_after_replay]); the attached clients get the
+          same, so every client hears the failure. *)
+       let seq, ts = match receipt with
+         | Keeper_chat_event_log.Existing_terminal_error { seq; ts; _ }
+         | Keeper_chat_event_log.Recorded_terminal_error { seq; ts } -> seq, ts in
+       let frames =
+         match
+           journal_replay_frames ~base_path ~keeper_name ~operation_id
+             ~resume:(Server_keeper_chat_replay.From_seq seq)
+           |> List.filter (fun ((position : Chat_frame_position.t), _) ->
+             Int.equal position.seq seq)
+         with
+         | [] ->
+           [ None, Ag_ui.run_error ~timestamp:ts
+               ~message:Keeper_chat_events.public_error_message
+               ~code:Keeper_chat_events.public_error_code () ]
+         | frames -> List.map (fun (position, event) -> Some position, event) frames
+       in
        (match wire with
         | Some Wire_started ->
           note_operation_wire_terminal_if_live ~base_path ~keeper_name ~operation_id
         | Some Wire_terminal_sent | None -> ());
-       Keeper_chat_broadcast.operation_event ~keeper_name ~operation_id ~position ~event;
-       publish_operation_live_event ~base_path ~keeper_name ~operation_id ~position event)
+       List.iter (fun (position, event) ->
+         Keeper_chat_broadcast.operation_event ~keeper_name ~operation_id ~position ~event;
+         publish_operation_live_event ~base_path ~keeper_name ~operation_id ~position event)
+         frames)
   | Keeper_owner.Operation_deferred -> ()
   | Keeper_owner.Operation_succeeded _ ->
     (match wire with
@@ -3569,36 +3617,6 @@ let operation_heartbeat_decision = function
    escaped exception would take the server down. A missing journal is a
    queued operation with nothing journaled yet, so it is silent; the rest
    warn and the stream continues live-only, as before this feature. *)
-let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
-  let path =
-    Keeper_chat_event_log.journal_path ~base_dir:base_path ~keeper_name ~operation_id
-  in
-  let skipped detail =
-    Log.Keeper.warn
-      "keeper chat replay skipped operation=%s since_seq=%s: %s"
-      operation_id
-      (Server_keeper_chat_replay.resume_to_string resume)
-      detail;
-    []
-  in
-  match Keeper_chat_event_log.read_journal_path_result path with
-  | Error Keeper_chat_event_log.Journal_missing -> []
-  | Error (Journal_unreadable detail | Journal_corrupt detail) -> skipped detail
-  | Error (Journal_unsupported_version version) ->
-      skipped (Keeper_chat_event_log.version_mismatch_to_string version)
-  | Ok entries ->
-    (match
-       let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
-       Server_keeper_chat_replay.replay
-         ~base_path
-         ~redact_text:(Keeper_secret_redaction.redact_text redaction)
-         ~resume
-         entries
-     with
-     | frames -> frames
-     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-     | exception exn -> skipped (Printexc.to_string exn))
-;;
 
 (* Live delivery may outrun a fail-open journal. The operation store is the
    terminal authority after restart, so a cursor past the repaired journal

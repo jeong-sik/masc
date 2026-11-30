@@ -8,18 +8,26 @@ type open_turn =
   ; turn : int
   }
 
+(* The items a 1.0 client holds open: the text message of the response
+   writing now, the thinking block streaming now, and the tool calls started
+   and not ended, oldest first. A turn's end and a provider retry close them
+   all (RFC-agui-1-0-conformance D2, 「끊긴 item」). *)
 type t =
   { thread_id : string
   ; run_id : string option
-  ; message_id : string option
   ; open_turn : open_turn option
+  ; open_message : Ag_ui.text_message option
+  ; open_reasoning : Ag_ui.reasoning option
+  ; open_tool_calls : Ag_ui.tool_call list
   }
 
 let initial =
   { thread_id = Ag_ui.default_thread_id
   ; run_id = None
-  ; message_id = None
   ; open_turn = None
+  ; open_message = None
+  ; open_reasoning = None
+  ; open_tool_calls = []
   }
 
 (* Tool events come only from the stream bridge inside a turn, after the
@@ -36,15 +44,78 @@ let tool_call state occurrence provider_tool_call_id :
     Some { run_id = turn_run_id; turn; occurrence; provider_tool_call_id }
   | None -> None
 
+(* One provider response is one message. Unobserved_scope (Some n), read
+   only from journal lines, names scope n of the open turn, the same response
+   an observed delta of that scope names. Like tool events, text outside an
+   open turn has no frame. *)
+let text_message state (response : Ag_ui.text_response) : Ag_ui.text_message option =
+  match state.open_turn with
+  | None -> None
+  | Some { turn_run_id; turn } ->
+    let author : Ag_ui.message_author =
+      match response with
+      | Observed_response { response_scope; _ } -> Provider_scope response_scope
+      | Unobserved_scope (Some scope) -> Provider_scope scope
+      | Unobserved_scope None -> Server_written
+    in
+    Some { message_run_id = turn_run_id; message_turn = turn; author }
+
+(* An item is the one its id names, as for tool calls: the wire tells two
+   items apart by id alone. *)
+let same_text_message a b = String.equal (Ag_ui.text_message_id a) (Ag_ui.text_message_id b)
+
+(* A thinking delta without a response comes only from journal lines written
+   before thinking carried one; it names no block, so it has no frame. *)
+let reasoning state ~index (response : Ag_ui.response_identity option) : Ag_ui.reasoning option =
+  match state.open_turn, response with
+  | Some { turn_run_id; turn }, Some response ->
+    Some { reasoning_run_id = turn_run_id; reasoning_turn = turn; response; block_index = index }
+  | None, (Some _ | None) | Some _, None -> None
+
+let same_reasoning a b = String.equal (Ag_ui.reasoning_id a) (Ag_ui.reasoning_id b)
+
+(* Whether [message] and [reasoning] belong to one provider response: same
+   turn and same stream scope. Another response's item must close first;
+   the same response keeps both (thinking and text of one answer). *)
+let same_response_message_reasoning (message : Ag_ui.text_message)
+    (reasoning : Ag_ui.reasoning) =
+  match message.author, reasoning with
+  | Ag_ui.Provider_scope scope, _ ->
+    Int.equal message.message_turn reasoning.reasoning_turn
+    && Int.equal scope reasoning.response.response_scope
+  | Ag_ui.Server_written, _ -> false
+
+let close_message ~timestamp state =
+  match state.open_message with
+  | None -> state, []
+  | Some message ->
+    ( { state with open_message = None }
+    , [ Ag_ui.text_message_end ~timestamp ~thread_id:state.thread_id
+          ~run_id:message.message_run_id ~message_id:(Ag_ui.text_message_id message) () ] )
+
+let close_reasoning ~timestamp state =
+  match state.open_reasoning with
+  | None -> state, []
+  | Some r ->
+    ( { state with open_reasoning = None }
+    , [ Ag_ui.reasoning_message_end ~timestamp ~thread_id:state.thread_id r
+      ; Ag_ui.reasoning_end ~timestamp ~thread_id:state.thread_id r ] )
+
+let close_open_items ~timestamp state =
+  let state, reasoning = close_reasoning ~timestamp state in
+  let state, message = close_message ~timestamp state in
+  let tool_calls =
+    List.map (Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id) state.open_tool_calls
+  in
+  { state with open_tool_calls = [] }, reasoning @ message @ tool_calls
+
+let same_tool_call (a : Ag_ui.tool_call) (b : Ag_ui.tool_call) =
+  String.equal (Ag_ui.tool_call_id a) (Ag_ui.tool_call_id b)
+
 let json_opt key value =
   match value with
   | None -> []
   | Some value -> [ key, value ]
-
-let ag_role (role : Keeper_chat_events.role) =
-  match role with
-  | Keeper_chat_events.User -> Ag_ui.User
-  | Keeper_chat_events.Assistant -> Ag_ui.Assistant
 
 let custom ~timestamp state name value =
   Ag_ui.custom ~timestamp ~thread_id:state.thread_id ?run_id:state.run_id ~name value
@@ -162,39 +233,59 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
   let open Keeper_chat_events in
   match public_content ~redact_text event with
   | Run_started { run_id; thread_id } ->
+      (* A turn whose end missed the journal leaves its items open. They
+         belong to that turn, so they close before the next one starts
+         rather than inside it. *)
+      let state, closed = close_open_items ~timestamp state in
       let state =
         { state with thread_id; run_id = Some run_id
         ; open_turn = Some { turn_run_id = run_id; turn = seq } }
       in
       ( state
-      , Some
-          (Ag_ui.run_started ~timestamp ~thread_id ~run_id ()) )
-  | Text_message_start { message_id; role } ->
-      let state = { state with message_id = Some message_id } in
-      ( state
-      , Some
-          (Ag_ui.text_message_start ~timestamp ~thread_id:state.thread_id
-             ?run_id:state.run_id ~message_id ~role:(ag_role role) ()) )
+      , closed @ [ Ag_ui.run_started ~timestamp ~thread_id ~run_id () ] )
+  | Text_message_start _ ->
+      (* The route opens one message per turn in the journal. On the wire a
+         message is one provider response, opened by its first text. *)
+      state, []
   | Text_delta {text; response} ->
-      ( state
-      , Some
-          (Ag_ui.text_message_content ~timestamp ~thread_id:state.thread_id
-             ?run_id:state.run_id ?message_id:state.message_id
-             ~text_response:response ~delta:text ()) )
-  | Text_message_end ->
-      ( state
-      , Some
-          (Ag_ui.text_message_end ~timestamp ~thread_id:state.thread_id
-             ?run_id:state.run_id ?message_id:state.message_id ()) )
+      (match text_message state response with
+       | None -> state, []
+       | Some message ->
+         let message_id = Ag_ui.text_message_id message in
+         let state, opened =
+           match state.open_message with
+           | Some current when same_text_message current message -> state, []
+           | Some _ | None ->
+             let state, closed =
+               match state.open_reasoning with
+               | Some r when not (same_response_message_reasoning message r) ->
+                 let state, closed = close_reasoning ~timestamp state in
+                 let state, closed_msg = close_message ~timestamp state in
+                 state, closed @ closed_msg
+               | Some _ | None ->
+                 let state, closed = close_message ~timestamp state in
+                 state, closed
+             in
+             ( { state with open_message = Some message }
+             , closed
+               @ [ Ag_ui.text_message_start ~timestamp ~thread_id:state.thread_id
+                     ~run_id:message.message_run_id ~message_id ~role:Ag_ui.Assistant () ] )
+         in
+         ( state
+         , opened
+           @ [ Ag_ui.text_message_content ~timestamp ~thread_id:state.thread_id
+                 ~run_id:message.message_run_id ~message_id ~text_response:response
+                 ~delta:text () ] ))
+  | Text_message_end -> close_message ~timestamp state
   | External_effect_completed { target } ->
       (* A typed target names the real destination so the dashboard stops
          assuming an external connector (#28374). *)
       let value =
         `Assoc [ "target", Keeper_surface_post.delivery_target_to_yojson target ]
       in
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_external_effect_completed value)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_external_effect_completed value ]
   | Agent_core_stream_connected ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_connected `Null)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_connected `Null ]
   | Agent_core_runtime_attempt_started { runtime_id; attempt_index } ->
       let value =
         match runtime_id with
@@ -206,11 +297,12 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
                @ json_opt "attempt_index"
                    (Option.map (fun i -> `Int i) attempt_index))
       in
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_runtime_attempt_started value)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_runtime_attempt_started value ]
   | Provider_retry_observed { attempt; retry } ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_provider_retry
+      let state, closed = close_open_items ~timestamp state in
+      state, closed @ [ custom ~timestamp state Keeper_chat_wire_t.Keeper_provider_retry
         (`Assoc ["attempt", Runtime_native_tasks.attempt_to_json attempt;
-                 "retry", Runtime_claude_api_retry.to_json retry]))
+                 "retry", Runtime_claude_api_retry.to_json retry]) ]
   | Agent_core_stream_message_start { content_generation; stream_scope; provider_message_id; model; usage } ->
       let value =
         `Assoc
@@ -220,7 +312,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
            @ json_opt "content_generation" (Option.map (fun value -> `Int value) content_generation)
        @ json_opt "usage" (Option.map api_usage_to_json usage))
       in
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_message_start value)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_message_start value ]
   | Agent_core_stream_message_delta { content_generation; stream_scope; stop_reason; usage } ->
       let value =
         `Assoc
@@ -233,12 +325,12 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
                 stop_reason)
            @ json_opt "usage" (Option.map delta_usage_to_json usage))
       in
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_message_delta value)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_message_delta value ]
   | Agent_core_stream_message_stop owner ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_message_stop
-        (match owner with None -> `Null | Some owner -> response_identity_to_json owner))
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_message_stop
+        (match owner with None -> `Null | Some owner -> response_identity_to_json owner) ]
   | Agent_core_stream_ping ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_ping `Null)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_ping `Null ]
   | Agent_core_content_block_start
       { index; content_type; tool_call_id; tool_call_name } ->
       let value =
@@ -251,27 +343,52 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
            @ json_opt "tool_call_name"
                (Option.map (fun value -> `String value) tool_call_name))
       in
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_content_block_start value)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_content_block_start value ]
   | Model_content_activity activity ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_model_content_activity
-                     (model_content_activity_to_json activity))
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_model_content_activity
+                     (model_content_activity_to_json activity) ]
   | Agent_core_content_block_stop { index } ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_content_block_stop
-                     (`Assoc [ "index", `Int index ]))
+      let state, closed =
+        match state.open_reasoning with
+        | Some r when Int.equal r.block_index index -> close_reasoning ~timestamp state
+        | Some _ | None -> state, []
+      in
+      state, closed @ [ custom ~timestamp state Keeper_chat_wire_t.Keeper_content_block_stop
+                     (`Assoc [ "index", `Int index ]) ]
   | Agent_core_thinking_snapshot {index;snapshot;response} ->
-      state,Some(custom ~timestamp state Keeper_chat_wire_t.Keeper_thinking_snapshot
+      state,[ custom ~timestamp state Keeper_chat_wire_t.Keeper_thinking_snapshot
         (`Assoc(["index",`Int index;"snapshot",`String snapshot
-           ;"response",response_identity_to_json response])))
+           ;"response",response_identity_to_json response])) ]
   | Agent_core_thinking_delta { index; delta; response } ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_thinking_delta
-                     (`Assoc ([ "index", `Int index; "delta", `String delta ]
-                       @ json_opt "response" (Option.map response_identity_to_json response))))
+      (match reasoning state ~index response with
+       | None -> state, []
+       | Some r ->
+         let state, opened =
+           match state.open_reasoning with
+           | Some current when same_reasoning current r -> state, []
+           | Some _ | None ->
+             let state, closed =
+               match state.open_message with
+               | Some m when not (same_response_message_reasoning m r) ->
+                 let state, closed = close_message ~timestamp state in
+                 let state, closed_reasoning = close_reasoning ~timestamp state in
+                 state, closed @ closed_reasoning
+               | Some _ | None ->
+                 let state, closed = close_reasoning ~timestamp state in
+                 state, closed
+             in
+             ( { state with open_reasoning = Some r }
+             , closed
+               @ [ Ag_ui.reasoning_start ~timestamp ~thread_id:state.thread_id r
+                 ; Ag_ui.reasoning_message_start ~timestamp ~thread_id:state.thread_id r ] )
+         in
+         state, opened @ [ Ag_ui.reasoning_message_content ~timestamp ~thread_id:state.thread_id ~delta r ])
   | Agent_core_thinking_signature_delta { index; signature_bytes } ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_thinking_signature_delta
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_thinking_signature_delta
                      (`Assoc
                         [ "index", `Int index
                         ; "signature_bytes", `Int signature_bytes
-                        ]))
+                        ]) ]
   | Agent_core_media_delta media ->
       (match attachment_id_of_url media.media_ref with
        | Some _ ->
@@ -286,76 +403,79 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
              ~url:media.media_ref
              ()
          in
-         state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_attachment value)
+         state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_attachment value ]
        | None ->
-         state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_media_delta (generated_media_to_json media)))
+         state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_media_delta (generated_media_to_json media) ])
   | Agent_core_stream_protocol_error error ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_protocol_error
-                     (stream_protocol_error_to_json error))
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_protocol_error
+                     (stream_protocol_error_to_json error) ]
   | Reply_details event ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_reply_details
-                     (reply_details_to_json event))
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_reply_details
+                     (reply_details_to_json event) ]
   | Batch_bound {operation_id; execution_id} ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_chat_batch_bound
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_chat_batch_bound
         (`Assoc ["operation_id", `String (Keeper_chat_operation.Operation_id.to_string operation_id);
-          "execution_id", `String (Keeper_chat_operation.Operation_id.to_string execution_id)]))
+          "execution_id", `String (Keeper_chat_operation.Operation_id.to_string execution_id)]) ]
   | Continuation_checkpoint event ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_continuation_checkpoint
-                     (continuation_checkpoint_to_json event))
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_continuation_checkpoint
+                     (continuation_checkpoint_to_json event) ]
   | Native_tool_start tool ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_native_tool_start (native_tool_to_json tool))
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_native_tool_start (native_tool_to_json tool) ]
   | Native_tool_progress (tool, progress) ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_native_tool_progress
-        (native_tool_to_json ~progress tool))
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_native_tool_progress
+        (native_tool_to_json ~progress tool) ]
   | Native_tool_end (tool, completion) ->
       let value = native_tool_to_json ~completion tool in
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_native_tool_end value)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_native_tool_end value ]
   | Tool_call_start { occurrence; tool_call_id; tool_call_name } ->
       (match tool_call state occurrence tool_call_id with
-       | None -> state, None
+       | None -> state, []
        | Some tool_call ->
-         ( state
-         , Some
-             (Ag_ui.tool_call_start ~timestamp ~thread_id:state.thread_id ~tool_call_name
-                tool_call) ))
+         let open_tool_calls =
+           if List.exists (same_tool_call tool_call) state.open_tool_calls
+           then state.open_tool_calls
+           else state.open_tool_calls @ [ tool_call ]
+         in
+         ( { state with open_tool_calls }
+         , [ Ag_ui.tool_call_start ~timestamp ~thread_id:state.thread_id ~tool_call_name
+                tool_call ] ))
   | Tool_call_admitted { occurrence; tool_call_id; provider_tool_name; tool_call_name } ->
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_call_admitted
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_call_admitted
         (`Assoc ([ "toolStreamScope", `Int occurrence.stream_scope
                  ; "toolCallBlockIndex", `Int occurrence.block_index
                  ; "providerToolName", `String provider_tool_name
                  ; "toolCallName", `String tool_call_name ]
                  @ json_opt "providerMessageId" (Option.map (fun value -> `String value) occurrence.provider_message_id)
-                 @ json_opt "toolCallId" (Option.map (fun value -> `String value) tool_call_id))))
+                 @ json_opt "toolCallId" (Option.map (fun value -> `String value) tool_call_id))) ]
   | Tool_call_args { occurrence; tool_call_id; delta } ->
       (match tool_call state occurrence tool_call_id with
-       | None -> state, None
+       | None -> state, []
        | Some tool_call ->
          ( state
-         , Some
-             (Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
+         , [ Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
                 tool_call
-                (Ag_ui.Arguments_delta delta)) ))
+                (Ag_ui.Arguments_delta delta) ] ))
   | Tool_call_args_snapshot { occurrence; tool_call_id; snapshot } ->
       (match tool_call state occurrence tool_call_id with
-       | None -> state, None
+       | None -> state, []
        | Some tool_call ->
          ( state
-         , Some
-             (Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
+         , [ Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
                 tool_call
-                (Ag_ui.Arguments_snapshot snapshot)) ))
+                (Ag_ui.Arguments_snapshot snapshot) ] ))
   | Tool_call_end { occurrence; tool_call_id } ->
       (match tool_call state occurrence tool_call_id with
-       | None -> state, None
+       | None -> state, []
        | Some tool_call ->
-         ( state
-         , Some
-             (Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id
-                tool_call) ))
+         ( { state with
+             open_tool_calls =
+               List.filter (fun open_call -> not (same_tool_call tool_call open_call))
+                 state.open_tool_calls }
+         , [ Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id
+                tool_call ] ))
   | Tool_approval_requested { tool_call_id; approval_id; tool_call_name; args; question; because } ->
       ( state
-      , Some
-          (custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_approval_requested
+      , [ custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_approval_requested
              (`Assoc
                 [ ("tool_call_id", `String tool_call_id)
                 ; ("approval_id", `String approval_id)
@@ -363,20 +483,18 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
                 ; ("args", `String args)
                 ; ("question", `String question)
                 ; ("because", `String because)
-                ])) )
+                ]) ] )
   | Tool_approval_settled { tool_call_id; approval_id; outcome } ->
       ( state
-      , Some
-          (custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_approval_settled
+      , [ custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_approval_settled
              (`Assoc
                 [ "tool_call_id", `String tool_call_id
                 ; "approval_id", `String approval_id
                 ; "outcome", `String outcome
-                ])) )
+                ]) ] )
   | Tool_result_ready { occurrence; tool_call_id; execution_id; is_error } ->
       ( state
-      , Some
-          (custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_result_ready
+      , [ custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_result_ready
              (`Assoc
                 ([ "toolStreamScope", `Int occurrence.stream_scope
                  ; "toolCallBlockIndex", `Int occurrence.block_index
@@ -387,12 +505,12 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
                  @ json_opt "toolCallId"
                      (Option.map (fun value -> `String value) tool_call_id)
                  @ json_opt "isError"
-                     (Option.map (fun value -> `Bool value) is_error)))) )
+                     (Option.map (fun value -> `Bool value) is_error))) ] )
   | Tool_transcript_committed { delivery_key; execution_id; ordinal } ->
-      (state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_transcript_committed
+      (state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_transcript_committed
         (`Assoc [ "deliveryKey", Keeper_chat_delivery_identity.delivery_key_to_yojson delivery_key
                 ; "executionId", `String (Ids.Execution_id.to_string execution_id)
-                ; "ordinal", `Int ordinal ])))
+                ; "ordinal", `Int ordinal ]) ])
   | Attachment_emitted { attachment_id; role; tool_call_id; caption } ->
       let origin =
         match role with
@@ -410,7 +528,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
           ~url:(Attachment_store.url_of_id attachment_id)
           ()
       in
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_attachment value)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_attachment value ]
   | Image_block { url; caption } ->
       let value =
         attachment_event_json
@@ -422,24 +540,22 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
           ~url
           ()
       in
-      state, Some (custom ~timestamp state Keeper_chat_wire_t.Keeper_attachment value)
+      state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_attachment value ]
   | Link_block _
   | Status_block _
   | Audio_block _
-  | Tool_context_block _ -> state, None
+  | Tool_context_block _ -> state, []
   | Event_error { message } ->
+      let state, closed = close_open_items ~timestamp state in
       ( { state with open_turn = None }
-      , Some
-          (Ag_ui.run_error ~timestamp ~message ~code:public_error_code ()) )
+      , closed @ [ Ag_ui.run_error ~timestamp ~message ~code:public_error_code () ] )
   | Run_finished { run_id } ->
+      let state, closed = close_open_items ~timestamp state in
       let state = { state with run_id = Some run_id; open_turn = None } in
       ( state
-      , Some
-          (Ag_ui.run_finished ~timestamp ~thread_id:state.thread_id ~run_id ()) )
+      , closed @ [ Ag_ui.run_finished ~timestamp ~thread_id:state.thread_id ~run_id () ] )
 
 let project ?base_path ~seq ~timestamp ~redact_text state event =
-  let state, frame = project_event ?base_path ~seq ~timestamp ~redact_text state event in
+  let state, frames = project_event ?base_path ~seq ~timestamp ~redact_text state event in
   ( state
-  , List.mapi
-      (fun index event -> { Chat_frame_position.seq; index }, event)
-      (Option.to_list frame) )
+  , List.mapi (fun index event -> { Chat_frame_position.seq; index }, event) frames )

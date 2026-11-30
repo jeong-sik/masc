@@ -3231,9 +3231,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'RUN_STARTED' }, 0))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', {
-        type: 'CUSTOM',
-        name: 'masc.KEEPER_THINKING_DELTA',
-        value: { index: 0, delta: 'Checking repository state' },
+        type: 'REASONING_MESSAGE_CONTENT',
+        messageId: 'keeper-reasoning-keeper-operation-run-op-ext-1-0-0-0',
+        delta: 'Checking repository state',
+        metadata: { masc: { reasoningResponse: { content_generation: 0, stream_scope: 0 }, thinkingBlockIndex: 0 } },
       }, 1))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', {
         type: 'TOOL_CALL_START',
@@ -3626,9 +3627,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       response: { content_generation: 0, stream_scope: 1 },
     })
     dispatcher.dispatch({
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_THINKING_DELTA',
-      value: { delta: 'stale-think', response: { content_generation: 0, stream_scope: 1 } },
+      type: 'REASONING_MESSAGE_CONTENT',
+      messageId: 'keeper-reasoning-run-1-0-1-0',
+      delta: 'stale-think',
+      metadata: { masc: { reasoningResponse: { content_generation: 0, stream_scope: 1 }, thinkingBlockIndex: 0 } },
     })
     // New attempt generation 1 succeeds
     dispatcher.dispatch({

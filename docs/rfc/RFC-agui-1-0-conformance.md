@@ -274,20 +274,32 @@ related: []
   - 도구 출력은 `execution_id` 로 짝짓는다(`dashboard/src/tool-call-output-store.ts` 머리말). provider id 와 `toolCallId` 는 출력을 고르지 않는다.
 - 끊긴 item: projection 은 응답마다 열린 message·tool call·reasoning 을 들고 있다가 닫는다.
   - 닫는 때: 턴 끝(`masc.KEEPER_TURN_FINISHED`·`_FAILED` 앞), provider 재시도(`masc.KEEPER_PROVIDER_RETRY` 앞), run 끝 앞.
+    - 2-b③ 은 `RUN_FINISHED`·`RUN_ERROR` 앞과 `masc.KEEPER_PROVIDER_RETRY` 앞에서 닫는다. 턴 CUSTOM 앞으로 옮기는 일은 2-b④ 다.
+    - 끝이 journal 에 남지 않은 턴의 item 은 다음 `RUN_STARTED` 앞에서 닫는다. 그 item 은 앞 턴의 것이라 새 턴 안에서 닫지 않는다.
+    - 다른 응답의 글이나 thinking 이 오면 열린 message·reasoning 을 먼저 닫는다. block 의 `masc.KEEPER_CONTENT_BLOCK_STOP` 은 그 block 의 reasoning 을 닫는다. journal 의 `Text_message_end` 는 열린 message 를 닫는다.
+    - 닫는 순서는 reasoning, message, tool call(시작한 순서)이다.
+    - Owner 가 settle 때 journal 에 쓴 오류는 재생이 그 seq 에 내는 frame 을 journal 에서 다시 읽어 보낸다. 닫는 `_END` 들과 `RUN_ERROR` 가 live·observer·재생에서 같은 위치를 가진다(`synthesize_wire_terminal_on_settle`).
+      - journal 을 다시 읽지 못해 그 seq 의 frame 이 없으면, 다시 붙는 client 가 받는 것과 같은 기록으로 만든 위치 없는 `RUN_ERROR` 를 보낸다(`operation_terminal_after_replay`).
   - 재시도 뒤 item 은 앞과 다른 id 를 쓴다. runtime attempt 재시도는 새 scope 에서 item 을 연다. provider 요청 재시도는 진행이 없으면 새 scope 로 넘어가고, 진행이 있으면 그 scope 를 막는다(위 「겹치지 않는 근거」). 그래서 runtime attempt 를 id 에 넣지 않는다.
 - `snapshot`: Q5 를 정한 뒤 옮긴다.
 - role: ATD `role` 을 1.0 의 네 값으로 좁힌다. `tool` 이 빠지고 `developer` 가 생긴다. 서버는 이 frame 에 `User`·`Assistant` 만 쓰므로(§1.2) 빠지는 값을 쓰는 곳이 없다.
 - CUSTOM 이름: `masc.` 를 앞에 붙인다. 예: `masc.KEEPER_CONNECTED`.
   - `passthrough.md` 는 prefix 꼴을 정하지 않는다. 예시 `com.example.cart-updated` 처럼 `.` 으로 나눈다. reverse-DNS 이름은 masc 가 가진 domain 이 없어 쓰지 않는다.
   - 스택의 생성기 `atd-native-gen` 은 wire 이름을 ASCII 영문·숫자·`_` 만 받는다(`native_ir.ml` `plain_name`). 이 단계에서 `.` 도 받게 한다. `.` 은 Swift·Kotlin 문자열 literal 에서 escape 가 필요 없어 `naming.ml` 의 전제가 그대로다. 거절 시험은 `x-y` 를 계속 거절하고 `masc.x` 를 받는지 본다.
-- thinking: `KEEPER_THINKING_DELTA` 를 `REASONING_*` 로 보낸다. provider content block 하나가 reasoning 하나다. block 이 열릴 때 `REASONING_START`·`REASONING_MESSAGE_START` 를, 닫힐 때 `_END` 둘을 보낸다. thinking 의 `response` 는 `metadata.masc` 로 간다.
+- thinking: `KEEPER_THINKING_DELTA` 를 `REASONING_*` 로 보낸다. provider content block 하나가 reasoning 하나다. block 이 열릴 때 `REASONING_START`·`REASONING_MESSAGE_START` 를, 닫힐 때 `_END` 둘을 보낸다. thinking 의 응답과 block 은 `metadata.masc` 의 `reasoningResponse`·`thinkingBlockIndex` 로 간다.
+  - `KEEPER_THINKING_SNAPSHOT`·`_SIGNATURE_DELTA` 는 CUSTOM 으로 남는다.
+- `messageId`: provider 응답 하나가 text message 하나다. turn 은 `toolCallId` 와 같은 `Run_started` 의 seq 다.
+  - text: `keeper-message-<runId>-<turn>-<scope>`. 서버가 쓴 글(`Unobserved_scope None`)은 `keeper-message-<runId>-<turn>-server` 다.
+  - journal 에만 있는 `Unobserved_scope (Some n)` 은 scope `n` 을 쓴다. 한 턴 안에서 그 글은 scope `n` 으로 관측된 응답과 같은 응답이다.
+  - reasoning: `keeper-reasoning-<runId>-<turn>-<scope>-<thinkingBlockIndex>`. 응답 하나에 thinking block 이 여럿일 수 있어 block 번호를 넣는다. 머리말이 달라 같은 scope 의 text message 와 겹치지 않는다.
+  - frame 을 내지 않는 이벤트: route 가 턴마다 쓰는 `Text_message_start`(`keeper-operation-message-<operation>`), 응답이 없는 thinking(옛 journal 줄에만 있다), 열린 턴 밖의 글·thinking(tool 이벤트와 같은 규칙).
 - usage: 첫 버전은 run 끝에 싣지 않는다(Q8). 1.0 에서 `usage` 는 선택 필드다(`RunFinishedEvent`·`RunErrorEvent` 의 required 에 없음). masc 클라이언트는 지금처럼 `masc.KEEPER_STREAM_MESSAGE_*` 에서 provider 메시지의 usage 를 받는다.
 - `Ag_ui.protocol_version` 은 `"1.0"` 으로 바꾸고 `RUN_STARTED.protocolVersion` 에 쓴다.
 
 #### frame 위치와 이어 받기
 
-- journal 이벤트 하나가 frame 여럿이 된다. `REASONING_START`·`REASONING_MESSAGE_START`, 턴 끝·재시도 앞의 `_END` 가 그렇다. 응답의 첫 글 조각도 그렇다. 그 응답의 `TEXT_MESSAGE_START` 와 `TEXT_MESSAGE_CONTENT` 를 같이 낸다. 지금 projection(`Server_keeper_chat_agui_projection.project`)은 이벤트 하나에 frame 을 많아야 하나 낸다.
-  - 지금 `TEXT_MESSAGE_START` 는 턴마다 하나다. route 가 operation 마다 같은 id `keeper-operation-message-<operation>` 로 연다(`server_routes_http_keeper_stream.ml:3350`). 그래서 continuation 턴들이 한 messageId 를 다시 쓴다. 응답마다 여는 message 로 바꾸면 이 재사용이 없어진다.
+- journal 이벤트 하나가 frame 여럿이 된다. `REASONING_START`·`REASONING_MESSAGE_START`, 턴 끝·재시도 앞의 `_END` 가 그렇다. 응답의 첫 글 조각도 그렇다. 그 응답의 `TEXT_MESSAGE_START` 와 `TEXT_MESSAGE_CONTENT` 를 같이 낸다. projection(`Server_keeper_chat_agui_projection.project`)은 이벤트 하나에 frame 목록을 낸다.
+  - route 는 operation 마다 같은 id `keeper-operation-message-<operation>` 로 journal 에 `Text_message_start` 를 쓴다(`server_routes_http_keeper_stream.ml:3350`). 이 이벤트는 frame 을 내지 않아서 continuation 턴들이 한 messageId 를 다시 쓰지 않는다.
 - frame 위치는 (journal seq, 순번)이다. 순번은 그 이벤트가 낸 frame 안에서 0 부터 센다. projection 은 journal 만의 함수라 live, 재생, observer 가 같은 위치를 낸다.
 - SSE `id:` 는 `<seq>:<순번>` 이다. TUI `cmd_executor.ml` 은 두 부분을 음이 아닌 십진 정수로 엄격하게 디코드한다. Dashboard 의 대화 stream(`keepers-api.ts`)은 `id:` 를 읽지 않고 `since_seq` 로 다시 붙지 않는다. 1.0 클라이언트는 이 필드를 무시한다. observer 는 정수 `seq` 와 `frame_index` 를 함께 보내고, 위치 없는 frame 은 둘 다 생략한다.
 - 이어 받기: `since_seq` 는 그대로 정수 seq 다. 재생은 그 seq 의 이벤트부터(포함) 보내고, 소비자가 위치로 거른다. 묶음 중간에서 끊긴 클라이언트도 나머지 frame 을 받는다. 포함 규칙은 chat SSE 재생에만 해당한다. journal 조회와 Dashboard·TUI 의 journal 커서, `seq_is_after` 는 기존 배타 규칙을 유지한다.

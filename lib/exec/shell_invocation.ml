@@ -1,19 +1,25 @@
+type command_flag =
+  | No_command_flag_from_here
+  | A_command_flag_from_here
+
+type 'arg words = ('arg * command_flag) list
+
 type 'arg text =
   | Command_string of string
   | Command_line of
       { operand : string
-      ; behind : 'arg list
+      ; behind : 'arg words
       }
-  | Command_string_among of 'arg list
+  | Command_string_among of 'arg words
   | Command_string_among_or_line of
-      { args : 'arg list
+      { args : 'arg words
       ; operand : string
-      ; behind : 'arg list
+      ; behind : 'arg words
       }
   | Command_line_or_string_among of
       { operand : string
-      ; behind : 'arg list
-      ; args : 'arg list
+      ; behind : 'arg words
+      ; args : 'arg words
       }
   | No_text
 
@@ -246,10 +252,40 @@ let as_ksh93_reads ~args = function
   | Ksh_no_text -> No_text
 ;;
 
-let read ~program ~text args =
+let no_words = []
+let arguments words = List.map fst words
+
+let first = function
+  | [] -> None
+  | (arg, _) :: behind -> Some (arg, behind)
+;;
+
+(* [written] in front of [handed]. Each place holds whether the argument
+   there, or one behind it, may be [-c]: its own answer, or else the answer of
+   the place behind it. [handed] has its answers already, so the text of a
+   handed argument is not read again however many shells it passes. *)
+let in_front ~text written handed =
+  List.fold_left
+    (fun behind arg ->
+       let from_here =
+         if may_be_command_flag ~text arg
+         then A_command_flag_from_here
+         else (
+           match behind with
+           | [] -> No_command_flag_from_here
+           | (_, from_behind) :: _ -> from_behind)
+       in
+       (arg, from_here) :: behind)
+    handed
+    (List.rev written)
+;;
+
+let read ~program ~text ~handed written =
   match shell_named (Filename.basename program) with
   | None -> Not_a_shell
   | Some shell ->
+    let args = in_front ~text written handed in
+    let text (arg, _) = text arg in
     let bare = is_shell_name program in
     (match agreed ~text args, shell with
      | Runs_command_string script, (Sh | Bash | Zsh | Dash | Ksh) when bare ->
@@ -258,10 +294,11 @@ let read ~program ~text args =
      | Runs_command_string _, Ksh | Runs_no_command_string, (Sh | Bash | Zsh | Dash | Ksh) ->
        Shell (as_ksh93_reads ~args (ksh93 ~text args))
      | Outside_the_table, (Sh | Bash | Zsh | Dash | Ksh) ->
-       if not (List.exists (may_be_command_flag ~text) args)
-       then Shell (as_ksh93_reads ~args (ksh93 ~text args))
-       else (
-         match ksh93 ~text args, shell with
+       (match args with
+        | [] | (_, No_command_flag_from_here) :: _ ->
+          Shell (as_ksh93_reads ~args (ksh93 ~text args))
+        | (_, A_command_flag_from_here) :: _ ->
+          match ksh93 ~text args, shell with
          | Ksh_line { operand; behind = _ :: _ as behind }, (Sh | Bash | Zsh | Dash) ->
            Shell (Command_string_among_or_line { args; operand; behind })
          | Ksh_line { operand; behind = _ :: _ as behind }, Ksh ->
@@ -273,5 +310,5 @@ let read ~program ~text args =
 
 let of_argv = function
   | [] -> Not_a_shell
-  | program :: args -> read ~program ~text:Option.some args
+  | program :: args -> read ~program ~text:Option.some ~handed:no_words args
 ;;

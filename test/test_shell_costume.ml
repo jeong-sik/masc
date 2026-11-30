@@ -91,21 +91,21 @@ let reading_name = function
   | Invocation.Shell (Invocation.Command_string script) ->
     Printf.sprintf "a shell, command string %S" script
   | Invocation.Shell (Invocation.Command_line { operand; behind }) ->
-    Printf.sprintf "a shell, command line %S with %d behind" operand (List.length behind)
+    Printf.sprintf "a shell, command line %S with %d behind" operand (List.length (Invocation.arguments behind))
   | Invocation.Shell (Invocation.Command_string_among args) ->
-    Printf.sprintf "a shell, command string among %d" (List.length args)
+    Printf.sprintf "a shell, command string among %d" (List.length (Invocation.arguments args))
   | Invocation.Shell (Invocation.Command_string_among_or_line { args; operand; behind }) ->
     Printf.sprintf
       "a shell, command string among %d, or command line %S with %d behind"
-      (List.length args)
+      (List.length (Invocation.arguments args))
       operand
-      (List.length behind)
+      (List.length (Invocation.arguments behind))
   | Invocation.Shell (Invocation.Command_line_or_string_among { operand; behind; args }) ->
     Printf.sprintf
       "a shell, command line %S with %d behind, or command string among %d"
       operand
-      (List.length behind)
-      (List.length args)
+      (List.length (Invocation.arguments behind))
+      (List.length (Invocation.arguments args))
   | Invocation.Shell Invocation.No_text -> "a shell, no text"
 ;;
 
@@ -120,11 +120,11 @@ let test_reading_of_a_shell_that_is_no_script () =
   reads
     "an argument whose text is not known, in front of the script"
     "a shell, command string among 3"
-    (Invocation.read ~program:"sh" ~text:Fun.id [ None; Some "-c"; Some "echo hi" ]);
+    (Invocation.read ~program:"sh" ~text:Fun.id ~handed:Invocation.no_words [ None; Some "-c"; Some "echo hi" ]);
   reads
     "an argument behind -c whose text is not known: an option or the script"
     "a shell, command string among 2"
-    (Invocation.read ~program:"sh" ~text:Fun.id [ Some "-c"; None ]);
+    (Invocation.read ~program:"sh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-c"; None ]);
   reads
     "an option name outside the table in front of the command string"
     "a shell, command string among 4"
@@ -166,7 +166,7 @@ let test_reading_of_a_shell_that_is_no_script () =
   reads
     "arguments behind the script may be anything"
     {|sh runs "echo hi"|}
-    (Invocation.read ~program:"sh" ~text:Fun.id [ Some "-c"; Some "echo hi"; None ])
+    (Invocation.read ~program:"sh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-c"; Some "echo hi"; None ])
 ;;
 
 (* ksh 93u+ on its own option letters. *)
@@ -201,19 +201,57 @@ let test_reading_of_ksh () =
   reads
     "a word whose text is not known, where ksh reads options"
     "a shell, command string among 3"
-    (Invocation.read ~program:"ksh" ~text:Fun.id [ None; Some "rm -rf"; Some "/etc/x" ]);
+    (Invocation.read ~program:"ksh" ~text:Fun.id ~handed:Invocation.no_words [ None; Some "rm -rf"; Some "/etc/x" ]);
   reads
     "an operand whose text is not known"
     "a shell, command string among 3"
-    (Invocation.read ~program:"ksh" ~text:Fun.id [ Some "-x"; None; Some "rm -rf /etc/x" ]);
+    (Invocation.read ~program:"ksh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-x"; None; Some "rm -rf /etc/x" ]);
   reads
     "the value of -o need not be known, and may be -c to another shell"
     {|a shell, command line "rm -rf" with 1 behind, or command string among 4|}
-    (Invocation.read ~program:"ksh" ~text:Fun.id [ Some "-o"; None; Some "rm -rf"; Some "/etc/x" ]);
+    (Invocation.read ~program:"ksh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-o"; None; Some "rm -rf"; Some "/etc/x" ]);
   reads
     "ksh behind a directory is read the same way"
     line
     (Invocation.of_argv [ "/bin/ksh"; "rm -rf"; "/etc/x" ])
+;;
+
+(* The words behind an operand know, at every place, whether a word there or
+   behind it may be [-c]. A shell they are handed to reads that off the first
+   of them. *)
+let test_reading_of_handed_arguments () =
+  let handed words =
+    match Invocation.of_argv ("ksh" :: "true" :: words) with
+    | Invocation.Shell (Invocation.Command_line { behind; operand = _ }) -> behind
+    | reading -> Alcotest.failf "expected a command line, got %s" (reading_name reading)
+  in
+  let sh_z handed = Invocation.read ~program:"sh" ~text:Option.some ~handed [ "-Z" ] in
+  reads
+    "a handed argument that may be -c, behind a written option outside the table"
+    {|a shell, command string among 4, or command line "a" with 2 behind|}
+    (sh_z (handed [ "a"; "mkdir x"; "-cx" ]));
+  reads
+    "no handed argument may be -c"
+    {|a shell, command line "a" with 1 behind|}
+    (sh_z (handed [ "a"; "mkdir x" ]));
+  reads
+    "the candidate is the handed operand's neighbour in front"
+    {|a shell, command string among 4, or command line "a" with 1 behind|}
+    (sh_z (handed [ "+c"; "a"; "b" ]));
+  let texts_asked words =
+    let handed = handed words in
+    let asked = ref 0 in
+    let text arg =
+      incr asked;
+      Some arg
+    in
+    ignore (Invocation.read ~program:"sh" ~text ~handed [ "-Z" ]);
+    !asked
+  in
+  Alcotest.(check int)
+    "a longer tail of handed arguments asks for no more texts"
+    (texts_asked [ "a"; "b" ])
+    (texts_asked ("a" :: List.init 500 (fun _ -> "b")))
 ;;
 
 let tag_of script =
@@ -365,6 +403,7 @@ let () =
             `Quick
             test_reading_of_a_shell_that_is_no_script
         ; Alcotest.test_case "reading of ksh" `Quick test_reading_of_ksh
+        ; Alcotest.test_case "reading of handed arguments" `Quick test_reading_of_handed_arguments
         ] )
     ; ( "tags name the refused lexeme"
       , [ Alcotest.test_case

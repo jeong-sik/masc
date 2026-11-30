@@ -21,27 +21,39 @@
     any other call of a shell it is told which texts the shell may run, in the
     closed set of {!text}. *)
 
+type 'arg words
+(** Arguments in order. Every place knows whether the argument there, or one
+    behind it, may be [-c], so a shell that is handed a long tail of
+    arguments does not read them again to find out. *)
+
+val no_words : 'arg words
+
+val arguments : 'arg words -> 'arg list
+
+val first : 'arg words -> ('arg * 'arg words) option
+(** The first argument and the ones behind it. *)
+
 type 'arg text =
   | Command_string of string  (** The shell runs this argument as its script. *)
   | Command_line of
       { operand : string
-      ; behind : 'arg list
+      ; behind : 'arg words
       }
       (** ksh runs [operand "$@"] unless [operand] names a file it can open:
           [operand] is parsed as shell text and each argument in [behind]
           follows it as one word. [behind] is the tail of the list given to
           {!read}. Given for any of {!shells}, because the name of a program
           does not say which shell the file is. *)
-  | Command_string_among of 'arg list
+  | Command_string_among of 'arg words
       (** One of these arguments may be a command string and the reader
           cannot say which: an option outside its table, or an argument
           whose text is not known, stands in front. The list is the one
           given to {!read}. No argument is run with the arguments behind
           it. *)
   | Command_string_among_or_line of
-      { args : 'arg list
+      { args : 'arg words
       ; operand : string
-      ; behind : 'arg list
+      ; behind : 'arg words
       }
       (** A program named [sh], [bash], [zsh] or [dash], with an option
           outside the table in front of an argument that may be [-c]. A shell
@@ -52,8 +64,8 @@ type 'arg text =
           them and [behind] is the tail behind it. *)
   | Command_line_or_string_among of
       { operand : string
-      ; behind : 'arg list
-      ; args : 'arg list
+      ; behind : 'arg words
+      ; args : 'arg words
       }
       (** The same two readings for a program named [ksh]: ksh runs
           [operand "$@"], and a file of that name that is one of the other
@@ -92,10 +104,20 @@ val names_a_shell : string -> bool
 (** Whether the base name of a program is one of {!shells}. A program written
     with a directory passes this and is still never read as a {!Script}. *)
 
-val read : program:string -> text:('arg -> string option) -> 'arg list -> 'arg reading
-(** [read ~program ~text args] reads the arguments of [program]. [text arg]
-    is [None] for an argument whose value is not known before the shell
-    runs (a glob, a substitution).
+val read
+  :  program:string
+  -> text:('arg -> string option)
+  -> handed:'arg words
+  -> 'arg list
+  -> 'arg reading
+(** [read ~program ~text ~handed written] reads the arguments of [program]:
+    [written], and behind them [handed], the [behind] of the {!Command_line}
+    whose last command [program] is, or {!no_words}. [text arg] is [None] for
+    an argument whose value is not known before the shell runs (a glob, a
+    substitution). Whether an argument of [handed] may be [-c] is read off
+    [handed]: [text] is not asked for it again. So [handed] must come from a
+    {!read} that used the same [text]; the type does not check this, and
+    marks made with another [text] are used as they stand.
 
     What is read, in order, until the first operand:
 
@@ -120,5 +142,6 @@ val read : program:string -> text:('arg -> string option) -> 'arg list -> 'arg r
     {!Command_string_among_or_line} or {!Command_line_or_string_among}. *)
 
 val of_argv : string list -> string reading
-(** [of_argv (program :: args)] is [read ~program ~text:Option.some args].
+(** [of_argv (program :: args)] is
+    [read ~program ~text:Option.some ~handed:no_words args].
     [of_argv []] is [Not_a_shell]. *)

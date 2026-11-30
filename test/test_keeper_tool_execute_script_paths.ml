@@ -571,6 +571,11 @@ let test_both_readings_along_handed_words () =
     "a shell read one way in between"
     [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/x"; "/tmp/a/c"; "/tmp/a/x"; "b"; "c"; "x" ]
     (judged_argv "sh" [ "+c"; "cd /tmp/a; sh +c"; "cd b; ksh"; "cd c; sh +c"; "mkdir x"; "y" ]);
+  (* [-cx] is handed to [sh -Z a], whose own words hold no candidate. *)
+  paths
+    "a handed argument that may be -c, behind written words that are not"
+    [ "/tmp/w"; "/tmp/w/x" ]
+    (judged_argv "ksh" [ "cd /tmp/w; sh -Z"; "a"; "mkdir x"; "-cx" ]);
   (* A single word handed down is handed down: the parser has placed it, and
      the shell it lands in is the first one below. *)
   paths

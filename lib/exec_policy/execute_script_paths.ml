@@ -433,13 +433,14 @@ let word_behind (arg : Masc_exec.Shell_ir.arg) : Masc_exec_bash_parser.Bash.word
 (* What a shell stage runs from its arguments, as [Masc_exec.Shell_invocation]
    reads it. The Gate reads an argv through the same module, and both take
    the text of a word from [Masc_exec.Shell_ir.literal_text]. *)
-let shell_reading (stage : Masc_exec.Shell_ir.simple)
+let shell_reading ~handed (written : Masc_exec.Shell_ir.simple)
   : Masc_exec.Shell_ir.arg Masc_exec.Shell_invocation.reading
   =
   Masc_exec.Shell_invocation.read
-    ~program:(bin_name stage.bin)
+    ~program:(bin_name written.bin)
     ~text:Masc_exec.Shell_ir.literal_text
-    stage.args
+    ~handed
+    written.args
 ;;
 
 let script_destinations ~(limit : int) (script : string) : named =
@@ -478,7 +479,7 @@ let script_destinations ~(limit : int) (script : string) : named =
               in
               let subst_named = list_destinations subst_children in
               let stage_named =
-                match shell_reading s with
+                match shell_reading ~handed:Masc_exec.Shell_invocation.no_words s with
                 | Masc_exec.Shell_invocation.Script { script; shell = _ }
                 | Masc_exec.Shell_invocation.Shell
                     (Masc_exec.Shell_invocation.Command_string script) -> parse_nested script
@@ -560,7 +561,7 @@ type above =
 type handed =
   | Nothing_handed
   | Handed of
-      { rest : Masc_exec.Shell_ir.arg list
+      { rest : Masc_exec.Shell_ir.arg Masc_exec.Shell_invocation.words
       ; above : above
       }
 
@@ -596,11 +597,10 @@ let judge_operands
     =
     match node with
     | Masc_exec.Shell_ir.Simple written ->
-      let stage =
+      let handed_words =
         match handed with
-        | Nothing_handed | Handed { rest = []; above = _ } -> written
-        | Handed { rest = _ :: _ as rest; above = _ } ->
-          { written with args = written.args @ rest }
+        | Nothing_handed -> Masc_exec.Shell_invocation.no_words
+        | Handed { rest; above = _ } -> rest
       in
       let stage_cwd =
         match written.cwd with
@@ -627,7 +627,7 @@ let judge_operands
           | Ok () ->
             let parent_cwd = !stage_cwd in
             let parent_mkdir = !mkdir_seen in
-            (match shell_reading stage with
+            (match shell_reading ~handed:handed_words written with
              | Masc_exec.Shell_invocation.Script { script; shell = _ }
              | Masc_exec.Shell_invocation.Shell
                  (Masc_exec.Shell_invocation.Command_string script) ->
@@ -641,7 +641,7 @@ let judge_operands
                in
                walk_line ~above ~parent_cwd ~parent_mkdir operand behind
              | Masc_exec.Shell_invocation.Shell (Masc_exec.Shell_invocation.Command_string_among args) ->
-               walk_arguments ~parent_cwd ~parent_mkdir args
+               walk_arguments ~parent_cwd ~parent_mkdir (Masc_exec.Shell_invocation.arguments args)
              (* Two readings, neither inside the other. Following both at
                 every stage judges the handed words as texts again at every
                 level they pass, each time from the directory that level has
@@ -653,7 +653,9 @@ let judge_operands
              | Masc_exec.Shell_invocation.Shell
                  (Masc_exec.Shell_invocation.Command_string_among_or_line { args; operand; behind })
                ->
-               (match walk_arguments ~parent_cwd ~parent_mkdir args with
+               (match
+                  walk_arguments ~parent_cwd ~parent_mkdir (Masc_exec.Shell_invocation.arguments args)
+                with
                 | Error _ as err -> err
                 | Ok () ->
                   (match handed with
@@ -671,19 +673,27 @@ let judge_operands
                  (Masc_exec.Shell_invocation.Command_line_or_string_among { operand; behind; args })
                ->
                let line above = walk_line ~above ~parent_cwd ~parent_mkdir operand behind in
+               let among () =
+                 walk_arguments ~parent_cwd ~parent_mkdir (Masc_exec.Shell_invocation.arguments args)
+               in
                (match handed with
                 | Handed { above = A_shell_read_both_ways; rest = _ } ->
                   line A_shell_read_both_ways
                 | Nothing_handed ->
                   (match line No_shell_read_both_ways with
                    | Error _ as err -> err
-                   | Ok () -> walk_arguments ~parent_cwd ~parent_mkdir args)
+                   | Ok () -> among ())
                 | Handed { above = No_shell_read_both_ways; rest = _ } ->
                   (match line A_shell_read_both_ways with
                    | Error _ as err -> err
-                   | Ok () -> walk_arguments ~parent_cwd ~parent_mkdir args))
+                   | Ok () -> among ()))
              | Masc_exec.Shell_invocation.Shell Masc_exec.Shell_invocation.No_text -> Ok ()
              | Masc_exec.Shell_invocation.Not_a_shell ->
+               let stage =
+                 { written with
+                   args = written.args @ Masc_exec.Shell_invocation.arguments handed_words
+                 }
+               in
                let raw_named = argv_stage_destinations stage in
                let named, check_named =
                  match raw_named with
@@ -758,9 +768,9 @@ let judge_operands
      [Command_string_among]. *)
   and walk_line ~above ~parent_cwd ~parent_mkdir operand behind =
     let line, handed =
-      match behind with
-      | [] -> Masc_exec_bash_parser.Bash.parse_string operand, Nothing_handed
-      | first :: rest ->
+      match Masc_exec.Shell_invocation.first behind with
+      | None -> Masc_exec_bash_parser.Bash.parse_string operand, Nothing_handed
+      | Some (first, rest) ->
         let word = word_behind first in
         let rest =
           match word with
@@ -776,7 +786,8 @@ let judge_operands
     | Masc_exec.Parsed.Parse_error _
     | Masc_exec.Parsed.Parse_aborted _ ->
       (match walk_text ~parent_cwd ~parent_mkdir operand with
-       | Ok () -> walk_arguments ~parent_cwd ~parent_mkdir behind
+       | Ok () ->
+         walk_arguments ~parent_cwd ~parent_mkdir (Masc_exec.Shell_invocation.arguments behind)
        | Error _ as err -> err)
   and walk_arguments ~parent_cwd ~parent_mkdir = function
     | [] -> Ok ()

@@ -344,9 +344,8 @@ let of_json = function
 (* A cache count's delta is a count only when both counts were reported: a
    count the runtime did not report is not a count of zero. *)
 let reported_count_delta current previous =
-  match current, previous with
-  | Some current, Some previous -> Some (current - previous)
-  | None, (Some _ | None) | Some _, None -> None
+  (* MUTANT: an unreported count is read as 0 in the delta. *)
+  Some (Option.value current ~default:0 - Option.value previous ~default:0)
 ;;
 
 let subtract current previous =

@@ -91,7 +91,6 @@ type config =
   trace_link : (string * string) option;
   enable_thinking : bool option;
   preserve_thinking : bool option;
-  transport : Masc_grpc_transport.t;
   checkpoint_sidecar : Yojson.Safe.t option;
   cache_system_prompt : bool;
   yield_on_tool : bool;
@@ -1613,10 +1612,6 @@ let run_blocks_internal_in_scope
         (int_of_float (Time_compat.now () *. 1000.0))
         (Hashtbl.hash (Unix.gettimeofday ()) land 0xFFFFFF)
   in
-  (match config.transport with
-  | Masc_grpc_transport.Local -> ()
-  | (Masc_grpc_transport.Http | Masc_grpc_transport.Grpc | Masc_grpc_transport.Ws) as t -> Log.Runtime_agent.info "%s: transport=%s"
-      config.name (Masc_grpc_transport.to_string t));
   let wrap_transport = capture_provider_attempts execution_capture in
   let agent_result =
     select_agent_result

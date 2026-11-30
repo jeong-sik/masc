@@ -1,4 +1,4 @@
-(* keeper_keepalive_signal — gRPC client refs, FSM guard identity helpers,
+(* keeper_keepalive_signal — FSM guard identity helpers,
    interruptible sleep, wakeup dispatch, board-reactive wakeup filtering,
    stage_timing type, event dispatch helpers.
 
@@ -11,20 +11,6 @@ open Keeper_types_profile
 open Keeper_memory_recall
 
 module Board_wake = Keeper_world_observation_board_signal
-
-type grpc_heartbeat_starter_fn = {
-  f : 'a. ctx:'a context -> m:keeper_meta -> stop:bool Atomic.t -> (unit -> unit) option;
-}
-
-let grpc_heartbeat_starter_fn : grpc_heartbeat_starter_fn Atomic.t =
-  Atomic.make { f = (fun ~ctx:_ ~m:_ ~stop:_ -> None) }
-
-let register_grpc_heartbeat_starter (f : grpc_heartbeat_starter_fn) =
-  Atomic.set grpc_heartbeat_starter_fn f
-;;
-
-let grpc_heartbeat_starter ~ctx ~m ~stop =
-  (Atomic.get grpc_heartbeat_starter_fn).f ~ctx ~m ~stop
 
 let record_tool_skipped_callback
     : (tool_name:string -> reason_code:string -> unit) Atomic.t

@@ -2,15 +2,14 @@
 
     Per-keeper lifecycle (start, stop, wakeup) is managed through
     [Keeper_registry] (SSOT).  This module provides the heartbeat loop
-    body, board-reactive wakeup filtering, and optional gRPC heartbeat
-    fiber.
+    body and board-reactive wakeup filtering.
 
     [MASC_KEEPER_*] env vars read here (compatibility counters) can also be set in
     [<resolved config root>/runtime.toml].
     See {!Keeper_runtime_config} and [docs/ENV-CONTRACT.md].
 
     Structure (facade decomposition):
-    - [Keeper_keepalive_signal] — gRPC client refs, FSM guard identity
+    - [Keeper_keepalive_signal] — FSM guard identity
                                    helpers, interruptible sleep, wakeup
                                    dispatch, board-reactive wakeup,
                                    stage_timing type, event dispatch
@@ -19,8 +18,8 @@
     - [Keeper_heartbeat_loop]  — [run_keepalive_unified_turn], smart
                                    heartbeat, [run_heartbeat_loop]
     This facade [include]s all three and adds: event bus delegation,
-    identity repair, gRPC heartbeat stream, directive processing, and
-    keeper lifecycle start/stop. *)
+    identity repair, directive processing, and keeper lifecycle
+    start/stop. *)
 
 open Keeper_types
 open Keeper_meta_contract
@@ -35,7 +34,7 @@ module StringMap = Set_util.StringMap
 
 (* AGENT_CORE Event_bus — delegated to Event_bus_slots to avoid dependency cycles. *)
 let set_bus bus = Event_bus_slots.set_keeper bus
-(* ── gRPC directive processing ── *)
+(* ── Directive processing ── *)
 
 let with_keeper_entry_by_identity ~base_path ~identity ~on_missing f =
   match Keeper_registry.get ~base_path identity with
@@ -176,15 +175,12 @@ let set_keeper_paused_state ~base_path ~agent_name paused =
         ();
       log_directive_agent_not_in_registry ~agent_name ~action)
     (fun entry ->
-       (* The heartbeat emits [Pause] *because* the lane is already paused
-          (masc_grpc_service.ml: [if view.keeper_paused then Pause :: ...]), so
-          this directive is a reflection of observed state, not a command. The
-          reducer's [Pause] overwrites [latched_reason] unconditionally, and the
-          only reason available here is a synthesized [Operator_paused]. Applying
-          it to a lane that already carries a classified latch relabels a
-          terminal failure as an operator pause -- every heartbeat cycle, so the
-          real reason never survives. Skip the durable owner command, but still
-          reconcile a stale registry phase with the existing pause bit (#28397).
+       (* The reducer's [Pause] overwrites [latched_reason] unconditionally, and
+          the only reason available here is a synthesized [Operator_paused].
+          Applying it to a lane that already carries a classified latch would
+          relabel a terminal failure as an operator pause, and the real reason
+          would be lost. Skip the durable owner command, but still reconcile a
+          stale registry phase with the existing pause bit (#28397).
 
           A paused lane with no latched reason is left alone by this guard: the
           contract calls that a fail-closed unclassified state, and deciding what
@@ -342,57 +338,6 @@ let process_directive ~base_path ~agent_name directive =
          task_id_string
          agent_name);
     assign_keeper_task_from_directive ~base_path ~agent_name ~task_id
-;;
-
-(* ── gRPC heartbeat stream ── *)
-
-let reconcile_current_task_id_for_heartbeat ~config ~agent_name =
-  try
-    Keeper_current_task_reconcile.sync_current_task_id_for_agent_name ~config ~agent_name;
-    true
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string ReconcileFailures)
-      ~labels:[ "keeper", agent_name; "phase", "grpc_heartbeat" ]
-      ();
-    Log.Keeper.emit
-      Log.Warn
-      ~category:Log.Heartbeat
-      ~details:
-        (`Assoc
-          [ "keeper", `String agent_name; "error", `String (Printexc.to_string exn) ])
-      (Printf.sprintf
-         "gRPC heartbeat: failed to reconcile current_task_id for %s: %s"
-         agent_name
-         (Printexc.to_string exn));
-    false
-;;
-
-let registry_current_task_id agent_name =
-  match Keeper_registry_lookup.find_by_name agent_name with
-  | Some e -> e.meta.current_task_id
-  | None -> None
-;;
-
-let current_task_id_for_agent ~config agent_name =
-  if reconcile_current_task_id_for_heartbeat ~config ~agent_name
-  then (
-    match registry_current_task_id agent_name with
-    | Some task_id -> Keeper_id.Task_id.to_string task_id
-    | None -> "")
-  else ""
-;;
-
-let start_keeper_grpc_heartbeat
-      ~(ctx : _ context)
-      ~(m : keeper_meta)
-      ~(stop : bool Atomic.t)
-  : (unit -> unit) option
-  =
-  grpc_heartbeat_starter ~ctx ~m ~stop
-;;
 ;;
 
 (* Ambient Board judgment is a sibling worker on the Keeper lifecycle switch:
@@ -1194,12 +1139,10 @@ let rec start_keepalive
       and launch_registered _intake_token launch_token reg =
       (* Restore persisted tool usage stats from previous session *)
       Keeper_registry_tool_usage_persistence.restore_for_lifecycle launch_token reg;
-      (* Launch gate FIRST: every launch side effect (gRPC heartbeat fiber,
-         grpc_close registration, live-meta bootstrap/update) must come after
-         the registry FSM accepts [Fiber_started]. Starting the sidecar
-         heartbeat before the gate left a live gRPC resource behind a
-         rejected launch — the same half-commit class this change removes
-         from the fiber-fork path. *)
+      (* Launch gate FIRST: every launch side effect (sidecar fibers,
+         live-meta bootstrap/update) must come after the registry FSM accepts
+         [Fiber_started]. A side effect started before the gate would be left
+         behind by a rejected launch. *)
       match
         dispatch_fiber_started
           ~lifecycle_token:launch_token
@@ -1453,11 +1396,6 @@ let rec start_keepalive
         (* The sidecars are part of this Keeper lane. They cannot outlive the
            lane's structured-concurrency scope, and a lane reached through
            recovery carries the same set as a supervised one. *)
-        let grpc_close = start_keeper_grpc_heartbeat ~ctx ~m ~stop in
-        (match grpc_close with
-         | Some _ ->
-           Atomic.set reg.grpc_close grpc_close
-         | None -> ());
         let board_stop, resolve_board_stop = Eio.Promise.create () in
         fork_board_attention_worker
           ~sw:lane_sw
@@ -1520,17 +1458,7 @@ let request_entry_stop (entry : Keeper_registry.registry_entry) =
           even on stop_keepalive — the wakeup atomic must be observable
           as TRUE before the heartbeat fiber consumes its termination
           signal. *)
-       post_wakeup_signal ~wakeup:entry.fiber_wakeup;
-       (match Atomic.get entry.grpc_close with
-        | Some close_fn ->
-          (try close_fn () with
-           | Eio.Cancel.Cancelled _ as e -> raise e
-           | _exn ->
-             Otel_metric_store.inc_counter
-               "masc_keeper_grpc_close_failures"
-               ~labels:[ "keeper", entry.meta.name ]
-               ())
-        | None -> ())
+       post_wakeup_signal ~wakeup:entry.fiber_wakeup
 ;;
 
 let stop_keepalive ?base_path name =

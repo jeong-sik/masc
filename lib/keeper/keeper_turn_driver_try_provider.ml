@@ -230,7 +230,7 @@ let read_keeper_continuity ~config ~keeper_name ~trace_id ~messages =
 (** Explicit context record for the extracted [try_provider] function.
 
     Each field corresponds to a variable captured by the original closure.
-    Fields are grouped by role: runtime identity, agent config, transport,
+    Fields are grouped by role: runtime identity, agent config,
     session/checkpoint, Eio primitives, callbacks, and event bus. *)
 type request_input =
   | Keeper_history of { trace_id : string; continuity : continuity }
@@ -337,8 +337,6 @@ type try_provider_ctx =
   ; approval_gate : Keeper_tool_approval_gate.t option
   ; raw_trace : Agent_core.Raw_trace.t option
   ; trace_link : (string * string) option
-  ; (* Transport *)
-    transport_resolved : Masc_grpc_transport.t
   ; (* Session / checkpoint *)
     checkpoint_sidecar : Yojson.Safe.t option
   ; cache_system_prompt : bool
@@ -3644,7 +3642,6 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
           ; runtime_id = Some ctx.runtime_id
           ; input_runtime = ctx.input_runtime
           ; execution_actor = (if String.trim ctx.keeper_name = "" then None else Some ctx.keeper_name)
-          ; transport = ctx.transport_resolved
           ; checkpoint_sidecar = ctx.checkpoint_sidecar
           ; session_id = (input_trace_id ctx.request_input)
           ; cache_system_prompt = ctx.cache_system_prompt

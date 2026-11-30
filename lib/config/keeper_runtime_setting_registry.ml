@@ -763,16 +763,6 @@ let all =
         ]
       ~category:Transport
       "Public http(s) origin people open for this workspace; unset, the address the listener binds"
-  ; setting
-      ~range:(float_range ~min:1.0 ~max:60.0 ())
-      ~effective:(Reader (fun () -> display_float Env_config_keeper.KeeperGrpc.reconnect_backoff_sec))
-      ~env_name:"MASC_KEEPER_GRPC_RECONNECT_BACKOFF_SEC"
-      ~exposure:Env_only
-      ~value_kind:Float
-      ~default:"5.0"
-      ~consumers:[ "Keeper gRPC heartbeat client" ]
-      ~category:Transport
-      "Backoff between keeper gRPC reconnect attempts"
   ; (* The workspace default for a microVM guest's size. A keeper's own
        [microvm_memory] / [microvm_cpus] wins per dimension. runtime.toml is
        the only input and the process environment is not read: [masc restart]

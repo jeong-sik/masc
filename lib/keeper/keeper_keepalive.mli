@@ -13,11 +13,6 @@ val set_bus : Agent_core.Event_bus.t -> unit
     belongs to [Keeper_paused_work_resume_transaction]. *)
 val process_directive : base_path:string -> agent_name:string -> Keeper_directive.t -> unit
 
-(** Test-visible helper for the [current_task_id] sent in gRPC heartbeats.
-    This may reconcile registry state against the task backlog before reading
-    the value, and returns an empty string when reconciliation cannot be trusted. *)
-val current_task_id_for_agent : config:Workspace.config -> string -> string
-
 (** Wake up a specific keeper immediately. Used by broadcast notification
     when a [@mention] targets a running keeper.
 

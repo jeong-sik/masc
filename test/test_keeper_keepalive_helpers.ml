@@ -1,6 +1,6 @@
 module Types = Masc_domain
 
-(** Focused tests for keepalive identity reconciliation, directed wake
+(** Focused tests for current-task reconciliation, directed wake
     selection, directive diagnostics, and status-tick observation shape. *)
 
 open Alcotest
@@ -70,7 +70,7 @@ let make_keepalive_meta ~name =
 let make_in_progress_task ~id ~assignee : Types.task =
   {
     id;
-    title = "Heartbeat current task";
+    title = "Current task";
     description = "";
     task_status =
       Types.InProgress { assignee; started_at = "2026-06-26T00:00:00Z" };
@@ -109,12 +109,12 @@ let with_owner_runtime config f =
   in
   f ~install
 
-let test_current_task_id_for_agent_reconciles_from_empty_registry_task () =
+let test_sync_current_task_id_reconciles_from_empty_registry_task () =
   with_temp_workspace (fun config ->
     with_owner_runtime config @@ fun ~install ->
-    let keeper_name = "heartbeat-current-task-owner" in
+    let keeper_name = "current-task-owner" in
     let agent_name = keeper_name in
-    let task_id = "task-heartbeat-current" in
+    let task_id = "task-current-owner" in
     let meta = make_keepalive_meta ~name:keeper_name in
     (match Keeper_meta_store.replace_snapshot config meta with
      | Ok () -> ()
@@ -136,8 +136,8 @@ let test_current_task_id_for_agent_reconciles_from_empty_registry_task () =
       ~finally:(fun () ->
         Keeper_registry.For_testing.unregister ~base_path:config.Workspace.base_path keeper_name)
       (fun () ->
-        check string "heartbeat task id" task_id
-          (KK.current_task_id_for_agent ~config agent_name);
+        Keeper_current_task_reconcile.sync_current_task_id_for_agent_name
+          ~config ~agent_name;
         let current_from_registry =
           match Keeper_registry.get ~base_path:config.Workspace.base_path keeper_name with
           | Some entry ->
@@ -2285,9 +2285,9 @@ let () =
         ] )
     ; ( "current_task_reconciliation"
       , [ test_case
-            "heartbeat reconciles empty current_task_id from active backlog"
+            "reconcile fills an empty current_task_id from the active backlog"
             `Quick
-            test_current_task_id_for_agent_reconciles_from_empty_registry_task
+            test_sync_current_task_id_reconciles_from_empty_registry_task
         ] )
     ; ( "owner_turn_rejection"
       , [ test_case "owner inventory stopping completes the cycle" `Quick

@@ -301,7 +301,6 @@ type registry_entry = {
           [emit] tick — see [specs/keeper-state-machine/KeeperEventQueue.tla]
           and the [TurnDequeue] action. *)
   started_at : float;
-  grpc_close : (unit -> unit) option Atomic.t;
   egress_proxy_port : int option Atomic.t;
       (** The port this keeper's egress proxy bound, once it has.
 

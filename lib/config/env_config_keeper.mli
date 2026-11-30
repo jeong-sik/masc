@@ -359,12 +359,6 @@ module KeeperKeepalive : sig
 
 end
 
-(** {1 gRPC heartbeat reconnect} *)
-
-module KeeperGrpc : sig
-  val reconnect_backoff_sec : float
-end
-
 (** {1 Proactive generation} *)
 
 module KeeperProactive : sig

@@ -821,18 +821,6 @@ module KeeperKeepalive = struct
 
 end
 
-(** {1 gRPC Heartbeat Reconnect} *)
-
-module KeeperGrpc = struct
-  (** Backoff delay between gRPC reconnect attempts in seconds.
-      Default: 5.0. Range: [1.0, 60.0]. *)
-  let reconnect_backoff_sec =
-    Float.max
-      1.0
-      (Float.min 60.0 (get_float ~default:5.0 "MASC_KEEPER_GRPC_RECONNECT_BACKOFF_SEC"))
-  ;;
-end
-
 (** {1 Proactive Generation} *)
 
 module KeeperProactive = struct

@@ -2,8 +2,7 @@
 
     Verifies cross-layer event flow without starting a full HTTP server:
     1. SSE broadcast → WebSocket sessions (via external subscriber)
-    2. Dead external subscribers are dropped on the next broadcast
-    3. Transport enum consistency across modules *)
+    2. Dead external subscribers are dropped on the next broadcast *)
 
 (* ============================================================
    1. WebSocket ← SSE Broadcast Integration
@@ -98,19 +97,6 @@ let test_dead_subscriber_auto_removed () =
     let count_after = Masc.Sse.external_subscriber_count () in
     Alcotest.(check int) "no change from redundant unsub" count_before count_after)
 
-(* ============================================================
-   3. Transport Enum Consistency
-   ============================================================ *)
-
-let test_agent_transport_all_variants () =
-  let module At = Masc_grpc_transport in
-  let all = [At.Http; At.Grpc; At.Ws; At.Local] in
-  List.iter (fun t ->
-    let s = At.to_string t in
-    Alcotest.(check bool) (Printf.sprintf "%s non-empty" s)
-      true (String.length s > 0)
-  ) all
-
 let () =
   Alcotest.run "Transport Integration" [
     ("ws_sse", [
@@ -122,9 +108,5 @@ let () =
     ("auto_cleanup", [
       Alcotest.test_case "dead subscriber auto-removed" `Quick
         test_dead_subscriber_auto_removed;
-    ]);
-    ("transport_enum", [
-      Alcotest.test_case "all agent transport variants" `Quick
-        test_agent_transport_all_variants;
     ]);
   ]

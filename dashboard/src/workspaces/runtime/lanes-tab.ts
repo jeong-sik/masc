@@ -161,6 +161,35 @@ export function partitionProbeRows(
   return { active, outside, all: [...active, ...outside] }
 }
 
+export interface RoutingTargetCandidate {
+  readonly id: string
+  readonly kind: 'runtime' | 'lane'
+}
+
+/**
+ * What the default route and a Keeper assignment may name: a declared lane or
+ * a runtime. The server looks a lane up first, so a lane id of the same
+ * spelling wins over a runtime id (`Runtime.resolve_assignment_in`), and the
+ * default route takes a lane too. The document also lists, as lanes not
+ * declared, the bare runtime ids that assignments resolve through: one of
+ * those is offered as the runtime it is.
+ */
+export function routingTargetCandidates(
+  runtimeIds: readonly string[],
+  lanes: readonly { readonly id: string; readonly declared: boolean }[] | undefined,
+): readonly RoutingTargetCandidate[] {
+  const seen = new Set<string>()
+  const candidates: RoutingTargetCandidate[] = []
+  const add = (id: string, kind: 'runtime' | 'lane'): void => {
+    if (id === '' || seen.has(id)) return
+    seen.add(id)
+    candidates.push({ id, kind })
+  }
+  for (const lane of lanes ?? []) if (lane.declared) add(lane.id, 'lane')
+  for (const id of runtimeIds) add(id, 'runtime')
+  return candidates
+}
+
 function resolveInitialMode(entityTab?: string): LanesMode {
   const t = (entityTab ?? '').trim().toLowerCase()
   if (t === 'exact' || t === 'fusion') return t
@@ -685,15 +714,18 @@ export function LanesTab(props: WorkspaceViewProps) {
   }, [rawConfig, resolvedData])
 
   const availableRuntimeIds = useMemo<readonly string[]>(() => {
-    const ids = new Set<string>()
-    for (const rt of resolvedData?.runtimes ?? []) {
-      if (rt.id) ids.add(rt.id)
-    }
-    for (const p of probeData?.probe?.providers ?? []) {
-      if (p.runtime_id) ids.add(p.runtime_id)
-    }
-    return [...ids]
+    // Probe rows provide a fallback while the resolved configuration is
+    // unavailable. A cached probe can still contain a deleted runtime.
+    const ids = resolvedData
+      ? (resolvedData.runtimes ?? []).map((runtime) => runtime.id)
+      : (probeData?.probe?.providers ?? []).map((provider) => provider.runtime_id)
+    return [...new Set(ids.filter(Boolean))]
   }, [resolvedData, probeData])
+
+  const routingTargets = useMemo(
+    () => routingTargetCandidates(availableRuntimeIds, resolvedData?.lanes),
+    [availableRuntimeIds, resolvedData?.lanes],
+  )
 
   const previewProposedLaneToml = async (nextToml: string, label: string) => {
     if (!hasLocalConfigAdmin()) return
@@ -1079,6 +1111,11 @@ export function LanesTab(props: WorkspaceViewProps) {
     `
   }
 
+  const renderRoutingTargetBadge = (id: string, testId: string) =>
+    routingTargets.some((target) => target.id === id && target.kind === 'lane')
+      ? null
+      : renderRuntimeBadge(id, testId)
+
   return html`
     <div class="ov" data-testid="runtime-lanes-tab">
       <header class="ov-head">
@@ -1220,18 +1257,27 @@ export function LanesTab(props: WorkspaceViewProps) {
                     return html`<option key=${rid} value=${rid} label=${badge ? `${rid} (${badge.label})` : undefined} />`
                   })}
                 </datalist>
+                <datalist id="lane-routing-target-candidates">
+                  ${routingTargets.map((target) => {
+                    // A lane's standing is not a same-named runtime's.
+                    const rt = target.kind === 'runtime' ? runtimeById.get(target.id) : undefined
+                    const badge = rt ? runtimeStandingBadge(rt, nowUnix) : null
+                    const text = target.kind === 'lane' ? `${target.id} (lane)` : target.id
+                    return html`<option key=${target.id} value=${target.id} label=${badge ? `${text} (${badge.label})` : text} />`
+                  })}
+                </datalist>
 
                 <!-- Inline Default Route & Keeper Assignment Controls -->
                 <section style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'var(--sp-3)', minWidth: 0 }}>
                   <form class="wka-card" onSubmit=${handleSaveDefaultRoute} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>기본 라우트 설정 (/runtime/config/routing)</h3>
-                      ${renderRuntimeBadge(defaultRouteInput.trim(), 'default-route-liveness-badge')}
+                      ${renderRoutingTargetBadge(defaultRouteInput.trim(), 'default-route-liveness-badge')}
                     </div>
                     <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
                       <input
                         type="text"
-                        list="lane-runtime-candidates"
+                        list="lane-routing-target-candidates"
                         aria-label="기본 라우트 ID"
                         value=${defaultRouteInput}
                         onInput=${(e: Event) => setDefaultRouteInput((e.target as HTMLInputElement).value)}
@@ -1245,7 +1291,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   <form class="wka-card" onSubmit=${handleSaveAssignment} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>Keeper 런타임 할당 (/runtime/config/assignment)</h3>
-                      ${renderRuntimeBadge(assignRuntime.trim(), 'assign-runtime-liveness-badge')}
+                      ${renderRoutingTargetBadge(assignRuntime.trim(), 'assign-runtime-liveness-badge')}
                     </div>
                     <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <input
@@ -1258,11 +1304,11 @@ export function LanesTab(props: WorkspaceViewProps) {
                       />
                       <input
                         type="text"
-                        list="lane-runtime-candidates"
-                        aria-label="할당할 Runtime ID"
+                        list="lane-routing-target-candidates"
+                        aria-label="할당할 Runtime 또는 Lane ID"
                         value=${assignRuntime}
                         onInput=${(e: Event) => setAssignRuntime((e.target as HTMLInputElement).value)}
-                        placeholder="runtime_id (비우면 기본값)"
+                        placeholder="runtime 또는 lane ID (비우면 기본값)"
                         style=${{ flex: '1 1 140px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
                       <button type="submit" class="btn-primary" disabled=${busy === 'assignment'}>할당</button>

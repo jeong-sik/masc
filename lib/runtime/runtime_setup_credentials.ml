@@ -40,6 +40,7 @@ let save ~secret () =
     with Sys_error _ | Unix.Unix_error _ -> Error Private_storage_unavailable
 exception Provider_rejected
 exception Revision_changed
+exception Value_left_open
 let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revision pending =
   let edit contents =
     let observed = Runtime.config_observation ~path:runtime_config_path contents in
@@ -53,11 +54,16 @@ let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revisio
      | Some { transport = Runtime_schema.Cli _; _ } | None -> raise Provider_rejected);
     let table = Runtime_toml_namespace.(path Providers) ("\"" ^ Toml_line_editor.escape_string provider_id ^ "\".credentials") in
     List.fold_left (fun text (key, value) ->
-      Toml_line_editor.edit_table_scalar text ~path:table ~key ~value)
+      match Toml_line_editor.edit_table_scalar text ~path:table ~key ~value with
+      | Ok text -> text
+      | Error (_ : Toml_line_editor.unclosed_value) -> raise Value_left_open)
       contents ["type", Some "file"; "path", Some pending.path; "key", None; "value", None]
   in
   try
     match Runtime.edit_config_text ~runtime_config_path edit with
     | Ok receipt -> retain pending; Ok receipt
     | Error _ -> Error Configuration_rejected
-  with Provider_rejected -> Error Provider_not_http | Revision_changed -> Error Configuration_changed
+  with
+  | Provider_rejected -> Error Provider_not_http
+  | Revision_changed -> Error Configuration_changed
+  | Value_left_open -> Error Configuration_rejected

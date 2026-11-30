@@ -35,6 +35,7 @@ type error =
   | Exact_lane_emptied of string
   | Unsupported_layout of string
   | Rejected of Runtime_toml.parse_error list
+  | Value_left_open of E.unclosed_value
 
 open Result.Syntax
 
@@ -52,6 +53,7 @@ let error_message = function
       "exact-output lane %s has no other slot; give it one or remove the lane first"
       lane
   | Unsupported_layout detail -> detail
+  | Value_left_open unclosed -> E.unclosed_value_message unclosed
   | Rejected errors ->
     String.concat
       "; "
@@ -94,18 +96,22 @@ let cannot_reach id what =
    answers [Table_absent] and is not listed twice. *)
 let remove_tables text paths =
   List.fold_left
-    (fun (text, removed) path ->
+    (fun result path ->
+       let* text, removed = result in
        match E.remove_table text ~path:(spell path) with
-       | E.Table_removed text -> text, Table (spell path) :: removed
-       | E.Table_absent -> text, removed)
-    (text, [])
+       | E.Table_removed text -> Ok (text, Table (spell path) :: removed)
+       | E.Table_absent -> Ok (text, removed)
+       | E.Table_removal_unclosed unclosed -> Error (Value_left_open unclosed))
+    (Ok (text, []))
     paths
 ;;
+
+let closed_edit result = Result.map_error (fun unclosed -> Value_left_open unclosed) result
 
 let edit_list text ~table ~key ~values ~what =
   let path = spell table in
   if List.mem table (table_paths text)
-  then Ok (E.edit_table_multiline_array text ~path ~key ~values)
+  then E.edit_table_multiline_array text ~path ~key ~values |> closed_edit
   else
     Error
       (Unsupported_layout
@@ -226,13 +232,14 @@ let remove text ~id =
   let* () =
     if provider_paths = [] then Error (cannot_reach id "the provider table") else Ok ()
   in
-  let edited, removed_provider = remove_tables text provider_paths in
+  let* edited, removed_provider = remove_tables text provider_paths in
   let* edited, removed_bindings =
     fold_result
       (fun (text, removed) path ->
          match E.remove_table text ~path:(spell path) with
          | E.Table_removed text -> Ok (text, Table (spell path) :: removed)
-         | E.Table_absent -> Error (cannot_reach id ("binding " ^ spell path)))
+         | E.Table_absent -> Error (cannot_reach id ("binding " ^ spell path))
+         | E.Table_removal_unclosed unclosed -> Error (Value_left_open unclosed))
       (edited, [])
       binding_paths
   in
@@ -262,22 +269,22 @@ let remove text ~id =
     if media_gone = [] then Ok edited
     else if List.mem [ "runtime"; "media" ] (table_paths edited)
     then
-      Ok
-        (List.fold_left
-           (fun text (key, _) ->
-              E.edit_table_scalar text ~path:"runtime.media" ~key ~value:None)
-           edited
-           media_gone)
+      fold_result
+        (fun text (key, _) ->
+           E.edit_table_scalar text ~path:"runtime.media" ~key ~value:None |> closed_edit)
+        edited
+        media_gone
     else
       Error
         (Unsupported_layout
            "[runtime.media] is not written as its own [runtime.media] table, so it cannot be \
             edited here; edit it with the editor")
   in
-  let edited =
-    List.fold_left
+  let* edited =
+    fold_result
       (fun text (keeper, _) ->
-         E.edit_table_scalar text ~path:"runtime.assignments" ~key:keeper ~value:None)
+         E.edit_table_scalar text ~path:"runtime.assignments" ~key:keeper ~value:None
+         |> closed_edit)
       edited
       assignments
   in

@@ -63,6 +63,9 @@ type error =
           editor cannot remove it. The editor is the way to remove it. *)
   | Rejected of Runtime_toml.parse_error list
       (** The loader refuses the text without the account. *)
+  | Value_left_open of Toml_line_editor.unclosed_value
+      (** The text has a value still open at its end, so the line editor
+          cannot tell where that value stops. Nothing was removed. *)
 
 val error_message : error -> string
 

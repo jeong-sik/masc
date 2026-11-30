@@ -512,6 +512,16 @@ let api_usage_of_antigravity_usage (usage : Runtime_antigravity.usage) =
     ~cache_read_input_tokens:usage.cache_read_tokens
 ;;
 
+(* The CLI reports no cache write, so it stays unreported; spend counts it as
+   none above. *)
+let reported_cache_usage_of_antigravity_usage (usage : Runtime_antigravity.usage)
+  : Agent_core.Types.reported_cache_usage
+  =
+  { cache_creation_input_tokens = None
+  ; cache_read_input_tokens = Some usage.cache_read_tokens
+  }
+;;
+
 (* The CLI's stdout and MASC's MCP server are two channels into one stream.
    agy prints init before it calls a tool, but MessageStart is emitted only
    after [on_conversation_ready] has written the session, and a tool call
@@ -680,7 +690,9 @@ let stream_projection ?on_native_tool_completion ~keeper_name ~raw_trace_run ~tu
                    ; usage_scope = Runtime_usage_scope.Conversation_cumulative
                    ; count =
                        Keeper_client_usage_report.Running_count
-                         (api_usage_of_antigravity_usage usage)
+                         (Keeper_client_usage_report.counts_of_usage
+                            (api_usage_of_antigravity_usage usage)
+                            ~reported:(reported_cache_usage_of_antigravity_usage usage))
                    ; vendor_total_tokens = Some usage.total_tokens
                    })
               on_usage_report
@@ -1739,10 +1751,7 @@ let run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~arg
                     request_latency_ms = Some latency_ms
                   ; canonical_model_id = Some turn.model
                   ; reported_cache_usage =
-                      Some
-                        { Agent_core.Types.cache_creation_input_tokens = None
-                        ; cache_read_input_tokens = Some usage.cache_read_input_tokens
-                        }
+                      Some (reported_cache_usage_of_antigravity_usage turn.usage)
                   }
             }
           in

@@ -267,6 +267,14 @@ let api_usage_of_turn_usage (usage : Runtime_claude_code.turn_usage) =
     ~cache_read_input_tokens:usage.cache_read_input_tokens
 ;;
 
+let reported_cache_usage_of_turn_usage (usage : Runtime_claude_code.turn_usage)
+  : Agent_core.Types.reported_cache_usage
+  =
+  { cache_creation_input_tokens = usage.reported_cache_creation_input_tokens
+  ; cache_read_input_tokens = usage.reported_cache_read_input_tokens
+  }
+;;
+
 (* Always installed so usage-window and turn usage reports are recorded. A
    turn nobody streams, traces or observes gets only those; its other events
    are ignored as before. *)
@@ -284,7 +292,11 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
            ; conversation_id = session_id
            ; position
            ; usage_scope = Runtime_usage_scope.Turn_total
-           ; count = Keeper_client_usage_report.Running_count (api_usage_of_turn_usage usage)
+           ; count =
+               Keeper_client_usage_report.Running_count
+                 (Keeper_client_usage_report.counts_of_usage
+                    (api_usage_of_turn_usage usage)
+                    ~reported:(reported_cache_usage_of_turn_usage usage))
            ; vendor_total_tokens = None
            })
       on_usage_report
@@ -832,14 +844,6 @@ let request_context_of_request_input (input : Runtime_claude_code.request_input)
        | Some _, None | None, Some _ | None, None -> None)
   ; output_tokens = None (* an assistant frame's output is a streaming snapshot *)
   ; provenance = Turn_input_provenance.Measured_request
-  }
-;;
-
-let reported_cache_usage_of_turn_usage (usage : Runtime_claude_code.turn_usage)
-  : Agent_core.Types.reported_cache_usage
-  =
-  { cache_creation_input_tokens = usage.reported_cache_creation_input_tokens
-  ; cache_read_input_tokens = usage.reported_cache_read_input_tokens
   }
 ;;
 

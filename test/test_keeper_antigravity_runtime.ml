@@ -2096,13 +2096,14 @@ let test_a_front_from_another_history_is_dropped () =
    conversation-cumulative scope, and the inclusive input (100 exclusive +
    50 cache read). The Keeper's claim counter (turn_count) is not the key.
    The report names the conversation, whether this turn resumed it, and the
-   CLI's own total. *)
+   CLI's own total. The CLI reports no cache write, so the count leaves it
+   unreported (#47538). *)
 let test_stream_usage_is_keyed_by_the_clis_turn () =
   let reports = ref [] in
   let report (report : Keeper_client_usage_report.t) =
-    let usage =
+    let counts =
       match report.count with
-      | Keeper_client_usage_report.Running_count usage -> usage
+      | Keeper_client_usage_report.Running_count counts -> counts
       | Keeper_client_usage_report.Count_replaced ->
         Alcotest.fail "an Antigravity count was reported as replaced"
     in
@@ -2114,9 +2115,10 @@ let test_stream_usage_is_keyed_by_the_clis_turn () =
       , ( report.conversation_id
         , Keeper_usage_resolution.position_to_string report.position
         , report.vendor_total_tokens )
-      , ( usage.input_tokens
-        , usage.output_tokens
-        , usage.cache_read_input_tokens ) )
+      , ( counts.input_tokens
+        , counts.output_tokens
+        , counts.cache_read_input_tokens
+        , counts.cache_creation_input_tokens ) )
       :: !reports
   in
   Keeper_antigravity_runtime.For_testing.report_stream_usage
@@ -2138,7 +2140,7 @@ let test_stream_usage_is_keyed_by_the_clis_turn () =
   match !reports with
   | [ ( (73, "conversation-1:ordinal:73", "gemini-fixture", "conversation_cumulative")
       , ("conversation-1", "resumed", Some 107)
-      , (150, 7, 50) ) ]
+      , (150, 7, Some 50, None) ) ]
     -> ()
   | reports ->
     failf "expected one report keyed by the CLI turn, got %d" (List.length reports)

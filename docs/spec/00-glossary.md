@@ -1046,12 +1046,11 @@ status: reference
 : 한 Keeper 의 실행 슬롯(`turn slot`)이 비면 채팅 줄과 자율 줄이 번갈아 받는 규칙(#46120,
   RFC a-keeper-takes-every-waiting-message-in-one-turn §4.1-3). 두 줄 모두 시작할 입력이 있으면
   직전 턴을 받지 않은 줄이 받는다. 한 줄에만 입력이 있으면 그 줄이 받는다. 채팅 줄의 입력은
-  claim 가능한 채팅 작업이고, 자율 줄의 입력은 intake 가 지금 받는 이벤트 큐 행, 이번 주기가
-  모은 보드 활동, 행 없이 도는 실행(`Periodic_tick`, deferred runtime suffix)이다.
-  `Owner` 가 두 줄의 턴을 직접 쥔다. 채팅은 `operation_runner` 의 실행기로, 자율 턴은 heartbeat 가
-  `run_autonomous_turn` 으로 맡긴 턴으로 시작한다. 다른 줄을 위해 돌고 있는 턴을 끊지 않는다.
-  행을 하나도 admit 하지 못한 자율 턴도 자율 줄의 차례로 친다. 직전 줄은 `Owner` 메모리에만 있고
-  재시작하면 어느 줄에도 빚이 없다. Maintenance lane 은 어느 줄에도 속하지 않는다.
+  claim 가능한 채팅 작업이고, 자율 줄의 입력은 heartbeat 주기가 `run_autonomous_turn` 으로 맡긴
+  요청이다. `Owner` 가 두 줄의 턴을 직접 쥐고 시작한다. 다른 줄을 위해 돌고 있는 턴을 끊지 않는다.
+  행을 하나도 admit 하지 못한 자율 턴도 자율 줄의 차례로 친다. 운영자가 메시지를 다음에 실행하면
+  (run-next, 도는 턴을 끊는 메시지) 다음 턴은 채팅이 받는다. 직전 줄과 운영자의 선택은 `Owner`
+  메모리에만 있고 재시작하면 어느 줄에도 빚이 없다. Maintenance lane 은 어느 줄에도 속하지 않는다.
   → [Keeper_owner](../../lib/keeper/keeper_owner.mli)
 
 **Cancelled Chat Terminal Retention (취소된 채팅 종단 보존)**

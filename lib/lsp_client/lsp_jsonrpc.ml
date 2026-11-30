@@ -45,8 +45,7 @@ let request_id_to_json = function
   | String_id s -> `String s
 ;;
 
-let configuration params =
-  let method_ = "workspace/configuration" in
+let configuration ~method_ params =
   match params with
   | `Assoc fields ->
     (match List.assoc_opt "items" fields with
@@ -59,7 +58,7 @@ let configuration params =
    into the variant every later step matches on. *)
 let server_request ~method_ params =
   match method_ with
-  | "workspace/configuration" -> configuration params
+  | "workspace/configuration" -> configuration ~method_ params
   | "client/registerCapability" -> Register_capability
   | "client/unregisterCapability" -> Unregister_capability
   | "window/workDoneProgress/create" -> Create_work_done_progress

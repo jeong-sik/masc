@@ -162,9 +162,18 @@ let await_request ~clock ~timeout ~what (promise, cancel_pending) =
     (fun () -> await_answer ~clock ~timeout ~what promise)
 ;;
 
-let transmit t ~timeout ~what f =
+(* A frame the server has not taken within [timeout] retires the process. A
+   deadline that fires mid-frame closes the transport already. One that fires
+   while this write still waits for [write_mutex] leaves it open: the holder
+   is an answer to a server request, which has no deadline of its own, stuck
+   on the same unread stdin, because every pool write queued ahead of this one
+   has an earlier deadline. Retiring ends the reader, which drops the process
+   from the table and rejects what it owned; the next [ensure] starts anew. *)
+let transmit t proc ~timeout ~what f =
   try Ok (Eio.Time.with_timeout_exn t.clock timeout f) with
-  | Eio.Time.Timeout -> Error (Printf.sprintf "%s write timed out after %.0fs" what timeout)
+  | Eio.Time.Timeout ->
+    Lsp_process_manager.shutdown proc;
+    Error (Printf.sprintf "%s write timed out after %.0fs" what timeout)
   | Eio.Io _ as exn -> Error (Printexc.to_string exn)
   | End_of_file -> Error "Language server closed its input"
   | Lsp_process_manager.Closed_transport -> Error "Language server transport is closed"
@@ -222,7 +231,7 @@ let start_locked t ~key ~language ~workspace_root =
           ~on_exit:(Some (fun ~reason -> forget t key ~proc ~reason))
           ~on_notification:(fun ~client_id:_ ~method_ params ->
             observe_analysis t proc ~method_ params);
-        let sent = transmit t ~timeout:initialize_timeout_sec ~what:"initialize" (fun () ->
+        let sent = transmit t proc ~timeout:initialize_timeout_sec ~what:"initialize" (fun () ->
           Lsp_message_router.send_request_cancellable
             t.router
             proc
@@ -236,7 +245,7 @@ let start_locked t ~key ~language ~workspace_root =
         with
         | Error reason -> Error (Server_failed { lang_id; reason })
         | Ok _capabilities ->
-          let sent=transmit t ~timeout:initialize_timeout_sec ~what:"initialized" (fun () ->
+          let sent=transmit t proc ~timeout:initialize_timeout_sec ~what:"initialized" (fun () ->
             Lsp_message_router.send_notification
             t.router
             proc
@@ -283,7 +292,7 @@ let ask t ~language ~workspace_root ~method_ ~params =
   match ensure t ~language ~workspace_root with
   | Error _ as err -> err
   | Ok proc ->
-    let sent=transmit t ~timeout:request_timeout_sec ~what:method_ (fun () ->
+    let sent=transmit t proc ~timeout:request_timeout_sec ~what:method_ (fun () ->
       Lsp_message_router.send_request_cancellable t.router proc ~method_ ~params ~client_id:pool_client_id)
     in
     let answered=Result.bind sent (fun req ->
@@ -300,7 +309,7 @@ let notify t ~language ~workspace_root ~method_ ~params =
   match ensure t ~language ~workspace_root with
   | Error _ as err -> err
   | Ok proc ->
-    transmit t ~timeout:request_timeout_sec ~what:method_ (fun () ->
+    transmit t proc ~timeout:request_timeout_sec ~what:method_ (fun () ->
       Lsp_message_router.send_notification t.router proc ~method_ ~params)
     |> Result.map_error (fun reason -> Server_failed
       {lang_id=Lsp_process_manager.lang_id_of_language language;reason})
@@ -338,7 +347,7 @@ let ask_document t ~language ~workspace_root ~uri ~text ~readiness ~method_ ~par
             forget t (language,workspace_root) ~proc ~reason:(Printexc.to_string exn);
             Lsp_process_manager.shutdown proc;
             Log.Server.debug "LSP document close for %s failed: %s" lang_id (Printexc.to_string exn));
-        let opened=transmit t ~timeout:request_timeout_sec ~what:"textDocument/didOpen" (fun () ->
+        let opened=transmit t proc ~timeout:request_timeout_sec ~what:"textDocument/didOpen" (fun () ->
           Lsp_message_router.send_notification t.router proc ~method_:"textDocument/didOpen"
           ~params:(`Assoc ["textDocument",`Assoc ["uri",`String uri;"languageId",`String lang_id;
             "version",`Int version;"text",`String text]])) in
@@ -349,7 +358,7 @@ let ask_document t ~language ~workspace_root ~uri ~text ~readiness ~method_ ~par
         match ready with
         | Error reason -> failed reason
         | Ok () ->
-          let sent=transmit t ~timeout:request_timeout_sec ~what:method_ (fun () ->
+          let sent=transmit t proc ~timeout:request_timeout_sec ~what:method_ (fun () ->
             Lsp_message_router.send_request_cancellable t.router proc ~method_ ~params ~client_id:pool_client_id) in
           let answered=Result.bind sent (fun req ->
             await_request ~clock:t.clock ~timeout:request_timeout_sec ~what:method_ req) in

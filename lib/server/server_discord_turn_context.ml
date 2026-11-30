@@ -24,9 +24,20 @@ type reply =
   | Reply_target_not_returned of { message_id : string }
   | Reply_unchecked of unread
 
+type mentioned =
+  { kind : Discord_gateway_state.mention_kind
+  ; id : string
+  ; name : string option
+  }
+
+type message =
+  { reply : reply
+  ; mentioned : mentioned list
+  }
+
 type t =
   { location : (string * string) list
-  ; reply : (string * reply) option
+  ; message : (string * message) option
   }
 
 (* Discord's MessageType REPLY. Other types also carry [message_reference]
@@ -87,7 +98,14 @@ let attachment_names message =
   | _ -> []
 ;;
 
-let reply_of_referenced ~referenced ~message_id ~bot_user_id ~keeper_name =
+let place_names ~recall mentions =
+  Discord_gateway_state.name_place_mentions
+    ~channel_name:(fun id -> recall Keeper_connector_names.Channel ~id)
+    ~role_name:(fun id -> recall Keeper_connector_names.Role ~id)
+    mentions
+;;
+
+let reply_of_referenced ~recall ~referenced ~message_id ~bot_user_id ~keeper_name =
   match field "author" referenced with
   | None -> Reply_target_not_returned { message_id }
   | Some author ->
@@ -114,30 +132,74 @@ let reply_of_referenced ~referenced ~message_id ~bot_user_id ~keeper_name =
              Discord_gateway_state.render_content
                ~self
                ~resolved_mentions:
-                 (Discord_gateway_state.resolved_mentions_of_message referenced)
+                 (place_names
+                    ~recall
+                    (Discord_gateway_state.resolved_mentions_of_message referenced))
                raw_content
          ; attachment_names = attachment_names referenced
          })
 ;;
 
-let reply_of_message ~channel_id ~message_id ~bot_user_id ~keeper_name message =
+let reply_of ~recall ~bot_user_id ~keeper_name message =
+  match field "type" message with
+  | Some (`Int kind) when kind = reply_message_type ->
+    (match Option.bind (field "message_reference" message) (string_field "message_id") with
+     | None -> Ok Reply_target_unnamed
+     | Some target_id ->
+       Ok
+         (match field "referenced_message" message with
+          | Some `Null -> Reply_target_deleted { message_id = target_id }
+          | Some (`Assoc _ as referenced) ->
+            reply_of_referenced
+              ~recall
+              ~referenced
+              ~message_id:target_id
+              ~bot_user_id
+              ~keeper_name
+          | Some _ | None -> Reply_target_not_returned { message_id = target_id }))
+  | Some (`Int _) -> Ok Not_a_reply
+  | Some _ | None -> Error Original_untyped
+;;
+
+(* Everyone the message names apart from this Keeper, once each. *)
+let mentioned_in ~recall ~bot_user_id message =
+  Discord_gateway_state.resolved_mentions_of_message message
+  |> place_names ~recall
+  |> List.fold_left
+       (fun seen (mention : Discord_gateway_state.resolved_mention) ->
+          let id = mention.mention_id in
+          let self =
+            match mention.mention_kind, bot_user_id with
+            | Discord_gateway_state.User_mention, Some bot_user_id ->
+              String.equal bot_user_id id
+            | (User_mention | Role_mention | Channel_mention), _ -> false
+          in
+          if self
+             || List.exists
+                  (fun other -> other.kind = mention.mention_kind && String.equal other.id id)
+                  seen
+          then seen
+          else (
+            let name =
+              match mention.mention_name, mention.mention_kind with
+              | Some name, _ -> Some name
+              | None, Discord_gateway_state.User_mention ->
+                recall Keeper_connector_names.Person ~id
+              | None, (Role_mention | Channel_mention) -> None
+            in
+            { kind = mention.mention_kind; id; name } :: seen))
+       []
+  |> List.rev
+;;
+
+let message_of_json ~recall ~channel_id ~message_id ~bot_user_id ~keeper_name message =
   if string_field "channel_id" message <> Some channel_id
      || string_field "id" message <> Some message_id
   then Error Original_mismatch
   else
-    match field "type" message with
-    | Some (`Int kind) when kind = reply_message_type ->
-      (match Option.bind (field "message_reference" message) (string_field "message_id") with
-       | None -> Ok Reply_target_unnamed
-       | Some target_id ->
-         Ok
-           (match field "referenced_message" message with
-            | Some `Null -> Reply_target_deleted { message_id = target_id }
-            | Some (`Assoc _ as referenced) ->
-              reply_of_referenced ~referenced ~message_id:target_id ~bot_user_id ~keeper_name
-            | Some _ | None -> Reply_target_not_returned { message_id = target_id }))
-    | Some (`Int _) -> Ok Not_a_reply
-    | Some _ | None -> Error Original_untyped
+    let open Result.Syntax in
+    let* reply = reply_of ~recall ~bot_user_id ~keeper_name message in
+    Ok { reply; mentioned = mentioned_in ~recall ~bot_user_id message }
 ;;
 
 (* A character a reader may take as a line break: LF, VT, FF, CR, NEL, LINE
@@ -245,9 +307,35 @@ let reply_lines ~message_id:replying = function
     ]
 ;;
 
+let mentioned_label { kind; id; name } =
+  let named prefix id_key =
+    match name with
+    | Some name -> Printf.sprintf "%s%s (%s %s)" prefix (one_line name) id_key id
+    | None -> Printf.sprintf "%s %s" id_key id
+  in
+  match kind with
+  | Discord_gateway_state.User_mention -> named "" "user_id"
+  | Role_mention -> named "role " "role_id"
+  | Channel_mention -> named "#" "channel_id"
+;;
+
+let message_lines ~message_id { reply; mentioned } =
+  let mentions =
+    match mentioned with
+    | [] -> []
+    | mentioned ->
+      [ Printf.sprintf
+          "[message_id %s mentions: %s]"
+          message_id
+          (String.concat ", " (List.map mentioned_label mentioned))
+      ]
+  in
+  mentions @ reply_lines ~message_id reply
+;;
+
 (* The wait is bounded by one request timeout, so an unreachable Discord delays
    the turn by that much and no more. *)
-let read_original ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id =
+let read_original ~clock ~recall ~keeper_name ~channel_id ~parent_channel_id ~message_id =
   let open Result.Syntax in
   let* () =
     match
@@ -288,7 +376,8 @@ let read_original ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id
     with
     | Eio.Time.Timeout -> Error Deadline_exceeded
   in
-  reply_of_message
+  message_of_json
+    ~recall
     ~channel_id
     ~message_id
     ~bot_user_id:(State.current_bot_user_id ())
@@ -296,15 +385,17 @@ let read_original ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id
     message
 ;;
 
-let read_reply ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id =
-  match read_original ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id with
-  | Ok reply -> reply
+let read_message ~clock ~recall ~keeper_name ~channel_id ~parent_channel_id ~message_id =
+  match
+    read_original ~clock ~recall ~keeper_name ~channel_id ~parent_channel_id ~message_id
+  with
+  | Ok message -> message
   | Error unread ->
     Log.Server.warn
       "discord turn context: message %s was not read: %s"
       message_id
       (unread_reason unread);
-    Reply_unchecked unread
+    { reply = Reply_unchecked unread; mentioned = [] }
 ;;
 
 let load
@@ -328,11 +419,17 @@ let load
             ~channel_name
             ~parent_channel_id
             ~message_id:source.external_message_id
-      ; reply =
+      ; message =
           Option.map
             (fun message_id ->
                ( message_id
-               , read_reply ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id ))
+               , read_message
+                   ~clock
+                   ~recall
+                   ~keeper_name
+                   ~channel_id
+                   ~parent_channel_id
+                   ~message_id ))
             source.external_message_id
       }
   | Surface_ref.Dashboard _

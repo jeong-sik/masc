@@ -888,6 +888,39 @@ let test_decode_message_create_resolves_mention_global_name () =
   | Ok _ -> fail "expected resolved mention using global_name"
   | Error msg -> fail msg
 
+let test_render_names_places_without_calling_keepers () =
+  let resolved_mentions =
+    S.resolved_mentions_of_message
+      (`Assoc [ "content", `String "<#200> <@&600> <@&601>" ])
+    |> S.name_place_mentions
+         ~channel_name:(fun id -> if String.equal id "200" then Some "general" else None)
+         ~role_name:(fun id -> if String.equal id "600" then Some "sangsu" else None)
+  in
+  check string "channel and role names" "#general [role: sangsu] <@&601>"
+    (render_by_names ~resolved_mentions "<#200> <@&600> <@&601>")
+
+(* The stored text is read for [@name] calls. A place name that would add or
+   hide one keeps its wire form. *)
+let test_place_names_cannot_change_who_is_called () =
+  let raw = "<@&600> <#200> @lane_a" in
+  let resolved_mentions =
+    S.resolved_mentions_of_message (`Assoc [ "content", `String raw ])
+    |> S.name_place_mentions
+         ~channel_name:(fun _ -> Some "ops`x")
+         ~role_name:(fun _ -> Some "@sangsu")
+  in
+  let rendered = render_by_names ~resolved_mentions raw in
+  check string "the names are not substituted" raw rendered;
+  match Board_addressing.parse rendered with
+  | Board_addressing.Raw_targets targets ->
+    (* The wire form [<@&600>] already reads as the candidate ["&600"], with or
+       without names. The role's name adds no call, and the channel's backtick
+       hides none. *)
+    check (list string) "the calls the wire text already had" [ "&600"; "lane_a" ] targets
+  | Board_addressing.No_explicit_address
+  | Board_addressing.Broadcast_all
+  | Board_addressing.Unsupported_broadcast _ -> fail "expected the typed call"
+
 let test_decode_message_create_resolves_mention_username_fallback () =
   let bob_id = "222222222222222222" in
   let payload =
@@ -2651,6 +2684,10 @@ let () =
         ; test_case "MESSAGE_CREATE resolves mention to username fallback"
             `Quick
             test_decode_message_create_resolves_mention_username_fallback
+        ; test_case "channel and role mentions take names" `Quick
+            test_render_names_places_without_calling_keepers
+        ; test_case "place names cannot change who is called" `Quick
+            test_place_names_cannot_change_who_is_called
         ; test_case "MESSAGE_CREATE leaves unknown mention untouched" `Quick
             test_decode_message_create_leaves_unknown_mention_untouched
         ; test_case "MESSAGE_CREATE leaves malformed mention unresolved" `Quick

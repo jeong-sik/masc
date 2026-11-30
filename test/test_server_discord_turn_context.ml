@@ -35,17 +35,30 @@ let referenced_by ~author_id ~content =
     ]
 ;;
 
-let read ?referenced ?kind () =
-  Context.reply_of_message
+let recall (scope : Keeper_connector_names.scope) ~id =
+  match scope, id with
+  | Keeper_connector_names.Server, "100" -> Some "연구실"
+  | Keeper_connector_names.Channel, "200" -> Some "general"
+  | Keeper_connector_names.Role, "600" -> Some "ops"
+  | ( ( Keeper_connector_names.Server | Keeper_connector_names.Channel
+      | Keeper_connector_names.Role | Keeper_connector_names.Person )
+    , _ ) -> None
+;;
+
+let read_json json =
+  Context.message_of_json
+    ~recall
     ~channel_id
     ~message_id
     ~bot_user_id:(Some bot_user_id)
     ~keeper_name:"sangsu"
-    (message ?kind ?referenced ())
+    json
 ;;
 
+let read ?referenced ?kind () = read_json (message ?kind ?referenced ())
+
 let lines = function
-  | Ok reply -> Context.reply_lines ~message_id reply
+  | Ok read -> Context.message_lines ~message_id read
   | Error _ -> fail "expected a readable message"
 ;;
 
@@ -93,16 +106,12 @@ let test_every_line_break_keeps_the_quote_prefix () =
 
 let test_a_reply_without_a_target_or_a_type () =
   let read_fields fields =
-    Context.reply_of_message
-      ~channel_id
-      ~message_id
-      ~bot_user_id:(Some bot_user_id)
-      ~keeper_name:"sangsu"
+    read_json
       (`Assoc
           ([ "id", `String message_id; "channel_id", `String channel_id ] @ fields))
   in
   (match read_fields [ "type", `Int 19 ] with
-   | Ok Context.Reply_target_unnamed -> ()
+   | Ok { Context.reply = Context.Reply_target_unnamed; _ } -> ()
    | Ok _ | Error _ -> fail "a reply without a reference has an unnamed target");
   match read_fields [] with
   | Error Context.Original_untyped -> ()
@@ -111,23 +120,24 @@ let test_a_reply_without_a_target_or_a_type () =
 
 let test_deleted_and_missing_targets_differ () =
   (match read ~referenced:`Null () with
-   | Ok (Context.Reply_target_deleted _) -> ()
+   | Ok { Context.reply = Context.Reply_target_deleted _; _ } -> ()
    | Ok _ | Error _ -> fail "a null target was deleted");
   match read () with
-  | Ok (Context.Reply_target_not_returned _) -> ()
+  | Ok { Context.reply = Context.Reply_target_not_returned _; _ } -> ()
   | Ok _ | Error _ -> fail "an absent target is unknown, not deleted"
 ;;
 
 let test_only_reply_messages_answer_something () =
   (* Type 6 is a pin notice; it also carries [message_reference]. *)
   match read ~kind:6 () with
-  | Ok Context.Not_a_reply -> ()
+  | Ok { Context.reply = Context.Not_a_reply; _ } -> ()
   | Ok _ | Error _ -> fail "a pin notice replies to nothing"
 ;;
 
 let test_a_different_message_is_refused () =
   match
-    Context.reply_of_message
+    Context.message_of_json
+      ~recall
       ~channel_id
       ~message_id:"400000000000000002"
       ~bot_user_id:None
@@ -138,14 +148,32 @@ let test_a_different_message_is_refused () =
   | Ok _ | Error _ -> fail "another message must not be read as the original"
 ;;
 
-let test_location_names_thread_and_server () =
-  let recall (scope : Keeper_connector_names.scope) ~id =
-    match scope, id with
-    | Keeper_connector_names.Server, "100" -> Some "연구실"
-    | Keeper_connector_names.Channel, "200" -> Some "general"
-    | (Keeper_connector_names.Server | Keeper_connector_names.Channel | Keeper_connector_names.Person), _
-      -> None
+let test_mentions_carry_their_ids () =
+  let json =
+    `Assoc
+      [ "id", `String message_id
+      ; "channel_id", `String channel_id
+      ; "type", `Int 0
+      ; ( "content"
+        , `String
+            ("<@500000000000000005> <@" ^ bot_user_id
+             ^ "> <@&600> <#200> <#201> <@500000000000000005>") )
+      ; ( "mentions"
+        , `List
+            [ `Assoc
+                [ "id", `String "500000000000000005"; "global_name", `String "민수" ]
+            ; `Assoc [ "id", `String bot_user_id; "username", `String "bot" ]
+            ] )
+      ]
   in
+  check (list string) "mention line"
+    [ "[message_id 400000000000000001 mentions: 민수 (user_id 500000000000000005), role \
+       ops (role_id 600), #general (channel_id 200), channel_id 201]"
+    ]
+    (lines (read_json json))
+;;
+
+let test_location_names_thread_and_server () =
   check (list (pair string string)) "thread location"
     [ "server_name", "연구실"
     ; "channel_id", "300"
@@ -186,6 +214,7 @@ let () =
         ; test_case "only reply messages" `Quick test_only_reply_messages_answer_something
         ; test_case "different message refused" `Quick test_a_different_message_is_refused
         ] )
+    ; "mentions", [ test_case "ids kept" `Quick test_mentions_carry_their_ids ]
     ; ( "location"
       , [ test_case "thread and direct message" `Quick test_location_names_thread_and_server ] )
     ]

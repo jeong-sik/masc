@@ -211,6 +211,17 @@ let test_message_people_directory_prefers_global_names () =
       [ "20", "Alice"; "21", "bob_2" ] entries
   | Error detail -> fail detail
 
+let test_guild_roles_come_with_the_guild () =
+  match
+    G.For_testing.discord_guild_role_entries
+      (`Assoc
+        [ "id", `String "10"
+        ; "roles", `List [ `Assoc [ "id", `String "600"; "name", `String "ops" ] ]
+        ])
+  with
+  | Ok entries -> check (list (pair string string)) "roles" [ "600", "ops" ] entries
+  | Error detail -> fail detail
+
 let test_full_directory_pages_keep_channels_and_global_people () =
   let channels =
     G.For_testing.discord_channel_directory_entries
@@ -906,6 +917,7 @@ let () =
             test_channel_directory_reads_named_channel
         ; test_case "recent participant names" `Quick
             test_message_people_directory_prefers_global_names
+        ; test_case "guild roles" `Quick test_guild_roles_come_with_the_guild
         ; test_case "full channel and member pages" `Quick
             test_full_directory_pages_keep_channels_and_global_people
         ] )

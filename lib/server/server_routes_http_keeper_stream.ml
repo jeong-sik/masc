@@ -786,9 +786,9 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
              ( context.location
              , Option.fold
                  ~none:[]
-                 ~some:(fun (message_id, reply) ->
-                   Server_discord_turn_context.reply_lines ~message_id reply)
-                 context.reply ))
+                 ~some:(fun (message_id, message) ->
+                   Server_discord_turn_context.message_lines ~message_id message)
+                 context.message ))
       in
       Gate_keeper_backend.contextualize_message
         ~channel:source.channel

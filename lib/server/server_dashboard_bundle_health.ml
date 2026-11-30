@@ -28,9 +28,10 @@ let unreadable () =
 ;;
 
 (** The section for one bundle read. A bundle that cannot be read is an
-    operator action wherever the launch is: a release binary built without
-    its dashboard bundle is a broken install, while a source tree has the
-    bundle and reads ok. *)
+    operator action wherever the launch is: the read goes through the
+    launch assets root, so a launch whose provenance carries no dashboard
+    assets ([Asset_build_unavailable]) or with an unbuilt dashboard is a
+    broken install that cannot answer the console page. *)
 let to_yojson = function
   | Ok _ ->
     `Assoc

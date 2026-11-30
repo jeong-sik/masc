@@ -1840,6 +1840,287 @@ let test_a_keeper_cannot_cancel_another_keepers_schedule () =
           (`Assoc [ "schedule_id", `String schedule_id; "reason", `String "not needed" ])))
 ;;
 
+(* The tools that take a schedule_id on a row: Get, Cancel, Add_note, Update,
+   Update_lane_act and List_notes, each called with [id]. *)
+let each_schedule_id_tool config ?caller id =
+  let module T = Tool_schemas_schedule in
+  let dispatch action args = dispatch_exn ?caller config action args in
+  [ "get", dispatch T.Get_request (`Assoc [ "schedule_id", `String id ])
+  ; ( "cancel"
+    , dispatch T.Cancel_request
+        (`Assoc [ "schedule_id", `String id; "reason", `String "why" ]) )
+  ; ( "add_note"
+    , dispatch T.Add_note
+        (`Assoc [ "schedule_id", `String id; "body", `String "why" ]) )
+  ; ( "update"
+    , dispatch T.Update_request
+        (wake_args
+           ~extra:
+             [ "due_in_sec", `Int 120
+             ; "schedule_id", `String id
+             ; "recurrence_kind", `String "one_shot"
+             ]
+           ()) )
+  ; ( "lane_act_update"
+    , dispatch T.Update_lane_act_request
+        (`Assoc
+          [ "schedule_id", `String id
+          ; "installation_id", `String "operator-quiz"
+          ; "action", `Assoc [ "kind", `String "compose" ]
+          ]) )
+  ; "list_notes", dispatch T.List_notes (`Assoc [ "schedule_id", `String id ])
+  ]
+;;
+
+let check_row_untouched config schedule_id =
+  let stored = stored_schedule config schedule_id in
+  check bool (schedule_id ^ " is still scheduled") true
+    (stored.Schedule_domain.status = Schedule_domain.Scheduled);
+  let notes =
+    dispatch_exn config Tool_schemas_schedule.List_notes
+      (`Assoc [ "schedule_id", `String schedule_id ])
+  in
+  check int (schedule_id ^ " has no notes") 0
+    (Tool_result.data notes |> Yojson.Safe.Util.member "total_count"
+     |> Yojson.Safe.Util.to_int)
+;;
+
+(* No schedule has the given id and exactly one id in the ledger begins with
+   it. Every tool refuses and says which id that is; none acts on it. *)
+let test_an_id_that_begins_one_schedule_id_is_refused_with_that_id () =
+  with_config
+  @@ fun config ->
+  let whole = "sched-0f061d3a9c11aaaa" in
+  let given = "sched-0f061d3a" in
+  ignore
+    (create_service_exn config ~schedule_id:whole ~due_at:future_due_at
+       ~payload:(keeper_wake_payload "wake") ()
+     : Schedule_domain.schedule_request);
+  let open Yojson.Safe.Util in
+  List.iter
+    (fun (tool, result) ->
+       check_refusal tool Schedule_contract_values.Refusal_schedule_id_begins_another result;
+       let data = Tool_result.data result in
+       check string (tool ^ ": the id that begins with it") whole
+         (data |> member "schedule_id" |> to_string);
+       check string (tool ^ ": the id given") given (data |> member "given" |> to_string);
+       check string (tool ^ ": the listing row is that schedule") whole
+         (data |> member "schedule" |> member "schedule_id" |> to_string);
+       check bool (tool ^ ": the sentence carries that id") true
+         (String_util.contains_substring (Tool_result.message result) whole))
+    (each_schedule_id_tool config given);
+  check_row_untouched config whole;
+  let read =
+    dispatch_exn config Tool_schemas_schedule.Get_request
+      (`Assoc [ "schedule_id", `String whole ])
+  in
+  check bool "the whole id reads" true (Tool_result.is_success read);
+  check string "the whole id reads its own row" whole
+    (Tool_result.data read |> member "schedule_id" |> to_string)
+;;
+
+let test_the_beginning_of_several_schedule_ids_names_none_of_them () =
+  with_config
+  @@ fun config ->
+  let first = "sched-aaaa1111-x" in
+  let second = "sched-aaaa1111-y" in
+  List.iter
+    (fun schedule_id ->
+       ignore
+         (create_service_exn config ~schedule_id ~due_at:future_due_at
+            ~payload:(keeper_wake_payload "wake") ()
+          : Schedule_domain.schedule_request))
+    [ first; second ];
+  let open Yojson.Safe.Util in
+  List.iter
+    (fun (tool, result) ->
+       check bool (tool ^ ": refused") false (Tool_result.is_success result);
+       check bool (tool ^ ": no error_kind") true (refusal_kind result = None);
+       check bool (tool ^ ": names no candidate in the data") true
+         (Tool_result.data result |> member "schedule_id" = `Null);
+       List.iter
+         (fun whole ->
+            check bool (tool ^ ": the sentence does not name " ^ whole) false
+              (String_util.contains_substring (Tool_result.message result) whole))
+         [ first; second ])
+    (each_schedule_id_tool config "sched-aaaa1111");
+  check_row_untouched config first;
+  check_row_untouched config second
+;;
+
+let test_an_id_nothing_begins_with_is_refused_without_a_candidate () =
+  with_config
+  @@ fun config ->
+  List.iter
+    (fun schedule_id ->
+       ignore
+         (create_service_exn config ~schedule_id ~due_at:future_due_at
+            ~payload:(keeper_wake_payload "wake") ()
+          : Schedule_domain.schedule_request))
+    [ "sched-0f061d3a9c11aaaa"; "sched-qqqq" ];
+  (* Before the first id, between the two, and after both: each has an id at
+     or above it that does not begin with it, and none may name that id. *)
+  List.iter
+    (fun id ->
+       List.iter
+         (fun (tool, result) ->
+            if not (String.equal tool "list_notes")
+            then begin
+              check bool (id ^ " " ^ tool ^ ": refused") false (Tool_result.is_success result);
+              check bool (id ^ " " ^ tool ^ ": no error_kind") true (refusal_kind result = None);
+              check bool (id ^ " " ^ tool ^ ": a workflow rejection") true
+                (Tool_result.failure_class result = Some Tool_result.Workflow_rejection)
+            end)
+         (each_schedule_id_tool config id);
+       (* A schedule whose row is gone keeps its notes, so an id nothing
+          begins with lists as an empty page. *)
+       let notes =
+         dispatch_exn config Tool_schemas_schedule.List_notes
+           (`Assoc [ "schedule_id", `String id ])
+       in
+       check bool (id ^ ": notes_list succeeds") true (Tool_result.is_success notes);
+       check int (id ^ ": and has no notes") 0
+         (Tool_result.data notes |> Yojson.Safe.Util.member "total_count"
+          |> Yojson.Safe.Util.to_int))
+    [ "sched-00"; "sched-m"; "sched-zzzz" ];
+  check_row_untouched config "sched-0f061d3a9c11aaaa";
+  check_row_untouched config "sched-qqqq"
+;;
+
+let test_a_whole_id_that_begins_another_id_reads_its_own_row () =
+  with_config
+  @@ fun config ->
+  List.iter
+    (fun schedule_id ->
+       ignore
+         (create_service_exn config ~schedule_id ~due_at:future_due_at
+            ~payload:(keeper_wake_payload "wake") ()
+          : Schedule_domain.schedule_request))
+    [ "sched-a"; "sched-a-longer" ];
+  let read =
+    dispatch_exn config Tool_schemas_schedule.Get_request
+      (`Assoc [ "schedule_id", `String "sched-a" ])
+  in
+  check bool "the shorter whole id reads" true (Tool_result.is_success read);
+  check string "and reads its own row" "sched-a"
+    (Tool_result.data read |> Yojson.Safe.Util.member "schedule_id"
+     |> Yojson.Safe.Util.to_string);
+  let noted =
+    dispatch_exn config Tool_schemas_schedule.Add_note
+      (`Assoc [ "schedule_id", `String "sched-a"; "body", `String "for the short id" ])
+  in
+  check bool "a note to the shorter whole id is added" true (Tool_result.is_success noted);
+  let note_count id =
+    Tool_result.data
+      (dispatch_exn config Tool_schemas_schedule.List_notes
+         (`Assoc [ "schedule_id", `String id ]))
+    |> Yojson.Safe.Util.member "total_count" |> Yojson.Safe.Util.to_int
+  in
+  check int "the note is the shorter id's" 1 (note_count "sched-a");
+  check int "and not the longer id's" 0 (note_count "sched-a-longer")
+;;
+
+(* A caller-chosen id can begin another whole id. With only the longer one in
+   the ledger, the shorter id names no schedule: every tool says so, tells
+   which id begins with it, and leaves that schedule alone. *)
+let test_an_absent_id_that_begins_another_id_never_reaches_that_row () =
+  with_config
+  @@ fun config ->
+  ignore
+    (create_service_exn config ~schedule_id:"sched-a-longer" ~due_at:future_due_at
+       ~payload:(keeper_wake_payload "wake") ()
+     : Schedule_domain.schedule_request);
+  List.iter
+    (fun (tool, result) ->
+       check_refusal tool Schedule_contract_values.Refusal_schedule_id_begins_another result;
+       check string (tool ^ ": the id that begins with it") "sched-a-longer"
+         (Tool_result.data result |> Yojson.Safe.Util.member "schedule_id"
+          |> Yojson.Safe.Util.to_string))
+    (each_schedule_id_tool config "sched-a");
+  check_row_untouched config "sched-a-longer"
+;;
+
+(* A schedule's row leaves the ledger when it is finished and pruned; its notes
+   stay. Its id then names no row, and may begin the id of a row that is there.
+   The notes are still its notes. *)
+let test_an_id_with_notes_and_no_row_still_lists_its_notes () =
+  with_config
+  @@ fun config ->
+  List.iter
+    (fun schedule_id ->
+       ignore
+         (create_service_exn config ~schedule_id ~due_at:future_due_at
+            ~payload:(keeper_wake_payload "wake") ()
+          : Schedule_domain.schedule_request))
+    [ "sched-b"; "sched-b-longer" ];
+  let noted =
+    dispatch_exn config Tool_schemas_schedule.Add_note
+      (`Assoc [ "schedule_id", `String "sched-b"; "body", `String "kept" ])
+  in
+  check bool "the note is added while the row is there" true (Tool_result.is_success noted);
+  check bool "the schedule is cancelled" true
+    (Tool_result.is_success
+       (dispatch_exn config Tool_schemas_schedule.Cancel_request
+          (`Assoc [ "schedule_id", `String "sched-b"; "reason", `String "done" ])));
+  (match Schedule_store.prune_completed config with
+   | Ok (_, 1) -> ()
+   | Ok (_, pruned) -> failf "expected one pruned schedule, got %d" pruned
+   | Error err -> fail (Schedule_store.store_error_to_string err));
+  check bool "the row has left the ledger" true
+    (Option.is_none
+       (Schedule_store.find_schedule (Schedule_store.read_state config)
+          ~schedule_id:"sched-b"));
+  let listed =
+    dispatch_exn config Tool_schemas_schedule.List_notes
+      (`Assoc [ "schedule_id", `String "sched-b" ])
+  in
+  check bool "its notes still list" true (Tool_result.is_success listed);
+  check int "all of them" 1
+    (Tool_result.data listed |> Yojson.Safe.Util.member "total_count"
+     |> Yojson.Safe.Util.to_int);
+  check_refusal "get names the id that begins with it"
+    Schedule_contract_values.Refusal_schedule_id_begins_another
+    (dispatch_exn config Tool_schemas_schedule.Get_request
+       (`Assoc [ "schedule_id", `String "sched-b" ]))
+;;
+
+(* The refusal reaches any caller that can read the row, as a Get already
+   does. Changing the row is still the owner's: the id it names meets the
+   owner check as before. *)
+let test_the_whole_id_reaches_any_caller_that_can_read_the_row () =
+  with_config
+  @@ fun config ->
+  let whole = "sched-owned-by-a-0123456789" in
+  let created =
+    dispatch_exn ~caller:(Tool_schedule.Named_caller "keeper-a") config
+      Tool_schemas_schedule.Create_request
+      (wake_args
+         ~extra:[ "due_in_sec", `Int 60; "schedule_id", `String whole ]
+         ())
+  in
+  check bool "keeper-a creates" true (Tool_result.is_success created);
+  let other = Tool_schedule.Named_caller "keeper-b" in
+  let refused =
+    dispatch_exn ~caller:other config Tool_schemas_schedule.Cancel_request
+      (`Assoc [ "schedule_id", `String "sched-owned-by-a"; "reason", `String "mine now" ])
+  in
+  check_refusal "keeper-b cancels with the id that begins another"
+    Schedule_contract_values.Refusal_schedule_id_begins_another refused;
+  check string "the row says who scheduled it" "keeper-a"
+    (Tool_result.data refused |> Yojson.Safe.Util.member "schedule"
+     |> Yojson.Safe.Util.member "scheduled_by" |> Yojson.Safe.Util.to_string);
+  check bool "keeper-b reads the whole id" true
+    (Tool_result.is_success
+       (dispatch_exn ~caller:other config Tool_schemas_schedule.Get_request
+          (`Assoc [ "schedule_id", `String whole ])));
+  check_refusal "keeper-b cancels with the whole id"
+    Schedule_contract_values.Refusal_not_schedule_owner
+    (dispatch_exn ~caller:other config Tool_schemas_schedule.Cancel_request
+       (`Assoc [ "schedule_id", `String whole; "reason", `String "mine now" ]));
+  check bool "the row is still scheduled" true
+    ((stored_schedule config whole).Schedule_domain.status = Schedule_domain.Scheduled)
+;;
+
 (* An update replaces the whole definition, whom it wakes included. The Keeper
    a row wakes may update it, but not point it at another Keeper, and an
    update does not make the updater the row's requester or scheduler. *)
@@ -3332,6 +3613,20 @@ let () =
             test_the_recorded_actor_is_the_caller_not_an_argument
         ; test_case "a keeper cannot cancel another keeper's schedule" `Quick
             test_a_keeper_cannot_cancel_another_keepers_schedule
+        ; test_case "an id that begins one schedule id is refused with that id" `Quick
+            test_an_id_that_begins_one_schedule_id_is_refused_with_that_id
+        ; test_case "the beginning of several schedule ids names none of them" `Quick
+            test_the_beginning_of_several_schedule_ids_names_none_of_them
+        ; test_case "an id nothing begins with is refused without a candidate" `Quick
+            test_an_id_nothing_begins_with_is_refused_without_a_candidate
+        ; test_case "a whole id that begins another id reads its own row" `Quick
+            test_a_whole_id_that_begins_another_id_reads_its_own_row
+        ; test_case "an absent id that begins another id never reaches that row" `Quick
+            test_an_absent_id_that_begins_another_id_never_reaches_that_row
+        ; test_case "an id with notes and no row still lists its notes" `Quick
+            test_an_id_with_notes_and_no_row_still_lists_its_notes
+        ; test_case "the whole id reaches any caller that can read the row" `Quick
+            test_the_whole_id_reaches_any_caller_that_can_read_the_row
         ; test_case "an update keeps the row's actors and its target rule" `Quick
             test_an_update_keeps_the_rows_actors_and_its_target_rule
         ; test_case "recipient edit rechecks the current target" `Quick

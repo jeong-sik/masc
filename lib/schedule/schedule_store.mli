@@ -203,6 +203,19 @@ val state_of_yojson : Yojson.Safe.t -> (state, string) result
 val find_schedule :
   state -> schedule_id:string -> Schedule_domain.schedule_request option
 
+(** How many schedules of a state have an id that begins with a given string.
+    Only the one-schedule case carries the schedule. *)
+type id_prefix_match =
+  | Begins_no_schedule
+  | Begins_one_schedule of Schedule_domain.schedule_request
+  | Begins_several_schedules
+
+(** The schedules whose id begins with [prefix], an id equal to [prefix]
+    included. It is a lookup of the state's id index, not a way to name a
+    schedule: callers that change or read one schedule still pass its whole
+    id to {!find_schedule}. *)
+val schedules_beginning_with : state -> prefix:string -> id_prefix_match
+
 val get_schedule :
   Workspace_utils.config -> schedule_id:string -> Schedule_domain.schedule_request option
 val last_wake_for_schedule_instance :

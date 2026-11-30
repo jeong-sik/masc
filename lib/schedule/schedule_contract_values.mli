@@ -176,6 +176,9 @@ type refusal_kind =
   | Refusal_not_schedule_owner
       (** A named caller asked to update or cancel a schedule it did not
           make and that does not wake it. *)
+  | Refusal_schedule_id_begins_another
+      (** No schedule has the given schedule_id; exactly one schedule's id
+          begins with it, and the result carries that id. *)
 
 val refusal_kind_to_string : refusal_kind -> string
 val refusal_kind_of_string : string -> (refusal_kind, decode_error) result

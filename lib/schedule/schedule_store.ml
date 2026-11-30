@@ -1371,6 +1371,29 @@ let find_schedule state ~schedule_id =
   Schedule_id_map.find_opt schedule_id prepared.schedules_by_id
 ;;
 
+type id_prefix_match =
+  | Begins_no_schedule
+  | Begins_one_schedule of Schedule_domain.schedule_request
+  | Begins_several_schedules
+
+(* Ids that begin with [prefix] sit next to each other in key order, starting
+   at the first key not below [prefix], so two steps tell none, one and more
+   than one apart. An id equal to [prefix] begins with it. *)
+let schedules_beginning_with state ~prefix =
+  let prepared = prepared_of_state state in
+  let begins (id, _) = String.starts_with ~prefix id in
+  let matching =
+    Schedule_id_map.to_seq_from prefix prepared.schedules_by_id
+    |> Seq.take_while begins
+  in
+  match matching () with
+  | Seq.Nil -> Begins_no_schedule
+  | Seq.Cons ((_, request), rest) ->
+    (match rest () with
+     | Seq.Nil -> Begins_one_schedule request
+     | Seq.Cons _ -> Begins_several_schedules)
+;;
+
 let replace_schedule schedules (updated : schedule_request) =
   List.map
     (fun (request : schedule_request) ->

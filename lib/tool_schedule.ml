@@ -766,6 +766,97 @@ let schedule_read_runtime_error ~tool_name ~start_time err =
 
 let iso_json timestamp = `String (Masc_domain.iso8601_of_unix_seconds timestamp)
 
+let optional_string_json = function
+  | None -> `Null
+  | Some value -> `String value
+;;
+
+(* A listing row answers "which schedule is this and where does it stand".
+   The request itself -- payload, delivery route, actors, structured
+   recurrence -- is masc_schedule_get's; a row that carried it made one
+   fleet listing 140 KB. *)
+let schedule_summary_json state (request : Schedule_domain.schedule_request) =
+  let last_wake =
+    Schedule_store.last_wake_for_schedule_instance
+      state
+      ~schedule_instance_id:request.schedule_instance_id
+      ~schedule_id:request.schedule_id
+  in
+  let _, summary = Schedule_payload_projection.target_summary request in
+  `Assoc
+    [ "schedule_id", `String request.schedule_id
+    ; "status", `String (Schedule_domain.schedule_status_to_string request.status)
+    ; "due_at_iso", iso_json request.due_at
+    ; ( "recurrence_summary"
+      , `String (Schedule_domain.recurrence_summary request.recurrence) )
+    ; ( "wake_target"
+      , optional_string_json (Schedule_payload_projection.wake_keeper_name request) )
+    ; "scheduled_by", `String request.scheduled_by.id
+    ; "summary", optional_string_json summary
+    ; ( "last_wake_status"
+      , match last_wake with
+        | None -> `Null
+        | Some wake ->
+          `String (Schedule_domain.wake_status_to_string wake.Schedule_domain.status) )
+    ]
+;;
+
+(* A schedule tool reads schedule_id whole: a row is found by exactly the id
+   given and never by the beginning of one. When the caller has found no row
+   under the id it gave, the ledger still knows which ids begin with it. Those
+   are said, not chosen: a caller-chosen id can be the beginning of another
+   whole id, so the sentence leaves it to the caller whether the one id that
+   begins with the given id is the schedule it meant. Call this only after the
+   exact lookup found nothing. *)
+let id_begins_others_refusal state ~schedule_id =
+  match Schedule_store.schedules_beginning_with state ~prefix:schedule_id with
+  | Schedule_store.Begins_no_schedule -> None
+  | Schedule_store.Begins_one_schedule request ->
+    Some
+      (Typed_refusal
+         { kind = Schedule_contract_values.Refusal_schedule_id_begins_another
+         ; message =
+             Printf.sprintf
+               "no schedule in the ledger has the id %s. The ledger drops the \
+                row of a finished schedule and keeps its notes. One \
+                schedule's id begins with %s: %s. If %s is the schedule you \
+                meant, send %s as schedule_id."
+               schedule_id
+               schedule_id
+               request.Schedule_domain.schedule_id
+               request.Schedule_domain.schedule_id
+               request.Schedule_domain.schedule_id
+         ; facts =
+             [ "given", `String schedule_id
+             ; "schedule_id", `String request.Schedule_domain.schedule_id
+             ; "schedule", schedule_summary_json state request
+             ]
+         })
+  | Schedule_store.Begins_several_schedules ->
+    Some
+      (Refusal
+         (Printf.sprintf
+            "no schedule in the ledger has the id %s. The ledger drops the row \
+             of a finished schedule and keeps its notes. More than one \
+             schedule's id begins with %s, so it names no single schedule. \
+             masc_schedule_list returns whole ids."
+            schedule_id
+            schedule_id))
+;;
+
+let absent_schedule_refusal state ~schedule_id =
+  match id_begins_others_refusal state ~schedule_id with
+  | Some refusal -> refusal
+  | None ->
+    Refusal
+      (Printf.sprintf
+         "no schedule in the ledger has the id %s, and no id there begins with \
+          it. The ledger drops the row of a finished schedule and keeps its \
+          notes, which masc_schedule_notes_list still reads. \
+          masc_schedule_list returns the ids the ledger holds now."
+         schedule_id)
+;;
+
 (* A refusal the caller can act on carries its facts as fields, not only in
    the sentence: which status the schedule was already in and what its last
    wake did, or which due time was already behind the clock. The match names
@@ -887,8 +978,9 @@ let not_schedule_owner ~schedule_id ~name ~scheduled_by_id ~wake_target =
 ;;
 
 (* Asked before update and cancel. It answers the stored row, so update can
-   keep the row's actors. A row this read does not find is [None] and is left
-   to the store, which answers "not found" under its own lock. *)
+   keep the row's actors. A row this read does not find is refused here with
+   the id it was probably meant to be; the store still answers "not found"
+   under its own lock when the row is deleted between this read and its write. *)
 let authorize_row_change ctx ~schedule_id =
   let* _name =
     caller_name ctx ~instead:"only a named caller may change a schedule"
@@ -899,17 +991,19 @@ let authorize_row_change ctx ~schedule_id =
       (Refusal
          ("schedule store read failed: " ^ Schedule_store.read_error_to_string err))
   | Ok state ->
-    let row = Schedule_store.find_schedule state ~schedule_id in
-    (match ctx.caller, row with
-     | (Operator_caller _ | Unnamed_caller), _ | Named_caller _, None -> Ok row
-     | Named_caller name, Some request when caller_holds_row ~name request -> Ok row
-     | Named_caller name, Some request ->
-       Error
-         (not_schedule_owner
-            ~schedule_id
-            ~name
-            ~scheduled_by_id:request.scheduled_by.id
-            ~wake_target:(Schedule_payload_projection.wake_keeper_name request)))
+    (match Schedule_store.find_schedule state ~schedule_id with
+     | None -> Error (absent_schedule_refusal state ~schedule_id)
+     | Some request ->
+       (match ctx.caller with
+        | Operator_caller _ | Unnamed_caller -> Ok request
+        | Named_caller name when caller_holds_row ~name request -> Ok request
+        | Named_caller name ->
+          Error
+            (not_schedule_owner
+               ~schedule_id
+               ~name
+               ~scheduled_by_id:request.scheduled_by.id
+               ~wake_target:(Schedule_payload_projection.wake_keeper_name request))))
 ;;
 
 (* An update replaces the whole definition, including whom it wakes, so the
@@ -969,9 +1063,7 @@ let handle_write ~action ~kind ~tool_name ~start_time ctx args =
       | Update_schedule ->
         let* schedule_id = plain (required_string args "schedule_id") in
         let* stored = authorize_row_change ctx ~schedule_id in
-        (match stored with
-         | Some _ -> Ok stored
-         | None -> Error (Refusal "schedule not found"))
+        Ok (Some stored)
     in
     (* The validation above ran before the stored row was read, so it could not
        ask for the key. The key is stamped here and the projection insists on
@@ -1232,11 +1324,6 @@ let owner_filter_parts filter =
   | All_rows -> Schedule_contract_values.Owner_all, None
 ;;
 
-let optional_string_json = function
-  | None -> `Null
-  | Some value -> `String value
-;;
-
 let owner_filter_fields filter =
   let kind, name = owner_filter_parts filter in
   [ "owner", `String (Schedule_contract_values.owner_kind_to_string kind)
@@ -1275,36 +1362,6 @@ let owner_filter_matches filter (request : Schedule_domain.schedule_request) =
   | Wake_target name -> wakes name
   | Scheduled_by name -> scheduled name
   | All_rows -> true
-;;
-
-(* A listing row answers "which schedule is this and where does it stand".
-   The request itself -- payload, delivery route, actors, structured
-   recurrence -- is masc_schedule_get's; a row that carried it made one
-   fleet listing 140 KB. *)
-let schedule_summary_json state (request : Schedule_domain.schedule_request) =
-  let last_wake =
-    Schedule_store.last_wake_for_schedule_instance
-      state
-      ~schedule_instance_id:request.schedule_instance_id
-      ~schedule_id:request.schedule_id
-  in
-  let _, summary = Schedule_payload_projection.target_summary request in
-  `Assoc
-    [ "schedule_id", `String request.schedule_id
-    ; "status", `String (Schedule_domain.schedule_status_to_string request.status)
-    ; "due_at_iso", iso_json request.due_at
-    ; ( "recurrence_summary"
-      , `String (Schedule_domain.recurrence_summary request.recurrence) )
-    ; ( "wake_target"
-      , optional_string_json (Schedule_payload_projection.wake_keeper_name request) )
-    ; "scheduled_by", `String request.scheduled_by.id
-    ; "summary", optional_string_json summary
-    ; ( "last_wake_status"
-      , match last_wake with
-        | None -> `Null
-        | Some wake ->
-          `String (Schedule_domain.wake_status_to_string wake.Schedule_domain.status) )
-    ]
 ;;
 
 (* What a cursor carries: the filters of the listing that issued it and the
@@ -1518,7 +1575,11 @@ let handle_get ~tool_name ~start_time ctx args =
      | Error err -> schedule_read_runtime_error ~tool_name ~start_time err
      | Ok state ->
        match Schedule_store.find_schedule state ~schedule_id with
-     | None -> workflow_error ~tool_name ~start_time "schedule not found"
+     | None ->
+       refusal_result
+         ~tool_name
+         ~start_time
+         (absent_schedule_refusal state ~schedule_id)
      | Some request ->
        let last_wake =
          Schedule_store.last_wake_for_schedule_instance state
@@ -1609,9 +1670,31 @@ let handle_note_add ~tool_name ~start_time ctx args =
           | Schedule_store.Persistence_failed _
           | Schedule_store.Running_attempt_unavailable _) as err) ->
        runtime_error ~tool_name ~start_time (Schedule_store.store_error_to_string err)
+     | Error Schedule_store.Schedule_not_found ->
+       (* The store found no row under its lock. The state read here only
+          says what the ledger holds around the id; a row created in between
+          is there now, and the note was not written. *)
+       (match Schedule_store.read_state_result ctx.config with
+        | Error err -> schedule_read_runtime_error ~tool_name ~start_time err
+        | Ok state ->
+          (match Schedule_store.find_schedule state ~schedule_id with
+           | Some _ ->
+             refusal_result
+               ~tool_name
+               ~start_time
+               (Refusal
+                  (Printf.sprintf
+                     "schedule %s was not in the ledger when this call looked \
+                      for it and is there now. The note was not added; send \
+                      the call again."
+                     schedule_id))
+           | None ->
+             refusal_result
+               ~tool_name
+               ~start_time
+               (absent_schedule_refusal state ~schedule_id)))
      | Error
          ((Schedule_store.Schedule_already_exists
-          | Schedule_store.Schedule_not_found
           | Schedule_store.Not_schedule_owner _
           | Schedule_store.Invalid_initial_status _
           | Schedule_store.Transition_refused _
@@ -1776,18 +1859,39 @@ let handle_notes_list ~tool_name ~start_time ctx args =
      | Error (Schedule_store.Corrupt_notes_log detail) ->
        runtime_error ~tool_name ~start_time ("schedule notes read failed: " ^ detail)
      | Ok all_notes ->
-       (match make_notes_page ~limit ~before_note_id ~contains all_notes with
-        | Error refusal -> refusal_result ~tool_name ~start_time refusal
-        | Ok page ->
-          ok ~tool_name ~start_time
-            (notes_page_json
-               ~schedule_id
-               ~limit
-               (fit_notes_page
-                  ~ceiling:(Tool_output.result_ceiling_bytes ctx.result_boundary)
+       (* An id with notes always reads its page, whether or not the ledger
+          still holds its row: the ledger drops a finished row and keeps its
+          notes. An id with no notes and no row reads an empty page, unless
+          ids in the ledger begin with it. Then the answer says what the
+          ledger holds. Nothing is withheld for lack of notes under the given
+          id: there are none to withhold. *)
+       let ids_begin_with_the_given =
+         match all_notes with
+         | _ :: _ -> Ok None
+         | [] ->
+           (match Schedule_store.read_state_result ctx.config with
+            | Error err -> Error err
+            | Ok state ->
+              (match Schedule_store.find_schedule state ~schedule_id with
+               | Some _ -> Ok None
+               | None -> Ok (id_begins_others_refusal state ~schedule_id)))
+       in
+       (match ids_begin_with_the_given with
+        | Error err -> schedule_read_runtime_error ~tool_name ~start_time err
+        | Ok (Some refusal) -> refusal_result ~tool_name ~start_time refusal
+        | Ok None ->
+          (match make_notes_page ~limit ~before_note_id ~contains all_notes with
+           | Error refusal -> refusal_result ~tool_name ~start_time refusal
+           | Ok page ->
+             ok ~tool_name ~start_time
+               (notes_page_json
                   ~schedule_id
                   ~limit
-                  page))))
+                  (fit_notes_page
+                     ~ceiling:(Tool_output.result_ceiling_bytes ctx.result_boundary)
+                     ~schedule_id
+                     ~limit
+                     page)))))
 ;;
 
 let dispatch ctx ~name ~args : Tool_result.result option =

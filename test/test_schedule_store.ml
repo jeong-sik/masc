@@ -1922,6 +1922,55 @@ let test_prune_deletes_terminal_request_and_wake_receipt () =
   check int "wake receipt removed with it" 0 (List.length state.wakes)
 ;;
 
+(* Which ids of a ledger begin with a given string. Ids that begin with it sit
+   in one run of the key order, so the probes below stand before, between and
+   after the keys: each of them has a key at or above it that does not begin
+   with it, and must still count nothing. *)
+let test_schedule_ids_beginning_with_a_string_are_counted_exactly () =
+  with_workspace
+  @@ fun config ->
+  let show = function
+    | Schedule_store.Begins_no_schedule -> "none"
+    | Schedule_store.Begins_one_schedule (request : Schedule_domain.schedule_request) ->
+      "one " ^ request.schedule_id
+    | Schedule_store.Begins_several_schedules -> "several"
+  in
+  let probe label state prefix expected =
+    check string
+      (Printf.sprintf "%s: %S" label prefix)
+      expected
+      (show (Schedule_store.schedules_beginning_with state ~prefix))
+  in
+  let empty = read_state config in
+  probe "an empty ledger" empty "sched-" "none";
+  let first = "sched-0f061d3a9c11aaaa" in
+  let second = "sched-qq" in
+  let second_longer = "sched-qq-longer" in
+  let high = "sched-\xc3\xa9" in
+  List.iter
+    (fun schedule_id -> ignore (insert_ok config (make_request ~schedule_id ())))
+    [ first; second; second_longer; high ];
+  let state = read_state config in
+  List.iter
+    (fun (label, prefix, expected) -> probe label state prefix expected)
+    [ "sorts before every key", "a", "none"
+    ; "sorts before the first key", "sched-00", "none"
+    ; "between the first and the second key", "sched-m", "none"
+    ; "between the longer second key and the high key", "sched-qr", "none"
+    ; "sorts after every key", "sched-\xff", "none"
+    ; "sorts after every key by its first byte", "zzz", "none"
+    ; "extends the longest key", first ^ "b", "none"
+    ; "matches one id", "sched-0f", "one " ^ first
+    ; "equals an id that begins no other", first, "one " ^ first
+    ; "equals the longer of two ids", second_longer, "one " ^ second_longer
+    ; "equals an id that begins another", second, "several"
+    ; "begins two ids", "sched-q", "several"
+    ; "begins every id", "sched-", "several"
+    ; "a byte above 0x7f that begins one id", "sched-\xc3", "one " ^ high
+    ; "an id with a byte above 0x7f, whole", high, "one " ^ high
+    ]
+;;
+
 let test_find_schedule_and_notes_for_schedule_use_prepared_indexes () =
   with_workspace
   @@ fun config ->
@@ -2093,6 +2142,7 @@ let test_contract_vocabularies_own_strings_and_errors () =
        ; "argument_out_of_range"
        ; "cursor_mismatch"
        ; "not_schedule_owner"
+       ; "schedule_id_begins_another"
        ],
        Schedule_contract_values.refusal_kind_strings,
        (fun v -> Result.is_ok (Schedule_contract_values.refusal_kind_of_string v)),
@@ -3093,6 +3143,8 @@ let () =
             `Quick test_prune_deletes_terminal_request_and_wake_receipt;
           test_case "find_schedule and notes_for_schedule use prepared indexes"
             `Quick test_find_schedule_and_notes_for_schedule_use_prepared_indexes;
+          test_case "ids beginning with a string are counted exactly" `Quick
+            test_schedule_ids_beginning_with_a_string_are_counted_exactly;
           test_case "prune removes orphan wakes without terminal requests"
             `Quick test_prune_removes_orphan_wakes_without_terminal_requests;
           test_case

@@ -2215,6 +2215,13 @@ export async function saveRuntimeSetupCredential(
     provider_id: providerId,
     secret,
     source_revision: sourceRevision,
+  }, {
+    decode: (raw) => {
+      if (!isRecord(raw) || raw.ok !== true) {
+        throw new Error('Expected a credential save receipt')
+      }
+      return raw
+    },
   })
   if (result.ok) {
     if (isEpochCurrent(epoch)) announceRuntimeTomlCommit(result.value)

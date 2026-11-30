@@ -25,7 +25,7 @@ import {
   upsertLaneInToml,
 } from './runtime/lane-toml-editor'
 import { RuntimeWorkspace } from './runtime/index'
-import { patchRuntimeRouting } from '../api/dashboard-runtime'
+import { patchRuntimeRouting, saveRuntimeSetupCredential } from '../api/dashboard-runtime'
 import * as devToken from '../api/dev-token'
 import { shellToasts } from '../shell/shell-state'
 import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
@@ -734,6 +734,21 @@ candidates = ["safe.model"]
       render(null, quota)
       quota.remove()
     }
+  })
+
+  it('distinguishes an unreadable credential receipt from a server refusal', async () => {
+    const generation = runtimeTomlSourceGeneration.peek()
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: 'stale revision' }, 400))
+      .mockResolvedValueOnce(jsonResponse({}))
+
+    const refusal = await saveRuntimeSetupCredential('openai', 'fixture-secret', 'a'.repeat(64))
+    expect(refusal).toMatchObject({ ok: false, outcomeUncertain: false })
+    expect(runtimeTomlSourceGeneration.peek()).toBe(generation)
+
+    const unknown = await saveRuntimeSetupCredential('openai', 'fixture-secret', 'a'.repeat(64))
+    expect(unknown).toMatchObject({ ok: false, outcomeUncertain: true })
+    expect(runtimeTomlSourceGeneration.peek()).toBe(generation + 1)
   })
 
   it('reports a Keeper assignment no-op without publishing a file change', async () => {

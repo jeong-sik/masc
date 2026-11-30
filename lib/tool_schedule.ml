@@ -544,31 +544,28 @@ let validate_receipt_recurrence ~payload ~recurrence =
        schedule"
 ;;
 
-(* The key a write gives a receipt delivery. A new schedule gets a fresh one.
-   An edit keeps the stored row's key, so a wait recorded under it goes on. The
-   store edits only a row that is [Scheduled] or [Due]
-   ([Schedule_domain.modify_allowed]) and refuses one that has started or
-   ended, so an edit is always of the occurrence the key names. A stored queue
-   delivery holds no key, and an edit that makes it a receipt gets a fresh one.
-   The projection leaves the key out of a queue delivery. *)
-let receipt_key_for_write ~(stored : Schedule_domain.schedule_request option) =
-  match stored with
-  | None -> Ok (Schedule_supported_kinds.fresh_receipt_key ())
-  | Some request ->
-    (match
-       Schedule_payload_projection.route_of_payload
-         (Schedule_domain.payload_to_yojson request.payload)
-     with
-     | Ok (Schedule_payload_projection.Receipt_route key) -> Ok key
-     | Ok Schedule_payload_projection.Queue_route ->
-       Ok (Schedule_supported_kinds.fresh_receipt_key ())
-     | Error detail ->
-       Error
-         (Printf.sprintf
-            "stored schedule %s has a delivery this server cannot read (%s); cancel it \
-             and create it again"
-            request.schedule_id
-            detail))
+(* The key an edit gives a receipt delivery; [handle_write] gives a new
+   schedule a fresh one itself. An edit keeps the stored row's key, so a wait
+   recorded under it goes on. The store edits only a row that is [Scheduled]
+   or [Due] ([Schedule_domain.modify_allowed]) and refuses one that has
+   started or ended, so an edit is always of the occurrence the key names. A
+   stored queue delivery holds no key, and an edit that makes it a receipt
+   gets a fresh one. The projection leaves the key out of a queue delivery. *)
+let receipt_key_for_stored_row (request : Schedule_domain.schedule_request) =
+  match
+    Schedule_payload_projection.route_of_payload
+      (Schedule_domain.payload_to_yojson request.payload)
+  with
+  | Ok (Schedule_payload_projection.Receipt_route key) -> Ok key
+  | Ok Schedule_payload_projection.Queue_route ->
+    Ok (Schedule_supported_kinds.fresh_receipt_key ())
+  | Error detail ->
+    Error
+      (Printf.sprintf
+         "stored schedule %s has a delivery this server cannot read (%s); cancel it \
+          and create it again"
+         request.schedule_id
+         detail)
 ;;
 
 (* A keeper_wake schedule whose target has no durable metadata can never be
@@ -1049,6 +1046,15 @@ type write_action =
   | Create_schedule
   | Update_schedule
 
+(* What a write works on. A create names at most the id of the row it makes. An
+   update names the id and holds the row it read under it. *)
+type write_target =
+  | New_row of { schedule_id : string option }
+  | Stored_row of
+      { schedule_id : string
+      ; stored : Schedule_domain.schedule_request
+      }
+
 let handle_write ~action ~kind ~tool_name ~start_time ctx args =
   let dispatched_at = Tool_timing.started_at start_time in
   let result =
@@ -1058,35 +1064,38 @@ let handle_write ~action ~kind ~tool_name ~start_time ctx args =
     let* keeper_wake_target =
       plain (Schedule_payload_projection.creation_keeper_wake_target ~payload)
     in
-    let* stored = match action with
-      | Create_schedule -> Ok None
+    let* target =
+      match action with
+      | Create_schedule -> Ok (New_row { schedule_id = string_opt args "schedule_id" })
       | Update_schedule ->
         let* schedule_id = plain (required_string args "schedule_id") in
         let* stored = authorize_row_change ctx ~schedule_id in
-        Ok (Some stored)
+        Ok (Stored_row { schedule_id; stored })
     in
     (* The validation above ran before the stored row was read, so it could not
        ask for the key. The key is stamped here and the projection insists on
        it when the wake is dispatched. *)
     let* payload =
-      let* key = plain (receipt_key_for_write ~stored) in
+      let* key =
+        plain
+          (match target with
+           | New_row _ -> Ok (Schedule_supported_kinds.fresh_receipt_key ())
+           | Stored_row { stored; _ } -> receipt_key_for_stored_row stored)
+      in
       plain (Schedule_payload_projection.set_keeper_wake_receipt_key ~payload ~key)
     in
     let* supplied_kind = strict_string args "recurrence_kind" in
     let* recurrence =
-      match action with
-      | Create_schedule -> plain (recurrence_of_arg args)
-      | Update_schedule ->
+      match target with
+      | New_row _ -> plain (recurrence_of_arg args)
+      | Stored_row { stored; _ } ->
         (match supplied_kind with
          | Some _ -> plain (recurrence_of_arg args)
          | None ->
-           (match stored with
-            | Some request ->
-              Ok request.recurrence
-            | None ->
-              (* An absent row has no recurrence to preserve. Never let the
-                 create parser's one_shot default decide an update. *)
-              Error (Refusal "schedule not found")))
+           (* Without a kind the create parser answers one_shot, which would
+              let a watch or a receipt through validation on a recurring row.
+              The store keeps the stored recurrence either way. *)
+           Ok stored.recurrence)
     in
     let* () = plain (validate_receipt_recurrence ~payload ~recurrence) in
     let* watch = plain (validate_watch_recurrence ~payload ~recurrence) in
@@ -1097,16 +1106,15 @@ let handle_write ~action ~kind ~tool_name ~start_time ctx args =
        that switched the row to another delivery in between would otherwise
        have its key overwritten under a wait that already names it. *)
     let* delivery = plain (Schedule_payload_projection.delivery_of_payload payload) in
-    let expected_instance_id = match watch, delivery, stored with
-      | Some _, Schedule_supported_kinds.Keeper_wake_to_queue, Some request
-      | Some _, Schedule_supported_kinds.Keeper_wake_to_receipt, Some request
-      | None, Schedule_supported_kinds.Keeper_wake_to_receipt, Some request ->
-        Some request.schedule_instance_id
-      | None, Schedule_supported_kinds.Keeper_wake_to_queue, Some _
-      | Some _, Schedule_supported_kinds.Keeper_wake_to_queue, None
-      | Some _, Schedule_supported_kinds.Keeper_wake_to_receipt, None
-      | None, Schedule_supported_kinds.Keeper_wake_to_queue, None
-      | None, Schedule_supported_kinds.Keeper_wake_to_receipt, None -> None
+    let expected_instance_id = match target with
+      | New_row _ -> None
+      | Stored_row { stored; _ } ->
+        (match watch, delivery with
+         | Some _, Schedule_supported_kinds.Keeper_wake_to_queue
+         | Some _, Schedule_supported_kinds.Keeper_wake_to_receipt
+         | None, Schedule_supported_kinds.Keeper_wake_to_receipt ->
+           Some stored.schedule_instance_id
+         | None, Schedule_supported_kinds.Keeper_wake_to_queue -> None)
     in
     let* requested_at =
       let* given = strict_number args "requested_at_unix" in
@@ -1118,26 +1126,20 @@ let handle_write ~action ~kind ~tool_name ~start_time ctx args =
     in
     let* due_inputs = due_inputs_of_args args in
     let* due_at, timing_update =
-      match action, stored, supplied_kind, due_inputs with
-      | Update_schedule, Some request, None, [] ->
+      match target, supplied_kind, due_inputs with
+      | Stored_row { stored; _ }, None, [] ->
         (* The observed time validates the replacement definition; the
            mutation re-reads its current value under the ledger lock. *)
-        Ok (request.due_at, Schedule_store.Keep_timing)
-      | Update_schedule, Some _, None, _ :: _ ->
+        Ok (stored.due_at, Schedule_store.Keep_timing)
+      | Stored_row _, None, _ :: _ ->
         (* An explicit instant/delay does not use the observed recurrence or
            its timezone to compute due_at. Multiple inputs are refused by
            the resolver; only the recurrence is re-read at commit. *)
         let* due_at = resolve_due_at ~dispatched_at recurrence args in
         Ok (due_at, Schedule_store.Keep_recurrence)
-      | (Create_schedule | Update_schedule), _, _, _ ->
+      | New_row _, _, _ | Stored_row _, Some _, _ ->
         let* due_at = resolve_due_at ~dispatched_at recurrence args in
         Ok (due_at, Schedule_store.Replace_timing)
-    in
-    let* schedule_id =
-      match action, string_opt args "schedule_id" with
-      | Create_schedule, schedule_id -> Ok schedule_id
-      | Update_schedule, Some schedule_id -> Ok (Some schedule_id)
-      | Update_schedule, None -> Error (Refusal "schedule_id is required")
     in
     let* caller =
       caller_actor ctx
@@ -1148,34 +1150,31 @@ let handle_write ~action ~kind ~tool_name ~start_time ctx args =
     let* authority = mutation_authority ctx in
     let caller_as_creator () = Ok (caller, caller, payload) in
     let* requested_by, scheduled_by, payload =
-      match action, schedule_id with
-      | Update_schedule, Some schedule_id ->
-        (match stored with
-         | Some stored ->
-           let* () =
-             authorize_replacement ctx ~schedule_id ~stored ~keeper_wake_target
-           in
-           (* The result of a wake goes back to the conversation that created
-              it, the same way requested_by and scheduled_by stay the
-              creator's. An edit from another surface (the TUI and dashboard
-              stamp no channel) must not drop or reroute it. *)
-           let* origin =
-             Schedule_payload_projection.result_delivery stored
-             |> Result.map_error (fun detail ->
-               Refusal
-                 (Printf.sprintf
-                    "stored schedule %s has a result_delivery this server cannot \
-                     read (%s); cancel it and create it again"
-                    schedule_id detail))
-           in
-           let* payload =
-             plain
-               (Schedule_payload_projection.set_keeper_wake_result_delivery
-                  ~payload ~channel:origin)
-           in
-           Ok (stored.requested_by, stored.scheduled_by, payload)
-         | None -> caller_as_creator ())
-      | Update_schedule, None | Create_schedule, _ -> caller_as_creator ()
+      match target with
+      | Stored_row { schedule_id; stored } ->
+        let* () =
+          authorize_replacement ctx ~schedule_id ~stored ~keeper_wake_target
+        in
+        (* The result of a wake goes back to the conversation that created
+           it, the same way requested_by and scheduled_by stay the
+           creator's. An edit from another surface (the TUI and dashboard
+           stamp no channel) must not drop or reroute it. *)
+        let* origin =
+          Schedule_payload_projection.result_delivery stored
+          |> Result.map_error (fun detail ->
+            Refusal
+              (Printf.sprintf
+                 "stored schedule %s has a result_delivery this server cannot \
+                  read (%s); cancel it and create it again"
+                 schedule_id detail))
+        in
+        let* payload =
+          plain
+            (Schedule_payload_projection.set_keeper_wake_result_delivery
+               ~payload ~channel:origin)
+        in
+        Ok (stored.requested_by, stored.scheduled_by, payload)
+      | New_row _ -> caller_as_creator ()
     in
     let source = source_of_requester requested_by in
     let* () = refuse_other_source ~requested_by ~source args in
@@ -1193,18 +1192,16 @@ let handle_write ~action ~kind ~tool_name ~start_time ctx args =
          [MASC_SCHEDULE_RUNNER_INTERVAL_SEC], which
          [Server_schedule_runner_policy.interval_sec] also reads. *)
       let runner_tick_sec = Env_config_runtime_services.ScheduleRunner.interval_sec in
-      match action, schedule_id with
-      | Create_schedule, schedule_id ->
+      match target with
+      | New_row { schedule_id } ->
         Schedule_service.create
           ctx.config ~now:dispatched_at ~runner_tick_sec ?schedule_id ~requested_at ?expires_at
           ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
-      | Update_schedule, Some schedule_id ->
+      | Stored_row { schedule_id; _ } ->
         Schedule_service.update
           ctx.config ~authority ~now:dispatched_at ~runner_tick_sec ~timing_update
           ?expected_instance_id ~schedule_id ~requested_at ?expires_at
           ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
-      | Update_schedule, None ->
-        Error (Schedule_service.Invalid_request "schedule_id is required")
     in
     Ok
       (match keeper_wake_target with

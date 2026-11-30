@@ -1039,6 +1039,33 @@ export function applyKeeperStreamEvent(
       markFinalizingIfLive('TEXT_MESSAGE_END')
       return null
     }
+    case 'REASONING_START':
+    case 'REASONING_MESSAGE_START':
+    case 'REASONING_MESSAGE_END':
+    case 'REASONING_END':
+      // They open and close one thinking block's reasoning message; its text
+      // arrives in REASONING_MESSAGE_CONTENT.
+      return null
+    case 'REASONING_MESSAGE_CONTENT': {
+      const response = admitStreamEvent(keeperName, assistantEntryId, event)
+      if (!response.accepted) return null
+      if (event.delta) {
+        enqueueThinkingDelta(keeperName, assistantEntryId, event.delta, {
+          agentCoreBlockIndex: event.thinkingBlockIndex,
+          responseOwner: response.state.kind === 'known' ? response.state.current ?? undefined : undefined,
+          authoritative: response.authoritative,
+        })
+      } else {
+        setAssistantStreamState(
+          keeperName,
+          assistantEntryId,
+          'thinking',
+          'streaming',
+          keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'REASONING_MESSAGE_CONTENT' }),
+        )
+      }
+      return null
+    }
     case 'TOOL_CALL_START': {
       if ((keeperThreads.value[keeperName] ?? []).find(entry => entry.id === assistantEntryId)?.toolObservationAuthority === 'unavailable') {
         updateThreadEntry(keeperName, assistantEntryId, entry => ({ ...entry, error: 'Stored tool ownership is unavailable; authoritative recovery is required' }))
@@ -1685,26 +1712,6 @@ export function applyKeeperStreamEvent(
             ? response.state.current ?? undefined : undefined,
         })
         persistActiveAssistantDraft(keeperName, assistantEntryId)
-        return null
-      }
-      if (event.name === 'masc.KEEPER_THINKING_DELTA') {
-        const response = admitStreamEvent(keeperName, assistantEntryId, event)
-        if (!response.accepted) return null
-        const value = isRecord(event.value) ? event.value : null
-        const delta = value && typeof value.delta === 'string'
-          ? value.delta
-          : undefined
-        const agentCoreBlockIndex = value ? asNumber(value.index) : undefined
-        if (delta) enqueueThinkingDelta(keeperName, assistantEntryId, delta, { agentCoreBlockIndex, responseOwner: event.value.response && response.state.kind === 'known' ? response.state.current ?? undefined : undefined, authoritative: response.authoritative })
-        else {
-          setAssistantStreamState(
-            keeperName,
-            assistantEntryId,
-            'thinking',
-            'streaming',
-            keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'masc.KEEPER_THINKING_DELTA' }),
-          )
-        }
         return null
       }
       if (event.name === 'masc.KEEPER_STREAM_PROTOCOL_ERROR') {

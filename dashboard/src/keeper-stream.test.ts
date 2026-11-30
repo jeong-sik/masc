@@ -41,6 +41,24 @@ import {
   upsertTrackedKeeperChatOperation,
 } from './keeper-chat-operations-local'
 
+type ReasoningResponse = { content_generation: number; stream_scope: number }
+
+// The response the server names on every reasoning frame. Tests that are not
+// about response ownership use this one.
+const FIRST_RESPONSE: ReasoningResponse = { content_generation: 0, stream_scope: 0 }
+const NEXT_RESPONSE: ReasoningResponse = { content_generation: 0, stream_scope: 1 }
+
+/** One thinking block's text, as REASONING_MESSAGE_CONTENT brings it. */
+function reasoning(delta: string, index = 0, response: ReasoningResponse = FIRST_RESPONSE): KeeperChatStreamEvent {
+  return {
+    type: 'REASONING_MESSAGE_CONTENT',
+    messageId: `keeper-reasoning-run-${response.content_generation}-${response.stream_scope}-${index}`,
+    delta,
+    reasoningResponse: response,
+    thinkingBlockIndex: index,
+  }
+}
+
 function toolOccurrence(blockIndex = 0, streamScope = 0) {
   return { toolStreamScope: streamScope, toolCallBlockIndex: blockIndex }
 }
@@ -199,8 +217,8 @@ describe('Keeper operation stream projection', () => {
     assistantEntry()
     const response = { content_generation: 1, stream_scope: 0 }
     const apply = (event: KeeperChatStreamEvent) => applyKeeperStreamEvent('sangsu', 'reply-1', event)
-    apply({ type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: { index: 0, delta: 'summary', response } })
-    apply({ type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: { index: 1, delta: 'sibling', response } })
+    apply(reasoning('summary', 0, response))
+    apply(reasoning('sibling', 1, response))
     apply({ type: 'CUSTOM', name: 'masc.KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'full thought', response } })
     _flushPendingKeeperStreamDeltasForTests()
     expect(requiredFixture(requiredFixture(keeperThreads.value.sangsu)[0]).traceSteps).toMatchObject([
@@ -215,7 +233,7 @@ describe('Keeper operation stream projection', () => {
     assistantEntry()
     const response = { content_generation: 1, stream_scope: 0 }
     const apply = (event: KeeperChatStreamEvent) => applyKeeperStreamEvent('sangsu', 'reply-1', event)
-    const think = (index: number, delta: string) => apply({ type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: { index, delta, response } })
+    const think = (index: number, delta: string) => apply(reasoning(delta, index, response))
     think(0, 'summary')
     think(1, 'sibling')
     apply({ type: 'CUSTOM', name: 'masc.KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: '', response } })
@@ -229,21 +247,6 @@ describe('Keeper operation stream projection', () => {
       { kind: 'think', text: 'replacement [REDACTED] complete', agentCoreBlockIndex: 0 },
       { kind: 'think', text: 'sibling', agentCoreBlockIndex: 1 },
     ])
-  })
-
-  it('deduplicates sequenced reasoning across transport replay and restores its prefix', () => {
-    assistantEntry()
-    const thinking = (delta: string): KeeperChatStreamEvent => ({
-      type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: { index: 0, delta },
-    })
-    const source = (sequence: number) => ({ kind: 'operation' as const, operationId: 'op-1', sequence })
-    applyKeeperStreamEvent('sangsu', 'reply-1', thinking('first'), source(10))
-    expect(requiredFixture(requiredFixture(keeperThreads.value.sangsu)[0]).responseState).toMatchObject({ lastSequence: 10 })
-    // In-memory batching is lost on reload; the restored entry is authoritative.
-    _resetKeeperStreamBuffersForTests()
-    applyKeeperStreamEvent('sangsu', 'reply-1', thinking('first'), source(10))
-    applyKeeperStreamEvent('sangsu', 'reply-1', thinking(' second'), source(11))
-    expect(requiredFixture(requiredFixture(keeperThreads.value.sangsu)[0]).traceSteps).toMatchObject([{ kind: 'think', text: 'first second' }])
   })
 
   it('does not reopen a stop for transport and unowned media notices', () => {
@@ -281,11 +284,7 @@ describe('Keeper operation stream projection', () => {
       applyKeeperStreamEvent('sangsu', 'reply-1', {
         type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: { runtime_id: 'claude', attempt_index: 0 },
       })
-      applyKeeperStreamEvent('sangsu', 'reply-1', {
-        type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: {
-          index: 0, delta: 'exposed reasoning prefix',
-        },
-      })
+      applyKeeperStreamEvent('sangsu', 'reply-1', reasoning('exposed reasoning prefix'))
       applyKeeperStreamEvent('sangsu', 'reply-1', {
         type: 'CUSTOM', name: 'masc.KEEPER_PROVIDER_RETRY', value: {
           attempt: { routing_run_id: 'routing-run', runtime_id: 'claude', lane_attempt_index: 0 },
@@ -298,11 +297,7 @@ describe('Keeper operation stream projection', () => {
       expect(entry().streamState).toBe('retrying')
       expect(entry().traceSteps).toMatchObject([{ kind: 'think', text: 'exposed reasoning prefix' }])
       expect(entry().text).toBe('')
-      applyKeeperStreamEvent('sangsu', 'reply-1', {
-        type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: {
-          index: 0, delta: ' recovered',
-        },
-      })
+      applyKeeperStreamEvent('sangsu', 'reply-1', reasoning(' recovered'))
       vi.advanceTimersByTime(KEEPER_THINKING_DELTA_FLUSH_INTERVAL_MS)
       expect(entry().streamState).toBe('thinking')
       expect(entry().traceSteps).toMatchObject([{ kind: 'think', text: 'exposed reasoning prefix recovered' }])
@@ -318,11 +313,7 @@ describe('Keeper operation stream projection', () => {
     applyKeeperStreamEvent('sangsu', 'reply-1', {
       type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: { runtime_id: 'claude', attempt_index: 0 },
     })
-    applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: {
-        index: 0, delta: 'exposed reasoning',
-      },
-    })
+    applyKeeperStreamEvent('sangsu', 'reply-1', reasoning('exposed reasoning'))
     let armed = true
     const release = effect(() => {
       const current = keeperThreads.value.sangsu?.find(entry => entry.id === 'reply-1')
@@ -351,9 +342,7 @@ describe('Keeper operation stream projection', () => {
   it('deduplicates owned sequenced reasoning across transport replay and restores its prefix', () => {
     assistantEntry()
     const owner = { content_generation: 4, stream_scope: 2 }
-    const thinking = (delta: string): KeeperChatStreamEvent => ({
-      type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: { index: 0, delta, response: owner },
-    })
+    const thinking = (delta: string): KeeperChatStreamEvent => reasoning(delta, 0, owner)
     const source = (sequence: number) => ({ kind: 'operation' as const, operationId: 'op-1', sequence })
     applyKeeperStreamEvent('sangsu', 'reply-1', thinking('first'), source(10))
     owner.content_generation = 99
@@ -371,10 +360,11 @@ describe('Keeper operation stream projection', () => {
   it('keeps reused reasoning block indices separate across owned responses', () => {
     assistantEntry()
     for (const generation of [4, 5]) {
-      applyKeeperStreamEvent('sangsu', 'reply-1', {
-        type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA',
-        value: { index: 0, delta: `generation ${generation}`, response: { content_generation: generation, stream_scope: 0 } },
-      }, { kind: 'operation', operationId: 'op-1', sequence: generation })
+      applyKeeperStreamEvent(
+        'sangsu', 'reply-1',
+        reasoning(`generation ${generation}`, 0, { content_generation: generation, stream_scope: 0 }),
+        { kind: 'operation', operationId: 'op-1', sequence: generation },
+      )
     }
     _flushPendingKeeperStreamDeltasForTests()
     expect(requiredFixture(requiredFixture(keeperThreads.value.sangsu)[0]).traceSteps).toMatchObject([
@@ -503,15 +493,13 @@ describe('Keeper operation stream projection', () => {
       assistantEntry(operationId)
       const owner = { content_generation: 8, stream_scope: 0 }
       const prefix = 'Reasoning paragraph with preserved whitespace.\n'.repeat(1000)
-      applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA',
-        value: { index: 0, delta: prefix, response: owner } })
+      applyKeeperStreamEvent('sangsu', 'reply-1', reasoning(prefix, 0, owner))
       vi.advanceTimersByTime(KEEPER_THINKING_DELTA_FLUSH_INTERVAL_MS)
       const draft = requiredFixture(trackedKeeperChatOperationsForKeeper('sangsu')[0]).assistantDraft!
       expect(draft.traceSteps?.[0]).toMatchObject({ text: prefix, responseOwner: owner })
       _resetKeeperStreamBuffersForTests()
       keeperThreads.value = { sangsu: [{ ...requiredFixture(requiredFixture(keeperThreads.value.sangsu)[0]), traceSteps: draft.traceSteps, responseState: draft.responseState }] }
-      applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA',
-        value: { index: 0, delta: 'continuation', response: owner } })
+      applyKeeperStreamEvent('sangsu', 'reply-1', reasoning('continuation', 0, owner))
       _flushPendingKeeperStreamDeltasForTests()
       expect(requiredFixture(requiredFixture(keeperThreads.value.sangsu)[0]).traceSteps?.[0]).toMatchObject({ text: `${prefix}continuation` })
     } finally {
@@ -1190,11 +1178,7 @@ describe('Keeper operation stream projection', () => {
   ])('preserves thinking whitespace for %s SSE payloads', (_label, chunks) => {
     assistantEntry()
     for (const delta of chunks) {
-      applyKeeperStreamEvent('sangsu', 'reply-1', {
-        type: 'CUSTOM',
-        name: 'masc.KEEPER_THINKING_DELTA',
-        value: { index: 0, delta },
-      })
+      applyKeeperStreamEvent('sangsu', 'reply-1', reasoning(delta))
     }
     applyKeeperStreamEvent('sangsu', 'reply-1', {
       type: 'CUSTOM',
@@ -1203,7 +1187,8 @@ describe('Keeper operation stream projection', () => {
     })
     const reply = keeperThreads.value.sangsu?.find(entry => entry.id === 'reply-1')
     expect(reply?.traceSteps).toEqual([
-      { kind: 'think', text: '  hello world\n\t다음 줄  ', ts: expect.any(String), agentCoreBlockIndex: 0 },
+      { kind: 'think', text: '  hello world\n\t다음 줄  ', ts: expect.any(String), agentCoreBlockIndex: 0,
+        responseOwner: FIRST_RESPONSE },
     ])
   })
 
@@ -1214,11 +1199,7 @@ describe('Keeper operation stream projection', () => {
       name: 'masc.KEEPER_STREAM_MESSAGE_START',
       value: { content_generation: 2, stream_scope: 0, model: 'fixture' },
     })
-    applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_THINKING_DELTA',
-      value: { index: 0, delta: 'current', response: { content_generation: 2, stream_scope: 0 } },
-    })
+    applyKeeperStreamEvent('sangsu', 'reply-1', reasoning('current', 0, { content_generation: 2, stream_scope: 0 }))
     _flushPendingKeeperStreamDeltasForTests()
     applyKeeperStreamEvent('sangsu', 'reply-1', {
       type: 'CUSTOM',
@@ -1227,16 +1208,8 @@ describe('Keeper operation stream projection', () => {
     })
     const stopped = keeperThreads.value.sangsu?.find(entry => entry.id === 'reply-1')
     expect(stopped?.streamState).toBe('finalizing')
-    applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_THINKING_DELTA',
-      value: { index: 0, delta: 'stale', response: { content_generation: 2, stream_scope: 0 } },
-    })
-    applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_THINKING_DELTA',
-      value: { index: 0, delta: 'older', response: { content_generation: 1, stream_scope: 9 } },
-    })
+    applyKeeperStreamEvent('sangsu', 'reply-1', reasoning('stale', 0, { content_generation: 2, stream_scope: 0 }))
+    applyKeeperStreamEvent('sangsu', 'reply-1', reasoning('older', 0, { content_generation: 1, stream_scope: 9 }))
     _flushPendingKeeperStreamDeltasForTests()
     const reply = keeperThreads.value.sangsu?.find(entry => entry.id === 'reply-1')
     expect(reply?.streamState).toBe('finalizing')
@@ -1253,11 +1226,7 @@ describe('Keeper operation stream projection', () => {
       messageId: 'failed-message',
       delta: 'failed reply',
     })
-    applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_THINKING_DELTA',
-      value: { index: 0, delta: 'failed reasoning' },
-    })
+    applyKeeperStreamEvent('sangsu', 'reply-1', reasoning('failed reasoning'))
     _flushPendingKeeperStreamDeltasForTests()
     applyKeeperStreamEvent('sangsu', 'reply-1', {
       type: 'TOOL_CALL_START',
@@ -1776,18 +1745,10 @@ describe('Keeper operation stream projection', () => {
     // Both paths enqueue into one pending buffer keyed by keeper+entry, so an
     // echo appends into the same chunk array the direct stream is filling.
     for (const delta of ['오퍼레이터가 ', '비유/']) {
-      applyKeeperStreamEvent('sangsu', 'reply-1', {
-        type: 'CUSTOM',
-        name: 'masc.KEEPER_THINKING_DELTA',
-        value: { index: 0, delta },
-      })
+      applyKeeperStreamEvent('sangsu', 'reply-1', reasoning(delta))
       applyKeeperOperationTurnEvent('sangsu', {
         operationId: 'kmsg-operation-1',
-        event: {
-          type: 'CUSTOM',
-          name: 'masc.KEEPER_THINKING_DELTA',
-          value: { index: 0, delta },
-        },
+        event: reasoning(delta),
       })
     }
     _flushPendingKeeperStreamDeltasForTests()
@@ -1928,18 +1889,15 @@ describe('Keeper operation stream projection', () => {
       })
     }
 
-    applyKeeperStreamEvent('sangsu', 'reply-2', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_THINKING_DELTA',
-      value: { delta: 'second operation' },
-    })
+    applyKeeperStreamEvent('sangsu', 'reply-2', reasoning('second operation'))
     _flushPendingKeeperStreamDeltasForTests()
 
     const operations = trackedKeeperChatOperationsForKeeper('sangsu')
     expect(operations.find(item => item.operationId === 'kmsg-operation-1')?.assistantDraft)
       .toBeUndefined()
     expect(operations.find(item => item.operationId === 'kmsg-operation-2')?.assistantDraft?.traceSteps)
-      .toEqual([{ kind: 'think', text: 'second operation', ts: expect.any(String) }])
+      .toEqual([{ kind: 'think', text: 'second operation', ts: expect.any(String), agentCoreBlockIndex: 0,
+        responseOwner: FIRST_RESPONSE }])
   })
 
   it('accepts the singular operation SSE envelope and rejects the removed event type', () => {
@@ -2250,11 +2208,7 @@ describe('applyKeeperStreamEvent tool calls', () => {
 
   it('records tool calls in the assistant trace between thinking deltas', () => {
     assistantEntry()
-    applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_THINKING_DELTA',
-      value: { delta: 'think A' },
-    })
+    applyKeeperStreamEvent('sangsu', 'reply-1', reasoning('think A'))
     applyKeeperStreamEvent('sangsu', 'reply-1', {
       type: 'TOOL_CALL_START',
       ...toolOccurrence(),
@@ -2277,16 +2231,13 @@ describe('applyKeeperStreamEvent tool calls', () => {
       name: 'masc.KEEPER_TOOL_RESULT_READY',
       value: { ...toolOccurrence(), toolCallId: 'tc-ordered', executionId: 'exec-ordered' },
     })
-    applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_THINKING_DELTA',
-      value: { delta: 'think B' },
-    })
+    // The provider answers the tool result in its next response.
+    applyKeeperStreamEvent('sangsu', 'reply-1', reasoning('think B', 0, NEXT_RESPONSE))
 
     _flushPendingKeeperStreamDeltasForTests()
     const reply = keeperThreads.value.sangsu?.find(entry => entry.id === 'reply-1')
     expect(reply?.traceSteps).toEqual([
-      { kind: 'think', text: 'think A', ts: expect.any(String) },
+      { kind: 'think', text: 'think A', ts: expect.any(String), agentCoreBlockIndex: 0, responseOwner: FIRST_RESPONSE },
       {
         kind: 'tool',
         name: 'masc_board_list',
@@ -2298,7 +2249,7 @@ describe('applyKeeperStreamEvent tool calls', () => {
         ts: expect.any(String),
         agentCoreBlockIndex: 0,
       },
-      { kind: 'think', text: 'think B', ts: expect.any(String) },
+      { kind: 'think', text: 'think B', ts: expect.any(String), agentCoreBlockIndex: 0, responseOwner: NEXT_RESPONSE },
     ])
   })
 
@@ -3093,7 +3044,7 @@ describe('refused response events leave the entry unchanged', () => {
       ['content activity alone', custom('masc.KEEPER_MODEL_CONTENT_ACTIVITY', { generation: 5, stream_scope: 0, block_index: 0, channel: 'text', state: 'observed' })],
     ])('commits buffered reasoning under the response that produced it (%s)', (_label, newer) => {
       assistantEntry()
-      apply(custom('masc.KEEPER_THINKING_DELTA', { index: 0, delta: 'old thought', response: owner(4) }))
+      apply(reasoning('old thought', 0, owner(4)))
       expect(entry().traceSteps ?? []).toHaveLength(0)
       apply(newer)
       expect(entry().traceSteps).toMatchObject([{ kind: 'think', text: 'old thought', responseOwner: owner(4) }])

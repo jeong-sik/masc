@@ -18,7 +18,7 @@ type direct_call_authority =
 
     [Unread] is a token no door answer stands in for, and the executor reads
     it as it did before a door answered. Auth was off at the door, no door
-    ran (gRPC, the dashboard WebSocket, a direct caller), or the bearer is
+    ran (the dashboard WebSocket, a direct caller), or the bearer is
     the internal Keeper token, which dispatch still looks up (D3).
 
     The type is private, so [Admitted] comes only from a door's principal. *)
@@ -44,7 +44,7 @@ val of_sender :
 
 val unread : string option -> internal_keeper_runtime:bool -> bearer
 (** A token no door read: a caller that reaches the executor without a
-    door, such as gRPC with no token. *)
+    door. *)
 
 (** A resolved caller name tagged with the origin decided at mint time.
 

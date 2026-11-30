@@ -68,7 +68,7 @@ type t =
           entry, shared timestamp and matching provider/model identity are
           checked; metric rows and provider/model labels are not retained. *)
   | Transport_state
-      (** Actual listener/session/connection/gRPC/TLS lifecycle metadata.
+      (** Actual listener/session/connection/TLS lifecycle metadata.
           Snapshot fanout, downstream delivery and mirrored metrics are not
           source inputs. No listener errors, addresses or payloads retained. *)
   | Telemetry_gap of {

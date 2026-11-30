@@ -685,7 +685,7 @@ let spawn
     being evicted. [spawn] binds the child, its 3 pipe FDs ([stdin_w],
     [stdout_r], [stderr_r]), the stderr-drain fiber, and (via
     [Lsp_message_router.start_response_reader]) the response-reader fiber to the
-    caller's [~sw] — which the gRPC proxy scopes to the SERVER lifetime. Without
+    caller's [~sw] — which [Lsp_workspace_pool] scopes to the SERVER lifetime. Without
     this teardown a failed [initialize] orphans the proc + 3 pipe FDs + 2 reader
     fibers on that switch until server shutdown, and the next request re-spawns
     (issue #21546).

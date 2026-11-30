@@ -785,7 +785,7 @@ let client_matches_target target ~jsonrpc_payload ~visibility (client : client) 
 
 (** {1 External Subscriber Hook}
 
-    Allows non-SSE consumers (e.g. gRPC Subscribe streams) to receive
+    Allows non-SSE consumers (e.g. WebSocket sessions) to receive
     broadcast events without registering as an SSE client.  Subscribers
     are called synchronously after SSE fan-out completes, receiving the
     formatted SSE event string. *)
@@ -1056,7 +1056,7 @@ let reap_dead_external_subscribers () =
     fiber (see [pop]) delivers events to the transport writer
     independently, so broadcast is decoupled from per-connection I/O.
 
-    After SSE fan-out, external subscribers (gRPC streams, etc.) are
+    After SSE fan-out, external subscribers (WebSocket sessions, etc.) are
     notified with the delivery's formatted frame. *)
 (* A broadcast that buffers nothing, notifies no external subscriber, and has
    no session of its target kind is unobservable — yet it still paid for a full
@@ -1223,7 +1223,7 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
   let elapsed = Time_compat.now () -. t0 in
   Transport_metrics.observe_broadcast_duration ~target:target_label elapsed;
   sync_transport_snapshot ();
-  (* Notify external subscribers (gRPC streams, etc.) for durable broadcast
+  (* Notify external subscribers (WebSocket sessions, etc.) for durable broadcast
      traffic only. Presence is intentionally live-only and bufferless. *)
   if notify_external then
     notify_external_subscribers ~target

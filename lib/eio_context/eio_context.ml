@@ -291,7 +291,7 @@ let get_switch_opt () =
        and are released when the turn ends.
      - Outside any binding (server/dashboard fibers, bootstrap path):
        returns the global atomic = server root_sw
-       → long-lived resources (gRPC heartbeat, dashboard fibers) survive
+       → long-lived resources (dashboard fibers) survive
        turn boundaries as intended.
 
      [Eio.Fiber.get] raises if called outside any Eio fiber context

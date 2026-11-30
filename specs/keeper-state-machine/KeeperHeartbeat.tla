@@ -70,7 +70,7 @@ Init ==
 
 \* ── Honest actions ─────────────────────────────────────────────
 
-\* External code (supervisor, operator, gRPC heartbeat) sets the
+\* External code (supervisor, operator) sets the
 \* wakeup atomic.  Idempotent: setting TRUE when already TRUE does
 \* not stack, but a fresh FALSE -> TRUE transition increments the
 \* unserved counter so we can prove the loop services every edge.

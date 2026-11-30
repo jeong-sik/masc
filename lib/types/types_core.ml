@@ -293,7 +293,7 @@ let task_actor_of_status = function
 
 (** Who owes work on this Task now. [Done] and [Cancelled] owe nothing, so
     they answer [None] even though both carry a name. Canonical
-    ownership-check helper — used by task_state, gRPC, etc. *)
+    ownership-check helper — used by task_state, etc. *)
 let task_assignee_of_status status =
   match task_actor_of_status status with
   | Holder name | Submitter name -> Some name

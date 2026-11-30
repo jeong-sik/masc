@@ -4,6 +4,7 @@
  (name test_store)
  (modules test_store)
  (libraries
+  masc.sse_wire
   masc_tui_core
   masc_tui_keymap
   masc_tui_protocol

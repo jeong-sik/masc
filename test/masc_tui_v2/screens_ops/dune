@@ -4,6 +4,7 @@
  (name test_screens_ops)
  (modules test_screens_ops)
  (libraries
+  masc.sse_wire
   masc_tui_core
   masc_tui_term
   masc_tui_keymap

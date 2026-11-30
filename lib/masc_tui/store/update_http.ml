@@ -3812,7 +3812,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Observed.Value _ | Observed.Failed _ -> (m, [])
       | Observed.Unreported | Observed.Absent | Observed.Loading _ ->
           let knowledge =
-            Knowledge_store.apply_artifacts ~freshness:Observed.Stale ~observed_at:now items m.knowledge
+            Knowledge_store.apply_older_artifacts ~observed_at:now items m.knowledge
           in
           ({ m with knowledge }, []))
   | Msg.Reply_artifacts { result = Ok items; _ } ->

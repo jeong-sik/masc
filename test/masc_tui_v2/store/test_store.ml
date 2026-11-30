@@ -11928,6 +11928,44 @@ let test_planning_tasks_wait_on_the_call_that_is_out () =
      | Observed.Failed _ ->
          false)
 
+let test_an_older_artifact_list_answer_is_stale () =
+  let art : Wire_knowledge.artifact_entry =
+    {
+      id = "art-old";
+      revision = 1;
+      title = "Old";
+      summary = "Listed before the change";
+      author = "alpha";
+      created_at_unix = 1795254000.0;
+      body = { sha256 = "sha-old"; bytes = 64; mime = "text/html" };
+    }
+  in
+  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let changed =
+    { m0 with knowledge = Knowledge_store.invalidate_artifacts m0.knowledge }
+  in
+  let older generation_model =
+    Update.step ~now:t1 generation_model
+      (Msg.Http_reply
+         {
+           epoch = generation_model.epoch;
+           reply = Msg.Reply_artifacts { generation = 0; result = Ok [ art ] };
+         })
+  in
+  let shown, cmds = older changed in
+  Alcotest.(check (list string))
+    "an empty slot shows the older list" [ "art-old" ]
+    (match Observed.to_option shown.knowledge.artifacts with
+     | Some items -> List.map (fun (e : Wire_knowledge.artifact_entry) -> e.id) items
+     | None -> []);
+  Alcotest.(check bool) "the older list is stale" true
+    (Observed.is_stale shown.knowledge.artifacts);
+  Alcotest.(check int) "the older answer sends nothing" 0
+    (List.length (Cmd.flatten cmds));
+  let kept, _ = older shown in
+  Alcotest.(check bool) "a slot with a value ignores an older answer" true
+    (Observed.equal ( = ) shown.knowledge.artifacts kept.knowledge.artifacts)
+
 let test_reopen_keeper_queue_and_reconcile () =
   let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
   let drafts = Drafts.set_active_keeper "alpha" model.drafts in
@@ -25744,6 +25782,8 @@ let () =
             `Quick test_first_reads_wait_on_the_get_that_went_out;
           Alcotest.test_case "Planning tasks wait on the call that is out"
             `Quick test_planning_tasks_wait_on_the_call_that_is_out;
+          Alcotest.test_case "An older artifact list answer is stale"
+            `Quick test_an_older_artifact_list_answer_is_stale;
           Alcotest.test_case
             "A pruned journal draws nothing; a failed read is an incident"
             `Quick test_cut_reply_journal_failures;

@@ -495,7 +495,11 @@ val invalidate_artifacts : t -> t
 (** Reads admitted before this change can only provide a prior observation. *)
 
 val apply_artifacts :
-  ?freshness:Observed.freshness -> observed_at:Clock.Mono.t -> Wire_knowledge.artifact_entry list -> t -> t
+  observed_at:Clock.Mono.t -> Wire_knowledge.artifact_entry list -> t -> t
+val apply_older_artifacts :
+  observed_at:Clock.Mono.t -> Wire_knowledge.artifact_entry list -> t -> t
+(** An answer to a list question older than the current one: the slot shows
+    it, stale, so the planner asks again. *)
 val apply_artifact_detail :
   observed_at:Clock.Mono.t ->
   Wire_knowledge.published_artifact_detail ->

@@ -93,6 +93,27 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
         Issue.record("not RUN_FINISHED"); return
     }
     #expect(whole.timestamp == 13_000)
+    #expect(whole.outcome.kind == .runSucceeded)
+    guard case .runFinished(let cancelled) = try frame(cases, "run_finished cancelled") else {
+        Issue.record("not RUN_FINISHED"); return
+    }
+    #expect(cancelled.outcome.kind == .runCancelled)
+
+    // The response head carries the acceptance; the /ag-ui/events prime has none.
+    guard case .runStarted(let queued) = try frame(cases, "run_started, queued") else {
+        Issue.record("not RUN_STARTED"); return
+    }
+    #expect(queued.protocolVersion == "1.0")
+    #expect(queued.metadata?.masc.state == .queued)
+    #expect(queued.metadata?.masc.queuedCount == 2)
+    #expect(queued.metadata?.masc.interactive == nil)
+    guard case .runStarted(let interactive) = try frame(cases, "run_started, interactive with an interrupt error")
+    else { Issue.record("not RUN_STARTED"); return }
+    #expect(interactive.metadata?.masc.interactive?.outcome == .applied)
+    #expect(interactive.metadata?.masc.interactive?.interruptError?.code == "interrupt_failed")
+    guard case .runStarted(let prime) = try frame(cases, "run_started on the default thread (/ag-ui/events prime)")
+    else { Issue.record("not RUN_STARTED"); return }
+    #expect(prime.metadata == nil)
 
     guard case .textMessageStart(let start) = try frame(cases, "text_message_start") else {
         Issue.record("not TEXT_MESSAGE_START"); return

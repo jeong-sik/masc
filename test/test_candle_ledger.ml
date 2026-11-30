@@ -196,17 +196,17 @@ let current_payment ~goal_id (stored : Candle_payment.t) =
 let test_appends_are_reported_to_the_observer () =
   with_base_path @@ fun base_path ->
   let reported = ref [] in
-  Candle_ledger.install_append_observer (fun ~base_path:observed events ->
-    reported := (observed, List.map (fun (event : E.t) -> E.kind event.body) events) :: !reported);
-  Fun.protect ~finally:(fun () -> Candle_ledger.install_append_observer (fun ~base_path:_ _ -> ()))
+  Candle_ledger.install_append_observer (fun events ->
+    reported := List.map (fun (event : E.t) -> E.kind event.body) events :: !reported);
+  Fun.protect ~finally:(fun () -> Candle_ledger.install_append_observer (fun _ -> ()))
     (fun () ->
       let granted : E.t =
         { at = at "2026-09-29T06:00:00Z"
         ; body = E.Granted { keeper = "alpha"; amount_milli = 1000; reason = "observer" } }
       in
       update_ok base_path (fun _ -> Ok ([ granted ], ()));
-      Alcotest.(check (list (pair string (list string)))) "an append is reported once with its events"
-        [ base_path, [ E.kind granted.body ] ] !reported;
+      Alcotest.(check (list (list string))) "an append is reported once with its events"
+        [ [ E.kind granted.body ] ] !reported;
       reported := [];
       update_ok base_path (fun _ -> Ok ([], ()));
       Alcotest.(check int) "an empty append reports nothing" 0 (List.length !reported);

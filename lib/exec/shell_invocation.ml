@@ -5,6 +5,16 @@ type 'arg text =
       ; behind : 'arg list
       }
   | Command_string_among of 'arg list
+  | Command_string_among_or_line of
+      { args : 'arg list
+      ; operand : string
+      ; behind : 'arg list
+      }
+  | Command_line_or_string_among of
+      { operand : string
+      ; behind : 'arg list
+      ; args : 'arg list
+      }
   | No_text
 
 type 'arg reading =
@@ -149,24 +159,32 @@ let ksh93_takes_value = function
    command string, reads standard input under [-s], and otherwise runs the
    first operand as [OPERAND "$@"] when that operand names no file. [-c] and
    [-s] count behind [-] only; [--], [-] and [+] end the options. *)
+type 'arg ksh93_reading =
+  | Ksh_command_string of string
+  | Ksh_line of
+      { operand : string
+      ; behind : 'arg list
+      }
+  | Ksh_unplaced
+  (** A word whose text is not known, at or in front of the first operand,
+      may be an option, [-c], the operand, or nothing at all. *)
+  | Ksh_no_text
+
 let ksh93 ~text args =
-  (* A word whose text is not known, at or in front of the first operand,
-     may be an option, [-c], the operand, or nothing at all. *)
-  let unplaced = Command_string_among args in
   let operand ~command ~stdin = function
-    | [] -> No_text
+    | [] -> Ksh_no_text
     | first :: behind ->
       (match text first with
-       | None -> unplaced
-       | Some script when command -> Command_string script
-       | Some _ when stdin -> No_text
-       | Some operand -> Command_line { operand; behind })
+       | None -> Ksh_unplaced
+       | Some script when command -> Ksh_command_string script
+       | Some _ when stdin -> Ksh_no_text
+       | Some operand -> Ksh_line { operand; behind })
   in
   let rec options ~command ~stdin = function
-    | [] -> No_text
+    | [] -> Ksh_no_text
     | arg :: rest as all ->
       (match text arg with
-       | None -> unplaced
+       | None -> Ksh_unplaced
        | Some ("--" | "-" | "+") -> operand ~command ~stdin rest
        | Some token when String.starts_with ~prefix:"--" token -> options ~command ~stdin rest
        | Some token when starts_an_option token ->
@@ -182,7 +200,7 @@ let ksh93 ~text args =
                then options ~command ~stdin rest
                else (
                  match rest with
-                 | [] -> No_text
+                 | [] -> Ksh_no_text
                  | _value :: rest -> options ~command ~stdin rest)
              | 'c' when sets -> letters (index + 1) ~command:true ~stdin
              | 's' when sets -> letters (index + 1) ~command ~stdin:true
@@ -211,10 +229,23 @@ let may_be_command_flag ~text arg =
    only, and only for what all five shells run, and any other call is read as
    what any of the five may run. Four of them run argument text only as the
    command string of [-c]; ksh 93u+ also runs a first operand as a line.
-   Where an option outside the table stands in front of what may be [-c], the
-   table's reading ([Command_string_among]) and ksh's line cannot both be
-   followed without judging every argument again at every level, so the base
-   name picks: ksh's reading for [ksh], the table's for the others. *)
+
+   The table finds no command string: no shell of the four runs an argument
+   as text, so the call is read as ksh reads it.
+
+   An option outside the table stands in front of an argument that may be
+   [-c]: a shell of the four may run any one argument as its command string,
+   and ksh runs what [ksh93] finds. When that is a line with words behind
+   its operand, neither reading holds the other, and both are given, the one
+   the program is named after first. Every other answer of [ksh93] is a text
+   among the arguments, which [Command_string_among] already holds. *)
+let as_ksh93_reads ~args = function
+  | Ksh_command_string script -> Command_string script
+  | Ksh_line { operand; behind } -> Command_line { operand; behind }
+  | Ksh_unplaced -> Command_string_among args
+  | Ksh_no_text -> No_text
+;;
+
 let read ~program ~text args =
   match shell_named (Filename.basename program) with
   | None -> Not_a_shell
@@ -224,13 +255,20 @@ let read ~program ~text args =
      | Runs_command_string script, (Sh | Bash | Zsh | Dash | Ksh) when bare ->
        Script { shell = name_of shell; script }
      | Runs_command_string script, (Sh | Bash | Zsh | Dash) -> Shell (Command_string script)
-     | Runs_no_command_string, (Sh | Bash | Zsh | Dash) -> Shell (ksh93 ~text args)
-     | Outside_the_table, (Sh | Bash | Zsh | Dash) ->
-       if List.exists (may_be_command_flag ~text) args
-       then Shell (Command_string_among args)
-       else Shell (ksh93 ~text args)
-     | (Runs_command_string _ | Runs_no_command_string | Outside_the_table), Ksh ->
-       Shell (ksh93 ~text args))
+     | Runs_command_string _, Ksh | Runs_no_command_string, (Sh | Bash | Zsh | Dash | Ksh) ->
+       Shell (as_ksh93_reads ~args (ksh93 ~text args))
+     | Outside_the_table, (Sh | Bash | Zsh | Dash | Ksh) ->
+       if not (List.exists (may_be_command_flag ~text) args)
+       then Shell (as_ksh93_reads ~args (ksh93 ~text args))
+       else (
+         match ksh93 ~text args, shell with
+         | Ksh_line { operand; behind = _ :: _ as behind }, (Sh | Bash | Zsh | Dash) ->
+           Shell (Command_string_among_or_line { args; operand; behind })
+         | Ksh_line { operand; behind = _ :: _ as behind }, Ksh ->
+           Shell (Command_line_or_string_among { operand; behind; args })
+         | ( Ksh_line { operand = _; behind = [] }
+           | Ksh_command_string _ | Ksh_unplaced | Ksh_no_text )
+           , (Sh | Bash | Zsh | Dash | Ksh) -> Shell (Command_string_among args)))
 ;;
 
 let of_argv = function

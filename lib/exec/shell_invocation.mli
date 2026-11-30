@@ -38,6 +38,28 @@ type 'arg text =
           whose text is not known, stands in front. The list is the one
           given to {!read}. No argument is run with the arguments behind
           it. *)
+  | Command_string_among_or_line of
+      { args : 'arg list
+      ; operand : string
+      ; behind : 'arg list
+      }
+      (** A program named [sh], [bash], [zsh] or [dash], with an option
+          outside the table in front of an argument that may be [-c]. A shell
+          of that name runs one of [args] as a command string, as for
+          {!Command_string_among}. If the file is ksh it runs
+          [operand "$@"] instead, as for {!Command_line}, and [behind] is not
+          empty. [args] is the list given to {!read}; [operand] is one of
+          them and [behind] is the tail behind it. *)
+  | Command_line_or_string_among of
+      { operand : string
+      ; behind : 'arg list
+      ; args : 'arg list
+      }
+      (** The same two readings for a program named [ksh]: ksh runs
+          [operand "$@"], and a file of that name that is one of the other
+          four shells runs one of [args] as a command string. In both
+          constructors the reading written first is the one the shell the
+          program is named after runs. *)
   | No_text
       (** The shell runs no argument as text: it reads standard input under
           [-s], or has no operand to run. *)
@@ -90,8 +112,12 @@ val read : program:string -> text:('arg -> string option) -> 'arg list -> 'arg r
     the one shell of the five that runs an operand as text: [-o], [-R] and
     [-T] take a value, [-c] and [-s] count behind [-] only, and [--], [-] or
     [+] ends the options. A program whose base name is [ksh] is read that way
-    from the start. For the other names, an option outside the table in front
-    of an argument that may be [-c] gives {!Command_string_among} instead. *)
+    from the start.
+
+    An option outside the table in front of an argument that may be [-c]
+    gives, under any of the five names, {!Command_string_among}, and with
+    it the line ksh would run when that line has words behind its operand:
+    {!Command_string_among_or_line} or {!Command_line_or_string_among}. *)
 
 val of_argv : string list -> string reading
 (** [of_argv (program :: args)] is [read ~program ~text:Option.some args].

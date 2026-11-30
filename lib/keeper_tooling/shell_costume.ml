@@ -29,6 +29,8 @@ let of_argv argv =
       ( Masc_exec.Shell_invocation.Command_string _
       | Masc_exec.Shell_invocation.Command_line _
       | Masc_exec.Shell_invocation.Command_string_among _
+      | Masc_exec.Shell_invocation.Command_string_among_or_line _
+      | Masc_exec.Shell_invocation.Command_line_or_string_among _
       | Masc_exec.Shell_invocation.No_text ) -> None
 ;;
 

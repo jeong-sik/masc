@@ -484,6 +484,8 @@ let script_destinations ~(limit : int) (script : string) : named =
                 | Masc_exec.Shell_invocation.Shell
                     ( Masc_exec.Shell_invocation.Command_line _
                     | Masc_exec.Shell_invocation.Command_string_among _
+                    | Masc_exec.Shell_invocation.Command_string_among_or_line _
+                    | Masc_exec.Shell_invocation.Command_line_or_string_among _
                     | Masc_exec.Shell_invocation.No_text )
                 | Masc_exec.Shell_invocation.Not_a_shell -> argv_stage_destinations s
               in
@@ -545,6 +547,22 @@ let judge_named
   | Destinations destinations -> judge_destinations ~judge destinations
 ;;
 
+(* Whether a shell above, on the lines that hand words down to a stage, has
+   followed two readings over handed words. *)
+type above =
+  | No_shell_read_both_ways
+  | A_shell_read_both_ways
+
+(* What a line hands to its last command: nothing, or the words behind its
+   operand. The parser has placed the first of them in the line, so [rest]
+   holds the others and may be empty. *)
+type handed =
+  | Nothing_handed
+  | Handed of
+      { rest : Masc_exec.Shell_ir.arg list
+      ; above : above
+      }
+
 let judge_operands
     ~(judge : requires_existing_dir:bool -> string -> (unit, string) result)
     ~limit:_
@@ -564,23 +582,24 @@ let judge_operands
         })
       ds
   in
-  (* [behind] holds the words an enclosing ksh hands to the last command of
-     [node]: the arguments behind an operand it runs as a command line. They
-     are values already, so the stage they land on reads them as arguments and
+  (* [handed] is what an enclosing ksh hands to the last command of [node]:
+     the arguments behind an operand it runs as a command line. They are
+     values already, so the stage they land on reads them as arguments and
      looks for no substitution inside them. *)
   let rec walk
       ~(effective_cwd : string option ref)
       ~(mkdir_seen : bool ref)
-      ~(behind : Masc_exec.Shell_ir.arg list)
+      ~(handed : handed)
       (node : Masc_exec.Shell_ir.t)
     : (unit, string) result
     =
     match node with
     | Masc_exec.Shell_ir.Simple written ->
       let stage =
-        match behind with
-        | [] -> written
-        | _ :: _ -> { written with args = written.args @ behind }
+        match handed with
+        | Nothing_handed | Handed { rest = []; above = _ } -> written
+        | Handed { rest = _ :: _ as rest; above = _ } ->
+          { written with args = written.args @ rest }
       in
       let stage_cwd =
         match written.cwd with
@@ -614,9 +633,54 @@ let judge_operands
                walk_text ~parent_cwd ~parent_mkdir script
              | Masc_exec.Shell_invocation.Shell
                  (Masc_exec.Shell_invocation.Command_line { operand; behind }) ->
-               walk_line ~parent_cwd ~parent_mkdir operand behind
+               let above =
+                 match handed with
+                 | Nothing_handed -> No_shell_read_both_ways
+                 | Handed { above; rest = _ } -> above
+               in
+               walk_line ~above ~parent_cwd ~parent_mkdir operand behind
              | Masc_exec.Shell_invocation.Shell (Masc_exec.Shell_invocation.Command_string_among args) ->
                walk_arguments ~parent_cwd ~parent_mkdir args
+             (* Two readings, neither inside the other. Following both at
+                every stage judges the handed words as texts again at every
+                level they pass, each time from the directory that level has
+                reached: as many judgments as words times levels, and as many
+                different paths. So both are followed where the words are
+                written and at the first such shell they are handed to. A
+                shell further down the same chain follows the reading its
+                name stands for, which the constructor gives first. *)
+             | Masc_exec.Shell_invocation.Shell
+                 (Masc_exec.Shell_invocation.Command_string_among_or_line { args; operand; behind })
+               ->
+               (match walk_arguments ~parent_cwd ~parent_mkdir args with
+                | Error _ as err -> err
+                | Ok () ->
+                  (match handed with
+                   | Nothing_handed ->
+                     walk_line
+                       ~above:No_shell_read_both_ways
+                       ~parent_cwd
+                       ~parent_mkdir
+                       operand
+                       behind
+                   | Handed { above = No_shell_read_both_ways; rest = _ } ->
+                     walk_line ~above:A_shell_read_both_ways ~parent_cwd ~parent_mkdir operand behind
+                   | Handed { above = A_shell_read_both_ways; rest = _ } -> Ok ()))
+             | Masc_exec.Shell_invocation.Shell
+                 (Masc_exec.Shell_invocation.Command_line_or_string_among { operand; behind; args })
+               ->
+               let line above = walk_line ~above ~parent_cwd ~parent_mkdir operand behind in
+               (match handed with
+                | Handed { above = A_shell_read_both_ways; rest = _ } ->
+                  line A_shell_read_both_ways
+                | Nothing_handed ->
+                  (match line No_shell_read_both_ways with
+                   | Error _ as err -> err
+                   | Ok () -> walk_arguments ~parent_cwd ~parent_mkdir args)
+                | Handed { above = No_shell_read_both_ways; rest = _ } ->
+                  (match line A_shell_read_both_ways with
+                   | Error _ as err -> err
+                   | Ok () -> walk_arguments ~parent_cwd ~parent_mkdir args))
              | Masc_exec.Shell_invocation.Shell Masc_exec.Shell_invocation.No_text -> Ok ()
              | Masc_exec.Shell_invocation.Not_a_shell ->
                let raw_named = argv_stage_destinations stage in
@@ -650,26 +714,26 @@ let judge_operands
       walk_subshells_last
         ~parent_cwd:!effective_cwd
         ~parent_mkdir:!mkdir_seen
-        ~behind
+        ~handed
         stages
     | Masc_exec.Shell_ir.Sequence { head; tail } ->
       (match tail with
-       | [] -> walk ~effective_cwd ~mkdir_seen ~behind head
+       | [] -> walk ~effective_cwd ~mkdir_seen ~handed head
        | _ :: _ ->
-         (match walk ~effective_cwd ~mkdir_seen ~behind:[] head with
+         (match walk ~effective_cwd ~mkdir_seen ~handed:Nothing_handed head with
           | Error _ as err -> err
-          | Ok () -> walk_sequence ~effective_cwd ~mkdir_seen ~behind (List.map snd tail)))
-  and walk_sequence ~effective_cwd ~mkdir_seen ~behind = function
+          | Ok () -> walk_sequence ~effective_cwd ~mkdir_seen ~handed (List.map snd tail)))
+  and walk_sequence ~effective_cwd ~mkdir_seen ~handed = function
     | [] -> Ok ()
-    | [ last ] -> walk ~effective_cwd ~mkdir_seen ~behind last
+    | [ last ] -> walk ~effective_cwd ~mkdir_seen ~handed last
     | part :: (_ :: _ as rest) ->
-      (match walk ~effective_cwd ~mkdir_seen ~behind:[] part with
-       | Ok () -> walk_sequence ~effective_cwd ~mkdir_seen ~behind rest
+      (match walk ~effective_cwd ~mkdir_seen ~handed:Nothing_handed part with
+       | Ok () -> walk_sequence ~effective_cwd ~mkdir_seen ~handed rest
        | Error _ as err -> err)
   (* A text is judged from the cwd of the stage that runs it. *)
-  and walk_parsed ~parent_cwd ~parent_mkdir ~behind = function
+  and walk_parsed ~parent_cwd ~parent_mkdir ~handed = function
     | Masc_exec.Parsed.Parsed sub_ir ->
-      walk ~effective_cwd:(ref parent_cwd) ~mkdir_seen:(ref parent_mkdir) ~behind sub_ir
+      walk ~effective_cwd:(ref parent_cwd) ~mkdir_seen:(ref parent_mkdir) ~handed sub_ir
     | Masc_exec.Parsed.Too_complex _
     | Masc_exec.Parsed.Parse_error _
     | Masc_exec.Parsed.Parse_aborted _ -> Ok ()
@@ -677,7 +741,7 @@ let judge_operands
     walk_parsed
       ~parent_cwd
       ~parent_mkdir
-      ~behind:[]
+      ~handed:Nothing_handed
       (Masc_exec_bash_parser.Bash.parse_string script)
   (* [operand "$@"]. A first word behind that is a literal goes through the
      parser, which settles whether it continues the last command of
@@ -689,19 +753,20 @@ let judge_operands
      line does not parse, what ksh makes of the words is not known, so
      [operand] and each word behind are judged as texts of their own, as for
      [Command_string_among]. *)
-  and walk_line ~parent_cwd ~parent_mkdir operand behind =
-    let line, behind_the_line =
+  and walk_line ~above ~parent_cwd ~parent_mkdir operand behind =
+    let line, handed =
       match behind with
-      | [] -> Masc_exec_bash_parser.Bash.parse_string operand, []
+      | [] -> Masc_exec_bash_parser.Bash.parse_string operand, Nothing_handed
       | first :: rest ->
         (match literal_word first with
          | Some word ->
-           Masc_exec_bash_parser.Bash.parse_string_then_word operand word, rest
-         | None -> Masc_exec_bash_parser.Bash.parse_string operand, behind)
+           ( Masc_exec_bash_parser.Bash.parse_string_then_word operand word
+           , Handed { rest; above } )
+         | None ->
+           Masc_exec_bash_parser.Bash.parse_string operand, Handed { rest = behind; above })
     in
     match line with
-    | Masc_exec.Parsed.Parsed _ ->
-      walk_parsed ~parent_cwd ~parent_mkdir ~behind:behind_the_line line
+    | Masc_exec.Parsed.Parsed _ -> walk_parsed ~parent_cwd ~parent_mkdir ~handed line
     | Masc_exec.Parsed.Too_complex _
     | Masc_exec.Parsed.Parse_error _
     | Masc_exec.Parsed.Parse_aborted _ ->
@@ -719,24 +784,24 @@ let judge_operands
        | Ok () -> walk_arguments ~parent_cwd ~parent_mkdir rest
        | Error _ as err -> err)
   and walk_subshells ~parent_cwd ~parent_mkdir stages =
-    walk_subshells_last ~parent_cwd ~parent_mkdir ~behind:[] stages
-  and walk_subshells_last ~parent_cwd ~parent_mkdir ~behind = function
+    walk_subshells_last ~parent_cwd ~parent_mkdir ~handed:Nothing_handed stages
+  and walk_subshells_last ~parent_cwd ~parent_mkdir ~handed = function
     | [] -> Ok ()
     | stage :: rest ->
-      let behind_here =
+      let handed_here =
         match rest with
-        | [] -> behind
-        | _ :: _ -> []
+        | [] -> handed
+        | _ :: _ -> Nothing_handed
       in
       (match
          walk
            ~effective_cwd:(ref parent_cwd)
            ~mkdir_seen:(ref parent_mkdir)
-           ~behind:behind_here
+           ~handed:handed_here
            stage
        with
-       | Ok () -> walk_subshells_last ~parent_cwd ~parent_mkdir ~behind rest
+       | Ok () -> walk_subshells_last ~parent_cwd ~parent_mkdir ~handed rest
        | Error _ as err -> err)
   in
-  walk ~effective_cwd:(ref None) ~mkdir_seen:(ref false) ~behind:[] ir
+  walk ~effective_cwd:(ref None) ~mkdir_seen:(ref false) ~handed:Nothing_handed ir
 ;;

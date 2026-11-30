@@ -23,7 +23,7 @@ let test_backlog_commit_announces () =
       Workspace_dataset_event.install_store_observers ();
       let heard = ref 0 in
       let id = "backlog-announce" in
-      Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+      Sse.subscribe_external ~id
         ~callback:(fun (event : Sse.external_event) ->
           match event.ext_payload with
           | `Assoc fields

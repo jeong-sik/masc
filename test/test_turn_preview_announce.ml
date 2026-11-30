@@ -89,7 +89,7 @@ let test_a_burst_is_sent_once_after_the_interval () =
       in
       let heard = Eio.Stream.create max_int in
       let id = "turn-preview-announce" in
-      Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+      Sse.subscribe_external ~id
         ~callback:(fun (event : Sse.external_event) ->
           match Json_util.assoc_string_opt "type" event.ext_payload with
           | Some kind

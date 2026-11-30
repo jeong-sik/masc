@@ -740,8 +740,8 @@ let test_receipt_append_announces_the_keeper_row () =
   let base_path = Filename.temp_dir "keeper_receipt_row_" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let config = Workspace.default_config base_path in
-    let listen ~id ~path heard =
-      Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path:path) ~id
+    let listen ~id heard =
+      Sse.subscribe_external ~id
         ~callback:(fun (event : Sse.external_event) ->
           match
             Json_util.assoc_string_opt "type" event.ext_payload,
@@ -753,7 +753,7 @@ let test_receipt_append_announces_the_keeper_row () =
         ()
     in
     let here = ref [] in
-    listen ~id:"receipt-row-here" ~path:base_path here;
+    listen ~id:"receipt-row-here" here;
     Fun.protect
       ~finally:(fun () -> Sse.unsubscribe_external "receipt-row-here")
       (fun () ->

@@ -247,7 +247,7 @@ let with_execution_workspace f =
 
 let subscribe_execution_frames ~state ~sw ~id consume =
   let scope = Mcp_server.workspace_scope state in
-  Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path:scope.config.base_path)
+  Sse.subscribe_external
     ~observer_instance_id:(Server_observer_scope.instance_id scope) ~id
     ~callback:(fun event ->
       match Yojson.Safe.Util.member "type" event.Sse.ext_payload with

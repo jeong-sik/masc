@@ -19,6 +19,7 @@ import {
 } from '../lib/keeper-chat-stream-contract'
 import type { KeeperChatCustomEventName, KeeperChatStreamEvent } from '../lib/keeper-chat-stream-contract'
 import { isRecord } from '../lib/type-guards'
+import { observerFramePosition } from '../lib/keeper-chat-frame-position'
 import { isAgentCoreEventType } from '../lib/sse-event-type'
 import { missionPublication } from '../mission-observation-contract'
 import { operatorDigestPublication } from '../operator-digest-contract'
@@ -1402,7 +1403,8 @@ export const SSEMessageSchema = schema<SSEMessage>((value) => {
   }
 
   if (value.type === 'keeper_chat_operation_event') {
-    if (value.seq !== undefined && (typeof value.seq !== 'number' || !Number.isSafeInteger(value.seq) || value.seq < 0)) return fail('seq', 'Expected a nonnegative safe operation sequence')
+    const position = observerFramePosition(value.seq, value.frame_index)
+    if (!position.ok) return fail(position.field, position.reason)
     if (typeof value.name !== 'string' || value.name.trim() === '') {
       return fail('name', 'Expected non-empty Keeper name')
     }

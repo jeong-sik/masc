@@ -1571,7 +1571,7 @@ let test_wire_observer_keeper_chat_operation_event () =
   let decode_op ?(cursor = "10") ~seq ag_ui_json =
     let data =
       Printf.sprintf
-        {|{"type":"keeper_chat_operation_event","name":"alpha","operation_id":"op-1","seq":%d,"ts_unix":1795252090.0,"ag_ui_event":%s}|}
+        {|{"type":"keeper_chat_operation_event","name":"alpha","operation_id":"op-1","seq":%d,"frame_index":0,"ts_unix":1795252090.0,"ag_ui_event":%s}|}
         seq ag_ui_json
     in
     Wire_observer.decode_frame { Sse_wire.id = Some cursor; data }
@@ -1586,7 +1586,7 @@ let test_wire_observer_keeper_chat_operation_event () =
          {
            keeper = "alpha";
            operation_id = "op-1";
-           seq = Some 1;
+           position = Some { Chat_frame_position.seq = 1; index = 0 };
            frame = Some "TEXT_MESSAGE_CONTENT";
            chunk = Some (Wire_fleet.Chunk_text_delta { delta = "Hello"; _ });
            _;
@@ -1601,7 +1601,7 @@ let test_wire_observer_keeper_chat_operation_event () =
   | Wire_observer.Event
       (Wire_observer.Keeper_chat_stream_frame
          {
-           seq = Some 2;
+           position = Some { Chat_frame_position.seq = 2; index = 0 };
            frame = Some "CUSTOM masc.KEEPER_THINKING_DELTA";
            chunk = Some (Wire_fleet.Chunk_thinking_delta { delta = "plan"; _ });
            _;
@@ -1616,7 +1616,7 @@ let test_wire_observer_keeper_chat_operation_event () =
   | Wire_observer.Event
       (Wire_observer.Keeper_chat_stream_frame
          {
-           seq = Some 3;
+           position = Some { Chat_frame_position.seq = 3; index = 0 };
            frame = Some "TOOL_CALL_START";
            chunk =
              Some
@@ -1633,7 +1633,7 @@ let test_wire_observer_keeper_chat_operation_event () =
   | Wire_observer.Event
       (Wire_observer.Keeper_chat_stream_frame
          {
-           seq = Some 4;
+           position = Some { Chat_frame_position.seq = 4; index = 0 };
            frame = Some "RUN_FINISHED";
            chunk = Some (Wire_fleet.Chunk_turn_done { operation_id = Some "op-1"; _ });
            _;
@@ -1646,6 +1646,31 @@ let test_wire_observer_keeper_chat_operation_event () =
          { frame = Some "TEXT_MESSAGE_START"; chunk = None; _ }) ->
       ()
   | _ -> Alcotest.fail "expected Chunk_ignored inner event to decode as chunk = None");
+  let decode_position fields =
+    Wire_observer.decode_frame
+      { Sse_wire.id = Some "11"
+      ; data =
+          Printf.sprintf
+            {|{"type":"keeper_chat_operation_event","name":"alpha","operation_id":"op-1",%s"ts_unix":1795252090.0,"ag_ui_event":{"type":"FUTURE_UNKNOWN_EVENT"}}|}
+            fields
+      }
+  in
+  (match (decode_position {|"seq":7,"frame_index":2,|}).decoded with
+  | Wire_observer.Event
+      (Wire_observer.Keeper_chat_stream_frame
+         { position = Some { Chat_frame_position.seq = 7; index = 2 }; _ }) ->
+      ()
+  | _ -> Alcotest.fail "seq and frame_index decode into the frame position");
+  (match (decode_position "").decoded with
+  | Wire_observer.Event (Wire_observer.Keeper_chat_stream_frame { position = None; _ }) -> ()
+  | _ -> Alcotest.fail "a frame without seq and frame_index has no position");
+  List.iter
+    (fun fields ->
+      match (decode_position fields).decoded with
+      | Wire_observer.Event (Wire_observer.Keeper_chat_stream_frame _) ->
+          Alcotest.failf "an observer frame with %s decoded" fields
+      | _ -> ())
+    [ {|"seq":7,|}; {|"frame_index":0,|}; {|"seq":-1,"frame_index":0,|} ];
   match (decode_op ~seq:6 {|{"type":"FUTURE_UNKNOWN_EVENT","foo":1}|}).decoded with
   | Wire_observer.Event
       (Wire_observer.Keeper_chat_stream_frame

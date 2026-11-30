@@ -6,9 +6,11 @@ type t
 val initial : t
 
 (** [project] advances the immutable stream identity carried by lifecycle
-    events and returns the corresponding AG-UI event, when the source event is
-    visible on the Dashboard surface. Connector-only rich blocks project to
-    [None]. Protocol keys, enums and correlation identities are preserved;
+    events and returns the AG-UI frames of the source event that the
+    Dashboard surface shows, each with its position: [seq] and the frame's
+    index among the event's frames ({!Chat_frame_position}). Every event
+    has at most one frame for now, at index 0. Connector-only rich blocks
+    have none. Protocol keys, enums and correlation identities are preserved;
     human content leaves are passed to [redact_text]. Terminal diagnostics
     project to the fixed public message/code; the actual run identity joins
     operator diagnostics.
@@ -21,7 +23,7 @@ val initial : t
     A turn opens at its [Run_started] and closes at [Run_finished] or
     [Event_error].
 
-    A [Tool_call_*] event outside an open turn projects to [None] and leaves
+    A [Tool_call_*] event outside an open turn has no frame and leaves
     the state unchanged: the stream bridge emits tool events only inside a
     turn, and a closed turn's seq would name another call. Dropping the one
     frame keeps replay and the live adapter going; raising here would take
@@ -34,4 +36,4 @@ val project :
   redact_text:(string -> string) ->
   t ->
   Keeper_chat_events.keeper_chat_event ->
-  t * Ag_ui.event option
+  t * (Chat_frame_position.t * Ag_ui.event) list

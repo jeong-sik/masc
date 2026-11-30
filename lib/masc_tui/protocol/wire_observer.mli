@@ -139,7 +139,7 @@ type event =
   | Keeper_chat_stream_frame of {
       keeper : string;
       operation_id : string;
-      seq : int option;
+      position : Chat_frame_position.t option;
       frame : string option;
       chunk : Wire_fleet.chat_stream_chunk option;
       (** Decoded AG-UI chat stream chunk from [ag_ui_event], or [None] when

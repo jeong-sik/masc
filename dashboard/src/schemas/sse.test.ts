@@ -282,6 +282,20 @@ describe('SSEMessageSchema', () => {
     expect(r.success).toBe(true)
   })
 
+  it.each([
+    [{}, true],
+    [{ seq: 4, frame_index: 0 }, true],
+    [{ seq: 4, frame_index: 3 }, true],
+    [{ seq: 4 }, false],
+    [{ frame_index: 0 }, false],
+    [{ seq: -1, frame_index: 0 }, false],
+    [{ seq: 4, frame_index: 0.5 }, false],
+  ])('reads the frame position from seq and frame_index together: %o', (fields, accepted) => {
+    const parsed = SSEMessageSchema.safeParse({ type: 'keeper_chat_operation_event', name: 'sangsu', operation_id: 'operation',
+      ...fields, ag_ui_event: { type: 'RUN_STARTED', threadId: 'keeper:sangsu', runId: 'run', timestamp: 1 } })
+    expect(parsed.success).toBe(accepted)
+  })
+
   it.each([0, 2, -1, 0.5, Number.MAX_SAFE_INTEGER + 1, undefined])('validates producer-owned tool transcript ordinal %s', ordinal => {
     const parsed = SSEMessageSchema.safeParse({ type: 'keeper_chat_operation_event', name: 'sangsu', operation_id: 'operation',
       ag_ui_event: { type: 'CUSTOM', timestamp: 1,

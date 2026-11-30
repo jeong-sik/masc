@@ -29,6 +29,14 @@ val format_event_yojson :
   ?id:int -> ?event_type:string -> Yojson.Safe.t -> string
 (** Frame JSON without allocating an intermediate serialized JSON string. *)
 
+val format_chat_frame : ?position:Chat_frame_position.t -> string -> string
+(** {!format_event} for a Keeper chat frame: the [id] field is the frame's
+    position ({!Chat_frame_position.to_sse_id}). A frame without a position
+    has no [id] field. *)
+
+val format_chat_frame_yojson : ?position:Chat_frame_position.t -> Yojson.Safe.t -> string
+(** {!format_chat_frame} of a JSON value, as {!format_event_yojson}. *)
+
 val keeper_turn_observation_key : interrupt_token:string -> string
 (** Correlates an observed preview with an already-read Owner slot without
     transmitting the interrupt token on the observer stream. *)

@@ -20,7 +20,7 @@ related: []
   - 「빠르다」는 화면 반응, 앱 시작·연결, 배터리·알림, macOS 서버 자체를 뜻한다. 이 RFC 는 앞의 셋 가운데 첫 버전이 닿는 부분을 다룬다(§3).
 - 먼저 있는 결정:
   - 대화 스트림은 AG-UI 모양의 SSE 다. frame 은 `type` 필드를 가진 평평한 JSON 객체다(`lib/ag_ui/ag_ui.ml:141`).
-  - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 이미 보낸 seq 를 다시 내지 않는다(`lib/server/server_routes_http_keeper_stream.ml:3527`). TUI 가 이 길을 쓴다(`lib/masc_tui/app/cmd_executor.ml:4239-4356`).
+  - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 `since_seq` 의 이벤트부터(포함) 다시 보내고, 클라이언트가 frame 위치로 거른다(RFC-agui-1-0-conformance D2). TUI 가 이 길을 쓴다(`lib/masc_tui/app/cmd_executor.ml:4239-4356`).
   - `MASC_HTTP_BASE_URL` 이 loopback 이 아니면 strict auth 가 켜진다(`docs/spec/09-server-transport.md:410-412`).
   - ATD 선례: `lib/sse_event/sse_event.atd` 는 dune 의 atdgen 으로 OCaml 을 만든다. TypeScript 는 `dashboard/scripts/gen-sse-types.sh` 가 만들고, `--check` 가 어긋남을 본다.
   - 성능 목표 `docs/PERFORMANCE-SLO.md`: SSE 연결 1초 미만, 이벤트 전달 P95 500ms 미만.
@@ -162,7 +162,7 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 
 서버가 지키는 사실:
 
-- 같은 `request_id` 로 다시 POST 하면, 서버는 그 operation 을 알 때만 journal 을 `since_seq` 뒤부터 다시 보낸다(`server_routes_http_keeper_stream.ml:3798-3812`, `acceptance.existing`). 새 턴은 시작하지 않는다.
+- 같은 `request_id` 로 다시 POST 하면, 서버는 그 operation 을 알 때만 journal 을 `since_seq` 의 이벤트부터(포함) 다시 보낸다(`server_routes_http_keeper_stream.ml:3798-3812`, `acceptance.existing`). 새 턴은 시작하지 않는다.
 - 서버가 모르는 operation 이면 `since_seq` 를 무시하고 처음 제출로 받는다.
 - 다시 보낸 본문의 admission 이 처음과 다르면 `Idempotency_conflict` 로 거절한다(`keeper_chat_operation_store.ml:1521-1524`, `admission_digest`).
 - journal 은 운영자 보존 일수(`Server_maintenance_toml_config.resolve_retention_days`)가 지나면 서버가 시작할 때 지운다.
@@ -170,12 +170,12 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 
 그래서 앱은 다음과 같이 한다.
 
-- 보낼 때 operation 하나를 디스크에 먼저 적는다. 적는 것은 Keeper 이름, `request_id`, 보낸 본문 원문, 받은 seq 집합이다. 수락 frame 을 받으면 그 사실도 적는다. 턴이 끝난 frame(`RUN_FINISHED`·`RUN_ERROR`)을 받으면 지운다.
-- 중복은 seq 순서가 아니라 seq 집합으로 거른다. 위 다섯째 사실 때문이다.
+- 보낼 때 operation 하나를 디스크에 먼저 적는다. 적는 것은 Keeper 이름, `request_id`, 보낸 본문 원문, 받은 frame 위치 집합이다. 수락 frame 을 받으면 그 사실도 적는다. 턴이 끝난 frame(`RUN_FINISHED`·`RUN_ERROR`)을 받으면 지운다.
+- 중복은 위치 순서가 아니라 위치 집합으로 거른다. 위 다섯째 사실 때문이다. frame 위치는 (seq, 순번)이고 SSE `id:` 는 `<seq>:<순번>` 이다(RFC-agui-1-0-conformance D2).
 
 | 상황 | 하는 일 |
 |---|---|
-| 스트림만 끊김, 앱은 살아 있음 | 저장한 본문 원문을 그대로, `since_seq` = 받은 가장 큰 seq 로 다시 POST |
+| 스트림만 끊김, 앱은 살아 있음 | 저장한 본문 원문을 그대로, `since_seq` = 받은 가장 큰 위치의 seq 로 다시 POST |
 | 앱이 뒤로 갔다 돌아옴 | 위와 같다 |
 | 앱이 종료된 뒤 다시 켬, 수락 frame 을 받았던 operation | 먼저 `GET …/:k/chat/operations/:id` 로 서버가 아는지 본다. 알면 위와 같이 다시 POST 한다 |
 | 그 조회가 `Unknown_operation` | 다시 POST 하지 않는다. 다시 보내면 새 턴이 되어 같은 말을 두 번 보내게 된다. 기록 쪽을 다시 읽고, 「보낸 것으로 확인되지 않음」을 그 메시지에 보인다 |

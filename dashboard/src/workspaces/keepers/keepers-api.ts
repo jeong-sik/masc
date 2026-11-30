@@ -10,6 +10,7 @@
  * - Flat JSON (`apiGet` / `apiMutate`): all `/keepers/*`, `/gate/keepers`, `/dashboard/agents/purge`, `/voice/transcribe`
  */
 
+import { type ChatFramePosition, observerFramePosition } from '../../lib/keeper-chat-frame-position'
 import { decodeDiscordReplyOrigin } from './discord-reply'
 import { decodePromptCapture, type PromptCapture } from './prompt-capture-wire'
 import {
@@ -924,7 +925,7 @@ export type KeeperObserverChatSignal =
   | {
       readonly kind: 'chat_operation_event'
       readonly operationId: string
-      readonly seq: number | null
+      readonly position: ChatFramePosition | null
       readonly agUiEvent: Record<string, unknown>
     }
 
@@ -990,16 +991,9 @@ export function parseKeeperLiveObserverEvent(
     const operationId = asStr(payload.operation_id)
     const agUiEvent = isRecord(payload.ag_ui_event) ? payload.ag_ui_event : null
     if (!operationId || !agUiEvent || !asStr(agUiEvent.type)) return null
-    const rawSeq = payload.seq
-    if (
-      rawSeq !== undefined
-      && rawSeq !== null
-      && (typeof rawSeq !== 'number' || !Number.isSafeInteger(rawSeq) || rawSeq < 0)
-    ) {
-      return null
-    }
-    const seq = typeof rawSeq === 'number' ? rawSeq : null
-    return { kind: 'chat_operation_event', operationId, seq, agUiEvent }
+    const position = observerFramePosition(payload.seq, payload.frame_index)
+    if (!position.ok) return null
+    return { kind: 'chat_operation_event', operationId, position: position.position, agUiEvent }
   }
   if (eventType === 'keeper_turn_succeeded' && payload) {
     const elapsedMs = asNum(payload.elapsed_ms)

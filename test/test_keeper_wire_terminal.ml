@@ -93,9 +93,12 @@ let test_note_marks_started_then_terminal () =
   check bool "take consumes the record" true
     (Option.is_none (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id))
 
+let frame_positions frames =
+  List.map (fun (position, _) -> Chat_frame_position.to_sse_id position) frames
+
 let collect_sink () =
   let events = ref [] in
-  let sink ~seq:_ event = events := event :: !events in
+  let sink ~position:_ event = events := event :: !events in
   (events, sink)
 
 let test_same_request_id_keeps_keeper_wire_audiences_separate () =
@@ -210,11 +213,12 @@ let test_settle_synthesizes_run_error_for_open_stream () =
   with_workspace @@ fun base_path ->
   let operation_id = "op-wire-cancelled" in
   let events, collect = collect_sink () in
-  let sink ~seq event =
+  let sink ~position event =
     let persisted = read_journal ~base_path ~keeper_name:"wire-test" ~operation_id in
     check int "terminal is durable before live delivery" 1 (List.length (error_entries persisted));
-    check (option int) "live cursor names the persisted event" (Some 0) seq;
-    collect ~seq event in
+    check (option string) "live position names the persisted event" (Some "0:0")
+      (Option.map Chat_frame_position.to_sse_id position);
+    collect ~position event in
   let unregister =
     Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
@@ -450,9 +454,11 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
   let entries = read_journal ~base_path ~keeper_name ~operation_id:operation_id_string in
   check int "cancelled run has one durable error" 1 (List.length (error_entries entries));
   let frames = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
-    ~operation_id:operation_id_string ~since_seq:(Journal.After_seq 1) in
+    ~operation_id:operation_id_string ~resume:(Server_keeper_chat_replay.From_seq 1) in
+  check (list string) "the replay starts at the held seq, that event included"
+    [ "1:0"; "2:0" ] (frame_positions frames);
   match frames with
-  | [2, event] ->
+  | [ _; (_, event) ] ->
     (match run_error_of event with
      (* RUN_ERROR names no thread or run; the replay belongs to the
         operation it was asked for. *)
@@ -473,9 +479,11 @@ let test_failed_continuation_after_prior_finished_segment () =
   Stream.For_testing.synthesize_wire_terminal_on_settle ~base_path ~keeper_name
     ~operation_id ~execution:(failed_execution "continuation interrupted before projection");
   let frames = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
-    ~operation_id ~since_seq:(Journal.After_seq 1) in
+    ~operation_id ~resume:(Server_keeper_chat_replay.From_seq 1) in
+  check (list string) "the replay starts at the held seq, that event included"
+    [ "1:0"; "2:0" ] (frame_positions frames);
   match frames with
-  | [2, event] -> check bool "old finish did not hide new failure" true
+  | [ _; (_, event) ] -> check bool "old finish did not hide new failure" true
       (is_run_error event)
   | _ -> fail "continuation failure disappeared behind its prior terminal"
 
@@ -611,7 +619,7 @@ let test_journal_failure_skips_live_broadcast () =
   Unix.mkdir (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id) 0o700;
   let delivered = ref [] in
   let unregister = Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id
-    (fun ~seq event -> delivered := (seq, event) :: !delivered) in
+    (fun ~position event -> delivered := (position, event) :: !delivered) in
   Fun.protect ~finally:unregister @@ fun () ->
   Stream.For_testing.synthesize_wire_terminal_on_settle ~base_path ~keeper_name
     ~operation_id ~execution:(failed_execution "interrupted despite journal failure");
@@ -857,7 +865,7 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
     check int "retry appends no duplicate" 3 (List.length (read_journal ~base_path ~keeper_name ~operation_id));
     let replayed = Hashtbl.create 4 in
     let suffix = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
-      ~since_seq:(Journal.After_seq 50) in
+      ~resume:(Server_keeper_chat_replay.From_seq 50) in
     check int "the client's live cursor is ahead of the journal" 0 (List.length suffix);
     let fallback = Stream.For_testing.operation_terminal_after_replay ~base_path ~keeper_name ~operation ~replayed in
     (match fallback with
@@ -866,8 +874,9 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
          let wire = Ag_ui.event_to_sse event in
          check bool "the supplemental frame does not regress the cursor" false (String.starts_with ~prefix:"id:" wire)
      | None -> fail "a cursor beyond the repaired journal lost the terminal");
-    Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id ~since_seq:Journal.Whole_turn
-    |> List.iter (fun (seq,_) -> Hashtbl.replace replayed seq ());
+    Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
+      ~resume:Server_keeper_chat_replay.Whole_turn
+    |> List.iter (fun (position,_) -> Hashtbl.replace replayed position ());
     check bool "ordinary replay already includes this exact terminal" true
       (Option.is_none (Stream.For_testing.operation_terminal_after_replay ~base_path ~keeper_name ~operation ~replayed));
     let metadata = `Assoc ["operation_id",`String operation_id;"completed_at",`Float 3.] in
@@ -1139,7 +1148,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   let sink_received = ref [] in
   let unregister_sink =
     Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name
-      ~operation_id:op_str (fun ~seq ev -> sink_received := (seq, ev) :: !sink_received)
+      ~operation_id:op_str (fun ~position ev -> sink_received := (position, ev) :: !sink_received)
   in
   Fun.protect ~finally:(fun () ->
     Sse.unsubscribe_external sub_id;
@@ -1377,7 +1386,7 @@ let test_connector_delivery_failure_emits_run_error_after_run_finished () =
   let sink_received = ref [] in
   let unregister_sink =
     Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name
-      ~operation_id:op_str (fun ~seq ev -> sink_received := (seq, ev) :: !sink_received)
+      ~operation_id:op_str (fun ~position ev -> sink_received := (position, ev) :: !sink_received)
   in
   Fun.protect ~finally:(fun () ->
     Sse.unsubscribe_external sub_id;

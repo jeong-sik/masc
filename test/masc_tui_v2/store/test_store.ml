@@ -824,7 +824,7 @@ let test_compact_composer_and_drafts () =
            keeper = "alpha";
            request_id = tx_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_accepted
                {
@@ -851,7 +851,7 @@ let test_compact_composer_and_drafts () =
            keeper = "alpha";
            request_id = tx_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_turn_done
                {
@@ -1692,7 +1692,7 @@ let test_verifier_regressions () =
            keeper = "alpha";
            request_id = dup_tx_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_accepted
                {
@@ -1735,7 +1735,7 @@ let test_verifier_regressions () =
            keeper = "alpha";
            request_id = dup_tx_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_error
                { operation_id = Some "op-dup"; code = Some "503"; message = "busy" };
@@ -1782,7 +1782,7 @@ let test_verifier_regressions () =
            keeper = "alpha";
            request_id = btw_id;
            is_btw = true;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_text_delta
                {
@@ -7617,7 +7617,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_a.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_accepted
                {
@@ -7642,7 +7642,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_a.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_thinking_delta
                { operation_id = None; delta = "reasoning..."; owner = None };
@@ -7660,7 +7660,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_a.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_tool_start
                {
@@ -7685,7 +7685,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_a.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_tool_end
                {
@@ -7706,7 +7706,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_a.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_text_delta
                {
@@ -7749,7 +7749,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_b.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_accepted
                {
@@ -7816,7 +7816,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_a.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_turn_done
                { operation_id = Some tx_a.request_id; turn_ref = None; reply = None };
@@ -7873,7 +7873,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_b.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk = Wire_fleet.Chunk_run_started { operation_id = Some tx_b.request_id };
          })
   in
@@ -7885,7 +7885,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_b.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_text_delta
                {
@@ -7903,7 +7903,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_a.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_error
                {
@@ -8073,7 +8073,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_q.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_accepted
                {
@@ -8115,7 +8115,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            keeper = "alpha-leader";
            request_id = tx_q.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_accepted
                {
@@ -10500,7 +10500,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   let feed (m : Model.t) ~request_id chunk =
     Update.step ~now:t0 m
       (Msg.Chat_stream_chunk
-         { epoch = m.epoch; keeper; request_id; is_btw = false; seq = None; chunk })
+         { epoch = m.epoch; keeper; request_id; is_btw = false; position = None; chunk })
   in
   (* Idle: Enter sends request A, and A streams a partial reply. *)
   let m1, cmds1 = press "first" m0 in
@@ -12523,7 +12523,7 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
     fst
       (Update.step ~now:t0 m
          (Msg.Chat_stream_chunk
-            { epoch = m.epoch; keeper; request_id = btw_id; is_btw = true; seq = None; chunk }))
+            { epoch = m.epoch; keeper; request_id = btw_id; is_btw = true; position = None; chunk }))
   in
   let m_btw =
     m0
@@ -12540,13 +12540,42 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
            (Wire_fleet.Chunk_turn_done
               { operation_id = Some btw_id; turn_ref = None; reply = None }))
   in
-  match m_btw.drafts.btw with
-  | Drafts.Btw_answered { reply; _ } ->
-      Alcotest.(check string) "/btw retires attempt 1 and keeps attempt 2"
-        "btw clean" reply
-  | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
-  | Drafts.Btw_failed _ ->
-      Alcotest.fail "expected Btw_answered"
+  (match m_btw.drafts.btw with
+   | Drafts.Btw_answered { reply; _ } ->
+       Alcotest.(check string) "/btw retires attempt 1 and keeps attempt 2"
+         "btw clean" reply
+   | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
+   | Drafts.Btw_failed _ ->
+       Alcotest.fail "expected Btw_answered");
+  (* Resume re-sends from the seq it names, so the same position must not
+     append twice to the [/btw] buffer. *)
+  let drafts1, btw_id2 =
+    Drafts.start_btw ~now:t0 ~keeper ~prompt:"dup?" Drafts.empty
+  in
+  let m_d0 = { (Model.initial ~auth_session:Rbac.single_user_local_admin ()) with drafts = drafts1 } in
+  let feed_pos ~seq m chunk =
+    let pos = { Chat_frame_position.seq; index = 0 } in
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Chat_stream_chunk
+            { epoch = m.epoch; keeper; request_id = btw_id2; is_btw = true; position = Some pos; chunk }))
+  in
+  let m_d1 =
+    m_d0
+    |> (fun m -> feed_pos ~seq:10 m (Wire_fleet.Chunk_run_started { operation_id = Some btw_id2 }))
+    |> (fun m -> feed_pos ~seq:11 m (delta ~owner:(obs 1 0) "dup-once"))
+    |> (fun m -> feed_pos ~seq:11 m (delta ~owner:(obs 1 0) "dup-once"))
+    |> (fun m ->
+         feed_pos ~seq:12 m
+           (Wire_fleet.Chunk_turn_done
+              { operation_id = Some btw_id2; turn_ref = None; reply = None }))
+  in
+  (match m_d1.drafts.btw with
+   | Drafts.Btw_answered { reply; _ } ->
+      Alcotest.(check string) "/btw drops a repeated position" "dup-once" reply
+   | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _
+   | Drafts.Btw_failed _ ->
+      Alcotest.fail "expected Btw_answered")
 
 let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   let slot_now = 1_795_251_600 in
@@ -17518,7 +17547,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   let apply ?(request_id = request_id) m chunk =
     fst (Update.step ~now:t1 m
            (Msg.Chat_stream_chunk
-              { epoch = m.epoch; keeper; request_id; is_btw = false; seq = None; chunk }))
+              { epoch = m.epoch; keeper; request_id; is_btw = false; position = None; chunk }))
   in
   let apply_json m json =
     match Wire_fleet.decode_chat_stream_chunk (Yojson.Safe.from_string json) with
@@ -17875,7 +17904,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
            keeper;
            request_id = tx_q.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_accepted
                {
@@ -17948,7 +17977,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         tool_only_settled = false;
         last_error = None;
         from_observer = false;
-        seen_seqs = Fleet_store.Int_set.empty;
+        seen_positions = Fleet_store.Position_set.empty;
         attachments = [];
       }
     in
@@ -18210,7 +18239,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       tool_only_settled = false;
       last_error = None;
       from_observer = false;
-      seen_seqs = Fleet_store.Int_set.empty;
+      seen_positions = Fleet_store.Position_set.empty;
       attachments = [];
     }
   in
@@ -18273,7 +18302,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
            keeper;
            request_id = tx_q.request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_accepted
                {
@@ -18506,7 +18535,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
              keeper;
              request_id = tx_s.request_id;
              is_btw = false;
-             seq = None;
+             position = None;
              chunk =
                Wire_fleet.Chunk_accepted
                  {
@@ -18603,7 +18632,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
            keeper;
            request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_text_delta
                {
@@ -18666,7 +18695,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
            keeper;
            request_id = new_request_id;
            is_btw = false;
-           seq = None;
+           position = None;
            chunk =
              Wire_fleet.Chunk_accepted
                {
@@ -21273,7 +21302,7 @@ let test_layer1_input_esc_focus_traps () =
              keeper;
              request_id = tx_s.request_id;
              is_btw = false;
-             seq = None;
+             position = None;
              chunk =
                Wire_fleet.Chunk_accepted
                  {
@@ -29254,7 +29283,7 @@ let () =
                        keeper;
                        request_id = "req-live-9";
                        is_btw = false;
-                       seq = None;
+                       position = None;
                        chunk =
                          Wire_fleet.Chunk_tool_end
                            {
@@ -31741,7 +31770,7 @@ let () =
                        keeper = "alpha";
                        request_id = "req-apr";
                        is_btw = false;
-                       seq = None;
+                       position = None;
                        chunk;
                      })
               in
@@ -31941,7 +31970,7 @@ let () =
                                     {
                                       keeper;
                                       operation_id;
-                                      seq;
+                                      position = Option.map (fun seq -> Chat_frame_position.first ~seq) seq;
                                       frame = None;
                                       chunk;
                                       at_unix = 1795252090.0;
@@ -32128,7 +32157,7 @@ let () =
                        keeper;
                        request_id = "op-dir-1";
                        is_btw = false;
-                       seq = None;
+                       position = None;
                        chunk =
                          Wire_fleet.Chunk_text_delta
                            {
@@ -32211,7 +32240,7 @@ let () =
                          false)
                    (Chat_transcript.project_transcript ~model:m_race2 ~keeper)));
           Alcotest.test_case
-            "observer handoff after direct transport EOF/detach vs terminal completion and bounded seen_seqs"
+            "observer handoff after direct transport EOF/detach vs terminal completion and bounded seen_positions"
             `Quick
             (fun () ->
               let t0 = Clock.Mono.of_ns 2_000_000L in
@@ -32243,7 +32272,7 @@ let () =
                        keeper;
                        request_id;
                        is_btw = false;
-                       seq;
+                       position = Option.map (fun seq -> Chat_frame_position.first ~seq) seq;
                        chunk;
                      })
               in
@@ -32262,7 +32291,7 @@ let () =
                                     {
                                       keeper;
                                       operation_id;
-                                      seq;
+                                      position = Option.map (fun seq -> Chat_frame_position.first ~seq) seq;
                                       frame = None;
                                       chunk = Some chunk;
                                       at_unix = 1795252100.0;
@@ -32304,10 +32333,34 @@ let () =
                      })
               in
               let buf_d1 = Fleet_store.String_map.find keeper m_d1.fleet.chat_streams in
-              Alcotest.(check bool) "direct seq=1 recorded in seen_seqs" true
-                (Fleet_store.Int_set.mem 1 buf_d1.seen_seqs);
+              Alcotest.(check bool) "direct seq=1 recorded in seen_positions" true
+                (Fleet_store.Position_set.mem (Chat_frame_position.first ~seq:1) buf_d1.seen_positions);
               Alcotest.(check bool) "direct stream terminal_seen=false before terminal"
                 false buf_d1.terminal_seen;
+              (* One event can produce several frames: a second frame of a
+                 seen event is new, the same position again is not. *)
+              let text_of fleet =
+                (Fleet_store.String_map.find keeper fleet.Fleet_store.chat_streams).text
+              in
+              let second_frame = { Chat_frame_position.seq = 1; index = 1 } in
+              let more =
+                Wire_fleet.Chunk_text_delta
+                  {
+                    operation_id = Some op_eof;
+                    delta = "lo";
+                    owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                  }
+              in
+              let with_second =
+                Fleet_store.apply_chat_stream_chunk ~position:second_frame ~keeper
+                  ~request_id:req_id more m_d1.fleet
+              in
+              Alcotest.(check string) "another frame of a seen event applies" "Hello"
+                (text_of with_second);
+              Alcotest.(check string) "the same position again is a duplicate" "Hello"
+                (text_of
+                   (Fleet_store.apply_chat_stream_chunk ~position:second_frame ~keeper
+                      ~request_id:req_id more with_second));
               let m_eof, _ =
                 Update.step ~now:t0 m_d1
                   (Msg.Chat_stream_done
@@ -32464,7 +32517,7 @@ let () =
                 |> Fleet_store.finish_chat_stream ~keeper ~request_id:"req-err-eof"
                      ~error:(Some "socket reset")
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-err-eof" ~seq:(Some 10)
+                     ~operation_id:"op-err-eof" ~position:(Some (Chat_frame_position.first ~seq:10))
                      (Wire_fleet.Chunk_text_delta
                         {
                           operation_id = Some "op-err-eof";
@@ -32495,7 +32548,7 @@ let () =
                           control_token = None;
                         })
                 |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
-                     ~seq:1
+                     ~position:(Chat_frame_position.first ~seq:1)
                      (Wire_fleet.Chunk_text_delta
                         {
                           operation_id = Some "op-det-1";
@@ -32516,7 +32569,7 @@ let () =
               let fleet_det_resumed =
                 fleet_detached
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-det-1" ~seq:(Some 1)
+                     ~operation_id:"op-det-1" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_text_delta
                         {
                           operation_id = Some "op-det-1";
@@ -32524,7 +32577,7 @@ let () =
                           owner = Wire_chat_journal.Unobserved_scope (Some 0);
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-det-1" ~seq:(Some 2)
+                     ~operation_id:"op-det-1" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_text_delta
                         {
                           operation_id = Some "op-det-1";
@@ -32631,7 +32684,7 @@ let () =
                           message = "boom";
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-err-term" ~seq:(Some 1)
+                     ~operation_id:"op-err-term" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_text_delta
                         {
                           operation_id = Some "op-err-term";
@@ -32692,7 +32745,7 @@ let () =
                        next_cursor = None;
                      }
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:op_eof ~seq:(Some 2)
+                     ~operation_id:op_eof ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_text_delta
                         {
                           operation_id = Some op_eof;
@@ -32716,34 +32769,34 @@ let () =
                 Fleet_store.empty
                 (* seq 0: RUN_STARTED for all 3 members *)
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-1" ~seq:(Some 0)
+                     ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-batch-1" })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-2" ~seq:(Some 0)
+                     ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-batch-2" })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-3" ~seq:(Some 0)
+                     ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-batch-3" })
                 (* seq 1: KEEPER_CHAT_BATCH_BOUND for all 3 members *)
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-1" ~seq:(Some 1)
+                     ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_batch_bound
                         {
                           operation_id = "op-batch-1";
                           execution_id = "op-batch-1";
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-2" ~seq:(Some 1)
+                     ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_batch_bound
                         {
                           operation_id = "op-batch-2";
                           execution_id = "op-batch-1";
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-3" ~seq:(Some 1)
+                     ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_batch_bound
                         {
                           operation_id = "op-batch-3";
@@ -32751,7 +32804,7 @@ let () =
                         })
                 (* seq 2: KEEPER_RUNTIME_ATTEMPT_STARTED for all 3 members *)
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-1" ~seq:(Some 2)
+                     ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_runtime_attempt_started
                         {
                           operation_id = Some "op-batch-1";
@@ -32759,7 +32812,7 @@ let () =
                           attempt_index = Some 1;
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-2" ~seq:(Some 2)
+                     ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_runtime_attempt_started
                         {
                           operation_id = Some "op-batch-2";
@@ -32767,7 +32820,7 @@ let () =
                           attempt_index = Some 1;
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-3" ~seq:(Some 2)
+                     ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_runtime_attempt_started
                         {
                           operation_id = Some "op-batch-3";
@@ -32775,7 +32828,7 @@ let () =
                           attempt_index = Some 1;
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-3" ~seq:(Some 3)
+                     ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:3))
                      (Wire_fleet.Chunk_text_delta
                         {
                           operation_id = Some "op-batch-3";
@@ -32783,7 +32836,7 @@ let () =
                           owner = Wire_chat_journal.Unobserved_scope (Some 0);
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-batch-3" ~seq:(Some 4)
+                     ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:4))
                      (Wire_fleet.Chunk_turn_done
                         {
                           operation_id = Some "op-batch-3";
@@ -32820,11 +32873,11 @@ let () =
               let fleet_tool_only =
                 Fleet_store.empty
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-ext-effect" ~seq:(Some 0)
+                     ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-ext-effect" })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-ext-effect" ~seq:(Some 1)
+                     ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_tool_start
                         {
                           operation_id = Some "op-ext-effect";
@@ -32835,7 +32888,7 @@ let () =
                           args_preview = None;
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-ext-effect" ~seq:(Some 2)
+                     ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_reply_details
                         {
                           operation_id = Some "op-ext-effect";
@@ -32844,11 +32897,11 @@ let () =
                           turn_ref = None;
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-ext-effect" ~seq:(Some 3)
+                     ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:3))
                      (Wire_fleet.Chunk_external_effect_completed
                         { operation_id = Some "op-ext-effect" })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                     ~operation_id:"op-ext-effect" ~seq:(Some 4)
+                     ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:4))
                      (Wire_fleet.Chunk_turn_done
                         {
                           operation_id = Some "op-ext-effect";
@@ -32881,16 +32934,16 @@ let () =
                 true
                 (Chat_transcript.stream_reply_already_persisted
                    [ persisted_tool_row ] buf_tool_only);
-              (* (e) seen_seqs stays bounded at Fleet_store.max_seen_seqs by pruning oldest. *)
+              (* (e) seen_positions stays bounded at Fleet_store.max_seen_positions by pruning oldest. *)
               let overflow = 10 in
-              let total_seqs = Fleet_store.max_seen_seqs + overflow in
+              let total_seqs = Fleet_store.max_seen_positions + overflow in
               let fleet_bounded =
                 let rec loop i fl =
                   if i > total_seqs then fl
                   else
                     let fl' =
                       Fleet_store.apply_observer_chat_stream_chunk ~keeper
-                        ~operation_id:"op-bounded" ~seq:(Some i)
+                        ~operation_id:"op-bounded" ~position:(Some (Chat_frame_position.first ~seq:i))
                         (Wire_fleet.Chunk_text_delta
                            {
                              operation_id = Some "op-bounded";
@@ -32906,13 +32959,13 @@ let () =
               let buf_bounded =
                 Fleet_store.String_map.find keeper fleet_bounded.chat_streams
               in
-              Alcotest.(check int) "seen_seqs cardinal capped at max_seen_seqs"
-                Fleet_store.max_seen_seqs
-                (Fleet_store.Int_set.cardinal buf_bounded.seen_seqs);
-              Alcotest.(check bool) "oldest seq pruned when exceeding max_seen_seqs"
-                false (Fleet_store.Int_set.mem 1 buf_bounded.seen_seqs);
-              Alcotest.(check bool) "newest seq retained when exceeding max_seen_seqs"
-                true (Fleet_store.Int_set.mem total_seqs buf_bounded.seen_seqs));
+              Alcotest.(check int) "seen_positions cardinal capped at max_seen_positions"
+                Fleet_store.max_seen_positions
+                (Fleet_store.Position_set.cardinal buf_bounded.seen_positions);
+              Alcotest.(check bool) "oldest seq pruned when exceeding max_seen_positions"
+                false (Fleet_store.Position_set.mem (Chat_frame_position.first ~seq:1) buf_bounded.seen_positions);
+              Alcotest.(check bool) "newest seq retained when exceeding max_seen_positions"
+                true (Fleet_store.Position_set.mem (Chat_frame_position.first ~seq:total_seqs) buf_bounded.seen_positions));
           Alcotest.test_case
             "R4 hygiene: error reason ANSI scrub and btw_max_scroll scrubbed height"
             `Quick (fun () ->
@@ -33014,7 +33067,7 @@ let () =
                        keeper;
                        request_id = "req-par";
                        is_btw = false;
-                       seq = None;
+                       position = None;
                        chunk;
                      })
               in
@@ -33107,7 +33160,7 @@ let () =
                                     {
                                       keeper;
                                       operation_id = "op-par";
-                                      seq = Some 99;
+                                      position = Some (Chat_frame_position.first ~seq:99);
                                       frame = None;
                                       chunk =
                                         Some

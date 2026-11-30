@@ -67,11 +67,9 @@ let chat_appended ~keeper_name ?connector ?audio () =
       (Printexc.to_string exn)
 
 
-let operation_event_to_json ~keeper_name ~operation_id ~seq ~event =
-  let seq_fields =
-    match seq with
-    | None -> []
-    | Some seq -> [ "seq", `Int seq ]
+let operation_event_to_json ~keeper_name ~operation_id ~position ~event =
+  let position_fields =
+    Option.fold ~none:[] ~some:Chat_frame_position.to_observer_fields position
   in
   `Assoc
     ([ "type", `String "keeper_chat_operation_event"
@@ -80,13 +78,13 @@ let operation_event_to_json ~keeper_name ~operation_id ~seq ~event =
      ; "ag_ui_event", Ag_ui.event_to_json event
      ; "ts_unix", `Float (Time_compat.now ())
      ]
-     @ seq_fields)
+     @ position_fields)
 ;;
 
-let operation_event ~keeper_name ~operation_id ~seq ~event =
+let operation_event ~keeper_name ~operation_id ~position ~event =
   try
     Sse.broadcast_to Sse.Observers
-      (operation_event_to_json ~keeper_name ~operation_id ~seq ~event)
+      (operation_event_to_json ~keeper_name ~operation_id ~position ~event)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->

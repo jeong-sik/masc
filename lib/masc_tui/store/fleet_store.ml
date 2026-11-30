@@ -4,7 +4,7 @@ open Masc_tui_protocol
 
 module String_map = Map.Make (String)
 module String_set = Set.Make (String)
-module Int_set = Set.Make (Int)
+module Position_set = Set.Make (Chat_frame_position)
 
 module Operation_map = Map.Make (struct
   type t = string * string
@@ -94,7 +94,7 @@ type chat_stream_buffer = {
   tool_only_settled : bool;
   last_error : string option;
   from_observer : bool;
-  seen_seqs : Int_set.t;
+  seen_positions : Position_set.t;
 }
 
 let buffer_operation_ids (buf : chat_stream_buffer) =
@@ -103,15 +103,15 @@ let buffer_operation_ids (buf : chat_stream_buffer) =
   | Some exec_id when not (String.equal exec_id primary) -> [ primary; exec_id ]
   | Some _ | None -> [ primary ]
 
-let max_seen_seqs = 4096
+let max_seen_positions = 4096
 
-let add_seen_seq s seen =
-  if Int_set.mem s seen then seen
+let add_seen_position s seen =
+  if Position_set.mem s seen then seen
   else
-    let next = Int_set.add s seen in
-    if Int_set.cardinal next > max_seen_seqs then
-      match Int_set.min_elt_opt next with
-      | Some oldest -> Int_set.remove oldest next
+    let next = Position_set.add s seen in
+    if Position_set.cardinal next > max_seen_positions then
+      match Position_set.min_elt_opt next with
+      | Some oldest -> Position_set.remove oldest next
       | None -> next
     else next
 
@@ -1713,7 +1713,7 @@ let fresh_stream_buffer ~from_observer ~operation_id ~request_id =
     tool_only_settled = false;
     last_error = None;
     from_observer;
-    seen_seqs = Int_set.empty;
+    seen_positions = Position_set.empty;
   }
 
 let start_chat_stream ~keeper ~request_id t =
@@ -2465,26 +2465,26 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
             chat_scroll_offset;
           })
 
-let record_stream_seq ~keeper ~from_observer ~request_id ~seq t =
-  match seq with
+let record_stream_position ~keeper ~from_observer ~request_id ~position t =
+  match position with
   | None -> t
   | Some s -> (
       match String_map.find_opt keeper t.chat_streams with
       | Some b
         when Bool.equal b.from_observer from_observer
              && stream_matches_key ~from_observer ~request_id b ->
-          if Int_set.mem s b.seen_seqs then t
+          if Position_set.mem s b.seen_positions then t
           else
-            let updated = { b with seen_seqs = add_seen_seq s b.seen_seqs } in
+            let updated = { b with seen_positions = add_seen_position s b.seen_positions } in
             { t with chat_streams = String_map.add keeper updated t.chat_streams }
       | Some _ | None -> t)
 
-let apply_chat_stream_chunk ?(allow_takeover = false) ?seq ~keeper ~request_id
+let apply_chat_stream_chunk ?(allow_takeover = false) ?position ~keeper ~request_id
     chunk t =
   let is_dup =
-    match seq, String_map.find_opt keeper t.chat_streams with
+    match position, String_map.find_opt keeper t.chat_streams with
     | Some s, Some b
-      when String.equal b.request_id request_id && Int_set.mem s b.seen_seqs ->
+      when String.equal b.request_id request_id && Position_set.mem s b.seen_positions ->
         true
     | Some _, Some _ | Some _, None | None, (Some _ | None) -> false
   in
@@ -2495,7 +2495,7 @@ let apply_chat_stream_chunk ?(allow_takeover = false) ?seq ~keeper ~request_id
         ~request_id ~operation_id_hint:None chunk t
     in
     if next == t then next
-    else record_stream_seq ~keeper ~from_observer:false ~request_id ~seq next
+    else record_stream_position ~keeper ~from_observer:false ~request_id ~position next
 
 let is_observer_ghost_chunk = function
   | Wire_fleet.Chunk_ignored
@@ -2539,7 +2539,7 @@ let is_observer_ghost_chunk = function
   | Wire_fleet.Chunk_media_delta _ ->
       false
 
-let apply_observer_chat_stream_chunk ~keeper ~operation_id ~seq chunk t =
+let apply_observer_chat_stream_chunk ~keeper ~operation_id ~position chunk t =
   match chunk with
   | Wire_fleet.Chunk_ignored -> t
   | Wire_fleet.Chunk_accepted _
@@ -2572,12 +2572,12 @@ let apply_observer_chat_stream_chunk ~keeper ~operation_id ~seq chunk t =
         apply_chat_stream_chunk_core ~from_observer:true ~allow_takeover:true
           ~keeper ~request_id:operation_id
           ~operation_id_hint:(Some operation_id) chunk base
-        |> record_stream_seq ~keeper ~from_observer:true
-             ~request_id:operation_id ~seq
+        |> record_stream_position ~keeper ~from_observer:true
+             ~request_id:operation_id ~position
       in
       let is_seen b =
-        match seq with
-        | Some s -> Int_set.mem s b.seen_seqs
+        match position with
+        | Some s -> Position_set.mem s b.seen_positions
         | None -> false
       in
       let is_same_batch_sibling (b : chat_stream_buffer) =
@@ -2610,7 +2610,7 @@ let apply_observer_chat_stream_chunk ~keeper ~operation_id ~seq chunk t =
             (* Direct stream ended on transport EOF/error or epoch detach
                without a terminal frame (or observer buffer was detached):
                hand off ownership to observer SSE while keeping accumulated
-               text, thinking, tools, text_ownership, and seen_seqs intact. *)
+               text, thinking, tools, text_ownership, and seen_positions intact. *)
             let resumed =
               {
                 b with

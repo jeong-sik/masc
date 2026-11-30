@@ -912,7 +912,7 @@ let test_compose_paste_and_inspector_flow () =
            keeper;
            request_id = "req-1";
            is_btw = false;
-           seq = Some 1;
+           position = Some (Chat_frame_position.first ~seq:1);
            chunk =
              Wire_fleet.Chunk_attachment
                {

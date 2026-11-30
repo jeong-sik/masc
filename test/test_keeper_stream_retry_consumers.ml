@@ -133,8 +133,8 @@ let test_tui_and_journal failure () =
     Journal.append journal ~seq ~ts event;
     let next, projected = Projection.project ~seq ~timestamp:ts ~redact_text:Fun.id !projection event in
     projection := next;
-    Option.iter (fun ev ->
-      let sse = Ag_ui.event_to_sse ~id:seq ev in
+    List.iter (fun (position, ev) ->
+      let sse = Ag_ui.chat_event_to_sse ~position ev in
       Sse_wire.data_payloads_of_stream sse
       |> List.iter (fun payload ->
         wire_frames := Yojson.Safe.from_string payload :: !wire_frames))

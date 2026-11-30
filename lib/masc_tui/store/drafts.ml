@@ -62,6 +62,7 @@ type btw_status =
       keeper : string;
       prompt : string;
       started_at : Clock.Mono.t;
+      last_position : Chat_frame_position.t option;
     }
   | Btw_streaming of {
       request_id : string;
@@ -69,6 +70,7 @@ type btw_status =
       prompt : string;
       buffer : string;
       ownership : Cut_reply.ownership;
+      last_position : Chat_frame_position.t option;
     }
   | Btw_answered of { keeper : string; prompt : string; reply : string }
   | Btw_failed of { keeper : string; prompt : string; reason : string }
@@ -1019,7 +1021,9 @@ let start_btw ~now ~keeper ~prompt t =
   let next_seq =
     if t.next_request_seq = Int.max_int then 1 else t.next_request_seq + 1
   in
-  let btw = Btw_sending { request_id; keeper; prompt; started_at = now } in
+  let btw =
+    Btw_sending { request_id; keeper; prompt; started_at = now; last_position = None }
+  in
   ({ t with btw; next_request_seq = next_seq }, request_id)
 
 let reset_btw_run ~request_id t =
@@ -1052,6 +1056,32 @@ let retire_btw_attempt ~request_id t =
     ->
       t
 
+(* The watermark of the last frame the [/btw] path applied. Resume re-sends
+   from the seq it names, so a delta already applied would be appended twice. *)
+let btw_last_position ~request_id t =
+  match t.btw with
+  | Btw_sending { request_id = id; last_position; _ }
+  | Btw_streaming { request_id = id; last_position; _ } ->
+      if String.equal id request_id then last_position else None
+  | Btw_idle | Btw_answered _ | Btw_failed _ -> None
+
+let btw_already_applied ~request_id ~position t =
+  match position, btw_last_position ~request_id t with
+  | Some position, Some last -> Chat_frame_position.compare position last <= 0
+  | Some _, None | None, (Some _ | None) -> false
+
+let record_btw_position ~request_id ~position t =
+  match position with
+  | None -> t
+  | Some _ when btw_already_applied ~request_id ~position t -> t
+  | Some position -> (
+      match t.btw with
+      | Btw_sending x when String.equal x.request_id request_id ->
+          { t with btw = Btw_sending { x with last_position = Some position } }
+      | Btw_streaming x when String.equal x.request_id request_id ->
+          { t with btw = Btw_streaming { x with last_position = Some position } }
+      | Btw_sending _ | Btw_streaming _ | Btw_idle | Btw_answered _ | Btw_failed _ -> t)
+
 let append_btw_delta ?(owner = Wire_chat_journal.Unobserved_scope None)
     ~request_id ~delta t =
   match t.btw with
@@ -1068,6 +1098,7 @@ let append_btw_delta ?(owner = Wire_chat_journal.Unobserved_scope None)
                   prompt = s.prompt;
                   buffer = delta;
                   ownership;
+                  last_position = s.last_position;
                 };
           }
       | Cut_reply.Drop -> t)

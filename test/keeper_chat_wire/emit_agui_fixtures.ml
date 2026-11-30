@@ -5,7 +5,8 @@
    unchanged.
 
    agui_frames.json lists {case, frame}. agui_frames.sse carries the same
-   frames as one SSE stream framed by the server's Sse_wire, with ids from 1. *)
+   frames as one SSE stream framed by the server's Sse_wire. Each frame's id
+   is a chat frame position <n>:0, n counting the cases from 1. *)
 
 let frame_json event = Agui_frame_cases.normalize (Ag_ui.event_to_json event)
 
@@ -20,7 +21,10 @@ let json () =
 let sse () =
   List.iteri
     (fun index (_, event) ->
-      print_string (Sse_wire.format_event_yojson ~id:(index + 1) (frame_json event)))
+      print_string
+        (Sse_wire.format_chat_frame_yojson
+           ~position:(Chat_frame_position.first ~seq:(index + 1))
+           (frame_json event)))
     Agui_frame_cases.cases
 
 let () =

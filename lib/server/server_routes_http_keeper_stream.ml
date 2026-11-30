@@ -76,7 +76,7 @@ let take_operation_wire_stream ~base_path ~keeper_name ~operation_id =
     Hashtbl.remove operation_wire_streams key;
     state)
 
-type operation_live_sink = seq:int option -> Ag_ui.event -> unit
+type operation_live_sink = position:Chat_frame_position.t option -> Ag_ui.event -> unit
 
 let operation_live_sinks :
   (operation_stream_key, (int * operation_live_sink) list) Hashtbl.t =
@@ -125,7 +125,7 @@ let note_operation_wire_terminal_if_live ~base_path ~keeper_name ~operation_id =
         Hashtbl.replace operation_wire_streams key Wire_terminal_sent))
 ;;
 
-let publish_operation_live_event ~base_path ~keeper_name ~operation_id ~seq event =
+let publish_operation_live_event ~base_path ~keeper_name ~operation_id ~position event =
   let key = operation_stream_key ~base_path ~keeper_name ~operation_id in
   let sinks =
     Stdlib.Mutex.protect operation_live_sinks_mu (fun () ->
@@ -135,7 +135,7 @@ let publish_operation_live_event ~base_path ~keeper_name ~operation_id ~seq even
   in
   List.iter
     (fun (_, sink) ->
-       try sink ~seq event with
+       try sink ~position event with
        | Eio.Cancel.Cancelled _ as exn -> raise exn
        | exn ->
          Log.Keeper.warn
@@ -193,12 +193,13 @@ type keeper_chat_stream_request = {
   sender_keeper : Keeper_identity.Keeper_id.t option;
   attachments : Keeper_chat_store.attachment list;
   direct_message : Keeper_invocation_contract.direct_message;
-  since_seq : Keeper_chat_event_log.replay_position;
+  since_seq : Server_keeper_chat_replay.resume;
       (** Where a re-POST of the same [request_id] asks the replay to start:
-          after the last journal seq the client received, or the whole turn
-          — which is also what an absent field, a first submit, says. When
-          the owner already holds the operation the handler replays the
-          journaled suffix before the live sink attaches. *)
+          at the journal seq of the last frame the client received, that
+          event included, or the whole turn — which is also what an absent
+          field, a first submit, says. When the owner already holds the
+          operation the handler replays the journal from there before the
+          live sink attaches. *)
 }
 
 let keeper_chat_stream_error_json message =
@@ -490,13 +491,13 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
     in
     let* since_seq =
       (* The wire's absence rule lives in
-         [Keeper_chat_event_log.replay_position_of_wire]: no [since_seq] is
-         the whole turn, [n >= 0] is the last journal seq already received.
+         [Server_keeper_chat_replay.resume_of_wire]: no [since_seq] is the
+         whole turn, [n >= 0] is the seq of the last frame already received.
          Anything else, [null] included, is not a position. *)
       let rejected =
         Error
-          "since_seq must be an integer >= 0, the last journal seq already \
-           received; omit it for the whole turn"
+          "since_seq must be an integer >= 0, the seq of the last frame \
+           already received; omit it for the whole turn"
       in
       let* raw =
         match List.assoc_opt "since_seq" fields with
@@ -504,8 +505,8 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
         | Some (`Int raw) -> Ok (Some raw)
         | Some _ -> rejected
       in
-      match Keeper_chat_event_log.replay_position_of_wire raw with
-      | Some position -> Ok position
+      match Server_keeper_chat_replay.resume_of_wire raw with
+      | Some resume -> Ok resume
       | None -> rejected
     in
     let* attachments = Keeper_multimodal_input.parse_attachments json in
@@ -846,7 +847,7 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
          a client: there is no reconnect, so the position is the one an
          absent field means. *)
     ; admission_intent = Queue_only
-    ; since_seq = Keeper_chat_event_log.Whole_turn
+    ; since_seq = Server_keeper_chat_replay.Whole_turn
     }
   in
   Ok { payload; source }
@@ -2919,18 +2920,18 @@ let project_and_emit_operation_member ~base_path ~keeper_name ~redact_text ~seq 
   let member_event =
     Keeper_chat_operation_batch.event_for_member ~operation_id:member_id event
   in
-  let projection, projected =
+  let projection, frames =
     Server_keeper_chat_agui_projection.project
       ~base_path ~seq ~timestamp:ts ~redact_text projection member_event
   in
-  Option.iter (fun event ->
-    let operation_id = Keeper_chat_operation.Operation_id.to_string member_id in
+  let operation_id = Keeper_chat_operation.Operation_id.to_string member_id in
+  List.iter (fun (position, event) ->
     note_operation_wire_event ~base_path ~keeper_name ~operation_id event;
     Keeper_chat_broadcast.operation_event
-      ~keeper_name ~operation_id ~seq:(Some seq) ~event;
+      ~keeper_name ~operation_id ~position:(Some position) ~event;
     publish_operation_live_event
-      ~base_path ~keeper_name ~operation_id ~seq:(Some seq) event)
-    projected;
+      ~base_path ~keeper_name ~operation_id ~position:(Some position) event)
+    frames;
   projection
 
 type operation_event_bus =
@@ -3445,11 +3446,13 @@ let synthesize_wire_terminal_on_settle ~base_path ~keeper_name ~operation_id ~ex
      | (Some Wire_started | None),
        Ok ((Keeper_chat_event_log.Existing_terminal_error _
            | Keeper_chat_event_log.Recorded_terminal_error _) as receipt) ->
-       let seq, timestamp = match receipt with
+       (* The journaled [Event_error] projects to this one frame, so live,
+          observer and replay carry it at the same position. *)
+       let position, timestamp = match receipt with
          | Keeper_chat_event_log.Existing_terminal_error { seq; ts; _ } ->
-           Some seq, ts
+           Some (Chat_frame_position.first ~seq), ts
          | Keeper_chat_event_log.Recorded_terminal_error { seq; ts } ->
-           Some seq, ts in
+           Some (Chat_frame_position.first ~seq), ts in
        let event = Ag_ui.run_error ~timestamp
          ~message:Keeper_chat_events.public_error_message
          ~code:Keeper_chat_events.public_error_code () in
@@ -3457,8 +3460,8 @@ let synthesize_wire_terminal_on_settle ~base_path ~keeper_name ~operation_id ~ex
         | Some Wire_started ->
           note_operation_wire_terminal_if_live ~base_path ~keeper_name ~operation_id
         | Some Wire_terminal_sent | None -> ());
-       Keeper_chat_broadcast.operation_event ~keeper_name ~operation_id ~seq ~event;
-       publish_operation_live_event ~base_path ~keeper_name ~operation_id ~seq event)
+       Keeper_chat_broadcast.operation_event ~keeper_name ~operation_id ~position ~event;
+       publish_operation_live_event ~base_path ~keeper_name ~operation_id ~position event)
   | Keeper_owner.Operation_deferred -> ()
   | Keeper_owner.Operation_succeeded _ ->
     (match wire with
@@ -3539,17 +3542,17 @@ let keeper_chat_stream_request_headers request =
 
 
 
-(* Reconnect dedup: a live or buffered event is dropped only
-   when the replay already wrote that exact seq. A "highest seq written" mark
-   would also drop an event whose journal append failed (stage-1 fail-open):
-   with seq 4 absent from the journal and 5 replayed, a mark of 5 loses 4,
-   which only the live sink still holds. Membership loses nothing; such an
-   event may then arrive after a higher replayed seq, which is the price of
-   the fail-open journal, not of the reconnect. Events without a seq never
-   went through the bus and always pass. *)
+(* Reconnect dedup: a live or buffered frame is dropped only
+   when the replay already wrote that exact position. A "highest position
+   written" mark would also drop a frame whose event's journal append failed
+   (stage-1 fail-open): with seq 4 absent from the journal and 5 replayed, a
+   mark of 5 loses 4, which only the live sink still holds. Membership loses
+   nothing; such a frame may then arrive after a higher replayed position,
+   which is the price of the fail-open journal, not of the reconnect. Frames
+   without a position never went through the bus and always pass. *)
 let live_event_is_new ~replayed = function
   | None -> true
-  | Some seq -> not (Hashtbl.mem replayed seq)
+  | Some position -> not (Hashtbl.mem replayed position)
 ;;
 
 let operation_heartbeat_decision = function
@@ -3566,7 +3569,7 @@ let operation_heartbeat_decision = function
    escaped exception would take the server down. A missing journal is a
    queued operation with nothing journaled yet, so it is silent; the rest
    warn and the stream continues live-only, as before this feature. *)
-let journal_replay_frames ~base_path ~keeper_name ~operation_id ~since_seq =
+let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
   let path =
     Keeper_chat_event_log.journal_path ~base_dir:base_path ~keeper_name ~operation_id
   in
@@ -3574,7 +3577,7 @@ let journal_replay_frames ~base_path ~keeper_name ~operation_id ~since_seq =
     Log.Keeper.warn
       "keeper chat replay skipped operation=%s since_seq=%s: %s"
       operation_id
-      (Keeper_chat_event_log.replay_position_to_string since_seq)
+      (Server_keeper_chat_replay.resume_to_string resume)
       detail;
     []
   in
@@ -3589,7 +3592,7 @@ let journal_replay_frames ~base_path ~keeper_name ~operation_id ~since_seq =
        Server_keeper_chat_replay.replay
          ~base_path
          ~redact_text:(Keeper_secret_redaction.redact_text redaction)
-         ~since_seq
+         ~resume
          entries
      with
      | frames -> frames
@@ -3610,7 +3613,10 @@ let operation_terminal_after_replay ~base_path ~keeper_name
       let journal = Keeper_chat_event_log.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
       let settlement = {Keeper_chat_event_log.operation_id=operation.operation_id;completed_at} in
       let already_sent = match Keeper_chat_event_log.find_operation_terminal journal ~settlement with
-        | Ok (Some (Existing_terminal_error {seq;_} | Recorded_terminal_error {seq;_})) -> Hashtbl.mem replayed seq
+        | Ok (Some (Existing_terminal_error {seq;_} | Recorded_terminal_error {seq;_})) ->
+          (* The replay writes every frame of an event it includes, so its
+             first frame stands for all of them. *)
+          Hashtbl.mem replayed (Chat_frame_position.first ~seq)
         | Ok None | Error _ -> false in
       if already_sent then None
       else Some (Ag_ui.run_error ~timestamp:completed_at
@@ -3625,7 +3631,7 @@ let keeper_chat_max_queued_events = 4096
    sink puts [Live]; the sending fiber puts the other two after the replay,
    so they come after every live event that arrived during it. *)
 type chat_stream_item =
-  | Live of int option * Ag_ui.event
+  | Live of Chat_frame_position.t option * Ag_ui.event
   | Missed_terminal of Ag_ui.event
       (** The terminal the operation record holds and the wire never carried. *)
   | Settled
@@ -3633,13 +3639,13 @@ type chat_stream_item =
           the replay wrote its terminal. *)
 
 let keeper_chat_step ~replayed : chat_stream_item -> Server_sse_pump.step = function
-  | Live (seq, event) ->
-    if not (live_event_is_new ~replayed seq)
+  | Live (position, event) ->
+    if not (live_event_is_new ~replayed position)
     then Skip
     else
-      let frame = Ag_ui.event_to_sse ?id:seq event in
+      let frame = Ag_ui.chat_event_to_sse ?position event in
       if ag_ui_terminal_event event then Send_last frame else Send frame
-  | Missed_terminal event -> Send_last (Ag_ui.event_to_sse event)
+  | Missed_terminal event -> Send_last (Ag_ui.chat_event_to_sse event)
   | Settled -> Stop
 ;;
 
@@ -3701,14 +3707,14 @@ let serve_accepted_chat ~send ~closed ~queue ~acceptance_frame ~replay ~missed_t
   match (send acceptance_frame : Server_sse_response.outcome) with
   | Closed | Stalled -> None
   | Written ->
-    (* Seqs the replay wrote to this stream. Only this fiber reads and
+    (* Positions the replay wrote to this stream. Only this fiber reads and
        writes it. *)
-    let replayed : (int, unit) Hashtbl.t = Hashtbl.create 64 in
+    let replayed : (Chat_frame_position.t, unit) Hashtbl.t = Hashtbl.create 64 in
     let rec send_replay ~terminal_written = function
       | [] -> Some terminal_written
-      | (seq, event) :: rest ->
-        Hashtbl.replace replayed seq ();
-        (match (send (Ag_ui.event_to_sse ~id:seq event) : Server_sse_response.outcome) with
+      | (position, event) :: rest ->
+        Hashtbl.replace replayed position ();
+        (match (send (Ag_ui.chat_event_to_sse ~position event) : Server_sse_response.outcome) with
          | Written ->
            send_replay ~terminal_written:(terminal_written || ag_ui_terminal_event event) rest
          | Closed | Stalled -> None)
@@ -3773,7 +3779,7 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
          holding the removed sink only fills a queue nobody takes from. *)
       let unregister =
         register_operation_live_sink ~base_path ~keeper_name:payload.name ~operation_id
-          (fun ~seq event -> Server_sse_pump.Queue.push queue (Live (seq, event)))
+          (fun ~position event -> Server_sse_pump.Queue.push queue (Live (position, event)))
       in
       Eio.Switch.on_release stream_sw unregister;
       let acceptance_frame (acceptance, interactive) =
@@ -3781,7 +3787,7 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
         let state =
           Keeper_owner.Chat_operation.(State_name.to_wire (state_name operation.state))
         in
-        Ag_ui.event_to_sse
+        Ag_ui.chat_event_to_sse
           (Ag_ui.of_custom
             ~name:Keeper_chat_wire.Keeper_chat_wire_t.Keeper_chat_operation_accepted
             (`Assoc
@@ -3805,29 +3811,28 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
                    "interrupt_error_code", Option.fold ~none:`Null ~some:(fun error -> `String error.Server_keeper_chat_public_error.code) interrupt_error;
                    "interrupt_incident_id", Option.fold ~none:`Null ~some:(fun error -> `String error.Server_keeper_chat_public_error.incident_id) interrupt_error]])))
       in
-      (* Replay before live: the journaled suffix above
-         [since_seq] goes out through the same pure projection the live
-         adapter uses, with the ts the bus stamped, so the bytes equal the
-         frames the client missed. *)
+      (* Replay before live: the journal from [since_seq] on goes out
+         through the same pure projection the live adapter uses, with the ts
+         the bus stamped, so the bytes equal the frames the client missed. *)
       let replay_frames (acceptance : Keeper_owner.operation_acceptance) =
         match acceptance.existing, payload.since_seq with
-        | true, since_seq ->
-          journal_replay_frames ~base_path ~keeper_name:payload.name ~operation_id ~since_seq
-        | false, Keeper_chat_event_log.After_seq _ ->
+        | true, resume ->
+          journal_replay_frames ~base_path ~keeper_name:payload.name ~operation_id ~resume
+        | false, Server_keeper_chat_replay.From_seq _ ->
           (* The owner has never seen this operation, so there is no turn
              to catch up on. Replaying here would read whatever a previous
              life of this operation_id left in the journal file. *)
           Log.Keeper.warn
             "keeper chat since_seq=%s ignored: operation=%s is a first submit"
-            (Keeper_chat_event_log.replay_position_to_string payload.since_seq)
+            (Server_keeper_chat_replay.resume_to_string payload.since_seq)
             operation_id;
           []
-        | false, Keeper_chat_event_log.Whole_turn ->
+        | false, Server_keeper_chat_replay.Whole_turn ->
           (* A first submit: nothing journaled, nothing asked for. *)
           []
       in
       let submit_error_frame public =
-        Ag_ui.event_to_sse
+        Ag_ui.chat_event_to_sse
           (Ag_ui.run_error ~message:public.Server_keeper_chat_public_error.message
              ~code:public.code ())
       in
@@ -3940,7 +3945,7 @@ module For_testing = struct
   let journal_replay_frames = journal_replay_frames
   let operation_terminal_after_replay = operation_terminal_after_replay
   type nonrec chat_stream_item = chat_stream_item =
-    | Live of int option * Ag_ui.event
+    | Live of Chat_frame_position.t option * Ag_ui.event
     | Missed_terminal of Ag_ui.event
     | Settled
   let keeper_chat_step = keeper_chat_step

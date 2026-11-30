@@ -13,7 +13,7 @@ open Masc_tui_protocol
 
 module String_map : Map.S with type key = string
 module String_set : Set.S with type elt = string
-module Int_set : Set.S with type elt = int
+module Position_set : Set.S with type elt = Chat_frame_position.t
 
 module Operation_map : Map.S with type key = string * string
 (** Keyed by [(keeper, operation_id)]. *)
@@ -107,8 +107,8 @@ type chat_stream_buffer = {
       (** [true] when this buffer is driven by observer SSE
           [keeper_chat_operation_event] frames rather than a direct local
           [POST /api/v1/keepers/chat/stream] socket. *)
-  seen_seqs : Int_set.t;
-      (** Bounded set (at most {!max_seen_seqs}) of event sequence numbers
+  seen_positions : Position_set.t;
+      (** Bounded set (at most {!max_seen_positions}) of frame positions
           already applied to this buffer across direct [POST /chat/stream] and
           observer SSE delivery, used to ignore duplicate or replayed frames. *)
 }
@@ -118,8 +118,8 @@ val buffer_operation_ids : chat_stream_buffer -> string list
     recorded (the buffer's own operation/request ID plus its coalesced batch
     [execution_id], when distinct). *)
 
-val max_seen_seqs : int
-(** Maximum number of event sequence numbers retained in [seen_seqs] per
+val max_seen_positions : int
+(** Maximum number of frame positions retained in [seen_positions] per
     {!chat_stream_buffer}. Older entries are pruned when this bound is exceeded. *)
 
 val empty_model_activity : model_activity
@@ -366,7 +366,7 @@ val start_chat_stream : keeper:string -> request_id:string -> t -> t
 
 val apply_chat_stream_chunk :
   ?allow_takeover:bool ->
-  ?seq:int ->
+  ?position:Chat_frame_position.t ->
   keeper:string ->
   request_id:string ->
   Wire_fleet.chat_stream_chunk ->
@@ -376,14 +376,14 @@ val apply_chat_stream_chunk :
     late chunks/errors from a different [request_id] are dropped unless
     [allow_takeover = true] and either the prior buffer is inactive or the chunk
     signals explicit execution start ([Chunk_run_started] /
-    [Chunk_accepted { state = Running }]). When [seq] is present, records it in
-    [seen_seqs] (and drops already-seen duplicates) so an observer takeover
+    [Chunk_accepted { state = Running }]). When [position] is present, records it in
+    [seen_positions] (and drops already-seen duplicates) so an observer takeover
     after transport disconnect will not replay earlier deltas. *)
 
 val apply_observer_chat_stream_chunk :
   keeper:string ->
   operation_id:string ->
-  seq:int option ->
+  position:Chat_frame_position.t option ->
   Wire_fleet.chat_stream_chunk ->
   t ->
   t
@@ -393,7 +393,7 @@ val apply_observer_chat_stream_chunk :
     buffer or a buffer whose [terminal_seen = true]. When a direct stream ended
     on transport EOF/error or epoch detach ([not active && not terminal_seen])
     for the same operation, hands off ownership to the observer while preserving
-    accumulated content and [seen_seqs] deduplication. Avoids spawning ghost
+    accumulated content and [seen_positions] deduplication. Avoids spawning ghost
     buffers on lone terminal or ignored frames. *)
 
 val set_operation_interrupting :

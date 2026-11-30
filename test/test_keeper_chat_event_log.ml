@@ -522,8 +522,8 @@ let test_journal_skips_non_finite_floats () =
             let _, projected = Projection.project ~seq:(4 + i) ~timestamp:1_762_300_001.0
                 ~redact_text:Fun.id Projection.initial event in
             let json = match projected with
-              | Some event -> Ag_ui.event_to_json event
-              | None -> Alcotest.fail "usage delta did not project" in
+              | [ (_, event) ] -> Ag_ui.event_to_json event
+              | _ -> Alcotest.fail "usage delta did not project to one frame" in
             let wire = Yojson.Safe.to_string json in
             let decoded = Yojson.Safe.from_string wire in
             let usage = Yojson.Safe.Util.(decoded |> member "value" |> member "usage") in
@@ -540,8 +540,8 @@ let test_journal_skips_non_finite_floats () =
            let _, projected = Projection.project ~seq:0 ~timestamp:1_762_300_001.0
                ~redact_text:Fun.id Projection.initial event in
            let json = match projected with
-             | Some event -> Ag_ui.event_to_json event
-             | None -> Alcotest.fail "finite usage delta did not project" in
+             | [ (_, event) ] -> Ag_ui.event_to_json event
+             | _ -> Alcotest.fail "finite usage delta did not project to one frame" in
            let decoded = Yojson.Safe.from_string (Yojson.Safe.to_string json) in
            Alcotest.(check (float 0.0)) "finite live charge retained" charge
              Yojson.Safe.Util.(decoded |> member "value" |> member "usage"
@@ -902,18 +902,18 @@ let test_subscribe_published_returns_seq_and_publish_ts () =
    | E.Text_message_end -> ()
    | _ -> Alcotest.fail "second event mismatch")
 
-let test_event_to_sse_frame_carries_journal_seq () =
+let test_chat_frame_carries_its_position_as_sse_id () =
   let event =
     Ag_ui.run_finished
       ~timestamp:13.0
       ~thread_id:"keeper:fixture"
       ~run_id:"keeper-operation-run-fixture" ()
   in
-  let frame = Ag_ui.event_to_sse ~id:3 event in
+  let frame = Ag_ui.chat_event_to_sse ~position:{ Chat_frame_position.seq = 3; index = 1 } event in
   Alcotest.(check bool)
-    "frame carries the journal seq as its SSE id"
+    "frame carries its journal seq and frame index as its SSE id"
     true
-    (Astring.String.is_infix ~affix:"id: 3\n" frame);
+    (Astring.String.is_infix ~affix:"id: 3:1\n" frame);
   Alcotest.(check bool)
     "data line still present"
     true
@@ -1326,9 +1326,9 @@ let projected_sse_bytes timed_events =
              event
          in
          ( projection
-         , match projected with
-           | Some ag_event -> Ag_ui.event_to_sse ag_event :: acc
-           | None -> acc ))
+         , List.rev_append
+             (List.map (fun (_, ag_event) -> Ag_ui.event_to_sse ag_event) projected)
+             acc ))
       (Projection.initial, [])
       timed_events
   in
@@ -1447,8 +1447,10 @@ let test_continued_short_reply_uses_monotonic_journal_ids () =
     Alcotest.(check int) "short final answer survives old cursor" (List.length final_events) (List.length replay);
     let frames entries =
       let _, frames = List.fold_left (fun (state, frames) (entry : L.journaled_event) ->
-        let state, event = Projection.project ~seq:entry.seq ~timestamp:entry.ts ~redact_text:Fun.id state entry.event in
-        state, (match event with None -> frames | Some event -> Ag_ui.event_to_sse ~id:entry.seq event :: frames))
+        let state, projected = Projection.project ~seq:entry.seq ~timestamp:entry.ts ~redact_text:Fun.id state entry.event in
+        state, List.rev_append
+          (List.map (fun (position, event) -> Ag_ui.chat_event_to_sse ~position event) projected)
+          frames)
         (Projection.initial, []) entries in
       String.concat "" (List.rev frames) in
     Alcotest.(check string) "closed resumed bus delivers every journal-stamped frame"
@@ -1507,8 +1509,8 @@ let test_native_activity_survives_bridge_journal_and_projection () =
       let projection, event = Projection.project ~seq:entry.seq ~timestamp:entry.ts ~redact_text:Fun.id
            projection entry.event in
       let result = match entry.event, event with
-        | (E.Native_tool_start _ | E.Native_tool_end _), Some event -> Ag_ui.event_to_json event :: result
-        | (E.Native_tool_start _ | E.Native_tool_end _), None -> Alcotest.fail "native activity vanished on wire"
+        | (E.Native_tool_start _ | E.Native_tool_end _), [ (_, event) ] -> Ag_ui.event_to_json event :: result
+        | (E.Native_tool_start _ | E.Native_tool_end _), _ -> Alcotest.fail "native activity is not one frame on wire"
         | _ -> result in
       projection, result) (Projection.initial, []) entries in
     let open Yojson.Safe.Util in
@@ -1769,9 +1771,9 @@ let () =
             `Quick
             test_subscribe_published_returns_seq_and_publish_ts
         ; Alcotest.test_case
-            "SSE frame carries the journal seq as id"
+            "SSE frame carries its position as id"
             `Quick
-            test_event_to_sse_frame_carries_journal_seq
+            test_chat_frame_carries_its_position_as_sse_id
         ; Alcotest.test_case
             "hook failure does not break publish"
             `Quick

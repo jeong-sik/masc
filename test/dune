@@ -5272,7 +5272,7 @@
 (test
  (name test_sse_wire_payload)
  (modules test_sse_wire_payload)
- (libraries alcotest masc.sse_wire))
+ (libraries alcotest masc.sse_wire yojson))
 
 (include stanzas/test_play_current_credential_authority.inc)
 

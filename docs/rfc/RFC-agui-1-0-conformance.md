@@ -289,11 +289,12 @@ related: []
 - journal 이벤트 하나가 frame 여럿이 된다. `REASONING_START`·`REASONING_MESSAGE_START`, 턴 끝·재시도 앞의 `_END` 가 그렇다. 응답의 첫 글 조각도 그렇다. 그 응답의 `TEXT_MESSAGE_START` 와 `TEXT_MESSAGE_CONTENT` 를 같이 낸다. 지금 projection(`Server_keeper_chat_agui_projection.project`)은 이벤트 하나에 frame 을 많아야 하나 낸다.
   - 지금 `TEXT_MESSAGE_START` 는 턴마다 하나다. route 가 operation 마다 같은 id `keeper-operation-message-<operation>` 로 연다(`server_routes_http_keeper_stream.ml:3350`). 그래서 continuation 턴들이 한 messageId 를 다시 쓴다. 응답마다 여는 message 로 바꾸면 이 재사용이 없어진다.
 - frame 위치는 (journal seq, 순번)이다. 순번은 그 이벤트가 낸 frame 안에서 0 부터 센다. projection 은 journal 만의 함수라 live, 재생, observer 가 같은 위치를 낸다.
-- SSE `id:` 는 `<seq>:<순번>` 이다. Dashboard `parseSseEvent` 와 TUI `cmd_executor.ml` 은 두 부분을 음이 아닌 십진 정수로 엄격하게 디코드한다. 1.0 클라이언트는 이 필드를 무시한다. observer 는 정수 `seq` 와 `frame_index` 를 함께 보내고, 위치 없는 frame 은 둘 다 생략한다.
+- SSE `id:` 는 `<seq>:<순번>` 이다. TUI `cmd_executor.ml` 은 두 부분을 음이 아닌 십진 정수로 엄격하게 디코드한다. Dashboard 의 대화 stream(`keepers-api.ts`)은 `id:` 를 읽지 않고 `since_seq` 로 다시 붙지 않는다. 1.0 클라이언트는 이 필드를 무시한다. observer 는 정수 `seq` 와 `frame_index` 를 함께 보내고, 위치 없는 frame 은 둘 다 생략한다.
 - 이어 받기: `since_seq` 는 그대로 정수 seq 다. 재생은 그 seq 의 이벤트부터(포함) 보내고, 소비자가 위치로 거른다. 묶음 중간에서 끊긴 클라이언트도 나머지 frame 을 받는다. 포함 규칙은 chat SSE 재생에만 해당한다. journal 조회와 Dashboard·TUI 의 journal 커서, `seq_is_after` 는 기존 배타 규칙을 유지한다.
   - 재생은 열린 item 을 알아야 하므로 journal 을 처음부터 projection 하고, 앞의 frame 은 보내지 않는다.
-- 소비자 중복 제거를 seq 하나에서 (seq, 순번)으로 바꾼다. Dashboard `acknowledgeKeeperResponseSequence`(`lib/keeper-response-state.ts:46`)와 `applyKeeperStreamEvent`, observer 의 `recordObserverSeq`, TUI 의 같은 자리다.
-- 위치가 없는 frame 은 둘이다. journal 에 쓰지 못한 이벤트의 frame(지금처럼 live 로만 나간다)과 기록으로 만든 끝이다.
+- 소비자 중복 제거를 seq 하나에서 (seq, 순번)으로 바꾼다. Dashboard observer 의 `recordObserverSeq` 와 TUI 의 같은 자리다. Dashboard 의 `acknowledgeKeeperResponseSequence`·`applyKeeperStreamEvent`·`parseSseEvent` 는 어느 화면에서도 부르지 않아 바꾸지 않는다(#55162, #55575).
+- 위치가 없는 frame 은 둘이다. journal 이벤트에서 나오지 않은 수락·제출 오류 frame 과 기록으로 만든 끝이다.
+  - journal 에 쓰지 못한 이벤트의 frame 도 bus seq 로 위치를 가진다. journal append 는 실패를 기록만 하고 넘어가서(`Keeper_chat_event_log.append`), live frame 은 그대로 나간다. 그 위치는 재생되지 않는다.
 - `since_seq` 로 이어 받은 응답도 `RUN_STARTED` 로 시작한다. 앞 응답에서 연 item 의 content 가 이어서 올 수 있어 1.0 순서 규칙을 지키지 않는다. masc 클라이언트만 쓰고, 순서 시험 대상이 아니다. D3 길은 `since_seq` 를 받지 않는다.
 
 #### observer 길
@@ -313,7 +314,7 @@ related: []
 
 - 옛 모양 reader 는 두지 않는다(hard cut). 아래는 CUSTOM 이름, `RUN_STARTED`, `timestamp` 를 읽는 곳을 `rg` 로 모은 목록이다. 시험 파일은 뺐다.
 - 서버: `lib/ag_ui/ag_ui.ml`·`.mli`, `lib/server/server_keeper_chat_agui_projection.ml`, `lib/server/server_routes_http_keeper_stream.ml`, `lib/server/server_keeper_chat_replay.ml`, `lib/server/server_sse_response.ml`, `lib/server/server_mcp_transport_http_agui.ml`, `lib/keeper/keeper_chat_broadcast.ml`, `lib/keeper/keeper_chat_events.mli`, `lib/keeper/keeper_chat_types.ml`, `lib/keeper_chat_operations/keeper_chat_operation.mli`.
-- Dashboard(`dashboard/src/`): `api/attachments.ts`, `api/keeper.ts`(수락 이름 비교와 `parseSseEvent` 위치 디코드), `config/constants.ts`, `keeper-message.ts`, `keeper-state.ts`, `keeper-stream.ts`, `lib/keeper-chat-stream-contract.ts`, `lib/keeper-response-state.ts`, `lib/sse-event-type.ts`, `schemas/sse.ts`(`:1059` timestamp 검사), `types/core.ts`, `workspaces/keepers/keeper-chat-tab.ts`, `workspaces/keepers/keepers-api.ts`, `workspaces/keepers/types.ts`.
+- Dashboard(`dashboard/src/`): `api/attachments.ts`, `api/keeper.ts`(수락 이름 비교), `config/constants.ts`, `keeper-message.ts`, `keeper-state.ts`, `keeper-stream.ts`, `lib/keeper-chat-stream-contract.ts`, `lib/keeper-response-state.ts`, `lib/sse-event-type.ts`, `schemas/sse.ts`(`:1059` timestamp 검사), `types/core.ts`, `workspaces/keepers/keeper-chat-tab.ts`, `workspaces/keepers/keepers-api.ts`, `workspaces/keepers/types.ts`.
 - TUI: `lib/masc_tui/app/cmd_executor.ml`(SSE 위치 디코드), `lib/masc_tui/protocol/wire_fleet.ml`·`.mli`, `lib/masc_tui/protocol/wire_observer.ml`, `lib/masc_tui/screens_ops/keeper_dive.ml`, `lib/masc_tui/store/fleet_store.ml`·`.mli`.
 - 스크립트: `scripts/keeper-first-turn-smoke.py:214-229`.
   - 지금은 수락 → `RUN_STARTED` → `KEEPER_REPLY_DETAILS` → `RUN_FINISHED` 순서를 단언한다.

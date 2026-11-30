@@ -137,9 +137,55 @@ let test_observer_cursor_recovery () =
   reject "resumed from another instance" (Some cursor)
     [ "x-masc-sse-instance-id", "process-b"; "x-masc-sse-replay", "resumed" ]
 
+let test_chat_frame_position_sse_id () =
+  let position seq index = { Chat_frame_position.seq; index } in
+  let show = Option.fold ~none:"none" ~some:Chat_frame_position.to_sse_id in
+  let read id expected =
+    Alcotest.(check string) id (show expected) (show (Chat_frame_position.of_sse_id id))
+  in
+  read "0:0" (Some (position 0 0));
+  read "17:2" (Some (position 17 2));
+  read (Printf.sprintf "%d:0" max_int) (Some (position max_int 0));
+  List.iter (fun id -> read id None)
+    [ ""; "17"; ":"; "17:"; ":2"; "17:2:0"; "-1:0"; "+1:0"; "1:-0"; "01:0"; "1:00";
+      " 1:0"; "1:0 "; "0x1:0"; "1_0:0"; "1.0:0"; "1e3:0";
+      "99999999999999999999999:0" ];
+  let frame = Sse_wire.format_chat_frame ~position:(position 17 2) "{}" in
+  Alcotest.(check string) "the id field carries the position" "id: 17:2\ndata: {}\n\n" frame;
+  Alcotest.(check (list (option string))) "the decoder reads it back"
+    [ Some "17:2" ]
+    (List.map (fun (f : Sse_wire.frame) -> f.id) (Sse_wire.feed (Sse_wire.create_decoder ()) frame));
+  Alcotest.(check string) "a frame without a position has no id field" "data: {}\n\n"
+    (Sse_wire.format_chat_frame "{}")
+
+let test_chat_frame_position_order_and_observer_fields () =
+  let position seq index = { Chat_frame_position.seq; index } in
+  Alcotest.(check (list string)) "seq first, then index"
+    [ "1:0"; "1:1"; "2:0" ]
+    (List.map Chat_frame_position.to_sse_id
+       (List.sort Chat_frame_position.compare [ position 2 0; position 1 1; position 1 0 ]));
+  let fields = Chat_frame_position.to_observer_fields (position 4 1) in
+  Alcotest.(check string) "observer fields" {|{"seq":4,"frame_index":1}|}
+    (Yojson.Safe.to_string (`Assoc fields));
+  let read label seq frame_index expected =
+    let shown = match Chat_frame_position.of_observer_fields ~seq ~frame_index with
+      | Ok None -> "none" | Ok (Some p) -> Chat_frame_position.to_sse_id p | Error _ -> "error" in
+    Alcotest.(check string) label expected shown
+  in
+  read "both" (Some 4) (Some 1) "4:1";
+  read "neither" None None "none";
+  read "seq alone" (Some 4) None "error";
+  read "frame_index alone" None (Some 0) "error";
+  read "negative seq" (Some (-1)) (Some 0) "error";
+  read "negative index" (Some 1) (Some (-1)) "error"
+
 let () = run "SSE wire payload"
   [ "wire", [ test_case "complete payloads" `Quick test_completed_payloads;
               test_case "formatter roundtrip" `Quick test_payload_framing_roundtrip;
               test_case "literal fields" `Quick test_fields_are_literal;
               test_case "observer replay headers" `Quick test_observer_replay_headers;
-              test_case "observer cursor recovery" `Quick test_observer_cursor_recovery ] ]
+              test_case "observer cursor recovery" `Quick test_observer_cursor_recovery ];
+    "chat frame position",
+            [ test_case "SSE id" `Quick test_chat_frame_position_sse_id;
+              test_case "order and observer fields" `Quick
+                test_chat_frame_position_order_and_observer_fields ] ]

@@ -108,15 +108,21 @@ let add_header_sub buf name s off len =
   Buffer.add_char buf '\n'
 ;;
 
-let add_optional_headers buf ?id ?event_type () =
-  Option.iter (fun event_id -> add_header buf "id" (string_of_int event_id)) id;
+(* [id] is the field's text: a decimal event id, or a chat frame position
+   ({!Chat_frame_position.to_sse_id}). Neither holds a line break. *)
+let add_id_and_type buf ~id ?event_type () =
+  Option.iter (add_header buf "id") id;
   Option.iter (add_header buf "event") event_type
 ;;
 
-let format_event ?id ?event_type data =
+let add_optional_headers buf ?id ?event_type () =
+  add_id_and_type buf ~id:(Option.map string_of_int id) ?event_type ()
+;;
+
+let write_event ~id ?event_type data =
   let data_len = String.length data in
   let buf = Buffer.create (data_len + 32) in
-  add_optional_headers buf ?id ?event_type ();
+  add_id_and_type buf ~id ?event_type ();
   let rec add_lines start =
     match String.index_from_opt data start '\n' with
     | None ->
@@ -132,13 +138,29 @@ let format_event ?id ?event_type data =
   Buffer.contents buf
 ;;
 
-let format_event_yojson ?id ?event_type json =
+let format_event ?id ?event_type data =
+  write_event ~id:(Option.map string_of_int id) ?event_type data
+;;
+
+let format_chat_frame ?position data =
+  write_event ~id:(Option.map Chat_frame_position.to_sse_id position) data
+;;
+
+let write_event_yojson ~id ?event_type json =
   let buf = Buffer.create 128 in
-  add_optional_headers buf ?id ?event_type ();
+  add_id_and_type buf ~id ?event_type ();
   Buffer.add_string buf "data: ";
   Yojson.Safe.to_buffer buf json;
   Buffer.add_string buf "\n\n";
   Buffer.contents buf
+;;
+
+let format_event_yojson ?id ?event_type json =
+  write_event_yojson ~id:(Option.map string_of_int id) ?event_type json
+;;
+
+let format_chat_frame_yojson ?position json =
+  write_event_yojson ~id:(Option.map Chat_frame_position.to_sse_id position) json
 ;;
 
 type encoded_json =

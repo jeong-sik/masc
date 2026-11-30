@@ -903,6 +903,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
           name: 'code-reviewer-sister',
           operation_id: 'op-tui-1',
           seq: 0,
+          frame_index: 2,
           ag_ui_event: agUiEvent,
           ts_unix: 1_700_000_600,
         },
@@ -911,11 +912,11 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     ).toEqual({
       kind: 'chat_operation_event',
       operationId: 'op-tui-1',
-      seq: 0,
+      position: { seq: 0, index: 2 },
       agUiEvent,
     })
 
-    // Missing optional `seq` decodes to null; JSON-RPC `params` envelope is supported
+    // A frame without `seq` and `frame_index` has no position; JSON-RPC `params` envelope is supported
     expect(
       parseKeeperLiveObserverEvent(
         'message',
@@ -932,57 +933,67 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     ).toEqual({
       kind: 'chat_operation_event',
       operationId: 'op-tui-2',
-      seq: null,
+      position: null,
       agUiEvent: { type: 'RUN_STARTED' },
     })
 
-    // Reject wrong keeper, missing operation_id, missing/invalid ag_ui_event, invalid seq
+    // Reject wrong keeper, missing operation_id, missing/invalid ag_ui_event, a
+    // position with one field alone, invalid seq or frame_index
+    for (const fields of [{ seq: 1 }, { frame_index: 0 }, { seq: 1, frame_index: -1 }, { seq: 1, frame_index: '0' }]) {
+      expect(
+        parseKeeperLiveObserverEvent(
+          'message',
+          { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', ...fields, ag_ui_event: agUiEvent },
+          'code-reviewer-sister',
+        ),
+      ).toBeNull()
+    }
     expect(
       parseKeeperLiveObserverEvent(
         'message',
-        { type: 'keeper_chat_operation_event', name: 'other-keeper', operation_id: 'op-1', seq: 1, ag_ui_event: agUiEvent },
+        { type: 'keeper_chat_operation_event', name: 'other-keeper', operation_id: 'op-1', seq: 1, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
         'message',
-        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: '   ', seq: 1, ag_ui_event: agUiEvent },
+        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: '   ', seq: 1, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
         'message',
-        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1, ag_ui_event: {} },
+        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1, frame_index: 0, ag_ui_event: {} },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
         'message',
-        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1, ag_ui_event: 'bad' },
+        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1, frame_index: 0, ag_ui_event: 'bad' },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
         'message',
-        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: -1, ag_ui_event: agUiEvent },
+        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: -1, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
         'message',
-        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1.5, ag_ui_event: agUiEvent },
+        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1.5, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
         'message',
-        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: '2', ag_ui_event: agUiEvent },
+        { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: '2', frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()

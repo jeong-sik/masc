@@ -1736,14 +1736,13 @@ let tui_live_stream_reply events =
   let _, fleet =
     List.fold_left
       (fun (proj, fleet) (seq, event) ->
-        let proj, agui_opt =
+        let proj, agui_frames =
           Agui_projection.project ~seq ~timestamp:1_781_300_000.0
             ~redact_text:Fun.id proj event
         in
         let fleet =
-          match agui_opt with
-          | None -> fleet
-          | Some agui_ev -> (
+          List.fold_left
+            (fun fleet (_, agui_ev) ->
               let json = Ag_ui.event_to_json agui_ev in
               match Wire_fleet.decode_chat_stream_chunk json with
               | Ok chunk ->
@@ -1753,6 +1752,7 @@ let tui_live_stream_reply events =
                   Alcotest.failf
                     "the TUI refused a projected AG-UI frame: %s (%s)" detail
                     (Yojson.Safe.to_string json))
+            fleet agui_frames
         in
         (proj, fleet))
       ( Agui_projection.initial

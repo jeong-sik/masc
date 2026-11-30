@@ -27,6 +27,11 @@ let assert_private_absent wire =
 
 let started = E.Run_started {run_id="keeper-operation-run-public"; thread_id="keeper:public"}
 
+let only_frame = function
+  | [ frame ] -> frame
+  | frames -> failf "expected one frame, got %d" (List.length frames)
+;;
+
 let entries ending : L.journaled_event list =
   [{seq=0;ts=10.;event=started}; {seq=1;ts=11.;event=ending}]
 ;;
@@ -35,11 +40,11 @@ let test_public_terminal_is_safe_and_matches_replay () =
   let ending = E.Event_error {message=private_detail} in
   let state,_ = Projection.project ~seq:0 ~timestamp:10. ~redact_text:Fun.id Projection.initial started in
   let _,live = Projection.project ~seq:1 ~timestamp:11. ~redact_text:Fun.id state ending in
-  let live = Option.get live in
-  let replayed = Replay.replay ~redact_text:Fun.id ~since_seq:(L.After_seq 0) (entries ending) in
+  let live_position, live = only_frame live in
+  let replayed = Replay.replay ~redact_text:Fun.id ~resume:(Replay.From_seq 0) (entries ending) in
   (match replayed with
-   | [1,event] -> check string "live and replay share exact safe bytes"
-       (Ag_ui.event_to_sse ~id:1 live) (Ag_ui.event_to_sse ~id:1 event)
+   | [ _; (position, event) ] -> check string "live and replay share exact safe bytes"
+       (Ag_ui.chat_event_to_sse ~position:live_position live) (Ag_ui.chat_event_to_sse ~position event)
    | _ -> fail "replay lost the actual terminal");
   (match run_error_of live with
    | Some error ->
@@ -103,9 +108,9 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
    | E.Next _,E.Next _,E.Next (E.Event_error {message}) ->
      check string "internal bus still carries its original diagnostic" private_detail message
    | _ -> fail "internal event order or diagnostic changed");
-  let frames = Replay.replay ~redact_text ~since_seq:L.Whole_turn persisted in
+  let frames = Replay.replay ~redact_text ~resume:Replay.Whole_turn persisted in
   check int "safe journal remains replayable" 3 (List.length frames);
-  List.iter (fun (seq,event) -> assert_private_absent (Ag_ui.event_to_sse ~id:seq event)) frames
+  List.iter (fun (position,event) -> assert_private_absent (Ag_ui.chat_event_to_sse ~position event)) frames
 ;;
 
 let test_legacy_empty_error_has_safe_public_terminal () =
@@ -114,8 +119,8 @@ let test_legacy_empty_error_has_safe_public_terminal () =
   List.iter (fun (row:L.journaled_event) -> L.append journal ~seq:row.seq ~ts:row.ts row.event)
     (entries (E.Event_error {message=""}));
   let persisted = read_journal (L.journal_path ~base_dir:base_path ~keeper_name:"public" ~operation_id:"legacy-operation") in
-  (match Replay.replay ~redact_text:Fun.id ~since_seq:(L.After_seq 0) persisted with
-   | [1,event] ->
+  (match Replay.replay ~redact_text:Fun.id ~resume:(Replay.From_seq 0) persisted with
+   | [ _; (_, event) ] ->
      (match run_error_of event with
       | Some error ->
         check string "empty private diagnostic maps to safe message"
@@ -142,7 +147,7 @@ let test_public_protocol_error_keeps_kind_without_diagnostic () =
      check (option string) "provider diagnostic event text stays internal" None safe.event_type
    | _ -> fail "public projection changed the event kind");
   let _,projected = Projection.project ~seq:0 ~timestamp:11. ~redact_text:Fun.id Projection.initial original in
-  assert_private_absent (Ag_ui.event_to_sse (Option.get projected));
+  assert_private_absent (Ag_ui.event_to_sse (snd (only_frame projected)));
   check bool "internal typed protocol diagnostic remains exact" true
     (E.redact_content ~redact_text:Fun.id original = original)
 ;;
@@ -166,7 +171,7 @@ let test_public_protocol_error_uses_kind_specific_safe_messages () =
        check (option string) "internal event_type omitted" None safe.event_type
      | _ -> fail "public projection changed the event kind");
     let _, projected = Projection.project ~seq:0 ~timestamp:11. ~redact_text:Fun.id Projection.initial original in
-    let wire = Ag_ui.event_to_sse (Option.get projected) in
+    let wire = Ag_ui.event_to_sse (snd (only_frame projected)) in
     assert_private_absent wire;
     check bool "wire carries kind-specific safe message" true
       (Astring.String.is_infix ~affix:expected wire)

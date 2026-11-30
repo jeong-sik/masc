@@ -114,6 +114,11 @@ import {
   openActivityTone,
   openWorkPieces,
 } from './turn-open-work'
+import {
+  type ChatFramePosition,
+  chatFramePositionKey,
+  compareChatFramePosition,
+} from '../../lib/keeper-chat-frame-position'
 import { turnDoing, turnDoingBesideRows } from './turn-doing'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
@@ -267,7 +272,7 @@ function deliveryBadgeTone(state: ChatDeliveryState | undefined): 'ok' | 'warn' 
 
 const MAX_TOOL_RESULT_CACHE = 50
 const MAX_AUTO_HYDRATE_TOOL_RESULTS = 8
-const MAX_OBSERVER_SEEN_SEQS = 4096
+const MAX_OBSERVER_SEEN_POSITIONS = 4096
 const MAX_OBSERVER_STREAMS = 100
 const MAX_LOCAL_OWNED_OPS = 200
 
@@ -276,8 +281,9 @@ interface ObserverOperationStream {
   executionId: string
   readonly assistantId: string
   dispatcher: ChatStreamFrameDispatcher | null
-  readonly seenSeqs: Set<number>
-  evictedSeqWatermark: number
+  // Insertion order; the oldest positions leave first and raise the watermark.
+  readonly seenPositions: Map<string, ChatFramePosition>
+  evictedWatermark: ChatFramePosition | null
   entryCreated: boolean
   terminal: boolean
   completedAtHistorySeq: number | null
@@ -292,14 +298,21 @@ function nonBlankStr(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 }
 
-function recordObserverSeq(stream: ObserverOperationStream, seq: number): boolean {
-  if (seq <= stream.evictedSeqWatermark || stream.seenSeqs.has(seq)) return false
-  stream.seenSeqs.add(seq)
-  while (stream.seenSeqs.size > MAX_OBSERVER_SEEN_SEQS) {
-    const oldest = stream.seenSeqs.values().next().value
+function recordObserverPosition(stream: ObserverOperationStream, position: ChatFramePosition): boolean {
+  const key = chatFramePositionKey(position)
+  const watermark = stream.evictedWatermark
+  if ((watermark !== null && compareChatFramePosition(position, watermark) <= 0) || stream.seenPositions.has(key)) {
+    return false
+  }
+  stream.seenPositions.set(key, position)
+  while (stream.seenPositions.size > MAX_OBSERVER_SEEN_POSITIONS) {
+    const oldest = stream.seenPositions.entries().next().value
     if (oldest === undefined) break
-    stream.seenSeqs.delete(oldest)
-    if (oldest > stream.evictedSeqWatermark) stream.evictedSeqWatermark = oldest
+    const [oldestKey, oldestPosition] = oldest
+    stream.seenPositions.delete(oldestKey)
+    if (stream.evictedWatermark === null || compareChatFramePosition(oldestPosition, stream.evictedWatermark) > 0) {
+      stream.evictedWatermark = oldestPosition
+    }
   }
   return true
 }
@@ -1553,14 +1566,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       event: Extract<KeeperObserverChatSignal, { readonly kind: 'chat_operation_event' }>,
     ) => {
       if (stopped || activeKeeperRef.current !== keeper.name) return
-      const { operationId, seq, agUiEvent } = event
+      const { operationId, position, agUiEvent } = event
       if (isOwnedLocally(operationId)) return
 
       const streams = observerStreamsRef.current
       let stream = streams.get(operationId)
       if (stream) {
         if (stream.shadowed || stream.terminal) return
-        if (seq !== null && !recordObserverSeq(stream, seq)) return
+        if (position !== null && !recordObserverPosition(stream, position)) return
       } else {
         const currentEntries =
           messagesStateRef.current.keeperName === keeper.name
@@ -1585,14 +1598,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             executionId: operationId,
             assistantId: `obs-asst-${operationId}`,
             dispatcher: null,
-            seenSeqs: new Set<number>(),
-            evictedSeqWatermark: -1,
+            seenPositions: new Map<string, ChatFramePosition>(),
+            evictedWatermark: null,
             entryCreated: false,
             terminal: true,
             completedAtHistorySeq: historyReadSeq,
             shadowed: false,
           }
-          if (seq !== null) recordObserverSeq(settledMarker, seq)
+          if (position !== null) recordObserverPosition(settledMarker, position)
           setBoundedObserverStream(streams, operationId, settledMarker)
           refresh('history', 'queue', 'waiting')
           return
@@ -1611,14 +1624,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               executionId: boundExecId,
               assistantId: `obs-asst-${operationId}`,
               dispatcher: null,
-              seenSeqs: new Set<number>(),
-              evictedSeqWatermark: -1,
+              seenPositions: new Map<string, ChatFramePosition>(),
+              evictedWatermark: null,
               entryCreated: false,
               terminal: true,
               completedAtHistorySeq: historyReadSeq,
               shadowed: true,
             }
-            if (seq !== null) recordObserverSeq(shadowedMarker, seq)
+            if (position !== null) recordObserverPosition(shadowedMarker, position)
             setBoundedObserverStream(streams, operationId, shadowedMarker)
             return
           }
@@ -1634,8 +1647,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           executionId: operationId,
           assistantId,
           dispatcher: null,
-          seenSeqs: new Set<number>(),
-          evictedSeqWatermark: -1,
+          seenPositions: new Map<string, ChatFramePosition>(),
+          evictedWatermark: null,
           entryCreated: false,
           terminal: false,
           completedAtHistorySeq: null,
@@ -1738,7 +1751,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 
         nextStream.dispatcher = dispatcher
         stream = nextStream
-        if (seq !== null) recordObserverSeq(stream, seq)
+        if (position !== null) recordObserverPosition(stream, position)
         setBoundedObserverStream(streams, operationId, stream)
       }
 

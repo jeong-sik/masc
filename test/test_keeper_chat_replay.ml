@@ -1,9 +1,9 @@
-(* since_seq replay. The journaled suffix re-folded from
-   [Projection.initial] reproduces the live SSE bytes, frame ids are journal
-   seqs (so entries that project to [None] leave gaps), the stream request
-   parser admits [since_seq] only absent or as an integer >= 0, the reconnect dedup
-   keeps an event the journal lost, and the handler-side replay never raises
-   into the server switch. *)
+(* since_seq replay. The journal re-folded from [Projection.initial]
+   reproduces the live SSE bytes from the held seq on, that seq included;
+   frame ids are positions (seq, index), so entries with no frame leave gaps;
+   the stream request parser admits [since_seq] only absent or as an integer
+   >= 0, the reconnect dedup keeps an event the journal lost, and the
+   handler-side replay never raises into the server switch. *)
 
 open Masc
 module E = Keeper_chat_events
@@ -40,10 +40,13 @@ let journaled : L.journaled_event list =
     (fun seq (ts, event) -> { L.seq; ts; event })
     (List.combine timestamps events)
 
-let frame (seq, event) = Ag_ui.event_to_sse ~id:seq event
+let frame (position, event) = Ag_ui.chat_event_to_sse ~position event
+
+(* Every fixture event has at most one frame, at index 0. *)
+let at seq = Chat_frame_position.first ~seq
 
 (* What the live adapter wrote: fold every event from [initial] with its own
-   timestamp and tag each frame with the seq it was read at. *)
+   timestamp and tag each frame with its position. *)
 let live_frames () =
   let _, rev =
     List.fold_left
@@ -58,32 +61,54 @@ let live_frames () =
              entry.event
          in
          ( projection
-         , match projected with
-           | Some event -> (entry.seq, frame (entry.seq, event)) :: acc
-           | None -> acc ))
+         , List.rev_append
+             (List.map (fun (position, event) -> position, frame (position, event)) projected)
+             acc ))
       (Projection.initial, [])
       journaled
   in
   List.rev rev
 
-let replay since_seq =
-  Replay.replay ~redact_text:Fun.id ~since_seq journaled
+let replay resume =
+  Replay.replay ~redact_text:Fun.id ~resume journaled
 
-let after seq = L.After_seq seq
+let from seq = Replay.From_seq seq
 
-let seqs pairs = List.map fst pairs
+let seqs pairs = List.map (fun ((position : Chat_frame_position.t), _) -> position.seq) pairs
+let ids pairs = List.map (fun (position, value) -> Chat_frame_position.to_sse_id position, value) pairs
+let from_seq seq pairs =
+  List.filter (fun ((position : Chat_frame_position.t), _) -> position.seq >= seq) pairs
 
 let test_suffix_reproduces_live_bytes () =
-  let replayed = replay (after 4) |> List.map (fun pair -> fst pair, frame pair) in
-  let expected = live_frames () |> List.filter (fun (seq, _) -> seq > 4) in
-  Alcotest.(check (list int)) "suffix seqs" [ 5; 6; 7; 8 ] (seqs replayed);
-  Alcotest.(check (list (pair int string)))
+  let replayed = replay (from 4) |> List.map (fun pair -> fst pair, frame pair) in
+  let expected = live_frames () |> from_seq 4 in
+  Alcotest.(check (list int)) "suffix seqs, the held seq included" [ 4; 5; 6; 7; 8 ] (seqs replayed);
+  Alcotest.(check (list (pair string string)))
     "suffix frames are the live frames, byte for byte"
-    expected
-    replayed
+    (ids expected)
+    (ids replayed)
+
+(* A client holds the position of the last frame it read and resumes from
+   its seq; the replay sends that seq's frames again and the client drops
+   the ones at or before its position. Cut after every live frame: what the
+   client keeps is exactly the live frames after the cut, none missing and
+   none twice. *)
+let test_resume_from_a_held_position_has_no_gap_or_overlap () =
+  let live = live_frames () in
+  List.iter
+    (fun ((held : Chat_frame_position.t), _) ->
+       let after_held pairs =
+         List.filter (fun (position, _) -> Chat_frame_position.compare position held > 0) pairs
+       in
+       let kept = replay (from held.seq) |> List.map (fun pair -> fst pair, frame pair) |> after_held in
+       Alcotest.(check (list (pair string string)))
+         ("resumed after " ^ Chat_frame_position.to_sse_id held)
+         (ids (after_held live))
+         (ids kept))
+    live
 
 let test_whole_turn_replays_everything () =
-  let replayed = replay L.Whole_turn in
+  let replayed = replay Replay.Whole_turn in
   Alcotest.(check (list int))
     "every projected seq; 3 is absent because a status block never hits the wire"
     [ 0; 1; 2; 4; 5; 6; 7; 8 ]
@@ -93,42 +118,41 @@ let test_whole_turn_replays_everything () =
     (live_frames () |> List.map snd)
     (List.map frame replayed)
 
-let test_cut_at_or_past_the_end_replays_nothing () =
-  Alcotest.(check (list int)) "at the last seq" [] (seqs (replay (after 8)));
-  Alcotest.(check (list int)) "past the last seq" [] (seqs (replay (after 40)))
+let test_cut_at_or_past_the_end () =
+  Alcotest.(check (list int)) "at the last seq, only its frame" [ 8 ] (seqs (replay (from 8)));
+  Alcotest.(check (list int)) "past the last seq, nothing" [] (seqs (replay (from 40)))
 
-let test_frame_id_is_the_journal_seq () =
+let test_frame_id_is_the_position () =
   List.iter
-    (fun (seq, event) ->
-       let text = frame (seq, event) in
-       let prefix = Printf.sprintf "id: %d\n" seq in
+    (fun ((position : Chat_frame_position.t), event) ->
+       let text = frame (position, event) in
+       let prefix = Printf.sprintf "id: %d:%d\n" position.seq position.index in
        Alcotest.(check bool)
-         (Printf.sprintf "frame %d starts with its id line" seq)
+         (Printf.sprintf "frame %d starts with its id line" position.seq)
          true
          (String.length text >= String.length prefix
           && String.equal (String.sub text 0 (String.length prefix)) prefix))
-    (replay L.Whole_turn)
+    (replay Replay.Whole_turn)
 
-(* The fold must start at [initial]: the delta at seq 5 carries the message
+(* The fold must start at [initial]: the delta at seq 4 carries the message
    and run identity established at seqs 0 and 1, before the cut. Folding the
    suffix alone from [initial] loses both, and the bytes show it. *)
 let test_projection_state_before_the_cut_is_kept () =
   let from_cut_only =
     Replay.replay
       ~redact_text:Fun.id
-
-      ~since_seq:L.Whole_turn
-      (List.filter (fun (entry : L.journaled_event) -> entry.seq > 4) journaled)
+      ~resume:Replay.Whole_turn
+      (List.filter (fun (entry : L.journaled_event) -> entry.seq >= 4) journaled)
     |> List.map frame
   in
-  let full_fold = replay (after 4) |> List.map frame in
+  let full_fold = replay (from 4) |> List.map frame in
   Alcotest.(check bool)
     "a suffix-only fold produces different bytes"
     false
     (List.equal String.equal from_cut_only full_fold);
   Alcotest.(check (list string))
     "the full fold equals the live suffix"
-    (live_frames () |> List.filter (fun (seq, _) -> seq > 4) |> List.map snd)
+    (live_frames () |> from_seq 4 |> List.map snd)
     full_fold
 
 (* A continuation turn whose [Run_started] missed the fail-open journal puts
@@ -161,7 +185,7 @@ let test_a_tool_event_with_no_open_turn_drops_only_its_frame () =
       orphan
   in
   let replayed =
-    Replay.replay ~redact_text:Fun.id ~since_seq:L.Whole_turn orphan_journaled
+    Replay.replay ~redact_text:Fun.id ~resume:Replay.Whole_turn orphan_journaled
   in
   Alcotest.(check (list int))
     "every projected seq except the unprojectable tool frame"
@@ -170,7 +194,7 @@ let test_a_tool_event_with_no_open_turn_drops_only_its_frame () =
   Alcotest.(check bool)
     "the terminal frame survived"
     true
-    (List.exists (fun (seq, _) -> seq = 9) replayed)
+    (List.exists (fun ((position : Chat_frame_position.t), _) -> position.seq = 9) replayed)
 
 let body ?since_seq () =
   let base =
@@ -191,20 +215,24 @@ let position_testable =
   in
   Alcotest.testable pp ( = )
 
-(* The wire: an absent [since_seq] is the whole turn, [n >= 0] is the last
-   seq received. There is no sentinel integer for the whole turn. *)
+let resume_testable =
+  let pp formatter resume = Format.pp_print_string formatter (Replay.resume_to_string resume) in
+  Alcotest.testable pp ( = )
+
+(* The wire: an absent [since_seq] is the whole turn, [n >= 0] is the seq of
+   the last frame received. There is no sentinel integer for the whole turn. *)
 let test_parser_reads_since_seq () =
-  Alcotest.(check position_testable)
+  Alcotest.(check resume_testable)
     "absent asks for the whole turn"
-    L.Whole_turn
+    Replay.Whole_turn
     (parse_ok (body ())).since_seq;
-  Alcotest.(check position_testable)
+  Alcotest.(check resume_testable)
     "a received seq"
-    (L.After_seq 12)
+    (Replay.From_seq 12)
     (parse_ok (body ~since_seq:"12" ())).since_seq;
-  Alcotest.(check position_testable)
-    "0 is after seq 0"
-    (L.After_seq 0)
+  Alcotest.(check resume_testable)
+    "0 resumes at seq 0"
+    (Replay.From_seq 0)
     (parse_ok (body ~since_seq:"0" ())).since_seq
 
 let test_parser_rejects_malformed_since_seq () =
@@ -332,18 +360,20 @@ let test_read_result_names_missing_corrupt_and_unreadable () =
 
 (* Seq 4's append failed (fail-open), 5's succeeded; the client reconnects
    with since_seq = 3. The replay wrote 5. The live sink still holds 4, and
-   4 must go out: a highest-seq mark would have dropped it. *)
+   4 must go out: a highest-position mark would have dropped it. *)
 let test_dedup_keeps_the_event_the_journal_lost () =
   let replayed = Hashtbl.create 4 in
-  Hashtbl.replace replayed 5 ();
+  Hashtbl.replace replayed (at 5) ();
   let is_new = Stream.For_testing.live_event_is_new ~replayed in
-  Alcotest.(check bool) "seq 4 was never replayed, so it is new" true (is_new (Some 4));
-  Alcotest.(check bool) "seq 5 was replayed, so it is a duplicate" false (is_new (Some 5));
-  Alcotest.(check bool) "seq 6 arrives live only" true (is_new (Some 6));
-  Alcotest.(check bool) "a seq-less settle event always passes" true (is_new None)
+  Alcotest.(check bool) "seq 4 was never replayed, so it is new" true (is_new (Some (at 4)));
+  Alcotest.(check bool) "5:0 was replayed, so it is a duplicate" false (is_new (Some (at 5)));
+  Alcotest.(check bool) "5:1 is another frame of the same event" true
+    (is_new (Some { Chat_frame_position.seq = 5; index = 1 }));
+  Alcotest.(check bool) "seq 6 arrives live only" true (is_new (Some (at 6)));
+  Alcotest.(check bool) "a positionless settle event always passes" true (is_new None)
 
-(* The fixture's live events as the live sink hands them over: the projected
-   event with the seq the bus gave it. *)
+(* The fixture's live events as the live sink hands them over: each projected
+   frame with its position. *)
 let live_events () =
   let _, rev =
     List.fold_left
@@ -351,10 +381,7 @@ let live_events () =
          let projection, projected =
            Projection.project ~seq:entry.seq ~timestamp:entry.ts ~redact_text:Fun.id projection entry.event
          in
-         ( projection
-         , match projected with
-           | Some event -> (entry.seq, event) :: acc
-           | None -> acc ))
+         ( projection, List.rev_append projected acc ))
       (Projection.initial, [])
       journaled
   in
@@ -410,7 +437,7 @@ let serve_chat ~replayed items =
     in
     List.rev !written, ending_name ending)
 
-let live_item (seq, event) = Stream.For_testing.Live (Some seq, event)
+let live_item (position, event) = Stream.For_testing.Live (Some position, event)
 
 let acceptance = "event: accepted\n\n"
 
@@ -475,44 +502,46 @@ let finished () = live_event_of_kind Live_finished
 let failure =
   Ag_ui.run_error ~message:"failed" ~code:"failed" ()
 
-(* The missed terminal is asked after the replay, with the seqs it wrote, and
-   goes out behind the live event that arrived during the replay. *)
+let sse_at seq event = Ag_ui.chat_event_to_sse ~position:(at seq) event
+
+(* The missed terminal is asked after the replay, with the positions it
+   wrote, and goes out behind the live event that arrived during the
+   replay. *)
 let test_the_missed_terminal_follows_the_live_events_of_the_replay () =
   let delta = delta () in
   let asked_with = ref [] in
   let missed_terminal ~replayed =
-    asked_with := Hashtbl.fold (fun seq () acc -> seq :: acc) replayed [];
+    asked_with :=
+      Hashtbl.fold (fun position () acc -> Chat_frame_position.to_sse_id position :: acc) replayed [];
     Some failure
   in
   let written, ending =
-    serve_accepted ~replay:[ 0, delta ] ~missed_terminal
-      ~after_send:(fun n -> if n = 2 then [ Stream.For_testing.Live (Some 1, delta) ] else [])
+    serve_accepted ~replay:[ at 0, delta ] ~missed_terminal
+      ~after_send:(fun n -> if n = 2 then [ Stream.For_testing.Live (Some (at 1), delta) ] else [])
       ()
   in
-  Alcotest.(check (list int)) "asked with the replayed seqs" [ 0 ] !asked_with;
+  Alcotest.(check (list string)) "asked with the replayed positions" [ "0:0" ] !asked_with;
   Alcotest.(check (option string)) "the missed terminal ends the stream" (Some "Finished") ending;
-  Alcotest.(check (list string)) "acceptance, replay, live, then the terminal without a seq"
-    [ acceptance; Ag_ui.event_to_sse ~id:0 delta; Ag_ui.event_to_sse ~id:1 delta
-    ; Ag_ui.event_to_sse failure ]
+  Alcotest.(check (list string)) "acceptance, replay, live, then the terminal without a position"
+    [ acceptance; sse_at 0 delta; sse_at 1 delta; Ag_ui.chat_event_to_sse failure ]
     written
 
 (* An operation that had settled, or a replay that wrote the terminal, ends
    the stream once the live events queued during the replay are out. *)
 let test_a_settled_turn_ends_after_the_live_events_of_the_replay () =
   let delta = delta () and finished = finished () in
-  let arriving n = if n = 2 then [ Stream.For_testing.Live (Some 1, delta) ] else [] in
-  let written, ending = serve_accepted ~replay:[ 0, delta ] ~settled:true ~after_send:arriving () in
+  let arriving n = if n = 2 then [ Stream.For_testing.Live (Some (at 1), delta) ] else [] in
+  let written, ending = serve_accepted ~replay:[ at 0, delta ] ~settled:true ~after_send:arriving () in
   Alcotest.(check (option string)) "a settled operation ends the stream" (Some "Finished") ending;
   Alcotest.(check (list string)) "acceptance, replay, then the queued live event"
-    [ acceptance; Ag_ui.event_to_sse ~id:0 delta; Ag_ui.event_to_sse ~id:1 delta ] written;
-  let arriving n = if n = 2 then [ Stream.For_testing.Live (Some 2, delta) ] else [] in
+    [ acceptance; sse_at 0 delta; sse_at 1 delta ] written;
+  let arriving n = if n = 2 then [ Stream.For_testing.Live (Some (at 2), delta) ] else [] in
   let written, ending =
-    serve_accepted ~replay:[ 0, delta; 1, finished ] ~after_send:arriving ()
+    serve_accepted ~replay:[ at 0, delta; at 1, finished ] ~after_send:arriving ()
   in
   Alcotest.(check (option string)) "a replayed terminal ends the stream" (Some "Finished") ending;
   Alcotest.(check (list string)) "the replay with its terminal, then the queued live event"
-    [ acceptance; Ag_ui.event_to_sse ~id:0 delta; Ag_ui.event_to_sse ~id:1 finished
-    ; Ag_ui.event_to_sse ~id:2 delta ]
+    [ acceptance; sse_at 0 delta; sse_at 1 finished; sse_at 2 delta ]
     written
 
 (* A client gone during the replay ends the stream there: nothing more is
@@ -521,14 +550,14 @@ let test_a_client_gone_during_the_replay_ends_before_the_live_part () =
   let delta = delta () in
   let asked = ref false in
   let written, ending =
-    serve_accepted ~replay:[ 0, delta; 1, delta ] ~closed_from:3
+    serve_accepted ~replay:[ at 0, delta; at 1, delta ] ~closed_from:3
       ~missed_terminal:(fun ~replayed:_ -> asked := true; None)
-      ~queued:[ Stream.For_testing.Live (Some 2, delta) ] ()
+      ~queued:[ Stream.For_testing.Live (Some (at 2), delta) ] ()
   in
   Alcotest.(check (option string)) "no live part" None ending;
   Alcotest.(check bool) "the missed terminal was not looked up" false !asked;
   Alcotest.(check (list string)) "the acceptance and the first replay frame"
-    [ acceptance; Ag_ui.event_to_sse ~id:0 delta ] written
+    [ acceptance; sse_at 0 delta ] written
 
 (* How long the test waits for the submit while the retry frame has no
    answer. The submit takes no time, so reaching it means the submit waited
@@ -597,18 +626,18 @@ let test_a_quiet_stream_follows_the_operation () =
    out. *)
 let test_the_step_drops_only_what_the_replay_wrote () =
   let replayed = Hashtbl.create 4 in
-  Hashtbl.replace replayed 5 ();
+  Hashtbl.replace replayed (at 5) ();
   let delta = live_event_of_kind Live_delta in
   let written, ending =
     serve_chat ~replayed
       Stream.For_testing.
-        [ Live (Some 4, delta); Live (Some 5, delta); Live (Some 6, delta); Live (None, delta)
-        ; Settled ]
+        [ Live (Some (at 4), delta); Live (Some (at 5), delta); Live (Some (at 6), delta)
+        ; Live (None, delta); Settled ]
   in
   Alcotest.(check string) "Settled ends the stream" "Finished" ending;
   Alcotest.(check (list string))
-    "replay duplicates drop; journal gaps and seq-less events survive"
-    [ Ag_ui.event_to_sse ~id:4 delta; Ag_ui.event_to_sse ~id:6 delta; Ag_ui.event_to_sse delta ]
+    "replay duplicates drop; journal gaps and positionless events survive"
+    [ sse_at 4 delta; sse_at 6 delta; Ag_ui.chat_event_to_sse delta ]
     written
 
 (* The handler queues a missed terminal and [Settled] after the live events
@@ -626,18 +655,18 @@ let test_terminals_and_settled_end_the_stream () =
   let open Stream.For_testing in
   let written, ending =
     serve_chat ~replayed
-      [ Live (Some 7, delta); Missed_terminal failure; Live (Some 8, delta); Settled ]
+      [ Live (Some (at 7), delta); Missed_terminal failure; Live (Some (at 8), delta); Settled ]
   in
   Alcotest.(check string) "a missed terminal ends the stream" "Finished" ending;
-  Alcotest.(check (list string)) "live first, then the terminal without a seq"
-    [ Ag_ui.event_to_sse ~id:7 delta; Ag_ui.event_to_sse failure ] written;
+  Alcotest.(check (list string)) "live first, then the terminal without a position"
+    [ sse_at 7 delta; Ag_ui.chat_event_to_sse failure ] written;
   let written, ending =
-    serve_chat ~replayed [ Live (Some 9, finished); Live (Some 10, delta); Settled ]
+    serve_chat ~replayed [ Live (Some (at 9), finished); Live (Some (at 10), delta); Settled ]
   in
   Alcotest.(check string) "a live terminal ends the stream" "Finished" ending;
   Alcotest.(check (list string)) "nothing after a live terminal"
-    [ Ag_ui.event_to_sse ~id:9 finished ] written;
-  let written, ending = serve_chat ~replayed [ Settled; Live (Some 11, delta) ] in
+    [ sse_at 9 finished ] written;
+  let written, ending = serve_chat ~replayed [ Settled; Live (Some (at 11), delta) ] in
   Alcotest.(check string) "Settled ends the stream" "Finished" ending;
   Alcotest.(check (list string)) "Settled writes nothing" [] written
 
@@ -649,14 +678,14 @@ let test_handler_replay_matches_the_pure_fold () =
         ~base_path:base_dir
         ~keeper_name
         ~operation_id
-        ~since_seq:(after 4)
+        ~resume:(from 4)
       |> List.map frame
     in
     (* No secret is registered under this base, so the redaction the handler
        takes is the identity on this fixture and the bytes must match. *)
     Alcotest.(check (list string))
       "handler replay equals the pure fold"
-      (replay (after 4) |> List.map frame)
+      (replay (from 4) |> List.map frame)
       frames)
 
 let test_handler_replay_degrades_to_nothing () =
@@ -666,7 +695,7 @@ let test_handler_replay_degrades_to_nothing () =
         ~base_path:base_dir
         ~keeper_name
         ~operation_id
-        ~since_seq:L.Whole_turn
+        ~resume:Replay.Whole_turn
     in
     Alcotest.(check int) "missing journal replays nothing" 0 (List.length (replay_frames ()));
     let path = write_journal ~base_dir journaled in
@@ -677,7 +706,7 @@ let test_handler_replay_degrades_to_nothing () =
     close_out oc;
     Alcotest.(check (list string))
       "a torn tail replays the complete rows"
-      (replay L.Whole_turn |> List.map frame)
+      (replay Replay.Whole_turn |> List.map frame)
       (replay_frames () |> List.map frame);
     let oc = open_out_gen [ Open_append; Open_wronly ] 0o600 path in
     output_string oc "lta\",\"delta\":\"x\"}}\n{\"v\":2,\"seq\":100}\n";
@@ -701,7 +730,7 @@ let test_handler_replay_degrades_to_nothing () =
         ~base_path:base_dir
         ~keeper_name
         ~operation_id
-        ~since_seq:L.Whole_turn
+        ~resume:Replay.Whole_turn
     with
     | frames ->
       Alcotest.(check int) "a safe terminal remains replayable" 2 (List.length frames)
@@ -716,10 +745,12 @@ let () =
             test_suffix_reproduces_live_bytes
         ; Alcotest.test_case "the whole turn replays everything" `Quick
             test_whole_turn_replays_everything
-        ; Alcotest.test_case "cut at or past the end replays nothing" `Quick
-            test_cut_at_or_past_the_end_replays_nothing
-        ; Alcotest.test_case "frame id is the journal seq" `Quick
-            test_frame_id_is_the_journal_seq
+        ; Alcotest.test_case "resume from a held position has no gap or overlap" `Quick
+            test_resume_from_a_held_position_has_no_gap_or_overlap
+        ; Alcotest.test_case "cut at the last seq or past the end" `Quick
+            test_cut_at_or_past_the_end
+        ; Alcotest.test_case "frame id is the position" `Quick
+            test_frame_id_is_the_position
         ; Alcotest.test_case "projection state before the cut is kept" `Quick
             test_projection_state_before_the_cut_is_kept
         ; Alcotest.test_case "a tool event with no open turn drops only its frame" `Quick

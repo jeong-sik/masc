@@ -70,6 +70,7 @@ type btw_status =
       keeper : string;
       prompt : string;
       started_at : Clock.Mono.t;
+      last_position : Chat_frame_position.t option;
     }
   | Btw_streaming of {
       request_id : string;
@@ -77,6 +78,7 @@ type btw_status =
       prompt : string;
       buffer : string;
       ownership : Cut_reply.ownership;
+      last_position : Chat_frame_position.t option;
     }
   | Btw_answered of { keeper : string; prompt : string; reply : string }
   | Btw_failed of { keeper : string; prompt : string; reason : string }
@@ -279,6 +281,10 @@ val start_btw :
 
 val reset_btw_run : request_id:string -> t -> t
 val retire_btw_attempt : request_id:string -> t -> t
+val btw_already_applied : request_id:string -> position:Chat_frame_position.t option -> t -> bool
+(** [true] when [position] is at or below the last frame the [/btw] path
+    applied for [request_id]; resume re-sends from the seq it names. *)
+val record_btw_position : request_id:string -> position:Chat_frame_position.t option -> t -> t
 val append_btw_delta :
   ?owner:Wire_chat_journal.text_owner ->
   request_id:string ->

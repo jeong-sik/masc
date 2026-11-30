@@ -61,7 +61,7 @@ let stream_payload_exn
   ; attachments
   ; direct_message
   ; admission_intent = Server_routes_http_keeper_stream.Queue_only
-  ; since_seq = Keeper_chat_event_log.Whole_turn
+  ; since_seq = Server_keeper_chat_replay.Whole_turn
   }
 
 let rec remove_tree path =

@@ -74,6 +74,7 @@
  (name test_vision_attachments)
  (modules test_vision_attachments)
  (libraries
+  masc.sse_wire
   masc_tui_core
   masc_tui_term
   masc_tui_keymap

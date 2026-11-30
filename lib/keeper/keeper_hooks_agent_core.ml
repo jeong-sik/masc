@@ -463,8 +463,9 @@ let make_hooks
                 Some
                   { Keeper_usage_resolution.input_tokens = usage.input_tokens
                   ; output_tokens = usage.output_tokens
-                  ; cache_creation_input_tokens = raw_cache_creation_input_tokens
-                  ; cache_read_input_tokens = raw_cache_read_input_tokens
+                  (* MUTANT: the reading takes the usage's 0-filled counts. *)
+                  ; cache_creation_input_tokens = Some usage.cache_creation_input_tokens
+                  ; cache_read_input_tokens = Some usage.cache_read_input_tokens
                   ; cost_usd = usage.cost_usd
                   }
               | Some _ | None -> None

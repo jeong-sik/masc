@@ -59,7 +59,13 @@ let replace attempt (updated : reading) =
 (* The counts as the client reported them: a cache count it did not report
    stays unreported, so a delta read from it is not a count of zero. *)
 let observation_of_count = function
-  | Keeper_client_usage_report.Running_count counts -> Some counts
+  | Keeper_client_usage_report.Running_count counts ->
+    (* MUTANT: the reading counts an unreported cache count as 0. *)
+    Some
+      { counts with
+        cache_creation_input_tokens = Some (Option.value counts.cache_creation_input_tokens ~default:0)
+      ; cache_read_input_tokens = Some (Option.value counts.cache_read_input_tokens ~default:0)
+      }
   | Keeper_client_usage_report.Count_replaced -> None
 ;;
 

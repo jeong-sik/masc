@@ -536,6 +536,22 @@ let test_binding_store_failures_are_not_empty_state () =
     Discord_state.bound_channels_result ~keeper_name:"luna"
     |> expect_error "presence reduced malformed store to empty")
 
+let test_bind_on_former_object_shape_is_refused_without_rewriting () =
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir (fun () ->
+    let former = "{\"123\":\"keeper\"}\n" in
+    Fs_compat.save_file (Filename.concat dir "bindings.json") former;
+    (match Discord_state.bind ~channel_id:"123" ~keeper_name:"luna" ~actor_name:"dashboard" with
+     | Error _ -> ()
+     | Ok _ -> fail "bind overwrote former object shape");
+    (match Discord_state.unbind ~channel_id:"123" ~actor_name:"dashboard" with
+     | Error _ -> ()
+     | Ok _ -> fail "unbind overwrote former object shape");
+    let after =
+      Fs_compat.read_full_file_result (Filename.concat dir "bindings.json") |> Result.get_ok
+    in
+    check string "the former file is unchanged" former after)
+
 let test_recorded_thread_without_registry () =
   with_temp_dir (fun dir -> with_discord_paths dir (fun () ->
     let thread = "recorded-thread" in
@@ -671,6 +687,8 @@ let () =
             test_conditional_unbind_preserves_reassigned_binding;
           test_case "binding-store failures remain explicit" `Quick
             test_binding_store_failures_are_not_empty_state;
+          test_case "bind on former object shape is refused without rewriting" `Quick
+            test_bind_on_former_object_shape_is_refused_without_rewriting;
           test_case "connectors json advertises connector descriptor" `Quick
             test_connectors_json_advertises_gate_connector_descriptor;
           test_case "registry register replaces and all snapshots" `Quick

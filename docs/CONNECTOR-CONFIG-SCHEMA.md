@@ -71,7 +71,11 @@ channel → keeper object.
 `[discord].trigger_policy` and is absent when the row inherits it.
 `unmentioned` is `wake` or `ignore`. An unknown field or value, a repeated
 target, and the former object shape are decode errors: the connector status
-reports them and no row answers until the file is rewritten.
+reports them and no row answers until the file is rewritten. Upgrading from
+the former shape: move the old `bindings.json` away (or delete it) before
+re-binding. Bind and unbind read the file first, so while it is still in the
+old shape they are refused without overwriting it. A missing file reads as
+the empty list, so no converter is needed.
 
 Discord-specific setup (cannot be driven from dashboard — operator must do):
 

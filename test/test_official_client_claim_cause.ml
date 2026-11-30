@@ -88,6 +88,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
     in
     let outcome =
       Keeper_acp_runtime.run
+        ~keeper_turn_ref:(Some (Ids.Turn_ref.make ~trace_id:keeper_name ~absolute_turn:1))
         ~on_history_ready:(fun _ -> Alcotest.fail "a refused claim cannot stage ACP history")
         ~input_limit:
           (Result.get_ok

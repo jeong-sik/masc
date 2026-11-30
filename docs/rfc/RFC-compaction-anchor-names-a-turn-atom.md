@@ -73,12 +73,11 @@ msx의 보관 atom 15,606개를 셌다.
 - 턴을 여는 메시지에는 턴 ID가 있다. `keeper_run_prompt.ml`과 `keeper_agent_run.ml`이 사용자 입력에 `canonical_turn_id`를 넣는다.
 - 공식 클라이언트 턴을 나중에 들여온 메시지에는 `masc.bridged_turn_ref`가 있다(`keeper_turn_bridge.ml`).
 
-### 1.5 ACP 턴 ID는 압축 시점에 아직 임시 값이다
+### 1.5 관찰 당시 ACP 압축에 임시 턴 ID가 들어갔다
 
-- ACP 런타임은 턴이 끝나면 정식 턴 행을 `acp:<session>:<turn_count>` ID로 쓴다(`provider_turn_identity`).
-- 이 행은 finalize의 `bind_turn_ref`가 나중에 Keeper 턴 ID로 바꾼다.
-- 롤오버 압축(`compact_for_rollover`)은 그 사이에 돈다. 그래서 압축이 받는 목록의 마지막 턴은 임시 ID를 단다.
-- finalize가 세션을 `Settled`로 보지 못하면 행은 임시 ID로 남는다.
+- §1에서 읽은 코드에서는 ACP 런타임이 턴 종료 시 `acp:<session>:<turn_count>` ID로 행을 썼고, finalize의 `bind_turn_ref`가 나중에 Keeper 턴 ID로 바꿨다.
+- 그 사이에 롤오버 압축(`compact_for_rollover`)이 돌면 목록의 마지막 행에 임시 ID가 남았다. finalize가 세션을 `Settled`로 보지 못한 경우도 같았다.
+- #55615와 #55616에서 Keeper가 승인한 ACP 턴은 처음 저장할 때 Keeper 턴 ID를 쓴다. 최종 응답을 가릴 때는 `suppress_assistant_output`으로 같은 행의 출력만 비운다.
 
 ## 2. 원인
 

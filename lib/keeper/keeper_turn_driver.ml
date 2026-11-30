@@ -2648,6 +2648,7 @@ let run_named
     ?goal_blocks
     ?(goal_metadata = [])
     ~input_source
+    ?keeper_turn_ref
     (* Required, not defaulted to "". Three of the runtimes this dispatches to
        -- Codex, Claude Code, Antigravity -- refuse a blank composition in
        [Keeper_official_client_host.prepare_turn], because a blank one runs the
@@ -4045,6 +4046,7 @@ let run_named
                 on_request_attribution
             in
             Keeper_acp_runtime.run ~on_guidance_prepared ~input_limit ~input_source ~media_store
+              ~keeper_turn_ref
               ~on_history_ready:(fun update -> pending_history := Some update)
               ?on_native_tool_completion
               ~host

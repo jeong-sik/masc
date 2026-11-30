@@ -1805,6 +1805,7 @@ let run_turn
                       ~goal:user_message
                       ?goal_blocks:user_blocks
                       ~goal_metadata:input_metadata
+                      ~keeper_turn_ref:turn_ref
                       ~input_source:(Keeper_request_source.Keeper_history
                         { trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id })
                       ~raw_trace
@@ -2266,7 +2267,7 @@ let run_turn
                          | Error e -> Error e
                          | Ok (turn_outcome, terminal_effect_receipt) ->
                            Keeper_agent_run_finalize_response.finalize
-                             ~config ~meta
+                             ~config ~meta ~turn_ref
                              ~manifest_keeper_turn_id
                              ~session ~append_manifest
                              ~model:manifest_model_label

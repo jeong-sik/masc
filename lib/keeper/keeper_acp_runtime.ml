@@ -2312,18 +2312,35 @@ let compact_for_rollover
       (Keeper_compaction.store_error_to_string err)
 ;;
 
-type history_update = History_update of (unit -> unit)
+type history_update =
+  { keeper_name : string
+  ; publish : unit -> unit
+  }
 
 let publish_accepted_history ~update = function
   | Error _ -> ()
-  | Ok _ -> Option.iter (fun (History_update publish) -> publish ()) update
+  | Ok _ ->
+    Option.iter
+      (fun { keeper_name; publish } ->
+         match publish () with
+         | () -> ()
+         | exception exn ->
+           let bt = Printexc.get_raw_backtrace () in
+           Llm_provider.Reserved_exn.reraise_if_reserved exn;
+           if Keeper_owner_signals.is_owner_cancel_reason exn
+           then Printexc.raise_with_backtrace exn bt;
+           Log.Keeper.warn
+             ~keeper_name
+             "ACP accepted history publication failed: %s"
+             (Printexc.to_string exn))
+      update
 ;;
 
 let prepare_history_update
       ~keepers_dir
       ~keeper_name
       ~runtime_id
-      ~turn_id
+      ~turn_ref
       ~user_input
       ~tool_calls_json
       ~assistant_output
@@ -2331,17 +2348,18 @@ let prepare_history_update
       ~created_at
       ~after_append
   =
-  History_update (fun () ->
+  let turn_id_text = Ids.Turn_ref.to_string turn_ref in
+  let publish () =
     let compaction_epoch_id =
       match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:keeper_name with
       | Ok (Some anchor) -> Some anchor.Keeper_compaction.epoch_id
       | Ok None | Error _ -> None
     in
-    (match
+    match
        Keeper_canonical_turn_store.commit_turn
          ~keepers_dir
          ~keeper_id:keeper_name
-         ~turn_id:(Ids.Turn_id.of_string turn_id)
+         ~turn_id:(Ids.Turn_id.of_string turn_id_text)
          ~runtime_kind:Keeper_canonical_turn_store.Acp_cli
          ~runtime_id
          ~user_input
@@ -2352,14 +2370,15 @@ let prepare_history_update
          ~created_at
          ()
      with
-     | Ok _ -> ()
+     | Ok _ -> after_append ()
      | Error err ->
        Log.Keeper.warn
          ~keeper_name
          "canonical turn store commit skipped for ACP turn_id=%s: %s"
-         turn_id
-         (Keeper_canonical_turn_store.store_error_to_string err));
-    after_append ())
+         turn_id_text
+         (Keeper_canonical_turn_store.store_error_to_string err)
+  in
+  { keeper_name; publish }
 ;;
 
 let effective_held_for_resume ~resume_system_notice previously_held =
@@ -2612,6 +2631,7 @@ let run_without_lifecycle
       ~input_limit
       ~force_fresh_retry
       ~input_source
+      ~keeper_turn_ref
       ~media_store
       ~argument_source
       ~official_task_reference
@@ -3902,19 +3922,23 @@ let run_without_lifecycle
         in
         execute_with_entry entry ~persistent:false)
   in
-  let stage_history ~turn_id ~tool_calls_json ~assistant_output ~usage_json ~after_append =
-    on_history_ready
-      (prepare_history_update
-         ~keepers_dir
-         ~keeper_name
-         ~runtime_id
-         ~turn_id
-         ~user_input:goal
-         ~tool_calls_json
-         ~assistant_output
-         ~usage_json
-         ~created_at:(Time_compat.now ())
-         ~after_append)
+  let stage_history ~tool_calls_json ~assistant_output ~usage_json ~after_append =
+    match input_source, keeper_turn_ref with
+    | Keeper_request_source.Keeper_history _, Some turn_ref ->
+      on_history_ready
+        (prepare_history_update
+           ~keepers_dir
+           ~keeper_name
+           ~runtime_id
+           ~turn_ref
+           ~user_input:goal
+           ~tool_calls_json
+           ~assistant_output
+           ~usage_json
+           ~created_at:(Time_compat.now ())
+           ~after_append)
+    | Keeper_request_source.Keeper_history _, None
+    | Keeper_request_source.Completion_review, (Some _ | None) -> ()
   in
   let turn_result =
     try
@@ -4014,7 +4038,6 @@ let run_without_lifecycle
         (match projected with
          | Ok _ ->
            stage_history
-             ~turn_id
              ~tool_calls_json:acp_tool_calls_json
              ~assistant_output:""
              ~usage_json:(`Assoc [])
@@ -4203,7 +4226,6 @@ let run_without_lifecycle
              rollover
          in
          stage_history
-           ~turn_id
            ~tool_calls_json:acp_tool_calls_json
            ~assistant_output:prompt_res.text
            ~usage_json
@@ -4380,6 +4402,7 @@ let run
       ?(on_guidance_prepared = fun () -> Ok ())
       ~input_limit
       ~input_source
+      ~keeper_turn_ref
       ~on_history_ready
       ~media_store
       ?argument_source
@@ -4508,6 +4531,7 @@ let run
              ~input_limit
              ~force_fresh_retry:!force_fresh_retry
              ~input_source
+             ~keeper_turn_ref
              ~media_store
              ~argument_source
              ~official_task_reference
@@ -4561,6 +4585,7 @@ let run
 ;;
 
 module For_testing = struct
+  let prepare_history_update = prepare_history_update
   let acp_error_to_core_error = acp_error_to_core_error
   let should_evict_persistent_child_on_error = should_evict_persistent_child_on_error
   let native_cwd_of_posture = native_cwd_of_posture

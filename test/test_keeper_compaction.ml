@@ -1367,38 +1367,82 @@ let test_acp_rebuilt_list_cuts_the_checkpoint_history () =
   check (list string) "only the live turn's tools are carried" [ "tool-trace-r#4" ] (tool_names live)
 ;;
 
-let test_acp_provisional_turn_id () =
+let test_only_accepted_acp_history_uses_keeper_turn_identity () =
   with_pool
   @@ fun () ->
   with_keepers_dir
   @@ fun keepers_dir ->
-  let keeper_id = "acp-provisional" in
-  ignore (commit_row ~keepers_dir ~keeper_id ~turn:"trace-p#1" ~prompt:"one" ~answer:"a" 1.0 : Store.canonical_turn);
-  ignore (commit_row ~keepers_dir ~keeper_id ~turn:"trace-p#2" ~prompt:"two" ~answer:"b" 2.0 : Store.canonical_turn);
-  ignore
-    (commit_row ~kind:Store.Acp_cli ~keepers_dir ~keeper_id ~turn:"acp:sess-p:3" ~prompt:"three" ~answer:"c" 3.0
-     : Store.canonical_turn);
-  let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
-  let messages, prefix = Keeper_acp_runtime.For_testing.split_older_for_rollover rebuilt in
-  let anchor = committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix messages) in
-  check (option string) "the turn before the provisional one settles" (Some "trace-p#2")
-    (Option.map Ids.Turn_id.to_string (A.settled_turn anchor.coverage));
-  ok_store
-    (Store.bind_turn_ref
-       ~keepers_dir
-       ~keeper_id
-       ~from_turn_id:(Ids.Turn_id.of_string "acp:sess-p:3")
-       ~to_turn_id:(Ids.Turn_id.of_string "trace-p#3")
-       ~suppress_assistant_output:false
-       ());
-  check (list string) "the bound row is the only one left" [ "trace-p#3" ]
+  let keeper_id = "acp-canonical" in
+  let prepare ?(keeper_name = keeper_id) absolute_turn assistant_output after_append =
+    Keeper_acp_runtime.For_testing.prepare_history_update
+      ~keepers_dir
+      ~keeper_name
+      ~runtime_id:"acp-fixture"
+      ~turn_ref:(Ids.Turn_ref.make ~trace_id:"trace-p" ~absolute_turn)
+      ~user_input:("request " ^ string_of_int absolute_turn)
+      ~tool_calls_json:(`List [])
+      ~assistant_output
+      ~usage_json:(`Assoc [])
+      ~created_at:(float_of_int absolute_turn)
+      ~after_append
+  in
+  let publish update result =
+    Keeper_acp_runtime.publish_accepted_history ~update:(Some update) result
+  in
+  let compacted = ref false in
+  let mark_compacted () = compacted := true in
+  let unwritable_keeper = "acp-unwritable-history" in
+  exec_all (Store.db_path ~keepers_dir ~keeper_id:unwritable_keeper)
+    [ "PRAGMA user_version = 999;" ];
+  publish
+    (prepare ~keeper_name:unwritable_keeper 1 "accepted but not saved" mark_compacted)
+    (Ok ());
+  check bool "an unsuccessful write cannot compact" false !compacted;
+  publish (prepare 1 "refused answer" mark_compacted) (Error ());
+  check bool "a refused response cannot compact" false !compacted;
+  check (list string) "rejecting a candidate leaves history empty" []
+    (row_ids (ok_store (Store.list_turns ~keepers_dir ~keeper_id)));
+  List.iter
+    (fun absolute_turn -> publish (prepare absolute_turn "accepted answer" ignore) (Ok ()))
+    [ 1; 2; 3 ];
+  publish (prepare 3 "refused retry" mark_compacted) (Error ());
+  check bool "a refused retry cannot compact" false !compacted;
+  check (list string) "a refused retry cannot overwrite the accepted row"
+    [ "accepted answer"; "accepted answer"; "accepted answer" ]
+    (List.map
+       (fun (row : Store.canonical_turn) -> row.assistant_output)
+       (ok_store (Store.list_turns ~keepers_dir ~keeper_id)));
+  let rollover_observed = ref None in
+  let after_append () =
+    let rows_before_rollover = row_ids (ok_store (Store.list_turns ~keepers_dir ~keeper_id)) in
+    let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+    let messages, prefix = Keeper_acp_runtime.For_testing.split_older_for_rollover rebuilt in
+    let anchor = committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix messages) in
+    let settled_turn = Option.map Ids.Turn_id.to_string (A.settled_turn anchor.coverage) in
+    rollover_observed := Some (rows_before_rollover, settled_turn)
+  in
+  publish (prepare 4 "accepted rollover answer" after_append) (Ok ());
+  check (option (pair (list string) (option string)))
+    "rollover sees the new row and names the covered Keeper turn"
+    (Some ([ "trace-p#1"; "trace-p#2"; "trace-p#3"; "trace-p#4" ], Some "trace-p#3"))
+    !rollover_observed;
+  check (list string) "only the live row remains" [ "trace-p#4" ]
     (row_ids (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).turns_after_anchor);
+  let accepted = Ok () in
+  publish (prepare 5 "accepted without compaction" (fun () -> raise (Sys_error "fixture unavailable")))
+    accepted;
+  check (list string) "a compaction exception preserves the accepted row"
+    [ "trace-p#4"; "trace-p#5" ]
+    (row_ids (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).turns_after_anchor);
+  let cancelled = Eio.Cancel.Cancelled (Failure "publication cancelled") in
+  Alcotest.check_raises "publication propagates cancellation" cancelled (fun () ->
+    publish (prepare 6 "accepted before cancellation" (fun () -> raise cancelled)) accepted);
   let checkpoint =
     List.concat_map
       (fun turn -> agent_core_turn ~turn ~prompt:turn ~answer:"done" ())
-      [ "trace-p#1"; "trace-p#2"; "trace-p#3" ]
+      [ "trace-p#1"; "trace-p#2"; "trace-p#3"; "trace-p#4" ]
   in
-  check (option string) "the checkpoint history starts at the bound turn" (Some "trace-p#3")
+  check (option string) "the same boundary cuts the Agent Core checkpoint" (Some "trace-p#4")
     (first_turn_of
        (ok_compaction (C.live_history_after_latest_anchor ~keepers_dir ~keeper_id checkpoint)))
 ;;
@@ -2062,9 +2106,14 @@ let test_canonical_turn_hydration_edge_cases () =
       List.filter_map (function Agent_core.Types.Text s -> Some s | _ -> None) m.content)
     |> String.concat "\n"
   in
+  let k_empty = "keeper-empty-store" in
+  exec_all (Store.db_path ~keepers_dir ~keeper_id:k_empty) [];
+  ok_store
+    (Store.suppress_assistant_output ~keepers_dir ~keeper_id:k_empty
+       ~turn_id:(Ids.Turn_id.of_string "trace-empty#1"));
   let k_sup = "keeper-suppressed" in
   ignore
-    (Store.commit_turn ~keepers_dir ~keeper_id:k_sup ~turn_id:(Ids.Turn_id.of_string "acp-raw-uuid-1")
+    (Store.commit_turn ~keepers_dir ~keeper_id:k_sup ~turn_id:(Ids.Turn_id.of_string "trace-sup#1")
        ~runtime_kind:Store.Acp_cli ~runtime_id:"agy:opus" ~user_input:"Post board update"
        ~tool_calls_json:(`List [ `Assoc [ "tool_name", `String "board_post" ] ])
        ~assistant_output:"Suppressed narration that must never resurrect" ~usage_json:(`Assoc [])
@@ -2072,9 +2121,8 @@ let test_canonical_turn_hydration_edge_cases () =
      |> ok_store
      : Store.canonical_turn);
   ok_store
-    (Store.bind_turn_ref ~keepers_dir ~keeper_id:k_sup
-       ~from_turn_id:(Ids.Turn_id.of_string "acp-raw-uuid-1")
-       ~to_turn_id:(Ids.Turn_id.of_string "trace-sup#1") ~suppress_assistant_output:true ());
+    (Store.suppress_assistant_output ~keepers_dir ~keeper_id:k_sup
+       ~turn_id:(Ids.Turn_id.of_string "trace-sup#1"));
   let bridged = [ Keeper_turn_ref_metadata.bridged_key, `String "trace-sup#1" ] in
   let bridged_messages =
     [ message ~metadata:bridged Agent_core.Types.User [ Agent_core.Types.Text "Post board update" ]
@@ -2301,7 +2349,8 @@ let () =
       , [ test_case "watermark follows the settled turn" `Quick test_watermark_follows_the_settled_turn
         ; test_case "ACP rebuilt list cuts the checkpoint history" `Quick
             test_acp_rebuilt_list_cuts_the_checkpoint_history
-        ; test_case "ACP provisional turn id" `Quick test_acp_provisional_turn_id
+        ; test_case "accepted ACP history uses the Keeper turn identity" `Quick
+            test_only_accepted_acp_history_uses_keeper_turn_identity
         ; test_case "ACP rollover archives a turn the history covered in part" `Quick
             test_acp_rollover_archives_a_turn_the_history_covered_in_part
         ; test_case "history compaction archives what a rollover did not" `Quick

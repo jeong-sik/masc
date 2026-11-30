@@ -27,7 +27,7 @@ let test_operation_event_has_singular_identity () =
     B.operation_event_to_json
       ~keeper_name:"fixture-keeper"
       ~operation_id:"kmsg-operation-1"
-      ~seq:None
+      ~position:None
       ~event
     |> fields_without_ts_unix
   in
@@ -45,8 +45,19 @@ let project ~seq state event =
   P.project ~seq ~timestamp:12.0 ~redact_text:Fun.id state event
 
 let projected_exn = function
-  | _, Some event -> event
-  | _, None -> Alcotest.fail "expected projected AG-UI event"
+  | _, [ (_, event) ] -> event
+  | _, frames -> Alcotest.failf "expected one AG-UI frame, got %d" (List.length frames)
+
+let test_projection_positions_frames_by_seq () =
+  let positions (_, frames) =
+    List.map (fun (position, _) -> Chat_frame_position.to_sse_id position) frames in
+  let state, started =
+    project ~seq:5 P.initial (E.Run_started { run_id = "run-p"; thread_id = "keeper:p" }) in
+  Alcotest.(check (list string)) "the event's seq, index 0" [ "5:0" ]
+    (positions (state, started));
+  Alcotest.(check (list string)) "an event with no frame has no position" []
+    (positions (project ~seq:6 state (E.Link_block
+       { url = "https://example.invalid"; title = "t"; description = None; image = None })))
 
 let test_projection_preserves_stream_identity () =
   let state, started =
@@ -150,8 +161,8 @@ let test_tool_call_id_names_the_turn () =
 
 let drops_tool_event state =
   match project ~seq:99 state tool_call_end with
-  | _, None -> ()
-  | _, Some _ -> Alcotest.fail "a tool event outside an open turn got a frame"
+  | _, [] -> ()
+  | _, _ :: _ -> Alcotest.fail "a tool event outside an open turn got a frame"
 
 let test_tool_event_outside_a_turn_gets_no_frame () =
   drops_tool_event P.initial;
@@ -208,7 +219,7 @@ let test_tool_result_ready_projection_has_exact_identity () =
      |> Yojson.Safe.Util.member "toolStreamScope"
      |> Yojson.Safe.Util.to_int_option)
 
-let test_operation_event_carries_seq_when_given () =
+let test_operation_event_carries_position_when_given () =
   let event =
     Ag_ui.text_message_content
       ~timestamp:13.0
@@ -219,14 +230,14 @@ let test_operation_event_carries_seq_when_given () =
     B.operation_event_to_json
       ~keeper_name:"fixture-keeper"
       ~operation_id:"kmsg-operation-1"
-      ~seq:(Some 7)
+      ~position:(Some { Chat_frame_position.seq = 7; index = 2 })
       ~event
     |> fields_without_ts_unix
   in
-  Alcotest.(check (option yojson_testable))
-    "journal seq rides the broadcast payload"
-    (Some (`Int 7))
-    (List.assoc_opt "seq" fields)
+  Alcotest.(check (list (option yojson_testable)))
+    "the frame position rides the broadcast payload as seq and frame_index"
+    [ Some (`Int 7); Some (`Int 2) ]
+    [ List.assoc_opt "seq" fields; List.assoc_opt "frame_index" fields ]
 ;;
 
 let test_projection_redacts_content_without_rewriting_protocol () =
@@ -281,8 +292,10 @@ let () =
     [ ( "turn_event"
       , [ Alcotest.test_case "operation event uses singular identity" `Quick
             test_operation_event_has_singular_identity
-        ; Alcotest.test_case "operation event carries seq when given" `Quick
-            test_operation_event_carries_seq_when_given
+        ; Alcotest.test_case "operation event carries position when given" `Quick
+            test_operation_event_carries_position_when_given
+        ; Alcotest.test_case "projection positions frames by seq" `Quick
+            test_projection_positions_frames_by_seq
         ; Alcotest.test_case "projection preserves stream identity" `Quick
             test_projection_preserves_stream_identity
         ; Alcotest.test_case "tool call id names the turn" `Quick

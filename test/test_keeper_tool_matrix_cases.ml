@@ -613,6 +613,24 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
           ("action", `String "open");
           ("artifact_id", `String "tool-matrix-missing-artifact");
         ]
+  | "keeper_generate_image" ->
+      (* Prompt is the only required param per config/tools/keeper_generate_image.toml.
+         The optional runtime_id names a runtime no configuration defines, so
+         Runtime_agent.image_generator_candidates returns no target for it and
+         the handler refuses with Policy_rejection (Deterministic) whatever
+         runtimes the workspace has. Without runtime_id an empty candidate list
+         is a Runtime_failure, which the matrix counts as a defect. *)
+      `Assoc
+        [
+          ("prompt", `String "tool matrix image prompt");
+          ("runtime_id", `String "tool-matrix-unconfigured-runtime");
+        ]
+  | "keeper_music_render" ->
+      (* Source is the only required param per config/tools/keeper_music_render.toml:
+         the alphaTex score inline, not a path. masc-alphatex is absent in the
+         matrix environment, so the render must refuse with a typed
+         unavailability instead of falling over. *)
+      `Assoc [ ("source", `String "\\title \"Tool Matrix\" . :4 3.6 5.6") ]
   | other -> failwith ("missing keeper arguments contract for " ^ other)
 
 (* Every keeper tool here may either do the work or refuse it when called with

@@ -272,7 +272,8 @@ let apply_verifications
 
 let fail_verifications ?coverage ~now ~reason ~retryable t =
   { t with
-    verifications = Observed.fetch_failed ~at:now ~reason ~retryable t.verifications;
+    verifications =
+      Observed.settle (Observed.answer_failed { reason; retryable; at = now }) t.verifications;
     verification_failure = Some { reason; coverage };
   }
 
@@ -1713,7 +1714,8 @@ let apply_gate_snapshot ~observed_at (snap : Wire_work.gate_snapshot) t =
     match snap.pending_error with
     | None -> Observed.settle (Observed.answer ~observed_at snap.pending) t.gate_pending
     | Some reason ->
-        Observed.fetch_failed ~reason ~retryable:true ~at:observed_at
+        Observed.settle
+          (Observed.answer_failed { reason; retryable = true; at = observed_at })
           t.gate_pending
   in
   let base =

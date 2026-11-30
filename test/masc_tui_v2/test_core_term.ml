@@ -546,7 +546,9 @@ let test_observed_transitions () =
   let out = read 0 9 and timed_out = read 0 0 and other_epoch = read ~epoch:(Epoch.next e0) 0 9 in
   let next = read 1 8 and page = read 0 7 in
   let value = Observed.known ~observed_at:(s 0) 1 in
-  let fail = Observed.fetch_failed ~reason:"HTTP 404" ~retryable:false ~at:(s 1) in
+  let fail =
+    Observed.settle (Observed.answer_failed { reason = "HTTP 404"; retryable = false; at = s 1 })
+  in
   let waiting r = Observed.reserve r Observed.unreported in
   let rereading r = Observed.reserve r value in
   let slots =
@@ -676,7 +678,7 @@ let test_observed_transitions () =
       ("rereading, timed out", "1 stale reading r0-0!");
       ("rereading, invalidated", "1 stale reading r0-9!");
     ];
-  check "fetch_failed (final)" fail
+  check "settle (answer_failed final)" fail
     [
       ("unreported", "failed final");
       ("absent", "failed final");
@@ -691,6 +693,38 @@ let test_observed_transitions () =
       ("rereading", "1 stale read_failed final");
       ("rereading, timed out", "1 stale read_failed final");
       ("rereading, invalidated", "1 stale read_failed retryable");
+    ];
+  check "settle answer_absent" (Observed.settle Observed.answer_absent)
+    [
+      ("unreported", "absent");
+      ("absent", "absent");
+      ("failed", "absent");
+      ("waiting", "absent");
+      ("waiting, timed out", "absent");
+      ("waiting, other epoch", "absent");
+      ("waiting, invalidated", "unreported");
+      ("fresh", "absent");
+      ("stale", "absent");
+      ("read failed", "absent");
+      ("rereading", "absent");
+      ("rereading, timed out", "absent");
+      ("rereading, invalidated", "unreported");
+    ];
+  check "settle answer_not_ready" (Observed.settle Observed.answer_not_ready)
+    [
+      ("unreported", "unreported");
+      ("absent", "absent");
+      ("failed", "failed retryable");
+      ("waiting", "unreported");
+      ("waiting, timed out", "unreported");
+      ("waiting, other epoch", "unreported");
+      ("waiting, invalidated", "unreported");
+      ("fresh", "1 stale idle");
+      ("stale", "1 stale idle");
+      ("read failed", "1 stale idle");
+      ("rereading", "1 stale idle");
+      ("rereading, timed out", "1 stale idle");
+      ("rereading, invalidated", "1 stale idle");
     ];
   check "map succ" (Observed.map succ)
     [

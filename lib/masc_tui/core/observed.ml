@@ -29,9 +29,6 @@ let equal_read a b =
 let still_out held ~next =
   Epoch.equal held.epoch next.epoch && Clock.Mono.compare next.since_ns held.deadline_ns < 0
 
-(* A notice after [r] went out means its answer may predate the change. *)
-let freshness_after r = if r.invalidated then Stale else Fresh
-
 type failure = { reason : string; retryable : bool; at : Clock.Mono.t }
 
 let equal_failure a b =
@@ -67,38 +64,46 @@ let absent = Absent
 let unreported = Unreported
 let failed ~reason ~retryable ~at = Failed { reason; retryable; at }
 
-type 'a answer = { data : 'a; observed_at : Clock.Mono.t }
+type 'a answer =
+  | Data of { data : 'a; observed_at : Clock.Mono.t }
+  | No_item
+  | Failure of failure
+  | Not_ready
 
-let answer ~observed_at data = { data; observed_at }
+let answer ~observed_at data = Data { data; observed_at }
+let answer_absent = No_item
+let answer_failed failure = Failure failure
+let answer_not_ready = Not_ready
 
-let settle (answer : 'a answer) held =
-  let freshness =
-    match held with
-    | Loading r | Value { reading = Reading r; data = _; observed_at = _; freshness = _ } ->
-        freshness_after r
-    | Value { reading = Idle | Read_failed _; data = _; observed_at = _; freshness = _ }
-    | Absent | Unreported | Failed _ ->
-        Fresh
-  in
-  Value { data = answer.data; observed_at = answer.observed_at; freshness; reading = Idle }
+(* Whether a notice came while the read the slot waits on was out. *)
+let noticed = function
+  | Loading r | Value { reading = Reading r; data = _; observed_at = _; freshness = _ } ->
+      r.invalidated
+  | Value { reading = Idle | Read_failed _; data = _; observed_at = _; freshness = _ }
+  | Absent | Unreported | Failed _ ->
+      false
+
+let settle answer held =
+  let noticed = noticed held in
+  match answer with
+  | Data { data; observed_at } ->
+      Value { data; observed_at; freshness = (if noticed then Stale else Fresh); reading = Idle }
+  | No_item -> if noticed then Unreported else Absent
+  | Failure failure -> (
+      (* A notice during the read makes the next read a different question, so
+         it may succeed even when this failure says it would not. *)
+      let failure = if noticed then { failure with retryable = true } else failure in
+      match held with
+      | Value v -> Value { v with freshness = Stale; reading = Read_failed failure }
+      | Loading _ | Absent | Unreported | Failed _ -> Failed failure)
+  | Not_ready -> (
+      match held with
+      | Value v -> Value { v with freshness = Stale; reading = Idle }
+      | Loading _ -> Unreported
+      | Failed failure -> Failed { failure with retryable = true }
+      | (Absent | Unreported) as other -> other)
 
 let known ~observed_at data = Value { data; observed_at; freshness = Fresh; reading = Idle }
-
-let fetch_failed ~reason ~retryable ~at held =
-  let failure = { reason; retryable; at } in
-  (* A notice during the read makes the next read a different question, so it
-     may succeed even when this failure says it would not. *)
-  let after r = if r.invalidated then { failure with retryable = true } else failure in
-  match held with
-  | Loading r -> Failed (after r)
-  | Value v ->
-      let failure =
-        match v.reading with
-        | Reading r -> after r
-        | Idle | Read_failed _ -> failure
-      in
-      Value { v with freshness = Stale; reading = Read_failed failure }
-  | Absent | Unreported | Failed _ -> Failed failure
 
 let reserve next held =
   match held with

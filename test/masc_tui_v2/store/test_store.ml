@@ -9136,8 +9136,9 @@ let test_fetch_failure_lands_on_panel_slot () =
 let test_failure_is_asked_again_for_a_new_question () =
   (match
      Observed.invalidate
-       (Observed.fetch_failed ~reason:"board[0]: drift" ~retryable:false
-          ~at:t0 Observed.unreported)
+       (Observed.settle
+          (Observed.answer_failed { reason = "board[0]: drift"; retryable = false; at = t0 })
+          Observed.unreported)
    with
   | Observed.Failed { retryable; reason; _ } ->
       Alcotest.(check bool) "new parameters make the failure retryable" true
@@ -10020,7 +10021,8 @@ let test_infra_changes_follow_the_selected_repository () =
     |> Infra_store.apply_repo_activity ~repo_id:"masc" ~observed_at:t1
          masc_answer
     |> Infra_store.fail_repo_activity ~repo_id:"masc"
-         (Observed.fetch_failed ~reason:"HTTP 503" ~retryable:true ~at:t1)
+         (Observed.settle
+            (Observed.answer_failed { reason = "HTTP 503"; retryable = true; at = t1 }))
   in
   Alcotest.(check (list string))
     "a late answer for the previous repository is dropped" [] (paths inf3);

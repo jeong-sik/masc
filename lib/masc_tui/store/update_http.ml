@@ -1042,8 +1042,10 @@ let apply_http_reply ~now (m : Model.t) reply =
     let reason =
       Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
     in
-    Observed.fetch_failed ~reason ~retryable:(Msg.http_error_retryable err)
-      ~at:now slot
+    Observed.settle
+      (Observed.answer_failed
+         { reason; retryable = Msg.http_error_retryable err; at = now })
+      slot
   in
   (* Every read failure lands on the slot its panel renders, so a failed fetch
      shows "조회 실패: <reason>" instead of the "서버 미보고" placeholder.

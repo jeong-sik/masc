@@ -61,30 +61,42 @@ val failed : reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t
 
 type 'a answer
 (** What a read brought back for one slot. It reaches the slot only through
-    [settle]. *)
+    [settle], which also ends the slot's read. *)
 
 val answer : observed_at:Clock.Mono.t -> 'a -> 'a answer
+(** The data the read brought. *)
+
+val answer_absent : 'a answer
+(** The server answered that the item does not exist. *)
+
+val answer_failed : failure -> 'a answer
+(** The read failed. *)
+
+val answer_not_ready : 'a answer
+(** The server is not ready to answer yet. The read is over, and the slot is
+    read again. *)
 
 val settle : 'a answer -> 'a t -> 'a t
 (** Put [answer] into the slot it answers, given as the second argument. A
     keyed slot passes the entry its key holds, or [unreported] when the key
-    has none. The slot then holds the answer with no read out. The answer is
-    stale when the slot was waiting on a read that a notice invalidated, and
-    fresh otherwise. *)
+    has none. The slot then has no read out.
+    - Data is fresh, or stale when a notice invalidated the read the slot
+      waited on.
+    - An absent item is [Absent], or [Unreported] after such a notice, so the
+      planner asks again.
+    - A failure on a slot holding a [Value] keeps the data, turns it stale
+      and keeps the failure as [Read_failed]. Any other slot becomes
+      [Failed], so a panel that never loaded shows the failure instead of
+      looking like the server has not reported. After such a notice the
+      failure is retryable.
+    - Not ready keeps a [Value]'s data and turns it stale, leaves a slot that
+      was loading [Unreported], and makes a [Failed] retryable. *)
 
 val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 (** A value that is no slot's answer: a field a decoder read out of a
     response, a field one reply fills in inside another slot's data, a number
     a store or screen worked out from other values, a placeholder a widget
     draws, or a test's seed. *)
-
-val fetch_failed :
-  reason:string -> retryable:bool -> at:Clock.Mono.t -> 'a t -> 'a t
-(** Record a failed fetch on a slot. A slot holding a [Value] keeps the data,
-    turns stale and keeps the failure as [Read_failed]; any other slot becomes
-    [Failed], so a panel that never loaded shows the failure instead of looking
-    like the server has not reported. The failure is retryable when a notice
-    invalidated the read that failed. *)
 
 val reserve : read -> 'a t -> 'a t
 (** [reserve r t] records that request [r], whose answer fills [t], was sent.

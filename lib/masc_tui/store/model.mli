@@ -330,7 +330,7 @@ type t = {
 val current_inspected_image :
   image_inspector_state -> Wire_fleet.retained_image option
 val open_image_inspector :
-  now:Clock.Mono.t ->
+  read:Observed.read ->
   images:Wire_fleet.retained_image list ->
   ?index:int ->
   t ->
@@ -342,7 +342,7 @@ val inspector_reset_view : image_inspector_state -> image_inspector_state
 val inspector_pan_by :
   dx:float -> dy:float -> image_inspector_state -> image_inspector_state
 val inspector_select_delta :
-  now:Clock.Mono.t ->
+  read:Observed.read ->
   delta:int ->
   image_inspector_state ->
   image_inspector_state

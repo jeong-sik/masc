@@ -5257,8 +5257,8 @@ let rec execute t = function
           in
           let res =
             match
-              Http_client.get_attachment_bytes ~io:t.io ~clock:t.clock ep
-                ~path:fetch_path
+              Http_client.get_attachment_bytes ~io:t.io ~clock:t.clock
+                ~timeout_sec:Cmd.inspector_image_timeout_sec ep ~path:fetch_path
             with
             | Error err -> Error (Http_client.http_error_to_string err)
             | Ok bytes ->

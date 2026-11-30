@@ -471,7 +471,7 @@ val apply_thread :
   t ->
   t
 val mark_thread_loading :
-  ?force:bool -> post_id:string -> since_ns:Clock.Mono.t -> t -> t
+  ?force:bool -> post_id:string -> read:Observed.read -> t -> t
 (** Mark [active_thread] as [Observed.Loading] for [post_id] and clear stale
     comment selection / armed vote. Unless [force = true], preserves an
     already-loaded [Value], already-[Loading] slot, or settled non-retryable
@@ -658,7 +658,7 @@ val memory_flow_input_of_diff :
   Masc_tui_ui.Memory_flow.input
 
 val select_post_by_id :
-  since_ns:Clock.Mono.t -> post_id:string -> t -> t
+  read:Observed.read -> post_id:string -> t -> t
 (** Select [post_id] on [Knowledge_board], unfolding its succession chain or
     clearing blocking filters if needed, resetting thread view, and marking
     [active_thread] loading. *)

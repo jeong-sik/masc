@@ -3359,7 +3359,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | None ->
             let status, style =
               match code.active_file_path, code.open_file with
-              | Some path, Observed.Loading { since_ns } ->
+              | Some path, Observed.Loading { since_ns; _ } ->
                   let elapsed =
                     Float.max 0.
                       (Clock.Mono.seconds_since model.freshness.last_mono

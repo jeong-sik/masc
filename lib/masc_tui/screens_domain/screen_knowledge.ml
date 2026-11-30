@@ -147,7 +147,8 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           | Observed.Failed _
           | Observed.Absent
           | Observed.Unreported ->
-              Observed.loading ~since_ns:model.freshness.last_mono
+              (* No read is out for this post yet; the planner sends it. *)
+              Observed.unreported
         in
         let karma_b =
           H.make_badge ~glyph:Glyph.Delta_up ~tone:Theme.Status_ok

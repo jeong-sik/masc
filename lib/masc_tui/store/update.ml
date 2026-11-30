@@ -815,6 +815,14 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
 (* The view planner only returns commands. Reserve its inventory read before the
    next UI event can plan the same generation or submit from the previous read.
    Explicit refreshes and post-command read-backs have already reserved theirs. *)
+(* A slot with an answer keeps it, marked stale, while the read is out; a slot
+   already waiting keeps its read; any other slot waits on [read]. *)
+let start ~read = function
+  | Observed.Value _ as kept -> Observed.mark_stale kept
+  | Observed.Loading _ as kept -> kept
+  | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
+      Observed.loading read
+
 let reserve_board_view_read ~now (m : Model.t) flat_cmds =
   let recovery = m.knowledge.board_recovery in
   match flat_cmds, Board_recovery.viewed_keeper recovery with
@@ -823,7 +831,8 @@ let reserve_board_view_read ~now (m : Model.t) flat_cmds =
       let generation = (Board_recovery.entry ~keeper recovery).generation + 1 in
       let req = Cmd.Get_board_quarantines { keeper; generation } in
       if List.mem (Cmd.Http_get { epoch = m.epoch; req }) flat_cmds then
-        let board_recovery, _ = Board_recovery.read ~keeper ~now recovery in
+        let read = Cmd.read_of_get ~epoch:m.epoch ~now req in
+        let board_recovery, _ = Board_recovery.read ~keeper ~read recovery in
         { m with knowledge = { m.knowledge with board_recovery } }
       else m
 
@@ -831,15 +840,12 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
   match flat_cmds with
   | [] -> m
   | _ :: _ ->
-      let start = function
-        | Observed.Value _ as read -> Observed.mark_stale read
-        | Observed.Loading _ as read -> read
-        | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
-            Observed.loading ~since_ns:now
-      in
       let reserve (work : Work_store.t) cmd =
         (match cmd with
         | Cmd.Http_get { epoch; req } when Epoch.equal epoch m.epoch ->
+            let read = Cmd.read_of_get ~epoch ~now req in
+            (* Eta-expanded so each slot keeps its own element type. *)
+            let start obs = start ~read obs in
             (match req with
              | Cmd.Get_asks { keeper = None; include_resolved = false } ->
                  { work with asks = start work.asks }
@@ -851,7 +857,7 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
                    gate_snapshot = start work.gate_snapshot }
              | Cmd.Get_planning ->
                  { work with planning_goals = start (Work_store.goals_read work) }
-                 |> Work_store.start_planning_tasks ~now
+                 |> Work_store.start_planning_tasks ~read
              | Cmd.Get_verifications { view; generation; _ }
                when view = work.verification_view
                     && generation = work.verification_generation + 1 ->
@@ -894,23 +900,26 @@ let reserve_workspace_file_read ~now (m : Model.t) flat_cmds =
   | [] -> m
   | _ :: _ ->
       let code = m.infra.code in
-      let matches =
+      let sent =
         (function
-          | Cmd.Http_get { epoch; req = Cmd.Get_workspace_file { scope; path } } ->
-              Epoch.equal epoch m.epoch
-              && Wire_infra.equal_workspace_scope scope code.scope
-              && Option.equal String.equal (Some path) code.active_file_path
-          | _ -> false)
+          | Cmd.Http_get
+              { epoch; req = Cmd.Get_workspace_file { scope; path } as req }
+            when Epoch.equal epoch m.epoch
+                 && Wire_infra.equal_workspace_scope scope code.scope
+                 && Option.equal String.equal (Some path) code.active_file_path ->
+              Some req
+          | _ -> None)
         [@warning "-4"]
       in
-      if List.exists matches flat_cmds then
-        let open_file =
-          match Infra_store.open_file_for_current m.infra with
-          | Some _ -> Observed.mark_stale code.open_file
-          | None -> Observed.loading ~since_ns:now
-        in
-        { m with infra = { m.infra with code = { code with open_file } } }
-      else m
+      match List.find_map sent flat_cmds with
+      | Some req ->
+          let open_file =
+            match Infra_store.open_file_for_current m.infra with
+            | Some _ -> Observed.mark_stale code.open_file
+            | None -> Observed.loading (Cmd.read_of_get ~epoch:m.epoch ~now req)
+          in
+          { m with infra = { m.infra with code = { code with open_file } } }
+      | None -> m
 
 (* The File inspector reads the same route into its own slot. Reserving it
    shows loading and keeps the planner from sending the read twice. *)
@@ -921,9 +930,13 @@ let reserve_file_peek_read ~now (m : Model.t) flat_cmds =
       let reserve infra =
         (function
           | Cmd.Http_get
-              { epoch; req = Cmd.Get_workspace_file { scope = Wire_infra.Ws_keeper keeper; path } }
+              { epoch;
+                req =
+                  Cmd.Get_workspace_file { scope = Wire_infra.Ws_keeper keeper; path }
+                  as req }
             when Epoch.equal epoch m.epoch ->
-              Infra_store.reserve_file_peek ~since_ns:now ~keeper ~path infra
+              Infra_store.reserve_file_peek
+                ~read:(Cmd.read_of_get ~epoch ~now req) ~keeper ~path infra
           | _ -> infra)
         [@warning "-4"]
       in
@@ -937,18 +950,13 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
   match flat_cmds with
   | [] -> m
   | _ :: _ ->
-      let start = function
-        | Observed.Value _ as read -> Observed.mark_stale read
-        | Observed.Loading _ as read -> read
-        | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
-            Observed.loading ~since_ns:now
-      in
       let reserve (k : Knowledge_store.t) cmd =
         (match cmd with
-        | Cmd.Http_get { epoch; req = Cmd.Get_wiki_page { page } }
+        | Cmd.Http_get { epoch; req = Cmd.Get_wiki_page { page } as req }
           when Epoch.equal epoch m.epoch ->
             Knowledge_store.set_wiki_page ~slug:page
-              (start (Knowledge_store.wiki_page_for ~slug:page k))
+              (start ~read:(Cmd.read_of_get ~epoch ~now req)
+                 (Knowledge_store.wiki_page_for ~slug:page k))
               k
         | _ -> k)
         [@warning "-4"]
@@ -956,24 +964,70 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
       let knowledge = List.fold_left reserve m.knowledge flat_cmds in
       if knowledge == m.knowledge then m else { m with knowledge }
 
+(* The shell, the Keeper roster, the config schema, a chat history and the
+   selected repository's changes start with no answer. Planner, SSE and reply
+   paths all send their GETs, so each is reserved here once it is sent. A slot
+   nobody has answered waits on that read; one that holds an answer, a failure
+   or an earlier read keeps it until the reply, as before slots carried reads. *)
+let reserve_first_reads ~now (m : Model.t) flat_cmds =
+  let reserve (m : Model.t) cmd =
+    (match cmd with
+     | Cmd.Http_get { epoch; req } when Epoch.equal epoch m.epoch -> (
+         let read = Cmd.read_of_get ~epoch ~now req in
+         let wait slot set =
+           match slot with
+           | Observed.Unreported -> set (Observed.loading read)
+           | Observed.Loading _ | Observed.Value _ | Observed.Absent
+           | Observed.Failed _ ->
+               m
+         in
+         match req with
+         | Cmd.Get_dashboard_shell ->
+             wait m.fleet.shell (fun shell -> { m with fleet = { m.fleet with shell } })
+         | Cmd.Get_keepers_roster ->
+             wait m.fleet.keepers (fun keepers ->
+                 { m with fleet = { m.fleet with keepers } })
+         | Cmd.Get_config_schema target
+           when Config_store.equal_config_target target m.config.target ->
+             wait m.config.schema (fun schema ->
+                 { m with config = { m.config with schema } })
+         | Cmd.Get_chat_history { keeper; cursor = None; _ } ->
+             let history =
+               match Fleet_store.String_map.find_opt keeper m.fleet.chat_histories with
+               | Some history -> history
+               | None -> Observed.unreported
+             in
+             wait history (fun history ->
+                 { m with
+                   fleet =
+                     { m.fleet with
+                       chat_histories =
+                         Fleet_store.String_map.add keeper history
+                           m.fleet.chat_histories } })
+         | Cmd.Get_repository_activity { repo_id } ->
+             let infra = Infra_store.reserve_repo_activity ~read ~repo_id m.infra in
+             if infra == m.infra then m else { m with infra }
+         | _ -> m)
+     | _ -> m) [@warning "-4"]
+  in
+  List.fold_left reserve m flat_cmds
+
 let reserve_account_reads ~now (m : Model.t) flat_cmds =
   match flat_cmds with
   | [] -> m
   | _ :: _ ->
-      let start = function
-        | Observed.Value _ as read -> Observed.mark_stale read
-        | Observed.Loading _ as read -> read
-        | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
-            Observed.loading ~since_ns:now
-      in
       let reserve (acct : Account_store.t) cmd =
         (match cmd with
-        | Cmd.Http_get { epoch; req = Cmd.Get_auth_provider_accounts }
+        | Cmd.Http_get { epoch; req = Cmd.Get_auth_provider_accounts as req }
           when Epoch.equal epoch m.epoch ->
-            { acct with provider_accounts = start acct.provider_accounts }
-        | Cmd.Http_get { epoch; req = Cmd.Get_auth_integrations }
+            { acct with
+              provider_accounts =
+                start ~read:(Cmd.read_of_get ~epoch ~now req) acct.provider_accounts }
+        | Cmd.Http_get { epoch; req = Cmd.Get_auth_integrations as req }
           when Epoch.equal epoch m.epoch ->
-            { acct with integrations = start acct.integrations }
+            { acct with
+              integrations =
+                start ~read:(Cmd.read_of_get ~epoch ~now req) acct.integrations }
         | _ -> acct)
         [@warning "-4"]
       in
@@ -1087,5 +1141,6 @@ let step ~now m msg =
         |> (fun s -> reserve_account_reads ~now s flat_final)
         |> (fun s -> reserve_file_peek_read ~now s flat_final)
         |> (fun s -> reserve_wiki_page_reads ~now s flat_final)
+        |> (fun s -> reserve_first_reads ~now s flat_final)
   in
   (next, final_cmds)

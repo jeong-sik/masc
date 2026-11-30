@@ -9,14 +9,23 @@ let freshness_is_stale = function
   | Fresh -> false
   | Stale -> true
 
+type read = { epoch : Epoch.t; since_ns : Clock.Mono.t; deadline_ns : Clock.Mono.t }
+
+let read ~epoch ~since_ns ~deadline_ns = { epoch; since_ns; deadline_ns }
+
+let equal_read a b =
+  Epoch.equal a.epoch b.epoch
+  && Clock.Mono.equal a.since_ns b.since_ns
+  && Clock.Mono.equal a.deadline_ns b.deadline_ns
+
 type 'a t =
-  | Loading of { since_ns : Clock.Mono.t }
+  | Loading of read
   | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
   | Absent
   | Unreported
   | Failed of { reason : string; retryable : bool; at : Clock.Mono.t }
 
-let loading ~since_ns = Loading { since_ns }
+let loading read = Loading read
 let value ~observed_at ?(freshness = Fresh) data = Value { data; observed_at; freshness }
 let absent = Absent
 let unreported = Unreported
@@ -27,7 +36,7 @@ let fetch_failed ~reason ~retryable ~at = function
   | Loading _ | Absent | Unreported | Failed _ -> Failed { reason; retryable; at }
 
 let map f = function
-  | Loading { since_ns } -> Loading { since_ns }
+  | Loading read -> Loading read
   | Value { data; observed_at; freshness } ->
       Value { data = f data; observed_at; freshness }
   | Absent -> Absent
@@ -36,7 +45,7 @@ let map f = function
 
 let bind t f =
   match t with
-  | Loading { since_ns } -> Loading { since_ns }
+  | Loading read -> Loading read
   | Value { data; observed_at = _; freshness = _ } -> f data
   | Absent -> Absent
   | Unreported -> Unreported
@@ -74,7 +83,7 @@ let observed_at = function
 
 let equal eq a b =
   match a, b with
-  | Loading l1, Loading l2 -> Clock.Mono.equal l1.since_ns l2.since_ns
+  | Loading r1, Loading r2 -> equal_read r1 r2
   | Value v1, Value v2 ->
       eq v1.data v2.data
       && Clock.Mono.equal v1.observed_at v2.observed_at

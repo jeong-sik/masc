@@ -297,10 +297,10 @@ val apply_tools_dashboard :
   observed_at:Clock.Mono.t -> Wire_runtime.tools_dashboard_snapshot -> t -> t
 val apply_tools_catalog :
   observed_at:Clock.Mono.t -> Wire_runtime.tool_summary list -> t -> t
-val apply_tools_warming : observed_at:Clock.Mono.t -> t -> t
+val apply_tools_warming : t -> t
 (** The server answered its warming payload. A loaded catalog stays, marked
-    stale; otherwise the panel waits ([Loading]). Either way the next view of
-    the panel asks again. *)
+    stale; otherwise the panel is [Unreported], because no read is out. Either
+    way the next view of the panel asks again. *)
 
 val apply_skills :
   observed_at:Clock.Mono.t -> Wire_runtime.skills_snapshot -> t -> t
@@ -317,7 +317,7 @@ val apply_browser_tabs :
   t ->
   t
 val mark_browser_tabs_loading :
-  since:Clock.Mono.t -> client_id:string -> t -> t
+  read:Observed.read -> client_id:string -> t -> t
 val mark_browser_tabs_failed :
   at:Clock.Mono.t ->
   client_id:string ->

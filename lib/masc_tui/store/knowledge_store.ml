@@ -1863,7 +1863,7 @@ let apply_thread ~observed_at (((p : Wire_knowledge.board_post), _) as thread) t
     armed_vote = None;
   }
 
-let mark_thread_loading ?(force = false) ~post_id ~since_ns t =
+let mark_thread_loading ?(force = false) ~post_id ~read t =
   let keep_existing =
     (not force)
     &&
@@ -1885,7 +1885,7 @@ let mark_thread_loading ?(force = false) ~post_id ~since_ns t =
     in
     {
       t with
-      active_thread = Observed.loading ~since_ns;
+      active_thread = Observed.loading read;
       active_thread_target = Some post_id;
       board_thread_meta =
         (if same_thread then t.board_thread_meta else None);
@@ -2045,7 +2045,7 @@ let selected_artifact t =
   let items = artifacts_filtered t in
   List.nth_opt items (clamp_index (List.length items) t.selected_index)
 
-let select_post_by_id ~since_ns ~post_id t =
+let select_post_by_id ~read ~post_id t =
   let base0 = set_tab Nav.Knowledge_board t in
   let base1 =
     match Observed.to_option base0.board with
@@ -2094,7 +2094,7 @@ let select_post_by_id ~since_ns ~post_id t =
   in
   { base1 with selected_index; scroll_offset }
   |> reset_thread_view
-  |> mark_thread_loading ~post_id ~since_ns
+  |> mark_thread_loading ~post_id ~read
 
 let select_wiki_slug ~slug t =
   let base0 = set_tab Nav.Knowledge_wiki t in

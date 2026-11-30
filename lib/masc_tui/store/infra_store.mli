@@ -209,7 +209,12 @@ val repository_detail_for :
   repo_id:string -> t -> Wire_infra.repository_observation Observed.t
 val request_repo_activity : repo_id:string -> t -> t
 (** Point the changes panel at [repo_id]. A slot already for [repo_id] keeps
-    what it holds; otherwise the panel waits for [repo_id]'s answer. *)
+    what it holds; otherwise the panel has no answer for [repo_id] yet. *)
+
+val reserve_repo_activity : read:Observed.read -> repo_id:string -> t -> t
+(** [repo_id]'s read went out. A slot for [repo_id] with no answer waits on
+    [read]; one that holds an answer, a failure or an earlier read is returned
+    as it is. A slot for another repository becomes [repo_id]'s, waiting. *)
 
 val apply_repo_activity :
   repo_id:string ->
@@ -396,7 +401,7 @@ val apply_file_peek :
   t
 
 val reserve_file_peek :
-  since_ns:Clock.Mono.t -> keeper:string -> path:string -> t -> t
+  read:Observed.read -> keeper:string -> path:string -> t -> t
 (** The File inspector's read was sent: [Loading] until the reply. A body
     already shown stays shown. *)
 

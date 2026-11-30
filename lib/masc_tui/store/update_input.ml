@@ -800,8 +800,11 @@ let dispatch_queue_context_overlay_key ~now (m : Model.t)
       (match Update_nav.queue_run_next_target m with
        | None -> None
        | Some { keeper; request_id; interrupt_token; _ } ->
+           let req = Cmd.Post_keeper_run_next { keeper; request_id; interrupt_token } in
            let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
-           let queue = { queue with read = Observed.loading ~since_ns:now } in
+           let queue =
+             { queue with read = Observed.loading (Cmd.read_of_post ~epoch:m.epoch ~now req) }
+           in
            let fleet = Fleet_store.set_chat_queue ~keeper queue m.fleet in
            let next =
              Model.with_toast ~now ~level:Model.Toast_info
@@ -810,9 +813,7 @@ let dispatch_queue_context_overlay_key ~now (m : Model.t)
                { m with fleet }
            in
            Some (next,
-             [ Cmd.Http_post
-                 { epoch = m.epoch;
-                   req = Cmd.Post_keeper_run_next { keeper; request_id; interrupt_token } } ]))
+             [ Cmd.Http_post { epoch = m.epoch; req } ]))
   | Keymap.Input.Char "j" when is_printable_key norm ->
       Some (Update_actions.execute_action ~now m (Keymap.Move Keymap.Down))
   | Keymap.Input.Char "k" when is_printable_key norm ->
@@ -1286,15 +1287,24 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
           | Keymap.Input.Char "j" when is_printable_key norm ->
               update_st (Model.inspector_pan_by ~dx:0.0 ~dy:0.2 st)
           | Keymap.Input.Char ("[" | "<") when is_printable_key norm ->
-              let st' = Model.inspector_select_delta ~now ~delta:(-1) st in
+              let st' =
+                Model.inspector_select_delta
+                  ~read:(Cmd.read_of_inspector_image ~epoch:m.epoch ~now) ~delta:(-1) st
+              in
               if st'.index = st.index then Some (m, [])
               else Some (fetch_current m st')
           | Keymap.Input.Char ("]" | ">") when is_printable_key norm ->
-              let st' = Model.inspector_select_delta ~now ~delta:1 st in
+              let st' =
+                Model.inspector_select_delta
+                  ~read:(Cmd.read_of_inspector_image ~epoch:m.epoch ~now) ~delta:1 st
+              in
               if st'.index = st.index then Some (m, [])
               else Some (fetch_current m st')
           | Keymap.Input.Char "r" when is_printable_key norm ->
-              let st' = { st with fetched = Observed.loading ~since_ns:now } in
+              let st' =
+                { st with
+                  fetched = Observed.loading (Cmd.read_of_inspector_image ~epoch:m.epoch ~now) }
+              in
               Some (fetch_current m st')
           | Keymap.Input.Char "y" when is_printable_key norm -> (
               match Model.current_inspected_image st with
@@ -3572,7 +3582,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                     , [] )
                               | _ ->
                                   let m1 =
-                                    Model.open_image_inspector ~now ~images:imgs m
+                                    Model.open_image_inspector
+                                      ~read:(Cmd.read_of_inspector_image ~epoch:m.epoch ~now)
+                                      ~images:imgs m
                                   in
                                   let m2, nav_cmds =
                                     Update_nav.open_overlay m1
@@ -3634,7 +3646,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                     , [] )
                               | _ ->
                                   let m1 =
-                                    Model.open_image_inspector ~now
+                                    Model.open_image_inspector
+                                      ~read:(Cmd.read_of_inspector_image ~epoch:m.epoch ~now)
                                       ~images:board_imgs m
                                   in
                                   let m2, nav_cmds =

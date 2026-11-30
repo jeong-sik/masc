@@ -769,3 +769,16 @@ val timeout_sec_for_get : get_request -> float
 val timeout_sec_for_post : post_request -> float
 (** Exhaustive per-endpoint HTTP timeout budget for {!post_request}. The
     executor gives each POST this budget. *)
+
+val inspector_image_timeout_sec : float
+(** HTTP timeout ([20.0]s) for {!Fetch_inspector_image}. *)
+
+val read_of_get : epoch:Epoch.t -> now:Clock.Mono.t -> get_request -> Observed.read
+(** The read a slot waits on while [req] is out, sent at [now]. Its deadline
+    is [now] plus {!timeout_sec_for_get}. *)
+
+val read_of_post : epoch:Epoch.t -> now:Clock.Mono.t -> post_request -> Observed.read
+(** As {!read_of_get}, for a POST whose answer fills a slot. *)
+
+val read_of_inspector_image : epoch:Epoch.t -> now:Clock.Mono.t -> Observed.read
+(** As {!read_of_get}, for {!Fetch_inspector_image}. *)

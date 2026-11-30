@@ -11,14 +11,26 @@ type freshness =
           changed after it, a later read failed, or the answer came from an
           older question. *)
 
+type read = private {
+  epoch : Epoch.t;  (** The epoch the request was sent in. *)
+  since_ns : Clock.Mono.t;  (** When the request was sent. *)
+  deadline_ns : Clock.Mono.t;
+      (** When the executor gives up on it: [since_ns] plus its timeout. *)
+}
+(** A request whose answer will fill a slot. Build one with
+    [Cmd.read_of_get] or [Cmd.read_of_post], which know each request's
+    timeout. *)
+
+val read : epoch:Epoch.t -> since_ns:Clock.Mono.t -> deadline_ns:Clock.Mono.t -> read
+
 type 'a t =
-  | Loading of { since_ns : Clock.Mono.t }
+  | Loading of read  (** A request whose answer fills this slot is out. *)
   | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
   | Absent
   | Unreported
   | Failed of { reason : string; retryable : bool; at : Clock.Mono.t }
 
-val loading : since_ns:Clock.Mono.t -> 'a t
+val loading : read -> 'a t
 val value : observed_at:Clock.Mono.t -> ?freshness:freshness -> 'a -> 'a t
 val absent : 'a t
 val unreported : 'a t

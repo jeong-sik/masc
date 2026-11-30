@@ -5745,7 +5745,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         };
       knowledge =
         board_with_long_post1
-        |> Knowledge_store.select_post_by_id ~since_ns:t0 ~post_id:"post-1"
+        |> Knowledge_store.select_post_by_id ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) ~post_id:"post-1"
         |> Knowledge_store.apply_thread ~observed_at:t0 (post1, long_comments);
     }
   in
@@ -5850,7 +5850,7 @@ let test_pillar3_keeper_chat_empty_loading_and_korean_ime () =
         f0 with
         chat_histories =
           Fleet_store.String_map.add "fresh"
-            (Observed.loading ~since_ns:t0)
+            (Observed.loading (Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0))
             f0.chat_histories;
       }
     in

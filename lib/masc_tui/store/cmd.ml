@@ -1792,3 +1792,12 @@ let timeout_sec_for_post : post_request -> float = function
         _;
       } ->
       heavy_timeout_sec
+
+let inspector_image_timeout_sec = 20.0
+
+let read_after ~epoch ~now timeout_sec =
+  Observed.read ~epoch ~since_ns:now ~deadline_ns:(Clock.Mono.after_s now timeout_sec)
+
+let read_of_get ~epoch ~now req = read_after ~epoch ~now (timeout_sec_for_get req)
+let read_of_post ~epoch ~now req = read_after ~epoch ~now (timeout_sec_for_post req)
+let read_of_inspector_image ~epoch ~now = read_after ~epoch ~now inspector_image_timeout_sec

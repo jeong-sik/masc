@@ -154,7 +154,7 @@ let test_tui_and_journal failure () =
     | "RUN_ERROR" -> Some false
     | _ -> None) in
   let replies () = frames () |> List.filter_map (fun json ->
-    if custom_name json = Some "KEEPER_REPLY_DETAILS" then
+    if custom_name json = Some "masc.KEEPER_REPLY_DETAILS" then
       Some Yojson.Safe.Util.(json |> member "value" |> member "reply" |> to_string)
     else None) in
   let before_completion label =
@@ -170,7 +170,7 @@ let test_tui_and_journal failure () =
   List.iter (E.publish events) fixture.failed_attempt;
   before_completion "candidate failure";
   let diagnostics = frames () |> List.filter (fun json ->
-    custom_name json = Some "KEEPER_STREAM_PROTOCOL_ERROR") in
+    custom_name json = Some "masc.KEEPER_STREAM_PROTOCOL_ERROR") in
   check int "the same wire consumer observed the failed candidate" 1 (List.length diagnostics);
   List.iter (E.publish events) fixture.next_response;
   before_completion "next candidate MessageStop";
@@ -179,7 +179,7 @@ let test_tui_and_journal failure () =
   check (list bool) "wire sees one successful authoritative terminal" [true] (terminals ());
   check (list string) "wire receives the next candidate's final answer" [answer] (replies ());
   let wire_attempts = frames () |> List.filter_map (fun json ->
-    if custom_name json = Some "KEEPER_RUNTIME_ATTEMPT_STARTED" then
+    if custom_name json = Some "masc.KEEPER_RUNTIME_ATTEMPT_STARTED" then
       Some Yojson.Safe.Util.(json |> member "value" |> member "attempt_index" |> to_int)
     else None) in
   check (list int) "the same wire consumer advanced to the next attempt" [1] wire_attempts;

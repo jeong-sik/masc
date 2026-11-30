@@ -556,7 +556,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       .toEqual([{ path: after, caption: '보고서', workspaceEpoch }])
 
     const media = (contentGeneration: number, path: string) => ({
-      type: 'CUSTOM', name: 'KEEPER_MEDIA_DELTA',
+      type: 'CUSTOM', name: 'masc.KEEPER_MEDIA_DELTA',
       value: {
         index: 0, media_type: 'image/png', source_type: 'base64', media_ref: path,
         response: { content_generation: contentGeneration, stream_scope: 1 },
@@ -564,10 +564,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     const events = [
       media(1, before),
-      { type: 'CUSTOM', name: 'KEEPER_RUNTIME_ATTEMPT_STARTED', value: {} },
+      { type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: {} },
       media(2, after),
       media(1, before),
-      { type: 'CUSTOM', name: 'KEEPER_STREAM_MESSAGE_START', value: { content_generation: 3, stream_scope: 2 } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_STREAM_MESSAGE_START', value: { content_generation: 3, stream_scope: 2 } },
       media(2, before),
       { type: 'RUN_FINISHED' },
     ]
@@ -940,7 +940,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
 
     const executionId = 'op-batch-leader'
-    browserSend!.enqueue(frame({ type: 'CUSTOM', name: 'KEEPER_CHAT_BATCH_BOUND',
+    browserSend!.enqueue(frame({ type: 'CUSTOM', name: 'masc.KEEPER_CHAT_BATCH_BOUND',
       value: { operation_id: browserOperationId, execution_id: executionId },
     }))
     browserSend!.enqueue(frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Shared batch reply' }))
@@ -1474,7 +1474,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           const firstSse =
             frame({
               type: 'CUSTOM',
-              name: 'KEEPER_CHAT_BATCH_BOUND',
+              name: 'masc.KEEPER_CHAT_BATCH_BOUND',
               value: { operation_id: parsed.request_id, execution_id: 'exec-live-1' },
             }) +
             frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Working hard' })
@@ -1552,7 +1552,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         const firstSse =
           frame({
             type: 'CUSTOM',
-            name: 'KEEPER_CHAT_BATCH_BOUND',
+            name: 'masc.KEEPER_CHAT_BATCH_BOUND',
             value: { operation_id: parsed.request_id, execution_id: 'exec-live-1' },
           }) + frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Still working' })
         return new Response(
@@ -2874,7 +2874,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         }
         const acceptSse = `data: ${JSON.stringify({
           type: 'CUSTOM',
-          name: 'KEEPER_CHAT_OPERATION_ACCEPTED',
+          name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED',
           value: { operation_id: parsed.request_id, state: 'Queued', queued_count: 2 },
         })}\n\n`
         return new Response(acceptSse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
@@ -3232,7 +3232,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'RUN_STARTED' }, 0))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', {
         type: 'CUSTOM',
-        name: 'KEEPER_THINKING_DELTA',
+        name: 'masc.KEEPER_THINKING_DELTA',
         value: { index: 0, delta: 'Checking repository state' },
       }, 1))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', {
@@ -3305,7 +3305,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const batchExecId = 'op-shared-batch-exec'
       directStreamCtrl!.enqueue(frame({
         type: 'CUSTOM',
-        name: 'KEEPER_CHAT_BATCH_BOUND',
+        name: 'masc.KEEPER_CHAT_BATCH_BOUND',
         value: { operation_id: directOpId, execution_id: batchExecId },
       }))
       directStreamCtrl!.enqueue(frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Direct reply once' }))
@@ -3315,7 +3315,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       observer.enqueue(opEvent(keeper.name, batchExecId, { type: 'TEXT_MESSAGE_CONTENT', delta: 'Direct reply once' }, 1))
       observer.enqueue(opEvent(keeper.name, 'op-coalesced-follower', {
         type: 'CUSTOM',
-        name: 'KEEPER_CHAT_BATCH_BOUND',
+        name: 'masc.KEEPER_CHAT_BATCH_BOUND',
         value: { operation_id: 'op-coalesced-follower', execution_id: batchExecId },
       }, 0))
       observer.enqueue(opEvent(keeper.name, 'op-coalesced-follower', {
@@ -3479,17 +3479,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }, 1))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'CUSTOM',
-        name: 'KEEPER_TOOL_RESULT_READY',
+        name: 'masc.KEEPER_TOOL_RESULT_READY',
         value: { toolCallId: 'tc-surf', executionId: 'exec-surf-1', isError: false },
       }, 2))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'CUSTOM',
-        name: 'KEEPER_REPLY_DETAILS',
+        name: 'masc.KEEPER_REPLY_DETAILS',
         value: { reply: 'discarded internal diagnostic prose', turn_outcome: 'external_effect_completed', turn_ref: 'tr-1' },
       }, 3))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'CUSTOM',
-        name: 'KEEPER_EXTERNAL_EFFECT_COMPLETED',
+        name: 'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED',
         value: { target: { kind: 'discord', channel_id: 'c-1' } },
       }, 4))
 
@@ -3563,7 +3563,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       mode: { kind: 'queue' },
       fetchImpl: vi.fn(async () =>
         sse([
-          { type: 'CUSTOM', name: 'KEEPER_CHAT_OPERATION_ACCEPTED', value: { operation_id: 'op-replay-ok', state: 'Succeeded' } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', value: { operation_id: 'op-replay-ok', state: 'Succeeded' } },
           { type: 'TEXT_MESSAGE_CONTENT', delta: 'replayed reply' },
           { type: 'RUN_FINISHED' },
         ]),
@@ -3587,7 +3587,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       mode: { kind: 'btw' },
       fetchImpl: vi.fn(async () =>
         sse([
-          { type: 'CUSTOM', name: 'KEEPER_CHAT_OPERATION_ACCEPTED', value: { operation_id: 'op-replay-fail', state: 'Failed' } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', value: { operation_id: 'op-replay-fail', state: 'Failed' } },
         ]),
       ),
       callbacks: {
@@ -3615,7 +3615,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       delta: 'attempt1',
       response: { content_generation: 0, stream_scope: 1 },
     })
-    dispatcher.dispatch({ type: 'CUSTOM', name: 'KEEPER_RUNTIME_ATTEMPT_STARTED', value: { attempt: 2 } })
+    dispatcher.dispatch({ type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: { attempt: 2 } })
     // Late frames from retired generation 0 must be dropped
     dispatcher.dispatch({
       type: 'TEXT_MESSAGE_CONTENT',
@@ -3624,7 +3624,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     dispatcher.dispatch({
       type: 'CUSTOM',
-      name: 'KEEPER_THINKING_DELTA',
+      name: 'masc.KEEPER_THINKING_DELTA',
       value: { delta: 'stale-think', response: { content_generation: 0, stream_scope: 1 } },
     })
     // New attempt generation 1 succeeds

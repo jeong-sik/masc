@@ -561,7 +561,7 @@ let has_numeric_sse_id body =
 
 let is_masc_event = function
   | `Assoc fields ->
-    List.assoc_opt "name" fields = Some (`String "MASC_EVENT")
+    List.assoc_opt "name" fields = Some (`String "masc.MASC_EVENT")
     && List.assoc_opt "value" fields <> None
   | _ -> false
 

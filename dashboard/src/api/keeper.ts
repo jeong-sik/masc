@@ -414,7 +414,7 @@ function isTerminalKeeperStreamEvent(event: KeeperChatStreamEvent): boolean {
     || event.type === 'RUN_ERROR'
     || (
       event.type === 'CUSTOM'
-      && event.name === 'KEEPER_CHAT_OPERATION_ACCEPTED'
+      && event.name === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED'
       && (
         event.value.state === 'Succeeded'
         || event.value.state === 'Failed'

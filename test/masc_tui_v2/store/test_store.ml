@@ -17514,17 +17514,17 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
       (Printf.sprintf {|{"type":"CUSTOM","name":"%s","value":%s,"metadata":{"masc":{}}}|} name value)
   in
   let content m ~scope ~block channel state =
-    custom m "KEEPER_MODEL_CONTENT_ACTIVITY"
+    custom m "masc.KEEPER_MODEL_CONTENT_ACTIVITY"
       (Printf.sprintf
          {|{"generation":3,"stream_scope":%d,"block_index":%d,"channel":"%s","state":"%s"}|}
          scope block channel state)
   in
   let stop m scope =
-    custom m "KEEPER_STREAM_MESSAGE_STOP"
+    custom m "masc.KEEPER_STREAM_MESSAGE_STOP"
       (Printf.sprintf {|{"content_generation":3,"stream_scope":%d}|} scope)
   in
   let start ?(generation = 3) m scope =
-    custom m "KEEPER_STREAM_MESSAGE_START"
+    custom m "masc.KEEPER_STREAM_MESSAGE_START"
       (Printf.sprintf
          {|{"content_generation":%d,"stream_scope":%d,"provider_message_id":"message","model":"model"}|}
          generation scope)
@@ -17587,12 +17587,12 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
     (Phase_tool_running "Read") (start ~generation:3 new_gen_tool 9);
   check_phase "a prelude without generation cannot supersede a known response"
     (Phase_tool_running "Read")
-    (custom new_gen_tool "KEEPER_STREAM_MESSAGE_START" {|{"stream_scope":9}|});
+    (custom new_gen_tool "masc.KEEPER_STREAM_MESSAGE_START" {|{"stream_scope":9}|});
   let legacy_tool = close_tool_block (start_tool model) in
   check_phase "a scope-only prelude can still retire a scope-only tool"
-    Phase_awaiting_turn (custom legacy_tool "KEEPER_STREAM_MESSAGE_START" {|{"stream_scope":3}|});
+    Phase_awaiting_turn (custom legacy_tool "masc.KEEPER_STREAM_MESSAGE_START" {|{"stream_scope":3}|});
   let legacy_start m scope =
-    custom m "KEEPER_STREAM_MESSAGE_START"
+    custom m "masc.KEEPER_STREAM_MESSAGE_START"
       (Printf.sprintf {|{"stream_scope":%d,"provider_message_id":"message","model":"model"}|} scope)
   in
   let owned_after_bare = start ~generation:4 (legacy_start fresh_run 9) 0 in
@@ -17643,10 +17643,10 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   let current_bytes = delta next_response 3 " fresh" in
   Alcotest.(check string) "only this response can append text after its prelude"
     "Earlier reply text fresh" (buffer (delta current_bytes 2 " late")).text;
-  let current_thought = thoughts next_response "KEEPER_THINKING_SNAPSHOT" "snapshot" 3 "current" in
-  let current_thought = thoughts current_thought "KEEPER_THINKING_DELTA" "delta" 3 "+" in
-  let late = thoughts current_thought "KEEPER_THINKING_SNAPSHOT" "snapshot" 2 "stale" in
-  let late = thoughts late "KEEPER_THINKING_DELTA" "delta" 2 "stale" in
+  let current_thought = thoughts next_response "masc.KEEPER_THINKING_SNAPSHOT" "snapshot" 3 "current" in
+  let current_thought = thoughts current_thought "masc.KEEPER_THINKING_DELTA" "delta" 3 "+" in
+  let late = thoughts current_thought "masc.KEEPER_THINKING_SNAPSHOT" "snapshot" 2 "stale" in
+  let late = thoughts late "masc.KEEPER_THINKING_DELTA" "delta" 2 "stale" in
   Alcotest.(check string) "late reasoning cannot replace or append to the current thought"
     "current+" (buffer late).thinking;
   let retrying =
@@ -17655,10 +17655,10 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
          { operation_id = None; runtime_id = None; attempt = 1;
            max_retries = 2; retry_delay_ms = 125; error_status = None })
   in
-  let retrying = thoughts retrying "KEEPER_THINKING_DELTA" "delta" 2 "stale" in
+  let retrying = thoughts retrying "masc.KEEPER_THINKING_DELTA" "delta" 2 "stale" in
   Alcotest.(check (option string)) "stale reasoning preserves the retry notice"
     (Some "retry 1/2 (125ms)") (buffer retrying).retry_notice;
-  let resumed = thoughts retrying "KEEPER_THINKING_SNAPSHOT" "snapshot" 3 "resumed" in
+  let resumed = thoughts retrying "masc.KEEPER_THINKING_SNAPSHOT" "snapshot" 3 "resumed" in
   Alcotest.(check (option string)) "accepted reasoning clears the retry notice"
     None (buffer resumed).retry_notice;
   let retry = apply next_response next_attempt in
@@ -17669,7 +17669,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   Alcotest.(check bool) "an invalid generation cannot become a scope-only prelude" true
     (Result.is_error (Wire_fleet.decode_chat_stream_chunk
       (Yojson.Safe.from_string
-         {|{"type":"CUSTOM","name":"KEEPER_STREAM_MESSAGE_START","value":{"content_generation":-1,"stream_scope":9},"metadata":{"masc":{}}}|})));
+         {|{"type":"CUSTOM","name":"masc.KEEPER_STREAM_MESSAGE_START","value":{"content_generation":-1,"stream_scope":9},"metadata":{"masc":{}}}|})));
   check_phase "a newer response prelude retires the earlier tool before any content"
     Phase_awaiting_turn next_response;
   check_phase "the first content sets activity after the new response prelude"
@@ -17680,12 +17680,12 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
       {|{"type":"TOOL_CALL_START","toolCallName":"Write","metadata":{"masc":{"toolStreamScope":3,"toolCallBlockIndex":1}}}|} in
   check_phase "a tool-only response also retires the earlier unadmitted tool"
     Phase_awaiting_turn
-    (custom next_tool "KEEPER_TOOL_RESULT_READY"
+    (custom next_tool "masc.KEEPER_TOOL_RESULT_READY"
        {|{"toolStreamScope":3,"toolCallBlockIndex":1,"executionId":"exec-write"}|});
-  let settled = custom args_ended "KEEPER_TOOL_RESULT_READY"
+  let settled = custom args_ended "masc.KEEPER_TOOL_RESULT_READY"
       {|{"toolStreamScope":2,"toolCallBlockIndex":2,"executionId":"exec-read"}|} in
   check_phase "the matching tool result clears the tool activity" Phase_awaiting_turn settled;
-  let quarantined = custom tool "KEEPER_STREAM_PROTOCOL_ERROR"
+  let quarantined = custom tool "masc.KEEPER_STREAM_PROTOCOL_ERROR"
       {|{"kind":"sse_stream_incomplete","quarantined_occurrence":{"toolStreamScope":2,"toolCallBlockIndex":2}}|} in
   check_phase "a quarantined tool occurrence is no longer pending" Phase_awaiting_turn quarantined;
   let retry =

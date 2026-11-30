@@ -6198,7 +6198,7 @@ let test_content_completion_activity_reaches_tui () =
             (List.exists (fun frame ->
               let open Yojson.Safe.Util in
               frame |> member "type" |> to_string = "CUSTOM"
-              && frame |> member "name" |> to_string = "KEEPER_NATIVE_TOOL_END") frames)
+              && frame |> member "name" |> to_string = "masc.KEEPER_NATIVE_TOOL_END") frames)
          with
          | Eio.Cancel.Cancelled _ as exn -> raise exn
          | exn -> failures := exn :: !failures)

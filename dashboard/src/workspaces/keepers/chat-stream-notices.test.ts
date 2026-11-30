@@ -28,7 +28,7 @@ describe('keeper chat stream notices', () => {
 
   it('reads a provider retry through the stream contract', () => {
     const onProviderRetry = vi.fn()
-    dispatchContractNotice('KEEPER_PROVIDER_RETRY', custom('KEEPER_PROVIDER_RETRY', retryValue), { onProviderRetry })
+    dispatchContractNotice('masc.KEEPER_PROVIDER_RETRY', custom('masc.KEEPER_PROVIDER_RETRY', retryValue), { onProviderRetry })
     expect(onProviderRetry).toHaveBeenCalledWith(retryValue)
     expect(providerRetryLabel(chatProviderRetry(retryValue)))
       .toBe('공급자 재시도 2/5 · HTTP 529 · 4초 뒤 · glm-coding.glm-5.3-flash')
@@ -36,8 +36,8 @@ describe('keeper chat stream notices', () => {
 
   it('says which runtime streams and that a later attempt replaced the earlier text', () => {
     const onAttemptStarted = vi.fn()
-    dispatchContractNotice('KEEPER_RUNTIME_ATTEMPT_STARTED',
-      custom('KEEPER_RUNTIME_ATTEMPT_STARTED', { runtime_id: 'glm-coding.glm-5.3-flash', attempt_index: 2 }),
+    dispatchContractNotice('masc.KEEPER_RUNTIME_ATTEMPT_STARTED',
+      custom('masc.KEEPER_RUNTIME_ATTEMPT_STARTED', { runtime_id: 'glm-coding.glm-5.3-flash', attempt_index: 2 }),
       { onAttemptStarted })
     expect(onAttemptStarted).toHaveBeenCalledWith({ runtimeId: 'glm-coding.glm-5.3-flash', attemptIndex: 2 })
     expect(runtimeAttemptLabel({ runtimeId: 'glm-coding.glm-5.3-flash', attemptIndex: 2 }))
@@ -48,7 +48,7 @@ describe('keeper chat stream notices', () => {
 
   it('names the quarantined tool occurrence of a protocol error', () => {
     const onStreamProtocolError = vi.fn()
-    dispatchContractNotice('KEEPER_STREAM_PROTOCOL_ERROR', custom('KEEPER_STREAM_PROTOCOL_ERROR', {
+    dispatchContractNotice('masc.KEEPER_STREAM_PROTOCOL_ERROR', custom('masc.KEEPER_STREAM_PROTOCOL_ERROR', {
       kind: 'tool_args_without_start', reason: 'unterminated string',
       quarantined_occurrence: { toolStreamScope: 3, toolCallBlockIndex: 1 },
     }), { onStreamProtocolError })
@@ -64,18 +64,18 @@ describe('keeper chat stream notices', () => {
       onProviderRetry: vi.fn(),
       onStreamProtocolError: vi.fn(),
     }
-    dispatchContractNotice('KEEPER_PROVIDER_RETRY', custom('KEEPER_PROVIDER_RETRY', { attempt: {} }), callbacks)
+    dispatchContractNotice('masc.KEEPER_PROVIDER_RETRY', custom('masc.KEEPER_PROVIDER_RETRY', { attempt: {} }), callbacks)
     expect(callbacks.onProviderRetry).not.toHaveBeenCalled()
     expect(callbacks.onStreamProtocolError).toHaveBeenCalledTimes(1)
-    dispatchContractNotice('KEEPER_RUNTIME_ATTEMPT_STARTED',
-      custom('KEEPER_RUNTIME_ATTEMPT_STARTED', { attempt_index: 'two' }), callbacks)
+    dispatchContractNotice('masc.KEEPER_RUNTIME_ATTEMPT_STARTED',
+      custom('masc.KEEPER_RUNTIME_ATTEMPT_STARTED', { attempt_index: 'two' }), callbacks)
     expect(callbacks.onAttemptStarted).toHaveBeenCalledWith(null)
   })
 
   it('reads a continuation checkpoint message', () => {
     const onContinuationCheckpoint = vi.fn()
-    dispatchContractNotice('KEEPER_CONTINUATION_CHECKPOINT',
-      custom('KEEPER_CONTINUATION_CHECKPOINT', { message: 'paused at step 4' }), { onContinuationCheckpoint })
+    dispatchContractNotice('masc.KEEPER_CONTINUATION_CHECKPOINT',
+      custom('masc.KEEPER_CONTINUATION_CHECKPOINT', { message: 'paused at step 4' }), { onContinuationCheckpoint })
     expect(onContinuationCheckpoint).toHaveBeenCalledWith('paused at step 4')
   })
 

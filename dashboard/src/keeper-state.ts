@@ -1331,7 +1331,7 @@ function writeAssistantThinkingText(
       streamState: 'thinking',
       delivery: 'streaming',
       streamContract: entry.streamContract ?? keeperStreamContract('sse_event', 'backend_stream_event', {
-        eventName: 'KEEPER_THINKING_DELTA',
+        eventName: 'masc.KEEPER_THINKING_DELTA',
       }),
     }
   })

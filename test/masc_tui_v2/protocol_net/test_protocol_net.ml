@@ -1595,14 +1595,14 @@ let test_wire_observer_keeper_chat_operation_event () =
   | _ -> Alcotest.fail "expected TEXT_MESSAGE_CONTENT to decode into Chunk_text_delta");
   (match
      (decode_op ~seq:2
-        {|{"type":"CUSTOM","name":"KEEPER_THINKING_DELTA","value":{"delta":"plan"},"metadata":{"masc":{}}}|})
+        {|{"type":"CUSTOM","name":"masc.KEEPER_THINKING_DELTA","value":{"delta":"plan"},"metadata":{"masc":{}}}|})
        .decoded
    with
   | Wire_observer.Event
       (Wire_observer.Keeper_chat_stream_frame
          {
            seq = Some 2;
-           frame = Some "CUSTOM KEEPER_THINKING_DELTA";
+           frame = Some "CUSTOM masc.KEEPER_THINKING_DELTA";
            chunk = Some (Wire_fleet.Chunk_thinking_delta { delta = "plan"; _ });
            _;
          }) ->
@@ -3416,7 +3416,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252000.0,
-              "name": "KEEPER_CHAT_OPERATION_ACCEPTED",
+              "name": "masc.KEEPER_CHAT_OPERATION_ACCEPTED",
               "value": {
                 "operation_id": "tui-99-1",
                 "state": "Running",
@@ -3456,7 +3456,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252000.5,
-              "name": "KEEPER_CHAT_OPERATION_ACCEPTED",
+              "name": "masc.KEEPER_CHAT_OPERATION_ACCEPTED",
               "value": {
                 "operation_id": "tui-99-2",
                 "state": "Queued",
@@ -3558,7 +3558,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252002.1,
-              "name": "KEEPER_RUNTIME_ATTEMPT_STARTED",
+              "name": "masc.KEEPER_RUNTIME_ATTEMPT_STARTED",
               "value": {
                 "runtime_id": "rt-2",
                 "attempt_index": 2
@@ -3662,7 +3662,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252001.2,
-              "name": "KEEPER_THINKING_DELTA",
+              "name": "masc.KEEPER_THINKING_DELTA",
               "value": {
                 "index": 0,
                 "delta": "checking logs"
@@ -3687,7 +3687,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252001.3,
-              "name": "KEEPER_THINKING_SNAPSHOT",
+              "name": "masc.KEEPER_THINKING_SNAPSHOT",
               "value": {
                 "index": 0,
                 "snapshot": "full thought"
@@ -3774,7 +3774,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252001.7,
-              "name": "KEEPER_TOOL_RESULT_READY",
+              "name": "masc.KEEPER_TOOL_RESULT_READY",
               "value": {
                 "toolStreamScope": 2,
                 "toolCallBlockIndex": 1,
@@ -3807,7 +3807,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252001.8,
-              "name": "KEEPER_NATIVE_TOOL_START",
+              "name": "masc.KEEPER_NATIVE_TOOL_START",
               "value": {
                 "toolCallId": "nt-1",
                 "toolCallName": "Bash",
@@ -3837,7 +3837,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252001.9,
-              "name": "KEEPER_NATIVE_TOOL_END",
+              "name": "masc.KEEPER_NATIVE_TOOL_END",
               "value": {
                 "toolCallId": "nt-1",
                 "toolCallName": "Bash",
@@ -3868,7 +3868,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252001.95,
-              "name": "KEEPER_NATIVE_TOOL_END",
+              "name": "masc.KEEPER_NATIVE_TOOL_END",
               "value": {
                 "toolCallId": "nt-2",
                 "toolCallName": "Bash",
@@ -3894,7 +3894,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252001.96,
-              "name": "KEEPER_TOOL_APPROVAL_REQUESTED",
+              "name": "masc.KEEPER_TOOL_APPROVAL_REQUESTED",
               "value": {
                 "tool_call_id": "tc-apr-1",
                 "approval_id": "apr-1",
@@ -3920,7 +3920,7 @@ let test_agui_chat_stream_and_history_provenance () =
       (Wire_fleet.decode_chat_stream_chunk (parse_json
          {|{
               "type": "CUSTOM",
-              "name": "KEEPER_NATIVE_TOOL_START",
+              "name": "masc.KEEPER_NATIVE_TOOL_START",
               "value": {
                 "toolCallId": "nt-1",
                 "toolCallName": "Bash"
@@ -3941,7 +3941,7 @@ let test_agui_chat_stream_and_history_provenance () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252002.5,
-              "name": "KEEPER_REPLY_DETAILS",
+              "name": "masc.KEEPER_REPLY_DETAILS",
               "value": {
                 "reply": "안녕하세요!",
                 "turn_outcome": "completed",
@@ -4039,7 +4039,7 @@ let test_agui_chat_stream_and_history_provenance () =
   Alcotest.(check bool) "KEEPER_STREAM_PING -> Chunk_ignored" true
     (expect_ok "ping"
        (Wire_fleet.decode_chat_stream_chunk
-          (parse_json {|{"type":"CUSTOM","timestamp":1.0,"name":"KEEPER_STREAM_PING","value":null,"metadata":{"masc":{"threadId":"t"}}}|}))
+          (parse_json {|{"type":"CUSTOM","timestamp":1.0,"name":"masc.KEEPER_STREAM_PING","value":null,"metadata":{"masc":{"threadId":"t"}}}|}))
     = Wire_fleet.Chunk_ignored);
   ignore
     (expect_err "unknown CUSTOM rejected"
@@ -6716,7 +6716,7 @@ let test_wave4_layer1_wire_codecs () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "name": "KEEPER_PROVIDER_RETRY",
+              "name": "masc.KEEPER_PROVIDER_RETRY",
               "value": {
                 "attempt": {
                   "routing_run_id": "r1",
@@ -6756,7 +6756,7 @@ let test_wave4_layer1_wire_codecs () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "name": "KEEPER_CONTINUATION_CHECKPOINT",
+              "name": "masc.KEEPER_CONTINUATION_CHECKPOINT",
               "value": {
                 "message": "saved after tool batch",
                 "request_id": "req-7"
@@ -6783,7 +6783,7 @@ let test_wave4_layer1_wire_codecs () =
          (parse_json
             {|{
               "type": "CUSTOM",
-              "name": "KEEPER_NATIVE_TOOL_PROGRESS",
+              "name": "masc.KEEPER_NATIVE_TOOL_PROGRESS",
               "value": {
                 "toolStreamScope": 1,
                 "toolCallBlockIndex": 0,
@@ -8117,7 +8117,7 @@ let test_tool_result_ready_and_trace_tools_dedup () =
             {|{
               "type": "CUSTOM",
               "timestamp": 1795252002.1,
-              "name": "KEEPER_TOOL_RESULT_READY",
+              "name": "masc.KEEPER_TOOL_RESULT_READY",
               "value": {
                 "toolStreamScope": 3,
                 "toolCallBlockIndex": 2,

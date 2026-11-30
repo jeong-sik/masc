@@ -283,7 +283,7 @@ type keeper_chat_event =
       (** A persisted canonical attachment ([att_<64hex>]) emitted onto the live
           turn stream (user upload at turn start, tool-returned attachment on
           tool completion, or assistant-emitted attachment). Projected to
-          AG-UI [CUSTOM:KEEPER_ATTACHMENT] and journaled as
+          AG-UI [CUSTOM:masc.KEEPER_ATTACHMENT] and journaled as
           ["attachment_emitted"]. *)
   | Image_block of { url : string; caption : string option }
   | Status_block of Keeper_chat_blocks.status_block

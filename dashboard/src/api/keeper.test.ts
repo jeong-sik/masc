@@ -357,7 +357,7 @@ describe('streamKeeperMessage', () => {
         metadata: { masc: { threadId: 'keeper:code-reviewer', runId: 'keeper-operation-run-kmsg-stream-frames' } },
       },
       {
-        type: 'CUSTOM', timestamp: 1791696157730, name: 'KEEPER_CONTINUATION_CHECKPOINT',
+        type: 'CUSTOM', timestamp: 1791696157730, name: 'masc.KEEPER_CONTINUATION_CHECKPOINT',
         value: { message: '', request_id: 'kmsg-stream-frames' },
         metadata: { masc: { threadId: 'keeper:code-reviewer', runId: 'keeper-operation-run-kmsg-stream-frames' } },
       },
@@ -375,7 +375,7 @@ describe('streamKeeperMessage', () => {
       onDecodeError: reason => { decodeErrors.push(reason) },
     })
     expect(decodeErrors).toEqual([])
-    expect(names).toEqual(['KEEPER_FUTURE_EVENT', 'KEEPER_CONTINUATION_CHECKPOINT', 'RUN_FINISHED'])
+    expect(names).toEqual(['KEEPER_FUTURE_EVENT', 'masc.KEEPER_CONTINUATION_CHECKPOINT', 'RUN_FINISHED'])
     expect(outcome.terminal).toBe(true)
   })
 

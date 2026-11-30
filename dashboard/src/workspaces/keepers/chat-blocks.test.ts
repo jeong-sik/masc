@@ -414,17 +414,17 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
 
   it('parses thinking snapshot, parallel tool snapshots, tool end, result ready, and native tool events in streamKeeperChat', async () => {
     const frames = [
-      { type: 'CUSTOM', name: 'KEEPER_MODEL_CONTENT_ACTIVITY', value: { channel: 'thinking' } },
-      { type: 'CUSTOM', name: 'KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Thinking via snapshot', response: { content_generation: 0, stream_scope: 1 } } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_MODEL_CONTENT_ACTIVITY', value: { channel: 'thinking' } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Thinking via snapshot', response: { content_generation: 0, stream_scope: 1 } } },
       { type: 'TOOL_CALL_START', toolCallName: 'Read', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
       { type: 'TOOL_CALL_START', toolCallName: 'Grep', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 1 } } },
       { type: 'TOOL_CALL_ARGS', snapshot: '{"path":"a.ts"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
       { type: 'TOOL_CALL_ARGS', delta: '{"pattern":"foo"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 1 } } },
       { type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
-      { type: 'CUSTOM', name: 'KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-0' } },
-      { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_START', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search' } },
-      { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_PROGRESS', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search', progress: { kind: 'heartbeat_reported', elapsed_seconds: 5 } } },
-      { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_END', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search', completion: { kind: 'completion_reported', exit_code: 0 } } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-0' } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_NATIVE_TOOL_START', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search' } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_NATIVE_TOOL_PROGRESS', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search', progress: { kind: 'heartbeat_reported', elapsed_seconds: 5 } } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_NATIVE_TOOL_END', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search', completion: { kind: 'completion_reported', exit_code: 0 } } },
       { type: 'TEXT_MESSAGE_CONTENT', delta: 'Done.' },
       { type: 'RUN_FINISHED' },
     ]
@@ -474,9 +474,9 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
   it('keeps MASC and native tool calls with identical occurrence indices distinct and honors isError on KEEPER_TOOL_RESULT_READY', async () => {
     const frames = [
       { type: 'TOOL_CALL_START', toolCallId: 'keeper-tool-op-collision-1-0-0-0', toolCallName: 'Execute', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0, providerToolCallId: 'call_0' } } },
-      { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_START', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search' } },
-      { type: 'CUSTOM', name: 'KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', executionId: 'exec-err-1', isError: true } },
-      { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_END', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search', completion: { kind: 'completion_reported', exit_code: 0 } } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_NATIVE_TOOL_START', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search' } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', executionId: 'exec-err-1', isError: true } },
+      { type: 'CUSTOM', name: 'masc.KEEPER_NATIVE_TOOL_END', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search', completion: { kind: 'completion_reported', exit_code: 0 } } },
       { type: 'RUN_FINISHED' },
     ]
     const sse = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')
@@ -563,11 +563,11 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       }
       if (url.includes('/api/v1/keepers/chat/stream')) {
         const frames = [
-          { type: 'CUSTOM', name: 'KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Inspecting live status' } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Inspecting live status' } },
           { type: 'TOOL_CALL_START', toolCallName: 'Execute', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
           { type: 'TOOL_CALL_ARGS', snapshot: '{"command":"git status"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
           { type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
-          { type: 'CUSTOM', name: 'KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-live-1' } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-live-1' } },
           { type: 'TEXT_MESSAGE_CONTENT', delta: 'All clean.' },
           { type: 'RUN_FINISHED' },
         ]
@@ -1004,7 +1004,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     })
 
     expect(dispatcher.dispatch({ type: 'RUN_STARTED' })).toEqual({ terminal: false })
-    expect(dispatcher.dispatch({ type: 'CUSTOM', name: 'KEEPER_THINKING_DELTA', value: { index: 0, delta: 'plan' } })).toEqual({ terminal: false })
+    expect(dispatcher.dispatch({ type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: { index: 0, delta: 'plan' } })).toEqual({ terminal: false })
     // The frame's toolCallId is the server's; the callbacks get the
     // provider's, from metadata.masc.
     const toolMetadata = { masc: { providerToolCallId: 'tc-1' } }

@@ -147,7 +147,7 @@ let data_json frame =
 let accepted_state frame =
   let open Yojson.Safe.Util in
   match data_json frame with
-  | Some json when member "name" json = `String "KEEPER_CHAT_OPERATION_ACCEPTED" ->
+  | Some json when member "name" json = `String "masc.KEEPER_CHAT_OPERATION_ACCEPTED" ->
     Some (json |> member "value" |> member "state" |> to_string)
   | Some _ | None -> None
 ;;

@@ -1573,7 +1573,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         const agCustomVal = agType === 'CUSTOM' && isRecordLike(agUiEvent.value) ? agUiEvent.value : null
         const isLoneTerminalFinish =
           agType === 'RUN_FINISHED'
-          || (agCustomName === 'KEEPER_CHAT_OPERATION_ACCEPTED'
+          || (agCustomName === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED'
             && agCustomVal !== null
             && (agCustomVal.state === 'Succeeded'
               || agCustomVal.state === 'Failed'
@@ -1598,7 +1598,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           return
         }
 
-        if (agCustomName === 'KEEPER_CHAT_BATCH_BOUND' && agCustomVal) {
+        if (agCustomName === 'masc.KEEPER_CHAT_BATCH_BOUND' && agCustomVal) {
           const boundExecId = nonBlankStr(agCustomVal.execution_id)
           if (
             boundExecId

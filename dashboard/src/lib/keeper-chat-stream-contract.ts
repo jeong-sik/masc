@@ -1,38 +1,38 @@
 import type { KeeperChatDeliveryKey } from '../keeper-delivery-provenance'
 export const KEEPER_CHAT_CUSTOM_EVENT_NAMES = [
-  'KEEPER_CONNECTED',
-  'KEEPER_RUNTIME_ATTEMPT_STARTED',
-  'KEEPER_PROVIDER_RETRY',
-  'KEEPER_STREAM_MESSAGE_START',
-  'KEEPER_STREAM_MESSAGE_DELTA',
-  'KEEPER_STREAM_MESSAGE_STOP',
-  'KEEPER_STREAM_PING',
-  'KEEPER_CONTENT_BLOCK_START',
-  'KEEPER_CONTENT_BLOCK_STOP',
-  'KEEPER_MODEL_CONTENT_ACTIVITY',
-  'KEEPER_THINKING_DELTA',
-  'KEEPER_THINKING_SNAPSHOT',
-  'KEEPER_THINKING_SIGNATURE_DELTA',
-  'KEEPER_ATTACHMENT',
-  'KEEPER_MEDIA_DELTA',
-  'KEEPER_STREAM_PROTOCOL_ERROR',
-  'KEEPER_CHAT_OPERATION_ACCEPTED',
-  'KEEPER_CHAT_BATCH_BOUND',
-  'KEEPER_CONTINUATION_CHECKPOINT',
-  'KEEPER_EXTERNAL_EFFECT_COMPLETED',
-  'KEEPER_REPLY_DETAILS',
+  'masc.KEEPER_CONNECTED',
+  'masc.KEEPER_RUNTIME_ATTEMPT_STARTED',
+  'masc.KEEPER_PROVIDER_RETRY',
+  'masc.KEEPER_STREAM_MESSAGE_START',
+  'masc.KEEPER_STREAM_MESSAGE_DELTA',
+  'masc.KEEPER_STREAM_MESSAGE_STOP',
+  'masc.KEEPER_STREAM_PING',
+  'masc.KEEPER_CONTENT_BLOCK_START',
+  'masc.KEEPER_CONTENT_BLOCK_STOP',
+  'masc.KEEPER_MODEL_CONTENT_ACTIVITY',
+  'masc.KEEPER_THINKING_DELTA',
+  'masc.KEEPER_THINKING_SNAPSHOT',
+  'masc.KEEPER_THINKING_SIGNATURE_DELTA',
+  'masc.KEEPER_ATTACHMENT',
+  'masc.KEEPER_MEDIA_DELTA',
+  'masc.KEEPER_STREAM_PROTOCOL_ERROR',
+  'masc.KEEPER_CHAT_OPERATION_ACCEPTED',
+  'masc.KEEPER_CHAT_BATCH_BOUND',
+  'masc.KEEPER_CONTINUATION_CHECKPOINT',
+  'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED',
+  'masc.KEEPER_REPLY_DETAILS',
   // #29650 put the pre-tool-use decision in one place and gave it these two
   // events. The OCaml side had them and this list did not, which the
   // cross-language parity test reads as a broken binding: an event the server
   // sends and the vocabulary does not name is dropped by the SSE decoder.
-  'KEEPER_TOOL_APPROVAL_REQUESTED',
-  'KEEPER_TOOL_APPROVAL_SETTLED',
-  'KEEPER_TOOL_CALL_ADMITTED',
-  'KEEPER_TOOL_RESULT_READY',
-  'KEEPER_TOOL_TRANSCRIPT_COMMITTED',
-  'KEEPER_NATIVE_TOOL_START',
-  'KEEPER_NATIVE_TOOL_END',
-  'KEEPER_NATIVE_TOOL_PROGRESS',
+  'masc.KEEPER_TOOL_APPROVAL_REQUESTED',
+  'masc.KEEPER_TOOL_APPROVAL_SETTLED',
+  'masc.KEEPER_TOOL_CALL_ADMITTED',
+  'masc.KEEPER_TOOL_RESULT_READY',
+  'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED',
+  'masc.KEEPER_NATIVE_TOOL_START',
+  'masc.KEEPER_NATIVE_TOOL_END',
+  'masc.KEEPER_NATIVE_TOOL_PROGRESS',
   // #29742 and #29744 both registered the two approval events for the same
   // main-red and both merged, leaving them listed twice. A duplicate entry
   // makes the contract array longer than the OCaml codec's vocabulary and
@@ -169,11 +169,11 @@ export type KeeperProviderRetry = {
 }
 
 type KeeperChatCustomEvent =
-  | { type: 'CUSTOM'; name: 'KEEPER_PROVIDER_RETRY'; value: KeeperProviderRetry }
-  | { type: 'CUSTOM'; name: 'KEEPER_CONNECTED'; value: null }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_PROVIDER_RETRY'; value: KeeperProviderRetry }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_CONNECTED'; value: null }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_RUNTIME_ATTEMPT_STARTED'
+      name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED'
       value: {
         runtime_id?: string
         attempt_index?: number
@@ -184,7 +184,7 @@ type KeeperChatCustomEvent =
   // takes a KeeperChatStreamEvent. The fields match sse.ts's allowedFields.
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_TOOL_APPROVAL_REQUESTED'
+      name: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED'
       value: {
         approval_id: string
         tool_call_id: string
@@ -196,17 +196,17 @@ type KeeperChatCustomEvent =
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_TOOL_APPROVAL_SETTLED'
+      name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED'
       value: { approval_id: string; tool_call_id: string; outcome: string }
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_CHAT_BATCH_BOUND'
+      name: 'masc.KEEPER_CHAT_BATCH_BOUND'
       value: { operation_id: string; execution_id: string }
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_CHAT_OPERATION_ACCEPTED'
+      name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED'
       value: {
         operation_id: string
         state: 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled'
@@ -216,7 +216,7 @@ type KeeperChatCustomEvent =
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_STREAM_MESSAGE_START'
+      name: 'masc.KEEPER_STREAM_MESSAGE_START'
       value: {
         content_generation?: number
         stream_scope: number
@@ -227,34 +227,34 @@ type KeeperChatCustomEvent =
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_STREAM_MESSAGE_DELTA'
+      name: 'masc.KEEPER_STREAM_MESSAGE_DELTA'
       value: { content_generation?: number; stream_scope: number; stop_reason?: string; usage?: KeeperStreamDeltaUsage }
     }
-  | { type: 'CUSTOM'; name: 'KEEPER_STREAM_MESSAGE_STOP'; value: null | { content_generation: number; stream_scope: number } }
-  | { type: 'CUSTOM'; name: 'KEEPER_STREAM_PING'; value: null }
-  | { type: 'CUSTOM'; name: 'KEEPER_NATIVE_TOOL_START'; value: KeeperNativeToolObservation }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_STREAM_MESSAGE_STOP'; value: null | { content_generation: number; stream_scope: number } }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_STREAM_PING'; value: null }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_NATIVE_TOOL_START'; value: KeeperNativeToolObservation }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_NATIVE_TOOL_END'
+      name: 'masc.KEEPER_NATIVE_TOOL_END'
       // Older streams omit completion: only an end was observed.
       value: KeeperNativeToolObservation & { completion?: KeeperNativeToolCompletion }
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_NATIVE_TOOL_PROGRESS'
+      name: 'masc.KEEPER_NATIVE_TOOL_PROGRESS'
       value: KeeperNativeToolObservation & { progress: KeeperNativeToolProgress }
     }
-  | { type: 'CUSTOM'; name: 'KEEPER_TOOL_CALL_ADMITTED';
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_TOOL_CALL_ADMITTED';
       value: KeeperToolStreamOccurrence & { providerToolName: string; toolCallName: string } }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_TOOL_RESULT_READY'
+      name: 'masc.KEEPER_TOOL_RESULT_READY'
       value: KeeperToolStreamOccurrence & { executionId: string; isError?: boolean }
     }
-  | { type: 'CUSTOM'; name: 'KEEPER_TOOL_TRANSCRIPT_COMMITTED'; value: { deliveryKey: KeeperChatDeliveryKey; executionId: string; ordinal: number } }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED'; value: { deliveryKey: KeeperChatDeliveryKey; executionId: string; ordinal: number } }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_CONTENT_BLOCK_START'
+      name: 'masc.KEEPER_CONTENT_BLOCK_START'
       value: {
         index?: number
         content_type?: string
@@ -262,25 +262,25 @@ type KeeperChatCustomEvent =
         tool_call_name?: string
       }
     }
-  | { type: 'CUSTOM'; name: 'KEEPER_CONTENT_BLOCK_STOP'; value: { index?: number } }
-  | { type: 'CUSTOM'; name: 'KEEPER_MODEL_CONTENT_ACTIVITY'; value: KeeperModelContentActivity }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_CONTENT_BLOCK_STOP'; value: { index?: number } }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_MODEL_CONTENT_ACTIVITY'; value: KeeperModelContentActivity }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_THINKING_DELTA'
+      name: 'masc.KEEPER_THINKING_DELTA'
       value: { index?: number; delta?: string; response?: { content_generation: number; stream_scope: number } }
     }  | {
       type: 'CUSTOM'
-      name: 'KEEPER_THINKING_SNAPSHOT'
+      name: 'masc.KEEPER_THINKING_SNAPSHOT'
       value: { index: number; snapshot: string; response: { content_generation: number; stream_scope: number } }
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_THINKING_SIGNATURE_DELTA'
+      name: 'masc.KEEPER_THINKING_SIGNATURE_DELTA'
       value: { index?: number; signature_bytes?: number }
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_ATTACHMENT'
+      name: 'masc.KEEPER_ATTACHMENT'
       value: {
         attachment_id: string
         id?: string
@@ -304,7 +304,7 @@ type KeeperChatCustomEvent =
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_MEDIA_DELTA'
+      name: 'masc.KEEPER_MEDIA_DELTA'
       value: {
         response: { content_generation: number; stream_scope: number }
         index?: number
@@ -315,7 +315,7 @@ type KeeperChatCustomEvent =
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_STREAM_PROTOCOL_ERROR'
+      name: 'masc.KEEPER_STREAM_PROTOCOL_ERROR'
       value: {
         kind?: KeeperStreamProtocolErrorKind
         index?: number
@@ -328,12 +328,12 @@ type KeeperChatCustomEvent =
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_CONTINUATION_CHECKPOINT'
+      name: 'masc.KEEPER_CONTINUATION_CHECKPOINT'
       value: { message?: string; request_id?: string }
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_EXTERNAL_EFFECT_COMPLETED'
+      name: 'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED'
       // The typed target names the real destination of the completed
       // surface post (#28374).
       value: {
@@ -346,7 +346,7 @@ type KeeperChatCustomEvent =
     }
   | {
       type: 'CUSTOM'
-      name: 'KEEPER_REPLY_DETAILS'
+      name: 'masc.KEEPER_REPLY_DETAILS'
       value: {
         reply?: string
         turn_outcome?: KeeperTurnOutcome

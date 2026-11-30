@@ -286,7 +286,7 @@ let test_wire_fleet_bidirectional_media () =
   let att_sse =
     Yojson.Safe.from_string
       (Printf.sprintf
-         {|{"type":"KEEPER_ATTACHMENT","attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/webp","kind":"image","width":1024,"height":768,"bytes":9999,"filename":"gen.webp"}|}
+         {|{"type":"masc.KEEPER_ATTACHMENT","attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/webp","kind":"image","width":1024,"height":768,"bytes":9999,"filename":"gen.webp"}|}
          sample_att_id sample_att_id)
   in
   (match Wire_fleet.decode_chat_stream_chunk att_sse with
@@ -301,7 +301,7 @@ let test_wire_fleet_bidirectional_media () =
   let custom_att_sse =
     Yojson.Safe.from_string
       (Printf.sprintf
-         {|{"type":"CUSTOM","name":"KEEPER_ATTACHMENT","value":{"attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/png","kind":"image","bytes":1024},"metadata":{"masc":{}}}|}
+         {|{"type":"CUSTOM","name":"masc.KEEPER_ATTACHMENT","value":{"attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/png","kind":"image","bytes":1024},"metadata":{"masc":{}}}|}
          sample_att_id sample_att_id)
   in
   (match Wire_fleet.decode_chat_stream_chunk custom_att_sse with
@@ -314,7 +314,7 @@ let test_wire_fleet_bidirectional_media () =
   let media_delta_sse =
     Yojson.Safe.from_string
       (Printf.sprintf
-         {|{"type":"KEEPER_MEDIA_DELTA","mime_type":"image/png","url":"/api/v1/attachments/%s","width":512,"height":512}|}
+         {|{"type":"masc.KEEPER_MEDIA_DELTA","mime_type":"image/png","url":"/api/v1/attachments/%s","width":512,"height":512}|}
          sample_att_id)
   in
   (match Wire_fleet.decode_chat_stream_chunk media_delta_sse with

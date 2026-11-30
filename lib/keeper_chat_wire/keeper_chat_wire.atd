@@ -145,39 +145,40 @@ type tool_call_end = {
   metadata : tool_metadata;
 }
 
-(* MASC_EVENT is the one name of the /ag-ui/events stream; the rest are the
-   Keeper chat stream's. *)
+(* masc.MASC_EVENT is the one name of the /ag-ui/events stream; the rest are
+   the Keeper chat stream's. Every name carries the masc. prefix that
+   passthrough.md asks of CUSTOM names (RFC-agui-1-0-conformance D2). *)
 type custom_name = [
-  | Keeper_chat_operation_accepted <json name="KEEPER_CHAT_OPERATION_ACCEPTED">
-  | Keeper_connected <json name="KEEPER_CONNECTED">
-  | Keeper_runtime_attempt_started <json name="KEEPER_RUNTIME_ATTEMPT_STARTED">
-  | Keeper_provider_retry <json name="KEEPER_PROVIDER_RETRY">
-  | Keeper_stream_message_start <json name="KEEPER_STREAM_MESSAGE_START">
-  | Keeper_stream_message_delta <json name="KEEPER_STREAM_MESSAGE_DELTA">
-  | Keeper_stream_message_stop <json name="KEEPER_STREAM_MESSAGE_STOP">
-  | Keeper_stream_ping <json name="KEEPER_STREAM_PING">
-  | Keeper_content_block_start <json name="KEEPER_CONTENT_BLOCK_START">
-  | Keeper_content_block_stop <json name="KEEPER_CONTENT_BLOCK_STOP">
-  | Keeper_model_content_activity <json name="KEEPER_MODEL_CONTENT_ACTIVITY">
-  | Keeper_thinking_delta <json name="KEEPER_THINKING_DELTA">
-  | Keeper_thinking_snapshot <json name="KEEPER_THINKING_SNAPSHOT">
-  | Keeper_thinking_signature_delta <json name="KEEPER_THINKING_SIGNATURE_DELTA">
-  | Keeper_media_delta <json name="KEEPER_MEDIA_DELTA">
-  | Keeper_attachment <json name="KEEPER_ATTACHMENT">
-  | Keeper_stream_protocol_error <json name="KEEPER_STREAM_PROTOCOL_ERROR">
-  | Keeper_chat_batch_bound <json name="KEEPER_CHAT_BATCH_BOUND">
-  | Keeper_continuation_checkpoint <json name="KEEPER_CONTINUATION_CHECKPOINT">
-  | Keeper_external_effect_completed <json name="KEEPER_EXTERNAL_EFFECT_COMPLETED">
-  | Keeper_reply_details <json name="KEEPER_REPLY_DETAILS">
-  | Keeper_tool_approval_requested <json name="KEEPER_TOOL_APPROVAL_REQUESTED">
-  | Keeper_tool_approval_settled <json name="KEEPER_TOOL_APPROVAL_SETTLED">
-  | Keeper_tool_call_admitted <json name="KEEPER_TOOL_CALL_ADMITTED">
-  | Keeper_tool_result_ready <json name="KEEPER_TOOL_RESULT_READY">
-  | Keeper_tool_transcript_committed <json name="KEEPER_TOOL_TRANSCRIPT_COMMITTED">
-  | Keeper_native_tool_start <json name="KEEPER_NATIVE_TOOL_START">
-  | Keeper_native_tool_end <json name="KEEPER_NATIVE_TOOL_END">
-  | Keeper_native_tool_progress <json name="KEEPER_NATIVE_TOOL_PROGRESS">
-  | Masc_event <json name="MASC_EVENT">
+  | Keeper_chat_operation_accepted <json name="masc.KEEPER_CHAT_OPERATION_ACCEPTED">
+  | Keeper_connected <json name="masc.KEEPER_CONNECTED">
+  | Keeper_runtime_attempt_started <json name="masc.KEEPER_RUNTIME_ATTEMPT_STARTED">
+  | Keeper_provider_retry <json name="masc.KEEPER_PROVIDER_RETRY">
+  | Keeper_stream_message_start <json name="masc.KEEPER_STREAM_MESSAGE_START">
+  | Keeper_stream_message_delta <json name="masc.KEEPER_STREAM_MESSAGE_DELTA">
+  | Keeper_stream_message_stop <json name="masc.KEEPER_STREAM_MESSAGE_STOP">
+  | Keeper_stream_ping <json name="masc.KEEPER_STREAM_PING">
+  | Keeper_content_block_start <json name="masc.KEEPER_CONTENT_BLOCK_START">
+  | Keeper_content_block_stop <json name="masc.KEEPER_CONTENT_BLOCK_STOP">
+  | Keeper_model_content_activity <json name="masc.KEEPER_MODEL_CONTENT_ACTIVITY">
+  | Keeper_thinking_delta <json name="masc.KEEPER_THINKING_DELTA">
+  | Keeper_thinking_snapshot <json name="masc.KEEPER_THINKING_SNAPSHOT">
+  | Keeper_thinking_signature_delta <json name="masc.KEEPER_THINKING_SIGNATURE_DELTA">
+  | Keeper_media_delta <json name="masc.KEEPER_MEDIA_DELTA">
+  | Keeper_attachment <json name="masc.KEEPER_ATTACHMENT">
+  | Keeper_stream_protocol_error <json name="masc.KEEPER_STREAM_PROTOCOL_ERROR">
+  | Keeper_chat_batch_bound <json name="masc.KEEPER_CHAT_BATCH_BOUND">
+  | Keeper_continuation_checkpoint <json name="masc.KEEPER_CONTINUATION_CHECKPOINT">
+  | Keeper_external_effect_completed <json name="masc.KEEPER_EXTERNAL_EFFECT_COMPLETED">
+  | Keeper_reply_details <json name="masc.KEEPER_REPLY_DETAILS">
+  | Keeper_tool_approval_requested <json name="masc.KEEPER_TOOL_APPROVAL_REQUESTED">
+  | Keeper_tool_approval_settled <json name="masc.KEEPER_TOOL_APPROVAL_SETTLED">
+  | Keeper_tool_call_admitted <json name="masc.KEEPER_TOOL_CALL_ADMITTED">
+  | Keeper_tool_result_ready <json name="masc.KEEPER_TOOL_RESULT_READY">
+  | Keeper_tool_transcript_committed <json name="masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED">
+  | Keeper_native_tool_start <json name="masc.KEEPER_NATIVE_TOOL_START">
+  | Keeper_native_tool_end <json name="masc.KEEPER_NATIVE_TOOL_END">
+  | Keeper_native_tool_progress <json name="masc.KEEPER_NATIVE_TOOL_PROGRESS">
+  | Masc_event <json name="masc.MASC_EVENT">
 ] <ocaml repr="classic"> <native open>
 
 (* The value's shape depends on the name; typed values come with the

@@ -508,7 +508,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     // Stream ADMITTED (adds id), ARGS, END, RESULT_READY (adds executionId)
     pushFrame({
       type: 'CUSTOM',
-      name: 'KEEPER_TOOL_CALL_ADMITTED',
+      name: 'masc.KEEPER_TOOL_CALL_ADMITTED',
       value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_late_id', toolCallName: 'Execute' },
     })
     pushFrame({
@@ -519,7 +519,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     pushFrame({ type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
     pushFrame({
       type: 'CUSTOM',
-      name: 'KEEPER_TOOL_RESULT_READY',
+      name: 'masc.KEEPER_TOOL_RESULT_READY',
       value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-live-open-1' },
     })
 

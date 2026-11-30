@@ -107,6 +107,18 @@ let test_inherited_and_referenced_is_written () =
   | Error message -> Alcotest.fail message
   | Ok defs -> Alcotest.(check (list string)) "base is written" [ "base"; "t"; "u" ] (names defs)
 
+(* The [masc.] prefix of CUSTOM names: the dot stays in the wire name and
+   the case keeps the ATD constructor's name. *)
+let test_dotted_wire_name_is_taken () =
+  match Native_ir.of_module (load_string {|type t = [ Keeper_x <json name="masc.KEEPER_X"> | B ]|}) with
+  | Error message -> Alcotest.fail message
+  | Ok defs ->
+    (match find_def "t" defs with
+     | Some (Enum { cases = { case_name; case_json } :: _; _ }) ->
+       Alcotest.(check string) "wire name" "masc.KEEPER_X" case_json;
+       Alcotest.(check string) "case name" "Keeper_x" case_name
+     | Some (Enum { cases = []; _ } | Record _ | Tagged _) | None -> Alcotest.fail "t is not an enum with cases")
+
 let test_kotlin_package () =
   List.iter
     (fun (package, valid) ->
@@ -131,6 +143,7 @@ let () =
   Alcotest.run "atd-native-gen"
     [ "wire", [ Alcotest.test_case "keeper_chat_wire.atd is taken" `Quick test_wire_is_taken ]
     ; "refused", List.map refusal_case refusals
+    ; "names", [ Alcotest.test_case "a dotted wire name is taken" `Quick test_dotted_wire_name_is_taken ]
     ; ( "inherit"
       , [ Alcotest.test_case "inherit-only is not written" `Quick test_inherit_only_is_not_written
         ; Alcotest.test_case "inherited and referenced is written" `Quick

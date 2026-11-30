@@ -150,123 +150,123 @@ sealed interface CustomName {
     val wireName: String
 
     data object KeeperChatOperationAccepted : CustomName {
-        override val wireName: String = "KEEPER_CHAT_OPERATION_ACCEPTED"
+        override val wireName: String = "masc.KEEPER_CHAT_OPERATION_ACCEPTED"
     }
 
     data object KeeperConnected : CustomName {
-        override val wireName: String = "KEEPER_CONNECTED"
+        override val wireName: String = "masc.KEEPER_CONNECTED"
     }
 
     data object KeeperRuntimeAttemptStarted : CustomName {
-        override val wireName: String = "KEEPER_RUNTIME_ATTEMPT_STARTED"
+        override val wireName: String = "masc.KEEPER_RUNTIME_ATTEMPT_STARTED"
     }
 
     data object KeeperProviderRetry : CustomName {
-        override val wireName: String = "KEEPER_PROVIDER_RETRY"
+        override val wireName: String = "masc.KEEPER_PROVIDER_RETRY"
     }
 
     data object KeeperStreamMessageStart : CustomName {
-        override val wireName: String = "KEEPER_STREAM_MESSAGE_START"
+        override val wireName: String = "masc.KEEPER_STREAM_MESSAGE_START"
     }
 
     data object KeeperStreamMessageDelta : CustomName {
-        override val wireName: String = "KEEPER_STREAM_MESSAGE_DELTA"
+        override val wireName: String = "masc.KEEPER_STREAM_MESSAGE_DELTA"
     }
 
     data object KeeperStreamMessageStop : CustomName {
-        override val wireName: String = "KEEPER_STREAM_MESSAGE_STOP"
+        override val wireName: String = "masc.KEEPER_STREAM_MESSAGE_STOP"
     }
 
     data object KeeperStreamPing : CustomName {
-        override val wireName: String = "KEEPER_STREAM_PING"
+        override val wireName: String = "masc.KEEPER_STREAM_PING"
     }
 
     data object KeeperContentBlockStart : CustomName {
-        override val wireName: String = "KEEPER_CONTENT_BLOCK_START"
+        override val wireName: String = "masc.KEEPER_CONTENT_BLOCK_START"
     }
 
     data object KeeperContentBlockStop : CustomName {
-        override val wireName: String = "KEEPER_CONTENT_BLOCK_STOP"
+        override val wireName: String = "masc.KEEPER_CONTENT_BLOCK_STOP"
     }
 
     data object KeeperModelContentActivity : CustomName {
-        override val wireName: String = "KEEPER_MODEL_CONTENT_ACTIVITY"
+        override val wireName: String = "masc.KEEPER_MODEL_CONTENT_ACTIVITY"
     }
 
     data object KeeperThinkingDelta : CustomName {
-        override val wireName: String = "KEEPER_THINKING_DELTA"
+        override val wireName: String = "masc.KEEPER_THINKING_DELTA"
     }
 
     data object KeeperThinkingSnapshot : CustomName {
-        override val wireName: String = "KEEPER_THINKING_SNAPSHOT"
+        override val wireName: String = "masc.KEEPER_THINKING_SNAPSHOT"
     }
 
     data object KeeperThinkingSignatureDelta : CustomName {
-        override val wireName: String = "KEEPER_THINKING_SIGNATURE_DELTA"
+        override val wireName: String = "masc.KEEPER_THINKING_SIGNATURE_DELTA"
     }
 
     data object KeeperMediaDelta : CustomName {
-        override val wireName: String = "KEEPER_MEDIA_DELTA"
+        override val wireName: String = "masc.KEEPER_MEDIA_DELTA"
     }
 
     data object KeeperAttachment : CustomName {
-        override val wireName: String = "KEEPER_ATTACHMENT"
+        override val wireName: String = "masc.KEEPER_ATTACHMENT"
     }
 
     data object KeeperStreamProtocolError : CustomName {
-        override val wireName: String = "KEEPER_STREAM_PROTOCOL_ERROR"
+        override val wireName: String = "masc.KEEPER_STREAM_PROTOCOL_ERROR"
     }
 
     data object KeeperChatBatchBound : CustomName {
-        override val wireName: String = "KEEPER_CHAT_BATCH_BOUND"
+        override val wireName: String = "masc.KEEPER_CHAT_BATCH_BOUND"
     }
 
     data object KeeperContinuationCheckpoint : CustomName {
-        override val wireName: String = "KEEPER_CONTINUATION_CHECKPOINT"
+        override val wireName: String = "masc.KEEPER_CONTINUATION_CHECKPOINT"
     }
 
     data object KeeperExternalEffectCompleted : CustomName {
-        override val wireName: String = "KEEPER_EXTERNAL_EFFECT_COMPLETED"
+        override val wireName: String = "masc.KEEPER_EXTERNAL_EFFECT_COMPLETED"
     }
 
     data object KeeperReplyDetails : CustomName {
-        override val wireName: String = "KEEPER_REPLY_DETAILS"
+        override val wireName: String = "masc.KEEPER_REPLY_DETAILS"
     }
 
     data object KeeperToolApprovalRequested : CustomName {
-        override val wireName: String = "KEEPER_TOOL_APPROVAL_REQUESTED"
+        override val wireName: String = "masc.KEEPER_TOOL_APPROVAL_REQUESTED"
     }
 
     data object KeeperToolApprovalSettled : CustomName {
-        override val wireName: String = "KEEPER_TOOL_APPROVAL_SETTLED"
+        override val wireName: String = "masc.KEEPER_TOOL_APPROVAL_SETTLED"
     }
 
     data object KeeperToolCallAdmitted : CustomName {
-        override val wireName: String = "KEEPER_TOOL_CALL_ADMITTED"
+        override val wireName: String = "masc.KEEPER_TOOL_CALL_ADMITTED"
     }
 
     data object KeeperToolResultReady : CustomName {
-        override val wireName: String = "KEEPER_TOOL_RESULT_READY"
+        override val wireName: String = "masc.KEEPER_TOOL_RESULT_READY"
     }
 
     data object KeeperToolTranscriptCommitted : CustomName {
-        override val wireName: String = "KEEPER_TOOL_TRANSCRIPT_COMMITTED"
+        override val wireName: String = "masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED"
     }
 
     data object KeeperNativeToolStart : CustomName {
-        override val wireName: String = "KEEPER_NATIVE_TOOL_START"
+        override val wireName: String = "masc.KEEPER_NATIVE_TOOL_START"
     }
 
     data object KeeperNativeToolEnd : CustomName {
-        override val wireName: String = "KEEPER_NATIVE_TOOL_END"
+        override val wireName: String = "masc.KEEPER_NATIVE_TOOL_END"
     }
 
     data object KeeperNativeToolProgress : CustomName {
-        override val wireName: String = "KEEPER_NATIVE_TOOL_PROGRESS"
+        override val wireName: String = "masc.KEEPER_NATIVE_TOOL_PROGRESS"
     }
 
     data object MascEvent : CustomName {
-        override val wireName: String = "MASC_EVENT"
+        override val wireName: String = "masc.MASC_EVENT"
     }
 
     /** A name this client does not know yet. Decoding never puts a known
@@ -280,36 +280,36 @@ object CustomNameSerializer : KSerializer<CustomName> {
 
     override fun deserialize(decoder: Decoder): CustomName =
         when (val name = decoder.decodeString()) {
-            "KEEPER_CHAT_OPERATION_ACCEPTED" -> CustomName.KeeperChatOperationAccepted
-            "KEEPER_CONNECTED" -> CustomName.KeeperConnected
-            "KEEPER_RUNTIME_ATTEMPT_STARTED" -> CustomName.KeeperRuntimeAttemptStarted
-            "KEEPER_PROVIDER_RETRY" -> CustomName.KeeperProviderRetry
-            "KEEPER_STREAM_MESSAGE_START" -> CustomName.KeeperStreamMessageStart
-            "KEEPER_STREAM_MESSAGE_DELTA" -> CustomName.KeeperStreamMessageDelta
-            "KEEPER_STREAM_MESSAGE_STOP" -> CustomName.KeeperStreamMessageStop
-            "KEEPER_STREAM_PING" -> CustomName.KeeperStreamPing
-            "KEEPER_CONTENT_BLOCK_START" -> CustomName.KeeperContentBlockStart
-            "KEEPER_CONTENT_BLOCK_STOP" -> CustomName.KeeperContentBlockStop
-            "KEEPER_MODEL_CONTENT_ACTIVITY" -> CustomName.KeeperModelContentActivity
-            "KEEPER_THINKING_DELTA" -> CustomName.KeeperThinkingDelta
-            "KEEPER_THINKING_SNAPSHOT" -> CustomName.KeeperThinkingSnapshot
-            "KEEPER_THINKING_SIGNATURE_DELTA" -> CustomName.KeeperThinkingSignatureDelta
-            "KEEPER_MEDIA_DELTA" -> CustomName.KeeperMediaDelta
-            "KEEPER_ATTACHMENT" -> CustomName.KeeperAttachment
-            "KEEPER_STREAM_PROTOCOL_ERROR" -> CustomName.KeeperStreamProtocolError
-            "KEEPER_CHAT_BATCH_BOUND" -> CustomName.KeeperChatBatchBound
-            "KEEPER_CONTINUATION_CHECKPOINT" -> CustomName.KeeperContinuationCheckpoint
-            "KEEPER_EXTERNAL_EFFECT_COMPLETED" -> CustomName.KeeperExternalEffectCompleted
-            "KEEPER_REPLY_DETAILS" -> CustomName.KeeperReplyDetails
-            "KEEPER_TOOL_APPROVAL_REQUESTED" -> CustomName.KeeperToolApprovalRequested
-            "KEEPER_TOOL_APPROVAL_SETTLED" -> CustomName.KeeperToolApprovalSettled
-            "KEEPER_TOOL_CALL_ADMITTED" -> CustomName.KeeperToolCallAdmitted
-            "KEEPER_TOOL_RESULT_READY" -> CustomName.KeeperToolResultReady
-            "KEEPER_TOOL_TRANSCRIPT_COMMITTED" -> CustomName.KeeperToolTranscriptCommitted
-            "KEEPER_NATIVE_TOOL_START" -> CustomName.KeeperNativeToolStart
-            "KEEPER_NATIVE_TOOL_END" -> CustomName.KeeperNativeToolEnd
-            "KEEPER_NATIVE_TOOL_PROGRESS" -> CustomName.KeeperNativeToolProgress
-            "MASC_EVENT" -> CustomName.MascEvent
+            "masc.KEEPER_CHAT_OPERATION_ACCEPTED" -> CustomName.KeeperChatOperationAccepted
+            "masc.KEEPER_CONNECTED" -> CustomName.KeeperConnected
+            "masc.KEEPER_RUNTIME_ATTEMPT_STARTED" -> CustomName.KeeperRuntimeAttemptStarted
+            "masc.KEEPER_PROVIDER_RETRY" -> CustomName.KeeperProviderRetry
+            "masc.KEEPER_STREAM_MESSAGE_START" -> CustomName.KeeperStreamMessageStart
+            "masc.KEEPER_STREAM_MESSAGE_DELTA" -> CustomName.KeeperStreamMessageDelta
+            "masc.KEEPER_STREAM_MESSAGE_STOP" -> CustomName.KeeperStreamMessageStop
+            "masc.KEEPER_STREAM_PING" -> CustomName.KeeperStreamPing
+            "masc.KEEPER_CONTENT_BLOCK_START" -> CustomName.KeeperContentBlockStart
+            "masc.KEEPER_CONTENT_BLOCK_STOP" -> CustomName.KeeperContentBlockStop
+            "masc.KEEPER_MODEL_CONTENT_ACTIVITY" -> CustomName.KeeperModelContentActivity
+            "masc.KEEPER_THINKING_DELTA" -> CustomName.KeeperThinkingDelta
+            "masc.KEEPER_THINKING_SNAPSHOT" -> CustomName.KeeperThinkingSnapshot
+            "masc.KEEPER_THINKING_SIGNATURE_DELTA" -> CustomName.KeeperThinkingSignatureDelta
+            "masc.KEEPER_MEDIA_DELTA" -> CustomName.KeeperMediaDelta
+            "masc.KEEPER_ATTACHMENT" -> CustomName.KeeperAttachment
+            "masc.KEEPER_STREAM_PROTOCOL_ERROR" -> CustomName.KeeperStreamProtocolError
+            "masc.KEEPER_CHAT_BATCH_BOUND" -> CustomName.KeeperChatBatchBound
+            "masc.KEEPER_CONTINUATION_CHECKPOINT" -> CustomName.KeeperContinuationCheckpoint
+            "masc.KEEPER_EXTERNAL_EFFECT_COMPLETED" -> CustomName.KeeperExternalEffectCompleted
+            "masc.KEEPER_REPLY_DETAILS" -> CustomName.KeeperReplyDetails
+            "masc.KEEPER_TOOL_APPROVAL_REQUESTED" -> CustomName.KeeperToolApprovalRequested
+            "masc.KEEPER_TOOL_APPROVAL_SETTLED" -> CustomName.KeeperToolApprovalSettled
+            "masc.KEEPER_TOOL_CALL_ADMITTED" -> CustomName.KeeperToolCallAdmitted
+            "masc.KEEPER_TOOL_RESULT_READY" -> CustomName.KeeperToolResultReady
+            "masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED" -> CustomName.KeeperToolTranscriptCommitted
+            "masc.KEEPER_NATIVE_TOOL_START" -> CustomName.KeeperNativeToolStart
+            "masc.KEEPER_NATIVE_TOOL_END" -> CustomName.KeeperNativeToolEnd
+            "masc.KEEPER_NATIVE_TOOL_PROGRESS" -> CustomName.KeeperNativeToolProgress
+            "masc.MASC_EVENT" -> CustomName.MascEvent
             else -> CustomName.Unrecognized(name)
         }
 

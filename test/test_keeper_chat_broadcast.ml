@@ -88,7 +88,7 @@ let test_projection_covers_thinking_and_tool_args () =
   in
   let thinking = Ag_ui.event_to_json (projected_exn (state, thinking)) in
   Alcotest.(check (option string)) "thinking custom event"
-    (Some "KEEPER_THINKING_DELTA")
+    (Some "masc.KEEPER_THINKING_DELTA")
     (Yojson.Safe.Util.member "name" thinking |> Yojson.Safe.Util.to_string_option);
   let _, tool_args =
     project ~seq:1 state
@@ -185,7 +185,7 @@ let test_tool_result_ready_projection_has_exact_identity () =
   in
   let ready = Ag_ui.event_to_json (projected_exn (state, ready)) in
   Alcotest.(check (option string)) "result-ready custom event"
-    (Some "KEEPER_TOOL_RESULT_READY")
+    (Some "masc.KEEPER_TOOL_RESULT_READY")
     (Yojson.Safe.Util.member "name" ready |> Yojson.Safe.Util.to_string_option);
   Alcotest.(check (option bool)) "result-ready carries isError when known"
     (Some true)

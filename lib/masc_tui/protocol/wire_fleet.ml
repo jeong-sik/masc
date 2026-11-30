@@ -3485,7 +3485,7 @@ let decode_custom_chat_chunk json =
   let* masc = masc_metadata json in
   let* outer_op_id = chunk_operation_id masc in
   match name with
-  | "KEEPER_CHAT_OPERATION_ACCEPTED" ->
+  | "masc.KEEPER_CHAT_OPERATION_ACCEPTED" ->
       let* value = required_object_field json "value" in
       let* operation_id = required_nonblank_string value "operation_id" in
       let* queued_count = required_nonnegative_int_field value "queued_count" in
@@ -3513,21 +3513,21 @@ let decode_custom_chat_chunk json =
              interactive_outcome;
              control_token;
            })
-  | "KEEPER_THINKING_DELTA" ->
+  | "masc.KEEPER_THINKING_DELTA" ->
       let* value = required_object_field json "value" in
       let* delta = required_string_field value "delta" in
       let* owner = optional_thinking_owner value in
       Ok (Chunk_thinking_delta { operation_id = outer_op_id; delta; owner })
-  | "KEEPER_THINKING_SNAPSHOT" ->
+  | "masc.KEEPER_THINKING_SNAPSHOT" ->
       let* value = required_object_field json "value" in
       let* snapshot = required_string_field value "snapshot" in
       let* owner = optional_thinking_owner value in
       Ok (Chunk_thinking_snapshot { operation_id = outer_op_id; snapshot; owner })
-  | "KEEPER_MODEL_CONTENT_ACTIVITY" ->
+  | "masc.KEEPER_MODEL_CONTENT_ACTIVITY" ->
       let* value = required_object_field json "value" in
       let* activity = decode_model_content_activity value in
       Ok (Chunk_model_content { operation_id = outer_op_id; activity })
-  | "KEEPER_STREAM_MESSAGE_START" ->
+  | "masc.KEEPER_STREAM_MESSAGE_START" ->
       let* value = required_object_field json "value" in
       let* stream_scope = required_nonnegative_int_field value "stream_scope" in
       let* content_generation =
@@ -3536,7 +3536,7 @@ let decode_custom_chat_chunk json =
         else Ok None
       in
       Ok (Chunk_model_response_start { operation_id = outer_op_id; content_generation; stream_scope })
-  | "KEEPER_STREAM_MESSAGE_STOP" ->
+  | "masc.KEEPER_STREAM_MESSAGE_STOP" ->
       let* value = required_member json "value" in
       let* owner =
         match value with
@@ -3546,7 +3546,7 @@ let decode_custom_chat_chunk json =
             Ok (Some owner)
       in
       Ok (Chunk_model_response_stop { operation_id = outer_op_id; owner })
-  | "KEEPER_REPLY_DETAILS" ->
+  | "masc.KEEPER_REPLY_DETAILS" ->
       let* value = required_object_field json "value" in
       let* reply = required_string_field value "reply" in
       let* turn_outcome = optional_nonblank_string value "turn_outcome" in
@@ -3554,7 +3554,7 @@ let decode_custom_chat_chunk json =
       Ok
         (Chunk_reply_details
            { operation_id = outer_op_id; reply; turn_outcome; turn_ref })
-  | "KEEPER_TOOL_RESULT_READY" ->
+  | "masc.KEEPER_TOOL_RESULT_READY" ->
       let* value = required_object_field json "value" in
       let* tool_use_id = resolve_tool_use_id value in
       let* exec_camel = optional_nonblank_string value "executionId" in
@@ -3586,7 +3586,7 @@ let decode_custom_chat_chunk json =
              ok;
              output_preview = None;
            })
-  | "KEEPER_NATIVE_TOOL_START" ->
+  | "masc.KEEPER_NATIVE_TOOL_START" ->
       let* value = required_object_field json "value" in
       let* raw_tool_use_id, stream_scope, provider_tool_call_id =
         resolve_tool_reference value
@@ -3604,7 +3604,7 @@ let decode_custom_chat_chunk json =
              tool_name;
              args_preview = None;
            })
-  | "KEEPER_NATIVE_TOOL_END" ->
+  | "masc.KEEPER_NATIVE_TOOL_END" ->
       let* value = required_object_field json "value" in
       let* raw_tool_use_id = resolve_tool_use_id value in
       let tool_use_id = namespace_native_tool_id raw_tool_use_id in
@@ -3630,7 +3630,7 @@ let decode_custom_chat_chunk json =
              ok;
              output_preview = None;
            })
-  | "KEEPER_RUNTIME_ATTEMPT_STARTED" -> (
+  | "masc.KEEPER_RUNTIME_ATTEMPT_STARTED" -> (
       let* value_opt = optional_object_field json "value" in
       match value_opt with
       | None ->
@@ -3647,7 +3647,7 @@ let decode_custom_chat_chunk json =
           Ok
             (Chunk_runtime_attempt_started
                { operation_id = outer_op_id; runtime_id; attempt_index }))
-  | "KEEPER_PROVIDER_RETRY" -> (
+  | "masc.KEEPER_PROVIDER_RETRY" -> (
       let* value_opt = optional_object_field json "value" in
       match value_opt with
       | None -> Ok Chunk_ignored
@@ -3676,7 +3676,7 @@ let decode_custom_chat_chunk json =
                      retry_delay_ms = Option.value ~default:0 retry_delay_ms;
                      error_status;
                    }))
-  | "KEEPER_CONTINUATION_CHECKPOINT" -> (
+  | "masc.KEEPER_CONTINUATION_CHECKPOINT" -> (
       let* value_opt = optional_object_field json "value" in
       match value_opt with
       | None -> Ok Chunk_ignored
@@ -3689,7 +3689,7 @@ let decode_custom_chat_chunk json =
                 (Chunk_continuation_checkpoint
                    { operation_id = outer_op_id; message; request_id })
           | None -> Ok Chunk_ignored)
-  | "KEEPER_NATIVE_TOOL_PROGRESS" -> (
+  | "masc.KEEPER_NATIVE_TOOL_PROGRESS" -> (
       let* value_opt = optional_object_field json "value" in
       match value_opt with
       | None -> Ok Chunk_ignored
@@ -3747,7 +3747,7 @@ let decode_custom_chat_chunk json =
                      progress_label;
                    })
           | None -> Ok Chunk_ignored))
-  | "KEEPER_STREAM_PROTOCOL_ERROR" ->
+  | "masc.KEEPER_STREAM_PROTOCOL_ERROR" ->
       let* value = required_object_field json "value" in
       let* kind_opt = optional_nonblank_string value "kind" in
       let kind = Option.value ~default:"protocol_error" kind_opt in
@@ -3760,7 +3760,7 @@ let decode_custom_chat_chunk json =
           let* block = required_nonnegative_int_field occurrence "toolCallBlockIndex" in
           Ok (Chunk_tool_quarantined
                 { operation_id = outer_op_id; tool_use_id = scoped_tool_use_id scope block; kind; reason }))
-  | "KEEPER_TOOL_APPROVAL_REQUESTED" -> (
+  | "masc.KEEPER_TOOL_APPROVAL_REQUESTED" -> (
       let* value_opt = optional_object_field json "value" in
       match value_opt with
       | None -> Ok Chunk_ignored
@@ -3785,7 +3785,7 @@ let decode_custom_chat_chunk json =
                  status_label = "awaiting approval";
                  refresh_approvals = true;
                }))
-  | "KEEPER_TOOL_APPROVAL_SETTLED" -> (
+  | "masc.KEEPER_TOOL_APPROVAL_SETTLED" -> (
       let* value_opt = optional_object_field json "value" in
       match value_opt with
       | None -> Ok Chunk_ignored
@@ -3810,7 +3810,7 @@ let decode_custom_chat_chunk json =
                  status_label;
                  refresh_approvals = true;
                }))
-  | "KEEPER_TOOL_CALL_ADMITTED" -> (
+  | "masc.KEEPER_TOOL_CALL_ADMITTED" -> (
       let* value_opt = optional_object_field json "value" in
       match value_opt with
       | None -> Ok Chunk_ignored
@@ -3826,7 +3826,7 @@ let decode_custom_chat_chunk json =
                  status_label = "admitted";
                  refresh_approvals = false;
                }))
-  | "KEEPER_CHAT_BATCH_BOUND" -> (
+  | "masc.KEEPER_CHAT_BATCH_BOUND" -> (
       let* value_opt = optional_object_field json "value" in
       match value_opt with
       | None -> Ok Chunk_ignored
@@ -3837,21 +3837,21 @@ let decode_custom_chat_chunk json =
           | Some operation_id, Some execution_id ->
               Ok (Chunk_batch_bound { operation_id; execution_id })
           | Some _, None | None, Some _ | None, None -> Ok Chunk_ignored))
-  | "KEEPER_EXTERNAL_EFFECT_COMPLETED" ->
+  | "masc.KEEPER_EXTERNAL_EFFECT_COMPLETED" ->
       Ok (Chunk_external_effect_completed { operation_id = outer_op_id })
-  | "KEEPER_ATTACHMENT" ->
+  | "masc.KEEPER_ATTACHMENT" ->
       let* value = required_object_field json "value" in
       decode_keeper_attachment_payload ~outer_op_id value
-  | "KEEPER_MEDIA_DELTA" ->
+  | "masc.KEEPER_MEDIA_DELTA" ->
       let* value = required_object_field json "value" in
       decode_keeper_media_delta_payload ~outer_op_id value
-  | "KEEPER_CONNECTED"
-  | "KEEPER_STREAM_MESSAGE_DELTA"
-  | "KEEPER_STREAM_PING"
-  | "KEEPER_CONTENT_BLOCK_START"
-  | "KEEPER_CONTENT_BLOCK_STOP"
-  | "KEEPER_THINKING_SIGNATURE_DELTA"
-  | "KEEPER_TOOL_TRANSCRIPT_COMMITTED" ->
+  | "masc.KEEPER_CONNECTED"
+  | "masc.KEEPER_STREAM_MESSAGE_DELTA"
+  | "masc.KEEPER_STREAM_PING"
+  | "masc.KEEPER_CONTENT_BLOCK_START"
+  | "masc.KEEPER_CONTENT_BLOCK_STOP"
+  | "masc.KEEPER_THINKING_SIGNATURE_DELTA"
+  | "masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED" ->
       Ok Chunk_ignored
   | other -> Error (Printf.sprintf "unknown CUSTOM chat stream event %S" other)
 
@@ -3887,14 +3887,14 @@ let decode_chat_stream_chunk json =
   in
   match kind with
   | "CUSTOM" -> decode_custom_chat_chunk json
-  | "KEEPER_ATTACHMENT" ->
+  | "masc.KEEPER_ATTACHMENT" ->
       let value =
         match optional_object_field json "value" with
         | Ok (Some obj) -> obj
         | Ok None | Error _ -> json
       in
       decode_keeper_attachment_payload ~outer_op_id value
-  | "KEEPER_MEDIA_DELTA" ->
+  | "masc.KEEPER_MEDIA_DELTA" ->
       let value =
         match optional_object_field json "value" with
         | Ok (Some obj) -> obj

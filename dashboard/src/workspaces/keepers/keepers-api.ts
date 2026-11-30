@@ -1248,7 +1248,7 @@ export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJo
       }
     } else if (
       type === 'agent_core_runtime_attempt_started'
-      || (type === 'CUSTOM' && asStr(ev.name) === 'KEEPER_RUNTIME_ATTEMPT_STARTED')
+      || (type === 'CUSTOM' && asStr(ev.name) === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED')
     ) {
       events.push({ kind: 'runtime_attempt_started' })
     } else if (type === 'TEXT_MESSAGE_CONTENT' || type === 'text_delta') {
@@ -1571,10 +1571,10 @@ export type KeeperStreamAttempt = {
 /** CUSTOM events whose payload the chat reads through the shared stream
  *  contract (`KeeperChatStreamEventSchema`) instead of field by field. */
 const CONTRACT_NOTICE_EVENTS: ReadonlySet<string> = new Set([
-  'KEEPER_RUNTIME_ATTEMPT_STARTED',
-  'KEEPER_PROVIDER_RETRY',
-  'KEEPER_STREAM_PROTOCOL_ERROR',
-  'KEEPER_CONTINUATION_CHECKPOINT',
+  'masc.KEEPER_RUNTIME_ATTEMPT_STARTED',
+  'masc.KEEPER_PROVIDER_RETRY',
+  'masc.KEEPER_STREAM_PROTOCOL_ERROR',
+  'masc.KEEPER_CONTINUATION_CHECKPOINT',
 ])
 
 function protocolErrorMessage(value: {
@@ -1597,23 +1597,23 @@ export function dispatchContractNotice(
 ): void {
   const result = KeeperChatStreamEventSchema.safeParse(event)
   if (!result.success) {
-    if (name === 'KEEPER_RUNTIME_ATTEMPT_STARTED') callbacks.onAttemptStarted?.(null)
+    if (name === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED') callbacks.onAttemptStarted?.(null)
     callbacks.onStreamProtocolError?.({ message: `${name}: payload outside the stream contract` })
     return
   }
   const decoded = result.data
   if (decoded.type !== 'CUSTOM') return
   switch (decoded.name) {
-    case 'KEEPER_RUNTIME_ATTEMPT_STARTED':
+    case 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED':
       callbacks.onAttemptStarted?.({
         runtimeId: decoded.value?.runtime_id ?? null,
         attemptIndex: decoded.value?.attempt_index ?? null,
       })
       return
-    case 'KEEPER_PROVIDER_RETRY':
+    case 'masc.KEEPER_PROVIDER_RETRY':
       callbacks.onProviderRetry?.(decoded.value)
       return
-    case 'KEEPER_STREAM_PROTOCOL_ERROR': {
+    case 'masc.KEEPER_STREAM_PROTOCOL_ERROR': {
       const occurrence = decoded.value.quarantined_occurrence
       callbacks.onStreamProtocolError?.({
         message: protocolErrorMessage(decoded.value),
@@ -1623,7 +1623,7 @@ export function dispatchContractNotice(
       })
       return
     }
-    case 'KEEPER_CONTINUATION_CHECKPOINT':
+    case 'masc.KEEPER_CONTINUATION_CHECKPOINT':
       callbacks.onContinuationCheckpoint?.(decoded.value.message ?? null)
       return
     default:
@@ -1695,7 +1695,7 @@ function buildChatStreamHeaders(): Record<string, string> {
 /**
  * Enqueues a follow-up Keeper chat operation via `POST /api/v1/keepers/chat/stream`
  * WITHOUT preempting the active Layer 3 `view-stream-slot` SSE stream.
- * Reads only until `KEEPER_CHAT_OPERATION_ACCEPTED` (or `RUN_ERROR`) and closes
+ * Reads only until `masc.KEEPER_CHAT_OPERATION_ACCEPTED` (or `RUN_ERROR`) and closes
  * immediately; the server durably retains the accepted operation in the Keeper queue.
  */
 export async function enqueueKeeperChat(params: {
@@ -1786,7 +1786,7 @@ export async function enqueueKeeperChat(params: {
         }
         return
       }
-      if (evType === 'CUSTOM' && asStr(ev.name) === 'KEEPER_CHAT_OPERATION_ACCEPTED' && isRecord(ev.value)) {
+      if (evType === 'CUSTOM' && asStr(ev.name) === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED' && isRecord(ev.value)) {
         const inter = isRecord(ev.value.interactive) ? ev.value.interactive : null
         result = {
           accepted: true,
@@ -1951,22 +1951,22 @@ export function createChatStreamFrameDispatcher(params: {
       const name = asStr(parsed.name)
       const val = isRecord(parsed.value) ? parsed.value : null
       if (name !== null && CONTRACT_NOTICE_EVENTS.has(name)) {
-        if (name === 'KEEPER_RUNTIME_ATTEMPT_STARTED') mediaOwnership = retireAttempt(mediaOwnership)
+        if (name === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED') mediaOwnership = retireAttempt(mediaOwnership)
         dispatchContractNotice(name, frame, params.callbacks)
-      } else if (name === 'KEEPER_STREAM_MESSAGE_START' && val) {
+      } else if (name === 'masc.KEEPER_STREAM_MESSAGE_START' && val) {
         admitMediaOwner(decodeTextOwner({ ...val, response: val }))
-      } else if (name === 'KEEPER_MODEL_CONTENT_ACTIVITY' && val) {
+      } else if (name === 'masc.KEEPER_MODEL_CONTENT_ACTIVITY' && val) {
         const ch = asStr(val.channel)
         if (ch === 'thinking' || ch === 'text') {
           params.callbacks.onModelActivity?.(ch)
         }
-      } else if (name === 'KEEPER_THINKING_DELTA' && val && typeof val.delta === 'string') {
+      } else if (name === 'masc.KEEPER_THINKING_DELTA' && val && typeof val.delta === 'string') {
         if (!admitMediaOwner(decodeTextOwner(val))) return { terminal }
         params.callbacks.onThinkingDelta?.(val.delta, extractThinkingBlockKey(val))
-      } else if (name === 'KEEPER_THINKING_SNAPSHOT' && val && typeof val.snapshot === 'string') {
+      } else if (name === 'masc.KEEPER_THINKING_SNAPSHOT' && val && typeof val.snapshot === 'string') {
         if (!admitMediaOwner(decodeTextOwner(val))) return { terminal }
         params.callbacks.onThinkingSnapshot?.(val.snapshot, extractThinkingBlockKey(val))
-      } else if (name === 'KEEPER_TOOL_CALL_ADMITTED' && val) {
+      } else if (name === 'masc.KEEPER_TOOL_CALL_ADMITTED' && val) {
         const admittedName = asStr(val.toolCallName)
         if (admittedName) {
           params.callbacks.onToolAdmitted?.(
@@ -1975,7 +1975,7 @@ export function createChatStreamFrameDispatcher(params: {
             extractToolOccurrenceKey(val),
           )
         }
-      } else if (name === 'KEEPER_TOOL_RESULT_READY' && val) {
+      } else if (name === 'masc.KEEPER_TOOL_RESULT_READY' && val) {
         const executionId = asStr(val.executionId) ?? asStr(val.execution_id)
         if (executionId) {
           params.callbacks.onToolResultReady?.({
@@ -1985,13 +1985,13 @@ export function createChatStreamFrameDispatcher(params: {
             isError: typeof val.isError === 'boolean' ? val.isError : undefined,
           })
         }
-      } else if (name === 'KEEPER_NATIVE_TOOL_START' && val) {
+      } else if (name === 'masc.KEEPER_NATIVE_TOOL_START' && val) {
         params.callbacks.onToolStart?.(
           asStr(val.toolCallName) ?? 'native_tool',
           prefixNativeToolCallId(asStr(val.toolCallId)),
           prefixNativeStreamKey(extractToolOccurrenceKey(val)),
         )
-      } else if (name === 'KEEPER_NATIVE_TOOL_PROGRESS' && val && isRecord(val.progress)) {
+      } else if (name === 'masc.KEEPER_NATIVE_TOOL_PROGRESS' && val && isRecord(val.progress)) {
         const progressLabel = formatNativeProgressLabel(val.progress)
         if (progressLabel) {
           params.callbacks.onNativeToolProgress?.({
@@ -2001,7 +2001,7 @@ export function createChatStreamFrameDispatcher(params: {
             progressLabel,
           })
         }
-      } else if (name === 'KEEPER_NATIVE_TOOL_END' && val) {
+      } else if (name === 'masc.KEEPER_NATIVE_TOOL_END' && val) {
         const completion = isRecord(val.completion) ? formatNativeCompletionSummary(val.completion) : { status: 'completed' as const }
         params.callbacks.onNativeToolEnd?.({
           toolName: asStr(val.toolCallName) ?? undefined,
@@ -2010,7 +2010,7 @@ export function createChatStreamFrameDispatcher(params: {
           status: completion.status,
           summary: completion.summary,
         })
-      } else if (name === 'KEEPER_TOOL_APPROVAL_REQUESTED' && val) {
+      } else if (name === 'masc.KEEPER_TOOL_APPROVAL_REQUESTED' && val) {
         const tcId = asStr(val.tool_call_id) ?? ''
         params.callbacks.onToolApprovalRequested?.({
           toolCallId: tcId,
@@ -2019,7 +2019,7 @@ export function createChatStreamFrameDispatcher(params: {
           question: asStr(val.question) ?? undefined,
           because: asStr(val.because) ?? undefined,
         })
-      } else if (name === 'KEEPER_TOOL_APPROVAL_SETTLED' && val) {
+      } else if (name === 'masc.KEEPER_TOOL_APPROVAL_SETTLED' && val) {
         const tcId = asStr(val.tool_call_id) ?? ''
         const outcome = asStr(val.outcome) ?? ''
         if (outcome) {
@@ -2029,11 +2029,11 @@ export function createChatStreamFrameDispatcher(params: {
             outcome,
           })
         }
-      } else if (name === 'KEEPER_CHAT_BATCH_BOUND' && val) {
+      } else if (name === 'masc.KEEPER_CHAT_BATCH_BOUND' && val) {
         const operationId = asStr(val.operation_id)
         const executionId = asStr(val.execution_id)
         if (operationId && executionId) params.callbacks.onBatchBound?.(operationId, executionId)
-      } else if (name === 'KEEPER_ATTACHMENT' && val) {
+      } else if (name === 'masc.KEEPER_ATTACHMENT' && val) {
         const attachment = decodeAttachmentRef(val)
         if (attachment) {
           const hasResponseOwner = isRecord(val.response)
@@ -2054,7 +2054,7 @@ export function createChatStreamFrameDispatcher(params: {
             }
           }
         }
-      } else if (name === 'KEEPER_MEDIA_DELTA' && val
+      } else if (name === 'masc.KEEPER_MEDIA_DELTA' && val
         && isWorkspaceMediaPath(val.media_ref) && isWorkspaceRasterMime(val.media_type)
         && val.source_type === 'base64') {
         const index = asNum(val.index)
@@ -2067,7 +2067,7 @@ export function createChatStreamFrameDispatcher(params: {
             params.callbacks.onRetainedImages?.([...completedMedia.values()])
           }
         }
-      } else if (name === 'KEEPER_CHAT_OPERATION_ACCEPTED' && val) {
+      } else if (name === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED' && val) {
         const state = asStr(val.state) ?? 'Queued'
         const inter = isRecord(val.interactive) ? val.interactive : null
         params.callbacks.onAccepted?.({
@@ -2085,9 +2085,9 @@ export function createChatStreamFrameDispatcher(params: {
         if (state === 'Succeeded' || state === 'Failed' || state === 'Cancelled') {
           acceptedTerminalState = state
         }
-      } else if (name === 'KEEPER_EXTERNAL_EFFECT_COMPLETED') {
+      } else if (name === 'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED') {
         params.callbacks.onExternalEffectCompleted?.()
-      } else if (name === 'KEEPER_REPLY_DETAILS' && val && typeof val.reply === 'string') {
+      } else if (name === 'masc.KEEPER_REPLY_DETAILS' && val && typeof val.reply === 'string') {
         seenReplyDetails = true
         params.callbacks.onReplyDetails?.(val.reply, asStr(val.turn_ref), asStr(val.turn_outcome))
       }

@@ -1514,8 +1514,8 @@ let test_native_activity_survives_bridge_journal_and_projection () =
     let open Yojson.Safe.Util in
     let projected = List.rev projected in
     Alcotest.(check (list string)) "native wire lifecycle remains separate from canonical tools"
-      ["KEEPER_NATIVE_TOOL_START"; "KEEPER_NATIVE_TOOL_END"; "KEEPER_NATIVE_TOOL_START";
-       "KEEPER_NATIVE_TOOL_END"; "KEEPER_NATIVE_TOOL_START"]
+      ["masc.KEEPER_NATIVE_TOOL_START"; "masc.KEEPER_NATIVE_TOOL_END"; "masc.KEEPER_NATIVE_TOOL_START";
+       "masc.KEEPER_NATIVE_TOOL_END"; "masc.KEEPER_NATIVE_TOOL_START"]
       (List.map (fun json -> json |> member "name" |> to_string) projected);
     List.iter (fun json ->
       let value = json |> member "value" in

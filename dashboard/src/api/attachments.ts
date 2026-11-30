@@ -8,7 +8,7 @@
  *   for thumbnails, full-resolution lightbox images, audio playback, document downloads,
  *   and inline Markdown attachment hydration.
  * - Strict boundary decoders for `AttachmentRef` across uploads, chat history rows,
- *   live `KEEPER_ATTACHMENT` events, and Board posts/comments.
+ *   live `masc.KEEPER_ATTACHMENT` events, and Board posts/comments.
  */
 
 import {
@@ -95,7 +95,7 @@ export function inferAttachmentKind(mimeType: string | null | undefined, declare
 
 /**
  * Decodes a server wire `AttachmentRef`, a history `blocks[]` attachment/image
- * item, or a live `KEEPER_ATTACHMENT` payload. Rejects external or protocol-relative
+ * item, or a live `masc.KEEPER_ATTACHMENT` payload. Rejects external or protocol-relative
  * URLs to keep attachment fetching strictly same-origin.
  */
 export function decodeAttachmentRef(raw: unknown): AttachmentRef | null {

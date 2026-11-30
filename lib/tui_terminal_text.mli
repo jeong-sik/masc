@@ -1,6 +1,5 @@
 (** Pure projections of external text for terminal display.
-    This boundary owns escaping and timestamp presentation, independently of
-    JSON decoding. The caller supplies the timezone conversion. *)
+    This boundary owns escaping, independently of JSON decoding. *)
 
 val escape_invisible : string -> string
 (** Draw bidi controls, zero-width characters and tag characters (U+061C,
@@ -40,50 +39,3 @@ val sanitize_terminal_lines : string -> string
     other control byte -- a tab, a carriage return, an ESC -- is drawn as its
     visible escape rather than sent to the terminal or folded into a space.
     For a text read whole, where a reader must see what the bytes are. *)
-
-type mapped_text
-(** Immutable sanitized text with provenance for each emitted byte. *)
-
-val sanitize_terminal_lines_with_source : string -> mapped_text
-(** The same two-pass policy as {!sanitize_terminal_lines}. Copied bytes keep
-    exact original byte offsets; every byte in a visible escape maps to the
-    original byte/scalar start. LF keeps its original offset. *)
-
-val mapped_text : mapped_text -> string
-val source_byte_at : mapped_text -> int -> int option
-(** Original byte for an emitted byte. Out-of-range positions are absent. *)
-val output_byte_at_source : mapped_text -> int -> int option
-(** First emitted byte for this exact original position, or absent when the
-    position has no separate output byte (for example an escaped scalar's
-    continuation). No text matching or guessed neighbouring position. *)
-
-val preview_line : string -> string
-(** One row of a multi-line text for a list cell: each line break (LF, CR LF,
-    or a lone CR) becomes the one-cell return mark U+23CE, a tab becomes a
-    space, and everything else goes through {!sanitize_terminal_text}. Where
-    that function is the boundary for values that must not carry control
-    bytes, this one is for text whose breaks are content: a file's edit, a
-    tool call's arguments. *)
-
-val short_timestamp_of_unix_for_terminal :
-  localtime:(float -> Unix.tm) -> float -> string
-(** [YYYY-MM-DD HH:MM:SS] of a Unix time in the zone [localtime] converts to.
-    The same shape {!short_timestamp_for_terminal} draws, for a time the wire
-    carries as a number. *)
-
-val short_timestamp_for_terminal :
-  localtime:(float -> Unix.tm) -> string -> string
-(** [YYYY-MM-DD HH:MM:SS] of an RFC 3339 timestamp in the zone [localtime]
-    converts to, then sanitized. A timestamp the codec cannot read keeps at most
-    its first 19 source bytes; slicing before the terminal boundary ensures a
-    split UTF-8 scalar cannot recreate a raw C1 byte. Empty timestamps render as
-    [(never)]. *)
-
-val clock_timestamp_for_terminal :
-  localtime:(float -> Unix.tm) -> string -> string
-(** The [HH:MM:SS] clock of an RFC 3339 timestamp in the zone [localtime]
-    converts to - [Unix.localtime] on a screen, [Unix.gmtime] or a fixed
-    offset in a test - then sanitized. A timestamp the codec cannot read
-    keeps the conventional eight-byte slice, so the result is still one
-    clock-shaped row fragment; the final sanitizer makes arbitrary external
-    bytes safe even when the slice splits UTF-8. *)

@@ -550,7 +550,6 @@ describe('keeper tool telemetry fetchers', () => {
               eval_tags: [],
               readonly: true,
               cwd_scope: null,
-              polling_read: false,
               tool_name: 'keeper_lane_status',
             },
           },

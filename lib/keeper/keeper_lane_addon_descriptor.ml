@@ -44,7 +44,7 @@ let make (export : Lane_addon_tool_export.t) : Keeper_tool_descriptor.t =
   ; execution = Ordinary Serial
   ; tool_kind = Atomic_tool
   ; policy = { readonly_of_input = (fun _ -> None); readonly_hint = None;
-      cwd_scope = None; polling_read = false; leaves_masc = true }
+      cwd_scope = None; leaves_masc = true }
   ; executor = In_process
   ; backend = Ocaml_runtime
   ; sandbox = No_sandbox

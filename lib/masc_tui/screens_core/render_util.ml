@@ -60,7 +60,9 @@ let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang
         notice Theme.Status_critical
           (retry (Say.make ~ko:"상세 조회 실패" ~en:"Detail read failed"))
           [ Say.literal reason ]
-    | None, Observed.Value { freshness = Observed.Stale; _ } ->
+    | None, Observed.Value { freshness = Observed.Stale; _ }
+    | None, Observed.Value { freshness = Observed.Rereading _; _ }
+    | None, Observed.Value { freshness = Observed.Reread_failed _; _ } ->
         [ (Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed", Theme.Status_historical) ]
     | None, Observed.Value { freshness = Observed.Fresh; _ } -> []
   in

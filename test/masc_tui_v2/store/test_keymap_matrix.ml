@@ -7508,7 +7508,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   (* 7. Wave 3 PR #54486 P2 review regressions (a)-(g) *)
   let is_stale_value = function
     | Observed.Value { freshness = Observed.Stale; _ } -> true
-    | Observed.Value { freshness = Observed.Fresh; _ }
+    | Observed.Value
+        { freshness = Observed.Fresh | Observed.Rereading _ | Observed.Reread_failed _; _ }
     | Observed.Loading _
     | Observed.Absent
     | Observed.Unreported

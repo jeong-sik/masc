@@ -200,7 +200,10 @@ let observed_read_notice ~lang obs =
   let notice ~ko ~en = Some (Say.resolve lang (Say.make ~ko ~en)) in
   match obs with
   | Observed.Failed _ -> notice ~ko:"조회 실패" ~en:"unavailable"
-  | Observed.Value { freshness = Observed.Stale; _ } -> notice ~ko:"마지막 조회" ~en:"last read"
+  | Observed.Value { freshness = Observed.Stale; _ }
+  | Observed.Value { freshness = Observed.Rereading _; _ }
+  | Observed.Value { freshness = Observed.Reread_failed _; _ } ->
+      notice ~ko:"마지막 조회" ~en:"last read"
   | Observed.Loading _ -> notice ~ko:"불러오는 중" ~en:"loading"
   | Observed.Unreported | Observed.Absent -> notice ~ko:"미관측" ~en:"unobserved"
   | Observed.Value { freshness = Observed.Fresh; _ } -> None

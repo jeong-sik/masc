@@ -5641,7 +5641,12 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
           0 (match m.work.verifications with
              | Observed.Value { freshness = Observed.Fresh; data = { requests; coverage = { backlog_issue = None; _ } }; _ } ->
                  requests
-             | Observed.Value { freshness = Observed.Fresh | Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
+             | Observed.Value { freshness = Observed.Fresh; _ }
+             | Observed.Value { freshness = Observed.Stale; _ }
+             | Observed.Value { freshness = Observed.Rereading _; _ }
+             | Observed.Value { freshness = Observed.Reread_failed _; _ }
+             | Observed.Loading _
+             | Observed.Absent
              | Observed.Unreported | Observed.Failed _ -> [])
       in
       match (rejected_n, awaiting_n) with

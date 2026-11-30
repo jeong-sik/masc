@@ -3070,6 +3070,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                     Option.equal String.equal
                       next0.knowledge.active_thread_target (Some post_id)
                 | Observed.Value { freshness = Observed.Stale; _ }
+                | Observed.Value { freshness = Observed.Rereading _; _ }
+                | Observed.Value { freshness = Observed.Reread_failed _; _ }
                 | Observed.Absent
                 | Observed.Unreported
                 | Observed.Failed { retryable = true; _ } ->
@@ -6252,6 +6254,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                     true
                 | Observed.Loading _
                 | Observed.Value { freshness = Observed.Stale; _ }
+                | Observed.Value { freshness = Observed.Rereading _; _ }
+                | Observed.Value { freshness = Observed.Reread_failed _; _ }
                 | Observed.Absent
                 | Observed.Unreported
                 | Observed.Failed { retryable = true; _ } ->
@@ -9762,7 +9766,10 @@ let apply_http_reply ~now (m : Model.t) reply =
                 when String.equal n p.name ->
                   []
               | Observed.Loading _ -> []
-              | Observed.Value { freshness = Observed.Fresh | Observed.Stale; _ }
+              | Observed.Value { freshness = Observed.Fresh; _ }
+              | Observed.Value { freshness = Observed.Stale; _ }
+              | Observed.Value { freshness = Observed.Rereading _; _ }
+              | Observed.Value { freshness = Observed.Reread_failed _; _ }
               | Observed.Absent
               | Observed.Unreported
               | Observed.Failed _ ->

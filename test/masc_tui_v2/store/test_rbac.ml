@@ -3830,12 +3830,16 @@ let test_ma_own_provider_wire_and_actions () =
     (match m_stale_int.account.provider_accounts with
     | Observed.Value { freshness = Observed.Stale; _ } -> true
     | Observed.Value { freshness = Observed.Fresh; _ }
+    | Observed.Value { freshness = Observed.Rereading _; _ }
+    | Observed.Value { freshness = Observed.Reread_failed _; _ }
     | Observed.Loading _ | Observed.Failed _ | Observed.Absent | Observed.Unreported -> false);
   Alcotest.(check bool) "transient refresh failure retains stale integrations Value"
     true
     (match m_stale_int.account.integrations with
     | Observed.Value { freshness = Observed.Stale; _ } -> true
     | Observed.Value { freshness = Observed.Fresh; _ }
+    | Observed.Value { freshness = Observed.Rereading _; _ }
+    | Observed.Value { freshness = Observed.Reread_failed _; _ }
     | Observed.Loading _ | Observed.Failed _ | Observed.Absent | Observed.Unreported -> false);
 
   (* P2-3: Account clear_token_armed disarms on unhandled/global keys, overlay close & mouse *)
@@ -4590,6 +4594,8 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
     ((match m_pk_stale_c.personal_keepers.keepers with
      | Observed.Value { freshness = Observed.Stale; _ } -> true
      | Observed.Value { freshness = Observed.Fresh; _ }
+     | Observed.Value { freshness = Observed.Rereading _; _ }
+     | Observed.Value { freshness = Observed.Reread_failed _; _ }
      | Observed.Loading _ | Observed.Failed _ | Observed.Absent | Observed.Unreported -> false)
      &&
      match m_pk_stale_c.personal_keepers.conversation with

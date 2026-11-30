@@ -1801,7 +1801,11 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         let planning_fresh =
           match model.work.planning with
           | Observed.Value { freshness = Observed.Fresh; _ } -> true
-          | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
+          | Observed.Value { freshness = Observed.Stale; _ }
+          | Observed.Value { freshness = Observed.Rereading _; _ }
+          | Observed.Value { freshness = Observed.Reread_failed _; _ }
+          | Observed.Failed _
+          | Observed.Loading _
           | Observed.Unreported | Observed.Absent -> false
         in
         let sec_fg = Color.of_rgb theme.text_secondary in
@@ -3497,7 +3501,9 @@ let inbox_queue_status (model : Model.t) =
   let status = function
     | Observed.Failed _ ->
         Some (0, Theme.Status_critical, Glyph.Live_failing, say ~ko:"조회 불가" ~en:"unavailable")
-    | Observed.Value { freshness = Observed.Stale; _ } ->
+    | Observed.Value { freshness = Observed.Stale; _ }
+    | Observed.Value { freshness = Observed.Rereading _; _ }
+    | Observed.Value { freshness = Observed.Reread_failed _; _ } ->
         Some (1, Theme.Status_attention, Glyph.Transport_stale, say ~ko:"마지막 조회" ~en:"last read")
     | Observed.Loading _ ->
         Some (2, Theme.Status_active, Glyph.Live_working, say ~ko:"불러오는 중" ~en:"loading")

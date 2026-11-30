@@ -491,7 +491,9 @@ let verification_read_allows_verdict t =
                    ~en:"Confirm the current request in the awaiting queue before submitting a verdict"))
   | Observed.Value
       { data = { coverage = { backlog_issue = Some (Backlog_unreadable _); _ }; _ }; _ }
-  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _
+  | Observed.Value { freshness = Observed.Stale; _ }
+  | Observed.Value { freshness = Observed.Rereading _; _ }
+  | Observed.Value { freshness = Observed.Reread_failed _; _ } | Observed.Loading _
   | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
       Error (Say.make ~ko:"최신 검증 목록을 읽은 뒤 판정할 수 있습니다"
                ~en:"Read the current verification list before submitting a verdict")
@@ -699,7 +701,11 @@ let task_completion_counts (linked : Wire_work.task list) =
 let linked_task_completion t linked =
   match t.planning with
   | Observed.Value { freshness = Observed.Fresh; _ } -> task_completion_counts linked
-  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
+  | Observed.Value { freshness = Observed.Stale; _ }
+  | Observed.Value { freshness = Observed.Rereading _; _ }
+  | Observed.Value { freshness = Observed.Reread_failed _; _ }
+  | Observed.Failed _
+  | Observed.Loading _
   | Observed.Unreported | Observed.Absent -> None
 
 let goal_recency_key (g : Wire_work.goal) =
@@ -1671,7 +1677,11 @@ let inbox_queue_rects (rect : Rect.t) t =
   let current (_, observed) =
     match observed with
     | Observed.Value { freshness = Observed.Fresh; _ } | Observed.Absent -> true
-    | Observed.Loading _ | Observed.Value { freshness = Observed.Stale; _ } | Observed.Unreported
+    | Observed.Loading _
+    | Observed.Value { freshness = Observed.Stale; _ }
+    | Observed.Value { freshness = Observed.Rereading _; _ }
+    | Observed.Value { freshness = Observed.Reread_failed _; _ }
+    | Observed.Unreported
     | Observed.Failed _ -> false
   in
   if List.for_all current (inbox_queue_reads t) then (Rect.empty, rect)

@@ -1920,7 +1920,9 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
       match goals_read with
       | Observed.Loading _ -> text ~ko:"목표 불러오는 중" ~en:"Loading goals"
       | Observed.Failed _ -> text ~ko:"목표 조회 실패" ~en:"Goals unavailable"
-      | Observed.Value { freshness = Observed.Stale; _ } ->
+      | Observed.Value { freshness = Observed.Stale; _ }
+      | Observed.Value { freshness = Observed.Rereading _; _ }
+      | Observed.Value { freshness = Observed.Reread_failed _; _ } ->
           text ~ko:"목표 마지막 조회" ~en:"Last goal read"
       | Observed.Unreported | Observed.Absent ->
           text ~ko:"목표 미관측" ~en:"Goals not observed"
@@ -1973,7 +1975,11 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
       let planning_fresh =
         match model.work.planning with
         | Observed.Value { freshness = Observed.Fresh; _ } -> true
-        | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
+        | Observed.Value { freshness = Observed.Stale; _ }
+        | Observed.Value { freshness = Observed.Rereading _; _ }
+        | Observed.Value { freshness = Observed.Reread_failed _; _ }
+        | Observed.Failed _
+        | Observed.Loading _
         | Observed.Unreported | Observed.Absent -> false
       in
       let goal_completion_tbl =

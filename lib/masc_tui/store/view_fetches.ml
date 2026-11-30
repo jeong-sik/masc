@@ -20,6 +20,8 @@ let needs_fetch ~force obs =
     | Observed.Failed { retryable = false; _ } -> false
     | Observed.Loading _
     | Observed.Value { freshness = Observed.Stale; _ }
+    | Observed.Value { freshness = Observed.Rereading _; _ }
+    | Observed.Value { freshness = Observed.Reread_failed _; _ }
     | Observed.Absent
     | Observed.Unreported
     | Observed.Failed { retryable = true; _ } ->
@@ -55,6 +57,8 @@ let exact_run_detail_due ~force ~run_id (rt : Runtime_store.t) =
       force || not (String.equal rid run_id)
   | Observed.Loading _
   | Observed.Value { freshness = Observed.Stale; _ }
+  | Observed.Value { freshness = Observed.Rereading _; _ }
+  | Observed.Value { freshness = Observed.Reread_failed _; _ }
   | Observed.Absent
   | Observed.Unreported
   | Observed.Failed _ ->
@@ -253,6 +257,8 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
             String.equal r turn_ref && not force
         | Observed.Loading _
         | Observed.Value { freshness = Observed.Stale; _ }
+        | Observed.Value { freshness = Observed.Rereading _; _ }
+        | Observed.Value { freshness = Observed.Reread_failed _; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ->
@@ -492,6 +498,8 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
                 force || not (String.equal k name)
             | Observed.Loading _
             | Observed.Value { freshness = Observed.Stale; _ }
+            | Observed.Value { freshness = Observed.Rereading _; _ }
+            | Observed.Value { freshness = Observed.Reread_failed _; _ }
             | Observed.Absent
             | Observed.Unreported
             | Observed.Failed _ ->
@@ -533,6 +541,8 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
             force || not (String.equal k name)
         | Observed.Loading _
         | Observed.Value { freshness = Observed.Stale; _ }
+        | Observed.Value { freshness = Observed.Rereading _; _ }
+        | Observed.Value { freshness = Observed.Reread_failed _; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ->
@@ -547,6 +557,8 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
             force || not (String.equal k name)
         | Observed.Loading _
         | Observed.Value { freshness = Observed.Stale; _ }
+        | Observed.Value { freshness = Observed.Rereading _; _ }
+        | Observed.Value { freshness = Observed.Reread_failed _; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ->
@@ -631,6 +643,8 @@ let fetches_for_keeper_tab ~force ~name ~tab (m : Model.t) =
     | Observed.Absent -> true
     | Observed.Loading _
     | Observed.Value { freshness = Observed.Stale; _ }
+    | Observed.Value { freshness = Observed.Rereading _; _ }
+    | Observed.Value { freshness = Observed.Reread_failed _; _ }
     | Observed.Unreported
     | Observed.Failed _ ->
         needs_fetch ~force m.runtime.keeper_waiting_inventory
@@ -653,6 +667,8 @@ let fetches_for_inspector ~force (m : Model.t) =
                   force || not (String.equal vid req_id)
               | Observed.Loading _
               | Observed.Value { freshness = Observed.Stale; _ }
+              | Observed.Value { freshness = Observed.Rereading _; _ }
+              | Observed.Value { freshness = Observed.Reread_failed _; _ }
               | Observed.Absent
               | Observed.Unreported
               | Observed.Failed _ ->
@@ -700,6 +716,8 @@ let fetches_for_inspector ~force (m : Model.t) =
             force || not (String.equal t_name tool_name)
         | Observed.Loading _
         | Observed.Value { freshness = Observed.Stale; _ }
+        | Observed.Value { freshness = Observed.Rereading _; _ }
+        | Observed.Value { freshness = Observed.Reread_failed _; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ->
@@ -901,6 +919,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                         (Some post_id)
                   | Observed.Loading _
                   | Observed.Value { freshness = Observed.Stale; _ }
+                  | Observed.Value { freshness = Observed.Rereading _; _ }
+                  | Observed.Value { freshness = Observed.Reread_failed _; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed _ ->
@@ -957,6 +977,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                       | None -> false)
                   | Observed.Loading _
                   | Observed.Value { freshness = Observed.Stale; _ }
+                  | Observed.Value { freshness = Observed.Rereading _; _ }
+                  | Observed.Value { freshness = Observed.Reread_failed _; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed _ ->
@@ -1087,6 +1109,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                   | Observed.Failed { retryable = false; _ } -> true
                   | Observed.Loading _
                   | Observed.Value { freshness = Observed.Stale; _ }
+                  | Observed.Value { freshness = Observed.Rereading _; _ }
+                  | Observed.Value { freshness = Observed.Reread_failed _; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed { retryable = true; _ } ->
@@ -1199,6 +1223,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                         force || not (String.equal rid run.run_id)
                     | Observed.Loading _
                     | Observed.Value { freshness = Observed.Stale; _ }
+                    | Observed.Value { freshness = Observed.Rereading _; _ }
+                    | Observed.Value { freshness = Observed.Reread_failed _; _ }
                     | Observed.Absent
                     | Observed.Unreported
                     | Observed.Failed _ ->
@@ -1218,6 +1244,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                             force || not (String.equal pid hist.post_id)
                         | Observed.Loading _
                         | Observed.Value { freshness = Observed.Stale; _ }
+                        | Observed.Value { freshness = Observed.Rereading _; _ }
+                        | Observed.Value { freshness = Observed.Reread_failed _; _ }
                         | Observed.Absent
                         | Observed.Unreported
                         | Observed.Failed _ ->
@@ -1278,6 +1306,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                         | Observed.Absent -> true
                         | Observed.Loading _
                         | Observed.Value { freshness = Observed.Stale; _ }
+                        | Observed.Value { freshness = Observed.Rereading _; _ }
+                        | Observed.Value { freshness = Observed.Reread_failed _; _ }
                         | Observed.Unreported
                         | Observed.Failed _ ->
                             needs_fetch ~force m.runtime.keeper_waiting_inventory
@@ -1333,6 +1363,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                                   force || not (String.equal n p.name)
                               | Observed.Loading _
                               | Observed.Value { freshness = Observed.Stale; _ }
+                              | Observed.Value { freshness = Observed.Rereading _; _ }
+                              | Observed.Value { freshness = Observed.Reread_failed _; _ }
                               | Observed.Absent
                               | Observed.Unreported
                               | Observed.Failed _ ->
@@ -1413,6 +1445,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                           force || not (String.equal mp manifest_path)
                       | Observed.Loading _
                       | Observed.Value { freshness = Observed.Stale; _ }
+                      | Observed.Value { freshness = Observed.Rereading _; _ }
+                      | Observed.Value { freshness = Observed.Reread_failed _; _ }
                       | Observed.Absent
                       | Observed.Unreported
                       | Observed.Failed _ ->
@@ -1489,6 +1523,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                   force || not (Wire_infra.equal_workspace_scope s sc)
               | Observed.Loading _
               | Observed.Value { freshness = Observed.Stale; _ }
+              | Observed.Value { freshness = Observed.Rereading _; _ }
+              | Observed.Value { freshness = Observed.Reread_failed _; _ }
               | Observed.Absent
               | Observed.Unreported
               | Observed.Failed _ ->
@@ -1507,6 +1543,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                       force || not (Wire_infra.equal_workspace_scope s sc)
                   | Observed.Loading _
                   | Observed.Value { freshness = Observed.Stale; _ }
+                  | Observed.Value { freshness = Observed.Rereading _; _ }
+                  | Observed.Value { freshness = Observed.Reread_failed _; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed _ ->
@@ -1520,6 +1558,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                       force || not (Wire_infra.equal_workspace_scope s sc)
                   | Observed.Loading _
                   | Observed.Value { freshness = Observed.Stale; _ }
+                  | Observed.Value { freshness = Observed.Rereading _; _ }
+                  | Observed.Value { freshness = Observed.Reread_failed _; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed _ ->
@@ -1540,6 +1580,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                                 && String.equal p path)
                       | Observed.Loading _
                       | Observed.Value { freshness = Observed.Stale; _ }
+                      | Observed.Value { freshness = Observed.Rereading _; _ }
+                      | Observed.Value { freshness = Observed.Reread_failed _; _ }
                       | Observed.Absent
                       | Observed.Unreported
                       | Observed.Failed _ ->
@@ -1560,6 +1602,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                                 && String.equal p path)
                       | Observed.Loading _
                       | Observed.Value { freshness = Observed.Stale; _ }
+                      | Observed.Value { freshness = Observed.Rereading _; _ }
+                      | Observed.Value { freshness = Observed.Reread_failed _; _ }
                       | Observed.Absent
                       | Observed.Unreported
                       | Observed.Failed _ ->
@@ -1588,6 +1632,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                                 && String.equal p path)
                       | Observed.Loading _
                       | Observed.Value { freshness = Observed.Stale; _ }
+                      | Observed.Value { freshness = Observed.Rereading _; _ }
+                      | Observed.Value { freshness = Observed.Reread_failed _; _ }
                       | Observed.Absent
                       | Observed.Unreported
                       | Observed.Failed _ ->
@@ -1638,6 +1684,8 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
                 not force
             | Observed.Loading _
             | Observed.Value { freshness = Observed.Stale; _ }
+            | Observed.Value { freshness = Observed.Rereading _; _ }
+            | Observed.Value { freshness = Observed.Reread_failed _; _ }
             | Observed.Absent
             | Observed.Unreported
             | Observed.Failed { retryable = true; _ } ->
@@ -1677,6 +1725,8 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
       | Observed.Failed { retryable = false; _ } ->
           force
       | Observed.Value { freshness = Observed.Stale; _ }
+      | Observed.Value { freshness = Observed.Rereading _; _ }
+      | Observed.Value { freshness = Observed.Reread_failed _; _ }
       | Observed.Absent
       | Observed.Unreported
       | Observed.Failed { retryable = true; _ } ->
@@ -1701,6 +1751,8 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
           match m.runtime.skills with
           | Observed.Value { freshness = Observed.Fresh; _ } -> true
           | Observed.Value { freshness = Observed.Stale; _ }
+          | Observed.Value { freshness = Observed.Rereading _; _ }
+          | Observed.Value { freshness = Observed.Reread_failed _; _ }
           | Observed.Loading _
           | Observed.Absent
           | Observed.Unreported
@@ -1716,7 +1768,10 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
               force
           | Observed.Loading _ | Observed.Failed { retryable = false; _ } ->
               force
-          | Observed.Value { freshness = Observed.Fresh | Observed.Stale; _ }
+          | Observed.Value { freshness = Observed.Fresh; _ }
+          | Observed.Value { freshness = Observed.Stale; _ }
+          | Observed.Value { freshness = Observed.Rereading _; _ }
+          | Observed.Value { freshness = Observed.Reread_failed _; _ }
           | Observed.Absent
           | Observed.Unreported
           | Observed.Failed { retryable = true; _ } ->

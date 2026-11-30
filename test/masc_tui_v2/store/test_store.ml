@@ -9474,8 +9474,9 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
   Alcotest.(check bool) "detail settles fresh despite Fleet 503" true
     (match Infra_store.keeper_sandbox_for ~keeper:"alpha" refreshed.infra with
     | Observed.Value { freshness = Observed.Fresh; observed_at; _ } -> Clock.Mono.equal t2 observed_at
-    | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
-    | Observed.Unreported | Observed.Failed _ -> false);
+    | Observed.Value
+        { freshness = Observed.Stale | Observed.Rereading _ | Observed.Reread_failed _; _ }
+    | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ -> false);
   let cold, cold_reads = observe t1 initial in
   Alcotest.(check (list string)) "cold Fleet read has no selected detail" []
     (named_requests cold_reads);

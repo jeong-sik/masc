@@ -570,7 +570,7 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
                    ( Wire_keeper_context.Tool_result_page _
                    | Wire_keeper_context.Tool_result_pending
                    | Wire_keeper_context.Tool_result_unavailable _ );
-                 freshness = Observed.Stale;
+                 freshness = Observed.Stale | Observed.Rereading _ | Observed.Reread_failed _;
                  _;
                }) ->
             if can_retry_page_err then page0 else None

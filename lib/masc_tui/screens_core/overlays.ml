@@ -3158,7 +3158,9 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   match queue.read with
                   | Observed.Value { freshness = Observed.Fresh; _ } ->
                       Say.make ~ko:"실행 중인 묶음" ~en:"Running batch"
-                  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _
+                  | Observed.Value { freshness = Observed.Stale; _ }
+                  | Observed.Value { freshness = Observed.Rereading _; _ }
+                  | Observed.Value { freshness = Observed.Reread_failed _; _ } | Observed.Failed _
                   | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
                       Say.make ~ko:"마지막 확인 묶음" ~en:"Last observed batch"
                 in

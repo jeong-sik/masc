@@ -17,6 +17,7 @@ let sandbox_keeper_prefix = "/api/v1/infra/sandboxes/"
 
 type access_tier =
   | Workspace_read
+  | Member_read
   | Admin_only
   | Browser_observer_sse
 
@@ -37,7 +38,7 @@ let gate_error_answer reason =
 ;;
 
 let route_access_of_tier = function
-  | Workspace_read | Browser_observer_sse -> Route_access.Read_auth
+  | Workspace_read | Member_read | Browser_observer_sse -> Route_access.Read_auth
   | Admin_only -> Route_access.Permission Masc_domain.CanAdmin
 ;;
 
@@ -50,6 +51,14 @@ let authorize (trusted : Authz_zone.trusted) ~now_ms tier (request : Auth_gate.r
   | Ok (Auth_gate.Authenticated caller) ->
     (match tier with
      | Workspace_read | Admin_only -> Ok { caller; state }
+     | Member_read ->
+       (match caller.Auth_gate.principal with
+        | Authz_types.Principal.Human (_ : Authz_types.User_id.t) -> Ok { caller; state }
+        | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) ->
+          Error
+            (refused
+               Login_routes.Forbidden_403
+               "service credentials do not read what members share"))
      | Browser_observer_sse ->
        (match caller.Auth_gate.binding, request.Auth_gate.origin with
         | ( Auth_gate.Session (_ : Authz_types.Session_id.t)
@@ -643,7 +652,7 @@ let handle_board ~login ~engine_state req reqd =
 ;;
 
 let handle_board_post ~login ~engine_state req reqd =
-  with_engine ~login ~engine_state ~tier:Workspace_read req reqd (fun state auth ->
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
     match
       Server_utils.extract_path_param ~prefix:board_post_prefix (Http.Request.path req)
     with
@@ -663,7 +672,7 @@ let handle_board_post ~login ~engine_state req reqd =
 ;;
 
 let handle_board_hearths ~login ~engine_state req reqd =
-  with_engine ~login ~engine_state ~tier:Workspace_read req reqd (fun state auth ->
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
     Server_routes_http_routes_activity.respond_board_hearths
       ~reader:(board_reader_of ~state:auth.state auth.caller)
       ~config:(Mcp_server.workspace_config state)
@@ -672,14 +681,14 @@ let handle_board_hearths ~login ~engine_state req reqd =
 ;;
 
 let handle_board_sub_boards ~login ~engine_state req reqd =
-  with_engine ~login ~engine_state ~tier:Workspace_read req reqd (fun _state auth ->
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun _state auth ->
     Server_routes_http_routes_activity.respond_board_sub_boards
       reqd
       ~reader:(board_reader_of ~state:auth.state auth.caller))
 ;;
 
 let handle_board_sub_board ~login ~engine_state req reqd =
-  with_engine ~login ~engine_state ~tier:Workspace_read req reqd (fun _state auth ->
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun _state auth ->
     let status, json =
       Server_routes_http_runtime.board_sub_board_detail_json
         ~reader:(board_reader_of ~state:auth.state auth.caller)
@@ -710,7 +719,7 @@ let respond_artifact ~request reqd
 ;;
 
 let handle_published_artifacts ~login ~engine_state req reqd =
-  with_engine ~login ~engine_state ~tier:Workspace_read req reqd (fun state auth ->
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
     respond_artifact
       ~request:req
       reqd
@@ -720,7 +729,7 @@ let handle_published_artifacts ~login ~engine_state req reqd =
 ;;
 
 let handle_published_artifact ~login ~engine_state req reqd =
-  with_engine ~login ~engine_state ~tier:Workspace_read req reqd (fun state auth ->
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
     match
       Server_routes_http_routes_published_artifacts.read
         ~host_detail:(artifact_host_detail auth.caller)
@@ -753,7 +762,7 @@ let member_may_read_attachment ~state caller store (meta : Attachment_store.meta
 ;;
 
 let handle_attachment ~login ~engine_state req reqd =
-  with_engine ~login ~engine_state ~tier:Workspace_read req reqd (fun state auth ->
+  with_engine ~login ~engine_state ~tier:Member_read req reqd (fun state auth ->
     Server_routes_http_routes_attachments.serve_get_subpath
       ~may_read:(member_may_read_attachment ~state:auth.state auth.caller)
       (* The answer depends on who asks and may stay in a browser for a year;

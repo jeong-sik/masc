@@ -157,18 +157,23 @@ let share_error_for host_detail (error : Store.share_error) =
      | Store.Share_invalid _ | Store.Share_missing | Store.Share_operation_reused
      | Store.Share_commit_uncertain _ -> error)
 
-let diagnostic_for host_detail message =
+(* A listing diagnostic names a file in the store and says why it could not be
+   read. Both are host detail. *)
+let withheld_file = "withheld"
+
+let diagnostic_for host_detail (file, message) =
   match host_detail with
-  | Shown -> message
-  | Withheld -> withheld_message
+  | Shown -> file, message
+  | Withheld -> withheld_file, withheld_message
 
 let list ~host_detail ~base_path =
   match Eio_unix.run_in_systhread (fun () -> Store.list ~base_path) with
   | Error error -> artifact_error (error_for host_detail error)
   | Ok listing -> ok (`Assoc
       ["artifacts", `List listing.artifacts;
-       "diagnostics", `List (List.map (fun (id, message) ->
-         `Assoc ["id", `String id; "error", `String (diagnostic_for host_detail message)])
+       "diagnostics", `List (List.map (fun diagnostic ->
+         let id, error = diagnostic_for host_detail diagnostic in
+         `Assoc ["id", `String id; "error", `String error])
          listing.diagnostics)])
 
 let read ~host_detail ~base_path ~actor ~request =

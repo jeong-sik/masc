@@ -3404,6 +3404,7 @@ let a_member_reads_what_the_workspace_shares () =
       let listing = read "published artifacts" "/api/v1/published-artifacts" in
       has "the artifact" artifact_id listing;
       has "a member is not told why the store failed" "artifact store unavailable" listing;
+      Alcotest.(check bool) "nor which file" false (contains ~sub:corrupt_id listing);
       let told = get admin "/api/v1/published-artifacts" in
       Alcotest.(check int) ("the Admin lists them: " ^ told.body) 200 told.status;
       has "the Admin is told which one failed" corrupt_id told.body;
@@ -3441,12 +3442,37 @@ let a_member_reads_what_the_workspace_shares () =
             403
             (status_of admin path))
         [ attachment_path own_frame; attachment_path own_frame ^ "/meta" ];
+      Alcotest.(check int)
+        "an attachment nobody uploaded"
+        404
+        (status_of worker (attachment_path (Attachment_store.id_prefix ^ String.make 64 '0')));
+      let service_token =
+        match
+          Authz_service_credential.issue
+            t.routes.R.zone
+            ~service_id:(get_ok (Service_id.of_string "svc-shared-reader"))
+            ~draw:(fun () -> "cred-svc-shared-1")
+        with
+        | Ok token -> Authz_credential_token.Service_credential.to_string token
+        | Error error -> Alcotest.fail (Authz_service_credential.error_to_string error)
+      in
       List.iter
         (fun path ->
+          let bearer token =
+            (send
+               (fresh_browser ())
+               router
+               ~meth:"GET"
+               ~path
+               ~headers:[ "Authorization", "Bearer " ^ token ])
+              .status
+          in
           Alcotest.(check int)
             ("anonymous GET " ^ path)
             401
-            (status_of (fresh_browser ()) path))
+            (status_of (fresh_browser ()) path);
+          Alcotest.(check int) ("an unknown bearer GET " ^ path) 401 (bearer "not-a-token");
+          Alcotest.(check int) ("a service credential GET " ^ path) 403 (bearer service_token))
         [ post_path
         ; "/api/v1/board/hearths"
         ; "/api/v1/board/sub-boards"

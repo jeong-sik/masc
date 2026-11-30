@@ -380,6 +380,13 @@ val default_config : driver:driver -> cwd:string -> config
 val install_client_of_driver : driver -> Runtime_official_cli_install.client
 (** The official CLI install entry that locates a driver's executable. *)
 
+val official_client_environment : driver:driver -> extra_strip_env:string list -> string array
+(** The environment a host of [driver] starts from: the server's environment
+    without the names the driver and [extra_strip_env] strip, plus the
+    driver's fixed settings, before the native posture and the git identity
+    a turn adds. A run of the same CLI outside a turn, such as a usage read,
+    starts with it, so it signs in and updates as the host does. *)
+
 type agent_capabilities =
   { load_session : bool
   ; resume_session : bool

@@ -263,6 +263,17 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   missing, cannot be read or links observers of its own: the whole turn is
   unreadable, and the reason names that journal.
 
+The server reads a `muse_code` account's subscription windows without a turn,
+once per account at start and again after the runtime catalogue changes. It
+runs `muse --version`, then `muse usage --json`, in an empty working folder
+with the environment the host starts from, so the read uses the operator's
+own sign-in and does not update the binary. Below muse 1.4.25 it sends no
+`usage`, because muse takes an argument it does not know as a prompt. The
+answer's current window and weekly window become the account's usage rows,
+each at the `usedPercent` the CLI states, 100 or more included. A window at
+100 percent or more rests every Muse runtime of the account until that
+window's reset, the way a spent `usage-read` window rests its provider.
+
 `mistral_vibe` takes the Keeper's native tool posture as its own tool
 allowlist (vibe-acp 3.1.0 and 3.1.5, measured offline 2026-11-26). The host
 runs some calls without asking the client. With no allowlist, an `echo` the

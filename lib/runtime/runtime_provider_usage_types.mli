@@ -33,6 +33,7 @@ type source =
   | Kimi_coding_usages_read
   | Ollama_balance_read
   | Antigravity_usage_read
+  | Muse_usage_read
 
 type window_role =
   | Gates_model_calls

@@ -1,7 +1,7 @@
 (** Asking a provider for its own usage windows without a model turn.
 
     Turn events alone cannot report the windows of an account that the router
-    stopped picking. Codex, HTTP and Antigravity reads record provider reports
+    stopped picking. Codex, HTTP, Antigravity and Muse Code reads record provider reports
     in [Runtime_provider_usage_window] for the operator projection. Routing
     and admission do not read that observation table. An HTTP account read
     after a 403, a 429 that states no wait, or a hard quota that states no
@@ -10,8 +10,10 @@
 
     Codex answers [account/rateLimits/read] after account admission, with no
     thread or turn. The Antigravity CLI answers a print-mode [/usage] in a
-    disposable HOME ({!Runtime_antigravity_usage}), at server start and after
-    the runtime catalogue changes.
+    disposable HOME ({!Runtime_antigravity_usage}), and the Muse Code CLI
+    answers [muse usage --json] on the operator's own sign-in
+    ({!Runtime_muse_usage}), each at server start and after the runtime
+    catalogue changes.
     A provider that declares [usage-read] in runtime.toml is
     asked with one HTTP GET to that URL, authenticated with the key its HTTP
     runtime was built with, and the answer is decoded by the declared shape.
@@ -53,6 +55,7 @@ type http_read =
 type how =
   | Codex of Runtime_execution.codex_app_server
   | Antigravity of Runtime_execution.antigravity_cli
+  | Muse of Runtime_execution.acp_client  (** An ACP binding of the Muse Code driver. *)
   | Http of http_read
 
 type readable =
@@ -67,10 +70,13 @@ val read_scopes :
   antigravity:(scope:Runtime_quota_window.scope ->
                Runtime_execution.antigravity_cli ->
                (unit, string) result) ->
+  muse:(scope:Runtime_quota_window.scope ->
+        Runtime_execution.acp_client ->
+        (unit, string) result) ->
   fetch:(api_key:Llm_provider.Secret.t -> string -> (string, http_error) result) ->
   readable list ->
   unit
-(** Read each scope in order with [codex], [antigravity] or [fetch] (one GET
+(** Read each scope in order with [codex], [antigravity], [muse] or [fetch] (one GET
     of each declared URL), decode, and record.  A failed or raising read is logged
     with its scope (and shape) and does not stop the scopes after it; only
     {!Eio.Cancel.Cancelled} is re-raised.  A read that states no windows logs
@@ -96,6 +102,7 @@ val watch_readables :
   clock:_ Eio.Time.clock ->
   codex:(scope:Runtime_quota_window.scope -> Runtime_execution.codex_app_server -> (unit, string) result) ->
   antigravity:(scope:Runtime_quota_window.scope -> Runtime_execution.antigravity_cli -> (unit, string) result) ->
+  muse:(scope:Runtime_quota_window.scope -> Runtime_execution.acp_client -> (unit, string) result) ->
   fetch:(api_key:Llm_provider.Secret.t -> string -> (string, http_error) result) ->
   catalogue:(unit -> readable list) ->
   revision:(unit -> int) ->
@@ -103,7 +110,7 @@ val watch_readables :
   unit
 (** Read the current catalogue immediately, then maintain its declared HTTP
     repeats. A catalogue publication cancels that generation's reads and repeats
-    and starts a fresh read, including Codex and Antigravity. An empty catalogue
+    and starts a fresh read, including Codex, Antigravity and Muse Code. An empty catalogue
     waits for publication. The surrounding switch owns cancellation. *)
 
 val watch_declared :

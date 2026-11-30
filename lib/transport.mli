@@ -5,7 +5,6 @@ type protocol =
   | JsonRpc
   | Rest
   | Sse
-  | Ws
 
 val protocol_to_string : protocol -> string
 

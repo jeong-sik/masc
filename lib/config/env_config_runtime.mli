@@ -95,8 +95,6 @@ module Transport : sig
   val effective_h2_mode : unit -> h2_mode
   val h2_snapshot_entry : Env_config_snapshot_collector.t
 
-  val ws_enabled : unit -> bool
-
   val https_port_default : int
   (** 8938. *)
 

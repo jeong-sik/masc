@@ -30,7 +30,6 @@ module Int_knob : sig
     | Rate_limit_bucket_ttl_sec
     | Workspace_file_max_read_bytes
     | Tcp_listen_backlog
-    | Ws_missed_pong_threshold
     | Gc_space_overhead
     | Channel_gate_max_content_bytes
   [@@deriving enumerate]

@@ -309,7 +309,7 @@ describe('thread history merge & persistence', () => {
     const source = { kind: 'operation' as const, operationId, sequence: 10 }
     applyKeeperStreamEvent('echo', 'live-cursor', { type: 'TEXT_MESSAGE_CONTENT', delta: 'answer',
       textResponse: { content_generation: 4, stream_scope: 0 } }, source)
-    applyKeeperStreamEvent('echo', 'live-cursor', { type: 'RUN_FINISHED' }, { ...source, sequence: 11 })
+    applyKeeperStreamEvent('echo', 'live-cursor', { type: 'RUN_FINISHED', outcome: { type: 'success' } }, { ...source, sequence: 11 })
     const state = requiredFixture(requiredFixture(keeperThreads.value.echo)[0]).responseState
     mergeServerHistoryEntries('echo', [entry({ id: 'canonical-cursor', role: 'assistant', text: 'answer', rawText: 'answer',
       delivery: 'history', streamState: null, deliveryProvenance: provenance })])

@@ -126,7 +126,7 @@ const keeperActiveStreams = new Map<string, Map<string, KeeperActiveStream>>()
 const liveSendRequestOwners = new Map<string, string>()
 // A locally minted id is owned before the POST starts so observer broadcasts
 // cannot race the direct stream. Server-side mutation is safe only after the
-// direct stream has observed KEEPER_CHAT_OPERATION_ACCEPTED, so keep that
+// direct stream has observed the acceptance on its RUN_STARTED, so keep that
 // stronger fact independently.
 const acceptedLiveSendRequestIds = new Set<string>()
 

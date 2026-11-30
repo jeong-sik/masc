@@ -964,16 +964,56 @@ export function applyKeeperStreamEvent(
 
   try {
   switch (event.type) {
-    case 'RUN_STARTED':
-      if (!admitStreamEvent(keeperName, assistantEntryId, event).accepted) return null
-      setAssistantStreamState(
-        keeperName,
-        assistantEntryId,
-        'opening',
-        'sending',
-        keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'RUN_STARTED' }),
-      )
+    case 'RUN_STARTED': {
+      // The response head carries the acceptance (metadata.masc); the turn
+      // starts with masc.KEEPER_TURN_STARTED (RFC-agui-1-0-conformance D2).
+      const acceptance = event.metadata?.masc
+      if (!acceptance) return 'Keeper response head is missing its acceptance.'
+      const operationId = acceptance.operationId.trim()
+      if (!operationId) return 'Keeper operation acceptance is missing operationId.'
+      const opState = acceptance.state
+      const isTerminalState = opState === 'Succeeded' || opState === 'Failed' || opState === 'Cancelled'
+      if (isTerminalState) {
+        flushPendingThinkingDeltas(keeperName, assistantEntryId)
+        clearTextMessageStreamState(keeperName, assistantEntryId)
+      }
+      updateThreadEntry(keeperName, assistantEntryId, entry => {
+        const deliveryProvenance = entry.deliveryProvenance ?? operationDeliveryProvenance(
+          operationId,
+          'terminal_result',
+        )
+        const streamContract = keeperStreamContract(
+          'sse_event',
+          isTerminalState ? 'backend_terminal_event' : 'backend_stream_event',
+          { eventName: 'RUN_STARTED', requestId: operationId },
+        )
+        if (opState === 'Succeeded') {
+          if (!isInFlightDelivery(entry.delivery)) return { ...entry, deliveryProvenance }
+          return { ...entry, deliveryProvenance, delivery: 'delivered', streamState: null, streamContract }
+        }
+        if (opState === 'Failed') {
+          if (!isInFlightDelivery(entry.delivery)) return { ...entry, deliveryProvenance }
+          return { ...entry, deliveryProvenance, delivery: 'error', streamState: null, streamContract }
+        }
+        if (opState === 'Cancelled') {
+          if (!isInFlightDelivery(entry.delivery)) return { ...entry, deliveryProvenance }
+          return { ...entry, deliveryProvenance, delivery: 'cancelled', streamState: null, streamContract }
+        }
+        if (opState === 'Queued') {
+          const canQueue = entry.delivery === 'queued'
+            || (entry.delivery === 'sending' && (entry.streamState === null || entry.streamState === 'opening'))
+          if (!canQueue) return { ...entry, deliveryProvenance }
+          return { ...entry, deliveryProvenance, delivery: 'queued', streamState: null, streamContract }
+        }
+        // opState === 'Running': only advance queued/unstarted sending rows to opening;
+        // never regress active streaming or already-terminal entries.
+        const canOpen = entry.delivery === 'queued'
+          || (entry.delivery === 'sending' && (entry.streamState === null || entry.streamState === 'opening'))
+        if (!canOpen) return { ...entry, deliveryProvenance }
+        return { ...entry, deliveryProvenance, delivery: 'sending', streamState: 'opening', streamContract }
+      })
       return null
+    }
     case 'TEXT_MESSAGE_START': {
       if (!admitStreamEvent(keeperName, assistantEntryId, event).accepted) return null
       const messageId = textStreamMessageId(event.messageId)
@@ -1503,50 +1543,20 @@ export function applyKeeperStreamEvent(
         }
         return null
       }
-      if (event.name === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED') {
-        const operationId = event.value.operation_id.trim()
-        if (!operationId) return 'Keeper operation acceptance is missing operation_id.'
-        const opState = event.value.state
-        const isTerminalState = opState === 'Succeeded' || opState === 'Failed' || opState === 'Cancelled'
-        if (isTerminalState) {
-          flushPendingThinkingDeltas(keeperName, assistantEntryId)
-          clearTextMessageStreamState(keeperName, assistantEntryId)
-        }
-        updateThreadEntry(keeperName, assistantEntryId, entry => {
-          const deliveryProvenance = entry.deliveryProvenance ?? operationDeliveryProvenance(
-            operationId,
-            'terminal_result',
-          )
-          const streamContract = keeperStreamContract(
-            'sse_event',
-            isTerminalState ? 'backend_terminal_event' : 'backend_stream_event',
-            { eventName: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', requestId: operationId },
-          )
-          if (opState === 'Succeeded') {
-            if (!isInFlightDelivery(entry.delivery)) return { ...entry, deliveryProvenance }
-            return { ...entry, deliveryProvenance, delivery: 'delivered', streamState: null, streamContract }
-          }
-          if (opState === 'Failed') {
-            if (!isInFlightDelivery(entry.delivery)) return { ...entry, deliveryProvenance }
-            return { ...entry, deliveryProvenance, delivery: 'error', streamState: null, streamContract }
-          }
-          if (opState === 'Cancelled') {
-            if (!isInFlightDelivery(entry.delivery)) return { ...entry, deliveryProvenance }
-            return { ...entry, deliveryProvenance, delivery: 'cancelled', streamState: null, streamContract }
-          }
-          if (opState === 'Queued') {
-            const canQueue = entry.delivery === 'queued'
-              || (entry.delivery === 'sending' && (entry.streamState === null || entry.streamState === 'opening'))
-            if (!canQueue) return { ...entry, deliveryProvenance }
-            return { ...entry, deliveryProvenance, delivery: 'queued', streamState: null, streamContract }
-          }
-          // opState === 'Running': only advance queued/unstarted sending rows to opening;
-          // never regress active streaming or already-terminal entries.
-          const canOpen = entry.delivery === 'queued'
-            || (entry.delivery === 'sending' && (entry.streamState === null || entry.streamState === 'opening'))
-          if (!canOpen) return { ...entry, deliveryProvenance }
-          return { ...entry, deliveryProvenance, delivery: 'sending', streamState: 'opening', streamContract }
-        })
+      if (event.name === 'masc.KEEPER_TURN_STARTED') {
+        if (!admitStreamEvent(keeperName, assistantEntryId, event).accepted) return null
+        setAssistantStreamState(
+          keeperName,
+          assistantEntryId,
+          'opening',
+          'sending',
+          keeperStreamContract('sse_event', 'backend_stream_event', { eventName: 'masc.KEEPER_TURN_STARTED' }),
+        )
+        return null
+      }
+      // A turn's end is not the run's: a continuation turn can follow, and
+      // the run ends with RUN_FINISHED or RUN_ERROR from the record.
+      if (event.name === 'masc.KEEPER_TURN_FINISHED' || event.name === 'masc.KEEPER_TURN_FAILED') {
         return null
       }
       if (event.name === 'masc.KEEPER_CONNECTED') {
@@ -1881,11 +1891,13 @@ export function applyKeeperStreamEvent(
           return entry
         }
         const delivery =
-          entry.delivery === 'no_reply'
-            || (entry.delivery === 'queued'
-              && keeperTurnOutcomeSuppressesReply(entry.details?.turnOutcome))
-            ? entry.delivery
-            : 'delivered'
+          event.outcome.type === 'cancelled'
+            ? 'cancelled'
+            : entry.delivery === 'no_reply'
+              || (entry.delivery === 'queued'
+                && keeperTurnOutcomeSuppressesReply(entry.details?.turnOutcome))
+              ? entry.delivery
+              : 'delivered'
         return {
           ...entry,
           delivery,

@@ -14,8 +14,6 @@ depends: [
   "dune" {>= "3.22"}
   "ocaml" {= "5.5.2"}
   "mcp_protocol" {>= "1.3.0"}
-  "grpc-direct-core" {>= "0.1.0"}
-  "grpc-direct" {>= "0.1.0"}
   "ws-direct-core" {>= "0.2.0"}
   "ws-direct-gluten" {>= "0.2.0"}
   "ws-direct-eio" {>= "0.2.0"}
@@ -71,7 +69,6 @@ depends: [
   "digestif" {>= "1.1"}
   "eqaf" {>= "0.10"}
   "optint"
-  "ocaml-protoc-plugin" {>= "4.0"}
   "pbrt" {>= "3.0" & < "4.0"}
   "h2" {>= "0.13"}
   "h2-eio" {>= "0.13"}

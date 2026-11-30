@@ -94,6 +94,18 @@ let reading_name = function
     Printf.sprintf "a shell, command line %S with %d behind" operand (List.length behind)
   | Invocation.Shell (Invocation.Command_string_among args) ->
     Printf.sprintf "a shell, command string among %d" (List.length args)
+  | Invocation.Shell (Invocation.Command_string_among_or_line { args; operand; behind }) ->
+    Printf.sprintf
+      "a shell, command string among %d, or command line %S with %d behind"
+      (List.length args)
+      operand
+      (List.length behind)
+  | Invocation.Shell (Invocation.Command_line_or_string_among { operand; behind; args }) ->
+    Printf.sprintf
+      "a shell, command line %S with %d behind, or command string among %d"
+      operand
+      (List.length behind)
+      (List.length args)
   | Invocation.Shell Invocation.No_text -> "a shell, no text"
 ;;
 
@@ -126,6 +138,26 @@ let test_reading_of_a_shell_that_is_no_script () =
     "a shell, command string among 2"
     (Invocation.of_argv [ "sh"; "+c"; "echo hi" ]);
   reads
+    "+c and two arguments: a command string to sh, a line to ksh"
+    {|a shell, command string among 3, or command line "rm -rf" with 1 behind|}
+    (Invocation.of_argv [ "sh"; "+c"; "rm -rf"; "/etc/x" ]);
+  reads
+    "the same behind a directory"
+    {|a shell, command string among 3, or command line "rm -rf" with 1 behind|}
+    (Invocation.of_argv [ "/bin/sh"; "+c"; "rm -rf"; "/etc/x" ]);
+  reads
+    "the candidate may stand behind the operand"
+    {|a shell, command string among 4, or command line "rm -rf" with 2 behind|}
+    (Invocation.of_argv [ "./bash"; "-k"; "rm -rf"; "/etc/x"; "-cx" ]);
+  reads
+    "an option of one shell that takes a value: ksh takes the value as the operand"
+    {|a shell, command string among 4, or command line "extglob" with 2 behind|}
+    (Invocation.of_argv [ "bash"; "-O"; "extglob"; "-c"; "echo hi" ]);
+  reads
+    "no argument that may be -c: the line alone"
+    {|a shell, command line "rm -rf" with 1 behind|}
+    (Invocation.of_argv [ "bash"; "-k"; "rm -rf"; "/etc/x" ]);
+  reads
     "a shell name behind a directory"
     {|a shell, command string "echo hi"|}
     (Invocation.of_argv [ "/bin/sh"; "-c"; "echo hi" ]);
@@ -145,18 +177,26 @@ let test_reading_of_ksh () =
   ksh "behind a plain letter" line [ "-x"; "rm -rf"; "/etc/x" ];
   ksh "behind a letter outside the table" line [ "-k"; "rm -rf"; "/etc/x" ];
   ksh "-o takes the next argument" line [ "-o"; "markdirs"; "rm -rf"; "/etc/x" ];
-  ksh "-o takes the rest of its cluster" line [ "-oxtrace"; "rm -rf"; "/etc/x" ];
-  ksh "o in the middle takes the rest of the cluster" line [ "-oc"; "rm -rf"; "/etc/x" ];
+  (* An option outside the table and an argument that may be -c: the file
+     may be one of the other four, which run one argument as a command
+     string. *)
+  let line_or_among = {|a shell, command line "rm -rf" with 1 behind, or command string among 3|} in
+  ksh "-o takes the rest of its cluster" line_or_among [ "-oxtrace"; "rm -rf"; "/etc/x" ];
+  ksh "o in the middle takes the rest of the cluster" line_or_among [ "-oc"; "rm -rf"; "/etc/x" ];
   ksh "-T takes the next argument" line [ "-T"; "0"; "rm -rf"; "/etc/x" ];
   ksh "-R takes the next argument" line [ "-R"; "names"; "rm -rf"; "/etc/x" ];
-  ksh "+c is no command string to ksh" line [ "+c"; "rm -rf"; "/etc/x" ];
+  ksh "+c is no command string to ksh" line_or_among [ "+c"; "rm -rf"; "/etc/x" ];
   ksh "a long option takes no argument" line [ "--errexit"; "rm -rf"; "/etc/x" ];
   ksh "behind --" line [ "--"; "rm -rf"; "/etc/x" ];
-  ksh "a lone + ends the options" {|a shell, command line "-c" with 1 behind|} [ "+"; "-c"; "echo hi" ];
-  ksh "-c behind a letter outside the table" {|a shell, command string "echo hi"|} [ "-k"; "-c"; "echo hi"; "x" ];
-  ksh "-c in one cluster with it" {|a shell, command string "echo hi"|} [ "-kc"; "echo hi"; "x" ];
+  ksh
+    "a lone + ends the options"
+    {|a shell, command line "-c" with 1 behind, or command string among 3|}
+    [ "+"; "-c"; "echo hi" ];
+  (* Where ksh itself runs a command string, it is one of the arguments. *)
+  ksh "-c behind a letter outside the table" "a shell, command string among 4" [ "-k"; "-c"; "echo hi"; "x" ];
+  ksh "-c in one cluster with it" "a shell, command string among 3" [ "-kc"; "echo hi"; "x" ];
   ksh "-s reads standard input" "a shell, no text" [ "-s"; "rm -rf"; "/etc/x" ];
-  ksh "-s gives way to -c" {|a shell, command string "echo hi"|} [ "-s"; "-c"; "echo hi" ];
+  ksh "-s gives way to -c" "a shell, command string among 3" [ "-s"; "-c"; "echo hi" ];
   ksh "no operand" "a shell, no text" [ "-x" ];
   reads
     "a word whose text is not known, where ksh reads options"
@@ -167,8 +207,8 @@ let test_reading_of_ksh () =
     "a shell, command string among 3"
     (Invocation.read ~program:"ksh" ~text:Fun.id [ Some "-x"; None; Some "rm -rf /etc/x" ]);
   reads
-    "the value of -o need not be known"
-    {|a shell, command line "rm -rf" with 1 behind|}
+    "the value of -o need not be known, and may be -c to another shell"
+    {|a shell, command line "rm -rf" with 1 behind, or command string among 4|}
     (Invocation.read ~program:"ksh" ~text:Fun.id [ Some "-o"; None; Some "rm -rf"; Some "/etc/x" ]);
   reads
     "ksh behind a directory is read the same way"

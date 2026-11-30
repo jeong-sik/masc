@@ -165,9 +165,9 @@ type 'arg ksh93_reading =
       { operand : string
       ; behind : 'arg list
       }
+  (* A word whose text is not known, at or in front of the first operand,
+     may be an option, [-c], the operand, or nothing at all. *)
   | Ksh_unplaced
-  (** A word whose text is not known, at or in front of the first operand,
-      may be an option, [-c], the operand, or nothing at all. *)
   | Ksh_no_text
 
 let ksh93 ~text args =

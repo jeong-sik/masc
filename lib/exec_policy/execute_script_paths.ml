@@ -414,19 +414,20 @@ let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : destination
 (* Script pass (operator: cd_promote): re-open the [sh -c] subscript.  *)
 (* ------------------------------------------------------------------ *)
 
-(* A word behind a ksh operand as the parser takes one more word: a literal.
-   A glob pattern is one, with its mark, and lands where the parser puts a
-   pattern written in the text. Adjacent literal pieces are one, joined. A
-   word that holds a variable or a substitution is none: its text is not on
-   the line. *)
-let literal_word (arg : Masc_exec.Shell_ir.arg) : (string * Masc_exec.Shell_ir.arg_meta) option =
+(* A word behind a ksh operand as the parser takes one more word. A glob
+   pattern is a literal, with its mark, and lands where the parser puts a
+   pattern written in the text. Adjacent literal pieces are one literal,
+   joined. The text of a word that holds a variable or a substitution is not
+   on the line. *)
+let word_behind (arg : Masc_exec.Shell_ir.arg) : Masc_exec_bash_parser.Bash.word_behind =
   match arg with
-  | Masc_exec.Shell_ir.Lit (text, meta) -> Some (text, meta)
+  | Masc_exec.Shell_ir.Lit (text, meta) -> Masc_exec_bash_parser.Bash.Literal (text, meta)
   | Masc_exec.Shell_ir.Concat _ ->
-    Option.map
-      (fun text -> text, Masc_exec.Shell_ir.default_meta)
-      (Masc_exec.Shell_ir.literal_text arg)
-  | Masc_exec.Shell_ir.Var _ | Masc_exec.Shell_ir.Subst _ -> None
+    (match Masc_exec.Shell_ir.literal_text arg with
+     | Some text -> Masc_exec_bash_parser.Bash.Literal (text, Masc_exec.Shell_ir.default_meta)
+     | None -> Masc_exec_bash_parser.Bash.Unknown_text)
+  | Masc_exec.Shell_ir.Var _ | Masc_exec.Shell_ir.Subst _ ->
+    Masc_exec_bash_parser.Bash.Unknown_text
 ;;
 
 (* What a shell stage runs from its arguments, as [Masc_exec.Shell_invocation]
@@ -554,8 +555,8 @@ type above =
   | A_shell_read_both_ways
 
 (* What a line hands to its last command: nothing, or the words behind its
-   operand. The parser has placed the first of them in the line, so [rest]
-   holds the others and may be empty. *)
+   operand. [rest] holds the ones the parser has not put in the line, and is
+   empty when a single literal word was all of them. *)
 type handed =
   | Nothing_handed
   | Handed of
@@ -743,27 +744,31 @@ let judge_operands
       ~parent_mkdir
       ~handed:Nothing_handed
       (Masc_exec_bash_parser.Bash.parse_string script)
-  (* [operand "$@"]. A first word behind that is a literal goes through the
-     parser, which settles whether it continues the last command of
-     [operand], starts a new one, or is a redirect target; every later word
-     is an argument of the command that word landed in. A first word that
-     holds a variable or a substitution is not given to the parser: the stage
-     that wrote it has walked what it holds, from its own directory, and here
-     it follows [operand] as an argument, like the words behind it. When the
-     line does not parse, what ksh makes of the words is not known, so
-     [operand] and each word behind are judged as texts of their own, as for
+  (* [operand "$@"]. The first word behind goes through the parser, which
+     settles whether it continues the last command of [operand], starts a
+     new one, or is a redirect target; every later word is an argument of
+     the command that word landed in. A first word that holds a variable or
+     a substitution goes as a word whose text is not known. The parser takes
+     it as an argument only and leaves it out of the line, so it is handed
+     down with the words behind it; the stage that wrote it has walked what
+     it holds, from its own directory. Where it would name the program or a
+     redirect target, the line does not parse. When the line does not parse,
+     what ksh makes of the words is not known, so [operand] and each word
+     behind are judged as texts of their own, as for
      [Command_string_among]. *)
   and walk_line ~above ~parent_cwd ~parent_mkdir operand behind =
     let line, handed =
       match behind with
       | [] -> Masc_exec_bash_parser.Bash.parse_string operand, Nothing_handed
       | first :: rest ->
-        (match literal_word first with
-         | Some word ->
-           ( Masc_exec_bash_parser.Bash.parse_string_then_word operand word
-           , Handed { rest; above } )
-         | None ->
-           Masc_exec_bash_parser.Bash.parse_string operand, Handed { rest = behind; above })
+        let word = word_behind first in
+        let rest =
+          match word with
+          | Masc_exec_bash_parser.Bash.Literal _ -> rest
+          | Masc_exec_bash_parser.Bash.Unknown_text -> behind
+        in
+        ( Masc_exec_bash_parser.Bash.parse_string_then_word operand word
+        , Handed { rest; above } )
     in
     match line with
     | Masc_exec.Parsed.Parsed _ -> walk_parsed ~parent_cwd ~parent_mkdir ~handed line

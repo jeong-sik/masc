@@ -31,6 +31,9 @@ let file_redirect fd target mode =
 
 %token <string * Masc_exec.Shell_ir.arg_meta> WORD
 %token <Masc_exec.Shell_ir.arg> MIXED_WORD
+/* A word whose text is not known and that is not in the source: the lexer
+   never makes one. [Bash.parse_string_then_word] puts it in front of EOF. */
+%token UNKNOWN_WORD
 %token <string> HEREDOC_LITERAL
 %token DEV_NULL
 %token <int * int> FD_REDIRECT
@@ -86,8 +89,13 @@ part:
       Redirect (Redirect_scope.Literal { bytes = body })
     }
 
+(* [UNKNOWN_WORD] may stand behind the parts of a stage and nowhere else, so
+   a line where it would be a program name or a redirect target does not
+   parse. It adds nothing to the stage: the caller holds the word. A stage
+   of assignments or redirects alone is refused in bash.ml with or without
+   it. *)
 stage:
-  | head = part parts = list(part) {
+  | head = part parts = list(part) option(UNKNOWN_WORD) {
       let args, redirects =
         List.fold_left
           (fun (args, redirects) -> function

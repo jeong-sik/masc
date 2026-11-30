@@ -199,17 +199,22 @@ let to_shell_ir
    redirect was reported as the redirect. *)
 let max_subst_depth = 64
 
+type word_behind =
+  | Literal of string * Shell_ir.arg_meta
+  | Unknown_text
+
 (* The word is handed to the grammar without a lexer pass, so a quote, a
-   separator or a space inside it is a character of the word. It is a
-   literal, so no substitution can come in with it. *)
-let parse ~(then_word : (string * Shell_ir.arg_meta) option) (source : string)
+   separator or a space inside it is a character of the word. No
+   substitution comes in with it: a literal holds none, and a word whose
+   text is not known comes as a token that holds nothing. *)
+let parse ~(then_word : word_behind option) (source : string)
   : Shell_ir.t Parsed.t
   =
   (* One invocation owns the counter. Recursive source parses capture the
      same counter, so substitutions spend their parent's remaining budget,
      and nesting depth is capped to prevent O(D^2) copies / stack overflow. *)
   let token_count = ref 0 in
-  let rec parse_source ~depth ~(then_word : (string * Shell_ir.arg_meta) option) (source : string)
+  let rec parse_source ~depth ~(then_word : word_behind option) (source : string)
     : Shell_ir.t Parsed.t
     =
     if depth > max_subst_depth
@@ -221,7 +226,14 @@ let parse ~(then_word : (string * Shell_ir.arg_meta) option) (source : string)
       in
       (* The word stands where the end of [source] was. The lexer answers
          [EOF] again on its next call, which then ends the command. *)
-      let pending = ref (Option.map (fun word -> Bash_subset.WORD word) then_word) in
+      let pending =
+        ref
+          (Option.map
+             (function
+               | Literal (text, meta) -> Bash_subset.WORD (text, meta)
+               | Unknown_text -> Bash_subset.UNKNOWN_WORD)
+             then_word)
+      in
       let next lexbuf =
         match lex lexbuf with
         | Bash_subset.EOF as eof ->
@@ -232,6 +244,7 @@ let parse ~(then_word : (string * Shell_ir.arg_meta) option) (source : string)
            | None -> eof)
         | ( Bash_subset.WORD _
           | Bash_subset.MIXED_WORD _
+          | Bash_subset.UNKNOWN_WORD
           | Bash_subset.HEREDOC_LITERAL _
           | Bash_subset.DEV_NULL
           | Bash_subset.FD_REDIRECT _

@@ -803,7 +803,7 @@ let test_expanded_word_piece_limit_aborts () =
    was. Whether it continues the last command, starts a new one or is a
    redirect target is the grammar's answer for [s] ending there. *)
 let lit_word text = Shell_ir.Lit (text, Shell_ir.default_meta)
-let word text = text, Shell_ir.default_meta
+let word text = Bash.Literal (text, Shell_ir.default_meta)
 
 let test_then_word_continues_the_last_command () =
   match Bash.parse_string_then_word "echo a" (word "b") with
@@ -883,7 +883,7 @@ let test_then_word_is_not_lexed () =
   | _ -> assert false
 
 let test_then_word_keeps_a_glob_mark () =
-  let pattern = "/etc/*", { Shell_ir.default_meta with glob = true } in
+  let pattern = Bash.Literal ("/etc/*", { Shell_ir.default_meta with glob = true }) in
   (match Bash.parse_string_then_word "echo hi >" pattern with
    | Parsed.Parsed (Shell_ir.Simple { redirects = [ Redirect_scope.File { target; _ } ]; _ }) ->
      assert (Path_scope.raw (Redirect_scope.target_as_written target) = "/etc/*")
@@ -898,6 +898,41 @@ let test_then_word_that_reads_as_an_assignment () =
    | _ -> assert false);
   match Bash.parse_string_then_word "echo" (word "A=1") with
   | Parsed.Parsed (Shell_ir.Simple s) -> assert (s.env = [] && s.args = [ lit_word "A=1" ])
+  | _ -> assert false
+
+(* A word whose text is not known stands only as an argument behind a
+   command, and the answer does not hold it. *)
+let then_unknown source = Bash.parse_string_then_word source Bash.Unknown_text
+
+let test_then_unknown_word_behind_a_command_is_left_out () =
+  (match then_unknown "echo a" with
+   | Parsed.Parsed (Shell_ir.Simple s) ->
+     assert (Exec_program.to_string s.bin = "echo");
+     assert (s.args = [ lit_word "a" ])
+   | _ -> assert false);
+  (match then_unknown "echo a >/tmp/f" with
+   | Parsed.Parsed (Shell_ir.Simple s) -> assert (s.args = [ lit_word "a" ])
+   | _ -> assert false);
+  match then_unknown "cd /tmp; rm -rf" with
+  | Parsed.Parsed
+      (Shell_ir.Sequence
+         { head = Shell_ir.Simple first; tail = [ (Shell_ir.Seq, Shell_ir.Simple last) ] }) ->
+    assert (first.args = [ lit_word "/tmp" ]);
+    assert (Exec_program.to_string last.bin = "rm");
+    assert (last.args = [ lit_word "-rf" ])
+  | _ -> assert false
+
+let test_then_unknown_word_is_no_program_name () =
+  List.iter
+    (fun source ->
+       match then_unknown source with
+       | Parsed.Parse_error _ -> ()
+       | _ -> assert false)
+    [ "cd /tmp;"; "true &&"; "true ||"; "true |"; "cd /tmp\n"; ""; "A=1" ]
+
+let test_then_unknown_word_is_no_redirect_target () =
+  match then_unknown "echo hi >" with
+  | Parsed.Parse_error _ -> ()
   | _ -> assert false
 
 let first_argument text =
@@ -1015,5 +1050,8 @@ let () =
   test_then_word_is_not_lexed ();
   test_then_word_keeps_a_glob_mark ();
   test_then_word_that_reads_as_an_assignment ();
+  test_then_unknown_word_behind_a_command_is_left_out ();
+  test_then_unknown_word_is_no_program_name ();
+  test_then_unknown_word_is_no_redirect_target ();
   test_literal_text ();
   print_endline "[test_bash_parser] all tests passed"

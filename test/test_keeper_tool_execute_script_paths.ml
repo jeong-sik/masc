@@ -498,6 +498,117 @@ let test_a_substitution_is_judged_once_where_it_is_written () =
     (judged_by "cd /tmp/a && ksh 'cd /tmp/b; echo' $(mkdir sub)")
 ;;
 
+let judged_argv bin args =
+  let seen = ref [] in
+  let judge ~requires_existing_dir:_ path =
+    seen := path :: !seen;
+    Ok ()
+  in
+  match judge_argv ~judge bin args with
+  | Ok () -> List.sort_uniq String.compare !seen
+  | Error detail -> Alcotest.failf "%s: %s" (String.concat " " (bin :: args)) detail
+;;
+
+(* An option outside the table in front of an argument that may be [-c]. The
+   file may be one of the four shells that run one argument as a command
+   string, or ksh, which runs the first operand as a line. The name does not
+   settle it, so both are judged under every name. *)
+let test_an_option_outside_the_table_is_read_both_ways () =
+  List.iter
+    (fun shell ->
+       refused (shell ^ ": the line ksh runs") shell [ "+c"; "rm -rf"; "/etc/x" ];
+       refused (shell ^ ": the line, with the candidate behind it") shell
+         [ "-k"; "rm -rf"; "/etc/x"; "-cx" ];
+       passes (shell ^ ": the line, inside") shell [ "+c"; "rm -rf"; "/tmp/a" ];
+       refused (shell ^ ": an argument as a command string") shell [ "+c"; "echo"; "rm -rf /etc/x" ];
+       refused (shell ^ ": behind an option that takes a value") shell
+         [ "-O"; "extglob"; "-c"; "rm -rf /etc/x" ];
+       passes (shell ^ ": the command string, inside") shell
+         [ "-O"; "extglob"; "-c"; "rm -rf /tmp/a" ])
+    [ "sh"; "bash"; "zsh"; "dash"; "ksh"; "/bin/sh"; "./bash"; "/bin/ksh" ];
+  List.iter
+    (fun args -> passes (String.concat " " ("bash" :: args)) "bash" args)
+    [ [ "--rcfile"; "/tmp/rc"; "-c"; "echo hi"; "a" ]
+    ; [ "-O"; "extglob"; "build.sh"; "-c" ]
+    ; [ "+x"; "-O"; "globstar"; "-c"; "make test" ]
+    ]
+;;
+
+(* Shells that hand their words down. Both readings are judged where the
+   words are written and at the first such shell they are handed to; a shell
+   further down the chain is judged by the reading its name stands for. The
+   lists are everything the judge is asked. *)
+let test_both_readings_along_handed_words () =
+  let paths = Alcotest.(check (list string)) in
+  paths
+    "the first shell handed words: the line too"
+    [ "/tmp/w"; "/tmp/w/y" ]
+    (judged_argv "ksh" [ "cd /tmp/w; /bin/sh"; "+c"; "rm -rf"; "y" ]);
+  paths
+    "the first shell handed words, named ksh: the command string too"
+    [ "/tmp/w"; "/tmp/w/x" ]
+    (judged_argv "sh" [ "cd /tmp/w; ksh"; "+c"; "true;"; "mkdir x" ]);
+  paths
+    "handed words are judged as command strings from the directory the line reached"
+    [ "/tmp/w"; "/tmp/w/x" ]
+    (judged_argv "ksh" [ "cd /tmp/w; sh"; "+c"; "a"; "mkdir x" ]);
+  (* [mkdir x] is judged as a command string from where it is written, from
+     /tmp/a and from /tmp/a/b. The third sh is read as sh: its line, which
+     would reach /tmp/a/b/c/x, is not followed. *)
+  paths
+    "sh below sh below sh"
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/x"; "/tmp/a/c"; "/tmp/a/x"; "b"; "c"; "x" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/a; sh +c"; "cd b; sh +c"; "cd c; sh +c"; "mkdir x" ]);
+  (* The third is named ksh and is read as ksh: its line is followed, and the
+     arguments are not judged as command strings from /tmp/a/b. *)
+  paths
+    "ksh below ksh below ksh"
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/x"; "/tmp/a/c"; "/tmp/a/x"; "b"; "c"; "x" ]
+    (judged_argv "ksh" [ "+c"; "cd /tmp/a; ksh +c"; "cd b; ksh +c"; "cd c; ksh +c"; "mkdir x" ]);
+  (* A shell in between that is read one way hands on what it was handed:
+     the last sh is still read as sh, so /tmp/a/b/c/y is not judged. *)
+  paths
+    "a shell read one way in between"
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/x"; "/tmp/a/c"; "/tmp/a/x"; "b"; "c"; "x" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/a; sh +c"; "cd b; ksh"; "cd c; sh +c"; "mkdir x"; "y" ]);
+  (* A single word handed down is handed down: the parser has placed it, and
+     the shell it lands in is the first one below. *)
+  paths
+    "one word behind the operand at every level"
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/x"; "/tmp/a/x"; "x" ]
+    (judged_argv
+       "sh"
+       [ "+c"; {|cd /tmp/a; sh +c 'cd b; sh +c "cd c; sh +c" w' v|}; "mkdir x" ])
+;;
+
+(* The first word behind the operand goes to the parser as the text says it:
+   pieces joined, a pattern as a pattern, a substitution as a word whose text
+   is not known. *)
+let test_the_first_word_behind_an_operand () =
+  let paths = Alcotest.(check (list string)) in
+  paths
+    "an operand written in two pieces is one line"
+    [ "/etc/x"; "/tmp/a" ]
+    (judged_by "ksh 'mkdir '/tmp/a /etc/x");
+  paths "a pattern behind the operand is no literal path" [] (judged_by "ksh 'rm -rf' /etc/*");
+  paths
+    "as in the same line written as one text"
+    (judged_by "ksh -c 'rm -rf /etc/*'")
+    (judged_by "ksh 'rm -rf' /etc/*");
+  paths
+    "a substitution behind a command is an argument, and so are the words behind it"
+    [ "/tmp/a"; "/tmp/b" ]
+    (judged_by "ksh 'rm -rf /tmp/a' $(echo x) /tmp/b");
+  paths
+    "behind a separator it would name the program: the words behind it are no arguments of the command in front"
+    [ "/tmp/ok" ]
+    (judged_by "ksh 'cd /tmp/ok;' $(echo x) /tmp/new");
+  paths
+    "and each is judged as a text of its own"
+    [ "/tmp/ok"; "/tmp/q" ]
+    (judged_by "ksh 'cd /tmp/ok;' $(echo x) 'mkdir /tmp/q'")
+;;
+
 let test_long_argument_lists () =
   passes "bash build.sh and 1,000 files" "bash" ("build.sh" :: files 1_000);
   passes "ksh build.sh and 1,000 files" "ksh" ("build.sh" :: files 1_000);
@@ -524,6 +635,12 @@ let shells_suite =
       test_a_shell_without_a_command_string_is_read_as_ksh_reads_it
   ; Alcotest.test_case "a substitution is judged once, where it is written" `Quick
       test_a_substitution_is_judged_once_where_it_is_written
+  ; Alcotest.test_case "an option outside the table is read both ways" `Quick
+      test_an_option_outside_the_table_is_read_both_ways
+  ; Alcotest.test_case "both readings along handed words" `Quick
+      test_both_readings_along_handed_words
+  ; Alcotest.test_case "the first word behind an operand" `Quick
+      test_the_first_word_behind_an_operand
   ; Alcotest.test_case "long argument lists" `Quick test_long_argument_lists
   ]
 ;;

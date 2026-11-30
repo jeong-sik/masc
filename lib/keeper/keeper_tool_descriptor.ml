@@ -159,7 +159,6 @@ type policy =
   { readonly_of_input : readonly_of_input
   ; readonly_hint : bool option
   ; cwd_scope : string option
-  ; polling_read : bool
   ; leaves_masc : bool
       (** Whether a call that is not a read reaches past masc's own stores —
           the sandbox filesystem, a process, a service. A write that only
@@ -441,8 +440,7 @@ let discovery_example ~label ?cwd ~argv () =
   `Assoc [ "label", `String label; "input", input ]
 ;;
 
-let policy ?readonly ?readonly_of_input ?cwd_scope ?(polling_read = false)
-      ?(leaves_masc = false) ()
+let policy ?readonly ?readonly_of_input ?cwd_scope ?(leaves_masc = false) ()
   =
   let readonly_of_input =
     match readonly_of_input with
@@ -452,7 +450,6 @@ let policy ?readonly ?readonly_of_input ?cwd_scope ?(polling_read = false)
   { readonly_of_input
   ; readonly_hint = readonly
   ; cwd_scope
-  ; polling_read
   ; leaves_masc
   }
 ;;
@@ -1500,8 +1497,8 @@ let ide_annotate_schema_source, ide_annotate_schema =
   base_schema_declared "keeper_ide_annotate"
 ;;
 
-let read_only_in_process_policy ?(polling_read = false) () =
-  policy ~readonly:true ~polling_read ()
+let read_only_in_process_policy () =
+  policy ~readonly:true ()
 ;;
 
 let write_in_process_policy () =
@@ -1556,16 +1553,13 @@ let in_process_descriptor ~keeper_model_projection ~id ~name ~description
    [runtime_handler] variant but expose distinct [internal_name]s so each
    tool retains its own descriptor entry and receipt evidence. The
    [keeper_tool_in_process_runtime] handler routes by descriptor.internal_name. *)
-let cluster_policy ?(polling_read = false) ~readonly () =
-  if polling_read && not readonly then
-    invalid_arg "polling_read descriptors must declare readonly=true";
+let cluster_policy ~readonly () =
   if readonly
-  then read_only_in_process_policy ~polling_read ()
+  then read_only_in_process_policy ()
   else write_in_process_policy ()
 ;;
 
 let cluster_descriptor_with_schema_source
-      ?(polling_read = false)
       ?ordinary_execution_mode
       ~capability_identity
       ~keeper_model_projection
@@ -1578,7 +1572,7 @@ let cluster_descriptor_with_schema_source
       ~readonly
       ()
   =
-  let policy = cluster_policy ~polling_read ~readonly () in
+  let policy = cluster_policy ~readonly () in
   in_process_descriptor_with_schema_source
     ~capability_identity
     ~keeper_model_projection
@@ -1600,7 +1594,7 @@ let cluster_descriptor_with_schema_source
    in 57 — including every Goal tool and [masc_transition], whose canonical
    text is the only place [release] is named. Taking one field from the record
    and re-typing the other beside it is what allowed the drift. *)
-let cluster_descriptor ?(polling_read = false) ?ordinary_execution_mode
+let cluster_descriptor ?ordinary_execution_mode
       ~capability_identity
       ~keeper_model_projection ~id ~name
       ~handler ~readonly ()
@@ -1611,7 +1605,6 @@ let cluster_descriptor ?(polling_read = false) ?ordinary_execution_mode
     | None -> invalid_arg ("missing canonical registry schema for " ^ name)
   in
   cluster_descriptor_with_schema_source
-    ~polling_read
     ?ordinary_execution_mode
     ~capability_identity
     ~keeper_model_projection
@@ -2416,7 +2409,6 @@ let keeper_receipt_wait_descriptor () =
 ;;
 
 let masc_keeper_descriptor
-    ?(polling_read = false)
     ?ordinary_execution_mode
     ~keeper_model_projection
     id
@@ -2433,7 +2425,6 @@ let masc_keeper_descriptor
   in
   cluster_descriptor_with_schema_source
     ?ordinary_execution_mode
-    ~polling_read
     ~capability_identity:Internal_name_identity
     ~keeper_model_projection
     ~input_schema_source:Canonical_registry
@@ -3276,12 +3267,10 @@ let internal_descriptors : t list =
       ~ordinary_execution_mode:Concurrent "delegate_status" Keeper_tool_name.(to_string Keeper_delegate_status)
       (* Concurrent: owner-registry reads behind its Eio.Mutex; pure render. *)
       ~readonly:true
-      ~polling_read:true
   ; masc_keeper_descriptor ~keeper_model_projection:Internal_name
       ~ordinary_execution_mode:Concurrent "delegate_status_many" Keeper_tool_name.(to_string Keeper_delegate_status_many)
       (* Concurrent: the same owner-registry reads as delegate_status, one per element. *)
       ~readonly:true
-      ~polling_read:true
   ; masc_keeper_descriptor ~keeper_model_projection:Internal_name "delegate_cancel" Keeper_tool_name.(to_string Keeper_delegate_cancel)
       ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Internal_name
@@ -3483,7 +3472,6 @@ let eval_tags_json d =
 let common_policy_json_fields ~readonly_key policy =
   [ readonly_key, Json_util.bool_opt_to_json policy.readonly_hint
   ; "cwd_scope", Json_util.string_opt_to_json policy.cwd_scope
-  ; "polling_read", `Bool policy.polling_read
   ]
 ;;
 

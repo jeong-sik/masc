@@ -164,7 +164,6 @@ type policy =
   { readonly_of_input : readonly_of_input
   ; readonly_hint : bool option
   ; cwd_scope : string option
-  ; polling_read : bool
   ; leaves_masc : bool
       (** Whether a call that is not a read reaches past masc's own stores —
           the sandbox filesystem, a process, a service. A write that only

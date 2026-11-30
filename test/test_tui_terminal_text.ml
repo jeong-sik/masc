@@ -105,15 +105,78 @@ let test_lines_keep_lf_and_escape_cr () =
   Alcotest.(check bool) "third line text survives" true (contains shown "three")
 ;;
 
-(* Sanitizing an already-sanitized text changes nothing: the escape output is
-   itself plain, so a caller that sanitizes twice draws the same frame. *)
-let test_sanitize_is_idempotent () =
+(* The issue's core pair, spelled alone in a plain text: a real ESC byte and
+   the four characters \x1B must not render the same. The issue's own
+   reproductions carry a real ESC and already diverge; the solo spelling is
+   what #55886's fast paths kept conflating. *)
+let test_literal_escape_spelling_stays_distinct_from_a_real_control () =
+  let shown_real = Tui_terminal_text.sanitize_terminal_text "\027" in
+  let shown_literal = Tui_terminal_text.sanitize_terminal_text "\\x1B" in
+  Alcotest.(check string) "a real ESC draws as \\x1B" "\\x1B" shown_real;
+  Alcotest.(check string) "literal \\x1B text draws doubled" "\\\\x1B" shown_literal;
+  Alcotest.(check bool) "the two sources stay distinct" false
+    (String.equal shown_real shown_literal);
+  let shown_real_kr = Tui_terminal_text.sanitize_terminal_text "값\027" in
+  let shown_literal_kr = Tui_terminal_text.sanitize_terminal_text "값\\x1B" in
+  Alcotest.(check string) "Korean text: a real ESC draws as \\x1B" "값\\x1B" shown_real_kr;
+  Alcotest.(check string) "Korean text: literal \\x1B draws doubled" "값\\\\x1B" shown_literal_kr;
+  Alcotest.(check bool) "Korean text: the two sources stay distinct" false
+    (String.equal shown_real_kr shown_literal_kr);
+  Alcotest.(check string) "both sources in one string"
+    "run \\x1B then \\\\x1B"
+    (Tui_terminal_text.sanitize_terminal_text "run \027 then \\x1B")
+;;
+
+(* The boundary emits its own notation, so a pass must not re-escape what it
+   just wrote: a real U+200B drew as a\u200Bb before #55886 and as
+   a\\u200Bb after it. *)
+let test_the_boundary_s_own_notation_keeps_its_single_backslash () =
+  let zwsp = "\xe2\x80\x8b" in
+  let shown = Tui_terminal_text.sanitize_terminal_text ("a" ^ zwsp ^ "b") in
+  Alcotest.(check string) "U+200B draws with one backslash" "a\\u200Bb" shown;
+  Alcotest.(check bool) "no doubled notation" false (contains shown "\\\\u")
+;;
+
+(* A backslash that introduces no escape spelling is text, not an escape:
+   ordinary paths stay whole, alone or beside a real control. *)
+let test_an_ordinary_backslash_is_not_doubled () =
+  Alcotest.(check string) "a path alone stays whole" "C:\\temp"
+    (Tui_terminal_text.sanitize_terminal_text "C:\\temp");
+  Alcotest.(check string) "a path beside a real ESC keeps its backslash"
+    "C:\\temp\\x1B"
+    (Tui_terminal_text.sanitize_terminal_text "C:\\temp\027");
+  Alcotest.(check string) "Korean text beside a real ESC keeps its backslash"
+    "값 C:\\temp\\x1B"
+    (Tui_terminal_text.sanitize_terminal_text "값 C:\\temp\027")
+;;
+
+(* Design decision (task-4225, distinction kept over general idempotency):
+   a re-pass doubles a lone notation-introducing backslash once -- including
+   the boundary's own notation, whose origin is lost at the pass boundary --
+   and an already-escaped pair is copied whole, so a text settles by its
+   second re-pass and stays there. Per-pass idempotency still holds for the
+   inputs the fast path keeps: no control byte and no escape spelling as
+   literal text. *)
+let test_sanitize_re_passes_settle_and_plain_text_is_idempotent () =
   List.iter
     (fun input ->
        let once = Tui_terminal_text.sanitize_terminal_text input in
        let twice = Tui_terminal_text.sanitize_terminal_text once in
-       Alcotest.(check string) "second pass is a no-op" once twice)
-    [ "before\027[2Jafter"; "\000\007\127"; "\194\128"; "평범한 글" ]
+       let thrice = Tui_terminal_text.sanitize_terminal_text twice in
+       Alcotest.(check bool)
+         "no raw control byte survives a re-pass" false (raw_control twice);
+       Alcotest.(check string) "re-passes settle by the second" twice thrice;
+       if not (contains once "\\") then
+         Alcotest.(check string) "a lookalike-free output is idempotent" once twice)
+    [ "before\027[2Jafter"
+    ; "\000\007\127"
+    ; "\194\128"
+    ; "평범한 글"
+    ; "\\x1B"
+    ; "C:\\temp"
+    ; "🎉\027"
+    ; "🎉\\x1B"
+    ]
 ;;
 
 let () =
@@ -133,9 +196,21 @@ let () =
             `Quick
             test_c1_control_uses_the_codepoint_escape
         ; Alcotest.test_case
-            "sanitize is idempotent"
+            "re-passes settle and plain text is idempotent"
             `Quick
-            test_sanitize_is_idempotent
+            test_sanitize_re_passes_settle_and_plain_text_is_idempotent
+        ; Alcotest.test_case
+            "literal escape spelling stays distinct from a real control"
+            `Quick
+            test_literal_escape_spelling_stays_distinct_from_a_real_control
+        ; Alcotest.test_case
+            "the boundary's own notation keeps its single backslash"
+            `Quick
+            test_the_boundary_s_own_notation_keeps_its_single_backslash
+        ; Alcotest.test_case
+            "an ordinary backslash is not doubled"
+            `Quick
+            test_an_ordinary_backslash_is_not_doubled
         ] )
     ; ( "preservation"
       , [ Alcotest.test_case

@@ -22,9 +22,18 @@ val escape_invisible : string -> string
 val sanitize_terminal_text : string -> string
 (** Escape C0, DEL, raw C1 bytes, UTF-8 encoded C1 code points, malformed
     UTF-8 bytes, and the invisible code points {!escape_invisible} names, so
-    external values form one printable terminal row. Call at the terminal
-    rendering boundary; decoded records intentionally retain their raw typed
-    value for non-terminal consumers. *)
+    external values form one printable terminal row. A literal backslash that
+    introduces one of the spellings this boundary itself emits ([\xNN],
+    [\uXXXX], [\UXXXXXXXX]) is drawn as [\\], so text typed as an escape stays
+    distinct from the same spelling drawn for a real control byte (#47373); a
+    backslash that introduces no such spelling is copied as it came. One
+    consequence is a design decision, not an accident: re-sanitizing doubles a
+    lone notation spell once (the boundary's own notation included, since its
+    origin is lost at the pass boundary) and copies an already-escaped pair
+    whole, so a text settles by its second re-pass; per-pass idempotency holds
+    only where the input carries no control byte and no such spelling. Call at
+    the terminal rendering boundary; decoded records intentionally retain
+    their raw typed value for non-terminal consumers. *)
 
 val sanitize_terminal_lines : string -> string
 (** [sanitize_terminal_lines text] keeps each LF of [text] as a line break and

@@ -823,7 +823,8 @@ curl -X POST "$MASC/api/v1/keepers/chat/stream" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"request_id":"<uuid>","name":"sangsu","message":"<the text>"}'
-# 200, then an SSE stream: masc.KEEPER_CHAT_OPERATION_ACCEPTED, RUN_STARTED, ...
+# 200, then an SSE stream: RUN_STARTED (the acceptance in metadata.masc),
+# masc.KEEPER_TURN_STARTED, ..., RUN_FINISHED or RUN_ERROR
 ```
 
 Notes that cost time to rediscover:

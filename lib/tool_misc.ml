@@ -225,7 +225,7 @@ let ask_context (ctx : context) arguments : Mcp_tool_runtime_ask.context =
 (* The wire name is parsed once and the operations are matched, so an operation
    added to [Tool_schemas_misc.misc_operation] is a compile error here. [None]
    means the name is not this facade's -- the tag dispatcher owns that case. *)
-let dispatch ?ask_source_turn_ref ?dos_admission ?(lane_access = Lane_addon_sources.Unauthenticated)
+let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthenticated)
     ?(browser_principal=Lane_addon_call_context.Anonymous) ctx ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   let browser tool=Browser_addon_tools.handle ~config:ctx.config ~access:lane_access

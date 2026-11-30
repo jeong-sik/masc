@@ -4,6 +4,8 @@
 
 import { batch } from '@preact/signals'
 import { ApiRequestError, get, post, type AbortableRequestOptions } from './core'
+import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
+import { apiMutate } from '../core/transport'
 import { announceRuntimeTomlWritten } from '../lib/runtime-toml-source-generation'
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString, asStringArray } from '../components/common/normalize'
 import { ensureDevToken } from './dev-token'
@@ -2201,6 +2203,21 @@ export function receiveRuntimeTomlCommit(raw: unknown, options: RuntimeTomlReque
 export function announceRuntimeTomlCommit<T>(receipt: T, options: RuntimeTomlRequestOptions = {}): T {
   batch(() => { announceRuntimeTomlWritten(); options.onCommitted?.() })
   return receipt
+}
+
+export async function saveRuntimeSetupCredential(
+  providerId: string,
+  secret: string,
+  sourceRevision: string,
+) {
+  const epoch = currentSessionEpoch()
+  const result = await apiMutate<unknown>('POST', '/api/v1/setup/credential', {
+    provider_id: providerId,
+    secret,
+    source_revision: sourceRevision,
+  })
+  if (result.ok && isEpochCurrent(epoch)) announceRuntimeTomlCommit(result.value)
+  return result
 }
 
 function appliedAt(raw: unknown): string | number | null {

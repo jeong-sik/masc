@@ -38,10 +38,8 @@ import {
 } from '../../core'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { isUtilizationSpent } from '../../lib/quota-window'
-import {
-  announceRuntimeTomlWritten,
-  runtimeTomlSourceGeneration,
-} from '../../lib/runtime-toml-source-generation'
+import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
+import { saveRuntimeSetupCredential } from '../../api/dashboard-runtime'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -700,11 +698,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       return
     }
 
-    const res = await apiMutate<unknown>('POST', '/api/v1/setup/credential', {
-      provider_id: providerId,
-      secret,
-      source_revision: rev,
-    })
+    const res = await saveRuntimeSetupCredential(providerId, secret, rev)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setActionBusy(null)
     if (!res.ok) {
@@ -713,7 +707,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
     }
     setActionBanner(null)
     pushShellToast(`${providerId} 자격 증명이 저장되었습니다.`, 'success')
-    announceRuntimeTomlWritten()
     setCredForm(null)
     void loadAll('manual')
   }

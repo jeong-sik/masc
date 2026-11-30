@@ -543,6 +543,56 @@ let test_update_after_concurrent_recurrence_change ~with_watch ~due_fields () =
   end
 ;;
 
+(* An update that names a receipt delivery reads the row, then writes under the
+   instance it read. A second edit committed in between must make the first
+   write refused, receipt with a watch or without one: the first write would
+   otherwise replace the second edit's row under a receipt key that a waiting
+   turn may already hold. The admission callback commits the second edit after
+   the first has read the row and before it writes. The refusal carries no typed
+   kind, so the test reads the stored row: it must still be the second edit's. *)
+let test_receipt_update_after_a_concurrent_edit ~with_watch () =
+  with_config
+  @@ fun config ->
+  let watch_fields = if with_watch then [ "until_github_run", `String run_url ] else [] in
+  check_success "create receipt"
+    (dispatch config ~name:create_name
+       (create_fields ~message:"original"
+          ~extra:(("delivery", `String "receipt") :: watch_fields) ()));
+  let original = stored_exn config "watched" in
+  let replacement = ref None in
+  let ordinary = schedule_ctx config in
+  let ctx = { ordinary with
+    admit_keeper_wake_creation = (fun config ~keeper_name write ->
+      check_success "concurrent receipt update"
+        (dispatch config ~name:update_name
+          ([ "schedule_id", `String "watched"
+           ; "keeper_name", `String wake_keeper
+           ; "message", `String "concurrent message"
+           ; "delivery", `String "receipt"
+           ] @ watch_fields));
+      replacement := Some (stored_exn config "watched");
+      ordinary.admit_keeper_wake_creation config ~keeper_name write) } in
+  let result = match Tool_schedule.dispatch ctx ~name:update_name
+      ~args:(`Assoc
+        ([ "schedule_id", `String "watched"
+         ; "keeper_name", `String wake_keeper
+         ; "message", `String "first caller's message"
+         ; "delivery", `String "receipt"
+         ] @ watch_fields)) with
+    | Some result -> result
+    | None -> fail "schedule update dispatch returned None" in
+  let replacement = match !replacement with
+    | Some replacement -> replacement
+    | None -> fail "the concurrent update did not run" in
+  check bool "another instance was committed" false
+    (String.equal original.schedule_instance_id replacement.schedule_instance_id);
+  check_refused "the update built from the replaced instance" ~mentioning:[] result;
+  let final = stored_exn config "watched" in
+  check string "the concurrent instance survives" replacement.schedule_instance_id
+    final.schedule_instance_id;
+  check string "the concurrent message survives" "concurrent message" (message_of final)
+;;
+
 (* --- The tool schemas --- *)
 
 let schema_of action =
@@ -993,6 +1043,10 @@ let () =
               ~due_fields:["due_at_unix", `Float future_due_at])
         ; test_case "an ordinary edit keeps the concurrent recurrence"
             `Quick (test_update_after_concurrent_recurrence_change ~with_watch:false ~due_fields:[])
+        ; test_case "a receipt update rejects a concurrent edit"
+            `Quick (test_receipt_update_after_a_concurrent_edit ~with_watch:false)
+        ; test_case "a receipt update with a watch rejects a concurrent edit"
+            `Quick (test_receipt_update_after_a_concurrent_edit ~with_watch:true)
         ] )
     ; ( "schemas"
       , [ test_case "declare the param" `Quick test_schemas_declare_the_param

@@ -333,6 +333,13 @@ let emit_terminal_controls ~copy ~replace text =
       then (
         replace escaped_byte_table.(byte);
         append (index + 1))
+      else if byte = 0x5C
+      then (
+        (* #47373: a literal backslash must not collapse with the control-byte
+           escape it introduces (real 0x1B -> "\x1B" vs literal text "\x1B").
+           Escape backslashes as "\\" so the two stay distinguishable. *)
+        replace "\\\\";
+        append (index + 1))
       else if byte < 0x80
       then (
         copy index 1;

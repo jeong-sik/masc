@@ -60,6 +60,27 @@ let test_removal_is_spelled_per_runtime () =
     (Microvm.delete_force_argv_for Backend.Microsandbox ~container_name:"g")
 ;;
 
+(* The guest is deleted right after it is stopped, so Apple's stop does not
+   wait the CLI's 5 second default grace. The other runtimes keep the bare
+   form: their grace flag was not read from their help. *)
+let test_stop_is_spelled_per_runtime () =
+  check
+    (Alcotest.list Alcotest.string)
+    "container stops without the grace period"
+    [ "container"; "stop"; "--time"; "0"; "g" ]
+    (Microvm.stop_argv_for Backend.Apple_container ~container_name:"g");
+  check
+    (Alcotest.list Alcotest.string)
+    "msb stops bare"
+    [ "msb"; "stop"; "g" ]
+    (Microvm.stop_argv_for Backend.Microsandbox ~container_name:"g");
+  check
+    (Alcotest.list Alcotest.string)
+    "nerdctl stops bare"
+    [ "nerdctl"; "stop"; "g" ]
+    (Microvm.stop_argv_for Backend.Nerdctl_kata ~container_name:"g")
+;;
+
 (* [msb inspect] prints a human table unless the machine form is asked for, so
    the flag is not decoration: without it the parser below never sees JSON. *)
 let test_microsandbox_inspect_asks_for_the_machine_form () =
@@ -810,6 +831,8 @@ let () =
             test_kata_removal_and_inspect_are_dockers_grammar
         ; Alcotest.test_case "removal is spelled per runtime" `Quick
             test_removal_is_spelled_per_runtime
+        ; Alcotest.test_case "stop is spelled per runtime" `Quick
+            test_stop_is_spelled_per_runtime
         ; Alcotest.test_case "msb inspect asks for the machine form" `Quick
             test_microsandbox_inspect_asks_for_the_machine_form
         ; Alcotest.test_case "the boot argv is each runtime's own" `Quick

@@ -280,8 +280,23 @@ let shim_exec_prefix_for ?(stdin = true) runtime ~container_name ~uid ~gid ~remo
        @ Backend.command_separator backend)
 ;;
 
+(* The one caller deletes the guest right after this returns and reads the
+   guest inventory to decide success, so nothing needs the guest to exit
+   cleanly. container 1.6.1 documents [stop -t, --time <time>] as "Seconds to
+   wait before killing the containers (default: 5)". The guest's first process
+   is the shim agent, which installs no SIGTERM handler, so the grace period
+   buys nothing and [--time 0] ends in the same state without the wait.
+
+   nerdctl and msb keep the bare [stop <name>]: their CLIs were not measured
+   here and their flag grammar for a grace period was not read from their
+   help. *)
 let stop_argv_for backend ~container_name =
-  command_argv_for backend @ [ "stop"; container_name ]
+  match (backend : Backend.t) with
+  | Backend.Apple_container ->
+    let no_grace = [ "--time"; "0" ] in
+    command_argv_for backend @ [ "stop" ] @ no_grace @ [ container_name ]
+  | Backend.Microsandbox | Backend.Nerdctl_kata ->
+    command_argv_for backend @ [ "stop"; container_name ]
 ;;
 
 let delete_force_argv_for backend ~container_name =

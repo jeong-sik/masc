@@ -160,6 +160,13 @@ The answer lists each one as `retracted` or `not_current`. The first
 retraction the writer does not take ends the request with
 `code=memory_unwritable`; the retractions answered before it stay committed.
 
+The same boundary retracts a personal fact named by its exact
+`sha256-personal:` identity. It is an operator action only:
+`keeper_memory_retract` answers a personal identity as not found. The commit
+line keeps the removed fact with the operator's name and reason, and unscoped
+journal, activity, and search projections omit it as they omit current personal
+facts.
+
 The Working Context cleanup boundary
 (`POST /api/v1/keepers/:name/working-context/source-retractions`) additionally
 requires `expected_generation`, `expected_revision`, and

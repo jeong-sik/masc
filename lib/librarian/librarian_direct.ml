@@ -54,6 +54,14 @@ let held_ordinary id facts =
   | Some _ | None -> None
 ;;
 
+(* The facts a retraction can name. A Keeper's own tool call reaches ordinary
+   facts; a personal fact leaves only when an operator names its exact id. *)
+let retractable ~(by : Effects.actor) id facts =
+  match by with
+  | Effects.Keeper -> held_ordinary id facts
+  | Effects.Operator (_ : string) -> held id facts
+;;
+
 let remember_personal ~claim ~category (source : Keeper_external_attention.item) =
   match Keeper_external_attention.original_message_scope source, source.external_message with
   | Some scope, Some message ->
@@ -130,7 +138,7 @@ let settle ~at ~facts ~states ~removed ~added ~touched =
 let plan_write ~by ~at ~trace_id facts write =
   match write with
   | Retract { id; reason } ->
-    (match held_ordinary id facts with
+    (match retractable ~by id facts with
      | None -> Already_absent
      | Some fact ->
        settle ~at ~facts ~states:None

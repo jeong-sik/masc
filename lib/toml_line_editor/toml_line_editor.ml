@@ -119,7 +119,10 @@ let equal_header a b =
    all read as the path egress, keepers, alder and nothing else; the spelling
    (whitespace inside the brackets or around the dots, quoted or bare keys, a
    trailing comment) is the grammar's to decide, which is what keeps this
-   editor and the loader agreeing on which table a line opens.
+   editor and the loader agreeing on which table a line opens. Both pass the
+   text through [Otoml_strings] first: Otoml alone reads eight hex digits
+   after a [\u] where TOML reads four, so the line ["caf\u00e9abcd"] would
+   open no table here while the loader opens the one named caf, U+00E9, abcd.
 
    A line that does not parse alone is not a header. Headers are one line in
    TOML, so a continuation line of a multi-line array or string cannot be one,
@@ -158,7 +161,7 @@ let header_of_line line =
     | Otoml.TomlLocalDate _
     | Otoml.TomlLocalTime _ -> None
   in
-  match Otoml.Parser.from_string_result line with
+  match Otoml_strings.parse line with
   | Ok document -> walk [] document
   | Error _not_a_document_on_its_own -> None
 ;;
@@ -715,7 +718,7 @@ let split_value ~opening rest =
 ;;
 
 let boolean_assignment ~key line =
-  match Otoml.Parser.from_string_result (String.trim line) with
+  match Otoml_strings.parse (String.trim line) with
   | Ok (Otoml.TomlTable [(name, Otoml.TomlBoolean _)]) -> String.equal name key
   | Ok (Otoml.TomlString _) | Error _ | Ok (Otoml.TomlInteger _) | Ok (Otoml.TomlFloat _)
   | Ok (Otoml.TomlBoolean _) | Ok (Otoml.TomlOffsetDateTime _) | Ok (Otoml.TomlLocalDateTime _)
@@ -724,7 +727,7 @@ let boolean_assignment ~key line =
 ;;
 
 let complete_assignment text =
-  match Otoml.Parser.from_string_result (String.trim text) with
+  match Otoml_strings.parse (String.trim text) with
   | Ok (Otoml.TomlTable [ _ ]) -> true
   | Error _
   | Ok (Otoml.TomlTable ([] | _ :: _ :: _))
@@ -937,7 +940,7 @@ let edit_nested_bool content ~path ~key ~value =
     | (T.TomlString _ | T.TomlInteger _ | T.TomlFloat _ | T.TomlBoolean _ | T.TomlOffsetDateTime _ | T.TomlLocalDateTime _ | T.TomlLocalDate _ | T.TomlLocalTime _) as value -> value
   and order_fields fields = List.map (fun (key, value) -> key, ordered value) fields
     |> List.sort (fun (left, _) (right, _) -> String.compare left right) in
-  let parse = T.Parser.from_string_result in
+  let parse text = T.Parser.from_string_result (fst (Otoml_strings.normalize text)) in
   let path_text path = String.concat "." (List.map render_key path) in
   match parse content with
   | Error _ -> Error Invalid_document
@@ -1160,7 +1163,7 @@ let split_entry_body ~segments lines =
    grammar as the headers so a quoted key, an escape, or a trailing comment is
    read here the way the loader reads it. *)
 let string_value_of_line line =
-  match Otoml.Parser.from_string_result (String.trim line) with
+  match Otoml_strings.parse (String.trim line) with
   | Ok (Otoml.TomlTable [ (_key, Otoml.TomlString value) ]) -> Some value
   | Ok (Otoml.TomlString _) | Error _ | Ok (Otoml.TomlInteger _) | Ok (Otoml.TomlFloat _)
   | Ok (Otoml.TomlBoolean _) | Ok (Otoml.TomlOffsetDateTime _) | Ok (Otoml.TomlLocalDateTime _)

@@ -114,7 +114,7 @@ let declare_statement scope ~line statement =
   (* A CRLF file leaves a \r at the end of the statement, which the parser
      does not read as a line ending; [Toml_line_editor.header_of_line] trims
      for the same reason. *)
-  match Otoml.Parser.from_string_result (String.trim statement) with
+  match Otoml_strings.parse (String.trim statement) with
   | Error detail -> Error { unreadable_line = line; detail }
   | Ok (Otoml.TomlTable fields | Otoml.TomlInlineTable fields) ->
     Ok (declare_fields scope ~line scope.context fields)

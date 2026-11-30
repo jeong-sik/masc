@@ -281,6 +281,7 @@ const KEEPER_CHAT_MASC_TOOL_FIELDS = [
   'toolStreamScope',
   'toolCallBlockIndex',
   'providerMessageId',
+  'providerToolCallId',
 ] as const
 const KEEPER_CHAT_MASC_FIELDS_BY_TYPE = new Map<string, ReadonlySet<string>>([
   ['TEXT_MESSAGE_START', new Set(KEEPER_CHAT_MASC_FRAME_FIELDS)],
@@ -292,18 +293,28 @@ const KEEPER_CHAT_MASC_FIELDS_BY_TYPE = new Map<string, ReadonlySet<string>>([
   ['CUSTOM', new Set(KEEPER_CHAT_MASC_FRAME_FIELDS)],
 ])
 
+// A TOOL_CALL frame's toolCallId is the server's id for the occurrence. The
+// Dashboard picks the tool row by occurrence and matches approvals, history
+// rows and tool outputs by the provider's id, so KeeperChatStreamEvent's
+// toolCallId is the provider's (RFC-agui-1-0-conformance D2).
+const KEEPER_CHAT_MASC_EVENT_FIELD = new Map<string, string>([['providerToolCallId', 'toolCallId']])
+
 /** A frame with the fields masc keeps in metadata.masc brought up beside the
  *  AG-UI ones: the shape of KeeperChatStreamEvent, which the stream readers
  *  use. The fields are read from metadata.masc only, so a copy at the top of
- *  the frame (the shape before AG-UI 1.0) is dropped, not read. */
+ *  the frame (the shape before AG-UI 1.0) is dropped, not read. A TOOL_CALL
+ *  frame's providerToolCallId comes up as toolCallId in place of the
+ *  server's. */
 export function keeperChatEventFields(frame: Record<string, unknown>): Record<string, unknown> {
   const mascFields = typeof frame.type === 'string' ? KEEPER_CHAT_MASC_FIELDS_BY_TYPE.get(frame.type) : undefined
   if (!mascFields) return frame
   const { metadata, ...fields } = frame
   const masc = isRecord(metadata) && isRecord(metadata.masc) ? metadata.masc : {}
   for (const key of mascFields) {
+    const eventField = KEEPER_CHAT_MASC_EVENT_FIELD.get(key) ?? key
     delete fields[key]
-    if (Object.prototype.hasOwnProperty.call(masc, key)) fields[key] = masc[key]
+    delete fields[eventField]
+    if (Object.prototype.hasOwnProperty.call(masc, key)) fields[eventField] = masc[key]
   }
   return fields
 }
@@ -405,7 +416,7 @@ function validateToolStreamOccurrence(
       return fail(`${path}.${field}`, `Expected ${field} non-negative integer`)
     }
   }
-  for (const field of ['providerMessageId', 'toolCallId'] as const) {
+  for (const field of ['providerMessageId', 'providerToolCallId', 'toolCallId'] as const) {
     const fieldValue = value[field]
     if (
       fieldValue !== undefined
@@ -415,6 +426,19 @@ function validateToolStreamOccurrence(
     }
   }
   return ok(true)
+}
+
+// Every TOOL_CALL frame names its call by the server's toolCallId and its
+// occurrence in metadata.masc.
+function validateToolCallFrame(
+  frame: Record<string, unknown>,
+  masc: Record<string, unknown>,
+  path: string,
+): SafeParseResult<true> {
+  if (typeof frame.toolCallId !== 'string' || frame.toolCallId.trim() === '') {
+    return fail('ag_ui_event.toolCallId', 'Expected non-empty AG-UI toolCallId')
+  }
+  return validateToolStreamOccurrence(masc, path)
 }
 
 function validateQuarantinedToolOccurrence(value: unknown): SafeParseResult<true> {
@@ -1073,9 +1097,6 @@ function validateKeeperChatAgUiEvent(
       return fail(`ag_ui_event.${key}`, `Expected AG-UI ${key} to be a string`)
     }
   }
-  if (value.toolCallId !== undefined && (typeof value.toolCallId !== 'string' || value.toolCallId.trim() === '')) {
-    return fail('ag_ui_event.toolCallId', 'Expected non-empty optional toolCallId')
-  }
   if (value.type === 'RUN_ERROR') {
     // RUN_ERROR names no thread or run: it ends the run its stream has open.
     return typeof value.message === 'string' && value.message.trim() !== ''
@@ -1144,22 +1165,22 @@ function validateKeeperChatAgUiEvent(
         : fail('ag_ui_event.messageId', 'Expected non-empty AG-UI messageId')
     case 'TOOL_CALL_START':
       {
-        const occurrence = validateToolStreamOccurrence(owner, ownerPath)
-        if (!occurrence.success) return occurrence
+        const call = validateToolCallFrame(value, owner, ownerPath)
+        if (!call.success) return call
       }
       return typeof value.toolCallName === 'string' && value.toolCallName.trim() !== ''
         ? ok(true)
         : fail('ag_ui_event.toolCallName', 'Expected non-empty AG-UI toolCallName')
     case 'TOOL_CALL_ARGS':
       {
-        const occurrence = validateToolStreamOccurrence(owner, ownerPath)
-        if (!occurrence.success) return occurrence
+        const call = validateToolCallFrame(value, owner, ownerPath)
+        if (!call.success) return call
       }
       return typeof value.delta === 'string' || typeof value.snapshot === 'string'
         ? ok(true)
         : fail('ag_ui_event', 'Expected AG-UI tool args delta or snapshot')
     case 'TOOL_CALL_END':
-      return validateToolStreamOccurrence(owner, ownerPath)
+      return validateToolCallFrame(value, owner, ownerPath)
     case 'CUSTOM':
       // The direct stream tolerates a name this build has not learned: the
       // frame carries nothing this view draws, so it is dropped with a debug

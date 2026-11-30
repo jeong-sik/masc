@@ -473,7 +473,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
 
   it('keeps MASC and native tool calls with identical occurrence indices distinct and honors isError on KEEPER_TOOL_RESULT_READY', async () => {
     const frames = [
-      { type: 'TOOL_CALL_START', toolCallId: 'call_0', toolCallName: 'Execute', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
+      { type: 'TOOL_CALL_START', toolCallId: 'keeper-tool-op-collision-1-0-0-0', toolCallName: 'Execute', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0, providerToolCallId: 'call_0' } } },
       { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_START', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search' } },
       { type: 'CUSTOM', name: 'KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', executionId: 'exec-err-1', isError: true } },
       { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_END', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search', completion: { kind: 'completion_reported', exit_code: 0 } } },
@@ -1005,8 +1005,14 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
 
     expect(dispatcher.dispatch({ type: 'RUN_STARTED' })).toEqual({ terminal: false })
     expect(dispatcher.dispatch({ type: 'CUSTOM', name: 'KEEPER_THINKING_DELTA', value: { index: 0, delta: 'plan' } })).toEqual({ terminal: false })
-    expect(dispatcher.dispatch({ type: 'TOOL_CALL_START', toolCallName: 'Read', toolCallId: 'tc-1' })).toEqual({ terminal: false })
-    expect(dispatcher.dispatch({ type: 'TOOL_CALL_END', toolCallId: 'tc-1' })).toEqual({ terminal: false })
+    // The frame's toolCallId is the server's; the callbacks get the
+    // provider's, from metadata.masc.
+    const toolMetadata = { masc: { providerToolCallId: 'tc-1' } }
+    expect(dispatcher.dispatch({
+      type: 'TOOL_CALL_START', toolCallName: 'Read', toolCallId: 'keeper-tool-run-1-0-0-0', metadata: toolMetadata,
+    })).toEqual({ terminal: false })
+    expect(dispatcher.dispatch({ type: 'TOOL_CALL_END', toolCallId: 'keeper-tool-run-1-0-0-0', metadata: toolMetadata }))
+      .toEqual({ terminal: false })
     expect(dispatcher.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'answer' })).toEqual({ terminal: false })
     expect(dispatcher.dispatch({ type: 'RUN_FINISHED' })).toEqual({ terminal: true })
     expect(dispatcher.isTerminal()).toBe(true)

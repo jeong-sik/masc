@@ -6,17 +6,18 @@ Records the question and returns; continue independent work while waiting. Recor
 arrive in a separate wake with the original questions, context and supplied
 Task/Goal IDs and the calling execution when observed by the host. Use for missing external decisions. Tool approvals use the Gate."""
 additional_properties = false
-# 이 셋은 2026-08-03 ~ 09-02 31일간 fleet 전체에서 호출 0회이고,
-# 그 사이 agent-core keeper 4곳의 요청마다 5,498 B 를 싣고 있었다. 지연의
-# 손익은 호출 수가 아니라 "그 도구가 필요했던 서로 다른 턴 수"로 가르는데
-# (masc #32062), 그 값이 0이므로 우변이 0이다 — 되는 쪽이 확정이다.
-#
-# 사라지는 게 아니다. agent-core 레인에서 지연된 도구는 keeper_tool_search
-# 목록에 이름으로 남고, 모델이 부르면 그 턴에 붙는다. 같은 선언을
-# 가진 30종 중 27종이 이 창에서 실제로 호출됐다 (masc_schedule_create 412회,
-# masc_goal_transition 89회) — 왕복이 도는 것은 관측된 사실이다.
-# (#43566: 원문 질문·맥락·Task/Goal/실행 결속 안내로 스키마 설명이 ~400 B 늘었지만,
-# defer_loading = true 이므로 도구를 실제로 부른 턴에만 적재된다.)
+# 지연 판단은 호출 수가 아니라 그 도구가 필요했던 서로 다른 턴 수로 한다
+# (masc #32062): 실으면 스키마 x 요청 수, 지연하면 필요했던 턴 수 x 표면 바이트다.
+# HTTP 레인 운영 기록의 두 기간(2026-11-22..25 요청 4,704건, 2026-11-26..29
+# 요청 11,553건)에서, 값은 앞 기간 / 뒤 기간 순서다. 스키마는 2,015 B 이고 요청의
+# 40.1% / 74.3% 에 이미 실려 있었다. 호출은 102 / 38회, 필요했던 턴은
+# 86 / 33개였고, 싣는 쪽 / 지연하는 쪽 비율은 1.21 / 7.25 다. 앞 기간은 4 미만이고
+# 뒤 기간은 4 이상이라 기간에 따라 답이 갈린다. 그래서 선언을 바꾸지 않고 지연으로 둔다.
+# 지연한 도구는 keeper_tool_search 목록에 이름으로 남고, 모델이 부르면 불러와진다.
+# 한 번 부른 도구는 다음 compaction anchor 까지 요청에 실린다
+# (keeper_identity_tool_search.ml 의 carry_from_history). Anthropic 레인은
+# 기록에 tool_reference 가 남아 있는 동안 싣는다.
+# (#43566: 원문 질문·맥락·Task/Goal/실행 결속 안내로 스키마 설명이 ~400 B 늘었다.)
 defer_loading = true
 
 [[params]]

@@ -21,7 +21,7 @@ let ordinary_save_preserves_unknown () =
     let owner = get (Owner.create ~keeper_name:before.name (Some before)) in
     let paused = get (Owner.apply_meta owner (Owner.Pause
       {reason=Keeper_latched_reason.Operator_paused
-          {operator_actor=Keeper_latched_reason.Grpc_directive};updated_at="paused"})) in
+          {operator_actor=Keeper_latched_reason.Directive};updated_at="paused"})) in
     let persisted = saved (Option.get paused.projection.meta) in
     check bool "pause/save preserves all historical cost facts" true (cost before = cost persisted);
     check bool "zero never asserts historical pricing" true (Cost.knowledge (cost persisted) = Cost.Unresolved);

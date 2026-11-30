@@ -2,8 +2,8 @@ open Alcotest
 module R = Keeper_latched_reason
 
 let reasons =
-  [ ( "gRPC operator pause"
-    , R.Operator_paused { operator_actor = R.operator_actor_grpc_directive } )
+  [ ( "directive operator pause"
+    , R.Operator_paused { operator_actor = R.operator_actor_directive } )
   ; ( "keeper_down operator pause"
     , R.Operator_paused { operator_actor = R.operator_actor_keeper_down } )
   ]

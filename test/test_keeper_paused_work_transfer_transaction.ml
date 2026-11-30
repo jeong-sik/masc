@@ -96,7 +96,7 @@ let write_meta config ~keeper_name ~trace_id ~paused =
            Some
              (Keeper_latched_reason.Operator_paused
                 { operator_actor =
-                    Keeper_latched_reason.operator_actor_grpc_directive
+                    Keeper_latched_reason.operator_actor_directive
                 })
          else None)
     }

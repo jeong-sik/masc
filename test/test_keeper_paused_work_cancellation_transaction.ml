@@ -413,7 +413,7 @@ let test_tui_resume_attempts_use_distinct_receipts () =
     let pause =
       Keeper_owner_reducer.Pause
         { reason = Keeper_latched_reason.Operator_paused
-            { operator_actor = Keeper_latched_reason.operator_actor_grpc_directive }
+            { operator_actor = Keeper_latched_reason.operator_actor_directive }
         ; updated_at = Keeper_meta_contract.now_iso ()
         }
     in

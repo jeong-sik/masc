@@ -364,7 +364,7 @@ let test_pure_reducer_adds_deltas_and_preserves_pause () =
              (Pause
                 { reason =
                     Keeper_latched_reason.Operator_paused
-                      { operator_actor = Keeper_latched_reason.Grpc_directive }
+                      { operator_actor = Keeper_latched_reason.Directive }
                 ; updated_at = "paused-at-500"
                 }))
   done;
@@ -1252,7 +1252,7 @@ let test_health_observer_tracks_committed_metadata () =
     check int "creation notifies" 1 (List.length !readings);
     apply (assign_task "unpaused-task-update");
     check int "unpaused task changes do not notify fleet health" 1 (List.length !readings);
-    let reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive } in
+    let reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive } in
     apply (Reducer.Pause { reason; updated_at = "pause-one" });
     apply (Reducer.Pause { reason; updated_at = "pause-one" });
     check int "same pause observation does not notify twice" 2 (List.length !readings);
@@ -1321,7 +1321,7 @@ let test_health_observer_wakes_for_uncertain_metadata_write () =
   in
   with_state_change_observer observe (fun () ->
     let pause = Reducer.Pause
-        { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }
+        { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
         ; updated_at = "uncertain" } in
     (match Owner.apply_meta owner pause with
      | Error (Owner.Store_unavailable _) -> ()
@@ -1345,7 +1345,7 @@ let test_health_observer_tracks_pause_classification () =
   let calls = ref 0 in
   with_state_change_observer (fun () -> incr calls) (fun () ->
     ignore (owner_ok (Owner.apply_meta owner (Reducer.Pause
-      { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }
+      { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
       ; updated_at = "same-time" })));
     check int "classifying the same paused reading notifies" 1 !calls;
     check bool "the pause is classified" true
@@ -1384,7 +1384,7 @@ let test_health_observer_wakes_after_persistence_exception () =
     | Ok transition -> transition | Error error -> fail (Reducer.error_to_string error)
   in
   let pause = transition (Reducer.Pause
-    { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }
+    { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
     ; updated_at = "exception" }) in
   let remove = transition (Reducer.Delete_if_snapshot
     (Keeper_meta_json.Snapshot_digest.of_meta initial)) in
@@ -1479,7 +1479,7 @@ let hearing_row_changes ~base_path ?(on_heard = fun _ -> ()) f =
 
 let operator_pause updated_at =
   Reducer.Pause
-    { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }
+    { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
     ; updated_at }
 ;;
 
@@ -1624,7 +1624,7 @@ let test_health_observer_callback_cancellation_is_isolated () =
     (fun () -> incr calls; raise (Eio.Cancel.Cancelled Exit))
     (fun () ->
       let pause = Reducer.Pause
-          { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }
+          { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
           ; updated_at = "cancelled-callback" } in
       ignore (owner_ok (Owner.apply_meta owner pause));
       check bool "committed metadata remains visible" true
@@ -1678,7 +1678,7 @@ let test_health_observer_propagates_owner_scope_cancellation () =
       raise (Eio.Cancel.Cancelled Exit))
     (fun () ->
       let pause = Reducer.Pause
-          { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }
+          { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
           ; updated_at = "scope-cancel" } in
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () ->
         (match Owner.apply_meta owner pause with
@@ -2830,7 +2830,7 @@ let test_chat_interrupt_cancels_the_turn_and_the_queue_continues () =
     (Chat_operation.Operation_id.equal fourth (next_started ~clock started));
   (* Only an operator's explicit pause closes admission. *)
   ignore (owner_ok (Owner.apply_meta owner
-    (Pause { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }; updated_at = "manual" })));
+    (Pause { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }; updated_at = "manual" })));
   (match Owner.run_autonomous_turn owner (fun () -> fail "paused autonomy ran") with
    | Ok (`Busy Owner.Admission_paused) -> () | _ -> fail "autonomy bypassed the operator pause");
   ignore (owner_ok (Owner.submit_operation owner
@@ -2877,7 +2877,7 @@ let test_interactive_admission_respects_stop_authority () =
   check bool "reconnect retains durable request" true replay.existing;
   check bool "reconnect preserves authority" true (receipt.outcome = Owner.Replayed && not receipt.resumed);
   check bool "replay preserves stop authority" true (String.equal later_stop (Owner.chat_control_token owner));
-  pause Grpc_directive;
+  pause Directive;
   let _, manual = submit "interactive-manual-pause" (Owner.chat_control_token owner) in
   check bool "Enter cannot release manual pause" true (manual.outcome = Owner.Paused && not manual.resumed);
   check bool "manual latch remains paused" true (Option.get (Owner.projection owner).meta).paused
@@ -3397,7 +3397,7 @@ let test_paused_owner_preserves_queue_until_resume () =
           (Pause
              { reason =
                  Keeper_latched_reason.Operator_paused
-                   { operator_actor = Keeper_latched_reason.Grpc_directive }
+                   { operator_actor = Keeper_latched_reason.Directive }
              ; updated_at = "paused"
              })));
   let operation_id = operation_id "kmsg-paused-operation" in
@@ -3489,7 +3489,7 @@ let test_pause_rechecks_pending_claim_admission () =
           (Pause
              { reason =
                  Keeper_latched_reason.Operator_paused
-                   { operator_actor = Keeper_latched_reason.Grpc_directive }
+                   { operator_actor = Keeper_latched_reason.Directive }
              ; updated_at = "paused-before-claim"
              })));
   Eio.Promise.resolve resolve_allow_claim ();
@@ -7472,7 +7472,7 @@ let test_kept_request_hears_an_operator_pause () =
          fail "an autonomous turn started under an operator pause")));
   await_request_kept owner;
   ignore (owner_ok (Owner.apply_meta owner
-    (Pause { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }; updated_at = "manual" })));
+    (Pause { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }; updated_at = "manual" })));
   (match within ~clock "the request's answer" (fun () -> Eio.Stream.take autonomous) with
    | Ok (`Busy Owner.Admission_paused) -> ()
    | Ok (`Busy block) -> fail ("the request heard the wrong block: " ^ Owner.autonomous_block_to_string block)

@@ -1673,7 +1673,7 @@ let persist_directive_pause ~config ~name =
       (Keeper_owner_reducer.Pause
          { reason =
              Keeper_latched_reason.Operator_paused
-               { operator_actor = Keeper_latched_reason.Grpc_directive }
+               { operator_actor = Keeper_latched_reason.Directive }
          ; updated_at = Keeper_meta_contract.now_iso ()
          })
   with

@@ -102,7 +102,7 @@ let with_source_terminal_lane f =
              Some
                (Keeper_latched_reason.Operator_paused
                   { operator_actor =
-                      Keeper_latched_reason.operator_actor_grpc_directive
+                      Keeper_latched_reason.operator_actor_directive
                   })
          }
        in

@@ -5,21 +5,21 @@
     lifecycle state. *)
 
 type operator_actor =
-  | Grpc_directive
+  | Directive
   | Keeper_down
 
 type t = Operator_paused of { operator_actor : operator_actor }
 
-let operator_actor_grpc_directive = Grpc_directive
+let operator_actor_directive = Directive
 let operator_actor_keeper_down = Keeper_down
 
 let operator_actor_to_wire = function
-  | Grpc_directive -> "grpc_directive"
+  | Directive -> "directive"
   | Keeper_down -> "keeper_down"
 ;;
 
 let operator_actor_of_wire = function
-  | "grpc_directive" -> Ok Grpc_directive
+  | "directive" -> Ok Directive
   | "keeper_down" -> Ok Keeper_down
   | other ->
     Error (Printf.sprintf "Keeper_latched_reason: unknown operator actor %S" other)
@@ -27,19 +27,19 @@ let operator_actor_of_wire = function
 
 let equal left right =
   match left, right with
-  | Operator_paused { operator_actor = Grpc_directive },
-    Operator_paused { operator_actor = Grpc_directive }
+  | Operator_paused { operator_actor = Directive },
+    Operator_paused { operator_actor = Directive }
   | Operator_paused { operator_actor = Keeper_down },
     Operator_paused { operator_actor = Keeper_down } ->
     true
-  | Operator_paused { operator_actor = Grpc_directive },
+  | Operator_paused { operator_actor = Directive },
     Operator_paused { operator_actor = Keeper_down }
   | Operator_paused { operator_actor = Keeper_down },
-    Operator_paused { operator_actor = Grpc_directive } -> false
+    Operator_paused { operator_actor = Directive } -> false
 ;;
 
 let hash = function
-  | Operator_paused { operator_actor = Grpc_directive } -> 0
+  | Operator_paused { operator_actor = Directive } -> 0
   | Operator_paused { operator_actor = Keeper_down } -> 1
 ;;
 
@@ -57,8 +57,8 @@ let to_wire = function
 ;;
 
 let of_wire = function
-  | "operator_paused:actor=grpc_directive" ->
-    Ok (Operator_paused { operator_actor = Grpc_directive })
+  | "operator_paused:actor=directive" ->
+    Ok (Operator_paused { operator_actor = Directive })
   | "operator_paused:actor=keeper_down" ->
     Ok (Operator_paused { operator_actor = Keeper_down })
   | wire ->

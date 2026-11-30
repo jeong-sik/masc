@@ -53,10 +53,9 @@ let drop_leading_orphan_tool_messages messages =
    used to read and JSON-parse the whole file to build it, so its cost
    scaled with lane size — the same pathology family as the
    2026-06-09 telemetry-JSONL incident (multi-MB files starving the
-   Eio domain). Read a bounded tail instead: [max_total_lines] lines
-   at ~10 KiB each leaves wide slack over the gate's 4 KB content
-   bound. A tail whose recent lines are larger (attachment payloads)
-   degrades to a shorter window, never to an error or a full scan. *)
+   Eio domain). Read a bounded tail instead. At around 10 KiB per row
+   the budget covers [max_total_lines]. A tail with larger rows (for
+   example long connector messages) yields a shorter window. *)
 let tail_read_bytes = 4 * 1024 * 1024
 
 (* binary-search probes for [before]-paging are tiny

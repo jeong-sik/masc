@@ -1705,15 +1705,18 @@ end
 
 (** Read a bounded observational tail under the same locks and descriptor
     validation as {!read_private_jsonl_rows_locked_result}. [max_bytes] must
-    be positive. Reads at most [max_bytes] trailing bytes plus one boundary
-    lookbehind byte; it never scans farther to find a row or matching content.
-    Only complete rows are returned. A leading partial row is discarded;
+    be positive. By default reads at most [max_bytes] trailing bytes plus
+    one boundary lookbehind byte.
+    Only complete rows are returned. A leading partial row is discarded
+    by default. With [include_crossing_row], the reader extends the window
+    back to the start of that one row;
     [prefix_omitted] means older bytes were outside the window, so an empty
     [rows] value does not establish absence in the full store. A final fragment
     is discarded and reported by [incomplete_tail]. [end_offset] is the locked
     file length, not a durable consumer cursor. Missing stores and descriptor
     cleanup failures retain the full reader's distinct outcomes. *)
 val read_private_jsonl_tail_locked_result :
+  ?include_crossing_row:bool ->
   string ->
   max_bytes:int ->
   ( Private_jsonl_tail.t
@@ -2292,11 +2295,14 @@ val reconcile_private_file_durable_locked_result :
     cleanup failure still establishes the data/parent durability boundary. *)
 
 (** Bounded-tail admission transaction using the same path mutex and descriptor
-    lock as the strict JSONL readers and appenders. [decide] receives at most
-    [max_bytes] of the existing suffix, dropping the first boundary fragment, while
-    the append and rollback still use the full file's original length.
+    lock as the strict JSONL readers and appenders. By default [decide] receives
+    at most [max_bytes] of the existing suffix, dropping the first boundary
+    fragment. With [include_crossing_row], the suffix extends back to the
+    start of that one row. Append and rollback still use the full file's
+    original length.
     The callback runs under the lock and must not perform Eio effects. *)
 val update_private_file_tail_durable_locked_result :
+  ?include_crossing_row:bool ->
   string ->
   max_bytes:int ->
   (string -> string option * 'a) ->

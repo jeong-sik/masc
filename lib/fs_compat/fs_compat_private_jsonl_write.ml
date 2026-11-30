@@ -107,6 +107,49 @@ let rec private_jsonl_read_byte fd byte offset =
     private_jsonl_read_byte fd byte offset
 ;;
 
+let private_jsonl_read_at fd ~offset buffer ~length =
+  ignore (Unix.lseek fd offset Unix.SEEK_SET : int);
+  let rec fill filled =
+    if filled < length
+    then
+      match Unix.read fd buffer filled (length - filled) with
+      | 0 -> raise End_of_file
+      | count -> fill (filled + count)
+      | exception Unix.Unix_error (Unix.EINTR, _, _) -> fill filled
+  in
+  fill 0
+;;
+
+let private_jsonl_read_chunk_bytes = 65536
+
+(* The last newline in [floor, until). *)
+let rec private_jsonl_newline_before fd ~chunk ~until ~floor =
+  if until <= floor
+  then None
+  else (
+    let start = Int.max floor (until - Bytes.length chunk) in
+    let length = until - start in
+    private_jsonl_read_at fd ~offset:start chunk ~length;
+    match Bytes.rindex_from_opt chunk (length - 1) '\n' with
+    | Some index -> Some (start + index)
+    | None -> private_jsonl_newline_before fd ~chunk ~until:start ~floor)
+;;
+
+let private_jsonl_tail_start fd ~include_crossing_row ~from =
+  if from = 0 || Char.equal (private_jsonl_read_byte fd (Bytes.create 1) (from - 1)) '\n'
+  then from, true
+  else if include_crossing_row
+  then (
+    let chunk = Bytes.create (Int.min from private_jsonl_read_chunk_bytes) in
+    let start =
+      match private_jsonl_newline_before fd ~chunk ~until:(from - 1) ~floor:0 with
+      | Some newline -> newline + 1
+      | None -> 0
+    in
+    start, true)
+  else from, false
+;;
+
 let private_jsonl_validate_complete_tail fd end_offset =
   if end_offset = 0
   then Ok ()

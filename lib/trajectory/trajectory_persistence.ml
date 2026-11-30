@@ -69,7 +69,9 @@ let append_with transaction ~path jsons =
 ;;
 
 let append ~path jsons =
-  append_with Fs_compat.update_private_file_tail_durable_locked_result ~path jsons
+  append_with
+    (Fs_compat.update_private_file_tail_durable_locked_result ~include_crossing_row:false)
+    ~path jsons
 ;;
 
 module For_testing = struct

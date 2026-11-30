@@ -280,6 +280,39 @@ let test_record_dedupes_and_reads_pending () =
   | recorded ->
       Alcotest.failf "expected 1 recorded item, got %d" (List.length recorded)
 
+let test_large_row_dedupes_and_is_recent () =
+  with_temp_base "keeper-external-attention-large-row" @@ fun base_path ->
+  let keeper_name = "large-row" in
+  let older = item ~keeper_name ~dedupe_key:"large:older" () in
+  let preview = String.make (3 * A.dedup_window_bytes) '"' in
+  let large = item ~keeper_name ~dedupe_key:"large:message" ~preview () in
+  let newer = item ~keeper_name ~dedupe_key:"large:newer" () in
+  List.iter
+    (fun item ->
+      match record ~base_path item with
+      | `Recorded -> ()
+      | `Duplicate _ -> Alcotest.fail "first admission was a duplicate"
+      | `Error detail -> Alcotest.fail detail)
+    [ older; large; newer ];
+  let recent item = A.recent_recorded_item ~base_path ~keeper_name ~event_id:item.A.event_id in
+  (match recent large with
+   | Ok (Some recorded) ->
+     Alcotest.(check string) "complete recent content" preview recorded.A.content_preview
+   | Ok None -> Alcotest.fail "large row missing from recent lookup"
+   | Error detail -> Alcotest.fail detail);
+  (match recent older with
+   | Ok None -> ()
+   | Ok (Some _) -> Alcotest.fail "read extended beyond the crossing row"
+   | Error detail -> Alcotest.fail detail);
+  (match record ~base_path large with
+   | `Duplicate recorded ->
+     Alcotest.(check string) "duplicate event id" large.A.event_id recorded.A.event_id
+   | `Recorded -> Alcotest.fail "large duplicate was appended again"
+   | `Error detail -> Alcotest.fail detail);
+  Alcotest.(check int) "physical rows" 3
+    (List.length (A.load_events ~base_path ~keeper_name))
+;;
+
 let test_strict_reader_rejects_torn_tail () =
   with_temp_base "keeper-external-attention-torn-tail" @@ fun base_path ->
   let keeper_name = "torn-reader" in
@@ -456,6 +489,8 @@ let () =
             test_record_dedupes_and_reads_pending;
           Alcotest.test_case "record dedup window is bounded (F943)" `Quick
             test_record_dedup_window_bounded;
+          Alcotest.test_case "large row dedupes and is recent" `Quick
+            test_large_row_dedupes_and_is_recent;
           Alcotest.test_case "strict reader rejects torn final row" `Quick
             test_strict_reader_rejects_torn_tail;
           Alcotest.test_case "Discord channel/thread lanes are distinct" `Quick

@@ -37,7 +37,11 @@ type suffix_start =
    to. One constructor per start, so a tail read cannot also name a cursor. *)
 type 'a private_file_read_plan =
   | Read_whole_file of (string -> string option * 'a)
-  | Read_tail_rows of int * (string -> string option * 'a)
+  | Read_tail_rows of
+      { max_bytes : int
+      ; include_crossing_row : bool
+      ; decide : string -> string option * 'a
+      }
   | Read_after_cursor :
       (Private_jsonl_cursor.t * 'kept) option
       * ('kept private_jsonl_rows_from_cursor -> string option * 'a)
@@ -147,11 +151,12 @@ let update_private_file_durable_locked_with_io ?(create=true) ?(locking=Wait_for
            let from, starts_at_row, suffix_start, decide =
              match plan with
              | Read_whole_file decide -> 0, true, After_every_byte, decide
-             | Read_tail_rows (max_bytes, decide) ->
+             | Read_tail_rows { max_bytes; include_crossing_row; decide } ->
                let from = Int.max 0 (before_read.Unix.st_size - max_bytes) in
-               (* Only a tail read may start inside a row; it drops that
-                  fragment. *)
-               from, row_starts_at from, After_every_byte, decide
+               let from, starts_at_row =
+                 private_jsonl_tail_start fd ~include_crossing_row ~from
+               in
+               from, starts_at_row, After_every_byte, decide
              | Read_after_cursor (after, decide) ->
                (* A cursor of another file, one past this file's end, or one
                   where no row of this file starts is not the end of rows read
@@ -335,17 +340,20 @@ let update_private_jsonl_after_cursor_durable_locked_result ?(create=true) path 
     (Read_after_cursor (after, decide))
 ;;
 
-let update_private_file_tail_durable_locked_result path ~max_bytes decide =
+let update_private_file_tail_durable_locked_result
+    ?(include_crossing_row=false) path ~max_bytes decide =
   if max_bytes <= 0 then invalid_arg "update_private_file_tail_durable_locked_result";
   update_private_file_durable_locked_with_io
-    ~io:private_jsonl_transaction_unix_io path (Read_tail_rows (max_bytes, decide))
+    ~io:private_jsonl_transaction_unix_io path
+    (Read_tail_rows { max_bytes; include_crossing_row; decide })
 ;;
 
 let update_private_file_tail_durable_locked_with_append_io_for_testing
     ~append_io path ~max_bytes decide =
   if max_bytes <= 0 then invalid_arg "update_private_file_tail_durable_locked_result";
   update_private_file_durable_locked_with_io ~append_io
-    ~io:private_jsonl_transaction_unix_io path (Read_tail_rows (max_bytes, decide))
+    ~io:private_jsonl_transaction_unix_io path
+    (Read_tail_rows { max_bytes; include_crossing_row = false; decide })
 ;;
 
 let recover_and_update_private_jsonl_durable_locked_result ?(create=true) ?(locking=Wait_for_lock) ~validate_prefix path decide =

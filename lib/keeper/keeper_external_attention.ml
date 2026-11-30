@@ -24,10 +24,11 @@ let persistence_surface = "keeper_external_attention"
    call — O(N^2) across N inbound messages on the Discord hot path. The
    dedup check only needs to catch gateway *redelivery* (Discord replays
    missed events after a RESUME), which is bounded to recent events, so
-   scanning the last [dedup_window_bytes] is both sufficient and O(1) in
-   file size (one [Fs_compat.read_slice]). A record older than the
-   window can in principle be re-appended on a very late redelivery —
-   that is a rare, harmless duplicate, never data loss. *)
+   scanning the last [dedup_window_bytes] plus the beginning of the row
+   crossing the window keeps the read independent of older rows. A
+   connector message can fill more than this window on its own.
+   A record entirely before the window can be re-appended on a very
+   late redelivery. *)
 let dedup_window_bytes = 64 * 1024
 
 (* The surface vocabulary moved to the shared [Surface_ref]
@@ -579,7 +580,8 @@ let discord_message_dedupe_key ~conversation_id ~message_id =
 let recent_recorded_item ~base_path ~keeper_name ~event_id =
   let path = attention_path ~base_path ~keeper_name in
   let open Fs_compat in
-  match read_private_jsonl_tail_locked_result path ~max_bytes:dedup_window_bytes with
+  match read_private_jsonl_tail_locked_result
+          ~include_crossing_row:true path ~max_bytes:dedup_window_bytes with
   | Private_file_succeeded (Private_jsonl_tail.Tail_missing
       | Tail_present { incomplete_tail = true; _ }) -> Ok None
   | Private_file_succeeded (Private_jsonl_tail.Tail_present { rows; incomplete_tail = false; _ }) ->
@@ -618,8 +620,8 @@ let append_with_clock ~now ~base_path (item : item) =
         let item = { item with received_at = now () } in
         Some (Yojson.Safe.to_string (event_to_json (Recorded item)) ^ "\n"), `Recorded
     in
-    match Fs_compat.update_private_file_tail_durable_locked_result path
-            ~max_bytes:dedup_window_bytes decide with
+    match Fs_compat.update_private_file_tail_durable_locked_result
+            ~include_crossing_row:true path ~max_bytes:dedup_window_bytes decide with
     | Fs_compat.Private_file_succeeded result -> result
     | Fs_compat.Private_file_succeeded_with_cleanup_failure { value; cleanup_failure } ->
       Log.Keeper.warn

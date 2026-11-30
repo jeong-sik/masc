@@ -92,8 +92,6 @@ type outbound
 
 type ws_session = {
   id : string;
-  runtime_authority : Sse.runtime_authority;
-      (** Bound by the HTTP upgrade; dashboard authentication cannot switch it. *)
   outbound : outbound Domain_mailbox.t;
   closed : bool Atomic.t;
   last_pong_at : float Atomic.t;
@@ -201,7 +199,6 @@ val max_outbound_frames_per_session : int
 val new_session :
   ?mcp_auth_token:string ->
   ?mcp_internal_keeper:bool ->
-  runtime_authority:Sse.runtime_authority ->
   id:string ->
   unit ->
   ws_session
@@ -297,7 +294,6 @@ val respond_and_drive_upgrade :
 val mcp_websocket_handler :
   ?mcp_auth_token:string ->
   ?mcp_internal_keeper:bool ->
-  runtime_authority:Sse.runtime_authority ->
   scope:Eio.Switch.t ->
   ?clock:float Eio.Time.clock_ty Eio.Resource.t ->
   ?on_close_log:(session_id:string -> code:int option -> reason:string -> unit) ->
@@ -319,7 +315,6 @@ val mcp_websocket_handler :
 val upgrade_connection :
   ?mcp_auth_token:string ->
   ?mcp_internal_keeper:bool ->
-  runtime_authority:Sse.runtime_authority ->
   ?clock:float Eio.Time.clock_ty Eio.Resource.t ->
   ?on_message:(string -> string -> unit) ->
   upgrade:Http_reqd.upgrade ->
@@ -330,8 +325,7 @@ val upgrade_connection :
     ({!respond_and_drive_upgrade}).  [upgrade] is the Gluten capability
     threaded from the route via {!Server_route.ws_get}.  The session runs
     under the connection's scope ({!Http_reqd.relay_scope}); a handle without
-    one is answered [Error]. [runtime_authority] is the canonical
-    root used to authorize this HTTP upgrade and scopes its observer events. *)
+    one is answered [Error]. *)
 
 (** {1 Outbound delivery} *)
 

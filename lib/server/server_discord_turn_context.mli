@@ -2,15 +2,17 @@
     which messages they answer.
 
     The location comes from the coordinates recorded with the operation and the
-    names already seen on the connector, so it needs no request. Each message is
+    names already seen on the connector, so it needs no request. The message is
     read back from Discord, since only the original says which message it
     answers. *)
 
 type unread =
   | Binding_changed
+  | Binding_unreadable
   | Discord_unconfigured
   | Original_unavailable
   | Original_mismatch
+  | Original_untyped
   | Deadline_exceeded
 
 type reply =
@@ -19,10 +21,15 @@ type reply =
       { message_id : string
       ; author_id : string
       ; author_name : string option
-      ; by_this_keeper : bool
+      ; from_this_bot : bool option
+          (** Whether this bot account posted it; [None] while the bot's own
+              user id is not known. The account posts for every Keeper bound
+              to it, for operator replies and for notices. *)
       ; content : string
       ; attachment_names : string list
       }
+  | Reply_target_unnamed
+      (** A reply that does not say which message it answers. *)
   | Reply_target_deleted of { message_id : string }
   | Reply_target_not_returned of { message_id : string }
       (** Discord did not include the target, so its state is unknown. *)
@@ -32,8 +39,9 @@ type reply =
 
 type t =
   { location : (string * string) list
-  ; replies : (string * reply) list
-      (** Each of the turn's message ids, with what it replies to. *)
+  ; reply : (string * reply) option
+      (** The turn's message id and what it replies to; [None] when the
+          operation recorded no message id. *)
   }
 
 val location :
@@ -42,9 +50,9 @@ val location :
   channel_id:string ->
   channel_name:string option ->
   parent_channel_id:string option ->
-  message_ids:string list ->
+  message_id:string option ->
   (string * string) list
-(** Metadata lines naming the server, channel, thread parent and messages. A
+(** Metadata lines naming the server, channel, thread parent and message. A
     name nobody has seen is left out; the id stands alone. *)
 
 val reply_of_message :
@@ -59,16 +67,13 @@ val reply_of_message :
 
 val reply_lines : message_id:string -> reply -> string list
 (** What message [message_id] replies to, rendered for the invocation prompt,
-    one line each. Quoted text is prefixed with ["> "] so it cannot be read as a
-    header of the envelope. *)
+    one line each. Quoted text is prefixed with ["> "] after every line break,
+    so it cannot be read as a header of the envelope. *)
 
 val load :
   base_path:string ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   keeper_name:string ->
-  batch_message_ids:string list ->
   Keeper_chat_operation_payload.decoded_source ->
   t option
-(** [None] for a source that is not a Discord message. [batch_message_ids]
-    names every message of a turn that answers more than one; empty means the
-    source's own message. *)
+(** [None] for a source that is not a Discord message. *)

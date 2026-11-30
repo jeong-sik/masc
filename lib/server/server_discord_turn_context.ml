@@ -2,9 +2,11 @@ module State = Channel_gate_discord_state
 
 type unread =
   | Binding_changed
+  | Binding_unreadable
   | Discord_unconfigured
   | Original_unavailable
   | Original_mismatch
+  | Original_untyped
   | Deadline_exceeded
 
 type reply =
@@ -13,17 +15,18 @@ type reply =
       { message_id : string
       ; author_id : string
       ; author_name : string option
-      ; by_this_keeper : bool
+      ; from_this_bot : bool option
       ; content : string
       ; attachment_names : string list
       }
+  | Reply_target_unnamed
   | Reply_target_deleted of { message_id : string }
   | Reply_target_not_returned of { message_id : string }
   | Reply_unchecked of unread
 
 type t =
   { location : (string * string) list
-  ; replies : (string * reply) list
+  ; reply : (string * reply) option
   }
 
 (* Discord's MessageType REPLY. Other types also carry [message_reference]
@@ -32,9 +35,11 @@ let reply_message_type = 19
 
 let unread_reason = function
   | Binding_changed -> "the Discord channel binding changed"
+  | Binding_unreadable -> "the Discord channel binding could not be read"
   | Discord_unconfigured -> "the Discord bot is not configured"
   | Original_unavailable -> "the original Discord message could not be read"
   | Original_mismatch -> "Discord returned a different message"
+  | Original_untyped -> "Discord returned a message without a type"
   | Deadline_exceeded -> "the Discord message read timed out"
 ;;
 
@@ -49,7 +54,7 @@ let string_field name value =
   | _ -> None
 ;;
 
-let location ~recall ~guild_id ~channel_id ~channel_name ~parent_channel_id ~message_ids =
+let location ~recall ~guild_id ~channel_id ~channel_name ~parent_channel_id ~message_id =
   let line key value = [ key, value ] in
   let optional key = function
     | None -> []
@@ -73,10 +78,7 @@ let location ~recall ~guild_id ~channel_id ~channel_name ~parent_channel_id ~mes
        @ optional
            "thread_parent_channel_name"
            (recall Keeper_connector_names.Channel ~id:parent_id))
-  @ (match message_ids with
-     | [] -> []
-     | [ message_id ] -> line "message_id" message_id
-     | message_ids -> line "message_ids" (String.concat ", " message_ids))
+  @ optional "message_id" message_id
 ;;
 
 let attachment_names message =
@@ -107,10 +109,7 @@ let reply_of_referenced ~referenced ~message_id ~bot_user_id ~keeper_name =
          { message_id
          ; author_id
          ; author_name = Discord_gateway_state.user_display_name author
-         ; by_this_keeper =
-             (match bot_user_id with
-              | Some bot_user_id -> String.equal bot_user_id author_id
-              | None -> false)
+         ; from_this_bot = Option.map (String.equal author_id) bot_user_id
          ; content =
              Discord_gateway_state.render_content
                ~self
@@ -129,7 +128,7 @@ let reply_of_message ~channel_id ~message_id ~bot_user_id ~keeper_name message =
     match field "type" message with
     | Some (`Int kind) when kind = reply_message_type ->
       (match Option.bind (field "message_reference" message) (string_field "message_id") with
-       | None -> Error Original_mismatch
+       | None -> Ok Reply_target_unnamed
        | Some target_id ->
          Ok
            (match field "referenced_message" message with
@@ -137,27 +136,63 @@ let reply_of_message ~channel_id ~message_id ~bot_user_id ~keeper_name message =
             | Some (`Assoc _ as referenced) ->
               reply_of_referenced ~referenced ~message_id:target_id ~bot_user_id ~keeper_name
             | Some _ | None -> Reply_target_not_returned { message_id = target_id }))
-    | _ -> Ok Not_a_reply
+    | Some (`Int _) -> Ok Not_a_reply
+    | Some _ | None -> Error Original_untyped
+;;
+
+(* A character a reader may take as a line break: LF, VT, FF, CR, NEL, LINE
+   SEPARATOR and PARAGRAPH SEPARATOR. *)
+let is_line_break uchar =
+  match Uchar.to_int uchar with
+  | 0x0A | 0x0B | 0x0C | 0x0D | 0x85 | 0x2028 | 0x2029 -> true
+  | _ -> false
+;;
+
+(* [text] with each line break, CRLF counting once, replaced. *)
+let replace_line_breaks ~replacement text =
+  let length = String.length text in
+  let buffer = Buffer.create length in
+  let rec scan index =
+    if index < length then (
+      let decoded = String.get_utf_8_uchar text index in
+      let width = Uchar.utf_decode_length decoded in
+      let crlf =
+        text.[index] = '\r' && index + 1 < length && text.[index + 1] = '\n'
+      in
+      if not crlf then (
+        if Uchar.utf_decode_is_valid decoded
+           && is_line_break (Uchar.utf_decode_uchar decoded)
+        then Buffer.add_string buffer replacement
+        else Buffer.add_substring buffer text index width);
+      scan (index + width))
+  in
+  scan 0;
+  Buffer.contents buffer
 ;;
 
 let quoted text =
-  String.split_on_char '\n' text
-  |> List.map (fun line ->
-    "> " ^ String.concat "" (String.split_on_char '\r' line))
+  replace_line_breaks ~replacement:"\n" text
+  |> String.split_on_char '\n'
+  |> List.map (fun line -> "> " ^ line)
 ;;
 
 let one_line value =
-  String.map (fun c -> if c = '\n' || c = '\r' || c = '\t' then ' ' else c) value
+  replace_line_breaks ~replacement:" " value
+  |> String.map (fun c -> if c = '\t' then ' ' else c)
   |> String.trim
 ;;
 
 let reply_lines ~message_id:replying = function
   | Not_a_reply -> []
-  | Reply { message_id; author_id; author_name; by_this_keeper; content; attachment_names } ->
+  | Reply { message_id; author_id; author_name; from_this_bot; content; attachment_names } ->
     let author =
-      if by_this_keeper
-      then "your own message"
-      else
+      match from_this_bot with
+      | Some true ->
+        (* One bot account posts for every Keeper bound to it, for operator
+           replies and for notices. *)
+        "a message this bot account posted (it may be yours, an operator's or another \
+         Keeper's)"
+      | Some false | None ->
         Printf.sprintf
           "a message by %s (user_id %s)"
           (match author_name with
@@ -173,7 +208,10 @@ let reply_lines ~message_id:replying = function
     in
     let body =
       match body @ attached with
-      | [] -> [ "> (no text)" ]
+      | [] ->
+        [ "> (no text or attachment to quote; an embed, sticker, poll or forward is not \
+           shown here)"
+        ]
       | lines -> lines
     in
     Printf.sprintf
@@ -182,6 +220,11 @@ let reply_lines ~message_id:replying = function
       author
       message_id
     :: body
+  | Reply_target_unnamed ->
+    [ Printf.sprintf
+        "[message_id %s is a reply, but Discord did not name the message it answers]"
+        replying
+    ]
   | Reply_target_deleted { message_id } ->
     [ Printf.sprintf
         "[message_id %s replies to a deleted message, message_id %s]"
@@ -202,75 +245,72 @@ let reply_lines ~message_id:replying = function
     ]
 ;;
 
-(* Reads every message under one deadline, so a turn with many messages waits no
-   longer than a turn with one. *)
-let read_replies ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_ids =
-  let unchecked unread =
-    List.map (fun message_id -> message_id, Reply_unchecked unread) message_ids
-  in
-  let bound =
+(* The wait is bounded by one request timeout, so an unreachable Discord delays
+   the turn by that much and no more. *)
+let read_original ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id =
+  let open Result.Syntax in
+  let* () =
     match
       State.resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id
     with
-    | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
-    | Ok None | Error _ -> false
+    | Ok (Some binding) when String.equal binding.keeper_name keeper_name -> Ok ()
+    | Ok (Some _ | None) -> Error Binding_changed
+    | Error error ->
+      Log.Server.warn
+        "discord turn context: binding lookup failed: %s"
+        (State.binding_lookup_error_to_string error);
+      Error Binding_unreadable
   in
-  if not bound
-  then unchecked Binding_changed
-  else
-    match Env_config_discord.bot_token_opt () with
-    | None -> unchecked Discord_unconfigured
-    | Some token ->
-      let deadline = Eio.Time.now clock +. Masc_http_client.default_request_timeout_sec in
-      let read message_id =
-        let open Result.Syntax in
-        let snowflake id =
-          Discord_rest_client.snowflake_of_string id
-          |> Result.map_error (fun _ -> Original_mismatch)
-        in
-        let* channel_snowflake = snowflake channel_id in
-        let* message_snowflake = snowflake message_id in
-        let remaining = deadline -. Eio.Time.now clock in
-        let* () = if remaining > 0. then Ok () else Error Deadline_exceeded in
-        let* message =
-          try
-            Eio.Time.with_timeout_exn clock remaining (fun () ->
-              Discord_rest_client.get_message
-                ~clock
-                ~token
-                ~channel_id:channel_snowflake
-                ~message_id:message_snowflake
-                ()
-              |> Result.map_error (fun error ->
-                Log.Server.warn
-                  "discord turn context: reading message %s failed: %s"
-                  message_id
-                  (Format.asprintf "%a" Discord_rest_client.pp_error error);
-                Original_unavailable))
-          with
-          | Eio.Time.Timeout -> Error Deadline_exceeded
-        in
-        reply_of_message
-          ~channel_id
-          ~message_id
-          ~bot_user_id:(State.current_bot_user_id ())
-          ~keeper_name
-          message
-      in
-      List.map
-        (fun message_id ->
-           ( message_id
-           , match read message_id with
-             | Ok reply -> reply
-             | Error unread -> Reply_unchecked unread ))
-        message_ids
+  let* token =
+    Option.to_result ~none:Discord_unconfigured (Env_config_discord.bot_token_opt ())
+  in
+  let snowflake id =
+    Discord_rest_client.snowflake_of_string id
+    |> Result.map_error (fun _ -> Original_mismatch)
+  in
+  let* channel_snowflake = snowflake channel_id in
+  let* message_snowflake = snowflake message_id in
+  let* message =
+    try
+      Eio.Time.with_timeout_exn clock Masc_http_client.default_request_timeout_sec (fun () ->
+        Discord_rest_client.get_message
+          ~clock
+          ~token
+          ~channel_id:channel_snowflake
+          ~message_id:message_snowflake
+          ()
+        |> Result.map_error (fun error ->
+          Log.Server.warn
+            "discord turn context: reading message %s failed: %s"
+            message_id
+            (Format.asprintf "%a" Discord_rest_client.pp_error error);
+          Original_unavailable))
+    with
+    | Eio.Time.Timeout -> Error Deadline_exceeded
+  in
+  reply_of_message
+    ~channel_id
+    ~message_id
+    ~bot_user_id:(State.current_bot_user_id ())
+    ~keeper_name
+    message
+;;
+
+let read_reply ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id =
+  match read_original ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id with
+  | Ok reply -> reply
+  | Error unread ->
+    Log.Server.warn
+      "discord turn context: message %s was not read: %s"
+      message_id
+      (unread_reason unread);
+    Reply_unchecked unread
 ;;
 
 let load
       ~base_path
       ~clock
       ~keeper_name
-      ~batch_message_ids
       (source : Keeper_chat_operation_payload.decoded_source)
   =
   match source.surface with
@@ -278,11 +318,6 @@ let load
       { guild_id; channel_id; channel_name; parent_channel_id; thread_id = _ } ->
     let recall scope ~id =
       Keeper_connector_names.recall ~base_dir:base_path ~connector:State.channel ~scope ~id
-    in
-    let message_ids =
-      match batch_message_ids with
-      | [] -> Option.to_list source.external_message_id
-      | ids -> ids
     in
     Some
       { location =
@@ -292,9 +327,13 @@ let load
             ~channel_id
             ~channel_name
             ~parent_channel_id
-            ~message_ids
-      ; replies =
-          read_replies ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_ids
+            ~message_id:source.external_message_id
+      ; reply =
+          Option.map
+            (fun message_id ->
+               ( message_id
+               , read_reply ~clock ~keeper_name ~channel_id ~parent_channel_id ~message_id ))
+            source.external_message_id
       }
   | Surface_ref.Dashboard _
   | Surface_ref.Slack _

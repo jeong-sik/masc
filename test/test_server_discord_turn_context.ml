@@ -65,11 +65,48 @@ let test_reply_is_quoted_line_by_line () =
     rendered
 ;;
 
-let test_reply_to_the_keeper_says_so () =
-  match read ~referenced:(referenced_by ~author_id:bot_user_id ~content:"네") () with
-  | Ok (Context.Reply { by_this_keeper; _ }) ->
-    check bool "own message" true by_this_keeper
-  | Ok _ | Error _ -> fail "expected a reply"
+(* The bot account posts for more than this Keeper, so the line does not claim
+   the Keeper wrote it. *)
+let test_reply_to_the_bot_account_does_not_claim_authorship () =
+  match
+    lines (read ~referenced:(referenced_by ~author_id:bot_user_id ~content:"네") ())
+  with
+  | header :: _ ->
+    check string "bot account header"
+      "[message_id 400000000000000001 replies to a message this bot account posted (it may \
+       be yours, an operator's or another Keeper's), message_id 400000000000000000]"
+      header
+  | [] -> fail "expected a reply header"
+;;
+
+let test_every_line_break_keeps_the_quote_prefix () =
+  let content = "a\r\nb\rc\xe2\x80\xa8d\xc2\x85e" in
+  match
+    lines (read ~referenced:(referenced_by ~author_id:"500000000000000005" ~content) ())
+  with
+  | _ :: quoted ->
+    check (list string) "quoted lines"
+      [ "> a"; "> b"; "> c"; "> d"; "> e"; "> [attached: plan.pdf]" ]
+      quoted
+  | [] -> fail "expected a reply"
+;;
+
+let test_a_reply_without_a_target_or_a_type () =
+  let read_fields fields =
+    Context.reply_of_message
+      ~channel_id
+      ~message_id
+      ~bot_user_id:(Some bot_user_id)
+      ~keeper_name:"sangsu"
+      (`Assoc
+          ([ "id", `String message_id; "channel_id", `String channel_id ] @ fields))
+  in
+  (match read_fields [ "type", `Int 19 ] with
+   | Ok Context.Reply_target_unnamed -> ()
+   | Ok _ | Error _ -> fail "a reply without a reference has an unnamed target");
+  match read_fields [] with
+  | Error Context.Original_untyped -> ()
+  | Ok _ | Error _ -> fail "a message without a type is not read as a plain message"
 ;;
 
 let test_deleted_and_missing_targets_differ () =
@@ -123,7 +160,7 @@ let test_location_names_thread_and_server () =
        ~channel_id:"300"
        ~channel_name:(Some "설계")
        ~parent_channel_id:(Some "200")
-       ~message_ids:[ "400" ]);
+       ~message_id:(Some "400"));
   check (list (pair string string)) "direct message"
     [ "direct_message", "true"; "channel_id", "300" ]
     (Context.location
@@ -132,16 +169,7 @@ let test_location_names_thread_and_server () =
        ~channel_id:"300"
        ~channel_name:None
        ~parent_channel_id:None
-       ~message_ids:[]);
-  check (list (pair string string)) "batched messages"
-    [ "direct_message", "true"; "channel_id", "300"; "message_ids", "400, 401" ]
-    (Context.location
-       ~recall
-       ~guild_id:None
-       ~channel_id:"300"
-       ~channel_name:None
-       ~parent_channel_id:None
-       ~message_ids:[ "400"; "401" ])
+       ~message_id:None)
 ;;
 
 let () =
@@ -149,7 +177,11 @@ let () =
     "discord turn context"
     [ ( "reply"
       , [ test_case "quoted line by line" `Quick test_reply_is_quoted_line_by_line
-        ; test_case "reply to the keeper" `Quick test_reply_to_the_keeper_says_so
+        ; test_case "reply to the bot account" `Quick
+            test_reply_to_the_bot_account_does_not_claim_authorship
+        ; test_case "every line break is quoted" `Quick
+            test_every_line_break_keeps_the_quote_prefix
+        ; test_case "no target or no type" `Quick test_a_reply_without_a_target_or_a_type
         ; test_case "deleted and missing" `Quick test_deleted_and_missing_targets_differ
         ; test_case "only reply messages" `Quick test_only_reply_messages_answer_something
         ; test_case "different message refused" `Quick test_a_different_message_is_refused

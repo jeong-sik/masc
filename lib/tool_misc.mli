@@ -15,24 +15,8 @@ type context = {
   help_schemas : Masc_domain.tool_schema list;
 }
 
-val parse_searxng_json : string -> ((string * string * Tool_misc_web_search.row_text) list, Tool_misc_web_search.provider_error) result
-val parse_brave_json : string -> ((string * string * Tool_misc_web_search.row_text) list, Tool_misc_web_search.provider_error) result
-val parse_brave_llm_context_json : string -> ((string * string * string list) list, Tool_misc_web_search.provider_error) result
-val parse_ollama_search_json : string -> ((string * string * Tool_misc_web_search.row_text) list, Tool_misc_web_search.provider_error) result
-val parse_tavily_json : string -> ((string * string * Tool_misc_web_search.row_text) list, Tool_misc_web_search.provider_error) result
-val parse_exa_json : string -> ((string * string * Tool_misc_web_search.row_text) list, Tool_misc_web_search.provider_error) result
-val parse_bing_search_json : string -> ((string * string * Tool_misc_web_search.row_text) list, Tool_misc_web_search.provider_error) result
-val redact_transport_error_detail : string -> string
-val web_search_provider_error_to_string : Tool_misc_web_search.provider_error -> string
-val web_search_provider_plan : unit -> string list
 (* The outcome type is referenced by name, never restated inline, so a
    variant added to the named type can never leave a stale copy here. *)
-val web_search_simulate_for_test :
-  query:string ->
-  limit:int ->
-  (string * Tool_misc_web_search.simulated_provider_outcome) list ->
-  Tool_result.result
-
 val with_web_search_simulation_for_test :
   outcomes:(string * Tool_misc_web_search.simulated_provider_outcome) list ->
   (unit -> 'a) ->

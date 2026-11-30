@@ -501,19 +501,6 @@ let () =
               ~handler_binding:Tag_dispatch
               ~is_read_only:(is_read_only operation)
               ()))
-let parse_searxng_json = Tool_misc_web_search.parse_searxng_json
-let parse_brave_json = Tool_misc_web_search.parse_brave_json
-let parse_brave_llm_context_json = Tool_misc_web_search.parse_brave_llm_context_json
-let parse_ollama_search_json = Tool_misc_web_search.parse_ollama_search_json
-let parse_tavily_json = Tool_misc_web_search.parse_tavily_json
-let parse_exa_json = Tool_misc_web_search.parse_exa_json
-let parse_bing_search_json = Tool_misc_web_search.parse_bing_search_json
-let redact_transport_error_detail = Tool_misc_web_search.redact_transport_error_detail
-let web_search_provider_error_to_string = Tool_misc_web_search.provider_error_to_string
-let web_search_provider_plan = Tool_misc_web_search.provider_plan
-let web_search_simulate_for_test ~query ~limit outcomes =
-  Tool_misc_web_search.simulate_for_test ~query ~limit outcomes
-
 let with_web_search_simulation_for_test ~outcomes f =
   Tool_misc_web_search.with_simulated_search_for_test ~outcomes f
 

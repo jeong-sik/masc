@@ -78,10 +78,69 @@ data class ToolMetadata(
 )
 
 @Serializable
+enum class OperationState {
+    @SerialName("Queued") Queued,
+    @SerialName("Running") Running,
+    @SerialName("Succeeded") Succeeded,
+    @SerialName("Failed") Failed,
+    @SerialName("Cancelled") Cancelled,
+}
+
+@Serializable
+enum class InteractiveOutcome {
+    @SerialName("applied") Applied,
+    @SerialName("stale_control") StaleControl,
+    @SerialName("paused") Paused,
+    @SerialName("replayed") Replayed,
+}
+
+@Serializable
+data class InterruptError(
+    @SerialName("message") val message: String,
+    @SerialName("code") val code: String,
+    @SerialName("incidentId") val incidentId: String,
+)
+
+@Serializable
+data class InteractiveReceipt(
+    @SerialName("outcome") val outcome: InteractiveOutcome,
+    @SerialName("chatControlToken") val chatControlToken: String,
+    @SerialName("signalled") val signalled: Boolean,
+    @SerialName("resumed") val resumed: Boolean,
+    @SerialName("interruptError") val interruptError: InterruptError? = null,
+)
+
+@Serializable
+data class MascRunStarted(
+    @SerialName("operationId") val operationId: String,
+    @SerialName("state") val state: OperationState,
+    @SerialName("queuedCount") val queuedCount: Long,
+    @SerialName("interactive") val interactive: InteractiveReceipt? = null,
+)
+
+@Serializable
+data class RunStartedMetadata(
+    @SerialName("masc") val masc: MascRunStarted,
+)
+
+@Serializable
 data class RunStarted(
     @SerialName("timestamp") val timestamp: Long,
     @SerialName("threadId") val threadId: String,
     @SerialName("runId") val runId: String,
+    @SerialName("protocolVersion") val protocolVersion: String,
+    @SerialName("metadata") val metadata: RunStartedMetadata? = null,
+)
+
+@Serializable
+enum class RunOutcomeKind {
+    @SerialName("success") RunSucceeded,
+    @SerialName("cancelled") RunCancelled,
+}
+
+@Serializable
+data class RunOutcome(
+    @SerialName("type") val kind: RunOutcomeKind,
 )
 
 @Serializable
@@ -89,6 +148,7 @@ data class RunFinished(
     @SerialName("timestamp") val timestamp: Long,
     @SerialName("threadId") val threadId: String,
     @SerialName("runId") val runId: String,
+    @SerialName("outcome") val outcome: RunOutcome,
 )
 
 @Serializable
@@ -190,8 +250,16 @@ data class ToolCallEnd(
 sealed interface CustomName {
     val wireName: String
 
-    data object KeeperChatOperationAccepted : CustomName {
-        override val wireName: String = "masc.KEEPER_CHAT_OPERATION_ACCEPTED"
+    data object KeeperTurnStarted : CustomName {
+        override val wireName: String = "masc.KEEPER_TURN_STARTED"
+    }
+
+    data object KeeperTurnFinished : CustomName {
+        override val wireName: String = "masc.KEEPER_TURN_FINISHED"
+    }
+
+    data object KeeperTurnFailed : CustomName {
+        override val wireName: String = "masc.KEEPER_TURN_FAILED"
     }
 
     data object KeeperConnected : CustomName {
@@ -317,7 +385,9 @@ object CustomNameSerializer : KSerializer<CustomName> {
 
     override fun deserialize(decoder: Decoder): CustomName =
         when (val name = decoder.decodeString()) {
-            "masc.KEEPER_CHAT_OPERATION_ACCEPTED" -> CustomName.KeeperChatOperationAccepted
+            "masc.KEEPER_TURN_STARTED" -> CustomName.KeeperTurnStarted
+            "masc.KEEPER_TURN_FINISHED" -> CustomName.KeeperTurnFinished
+            "masc.KEEPER_TURN_FAILED" -> CustomName.KeeperTurnFailed
             "masc.KEEPER_CONNECTED" -> CustomName.KeeperConnected
             "masc.KEEPER_RUNTIME_ATTEMPT_STARTED" -> CustomName.KeeperRuntimeAttemptStarted
             "masc.KEEPER_PROVIDER_RETRY" -> CustomName.KeeperProviderRetry

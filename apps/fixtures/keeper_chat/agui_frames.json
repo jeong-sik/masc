@@ -1,7 +1,43 @@
 [
   {
-    "case": "run_started",
+    "case": "run_started, queued",
     "frame": {
+      "metadata": {
+        "masc": {
+          "operationId": "op-1",
+          "queuedCount": 2,
+          "state": "Queued"
+        }
+      },
+      "protocolVersion": "1.0",
+      "runId": "keeper-operation-run-op-1",
+      "threadId": "keeper:imp",
+      "timestamp": 1795821563250,
+      "type": "RUN_STARTED"
+    }
+  },
+  {
+    "case": "run_started, interactive with an interrupt error",
+    "frame": {
+      "metadata": {
+        "masc": {
+          "interactive": {
+            "chatControlToken": "ctl-1",
+            "interruptError": {
+              "code": "interrupt_failed",
+              "incidentId": "op-1",
+              "message": "The interrupt failed."
+            },
+            "outcome": "applied",
+            "resumed": false,
+            "signalled": true
+          },
+          "operationId": "op-1",
+          "queuedCount": 0,
+          "state": "Running"
+        }
+      },
+      "protocolVersion": "1.0",
       "runId": "keeper-operation-run-op-1",
       "threadId": "keeper:imp",
       "timestamp": 1795821563250,
@@ -11,6 +47,7 @@
   {
     "case": "run_started on the default thread (/ag-ui/events prime)",
     "frame": {
+      "protocolVersion": "1.0",
       "runId": "session-1",
       "threadId": "default",
       "timestamp": 1795821563250,
@@ -20,6 +57,17 @@
   {
     "case": "run_finished",
     "frame": {
+      "outcome": { "type": "success" },
+      "runId": "keeper-operation-run-op-1",
+      "threadId": "keeper:imp",
+      "timestamp": 1795821563250,
+      "type": "RUN_FINISHED"
+    }
+  },
+  {
+    "case": "run_finished cancelled",
+    "frame": {
+      "outcome": { "type": "cancelled" },
       "runId": "keeper-operation-run-op-1",
       "threadId": "keeper:imp",
       "timestamp": 1795821563250,
@@ -29,6 +77,7 @@
   {
     "case": "run_finished at a whole-second timestamp",
     "frame": {
+      "outcome": { "type": "success" },
       "runId": "keeper-operation-run-op-1",
       "threadId": "keeper:imp",
       "timestamp": 13000,
@@ -38,8 +87,8 @@
   {
     "case": "run_error with code",
     "frame": {
-      "code": "event_error",
-      "message": "stream cut",
+      "code": "Turn_exception",
+      "message": "The operation could not complete.",
       "timestamp": 1795821563250,
       "type": "RUN_ERROR"
     }
@@ -318,6 +367,54 @@
     }
   },
   {
+    "case": "custom KEEPER_TURN_STARTED",
+    "frame": {
+      "metadata": {
+        "masc": {
+          "runId": "keeper-operation-run-op-1",
+          "threadId": "keeper:imp"
+        }
+      },
+      "name": "masc.KEEPER_TURN_STARTED",
+      "timestamp": 1795821563250,
+      "type": "CUSTOM",
+      "value": {}
+    }
+  },
+  {
+    "case": "custom KEEPER_TURN_FINISHED",
+    "frame": {
+      "metadata": {
+        "masc": {
+          "runId": "keeper-operation-run-op-1",
+          "threadId": "keeper:imp"
+        }
+      },
+      "name": "masc.KEEPER_TURN_FINISHED",
+      "timestamp": 1795821563250,
+      "type": "CUSTOM",
+      "value": {}
+    }
+  },
+  {
+    "case": "custom KEEPER_TURN_FAILED",
+    "frame": {
+      "metadata": {
+        "masc": {
+          "runId": "keeper-operation-run-op-1",
+          "threadId": "keeper:imp"
+        }
+      },
+      "name": "masc.KEEPER_TURN_FAILED",
+      "timestamp": 1795821563250,
+      "type": "CUSTOM",
+      "value": {
+        "code": "event_error",
+        "message": "The Keeper turn failed."
+      }
+    }
+  },
+  {
     "case": "custom with run_id and null value",
     "frame": {
       "metadata": {
@@ -355,20 +452,6 @@
       "timestamp": 1795821563250,
       "type": "CUSTOM",
       "value": { "attachment_id": "att_1", "role": "assistant" }
-    }
-  },
-  {
-    "case": "of_custom accepted",
-    "frame": {
-      "metadata": { "masc": { "threadId": "default" } },
-      "name": "masc.KEEPER_CHAT_OPERATION_ACCEPTED",
-      "timestamp": 1795821563250,
-      "type": "CUSTOM",
-      "value": {
-        "operation_id": "op-1",
-        "queued_count": 0,
-        "state": "queued"
-      }
     }
   },
   {

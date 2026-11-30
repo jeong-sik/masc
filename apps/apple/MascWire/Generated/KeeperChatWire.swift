@@ -114,15 +114,97 @@ public struct ToolMetadata: Decodable, Equatable, Sendable {
     }
 }
 
+public enum OperationState: String, Decodable, Equatable, Sendable {
+    case queued = "Queued"
+    case running = "Running"
+    case succeeded = "Succeeded"
+    case failed = "Failed"
+    case cancelled = "Cancelled"
+}
+
+public enum InteractiveOutcome: String, Decodable, Equatable, Sendable {
+    case applied = "applied"
+    case staleControl = "stale_control"
+    case paused = "paused"
+    case replayed = "replayed"
+}
+
+public struct InterruptError: Decodable, Equatable, Sendable {
+    public let message: String
+    public let code: String
+    public let incidentId: String
+
+    private enum CodingKeys: String, CodingKey {
+        case message = "message"
+        case code = "code"
+        case incidentId = "incidentId"
+    }
+}
+
+public struct InteractiveReceipt: Decodable, Equatable, Sendable {
+    public let outcome: InteractiveOutcome
+    public let chatControlToken: String
+    public let signalled: Bool
+    public let resumed: Bool
+    public let interruptError: InterruptError?
+
+    private enum CodingKeys: String, CodingKey {
+        case outcome = "outcome"
+        case chatControlToken = "chatControlToken"
+        case signalled = "signalled"
+        case resumed = "resumed"
+        case interruptError = "interruptError"
+    }
+}
+
+public struct MascRunStarted: Decodable, Equatable, Sendable {
+    public let operationId: String
+    public let state: OperationState
+    public let queuedCount: Int
+    public let interactive: InteractiveReceipt?
+
+    private enum CodingKeys: String, CodingKey {
+        case operationId = "operationId"
+        case state = "state"
+        case queuedCount = "queuedCount"
+        case interactive = "interactive"
+    }
+}
+
+public struct RunStartedMetadata: Decodable, Equatable, Sendable {
+    public let masc: MascRunStarted
+
+    private enum CodingKeys: String, CodingKey {
+        case masc = "masc"
+    }
+}
+
 public struct RunStarted: Decodable, Equatable, Sendable {
     public let timestamp: Int
     public let threadId: String
     public let runId: String
+    public let protocolVersion: String
+    public let metadata: RunStartedMetadata?
 
     private enum CodingKeys: String, CodingKey {
         case timestamp = "timestamp"
         case threadId = "threadId"
         case runId = "runId"
+        case protocolVersion = "protocolVersion"
+        case metadata = "metadata"
+    }
+}
+
+public enum RunOutcomeKind: String, Decodable, Equatable, Sendable {
+    case runSucceeded = "success"
+    case runCancelled = "cancelled"
+}
+
+public struct RunOutcome: Decodable, Equatable, Sendable {
+    public let kind: RunOutcomeKind
+
+    private enum CodingKeys: String, CodingKey {
+        case kind = "type"
     }
 }
 
@@ -130,11 +212,13 @@ public struct RunFinished: Decodable, Equatable, Sendable {
     public let timestamp: Int
     public let threadId: String
     public let runId: String
+    public let outcome: RunOutcome
 
     private enum CodingKeys: String, CodingKey {
         case timestamp = "timestamp"
         case threadId = "threadId"
         case runId = "runId"
+        case outcome = "outcome"
     }
 }
 
@@ -299,7 +383,9 @@ public struct ToolCallEnd: Decodable, Equatable, Sendable {
 }
 
 public enum CustomName: Decodable, Equatable, Sendable {
-    case keeperChatOperationAccepted
+    case keeperTurnStarted
+    case keeperTurnFinished
+    case keeperTurnFailed
     case keeperConnected
     case keeperRuntimeAttemptStarted
     case keeperProviderRetry
@@ -335,7 +421,9 @@ public enum CustomName: Decodable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let name = try decoder.singleValueContainer().decode(String.self)
         switch name {
-        case "masc.KEEPER_CHAT_OPERATION_ACCEPTED": self = .keeperChatOperationAccepted
+        case "masc.KEEPER_TURN_STARTED": self = .keeperTurnStarted
+        case "masc.KEEPER_TURN_FINISHED": self = .keeperTurnFinished
+        case "masc.KEEPER_TURN_FAILED": self = .keeperTurnFailed
         case "masc.KEEPER_CONNECTED": self = .keeperConnected
         case "masc.KEEPER_RUNTIME_ATTEMPT_STARTED": self = .keeperRuntimeAttemptStarted
         case "masc.KEEPER_PROVIDER_RETRY": self = .keeperProviderRetry

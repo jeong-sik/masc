@@ -26,7 +26,6 @@ let execute_with_observers_with_authority
       ~(ctx_snapshot : Keeper_types.working_context)
       ~(keeper_turn_id : int option)
       ?source_context
-      ?owned_job_replay
       ?prepared_read
       ?prepared_edit
       ?prepared_write
@@ -86,7 +85,6 @@ let execute_with_observers_with_authority
             ~publication_recovery
             ~ctx_work:ctx_snapshot
             ?source_context
-            ?owned_job_replay
             ?prepared_read
             ?prepared_edit
             ?prepared_write
@@ -114,7 +112,6 @@ let execute_with_observers_with_authority
             ~publication_recovery
             ~ctx_work:ctx_snapshot
             ?source_context
-            ?owned_job_replay
             ?prepared_read
             ?prepared_edit
             ?prepared_write
@@ -141,7 +138,6 @@ let execute_with_observers_with_authority
             ~publication_recovery
             ~ctx_work:ctx_snapshot
             ?source_context
-            ?owned_job_replay
             ?prepared_read
             ?prepared_edit
             ?prepared_write
@@ -168,7 +164,6 @@ let execute_with_observers_with_authority
             ~publication_recovery
             ~ctx_work:ctx_snapshot
             ?source_context
-            ?owned_job_replay
             ?prepared_read
             ?prepared_edit
             ?prepared_write

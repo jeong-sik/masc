@@ -24,7 +24,6 @@ val execute_with_observers
   -> ctx_snapshot:Keeper_types.working_context
   -> keeper_turn_id:int option
   -> ?source_context:Keeper_tool_call_log_context.turn_context
-  -> ?owned_job_replay:Keeper_owned_job_invocation.replay
   -> ?prepared_read:Keeper_tool_filesystem_runtime.prepared_read
   -> ?prepared_edit:Keeper_tool_filesystem_runtime.prepared_edit
   -> ?prepared_write:Keeper_tool_filesystem_runtime.prepared_write
@@ -54,7 +53,6 @@ val execute_with_observers_from_meta
   -> ctx_snapshot:Keeper_types.working_context
   -> keeper_turn_id:int option
   -> ?source_context:Keeper_tool_call_log_context.turn_context
-  -> ?owned_job_replay:Keeper_owned_job_invocation.replay
   -> ?prepared_read:Keeper_tool_filesystem_runtime.prepared_read
   -> ?prepared_edit:Keeper_tool_filesystem_runtime.prepared_edit
   -> ?prepared_write:Keeper_tool_filesystem_runtime.prepared_write

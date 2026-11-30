@@ -1633,13 +1633,12 @@ describe('Keeper response details generation protocol', () => {
 })
 
 
-describe.each(['masc.KEEPER_THINKING_DELTA', 'masc.KEEPER_MEDIA_DELTA'] as const)('Keeper %s response ownership protocol', name => {
+describe('Keeper masc.KEEPER_MEDIA_DELTA response ownership protocol', () => {
+  const name = 'masc.KEEPER_MEDIA_DELTA'
   const event = (response: unknown) => ({
     type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
     ag_ui_event: { type: 'CUSTOM', name,
-      value: name === 'masc.KEEPER_THINKING_DELTA'
-        ? { index: 0, delta: 'reason', response }
-        : { index: 0, media_type: 'image/png', source_type: 'url', media_ref: 'https://example.com/generated.png', response },
+      value: { index: 0, media_type: 'image/png', source_type: 'url', media_ref: 'https://example.com/generated.png', response },
       timestamp: 1712000000,
       metadata: { masc: { threadId: 'keeper-consumer:fixture', runId: 'run-1' } } },
   })
@@ -1649,8 +1648,8 @@ describe.each(['masc.KEEPER_THINKING_DELTA', 'masc.KEEPER_MEDIA_DELTA'] as const
       success: true, data: { ag_ui_event: { name, value: { response } } },
     })
   })
-  it('requires ownership for media while retaining optional thinking ownership', () => {
-    expect(SSEMessageSchema.safeParse(event(undefined)).success).toBe(name === 'masc.KEEPER_THINKING_DELTA')
+  it('requires ownership for media', () => {
+    expect(SSEMessageSchema.safeParse(event(undefined)).success).toBe(false)
   })
   it.each([null, {}, { content_generation: 7 }, { stream_scope: 0 },
     { content_generation: -1, stream_scope: 0 },
@@ -1684,6 +1683,67 @@ describe('Keeper text response ownership protocol', () => {
     { textResponse: { content_generation: 7, stream_scope: 0 }, textStreamScope: 0 },
   ])('rejects ambiguous text ownership %j', value => {
     expect(SSEMessageSchema.safeParse(event(value)).success).toBe(false)
+  })
+  it('requires the messageId AG-UI 1.0 requires', () => {
+    const { messageId: _messageId, ...withoutId } = event({}).ag_ui_event
+    expect(SSEMessageSchema.safeParse({ ...event({}), ag_ui_event: withoutId })).toMatchObject({
+      success: false, error: { issues: [{ path: 'ag_ui_event.messageId' }] },
+    })
+  })
+})
+
+
+// One thinking block of one provider response is one reasoning message; the
+// response and the block ride in metadata.masc (RFC-agui-1-0-conformance D2).
+describe('Keeper reasoning frames', () => {
+  const response = { content_generation: 7, stream_scope: 2 }
+  const frame = (type: string, extra: Record<string, unknown> = {}, masc: Record<string, unknown> = {}) => ({
+    type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
+    ag_ui_event: {
+      type, messageId: 'keeper-reasoning-run-1-7-2-0', timestamp: 1712000000, ...extra,
+      metadata: { masc: {
+        threadId: 'keeper-consumer:fixture', runId: 'run-1', reasoningResponse: response, thinkingBlockIndex: 0, ...masc,
+      } },
+    },
+  })
+  it.each([
+    ['REASONING_START', {}],
+    ['REASONING_MESSAGE_START', { role: 'reasoning' }],
+    ['REASONING_MESSAGE_CONTENT', { delta: 'checking logs' }],
+    ['REASONING_MESSAGE_END', {}],
+    ['REASONING_END', {}],
+  ] as const)('accepts %s', (type, extra) => {
+    expect(SSEMessageSchema.safeParse(frame(type, extra)).success).toBe(true)
+  })
+  it('names the response and block of the reasoning it carries', () => {
+    expect(parseSSEMessage(frame('REASONING_MESSAGE_CONTENT', { delta: 'checking logs' }))).toMatchObject({
+      ag_ui_event: { metadata: { masc: { reasoningResponse: response, thinkingBlockIndex: 0 } } },
+    })
+  })
+  it.each([
+    ['without messageId', frame('REASONING_END', { messageId: undefined }), 'ag_ui_event.messageId'],
+    ['without the role reasoning', frame('REASONING_MESSAGE_START', { role: 'assistant' }), 'ag_ui_event.role'],
+    ['without delta', frame('REASONING_MESSAGE_CONTENT'), 'ag_ui_event.delta'],
+    ['without a response', frame('REASONING_START', {}, { reasoningResponse: undefined }),
+      'ag_ui_event.metadata.masc.reasoningResponse'],
+    ['with a partial response', frame('REASONING_START', {}, { reasoningResponse: { content_generation: 7 } }),
+      'ag_ui_event.metadata.masc.reasoningResponse.stream_scope'],
+    ['with a negative block', frame('REASONING_START', {}, { thinkingBlockIndex: -1 }),
+      'ag_ui_event.metadata.masc.thinkingBlockIndex'],
+    ['with a text owner field', frame('REASONING_START', {}, { textResponse: response }),
+      'ag_ui_event.metadata.masc.textResponse'],
+  ])('rejects a reasoning frame %s', (_label, message, path) => {
+    expect(SSEMessageSchema.safeParse(JSON.parse(JSON.stringify(message)))).toMatchObject({
+      success: false, error: { issues: [{ path }] },
+    })
+  })
+  it('refuses the thinking CUSTOM that REASONING_MESSAGE_CONTENT replaced', () => {
+    expect(SSEMessageSchema.safeParse({
+      type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
+      ag_ui_event: { type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', timestamp: 1712000000,
+        value: { index: 0, delta: 'reason', response },
+        metadata: { masc: { threadId: 'keeper-consumer:fixture', runId: 'run-1' } } },
+    }).success).toBe(false)
   })
 })
 

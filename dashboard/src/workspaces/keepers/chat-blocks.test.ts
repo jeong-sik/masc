@@ -1015,7 +1015,10 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     })
 
     expect(dispatcher.dispatch({ type: 'RUN_STARTED' })).toEqual({ terminal: false })
-    expect(dispatcher.dispatch({ type: 'CUSTOM', name: 'masc.KEEPER_THINKING_DELTA', value: { index: 0, delta: 'plan' } })).toEqual({ terminal: false })
+    expect(dispatcher.dispatch({
+      type: 'REASONING_MESSAGE_CONTENT', messageId: 'keeper-reasoning-run-1-1-0-0', delta: 'plan',
+      metadata: { masc: { reasoningResponse: { content_generation: 1, stream_scope: 0 }, thinkingBlockIndex: 0 } },
+    })).toEqual({ terminal: false })
     // The frame's toolCallId is the server's; the callbacks get the
     // provider's, from metadata.masc.
     const toolMetadata = { masc: { providerToolCallId: 'tc-1' } }

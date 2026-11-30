@@ -1,8 +1,9 @@
 (* Which dashboard slice each pushed event type is delivered on.
 
    The server routes by it and rejects subscriptions to a slice outside its
-   image. The WebSocket acceptor and the transport test read this table and
-   keep no list of their own.
+   image. The WebSocket acceptor reads this table; the transport test also
+   names the accepted slices literally, as the expected values for whether
+   a slice the route accepts is one the server can produce.
 
    The pairs are the definition: the slice names are its image rather than a
    second list, so a slice cannot be accepted that no event reaches. *)

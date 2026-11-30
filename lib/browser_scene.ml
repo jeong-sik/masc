@@ -19,8 +19,10 @@ type region_role =
 
 (* Role names arrive as strings from the browser. They are classified once at
    this boundary into a closed set; [Unknown] keeps the trimmed name. Nothing
-   in lib or bin reads the classified value: [project] checks the scene and
-   hands the browser's JSON on unchanged. *)
+   in lib or bin reads the classified value: [project] checks the scene, then
+   [Browser_binding.annotate] adds or overwrites the outer fields it owns and
+   [project] replaces elapsed_ms; only the scene's role value passes through
+   unchanged. *)
 let region_role_of_string value =
   let trimmed = String.trim value in
   match String.lowercase_ascii trimmed with

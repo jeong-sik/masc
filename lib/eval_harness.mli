@@ -7,7 +7,7 @@
 
     The [score_std_dev] aggregator is hidden. Callers consume the typed
     records, the tool-expectation runner, pass@k / summary builders,
-    {!scenario_of_json}, and {!report_to_string}.
+    and {!report_to_string}.
 
     @since 2.73.0 *)
 
@@ -145,10 +145,6 @@ val summarize_runs :
     {!eval_result} (pass@k, mean score, consistency, total cost). The caller
     must first separate model/configuration/experiment cohorts. Missing run
     costs remain unknown in the result rather than forming a partial total. *)
-
-(** {1 Scenario IO} *)
-
-val scenario_of_json : Yojson.Safe.t -> (scenario, string) result
 
 (** {1 Reporting} *)
 

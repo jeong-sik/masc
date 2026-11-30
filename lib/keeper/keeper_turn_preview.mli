@@ -133,9 +133,6 @@ val current : keeper_name:string -> t option
 (** Last installed snapshot for diagnostics across workspaces; not proof of a
     running owner. *)
 
-val current_for_workspace : base_path:string -> keeper_name:string -> t option
-(** Last installed snapshot for diagnostics scoped to [base_path]. *)
-
 val current_for_turn :
   base_path:string -> keeper_name:string -> interrupt_token:Keeper_interrupt_token.t -> t option
 (** Only the exact Owner slot in [base_path] can read its preview. Before its

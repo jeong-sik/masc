@@ -440,12 +440,6 @@ let note_work_context ~writer work_context =
       };
     shown_after_write writer))
 
-let current_for_workspace ~base_path ~keeper_name =
-  with_lock (fun () ->
-    Option.map
-      (fun writer -> (!writer).preview)
-      (Hashtbl.find_opt table (base_path, keeper_name)))
-
 let current ~keeper_name =
   with_lock (fun () ->
     Hashtbl.fold

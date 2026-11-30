@@ -202,12 +202,9 @@ val consume_periodic : now:float -> periodic_cadence
 
 include module type of struct include Keeper_stimulus_wake_policy end
 
-type inbound_queue_mode = Keeper_arrived_stimuli.inbound_queue_mode =
-  | Steer
-  | FollowUp
-  | Coalesce
-
-(** Adaptive spontaneous idle backoff ladder (30m -> 1h -> 2h). *)
+(** Adaptive spontaneous idle backoff ladder: one, two and four times the
+    heartbeat's base interval ({!adaptive_idle_interval}). The constructor
+    names are those three intervals for a 30-minute base. *)
 type idle_backoff_stage =
   | Idle_30m
   | Idle_1h
@@ -216,15 +213,6 @@ type idle_backoff_stage =
 type adaptive_idle_state
 
 val default_stagger_tick_sec : float
-val adaptive_idle_30m_sec : float
-val adaptive_idle_1h_sec : float
-val adaptive_idle_2h_sec : float
-
-val inbound_queue_mode_of :
-  turn_running:bool ->
-  wake_policy:stimulus_wake_policy ->
-  sender_kind:sender_kind ->
-  inbound_queue_mode
 
 val stagger_offset_sec : keeper_name:string -> tick_interval_sec:float -> float
 val next_staggered_tick :
@@ -245,7 +233,6 @@ val at_tick_deadline_opt : base_path:string -> keeper_name:string -> float optio
 val at_tick_due : base_path:string -> keeper_name:string -> now:float -> bool
 val clear_at_tick_pending : base_path:string -> keeper_name:string -> unit
 
-val idle_backoff_duration : idle_backoff_stage -> float
 val adaptive_idle_interval :
   base_interval_sec:float -> idle_backoff_stage -> float
 
@@ -280,6 +267,3 @@ val adaptive_idle_hold_stage : now:float -> adaptive_idle_state -> adaptive_idle
 val adaptive_idle_due_at : base_interval_sec:float -> adaptive_idle_state -> float
 val adaptive_idle_remaining : now:float -> base_interval_sec:float -> adaptive_idle_state -> float
 val adaptive_idle_is_due : now:float -> base_interval_sec:float -> adaptive_idle_state -> bool
-
-val input_kind_of_stimulus_payload :
-  Keeper_event_queue.stimulus_payload -> input_kind

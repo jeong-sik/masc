@@ -493,7 +493,6 @@ let surfaces =
         "keeper.turn.temperature";
         "keeper.turn.batch_limit";
         "keeper.turn.enable_thinking";
-        "keeper.tool_search.carry_window";
       ];
     };
     {

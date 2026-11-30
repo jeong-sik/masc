@@ -19,20 +19,23 @@
     answer at every call site, so swallowing the error would make a
     [defer_loading] nobody honours and nobody reports.
 
-    What a declaration buys, and where it stops. Two limits are easy to state
+    What a declaration buys, and where it stops. Both are easy to state
     wrongly in a tool file, so they live here once rather than in each of
     them.
 
-    It reaches the Agent Core lane only. The codex, antigravity and
-    claude_code runtimes are handed the whole tools array and never read this
-    key, so on those requests a deferred schema rides exactly as before.
+    Three runtimes read it. The Agent Core lane puts a deferred schema behind
+    [Keeper_identity_tool_search]'s listing. The claude_code and
+    codex_app_server runtimes write it on their own wire
+    ([Runtime_official_client_tool.loading]: [anthropic/alwaysLoad] for
+    Claude Code, [deferLoading] for Codex), and the client loads the schema
+    when the model searches for it.
 
-    And it holds until the conversation calls the tool. After the first call
-    [Keeper_identity_tool_search]'s [already_used] puts the schema back for
-    the turns that follow, which is what stops the model asking for the same
-    tool every turn. So the bytes a declaration saves are the tools a
-    conversation has not used yet, not the tools it does not use much.
-    Measured on 2026-09-03 (#32711): of nineteen tools moved behind the
+    On the Agent Core lane it holds until the conversation calls the tool.
+    After the first call [Keeper_identity_tool_search]'s [already_used] puts
+    the schema back for the turns that follow, which is what stops the model
+    asking for the same tool every turn. So the bytes a declaration saves are
+    the tools a conversation has not used yet, not the tools it does not use
+    much. Measured on 2026-09-03 (#32711): of nineteen tools moved behind the
     listing, fifteen left one Keeper's live array and four stayed, all four
     already called in that conversation.
 

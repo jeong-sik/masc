@@ -1,4 +1,6 @@
-(** Focused tests for keepalive identity reconciliation, directed wake
+module Types = Masc_domain
+
+(** Focused tests for current-task reconciliation, directed wake
     selection, directive diagnostics, and status-tick observation shape. *)
 
 open Alcotest
@@ -45,6 +47,114 @@ let with_board_workspace ?(recipient_lookup = every_name_declared) f =
       ~base_path:config.Workspace.base_path
       ~recipient_lookup ());
     f config)
+
+let make_keepalive_meta ~name =
+  let json =
+    `Assoc
+      [
+        ("name", `String name);
+        ("trace_id", `String ("trace-" ^ name));
+        (* sandbox_profile and network_mode left the JSON wire schema — they
+           arrive from keeper.toml now. This fixture only ever set them to the
+           record defaults ("local" / "inherit"), so dropping them changes
+           nothing this suite asserts. *)
+      ]
+  in
+  (* The strict parser demands every persisted field; this suite only cares
+     about identity and task ownership, so it uses the fixture helper that
+     fills record defaults — the same seam the other keeper suites use. *)
+  match Masc_test_deps.meta_of_json_fixture json with
+  | Error err -> fail ("meta_of_json failed: " ^ err)
+  | Ok meta -> meta
+
+let make_in_progress_task ~id ~assignee : Types.task =
+  {
+    id;
+    title = "Current task";
+    description = "";
+    task_status =
+      Types.InProgress { assignee; started_at = "2026-06-26T00:00:00Z" };
+    priority = 3;
+    files = [];
+    created_at = "2026-06-26T00:00:00Z";
+    created_by = Some "test";
+    predecessor_task_id = None;
+    contract = None;
+    handoff_context = None;
+    cycle_count = 0;
+    execution_links = Masc_domain.no_execution_links;
+    skills = [];
+  }
+
+(* Reconcile persists the recovered current_task_id through the per-Keeper
+   Owner, and the Owner inventory is installed once at boot — a fixture that
+   skips the install reproduces "Keeper owner inventory is not installed"
+   instead of the reconcile under test (issue #31192). Mirrors the
+   [install_from_store] fixtures in test_keeper_effective_meta_overlay /
+   test_heartbeat_integration. *)
+let with_owner_runtime config f =
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio.Switch.run @@ fun sw ->
+  let install () =
+    match
+      Keeper_owner_registry.install_from_store
+        ~sw
+        ~operation_runner:None
+        config
+    with
+    | Ok _ -> ()
+    | Error error ->
+      fail (Keeper_owner_registry.install_error_to_string error)
+  in
+  f ~install
+
+let test_sync_current_task_id_reconciles_from_empty_registry_task () =
+  with_temp_workspace (fun config ->
+    with_owner_runtime config @@ fun ~install ->
+    let keeper_name = "current-task-owner" in
+    let agent_name = keeper_name in
+    let task_id = "task-current-owner" in
+    let meta = make_keepalive_meta ~name:keeper_name in
+    (match Keeper_meta_store.replace_snapshot config meta with
+     | Ok () -> ()
+     | Error err -> fail ("write_meta failed: " ^ err));
+    install ();
+    Workspace.write_backlog config
+      {
+        Types.tasks = [ make_in_progress_task ~id:task_id ~assignee:agent_name ];
+        task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = [];
+        last_updated = "2026-06-26T00:00:01Z";
+        version = 2;
+      };
+    ignore
+      (Keeper_registry.For_testing.register
+         ~base_path:config.Workspace.base_path
+         keeper_name
+         meta);
+    Fun.protect
+      ~finally:(fun () ->
+        Keeper_registry.For_testing.unregister ~base_path:config.Workspace.base_path keeper_name)
+      (fun () ->
+        Keeper_current_task_reconcile.sync_current_task_id_for_agent_name
+          ~config ~agent_name;
+        let current_from_registry =
+          match Keeper_registry.get ~base_path:config.Workspace.base_path keeper_name with
+          | Some entry ->
+            Keeper_runtime_contract.current_task_id_opt entry.meta
+          | None -> None
+        in
+        check (option string) "registry current task reconciled" (Some task_id)
+          current_from_registry;
+        let current_from_disk =
+          match Keeper_meta_store.read_meta config keeper_name with
+          | Ok (Some persisted) ->
+            Keeper_runtime_contract.current_task_id_opt persisted
+          | Ok None -> None
+          | Error err -> fail ("read_meta failed: " ^ err)
+        in
+        check (option string) "persisted current task reconciled" (Some task_id)
+          current_from_disk))
 
 let is_warn_unknown_keeper = function
   | KK.Warn_unknown_keeper -> true
@@ -2172,6 +2282,12 @@ let () =
             test_at_tick_pending_interrupts_long_sleep_at_staggered_tick
         ; test_case "board signal enqueues policy urgency before wake" `Quick
             test_board_signal_enqueues_policy_urgency_before_wake
+        ] )
+    ; ( "current_task_reconciliation"
+      , [ test_case
+            "reconcile fills an empty current_task_id from the active backlog"
+            `Quick
+            test_sync_current_task_id_reconciles_from_empty_registry_task
         ] )
     ; ( "owner_turn_rejection"
       , [ test_case "owner inventory stopping completes the cycle" `Quick

@@ -60,32 +60,6 @@ type surface =
         (** Successful outstanding loads restored from Checkpoint Context and
             bound to this turn's trace, Task, Keeper turn, and complete
             deferred surface. *)
-  ; carry_window : int
-        (** How far back through the conversation a tool's last call may be
-            and still be placed with its schema, counted in [ToolUse] blocks
-            of any tool. [0] or less places every tool this conversation has
-            ever run; the caller sets this field, and the runtime param behind
-            it is clamped at [0], so a negative value is a caller defect and
-            is treated as off rather than as a window of its own.
-
-            Not a continuous bound. The carry is measured against this window
-            only on a call to a tool the carry does not already hold, because
-            that is the call that changes the tool array and so forfeits the
-            provider's cache prefix anyway ({!already_used}). Between two such
-            calls the set is frozen, so a tool can sit further back than this
-            and still be placed. A Keeper that keeps re-using the tools it
-            already carries stops evicting until it reaches for one it does
-            not.
-
-            Counted in tool calls rather than turns because that is the same
-            evidence {!already_used} reads, so no turn boundary has to be
-            recovered from a flat message list, and because a built-in call
-            fills the conversation the same way an attached one does.
-
-            Set by the caller rather than read from configuration here: two
-            turns built from the same history must place the same tools, and a
-            window this module fetched for itself would make that depend on
-            when it was fetched. *)
   }
 
 val summary_of : string -> string
@@ -156,27 +130,19 @@ type placement =
             Checkpoint Context preserves these receipts even when successful
             result bodies are purged. The tool result's prose is not parsed.
 
-            Cut back to [carry_window] on the calls that grow the carry -- a
-            call to a tool the carry does not already hold. The tool array is
-            the head of the provider's cache prefix (agent_core's Anthropic
-            backend puts the [cache_control] breakpoint on the last non-deferred tool), so
-            a turn whose array differs from the turn before forfeits the
-            cached read of the whole prefix, history included. A call to a
-            name already carried leaves the array identical and is not cut on;
-            a call to a name not carried grows the array and forfeits the
-            prefix anyway, so the cut there costs no invalidation that was not
-            already being paid. See [carry_window] for what that buys and what
-            it gives up: the window is sampled at those calls, not enforced
-            continuously, so between them a tool can age past it and stay
-            placed.
+            Within a compaction span the carry only grows: a tool this
+            conversation called stays placed until the next compaction anchor.
+            The tool array is the head of the provider's cache prefix
+            (agent_core's Anthropic backend puts the [cache_control] breakpoint
+            on the last non-deferred tool), so a turn whose array differs from
+            the turn before forfeits the cached read of the whole prefix,
+            history included.
 
             The listing names every offered tool, placed or not, so it reads
-            the same whichever tools the window holds and a tool the window
-            drops is still one load away. Nothing becomes unreachable; what
-            changes is whether a tool's schema is charged before it is asked
-            for. A call the model
-            makes to a dropped name is refused by admission and costs a round
-            trip -- see {!make} for what the model is told.
+            the same whichever tools are placed and a tool that is not placed
+            is still one load away. A call the model makes to a name that is
+            not placed is refused by admission and costs a round trip -- see
+            {!make} for what the model is told.
 
             This placement applies to lanes that can extend a running tool
             set. Official-client lanes that pin their tools at spawn receive

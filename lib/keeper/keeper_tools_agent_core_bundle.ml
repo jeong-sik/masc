@@ -905,7 +905,6 @@ let make_tool_bundle_for_descriptors_with_policy
              | Keeper_identity_tool_search.Tool_references -> []
              | Keeper_identity_tool_search.History_carry ->
                history_carry_tail)
-        ; carry_window = Keeper_config.keeper_tool_carry_window ()
         ; receipts
         } in
       Option.iter (fun listing -> listings := listing :: !listings) listing;

@@ -91,7 +91,7 @@ let check t ~expected =
   let sse_reports = List.filter_map (fun frame ->
     let open Yojson.Safe.Util in
     if frame |> member "type" |> to_string = "CUSTOM"
-       && frame |> member "name" |> to_string = "KEEPER_NATIVE_TOOL_END"
+       && frame |> member "name" |> to_string = "masc.KEEPER_NATIVE_TOOL_END"
     then
       match Runtime_native_tools.completion_of_json (frame |> member "value" |> member "completion") with
       | Ok report -> Some report
@@ -155,7 +155,7 @@ let check_progress t ~expected ~expected_text ~running =
     List.fold_left (fun acc frame ->
       let open Yojson.Safe.Util in
       if frame |> member "type" |> to_string = "CUSTOM"
-         && frame |> member "name" |> to_string = "KEEPER_NATIVE_TOOL_PROGRESS"
+         && frame |> member "name" |> to_string = "masc.KEEPER_NATIVE_TOOL_PROGRESS"
       then acc + 1 else acc) 0 frames
   in
   let journal_progress_count =

@@ -1221,7 +1221,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   Events.publish events (Events.Run_finished { run_id = "run-orig" });
   (* RUN_FINISHED stays deferred until external delivery succeeds, and so do
      the frames that close the items still open at the turn's end. *)
-  check int "RUN_FINISHED is held before external delivery settles" 8
+  check int "RUN_FINISHED is held before external delivery settles" 10
     (List.length (observer_op_events ~keeper_name !sse_received));
   bus.emit_pending_terminal_success ();
   let frames = observer_op_events ~keeper_name !sse_received in
@@ -1236,19 +1236,19 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   in
   check (list string)
     "positions: the per-turn message start (1) and the connector-only block (5) have no frame"
-    [ "0:0"; "2:0"; "2:1"; "2:2"; "3:0"; "4:0"; "4:1"; "6:0"; "7:0"; "7:1"; "7:2"; "7:3" ]
+    [ "0:0"; "2:0"; "2:1"; "2:2"; "3:0"; "4:0"; "4:1"; "4:2"; "4:3"; "6:0"; "7:0"; "7:1" ]
     positions;
   check (list string) "AG-UI event sequence"
     [ "RUN_STARTED"; "REASONING_START"; "REASONING_MESSAGE_START"; "REASONING_MESSAGE_CONTENT"
-    ; "TOOL_CALL_START"; "TEXT_MESSAGE_START"; "TEXT_MESSAGE_CONTENT"; "TEXT_MESSAGE_END"
-    ; "REASONING_MESSAGE_END"; "REASONING_END"; "TOOL_CALL_END"; "RUN_FINISHED" ]
+    ; "TOOL_CALL_START"; "REASONING_MESSAGE_END"; "REASONING_END"; "TEXT_MESSAGE_START"
+    ; "TEXT_MESSAGE_CONTENT"; "TEXT_MESSAGE_END"; "TOOL_CALL_END"; "RUN_FINISHED" ]
     types;
   List.iter (fun frame ->
     let raw = Yojson.Safe.to_string frame in
     check bool "observer frame never leaks secret" false
       (Astring.String.is_infix ~affix:secret raw))
     frames;
-  let text_frame = List.nth frames 6 in
+  let text_frame = List.nth frames 8 in
   check string "text delta is redacted" "answer [REDACTED]"
     (text_frame |> member "ag_ui_event" |> member "delta" |> to_string);
   check int "live sink receives the same 12 projected frames" 12 (List.length !sink_received);

@@ -239,7 +239,7 @@ let test_projection_closes_open_items () =
   Alcotest.(check (list string)) "a finished turn closes them before RUN_FINISHED"
     (open_items @ [ "RUN_FINISHED -" ]) (without_positions (frame_summary (finished, frames)));
   Alcotest.(check (option string)) "the still-open call is the one ended"
-    (Some "keeper-tool-run-6-0-1-1") (str "toolCallId" (frame_json (List.nth frames 3)));
+    (Some "keeper-tool-run-6-0-1-1") (str "toolCallId" (frame_json (List.nth frames 2)));
   Alcotest.(check (list string))
     "a turn whose end missed the journal has its items closed before the next RUN_STARTED"
     (open_items @ [ "RUN_STARTED -" ])

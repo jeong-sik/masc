@@ -49,7 +49,7 @@ type t =
   | Wiki_contents  (** wiki table-of-contents injection settings *)
   | Vision  (** keeper vision tool settings *)
   | Maintenance  (** JSONL retention and maintenance settings *)
-  | Transport  (** HTTP/2, HTTPS and WebSocket transport settings *)
+  | Transport  (** HTTP/2 and HTTPS transport settings *)
   | Sandbox  (** keeper sandbox and microVM settings *)
   | Web_search  (** web search provider settings *)
   | Otel  (** OpenTelemetry export settings *)

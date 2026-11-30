@@ -15,11 +15,6 @@
     dashboard decodes it into a typed record at the SSE edge and attaches
     a play button.
 
-    The event has no dashboard slice mapping on purpose: slice-less
-    events take the WS raw-forward catch-all to every authenticated
-    session, which is the right cost profile for low-frequency chat
-    turns.
-
     Exceptions from [Sse.broadcast] are counted on the
     [keeper_sse_broadcast_failures] counter (site [chat_appended]) and
     logged at WARN. {!Eio.Cancel.Cancelled} propagates. *)

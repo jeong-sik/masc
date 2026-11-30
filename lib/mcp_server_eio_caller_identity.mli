@@ -18,7 +18,7 @@ type direct_call_authority =
 
     [Unread] is a token no door answer stands in for, and the executor reads
     it as it did before a door answered. Auth was off at the door, no door
-    ran (the dashboard WebSocket, a direct caller), or the bearer is
+    ran (a direct caller), or the bearer is
     the internal Keeper token, which dispatch still looks up (D3).
 
     The type is private, so [Admitted] comes only from a door's principal. *)

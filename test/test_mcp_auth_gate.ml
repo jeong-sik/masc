@@ -104,8 +104,8 @@ let run_request ~sender ?auth_token state request_str =
   Mcp_eio.handle_request ~sender:(sender ()) ?auth_token ~clock ~sw state request_str
 ;;
 
-(* A request no door admitted: a WebSocket message, or this test calling the
-   dispatcher directly without a bearer. *)
+(* A request no door admitted: this test calling the dispatcher directly
+   without a bearer. *)
 let unadmitted () = Mcp_eio.Unadmitted
 
 (* What the /mcp door admits for [token] on [base_path]'s workspace. *)

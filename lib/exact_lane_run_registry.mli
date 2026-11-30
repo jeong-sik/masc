@@ -291,8 +291,8 @@ val run_summary_to_yojson : run -> Yojson.Safe.t
 val run_to_yojson : run -> Yojson.Safe.t
 
 (** Called after a registry mutation is durable/in-memory-visible. The server
-    installs a WS invalidation broadcaster; tests and library-only users keep
-    the no-op default. *)
+    installs an SSE broadcast of the changed run kind; tests and library-only
+    users keep the no-op default. *)
 val change_observer_fn : (unit -> unit) Atomic.t
 
 type global_install_error = Already_installed

@@ -37,7 +37,11 @@ val agent_failed_payload
 (** The push that says an internal agent run registry changed.
 
     The verification, goal-verification and exact-lane run registries each
-    cause one when a run is added or settles, and the frame names which one.
+    cause one when a run is registered or settled, and the frame names which
+    registry. The exact-lane registry also causes one when settling a run
+    fails to persist, and the verification registry when a reconcile ends,
+    even if it only confirmed the row already stored. So a push is a reason
+    to read again, not a statement that the content differs.
     The server builds the frame here and the terminal client reads it here,
     so the two cannot disagree on the type name or on a registry's word. The
     dashboard passes the type through without reading the registry, so

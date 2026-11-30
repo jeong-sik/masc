@@ -183,6 +183,57 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
     vi.restoreAllMocks()
   })
 
+  it.each([
+    { operation: 'routing', label: '기본 라우트 ID', status: 400, refusal: true },
+    { operation: 'assignment', label: 'Keeper 이름', status: 400, refusal: true },
+    { operation: 'routing', label: '기본 라우트 ID', status: 503, refusal: false },
+    { operation: 'assignment', label: 'Keeper 이름', status: 503, refusal: false },
+  ])('reports an authoritative $operation refusal separately from an uncertain result ($status)', async ({
+    operation, label, status, refusal,
+  }) => {
+    const configured = '/api/v1/runtime/config/' + operation
+    const revision = 'a'.repeat(64)
+    const requests: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === configured && init?.method === 'POST') {
+        requests.push(url)
+        return jsonResponse({ error: 'runtime write fixture' }, status)
+      }
+      if (url === '/api/v1/runtime/config/raw') {
+        return jsonResponse({ path: '/fixture/runtime.toml', source_revision: revision, source_text: SAMPLE_RUNTIME_TOML })
+      }
+      if (url === '/api/v1/runtime/resolved') {
+        return jsonResponse({ config_path: '/fixture/runtime.toml', default_route: 'coding', default_runtime: null, lanes: [], runtimes: [], assignments: [] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const toggle = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    toggle.click()
+    const input = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
+      expect(el).not.toBeNull()
+      return el!
+    })
+    input.value = 'fixture'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi()
+    const generation = runtimeTomlSourceGeneration.peek()
+    input.form!.querySelector<HTMLButtonElement>('button[type=submit]')!.click()
+    await vi.waitFor(() => expect(requests).toEqual([configured]))
+    await vi.waitFor(() => expect(container.textContent).toContain(refusal
+      ? 'runtime.toml 변경이 거절됐어요.'
+      : 'runtime.toml의 저장 여부를 확인하지 못했어요.'))
+    expect(requests).toEqual([configured])
+    expect(runtimeTomlSourceGeneration.peek()).toBe(generation + (refusal ? 0 : 1))
+  })
+
   it('(A) Visual Runtime Lane CRUD parses, creates, reorders, previews via /raw/preview, CAS-saves via /raw, and deletes cleanly', async () => {
     // 1. Pure TOML lane engine checks
     const parsed = parseLanesFromToml(SAMPLE_RUNTIME_TOML)

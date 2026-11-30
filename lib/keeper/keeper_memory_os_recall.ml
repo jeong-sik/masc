@@ -39,7 +39,7 @@ let ordinary_text = function
     let state = match snapshot.facts with
       | [] -> "No ordinary facts are current; earlier ordinary Recall facts are historical."
       | facts -> "This snapshot replaces earlier ordinary Recall facts.\n"
-          ^ Keeper_memory_os_render.render_facts facts in
+          ^ Keeper_memory_os_render.render_facts ~include_memory_ids:true facts in
     "Current ordinary memory.\n" ^ state
 ;;
 

@@ -1,6 +1,7 @@
 (** Exact Memory OS prompt rendering. *)
 
-val render_facts : Keeper_memory_os_types.fact list -> string
+val render_facts : ?include_memory_ids:bool -> Keeper_memory_os_types.fact list -> string
+(** [include_memory_ids] adds exact IDs to ordinary facts for Keeper recall. *)
 val render_fact : Keeper_memory_os_types.fact -> string
 
 val facts_payload_bytes :

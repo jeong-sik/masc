@@ -47,7 +47,7 @@ description = "Exact memory_id values supporting a derived conclusion. Must be p
 [[params]]
 name = "supersedes"
 type = "string"
-description = "Exact memory_id of the ordinary current claim this one replaces. Use the ID from a keeper_memory_write receipt or a keeper_memory_search match in current_memory_snapshot. It is removed in the same commit. If no current fact has this memory_id, nothing is written unless this claim is already current."
+description = "Exact memory_id of the ordinary current claim this one replaces. Use the ID from current ordinary recall, a keeper_memory_write receipt, or an ordinary current result from keeper_memory_search or keeper_memory_select. It is removed in the same commit. If no current fact has this memory_id, nothing is written unless this claim is already current."
 
 [[params]]
 name = "board_post_id"

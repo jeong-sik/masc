@@ -165,7 +165,6 @@ capture="${FAKE_CAPTURE_FILE:?}"
 {
   printf 'MASC_BASE_PATH=%%s\n' "${MASC_BASE_PATH:-}"
   printf 'MASC_CONFIG_DIR=%%s\n' "${MASC_CONFIG_DIR:-}"
-  printf 'MASC_GRPC_ENABLED=%%s\n' "${MASC_GRPC_ENABLED:-}"
   printf 'MASC_WS_ENABLED=%%s\n' "${MASC_WS_ENABLED:-}"
   printf 'ARGS=%%s\n' "$*"
 } >"$capture"
@@ -287,8 +286,6 @@ let test_bootstraps_local_config_and_sets_http_only_env () =
         (String_util.contains_substring captured ("MASC_BASE_PATH=" ^ target_abs));
       check bool "config dir set" true
         (String_util.contains_substring captured ("MASC_CONFIG_DIR=" ^ Filename.concat target_abs ".masc/config"));
-      check bool "grpc disabled by default" true
-        (String_util.contains_substring captured "MASC_GRPC_ENABLED=0");
       check bool "ws disabled by default" true
         (String_util.contains_substring captured "MASC_WS_ENABLED=0");
       check bool "port passed through" true

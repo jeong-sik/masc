@@ -153,7 +153,6 @@ capture="${FAKE_CAPTURE_FILE:?}"
   printf 'MASC_BASE_PATH=%%s\n' "${MASC_BASE_PATH:-}"
   printf 'MASC_CONFIG_DIR=%%s\n' "${MASC_CONFIG_DIR:-}"
   printf 'MASC_KEEPER_AUTONOMOUS_ENABLED=%%s\n' "${MASC_KEEPER_AUTONOMOUS_ENABLED:-}"
-  printf 'MASC_GRPC_PORT=%%s\n' "${MASC_GRPC_PORT:-}"
   printf 'MASC_WS_ENABLED=%%s\n' "${MASC_WS_ENABLED:-}"
   printf 'ARGS=%%s\n' "$*"
 } >"$capture"
@@ -297,18 +296,6 @@ let make_fake_stdio_eio_exe repo_root =
   in
   write_fake_eio_exe exe_path ~marker:"stdio"
 
-let make_fake_eio_exe_with_stderr repo_root =
-  let exe_path = Filename.concat repo_root "_build/default/bin/main_eio.exe" in
-  mkdir_p (Filename.dirname exe_path);
-  write_executable exe_path
-    {|
-#!/bin/sh
-set -eu
-echo "+[WARN] ℹ️  Running without TLS (plaintext h2c)" >&2
-echo "+[INFO] gRPC server on 127.0.0.1:9952" >&2
-echo "stderr-keep" >&2
-exit 0
-|}
 (* Exercise the actual shell launcher under a PTY. The selected executable
    records its invocation instead of starting a server. A discoverable TUI
    and default host reproduce the front-door conditions of issue #33600;
@@ -804,51 +791,6 @@ let test_explicit_base_path_ignores_repo_local_config_from_parent_env () =
       check bool "parent env repo-local config ignore is logged" true
         (String_util.contains_substring stderr "Ignoring repo-local MASC_CONFIG_DIR"))
 
-let test_explicit_http_port_derives_sidecar_ports () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let script = Filename.concat dir "start-masc.sh" in
-      copy_script (script_path ()) script;
-      make_fake_eio_exe dir;
-      let capture = Filename.concat dir "captured-sidecar-ports.txt" in
-      let code, stdout, stderr =
-        run_script ~cwd:dir script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture);
-              ("MASC_BASE_PATH", dir);
-            ]
-          [ "--http"; "--port"; "9951"; "--base-path"; dir ]
-      in
-      if code <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
-          stderr;
-      let captured = read_file capture in
-      check bool "grpc port derived from explicit http port" true
-        (String_util.contains_substring captured "MASC_GRPC_PORT=9952"))
-
-let test_grpc_direct_banner_is_preserved_in_stderr () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let script = Filename.concat dir "start-masc.sh" in
-      copy_script (script_path ()) script;
-      make_fake_eio_exe_with_stderr dir;
-      let code, stdout, stderr =
-        run_script ~cwd:dir script
-          ~env:
-            [
-              ("MASC_BASE_PATH", dir);
-            ]
-          [ "--http"; "--port"; "9951"; "--base-path"; dir ]
-      in
-      if code <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
-          stderr;
-      check bool "grpc-direct tls banner preserved" true
-        (String_util.contains_substring stderr "Running without TLS (plaintext h2c)");
-      check bool "grpc-direct server banner preserved" true
-        (String_util.contains_substring stderr "gRPC server on 127.0.0.1:9952");
-      check bool "other stderr preserved" true
-        (String_util.contains_substring stderr "stderr-keep"))
-
 let test_stale_dune_artifacts_are_cleaned_and_retried () =
   with_temp_dir "start-masc-script-stale-dune" (fun dir ->
       with_temp_dir "start-masc-stale-dune-fake-bin" (fun fake_bin ->
@@ -1188,10 +1130,6 @@ let () =
             "explicit base path ignores repo-local config from parent env"
             `Quick
             test_explicit_base_path_ignores_repo_local_config_from_parent_env;
-          test_case "explicit http port derives sidecar ports" `Quick
-            test_explicit_http_port_derives_sidecar_ports;
-          test_case "grpc-direct banner is preserved in stderr" `Quick
-            test_grpc_direct_banner_is_preserved_in_stderr;
           test_case "stale Dune artifacts are cleaned and retried" `Quick
             test_stale_dune_artifacts_are_cleaned_and_retried;
           test_case "Dune cache temp errors retry with cache disabled" `Quick

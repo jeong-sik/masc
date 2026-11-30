@@ -34,7 +34,7 @@ def main():
         env = {key: value for key, value in os.environ.items() if key in ('PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'USER', 'SHELL')}
         env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'xdg'), MASC_BASE_PATH=str(base),
                    MASC_ADMIN_TOKEN=token, MASC_ASSETS_DIR=str(base / 'assets'),
-                   MASC_HTTP_AUTH_STRICT='true', MASC_GRPC_ENABLED='0', MASC_WS_ENABLED='0',
+                   MASC_HTTP_AUTH_STRICT='true', MASC_WS_ENABLED='0',
                    MASC_KEEPER_AUTONOMOUS_ENABLED='false', MASC_AGENT_RATE_LIMIT='0', MASC_AGENT_RATE_BURST='4',
                    MASC_RATE_LIMIT='0', MASC_RATE_BURST='100')
         # Zero refill makes the burst assertions independent of machine speed.

@@ -29,7 +29,7 @@ let voice_verify_show heading = function
     print_endline heading;
     print_endline ("  " ^ reason)
 
-let voice_verify_cmd_exit () message audio agent as_json =
+let voice_verify_cmd_exit message audio agent as_json () =
   (* The keeper whose voice is being checked, when one is named. A voice is
      resolved per keeper and per endpoint, so "does this configuration work"
      and "does this keeper have the voice I gave it" are different questions
@@ -98,6 +98,10 @@ let voice_verify_cmd_exit () message audio agent as_json =
   if anything_answered then 0 else 1
 
 let voice_verify_cmd ~workspace_published =
+  (* The four options are made here, not at the top of the module, because
+     Cmdliner lists a command's options in the order they were made, and
+     [--base-path] is made earlier in [main_eio]. At the top of the module
+     they would come before it in the completion list. *)
   let message =
     Arg.(
       value
@@ -153,7 +157,11 @@ let voice_verify_cmd ~workspace_published =
              "Exit status is 0 when at least one endpoint answered, 1 when none did. A \
               configuration that does not load is reported as the loader's own sentence."
          ])
-    Term.(const voice_verify_cmd_exit $ workspace_published $ message $ audio $ agent $ as_json)
+    (* [workspace_published] comes last. A repeated option, a flag given a value
+       and an option missing its value are rejected when that option's term runs,
+       and Cmdliner stops there, so the environment is written only for a command
+       line that parses. It has still run before [voice_verify_cmd_exit] starts. *)
+    Term.(const voice_verify_cmd_exit $ message $ audio $ agent $ as_json $ workspace_published)
 (* Turning voice on without a server running.
 
    The setup journey runs before there is anything to talk to over HTTP, and

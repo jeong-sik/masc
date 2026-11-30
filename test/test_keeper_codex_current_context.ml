@@ -203,7 +203,7 @@ default = "codex.%s"
       ?(turn_start = Keeper_carried_front.Turn_boundary { end_atom = 0 })
       ?(initial_messages=[Agent_core.Types.user_msg "Previous completed work"])
       ?official_client_continuation ?on_event ?on_official_client_tool_boundary
-      ?on_transmitted_model_input ?on_after_turn
+      ?on_transmitted_model_input ?on_after_turn ?on_usage_report
       ?(goal="Continue from current World State.") ~instructions ~world () =
     let composed_context = ref None in
     let hooks = { Agent_core.Hooks.empty with before_turn_params = Some (function
@@ -254,7 +254,7 @@ default = "codex.%s"
            on_transmitted_model_input
            ~default:(fun report -> reports := report :: !reports))
       ~hooks:(Some hooks) ~context_injector:None ~context:(Some (Agent_core.Context.create ()))
-      ~event_bus:None ~raw_trace:None ~on_event
+      ?on_usage_report ~event_bus:None ~raw_trace:None ~on_event
       ~account:(Masc_test_deps.authorized_account config.account_home) ~config ()
   in
   test ~run ~capture ~reports
@@ -2001,20 +2001,31 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
 (* #47538: the response the completion hook receives carries the thread
    total's cache split twice: as spend ([usage]) and as what the app-server
    reported ([telemetry.reported_cache_usage]). The turn's resolved cost row
-   and its turn record read the reported split from this response. A
-   breakdown without [cacheWriteInputTokens] reported no cache write, so the
-   reported write stays [None] while the spend counts it as none; a breakdown
-   that sends the field keeps its count in both. The raw row of a Codex turn
-   is written from the stream's usage report instead, not from this
-   response, and this case does not read it. *)
+   and its turn record read the reported split from this response. The raw
+   row of a Codex turn is written from the stream's usage report instead,
+   so the report carries the same reported split. A breakdown without
+   [cacheWriteInputTokens] reported no cache write, so the reported write
+   stays [None] while the spend counts it as none; a breakdown that sends the
+   field keeps its count in both. *)
 let test_the_completion_hook_keeps_an_unreported_cache_write_unreported () =
   List.iter
     (fun (label, usage_frame, expected_reported, expected_spend) ->
        with_fixture ~usage_frame @@ fun ~run ~capture:_ ~reports:_ ->
        let responses = ref [] in
+       let usage_reports = ref [] in
        successful
          (run ~on_after_turn:(fun response -> responses := response :: !responses)
+            ~on_usage_report:(fun report -> usage_reports := report :: !usage_reports)
             ~instructions:"Keeper instructions" ~world:"Usage turn" ());
+       (match !usage_reports with
+        | [ { Keeper_client_usage_report.count = Keeper_client_usage_report.Running_count counts; _ } ] ->
+          check (option (pair (option int) (option int))) (label ^ ": stream report cache split")
+            expected_reported
+            (Some (counts.cache_creation_input_tokens, counts.cache_read_input_tokens))
+        | [ { Keeper_client_usage_report.count = Keeper_client_usage_report.Count_replaced; _ } ] ->
+          fail (label ^ ": the stream report replaced its count")
+        | reports ->
+          failf "%s: expected one stream report, got %d" label (List.length reports));
        match !responses with
        | [ { Agent_core.Types.telemetry = Some telemetry; usage = Some spend; _ } ] ->
          check (option (pair (option int) (option int))) (label ^ ": reported cache split")

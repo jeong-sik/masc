@@ -182,6 +182,9 @@ type field_constraint =
   | Min_int of int    (** integer must be >= min *)
   | Max_int of int    (** integer must be <= max *)
   | One_of of string list  (** string must be one of the listed values *)
+  | Excludes of string list
+      (** the field cannot be combined with the listed fields; which of their
+          values conflict is the reporting tool's rule *)
 
 let field_constraint_to_string = function
   | Required -> "required"
@@ -191,6 +194,7 @@ let field_constraint_to_string = function
   | Min_int v -> Printf.sprintf "min_int(%d)" v
   | Max_int v -> Printf.sprintf "max_int(%d)" v
   | One_of vs -> Printf.sprintf "one_of(%s)" (String.concat "," vs)
+  | Excludes fields -> Printf.sprintf "excludes(%s)" (String.concat "," fields)
 
 (** A single field-level validation error. *)
 type field_error = {

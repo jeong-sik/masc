@@ -14,22 +14,24 @@ head_review: unreviewed_on_head, review_history_incomplete, reviewed_on_head \
 are the five placements that need work (checks_failing, changes_requested, \
 conflicting, unreviewed_on_head, awaiting_approval) unless placement says \
 otherwise; the rest are counted. Order: placement, the caller's own first, \
-head_review, number. \
+head_review, number. number reads that one pull request whatever its \
+placement. \
 A repository the server could not read returns its failure. One GitHub \
 account is shared by several Keepers, so a review does not name a Keeper."""
 additional_properties = false
 defer_loading = true
 [help]
 short_description = "List open pull requests from the server's GitHub snapshot."
-when_to_use = "Finding open pull requests by checks, review decision, conflicts or whether a review sits on the head commit."
+when_to_use = "Finding open pull requests by checks, review decision, conflicts or whether a review sits on the head commit, or reading one open pull request by number."
 key_constraints = [
   "Reads the server snapshot only; it is up to 60 s old and age_sec says how old.",
   "placement=needs lists five placements; the other placements appear in counts and are listed with placement=all or one name.",
   "matched is the rows that fit the filter and shown is the rows returned; limit cuts the rest.",
   "mine needs the server's Keeper list; without it the call fails.",
+  "number is given without placement, and with mine absent or false; matched 0 under a repository that was read means the number is not among that reading's open pull requests.",
 ]
 details_markdown = "Rows are grouped under their repository. head_review compares each account's last review commit with head_oid; the verdict and the comments are not read, so a commented or dismissed review counts as reviewed. awaiting_approval is a head with a review while the review decision still waits for an approval; read reviews.latest[].verdict for what the reviews said. When reviews.state is \"not_read\" there is no latest list."
-examples = ["placement='unreviewed_on_head' limit=10", "repository='jeong-sik/masc' placement='checks_failing'", "mine=true placement='all'"]
+examples = ["placement='unreviewed_on_head' limit=10", "repository='jeong-sik/masc' placement='checks_failing'", "mine=true placement='all'", "repository='jeong-sik/masc' number=55803"]
 
 [[params]]
 name = "repository"
@@ -51,6 +53,12 @@ description = "needs: the five placements that need work. all: every pull reques
 name = "mine"
 type = "boolean"
 description = "Only pull requests whose newest single-parent commit was written by the calling Keeper."
+
+[[params]]
+name = "number"
+type = "integer"
+minimum = 1
+description = "Only this pull request, whatever its placement. Give it without placement, and with mine absent or false. matched 0 under a repository that was read means that reading holds no open pull request with this number in that repository; undecodable counts the rows the reading could not decode."
 
 [[params]]
 name = "limit"

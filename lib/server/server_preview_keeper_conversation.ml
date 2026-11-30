@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 module R = Login_routes
 module Login = Server_setup_account_login

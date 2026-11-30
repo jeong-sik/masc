@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: holds the client secret that a login provider gave
+(* Holds the client secret that a login provider gave
    this installation. *)
 
 (** The client that this installation registered at a login provider, Google

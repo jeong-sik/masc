@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this command writes the first records of a
+(* This command writes the first records of a
    multi-account installation and prints the one link that lets the first
    Admin in. *)
 

@@ -12,7 +12,7 @@ type 'here kernel_owner =
   | Owner_unannounced of { pid : int }
   | Unowned
 type owner = single_user_listener kernel_owner
-(* HIGH-RISK-UNREVIEWED: this read decides which port gets the bearer of the
+(* This read decides which port gets the bearer of the
    operator (#51321). [here] turns the pid of the lease owner into the answer
    when that process holds the byte of [port] on the file of the server of a
    single user. Only [owner] passes a [here] that makes a
@@ -87,7 +87,7 @@ let owner ~run_dir ~base_path ~port =
     ~account_holder:(fun () -> Server_startup_takeover.account_server_port_holder ~run_dir ~base_path ~port)
     ~single_seen:(fun () -> Server_startup_takeover.single_user_server_announcement ~run_dir ~base_path)
     ~account_seen:(fun () -> Server_startup_takeover.account_server_announcement ~run_dir ~base_path)
-(* HIGH-RISK-UNREVIEWED: a command that signs a local operator in, and sends
+(* A command that signs a local operator in, and sends
    its bearer to a port, refuses on this answer before it does either. *)
 let owner_without_making (root : Host_config.base_path_lease_root) ~base_path ~port =
   let rejected rejection = Error (Server_startup_takeover.Owner_lease_rejected rejection) in
@@ -201,7 +201,7 @@ let loopback_url listener path = Masc_network_defaults.masc_http_loopback_origin
 let get ~clock ~headers url =
   Masc_http_client.get_sync ~clock ~timeout_sec:Masc_http_client.default_request_timeout_sec
     ~headers ~url ()
-(* HIGH-RISK-UNREVIEWED: [login] mints the admin credential of the workspace,
+(* [login] mints the admin credential of the workspace,
    so it runs only after the kernel named [listener] again and the port it
    announces answered the version the operator selected. *)
 let authorize_initial ~clock listener ~expected_version ~login =
@@ -247,7 +247,7 @@ let prepare_with ~sw ~capture ~confirm ~readiness ~access =
   in
   (match checked with Ok _ -> () | Error _ -> release ());
   checked
-(* HIGH-RISK-UNREVIEWED: the second request with the bearer, and the SIGTERM
+(* The second request with the bearer, and the SIGTERM
    after it, go out only after the kernel names the prepared listener again
    ([authorize] asks it right before the bearer). *)
 (* Non-poisoning mutex acquisition so pre-mutation authorize/signal failures or
@@ -277,7 +277,7 @@ let departed listener =
   match confirmed listener () with
   | Error refusal -> Error refusal
   | Ok () -> Error Incumbent_changed
-(* HIGH-RISK-UNREVIEWED: the only place in the stop that puts the bearer of
+(* The only place in the stop that puts the bearer of
    the operator in request headers (#51321). The port is the one inside
    [listener], so no port that the kernel did not confirm can be named here.
    The owner handle that the SIGTERM goes through is captured first and must

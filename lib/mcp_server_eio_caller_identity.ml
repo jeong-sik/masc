@@ -4,7 +4,7 @@ type direct_call_authority =
   | Catalog_policy
   | Restricted_profile
 
-(* HIGH-RISK-UNREVIEWED: what a [tools/call] knows about its bearer when it
+(* What a [tools/call] knows about its bearer when it
    reaches the executor (RFC a-request-reads-its-bearer-once-at-the-door,
    D5). [Admitted] carries the credential a door's lookup found and the role
    the door gave it, so the executor does not read the token again for them.

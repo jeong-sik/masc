@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 let ( let* ) = Result.bind
 

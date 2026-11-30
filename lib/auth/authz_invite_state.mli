@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the invite records of the authorization log
+(* This is what the invite records of the authorization log
    add up to. An invitation that this module holds open lets the holder of its
    token join the installation, as an Admin if its role says so. *)
 

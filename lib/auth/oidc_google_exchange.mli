@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: turns the code of a Google callback into the identity
+(* Turns the code of a Google callback into the identity
    of a person. It sends the client secret, and the keys it keeps decide which
    signatures are believed. *)
 

@@ -2629,7 +2629,7 @@ let resolve_declared_native_posture ~posture_source ~base_path ~keeper_name ~cli
           Ok effective))
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the posture a turn would run with is judged against
+(* The posture a turn would run with is judged against
    the accounts of the process here, before the turn claims its session (plans
    D3c and F3a-3). The runtimes judge it again where the client starts; a
    refusal there ends a claimed turn as a protocol failure, and this one ends

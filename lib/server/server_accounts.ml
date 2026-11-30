@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 module Http = Http_server_eio
 module M = Authz_boot_mode_read

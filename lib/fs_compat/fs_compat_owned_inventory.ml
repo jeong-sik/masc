@@ -441,7 +441,7 @@ let with_owned_inventory_entry
       observed.Unix.st_kind = initial.Unix.st_kind
       && descriptor.Unix.st_kind = initial.Unix.st_kind
       && same_file_identity observed initial && same_file_identity descriptor initial in
-    (* HIGH-RISK-UNREVIEWED: decides which request names reach a file.
+    (* Decides which request names reach a file.
        [openat] resolves a name by the rules of the file system, so on one
        that folds case or Unicode form many spellings open one entry. Under
        [exact_names] a component is opened only when the held parent lists a

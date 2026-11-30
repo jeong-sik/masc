@@ -1952,7 +1952,7 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
     Eio.Switch.run ~name:"owner-initialization" @@ fun _ ->
     owner_initialization @@ fun () ->
       Server_startup_state.mark_blocking ();
-      (* HIGH-RISK-UNREVIEWED: a CLI starts on an account only by the access the
+      (* A CLI starts on an account only by the access the
          process published (plan D2-3), and the boot judged this one. *)
       let access =
         match
@@ -2316,7 +2316,7 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
   (* 3. Start serving -- /health responds before init completes *)
   let run_serving ~sw ~socket ~https_listener ~routes:_ ~request_handler
       ~h2_request_handler ~h2_error_handler =
-    (* HIGH-RISK-UNREVIEWED: a command line takes the process that announces
+    (* A command line takes the process that announces
        this port for the server of the workspace, and decides from it which
        process gets the bearer of the workspace (#51075). The port is
        [config.port], the cleartext listener that [socket] bound on
@@ -2454,7 +2454,7 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
       ~h2_request_handler
       ~h2_error_handler)
 
-(* HIGH-RISK-UNREVIEWED: the account mode is decided here, once per boot,
+(* The account mode is decided here, once per boot,
    after the BasePath lease and before anything that belongs to one kind of
    server runs (multi-account A2, S1a-2c): the startup sweeps of a single
    user, the owner state, the Keepers and the listeners. *)

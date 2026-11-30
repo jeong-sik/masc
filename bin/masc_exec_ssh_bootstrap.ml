@@ -414,7 +414,7 @@ let known_host_entries text =
     | [] | [ _ ] | [ _; _ ] -> None)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: host-key trust. The stored file already pins the key
+(* Host-key trust. The stored file already pins the key
    the host presents when one of its plain lines names the scanned host with
    the same key type and key, whatever other keys it pins. Nothing new is
    trusted and nothing is written: ssh reading this file already accepts that
@@ -518,7 +518,7 @@ except (OSError, KeyError, ValueError) as error:
 |}
 ;;
 
-(* HIGH-RISK-UNREVIEWED: how the SSH user reaches the root-owned install
+(* How the SSH user reaches the root-owned install
    paths, observed on the host before anything is installed. Root writes them
    directly; any other user needs a passwordless [sudo -n]. *)
 type remote_privilege =

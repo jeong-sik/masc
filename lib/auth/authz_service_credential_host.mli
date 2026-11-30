@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module issues and revokes Service credentials as
+(* This module issues and revokes Service credentials as
    the host-local operator. A token it hands back acts as its service. *)
 
 (** The host side of Service credentials (plan C4-9): [masc auth

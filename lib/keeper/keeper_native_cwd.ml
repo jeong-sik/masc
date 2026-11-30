@@ -10,7 +10,7 @@
    it, so it is never the cwd (#39444). A Keeper whose sandbox mounts its host
    tree runs in that tree; every other Keeper runs in a private directory of
    its own under the MASC runtime root, one per client.
-   HIGH-RISK-UNREVIEWED: this cwd is also the writable workspace root of the
+   This cwd is also the writable workspace root of the
    [:workspace] permission profile a Native_full Codex Keeper runs under, and
    the folder a Native_full ACP host writes in without asking. *)
 

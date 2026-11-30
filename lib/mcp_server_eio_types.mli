@@ -15,7 +15,7 @@ type tool_profile =
     request may call a method that requires auth (RFC
     a-request-reads-its-bearer-once-at-the-door, D3).
 
-    HIGH-RISK-UNREVIEWED: [Admitted] carries what a door read; the dispatcher
+    [Admitted] carries what a door read; the dispatcher
     does not read the bearer again for it. *)
 type sender =
   | Admitted of Auth.request_principal

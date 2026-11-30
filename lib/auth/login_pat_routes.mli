@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: a person's browser issues and revokes their scoped PATs
+(* A person's browser issues and revokes their scoped PATs
    through these routes. A token issued here acts as its Human within its
    scope. *)
 

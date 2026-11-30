@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: an Admin's browser writes the allowlist through these
+(* An Admin's browser writes the allowlist through these
    routes. An entry lets its identity join the installation as a Member. *)
 
 (** What the allowlist routes answer (plan C3-9): [POST /api/v1/auth/allowlist]

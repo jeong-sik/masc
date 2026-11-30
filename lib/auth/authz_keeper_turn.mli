@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: decides whether a turn of a Keeper may run on the
+(* Decides whether a turn of a Keeper may run on the
    Runtime its owner gave it. A wrong answer runs a Keeper on another
    account's provider credential. Read it against design 6.2 and plan D2. *)
 

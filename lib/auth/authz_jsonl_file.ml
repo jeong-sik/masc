@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module opens, replays, and appends to the files
+(* This module opens, replays, and appends to the files
    of the authorization layer. A line it writes is a grant, revocation, or
    principal that the whole system treats as true, and a line that does not read
    back stops every later start. *)
@@ -133,7 +133,7 @@ module Make (F : Line_format) = struct
     ; mutable head : F.state
     ; mutable cursor : Fs_compat.Private_jsonl_cursor.t
     ; stopped : string option Atomic.t
-          (* HIGH-RISK-UNREVIEWED: set only inside the zone. [stopped] reads it
+          (* Set only inside the zone. [stopped] reads it
              outside, for [Authz_zone.read], which reads it beside the [current]
              and [probe] of the zone. Those two are [Atomic.t] because the gate
              reads them outside the zone, and this is too, so a read on any

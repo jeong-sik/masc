@@ -533,7 +533,7 @@ let get_server_state_result () =
 let server_state_error_json message =
   Yojson.Safe.to_string (`Assoc [ ("error", `String message) ])
 
-(* HIGH-RISK-UNREVIEWED: the nonce lets the playground's boot script run, so
+(* The nonce lets the playground's boot script run, so
    it comes from the CSPRNG draw every server page uses ({!Csp_nonce}). *)
 let handle_get_graphql _request reqd =
   let nonce = Csp_nonce.draw () in

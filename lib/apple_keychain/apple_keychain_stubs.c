@@ -33,7 +33,7 @@ static int names_security_tool(CFDataRef data) {
   return memcmp(bytes, security_tool, (size_t)tool_length) == 0;
 }
 
-/* HIGH-RISK-UNREVIEWED: whether security(1) may decrypt without a prompt. One
+/* Whether security(1) may decrypt without a prompt. One
  * decrypt ACL must admit any application or name security(1), and must not
  * ask for the keychain password on every use. Anything else would raise a
  * dialog in security(1), so the caller must not run it. */

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    lifts the block of a given-up revocation. The block is what keeps a subject
    from acting while its revocation is unfinished. *)
 

@@ -731,7 +731,7 @@ let run t tool ~args =
   | (Keeper_producer _ | Workspace_producer), Task_source ->
     collaboration_read Verification_collaboration_evidence.read_task
   | (Keeper_producer _ | Workspace_producer), Artifact_source ->
-    (* HIGH-RISK-UNREVIEWED: what a review may read from the workspace's blob
+    (* What a review may read from the workspace's blob
        store. Two kinds of sha256 are admitted: one this surface's own
        masc_web_fetch answered with, and one the submission's record holds for
        a text it stored whole. Both name bytes the review was handed. A sha256

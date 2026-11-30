@@ -42,7 +42,7 @@ type readable =
 let how_of_runtime (rt : Runtime_instance.t) =
   match rt.execution with
   | Runtime_execution.Agent_core sealed ->
-    (* HIGH-RISK-UNREVIEWED: the read sends the key the operator declared; a
+    (* The read sends the key the operator declared; a
        process that does not share it reads nothing (plan D4). *)
     (match rt.provider.usage_read, Runtime_account_access.authorize_api sealed with
      | Some usage_read, Ok config ->
@@ -85,7 +85,7 @@ let read_codex_report ~mgr ~clock ~cwd ~scope ~account codex =
   | Error error -> Error (Runtime_codex_app_server.error_to_string error)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the start read is a call of the operator, who reads
+(* The start read is a call of the operator, who reads
    every declared account for the operator projection, so its CLI starts only
    where the access allows one (plan D2-6). A refusal starts no process. *)
 let read_codex ~mgr ~clock ~cwd ~scope (codex : Runtime_execution.codex_app_server) =
@@ -100,7 +100,7 @@ let read_codex ~mgr ~clock ~cwd ~scope (codex : Runtime_execution.codex_app_serv
       (read_codex_report ~mgr ~clock ~cwd ~scope ~account codex)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the read starts the client on a credential of the
+(* The read starts the client on a credential of the
    host, which a multi-account process shares with no person (plan D3b). A
    refusal starts no process. *)
 let read_antigravity ~scope (antigravity : Runtime_execution.antigravity_cli) =

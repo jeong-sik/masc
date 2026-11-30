@@ -460,7 +460,7 @@ let mark_bound_models config template id choice = function
      | _ -> json)
   | json -> json
 
-(* HIGH-RISK-UNREVIEWED: an HTTP connection reads its model list and its
+(* An HTTP connection reads its model list and its
    serving window with the credential its operator declared, an account of
    the host. A multi-account server shares no account of its host (plan D4b),
    so the request is refused before anything is sent. The client choices are

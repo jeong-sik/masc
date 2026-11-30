@@ -1268,7 +1268,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                 ())
               in Ok (attempt,reviewed_original,result)
             in
-            (* HIGH-RISK-UNREVIEWED: an attempt refused before dispatch because
+            (* An attempt refused before dispatch because
                its lookup authority or answer format moved is asked again once
                in this same processing. The walk opens the next attempt with the
                authority this processing prepared, and the worker checks it

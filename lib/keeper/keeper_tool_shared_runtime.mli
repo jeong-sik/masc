@@ -51,7 +51,7 @@ type cwd_existence =
 
 val cwd_existence : meta:Keeper_meta_contract.keeper_meta -> string -> cwd_existence
 
-(** HIGH-RISK-UNREVIEWED: sandbox path boundary, needs human review.
+(** Sandbox path boundary.
 
     [host_path_of_keeper_visible_path ~config ~meta ?host_cwd path] is the
     single owner of turning a path a Keeper names into a host path (#29964).

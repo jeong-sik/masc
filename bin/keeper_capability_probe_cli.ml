@@ -391,7 +391,7 @@ let () =
    | () -> ()
    | exception Env_config_core.Config_error message -> error message);
   Server_runtime_bootstrap.bootstrap_prompt_registry_from_binary ~base_path;
-  (* HIGH-RISK-UNREVIEWED: a probe is a call of the operator. This host tool
+  (* A probe is a call of the operator. This host tool
      publishes its account access after its judgment of the base path, or the
      probe is refused before an official CLI starts (plan D2-5). *)
   (match

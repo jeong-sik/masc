@@ -488,7 +488,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                 Session mode is left at its default -- a fresh session per
                 probe, abandoned when the turn ends.
 
-                HIGH-RISK-UNREVIEWED: a probe is a call of the operator, so the
+                A probe is a call of the operator, so the
                 CLI starts only where the access allows one (plan D2-5). *)
              (match
                 Runtime_account_access.authorize Runtime_account_access.Operator_call
@@ -544,7 +544,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                      ~text:(Some turn.text)
                      ~dynamic_tool_calls:turn.dynamic_tool_calls)))
            | Runtime_execution.Codex_app_server exec ->
-             (* HIGH-RISK-UNREVIEWED: a probe is a call of the operator, so the
+             (* A probe is a call of the operator, so the
                 app-server starts only where the access allows one (plan D2-6). *)
              (match
                 Runtime_account_access.authorize Runtime_account_access.Operator_call
@@ -655,7 +655,7 @@ let probe_antigravity_invocation ~sw ~net ~secure_random ~mgr ~clock ~fs ~base_p
              (* The probe runs in the HOME's own empty folder. [base_path] would
                 make every Keeper's account files under [.masc] its workspace,
                 which agy reads without a rule. *)
-             (* HIGH-RISK-UNREVIEWED: the probe starts the client on a
+             (* The probe starts the client on a
                 credential of the host, which a multi-account process shares
                 with no person (plan D3b). *)
              (match Runtime_account_access.authorize_host Runtime_account_access.Antigravity with

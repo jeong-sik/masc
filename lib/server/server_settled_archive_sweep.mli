@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this pass deletes files under the settled archive. *)
+(* This pass deletes files under the settled archive. *)
 
 (** Startup pass over the settled archive. It deletes
     the archived records no live record names and every archived body.

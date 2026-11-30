@@ -151,7 +151,7 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
      an already-open directory. Opening separately keeps cwd failures distinct
      from exec failures and fixes the directory identity before child setup. */
   int cwd_is_path = !search_path && Is_some(v_cwd);
-  /* HIGH-RISK-UNREVIEWED: every command a Keeper runs on this host crosses
+  /* Every command a Keeper runs on this host crosses
      here. An OCaml string is length-delimited; the C strings posix_spawn
      reads end at the first NUL, so "a\0b" would run "a" or hand the child
      "a". Every string is checked before the first copy, so a refused

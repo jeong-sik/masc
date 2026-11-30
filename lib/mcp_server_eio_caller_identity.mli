@@ -10,7 +10,7 @@ type direct_call_authority =
 (** What a [tools/call] knows about its bearer when it reaches the executor
     (RFC a-request-reads-its-bearer-once-at-the-door, D5).
 
-    HIGH-RISK-UNREVIEWED: [Admitted] is a bearer a door resolved to a
+    [Admitted] is a bearer a door resolved to a
     credential. It carries the credential the door's lookup found and the
     role the door gave the bearer, and the executor takes them instead of
     reading the token again. [token] stays for a call whose name is not the

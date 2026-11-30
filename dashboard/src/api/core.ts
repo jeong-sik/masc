@@ -360,7 +360,7 @@ async function credentialedFetch(path: string, init: CredentialedRequestInit): P
   }
   const response = await fetch(path, requestInit)
   if (requestInit.signal?.aborted) throw new DOMException('Request cancelled', 'AbortError')
-  //HIGH-RISK-UNREVIEWED: auth refusal path; when a credentialless 401 is kept moved off the caller's path.
+  //Auth refusal path; when a credentialless 401 is kept moved off the caller's path.
   // The refusal is kept from a copy of the body while the caller already has
   // the 401 from its headers: a body that is slow or never ends must not hold
   // the refusal back from the screen. A request that starts after the body has

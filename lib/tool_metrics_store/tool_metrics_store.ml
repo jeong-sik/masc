@@ -193,7 +193,7 @@ let apply_tuning_pragmas db =
 (* The writer sets this journal and the series readers open with it. *)
 let sqlite_journal = Sqlite_file.Wal
 
-(* HIGH-RISK-UNREVIEWED: the journal mode decides how the series readers open
+(* The journal mode decides how the series readers open
    this file (#36195). *)
 let configure db =
   match Sqlite_file.set_journal db sqlite_journal with
@@ -797,7 +797,7 @@ let return_ro_handle ~path handle =
    then neither holds [store_lock] nor makes [insert] wait, and WAL mode lets
    the reader run beside the writer. Reusing warm read-only handles per file
    inode avoids cold SQLite page-cache / schema re-parses on every request.
-   HIGH-RISK-UNREVIEWED: every handle opens through Sqlite_file.open_reader
+   Every handle opens through Sqlite_file.open_reader
    with the journal the writer sets (#36195). *)
 let with_read_only_db ~path f =
   match stat_dev_ino path with

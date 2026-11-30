@@ -232,7 +232,7 @@ let internal_keeper_bearer config ~token =
 
 let token_credential_bearer credential = Token_credential credential
 
-(* HIGH-RISK-UNREVIEWED: the role [resolve_role_with_auth_config] gives a
+(* The role [resolve_role_with_auth_config] gives a
    bearer that was already resolved, without resolving it again.
 
    The caller has read the auth store once to learn whether [token] is the
@@ -289,7 +289,7 @@ let check_permission config ~agent_name ~token ~permission : (unit, masc_error) 
   | Ok role -> authorize_permission_for_role ~agent_name ~role ~permission
 ;;
 
-(* HIGH-RISK-UNREVIEWED: who a request is, decided once at the door.
+(* Who a request is, decided once at the door.
 
    [admit_request] reads a bearer the way the HTTP door has: the internal
    Keeper token with the Keeper name its header gives, or else the

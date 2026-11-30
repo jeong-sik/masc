@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the Service credential records of the
+(* This is what the Service credential records of the
    authorization log add up to. A credential that this module holds open lets
    the holder of its token act as its service. *)
 

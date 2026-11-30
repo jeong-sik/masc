@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module puts a person's API key on the disk of
+(* This module puts a person's API key on the disk of
    the server. A wrong order leaves a key that no record names, and a line
    that is given the key writes it where the operator of the host reads it.
    Read it against RFC a-persons-api-key-is-their-own-provider-account 3.3. *)

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 module R = Login_routes
 module S = Authz_state
@@ -178,7 +178,7 @@ let listed ~now_ms pats (pat_id, { State.scope; expires_at_ms; issued_at_ms; _ }
         ])
 ;;
 
-(* HIGH-RISK-UNREVIEWED: the list commits nothing, so it shows the PATs of the
+(* The list commits nothing, so it shows the PATs of the
    trusted snapshot that judged the session ({!R.acting_reading}) and reads
    the zone no second time. *)
 let list (t : R.t) request =

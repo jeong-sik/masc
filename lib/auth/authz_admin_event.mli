@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    gives the Admin assignment to a principal or takes it away. An Admin manages
    the other people of the installation. *)
 

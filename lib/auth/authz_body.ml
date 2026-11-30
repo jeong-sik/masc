@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes the bytes that the hashes of the
+(* This module writes the bytes that the hashes of the
    authorization log cover. A change to what it writes makes every line already
    on disk fail verification. *)
 

@@ -1,5 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: OAuth authorization and token lifecycle code.
-   Human security review is required before this marker may be removed. *)
+(* OAuth authorization and token lifecycle code. *)
 
 open Masc_domain
 

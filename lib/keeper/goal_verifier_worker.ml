@@ -586,7 +586,7 @@ let retryable_refusal retained evidence =
   | [] -> Ok false
   | _::_ -> let* () = decode (Verifier_review_owner.retry_result disposition) in Ok true
 
-(* HIGH-RISK-UNREVIEWED: a new attempt asks the parent's question with the
+(* A new attempt asks the parent's question with the
    lookup authority prepared now. [authority] is forced only on the way to a
    new attempt, before its identity is allocated; restoring an intended
    successor uses its pinned body and never prepares authority again. A
@@ -728,7 +728,7 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
     | View.Rejected {stage=View.Execution; refusal=View.Authority_moved _}, [] ->
       invalid "Goal refusal evidence does not match its refusal stage"
     | View.Rejected {stage=View.Before_dispatch; refusal}, [] ->
-      (* HIGH-RISK-UNREVIEWED: the same question met another lookup authority
+      (* The same question met another lookup authority
          or answer format before dispatch. Its next attempt asks it again with
          the current authority, on a wake or an explicit request alike. *)
       let* _ = moved_authority parent (View.evidence_json refusal) in
@@ -841,7 +841,7 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
         invalid "Goal review frontier changed" in
     let* () = if V.question_matches retained.original authority then Ok ()
       else Error Question_changed in
-    (* HIGH-RISK-UNREVIEWED: a retained attempt whose lookup authority or answer
+    (* A retained attempt whose lookup authority or answer
        format is not the current one is refused before dispatch. The refusal
        keeps only what moved; the next attempt asks the same question with the
        current authority, so the old grants never reach a reviewer. *)

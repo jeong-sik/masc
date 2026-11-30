@@ -103,7 +103,7 @@ let split_lines text =
   if text = "" then []
   else String.split_on_char '\n' text |> List.filter (fun line -> line <> "")
 
-(* HIGH-RISK-UNREVIEWED: the failure detail reaches HTTP responses, the server
+(* The failure detail reaches HTTP responses, the server
    log and Keeper tool results. A run stopped part-way, a timeout included,
    leaves standard error empty and what it read so far on standard output: file
    lines, paths, a remote URL that may carry a credential. Every command this

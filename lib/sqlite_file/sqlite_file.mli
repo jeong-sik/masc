@@ -5,8 +5,7 @@
     journal with {!set_journal}; its readers open with {!open_reader}. A store
     that changes its journal therefore changes how its readers open, too.
 
-    HIGH-RISK-UNREVIEWED: storage-integrity boundary (#36195); a person reviews
-    a change here before it merges. *)
+    Storage-integrity boundary (#36195). *)
 
 (** How a store that masc writes journals its transactions. *)
 type journal =

@@ -131,7 +131,7 @@ let observe ~clock ~run_dir ~base_path ~port =
   | Error unread ->
     Error (Owner_unverifiable (Server_startup_takeover.owner_capture_error_to_string unread))
   | Ok (Upgrade.Single_user_server_here listener) ->
-    (* HIGH-RISK-UNREVIEWED: the server of a single user that the kernel names
+    (* The server of a single user that the kernel names
        as lease owner and announcer of [port] is the only one restart goes on
        to sign in to. The compact [/health] answer names its version and
        nothing else is read from it. *)
@@ -284,7 +284,7 @@ let readiness_answer = function
    allows both binds, and the answer is then that listener's: ready then
    says that the replacement announced and that the port answers, not that
    the replacement answered. *)
-(* HIGH-RISK-UNREVIEWED: restart reports the replacement ready only when the
+(* Restart reports the replacement ready only when the
    process it spawned holds the announcement byte of [port], and reports it
    as the kind of server whose file the kernel named it on. *)
 let look ~clock ~run_dir ~base_path ~port ~child_pid =

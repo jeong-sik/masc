@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module reads and writes the file of the external
+(* This module reads and writes the file of the external
    store. A line it writes decides whether a boot trusts the authorization log,
    and a line that does not read back stops every later start. *)
 

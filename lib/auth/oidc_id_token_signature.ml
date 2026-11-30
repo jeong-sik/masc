@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: decides whether an OIDC ID token was signed by a key
+(* Decides whether an OIDC ID token was signed by a key
    the identity provider published. A wrong answer here logs someone in as a
    person who never authenticated. *)
 

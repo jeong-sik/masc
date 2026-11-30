@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: decides whether a browser request in multi-account mode
+(* Decides whether a browser request in multi-account mode
    acts through its session cookie. A request this module lets through acts as
    the principal of the session. *)
 

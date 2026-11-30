@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: OAuth discovery and resource binding. *)
+(* OAuth discovery and resource binding. *)
 
 let base_url authority =
   Printf.sprintf

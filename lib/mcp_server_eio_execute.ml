@@ -235,7 +235,7 @@ let execute_tool_eio
   match mode_gate_error with
   | Some msg -> with_non_public_tool_audit ~agent_name (runtime_error_result msg)
   | None ->
-    (* HIGH-RISK-UNREVIEWED: tool authorization
+    (* Tool authorization
        (RFC a-request-reads-its-bearer-once-at-the-door, D5). When the call
        names the owner of the credential the door found, the role the door
        gave it answers, with no read: [Auth.authorize_tool] would resolve the

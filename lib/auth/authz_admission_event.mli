@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    lets a person into the installation. The record binds an identity to a new
    principal and spends an invitation or an allowlist registration. *)
 

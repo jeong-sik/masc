@@ -1154,7 +1154,7 @@ let exact_output_targets runtimes =
        match targets, rt.execution with
        | (Error (_ : Runtime_account_access.refusal) as refused), _ -> refused
        | Ok targets, Runtime_execution.Agent_core sealed ->
-         (* HIGH-RISK-UNREVIEWED: the slot keeps the key, so the registry is
+         (* The slot keeps the key, so the registry is
             where the key leaves the seal (plan D4). *)
          Result.map
            (fun config ->
@@ -1246,7 +1246,7 @@ let exact_output_resolver_catalog ~exact_output_lane_decls runtimes =
   in
   match target_source with
   | Replacement_catalog_targets { path } ->
-    (* HIGH-RISK-UNREVIEWED: a full replacement catalog carries its own
+    (* A full replacement catalog carries its own
        providers with the credentials its operator declared, an account of the
        host, and the registry sends with them (plan D4b). *)
     Result.map

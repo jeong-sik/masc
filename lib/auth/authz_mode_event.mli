@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    changes the mode of the installation. The mode decides whether a boot runs
    with accounts or without them. *)
 

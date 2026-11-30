@@ -47,7 +47,7 @@ val run_periodic_task_gc : Workspace.config -> days:int -> unit
     loop. *)
 
 val run_periodic_credential_prune : Workspace.config -> now:float -> unit
-(** HIGH-RISK-UNREVIEWED: deletes auth credentials (#45358). One
+(** Deletes auth credentials (#45358). One
     {!Auth_token_prune.run} retirement pass over the workspace's credential
     store: credentials whose own [expires_at] is at or before [now], and
     redirect stubs whose target is gone, are removed; live, undecodable and

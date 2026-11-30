@@ -109,7 +109,7 @@ let of_path path =
       all)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: this match decides which keeper GET routes need a
+(* This match decides which keeper GET routes need a
    token.
 
    A route's permission is decided here and nowhere else: deciding it

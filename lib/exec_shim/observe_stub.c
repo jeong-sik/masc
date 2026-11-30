@@ -486,7 +486,7 @@ CAMLprim value ocaml_shim_observe_install(value vsock)
 #endif
 }
 
-/* HIGH-RISK-UNREVIEWED: restrict_self's answer, which tells the parent
+/* restrict_self's answer, which tells the parent
    whether the sandbox applied. OCaml reads it as Exec_shim.box_outcome, whose
    constant constructors are the integers 0, 1, 2, 3 in declaration order,
    so this enum and that type list the same four answers in the same order.

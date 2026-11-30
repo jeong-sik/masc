@@ -653,7 +653,7 @@ let authorize_host client =
   Runtime_account_access.authorize_host client |> Result.map_error not_authorized
 ;;
 
-(* HIGH-RISK-UNREVIEWED: an API provider sends with the host operator's
+(* An API provider sends with the host operator's
    credential ([Single_user]) or a person's API key account on an authorized
    request ([authorize_api_for]). *)
 let authorize_api ~account_request sealed =

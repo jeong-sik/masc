@@ -225,7 +225,7 @@ let resolve_agent_name_for_auth_raw ~base_path request ~token :
       | Some raw when String.trim raw <> "" -> Ok (Some (String.trim raw))
       | _ -> Ok None)
 
-(* HIGH-RISK-UNREVIEWED: a bearer read once for both questions an endpoint
+(* A bearer read once for both questions an endpoint
    asks: which agent it names, and whether that agent may do what the
    endpoint asks. Asking [Auth.check_permission] after
    [resolve_agent_name_for_auth_raw] read the auth store a second time for
@@ -259,7 +259,7 @@ let mcp_unauthorized ?(reason = Masc_domain.Auth_error.Generic) message =
     profile asks of the credential: [CanReadState] for /mcp and /mcp/managed,
     [CanPlayMachine] for the seat door /mcp/play.
 
-    HIGH-RISK-UNREVIEWED: this verdict and the observer and operator ones
+    This verdict and the observer and operator ones
     below answer the request's principal. It is private to [Auth], so a
     caller reads who the door admitted but cannot make one up (#51752 asked
     for a closed value once a caller needs to tell the cases apart; the
@@ -505,7 +505,7 @@ let is_verified_internal_keeper_request ~base_path request =
       Option.is_some (internal_keeper_agent_from_request request)
   | _ -> false
 
-(* HIGH-RISK-UNREVIEWED: the actor and the internal Keeper answer of a
+(* The actor and the internal Keeper answer of a
    request a /mcp door admitted, read from its principal (RFC
    a-request-reads-its-bearer-once-at-the-door, D4). The door resolved the
    bearer and checked the [x-masc-keeper-name] header, so neither answer
@@ -1332,7 +1332,7 @@ let with_read_workspace_precondition state handler request reqd =
       ~headers:(public_read_cors_headers request @ encoding_headers)
       ~content_type:"application/json; charset=utf-8" body reqd
 
-(* HIGH-RISK-UNREVIEWED: opens a route without a credential when strict auth is on. *)
+(* Opens a route without a credential when strict auth is on. *)
 let with_public_read_open_when_strict handler request reqd =
   match ready_server_state () with
   | None -> respond_not_initialized request reqd

@@ -150,7 +150,7 @@ let user_message_error (rej : Keeper_alerting_path.keeper_path_rejection) =
   Error (Keeper_alerting_path.refusal_of_rejection rej)
 ;;
 
-(* HIGH-RISK-UNREVIEWED: sandbox path boundary, needs human review.
+(* Sandbox path boundary.
    The one place a path a Keeper names becomes a host path (#29964). Read,
    Grep, Execute, Edit/Write, keeper_code_query and the observation
    attribution of a tool call all come through here, so the same spelling

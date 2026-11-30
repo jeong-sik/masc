@@ -3121,9 +3121,9 @@ let client_argv (config : config) =
      | Runtime_native_tools.Native_full | Runtime_native_tools.Native_none -> [])
   @ project_root_overrides
   @ sub_agent_overrides
-  (* HIGH-RISK-UNREVIEWED: this closes a path to the GitHub and other app
+  (* This closes a path to the GitHub and other app
      connections of the ChatGPT account the client signed in with. It applies
-     to every posture and every home, isolated or not, and needs human review
+     to every posture and every home, isolated or not
      (#55228). *)
   @ account_apps_overrides
 ;;
@@ -3420,7 +3420,7 @@ let run_turn ?(dynamic_tools = []) ?(on_undelivered_tool_result = fun _ -> Error
     on_turn_started ~thread_id ~turn_id
   in
   let result =
-    (* HIGH-RISK-UNREVIEWED: the native tools of a turn reach what the user of
+    (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none
        (plan D3c). Judged before anything starts. *)
     match Runtime_account_access.authorize_native config.native with

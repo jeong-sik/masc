@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the records of the authorization log add
+(* This is what the records of the authorization log add
    up to. A record that this module accepts and should not is a fact that the
    whole system treats as true. *)
 

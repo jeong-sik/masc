@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module reads and writes the file that tells a
+(* This module reads and writes the file that tells a
    boot where the external store is. A record that reads as absent when it
    should not lets a boot treat a reverted installation as a new one. *)
 

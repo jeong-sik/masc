@@ -296,7 +296,7 @@ let parse_provider_csv raw =
    [masc web-search-setup] reports credentials through the same table. *)
 let provider_has_credentials = Web_search_provider.has_credentials
 
-(* HIGH-RISK-UNREVIEWED: the credential a fetcher sends, looked up through the
+(* The credential a fetcher sends, looked up through the
    table that admitted the provider, so the variable a failure names is the
    one that was read. The key is an account of the host, so it is read only
    with the proof that the access shares the accounts of the host (plan

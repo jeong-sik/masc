@@ -3552,7 +3552,7 @@ let superseded_removal m ~folders ~(reading : retained_reading) (count : Lane_ad
   { bindings = count.eligible;
     folders = Lane_addon_superseded.unclaimed ~folder_key:Lane_addon_store.instance_folder_key
       ~instance_key:Lane_addon_store.instance_key claims folders }
-(* HIGH-RISK-UNREVIEWED: deletes retained Lane instance records. Bindings go
+(* Deletes retained Lane instance records. Bindings go
    first: a reader then sees an instance that is gone, never one whose
    observations are half removed, and a pass stopped after a binding leaves
    folders the next pass finds unclaimed. Configuration passes run one after
@@ -3658,7 +3658,7 @@ let binding_fusion_owner_evidence ~binding keeper =
     | Lane_output _ | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> Ok evidence)
     (Ok Reads_no_fusion_run) sources
 
-(* HIGH-RISK-UNREVIEWED: RFC lane-declaration-operator-authority 3.2. A
+(* RFC lane-declaration-operator-authority 3.2. A
    declaration file carries operator authority only when it says so, and the
    save path refuses that line from anyone else. An unmarked file may have
    been saved by anyone allowed to save its bytes, so its worker gets the least
@@ -3696,7 +3696,7 @@ let admit_with ~workspace ~configuration (d : Lane_addon_config.declaration) aut
     ~operator_owned:(operator_owned ~configuration ~source_access:authority.reads_as) d.binding
   |> Result.map (fun (_ : Lane_addon_records.grant list) -> ())
 
-(* HIGH-RISK-UNREVIEWED: an unmarked refusal names the operator's line only
+(* An unmarked refusal names the operator's line only
    when the line would lift it, that is when the same checks pass with the
    authority a marked file of this visibility gets. A marked Keeper_only file
    still reads as its Keeper, so its record grant is refused either way. *)
@@ -3718,7 +3718,7 @@ let operator_held (e : entry) = match e.package.execution, e.source_access with
   | Lane_addon_types.Container _, Lane_addon_sources.Operator_configuration -> true
   | Lane_addon_types.Container _, (Lane_addon_sources.Keeper _ | Unauthenticated) -> false
 
-(* HIGH-RISK-UNREVIEWED: RFC lane-declaration-operator-authority 3.5. A file
+(* RFC lane-declaration-operator-authority 3.5. A file
    that carries the operator's line is the operator's: no one else may save
    over it or remove it, so no one else can swap what the operator vouched
    for. *)
@@ -3890,7 +3890,7 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
             |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None}) in
           let* () = Lane_addon_sources.authorize ~workspace:config.Workspace.base_path ~access declaration.binding
             |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None}) in
-          (* HIGH-RISK-UNREVIEWED: reconcile gives this unmarked declaration
+          (* Reconcile gives this unmarked declaration
              the least authority that could have saved it, and that authority
              holds no record grant (RFC lane-declaration-operator-authority
              3.2). Refusing here says so before the file is written. *)
@@ -4880,7 +4880,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
      | Error _ -> ()
      | Ok sw when can_apply ->
          List.iter (fun (d : Lane_addon_config.declaration) ->
-           (* HIGH-RISK-UNREVIEWED: RFC lane-declaration-operator-authority
+           (* RFC lane-declaration-operator-authority
               3.3. The operator's line is outside the revision. A worker that
               does what only the line allows stops as soon as the file no
               longer carries it, before any check below that could leave a
@@ -4970,14 +4970,14 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
            | Error message -> add_issue ~id:d.id d.source_path message
            | Ok visibility -> match declared_authority ~binding:d.binding d.authority visibility with
            | Error message ->
-               (* HIGH-RISK-UNREVIEWED: a worker this declaration no longer
+               (* A worker this declaration no longer
                   authorizes stops; it keeps no authority from an earlier pass. *)
                add_issue ~id:d.id d.source_path message;
                List.iter (retire sw) (live_for d.id)
            | Ok authority -> match live_for d.id with
            | [e] ->
                let owner = {id=d.id; source_path=d.source_path; revision=d.revision} in
-               (* HIGH-RISK-UNREVIEWED: a worker keeps running only with the
+               (* A worker keeps running only with the
                   read authority this pass gives the declaration. A worker
                   started with another one restarts with this one. What only
                   the operator's line allows was checked at the top of this
@@ -5002,7 +5002,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                     so an image built later attaches without a TOML edit. *)
                  let owner = Some {id=d.id; source_path=d.source_path; revision=d.revision} in
                  let attached =
-                   (* HIGH-RISK-UNREVIEWED: the same parse that is attached is
+                   (* The same parse that is attached is
                       admitted, with the authority the declaration carries. *)
                    let* () = admit_declared ~workspace:config.Workspace.base_path ~configuration:owner
                      d visibility authority in

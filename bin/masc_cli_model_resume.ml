@@ -37,7 +37,7 @@ let response ~status body =
 
 module Upgrade = Server_upgrade_preparation
 
-(* HIGH-RISK-UNREVIEWED: the private operator token goes only to the server
+(* The private operator token goes only to the server
    of a single user that the kernel names as lease owner of [base_path] and
    announcer of [port], asked again right before the POST. The port is read
    without credentials only for [/health/ready]. *)

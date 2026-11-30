@@ -791,7 +791,7 @@ let validate_saved_state db =
 (* The Owner writes this file and inspections read it with this journal. *)
 let sqlite_journal = Sqlite_file.Delete
 
-(* HIGH-RISK-UNREVIEWED: the journal mode decides how inspections open this
+(* The journal mode decides how inspections open this
    file (#36195). *)
 let configure db =
   (* Boot opens several stores at once; a sibling writer holding the lock for
@@ -1232,7 +1232,7 @@ let read_batch_member_inputs db =
       in read [])
 ;;
 
-(* HIGH-RISK-UNREVIEWED: every inspection of the Owner's file opens through
+(* Every inspection of the Owner's file opens through
    Sqlite_file.open_reader (#36195). *)
 let inspect_file ~path inspect =
   let inspect_existing () =

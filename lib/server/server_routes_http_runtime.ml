@@ -2142,7 +2142,7 @@ type health_requester =
   | Reads_nothing
   | Refused of Masc_domain.masc_error
 
-(* HIGH-RISK-UNREVIEWED [H1]: the one decision of who gets more than the
+(* The one decision of who gets more than the
    public probe. It is [Server_auth.board_access_for_request] and nothing
    else: Operator and Named read, Anonymous does not, and a credential that
    judgment refuses is refused here, never taken for no credential. Before a
@@ -2266,7 +2266,7 @@ let reads_health_cache_key ~full ~listener ~request_authority =
       }
 ;;
 
-(* HIGH-RISK-UNREVIEWED [H2]: only the [Reads] branch builds or reads
+(* Only the [Reads] branch builds or reads
    anything beyond the public probe: the query, the probe body, the operator
    rollup, the full-health snapshot and its refresh request, and the timing
    header. The other two branches run none of it. *)
@@ -2319,7 +2319,7 @@ let health_handler request reqd =
   | Refused error -> Server_auth.respond_auth_error request reqd error
 ;;
 
-(* HIGH-RISK-UNREVIEWED [H4]: the two sibling probes answer everyone with no
+(* The two sibling probes answer everyone with no
    judgment of the requester, so a field added to either body is public. The
    readiness probe says the boot step while the server is not ready: one of
    the fixed words of [Startup_progress.step_to_string], so [masc restart]

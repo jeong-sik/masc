@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    issues or revokes an invitation. A person who holds the token of an open
    invitation joins the installation, and an Admin invitation makes an Admin. *)
 

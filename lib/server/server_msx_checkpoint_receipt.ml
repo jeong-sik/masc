@@ -67,7 +67,7 @@ let transaction db f =
     (fun () -> let* value = f () in let* () = exec db "COMMIT" in committed := true; Ok value)
 (* Receipts are written and read with this journal. *)
 let sqlite_journal = Sqlite_file.Delete
-(* HIGH-RISK-UNREVIEWED: a read opens through Sqlite_file.open_reader, the
+(* A read opens through Sqlite_file.open_reader, the
    writer sets the same journal (#36195). *)
 let with_db ?(create=false) ~write ~path f =
   try

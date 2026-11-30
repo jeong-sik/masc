@@ -79,7 +79,7 @@ let () =
   in
   Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:base_dir;
   Server_runtime_bootstrap.bootstrap_prompt_registry_from_binary ~base_path:base_dir;
-  (* HIGH-RISK-UNREVIEWED: a slot is a call of the operator. This host tool
+  (* A slot is a call of the operator. This host tool
      publishes its account access after its judgment of the base path, or the
      slot is refused before its CLI starts (plan D2-5). *)
   (match

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module issues scoped PATs and decides what a PAT
+(* This module issues scoped PATs and decides what a PAT
    token acts as. A token it lets through acts as its Human within the scope of
    the PAT. *)
 

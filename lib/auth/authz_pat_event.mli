@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    issues or revokes a scoped PAT. A caller that holds the token of a live PAT
    acts as its Human within the scope of the PAT. *)
 

@@ -59,7 +59,7 @@ let compact_answer ~clock ~port ~decode =
     ~url:(Masc_network_defaults.masc_http_loopback_origin ~port ^ Server_health_paths.health) () with
   | Ok (200, body) -> Answers (decode body)
   | Ok _ | Error _ -> No_answer
-(* HIGH-RISK-UNREVIEWED: the status the installer offers a stop on. Only the
+(* The status the installer offers a stop on. Only the
    server the kernel names as lease owner and announcer of [port] is
    [same_workspace]; whatever answers on a port that no owner announces is
    [unknown_server]. An owner that cannot be read gives no status. *)
@@ -117,7 +117,7 @@ let inspect ~base_path ~port =
       (match Upgrade.suggest_loopback_port () with Ok port -> ["suggested_port", `Int port] | Error _ -> []) in
   emit (`Assoc (["schema", `String "masc.setup_server.v1"; "read_only", `Bool true;
     "installed_version", `String Build_version.current] @ fields @ alternative)); 0
-(* HIGH-RISK-UNREVIEWED: signs the local operator in and hands its bearer to
+(* Signs the local operator in and hands its bearer to
    [Upgrade.prepare] (#51321). The admin credential is minted only after the
    kernel names [listener] again and its port answers [expected_version]
    ([Upgrade.authorize_initial]), and its bearer goes only to [listener]
@@ -145,7 +145,7 @@ type stop_refusal =
       (* What the kernel names when it is not the server of a single user on
          [port]: nothing, another port, an account server, or an owner that
          announces no port. *)
-(* HIGH-RISK-UNREVIEWED: the receipt tells the setup journey whether the
+(* The receipt tells the setup journey whether the
    running server itself refused the operator credential (#36877). Only
    [Admin_required] is that: the server answered 401 or 403 to a credential
    this MASC accepts, and the journey stops offering that server another
@@ -193,7 +193,7 @@ let owner_lease_run_dir ~base_path =
   Server_startup_takeover.lease_run_dir (Host_config.host ()).base_path_lease_root ~base_path
   |> Result.map_error (fun (_ : Server_startup_takeover.base_path_lock_rejection) ->
     Owner_unverified)
-(* HIGH-RISK-UNREVIEWED: the stop below signs a local operator in and sends
+(* The stop below signs a local operator in and sends
    its bearer to the port. The kernel is asked first, as [masc restart] asks
    it, and before anything is made. Only the server of a single user that the
    kernel names as lease owner and announcer of [port] goes on. Where nothing

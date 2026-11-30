@@ -167,7 +167,7 @@ let handle_request
 let run_stdio ?auth_token ~sw ~env state =
   let handle_request ~clock ~sw ~mcp_session_id state request_str =
     let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-    (* HIGH-RISK-UNREVIEWED: the stdio door. [Auth.admit_request] reads the
+    (* The stdio door. [Auth.admit_request] reads the
        bearer once, as the HTTP door does, and the dispatcher answers from
        the principal (RFC a-request-reads-its-bearer-once-at-the-door, D2).
        Stdio sends no [x-masc-keeper-name], so the internal Keeper token is

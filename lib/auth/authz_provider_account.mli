@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes the record that makes a person the
+(* This module writes the record that makes a person the
    owner of a provider account. Only the owner's Runtime may spend it. *)
 
 (** Links a provider account to the person who connected it, against the

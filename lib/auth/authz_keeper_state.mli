@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the Keeper records of the authorization
+(* This is what the Keeper records of the authorization
    log add up to. The owner this module names for a Keeper is the only person
    whose Runtimes the Keeper may be given, and the Runtime it names is the one
    its turns run on. *)

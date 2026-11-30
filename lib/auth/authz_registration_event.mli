@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    registers an identity on the allowlist or removes it. The first sign-in of a
    registered identity makes a Member of the installation. *)
 

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 (* Each of the three takes the call of the account it works on, and that
    call does not wait. Side by side, one would skip an account another

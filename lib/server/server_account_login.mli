@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: builds the clients that log a person in. A client
+(* Builds the clients that log a person in. A client
    holds the secret a login provider gave this installation. *)
 
 (** What the login routes of a multi-account installation share
@@ -111,7 +111,7 @@ type clients =
     compared by {!redirects_on_the_server}, once the server knows its own
     address.
 
-    HIGH-RISK-UNREVIEWED: the redirect is read as the operator wrote it, an
+    The redirect is read as the operator wrote it, an
     origin and a path, because the provider is sent that text and the router
     of this server finds a route by the bytes of the path of a request. Of
     the equivalences of RFC 3986 section 6, the origin takes the case of the

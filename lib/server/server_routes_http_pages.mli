@@ -46,7 +46,7 @@
 
 (** {1 GraphQL Playground assets} *)
 
-(* HIGH-RISK-UNREVIEWED: the nonce decides which inline script a browser runs
+(* The nonce decides which inline script a browser runs
    on this origin. Only {!Csp_nonce.draw} makes one. *)
 
 val graphql_playground_html : nonce:Csp_nonce.t -> string

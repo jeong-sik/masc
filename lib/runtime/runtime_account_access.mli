@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module decides whether a CLI may start on an
+(* This module decides whether a CLI may start on an
    official account. A wrong answer starts a CLI on the subscription of
    another person. Read it against plan D2. *)
 

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the scope a scoped PAT
+(* This module writes and reads the scope a scoped PAT
    record holds. A scope read wider than the one written lets the PAT do more
    than its Human allowed. *)
 

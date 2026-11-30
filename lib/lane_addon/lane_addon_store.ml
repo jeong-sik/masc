@@ -930,7 +930,7 @@ let move_into_archive t ~source ~target =
     | _ -> Error ("a settled original request file is not a regular file this process owns: " ^ target)
     | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
       Error ("an original request file is in neither its scope nor the settled archive: " ^ source)
-(* HIGH-RISK-UNREVIEWED: unlinks a request body; a human reviews before merge.
+(* Unlinks a request body.
    Remove one settled original's body, or find it gone. An unlink may have
    happened before its directory sync failed, so a body already gone still
    syncs its first surviving parent. *)

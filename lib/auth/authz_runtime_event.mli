@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record
+(* This module writes and reads the body of the record
    that makes a Runtime and its Self grant. The owner this body names is the
    only person a Keeper turn on the Runtime may run as. *)
 

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module turns the accounts of an installation off.
+(* This module turns the accounts of an installation off.
    After it, a boot keeps the records of the accounts read-only, and nothing in
    this build turns them on again. *)
 

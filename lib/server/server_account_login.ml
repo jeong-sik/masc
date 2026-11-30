@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 let ( let* ) = Result.bind
 
@@ -175,7 +175,7 @@ let callback_path_of = function
   | Login_routes.Github -> Server_login_http.github_callback_path
 ;;
 
-(* HIGH-RISK-UNREVIEWED: what the boot compares to decide that the provider
+(* What the boot compares to decide that the provider
    sends the browser of a login back to this server.
 
    A redirect as the operator wrote it: the origin, read by the parser of

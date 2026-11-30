@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this is what the purge records of the authorization log
+(* This is what the purge records of the authorization log
    add up to. A target that this module holds as pending or purged is not read
    again. An account is not read from the start of its purge on, whatever
    became of the purge, a failure too ({!Authz_state.provider_account_status}).

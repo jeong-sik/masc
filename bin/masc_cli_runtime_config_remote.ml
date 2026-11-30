@@ -25,7 +25,7 @@ type saved =
 let raw_path = "/api/v1/runtime/config/raw"
 let voice_setup_path = "/api/v1/voice/setup"
 
-(* HIGH-RISK-UNREVIEWED: which process gets the operator bearer, and whether
+(* Which process gets the operator bearer, and whether
    the command may write runtime.toml itself, is what the kernel says of the
    lease of [base_path]. Only the server of a single user that the kernel
    names as lease owner and announcer of [port] gets a [Running_server]. The
@@ -77,7 +77,7 @@ let find ~clock ~base_path ~port ~agent =
          owner
        ^ " Nothing was saved.")
 
-(* HIGH-RISK-UNREVIEWED: every send of the bearer asks the kernel again, right
+(* Every send of the bearer asks the kernel again, right
    before it, whether it still names the server [find] found. A command that
    sends several requests, or sends after a long edit, sends nothing more to a
    process that took the port or the lease meanwhile. *)

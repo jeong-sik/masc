@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: the server of a multi-account installation. Every
+(* The server of a multi-account installation. Every
    route of its table can be called by anyone who reaches the listener, so a
    route that is added here is open to every person of the installation and to
    everyone else on the network. *)

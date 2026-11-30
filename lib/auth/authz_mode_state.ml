@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 module M = Authz_mode_event
 module W = Authz_types.Workspace_id

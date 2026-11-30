@@ -127,7 +127,7 @@ let check_access ~db_path =
   else Ok ()
 ;;
 
-(* HIGH-RISK-UNREVIEWED: Messages owns chat.db; it opens through
+(* Messages owns chat.db; it opens through
    Sqlite_file.open_reader as External (#36195). *)
 let with_db ~db_path f =
   match check_access ~db_path with

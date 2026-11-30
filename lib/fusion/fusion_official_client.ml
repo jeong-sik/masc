@@ -651,7 +651,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ~images ~base_dir ~(runtime : Runt
     Error (Setup_failure
       "runtime is Agent_core-owned; it belongs on the Async_agent path")
   | Runtime_execution.Claude_code execution ->
-    (* HIGH-RISK-UNREVIEWED: a panelist is a call of the operator, not a
+    (* A panelist is a call of the operator, not a
        Keeper turn, so its CLI starts only where the access allows one (plan
        D2-5). A refusal starts no process and observes nothing of the
        candidate. *)
@@ -717,7 +717,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ~images ~base_dir ~(runtime : Runt
         | Ok (result : Runtime_claude_code.turn_result) -> succeeded { text = result.text; model = result.model; usage = optional_usage claude_usage result.usage.turn_total; media_outputs = [] }
         | Error error -> claude_failed ~admission:false error)))
   | Runtime_execution.Codex_app_server execution ->
-    (* HIGH-RISK-UNREVIEWED: a panelist is a call of the operator, so its
+    (* A panelist is a call of the operator, so its
        app-server starts only where the access allows one (plan D2-6). A
        refusal starts no process and observes nothing of the candidate. *)
     (match
@@ -771,7 +771,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ~images ~base_dir ~(runtime : Runt
   | Runtime_execution.Antigravity_cli _ when not (List.is_empty images) ->
     Error (Setup_failure "Antigravity transport does not support image input")
   | Runtime_execution.Antigravity_cli execution ->
-    (* HIGH-RISK-UNREVIEWED: a panelist starts the client on a credential of
+    (* A panelist starts the client on a credential of
        the host, which a multi-account process shares with no person (plan
        D3b). A refusal starts no process. *)
     let* host = authorize_host Runtime_account_access.Antigravity in

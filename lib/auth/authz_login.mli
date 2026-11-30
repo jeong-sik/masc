@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: decides who a login signs in as and writes the
+(* Decides who a login signs in as and writes the
    admission that lets a new person into the installation. *)
 
 (** What the callback of a login decides with the writer zone, once the

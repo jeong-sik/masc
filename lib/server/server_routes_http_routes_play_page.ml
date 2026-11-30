@@ -16,7 +16,7 @@ let seat_path = "/api/v1/play/seat"
 let participants_path = "/api/v1/play/participants"
 let session_path = "/api/v1/play/session"
 
-(* HIGH-RISK-UNREVIEWED: the page holds a bearer, so the nonce that lets its
+(* The page holds a bearer, so the nonce that lets its
    script run comes from the CSPRNG draw of {!Csp_nonce}, the only maker of
    one. *)
 let csp_header nonce =

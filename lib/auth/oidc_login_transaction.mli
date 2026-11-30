@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: seals the secrets of logins in flight. A sealed
+(* Seals the secrets of logins in flight. A sealed
    transaction that another browser can read or change lets one person
    finish another's login, or spend their invitation. Nothing here stops a
    sealed transaction from being used twice: that rests on Google and on

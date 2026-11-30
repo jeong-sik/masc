@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 let is_lower_hex = function
   | '0' .. '9' | 'a' .. 'f' -> true

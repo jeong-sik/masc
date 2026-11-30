@@ -69,7 +69,7 @@ let login_of ~runtime_root ~account_id ~client ~existing =
   | Codex -> native_home ~runtime_root ~account_id ~client:Codex_home existing
   | Claude -> native_home ~runtime_root ~account_id ~client:Claude_home existing
   | Antigravity ->
-    (* HIGH-RISK-UNREVIEWED: the login home holds a copy of a credential of the
+    (* The login home holds a copy of a credential of the
        host, and a multi-account process shares no account of its host (plan D3b). *)
     let* host =
       Runtime_account_access.authorize_host Runtime_account_access.Antigravity
@@ -167,7 +167,7 @@ let idle_command = "true"
 
 let host_browser = Host_browser
 
-(* HIGH-RISK-UNREVIEWED: the link Claude Code hands to the opener returns the
+(* The link Claude Code hands to the opener returns the
    approval to a port of this machine, so whoever approves it in a browser of
    this machine signs their own account in to the home of this login, whoever
    started the login. A child handed a command that opens nothing shows this

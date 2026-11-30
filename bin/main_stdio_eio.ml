@@ -78,7 +78,7 @@ let run_cmd cli_base_path =
    | Server_startup_takeover.Lease_not_held ->
      Log.Server.warn
        "store facts are read from the files each time: the BasePath lease just taken is not held");
-  (* HIGH-RISK-UNREVIEWED: the stdio runtime opens a base path only after the
+  (* The stdio runtime opens a base path only after the
      same account mode judgment as the HTTP boot, right after the BasePath
      lease. MASC_ALLOW_ANONYMOUS_MUTATIONS configures the HTTP surface only;
      the stdio runtime never reads it, so it reports none. *)
@@ -124,7 +124,7 @@ let run_cmd cli_base_path =
       if report.unprotected_files > 0 then Log.Server.warn "%s" message else Log.Server.info "%s" message);
   Server_startup_state.reset ();
   Server_startup_state.mark_blocking ();
-  (* HIGH-RISK-UNREVIEWED: a CLI starts on an account only by the access the
+  (* A CLI starts on an account only by the access the
      process published, and the boot above judged this one. *)
   let access =
     match Runtime_account_access.publish (Runtime_account_access.Single_user single_user) with

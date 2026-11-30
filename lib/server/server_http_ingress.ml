@@ -10,7 +10,7 @@ let is_rate_limit_exempt path =
   String.equal path Server_health_paths.health || Server_health_paths.is_public path
 ;;
 
-(* HIGH-RISK-UNREVIEWED [H6]: a probe is exempt from the per-client limit
+(* A probe is exempt from the per-client limit
    while answering it reads no credential. [/health/live] and [/health/ready]
    never read one. The single-user [/health] reads the one a request carries
    ([Server_routes_http_runtime.health_handler]), so that request is counted

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: the directory made here is the home an official
+(* The directory made here is the home an official
    client keeps an account in. A home another user of the machine reaches, or
    one under another spelling than the layout's, is another account. *)
 

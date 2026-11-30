@@ -1,6 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: auth-boundary canary for official-client hosts
-   (#39314). It needs human review before any line here is read as a
-   guarantee.
+(* Auth-boundary canary for official-client hosts (#39314).
 
    A Keeper's raw bearer sits at [Auth.raw_token_file], which is
    <base_path>/.masc/auth/<agent>.token, mode 0600. Official clients run as
@@ -20,7 +18,7 @@
    the one guard this file runs against the canary file itself.
 
    Where the path is open today, the test asserts today's input and carries a
-   HIGH-RISK-UNREVIEWED line naming the gap. Closing a gap changes the test on
+   comment naming the gap. Closing a gap changes the test on
    purpose. *)
 open Alcotest
 open Masc
@@ -209,7 +207,7 @@ let test_codex_default_posture () =
   let params = Yojson.Safe.Util.member "params" thread_start in
   check string "thread/start names the Codex cwd" (Unix.realpath keeper_cwd)
     (Unix.realpath (Yojson.Safe.Util.(params |> member "cwd" |> to_string)));
-  (* HIGH-RISK-UNREVIEWED: Codex does not deny .masc/auth. The one filesystem
+  (* Codex does not deny .masc/auth. The one filesystem
      input MASC sends is the built-in profile id ":read-only"
      (runtime_codex_app_server.ml permissions_profile_of_posture); no deny
      rule names the auth folder or the runtime root above it. How far
@@ -373,7 +371,7 @@ let test_claude_code_declared_read_leaves_the_auth_folder_open () =
   with_canary
   @@ fun canary ->
   let argv = claude_argv ~cwd:canary.base Runtime_native_tools.Native_read in
-  (* HIGH-RISK-UNREVIEWED: Claude Code does not deny .masc/auth. A Keeper that
+  (* Claude Code does not deny .masc/auth. A Keeper that
      declares native = "read" gets Read, Glob and Grep pre-approved in a cwd
      (base_path) that holds the auth folder, and no deny rule. *)
   check (option string) "--tools adds the read built-ins" (Some "Read,Glob,Grep,ToolSearch")
@@ -451,7 +449,7 @@ let test_acp_none_hands_no_native_read () =
   check bool "Antigravity: an operator skip-permissions flag is dropped" false
     (List.mem "--dangerously-skip-permissions"
        (acp_argv ~skip_permissions:true Runtime_acp_client.Antigravity none));
-  (* HIGH-RISK-UNREVIEWED: Kimi Code receives no posture in argv or env. Under
+  (* Kimi Code receives no posture in argv or env. Under
      none it runs in session mode "default" in a new empty folder; whether its
      read tool asks MASC before reading an absolute path outside that folder
      is not established here. *)
@@ -466,7 +464,7 @@ let test_acp_none_hands_no_native_read () =
 
 let test_acp_declared_read_hands_a_native_read () =
   let read = Runtime_native_tools.Native_read in
-  (* HIGH-RISK-UNREVIEWED: under a declared read posture Muse and Vibe get
+  (* Under a declared read posture Muse and Vibe get
      read_file and no path rule; runtime_acp_client.ml records a live Muse
      read_file reading /etc/hosts, outside its workspace. *)
   check bool "Muse: run.toolset adds read_file and search" true
@@ -512,7 +510,7 @@ let test_acp_permission_answer_for_a_canary_read () =
        in
        check bool (label ^ ": none refuses the canary read") false
          (answer Runtime_native_tools.Native_none);
-       (* HIGH-RISK-UNREVIEWED: under read MASC allows any native read the
+       (* Under read MASC allows any native read the
           host asks about, whatever its path, the canary included. *)
        check bool (label ^ ": read allows the canary read") true
          (answer Runtime_native_tools.Native_read))

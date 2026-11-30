@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: issues, matches, and ends browser sessions. A cookie that
+(* Issues, matches, and ends browser sessions. A cookie that
    this module matches acts as its principal. *)
 
 (** A browser session from the cookie side (design 5.2, plan C3-6): what the

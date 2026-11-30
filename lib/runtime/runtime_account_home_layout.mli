@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: the spelling of a login home is the identity of the
+(* The spelling of a login home is the identity of the
    account an official client keeps there. A second spelling of the same
    directory is a second account, and a home under the wrong runtime root is
    another person's account. *)

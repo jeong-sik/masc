@@ -126,7 +126,7 @@ let host_refusal_to_string = function
       "resolved address is not allowed: " ^ refusal_to_string refusal
   | Non_ip_address -> "resolved address is not an IP address"
 
-(* HIGH-RISK-UNREVIEWED: admission of outbound destinations named by web
+(* Admission of outbound destinations named by web
    content, a request or a model. *)
 let resolve_allowed_host ~net (uri : Uri.t) =
   try

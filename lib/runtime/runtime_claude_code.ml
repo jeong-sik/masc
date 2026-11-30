@@ -743,7 +743,7 @@ let note_cut_document ~bytes = function
         | Startup_refused _ | Stopped_by_host _ | Quota_blocked _ | Process_exited _
         | Unhandled_exception _ | Timeout _ ) ) as result -> result
 
-(* HIGH-RISK-UNREVIEWED: puts what the CLI prints for an account -- its login
+(* Puts what the CLI prints for an account -- its login
    status, its version, or what a purge deleted -- in a private temporary file
    for the length of one call.
 
@@ -3687,7 +3687,7 @@ let run_turn ?(dynamic_tools = []) ?reasoning_effort ?(session_mode = Start)
     ?(on_terminal_received = fun () -> ()) ?on_stream_event ?on_input_observation ~account config
     ~prompt ~images =
   let result =
-    (* HIGH-RISK-UNREVIEWED: the native tools of a turn reach what the user of
+    (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none
        (plan D3c). Judged before anything starts. *)
     let* () =

@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this route starts the official client of a person's
+(* This route starts the official client of a person's
    subscription for a turn of their Keeper. A wrong answer runs a Keeper on
    the subscription of another person. Read it against plan D2-8. *)
 

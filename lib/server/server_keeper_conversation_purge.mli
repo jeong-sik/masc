@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module deletes what a person asked their Keeper
+(* This module deletes what a person asked their Keeper
    and what it answered, and asks the vendor CLI to drop its copy on the home
    of the person's account. A wrong judgment deletes the conversation of
    another person, or keeps one its owner deleted. Read it against plan

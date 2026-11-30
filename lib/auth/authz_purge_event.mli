@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    starts or ends the purge of what a person owns. A purge that reads as ended
    while what it names is still on disk tells the person a deletion happened
    that did not. *)

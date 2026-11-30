@@ -164,7 +164,7 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
     then Ok () else Error Question_changed in
   let* () = Authority.validate_task_review authority
     |> Result.map_error (fun detail -> Authority_unavailable detail) in
-  (* HIGH-RISK-UNREVIEWED: a retained attempt whose lookup authority or answer
+  (* A retained attempt whose lookup authority or answer
      format is not the current one is refused before dispatch. The refusal
      keeps only what moved; the next attempt asks the same question with the
      current authority, so the old grants never reach a reviewer. *)

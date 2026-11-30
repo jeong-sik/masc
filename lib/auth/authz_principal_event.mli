@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the record that
+(* This module writes and reads the body of the record that
    disables, enables, or deletes a person of the installation. A disabled or
    deleted principal acts no more. *)
 

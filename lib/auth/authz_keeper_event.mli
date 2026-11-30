@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module writes and reads the body of the records
+(* This module writes and reads the body of the records
    that make a person the owner of a Keeper and give the Keeper a Runtime. The
    owner this body names is the only person whose Runtimes the Keeper may be
    given. *)

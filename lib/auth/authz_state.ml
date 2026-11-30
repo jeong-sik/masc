@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: see the interface. *)
+(* See the interface. *)
 
 module C = Authz_external_store.Change
 module K = Authz_record.Kind

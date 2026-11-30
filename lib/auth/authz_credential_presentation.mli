@@ -1,4 +1,4 @@
-(* HIGH-RISK-UNREVIEWED: this module decides which credential a request in
+(* This module decides which credential a request in
    multi-account mode presents. The gate authenticates only what it says. *)
 
 (** The credential a request presents in multi-account mode (design 5.2 and

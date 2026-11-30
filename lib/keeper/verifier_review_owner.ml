@@ -447,7 +447,7 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
         | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ ->
           Error (Corrupt_original "verifier successor lacks original terminal authorization") in
       load_retained ~store ~verification_id ~attempt:(V.attempt child) ~installation_id ~package_id in
-  (* HIGH-RISK-UNREVIEWED: a new attempt asks the parent's question with the
+  (* A new attempt asks the parent's question with the
      lookup authority prepared now. [lookup] is forced only here, when a new
      identity is allocated; restoring an intended successor never prepares
      authority again. A changed question allocates nothing. *)
@@ -488,7 +488,7 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
        | [] -> Ok (V.attempt parent.original)
        | _ :: _ -> allocate parent)
     | Progress.Rejected ({stage=Progress.Before_dispatch;_} as refusal),[] ->
-      (* HIGH-RISK-UNREVIEWED: the same question met another lookup authority
+      (* The same question met another lookup authority
          or answer format before dispatch. The next attempt asks it again with
          the current authority, whatever the refused attempt held. *)
       let* () = successor_authorized parent.original refusal |> Result.map_error corrupt in

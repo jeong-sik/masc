@@ -753,3 +753,19 @@ val put_request_body : put_request -> Yojson.Safe.t
 val delete_request_path : delete_request -> string
 val delete_request_body : delete_request -> Yojson.Safe.t
 val flatten : t list -> t list
+
+val standard_timeout_sec : float
+(** Default per-request HTTP timeout ([12.0]s) for lightweight state reads and
+    quick mutations. *)
+
+val heavy_timeout_sec : float
+(** Extended per-request HTTP timeout ([30.0]s) for aggregate dashboards, disk
+    or git/ripgrep scans, probes, and heavy mutations. *)
+
+val timeout_sec_for_get : get_request -> float
+(** Exhaustive per-endpoint HTTP timeout budget for {!get_request}. The
+    executor gives each GET this budget. *)
+
+val timeout_sec_for_post : post_request -> float
+(** Exhaustive per-endpoint HTTP timeout budget for {!post_request}. The
+    executor gives each POST this budget. *)

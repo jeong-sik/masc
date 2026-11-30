@@ -1530,3 +1530,265 @@ let rec flatten_one acc = function
       cmd :: acc
 
 let flatten cmds = List.rev (List.fold_left flatten_one [] cmds)
+
+let standard_timeout_sec = 12.0
+let heavy_timeout_sec = 30.0
+let provider_verify_timeout_sec = 125.0
+
+let timeout_sec_for_get : get_request -> float = function
+  (* Standard tier: lightweight state reads and single-entity lookups *)
+  | Get_health
+  | Get_auth_whoami
+  | Get_auth_provider_accounts
+  | Get_auth_integrations
+  | Get_auth_keepers
+  | Get_auth_keeper_conversation _
+  | Get_keeper_turns
+  | Get_chat_queue _
+  | Get_chat_status _
+  | Get_chat_operation_events _
+  | Get_schedules _
+  | Get_asks _
+  | Get_tool_approvals
+  | Get_gate_pending
+  | Get_board_hearths
+  | Get_wiki_page _
+  | Get_artifact_checks
+  | Get_setup_login_status _
+  | Get_connectors
+  | Get_mcp_clients
+  | Get_tui_preferences
+  | Get_workspace_children _
+  | Get_oauth_providers
+  | Get_oauth_attached_tools _
+  | Get_oauth_attempt_status _
+  | Get_board_quarantines _
+  | Get_keeper_operator_note _
+  | Get_tool_approval_modes
+  | Get_late_approval_attempts
+  | Get_keeper_waiting_inventory _
+  | Get_skill_editor_sources
+  | Get_skill_editor_tools
+  | Get_async_requests
+  | Get_prompts
+  | Get_presets
+  | Get_preset_show _
+  | Get_runtime_params
+  | Get_lanes_inventory
+  | Get_standalone_lanes
+  | Get_exact_lane_run_detail _
+  | Get_verification_runs
+  | Get_goal_verification_runs
+  | Get_goal_confirmation _
+  | Get_keeper_board_attention_quarantines _
+  | Get_lane_addon_declaration _
+  | Get_lane_addon_action_status _
+  | Get_lane_addon_slice _
+  | Get_lane_addon_asks _ ->
+      standard_timeout_sec
+  (* Heavy tier: dashboard/analytics aggregates, disk/git/ripgrep scans,
+     memory/keeper context & history reads, probes, and published artifacts *)
+  | Get_dashboard_shell
+  | Get_keepers_roster
+  | Get_keeper_turn_records _
+  | Get_chat_history _
+  | Get_planning
+  | Get_verifications _
+  | Get_candle_ledger _
+  | Get_board_feed _
+  | Get_board_thread _
+  | Get_wiki_index _
+  | Get_wiki_log _
+  | Get_wiki_search _
+  | Get_wiki_lint
+  | Get_artifacts _
+  | Get_artifact_detail _
+  | Get_world_memory
+  | Get_memory_diff _
+  | Get_keeper_memory_os_internals _
+  | Get_keeper_memory_facts _
+  | Get_keeper_memory_activity _
+  | Get_keeper_memory_health _
+  | Get_keeper_context_turn_records _
+  | Get_keeper_provider_input _
+  | Get_keeper_provider_input_part _
+  | Get_keeper_cache_outcome _
+  | Get_keeper_next_request _
+  | Get_keeper_last_prompt _
+  | Get_keeper_turn_transcript _
+  | Get_keeper_tool_stats _
+  | Get_keeper_tool_calls _
+  | Get_keeper_tool_result _
+  | Get_provider_usage _
+  | Get_keeper_costs _
+  | Get_efficiency _
+  | Get_models_metrics _
+  | Get_runtime_metrics
+  | Get_runtime_resolved
+  | Get_runtime_config_raw
+  | Get_setup_inventory
+  | Get_runtime_probe _
+  | Get_exact_lane_runs _
+  | Get_fusion_runs
+  | Get_tool_series _
+  | Get_tool_series_filtered _
+  | Get_tools_catalog _
+  | Get_skills
+  | Get_browser_lane
+  | Get_lane_addons
+  | Get_sandboxes
+  | Get_keeper_sandbox _
+  | Get_repositories
+  | Get_repository_pulls
+  | Get_repository_detail _
+  | Get_repository_activity _
+  | Get_system_logs _
+  | Get_config_schema _
+  | Get_fusion_run_detail _
+  | Get_fusion_config
+  | Get_fusion_board_evidence _
+  | Get_harness_health
+  | Get_verification_evidence _
+  | Get_verification_summary
+  | Get_verification_specs
+  | Get_verification_tlc_results
+  | Get_activity_events _
+  | Get_keeper_runtime_trace _
+  | Get_keeper_metrics _
+  | Get_keeper_sandbox_logs _
+  | Get_workspace_files _
+  | Get_workspace_search _
+  | Get_workspace_file _
+  | Get_git_branches _
+  | Get_git_worktrees _
+  | Get_git_status _
+  | Get_git_blame _
+  | Get_git_log _
+  | Get_git_diff _
+  | Get_workspace_memory_ledger
+  | Get_workspace_memory_context
+  | Get_keeper_memory_journal _
+  | Get_github_identity _
+  | Get_addon_package_catalog _
+  | Get_addon_package_preview _
+  | Get_connector_names _
+  | Get_keeper_turn_flow _
+  | Get_keeper_checkpoints _
+  | Get_tool_quality _
+  | Get_gate_tool_events _ ->
+      heavy_timeout_sec
+
+let timeout_sec_for_post : post_request -> float = function
+  (* Standard tier: quick mutations *)
+  | Post_setup_account_verify _ -> provider_verify_timeout_sec
+  | Post_auth_keeper_turn _ -> Wire_personal_keepers.turn_timeout_sec
+  | Post_ask_answer _
+  | Post_tool_approval _
+  | Post_gate_resolution _
+  | Post_goal_transition _
+  | Post_goal_confirmation _
+  | Post_task_create _
+  | Post_task_transition _
+  | Post_task_link_goal _
+  | Post_goal_upsert _
+  | Post_board_pin _
+  | Post_board_delete _
+  | Post_verification_verdict _
+  | Post_runtime_assignment _
+  | Post_runtime_default_route _
+  | Post_runtime_lane_create _
+  | Post_runtime_lane_update _
+  | Post_runtime_lane_delete _
+  | Post_setup_account_key _
+  | Post_ma_setup_account_key _
+  | Post_setup_login_input _
+  | Post_setup_login_cancel _
+  | Post_auth_keeper_create _
+  | Post_auth_keeper_assign _
+  | Post_auth_keeper_conversation_start _
+  | Post_tui_preference _
+  | Post_keeper_turn_interrupt _
+  | Post_keeper_lifecycle
+      { op = Wire_fleet.(Keeper_wakeup | Keeper_pause); _ }
+  | Post_keeper_purge _
+  | Post_lane_addon_attach _
+  | Post_lane_addon_detach _
+  | Post_lane_addon_action _
+  | Post_lane_addon_ask_answer _
+  | Post_board_create _
+  | Post_board_comment _
+  | Post_board_vote _
+  | Post_board_comment_vote _
+  | Post_artifact_check _
+  | Post_artifact_share _
+  | Post_schedule_create _
+  | Post_connector_bind _
+  | Post_connector_unbind _
+  | Post_task_cancel _
+  | Post_harness_overrule _
+  | Post_oauth_identity_switch _
+  | Post_oauth_disconnect _
+  | Post_board_recovery _
+  | Post_keeper_directive _
+  | Post_discord_reply _
+  | Post_keeper_operator_note _
+  | Post_keeper_run_next _
+  | Post_gate_resolution_policy _
+  | Post_gate_mode _
+  | Post_gate_rule_delete _
+  | Post_gate_retry _
+  | Post_keeper_tool_approval_mode _
+  | Post_hitl_ack_uncertain _
+  | Post_hitl_late_approval_restore
+  | Post_skill_editor_read _
+  | Post_skill_editor_preview_new _
+  | Post_skill_editor_create _
+  | Post_skill_editor_preview _
+  | Post_skill_editor_save _
+  | Post_skills_refresh
+  | Post_prompt_override _
+  | Post_preset_save _
+  | Post_preset_create _
+  | Post_preset_restore _
+  | Post_preset_delete _
+  | Post_runtime_param_set _
+  | Post_runtime_param_clear _
+  | Post_runtime_routing_action _
+  | Post_runtime_config_raw_preview _
+  | Post_board_attention_quarantine_recovery _
+  | Post_lane_addon_declaration_save _
+  | Post_lane_addon_observe _
+  | Post_lane_addon_retain _
+  | Post_lane_addon_evidence _
+  | Post_lane_addon_act _
+  | Post_lane_addon_operator _ ->
+      standard_timeout_sec
+  (* Heavy tier: probes, fusion launches, config patches, memory recovery,
+     OAuth/GitHub/repo/browser CLI or external-service calls *)
+  | Post_sandbox_probe _
+  | Post_fusion_launch _
+  | Post_config_patch _
+  | Post_memory_act _
+  | Post_oauth_identity_refresh _
+  | Post_oauth_login _
+  | Post_browser_tabs _
+  | Post_setup_login_start _
+  | Post_repo_add _
+  | Post_github_token _
+  | Post_keeper_control_lifecycle _
+  | Post_keeper_clear _
+  | Post_keeper_checkpoints _
+  | Post_mcp_tools_list _
+  | Post_mcp_tools_call _
+  | Post_browser_scene _
+  | Post_browser_screenshot _
+  | Post_browser_command _
+  | Post_browser_interact _
+  | Post_keeper_lifecycle
+      {
+        op =
+          Wire_fleet.(
+            Keeper_boot | Keeper_shutdown | Keeper_resume _ | Keeper_reset);
+        _;
+      } ->
+      heavy_timeout_sec

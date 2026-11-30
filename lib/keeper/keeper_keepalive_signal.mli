@@ -2,14 +2,6 @@ open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 
-type grpc_heartbeat_starter_fn = {
-  f : 'a. ctx:'a context -> m:keeper_meta -> stop:bool Atomic.t -> (unit -> unit) option;
-}
-
-val grpc_heartbeat_starter : ctx:'a context -> m:keeper_meta -> stop:bool Atomic.t -> (unit -> unit) option
-
-val register_grpc_heartbeat_starter : grpc_heartbeat_starter_fn -> unit
-
 val record_tool_skipped : tool_name:string -> reason_code:string -> unit
 
 val register_record_tool_skipped :

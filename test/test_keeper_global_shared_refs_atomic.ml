@@ -7,22 +7,6 @@ open Alcotest
 
 let test_keepalive_signal_callbacks () =
   let open Masc in
-  let started = ref false in
-  Keeper_keepalive_signal.register_grpc_heartbeat_starter
-    { Keeper_keepalive_signal.f =
-        (fun ~ctx:_ ~m:_ ~stop:_ ->
-           started := true;
-           Some (fun () -> ()))
-    };
-  let _ =
-    Keeper_keepalive_signal.grpc_heartbeat_starter
-      ~ctx:(Obj.magic ())
-      ~m:(Obj.magic ())
-      ~stop:(Atomic.make false)
-  in
-  check bool "grpc starter invoked" true !started;
-  Keeper_keepalive_signal.register_grpc_heartbeat_starter
-    { Keeper_keepalive_signal.f = (fun ~ctx:_ ~m:_ ~stop:_ -> None) };
   let skipped = ref false in
   Keeper_keepalive_signal.register_record_tool_skipped
     (fun ~tool_name:_ ~reason_code:_ -> skipped := true);

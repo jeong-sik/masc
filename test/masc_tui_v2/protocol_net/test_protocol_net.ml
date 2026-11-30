@@ -5700,6 +5700,52 @@ let test_wave2_live_wire_codecs () =
    | Ok _ -> Alcotest.fail "an unreadable store must not read as no bindings"
    | Error message -> Alcotest.fail message);
 
+  (* The gateway phase is a closed set, and a Discord row keeps its directory
+     failures. *)
+  let discord_gateway ~state =
+    parse_json
+      (Printf.sprintf
+         {|{"connectors":[{"connector_id":"discord","display_name":"Discord",
+             "status":"connected","available":true,"connected":true,
+             "binding_store_read_ok":true,"configured_bindings":[],
+             "gateway_state":%S,"bot_token_present":true,
+             "trigger_policy":"mention_only","last_ready_at":"",
+             "bot_user_name":"masc","guild_count":2,
+             "directory_state":"partial",
+             "directory_authentication_failed":[],
+             "directory_permission_denied":["channels"],
+             "directory_errors":[]}]}|}
+         state)
+  in
+  (match Wire_runtime.decode_connectors (discord_gateway ~state:"resuming") with
+   | Ok
+       [
+         {
+           gateway =
+             Some
+               {
+                 gateway_state = Wire_runtime.Gateway_resuming;
+                 last_ready_at = None;
+                 server_directory =
+                   Some
+                     {
+                       directory_state = Wire_runtime.Directory_partial;
+                       permission_denied = [ "channels" ];
+                       guild_count = 2;
+                       _;
+                     };
+                 _;
+               };
+           _;
+         };
+       ] ->
+       ()
+   | Ok _ -> Alcotest.fail "unexpected Discord gateway decode"
+   | Error message -> Alcotest.fail message);
+  (match Wire_runtime.decode_connectors (discord_gateway ~state:"sleeping") with
+   | Ok _ -> Alcotest.fail "an unknown gateway_state must not decode"
+   | Error _ -> ());
+
   (* Live board_comment votes_up/votes_down fallback when score absent *)
   let post_detail_json =
     parse_json

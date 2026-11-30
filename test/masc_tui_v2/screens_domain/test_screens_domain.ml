@@ -1081,6 +1081,7 @@ let make_rich_model ~lang ~cols ~rows =
              configured_bindings =
                Wire_runtime.Bindings_read
                  [ { channel_id = "C0OPS"; keeper_name = "alpha" } ];
+             gateway = None;
            };
          ]
     |> Runtime_store.apply_browser_lane ~observed_at:now_mono

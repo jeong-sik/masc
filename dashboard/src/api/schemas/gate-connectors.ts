@@ -1,0 +1,132 @@
+// Gate connector schema — schema-at-boundary for `GET /api/v1/gate/connectors`
+// (lib/gate/channel_gate_connector.ml and the per-connector state modules).
+//
+// Every connector sends the common row. A connector with a gateway socket
+// (Discord, Slack) adds `gateway_state` and its companions; Discord also adds
+// `directory_state` and what it read about its servers. Once a block's marker
+// key is present, the whole block must parse.
+
+import {
+  array,
+  boolean,
+  integer,
+  minValue,
+  nonEmpty,
+  number,
+  object,
+  picklist,
+  pipe,
+  record,
+  string,
+  trim,
+  unknown,
+  type BaseIssue,
+  type InferOutput,
+} from 'valibot'
+import { parseOrThrow, SchemaDriftError } from './drift-error'
+
+const NonBlankString = pipe(string(), trim(), nonEmpty())
+
+const ConnectorBindingSchema = object({
+  channel_id: NonBlankString,
+  keeper_name: NonBlankString,
+})
+
+const ConnectorRowSchema = object({
+  connector_id: NonBlankString,
+  display_name: NonBlankString,
+  channel: string(),
+  status: picklist(['connected', 'disconnected', 'offline', 'stale']),
+  connected: boolean(),
+  error: string(),
+  binding_store_read_ok: boolean(),
+})
+
+const ReadBindingsSchema = object({ configured_bindings: array(ConnectorBindingSchema) })
+const UnreadableBindingsSchema = object({ binding_store_error: NonBlankString })
+
+const GatewaySchema = object({
+  gateway_state: picklist([
+    'disconnected',
+    'awaiting_hello',
+    'identifying',
+    'resuming',
+    'connected',
+    'reconnect_pending',
+    'failed',
+  ]),
+  bot_token_present: boolean(),
+  trigger_policy: NonBlankString,
+  // "" until the gateway has reported READY.
+  last_ready_at: string(),
+})
+
+const ServerDirectorySchema = object({
+  // "" until the bot has identified itself.
+  bot_user_name: string(),
+  guild_count: pipe(number(), integer(), minValue(0)),
+  directory_state: picklist(['not_started', 'refreshing', 'complete', 'partial']),
+  directory_authentication_failed: array(string()),
+  directory_permission_denied: array(string()),
+  directory_errors: array(string()),
+})
+
+const ConnectorsEnvelopeSchema = object({
+  connectors: array(record(string(), unknown())),
+})
+
+export type GateConnectorBinding = InferOutput<typeof ConnectorBindingSchema>
+export type GatewayState = InferOutput<typeof GatewaySchema>['gateway_state']
+export type ServerDirectory = InferOutput<typeof ServerDirectorySchema>
+export type DirectoryState = ServerDirectory['directory_state']
+
+export type GateConnectorBindings =
+  | { readonly kind: 'read'; readonly rows: readonly GateConnectorBinding[] }
+  | { readonly kind: 'unreadable'; readonly error: string }
+
+export type GateConnectorGateway = InferOutput<typeof GatewaySchema> & {
+  readonly directory: ServerDirectory | null
+}
+
+export type GateConnectorRow = InferOutput<typeof ConnectorRowSchema> & {
+  readonly bindings: GateConnectorBindings
+  readonly gateway: GateConnectorGateway | null
+}
+
+export interface GateConnectorsResponse {
+  readonly connectors: readonly GateConnectorRow[]
+}
+
+export class GateConnectorsSchemaDriftError extends SchemaDriftError {
+  constructor(issues: readonly BaseIssue<unknown>[]) {
+    super('gate_connectors', issues)
+  }
+}
+
+function parseConnectorRow(raw: Record<string, unknown>): GateConnectorRow {
+  const row = parseOrThrow(GateConnectorsSchemaDriftError, ConnectorRowSchema, raw)
+  // The server sends an empty list when it cannot read the binding store.
+  const bindings: GateConnectorBindings = row.binding_store_read_ok
+    ? {
+        kind: 'read',
+        rows: parseOrThrow(GateConnectorsSchemaDriftError, ReadBindingsSchema, raw).configured_bindings,
+      }
+    : {
+        kind: 'unreadable',
+        error: parseOrThrow(GateConnectorsSchemaDriftError, UnreadableBindingsSchema, raw).binding_store_error,
+      }
+  const gateway: GateConnectorGateway | null = 'gateway_state' in raw
+    ? {
+        ...parseOrThrow(GateConnectorsSchemaDriftError, GatewaySchema, raw),
+        directory: 'directory_state' in raw
+          ? parseOrThrow(GateConnectorsSchemaDriftError, ServerDirectorySchema, raw)
+          : null,
+      }
+    : null
+  return { ...row, bindings, gateway }
+}
+
+export function parseGateConnectorsResponse(data: unknown): GateConnectorsResponse {
+  const envelope = parseOrThrow(GateConnectorsSchemaDriftError, ConnectorsEnvelopeSchema, data)
+  return { connectors: envelope.connectors.map(parseConnectorRow) }
+}

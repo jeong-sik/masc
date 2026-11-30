@@ -527,8 +527,12 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    to bind via `?name=<connector>`). Left bottom: the selected connector's
    bindings (channel name, channel ID, Keeper); `U` twice within 2.5 seconds
    unbinds the selected row. Right: Connected MCP Clients + Browser/Addons
-   summary. A binding row the client cannot decode fails the connector read, and
-   a binding store the server cannot read is shown as unreadable, not as empty.
+   summary. A connector with a gateway socket (Discord, Slack) shows its gateway
+   state, bot token presence, last READY and trigger policy above the bindings;
+   Discord adds the bot name, server count, directory state and the directory
+   reads that were denied or failed. A binding row or gateway state the client
+   cannot decode fails the connector read, and a binding store the server cannot
+   read is shown as unreadable, not as empty.
 7. **Addons & Browser (Operator)**: dedicated 2-pane operator cockpit (`Tab`
    switches panes; press **`p`** to toggle the **Package Catalog** browser backed
    by `/api/v1/lane-addons/package-catalog` & `/api/v1/lane-addons/package-preview`

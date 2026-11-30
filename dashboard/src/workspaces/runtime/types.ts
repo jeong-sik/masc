@@ -594,18 +594,6 @@ export interface DashboardToolRow {
   readonly family?: string
 }
 
-export interface GateConnectorRow {
-  readonly connector_id: string
-  readonly display_name: string
-  readonly channel: string
-  readonly status: string
-  readonly available: boolean
-  readonly connected: boolean
-  readonly stale: boolean
-  readonly error?: string
-  readonly configured_bindings?: readonly { readonly channel_id: string; readonly keeper_name: string }[]
-}
-
 export interface McpClientRow {
   readonly name: string
   readonly agent_type?: string

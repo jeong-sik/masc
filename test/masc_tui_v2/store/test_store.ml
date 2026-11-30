@@ -5754,6 +5754,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           connection = Wire_runtime.Connector_connected;
           error = None;
           configured_bindings = Wire_runtime.Bindings_read [];
+          gateway = None;
         })
   in
   let mcps2 =

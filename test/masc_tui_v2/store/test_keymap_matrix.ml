@@ -803,6 +803,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
               { channel_id = "C01ENG"; keeper_name = "alpha" };
               { channel_id = "C02OPS"; keeper_name = "gamma" };
             ];
+        gateway = None;
       };
       {
         connector_id = "discord-ops";
@@ -812,6 +813,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         configured_bindings =
           Wire_runtime.Bindings_read
             [ { channel_id = "998877"; keeper_name = "beta" } ];
+        gateway = None;
       };
       {
         connector_id = "github-webhook";
@@ -820,6 +822,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         error = Some "slow poll";
         configured_bindings =
           Wire_runtime.Bindings_unreadable "binding store read failed";
+        gateway = None;
       };
     ]
   in

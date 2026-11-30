@@ -3013,13 +3013,118 @@ type connector_bindings =
   | Bindings_read of connector_binding list
   | Bindings_unreadable of string
 
+type gateway_state =
+  | Gateway_disconnected
+  | Gateway_awaiting_hello
+  | Gateway_identifying
+  | Gateway_resuming
+  | Gateway_connected
+  | Gateway_reconnect_pending
+  | Gateway_failed
+
+type directory_state =
+  | Directory_not_started
+  | Directory_refreshing
+  | Directory_complete
+  | Directory_partial
+
+type server_directory = {
+  bot_user_name : string option;
+  guild_count : int;
+  directory_state : directory_state;
+  authentication_failed : string list;
+  permission_denied : string list;
+  directory_errors : string list;
+}
+
+type connector_gateway = {
+  gateway_state : gateway_state;
+  bot_token_present : bool;
+  trigger_policy : string;
+  last_ready_at : string option;
+  server_directory : server_directory option;
+}
+
 type connector_row = {
   connector_id : string;
   display_name : string;
   connection : connector_connection;
   error : string option;
   configured_bindings : connector_bindings;
+  gateway : connector_gateway option;
 }
+
+let gateway_state_of_wire = function
+  | "disconnected" -> Some Gateway_disconnected
+  | "awaiting_hello" -> Some Gateway_awaiting_hello
+  | "identifying" -> Some Gateway_identifying
+  | "resuming" -> Some Gateway_resuming
+  | "connected" -> Some Gateway_connected
+  | "reconnect_pending" -> Some Gateway_reconnect_pending
+  | "failed" -> Some Gateway_failed
+  | _ -> None
+
+let directory_state_of_wire = function
+  | "not_started" -> Some Directory_not_started
+  | "refreshing" -> Some Directory_refreshing
+  | "complete" -> Some Directory_complete
+  | "partial" -> Some Directory_partial
+  | _ -> None
+
+(* The server writes "" for a value it has not observed yet. *)
+let required_blank_as_none json key =
+  let* raw = required_string_field json key in
+  if String.equal (String.trim raw) "" then Ok None else Ok (Some raw)
+
+(* Only a connector that keeps a server directory sends [directory_state];
+   with it, the bot identity and the three failure lists are required. *)
+let decode_server_directory json =
+  if not (has_field json "directory_state") then Ok None
+  else
+    let* directory_state =
+      decode_enum ~field:"directory_state" directory_state_of_wire json
+    in
+    let* bot_user_name = required_blank_as_none json "bot_user_name" in
+    let* guild_count = required_int_field json "guild_count" in
+    let* authentication_failed =
+      required_string_list json "directory_authentication_failed"
+    in
+    let* permission_denied =
+      required_string_list json "directory_permission_denied"
+    in
+    let* directory_errors = required_string_list json "directory_errors" in
+    Ok
+      (Some
+         {
+           bot_user_name;
+           guild_count;
+           directory_state;
+           authentication_failed;
+           permission_denied;
+           directory_errors;
+         })
+
+(* A connector with a gateway socket sends [gateway_state]; Telegram and
+   iMessage poll and send none. *)
+let decode_connector_gateway json =
+  if not (has_field json "gateway_state") then Ok None
+  else
+    let* gateway_state =
+      decode_enum ~field:"gateway_state" gateway_state_of_wire json
+    in
+    let* bot_token_present = required_bool_field json "bot_token_present" in
+    let* trigger_policy = required_nonblank_string json "trigger_policy" in
+    let* last_ready_at = required_blank_as_none json "last_ready_at" in
+    let* server_directory = decode_server_directory json in
+    Ok
+      (Some
+         {
+           gateway_state;
+           bot_token_present;
+           trigger_policy;
+           last_ready_at;
+           server_directory;
+         })
 
 let decode_connector_binding json =
   let* channel_id = required_nonblank_string json "channel_id" in
@@ -3061,7 +3166,16 @@ let decode_connector_row json =
   in
   let* error = optional_nonblank_string json "error" in
   let* configured_bindings = decode_connector_bindings json in
-  Ok { connector_id; display_name; connection; error; configured_bindings }
+  let* gateway = decode_connector_gateway json in
+  Ok
+    {
+      connector_id;
+      display_name;
+      connection;
+      error;
+      configured_bindings;
+      gateway;
+    }
 
 let decode_connectors json =
   let* _, body = unwrap_v2_or_raw json in

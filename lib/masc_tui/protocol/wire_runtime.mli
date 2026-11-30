@@ -787,12 +787,50 @@ type connector_bindings =
       (** The server could not read the binding store; the string is its
           reason. An unreadable store is not an unbound connector. *)
 
+(** The gateway socket's phase, as the Discord and Slack connectors report it.
+    Slack never reports identifying or resuming. *)
+type gateway_state =
+  | Gateway_disconnected
+  | Gateway_awaiting_hello
+  | Gateway_identifying
+  | Gateway_resuming
+  | Gateway_connected
+  | Gateway_reconnect_pending
+  | Gateway_failed
+
+type directory_state =
+  | Directory_not_started
+  | Directory_refreshing
+  | Directory_complete
+  | Directory_partial
+
+type server_directory = {
+  bot_user_name : string option;
+  guild_count : int;
+  directory_state : directory_state;
+  authentication_failed : string list;
+      (** Directory read scopes the token was rejected for. *)
+  permission_denied : string list;
+  directory_errors : string list;
+}
+(** What the Discord connector knows about its servers. *)
+
+type connector_gateway = {
+  gateway_state : gateway_state;
+  bot_token_present : bool;
+  trigger_policy : string;  (** As configured, e.g. [mention_only]. *)
+  last_ready_at : string option;
+  server_directory : server_directory option;  (** Discord only. *)
+}
+
 type connector_row = {
   connector_id : string;
   display_name : string;
   connection : connector_connection;
   error : string option;
   configured_bindings : connector_bindings;
+  gateway : connector_gateway option;
+      (** [None] for a connector without a gateway socket. *)
 }
 
 val decode_connectors : Yojson.Safe.t -> (connector_row list, string) result

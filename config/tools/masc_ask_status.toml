@@ -14,16 +14,16 @@ the request, and omitted_ask_ids names the asks left out, in the same order. \
 Pass ask_id to read one ask whole; an answered or withdrawn ask also needs \
 include_resolved."""
 additional_properties = false
-# 이 셋은 2026-08-03 ~ 09-02 31일간 fleet 전체에서 호출 0회이고,
-# 그 사이 agent-core keeper 4곳의 요청마다 5,498 B 를 싣고 있었다. 지연의
-# 손익은 호출 수가 아니라 "그 도구가 필요했던 서로 다른 턴 수"로 가르는데
-# (masc #32062), 그 값이 0이므로 우변이 0이다 — 되는 쪽이 확정이다.
-#
-# 사라지는 게 아니다. agent-core 레인에서 지연된 도구는 keeper_tool_search
-# 목록에 이름으로 남고, 모델이 부르면 그 턴에 붙는다. 같은 선언을
-# 가진 30종 중 27종이 이 창에서 실제로 호출됐다 (masc_schedule_create 412회,
-# masc_goal_transition 89회) — 왕복이 도는 것은 관측된 사실이다.
-defer_loading = true
+# 지연 판단은 호출 수가 아니라 그 도구가 필요했던 서로 다른 턴 수로 한다
+# (masc #32062): 실으면 스키마 x 요청 수, 지연하면 필요했던 턴 수 x 표면 바이트다.
+# HTTP 레인 운영 기록의 두 기간(2026-11-22..25 요청 4,704건, 2026-11-26..29
+# 요청 11,553건)에서, 값은 앞 기간 / 뒤 기간 순서다. 스키마는 1,041 B 이고 요청의
+# 54.3% / 90.3% 에 이미 실려 있었다. 호출은 453 / 405회, 필요했던 턴은
+# 379 / 349개였고, 싣는 쪽 / 지연하는 쪽 비율은 0.14 / 0.35 로 4 미만이다.
+# 싣는 쪽이 확정이다. keeper_tool_search 가 이 이름을 불러온 호출은 24 / 35건이다.
+# 측정은 HTTP 레인만 봤다. 같은 선언이 Claude Code 레인에는 alwaysLoad 로,
+# Codex 레인에는 deferLoading = false 로 간다.
+defer_loading = false
 
 [[params]]
 name = "ask_id"

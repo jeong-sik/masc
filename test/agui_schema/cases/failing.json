@@ -1,4 +1,5 @@
 [{"case": "ok", "frame": {"type": "RUN_STARTED", "threadId": "t", "runId": "r", "timestamp": 1}},
  {"case": "known type off its definition", "frame": {"type": "RUN_STARTED", "runId": "r", "timestamp": 1.5, "extra": true}},
+ {"case": "another frame without threadId", "frame": {"type": "RUN_FINISHED", "runId": "r", "timestamp": 1}},
  {"case": "unknown type", "frame": {"type": "NOPE"}},
  {"case": "no type", "frame": {"threadId": "t"}}]

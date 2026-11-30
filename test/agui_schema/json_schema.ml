@@ -56,9 +56,10 @@ and node = {
 
 type t = { root : schema; defs : schema String_map.t }
 
-type def = schema
+(* A def keeps the schema it came from, whose $defs its $refs resolve in. *)
+type def = { owner : t; node : schema }
 
-let find_def t name = String_map.find_opt name t.defs
+let find_def t name = Option.map (fun node -> { owner = t; node }) (String_map.find_opt name t.defs)
 
 let empty_node = {
   types = None; const = None; enum = None; minimum = None; maximum = None;
@@ -393,7 +394,7 @@ and eval_node t node ~at (value : Json_value.t) =
 
 let validate t value = (eval t t.root ~at:"" value).violations
 
-let validate_def t def value = (eval t def ~at:"" value).violations
+let validate_def { owner; node } value = (eval owner node ~at:"" value).violations
 
 let type_name = function
   | Null -> "null"

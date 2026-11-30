@@ -2,13 +2,15 @@ known type off its definition: not an Event
   required threadId at (frame)
   type integer at /timestamp
   unevaluatedProperties at (frame): timestamp, extra
+another frame without threadId: not an Event
+  required threadId at (frame)
 unknown type: not an Event
   type "NOPE" names no event definition
 no type: not an Event
   no string type
 
-frames 4, invalid against Event 3
-    1  required threadId at (frame)
+frames 5, invalid against Event 4
+    2  required threadId at (frame)
     1  type integer at /timestamp
     1  unevaluatedProperties at (frame)
 members additionalProperties or unevaluatedProperties rejected, by (type, member).

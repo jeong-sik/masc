@@ -20,7 +20,7 @@
     A pattern compiles to an automaton that {!search} runs over the string
     once, so time grows with the string length times the automaton's size.
     {!compile} refuses a pattern whose counted repetitions expand it past
-    100 000 states. *)
+    100 000 states, counting an iteration of an empty body as one. *)
 
 type t
 

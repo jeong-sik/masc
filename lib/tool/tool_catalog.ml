@@ -578,6 +578,7 @@ let explicit_metadata : (string * metadata) list =
     ("keeper_wiki_read", keeper_shard_read);
     ("keeper_surface_read", keeper_shard_read);
     ("keeper_surface_post", keeper_shard_write);
+    ("keeper_surface_react", keeper_shard_write);
     ("keeper_ide_annotate", keeper_shard_write);
     ("keeper_voice_speak", keeper_shard_write);
     ("keeper_voice_listen", keeper_shard_write);

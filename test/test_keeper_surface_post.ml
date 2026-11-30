@@ -836,6 +836,130 @@ let test_reply_to_message_id_args_decode () =
     ; "a number", decode (`Int 4)
     ]
 
+let test_reaction_args_and_approved_input () =
+  let module Reaction = Masc.Keeper_surface_reaction in
+  let message = "message_id", `String "400000000000000001" in
+  let request fields = Reaction.request_of_args (`Assoc fields) in
+  (match request [ message; "emoji", `String "<:ship_it:500000000000000005>" ] with
+   | Ok { Reaction.channel_id = None; emoji; _ } ->
+     check string "server emoji" "ship_it:500000000000000005"
+       (Discord_rest_client.reaction_emoji_to_string emoji)
+   | Ok _ | Error _ -> fail "expected a server emoji request");
+  List.iter
+    (fun (label, fields) ->
+       match request fields with
+       | Error _ -> ()
+       | Ok _ -> fail (label ^ " was accepted"))
+    [ "a shortcode", [ message; "emoji", `String ":thumbsup:" ]
+    ; "a word", [ message; "emoji", `String "thumbsup" ]
+    ; "two emoji", [ message; "emoji", `String "👍 👀" ]
+    ; "no emoji", [ message ]
+    ; "a number", [ message; "emoji", `Int 4 ]
+    ; "a non-numeric message", [ "message_id", `String "message-1"; "emoji", `String "👍" ]
+    ];
+  let fields ?(connector = "discord") ?(emoji = "👍") () =
+    [ "connector", `String connector
+    ; "channel_id", `String "300000000000000003"
+    ; "message_id", `String "400000000000000001"
+    ; "emoji", `String emoji
+    ]
+  in
+  let approved = `Assoc (fields ()) in
+  (match Reaction.of_gate_input approved with
+   | Ok reaction ->
+     check string "approved input round trip" (Yojson.Safe.to_string approved)
+       (Yojson.Safe.to_string (Reaction.gate_input reaction))
+   | Error detail -> fail detail);
+  List.iter
+    (fun (label, input) ->
+       match Reaction.of_gate_input (`Assoc input) with
+       | Error _ -> ()
+       | Ok _ -> fail (label ^ " was replayed"))
+    [ "an extra field", ("note", `String "x") :: fields ()
+    ; "a non-canonical emoji", fields ~emoji:"<:ship_it:500000000000000005>" ()
+    ; "another connector", fields ~connector:"slack" ()
+    ];
+  check bool "the host replays an approved reaction" true
+    (Masc.Keeper_gate.replayable_operation Masc.Keeper_gate.connector_reaction_gate_operation
+     = Some Masc.Keeper_gate.Replay_connector_reaction)
+
+(* Two channels are bound, so a reaction without channel_id resolves only
+   through the conversation in hand: a thread under a bound channel. The gate
+   is Manual, so an accepted reaction waits there instead of reaching Discord. *)
+let test_reaction_channel_comes_from_the_conversation () =
+  let base_path = Filename.temp_dir "surface-react-" "" in
+  let bindings = Filename.concat base_path "discord-bindings.json" in
+  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_DISCORD_BINDING_STORE_PATH" (Some bindings)
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
+  Fun.protect
+    ~finally:(fun () ->
+      Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+       if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let config = Masc.Workspace.default_config base_path in
+       ignore (Masc.Workspace.init config ~agent_name:(Some "reaction-test"));
+       Fs_compat.save_file bindings
+         {|{"123456789012345678":"alice","223456789012345678":"alice"}|};
+       let meta =
+         match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
+         | Ok meta -> meta
+         | Error detail -> fail detail
+       in
+       (match Masc.Keeper_meta_store.replace_snapshot config meta with
+        | Ok () -> ()
+        | Error detail -> fail detail);
+       (match Masc.Keeper_approval_queue.install_persistence ~base_path with
+        | Ok (_ : Masc.Keeper_approval_queue_result.install_report) -> ()
+        | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
+       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
+        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+        | Error detail -> fail detail);
+       let react ?continuation_channel fields =
+         Masc.Keeper_tool_in_process_runtime.handle_surface_react_with_outcome ~config ~meta
+           ?continuation_channel
+           ~args:
+             (`Assoc
+                ([ "message_id", `String "400000000000000001"; "emoji", `String "👀" ]
+                 @ fields))
+           ()
+       in
+       let refused label ~reason (result : Masc.Keeper_tool_execution.t) =
+         (match result.disposition, result.failure_effect_disposition with
+          | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+          | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+            failf "%s: not refused before any effect: %s" label result.raw_output);
+         check bool (label ^ ": refused by that check") true
+           (Astring.String.is_infix ~affix:reason result.raw_output)
+       in
+       let waits label (result : Masc.Keeper_tool_execution.t) =
+         match result.disposition with
+         | Tool_result.Deferred () -> ()
+         | Tool_result.Completed () | Tool_result.Failed _ ->
+           failf "%s did not wait at the gate: %s" label result.raw_output
+       in
+       refused "no conversation" ~reason:"channel_id is required" (react []);
+       refused "an unbound channel" ~reason:"is not bound to keeper"
+         (react [ "channel_id", `String "999999999999999999" ]);
+       let thread =
+         Keeper_continuation_channel.discord
+           ~guild_id:(Some "523456789012345678")
+           ~channel_id:"323456789012345678"
+           ~parent_channel_id:(Some "123456789012345678")
+           ~thread_id:(Some "323456789012345678")
+           ~user_id:"623456789012345678"
+           ()
+         |> Result.get_ok
+       in
+       waits "a reaction in the conversation's thread"
+         (react ~continuation_channel:thread []);
+       waits "a reaction in a bound channel"
+         (react [ "channel_id", `String "223456789012345678" ]))
+
 let test_discord_files_args_decode () =
   let id c = "att_" ^ String.make 64 c in
   let decode ?(surface = "discord") fields = SP.discord_files_of_args ~surface (`Assoc fields) in
@@ -1327,6 +1451,10 @@ let () =
             test_blocks_args_decode;
           test_case "reply_to_message_id decode closes its domain" `Quick
             test_reply_to_message_id_args_decode;
+          test_case "reaction arguments and approved input" `Quick
+            test_reaction_args_and_approved_input;
+          test_case "a reaction channel comes from the conversation" `Quick
+            test_reaction_channel_comes_from_the_conversation;
           test_case "attachment_ids and as_voice_message decode closes its domain" `Quick
             test_discord_files_args_decode;
           test_case "approved Discord input carries a reply target" `Quick

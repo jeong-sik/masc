@@ -124,6 +124,7 @@ type runtime_handler =
   | Tool_wiki_read
   | Tool_surface_read
   | Tool_surface_post
+  | Tool_surface_react
   | Tool_ide_annotate
   | Tool_voice_dispatch
   | Tool_task_dispatch

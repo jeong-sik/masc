@@ -112,6 +112,7 @@ let tag_of_runtime_handler
   | Tool_wiki_read
   | Tool_surface_read
   | Tool_surface_post
+  | Tool_surface_react
   | Tool_receipt_wait
   | Tool_ide_annotate
   | Tool_voice_dispatch
@@ -182,6 +183,7 @@ let runtime_schema_for_descriptor
     | Keeper_tool_descriptor.Tool_constitution_remove | Keeper_tool_descriptor.Tool_wiki_search
     | Keeper_tool_descriptor.Tool_wiki_read | Keeper_tool_descriptor.Tool_surface_read
     | Keeper_tool_descriptor.Tool_surface_post
+    | Keeper_tool_descriptor.Tool_surface_react
     | Keeper_tool_descriptor.Tool_ide_annotate | Keeper_tool_descriptor.Tool_voice_dispatch
     | Keeper_tool_descriptor.Tool_task_dispatch | Keeper_tool_descriptor.Tool_board_dispatch
     | Keeper_tool_descriptor.Tool_masc_task_dispatch

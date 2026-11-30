@@ -681,6 +681,14 @@ type post_attachments =
   | Uploads of Discord_rest_client.upload * Discord_rest_client.upload list
   | Voice of Discord_rest_client.voice_clip
 
+let add_reaction ?clock ~channel_id ~message_id ~emoji () =
+  match bot_token_opt () with
+  | None -> Error Missing_token
+  | Some token ->
+    Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+      Discord_rest_client.create_reaction ?clock ~token ~channel_id ~message_id ~emoji ())
+    |> Result.map_error (fun error -> Rest_error error)
+
 let edit_message ~channel_id ~message_id ~content () =
   match bot_token_opt () with
   | None -> Error Missing_token

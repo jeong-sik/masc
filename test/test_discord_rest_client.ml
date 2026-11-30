@@ -128,6 +128,27 @@ let test_nonce_decoder_holds_the_discord_length_limit () =
       | Error _ -> ())
     [ ""; String.make 26 'a' ]
 
+let emoji source =
+  match R.reaction_emoji_of_string source with
+  | Ok value -> value
+  | Error message -> failf "invalid test emoji: %s" message
+
+let test_build_create_reaction_request () =
+  let url emoji_source =
+    let url, _, body =
+      R.build_create_reaction_request ~token:"abc" ~channel_id:(sf "1234567890")
+        ~message_id:(sf "400") ~emoji:(emoji emoji_source) ()
+    in
+    check string "empty reaction body" "" body;
+    url
+  in
+  check string "a Unicode emoji is percent-encoded"
+    "https://discord.com/api/v10/channels/1234567890/messages/400/reactions/%F0%9F%91%8D/@me"
+    (url "👍");
+  check string "a server emoji goes as name:id"
+    "https://discord.com/api/v10/channels/1234567890/messages/400/reactions/ship_it%3A500/@me"
+    (url "<a:ship_it:500>")
+
 let test_build_typing_request_url_targets_channel () =
   let url, _, body =
     R.build_typing_request ~token:"abc" ~channel_id:(sf "1234567890") ()
@@ -942,6 +963,8 @@ let () =
             test_build_reply_requires_the_original_without_an_author_ping
         ; test_case "nonce asks Discord to dedupe" `Quick
             test_build_request_nonce_asks_discord_to_dedupe
+        ; test_case "reaction URL encodes the emoji" `Quick
+            test_build_create_reaction_request
         ; test_case "typing URL targets channel" `Quick
             test_build_typing_request_url_targets_channel
         ; test_case "typing Authorization uses Bot scheme" `Quick

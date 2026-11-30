@@ -168,6 +168,10 @@ let post_response_sync ?clock ?timeout_sec ?max_body_bytes ~url ~headers ~body (
   |> Result.map_error failure_to_string
 
 (** PATCH with structured error handling. *)
+let put_sync ?clock ?timeout_sec ~url ~headers ~body () =
+  request ?clock ?timeout_sec ~method_:`PUT ~url ~headers ~body ()
+  |> status_and_body
+
 let patch_sync ?clock ?timeout_sec ~url ~headers ~body () =
   request ?clock ?timeout_sec ~method_:`PATCH ~url ~headers ~body ()
   |> status_and_body

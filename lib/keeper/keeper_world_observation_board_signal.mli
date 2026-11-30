@@ -174,9 +174,8 @@ val board_signal_stimulus :
   Board_dispatch.addressed_board_signal ->
   Keeper_event_queue.stimulus
 (** The queue row of a Board signal, for the live hook and for the cursor read.
-    Its urgency is {!wake_policy}'s answer. Urgency is part of a row's
-    identity, so two producers that disagree about it queue the same Board
-    event twice. Neither can pass an urgency here. *)
+    Its urgency is {!wake_policy}'s answer. Queue admission deduplicates
+    the event independently of that urgency. *)
 
 val board_routing_pending_stimulus :
   sender_kind:Keeper_stimulus_wake_policy.sender_kind ->
@@ -185,10 +184,9 @@ val board_routing_pending_stimulus :
   Keeper_event_queue.stimulus
 (** Retain an event whose routing evidence is temporarily unavailable. This
     creates no wake or model input; intake must resolve its original audience.
-    The row has the identity of the {!board_signal_stimulus} row the event
-    becomes once its route reads, and the same urgency: the audience and the
-    event kind fix the reason a delivery would have. A row no lane can be
-    delivered is [Normal]. *)
+    The row shares its admission identity with the {!board_signal_stimulus}
+    row for the same event. Its urgency follows the wake policy for the
+    audience and event kind. Events with no delivery reason are [Normal]. *)
 
 val board_discoverable_routing_pending_stimulus :
   arrived_at:float -> Board_dispatch.board_signal -> Keeper_event_queue.stimulus

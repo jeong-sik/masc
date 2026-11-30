@@ -145,6 +145,12 @@ type delivery_stream = {
   queue : delivery Eio.Stream.t;
 }
 
+type removal =
+  | Unregistered
+  | Replaced
+  | Evicted_at_cap
+  | Idle_expired
+
 (** SSE client state.
     [event_stream] is the per-session mailbox.  [broadcast] pushes here;
     the SSE connection fiber pops and writes to the HTTP body writer. *)
@@ -158,7 +164,7 @@ type client = {
   last_event_id: int Atomic.t;
   created_at: float;
   last_seen_at: float Atomic.t;
-  on_disconnect: (unit -> unit) option;
+  on_disconnect: removal -> unit;
 }
 
 type client_registry_state = {
@@ -499,15 +505,12 @@ let next_id () =
 (** The callback is carried by the client removed in the atomic registry
     update. A successor can reuse the session id without replacing the
     callback that belongs to the connection being removed. *)
-let invoke_disconnect_hook_for session_id client =
-  match client.on_disconnect with
-  | None -> ()
-  | Some hook ->
-      (try hook () with
-       | Eio.Cancel.Cancelled _ as e -> raise e
-       | exn ->
-           Log.Server.error "SSE disconnect hook failed for %s: %s"
-             session_id (Printexc.to_string exn))
+let invoke_disconnect_hook_for session_id client removal =
+  try client.on_disconnect removal with
+  | Eio.Cancel.Cancelled _ as e -> raise e
+  | exn ->
+      Log.Server.error "SSE disconnect hook failed for %s: %s"
+        session_id (Printexc.to_string exn)
 
 let registration_credential ~(auth : registration_auth) :
     (Masc_domain.agent_credential, registration_error) result =
@@ -550,7 +553,7 @@ let validate_registration ~auth session_id =
           Error (Session_owner_mismatch { session_agent; token_agent = credential.agent_name })
         | Some _ | None -> Ok credential
 
-let register_validated_client ~kind ?on_disconnect ?observer_instance_id
+let register_validated_client ~kind ~on_disconnect ?observer_instance_id
     (credential : Masc_domain.agent_credential) session_id ~last_event_id =
   let client_id = fresh_client_id () in
   (* Ids only grow within one process, so a cursor above the last id handed
@@ -642,57 +645,56 @@ let register_validated_client ~kind ?on_disconnect ?observer_instance_id
      | Some (sid, client) ->
          Transport_metrics.inc_sse_client_evicted ();
          Log.Server.info "Evicting oldest client %s (at cap %d)" sid max_clients;
-         (* Wake the connection whose broadcast entry was removed. Callers also
-            stop the evicted session by id for lifecycle reporting; a successor
-            racing that second stop is tracked separately in #47514. *)
-         invoke_disconnect_hook_for sid client
+         (* Its hook closes only the evicted connection. A successor that
+            reconnects under [sid] meanwhile is a different client (#47514). *)
+         invoke_disconnect_hook_for sid client Evicted_at_cap
      | None ->
          ());
-    Ok (client, previous, Option.map fst evicted)
+    Ok (client, previous)
 
-let register_with_client ?(kind = Agent_stream) ?on_disconnect ?observer_instance_id
+let register_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
     ~(auth : registration_auth) session_id ~last_event_id =
   match validate_registration ~auth session_id with
   | Error error -> Error error
   | Ok credential ->
-    register_validated_client ~kind ?on_disconnect ?observer_instance_id
+    register_validated_client ~kind ~on_disconnect ?observer_instance_id
       credential session_id ~last_event_id
 
 type 'admission_error standalone_observer_error =
   | Credential_refused of registration_error
   | Admission_refused of 'admission_error
 
-let register_admitted_client ~kind ?on_disconnect ?observer_instance_id
+let register_admitted_client ~kind ~on_disconnect ?observer_instance_id
     ~admit ~(auth : registration_auth) session_id ~last_event_id = function
   | Error error -> Error (Credential_refused error)
   | Ok credential ->
     match admit credential with
     | Error error -> Error (Admission_refused error)
     | Ok () ->
-      register_validated_client ~kind ?on_disconnect ?observer_instance_id
+      register_validated_client ~kind ~on_disconnect ?observer_instance_id
         credential session_id ~last_event_id
       |> Result.map_error (fun error -> Credential_refused error)
 
-let register_standalone_observer_with_client ?on_disconnect ~observer_instance_id
+let register_standalone_observer_with_client ~on_disconnect ~observer_instance_id
     ~admit ~(auth : registration_auth) session_id ~last_event_id =
   registration_credential ~auth
-  |> register_admitted_client ~kind:Observer ?on_disconnect ~observer_instance_id
+  |> register_admitted_client ~kind:Observer ~on_disconnect ~observer_instance_id
        ~admit ~auth session_id ~last_event_id
 
-let register_session_with_client ?(kind = Agent_stream) ?on_disconnect ?observer_instance_id
+let register_session_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
     ~admit ~(auth : registration_auth) session_id ~last_event_id =
   validate_registration ~auth session_id
-  |> register_admitted_client ~kind ?on_disconnect ?observer_instance_id
+  |> register_admitted_client ~kind ~on_disconnect ?observer_instance_id
        ~admit ~auth session_id ~last_event_id
 
 (** Register a new SSE client.
-    Returns (client_id, event_stream, evicted_session_id option). *)
-let register ?kind ?on_disconnect ?observer_instance_id
+    Returns (client_id, event_stream). *)
+let register ?kind ~on_disconnect ?observer_instance_id
     ~(auth : registration_auth) session_id ~last_event_id =
-  match register_with_client ?kind ?on_disconnect ?observer_instance_id
+  match register_with_client ?kind ~on_disconnect ?observer_instance_id
     ~auth session_id ~last_event_id with
   | Error _ as error -> error
-  | Ok (client, _, evicted) -> Ok (client.id, client.event_stream, evicted)
+  | Ok (client, _) -> Ok (client.id, client.event_stream)
 
 (** Unregister an SSE client *)
 let unregister session_id =
@@ -729,7 +731,7 @@ let unregister session_id =
     Transport_metrics.record_sse_lifecycle_change ();
     (* The removed logical inventory is observable before a disconnect hook
        can suspend. Its close may re-enter [unregister_if_current], a no-op. *)
-    invoke_disconnect_hook_for session_id client
+    invoke_disconnect_hook_for session_id client Unregistered
   | None -> ()
 
 (** Unregister only if the current client matches the given client_id.
@@ -763,7 +765,7 @@ let unregister_if_current session_id client_id =
     sync_transport_snapshot ();
     Transport_metrics.record_sse_lifecycle_change ();
     (* See [unregister] for the hook ordering rationale. *)
-    invoke_disconnect_hook_for session_id client
+    invoke_disconnect_hook_for session_id client Unregistered
   | None -> ()
 
 (** Check if client exists *)
@@ -1162,8 +1164,8 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
          (* Tier-A perf fix: queue overflow is now a {b disconnect}
             signal, not a silent drop.  The session is added to
             [failed] (so [unregister_if_current] runs below); the disconnect hook
-            installed at register-time wakes the drain fiber via
-            [stop_sse_session], closing the HTTP writer.  The client's
+            installed at register-time closes that client's own connection,
+            which stops its drain fiber and HTTP writer.  The client's
             EventSource will reconnect with [Last-Event-Id]; the bumped
             [max_buffer_size] (1000 vs. previous 100) covers the gap.
 
@@ -1388,8 +1390,9 @@ let close_all_clients () =
   if sessions <> [] then Transport_metrics.record_sse_lifecycle_change ();
   List.length sessions
 
-(** Remove clients idle longer than max_age_s (default 30 min).
-    Returns list of evicted session_ids so caller can clean up writers. *)
+(** Remove clients idle longer than max_age_s (default 30 min). Each removed
+    client's hook closes its own connection; a successor that reconnects
+    under the same session id meanwhile is a different client (#47514). *)
 let cleanup_stale ?(max_age_s=1800.0) () =
   let now = Time_compat.now () in
   let evicted =
@@ -1426,10 +1429,11 @@ let cleanup_stale ?(max_age_s=1800.0) () =
       (fun (sid, client, last_seen) ->
         Log.Server.info "idle evict: %s (idle %.0fs)" sid (now -. last_seen);
         Transport_metrics.inc_sse_idle_evicted ();
-        invoke_disconnect_hook_for sid client)
-      evicted
-  end;
-  List.map (fun (sid, _, _) -> sid) evicted
+        invoke_disconnect_hook_for sid client Idle_expired)
+      evicted;
+    Log.Server.info "Reaped %d stale connections (active: %d)"
+      (List.length evicted) (client_count ())
+  end
 
 let () =
   Dashboard_agent_core_bridge.set_broadcast_hook (fun json ->

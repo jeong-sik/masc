@@ -41,10 +41,10 @@ let observing ~(config : Masc.Workspace.config) f =
   let auth = Masc_test_deps.make_sse_auth config.base_path "gate-connector-announce" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
   match
-    Masc.Sse.register ~kind:Observer ~auth session_id ~last_event_id:(Masc.Sse.current_id ())
+    Masc.Sse.register ~kind:Observer ~on_disconnect:ignore ~auth session_id ~last_event_id:(Masc.Sse.current_id ())
   with
   | Error error -> fail (Masc.Sse.registration_error_to_string error)
-  | Ok (_, stream, _) ->
+  | Ok (_, stream) ->
     Fun.protect ~finally:(fun () -> Masc.Sse.unregister session_id) (fun () -> f stream)
 
 (* The connectors named by the changes delivered so far, oldest first. *)

@@ -291,9 +291,9 @@ let with_registered_session prefix f =
        let (_ : Masc.Session.McpSessionStore.mcp_session) =
          Masc.Session.McpSessionStore.get_or_create ~id:session_id ()
        in
-       match Sse.register ~auth session_id ~last_event_id:0 with
+       match Sse.register ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
        | Error error -> fail (Sse.registration_error_to_string error)
-       | Ok (client_id, event_stream, (_ : string option)) ->
+       | Ok (client_id, event_stream) ->
          f ~session_id ~client_id ~event_stream)
 ;;
 

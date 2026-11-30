@@ -172,6 +172,20 @@ let stop_sse_conn_if_current info =
   remove ();
   close_sse_conn info
 
+let clear_session_connect_guard session_id =
+  Atomic_util.update sse_connect_guards (fun map ->
+    Guard_map.remove (Connect_guard_key.Session session_id) map)
+
+(* The registry's removal is committed before this runs, so [session_id] may
+   already belong to a successor. Only [owned] is closed (#47514). A session
+   the registry dropped itself, at the cap or as idle, reconnects without a
+   cooldown, as it did when the transport stopped it by id. *)
+let stop_removed_sse_conn ~session_id owned (removal : Sse.removal) =
+  (match removal with
+   | Sse.Evicted_at_cap | Sse.Idle_expired -> clear_session_connect_guard session_id
+   | Sse.Unregistered | Sse.Replaced -> ());
+  Option.iter stop_sse_conn_if_current (Atomic.get owned)
+
 let stop_sse_session_impl ~clear_guard session_id =
   let info_opt = ref None in
   Atomic_util.update sse_conn_by_session (fun map ->
@@ -181,9 +195,7 @@ let stop_sse_session_impl ~clear_guard session_id =
         info_opt := Some info;
         SMap.remove session_id map
   );
-  if clear_guard then
-    Atomic_util.update sse_connect_guards (fun map ->
-      Guard_map.remove (Connect_guard_key.Session session_id) map);
+  if clear_guard then clear_session_connect_guard session_id;
   match !info_opt with
   | None -> ()
   | Some info -> close_sse_conn info

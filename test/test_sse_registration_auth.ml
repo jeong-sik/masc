@@ -27,8 +27,8 @@ let test_valid_token_registers () =
       Session.McpSessionStore.get_or_create ~id:session_id
         ~agent_name:"sse-reg-test-agent" ()
     in
-    match Sse.register ~auth session_id ~last_event_id:0 with
-    | Ok (client_id, _stream, _evicted) ->
+    match Sse.register ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
+    | Ok (client_id, _stream) ->
         check bool "registered" true (Sse.exists session_id);
         check bool "positive client id" true (client_id > 0);
         Sse.unregister session_id
@@ -41,7 +41,7 @@ let test_missing_token_rejected () =
   let workspace, _auth = setup () in
   Fun.protect ~finally:(fun () -> cleanup workspace) (fun () ->
     let bad_auth = { Sse.config = workspace; token = None } in
-    match Sse.register ~auth:bad_auth "missing-token-session" ~last_event_id:0 with
+    match Sse.register ~on_disconnect:ignore ~auth:bad_auth "missing-token-session" ~last_event_id:0 with
     | Ok _ -> fail "registration with missing token should fail"
     | Error Sse.Missing_token -> ()
     | Error e ->
@@ -53,7 +53,7 @@ let test_forged_token_rejected () =
   let workspace, _auth = setup () in
   Fun.protect ~finally:(fun () -> cleanup workspace) (fun () ->
     let bad_auth = { Sse.config = workspace; token = Some "not-a-real-token" } in
-    match Sse.register ~auth:bad_auth "forged-token-session" ~last_event_id:0 with
+    match Sse.register ~on_disconnect:ignore ~auth:bad_auth "forged-token-session" ~last_event_id:0 with
     | Ok _ -> fail "registration with forged token should fail"
     | Error (Sse.Invalid_token _) -> ()
     | Error e ->
@@ -66,7 +66,7 @@ let test_unknown_session_rejected () =
   Fun.protect ~finally:(fun () -> cleanup workspace) (fun () ->
     (* No session created; the client-provided id must not auto-create. *)
     let session_id = "unknown-session" in
-    match Sse.register ~auth session_id ~last_event_id:0 with
+    match Sse.register ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
     | Ok _ -> fail "registration with unknown session should fail"
     | Error (Sse.Unknown_session { session_id = sid }) ->
         check string "unknown session id" session_id sid
@@ -87,7 +87,7 @@ let test_expired_session_rejected () =
         ~agent_name:"sse-reg-test-agent" ()
     in
     Unix.sleepf 0.6;
-    match Sse.register ~auth session_id ~last_event_id:0 with
+    match Sse.register ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
     | Ok _ -> fail "registration with expired session should fail"
     | Error (Sse.Session_expired { session_id = sid }) ->
         check string "expired session id" session_id sid
@@ -106,7 +106,7 @@ let test_session_owner_mismatch_rejected () =
         ()
     in
     let auth = Masc_test_deps.make_sse_auth workspace "agent-b" in
-    match Sse.register ~auth session_id ~last_event_id:0 with
+    match Sse.register ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
     | Ok _ -> fail "registration with session owner mismatch should fail"
     | Error (Sse.Session_owner_mismatch { session_agent; token_agent }) ->
         check string "session agent" "agent-a" session_agent;

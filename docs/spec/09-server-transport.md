@@ -731,8 +731,8 @@ sequenceDiagram
     alt Rate limited
         T-->>C: 429 Too Many Requests
     end
-    T->>S: register(~auth, session_id, ~last_event_id)
-    S-->>T: (client_id, delivery_stream, evicted_opt)
+    T->>S: register(~auth, ~on_disconnect, session_id, ~last_event_id)
+    S-->>T: (client_id, delivery_stream)
     T-->>C: 200 OK (Transfer-Encoding: chunked, Content-Type: text/event-stream)
     T->>T: Event replay (replay_after_for_session last_id)
     T-->>C: Replayed events
@@ -844,7 +844,7 @@ sequenceDiagram
 
 **INV-SERVER-005**: SSE broadcast는 registry에 global write-lock을 잡지 않는다. Read snapshot -> per-client stream add -> external subscriber notify 순서.
 
-**INV-SERVER-006**: `Sse.register`가 `max_clients` (200) 도달 시 oldest client를 evict하고 새 client를 받는다. 토큰·세션 검증에 실패한 등록은 `registration_error`로 거절한다.
+**INV-SERVER-006**: `Sse.register`가 `max_clients` (200) 도달 시 oldest client를 evict하고 새 client를 받는다. 토큰·세션 검증에 실패한 등록은 `registration_error`로 거절한다. evict 한 client 와 idle 로 정리한 client 는 자기 `on_disconnect` 가 자기 연결만 닫는다. 같은 session ID 로 다시 붙은 연결은 닫지 않는다.
 
 **INV-SERVER-007**: SSE event ID는 `Atomic.fetch_and_add`로 단조 증가한다. 동일 ID가 두 번 발급되지 않는다.
 

@@ -973,8 +973,8 @@ let test_private_addon_events_are_scoped_to_their_readers () =
   let subscription = "private-addon-external-" ^ string_of_int (Random.bits ()) in
   let register session_id auth =
     ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
-    match Sse.register ~kind:Sse.Observer ~auth session_id ~last_event_id:0 with
-    | Ok (client_id, stream, _) -> client_id, stream
+    match Sse.register ~kind:Sse.Observer ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
+    | Ok (client_id, stream) -> client_id, stream
     | Error error -> fail (Sse.registration_error_to_string error)
   in
   let owner_client_id, owner_stream = register owner_session owner_auth in
@@ -1065,8 +1065,8 @@ let test_replay_rejects_replaced_session_identity () =
   let session_id = "private-replacement-" ^ string_of_int (Random.bits ()) in
   ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
   let register auth =
-    match Sse.register ~kind:Sse.Observer ~auth session_id ~last_event_id:0 with
-    | Ok (client_id, _, _) -> client_id
+    match Sse.register ~kind:Sse.Observer ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
+    | Ok (client_id, _) -> client_id
     | Error error -> fail (Sse.registration_error_to_string error)
   in
   let owner_client_id = register owner_auth in

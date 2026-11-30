@@ -163,9 +163,9 @@ let test_disconnect_reentry_preserves_latest_commit ~env () =
   let probe_session = "dashboard-capacity-probe-" ^ nonce in
   let session = "dashboard-disconnect-reentry-" ^ nonce in
   let auth = Masc_test_deps.make_sse_auth workspace "dashboard-cache-test" in
-  let register ?on_disconnect session_id =
+  let register ?(on_disconnect = ignore) session_id =
     ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
-    match Sse.register ~kind:Observer ?on_disconnect ~auth session_id
+    match Sse.register ~kind:Observer ~on_disconnect ~auth session_id
             ~last_event_id:(Sse.current_id ()) with
     | Ok _ -> ()
     | Error error -> Alcotest.fail (Sse.registration_error_to_string error)
@@ -190,7 +190,7 @@ let test_disconnect_reentry_preserves_latest_commit ~env () =
       let capacity = !sent - 1 in
       Server_dashboard_http_execution_surfaces.broadcast_operator_digest first;
       let disconnected = ref false in
-      register ~on_disconnect:(fun () ->
+      register ~on_disconnect:(fun _ ->
         disconnected := true;
         Server_dashboard_http_execution_surfaces.broadcast_operator_digest first) session;
       for _ = 1 to capacity do Sse.broadcast_to Observers filler done;

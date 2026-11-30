@@ -16,7 +16,7 @@ let register_exn ~auth session_id ~last_event_id =
   let (_ : Session.McpSessionStore.mcp_session) =
     Session.McpSessionStore.get_or_create ~id:session_id ()
   in
-  match Sse.register ~auth session_id ~last_event_id with
+  match Sse.register ~on_disconnect:ignore ~auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
       Alcotest.fail
@@ -91,21 +91,14 @@ let () =
             Alcotest.test_case "fresh clients survive" `Quick (fun () ->
                 reset ();
                 ignore (register_exn ~auth "fresh" ~last_event_id:0);
-                let evicted = Sse.cleanup_stale () in
-                Alcotest.(check int) "none evicted" 0 (List.length evicted);
+                Sse.cleanup_stale ();
+                Alcotest.(check bool) "fresh survives" true (Sse.exists "fresh");
                 Sse.unregister "fresh");
             Alcotest.test_case "zero threshold evicts all" `Quick (fun () ->
                 reset ();
                 ignore (register_exn ~auth "old" ~last_event_id:0);
                 Unix.sleepf 0.05;
-                let evicted = Sse.cleanup_stale ~max_age_s:0.0 () in
-                Alcotest.(check bool) "evicted" true (List.length evicted > 0));
-            Alcotest.test_case "returns evicted ids" `Quick (fun () ->
-                reset ();
-                ignore (register_exn ~auth "target" ~last_event_id:0);
-                Unix.sleepf 0.05;
-                let evicted = Sse.cleanup_stale ~max_age_s:0.0 () in
-                Alcotest.(check bool) "contains target" true
-                  (List.mem "target" evicted));
+                Sse.cleanup_stale ~max_age_s:0.0 ();
+                Alcotest.(check int) "evicted" 0 (Sse.client_count ()));
           ] );
       ])

@@ -52,39 +52,43 @@ let selection_of_args args : (selection, Tool_args.field_error) result =
       }
 ;;
 
-(* [Yojson.Safe.to_string] raises on NaN and infinity, which a caller that
-   skips the schema check can still hand in. *)
+(* The value as it was sent. [Yojson.Safe.to_string] prints a float with enough
+   digits to read back as the same float, but raises on NaN and infinity,
+   which a caller that skips the schema check can still hand in;
+   [Float.to_string] prints those. *)
 let received_of_json = function
-  | `Float value -> Float.to_string value
+  | `Float value when not (Float.is_finite value) -> Float.to_string value
   | json -> Yojson.Safe.to_string json
 ;;
 
-(* [number] is read strictly: a value that is present but not an integer is an
-   error, not an absent argument. The rule is the schema's [type = "integer"]:
-   an integer, or a float with no fractional part ([107.0], [1e2]). Strings
-   are not numbers. [Runtime_json_integer.of_json] also refuses a value outside
-   the safe-integer range, so a huge float is never cut by [int_of_float]; that
-   case answers [Type_int] because no pull request number is that large. *)
+(* [number] is read strictly: a value that is present but not a whole number
+   is an error, not an absent argument. A whole number is a JSON integer or a
+   float with no fractional part ([107.0], [1e2]), in the safe-integer range
+   [Runtime_json_integer.of_json] reads; a string or a bool is not one. A whole
+   number below [min_number] is [Min_int]; every other value is [Type_int].
+   A float is never cut by [int_of_float]: the helper reads it only inside
+   that range. *)
 let number_of_args args : (int option, Tool_args.field_error) result =
   match Json_util.assoc_member_opt number_field args with
   | None | Some `Null -> Ok None
   | Some json ->
     (match Runtime_json_integer.of_json json with
      | Ok number when number >= min_number -> Ok (Some number)
-     | Ok number ->
+     | Ok _ ->
        Error
          { Tool_args.field = number_field
          ; constraint_violated = Tool_args.Min_int min_number
          ; message = Printf.sprintf "number must be >= %d" min_number
          ; expected = Some (Printf.sprintf ">= %d" min_number)
-         ; received = Some (Int.to_string number)
+         ; received = Some (received_of_json json)
          }
      | Error _ ->
        Error
          { Tool_args.field = number_field
          ; constraint_violated = Tool_args.Type_int
-         ; message = "number must be an integer"
-         ; expected = Some "integer"
+         ; message =
+             "number must be a whole number in the JSON safe-integer range; a string, a bool, a fraction or a number outside that range is refused"
+         ; expected = Some "whole number in the JSON safe-integer range"
          ; received = Some (received_of_json json)
          })
 ;;
@@ -112,7 +116,7 @@ let scope_of_args args ~number : (scope, Tool_args.field_error) result =
         ; constraint_violated = Tool_args.Excludes [ placement_field; mine_field ]
         ; message =
             "number reads one pull request whatever its placement; give it without placement, and with mine absent or false"
-        ; expected = Some "number with repository and limit; no placement; mine absent or false"
+        ; expected = Some "number, optionally with repository and limit; no placement; mine absent or false"
         ; received = Some (Int.to_string number)
         }
     else Ok (By_number number)

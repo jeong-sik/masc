@@ -296,7 +296,12 @@ let test_a_number_alone_is_a_number_scope () =
     107
     (`Assoc [ "number", `Int 107; "placement", `Null ]);
   expect_number "an integral float, as the schema accepts" 107 (`Assoc [ "number", `Float 107.0 ]);
-  expect_number "an integral float in exponent form" 100 (`Assoc [ "number", `Float 1e2 ])
+  expect_number "an integral float in exponent form" 100 (`Assoc [ "number", `Float 1e2 ]);
+  expect_number "the largest safe integer" 9007199254740991 (`Assoc [ "number", `Int 9007199254740991 ]);
+  expect_number
+    "the same as a float"
+    9007199254740991
+    (`Assoc [ "number", `Float 9007199254740991.0 ])
 ;;
 
 (* The constraint and the structured [received] value of the one error a
@@ -332,11 +337,17 @@ let test_a_number_that_is_not_a_positive_integer_is_refused () =
   check "zero" (below, Some "0") (`Int 0);
   check "negative" (below, Some "-3") (`Int (-3));
   check "one below the smallest" (below, Some (string_of_int (T.min_number - 1))) (`Int (T.min_number - 1));
-  check "an integral float below the smallest" (below, Some "0") (`Float 0.0);
+  check "an integral float below the smallest" (below, Some "0.0") (`Float 0.0);
+  check "a negative integral float" (below, Some "-3.0") (`Float (-3.0));
   check "a string" (Tool_args.Type_int, Some "\"107\"") (`String "107");
   check "a fraction" (Tool_args.Type_int, Some "107.5") (`Float 107.5);
   check "a bool" (Tool_args.Type_int, Some "true") (`Bool true);
-  check "a float no integer holds exactly" (Tool_args.Type_int, Some (Float.to_string 1e300)) (`Float 1e300);
+  (* [received] is the text Yojson prints for the value that was sent. *)
+  check "a float outside the safe-integer range" (Tool_args.Type_int, Some "1e+300") (`Float 1e300);
+  check "the first float past 2^53-1" (Tool_args.Type_int, Some "9007199254740992.0") (`Float 9007199254740992.0);
+  check "the first integer past 2^53-1" (Tool_args.Type_int, Some "9007199254740992") (`Int 9007199254740992);
+  check "a negative float outside the safe-integer range" (Tool_args.Type_int, Some "-1e+300") (`Float (-1e300));
+  check "a negative integer outside the safe-integer range" (Tool_args.Type_int, Some "-9007199254740992") (`Int (-9007199254740992));
   check "a float that is not finite" (Tool_args.Type_int, Some "nan") (`Float Float.nan);
   (match scope_of (`Assoc [ "number", `Null ]) with
    | Ok (T.By_placement _) -> ()

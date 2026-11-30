@@ -388,14 +388,13 @@ let live_events () =
   in
   List.rev rev
 
-(* The two live frame kinds the replay tests pick out of the fixture. *)
-type live_kind = Live_delta | Live_finished
+(* The live frame kind the replay tests pick out of the fixture. *)
+type live_kind = Live_delta
 
 let live_kind (event : Ag_ui.event) =
   match (event :> Keeper_chat_wire.Keeper_chat_wire_t.frame) with
   | Text_message_content _ -> Some Live_delta
-  | Run_finished _ -> Some Live_finished
-  | Run_started _ | Run_error _ | Text_message_start _ | Text_message_end _
+  | Run_started _ | Run_finished _ | Run_error _ | Text_message_start _ | Text_message_end _
   | Reasoning_start _ | Reasoning_message_start _ | Reasoning_message_content _
   | Reasoning_message_end _ | Reasoning_end _
   | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
@@ -442,7 +441,12 @@ let serve_chat ~replayed items =
 
 let live_item (position, event) = Stream.For_testing.Live (Some position, event)
 
-let acceptance = "event: accepted\n\n"
+let head = "event: head\n\n"
+
+(* The run's end the settle hook or the record builds: it has no position. *)
+let finished =
+  Ag_ui.run_finished ~timestamp:1_762_300_009.0 ~thread_id:"keeper:replay"
+    ~run_id:"run-replay" ~outcome:Run_succeeded ()
 
 (* Longer than any queued event waits. A stream that should have ended and
    waits for more events fails the test instead. *)
@@ -450,10 +454,10 @@ let more_events_patience_s = 5.0
 
 (* Runs the handler's code after an accepted submit with a [send] that
    records each frame. [after_send n] gives the live events the sink
-   publishes right after the [n]th frame (the acceptance is the first), and
+   publishes right after the [n]th frame (the head is the first), and
    [closed_from n] makes the client leave at the [n]th frame. *)
 let serve_accepted ?(queued = []) ?(after_send = fun _ -> []) ?closed_from
-    ?(missed_terminal = fun ~replayed:_ -> None) ?(settled = false) ~replay () =
+    ?(run_end = fun () -> None) ~replay () =
   Eio_main.run (fun env ->
     let queue = Pump.Queue.create ~max_queued_events:64 in
     List.iter (Pump.Queue.push queue) queued;
@@ -473,8 +477,8 @@ let serve_accepted ?(queued = []) ?(after_send = fun _ -> []) ?closed_from
         Eio.Time.with_timeout (Eio.Stdenv.clock env) more_events_patience_s (fun () ->
           Ok
             (Stream.For_testing.serve_accepted_chat ~send ~closed:Eio.Fiber.await_cancel ~queue
-               ~acceptance_frame:acceptance
-               ~replay:(fun () -> replay) ~missed_terminal ~settled))
+               ~head_frame:head
+               ~replay:(fun () -> replay) ~run_end))
       with
       | Ok ending -> ending
       | Error `Timeout -> Alcotest.fail "the stream waited for more events"
@@ -483,68 +487,52 @@ let serve_accepted ?(queued = []) ?(after_send = fun _ -> []) ?closed_from
 
 (* A reconnect replays the first three live seqs while the live sink keeps
    publishing: two events were queued before the replay began and the rest
-   arrive after its first frame. Each replayed seq goes out once, from the
-   replay, and the stream writes byte-for-byte what the live adapter wrote,
-   ending at the turn's terminal. *)
+   arrive after its first frame, the settle hook's run end last. Each
+   replayed seq goes out once, from the replay, and the stream writes
+   byte-for-byte what the live adapter wrote, then the run's end. The turn's
+   own end is a CUSTOM and does not end the stream. *)
 let test_live_events_queued_during_the_replay_follow_it () =
   let live = live_events () in
   let replay = List.filteri (fun i _ -> i < 3) live in
   let queued = List.map live_item (List.filteri (fun i _ -> i < 2) live) in
-  let arriving = List.map live_item (List.filteri (fun i _ -> i >= 2) live) in
+  let arriving =
+    List.map live_item (List.filteri (fun i _ -> i >= 2) live)
+    @ [ Stream.For_testing.Live (None, finished) ]
+  in
   let written, ending =
     serve_accepted ~queued ~after_send:(fun n -> if n = 2 then arriving else []) ~replay ()
   in
-  Alcotest.(check (option string)) "the live terminal ends the stream" (Some "Finished") ending;
+  Alcotest.(check (option string)) "the run's end ends the stream" (Some "Finished") ending;
   Alcotest.(check (list string))
-    "the acceptance, the replay, then the live frames once each"
-    (acceptance :: List.map snd (live_frames ())) written
+    "the head, the replay, the live frames once each, then the run's end"
+    ((head :: List.map snd (live_frames ())) @ [ Ag_ui.chat_event_to_sse finished ])
+    written
 
 let delta () = live_event_of_kind Live_delta
-let finished () = live_event_of_kind Live_finished
 
 let failure =
   Ag_ui.run_error ~message:"failed" ~code:"failed" ()
 
 let sse_at seq event = Ag_ui.chat_event_to_sse ~position:(at seq) event
 
-(* The missed terminal is asked after the replay, with the positions it
-   wrote, and goes out behind the live event that arrived during the
-   replay. *)
-let test_the_missed_terminal_follows_the_live_events_of_the_replay () =
+(* The run's end the record held at acceptance is asked after the replay and
+   goes out behind the live event that arrived during the replay. *)
+let test_the_run_end_follows_the_live_events_of_the_replay () =
   let delta = delta () in
-  let asked_with = ref [] in
-  let missed_terminal ~replayed =
-    asked_with :=
-      Hashtbl.fold (fun position () acc -> Chat_frame_position.to_sse_id position :: acc) replayed [];
-    Some failure
-  in
+  let asked_after_replay = ref false in
+  let replayed = ref false in
   let written, ending =
-    serve_accepted ~replay:[ at 0, delta ] ~missed_terminal
-      ~after_send:(fun n -> if n = 2 then [ Stream.For_testing.Live (Some (at 1), delta) ] else [])
+    serve_accepted ~replay:[ at 0, delta ]
+      ~run_end:(fun () -> asked_after_replay := !replayed; Some failure)
+      ~after_send:(fun n ->
+        if n = 2 then (replayed := true; [ Stream.For_testing.Live (Some (at 1), delta) ])
+        else [])
       ()
   in
-  Alcotest.(check (list string)) "asked with the replayed positions" [ "0:0" ] !asked_with;
-  Alcotest.(check (option string)) "the missed terminal ends the stream" (Some "Finished") ending;
-  Alcotest.(check (list string)) "acceptance, replay, live, then the terminal without a position"
-    [ acceptance; sse_at 0 delta; sse_at 1 delta; Ag_ui.chat_event_to_sse failure ]
-    written
-
-(* An operation that had settled, or a replay that wrote the terminal, ends
-   the stream once the live events queued during the replay are out. *)
-let test_a_settled_turn_ends_after_the_live_events_of_the_replay () =
-  let delta = delta () and finished = finished () in
-  let arriving n = if n = 2 then [ Stream.For_testing.Live (Some (at 1), delta) ] else [] in
-  let written, ending = serve_accepted ~replay:[ at 0, delta ] ~settled:true ~after_send:arriving () in
-  Alcotest.(check (option string)) "a settled operation ends the stream" (Some "Finished") ending;
-  Alcotest.(check (list string)) "acceptance, replay, then the queued live event"
-    [ acceptance; sse_at 0 delta; sse_at 1 delta ] written;
-  let arriving n = if n = 2 then [ Stream.For_testing.Live (Some (at 2), delta) ] else [] in
-  let written, ending =
-    serve_accepted ~replay:[ at 0, delta; at 1, finished ] ~after_send:arriving ()
-  in
-  Alcotest.(check (option string)) "a replayed terminal ends the stream" (Some "Finished") ending;
-  Alcotest.(check (list string)) "the replay with its terminal, then the queued live event"
-    [ acceptance; sse_at 0 delta; sse_at 1 finished; sse_at 2 delta ]
+  Alcotest.(check bool) "asked once the replay was written" true !asked_after_replay;
+  Alcotest.(check (option string)) "the run's end ends the stream" (Some "Finished") ending;
+  Alcotest.(check (list string)) "head, replay, live, then the run's end without a position"
+    [ head; sse_at 0 delta; sse_at 1 delta; Ag_ui.chat_event_to_sse failure ]
     written
 
 (* A client gone during the replay ends the stream there: nothing more is
@@ -554,13 +542,13 @@ let test_a_client_gone_during_the_replay_ends_before_the_live_part () =
   let asked = ref false in
   let written, ending =
     serve_accepted ~replay:[ at 0, delta; at 1, delta ] ~closed_from:3
-      ~missed_terminal:(fun ~replayed:_ -> asked := true; None)
+      ~run_end:(fun () -> asked := true; None)
       ~queued:[ Stream.For_testing.Live (Some (at 2), delta) ] ()
   in
   Alcotest.(check (option string)) "no live part" None ending;
   Alcotest.(check bool) "the missed terminal was not looked up" false !asked;
-  Alcotest.(check (list string)) "the acceptance and the first replay frame"
-    [ acceptance; sse_at 0 delta ] written
+  Alcotest.(check (list string)) "the head and the first replay frame"
+    [ head; sse_at 0 delta ] written
 
 (* How long the test waits for the submit while the retry frame has no
    answer. The submit takes no time, so reaching it means the submit waited
@@ -609,20 +597,41 @@ let idle_name = function
   | Sse.Quiet -> "Quiet"
   | Sse.Finish -> "Finish"
 
-(* A quiet stream keeps a queued or running operation's stream alive, ends a
-   settled one so the TUI settles it from the record, and waits when the
-   record is unreadable. A client that left closes the response, which ends
-   the keepalive before it asks. *)
+(* A quiet stream keeps a queued or running operation's stream alive, queues
+   a settled one's end from the record for the sending fiber to write and
+   close on, and waits when the record is unreadable. A client that left
+   closes the response, which ends the keepalive before it asks. *)
 let test_a_quiet_stream_follows_the_operation () =
-  let idle state =
-    idle_name (Stream.For_testing.keeper_chat_idle ~operation_state:(fun () -> state))
-  in
   let module Op = Keeper_owner.Chat_operation in
-  Alcotest.(check string) "queued" "Keepalive" (idle (Some Op.Queued));
-  Alcotest.(check string) "running" "Keepalive" (idle (Some (Op.Running { started_at = 1.0 })));
-  Alcotest.(check string) "settled" "Finish"
-    (idle (Some (Op.Succeeded { completed_at = 2.0; outcome_ref = "receipt" })));
-  Alcotest.(check string) "unreadable" "Quiet" (idle None)
+  let operation state : Op.t =
+    { operation_id = Op.Operation_id.of_string "op-idle" |> Result.get_ok
+    ; batch_membership = None; admission_digest = ""; execution_digest = ""
+    ; sequence = 0L; source = `Null; input = None; state; created_at = 0.0 }
+  in
+  let idle state =
+    let queued = ref [] in
+    let answer =
+      idle_name
+        (Stream.For_testing.keeper_chat_idle ~keeper_name:"idle"
+           ~operation:(fun () -> Option.map operation state)
+           ~queue_run_end:(fun event -> queued := Ag_ui.chat_event_to_sse event :: !queued))
+    in
+    answer, List.rev !queued
+  in
+  let check name expected_answer expected_queued state =
+    let answer, queued = idle state in
+    Alcotest.(check string) (name ^ ": answer") expected_answer answer;
+    Alcotest.(check (list string)) (name ^ ": queued") expected_queued queued
+  in
+  check "queued" "Keepalive" [] (Some Op.Queued);
+  check "running" "Keepalive" [] (Some (Op.Running { started_at = 1.0 }));
+  let succeeded = Op.Succeeded { completed_at = 2.0; outcome_ref = "receipt" } in
+  check "settled" "Quiet"
+    (Option.to_list
+       (Option.map Ag_ui.chat_event_to_sse
+          (Stream.For_testing.operation_run_end ~keeper_name:"idle" (operation succeeded))))
+    (Some succeeded);
+  check "unreadable" "Quiet" [] None
 
 (* Seq 4's append failed (fail-open) and the replay wrote 5. Live 5 is the
    replay's duplicate; 4, 6 and an event that never went through the bus go
@@ -635,43 +644,39 @@ let test_the_step_drops_only_what_the_replay_wrote () =
     serve_chat ~replayed
       Stream.For_testing.
         [ Live (Some (at 4), delta); Live (Some (at 5), delta); Live (Some (at 6), delta)
-        ; Live (None, delta); Settled ]
+        ; Live (None, delta); Run_end finished ]
   in
-  Alcotest.(check string) "Settled ends the stream" "Finished" ending;
+  Alcotest.(check string) "the run's end ends the stream" "Finished" ending;
   Alcotest.(check (list string))
     "replay duplicates drop; journal gaps and positionless events survive"
-    [ sse_at 4 delta; sse_at 6 delta; Ag_ui.chat_event_to_sse delta ]
+    [ sse_at 4 delta; sse_at 6 delta; Ag_ui.chat_event_to_sse delta
+    ; Ag_ui.chat_event_to_sse finished ]
     written
 
-(* The handler queues a missed terminal and [Settled] after the live events
-   that arrived during its replay, and the live sink may push more after
-   them. The stream writes the earlier live frames, then the missed terminal
-   without a seq, and nothing after it. A live terminal ends the stream the
-   same way, and [Settled] ends it without a frame. *)
-let test_terminals_and_settled_end_the_stream () =
+(* The handler queues the record's end after the live events that arrived
+   during its replay, and the live sink may push more after it. The stream
+   writes the earlier live frames, then the end without a position, and
+   nothing after it. The settle hook's end, which comes live, ends the
+   stream the same way. *)
+let test_a_run_end_ends_the_stream () =
   let replayed = Hashtbl.create 1 in
   let delta = live_event_of_kind Live_delta in
-  let finished = live_event_of_kind Live_finished in
   let failure =
     Ag_ui.run_error ~message:"failed" ~code:"failed" ()
   in
   let open Stream.For_testing in
   let written, ending =
-    serve_chat ~replayed
-      [ Live (Some (at 7), delta); Missed_terminal failure; Live (Some (at 8), delta); Settled ]
+    serve_chat ~replayed [ Live (Some (at 7), delta); Run_end failure; Live (Some (at 8), delta) ]
   in
-  Alcotest.(check string) "a missed terminal ends the stream" "Finished" ending;
-  Alcotest.(check (list string)) "live first, then the terminal without a position"
+  Alcotest.(check string) "the queued end ends the stream" "Finished" ending;
+  Alcotest.(check (list string)) "live first, then the end without a position"
     [ sse_at 7 delta; Ag_ui.chat_event_to_sse failure ] written;
   let written, ending =
-    serve_chat ~replayed [ Live (Some (at 9), finished); Live (Some (at 10), delta); Settled ]
+    serve_chat ~replayed [ Live (None, finished); Live (Some (at 10), delta); Run_end failure ]
   in
-  Alcotest.(check string) "a live terminal ends the stream" "Finished" ending;
-  Alcotest.(check (list string)) "nothing after a live terminal"
-    [ sse_at 9 finished ] written;
-  let written, ending = serve_chat ~replayed [ Settled; Live (Some (at 11), delta) ] in
-  Alcotest.(check string) "Settled ends the stream" "Finished" ending;
-  Alcotest.(check (list string)) "Settled writes nothing" [] written
+  Alcotest.(check string) "a live end ends the stream" "Finished" ending;
+  Alcotest.(check (list string)) "nothing after the first end"
+    [ Ag_ui.chat_event_to_sse finished ] written
 
 let test_handler_replay_matches_the_pure_fold () =
   with_base "keeper-chat-replay-handler" (fun base_dir ->
@@ -774,10 +779,8 @@ let () =
             test_dedup_keeps_the_event_the_journal_lost
         ; Alcotest.test_case "live events queued during the replay follow it" `Quick
             test_live_events_queued_during_the_replay_follow_it
-        ; Alcotest.test_case "the missed terminal follows the live events of the replay" `Quick
-            test_the_missed_terminal_follows_the_live_events_of_the_replay
-        ; Alcotest.test_case "a settled turn ends after the live events of the replay" `Quick
-            test_a_settled_turn_ends_after_the_live_events_of_the_replay
+        ; Alcotest.test_case "the run's end follows the live events of the replay" `Quick
+            test_the_run_end_follows_the_live_events_of_the_replay
         ; Alcotest.test_case "a client gone during the replay ends before the live part" `Quick
             test_a_client_gone_during_the_replay_ends_before_the_live_part
         ; Alcotest.test_case "the submit runs while the retry frame waits" `Quick
@@ -786,8 +789,8 @@ let () =
             test_a_quiet_stream_follows_the_operation
         ; Alcotest.test_case "the step drops only what the replay wrote" `Quick
             test_the_step_drops_only_what_the_replay_wrote
-        ; Alcotest.test_case "terminals and Settled end the stream" `Quick
-            test_terminals_and_settled_end_the_stream
+        ; Alcotest.test_case "a run's end ends the stream" `Quick
+            test_a_run_end_ends_the_stream
         ; Alcotest.test_case "handler replay matches the pure fold" `Quick
             test_handler_replay_matches_the_pure_fold
         ; Alcotest.test_case "handler replay degrades to nothing" `Quick

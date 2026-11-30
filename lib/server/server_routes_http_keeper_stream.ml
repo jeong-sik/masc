@@ -9,22 +9,6 @@ let keeper_reply_chunk_hard_wrap_chars = 180
    blocks (backpressure) when the consumer lags. *)
 let worker_events_buffer_size = 512
 
-(* Wire-terminal accounting for keeper chat operations (#28811). The Dashboard
-   projection publishes AG-UI events while the turn runs inside the child
-   switch; a cancelled turn kills the projection fiber before it can emit
-   RUN_ERROR, so the stream used to close with no terminal receipt. Track
-   which operations have a live wire audience and whether a terminal made it
-   out; the Owner settle hook synthesizes the missing terminal from the
-   execution verdict after the child switch has unwound.
-
-   The stream counts as OPEN from sink registration, not from the first
-   projected event: a turn that fails after claim but before the projection
-   ever runs (missing input, payload parse failure) projects nothing, yet the
-   attached client is already waiting on a terminal (#28849 review). When the
-   last sink unregisters the wire record is dropped. Settlement still records
-   a missing failure in the operation journal for clients that reopen it. *)
-type operation_wire_stream = Wire_started | Wire_terminal_sent
-
 (* Request IDs are unique inside one runtime root's Keeper operation store.
    These process-wide registries share the owner's canonical base authority. *)
 type operation_stream_key =
@@ -36,10 +20,6 @@ let operation_stream_key ~base_path ~keeper_name ~operation_id =
   ; operation_id
   }
 
-let operation_wire_streams : (operation_stream_key, operation_wire_stream) Hashtbl.t =
-  Hashtbl.create 32
-
-let operation_wire_streams_mu = Stdlib.Mutex.create ()
 
 let ag_ui_terminal_event (event : Ag_ui.event) =
   match (event :> Keeper_chat_wire.Keeper_chat_wire_t.frame) with
@@ -49,34 +29,6 @@ let ag_ui_terminal_event (event : Ag_ui.event) =
   | Reasoning_message_content _ | Reasoning_message_end _ | Reasoning_end _
   | Tool_call_start _ | Tool_call_args _ | Tool_call_end _
   | Custom _ -> false
-
-let note_operation_wire_opened key =
-  Stdlib.Mutex.protect operation_wire_streams_mu (fun () ->
-    if not (Hashtbl.mem operation_wire_streams key)
-    then Hashtbl.replace operation_wire_streams key Wire_started)
-
-let note_operation_wire_event ~base_path ~keeper_name ~operation_id event =
-  let key = operation_stream_key ~base_path ~keeper_name ~operation_id in
-  let terminal = ag_ui_terminal_event event in
-  Stdlib.Mutex.protect operation_wire_streams_mu (fun () ->
-    match Hashtbl.find_opt operation_wire_streams key, terminal with
-    | Some Wire_terminal_sent, _ -> ()
-    | _, true ->
-      Hashtbl.replace operation_wire_streams key Wire_terminal_sent
-    | None, false ->
-      Hashtbl.replace operation_wire_streams key Wire_started
-    | Some Wire_started, false -> ())
-
-let drop_operation_wire_stream key =
-  Stdlib.Mutex.protect operation_wire_streams_mu (fun () ->
-    Hashtbl.remove operation_wire_streams key)
-
-let take_operation_wire_stream ~base_path ~keeper_name ~operation_id =
-  let key = operation_stream_key ~base_path ~keeper_name ~operation_id in
-  Stdlib.Mutex.protect operation_wire_streams_mu (fun () ->
-    let state = Hashtbl.find_opt operation_wire_streams key in
-    Hashtbl.remove operation_wire_streams key;
-    state)
 
 type operation_live_sink = position:Chat_frame_position.t option -> Ag_ui.event -> unit
 
@@ -97,12 +49,7 @@ let register_operation_live_sink ~base_path ~keeper_name ~operation_id sink =
       | None -> []
       | Some sinks -> sinks
     in
-    Hashtbl.replace operation_live_sinks key ((sink_id, sink) :: current);
-    (* An attached sink IS the open wire stream (#28849 review): mark it under
-       the sinks lock so registration and the last-sink drop below cannot
-       interleave into an attached-client/no-record state. Lock order is
-       always sinks_mu -> streams_mu; the streams lock never takes sinks_mu. *)
-    note_operation_wire_opened key);
+    Hashtbl.replace operation_live_sinks key ((sink_id, sink) :: current));
   fun () ->
     Stdlib.Mutex.protect operation_live_sinks_mu (fun () ->
       match Hashtbl.find_opt operation_live_sinks key with
@@ -110,21 +57,8 @@ let register_operation_live_sink ~base_path ~keeper_name ~operation_id sink =
       | Some sinks ->
         let remaining = List.filter (fun (id, _) -> id <> sink_id) sinks in
         if remaining = []
-        then (
-          Hashtbl.remove operation_live_sinks key;
-          (* The wire audience is gone; durable settlement is independent of
-             this transient registry. *)
-          drop_operation_wire_stream key)
+        then Hashtbl.remove operation_live_sinks key
         else Hashtbl.replace operation_live_sinks key remaining)
-;;
-
-let note_operation_wire_terminal_if_live ~base_path ~keeper_name ~operation_id =
-  let key = operation_stream_key ~base_path ~keeper_name ~operation_id in
-  Stdlib.Mutex.protect operation_live_sinks_mu (fun () ->
-    if Hashtbl.mem operation_live_sinks key
-    then
-      Stdlib.Mutex.protect operation_wire_streams_mu (fun () ->
-        Hashtbl.replace operation_wire_streams key Wire_terminal_sent))
 ;;
 
 let publish_operation_live_event ~base_path ~keeper_name ~operation_id ~position event =
@@ -2983,7 +2917,6 @@ let project_and_emit_operation_member ~base_path ~keeper_name ~redact_text ~seq 
   in
   let operation_id = Keeper_chat_operation.Operation_id.to_string member_id in
   List.iter (fun (position, event) ->
-    note_operation_wire_event ~base_path ~keeper_name ~operation_id event;
     Keeper_chat_broadcast.operation_event
       ~keeper_name ~operation_id ~position:(Some position) ~event;
     publish_operation_live_event
@@ -2991,20 +2924,14 @@ let project_and_emit_operation_member ~base_path ~keeper_name ~redact_text ~seq 
     frames;
   projection
 
-type operation_event_bus =
-  { events : Keeper_chat_events.t
-  ; emit_pending_terminal_success : unit -> unit
-  }
-
 let create_operation_event_bus ~base_path ~keeper_name ~continuation_channel
     ~first_seq ?now ~journals () =
   let journal_redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
   let journal_redact_text = Keeper_secret_redaction.redact_text journal_redaction in
   let projection_mode = operation_wire_projection_mode_of_channel continuation_channel in
   (* Only invoked sequentially from the single turn-publisher fiber inside
-     [Keeper_chat_events.publish_with_sequence] and once after delivery settles
-     in [operation_executor], immediately after every member journal append
-     completes. *)
+     [Keeper_chat_events.publish_with_sequence], immediately after every
+     member journal append completes. *)
   let observer_projections =
     ref
       (match projection_mode with
@@ -3013,13 +2940,6 @@ let create_operation_event_bus ~base_path ~keeper_name ~continuation_channel
            member_id, Server_keeper_chat_agui_projection.initial) journals
        | Adapter_projects | No_observer_projection -> [])
   in
-  (* For connector and Keeper-delegate channels, external delivery completes
-     after [Run_finished] is published on the bus. Hold the wire [RUN_FINISHED]
-     until delivery/execution succeeds so a post-turn [Delivery_failed] leaves
-     [Wire_started] open and [synthesize_wire_terminal_on_settle] emits
-     [RUN_ERROR] instead of silently suppressing it behind a premature
-     [RUN_FINISHED]. *)
-  let pending_run_finished = ref None in
   let emit_to_observers ~seq ~ts public_event =
     (* [public_event] is already redacted via [Keeper_chat_events.public_content],
        so projection keeps [Fun.id] and isolates each member so an observer
@@ -3041,75 +2961,19 @@ let create_operation_event_bus ~base_path ~keeper_name ~continuation_channel
           member_id, projection)
         !observer_projections
   in
-  let events =
-    Keeper_chat_events.create ~first_seq ?now
-      ~on_publish:(fun ~seq ~ts event ->
-        let public_event =
-          Keeper_chat_events.public_content ~redact_text:journal_redact_text event
-        in
-        List.iter (fun (operation_id, journal) ->
-          Keeper_chat_event_log.append journal ~seq ~ts
-            (Keeper_chat_operation_batch.event_for_member ~operation_id public_event))
-          journals;
-        match projection_mode with
-        | Adapter_projects | No_observer_projection -> ()
-        | On_publish_projects ->
-          (match public_event with
-           | Keeper_chat_events.Run_finished _ ->
-             pending_run_finished := Some (seq, ts, public_event)
-           | Keeper_chat_events.Run_started _
-           | Keeper_chat_events.Batch_bound _
-           | Keeper_chat_events.Text_message_start _
-           | Keeper_chat_events.Text_delta _
-           | Keeper_chat_events.Text_message_end
-           | Keeper_chat_events.External_effect_completed _
-           | Keeper_chat_events.Event_error _
-           | Keeper_chat_events.Reply_details _
-           | Keeper_chat_events.Continuation_checkpoint _
-           | Keeper_chat_events.Agent_core_stream_connected
-           | Keeper_chat_events.Provider_retry_observed _
-           | Keeper_chat_events.Agent_core_runtime_attempt_started _
-           | Keeper_chat_events.Agent_core_stream_message_start _
-           | Keeper_chat_events.Agent_core_stream_message_delta _
-           | Keeper_chat_events.Agent_core_stream_message_stop _
-           | Keeper_chat_events.Agent_core_stream_ping
-           | Keeper_chat_events.Agent_core_content_block_start _
-           | Keeper_chat_events.Agent_core_content_block_stop _
-           | Keeper_chat_events.Model_content_activity _
-           | Keeper_chat_events.Agent_core_thinking_delta _
-           | Keeper_chat_events.Agent_core_thinking_snapshot _
-           | Keeper_chat_events.Agent_core_thinking_signature_delta _
-           | Keeper_chat_events.Agent_core_media_delta _
-           | Keeper_chat_events.Agent_core_stream_protocol_error _
-           | Keeper_chat_events.Tool_call_start _
-           | Keeper_chat_events.Tool_call_admitted _
-           | Keeper_chat_events.Tool_call_args _
-           | Keeper_chat_events.Tool_call_args_snapshot _
-           | Keeper_chat_events.Tool_call_end _
-           | Keeper_chat_events.Native_tool_start _
-           | Keeper_chat_events.Native_tool_end _
-           | Keeper_chat_events.Native_tool_progress _
-           | Keeper_chat_events.Tool_approval_requested _
-           | Keeper_chat_events.Tool_approval_settled _
-           | Keeper_chat_events.Tool_result_ready _
-           | Keeper_chat_events.Tool_transcript_committed _
-           | Keeper_chat_events.Link_block _
-           | Keeper_chat_events.Attachment_emitted _
-           | Keeper_chat_events.Image_block _
-           | Keeper_chat_events.Status_block _
-           | Keeper_chat_events.Audio_block _
-           | Keeper_chat_events.Tool_context_block _ ->
-             emit_to_observers ~seq ~ts public_event))
-      ()
-  in
-  let emit_pending_terminal_success () =
-    match !pending_run_finished with
-    | None -> ()
-    | Some (seq, ts, public_event) ->
-      pending_run_finished := None;
-      emit_to_observers ~seq ~ts public_event
-  in
-  { events; emit_pending_terminal_success }
+  Keeper_chat_events.create ~first_seq ?now
+    ~on_publish:(fun ~seq ~ts event ->
+      let public_event =
+        Keeper_chat_events.public_content ~redact_text:journal_redact_text event
+      in
+      List.iter (fun (operation_id, journal) ->
+        Keeper_chat_event_log.append journal ~seq ~ts
+          (Keeper_chat_operation_batch.event_for_member ~operation_id public_event))
+        journals;
+      match projection_mode with
+      | Adapter_projects | No_observer_projection -> ()
+      | On_publish_projects -> emit_to_observers ~seq ~ts public_event)
+    ()
 
 let operation_executor ~state ~clock : Keeper_owner.operation_executor =
   let base_path = (Mcp_server.workspace_config state).base_path in
@@ -3189,12 +3053,11 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                failed Keeper_chat_operation.Store_unavailable
                  (Keeper_chat_event_log.version_mismatch_to_string version)
              | Ok first_seq ->
-            let operation_bus =
+            let events =
               create_operation_event_bus ~base_path ~keeper_name
                 ~continuation_channel:operation_payload.source.continuation_channel
                 ~first_seq ~journals ()
             in
-            let events = operation_bus.events in
             let closed = ref false in
             let delivery, resolve_delivery = Eio.Promise.create () in
             let settle_delivery result =
@@ -3424,7 +3287,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                 ~closed
                 ~client_disconnects:None
                 ~payload
-                ~run_id:("keeper-operation-run-" ^ operation_id)
+                ~run_id:(Keeper_chat_operation_batch.run_id operation.operation_id)
                 ~message_id:("keeper-operation-message-" ^ operation_id)
                 ~agent_name
                 ~events
@@ -3452,17 +3315,9 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
               |> Result.map_error Keeper_owner_registry.command_error_to_string
               |> fun result -> Result.bind result (function Some operation -> Ok operation.Keeper_chat_operation.state
                 | None -> Error "claimed operation disappeared before settlement") in
-            let execution =
-              operation_execution_of_outcome_with_ref
-                ~failure_outcome_ref:(Option.map Ids.Turn_ref.to_string !recorded_turn_ref)
-                ~operation_state ~pending_continuation ~outcome ~delivery
-            in
-            (match execution with
-             | Keeper_owner.Operation_succeeded _
-             | Keeper_owner.Operation_deferred ->
-               operation_bus.emit_pending_terminal_success ()
-             | Keeper_owner.Operation_failed _ -> ());
-            execution)))))
+            operation_execution_of_outcome_with_ref
+              ~failure_outcome_ref:(Option.map Ids.Turn_ref.to_string !recorded_turn_ref)
+              ~operation_state ~pending_continuation ~outcome ~delivery)))))
 
   in
   match
@@ -3502,116 +3357,87 @@ let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
      | exception exn -> skipped (Printexc.to_string exn))
 ;;
 
-(* The child and its journal publisher have ended before the Owner invokes
-   this hook; no successor can claim until the hook returns. A prior segment's
-   Run_finished is a continuation boundary, not evidence of this failure. *)
-let record_settled_error ~base_path ~keeper_name ~operation_id ~message =
-  let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
-  Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
-    operation_id (Keeper_secret_redaction.redact_text redaction message);
-  let journal =
-    Keeper_chat_event_log.open_journal ~base_dir:base_path ~keeper_name ~operation_id ()
-  in
-  Keeper_chat_event_log.record_terminal_error journal ~ts:(Time_compat.now ())
-    ~message:Keeper_chat_events.public_error_message
+(* The thread every Keeper chat run names: the one the response head names. *)
+let keeper_thread_id keeper_name = "keeper:" ^ keeper_name
 
-let synthesize_wire_terminal_on_settle ~base_path ~keeper_name ~operation_id ~execution =
-  let wire = take_operation_wire_stream ~base_path ~keeper_name ~operation_id in
-  match execution with
-  | Keeper_owner.Operation_failed { detail; _ } ->
-    let receipt = record_settled_error ~base_path ~keeper_name ~operation_id ~message:detail in
-    (match wire, receipt with
-     | Some Wire_terminal_sent, _
-     | None, Ok (Keeper_chat_event_log.Existing_terminal_error _) -> ()
-     | (Some Wire_started | None), Error journal_error ->
-       (* A rejected append leaves no durable seq, and both reconnect replay
-          and the live dedup key off seq membership. Broadcasting the
-          terminal seq-less would close one live client while reconnecting
-          clients replay the operation as still running (#41687 recurrence),
-          so the failed delivery is logged, not projected as consumed. *)
-       Log.Keeper.error
-         "keeper chat terminal broadcast skipped after journal failure keeper=%s operation=%s: %s"
-         keeper_name operation_id journal_error
-     | (Some Wire_started | None),
-       Ok ((Keeper_chat_event_log.Existing_terminal_error _
-           | Keeper_chat_event_log.Recorded_terminal_error _) as receipt) ->
-       (* Live, observer and replay carry the journaled [Event_error] as the
-          frames replay projects at its seq: the ends of the items it closes,
-          then RUN_ERROR. Reading them back from the journal keeps the
-          positions equal. When the journal gives none, a reconnecting client
-          gets the RUN_ERROR the operation record builds, with no position
-          ([operation_terminal_after_replay]); the attached clients get the
-          same, so every client hears the failure. *)
-       let seq, ts = match receipt with
-         | Keeper_chat_event_log.Existing_terminal_error { seq; ts; _ }
-         | Keeper_chat_event_log.Recorded_terminal_error { seq; ts } -> seq, ts in
-       let frames =
-         match
-           journal_replay_frames ~base_path ~keeper_name ~operation_id
-             ~resume:(Server_keeper_chat_replay.From_seq seq)
-           |> List.filter (fun ((position : Chat_frame_position.t), _) ->
-             Int.equal position.seq seq)
-         with
-         | [] ->
-           [ None, Ag_ui.run_error ~timestamp:ts
-               ~message:Keeper_chat_events.public_error_message
-               ~code:Keeper_chat_events.public_error_code () ]
-         | frames -> List.map (fun (position, event) -> Some position, event) frames
-       in
-       (match wire with
-        | Some Wire_started ->
-          note_operation_wire_terminal_if_live ~base_path ~keeper_name ~operation_id
-        | Some Wire_terminal_sent | None -> ());
-       List.iter (fun (position, event) ->
-         Keeper_chat_broadcast.operation_event ~keeper_name ~operation_id ~position ~event;
-         publish_operation_live_event ~base_path ~keeper_name ~operation_id ~position event)
-         frames)
-  | Keeper_owner.Operation_deferred -> ()
-  | Keeper_owner.Operation_succeeded _ ->
-    (match wire with
-     | None | Some Wire_terminal_sent -> ()
-     | Some Wire_started ->
-       Log.Misc.warn
-         "keeper chat operation %s succeeded without a wire terminal event"
-         operation_id)
+(* The end of the run an operation is, built from its record
+   (RFC-agui-1-0-conformance D2 「run 의 끝」): RUN_FINISHED for Succeeded and
+   Cancelled, RUN_ERROR with the record's public failure for Failed, stamped
+   with the completion time. The record holds no seq, so the frame has no
+   position. [None] while the operation can still run, deferred or not. *)
+let operation_run_end ~keeper_name (operation : Keeper_chat_operation.t) =
+  let run_finished ~completed_at outcome =
+    Ag_ui.run_finished ~timestamp:completed_at ~thread_id:(keeper_thread_id keeper_name)
+      ~run_id:(Keeper_chat_operation_batch.run_id operation.operation_id) ~outcome ()
+  in
+  match operation.state with
+  | Queued | Running _ -> None
+  | Succeeded { completed_at; _ } -> Some (run_finished ~completed_at Run_succeeded)
+  | Cancelled { completed_at } -> Some (run_finished ~completed_at Run_cancelled)
+  | Failed { completed_at; failure } ->
+    Some
+      (Ag_ui.run_error ~timestamp:completed_at
+         ~message:(Keeper_chat_operation.public_failure_message failure.kind)
+         ~code:(Keeper_chat_operation.failure_kind_to_string failure.kind) ())
+
+(* What the settlement adds to the wire of one operation, in order. A failure
+   it wrote to the journal goes as the frames replay projects at that seq:
+   the ends of the items the turn left open and masc.KEEPER_TURN_FAILED. Then
+   the run's end from the record, whatever the journal and the failure
+   projection did: the record is committed before this hook runs. *)
+let publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq
+    (operation : Keeper_chat_operation.t) =
+  let operation_id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
+  let publish position event =
+    Keeper_chat_broadcast.operation_event ~keeper_name ~operation_id ~position ~event;
+    publish_operation_live_event ~base_path ~keeper_name ~operation_id ~position event
+  in
+  Option.iter (fun seq ->
+    journal_replay_frames ~base_path ~keeper_name ~operation_id
+      ~resume:(Server_keeper_chat_replay.From_seq seq)
+    |> List.iter (fun ((position : Chat_frame_position.t), event) ->
+      if Int.equal position.seq seq then publish (Some position) event))
+    turn_failure_seq;
+  Option.iter (publish None) (operation_run_end ~keeper_name operation)
 
 (* The Owner supplies the committed batch. Looking it up through admission
    here would fail during shutdown and re-enter the actor while it is settling.
-   Projection errors leave the immutable failure available for restart. *)
+   Projection errors leave the immutable failure available for restart; the
+   run's end still goes out, since the record already holds it. *)
 let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
     ~operations ~execution =
   match claimed_operation_id with
   | None -> ()
   | Some _ ->
+    let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
     List.iter (fun (operation : Keeper_chat_operation.t) ->
       let operation_id =
         Keeper_chat_operation.Operation_id.to_string operation.operation_id
       in
+      (match execution with
+       | Keeper_owner.Operation_failed { detail; _ } ->
+         Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
+           operation_id (Keeper_secret_redaction.redact_text redaction detail)
+       | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> ());
       let log_pending error =
         Log.Keeper.error ~keeper_name
           "chat operation projection pending operation=%s: %s"
           operation_id
           (Keeper_chat_failure_projection.error_to_string error) in
-      let drop_wire () =
-        ignore
-          (take_operation_wire_stream ~base_path ~keeper_name ~operation_id
-            : operation_wire_stream option)
+      let turn_failure_seq =
+        match Keeper_chat_failure_projection.persist ~base_path ~keeper_name operation with
+        | Error error -> log_pending error; None
+        | Ok Not_failed -> None
+        | Ok (Projected { transcript; journal }) ->
+          (match transcript with Ok () -> () | Error error -> log_pending error);
+          (match journal with
+           | Ok (Keeper_chat_event_log.Recorded_terminal_error { seq; _ }) -> Some seq
+           (* The turn published this failure at its seq already. *)
+           | Ok (Keeper_chat_event_log.Existing_terminal_error _) -> None
+           | Error error -> log_pending error; None)
       in
-      let publish () =
-        synthesize_wire_terminal_on_settle ~base_path ~keeper_name
-          ~operation_id ~execution in
-      match Keeper_chat_failure_projection.persist ~base_path ~keeper_name operation with
-      | Error error ->
-        drop_wire ();
-        log_pending error
-      | Ok Not_failed -> publish ()
-      | Ok (Projected {transcript; journal}) ->
-        (match transcript with Ok () -> () | Error error -> log_pending error);
-        (match journal with
-         | Ok _ -> publish ()
-         | Error error ->
-           drop_wire ();
-           log_pending error)) operations
+      publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq operation)
+      operations
 ;;
 
 let operation_runner ~state ~clock : Keeper_owner.operation_runner =
@@ -3659,10 +3485,14 @@ let live_event_is_new ~replayed = function
   | Some position -> not (Hashtbl.mem replayed position)
 ;;
 
-let operation_heartbeat_decision = function
-  | Some (Keeper_owner.Chat_operation.Queued | Running _) -> `Send_comment
-  | Some (Succeeded _ | Failed _ | Cancelled _) -> `Finish_stream
+(* A heartbeat reads the operation record. A running or queued operation gets
+   a comment; a settled one, the run's end the record builds. *)
+let operation_heartbeat_decision ~keeper_name = function
   | None -> `Retain_idle_timeout
+  | Some operation ->
+    (match operation_run_end ~keeper_name operation with
+     | None -> `Send_comment
+     | Some run_end -> `Send_run_end run_end)
 ;;
 
 (* Everything a reconnect replays, or nothing. Reads the journal, projects it
@@ -3674,43 +3504,17 @@ let operation_heartbeat_decision = function
    queued operation with nothing journaled yet, so it is silent; the rest
    warn and the stream continues live-only, as before this feature. *)
 
-(* Live delivery may outrun a fail-open journal. The operation store is the
-   terminal authority after restart, so a cursor past the repaired journal
-   must not suppress its failure. A matching terminal already sent by this
-   replay needs no supplement. The fallback has no sequence and cannot move
-   the client's cursor backwards. *)
-let operation_terminal_after_replay ~base_path ~keeper_name
-    ~(operation : Keeper_chat_operation.t) ~replayed =
-  match operation.state with
-  | Failed {completed_at;_} ->
-      let operation_id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
-      let journal = Keeper_chat_event_log.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
-      let settlement = {Keeper_chat_event_log.operation_id=operation.operation_id;completed_at} in
-      let already_sent = match Keeper_chat_event_log.find_operation_terminal journal ~settlement with
-        | Ok (Some (Existing_terminal_error {seq;_} | Recorded_terminal_error {seq;_})) ->
-          (* The replay writes every frame of an event it includes, so its
-             first frame stands for all of them. *)
-          Hashtbl.mem replayed (Chat_frame_position.first ~seq)
-        | Ok None | Error _ -> false in
-      if already_sent then None
-      else Some (Ag_ui.run_error ~timestamp:completed_at
-        ~message:Keeper_chat_events.public_error_message
-        ~code:Keeper_chat_events.public_error_code ())
-  | Queued | Running _ | Succeeded _ | Cancelled _ -> None
-;;
 
 let keeper_chat_max_queued_events = 4096
 
 (* What the sending fiber takes from a Keeper chat stream's queue. The live
-   sink puts [Live]; the sending fiber puts the other two after the replay,
-   so they come after every live event that arrived during it. *)
+   sink puts [Live], the settle hook's run end among them. The sending fiber
+   puts [Run_end] after the replay, so it comes after every live event that
+   arrived during it; the heartbeat puts it when the record settled. The
+   first end sent closes the stream, so a response carries one. *)
 type chat_stream_item =
   | Live of Chat_frame_position.t option * Ag_ui.event
-  | Missed_terminal of Ag_ui.event
-      (** The terminal the operation record holds and the wire never carried. *)
-  | Settled
-      (** The turn ended before the live part: the operation had settled, or
-          the replay wrote its terminal. *)
+  | Run_end of Ag_ui.event  (** The end the operation record builds. *)
 
 let keeper_chat_step ~replayed : chat_stream_item -> Server_sse_pump.step = function
   | Live (position, event) ->
@@ -3719,15 +3523,14 @@ let keeper_chat_step ~replayed : chat_stream_item -> Server_sse_pump.step = func
     else
       let frame = Ag_ui.chat_event_to_sse ?position event in
       if ag_ui_terminal_event event then Send_last frame else Send frame
-  | Missed_terminal event -> Send_last (Ag_ui.chat_event_to_sse event)
-  | Settled -> Stop
+  | Run_end event -> Send_last (Ag_ui.chat_event_to_sse event)
 ;;
 
-(* The operation's state for the heartbeat, or [None] after a warning when
-   the record cannot be read. *)
-let read_operation_state ~base_path ~keeper_name ~operation_id request_id =
+(* The operation for the heartbeat, or [None] after a warning when the record
+   cannot be read. *)
+let read_operation ~base_path ~keeper_name ~operation_id request_id =
   match Keeper_owner_registry.exact_operation ~base_path ~keeper_name request_id with
-  | Ok (Some operation) -> Some operation.Keeper_owner.Chat_operation.state
+  | Ok (Some operation) -> Some operation
   | Ok None -> None
   | Error error ->
     Log.Keeper.warn
@@ -3747,21 +3550,21 @@ let read_operation_state ~base_path ~keeper_name ~operation_id request_id =
 (* The response asks this once its stream was quiet for an interval. An
    operation the registry does not hold, as before its submit is accepted,
    reads as no record and gets [Quiet]. *)
-let keeper_chat_idle ~operation_state : Server_sse_response.idle =
-  (* A queued operation has no journal events until its Keeper gets the
-     slot. The comment keeps the stream alive during that silence, so a
-     healthy queue does not trip the TUI's per-chunk idle bound. It proves
-     only transport liveness, not model progress. *)
-  match operation_heartbeat_decision (operation_state ()) with
-  | `Send_comment -> Keepalive
-  | `Finish_stream ->
-    (* The operation settled without a wire terminal. Closing lets the TUI
-       settle its exact request from the operation record. The live sink
-       may queue this operation's terminal while the record is read. If the
-       close wins, the client sees a stream that ended after acceptance
-       without a terminal: the same case, settled from the operation
-       record, so the race changes no outcome. *)
-    Finish
+let keeper_chat_idle ~keeper_name ~operation ~queue_run_end : Server_sse_response.idle =
+  match operation_heartbeat_decision ~keeper_name (operation ()) with
+  | `Send_comment ->
+    (* A queued operation has no journal events until its Keeper gets the
+       slot. The comment keeps the stream alive during that silence, so a
+       healthy queue does not trip the TUI's per-chunk idle bound. It proves
+       only transport liveness, not model progress. *)
+    Keepalive
+  | `Send_run_end run_end ->
+    (* The record settled and this quiet stream did not carry the end: the
+       settle hook ran before the client attached, or its frame is still
+       behind. The end goes through the queue, behind the frames already in
+       it, and the sending fiber closes the stream after it. *)
+    queue_run_end run_end;
+    Quiet
   | `Retain_idle_timeout ->
     (* The operation record cannot be read. A comment would hold the stream
        open with nothing able to end it if the operation settled without a
@@ -3771,38 +3574,33 @@ let keeper_chat_idle ~operation_state : Server_sse_response.idle =
     Quiet
 ;;
 
-(* What a Keeper chat stream writes after an accepted submit, in order:
-   the acceptance, the reconnect replay, then the live
-   events through the pump. [missed_terminal] is asked after the replay, and
-   its marker and [Settled] go behind the live events queued meanwhile.
+(* What a Keeper chat stream writes after an accepted submit, in order: the
+   head, the reconnect replay, then the live events through the pump.
+   [run_end] is asked after the replay: the end the record held when the
+   submit was accepted, which goes behind the live events queued meanwhile.
    [None] when the client was gone before the live part. *)
-let serve_accepted_chat ~send ~closed ~queue ~acceptance_frame ~replay ~missed_terminal
-    ~settled =
-  match (send acceptance_frame : Server_sse_response.outcome) with
+let serve_accepted_chat ~send ~closed ~queue ~head_frame ~replay ~run_end =
+  match (send head_frame : Server_sse_response.outcome) with
   | Closed | Stalled -> None
   | Written ->
     (* Positions the replay wrote to this stream. Only this fiber reads and
        writes it. *)
     let replayed : (Chat_frame_position.t, unit) Hashtbl.t = Hashtbl.create 64 in
-    let rec send_replay ~terminal_written = function
-      | [] -> Some terminal_written
+    let rec send_replay = function
+      | [] -> true
       | (position, event) :: rest ->
         Hashtbl.replace replayed position ();
         (match (send (Ag_ui.chat_event_to_sse ~position event) : Server_sse_response.outcome) with
-         | Written ->
-           send_replay ~terminal_written:(terminal_written || ag_ui_terminal_event event) rest
-         | Closed | Stalled -> None)
+         | Written -> send_replay rest
+         | Closed | Stalled -> false)
     in
-    (match send_replay ~terminal_written:false (replay ()) with
-     | None -> None
-     | Some terminal_written ->
-       Option.iter
-         (fun event -> Server_sse_pump.Queue.push queue (Missed_terminal event))
-         (missed_terminal ~replayed);
-       if terminal_written || settled then Server_sse_pump.Queue.push queue Settled;
-       Some
-         (Server_sse_pump.run ~source:(Server_sse_pump.Queue.source queue)
-            ~step:(keeper_chat_step ~replayed) ~closed ~send))
+    if not (send_replay (replay ()))
+    then None
+    else (
+      Option.iter (fun event -> Server_sse_pump.Queue.push queue (Run_end event)) (run_end ());
+      Some
+        (Server_sse_pump.run ~source:(Server_sse_pump.Queue.source queue)
+           ~step:(keeper_chat_step ~replayed) ~closed ~send))
 ;;
 
 (* The retry frame goes first: it sets the client's reconnect delay, and the
@@ -3819,19 +3617,26 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
   let operation_id =
     Keeper_owner.Chat_operation.Operation_id.to_string payload.request_id
   in
+  (* The heartbeat puts the record's end here too, so the queue comes before
+     the response. *)
+  let queue =
+    Server_sse_pump.Queue.create ~max_queued_events:keeper_chat_max_queued_events
+  in
   let response =
     Server_sse_response.respond
       ~sw
       ~clock
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
       ~idle:(fun () ->
-        keeper_chat_idle ~operation_state:(fun () ->
-          read_operation_state ~base_path:(Mcp_server.workspace_config state).base_path
-            ~keeper_name:payload.name ~operation_id payload.request_id))
+        keeper_chat_idle ~keeper_name:payload.name
+          ~operation:(fun () ->
+            read_operation ~base_path:(Mcp_server.workspace_config state).base_path
+              ~keeper_name:payload.name ~operation_id payload.request_id)
+          ~queue_run_end:(fun event -> Server_sse_pump.Queue.push queue (Run_end event)))
       reqd
       (Httpun.Response.create ~headers:(keeper_chat_stream_request_headers request) `OK)
   in
-  let thread_id = "keeper:" ^ payload.name in
+  let thread_id = keeper_thread_id payload.name in
   let send frame = Server_sse_response.send response frame in
   (* [sw] lives as long as the server, so a failure of this one stream is
      logged here instead of failing it. *)
@@ -3843,9 +3648,6 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
       let interrupt_redaction =
         Keeper_secret_redaction.snapshot ~base_path ~keeper_name:payload.name
       in
-      let queue =
-        Server_sse_pump.Queue.create ~max_queued_events:keeper_chat_max_queued_events
-      in
       (* The sink is registered before the submit, so every event published
          for this operation from here on reaches this stream; what came before
          reaches it through the replay. Nothing between registering and
@@ -3856,34 +3658,50 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
           (fun ~position event -> Server_sse_pump.Queue.push queue (Live (position, event)))
       in
       Eio.Switch.on_release stream_sw unregister;
-      let acceptance_frame (acceptance, interactive) =
+      (* The response head: RUN_STARTED with how the submit was taken
+         (RFC-agui-1-0-conformance D2 「응답 머리」). *)
+      let head_frame (acceptance, interactive) =
         let operation = acceptance.Keeper_owner.operation in
-        let state =
-          Keeper_owner.Chat_operation.(State_name.to_wire (state_name operation.state))
+        let state : Keeper_chat_wire.Keeper_chat_wire_t.operation_state =
+          match operation.state with
+          | Keeper_owner.Chat_operation.Queued -> Queued
+          | Running _ -> Running
+          | Succeeded _ -> Succeeded
+          | Failed _ -> Failed
+          | Cancelled _ -> Cancelled
+        in
+        let interactive =
+          Option.map (fun (receipt : Keeper_owner.interactive_receipt) ->
+            let interrupt_error = Option.map (fun detail ->
+              let public = Server_keeper_chat_public_error.make
+                  ~incident_id:operation_id Interrupt_failed in
+              Log.Keeper.warn ~keeper_name:payload.name
+                "keeper_chat_interrupt incident_id=%s code=%s detail=%s"
+                public.incident_id public.code
+                (Keeper_secret_redaction.redact_text interrupt_redaction detail);
+              { Keeper_chat_wire.Keeper_chat_wire_t.message = public.message
+              ; code = public.code
+              ; incident_id = public.incident_id
+              }) receipt.interrupt_error
+            in
+            { Keeper_chat_wire.Keeper_chat_wire_t.outcome =
+                (match receipt.outcome with
+                 | Applied -> Applied
+                 | Stale_control -> Stale_control
+                 | Paused -> Paused
+                 | Replayed -> Replayed)
+            ; chat_control_token = receipt.chat_control_token
+            ; signalled = receipt.signalled
+            ; resumed = receipt.resumed
+            ; interrupt_error
+            }) interactive
         in
         Ag_ui.chat_event_to_sse
-          (Ag_ui.of_custom
-            ~name:Keeper_chat_wire.Keeper_chat_wire_t.Keeper_chat_operation_accepted
-            (`Assoc
-               ([ "operation_id", `String operation_id
-               ; "state", `String state
-               ; "queued_count", `Int acceptance.queued_count
-               ] @ match interactive with None -> [] | Some (receipt : Keeper_owner.interactive_receipt) ->
-                 let interrupt_error = Option.map (fun detail ->
-                   let public = Server_keeper_chat_public_error.make
-                       ~incident_id:operation_id Interrupt_failed in
-                   Log.Keeper.warn ~keeper_name:payload.name
-                     "keeper_chat_interrupt incident_id=%s code=%s detail=%s"
-                     public.incident_id public.code
-                     (Keeper_secret_redaction.redact_text interrupt_redaction detail);
-                   public) receipt.interrupt_error in
-                 ["interactive", `Assoc [
-                   "outcome", `String (match receipt.outcome with Applied -> "applied" | Stale_control -> "stale_control" | Paused -> "paused" | Replayed -> "replayed");
-                   "chat_control_token", `String receipt.chat_control_token;
-                   "signalled", `Bool receipt.signalled; "resumed", `Bool receipt.resumed;
-                   "interrupt_error", Option.fold ~none:`Null ~some:(fun error -> `String error.Server_keeper_chat_public_error.message) interrupt_error;
-                   "interrupt_error_code", Option.fold ~none:`Null ~some:(fun error -> `String error.Server_keeper_chat_public_error.code) interrupt_error;
-                   "interrupt_incident_id", Option.fold ~none:`Null ~some:(fun error -> `String error.Server_keeper_chat_public_error.incident_id) interrupt_error]])))
+          (Ag_ui.run_started ~thread_id
+             ~run_id:(Keeper_chat_operation_batch.run_id operation.operation_id)
+             ~acceptance:
+               { operation_id; state; queued_count = acceptance.queued_count; interactive }
+             ())
       in
       (* Replay before live: the journal from [since_seq] on goes out
          through the same pure projection the live adapter uses, with the ts
@@ -3960,7 +3778,7 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
       in
       let opening =
         match submitted with
-        | Ok ((acceptance, _) as accepted) -> Ok (acceptance, acceptance_frame accepted)
+        | Ok ((acceptance, _) as accepted) -> Ok (acceptance, head_frame accepted)
         | Error (`Input detail) ->
           let public = Server_keeper_chat_public_error.make
               ~incident_id:operation_id Invalid_input in
@@ -3989,12 +3807,9 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
         (match
            serve_accepted_chat ~send
              ~closed:(fun () -> Server_sse_response.await_closed response)
-             ~queue ~acceptance_frame:frame
+             ~queue ~head_frame:frame
              ~replay:(fun () -> replay_frames acceptance)
-             ~missed_terminal:(fun ~replayed ->
-               operation_terminal_after_replay ~base_path ~keeper_name:payload.name
-                 ~operation ~replayed)
-             ~settled:(Keeper_owner.Chat_operation.is_terminal operation.state)
+             ~run_end:(fun () -> operation_run_end ~keeper_name:payload.name operation)
          with
          (* [Server_sse_response.send] logs a stalled frame with the request path. *)
          | None | Some (Client_gone | Stalled | Finished) -> ()
@@ -4032,11 +3847,10 @@ module For_testing = struct
   let parse_request = parse_keeper_chat_stream_request
   let live_event_is_new = live_event_is_new
   let journal_replay_frames = journal_replay_frames
-  let operation_terminal_after_replay = operation_terminal_after_replay
+  let operation_run_end = operation_run_end
   type nonrec chat_stream_item = chat_stream_item =
     | Live of Chat_frame_position.t option * Ag_ui.event
-    | Missed_terminal of Ag_ui.event
-    | Settled
+    | Run_end of Ag_ui.event
   let keeper_chat_step = keeper_chat_step
   let keeper_chat_idle = keeper_chat_idle
   let serve_accepted_chat = serve_accepted_chat
@@ -4064,16 +3878,9 @@ module For_testing = struct
     | Adapter_projects
     | On_publish_projects
     | No_observer_projection
-  type nonrec operation_event_bus = operation_event_bus =
-    { events : Keeper_chat_events.t
-    ; emit_pending_terminal_success : unit -> unit
-    }
   let operation_wire_projection_mode_of_channel =
     operation_wire_projection_mode_of_channel
   let create_operation_event_bus = create_operation_event_bus
-  let note_operation_wire_event = note_operation_wire_event
-  let take_operation_wire_stream = take_operation_wire_stream
-  let synthesize_wire_terminal_on_settle = synthesize_wire_terminal_on_settle
   let on_operation_execution_settled = on_operation_execution_settled
   let register_operation_live_sink = register_operation_live_sink
   let publish_stream_events = publish_stream_events

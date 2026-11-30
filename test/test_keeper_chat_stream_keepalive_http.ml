@@ -7,8 +7,8 @@
     dashboard router over an httpun connection, with an Owner that has no
     operation runner so the operation stays [Queued], and moves a mock clock.
     It reads the bytes the client gets: a keepalive before the TUI would give
-    up, without an [id] the client would resume from, and the end of the
-    response once the operation settles without a wire terminal. *)
+    up, without an [id] the client would resume from, and the run's end from
+    the record once the operation settles with no turn to end it live. *)
 
 open Alcotest
 open Masc
@@ -143,12 +143,13 @@ let data_json frame =
     frame
 ;;
 
-(* The acceptance's operation state when [frame] is the acceptance. *)
+(* The acceptance's operation state when [frame] is the response head
+   (RUN_STARTED), which carries the acceptance in [metadata.masc]. *)
 let accepted_state frame =
   let open Yojson.Safe.Util in
   match data_json frame with
-  | Some json when member "name" json = `String "masc.KEEPER_CHAT_OPERATION_ACCEPTED" ->
-    Some (json |> member "value" |> member "state" |> to_string)
+  | Some json when member "type" json = `String "RUN_STARTED" ->
+    Some (json |> member "metadata" |> member "masc" |> member "state" |> to_string)
   | Some _ | None -> None
 ;;
 
@@ -314,14 +315,27 @@ let test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles () =
     check bool "the operation settled" true
       (Keeper_owner.Chat_operation.is_terminal cancelled.Keeper_chat_operation.state);
     let before_close = List.length (frames wire) in
-    (* A cancel publishes no wire terminal. The stream reads the settled
-       record at its next quiet interval and ends, so the TUI settles the
-       request from the record before its own idle bound would. *)
+    (* A queue cancel runs no turn, so nothing live ends the run. The stream
+       reads the settled record at its next quiet interval, writes the run's
+       end the record builds and ends, so the TUI settles the request before
+       its own idle bound would. *)
     Eio_mock.Clock.set_time clock.mock
       (Eio.Time.now clock.mock +. Float.pred keeper_chat_idle_timeout_sec);
     await "the end of the response" (fun () -> wire.ended);
-    check int "nothing written after the operation settled" before_close
-      (List.length (frames wire)))
+    let run_end =
+      match List.filteri (fun index _ -> index >= before_close) (frames wire) with
+      | [ run_end ] -> run_end
+      | written -> failf "one frame after the operation settled, got %d" (List.length written)
+    in
+    check (list string) "the run's end has no id: the record holds no seq" [ "data" ]
+      (field_names run_end);
+    let open Yojson.Safe.Util in
+    match data_json run_end with
+    | Some json ->
+      check string "the run's end is RUN_FINISHED" "RUN_FINISHED" (json |> member "type" |> to_string);
+      check string "with the cancelled outcome" "cancelled"
+        (json |> member "outcome" |> member "type" |> to_string)
+    | None -> fail "the run's end has no data")
 ;;
 
 let () =

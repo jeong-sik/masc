@@ -23,7 +23,6 @@ let health_probe_exempt ~path request =
 
 let charges_agent_bucket (request : Httpun.Request.t) =
   Common.is_mcp_transport_request request
-  || String.equal (Http.Request.path request) "/ws"
   ||
   match request.Httpun.Request.meth with
   | `GET | `HEAD -> false
@@ -130,12 +129,9 @@ let try_mcp_validation_block ~request_authority ~request ~protocol_version ~orig
   else false
 ;;
 
-(* [GET /ws] (same-origin WebSocket upgrade + discovery) is owned by the route
-   table ([Server_routes_http_routes_frontend] via [Server_route.ws_get]) and
-   reached through [Http.Router.dispatch] below. Board
-   reads/reactions are owned by the typed route table: exact routes win over
-   the board prefix route, and the prefix route resolves the bearer-bound
-   reaction actor itself. *)
+(* Board reads/reactions are owned by the typed route table: exact routes win
+   over the board prefix route, and the prefix route resolves the
+   bearer-bound reaction actor itself. *)
 let dispatch_route ~router ~request ~path reqd =
   match request.Httpun.Request.meth, path with
   | `OPTIONS, _ -> Server_routes_http_runtime.options_handler request reqd

@@ -162,7 +162,6 @@ let test_frontend_transport_routes_present () =
          String.equal route.path path && List.mem meth route.methods)
       (Router.routes routes)
   in
-  Alcotest.(check bool) "GET /ws route" true (has_route `GET "/ws");
   List.iter
     (fun meth ->
        Alcotest.(check bool)
@@ -170,19 +169,6 @@ let test_frontend_transport_routes_present () =
          true
          (has_route meth "/mcp/operator"))
     [ `GET; `POST; `DELETE ];
-  (* /ws must be a typed WebSocket-upgrade route ([Router.Ws]),
-     not a plain route.  Only a Ws route receives the Gluten [upgrade]
-     capability and thus actually drives the post-101 connection.  A
-     regression to an in-band route (or to a main_eio special-case that
-     bypasses the router) silently reintroduces the undriven-socket
-     flicker bug — this assertion guards the consolidation. *)
-  (match Router.resolve routes (Httpun.Request.create `GET "/ws") with
-   | `Matched route ->
-     (match route.handler with
-      | Router.Ws _ -> ()
-      | Router.Owner _ | Router.Serving _ ->
-        Alcotest.fail "/ws must be a Router.Ws route, not an in-band one")
-   | `Method_not_allowed | `Not_found -> Alcotest.fail "/ws route must resolve");
   Alcotest.(check bool)
     "GET /api/v1/voice/config route"
     true
@@ -233,48 +219,6 @@ let test_router_serving_get_registers_serving_route () =
      | Router.Owner _ | Router.Ws _ ->
        Alcotest.fail "Serving.get must register a Router.Serving route")
   | `Method_not_allowed | `Not_found -> Alcotest.fail "Serving.get route must resolve"
-;;
-
-let with_env name value_opt f =
-  let original = Sys.getenv_opt name in
-  let restore () =
-    match original with
-    | Some value -> Unix.putenv name value
-    | None -> Unix.putenv name ""
-  in
-  Fun.protect
-    ~finally:restore
-    (fun () ->
-       (match value_opt with
-        | Some value -> Unix.putenv name value
-        | None -> Unix.putenv name "");
-       f ())
-;;
-
-let with_ws_same_origin_ready ready f =
-  Masc.Transport_metrics.set_ws_same_origin_runtime_ready ready;
-  Fun.protect
-    ~finally:(fun () ->
-      Masc.Transport_metrics.set_ws_same_origin_runtime_ready false)
-    f
-;;
-
-let test_frontend_websocket_upgrade_waits_for_dispatcher () =
-  with_env "MASC_WS_ENABLED" (Some "true") (fun () ->
-    with_ws_same_origin_ready false (fun () ->
-      Alcotest.(check (option string))
-        "dispatcher-not-ready upgrades are rejected"
-        (Some "WebSocket transport not ready")
-        (Server_routes_http_routes_frontend.websocket_upgrade_unavailable_reason ())))
-;;
-
-let test_frontend_websocket_upgrade_allows_ready_dispatcher () =
-  with_env "MASC_WS_ENABLED" (Some "true") (fun () ->
-    with_ws_same_origin_ready true (fun () ->
-      Alcotest.(check (option string))
-        "ready dispatcher admits upgrades"
-        None
-        (Server_routes_http_routes_frontend.websocket_upgrade_unavailable_reason ())))
 ;;
 
 let test_voice_routes_present () =
@@ -540,12 +484,6 @@ let router_tests =
   ; "ws_get registers a Ws route", `Quick, test_router_ws_get_registers_ws_route
   ; "get registers an Owner route", `Quick, test_router_get_registers_owner_route
   ; "Serving.get registers a Serving route", `Quick, test_router_serving_get_registers_serving_route
-  ; ( "frontend websocket upgrade waits for dispatcher"
-    , `Quick
-    , test_frontend_websocket_upgrade_waits_for_dispatcher )
-  ; ( "frontend websocket upgrade allows ready dispatcher"
-    , `Quick
-    , test_frontend_websocket_upgrade_allows_ready_dispatcher )
   ; "voice routes present", `Quick, test_voice_routes_present
   ; ( "frontend canonical localhost redirect"
     , `Quick

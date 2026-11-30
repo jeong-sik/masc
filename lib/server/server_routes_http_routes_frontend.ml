@@ -1,5 +1,4 @@
 
-open Server_auth
 open Server_routes_http_common
 open Server_routes_http_pages
 open Server_routes_http_runtime
@@ -30,117 +29,7 @@ let canonical_root_dashboard_location ~request_authority =
 let redirect_to_dashboard reqd =
   respond_redirect ~location:"/dashboard" reqd
 
-let websocket_discovery_handler request reqd =
-  let request_authority = Server_request_authority.current_exn () in
-  Http.Response.json_value
-    (websocket_discovery_json ~request_authority request)
-    reqd
-
-let header_contains_token request name token =
-  match Httpun.Headers.get request.Httpun.Request.headers name with
-  | None -> false
-  | Some raw ->
-      raw
-      |> String.split_on_char ','
-      |> List.exists (fun part ->
-           String.equal
-             (String.lowercase_ascii (String.trim part))
-             token)
-
-let header_equals request name expected =
-  match Httpun.Headers.get request.Httpun.Request.headers name with
-  | None -> false
-  | Some raw ->
-      String.equal
-        (String.lowercase_ascii (String.trim raw))
-        expected
-
-let is_websocket_upgrade_request request =
-  request.Httpun.Request.meth = `GET
-  && header_contains_token request "connection" "upgrade"
-  && header_equals request "upgrade" "websocket"
-
-let websocket_upgrade_unavailable_reason () =
-  if not (Transport_metrics.ws_enabled ())
-  then Some "WebSocket transport disabled"
-  else if not (Transport_metrics.ws_same_origin_ready ())
-  then Some "WebSocket transport not ready"
-  else None
-
-(* Decides who may open the MCP transport on /ws.
-   An upgrade passes the two checks a POST to /mcp passes, in the same order.
-   First the Origin: a request that names another site is refused, with or
-   without a credential, as the ingress refuses it on /mcp. A browser opens a
-   WebSocket without a preflight, so another site's page could otherwise drive
-   this transport through the operator's browser. A native client sends no
-   Origin and passes. Then the credential verdict of /mcp: an Origin header is
-   written by the client, so a same-origin one never stands in for a bearer. *)
-let websocket_upgrade_authorized ~base_path ~request_authority request =
-  let ( let* ) = Result.bind in
-  let* () = ensure_same_origin_if_browser_request ~request_authority request in
-  (* The /mcp verdict is the answer of this gate. The
-     gate only admits the upgrade. The upgrade's principal is not carried
-     onto the socket: its messages reach the dispatcher as [Unadmitted]. *)
-  verify_mcp_auth_for_authority ~base_path ~request_authority request
-  |> Result.map (fun (_ : Auth.request_principal) -> ())
-
-let websocket_handler ?clock ~upgrade request reqd =
-  if is_websocket_upgrade_request request then
-    match upgrade with
-    | None ->
-      Http.Response.text ~status:`Upgrade_required
-        "426 Upgrade Required: WebSocket upgrade unavailable on this transport"
-        reqd
-    | Some upgrade ->
-    match websocket_upgrade_unavailable_reason () with
-    | None ->
-      let base_path =
-        match current_server_state_opt () with
-        | Some state -> (Mcp_server.workspace_config state).base_path
-        | None -> Server_mcp_transport_http.default_base_path ()
-      in
-      let request_authority = Server_request_authority.current_exn () in
-      (match
-         websocket_upgrade_authorized ~base_path ~request_authority request
-       with
-       | Error err ->
-         (* Reject-boundary contract: every client-visible auth reject
-            leaves a metric + log trace. The metric is recorded here; the
-            log line comes from [respond_auth_error], which logs the refusal
-            for both protocols, so this path leaves one line, not two. The
-            response shape is unchanged. *)
-         Server_mcp_transport_http_respond.record_mcp_auth_reject_metric
-           ~endpoint:"GET /ws upgrade"
-           (Server_mcp_transport_http_types.auth_failure_of_masc_error err);
-         respond_auth_error request reqd err
-       | Ok () ->
-         let mcp_auth_token =
-           match auth_token_from_request request with
-           | Some _ as tok -> tok
-           | None ->
-             Httpun.Headers.get
-               request.Httpun.Request.headers
-               internal_token_header_name
-         in
-         let mcp_internal_keeper =
-           is_verified_internal_keeper_request ~base_path request
-         in
-         (match
-            Server_mcp_transport_ws.upgrade_connection
-              ?mcp_auth_token
-              ~mcp_internal_keeper
-              ?clock
-              ~on_message:Server_mcp_transport_ws.dispatch_inbound_message
-              ~upgrade
-              reqd
-          with
-          | Ok () -> ()
-          | Error msg -> Http.Response.text ~status:`Bad_request msg reqd))
-    | Some reason -> Http.Response.text ~status:`Service_unavailable reason reqd
-  else
-    websocket_discovery_handler request reqd
-
-let add_routes ?clock router =
+let add_routes router =
   router
   (* [Always_public] hands the handler over bare
      and reads no credential, so anyone gets an answer on these three paths.
@@ -162,7 +51,6 @@ let add_routes ?clock router =
          Http.Response.json_value
            (Runtime.agent_card_json ~request_authority req)
            reqd)
-  |> Server_route.ws_get "/ws" (websocket_handler ?clock)
   |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/ag-ui/events" handle_ag_ui_events
   |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/events/presence" handle_presence_events
   |> Server_route.get Server_route.Public_read_open_when_strict "/favicon.ico" (fun _state req reqd ->

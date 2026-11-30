@@ -68,16 +68,6 @@ val advertised_base_url :
 
 (** {1 Discovery / status JSON} *)
 
-val websocket_discovery_json :
-  request_authority:Server_request_authority.authority ->
-  Httpun.Request.t ->
-  Yojson.Safe.t
-(** [websocket_discovery_json ~request_authority request] returns the WebSocket
-    discovery payload using {!advertised_host_port}.  Always
-    sets [include_configured = true] so dashboards see the
-    enabled / runtime-listening pair.  Used by [GET /ws]
-    on both HTTP/1.1 and HTTP/2 listeners. *)
-
 val transport_json :
   request_authority:Server_request_authority.authority ->
   Httpun.Request.t ->

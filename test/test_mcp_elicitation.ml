@@ -74,12 +74,11 @@ let test_no_capability_refuses_destructive () =
       ~request_state:None
       ~input_responses:None
   with
-  | Refuse { message; decision = None } -> (
-      check bool_ "refusal names capability" true
-        (try
-           let _ = String.index message 'c' in
-           true
-         with Not_found -> false))
+  | Refuse { message; decision = None } ->
+      check string_ "refusal names the missing form capability"
+        "destructive tool requires user confirmation, and this client's capabilities \
+         do not declare form elicitation; the call was not executed"
+        message
   | _ -> Alcotest.fail "destructive tool without capability executed"
 
 let test_first_call_asks () =

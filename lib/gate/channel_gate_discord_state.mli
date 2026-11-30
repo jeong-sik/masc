@@ -182,17 +182,31 @@ val unregister_thread : thread_id:string -> unit
     receives a THREAD_DELETE dispatch or a THREAD_UPDATE with
     [thread_metadata.archived = true]. No-op for blank or unknown ids. *)
 
+type posted_chunk =
+  { message_id : string
+  ; content : string
+  }
+(** A message of a chunked post that Discord created. *)
+
 (** Typed failure modes for Discord REST actions. Closed sum — adding
     a new variant forces every consumer to handle it. *)
 type send_error =
   | Missing_token
     (** [DISCORD_BOT_TOKEN] is unset or empty. *)
   | Rest_error of Discord_rest_client.error
-    (** Discord REST returned a typed failure. *)
+    (** Discord REST returned a typed failure and nothing was posted before
+        it. *)
+  | Partially_posted of
+      { posted : posted_chunk * posted_chunk list
+          (** The earlier chunks, in order; they are in the channel. *)
+      ; error : Discord_rest_client.error
+      }
+    (** A later chunk of a long post failed. *)
 
 val pp_send_error : Format.formatter -> send_error -> unit
 
 val send_message :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
   ?reply_to_message_id:string ->
@@ -206,12 +220,15 @@ val send_message :
     notify; absent means all mention kinds are suppressed. Returns the created
     message id on success. Bot token is resolved from
     [DISCORD_BOT_TOKEN] at call time so a token rotation doesn't
-    require a server restart.
+    require a server restart. With [clock], each request is bounded by the
+    request timeout and a rate-limited one waits as Discord asks and is sent
+    once more ({!Discord_rest_client.with_rate_limit_wait}).
 
     Must be called inside an Eio context (the underlying REST
     client uses the piaf-backed http pool). *)
 
 val send_files :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
   ?reply_to_message_id:string ->
@@ -223,14 +240,14 @@ val send_files :
     are split as {!send_message} splits them; the last chunk carries the
     files ({!Discord_rest_client.send_files}) and earlier chunks are plain
     messages. Returns the id of the message that carries the files. A failure
-    after an earlier chunk was sent leaves that chunk in the channel. *)
+    after an earlier chunk was sent returns [Partially_posted]. [clock] as in
+    {!send_message}. *)
 
 (** How a post that sends its text before its voice message failed. *)
 type post_error =
   | Send_failed of send_error
     (** A text chunk failed, or the voice message failed with no text
-        before it. Chunks sent before a failed chunk stay in the channel,
-        as with {!send_files}. *)
+        before it. A failure after posted chunks is [Partially_posted]. *)
   | Voice_failed_after_text of
       { text_message_id : string
         (** The last text chunk's id: the whole text is in the channel. *)
@@ -241,6 +258,7 @@ type post_error =
 val pp_post_error : Format.formatter -> post_error -> unit
 
 val send_voice_message :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
   ?reply_to_message_id:string ->

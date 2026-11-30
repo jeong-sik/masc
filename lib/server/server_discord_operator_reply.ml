@@ -234,9 +234,12 @@ let public_receipt operation_id { admission; outcome } =
 
 let outcome_of_send = function
   | Ok id when canonical_snowflake id -> Delivered id
-  | Error (Discord_rest_client.Discord_api { http_status; _ })
-    when http_status >= 400 && http_status < 500 && http_status <> 408 -> Refused Discord_rejected
-  | Ok _ | Error (Discord_api _ | Http_status _ | Network _ | Other _) -> Unknown
+  | Error error when Discord_rest_client.rejected_before_effect error ->
+    Refused Discord_rejected
+  | Ok _
+  | Error
+      Discord_rest_client.(Discord_api _ | Http_status _ | Network _ | Rate_limited _ | Other _)
+    -> Unknown
 
 let settle ~root ~path worker outcome =
   update ~root ~path (function

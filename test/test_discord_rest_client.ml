@@ -372,6 +372,45 @@ let test_parse_empty_response_discord_error_envelope () =
         "expected Discord_api 50013, got %s"
         (Format.asprintf "%a" R.pp_error e)
 
+let test_429_carries_discords_wait () =
+  let body = {|{"message":"You are being rate limited.","retry_after":1.5,"global":false}|} in
+  (match R.parse_response ~status:429 ~body () with
+   | Error (R.Rate_limited { retry_after_sec; _ }) ->
+     check (float 0.001) "retry_after" 1.5 retry_after_sec
+   | _ -> fail "expected Rate_limited");
+  match R.parse_response ~status:429 ~body:{|{"message":"slow down","code":0}|} () with
+  | Error (R.Discord_api { http_status = 429; _ }) -> ()
+  | _ -> fail "a 429 without retry_after keeps Discord's envelope"
+
+let test_only_a_4xx_is_a_refusal () =
+  let refused = R.rejected_before_effect in
+  let api status = R.Discord_api { request_id = "t"; http_status = status; code = 0 } in
+  check bool "403" true (refused (api 403));
+  check bool "429" true (refused (R.Rate_limited { request_id = "t"; retry_after_sec = 1.0 }));
+  check bool "408" false (refused (api 408));
+  check bool "502" false (refused (api 502));
+  check bool "network" false (refused (R.Network "reset"))
+
+let test_rate_limited_request_is_sent_once_more () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let calls = ref 0 in
+  let limited_once () =
+    incr calls;
+    if !calls = 1
+    then Error (R.Rate_limited { request_id = "t"; retry_after_sec = 0.0 })
+    else Ok "message-1"
+  in
+  (match R.with_rate_limit_wait ~clock limited_once with
+   | Ok id -> check string "the resent message" "message-1" id
+   | Error _ -> fail "expected the second answer");
+  check int "sent twice" 2 !calls;
+  calls := 0;
+  (match R.with_rate_limit_wait limited_once with
+   | Error (R.Rate_limited _) -> ()
+   | _ -> fail "without a clock there is nothing to wait with");
+  check int "sent once" 1 !calls
+
 (* ---------------------------------------------------------------- *)
 (* embed_to_json                                                     *)
 (* ---------------------------------------------------------------- *)
@@ -875,6 +914,12 @@ let () =
             test_voice_waveform_one_point_per_100ms
         ; test_case "no samples, half a sample, one sample" `Quick
             test_voice_waveform_edges
+        ] )
+    ; ( "send outcomes"
+      , [ test_case "429 carries retry_after" `Quick test_429_carries_discords_wait
+        ; test_case "only a 4xx is a refusal" `Quick test_only_a_4xx_is_a_refusal
+        ; test_case "a rate-limited request is sent once more" `Quick
+            test_rate_limited_request_is_sent_once_more
         ] )
     ; ( "snowflake"
       , [ test_case "rejects non-decimal IDs" `Quick

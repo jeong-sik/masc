@@ -636,6 +636,7 @@ let discord_rest_error (error : Discord_rest_client.error) =
   let code =
     match error with
     | Network _ -> Tool_args.External_service_unavailable
+    | Rate_limited _ -> Tool_args.Rate_limited
     | Http_status { code = status; _ }
     | Discord_api { http_status = status; _ } ->
       (match status with
@@ -1754,19 +1755,22 @@ let replay_connector_post_with_senders
       match discord_send, attachments with
       | Some send, _ -> send ~channel_id ~content ~mention_user_ids ~attachments
       | None, None ->
-        Channel_gate_discord_state.send_message ~channel_id ~content
+        Channel_gate_discord_state.send_message
+          ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
           ~mention_user_ids ()
         |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
       | None, Some (Channel_gate_discord_state.Uploads (first, rest)) ->
-        Channel_gate_discord_state.send_files ~channel_id ~content
+        Channel_gate_discord_state.send_files
+          ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
           ~mention_user_ids ~files:(first, rest) ()
         |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
       | None, Some (Channel_gate_discord_state.Voice clip) ->
-        Channel_gate_discord_state.send_voice_message ~channel_id ~content
+        Channel_gate_discord_state.send_voice_message
+          ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
           ~mention_user_ids ~clip ()
     in
     (* The text in the channel goes into the Keeper's conversation. *)
-    let record_posted_text () =
+    let record_posted_text content =
       let surface, conversation_id =
         discord_post_chat_route
           ~base_dir:config.Workspace.base_path
@@ -1786,18 +1790,35 @@ let replay_connector_post_with_senders
     in
     (match send_result with
      | Error (Channel_gate_discord_state.Send_failed send_error) ->
-       (* Discord stays "outcome unknown": its refusals arrive as non-2xx and
-          {!Discord_rest_client.Discord_api} carries Discord's own error code
-          rather than the HTTP status, so this layer cannot tell a 4xx refusal
-          from a 5xx that may have committed. Claiming pre-effect here would
-          license a duplicate post. *)
-       fail
-         Keeper_surface_post.discord_label
-         ~effect_disposition:Tool_result.Effect_outcome_unknown
-         (Format.asprintf
-            "%a"
-            Channel_gate_discord_state.pp_send_error
-            send_error)
+       let detail =
+         Format.asprintf "%a" Channel_gate_discord_state.pp_send_error send_error
+       in
+       let failed disposition =
+         fail Keeper_surface_post.discord_label ~effect_disposition:disposition detail
+       in
+       (match send_error with
+        | Channel_gate_discord_state.Missing_token -> failed Tool_result.Proven_pre_effect
+        | Channel_gate_discord_state.Rest_error error ->
+          (* A 4xx is Discord declining to create the message; anything else
+             may have committed, so a repost could show it twice. *)
+          failed
+            (if Discord_rest_client.rejected_before_effect error
+             then Tool_result.Proven_pre_effect
+             else Tool_result.Effect_outcome_unknown)
+        | Channel_gate_discord_state.Partially_posted { posted = first, rest; _ } ->
+          let posted_text =
+            String.concat
+              "\n"
+              (List.map
+                 (fun (chunk : Channel_gate_discord_state.posted_chunk) -> chunk.content)
+                 (first :: rest))
+          in
+          (match record_posted_text posted_text with
+           | Error persist_detail ->
+             fail_after_effect Keeper_surface_post.discord_label
+               (detail ^ "; local chat persistence of the posted part also failed: "
+                ^ persist_detail)
+           | Ok () -> fail_after_effect Keeper_surface_post.discord_label detail))
      | Error (Channel_gate_discord_state.Voice_failed_after_text _ as post_error) ->
        (* Discord returned the text's id, so the text is in the channel: the
           Keeper is told so and the conversation records it, or posting the
@@ -1805,13 +1826,13 @@ let replay_connector_post_with_senders
        let detail =
          Format.asprintf "%a" Channel_gate_discord_state.pp_post_error post_error
        in
-       (match record_posted_text () with
+       (match record_posted_text content with
         | Error persist_detail ->
           fail_after_effect Keeper_surface_post.discord_label
             (detail ^ "; local chat persistence of the text also failed: " ^ persist_detail)
         | Ok () -> fail_after_effect Keeper_surface_post.discord_label detail)
      | Ok message_id ->
-       (match record_posted_text () with
+       (match record_posted_text content with
         | Error detail ->
           fail_after_effect
             Keeper_surface_post.discord_label

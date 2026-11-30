@@ -454,15 +454,39 @@ let bound_channels ~keeper_name =
 
 let connected () = gateway_connected (Discord_gateway_client.connection_state ())
 
+type posted_chunk =
+  { message_id : string
+  ; content : string
+  }
+
 type send_error =
   | Missing_token
   | Rest_error of Discord_rest_client.error
+  | Partially_posted of
+      { posted : posted_chunk * posted_chunk list
+      ; error : Discord_rest_client.error
+      }
 
 let pp_send_error fmt = function
   | Missing_token ->
     Format.fprintf fmt "DISCORD_BOT_TOKEN is unset or empty"
   | Rest_error e ->
     Format.fprintf fmt "discord rest error: %a" Discord_rest_client.pp_error e
+  | Partially_posted { posted = first, rest; error } ->
+    Format.fprintf
+      fmt
+      "part of the text was posted (message ids %s), then discord rest error: %a"
+      (String.concat ", " (List.map (fun chunk -> chunk.message_id) (first :: rest)))
+      Discord_rest_client.pp_error
+      error
+
+(* [posted] is newest first. Once a chunk is in the channel, a later failure
+   must name it, or a retry posts it twice. *)
+let after_posted posted error =
+  match List.rev posted, error with
+  | first :: rest, Rest_error error -> Partially_posted { posted = first, rest; error }
+  | [], (Missing_token | Rest_error _ | Partially_posted _)
+  | _ :: _, (Missing_token | Partially_posted _) -> error
 
 type outbound_message =
   { content : string
@@ -515,7 +539,23 @@ let message_chunks_with_mentions ~limit ~content ~mention_user_ids =
       @ (text_chunks ~limit content
          |> List.map (fun content -> { content; allowed_user_mentions = [] }))
 
-let send_message ~channel_id ~content ?reply_to_message_id
+let rest_chunk ?clock ~token ~channel_id ?reply_to_message_id
+    (message : outbound_message) =
+  Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+    Discord_rest_client.send_message ?clock ~token ~channel_id
+      ~content:message.content ?reply_to_message_id
+      ~allowed_user_mentions:message.allowed_user_mentions ())
+  |> Result.map_error (fun e -> Rest_error e)
+
+let no_chunk_error () =
+  Rest_error
+    (Discord_rest_client.Other
+       { request_id = ""
+       ; reason = "Discord message chunker produced no output"
+       ; body_bytes = 0
+       })
+
+let send_message ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) () =
   match bot_token_opt () with
   | None -> Error Missing_token
@@ -524,68 +564,50 @@ let send_message ~channel_id ~content ?reply_to_message_id
     let messages =
       message_chunks_with_mentions ~limit ~content ~mention_user_ids
     in
-    let rec send_chunks first last_id = function
+    let rec send_chunks first posted = function
       | [] ->
-        (match last_id with
-         | Some id -> Ok id
-         | None ->
-           Error
-             (Rest_error
-                (Discord_rest_client.Other
-                   { request_id = ""
-                   ; reason = "Discord message chunker produced no output"
-                   ; body_bytes = 0
-                   })))
-      | message :: rest ->
+        (match posted with
+         | newest :: _ -> Ok newest.message_id
+         | [] -> Error (no_chunk_error ()))
+      | (message : outbound_message) :: rest ->
         let ref_id = if first then reply_to_message_id else None in
-        match
-          Discord_rest_client.send_message
-            ~token
-            ~channel_id
-            ~content:message.content
-            ?reply_to_message_id:ref_id
-            ~allowed_user_mentions:message.allowed_user_mentions
-            ()
-        with
-        | Ok id -> send_chunks false (Some id) rest
-        | Error e -> Error (Rest_error e)
+        (match
+           rest_chunk ?clock ~token ~channel_id ?reply_to_message_id:ref_id message
+         with
+         | Ok message_id ->
+           send_chunks false ({ message_id; content = message.content } :: posted) rest
+         | Error error -> Error (after_posted posted error))
     in
-    send_chunks true None messages
+    send_chunks true [] messages
 
 (* The files ride on the last text chunk, so they sit under the end of the
    text they illustrate; earlier chunks go out as [send_message] does. *)
-let send_files ~channel_id ~content ?reply_to_message_id
+let send_files ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) ~files () =
   match bot_token_opt () with
   | None -> Error Missing_token
   | Some token ->
     let limit = Discord_rest_client.message_content_limit in
-    let rec send first = function
-      | [] ->
-        Error
-          (Rest_error
-             (Discord_rest_client.Other
-                { request_id = ""
-                ; reason = "Discord message chunker produced no output"
-                ; body_bytes = 0
-                }))
-      | [ last ] ->
-        Discord_rest_client.send_files ~token ~channel_id
-          ?content:(match last.content with "" -> None | text -> Some text)
-          ?reply_to_message_id:(if first then reply_to_message_id else None)
-          ~allowed_user_mentions:last.allowed_user_mentions ~files ()
-        |> Result.map_error (fun e -> Rest_error e)
+    let rec send first posted = function
+      | [] -> Error (no_chunk_error ())
+      | [ (last : outbound_message) ] ->
+        Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+          Discord_rest_client.send_files ?clock ~token ~channel_id
+            ?content:(match last.content with "" -> None | text -> Some text)
+            ?reply_to_message_id:(if first then reply_to_message_id else None)
+            ~allowed_user_mentions:last.allowed_user_mentions ~files ())
+        |> Result.map_error (fun e -> after_posted posted (Rest_error e))
       | message :: rest ->
         (match
-           Discord_rest_client.send_message ~token ~channel_id
-             ~content:message.content
+           rest_chunk ?clock ~token ~channel_id
              ?reply_to_message_id:(if first then reply_to_message_id else None)
-             ~allowed_user_mentions:message.allowed_user_mentions ()
+             message
          with
-         | Ok _ -> send false rest
-         | Error e -> Error (Rest_error e))
+         | Ok message_id ->
+           send false ({ message_id; content = message.content } :: posted) rest
+         | Error error -> Error (after_posted posted error))
     in
-    send true (message_chunks_with_mentions ~limit ~content ~mention_user_ids)
+    send true [] (message_chunks_with_mentions ~limit ~content ~mention_user_ids)
 
 type post_error =
   | Send_failed of send_error
@@ -605,14 +627,15 @@ let pp_post_error fmt = function
    message's id only once the message exists, so the last text id proves the
    text is in the channel when the voice message fails after it. *)
 let post_text_then_voice ~send_text ~send_voice chunks =
-  let rec post_text ~first last_text_id = function
-    | [] -> Ok last_text_id
-    | message :: rest ->
+  let rec post_text ~first posted = function
+    | [] -> Ok (match posted with newest :: _ -> Some newest.message_id | [] -> None)
+    | (message : outbound_message) :: rest ->
       (match send_text ~first message with
-       | Ok text_message_id -> post_text ~first:false (Some text_message_id) rest
-       | Error error -> Error (Send_failed error))
+       | Ok message_id ->
+         post_text ~first:false ({ message_id; content = message.content } :: posted) rest
+       | Error error -> Error (Send_failed (after_posted posted error)))
   in
-  match post_text ~first:true None chunks with
+  match post_text ~first:true [] chunks with
   | Error error -> Error error
   | Ok last_text_id ->
     (match send_voice (), last_text_id with
@@ -621,19 +644,19 @@ let post_text_then_voice ~send_text ~send_voice chunks =
      | Error error, Some text_message_id ->
        Error (Voice_failed_after_text { text_message_id; error }))
 
-let send_voice_message ~channel_id ~content ?reply_to_message_id
+let send_voice_message ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) ~clip () =
   match bot_token_opt () with
   | None -> Error (Send_failed Missing_token)
   | Some token ->
     let send_text ~first (message : outbound_message) =
-      Discord_rest_client.send_message ~token ~channel_id ~content:message.content
+      rest_chunk ?clock ~token ~channel_id
         ?reply_to_message_id:(if first then reply_to_message_id else None)
-        ~allowed_user_mentions:message.allowed_user_mentions ()
-      |> Result.map_error (fun e -> Rest_error e)
+        message
     in
     let send_voice () =
-      Discord_rest_client.send_voice_message ~token ~channel_id ~clip ()
+      Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+        Discord_rest_client.send_voice_message ?clock ~token ~channel_id ~clip ())
       |> Result.map_error (fun e -> Rest_error e)
     in
     post_text_then_voice ~send_text ~send_voice

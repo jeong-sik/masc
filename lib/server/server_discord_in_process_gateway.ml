@@ -295,6 +295,7 @@ let classify_directory_rest_failure = function
   | Discord_rest_client.Network _
   | Discord_rest_client.Http_status _
   | Discord_rest_client.Discord_api _
+  | Discord_rest_client.Rate_limited _
   | Discord_rest_client.Other _ -> Directory_operation_failed
 
 let refresh_discord_directory_once ~clock ~base_dir ~token =
@@ -798,8 +799,8 @@ let accept_message_create ~resolved_binding ~dispatch_for_delivery
           let notice =
             Printf.sprintf "⚠️ `%s` 오프라인" keeper_name
           in
-          (match State.send_message ~channel_id ~content:notice
-                  ~reply_to_message_id:message_id () with
+          (match State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
+                  ~content:notice ~reply_to_message_id:message_id () with
            | Ok _ ->
              Discord_observability.record_inbound_dispatch
                Discord_observability.Dispatch_unavailable;
@@ -834,8 +835,8 @@ let accept_message_create ~resolved_binding ~dispatch_for_delivery
        end
        else
          (match
-            State.send_message ~channel_id ~content:out.content
-              ~reply_to_message_id:message_id ()
+            State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
+              ~content:out.content ~reply_to_message_id:message_id ()
           with
           | Ok _ ->
                         Discord_observability.record_inbound_dispatch

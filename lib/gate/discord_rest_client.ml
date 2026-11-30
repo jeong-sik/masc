@@ -8,6 +8,7 @@ type error =
   | Network of string
   | Http_status of { request_id : string; code : int; body_bytes : int }
   | Discord_api of { request_id : string; http_status : int; code : int }
+  | Rate_limited of { request_id : string; retry_after_sec : float }
   | Other of { request_id : string; reason : string; body_bytes : int }
 
 let pp_error fmt = function
@@ -18,9 +19,34 @@ let pp_error fmt = function
   | Discord_api { request_id; http_status; code } ->
       Format.fprintf fmt "discord request=%s status=%d code=%d" request_id
         http_status code
+  | Rate_limited { request_id; retry_after_sec } ->
+      Format.fprintf fmt "rate limited request=%s retry_after=%.1fs" request_id
+        retry_after_sec
   | Other { request_id; reason; body_bytes } ->
       Format.fprintf fmt "other request=%s reason=%s body_bytes=%d"
         request_id reason body_bytes
+
+let http_too_many_requests = 429
+let http_request_timeout = 408
+
+let rejected_before_effect = function
+  | Rate_limited _ -> true
+  | Http_status { code = status; _ } | Discord_api { http_status = status; _ } ->
+    status >= 400 && status < 500 && status <> http_request_timeout
+  | Network _ | Other _ -> false
+
+let with_rate_limit_wait ?clock send =
+  match send () with
+  | Ok value -> Ok value
+  | Error (Rate_limited { retry_after_sec; _ } as limited) ->
+    (match clock with
+     | Some clock when retry_after_sec <= Masc_http_client.default_request_timeout_sec ->
+       (* Discord names how long to wait and created nothing, so one resend
+          after that wait cannot post the message twice. *)
+       Eio.Time.sleep clock retry_after_sec;
+       send ()
+     | Some _ | None -> Error limited)
+  | Error ((Network _ | Http_status _ | Discord_api _ | Other _) as error) -> Error error
 
 let request_sequence = Atomic.make 0
 
@@ -240,9 +266,22 @@ let error_of_non2xx ~request_id ~status ~body =
         | Some c -> c
         | None -> status
       in
-      (match Gate_rest_json.string_field "message" json with
-       | Some _ -> Discord_api { request_id; http_status = status; code }
-       | None ->
+      let retry_after =
+        if status = http_too_many_requests
+        then
+          (match Gate_rest_json.to_yojson json with
+           | `Assoc fields ->
+             (match List.assoc_opt "retry_after" fields with
+              | Some (`Float seconds) when seconds >= 0.0 -> Some seconds
+              | Some (`Int seconds) when seconds >= 0 -> Some (float_of_int seconds)
+              | _ -> None)
+           | _ -> None)
+        else None
+      in
+      (match retry_after, Gate_rest_json.string_field "message" json with
+       | Some retry_after_sec, _ -> Rate_limited { request_id; retry_after_sec }
+       | None, Some _ -> Discord_api { request_id; http_status = status; code }
+       | None, None ->
          Http_status
            { request_id; code = status; body_bytes = String.length body })
 

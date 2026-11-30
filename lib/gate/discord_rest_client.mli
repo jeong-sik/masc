@@ -43,6 +43,8 @@ type error =
     (** Non-2xx HTTP status carrying a Discord error envelope. [http_status]
         preserves authentication/authorization classification even when the
         Discord payload's own [code] is zero or unrelated. *)
+  | Rate_limited of { request_id : string; retry_after_sec : float }
+    (** A 429 carrying Discord's [retry_after]; the request was not applied. *)
   | Other of { request_id : string; reason : string; body_bytes : int }
     (** A response whose body or shape was not usable. *)
 
@@ -64,6 +66,19 @@ val fresh_nonce : unit -> nonce
     random source. *)
 
 val pp_error : Format.formatter -> error -> unit
+
+val rejected_before_effect : error -> bool
+(** [true] when Discord answered that it did not apply the request: a 429 or
+    any other 4xx except 408. A transport failure, a 408 or a 5xx leaves the
+    outcome unknown. *)
+
+val with_rate_limit_wait :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  (unit -> ('a, error) result) ->
+  ('a, error) result
+(** Runs the request; when Discord answers {!Rate_limited} with a wait no
+    longer than one request timeout, sleeps for it and runs the request once
+    more. Without a clock the first answer is returned. *)
 
 val send_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

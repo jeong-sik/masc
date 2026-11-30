@@ -7297,7 +7297,7 @@ default = "official.primary"
         ~config:native_config ()) in
   run, capture, executions
 
-let test_direct_gate_current_history_resume ?(failed_producer=false) ?(source_unavailable=false) ?(retention_rollover=false) ?(advance_native=false) ?(recover_binding=false) ?(recover_retention=false) ?(one_shot=false) ?(native_output_rejected=false) ?(native_resume_refused=false) ?(native_blocks=false) ?(native=false) ?(checkpoint_failure=false) ?(runtime_failure=false) ?(binding_failure=false) decision () =
+let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_producer=false) ?(source_unavailable=false) ?(retention_rollover=false) ?(advance_native=false) ?(recover_binding=false) ?(recover_retention=false) ?(one_shot=false) ?(native_output_rejected=false) ?(native_resume_refused=false) ?(native_blocks=false) ?(native=false) ?(checkpoint_failure=false) ?(runtime_failure=false) ?(binding_failure=false) decision () =
   with_exec_fixture ~process:native ~bind_eio_context:native "direct_gate_current_history"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let require label = function Ok value -> value | Error _ -> fail (label ^ " failed") in
@@ -7526,7 +7526,36 @@ let test_direct_gate_current_history_resume ?(failed_producer=false) ?(source_un
        | Keeper_approval_queue_rules_types.Decision.Reject _ ->
          Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
          Masc.Keeper_approval_queue.install_persistence ~base_path |> require "restore rejected authority" |> ignore);
-      Gate.reconcile ~config ~meta |> require "resolution wake";
+      if through_cycle then (
+        (* An approval wakes the Keeper, and only the heartbeat's event line
+           requester consumes that wake. The cycle it starts resolves the
+           Gate before asking for a turn (#55659 review P1); with warmup not
+           yet elapsed the cycle stops there. *)
+        let env = match Eio_context.get_env_opt () with
+          | Some env -> env | None -> fail "the native fixture binds the Eio env" in
+        let registry_entry = match Masc.Keeper_registry.get ~base_path keeper_name with
+          | Some entry -> entry | None -> fail "the fixture registers its Keeper" in
+        (* The cycle names its wake from the meta's runtime assignment, so the
+           default runtime is installed as at server start. *)
+        let saved = Runtime.For_testing.snapshot () in
+        Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+        (match Runtime.init_default
+                 ~config_path:(Filename.concat config.base_path "native-gate-runtime.toml") with
+         | Ok () -> () | Error detail -> fail detail);
+        Eio.Switch.run @@ fun sw ->
+        let ctx : _ Masc.Keeper_types_profile.context =
+          { config; agent_name = "operator"; sw; clock = Eio.Stdenv.clock env
+          ; proc_mgr = None; net = None
+          ; publication_recovery_provider = Masc_test_deps.non_runtime_publication_recovery_provider } in
+        ignore (Masc.Keeper_heartbeat_loop.run_keepalive_unified_turn
+          ~periodic_due:(fun () -> false) ~ctx ~registry_entry ~meta_after_triage:meta
+          ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:false
+          ~reactive_wake:true ~shared_context:(Agent_core.Context.create_sync ())
+          ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
+          ~on_deferred_runtime_consumed:(fun _ -> ())
+          ~settle_deferred_runtime_lane:(fun _ -> ())
+          : Masc.Keeper_heartbeat_loop.keepalive_turn_outcome))
+      else Gate.reconcile ~config ~meta |> require "resolution wake";
       let claimed : Keeper_chat_operation.t =
         match Masc.Keeper_owner.claim_next_operation owner |> require "reclaim original" with
         | Some operation -> operation | None -> fail "resolved original request not ready" in
@@ -8231,6 +8260,8 @@ let () =
         (test_direct_gate_current_history_resume ~native:true ~native_blocks:true Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "official-client Gate resumes original native session and exact replay" `Quick
         (test_direct_gate_current_history_resume ~native:true Keeper_approval_queue_rules_types.Decision.Approve);
+      test_case "a heartbeat cycle resolves an approved Gate before its turn" `Quick
+        (test_direct_gate_current_history_resume ~through_cycle:true ~native:true Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "official-client Gate preserves authoritative denial" `Quick
         (test_direct_gate_current_history_resume ~native:true (Keeper_approval_queue_rules_types.Decision.Reject "declined by authority"));
       test_case "unavailable Gate authority retains original input and runtime suffix" `Quick

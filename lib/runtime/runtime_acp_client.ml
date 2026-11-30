@@ -2534,11 +2534,20 @@ let host_saved_image_path raw_output =
 
 let host_saved_images_dir = "images"
 
+(* A tool call names its saved file once in the prompt's result, however
+   many updates repeat it; a file named with no tool call id counts by its
+   path. *)
+type host_saved_key =
+  | By_tool_call of string
+  | By_path of string
+
 (* The picture a host's image tool saved, read only when it is a regular file
    inside [<sessions_root>/<one folder>/<session_id>/images/], is no larger
    than the Keeper's image limit, and its bytes read as an image. Both the
    root and the path are resolved first, so a link that leads out of that
-   folder is refused, and a path to any other kind of file yields nothing. *)
+   folder is refused, and a path to any other kind of file yields nothing:
+   [O_NONBLOCK] keeps the open of a FIFO from waiting for a writer, and the
+   [fstat] check below then refuses it. *)
 let read_host_saved_image ~sessions_root ~session_id ~tool_call_id path =
   let resolve p =
     try Ok (Unix.realpath p) with
@@ -2600,7 +2609,7 @@ let read_host_saved_image ~sessions_root ~session_id ~tool_call_id path =
         | n when n <> size -> Error (Printf.sprintf "%s changed while it was read" real)
         | n -> as_media (Bytes.sub_string buf 0 n)
       in
-      match Unix.openfile real [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+      match Unix.openfile real [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
       | exception Unix.Unix_error (err, fn, arg) -> unix_error "open" (err, fn, arg)
       | fd ->
         Fun.protect
@@ -5477,7 +5486,8 @@ let prompt
   let agent_media_rev = ref [] in
   let tool_media_by_id : (string, media_output list) Hashtbl.t = Hashtbl.create 4 in
   let tool_media_order_rev = ref [] in
-  let host_saved_rev = ref [] in
+  let host_saved_by_key = Hashtbl.create 4 in
+  let host_saved_order_rev = ref [] in
   let tool_calls = ref 0 in
   let last_context_used = ref None in
   let last_context_size = ref None in
@@ -5518,7 +5528,13 @@ let prompt
          match t.host_saved_media_root, identity, raw_output with
          | Some _, Some id, Some raw when acp_tool_identity_emits_generated_media id ->
            Option.iter
-             (fun path -> host_saved_rev := (tool_call_id, path) :: !host_saved_rev)
+             (fun path ->
+                let key =
+                  if String.trim tool_call_id = "" then By_path path else By_tool_call tool_call_id
+                in
+                if not (Hashtbl.mem host_saved_by_key key)
+                then host_saved_order_rev := key :: !host_saved_order_rev;
+                Hashtbl.replace host_saved_by_key key (tool_call_id, path))
              (host_saved_image_path raw)
          | (Some _ | None), (Some _ | None), (Some _ | None) -> ())
      | Mode_updated _ | Config_options_updated _ -> ()
@@ -5742,7 +5758,8 @@ let prompt
              match t.host_saved_media_root with
              | None -> []
              | Some sessions_root ->
-               List.rev !host_saved_rev
+               List.rev !host_saved_order_rev
+               |> List.filter_map (Hashtbl.find_opt host_saved_by_key)
                |> List.filter_map (fun (tool_call_id, path) ->
                  match read_host_saved_image ~sessions_root ~session_id ~tool_call_id path with
                  | Ok media -> Some media

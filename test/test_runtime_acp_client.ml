@@ -5758,31 +5758,23 @@ let test_read_host_saved_image () =
     let dir = Filename.concat images "folder.png" in
     Unix.mkdir dir 0o700;
     check bool "a folder" true (Result.is_error (read dir));
+    let fifo = Filename.concat images "pipe.png" in
+    Unix.mkfifo fifo 0o600;
+    check bool "a FIFO, refused without waiting for a writer" true (Result.is_error (read fifo));
     check bool "a relative path" true (Result.is_error (read "images/a.png"));
     check bool "a missing file" true (Result.is_error (read (Filename.concat images "gone.png"))))
-;;
-
-let with_grok_home dir f =
-  let previous = Sys.getenv_opt "GROK_HOME" in
-  Unix.putenv "GROK_HOME" dir;
-  Fun.protect
-    ~finally:(fun () ->
-      match previous with
-      | Some value -> Unix.putenv "GROK_HOME" value
-      | None -> Unix.unsetenv "GROK_HOME")
-    f
 ;;
 
 (* End-to-end mock of Grok Build's /imagine (grok 1.0.92, 2026-11-30): the
    host asks before [image_gen], saves the picture under
    [$GROK_HOME/sessions/<cwd>/<session>/images/] and answers with its path
    only. Under [Allow_host_image_generation] the client allows the image tool,
-   refuses a write and an MCP call, and returns the saved file as media; a path
-   outside the session's images folder and a link out of it are not read. *)
+   refuses a write and an MCP call, and returns the saved file as media once,
+   though its update repeats; a path outside the session's images folder and
+   a link out of it are not read. [$GROK_HOME] is the host's own, inside its
+   [HOME], and goes with the host. *)
 let test_grok_build_image_gen_file_becomes_media () =
   let tmp = Filename.temp_dir "acp-grok-imagine-" "" in
-  let grok_home = Filename.concat tmp "grok-home" in
-  Unix.mkdir grok_home 0o700;
   let mock_script = Filename.concat tmp "mock_grok.py" in
   let perm_log_file = Filename.concat tmp "perm_outcomes.json" in
   let script_body =
@@ -5858,7 +5850,7 @@ for line in sys.stdin:
             outcomes[str(rid)] = msg.get("result", {}).get("outcome", {})
             if len(outcomes) == 3 and pending_prompt_id is not None:
                 with open(%S, "w") as f:
-                    json.dump(outcomes, f)
+                    json.dump(dict(outcomes, grok_home=grok_home), f)
                 session_dir = os.path.join(grok_home, "sessions", urllib.parse.quote(cwd, safe=""), "sess-grok")
                 images = os.path.join(session_dir, "images")
                 os.makedirs(images)
@@ -5866,6 +5858,7 @@ for line in sys.stdin:
                     path = os.path.join(images, "sphere.png")
                     with open(path, "wb") as f:
                         f.write(PNG)
+                    saved("tc-img", path)
                     saved("tc-img", path)
                 # Not in the session's images folder -> not read
                 outside = os.path.join(session_dir, "elsewhere.png")
@@ -5876,7 +5869,9 @@ for line in sys.stdin:
                 # A link in the images folder that leads out of it -> not read
                 link = os.path.join(images, "link.png")
                 os.symlink(outside, link)
-                saved("tc-outside", link)
+                update({"sessionUpdate": "tool_call", "toolCallId": "tc-link", "title": "image_gen",
+                        "rawInput": {"prompt": "a link", "filename": "link.png"}, "_meta": meta("image_gen")})
+                saved("tc-link", link)
                 update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "done"}})
                 send({"jsonrpc": "2.0", "id": pending_prompt_id, "result": {"stopReason": "end_turn"}})
                 pending_prompt_id = None
@@ -5885,7 +5880,7 @@ for line in sys.stdin:
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
-    with_grok_home grok_home (fun () ->
+    let host_grok_home =
       Eio_main.run (fun env ->
         let clock = Eio.Stdenv.clock env in
         let proc_mgr =
@@ -5932,7 +5927,13 @@ for line in sys.stdin:
             in
             check string "the host's image tool allowed" "allow-once" (option_of "3001");
             check string "a write refused" "reject-once" (option_of "3002");
-            check string "an MCP call refused" "reject-once" (option_of "3003"))))))
+            check string "an MCP call refused" "reject-once" (option_of "3003");
+            let host_grok_home = Yojson.Safe.Util.(outcomes |> member "grok_home" |> to_string) in
+            check string "the picture was saved in the host's own Grok home"
+              Runtime_grok_home.grok_home_directory (Filename.basename host_grok_home);
+            host_grok_home)))
+    in
+    check bool "the host's Grok home goes with the host" false (Sys.file_exists host_grok_home))
 ;;
 
 let test_layer3_policy_mode_redaction_and_oauth_security () =

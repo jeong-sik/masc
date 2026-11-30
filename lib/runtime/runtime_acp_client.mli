@@ -602,9 +602,11 @@ type permission_policy =
   | Allow_host_image_generation
     (** Only the host's own image tool: a native tool named as one
         ([image_gen], [generate_image], ...) whose frames say kind [other] or
-        no kind. Every other native call, every MCP call and every call
-        whose frames conflict is refused. An image generation run uses it
-        on a host that asks before it draws (Grok Build). *)
+        no kind. Every other native call, every MCP call, every host
+        session tool and every call whose frames conflict is refused. Only
+        calls the host asks about are judged; Grok Build asks about all of
+        them but its web search ({!Runtime_grok_home}). An image generation
+        run uses it on a host that asks before it draws (Grok Build). *)
   | Deny_all
 
 val permission_policy_of_posture

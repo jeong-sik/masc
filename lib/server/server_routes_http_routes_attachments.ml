@@ -616,8 +616,8 @@ let systhread_blocking : Attachment_store.blocking_runner =
   { Attachment_store.run_blocking = (fun f -> Eio_unix.run_in_systhread f) }
 ;;
 
-let serve_loaded_meta ~base_path ~store ~(meta : Attachment_store.meta) ~query request reqd =
-  if not (authorize_http_read_meta ~base_path ~store ~meta request)
+let serve_loaded_meta ~may_read ~store ~(meta : Attachment_store.meta) ~query request reqd =
+  if not (may_read store meta)
   then respond_forbidden_ephemeral request reqd
   else (
     let etag = etag_for_query ~meta query in
@@ -785,12 +785,12 @@ let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
        respond_err ~status:`Bad_request ~code:"invalid_query" ~message:msg request reqd;
        true
      | Ok query ->
-       serve_loaded_meta ~base_path ~store ~meta ~query request reqd;
+       let may_read store meta = authorize_http_read_meta ~base_path ~store ~meta request in
+       serve_loaded_meta ~may_read ~store ~meta ~query request reqd;
        true)
 ;;
 
-let handle_get_subpath state request reqd =
-  let base_path = (Mcp_server.workspace_config state).base_path in
+let serve_get_subpath ~may_read ~base_path request reqd =
   let path = Http.Request.path request in
   match extract_path_param ~prefix:Attachment_store.url_prefix path with
   | None ->
@@ -822,7 +822,7 @@ let handle_get_subpath state request reqd =
                request
                reqd
            | Ok (Some meta) ->
-             if not (authorize_http_read_meta ~base_path ~store ~meta request)
+             if not (may_read store meta)
              then respond_forbidden_ephemeral request reqd
              else
                respond_json_value_with_cors
@@ -857,7 +857,7 @@ let handle_get_subpath state request reqd =
                   request
                   reqd
               | Ok (Some meta) ->
-                serve_loaded_meta ~base_path ~store ~meta ~query request reqd)))
+                serve_loaded_meta ~may_read ~store ~meta ~query request reqd)))
      | _ ->
        respond_err
          ~status:`Not_found
@@ -865,6 +865,12 @@ let handle_get_subpath state request reqd =
          ~message:"unknown attachment route"
          request
          reqd)
+;;
+
+let handle_get_subpath state request reqd =
+  let base_path = (Mcp_server.workspace_config state).base_path in
+  let may_read store meta = authorize_http_read_meta ~base_path ~store ~meta request in
+  serve_get_subpath ~may_read ~base_path request reqd
 ;;
 
 let add_routes router =

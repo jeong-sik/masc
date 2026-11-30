@@ -11,8 +11,18 @@ val decode_share_request : config:Workspace.config -> body:string ->
 type response = { status : Httpun.Status.t; json : Yojson.Safe.t }
 type read_result = Private | Response of response
 
-val list : base_path:string -> response
-val read : base_path:string -> actor:string option -> request:Httpun.Request.t -> read_result
+(** Whether a reader is told what a store failure names on the host. A reader
+    who is not the operator is [Withheld]: the body keeps the failure code and
+    replaces the message and each diagnostic with a fixed one. *)
+type host_detail = Shown | Withheld
+
+val list : host_detail:host_detail -> base_path:string -> response
+val read :
+  host_detail:host_detail ->
+  base_path:string ->
+  actor:string option ->
+  request:Httpun.Request.t ->
+  read_result
 val publish : config:Workspace.config -> actor:string -> body:string -> response
 val list_checks : base_path:string -> response
 val set_check : config:Workspace.config -> actor:string -> body:string -> response

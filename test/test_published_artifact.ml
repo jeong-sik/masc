@@ -882,7 +882,7 @@ let test_exists_and_http_projection () = with_base (fun base_path ->
   let html = Printf.sprintf "<!doctype html><html><body><img src=\"/api/v1/media/%s\"></body></html>" html_token in
   ignore (publish ~base_path (request ~id ~expected_revision:1 ~format:"html" html));
   let req = Httpun.Request.create `GET ("/api/v1/published-artifacts/" ^ id) in
-  (match Routes.read ~base_path ~actor:(Some "admin") ~request:req with
+  (match Routes.read ~host_detail:Routes.Shown ~base_path ~actor:(Some "admin") ~request:req with
    | Routes.Response { Routes.status = `OK; json } ->
      check_json "HTTP read exposes latest revision media_refs"
        (`List [ `String html_token ])

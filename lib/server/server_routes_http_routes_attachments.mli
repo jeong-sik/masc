@@ -41,4 +41,15 @@ val serve_attachment_by_sha256 :
     or error response for a corrupt entry), or [false] when absent so callers
     like [/api/v1/media/<token>] can fall back to legacy storage. *)
 
+val serve_get_subpath :
+  may_read:(Attachment_store.t -> Attachment_store.meta -> bool) ->
+  base_path:string ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+(** [GET /api/v1/attachments/<id>] and [<id>/meta] for a caller the route has
+    already admitted. [may_read] decides each attachment found; a refusal
+    answers [403 forbidden_ephemeral_scope]. The single-user route passes the
+    token rule above; {!Server_account_dashboard_bridge} passes its own. *)
+
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

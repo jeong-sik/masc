@@ -245,6 +245,7 @@ type status = {
   audit_path : string;
   updated_at : string;
   directory : directory_observation;
+  binding_rows : (Discord_binding.row list, string) result;
   binding_read : (binding list, string) result;
   recent_audit : Yojson.Safe.t list;
   trigger_policy : Discord_gateway_state.trigger_policy;
@@ -256,9 +257,12 @@ type status = {
 let read_status ~audit_limit =
   let binding_store_path = binding_store_read_path () in
   let audit_path = binding_audit_read_path () in
-  let binding_read =
-    read_bindings_lookup_result () |> Result.map_error binding_lookup_error_to_string
+  (* One read feeds both views, so the channel list and the target list of
+     one status cannot disagree. *)
+  let binding_rows =
+    read_rows_lookup_result () |> Result.map_error binding_lookup_error_to_string
   in
+  let binding_read = Result.map Discord_binding.channel_bindings binding_rows in
   let binding_error =
     match binding_read with Ok _ -> None | Error error -> Some error
   in
@@ -299,6 +303,7 @@ let read_status ~audit_limit =
     audit_path;
     updated_at;
     directory = Atomic.get directory_observation;
+    binding_rows;
     binding_read;
     recent_audit;
     trigger_policy = Runtime_params.get Connector_trigger_params.discord;
@@ -346,6 +351,13 @@ let gate_health_checked_at status = if status_connected status then status.updat
    connection status come from the gateway state. *)
 let pid status = if status.available then Unix.getpid () else 0
 
+(* Every row, channel and server, with its stance. [configured_bindings] stays
+   the channel-only list every connector shares. A store that cannot be read
+   shows an empty list; [error] says why. *)
+let configured_targets_json = function
+  | Ok rows -> `List (List.map Discord_binding.status_json rows)
+  | Error _ -> `List []
+
 let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
   ; connected = status_connected status
@@ -365,6 +377,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
        ; "bot_user_name", `String (Option.value ~default:"" status.bot_user_name)
        ; "bot_user_id", `String (bot_user_id status)
        ; "guild_count", `Int status.guild_count
+       ; "configured_targets", configured_targets_json status.binding_rows
        ] @ directory_fields status.directory
        @ [ "gate_base_url", `String "in-process"
          ; "gate_healthy", gate_healthy_json status
@@ -384,31 +397,32 @@ let connector_json ?audit_limit () =
   Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel
     (snapshot ?audit_limit ())
 
+let bind_target ~target ~keeper_name ~stance ~actor_name =
+  Discord_binding.bind binding_store ~target ~keeper_name ~stance ~actor_name
+  |> Result.map_error Store.mutation_error_to_string
+  |> Result.map (fun () -> status_json ())
+
 let bind ~channel_id ~keeper_name ~actor_name =
-  Discord_binding.bind
-    binding_store
+  bind_target
     ~target:(Discord_binding.Channel channel_id)
     ~keeper_name
     ~stance:Discord_binding.default_stance
     ~actor_name
-  |> Result.map_error Store.mutation_error_to_string
-  |> Result.map (fun () -> status_json ())
 
-let unbind_internal ?expected_keeper_name ~channel_id ~actor_name () =
-  Discord_binding.unbind
-    binding_store
-    ?expected_keeper_name
-    ~target:(Discord_binding.Channel channel_id)
-    ~actor_name
-    ()
+let unbind_target ?expected_keeper_name ~target ~actor_name () =
+  Discord_binding.unbind binding_store ?expected_keeper_name ~target ~actor_name ()
   |> Result.map_error Store.mutation_error_to_string
   |> Result.map (fun () -> status_json ())
 
 let unbind ~channel_id ~actor_name =
-  unbind_internal ~channel_id ~actor_name ()
+  unbind_target ~target:(Discord_binding.Channel channel_id) ~actor_name ()
 
 let unbind_if_keeper ~channel_id ~expected_keeper_name ~actor_name =
-  unbind_internal ~expected_keeper_name ~channel_id ~actor_name ()
+  unbind_target
+    ~expected_keeper_name
+    ~target:(Discord_binding.Channel channel_id)
+    ~actor_name
+    ()
 
 (* ---------------------------------------------------------------- *)
 (* In-process gateway support                                       *)

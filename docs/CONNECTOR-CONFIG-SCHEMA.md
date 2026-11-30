@@ -86,6 +86,20 @@ channel row answers it.
 - A bound message that does not start a turn is recorded and queued for the
   Keeper (`wake`) or dropped without a record (`ignore`).
 
+HTTP. Every connector takes `{"channel_id", "keeper_name"}`. Discord also takes
+`target_kind` (`channel` or `server`) with `target_id` in place of
+`channel_id`, and the row's `trigger` and `unmentioned`; both are optional and
+default to inheriting the policy and `wake`. Binding a channel or server again
+replaces its row, stance included. `unbind` takes `channel_id` or
+`target_kind` with `target_id`, and `keeper_name` to remove the row only while
+that Keeper owns it. Another connector given `target_kind`, `target_id`,
+`trigger` or `unmentioned` answers 400.
+
+Status. `configured_bindings` is the channel rows every connector reports.
+Discord's status also has `configured_targets`: every row, channel and server,
+as `{target_kind, target_id, keeper_name, trigger, unmentioned}` with `trigger`
+null when the row inherits the policy.
+
 Discord-specific setup (cannot be driven from dashboard — operator must do):
 
 1. https://discord.com/developers/applications → New Application.

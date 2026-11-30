@@ -517,6 +517,58 @@ let test_server_bind_is_audited_with_its_guild () =
             [ "action"; "guild_id"; "channel_id"; "unmentioned" ])
        entries)
 
+(* [configured_bindings] stays the channel list every connector shares, so a
+   client that reads only it still works; [configured_targets] is Discord's
+   whole row list, a server row and every stance included. *)
+let test_status_lists_every_row_with_its_stance () =
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir (fun () ->
+    let ok = function
+      | Ok (_ : Yojson.Safe.t) -> ()
+      | Error error -> fail error
+    in
+    ok
+      (Discord_state.bind ~channel_id:"channel-1" ~keeper_name:"luna"
+         ~actor_name:"operator");
+    ok
+      (Discord_state.bind_target ~target:(Discord_binding.Server "guild-1")
+         ~keeper_name:"alpha"
+         ~stance:{ trigger = Some Discord_gateway_state.All; unmentioned = Ignore }
+         ~actor_name:"operator");
+    let status = Discord_state.status_json () in
+    let rows key =
+      status |> U.member key |> U.to_list
+      |> List.map (fun row ->
+           List.map
+             (fun field ->
+                match U.member field row with
+                | `Null -> "null"
+                | value -> U.to_string value)
+             [ "target_kind"; "target_id"; "keeper_name"; "trigger"; "unmentioned" ])
+    in
+    check (list (list string)) "channels first, then servers, each with its stance"
+      [ [ "channel"; "channel-1"; "luna"; "null"; "wake" ]
+      ; [ "server"; "guild-1"; "alpha"; "all"; "ignore" ]
+      ]
+      (rows "configured_targets");
+    check (list string) "the shared list names only channels" [ "channel-1" ]
+      (status |> U.member "configured_bindings" |> U.to_list
+       |> List.map (fun row -> U.member "channel_id" row |> U.to_string));
+    ok
+      (match
+         Discord_state.unbind_target ~expected_keeper_name:"luna"
+           ~target:(Discord_binding.Server "guild-1") ~actor_name:"operator" ()
+       with
+       | Ok _ -> Error "a server row owned by another Keeper must stay"
+       | Error "binding changed" -> Ok (`Null : Yojson.Safe.t)
+       | Error other -> Error other);
+    ok
+      (Discord_state.unbind_target ~expected_keeper_name:"alpha"
+         ~target:(Discord_binding.Server "guild-1") ~actor_name:"operator" ());
+    check int "only the channel row is left" 1
+      (Discord_state.status_json () |> U.member "configured_targets" |> U.to_list
+       |> List.length))
+
 let test_binding_store_failures_are_not_empty_state () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
@@ -711,6 +763,8 @@ let () =
             test_binding_file_is_decoded_strictly;
           test_case "a server bind is audited with its guild" `Quick
             test_server_bind_is_audited_with_its_guild;
+          test_case "status lists every row with its stance" `Quick
+            test_status_lists_every_row_with_its_stance;
         ] );
       ( "thread_registry",
         [

@@ -2852,6 +2852,7 @@
 
 (include stanzas/test_discord_observability.inc)
 (include stanzas/test_gate_connector_observability.inc)
+(include stanzas/test_gate_connector_binding_request.inc)
 
 (include stanzas/test_jsonl_day_key.inc)
 

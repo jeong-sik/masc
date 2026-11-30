@@ -65,6 +65,26 @@ val unbind_if_keeper :
 (** Atomically remove a binding only while it still belongs to the expected
     Keeper. *)
 
+val bind_target :
+  target:Channel_gate_discord_binding.target ->
+  keeper_name:string ->
+  stance:Channel_gate_discord_binding.stance ->
+  actor_name:string ->
+  (Yojson.Safe.t, string) result
+(** Create or replace the row of a channel or a server with its stance, append
+    an audit event, and return the connector status. {!bind} is this with a
+    channel target and the default stance. *)
+
+val unbind_target :
+  ?expected_keeper_name:string ->
+  target:Channel_gate_discord_binding.target ->
+  actor_name:string ->
+  unit ->
+  (Yojson.Safe.t, string) result
+(** Remove the row of a channel or a server. With [expected_keeper_name] the
+    row goes only while that Keeper still owns it ("binding changed"
+    otherwise); a missing row is "binding not found". *)
+
 (** {1 In-process gateway support}
 
     Used by {!Server_discord_in_process_gateway}, the OCaml gateway

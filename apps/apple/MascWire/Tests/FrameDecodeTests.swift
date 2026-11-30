@@ -78,10 +78,9 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
 @Test func fieldsCarryTheirWireValues() throws {
     let cases = try fixture()
 
-    guard case .runError(let bare) = try frame(cases, "run_error without run_id or code") else {
+    guard case .runError(let bare) = try frame(cases, "run_error without code") else {
         Issue.record("not RUN_ERROR"); return
     }
-    #expect(bare.runId == nil)
     #expect(bare.code == nil)
     #expect(!bare.message.isEmpty)
 
@@ -99,8 +98,8 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
 
     guard case .textMessageContent(let observed) = try frame(cases, "text_message_content, response observed")
     else { Issue.record("not TEXT_MESSAGE_CONTENT"); return }
-    #expect(observed.textResponse != nil)
-    #expect(observed.textStreamScope == nil)
+    #expect(observed.metadata.masc.textResponse != nil)
+    #expect(observed.metadata.masc.textStreamScope == nil)
 
     guard case .toolCallArgs(let snapshot) = try frame(cases, "tool_call_args snapshot") else {
         Issue.record("not TOOL_CALL_ARGS"); return
@@ -113,6 +112,7 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     }
     #expect(connected.name == .keeperConnected)
     #expect(connected.value == .null)
+    #expect(connected.metadata.masc.runId != nil)
 }
 
 @Test func anUnknownKindKeepsItsNameAndFrame() throws {
@@ -124,7 +124,8 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
 
 @Test func anUnknownCustomNameKeepsTheName() throws {
     let frame = try decode(
-        Frame.self, #"{"type":"CUSTOM","threadId":"t","timestamp":1,"name":"KEEPER_FUTURE","value":{}}"#)
+        Frame.self,
+        #"{"type":"CUSTOM","timestamp":1,"name":"KEEPER_FUTURE","value":{},"metadata":{"masc":{"threadId":"t"}}}"#)
     guard case .custom(let custom) = frame else { Issue.record("not CUSTOM"); return }
     #expect(custom.name == .unrecognized("KEEPER_FUTURE"))
 }
@@ -135,6 +136,10 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     }
     #expect(throws: DecodingError.self) {
         try decode(Frame.self, #"{"type":"RUN_STARTED","threadId":"t","timestamp":1}"#)
+    }
+    // threadId at the top and no metadata.masc: the shape before AG-UI 1.0.
+    #expect(throws: DecodingError.self) {
+        try decode(Frame.self, #"{"type":"TEXT_MESSAGE_END","threadId":"t","timestamp":1,"messageId":"m"}"#)
     }
 }
 

@@ -39,90 +39,109 @@ data class ResponseIdentity(
 )
 
 @Serializable
-data class RunStarted(
+data class MascFrame(
     @SerialName("threadId") val threadId: String,
+    @SerialName("runId") val runId: String? = null,
+)
+
+@Serializable
+data class FrameMetadata(
+    @SerialName("masc") val masc: MascFrame,
+)
+
+@Serializable
+data class MascTextContent(
+    @SerialName("threadId") val threadId: String,
+    @SerialName("runId") val runId: String? = null,
+    @SerialName("textStreamScope") val textStreamScope: Long? = null,
+    @SerialName("textResponse") val textResponse: ResponseIdentity? = null,
+)
+
+@Serializable
+data class TextContentMetadata(
+    @SerialName("masc") val masc: MascTextContent,
+)
+
+@Serializable
+data class MascToolOccurrence(
+    @SerialName("threadId") val threadId: String,
+    @SerialName("runId") val runId: String? = null,
+    @SerialName("toolStreamScope") val toolStreamScope: Long,
+    @SerialName("providerMessageId") val providerMessageId: String? = null,
+    @SerialName("toolCallBlockIndex") val toolCallBlockIndex: Long,
+)
+
+@Serializable
+data class ToolMetadata(
+    @SerialName("masc") val masc: MascToolOccurrence,
+)
+
+@Serializable
+data class RunStarted(
     @SerialName("timestamp") val timestamp: Long,
+    @SerialName("threadId") val threadId: String,
     @SerialName("runId") val runId: String,
 )
 
 @Serializable
 data class RunFinished(
-    @SerialName("threadId") val threadId: String,
     @SerialName("timestamp") val timestamp: Long,
+    @SerialName("threadId") val threadId: String,
     @SerialName("runId") val runId: String,
 )
 
 @Serializable
 data class RunError(
-    @SerialName("threadId") val threadId: String,
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("runId") val runId: String? = null,
     @SerialName("message") val message: String,
     @SerialName("code") val code: String? = null,
 )
 
 @Serializable
 data class TextMessageStart(
-    @SerialName("threadId") val threadId: String,
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("runId") val runId: String? = null,
     @SerialName("messageId") val messageId: String,
     @SerialName("role") val role: Role,
+    @SerialName("metadata") val metadata: FrameMetadata,
 )
 
 @Serializable
 data class TextMessageContent(
-    @SerialName("threadId") val threadId: String,
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("runId") val runId: String? = null,
     @SerialName("messageId") val messageId: String? = null,
     @SerialName("delta") val delta: String,
-    @SerialName("textStreamScope") val textStreamScope: Long? = null,
-    @SerialName("textResponse") val textResponse: ResponseIdentity? = null,
+    @SerialName("metadata") val metadata: TextContentMetadata,
 )
 
 @Serializable
 data class TextMessageEnd(
-    @SerialName("threadId") val threadId: String,
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("runId") val runId: String? = null,
     @SerialName("messageId") val messageId: String? = null,
+    @SerialName("metadata") val metadata: FrameMetadata,
 )
 
 @Serializable
 data class ToolCallStart(
-    @SerialName("threadId") val threadId: String,
     @SerialName("timestamp") val timestamp: Long,
     @SerialName("toolCallId") val toolCallId: String? = null,
-    @SerialName("toolStreamScope") val toolStreamScope: Long,
-    @SerialName("providerMessageId") val providerMessageId: String? = null,
-    @SerialName("toolCallBlockIndex") val toolCallBlockIndex: Long,
-    @SerialName("runId") val runId: String? = null,
     @SerialName("toolCallName") val toolCallName: String,
+    @SerialName("metadata") val metadata: ToolMetadata,
 )
 
 @Serializable
 data class ToolCallArgs(
-    @SerialName("threadId") val threadId: String,
     @SerialName("timestamp") val timestamp: Long,
     @SerialName("toolCallId") val toolCallId: String? = null,
-    @SerialName("toolStreamScope") val toolStreamScope: Long,
-    @SerialName("providerMessageId") val providerMessageId: String? = null,
-    @SerialName("toolCallBlockIndex") val toolCallBlockIndex: Long,
-    @SerialName("runId") val runId: String? = null,
     @SerialName("delta") val delta: String? = null,
     @SerialName("snapshot") val snapshot: String? = null,
+    @SerialName("metadata") val metadata: ToolMetadata,
 )
 
 @Serializable
 data class ToolCallEnd(
-    @SerialName("threadId") val threadId: String,
     @SerialName("timestamp") val timestamp: Long,
     @SerialName("toolCallId") val toolCallId: String? = null,
-    @SerialName("toolStreamScope") val toolStreamScope: Long,
-    @SerialName("providerMessageId") val providerMessageId: String? = null,
-    @SerialName("toolCallBlockIndex") val toolCallBlockIndex: Long,
-    @SerialName("runId") val runId: String? = null,
+    @SerialName("metadata") val metadata: ToolMetadata,
 )
 
 @Serializable(with = CustomNameSerializer::class)
@@ -300,11 +319,10 @@ object CustomNameSerializer : KSerializer<CustomName> {
 
 @Serializable
 data class Custom(
-    @SerialName("threadId") val threadId: String,
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("runId") val runId: String? = null,
     @SerialName("name") val name: CustomName,
     @SerialName("value") val value: JsonElement,
+    @SerialName("metadata") val metadata: FrameMetadata,
 )
 
 sealed interface Frame {

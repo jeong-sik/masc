@@ -48,159 +48,185 @@ public struct ResponseIdentity: Decodable, Equatable, Sendable {
     }
 }
 
-public struct RunStarted: Decodable, Equatable, Sendable {
+public struct MascFrame: Decodable, Equatable, Sendable {
     public let threadId: String
-    public let timestamp: Int
-    public let runId: String
+    public let runId: String?
 
     private enum CodingKeys: String, CodingKey {
         case threadId = "threadId"
+        case runId = "runId"
+    }
+}
+
+public struct FrameMetadata: Decodable, Equatable, Sendable {
+    public let masc: MascFrame
+
+    private enum CodingKeys: String, CodingKey {
+        case masc = "masc"
+    }
+}
+
+public struct MascTextContent: Decodable, Equatable, Sendable {
+    public let threadId: String
+    public let runId: String?
+    public let textStreamScope: Int?
+    public let textResponse: ResponseIdentity?
+
+    private enum CodingKeys: String, CodingKey {
+        case threadId = "threadId"
+        case runId = "runId"
+        case textStreamScope = "textStreamScope"
+        case textResponse = "textResponse"
+    }
+}
+
+public struct TextContentMetadata: Decodable, Equatable, Sendable {
+    public let masc: MascTextContent
+
+    private enum CodingKeys: String, CodingKey {
+        case masc = "masc"
+    }
+}
+
+public struct MascToolOccurrence: Decodable, Equatable, Sendable {
+    public let threadId: String
+    public let runId: String?
+    public let toolStreamScope: Int
+    public let providerMessageId: String?
+    public let toolCallBlockIndex: Int
+
+    private enum CodingKeys: String, CodingKey {
+        case threadId = "threadId"
+        case runId = "runId"
+        case toolStreamScope = "toolStreamScope"
+        case providerMessageId = "providerMessageId"
+        case toolCallBlockIndex = "toolCallBlockIndex"
+    }
+}
+
+public struct ToolMetadata: Decodable, Equatable, Sendable {
+    public let masc: MascToolOccurrence
+
+    private enum CodingKeys: String, CodingKey {
+        case masc = "masc"
+    }
+}
+
+public struct RunStarted: Decodable, Equatable, Sendable {
+    public let timestamp: Int
+    public let threadId: String
+    public let runId: String
+
+    private enum CodingKeys: String, CodingKey {
         case timestamp = "timestamp"
+        case threadId = "threadId"
         case runId = "runId"
     }
 }
 
 public struct RunFinished: Decodable, Equatable, Sendable {
-    public let threadId: String
     public let timestamp: Int
+    public let threadId: String
     public let runId: String
 
     private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
         case timestamp = "timestamp"
+        case threadId = "threadId"
         case runId = "runId"
     }
 }
 
 public struct RunError: Decodable, Equatable, Sendable {
-    public let threadId: String
     public let timestamp: Int
-    public let runId: String?
     public let message: String
     public let code: String?
 
     private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
         case timestamp = "timestamp"
-        case runId = "runId"
         case message = "message"
         case code = "code"
     }
 }
 
 public struct TextMessageStart: Decodable, Equatable, Sendable {
-    public let threadId: String
     public let timestamp: Int
-    public let runId: String?
     public let messageId: String
     public let role: Role
+    public let metadata: FrameMetadata
 
     private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
         case timestamp = "timestamp"
-        case runId = "runId"
         case messageId = "messageId"
         case role = "role"
+        case metadata = "metadata"
     }
 }
 
 public struct TextMessageContent: Decodable, Equatable, Sendable {
-    public let threadId: String
     public let timestamp: Int
-    public let runId: String?
     public let messageId: String?
     public let delta: String
-    public let textStreamScope: Int?
-    public let textResponse: ResponseIdentity?
+    public let metadata: TextContentMetadata
 
     private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
         case timestamp = "timestamp"
-        case runId = "runId"
         case messageId = "messageId"
         case delta = "delta"
-        case textStreamScope = "textStreamScope"
-        case textResponse = "textResponse"
+        case metadata = "metadata"
     }
 }
 
 public struct TextMessageEnd: Decodable, Equatable, Sendable {
-    public let threadId: String
     public let timestamp: Int
-    public let runId: String?
     public let messageId: String?
+    public let metadata: FrameMetadata
 
     private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
         case timestamp = "timestamp"
-        case runId = "runId"
         case messageId = "messageId"
+        case metadata = "metadata"
     }
 }
 
 public struct ToolCallStart: Decodable, Equatable, Sendable {
-    public let threadId: String
     public let timestamp: Int
     public let toolCallId: String?
-    public let toolStreamScope: Int
-    public let providerMessageId: String?
-    public let toolCallBlockIndex: Int
-    public let runId: String?
     public let toolCallName: String
+    public let metadata: ToolMetadata
 
     private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
         case timestamp = "timestamp"
         case toolCallId = "toolCallId"
-        case toolStreamScope = "toolStreamScope"
-        case providerMessageId = "providerMessageId"
-        case toolCallBlockIndex = "toolCallBlockIndex"
-        case runId = "runId"
         case toolCallName = "toolCallName"
+        case metadata = "metadata"
     }
 }
 
 public struct ToolCallArgs: Decodable, Equatable, Sendable {
-    public let threadId: String
     public let timestamp: Int
     public let toolCallId: String?
-    public let toolStreamScope: Int
-    public let providerMessageId: String?
-    public let toolCallBlockIndex: Int
-    public let runId: String?
     public let delta: String?
     public let snapshot: String?
+    public let metadata: ToolMetadata
 
     private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
         case timestamp = "timestamp"
         case toolCallId = "toolCallId"
-        case toolStreamScope = "toolStreamScope"
-        case providerMessageId = "providerMessageId"
-        case toolCallBlockIndex = "toolCallBlockIndex"
-        case runId = "runId"
         case delta = "delta"
         case snapshot = "snapshot"
+        case metadata = "metadata"
     }
 }
 
 public struct ToolCallEnd: Decodable, Equatable, Sendable {
-    public let threadId: String
     public let timestamp: Int
     public let toolCallId: String?
-    public let toolStreamScope: Int
-    public let providerMessageId: String?
-    public let toolCallBlockIndex: Int
-    public let runId: String?
+    public let metadata: ToolMetadata
 
     private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
         case timestamp = "timestamp"
         case toolCallId = "toolCallId"
-        case toolStreamScope = "toolStreamScope"
-        case providerMessageId = "providerMessageId"
-        case toolCallBlockIndex = "toolCallBlockIndex"
-        case runId = "runId"
+        case metadata = "metadata"
     }
 }
 
@@ -278,18 +304,16 @@ public enum CustomName: Decodable, Equatable, Sendable {
 }
 
 public struct Custom: Decodable, Equatable, Sendable {
-    public let threadId: String
     public let timestamp: Int
-    public let runId: String?
     public let name: CustomName
     public let value: JSONValue
+    public let metadata: FrameMetadata
 
     private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
         case timestamp = "timestamp"
-        case runId = "runId"
         case name = "name"
         case value = "value"
+        case metadata = "metadata"
     }
 }
 

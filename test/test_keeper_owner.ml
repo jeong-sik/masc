@@ -1463,7 +1463,7 @@ let hearing_row_changes ~base_path ?(on_heard = fun _ -> ()) f =
   let id = Printf.sprintf "keeper-owner-row-changed-%d-%s" (Unix.getpid ())
     (Digest.to_hex (Digest.string base_path)) in
   let heard = ref [] in
-  Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+  Sse.subscribe_external ~id
     ~callback:(fun (event : Sse.external_event) ->
       match
         Json_util.assoc_string_opt "type" event.ext_payload,
@@ -1505,7 +1505,7 @@ let test_a_token_rotation_announces_the_keeper_turns () =
   let before = Owner.chat_control_token owner in
   let tokens_when_heard = ref [] in
   let id = Printf.sprintf "keeper-owner-turn-changed-%d" (Unix.getpid ()) in
-  Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+  Sse.subscribe_external ~id
     ~callback:(fun (event : Sse.external_event) ->
       match
         Json_util.assoc_string_opt "type" event.ext_payload,
@@ -4841,7 +4841,6 @@ let test_owner_lifts_an_availability_fence_without_a_command () =
       let subscriber = Printf.sprintf "owner-self-recovery-%d" (Unix.getpid ()) in
       let heard = ref 0 in
       Sse.subscribe_external
-        ~runtime_authority:(Sse.runtime_authority_exn ~base_path:(Filename.dirname path))
         ~id:subscriber
         ~callback:(fun (event : Sse.external_event) ->
           match

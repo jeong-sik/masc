@@ -7780,7 +7780,6 @@ let test_approval_waiting_invalidation_follows_committed_state () =
   let module Sse = Masc.Sse in
   let base_path = temp_dir () in
   let keeper_name = "waiting-approval" in
-  let authority = Sse.runtime_authority_exn ~base_path in
   let events = ref [] and health_counts = ref [] in
   let subscriber = "approval-waiting-observer" in
   let collect sink (event : Sse.external_event) =
@@ -7808,7 +7807,7 @@ let test_approval_waiting_invalidation_follows_committed_state () =
           | Error error -> Alcotest.fail
               (Masc.Keeper_approval_queue_result.storage_error_to_string error) in
         health_counts := List.length entries :: !health_counts);
-      Sse.subscribe_external ~runtime_authority:authority ~id:subscriber
+      Sse.subscribe_external ~id:subscriber
         ~callback:(collect events) ();
       let input = `Assoc [ "target", `String "observe" ] in
       let approval_id = submit ~base_path ~keeper_name ~input in
@@ -7826,7 +7825,7 @@ let test_approval_waiting_invalidation_follows_committed_state () =
         (List.rev !events |> List.map Yojson.Safe.Util.to_string);
       Waiting.install_health_change_observer (fun ~base_path:_ ->
         raise (Eio.Cancel.Cancelled Exit));
-      Sse.subscribe_external ~runtime_authority:authority ~id:"approval-waiting-cancel"
+      Sse.subscribe_external ~id:"approval-waiting-cancel"
         ~callback:(fun (event : Sse.external_event) ->
           if Yojson.Safe.Util.member "type" event.ext_payload
              = `String "keeper_waiting_inventory_changed" then (

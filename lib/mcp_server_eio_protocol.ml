@@ -1416,6 +1416,37 @@ let handle_request
                      with
                      | Some response -> response
                      | None -> `Null)
+              | ("tasks/get" | "tasks/result" | "tasks/cancel" | "tasks/list") as method_name ->
+                with_required_auth
+                  ~base_path
+                  ~id
+                  ~requirement:Auth_requirement.Requires_auth
+                  ?auth_token
+                  (fun _auth_token ->
+                     match Mcp_task_methods.method_of_string method_name with
+                     | None ->
+                       make_error_typed ~id Mcp_error_code.Method_not_found
+                         ("Method not found: " ^ method_name)
+                     | Some task_method ->
+                       (* A task belongs to the workspace and the agent the
+                          door admitted; another bearer's poll answers as if
+                          the id was never issued. *)
+                       let agent_name =
+                         match sender with
+                         | Mcp_server_eio_types.Admitted (Auth.Bearer { agent_name; _ }) ->
+                           agent_name
+                         | Mcp_server_eio_types.Admitted (Auth.Auth_off | Auth.Anonymous)
+                         | Mcp_server_eio_types.Unadmitted -> "unauthenticated"
+                       in
+                       Mcp_task_methods.handle
+                         ~base_path
+                         ~owner:{ Mcp_task_store.workspace = base_path; agent_name }
+                         ~now:Masc_domain.now_iso
+                         ~wait:(fun ~ms ->
+                           Eio.Time.sleep clock (float_of_int ms /. 1000.))
+                         ~id
+                         task_method
+                         req.params)
               | method_ ->
                 with_required_auth
                   ~base_path

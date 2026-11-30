@@ -207,7 +207,25 @@ val get_guild_channels :
   guild_id:snowflake ->
   unit ->
   (Yojson.Safe.t, error) result
-(** List all guild channels visible to the bot. *)
+(** List all guild channels visible to the bot. Threads are not included. *)
+
+val get_guild_emojis :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  guild_id:snowflake ->
+  unit ->
+  (Yojson.Safe.t, error) result
+(** List the guild's custom emojis. *)
+
+val get_guild_roles :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  guild_id:snowflake ->
+  unit ->
+  (Yojson.Safe.t, error) result
+(** List the guild's roles. *)
 
 val get_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -429,6 +447,18 @@ val build_guild_request :
   string * (string * string) list * string
 
 val build_guild_channels_request :
+  token:string ->
+  guild_id:snowflake ->
+  unit ->
+  string * (string * string) list * string
+
+val build_guild_emojis_request :
+  token:string ->
+  guild_id:snowflake ->
+  unit ->
+  string * (string * string) list * string
+
+val build_guild_roles_request :
   token:string ->
   guild_id:snowflake ->
   unit ->

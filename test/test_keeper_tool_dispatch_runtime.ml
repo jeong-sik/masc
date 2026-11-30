@@ -634,6 +634,28 @@ let test_discord_surface_read_rest_failure_causes () =
       , "runtime_failure" )
     ]
 
+let test_discord_server_lists_join_ids_and_names () =
+  let view = Masc.Keeper_tool_in_process_runtime.For_testing.discord_live_read_view in
+  let check_view mode data expected =
+    match view ~mode (Yojson.Safe.from_string data) with
+    | Ok actual ->
+      check string mode (Yojson.Safe.to_string (Yojson.Safe.from_string expected))
+        (Yojson.Safe.to_string actual)
+    | Error message -> fail (mode ^ ": " ^ message)
+  in
+  check_view "emojis"
+    {|[{"id":"11","name":"blob","animated":false,"available":true,"roles":[],"managed":false}]|}
+    {|[{"id":"11","name":"blob","animated":false,"available":true}]|};
+  check_view "roles"
+    {|[{"id":"22","name":"ops","permissions":"8","mentionable":true,"managed":false}]|}
+    {|[{"id":"22","name":"ops","mentionable":true,"managed":false}]|};
+  check_view "channels"
+    {|[{"id":"33","name":"design","type":0,"parent_id":"30","permission_overwrites":[]}]|}
+    {|[{"id":"33","name":"design","type":0,"parent_id":"30"}]|};
+  match view ~mode:"emojis" (Yojson.Safe.from_string {|[{"name":"no-id"}]|}) with
+  | Error _ -> ()
+  | Ok _ -> fail "a list item without an id is not a server list"
+
 let test_discord_surface_read_channel_selection_causes () =
   with_exec_fixture
     "keeper_surface_read_channel_selection_causes"
@@ -8304,6 +8326,8 @@ let () =
         test_discord_surface_read_rest_failure_causes;
       test_case "Discord surface Read selects typed channel causes" `Quick
         test_discord_surface_read_channel_selection_causes;
+      test_case "Discord server lists join ids and names" `Quick
+        test_discord_server_lists_join_ids_and_names;
       test_case "missing file is failure" `Quick
         test_execute_with_outcome_missing_file_is_failure;
       test_case "initializing recovery isolates only publication writes" `Quick

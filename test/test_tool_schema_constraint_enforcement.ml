@@ -2,8 +2,8 @@
 
     masc declares minimum/maximum/exclusiveMinimum/exclusiveMaximum/
     minLength/maxLength/minItems/maxItems across its tool schemas, but
-    Agent-Core's input validation reads only type/enum/const/required on
-    root properties, never a bound. A caller learned about an out-of-range
+    Agent-Core's input validation reads type/enum/const/required and closed
+    objects, never a bound. A caller learned about an out-of-range
     value only if the handler happened to re-check it — which is how
     [keeper_artifact_read] answered [max_bytes=565244] with a message that
     named [sha256] first (2026-08-05 20:06:36).
@@ -35,14 +35,39 @@ let error_message result =
   | _ -> Yojson.Safe.to_string (Tool_result.data result)
 ;;
 
-let expect_rejected ~label ~schema ~name ~args =
-  match Tool_input_validation.validate_args ~schema ~name ~args () with
+(* The bound walk owns every range and length keyword. A bound violation
+   that arrives as any other violation means another checker answered
+   first, in its own path notation and wording. *)
+let expect_out_of_range ~label ~schema ~name ~args ~path ~keyword =
+  match Tool_input_validation.validate ~schema ~name ~args () with
   | Ok forwarded ->
     Alcotest.failf
       "%s: expected a rejection, got %s"
       label
       (Yojson.Safe.to_string forwarded)
-  | Error result -> error_message result
+  | Error (rejection : Tool_input_validation.rejection) ->
+    (match rejection.violation with
+     | Tool_input_validation.Argument_out_of_range
+         { path = actual_path; keyword = actual_keyword } ->
+       Alcotest.(check string) (label ^ ": path") path actual_path;
+       Alcotest.(check bool) (label ^ ": keyword") true (actual_keyword = keyword)
+     | Tool_input_validation.Schema_not_registered
+     | Schema_declares_required_without_properties
+     | Schema_unusable _
+     | Schema_bound_malformed _
+     | Arguments_for_fieldless_schema
+     | Retired_transition_alias _
+     | Arguments_did_not_arrive
+     | Unsupported_fields _
+     | No_one_of_branch_matches
+     | Several_one_of_branches_match
+     | Field_errors _
+     | Validation_raised _ ->
+       Alcotest.failf
+         "%s: expected the bound walk to answer, got: %s"
+         label
+         rejection.message);
+    rejection.message
 ;;
 
 let expect_accepted ~label ~schema ~name ~args =
@@ -86,6 +111,7 @@ let all_masc_schemas =
   Config.raw_all_tool_schemas
   @ Keeper_schema.schemas
   @ Keeper_tool_descriptor.model_visible_schemas ()
+  @ Agent_core_tool_contract.agent_core_tool_schemas
 ;;
 
 let keeper_artifact_read_schema = find_schema_exn "keeper_artifact_read" all_masc_schemas
@@ -95,7 +121,7 @@ let production_sha256 = "8ee32b2a47387c0d0f7d30f93f476843c0a1e8804907d83aacd7a3e
 
 let test_artifact_read_rejects_the_production_max_bytes () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"keeper_artifact_read max_bytes over maximum"
       ~schema:keeper_artifact_read_schema
       ~name:"keeper_artifact_read"
@@ -105,6 +131,8 @@ let test_artifact_read_rejects_the_production_max_bytes () =
           ; "offset", `Int 0
           ; "sha256", `String production_sha256
           ])
+      ~path:"max_bytes"
+      ~keyword:(Tool_input_validation.Numeric_bound Tool_input_validation.Maximum)
   in
   check_names
     ~label:"keeper_artifact_read max_bytes over maximum"
@@ -149,12 +177,14 @@ let test_artifact_read_accepts_the_maximum_itself () =
 
 let test_artifact_read_rejects_a_negative_offset () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"keeper_artifact_read negative offset"
       ~schema:keeper_artifact_read_schema
       ~name:"keeper_artifact_read"
       ~args:
         (`Assoc [ "sha256", `String production_sha256; "offset", `Int (-1) ])
+      ~path:"offset"
+      ~keyword:(Tool_input_validation.Numeric_bound Tool_input_validation.Minimum)
   in
   check_names
     ~label:"keeper_artifact_read negative offset"
@@ -173,22 +203,26 @@ let count_schema =
 
 let test_minimum_rejects_and_names_the_field () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"count below minimum"
       ~schema:count_schema
       ~name:"__constraint_minimum"
       ~args:(`Assoc [ "count", `Int 0 ])
+      ~path:"count"
+      ~keyword:(Tool_input_validation.Numeric_bound Tool_input_validation.Minimum)
   in
   check_names ~label:"count below minimum" ~message [ "count"; "0"; "minimum 1" ]
 ;;
 
 let test_maximum_rejects_and_names_the_field () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"count above maximum"
       ~schema:count_schema
       ~name:"__constraint_maximum"
       ~args:(`Assoc [ "count", `Int 11 ])
+      ~path:"count"
+      ~keyword:(Tool_input_validation.Numeric_bound Tool_input_validation.Maximum)
   in
   check_names ~label:"count above maximum" ~message [ "count"; "11"; "maximum 10" ]
 ;;
@@ -215,11 +249,13 @@ let timeout_schema =
 
 let test_exclusive_minimum_rejects_the_bound_itself () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"timeout_sec at exclusiveMinimum"
       ~schema:timeout_schema
       ~name:"__constraint_exclusive_minimum"
       ~args:(`Assoc [ "timeout_sec", `Float 0.0 ])
+      ~path:"timeout_sec"
+      ~keyword:(Tool_input_validation.Numeric_bound Tool_input_validation.Exclusive_minimum)
   in
   check_names
     ~label:"timeout_sec at exclusiveMinimum"
@@ -246,11 +282,13 @@ let exclusive_maximum_schema =
 
 let test_exclusive_maximum_rejects_the_bound_itself () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"ratio at exclusiveMaximum"
       ~schema:exclusive_maximum_schema
       ~name:"__constraint_exclusive_maximum"
       ~args:(`Assoc [ "ratio", `Float 1.0 ])
+      ~path:"ratio"
+      ~keyword:(Tool_input_validation.Numeric_bound Tool_input_validation.Exclusive_maximum)
   in
   check_names ~label:"ratio at exclusiveMaximum" ~message [ "ratio"; "exclusiveMaximum" ]
 ;;
@@ -267,11 +305,13 @@ let large_integer_maximum_schema =
 
 let test_mixed_int_float_comparison_keeps_integer_precision () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"integer one above a large float maximum"
       ~schema:large_integer_maximum_schema
       ~name:"__constraint_large_mixed_number"
       ~args:(`Assoc [ "value", `Int 9_007_199_254_740_993 ])
+      ~path:"value"
+      ~keyword:(Tool_input_validation.Numeric_bound Tool_input_validation.Maximum)
   in
   check_names
     ~label:"integer one above a large float maximum"
@@ -282,11 +322,13 @@ let test_mixed_int_float_comparison_keeps_integer_precision () =
 let test_oversized_integer_literal_fails_closed () =
   let literal = "999999999999999999999999999999999999" in
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"integer literal outside exact comparison range"
       ~schema:count_schema
       ~name:"__constraint_oversized_intlit"
       ~args:(`Assoc [ "count", `Intlit literal ])
+      ~path:"count"
+      ~keyword:(Tool_input_validation.Numeric_bound Tool_input_validation.Minimum)
   in
   check_names
     ~label:"integer literal outside exact comparison range"
@@ -304,22 +346,26 @@ let title_schema =
 
 let test_min_length_rejects_and_names_the_field () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"title below minLength"
       ~schema:title_schema
       ~name:"__constraint_min_length"
       ~args:(`Assoc [ "title", `String "abcd" ])
+      ~path:"title"
+      ~keyword:(Tool_input_validation.Count_bound Tool_input_validation.Min_length)
   in
   check_names ~label:"title below minLength" ~message [ "title"; "minLength 5" ]
 ;;
 
 let test_max_length_rejects_and_names_the_field () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"title above maxLength"
       ~schema:title_schema
       ~name:"__constraint_max_length"
       ~args:(`Assoc [ "title", `String "abcdefghijk" ])
+      ~path:"title"
+      ~keyword:(Tool_input_validation.Count_bound Tool_input_validation.Max_length)
   in
   check_names ~label:"title above maxLength" ~message [ "title"; "maxLength 10" ]
 ;;
@@ -340,11 +386,13 @@ let test_length_counts_characters_not_bytes () =
        ~args:(`Assoc [ "title", `String ten_hangul_characters ])
      : Yojson.Safe.t);
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"eleven Hangul characters above maxLength 10"
       ~schema:title_schema
       ~name:"__constraint_utf8_length_over"
       ~args:(`Assoc [ "title", `String (ten_hangul_characters ^ "카") ])
+      ~path:"title"
+      ~keyword:(Tool_input_validation.Count_bound Tool_input_validation.Max_length)
   in
   check_names
     ~label:"eleven Hangul characters above maxLength 10"
@@ -366,18 +414,20 @@ let tags_schema =
 
 let test_min_items_rejects_and_names_the_field () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"tags below minItems"
       ~schema:tags_schema
       ~name:"__constraint_min_items"
       ~args:(`Assoc [ "tags", `List [] ])
+      ~path:"tags"
+      ~keyword:(Tool_input_validation.Count_bound Tool_input_validation.Min_items)
   in
   check_names ~label:"tags below minItems" ~message [ "tags"; "minItems 1" ]
 ;;
 
 let test_max_items_rejects_and_names_the_field () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"tags above maxItems"
       ~schema:tags_schema
       ~name:"__constraint_max_items"
@@ -386,6 +436,8 @@ let test_max_items_rejects_and_names_the_field () =
           [ ( "tags"
             , `List [ `String "a"; `String "b"; `String "c"; `String "d" ] )
           ])
+      ~path:"tags"
+      ~keyword:(Tool_input_validation.Count_bound Tool_input_validation.Max_items)
   in
   check_names ~label:"tags above maxItems" ~message [ "tags"; "maxItems 3" ]
 ;;
@@ -453,7 +505,7 @@ let nested_schema =
 
 let test_nested_item_constraint_is_enforced_with_its_path () =
   let message =
-    expect_rejected
+    expect_out_of_range
       ~label:"empty argv in the second pipeline stage"
       ~schema:nested_schema
       ~name:"__constraint_nested"
@@ -465,6 +517,8 @@ let test_nested_item_constraint_is_enforced_with_its_path () =
                 ; `Assoc [ "argv", `List [] ]
                 ] )
           ])
+      ~path:"pipeline[1].argv"
+      ~keyword:(Tool_input_validation.Count_bound Tool_input_validation.Min_items)
   in
   check_names
     ~label:"empty argv in the second pipeline stage"
@@ -562,6 +616,65 @@ let test_non_finite_numeric_bound_fails_closed () =
     ~args:(`Assoc [])
     ~label:"non-finite maximum"
     [ "ratio"; "maximum" ]
+;;
+
+(* --- A projection's own bound is checked before translation --------- *)
+
+(* [masc_batch_add_tasks] declares [minItems] 1 on the projection the model
+   sees, not on the canonical schema. The projection is checked by the
+   declared-schema contract, so its bound is answered like any other. *)
+let test_projection_bound_is_checked_before_translation () =
+  match
+    Agent_core_tool_contract.resolve_requested_tool_call
+      ~agent_name:"constraint-suite"
+      ~requested_name:"masc_batch_add_tasks"
+      ~arguments:(`Assoc [ "tasks", `List [] ])
+  with
+  | Ok (operation, translated) ->
+    Alcotest.failf
+      "expected the empty task list to be refused, got %s %s"
+      operation
+      (Yojson.Safe.to_string translated)
+  | Error message ->
+    check_names
+      ~label:"masc_batch_add_tasks projection with no task"
+      ~message
+      [ "tasks"; "minItems 1" ]
+;;
+
+(* A projection is a declared schema. Under the host-tool contract an
+   underscore-prefixed member is a protocol marker that is dropped before
+   the check, so [masc_heartbeat] would accept [{"_x": 1}] as an empty
+   call. The declared-schema contract keeps the member and refuses it. The
+   empty call comes first, so a binding that refuses every input fails here. *)
+let test_projection_keeps_underscore_members () =
+  let agent_name = "constraint-suite" in
+  (match
+     Agent_core_tool_contract.resolve_requested_tool_call
+       ~agent_name
+       ~requested_name:"masc_heartbeat"
+       ~arguments:(`Assoc [])
+   with
+   | Ok (operation, translated) ->
+     Alcotest.(check string) "empty call: operation" "masc_heartbeat" operation;
+     Alcotest.(check bool)
+       "empty call: caller identity is injected"
+       true
+       (Yojson.Safe.equal translated (`Assoc [ "agent_name", `String agent_name ]))
+   | Error message ->
+     Alcotest.failf "expected the empty heartbeat to be accepted, got: %s" message);
+  match
+    Agent_core_tool_contract.resolve_requested_tool_call
+      ~agent_name
+      ~requested_name:"masc_heartbeat"
+      ~arguments:(`Assoc [ "_x", `Int 1 ])
+  with
+  | Ok (operation, translated) ->
+    Alcotest.failf
+      "expected the underscore member to be refused, got %s %s"
+      operation
+      (Yojson.Safe.to_string translated)
+  | Error (_ : string) -> ()
 ;;
 
 (* --- Every masc declaration must be reachable and readable ---------- *)
@@ -697,6 +810,12 @@ let () =
             test_nested_item_constraint_is_enforced_with_its_path
         ; Alcotest.test_case "nested in-range values pass" `Quick
             test_nested_in_range_value_is_accepted
+        ] )
+    ; ( "declared_projections"
+      , [ Alcotest.test_case "a projection bound is checked before translation" `Quick
+            test_projection_bound_is_checked_before_translation
+        ; Alcotest.test_case "a projection keeps underscore-prefixed members" `Quick
+            test_projection_keeps_underscore_members
         ] )
     ; ( "schema_health"
       , [ Alcotest.test_case "an unreadable numeric bound fails closed" `Quick

@@ -385,10 +385,11 @@ let schema_shape_error schema args =
 (* ---------------------------------------------------------------- *)
 (* Declared range/length constraints                                  *)
 (*                                                                    *)
-(* Agent-Core's authoritative check reads type/enum/const/required on  *)
-(* root properties only. Every minimum/maximum/minLength/maxLength/    *)
-(* minItems/maxItems, at any depth, is left unread there. These checks *)
-(* therefore read the raw JSON Schema masc already holds.              *)
+(* Agent-Core's check reads type/enum/const/required and closed        *)
+(* objects. Every bound reachable through properties and object        *)
+(* items is read here and by no other tool-input checker on the        *)
+(* check_arguments path. An identity-attached remote tool's schema     *)
+(* never reaches it and is bounded by its server.                      *)
 (* ---------------------------------------------------------------- *)
 
 let numeric_keyword_json_name = function

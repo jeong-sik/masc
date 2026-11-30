@@ -8,10 +8,7 @@
     via {!resolve_requested_tool_call}.
 
     Internal helpers ([identity_arg_bindings], [projection_of_name] /
-    the [*_projection] bindings, [dedupe_strings],
-    [find_property] / [assoc_members] / [int_member],
-    [schema_type] / [label_or_default],
-    [validate_json_value] / [validate_input_json], and
+    the [*_projection] bindings, [validate_binding_input], and
     [build_operation_arguments]) are hidden — callers consume the
     typed records, the lookup helpers, the canonical operation list,
     and the resolver entry points only.

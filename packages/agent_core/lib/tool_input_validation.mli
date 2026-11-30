@@ -30,8 +30,6 @@ type expected =
       (** The object declares [additionalProperties: false] and no
           [patternProperties], and this field is not one of its [properties];
           [declared] are the names it accepts. *)
-  | Expected_min_items of { min_items : int }
-      (** The array declares [minItems] and received fewer items than required. *)
 
 (** A single field-level validation error. *)
 type field_error =
@@ -58,13 +56,9 @@ type validation_result =
     result contains the same value passed by the caller. *)
 val validate : ?check_undeclared:bool -> Types.tool_schema -> Yojson.Safe.t -> validation_result
 
-(** Format field errors as a structured, LLM-readable feedback string.
-    Designed for a failed [ToolResult] outcome. *)
-val format_errors : tool_name:string -> field_error list -> string
-
 (** Samchon-style inline error feedback: shows the LLM's original JSON
-    alongside field-level error annotations. More surgical than [format_errors]
-    because the LLM sees its own output with precise error markers.
+    alongside field-level error annotations. The LLM sees its own output with
+    precise error markers.
 
     Suitable for returning a failed [ToolResult] to the model unchanged. *)
 val format_errors_inline

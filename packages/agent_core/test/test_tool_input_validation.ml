@@ -259,39 +259,6 @@ let test_actual_descriptions_cover_json_shapes () =
   | Tool_input_validation.Valid _ -> fail "expected shape description errors"
 ;;
 
-(* ── format_errors tests ──────────────────────────────── *)
-
-let test_format_errors () =
-  let errors : Tool_input_validation.field_error list =
-    [ { path = "/room"; expected = Expected_required; actual = Missing }
-    ; { path = "/count"
-      ; expected = Expected_types [ "integer" ]
-      ; actual = Received "string(\"sixty\")"
-      }
-    ]
-  in
-  let msg = Tool_input_validation.format_errors ~tool_name:"test_tool" errors in
-  check bool "contains tool name" true (String.length msg > 0);
-  check
-    bool
-    "contains /room"
-    true
-    (let re = Re.(compile (str "/room")) in
-     Re.execp re msg);
-  check
-    bool
-    "contains /count"
-    true
-    (let re = Re.(compile (str "/count")) in
-     Re.execp re msg);
-  check
-    bool
-    "contains fix instruction"
-    true
-    (let re = Re.(compile (str "Fix the parameters")) in
-     Re.execp re msg)
-;;
-
 let test_format_errors_inline_missing () =
   let errors : Tool_input_validation.field_error list =
     [ { path = "/name"; expected = Expected_types [ "string" ]; actual = Missing } ]
@@ -474,8 +441,6 @@ let error_shape (error : Tool_input_validation.field_error) =
     | Tool_input_validation.Expected_types types -> "types:" ^ String.concat "," types
     | Tool_input_validation.Expected_enum _ -> "enum"
     | Tool_input_validation.Expected_const _ -> "const"
-    | Tool_input_validation.Expected_min_items { min_items } ->
-      Printf.sprintf "min_items:%d" min_items
   in
   let actual =
     match error.actual with
@@ -543,8 +508,7 @@ let test_enum_violation_names_allowed_values () =
      | Tool_input_validation.Expected_types _
      | Tool_input_validation.Expected_const _
      | Tool_input_validation.Expected_required
-     | Tool_input_validation.Expected_declared_field _
-     | Tool_input_validation.Expected_min_items _ ->
+     | Tool_input_validation.Expected_declared_field _ ->
        fail "expected the enum constraint to be reported");
     let msg =
       Tool_input_validation.format_errors_inline ~tool_name:"test_tool" ~args:input errors
@@ -774,7 +738,11 @@ let test_nested_valid_input_passes_unchanged () =
   | Tool_input_validation.Valid value ->
     check bool "same value" true (value == input)
   | Tool_input_validation.Invalid errors ->
-    fail (Tool_input_validation.format_errors ~tool_name:"test_tool" errors)
+    fail
+      (Tool_input_validation.format_errors_inline
+         ~tool_name:"test_tool"
+         ~args:input
+         errors)
 ;;
 
 (* ── Test runner ──────────────────────────────────────── *)
@@ -867,8 +835,7 @@ let () =
             test_nested_valid_input_passes_unchanged
         ] )
     ; ( "format"
-      , [ test_case "format_errors output" `Quick test_format_errors
-        ; test_case "inline: missing field" `Quick test_format_errors_inline_missing
+      , [ test_case "inline: missing field" `Quick test_format_errors_inline_missing
         ; test_case "inline: type error" `Quick test_format_errors_inline_type_error
         ; test_case "inline: multiple errors" `Quick test_format_errors_inline_multiple
         ; test_case

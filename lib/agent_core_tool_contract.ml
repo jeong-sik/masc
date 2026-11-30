@@ -106,23 +106,18 @@ let core_remote_operation_names =
 
 let string_member name json = Json_util.get_string json name
 
+(* A projection is a declared schema: fields, alternatives and bounds are
+   checked by the declared-schema contract, without the host-tool marker and
+   alias rules. *)
 let validate_binding_input (binding : agent_core_tool_binding) json =
-  match
-    Agent_core.Types.tool_schema_of_input_schema
-      ~name:binding.name
-      ~description:binding.description
-      ~input_schema:binding.input_schema
-      ()
-  with
-  | Error msg -> Error msg
-  | Ok tool_schema ->
-    (match Agent_core.Tool_input_validation.validate tool_schema json with
-     | Agent_core.Tool_input_validation.Valid _ -> Ok ()
-     | Agent_core.Tool_input_validation.Invalid errors ->
-       Error
-         (Agent_core.Tool_input_validation.format_errors
-            ~tool_name:binding.name
-            errors))
+  Tool_input_contract.check_arguments
+    ~contract:Tool_input_contract.Declared_schema
+    ~schema:(Some binding.input_schema)
+    ~name:binding.name
+    ~args:json
+  |> Result.map (fun (_ : Yojson.Safe.t * Tool_input_contract.accepted) -> ())
+  |> Result.map_error (fun (rejection : Tool_input_contract.rejection) ->
+    rejection.message)
 
 let build_operation_arguments ~agent_name binding json =
   match validate_binding_input binding json with

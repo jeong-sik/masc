@@ -17,6 +17,9 @@ type t =
   ; by_id : counter By_id.t
   }
 
+let has_exact_coverage t ~through_seq = not t.lower_bound && t.through_seq >= through_seq
+let mark_lower_bound t = { t with lower_bound = true }
+
 let zero = { inserted = 0; retracted = 0; removed_otherwise = 0; last_retracted_at = None }
 let empty = { through_seq = 0; lower_bound = false; by_id = By_id.empty }
 
@@ -83,7 +86,7 @@ let record_commit t ~seq ~at ~added ~removed =
 
 let seed_from_removals t removals =
   let t = List.fold_left (fun t (id, kind, at) -> count_removal ~at t (id, kind)) t removals in
-  { t with lower_bound = true }
+  mark_lower_bound t
 ;;
 
 let header_tag = "librarian.id_counts.v1"

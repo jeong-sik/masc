@@ -40,6 +40,9 @@ val empty : t
 val zero : counter
 val equal : t -> t -> bool
 
+val has_exact_coverage : t -> through_seq:int -> bool
+val mark_lower_bound : t -> t
+
 (** The counters of one id; {!zero} for an id never seen. *)
 val find : t -> string -> counter
 

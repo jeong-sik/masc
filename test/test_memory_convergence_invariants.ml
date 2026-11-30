@@ -228,7 +228,25 @@ let test_add_retract_add_survives_compaction () =
   let again = Masc.Keeper_memory_id_history.of_history ~memory_id:id refolded in
   check int "after a second fold: two inserts" 2 again.inserted;
   check int "after a second fold: one retraction" 1 again.retracted;
-  check bool "after a second fold: still exact" false again.folded
+  check bool "after a second fold: still exact" false again.folded;
+  (* An older writer folded another commit without advancing the counter row. *)
+  let boundary = Option.get folded.folded in
+  let legacy_fold =
+    { folded with
+      folded = Some { boundary with through_seq = boundary.through_seq + 1 }
+    ; changes = List.tl folded.changes @ more
+    }
+  in
+  let before_refold = Masc.Keeper_memory_id_history.of_history ~memory_id:id legacy_fold in
+  check bool "the counter row is behind the legacy fold" true before_refold.folded;
+  (match Archive.write_history ~archive_path legacy_fold with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  let after_refold =
+    Masc.Keeper_memory_id_history.of_history ~memory_id:id
+      (Result.get_ok (Archive.history log_path))
+  in
+  check bool "folding later details preserves the lower bound" true after_refold.folded
 ;;
 
 let test_clset_join_laws () =

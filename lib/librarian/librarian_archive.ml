@@ -236,7 +236,13 @@ let count_change counts (c : Change.t) =
 let id_counts_through (history : history) old =
   let base =
     match history.id_counts with
-    | Some counts -> counts
+    | Some counts ->
+      (* An older writer may have folded beyond the saved counters. Advancing
+         their sequence cannot restore the coverage missing from that fold. *)
+      let through_seq = Option.fold ~none:0 ~some:(fun (f : folded) -> f.through_seq) history.folded in
+      if Memory_id_clset.has_exact_coverage counts ~through_seq
+      then counts
+      else Memory_id_clset.mark_lower_bound counts
     | None ->
       (match history.folded, history.unsequenced with
        | None, [] -> Memory_id_clset.empty

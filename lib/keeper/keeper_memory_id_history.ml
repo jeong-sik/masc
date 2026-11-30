@@ -47,7 +47,7 @@ let of_counts ~memory_id ~unreadable ~(folded : Librarian_archive.folded option)
   ; removed_otherwise = c.removed_otherwise
   ; last_retracted_at = c.last_retracted_at
   ; unreadable
-  ; folded = counts.lower_bound || counts.through_seq < folded_through
+  ; folded = not (Memory_id_clset.has_exact_coverage counts ~through_seq:folded_through)
   }
 ;;
 

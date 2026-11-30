@@ -135,30 +135,27 @@ let health_posture ~strict run =
   Masc_test_deps.with_process_env "MASC_HOST" (Some "127.0.0.1") @@ fun () ->
   Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some "http://127.0.0.1:8935") run
 
-(* A browser fetches discovery over its HTTPS/h2 connection before opening
-   the separate HTTP/1.1 WebSocket. This does not request RFC 8441 CONNECT. *)
-let test_https_websocket_discovery () =
-  Masc_test_deps.with_process_env "MASC_WS_ENABLED" (Some "true") (fun () ->
-    let previous_ready = Masc.Transport_metrics.ws_same_origin_ready () in
-    Fun.protect
-      ~finally:(fun () -> Masc.Transport_metrics.set_ws_same_origin_runtime_ready previous_ready)
-      (fun () ->
-        Masc.Transport_metrics.set_ws_same_origin_runtime_ready true;
-        with_gateway ~https_port:8938 ~make_routes:production
-          (fun ~player:_ ~reader:_ client ->
-            let code, _, body =
-              request_with_headers ~scheme:"https" ~authority:"localhost:8938"
-                ~meth:`GET client "/ws"
-            in
-            check int "ordinary h2 discovery succeeds" 200 code;
-            let json = Yojson.Safe.from_string body in
-            check string "discovery advertises the TLS WebSocket URL"
-              "wss://127.0.0.1:8938/ws"
-              Yojson.Safe.Util.(json |> member "ws_url" |> to_string);
-            check bool "the same-origin upgrade is ready" true
-              Yojson.Safe.Util.(json |> member "same_origin_upgrade_enabled" |> to_bool);
-            check int "the upgrade-only LSP route remains unavailable on h2" 426
-              (status ~meth:`GET client "/api/v1/ide/lsp"))))
+(* The IDE LSP route is an HTTP/1.1 upgrade and RFC 8441 CONNECT is not
+   offered, so HTTP/2 answers it 426. *)
+let test_upgrade_only_lsp_route_is_unavailable_on_h2 () =
+  with_gateway ~https_port:8938 ~make_routes:production
+    (fun ~player:_ ~reader:_ client ->
+      check int "the upgrade-only LSP route is unavailable on h2" 426
+        (status ~meth:`GET client "/api/v1/ide/lsp"))
+
+(* MCP over WebSocket is gone: the production table has no /ws, and the agent
+   card names no WebSocket endpoint. *)
+let test_websocket_mcp_is_gone () =
+  with_gateway ~make_routes:production (fun ~player:_ ~reader:_ client ->
+    strict None (fun () ->
+      check int "GET /ws is a path the table lacks" 404 (status ~meth:`GET client "/ws");
+      let code, body = request ~meth:`GET client "/.well-known/agent.json" in
+      check int "agent card" 200 code;
+      let endpoints = Yojson.Safe.Util.member "endpoints" (Yojson.Safe.from_string body) in
+      check bool "the agent card names the MCP endpoint" true
+        (Yojson.Safe.Util.member "mcp" endpoints <> `Null);
+      check bool "the agent card names no WebSocket endpoint" true
+        (Yojson.Safe.Util.member "websocket" endpoints = `Null)))
 
 (* A route registered as [Public_read] asks for a credential under strict auth
    on HTTP/2 as on HTTP/1.1. *)
@@ -986,8 +983,9 @@ let test_strict_auth_opens_a_path_by_its_kind () =
 let () =
   run "H2 gateway"
     [ ( "one table"
-      , [ test_case "HTTPS WebSocket discovery succeeds before the upgrade" `Quick
-            test_https_websocket_discovery
+      , [ test_case "the upgrade-only LSP route is unavailable on h2" `Quick
+            test_upgrade_only_lsp_route_is_unavailable_on_h2
+        ; test_case "MCP over WebSocket is gone" `Quick test_websocket_mcp_is_gone
         ; test_case "public read follows the router" `Quick test_public_read_follows_the_router
         ; test_case "token permission follows the router" `Quick
             test_token_permission_follows_the_router

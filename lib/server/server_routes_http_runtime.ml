@@ -63,14 +63,6 @@ let advertised_base_url ~request_authority _request =
      |> Server_request_authority.scheme_to_string)
     authority
 
-let websocket_discovery_json ~request_authority request =
-  let host, _port = advertised_host_port ~request_authority in
-  let ctx =
-    Transport_read_model.make_http_context ~include_configured:true
-      ~host ~base_url:(advertised_base_url ~request_authority request) ()
-  in
-  Transport_read_model.websocket_discovery_json ctx
-
 let transport_json ~request_authority request =
   let host, _port = advertised_host_port ~request_authority in
   let ctx =
@@ -114,7 +106,6 @@ let agent_card_json ~request_authority request =
             ("mcp", `String (base_url ^ "/mcp"));
             ("health", `String (base_url ^ Server_health_paths.health));
             ("dashboard", `String (base_url ^ "/dashboard/"));
-            ("websocket", `String (base_url ^ "/ws"));
           ] );
       ("transport", Transport_bridge.agent_card_transports_json ~host ~port);
       ( "capabilities",

@@ -256,13 +256,14 @@ export function buildPulseKpis(params: {
     if (failing > 0) subParts.push(`${failing} 주의 필요`)
     if (resting > 0) subParts.push(`${resting} 경로 휴식`)
     if (subParts.length === 0) subParts.push(`${total - active} 대기/정지`)
+    if (keepers.refreshError) subParts.unshift('마지막 조회 · 갱신 실패')
     activeKpi = {
       id: 'active_keepers',
       label: 'Active Keepers',
       value: observedValue(`${active} / ${denom}`),
       exactTooltip: `실행 중 ${active} · 전체 ${total}${configured !== null ? ` · 설정 ${configured}` : ''}${failing > 0 ? ` · 주의 ${failing}` : ''}${resting > 0 ? ` · 경로 휴식 ${resting}` : ''}`,
       secondary: subParts.join(' · '),
-      tone: failing > 0 || resting > 0 ? 'warn' : active > 0 ? 'ok' : 'default',
+      tone: keepers.refreshError || failing > 0 || resting > 0 ? 'warn' : active > 0 ? 'ok' : 'default',
       route: '/keepers',
     }
   } else if (keepers.kind === 'loading') {

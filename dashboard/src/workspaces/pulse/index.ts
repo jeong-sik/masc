@@ -343,7 +343,11 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const attentionErrors: string[] = []
   if (bundle.approvals.kind === 'failed') attentionErrors.push(`도구 승인 조회 실패: ${bundle.approvals.error.message}`)
   if (bundle.asks.kind === 'failed') attentionErrors.push(`Keeper 질문 조회 실패: ${bundle.asks.error.message}`)
-  if (bundle.keepers.kind === 'failed') attentionErrors.push(`Keeper 상태 조회 실패: ${bundle.keepers.error.message}`)
+  if (bundle.keepers.kind === 'failed') {
+    attentionErrors.push(`Keeper 상태 조회 실패: ${bundle.keepers.error.message}`)
+  } else if (bundle.keepers.kind === 'value' && bundle.keepers.refreshError) {
+    attentionErrors.push(`Keeper 상태 갱신 실패: ${bundle.keepers.refreshError.message}`)
+  }
   const attentionUnchecked: string[] = []
   if (bundle.approvals.kind === 'absent' || bundle.approvals.kind === 'unreported') {
     attentionUnchecked.push(

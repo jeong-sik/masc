@@ -2076,7 +2076,7 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
         whose title names another tool. A call that is not read as an MCP
         tool stays a native [use_tool] of kind [Tool_unknown], which only
         [Allow_all] admits, whatever kind the host sent.
-        HIGH-RISK-UNREVIEWED: decides which server and tool a Grok MCP call
+        This decides which server and tool a Grok MCP call
         is judged as. The host's tool name is [_meta.tool_name] or
         [_meta.toolName] when present, else [_meta."x.ai/tool".name]
         ({!parse_tool_call_wire}); Grok sends the last. *)
@@ -2278,7 +2278,7 @@ let should_allow_tool_call
       else false
     | Host_session_tool _ | Native_tool _ -> false
   in
-  (* HIGH-RISK-UNREVIEWED: a policy that admits MASC's MCP tools also admits
+  (* A policy that admits MASC's MCP tools also admits
      the host's session tools, which a Grok turn needs before any MCP call. *)
   let is_host_session_tool = function
     | Host_session_tool (Plan_list | Mcp_tool_search) -> true

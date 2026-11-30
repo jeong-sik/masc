@@ -1901,7 +1901,9 @@ let mark_thread_loading ?(force = false) ~post_id ~read t =
     in
     {
       t with
-      active_thread = Observed.loading read;
+      (* Another thread's answer, a failure worth retrying, or a forced
+         re-read: the thread starts from no answer, as before. *)
+      active_thread = Observed.reserve read Observed.unreported;
       active_thread_target = Some post_id;
       board_thread_meta =
         (if same_thread then t.board_thread_meta else None);

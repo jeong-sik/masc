@@ -2908,8 +2908,9 @@ let rec execute_slash ~now (m : Model.t) cmd =
           let req = Cmd.Post_mcp_tools_call { rpc_id; tool_name; arguments } in
           let runtime =
             { runtime with
+              (* A new call: the previous call's result is not this one's. *)
               mcp_call_result =
-                Observed.loading (Cmd.read_of_post ~epoch:m.epoch ~now req) }
+                Observed.reserve (Cmd.read_of_post ~epoch:m.epoch ~now req) Observed.unreported }
           in
           let m_exec = { m with runtime } in
           let insp = Nav.Tool_inspector tool_name in

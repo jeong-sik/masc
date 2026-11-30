@@ -2955,11 +2955,10 @@ let context_gauge_reading (k : Wire_fleet.keeper_summary) =
             Fleet_store.context_unavailable_label reason
       in
       (used, Some hint, estimated)
-  | Observed.Loading read -> (Observed.loading read, None, false)
-  | Observed.Absent -> (Observed.absent, None, false)
-  | Observed.Unreported -> (Observed.unreported, None, false)
-  | Observed.Failed { reason; retryable; at } ->
-      (Observed.failed ~reason ~retryable ~at, None, false)
+  | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
+      (* No answer: the gauge's slot carries the roster slot's state, and
+         [bind] never calls the function. *)
+      (Observed.bind k.context (fun _ -> Observed.absent), None, false)
 
 (* One sample per turn record, oldest first. A turn the server would not
    count as a measured request stays blank instead of reading as zero. *)

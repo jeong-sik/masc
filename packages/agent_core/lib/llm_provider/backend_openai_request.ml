@@ -6,12 +6,10 @@
 
 open Types
 
-type request_assoc_artifact = Yojson.Safe.t Request_artifact_internal.t
-type request_artifact = string Request_artifact_internal.t
+type request_artifact = Yojson.Safe.t Request_artifact_internal.t
 
-let request_assoc_payload = Request_artifact_internal.payload
-let request_assoc_output_token_receipt = Request_artifact_internal.output_token_receipt
-let request_payload = Request_artifact_internal.payload
+let request_json = Request_artifact_internal.payload
+let request_payload artifact = Yojson.Safe.to_string (request_json artifact)
 let request_output_token_receipt = Request_artifact_internal.output_token_receipt
 
 (* ── Capability-drop WARN dedup ────────────────────────── *)
@@ -406,9 +404,10 @@ let try_attach_pre_ext_breakpoint mode ~messages ~provider_messages ~serialize_s
            | Some updated_prefix -> Some (updated_prefix @ actual_tail))))
 ;;
 
-(** Build Openai Chat Completions request body from {!Provider_config.t}.
-    Returns a JSON string ready for HTTP POST. *)
-let build_request_assoc_artifact
+(** Build the Openai Chat Completions request tree from {!Provider_config.t}.
+    {!Complete_common} writes its bytes once; {!Backend_glm} edits the tree
+    first. *)
+let build_request_artifact
       ?(stream = false)
       ~(config : Provider_config.t)
       ~(messages : message list)
@@ -778,26 +777,7 @@ let build_request_assoc_artifact
 ;;
 
 let build_request_assoc ?stream ~config ~messages ?tools () =
-  build_request_assoc_artifact ?stream ~config ~messages ?tools ()
-  |> request_assoc_payload
-;;
-
-(** [build_request] serializes [build_request_assoc] to a JSON string.
-    Keeping the Assoc-producing variant separate lets sibling backends (e.g.
-    {!Backend_glm}) mutate the request Assoc directly instead of parsing the
-    serialized string back — one fewer full [Yojson.Safe.from_string] +
-    [Yojson.Safe.to_string] of the message body per turn. *)
-let build_request_artifact
-      ?(stream = false)
-      ~(config : Provider_config.t)
-      ~(messages : message list)
-      ?(tools : Yojson.Safe.t list = [])
-      ()
-  =
-  let assoc_artifact = build_request_assoc_artifact ~stream ~config ~messages ~tools () in
-  Request_artifact_internal.create
-    ~payload:(Yojson.Safe.to_string (request_assoc_payload assoc_artifact))
-    ~output_token_receipt:(request_assoc_output_token_receipt assoc_artifact)
+  build_request_artifact ?stream ~config ~messages ?tools () |> request_json
 ;;
 
 let build_request ?stream ~config ~messages ?tools () =

@@ -50,24 +50,19 @@ let count_tokens_body_of_generation_artifact generation_artifact =
     | "max_tokens" | "stream" | "temperature" | "top_p" | "top_k" -> true
     | _ -> false
   in
-  try
-    match
-      Backend_anthropic.request_payload generation_artifact |> Yojson.Safe.from_string
-    with
-    | `Assoc fields ->
-      fields
-      |> List.filter (fun (name, _) -> not (generation_only_field name))
-      |> List.map (function
-        | "thinking", `Assoc thinking ->
-          "thinking", `Assoc (List.remove_assoc "block_binding" thinking)
-        | field -> field)
-      |> fun fields -> Ok (Yojson.Safe.to_string (`Assoc fields))
-    | _ ->
-      Error
-        (Invalid_completion_request
-           "frozen Anthropic generation artifact is not a JSON object")
-  with
-  | Yojson.Json_error detail -> Error (Invalid_completion_request detail)
+  match Backend_anthropic.request_json generation_artifact with
+  | `Assoc fields ->
+    fields
+    |> List.filter (fun (name, _) -> not (generation_only_field name))
+    |> List.map (function
+      | "thinking", `Assoc thinking ->
+        "thinking", `Assoc (List.remove_assoc "block_binding" thinking)
+      | field -> field)
+    |> fun fields -> Ok (Yojson.Safe.to_string (`Assoc fields))
+  | _ ->
+    Error
+      (Invalid_completion_request
+         "frozen Anthropic generation artifact is not a JSON object")
 ;;
 
 let freeze_exact_completion_artifact

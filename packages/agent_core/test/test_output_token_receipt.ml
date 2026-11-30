@@ -549,6 +549,76 @@ let test_completion_optional_omission_and_required_fallback () =
     [false; true]
 ;;
 
+(* The final body is written once, from the request tree (#55637). Before,
+   every streaming codec but OpenAI Chat encoded the tree, parsed the whole
+   string back to add its streaming fields, and encoded it again. That
+   pipeline survives as the public text injectors, so each codec's final
+   bytes are compared with what it made from the same unfinalized body. *)
+let test_final_body_matches_the_reparsed_body () =
+  let messages =
+    [ system_msg "규칙: 짧게 답한다."
+    ; user_msg "줄바꿈\n\"따옴표\" \\ 탭\t 이모지 \u{1F600} 제어 \001 끝"
+    ; assistant_msg "네, \"알겠어요\"."
+    ; user_msg "다시 한 번."
+    ]
+  in
+  (* The declaration shape test_snapshot_provider_serialization hands every
+     builder, with a float the writer must reproduce. *)
+  let tools =
+    [ `Assoc
+        [ "name", `String "get_weather"
+        ; "description", `String "Get weather for a city"
+        ; ( "input_schema"
+          , `Assoc
+              [ "type", `String "object"
+              ; ( "properties"
+                , `Assoc
+                    [ "city", `Assoc [ "type", `String "string" ]
+                    ; "low_c", `Assoc [ "type", `String "number"; "minimum", `Float (-0.5) ]
+                    ] )
+              ; "required", `List [ `String "city" ]
+              ] )
+        ]
+    ]
+  in
+  let as_built body = Ok body in
+  let cases
+    : (PC.provider_kind
+       * string
+       * (string -> (string, Http_client.body_injection_error) result))
+        list
+    =
+    [ OpenAI_compat, "/v1/chat/completions", Http_client.inject_stream_and_options
+    ; OpenAI_compat, "/v1/responses", as_built
+    ; Anthropic, "/v1/messages", Http_client.inject_stream_param
+    ; Kimi, "/v1/messages", Http_client.inject_stream_param
+    ; Gemini, "/v1beta/models/m:generateContent", as_built
+    ; Ollama, "/api/chat", Http_client.inject_stream_param
+    ; Glm, "/v1/chat/completions", Http_client.inject_stream_and_options
+    ]
+  in
+  List.iter (fun (kind, request_path, reparse) ->
+    let config = PC.make ~kind ~model_id:"receipt-completion" ~request_path
+        ~base_url:"https://provider.invalid" ~max_tokens:200
+        ~model_capabilities_override:(declared_capabilities 100) () in
+    List.iter (fun stream ->
+      let label =
+        Printf.sprintf "%s %s stream=%b" (PC.string_of_provider_kind kind) request_path stream
+      in
+      match
+        ( Complete_common.serialize_final_http_request_unadmitted
+            ~stream ~config ~messages ~tools
+        , Complete_common.serialize_http_request_body ~stream ~config ~messages ~tools )
+      with
+      | Ok serialized, Ok unfinalized ->
+        (match if stream then reparse unfinalized else Ok unfinalized with
+         | Ok expected -> Alcotest.(check string) label expected serialized.body
+         | Error _ -> Alcotest.failf "%s: the reparsing pipeline refused the body" label)
+      | Error _, (Ok _ | Error _) | Ok _, Error _ ->
+        Alcotest.failf "%s: serialization failed" label)
+      [false; true]) cases
+;;
+
 let () =
   Alcotest.run
     "output_token_receipt"
@@ -556,7 +626,9 @@ let () =
       , [ Alcotest.test_case "all codecs retain final wire decision" `Quick
             test_completion_serialization_preserves_receipt
         ; Alcotest.test_case "optional omission and required fallback" `Quick
-            test_completion_optional_omission_and_required_fallback ] )
+            test_completion_optional_omission_and_required_fallback
+        ; Alcotest.test_case "final body equals the reparsed body" `Quick
+            test_final_body_matches_the_reparsed_body ] )
     ; ( "wire_codec"
       , [ Alcotest.test_case
             "stable scalar vocabulary"

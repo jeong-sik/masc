@@ -155,29 +155,30 @@ let build_gemini_count_tokens_body
   =
   match
     Result.map
-      (fun artifact -> Yojson.Safe.from_string (Backend_gemini.request_payload artifact))
+      Backend_gemini.request_json
       (Backend_gemini.build_request_artifact_result ~config ~messages ~tools ())
   with
   | Error reason -> Error (Http_client.AcceptRejected { reason })
   | Ok (`Assoc fields) ->
-    (match Vertex_endpoint.parse_base_url target.base_url with
-     | Ok (_ : string * Vertex_endpoint.location) ->
-       Ok
-         (Yojson.Safe.to_string
-            (`Assoc
-                (List.filter
-                   (fun (name, _) -> List.mem name vertex_count_tokens_fields)
-                   fields)))
-     | Error (_ : string) ->
-       Ok
-         (Yojson.Safe.to_string
-            (`Assoc
-                [ ( "generateContentRequest"
-                  , `Assoc (("model", `String target.model_resource) :: fields) )
-                ])))
+    let body =
+      match Vertex_endpoint.parse_base_url target.base_url with
+      | Ok (_ : string * Vertex_endpoint.location) ->
+        `Assoc
+          (List.filter (fun (name, _) -> List.mem name vertex_count_tokens_fields) fields)
+      | Error (_ : string) ->
+        `Assoc
+          [ ( "generateContentRequest"
+            , `Assoc (("model", `String target.model_resource) :: fields) )
+          ]
+    in
+    (* Yojson refuses to write a nonfinite float. The builder used to write
+       the whole request, and that refusal became this error. It now hands
+       back the tree, so this encoding is the first write. *)
+    (match Yojson.Safe.to_string body with
+     | encoded -> Ok encoded
+     | exception Yojson.Json_error reason -> Error (Http_client.AcceptRejected { reason }))
   | Ok (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) ->
     Error (Http_client.AcceptRejected { reason = "Gemini request body is not a JSON object" })
-  | exception Yojson.Json_error reason -> Error (Http_client.AcceptRejected { reason })
 ;;
 
 let gemini_count_tokens_body ~config ~messages ~tools =

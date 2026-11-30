@@ -107,16 +107,12 @@ Keeper가 답변이나 승인을 기다리고 있다면 TUI의 [승인 대기열
 Git, opam, C 개발 도구, Python 3, Node.js 22.13 이상(22.x), Corepack과 native 라이브러리를 먼저 설치합니다.
 
 - Debian/Ubuntu: `pkg-config m4 libgmp-dev libssl-dev libzstd-dev
-  libsqlite3-dev libpq-dev libev-dev libffi-dev zlib1g-dev libncurses-dev
-  libprotobuf-dev protobuf-compiler`. `protoc`는 proto3 `optional`을 이해해야 합니다.
-  Ubuntu 22.04 패키지의 3.12는 이를 지원하지 않으므로 더 새로운
-  [upstream protoc](https://github.com/protocolbuffers/protobuf/releases)를 `PATH` 앞쪽에
-  둡니다(릴리스 빌드는 25.1 사용, [`scripts/build-linux-release.sh`](scripts/build-linux-release.sh) 참고).
+  libsqlite3-dev libpq-dev libev-dev libffi-dev zlib1g-dev libncurses-dev`.
 - macOS(Homebrew): Xcode 명령줄 도구가 없다면 `xcode-select --install`로 설치합니다.
   빌드할 셸에서 아래 명령을 실행합니다.
 
   ```bash
-  brew install pkg-config gmp libpq openssl@3 zstd protobuf
+  brew install pkg-config gmp libpq openssl@3 zstd
   libpq_prefix="$(brew --prefix libpq)"
   openssl_prefix="$(brew --prefix openssl@3)"
   export PATH="$libpq_prefix/bin:$openssl_prefix/bin:$PATH"

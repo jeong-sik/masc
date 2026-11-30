@@ -106,12 +106,6 @@ if [[ "${active_ocaml_version}" != "${required_ocaml_version}" ]]; then
 fi
 
 # --- Pin SHAs (bump these when upstream changes are needed) ---
-# 9ec21f9 = grpc-direct #77, stacked on #72 (d7269eb, the h2c startup banner
-# at INFO). It drops mirage-crypto-rng-eio, which mirage-crypto 2.0.0 removed,
-# and requires mirage-crypto-rng >= 2.4.1, so the lock can leave mirage-crypto
-# 1.2.0 for 2.4.1 (OSEC-2026-12, -13, -14, -15, -17). Move this to a main
-# commit once #72 and #77 land there.
-readonly GRPC_DIRECT_SHA="9ec21f97d174a31af5d3a3398325cab850b01ce5"
 # d812d6f = ws-direct v0.2.0 (Endpoint.Wsd.send_text_bigstring).
 readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # MSX emulator core (Z80 + V9938 + MSX2 machine). Path-pinned locally for
@@ -226,15 +220,6 @@ readonly COHTTP_EIO_SHA="9963da4c028b5681ff96eeeaa9b276d6be60c507"
 # must not release another request's slot. Keep core and Eio on one source.
 # https://github.com/jeong-sik/ocaml-h2/pull/2
 readonly H2_SHA="d7601f201da809857f3878172eea513aaea498ac"
-# ocaml-protoc-plugin 6.2.0 + one commit: protoc-gen-ocaml reads its request
-# until end of input. 6.2.0 stops at the first read shorter than its 1024-byte
-# buffer, and a macOS pipe hands over 512 bytes first, so every local build of
-# proto/masc_workspace.proto on macOS failed with Premature_end_of_input. A
-# Linux pipe filled the first read, which is why CI never saw it. Pinned as
-# version 6.2.0 so the generated code and the lock constraint stay 6.2.0's.
-# Remove the pin when a release carries the fix
-# (andersfugmann/ocaml-protoc-plugin#60).
-readonly OCAML_PROTOC_PLUGIN_SHA="4ffa25b5174e811951e7b5192195214afe776ce9"
 # eio_posix 1.3 + one commit: the scheduler retries its wake-up pipe on EINTR.
 # Eio 1.3 reads that pipe with a bare Unix.read, so a signal that lands on the
 # read raises Unix_error(EINTR) out of Eio_main.run and ends the process. The
@@ -409,10 +394,6 @@ fi
 # as sub-libraries (mcp-protocol-sdk#60). Pin the released single-package line.
 opam_pin_add mcp_protocol https://github.com/jeong-sik/mcp-protocol-sdk.git#v1.3.0 -n -y
 pinned_pkgs+=("mcp_protocol")
-opam_pin_add grpc-direct-core "https://github.com/jeong-sik/grpc-direct.git#${GRPC_DIRECT_SHA}" -n -y
-pinned_pkgs+=("grpc-direct-core")
-opam_pin_add grpc-direct "https://github.com/jeong-sik/grpc-direct.git#${GRPC_DIRECT_SHA}" -n -y
-pinned_pkgs+=("grpc-direct")
 opam_pin_add ws-direct-core "https://github.com/jeong-sik/ws-direct.git#${WS_DIRECT_SHA}" -n -y
 pinned_pkgs+=("ws-direct-core")
 opam_pin_add ws-direct-gluten "https://github.com/jeong-sik/ws-direct.git#${WS_DIRECT_SHA}" -n -y
@@ -429,8 +410,6 @@ opam_pin_add h2.0.13.0 "https://github.com/jeong-sik/ocaml-h2.git#${H2_SHA}" -n 
 pinned_pkgs+=("h2")
 opam_pin_add h2-eio.0.13.0 "https://github.com/jeong-sik/ocaml-h2.git#${H2_SHA}" -n -y
 pinned_pkgs+=("h2-eio")
-opam_pin_add ocaml-protoc-plugin.6.2.0 "https://github.com/jeong-sik/ocaml-protoc-plugin.git#${OCAML_PROTOC_PLUGIN_SHA}" -n -y
-pinned_pkgs+=("ocaml-protoc-plugin")
 opam_pin_add eio_posix.1.3 "https://github.com/jeong-sik/eio.git#${EIO_POSIX_SHA}" -n -y
 pinned_pkgs+=("eio_posix")
 opam_pin_add tls-eio.2.1.5 "https://github.com/jeong-sik/ocaml-tls.git#${TLS_EIO_SHA}" -n -y
@@ -469,7 +448,7 @@ fi
 if $do_install; then
   echo ""
   echo "[opam-pin] --install set; rebuilding ${#pinned_pkgs[@]} pinned packages..."
-  # opam's depext (e.g. conf-protoc -> libprotobuf-dev protobuf-compiler) runs
+  # opam's depext (e.g. conf-gmp -> libgmp-dev) runs
   # apt-get from this script too, and #45174 refreshed the index only in
   # install-ocaml-deps/install.sh. A stale runner index then 404s every deb
   # this install asks for (run 40038962695, step exit 10), so refresh here as

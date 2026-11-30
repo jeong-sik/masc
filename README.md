@@ -113,17 +113,12 @@ Install Git, opam, a native C toolchain, Python 3, Node.js 22.13 or later in the
 libraries first:
 
 - Debian/Ubuntu: `pkg-config m4 libgmp-dev libssl-dev libzstd-dev
-  libsqlite3-dev libpq-dev libev-dev libffi-dev zlib1g-dev libncurses-dev
-  libprotobuf-dev protobuf-compiler`. `protoc` must understand proto3
-  `optional`; Ubuntu 22.04's packaged 3.12 does not, so put a newer
-  [upstream protoc](https://github.com/protocolbuffers/protobuf/releases) first
-  on `PATH` (the release build uses 25.1; see
-  [`scripts/build-linux-release.sh`](scripts/build-linux-release.sh)).
+  libsqlite3-dev libpq-dev libev-dev libffi-dev zlib1g-dev libncurses-dev`.
 - macOS (Homebrew): install the Xcode Command Line Tools with `xcode-select --install`
   if needed. In the build shell, run:
 
   ```bash
-  brew install pkg-config gmp libpq openssl@3 zstd protobuf
+  brew install pkg-config gmp libpq openssl@3 zstd
   libpq_prefix="$(brew --prefix libpq)"
   openssl_prefix="$(brew --prefix openssl@3)"
   export PATH="$libpq_prefix/bin:$openssl_prefix/bin:$PATH"

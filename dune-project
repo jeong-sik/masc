@@ -63,8 +63,6 @@
   ; [{>= "3.22" & >= "3.22"}] (audited continuous-loop iter #10).
   ; External dependencies (opam pin)
   (mcp_protocol (>= 1.3.0))
-  (grpc-direct-core (>= 0.1.0))
-  (grpc-direct (>= 0.1.0))
   (ws-direct-core (>= 0.2.0))
   (ws-direct-gluten (>= 0.2.0))
   (ws-direct-eio (>= 0.2.0))
@@ -127,8 +125,10 @@
   (ppx_deriving_yojson (>= 3.6))
   (ppx_enumerate (>= v0.17.0))
   (ppx_let (>= v0.17.0))
+  (ppx_inline_test (>= v0.17.0))
   (ppx_deriving (>= 5.2))
   (ppxlib (>= 0.30))
+  (dune-build-info (>= 3.22))
   (sqlite3 (>= 5.4.2))
   ; 2.4.1 is the floor for the mirage-crypto family. Before 2.4.0 the NIST
   ; curves read their precomputed tables at secret-dependent offsets
@@ -167,7 +167,6 @@
   (digestif (>= 1.1))
   (eqaf (>= 0.10))
   optint
-  (ocaml-protoc-plugin (>= 4.0))
   (pbrt (and (>= 3.0) (< 4.0)))
   (h2 (>= 0.13))
   (h2-eio (>= 0.13))

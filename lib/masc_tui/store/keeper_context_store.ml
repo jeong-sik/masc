@@ -483,7 +483,7 @@ let tool_result_for_execution ~execution_id ks =
         Observed.unreported
       else
         match ks.tool_result with
-        | Observed.Value { data = stored_eid, _; observed_at = _; freshness = _ }
+        | Observed.Value { data = stored_eid, _; observed_at = _; freshness = _; reading = _ }
           when String.equal stored_eid execution_id ->
             Observed.map snd ks.tool_result
         | Observed.Value _
@@ -515,7 +515,7 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
           | Some obs -> Some obs
           | None -> (
               match ks.tool_result with
-              | Observed.Value { data = stored_eid, _; observed_at = _; freshness = _ }
+              | Observed.Value { data = stored_eid, _; observed_at = _; freshness = _; reading = _ }
                 when String.equal stored_eid execution_id ->
                   Some (Observed.map snd ks.tool_result)
               | Observed.Value _

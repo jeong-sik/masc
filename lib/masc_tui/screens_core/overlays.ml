@@ -2921,7 +2921,7 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
    is no measured fill. *)
 let context_gauge_reading (k : Wire_fleet.keeper_summary) =
   match k.context with
-  | Observed.Value { data; observed_at = _; freshness = _ } ->
+  | Observed.Value { data; observed_at = _; freshness = _; reading = _ } ->
       let used, estimated =
         match Fleet_store.context_display data with
         | Fleet_store.Context_fill { ratio; estimated } ->

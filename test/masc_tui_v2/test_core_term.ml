@@ -503,9 +503,10 @@ let test_observed_settle () =
         (Observed.equal Int.equal answered
            (Observed.settle (Observed.answer ~observed_at:t1 7) slot)))
     slots;
-  Alcotest.(check bool) "a known value is fresh" true
+  Alcotest.(check bool) "a known value is fresh and no read is out" true
     (match answered with
-     | Observed.Value { data = 7; observed_at; freshness = Observed.Fresh } ->
+     | Observed.Value
+         { data = 7; observed_at; freshness = Observed.Fresh; reading = Observed.Idle } ->
          Clock.Mono.equal observed_at t1
      | Observed.Value _ | Observed.Loading _ | Observed.Absent
      | Observed.Unreported | Observed.Failed _ ->

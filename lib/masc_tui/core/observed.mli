@@ -23,12 +23,28 @@ type read = private {
 
 val read : epoch:Epoch.t -> since_ns:Clock.Mono.t -> deadline_ns:Clock.Mono.t -> read
 
+type failure = { reason : string; retryable : bool; at : Clock.Mono.t }
+(** Why a read failed, whether the same read may succeed later, and when it
+    failed. *)
+
+type reading =
+  | Idle  (** No read for this slot is out, and the last one did not fail. *)
+  | Reading of read  (** The slot keeps its answer while [read] is out. *)
+  | Read_failed of failure  (** The slot keeps its answer; the last read failed. *)
+(** What the slot's reads are doing, apart from whether its answer still
+    stands ([freshness]). Nothing sets [Reading] or [Read_failed] yet. *)
+
 type +'a t = private
   | Loading of read  (** A request whose answer fills this slot is out. *)
-  | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
+  | Value of {
+      data : 'a;
+      observed_at : Clock.Mono.t;
+      freshness : freshness;
+      reading : reading;
+    }
   | Absent
   | Unreported
-  | Failed of { reason : string; retryable : bool; at : Clock.Mono.t }
+  | Failed of failure
 
 val loading : read -> 'a t
 val absent : 'a t

@@ -72,7 +72,7 @@ let format_karma_badge ~lang (p : Wire_knowledge.board_post) =
   in
   let karma_part =
     match p.author_karma with
-    | Observed.Value { data; freshness = _; observed_at = _ } as obs ->
+    | Observed.Value { data; freshness = _; observed_at = _; reading = _ } as obs ->
         let prefix =
           if Observed.is_stale obs then Glyph.to_utf8 Glyph.Transport_stale ^ " " else ""
         in

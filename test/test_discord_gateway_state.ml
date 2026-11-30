@@ -913,7 +913,10 @@ let test_place_names_cannot_change_who_is_called () =
   check string "the names are not substituted" raw rendered;
   match Board_addressing.parse rendered with
   | Board_addressing.Raw_targets targets ->
-    check (list string) "only the typed call remains" [ "lane_a" ] targets
+    (* The wire form [<@&600>] already reads as the candidate ["&600"], with or
+       without names. The role's name adds no call, and the channel's backtick
+       hides none. *)
+    check (list string) "the calls the wire text already had" [ "&600"; "lane_a" ] targets
   | Board_addressing.No_explicit_address
   | Board_addressing.Broadcast_all
   | Board_addressing.Unsupported_broadcast _ -> fail "expected the typed call"

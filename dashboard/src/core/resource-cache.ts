@@ -17,7 +17,7 @@ import type { ApiError } from './transport'
 
 export type Observed<T> =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'value'; readonly data: T; readonly stale: boolean; readonly updatedAt: number }
+  | { readonly kind: 'value'; readonly data: T; readonly stale: boolean; readonly updatedAt: number; readonly refreshError?: ApiError }
   | { readonly kind: 'absent'; readonly reason?: string }
   | { readonly kind: 'unreported'; readonly reason?: string }
   | { readonly kind: 'failed'; readonly error: ApiError; readonly retryable: boolean }
@@ -74,6 +74,7 @@ export interface CacheFetchOptions {
   readonly ttlMs?: number
   readonly topics?: readonly string[]
   readonly reason?: FetchReason
+  readonly retainOnRetryableError?: boolean
 }
 
 interface CacheEntry<T> {
@@ -224,6 +225,19 @@ export class ResourceCache {
       entry.state.value = observedLoading<T>()
     }
 
+    const publishFailure = (error: ApiError): Observed<T> => {
+      const previous = entry.state.peek()
+      if (opts.retainOnRetryableError && error.retryable && previous.kind === 'value') {
+        const next = { ...previous, stale: true, refreshError: error }
+        entry.invalidated = true
+        entry.state.value = next
+        return next
+      }
+      const next = observedFailed<T>(error)
+      entry.state.value = next
+      return next
+    }
+
     const run = (async (): Promise<Observed<T>> => {
       try {
         let result: Result<T | null, ApiError>
@@ -237,7 +251,7 @@ export class ResourceCache {
           ) {
             return entry.state.peek()
           }
-          const next = observedFailed<T>({
+          return publishFailure({
             kind: 'network',
             status: null,
             code: 'loader_threw',
@@ -245,8 +259,6 @@ export class ResourceCache {
             retryable: true,
             cause,
           })
-          entry.state.value = next
-          return next
         }
         if (
           !isEpochCurrent(startEpoch)
@@ -280,9 +292,7 @@ export class ResourceCache {
           entry.state.value = next
           return next
         }
-        const next = observedFailed<T>(result.error)
-        entry.state.value = next
-        return next
+        return publishFailure(result.error)
       } finally {
         if (entry.abortController === controller) {
           entry.abortController = null

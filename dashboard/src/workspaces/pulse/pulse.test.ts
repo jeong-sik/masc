@@ -517,6 +517,57 @@ describe('PulseWorkspace DOM Integration', () => {
 
   })
 
+  it('keeps Pulse lists visible through retryable refresh failures and replaces them on recovery', async () => {
+    let unavailable = false
+    let revision = 'first'
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      })
+      const fail = () => json({ error: 'source temporarily unavailable' }, 503)
+      if (path.includes('/api/v1/gate/keepers')) {
+        return unavailable ? fail() : json({
+          keepers: [{ name: `keeper-${revision}`, phase: 'idle', health: 'healthy' }],
+        })
+      }
+      if (path.includes('/api/v1/dashboard/board')) {
+        return unavailable ? fail() : json({
+          posts: [{ id: 'b1', title: `Handoff ${revision}`, body: 'Over to @code-reviewer-uncle', author: 'code-reviewer-sister', comment_count: 2 }],
+        })
+      }
+      if (path.includes('/api/v1/dashboard/goals')) {
+        return unavailable ? fail() : json({
+          approval_queue_state: { state: 'ready' },
+          tree: [{ id: 'g1', title: `Goal ${revision}`, phase: 'Executing' }],
+        })
+      }
+      return json({})
+    }))
+
+    const { container, getAllByText, findByRole } = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const expectLists = (value: string) => {
+      expect(container.textContent).toContain(`keeper-${value}`)
+      expect(container.textContent).toContain(`Handoff ${value}`)
+      expect(container.textContent).toContain(`Goal ${value}`)
+    }
+    await waitFor(() => expectLists('first'))
+
+    unavailable = true
+    fireEvent.click(await findByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(getAllByText('갱신 실패')).toHaveLength(3))
+    expectLists('first')
+
+    unavailable = false
+    revision = 'second'
+    fireEvent.click(await findByRole('button', { name: '새로고침' }))
+    await waitFor(() => expectLists('second'))
+    expect(container.textContent).not.toContain('갱신 실패')
+  })
+
   it('clamps /api/v1/dashboard/keeper-costs?window=1440 on 7d and 30d windows (P1-4)', async () => {
     const requestedUrls: string[] = []
     vi.stubGlobal(

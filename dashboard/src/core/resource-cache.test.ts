@@ -77,6 +77,32 @@ describe('core/resource-cache & Observed<T>', () => {
     expect(manual.kind === 'value' && manual.data.total).toBe(2)
   })
 
+  it('retries a retained failure within the TTL and drops old data on a forbidden response', async () => {
+    const unavailable: ApiError = {
+      kind: 'server', status: 503, code: null, message: 'unavailable', retryable: true,
+    }
+    const forbidden: ApiError = {
+      kind: 'forbidden', status: 403, code: null, message: 'forbidden', retryable: false,
+    }
+    const policy = { retainOnRetryableError: true }
+    await cache.fetch('keepers', async () => ok(['keeper']), policy)
+    const retained = await cache.fetch('keepers', async () => err(unavailable), {
+      ...policy, reason: 'manual',
+    })
+    expect(retained).toEqual({
+      ...observedValue(['keeper'], nowMs, true),
+      refreshError: unavailable,
+    })
+    const recovered = await cache.fetch('keepers', async () => ok(['new-keeper']), {
+      ...policy, reason: 'sse',
+    })
+    expect(recovered).toEqual(observedValue(['new-keeper'], nowMs))
+    const rejected = await cache.fetch('keepers', async () => err(forbidden), {
+      ...policy, reason: 'manual',
+    })
+    expect(rejected).toEqual(observedFailed(forbidden))
+  })
+
   it('starts a manual read over instead of joining the read in flight, and drops the answer of the one it replaced', async () => {
     const signals: AbortSignal[] = []
     const answers: Array<(total: number) => void> = []

@@ -58,6 +58,20 @@ import type {
 } from './types'
 import './pulse.css'
 
+function PulseReadWarning({ observation, late }: { observation: Observed<unknown>; late: boolean }) {
+  const error = observation.kind === 'value' ? observation.refreshError : undefined
+  const visible = late || error !== undefined
+  return html`
+    <span
+      class="pulse-pill"
+      data-tone="warn"
+      data-stale=${visible ? 'true' : 'false'}
+      aria-hidden=${visible ? undefined : 'true'}
+      title=${error?.message}
+    >${error ? '갱신 실패' : '지연됨'}</span>
+  `
+}
+
 const SPARKLINE_SERIES: readonly UPlotSeriesSpec[] = [
   {
     label: 'Turns',
@@ -419,7 +433,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             <div class="pulse-card-head">
               <div class="pulse-card-title-group">
                 <h2>Company Fleet · 24h Activity</h2>
-                <span class="pulse-pill" data-tone="warn" data-stale=${late.keepers ? 'true' : 'false'} aria-hidden=${late.keepers ? undefined : 'true'}>지연됨</span>
+                <${PulseReadWarning} observation=${bundle.keepers} late=${late.keepers} />
               </div>
               <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/keepers')}>
                 전체 Keeper →
@@ -583,7 +597,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             <div class="pulse-card-head">
               <div class="pulse-card-title-group">
                 <h2>Team Handoff & Succession Pulse</h2>
-                <span class="pulse-pill" data-tone="warn" data-stale=${late.board ? 'true' : 'false'} aria-hidden=${late.board ? undefined : 'true'}>지연됨</span>
+                <${PulseReadWarning} observation=${bundle.board} late=${late.board} />
               </div>
               <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/knowledge/board')}>
                 Board 열기 →
@@ -718,7 +732,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             <div class="pulse-card-head">
               <div class="pulse-card-title-group">
                 <h2>Active Goals</h2>
-                <span class="pulse-pill" data-tone="warn" data-stale=${late.goals ? 'true' : 'false'} aria-hidden=${late.goals ? undefined : 'true'}>지연됨</span>
+                <${PulseReadWarning} observation=${bundle.goals} late=${late.goals} />
               </div>
               <div class="pulse-header-meta">
                 ${goalsSnapshot?.state === 'approval_queue_unavailable' && html`

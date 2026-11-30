@@ -107,7 +107,7 @@ val maybe_emit_resource_notifications :
 
 val handle_request :
   handle_call_tool_eio:
-    (sw:'sw ->
+    (sw:Eio.Switch.t ->
      clock:([> float Eio.Time.clock_ty ] as 'clk) Eio.Resource.t ->
      profile:tool_profile ->
      protocol:Mcp_transport_protocol.request_protocol ->
@@ -124,7 +124,7 @@ val handle_request :
      Yojson.Safe.t option ->
      Yojson.Safe.t) ->
   clock:'clk Eio.Resource.t ->
-  sw:'sw ->
+  sw:Eio.Switch.t ->
   ?profile:tool_profile ->
   ?mcp_session_id:string ->
   ?otel_mcp_protocol_version:string ->

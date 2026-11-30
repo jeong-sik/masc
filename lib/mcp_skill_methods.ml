@@ -146,6 +146,15 @@ let handle_list ~base_path ~id snapshot =
         , `String (SS.catalog_revision_to_string (SS.catalog_revision snapshot)) )
       ])
 
+(* Sys_error text embeds the host path (pangyo CR 6119044116), so a rejection
+   message may only keep the errno phrase after the last ": ". Detail without
+   a ": " (the fixed End_of_file phrase) carries no path and is returned as is. *)
+let path_free_reason detail =
+  match String.rindex_opt detail ':' with
+  | Some i when i + 2 <= String.length detail ->
+    String.sub detail (i + 2) (String.length detail - i - 2)
+  | _ -> detail
+
 let read_file_bytes path =
   try
     let ic = open_in_bin path in
@@ -153,7 +162,7 @@ let read_file_bytes path =
       ~finally:(fun () -> close_in_noerr ic)
       (fun () -> Ok (really_input_string ic (in_channel_length ic)))
   with
-  | Sys_error message -> Error message
+  | Sys_error message -> Error (path_free_reason message)
   | End_of_file -> Error "the file ended before its declared length could be read"
 
 let observed_sha256 bytes =

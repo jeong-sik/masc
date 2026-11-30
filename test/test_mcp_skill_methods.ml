@@ -288,7 +288,38 @@ let test_unreadable_file_refuses_without_body () =
        "UNREADABLE-MARKER-4213");
   Alcotest.(check bool) "unreadable refusal data carries no host path" false
     (String_util.contains_substring (Yojson.Safe.to_string (`Assoc data))
-       base_path)
+       base_path);
+  (* pangyo CR 6119044116: the host path may not appear anywhere in the
+     refusal, not just in data. source_dir ("fixtures/skills") is
+     workspace-relative and legitimately names the file in data.path, so
+     only the host temp path is asserted absent from the whole response. *)
+  Alcotest.(check bool) "unreadable refusal carries no host path anywhere" false
+    (String_util.contains_substring (Yojson.Safe.to_string refused) base_path)
+
+let test_directory_skill_md_refuses () =
+  let base_path, _text, source_dir =
+    setup_one_skill ~body:"# Demo\n\nEISDIR-MARKER-4213\n"
+  in
+  let skill_md =
+    Filename.concat
+      (Filename.concat (Filename.concat base_path source_dir) "demo-skill")
+      "SKILL.md"
+  in
+  Sys.remove skill_md;
+  Unix.mkdir skill_md 0o755;
+  let refused =
+    call ~base_path "skills/get"
+      (Some (`Assoc [ ("name", `String "demo-skill") ]))
+  in
+  Alcotest.(check int) "directory SKILL.md refuses with not ready" (-32002)
+    (error_code "skills/get" refused);
+  Alcotest.(check string) "directory SKILL.md names the refusal kind"
+    "file_unreadable" (error_reason "skills/get" refused);
+  Alcotest.(check bool) "directory refusal serves no body" false
+    (String_util.contains_substring (Yojson.Safe.to_string refused)
+       "EISDIR-MARKER-4213");
+  Alcotest.(check bool) "directory refusal carries no host path anywhere" false
+    (String_util.contains_substring (Yojson.Safe.to_string refused) base_path)
 
 let test_unknown_skill_refuses () =
   let base_path, _text, _source_dir =
@@ -356,6 +387,8 @@ let () =
             test_changed_file_refuses_to_serve;
           Alcotest.test_case "unreadable file bytes refuse to serve" `Quick
             test_unreadable_file_refuses_without_body;
+          Alcotest.test_case "directory SKILL.md refuses to serve" `Quick
+            test_directory_skill_md_refuses;
           Alcotest.test_case "unknown skill refuses" `Quick
             test_unknown_skill_refuses;
           Alcotest.test_case "unpublished workspace refuses" `Quick

@@ -642,6 +642,25 @@ let test_projection_bound_is_checked_before_translation () =
       [ "tasks"; "minItems 1" ]
 ;;
 
+(* A projection is a declared schema. Under the host-tool contract an
+   underscore-prefixed member is a protocol marker that is dropped before
+   the check, so [masc_heartbeat] would accept [{"_x": 1}] as an empty
+   call. The declared-schema contract keeps the member and refuses it. *)
+let test_projection_keeps_underscore_members () =
+  match
+    Agent_core_tool_contract.resolve_requested_tool_call
+      ~agent_name:"constraint-suite"
+      ~requested_name:"masc_heartbeat"
+      ~arguments:(`Assoc [ "_x", `Int 1 ])
+  with
+  | Ok (operation, translated) ->
+    Alcotest.failf
+      "expected the underscore member to be refused, got %s %s"
+      operation
+      (Yojson.Safe.to_string translated)
+  | Error (_ : string) -> ()
+;;
+
 (* --- Every masc declaration must be reachable and readable ---------- *)
 
 let constraint_keyword_names =
@@ -779,6 +798,8 @@ let () =
     ; ( "declared_projections"
       , [ Alcotest.test_case "a projection bound is checked before translation" `Quick
             test_projection_bound_is_checked_before_translation
+        ; Alcotest.test_case "a projection keeps underscore-prefixed members" `Quick
+            test_projection_keeps_underscore_members
         ] )
     ; ( "schema_health"
       , [ Alcotest.test_case "an unreadable numeric bound fails closed" `Quick

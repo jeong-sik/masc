@@ -1412,41 +1412,41 @@ let mark_stale_all t =
         (fun ks ->
           {
             ks with
-            turn_records = Observed.mark_stale ks.turn_records;
-            provider_input = Observed.mark_stale ks.provider_input;
+            turn_records = Observed.invalidate ks.turn_records;
+            provider_input = Observed.invalidate ks.provider_input;
             provider_input_auth_denied = false;
-            part_content = Observed.mark_stale ks.part_content;
-            cache_outcome = Observed.mark_stale ks.cache_outcome;
-            next_request = Observed.mark_stale ks.next_request;
-            last_prompt = Observed.mark_stale ks.last_prompt;
+            part_content = Observed.invalidate ks.part_content;
+            cache_outcome = Observed.invalidate ks.cache_outcome;
+            next_request = Observed.invalidate ks.next_request;
+            last_prompt = Observed.invalidate ks.last_prompt;
             last_prompt_absent = false;
-            turn_transcript = Observed.mark_stale ks.turn_transcript;
-            call_evidence = Observed.mark_stale ks.call_evidence;
+            turn_transcript = Observed.invalidate ks.turn_transcript;
+            call_evidence = Observed.invalidate ks.call_evidence;
             call_evidence_auth_denied = false;
-            turn_flow = Observed.mark_stale ks.turn_flow;
+            turn_flow = Observed.invalidate ks.turn_flow;
             absent_turn_flow_ref = None;
-            checkpoints = Observed.mark_stale ks.checkpoints;
+            checkpoints = Observed.invalidate ks.checkpoints;
             checkpoints_auth_denied = false;
             checkpoints_absent = false;
-            operator_note = Observed.mark_stale ks.operator_note;
+            operator_note = Observed.invalidate ks.operator_note;
             operator_note_absent = false;
-            tool_stats = Observed.mark_stale ks.tool_stats;
-            tool_calls = Observed.mark_stale ks.tool_calls;
+            tool_stats = Observed.invalidate ks.tool_stats;
+            tool_calls = Observed.invalidate ks.tool_calls;
             tool_calls_auth_denied = false;
-            tool_result = Observed.mark_stale ks.tool_result;
-            tool_results = String_map.map Observed.mark_stale ks.tool_results;
+            tool_result = Observed.invalidate ks.tool_result;
+            tool_results = String_map.map Observed.invalidate ks.tool_results;
             tool_result_inflight = String_set.empty;
             tool_result_page_errors = String_map.empty;
             tool_result_auth_denied = false;
-            metrics = Observed.mark_stale ks.metrics;
-            sandbox_logs = Observed.mark_stale ks.sandbox_logs;
-            oauth_attached = Observed.mark_stale ks.oauth_attached;
+            metrics = Observed.invalidate ks.metrics;
+            sandbox_logs = Observed.invalidate ks.sandbox_logs;
+            oauth_attached = Observed.invalidate ks.oauth_attached;
             oauth_auth_denied = false;
-            github_identity = Observed.mark_stale ks.github_identity;
+            github_identity = Observed.invalidate ks.github_identity;
             github_auth_denied = false;
           })
         t.by_keeper;
-    oauth_providers = Observed.mark_stale t.oauth_providers;
+    oauth_providers = Observed.invalidate t.oauth_providers;
   }
 
 let mark_keeper_context_stale ~keeper t =
@@ -1454,21 +1454,21 @@ let mark_keeper_context_stale ~keeper t =
     (fun ks ->
       {
         ks with
-        turn_records = Observed.mark_stale ks.turn_records;
-        next_request = Observed.mark_stale ks.next_request;
+        turn_records = Observed.invalidate ks.turn_records;
+        next_request = Observed.invalidate ks.next_request;
         next_request_absent = false;
-        last_prompt = Observed.mark_stale ks.last_prompt;
+        last_prompt = Observed.invalidate ks.last_prompt;
         last_prompt_absent = false;
-        turn_flow = Observed.mark_stale ks.turn_flow;
+        turn_flow = Observed.invalidate ks.turn_flow;
         absent_turn_flow_ref = None;
         checkpoints =
           (if ks.checkpoints_auth_denied then ks.checkpoints
-           else Observed.mark_stale ks.checkpoints);
+           else Observed.invalidate ks.checkpoints);
         checkpoints_absent = false;
-        operator_note = Observed.mark_stale ks.operator_note;
+        operator_note = Observed.invalidate ks.operator_note;
         operator_note_absent = false;
-        tool_stats = Observed.mark_stale ks.tool_stats;
-        tool_calls = Observed.mark_stale ks.tool_calls;
+        tool_stats = Observed.invalidate ks.tool_stats;
+        tool_calls = Observed.invalidate ks.tool_calls;
       })
     t
 
@@ -1477,9 +1477,9 @@ let mark_keeper_tool_calls_stale ~keeper t =
     (fun ks ->
       {
         ks with
-        tool_stats = Observed.mark_stale ks.tool_stats;
-        tool_calls = Observed.mark_stale ks.tool_calls;
-        call_evidence = Observed.mark_stale ks.call_evidence;
+        tool_stats = Observed.invalidate ks.tool_stats;
+        tool_calls = Observed.invalidate ks.tool_calls;
+        call_evidence = Observed.invalidate ks.call_evidence;
       })
     t
 
@@ -1670,7 +1670,7 @@ let apply_purge_result ~observed_at ~keeper (res : Wire_keeper_context.checkpoin
     t
 
 let last_operator_note = function
-  | Observed.Value _ as note -> Observed.mark_stale note
+  | Observed.Value _ as note -> Observed.invalidate note
   | Observed.Absent | Observed.Unreported | Observed.Failed _ | Observed.Loading _ ->
       Observed.unreported
 
@@ -1700,7 +1700,7 @@ let settle_operator_note_write ~now ~reread ~keeper t =
   let operator_note =
     match settlement, ks.operator_note with
     | (Isolated_note_write | Await_note_writes), note -> note
-    | Reread_note, (Observed.Value _ as note) -> Observed.mark_stale note
+    | Reread_note, (Observed.Value _ as note) -> Observed.invalidate note
     | Reread_note, (Observed.Absent | Observed.Unreported | Observed.Failed _ | Observed.Loading _) ->
         Observed.loading reread
   in

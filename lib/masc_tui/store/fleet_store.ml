@@ -3244,9 +3244,9 @@ let set_filter filter_query t =
 let mark_keepers_stale t =
   {
     t with
-    keepers = Observed.mark_stale t.keepers;
-    turns = Observed.mark_stale t.turns;
-    turn_records = String_map.map Observed.mark_stale t.turn_records;
+    keepers = Observed.invalidate t.keepers;
+    turns = Observed.invalidate t.turns;
+    turn_records = String_map.map Observed.invalidate t.turn_records;
   }
 
 let turn_records_for ~keeper t =
@@ -3353,18 +3353,18 @@ let mark_chat_history_stale ~keeper t =
       {
         t with
         chat_histories =
-          String_map.add keeper (Observed.mark_stale hist) t.chat_histories;
+          String_map.add keeper (Observed.invalidate hist) t.chat_histories;
       }
 
 let mark_stale_all t =
   {
     t with
-    shell = Observed.mark_stale t.shell;
-    keepers = Observed.mark_stale t.keepers;
-    turns = Observed.mark_stale t.turns;
-    turn_records = String_map.map Observed.mark_stale t.turn_records;
-    fleet_reading = Observed.mark_stale t.fleet_reading;
-    chat_histories = String_map.map Observed.mark_stale t.chat_histories;
-    chat_queues = String_map.map (fun q -> { q with read = Observed.mark_stale q.read }) t.chat_queues;
-    cut_replies = Operation_map.map Observed.mark_stale t.cut_replies;
+    shell = Observed.invalidate t.shell;
+    keepers = Observed.invalidate t.keepers;
+    turns = Observed.invalidate t.turns;
+    turn_records = String_map.map Observed.invalidate t.turn_records;
+    fleet_reading = Observed.invalidate t.fleet_reading;
+    chat_histories = String_map.map Observed.invalidate t.chat_histories;
+    chat_queues = String_map.map (fun q -> { q with read = Observed.invalidate q.read }) t.chat_queues;
+    cut_replies = Operation_map.map Observed.invalidate t.cut_replies;
   }

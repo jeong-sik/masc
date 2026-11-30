@@ -482,12 +482,12 @@ let cycle_tools_window t =
   {
     t with
     tools_window;
-    tool_series = Observed.mark_stale t.tool_series;
-    tool_series_summary = Observed.mark_stale t.tool_series_summary;
-    tool_detail_series = Observed.mark_stale t.tool_detail_series;
-    tool_quality = Observed.mark_stale t.tool_quality;
+    tool_series = Observed.invalidate t.tool_series;
+    tool_series_summary = Observed.invalidate t.tool_series_summary;
+    tool_detail_series = Observed.invalidate t.tool_detail_series;
+    tool_quality = Observed.invalidate t.tool_quality;
     tool_quality_absent = false;
-    gate_tool_events = Observed.mark_stale t.gate_tool_events;
+    gate_tool_events = Observed.invalidate t.gate_tool_events;
     gate_tool_events_absent = false;
     scroll_offset = 0;
     detail_scroll_offset = 0;
@@ -513,9 +513,9 @@ let step_tools_surface_keeper ~keeper_names ~delta t =
       {
         t with
         tools_surface_keeper_idx;
-        tools_dashboard = Observed.mark_stale t.tools_dashboard;
+        tools_dashboard = Observed.invalidate t.tools_dashboard;
         keeper_waiting_inventory =
-          Observed.mark_stale t.keeper_waiting_inventory;
+          Observed.invalidate t.keeper_waiting_inventory;
         scroll_offset = 0;
         detail_scroll_offset = 0;
       }
@@ -1649,7 +1649,7 @@ let keeper_cost_field ~keeper t field =
         | Some r -> field r
         | None -> Observed.absent)
   in
-  if Observed.is_stale t.keeper_costs then Observed.mark_stale value else value
+  if Observed.is_stale t.keeper_costs then Observed.invalidate value else value
 
 let keeper_cost_usd ~keeper t =
   keeper_cost_field ~keeper t (fun (r : Wire_runtime.keeper_cost_row) ->
@@ -2743,82 +2743,82 @@ let set_filter filter_query t =
 let mark_stale_all t =
   {
     t with
-    usage_windows = Observed.mark_stale t.usage_windows;
-    usage_history = Observed.mark_stale t.usage_history;
-    keeper_costs = Observed.mark_stale t.keeper_costs;
-    efficiency = Observed.mark_stale t.efficiency;
-    models_metrics = Observed.mark_stale t.models_metrics;
-    runtime_metrics = Observed.mark_stale t.runtime_metrics;
-    runtime_resolved = Observed.mark_stale t.runtime_resolved;
-    runtime_config_raw = Observed.mark_stale t.runtime_config_raw;
-    setup_inventory = Observed.mark_stale t.setup_inventory;
-    runtime_probe = Observed.mark_stale t.runtime_probe;
-    exact_lane_runs = Observed.mark_stale t.exact_lane_runs;
-    lanes_inventory = Observed.mark_stale t.lanes_inventory;
+    usage_windows = Observed.invalidate t.usage_windows;
+    usage_history = Observed.invalidate t.usage_history;
+    keeper_costs = Observed.invalidate t.keeper_costs;
+    efficiency = Observed.invalidate t.efficiency;
+    models_metrics = Observed.invalidate t.models_metrics;
+    runtime_metrics = Observed.invalidate t.runtime_metrics;
+    runtime_resolved = Observed.invalidate t.runtime_resolved;
+    runtime_config_raw = Observed.invalidate t.runtime_config_raw;
+    setup_inventory = Observed.invalidate t.setup_inventory;
+    runtime_probe = Observed.invalidate t.runtime_probe;
+    exact_lane_runs = Observed.invalidate t.exact_lane_runs;
+    lanes_inventory = Observed.invalidate t.lanes_inventory;
     lanes_inventory_absent = false;
     lanes_inventory_auth_denied = false;
-    standalone_lanes = Observed.mark_stale t.standalone_lanes;
+    standalone_lanes = Observed.invalidate t.standalone_lanes;
     standalone_lanes_absent = false;
     standalone_lanes_auth_denied = false;
-    exact_run_detail = Observed.mark_stale t.exact_run_detail;
-    verification_runs = Observed.mark_stale t.verification_runs;
-    goal_verification_runs = Observed.mark_stale t.goal_verification_runs;
+    exact_run_detail = Observed.invalidate t.exact_run_detail;
+    verification_runs = Observed.invalidate t.verification_runs;
+    goal_verification_runs = Observed.invalidate t.goal_verification_runs;
     board_attention_quarantines =
-      Observed.mark_stale t.board_attention_quarantines;
-    runtime_raw_preview = Observed.mark_stale t.runtime_raw_preview;
-    addon_declaration_doc = Observed.mark_stale t.addon_declaration_doc;
+      Observed.invalidate t.board_attention_quarantines;
+    runtime_raw_preview = Observed.invalidate t.runtime_raw_preview;
+    addon_declaration_doc = Observed.invalidate t.addon_declaration_doc;
     pending_addon_decl_path = None;
     addon_last_action_receipt =
-      Observed.mark_stale t.addon_last_action_receipt;
-    addon_slice = Observed.mark_stale t.addon_slice;
-    browser_scene = Observed.mark_stale t.browser_scene;
-    browser_screenshot = Observed.mark_stale t.browser_screenshot;
-    browser_last_receipt = Observed.mark_stale t.browser_last_receipt;
-    fusion_runs = Observed.mark_stale t.fusion_runs;
-    fusion_detail = Observed.mark_stale t.fusion_detail;
-    fusion_board_evidence = Observed.mark_stale t.fusion_board_evidence;
-    fusion_config = Observed.mark_stale t.fusion_config;
+      Observed.invalidate t.addon_last_action_receipt;
+    addon_slice = Observed.invalidate t.addon_slice;
+    browser_scene = Observed.invalidate t.browser_scene;
+    browser_screenshot = Observed.invalidate t.browser_screenshot;
+    browser_last_receipt = Observed.invalidate t.browser_last_receipt;
+    fusion_runs = Observed.invalidate t.fusion_runs;
+    fusion_detail = Observed.invalidate t.fusion_detail;
+    fusion_board_evidence = Observed.invalidate t.fusion_board_evidence;
+    fusion_config = Observed.invalidate t.fusion_config;
     fusion_config_auth_denied = false;
-    tool_series = Observed.mark_stale t.tool_series;
-    tool_series_summary = Observed.mark_stale t.tool_series_summary;
-    tool_detail_series = Observed.mark_stale t.tool_detail_series;
-    tools_dashboard = Observed.mark_stale t.tools_dashboard;
-    tools_catalog = Observed.mark_stale t.tools_catalog;
-    tool_quality = Observed.mark_stale t.tool_quality;
+    tool_series = Observed.invalidate t.tool_series;
+    tool_series_summary = Observed.invalidate t.tool_series_summary;
+    tool_detail_series = Observed.invalidate t.tool_detail_series;
+    tools_dashboard = Observed.invalidate t.tools_dashboard;
+    tools_catalog = Observed.invalidate t.tools_catalog;
+    tool_quality = Observed.invalidate t.tool_quality;
     tool_quality_absent = false;
-    gate_tool_events = Observed.mark_stale t.gate_tool_events;
+    gate_tool_events = Observed.invalidate t.gate_tool_events;
     gate_tool_events_absent = false;
-    keeper_waiting_inventory = Observed.mark_stale t.keeper_waiting_inventory;
+    keeper_waiting_inventory = Observed.invalidate t.keeper_waiting_inventory;
     keeper_waiting_inventory_absent_keepers = String_set.empty;
-    mcp_tools_list = Observed.mark_stale t.mcp_tools_list;
-    skills = Observed.mark_stale t.skills;
-    skill_editor_sources = Observed.mark_stale t.skill_editor_sources;
+    mcp_tools_list = Observed.invalidate t.mcp_tools_list;
+    skills = Observed.invalidate t.skills;
+    skill_editor_sources = Observed.invalidate t.skill_editor_sources;
     skill_editor_sources_absent = false;
     skill_editor_sources_auth_denied = false;
-    skill_editor_tools = Observed.mark_stale t.skill_editor_tools;
+    skill_editor_tools = Observed.invalidate t.skill_editor_tools;
     skill_editor_tools_absent = false;
     skill_editor_tools_auth_denied = false;
-    skill_editor_loaded = Observed.mark_stale t.skill_editor_loaded;
-    skill_editor_preview = Observed.mark_stale t.skill_editor_preview;
-    async_requests = Observed.mark_stale t.async_requests;
+    skill_editor_loaded = Observed.invalidate t.skill_editor_loaded;
+    skill_editor_preview = Observed.invalidate t.skill_editor_preview;
+    async_requests = Observed.invalidate t.async_requests;
     async_requests_absent = false;
     async_requests_auth_denied = false;
-    prompts_catalog = Observed.mark_stale t.prompts_catalog;
+    prompts_catalog = Observed.invalidate t.prompts_catalog;
     prompts_absent = false;
-    presets_listing = Observed.mark_stale t.presets_listing;
+    presets_listing = Observed.invalidate t.presets_listing;
     presets_absent = false;
     presets_auth_denied = false;
-    preset_detail = Observed.mark_stale t.preset_detail;
-    runtime_params = Observed.mark_stale t.runtime_params;
+    preset_detail = Observed.invalidate t.preset_detail;
+    runtime_params = Observed.invalidate t.runtime_params;
     runtime_params_absent = false;
-    connectors = Observed.mark_stale t.connectors;
-    browser_lane = Observed.mark_stale t.browser_lane;
-    browser_tabs = String_map.map Observed.mark_stale t.browser_tabs;
-    lane_addons = Observed.mark_stale t.lane_addons;
-    lane_addon_asks = Observed.mark_stale t.lane_addon_asks;
-    addon_package_catalog = Observed.mark_stale t.addon_package_catalog;
-    addon_package_preview = Observed.mark_stale t.addon_package_preview;
-    mcp_clients = Observed.mark_stale t.mcp_clients;
+    connectors = Observed.invalidate t.connectors;
+    browser_lane = Observed.invalidate t.browser_lane;
+    browser_tabs = String_map.map Observed.invalidate t.browser_tabs;
+    lane_addons = Observed.invalidate t.lane_addons;
+    lane_addon_asks = Observed.invalidate t.lane_addon_asks;
+    addon_package_catalog = Observed.invalidate t.addon_package_catalog;
+    addon_package_preview = Observed.invalidate t.addon_package_preview;
+    mcp_clients = Observed.invalidate t.mcp_clients;
   }
 
 let apply_fusion_runs_snapshot ~observed_at

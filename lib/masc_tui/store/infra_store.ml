@@ -449,7 +449,7 @@ let update_keeper_sandbox_read ~keeper read t =
 
 let invalidate_sandbox_observation = function
   | Observed.Absent -> Observed.unreported
-  | Observed.Value _ as observation -> Observed.mark_stale observation
+  | Observed.Value _ as observation -> Observed.invalidate observation
   | (Observed.Unreported | Observed.Loading _ | Observed.Failed _) as observation ->
       observation
 
@@ -1438,32 +1438,32 @@ let mark_stale_all t =
   let t = invalidate_sandboxes t in
   {
     t with
-    repositories = Observed.mark_stale t.repositories;
-    repository_pulls = Observed.mark_stale t.repository_pulls;
-    repository_details = String_map.map Observed.mark_stale t.repository_details;
+    repositories = Observed.invalidate t.repositories;
+    repository_pulls = Observed.invalidate t.repository_pulls;
+    repository_details = String_map.map Observed.invalidate t.repository_details;
     repo_activity =
       Option.map
-        (fun slot -> { slot with activity = Observed.mark_stale slot.activity })
+        (fun slot -> { slot with activity = Observed.invalidate slot.activity })
         t.repo_activity;
-    runtime_trace = Observed.mark_stale t.runtime_trace;
+    runtime_trace = Observed.invalidate t.runtime_trace;
     activity_seen_seqs = String_set.empty;
     activity_seen_entries = [];
     file_peek =
       Option.map
-        (fun r -> { r with peek_content = Observed.mark_stale r.peek_content })
+        (fun r -> { r with peek_content = Observed.invalidate r.peek_content })
         t.file_peek;
     code =
       {
         t.code with
-        open_file = Observed.mark_stale t.code.open_file;
-        files_catalog = Observed.mark_stale t.code.files_catalog;
-        search_result = Observed.mark_stale t.code.search_result;
-        git_status = Observed.mark_stale t.code.git_status;
-        git_branches = Observed.mark_stale t.code.git_branches;
-        git_worktrees = Observed.mark_stale t.code.git_worktrees;
-        git_blame = Observed.mark_stale t.code.git_blame;
-        git_log = Observed.mark_stale t.code.git_log;
-        git_diff = Observed.mark_stale t.code.git_diff;
+        open_file = Observed.invalidate t.code.open_file;
+        files_catalog = Observed.invalidate t.code.files_catalog;
+        search_result = Observed.invalidate t.code.search_result;
+        git_status = Observed.invalidate t.code.git_status;
+        git_branches = Observed.invalidate t.code.git_branches;
+        git_worktrees = Observed.invalidate t.code.git_worktrees;
+        git_blame = Observed.invalidate t.code.git_blame;
+        git_log = Observed.invalidate t.code.git_log;
+        git_diff = Observed.invalidate t.code.git_diff;
       };
   }
 

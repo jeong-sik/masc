@@ -105,7 +105,7 @@ let is_failed = function
   | Failed _ -> true
   | Loading _ | Value _ | Absent | Unreported -> false
 
-let mark_stale = function
+let invalidate = function
   | Value { data; observed_at; freshness = _; reading } ->
       Value { data; observed_at; freshness = Stale; reading }
   | Failed failure -> Failed { failure with retryable = true }

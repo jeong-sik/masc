@@ -814,7 +814,7 @@ let toggle_signal_only t =
   {
     t with
     board_signal_only = not t.board_signal_only;
-    board = Observed.mark_stale t.board;
+    board = Observed.invalidate t.board;
     armed_vote = None;
     selected_index = 0;
     scroll_offset = 0;
@@ -824,7 +824,7 @@ let set_board_sort board_sort_by t =
   {
     t with
     board_sort_by;
-    board = Observed.mark_stale t.board;
+    board = Observed.invalidate t.board;
     armed_vote = None;
     selected_index = 0;
     scroll_offset = 0;
@@ -837,7 +837,7 @@ let set_board_hearth board_hearth t =
   {
     t with
     board_hearth;
-    board = Observed.mark_stale t.board;
+    board = Observed.invalidate t.board;
     armed_vote = None;
     selected_index = 0;
     scroll_offset = 0;
@@ -1228,12 +1228,12 @@ let cycle_memory_diff_window t =
   set_memory_diff_window next t
 
 let reset_scoped_slot_on_switch ~changed obs =
-  if not changed then Observed.mark_stale obs
+  if not changed then Observed.invalidate obs
   else
     match obs with
     | Observed.Failed _ | Observed.Absent -> Observed.unreported
     | Observed.Loading _ | Observed.Value _ | Observed.Unreported ->
-        Observed.mark_stale obs
+        Observed.invalidate obs
 
 let set_memory_diff_keeper memory_diff_keeper t =
   let changed =
@@ -1994,7 +1994,7 @@ let apply_wiki_lint ~observed_at lint t =
 
 let invalidate_artifacts t =
   { t with
-    artifacts = Observed.mark_stale t.artifacts;
+    artifacts = Observed.invalidate t.artifacts;
     artifact_list_generation = t.artifact_list_generation + 1 }
 
 let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
@@ -2002,7 +2002,7 @@ let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
   let artifacts =
     match freshness with
     | Observed.Fresh -> settled
-    | Observed.Stale -> Observed.mark_stale settled
+    | Observed.Stale -> Observed.invalidate settled
   in
   { t with artifacts }
 
@@ -2031,7 +2031,7 @@ let apply_keeper_memory_health ~observed_at
 let fail_keeper_memory_health ~reason ~retryable ~at t =
   let keeper_memory_health =
     match t.keeper_memory_health with
-    | Observed.Value _ -> Observed.mark_stale t.keeper_memory_health
+    | Observed.Value _ -> Observed.invalidate t.keeper_memory_health
     | Observed.Loading _
     | Observed.Absent
     | Observed.Unreported
@@ -3133,32 +3133,32 @@ let mark_stale_all t =
   let t = invalidate_artifacts t in
   {
     t with
-    board = Observed.mark_stale t.board;
-    board_hearths = Observed.mark_stale t.board_hearths;
-    active_thread = Observed.mark_stale t.active_thread;
-    wiki_index = Observed.mark_stale t.wiki_index;
-    wiki_pages = String_map.map Observed.mark_stale t.wiki_pages;
-    wiki_log = Observed.mark_stale t.wiki_log;
-    wiki_lint = Observed.mark_stale t.wiki_lint;
-    active_artifact_detail = Observed.mark_stale t.active_artifact_detail;
+    board = Observed.invalidate t.board;
+    board_hearths = Observed.invalidate t.board_hearths;
+    active_thread = Observed.invalidate t.active_thread;
+    wiki_index = Observed.invalidate t.wiki_index;
+    wiki_pages = String_map.map Observed.invalidate t.wiki_pages;
+    wiki_log = Observed.invalidate t.wiki_log;
+    wiki_lint = Observed.invalidate t.wiki_lint;
+    active_artifact_detail = Observed.invalidate t.active_artifact_detail;
     pending_artifact_revision = None;
-    artifact_checks = Observed.mark_stale t.artifact_checks;
-    world_memory = Observed.mark_stale t.world_memory;
-    memory_diffs = Memory_diff_map.map Observed.mark_stale t.memory_diffs;
+    artifact_checks = Observed.invalidate t.artifact_checks;
+    world_memory = Observed.invalidate t.world_memory;
+    memory_diffs = Memory_diff_map.map Observed.invalidate t.memory_diffs;
     memory_os_internals =
-      String_map.map Observed.mark_stale t.memory_os_internals;
+      String_map.map Observed.invalidate t.memory_os_internals;
     keeper_memory_facts =
-      String_map.map Observed.mark_stale t.keeper_memory_facts;
+      String_map.map Observed.invalidate t.keeper_memory_facts;
     keeper_memory_activity =
-      String_map.map Observed.mark_stale t.keeper_memory_activity;
-    keeper_memory_health = Observed.mark_stale t.keeper_memory_health;
-    memory_health_keeper = Observed.mark_stale t.memory_health_keeper;
-    workspace_memory_ledger = Observed.mark_stale t.workspace_memory_ledger;
+      String_map.map Observed.invalidate t.keeper_memory_activity;
+    keeper_memory_health = Observed.invalidate t.keeper_memory_health;
+    memory_health_keeper = Observed.invalidate t.memory_health_keeper;
+    workspace_memory_ledger = Observed.invalidate t.workspace_memory_ledger;
     workspace_memory_ledger_auth_denied = false;
-    workspace_memory_context = Observed.mark_stale t.workspace_memory_context;
+    workspace_memory_context = Observed.invalidate t.workspace_memory_context;
     workspace_memory_context_auth_denied = false;
     keeper_memory_facts_auth_denied = String_set.empty;
-    keeper_memory_journal = Observed.mark_stale t.keeper_memory_journal;
+    keeper_memory_journal = Observed.invalidate t.keeper_memory_journal;
     keeper_memory_journal_auth_denied = String_set.empty;
   }
 

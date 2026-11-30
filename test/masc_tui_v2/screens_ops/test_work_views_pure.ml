@@ -131,6 +131,27 @@ let goal_pipeline_cases =
     Alcotest.(check bool) "the passed stage keeps its label"
       true (contains_sub ~needle:"Executing" (grid_row_text grid ~y:0))
   in
+  let phase_icons_match_the_stage_labels () =
+    let assert_parts phase parts =
+      let rows, grid = stepper_run ~w:120 ~h:3 phase in
+      Alcotest.(check int) "one stage row" 1 rows;
+      let text = grid_row_text grid ~y:0 in
+      List.iter
+        (fun part ->
+          Alcotest.(check bool) ("stepper contains " ^ part) true
+            (contains_sub ~needle:part text))
+        parts
+    in
+    let check = Glyph.to_utf8 Glyph.Check_mark
+    and healthy = Glyph.to_utf8 Glyph.Live_healthy
+    and idle = Glyph.to_utf8 Glyph.Live_idle
+    and ai = Glyph.to_utf8 Glyph.Ai_spark in
+    assert_parts Wire_work.Verifying
+      [ check ^ " Executing"; healthy ^ " Verifying"; idle ^ " Confirm" ];
+    assert_parts Wire_work.Completed
+      [ check ^ " Executing"; check ^ " Verifying"; check ^ " Confirm"
+      ; check ^ " Completed"; ai ^ " Candle" ]
+  in
   let held_phases_paint_the_hold_note () =
     let rows, grid =
       stepper_run ~w:80 ~h:3 (Wire_work.Blocked Wire_work.Resume_executing) in
@@ -170,6 +191,8 @@ let goal_pipeline_cases =
       plain_phase_paints_one_row
   ; Alcotest.test_case "past stages keep their labels" `Quick
       past_stages_keep_their_labels
+  ; Alcotest.test_case "phase icons match stage labels" `Quick
+      phase_icons_match_the_stage_labels
   ; Alcotest.test_case "held phases paint the hold note" `Quick
       held_phases_paint_the_hold_note
   ; Alcotest.test_case "a hold note needs a second row" `Quick
@@ -308,6 +331,7 @@ let dive_split_cases =
     let l88, r88 =
       Work_views.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:88 ~h:4) in
     Alcotest.(check bool) "88 columns still split" false (Rect.is_empty r88);
+    Alcotest.(check bool) "88 columns keep a main pane" true (l88.w > 0);
     let l87, r87 =
       Work_views.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:87 ~h:4) in
     Alcotest.(check int) "87 columns collapse the main pane" 0 l87.w;
@@ -343,6 +367,8 @@ let evidence_cases =
           ~required:"tasks" "task_ids" false;
         check "case and padding do not matter"
           ~required:"ARTIFACT:PATCH" "  artifact:patch (f832c6b0)" true;
+        check "an equals sign is a left boundary"
+          ~required:"artifact:patch" "required=artifact:patch" true;
         check "an empty requirement matches nothing"
           ~required:"" "artifact:patch" false;
         check "a requirement longer than the evidence fails"

@@ -103,7 +103,7 @@ val evidence_matches_required : required:string -> string -> bool
 (** Decide whether one submitted evidence line [ev] names the required
     artifact token [required]: either an exact match or a boundary-delimited
     occurrence after lowercasing and trimming both sides. Left boundaries are
-    '/', ':', space, tab, '(' and '['; right boundaries are '/', ':', space,
+    '/', ':', space, tab, '(', '[' and '='; right boundaries are '/', ':', space,
     tab, ')', ']', ',', ';' and '('. An empty or over-long requirement never
     matches. Exported for the [test_work_views_pure] deterministic suite. *)
 

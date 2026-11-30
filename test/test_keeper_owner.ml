@@ -199,9 +199,12 @@ let operation_id value =
 let operation_source = `Assoc [ "kind", `String "dashboard" ]
 let operation_input text = `Assoc [ "message", `String text ]
 
-(* The autonomous line with nothing waiting: an offer that meets a held slot
-   is answered busy at once. *)
-let nothing_waiting () = Owner.No_autonomous_input
+(* The Owner answers commands in mailbox order. A forked request reaches the
+   mailbox before the forking fiber resumes, so once a read sent after it
+   returns, the Owner holds the request behind the busy slot. *)
+let await_request_kept owner =
+  ignore (owner_ok (Owner.list_queued_operations owner ~after_sequence:None ~limit:1))
+;;
 
 let with_state_change_observer observer f =
   Owner.install_state_change_observer observer;
@@ -1045,7 +1048,7 @@ let test_stopping_cancels_and_joins_autonomous_child () =
   in
   Eio.Fiber.fork ~sw (fun () ->
     let result =
-      Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+      Owner.run_autonomous_turn owner (fun () ->
         Eio.Promise.resolve resolve_child_started ();
         Eio.Promise.await never)
     in
@@ -1077,8 +1080,9 @@ let test_stopping_cancels_and_joins_autonomous_child () =
    Measured over 2026-08-10..12 on the live fleet: 162,813 turn-phase
    transitions, 0 violations.
 
-   The test states the blocked lane, not just the fact of blocking, because the
-   holder's identity is what a fairness change would alter. *)
+   An autonomous request made while the chat operation holds the turn waits
+   for that turn to end and then runs on its own lane (RFC
+   a-keeper-takes-every-waiting-message-in-one-turn 4.1-3). *)
 let test_chat_lane_holder_blocks_autonomous_admission () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -1115,22 +1119,30 @@ let test_chat_lane_holder_blocks_autonomous_admission () =
    | Some { lane = Owner.Chat_operation; _ } -> ()
    | Some { lane = _; _ } -> fail "chat operation did not take the turn lane"
    | None -> fail "no turn in flight while the chat runner was executing");
-  (match
-     Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
-       fail "autonomous child ran while a chat operation held the turn")
-   with
-   | Ok (`Busy (Owner.Turn_busy (Some { lane = Owner.Chat_operation; _ }))) -> ()
-   | Ok (`Busy (Owner.Turn_busy (Some { lane = _; _ }))) ->
-     fail "autonomous admission blamed the wrong lane"
-   | Ok (`Busy (Owner.Turn_busy None)) ->
-     fail "autonomous admission reported an unpublished holder"
-   | Ok (`Busy Owner.Admission_paused) -> fail "unpaused owner unexpectedly refused admission"
-   | Ok (`Busy (Owner.Shutdown_requested _)) ->
-     fail "autonomous admission reported shutdown instead of the chat holder"
-   | Ok (`Ran _) -> fail "autonomous admission ignored the chat holder"
-   | Ok `Interrupted -> fail "nothing interrupted the refused autonomous lane"
-   | Error error -> fail ("autonomous admission failed: " ^ Owner.error_to_string error));
-  Eio.Promise.resolve resolve_release ()
+  let autonomous_ran = ref false in
+  let autonomous = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Stream.add
+      autonomous
+      (Owner.run_autonomous_turn owner (fun () ->
+         (match Owner.turn_in_flight owner with
+          | Some { lane = Owner.Autonomous; _ } -> ()
+          | Some { lane = _; _ } | None ->
+            fail "the autonomous child ran outside its own turn lane");
+         autonomous_ran := true)));
+  await_request_kept owner;
+  check bool "the request waits while the chat operation holds the turn" false !autonomous_ran;
+  (match Owner.turn_in_flight owner with
+   | Some { lane = Owner.Chat_operation; _ } -> ()
+   | Some { lane = _; _ } -> fail "the waiting request took the chat operation's lane"
+   | None -> fail "the chat operation lost the turn while a request waited");
+  Eio.Promise.resolve resolve_release ();
+  match Eio.Stream.take autonomous with
+  | Ok (`Ran ()) -> ()
+  | Ok (`Busy block) ->
+    fail ("the waiting request was sent away: " ^ Owner.autonomous_block_to_string block)
+  | Ok `Interrupted -> fail "nothing interrupted the waiting request"
+  | Error error -> fail ("the waiting request failed: " ^ Owner.error_to_string error)
 ;;
 
 let test_operation_waiting_event_is_scoped_to_owner_workspace () =
@@ -1787,7 +1799,7 @@ let test_health_state_change_observer_tracks_owner_projections () =
          (owner_ok
             (Owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:health"));
        check int "terminal projection notifies once" 3 !notifications;
-       let turn_result = Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () -> ()) in
+       let turn_result = Owner.run_autonomous_turn owner (fun () -> ()) in
        (match turn_result with
         | Ok (`Ran ()) -> ()
         | Ok `Interrupted -> fail "the turn was reported interrupted"
@@ -1906,7 +1918,7 @@ let test_gate_wait_releases_owner_without_repeated_children () =
   let projection = Owner.operation_projection owner in
   check int "approval wait remains queued" 1 projection.queued_count;
   check bool "approval wait cannot request a yield" false projection.has_claimable_queued;
-  (match owner_ok (Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () -> "independent work")) with
+  (match owner_ok (Owner.run_autonomous_turn owner (fun () -> "independent work")) with
    | `Ran value -> check string "waiting released Owner" "independent work" value
    | `Interrupted -> fail "nothing interrupted the independent work"
    | `Busy _ -> fail "Gate waiting retained Owner slot");
@@ -1952,7 +1964,7 @@ let test_an_interrupt_ends_a_turn_waiting_on_its_own_owner () =
          (fun () ->
             turn
             := Some
-                 (Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+                 (Owner.run_autonomous_turn owner (fun () ->
                     Eio.Promise.resolve wait_started ();
                     ignore (Owner.await_idle_after_shutdown owner))))
          (fun () ->
@@ -2002,7 +2014,7 @@ let test_a_cancelled_caller_leaves_a_stop_that_waits_for_the_child () =
   let turn_done, resolve_turn_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
     ignore
-      (Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+      (Owner.run_autonomous_turn owner (fun () ->
          Eio.Promise.resolve resolve_child_started ();
          (* The stop fails the child switch; only the case ends this child. *)
          Eio.Cancel.protect (fun () -> Eio.Promise.await release_child)));
@@ -2062,7 +2074,7 @@ let test_cooling_retry_readiness_refreshes_on_wake () =
   check bool "cooling input is not ready" false cooling.has_claimable_queued;
   check bool "cooling input cannot be claimed" true
     (Option.is_none (Owner.claim_next_operation owner |> owner_ok));
-  (match Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+  (match Owner.run_autonomous_turn owner (fun () ->
        Owner.wake_operation_drain owner |> owner_ok;
        check bool "early wake does not request a yield" false
          (Owner.operation_projection owner).has_claimable_queued;
@@ -2780,7 +2792,7 @@ let test_autonomous_operator_interrupt_is_a_typed_outcome () =
   in
   Eio.Fiber.fork ~sw (fun () ->
     let result =
-      Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+      Owner.run_autonomous_turn owner (fun () ->
         Eio.Promise.resolve resolve_child_started ();
         (* Mirrors the keepalive cycle: the body sees the interrupt at a
            cancellation point and returns normally anyway. *)
@@ -2800,7 +2812,7 @@ let test_autonomous_operator_interrupt_is_a_typed_outcome () =
    | Error error -> fail ("interrupt surfaced as an error: " ^ Owner.error_to_string error));
   check bool "the interrupt releases the turn slot" true
     (Option.is_none (Owner.turn_in_flight owner));
-  (match Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () -> 42) with
+  (match Owner.run_autonomous_turn owner (fun () -> 42) with
    | Ok (`Ran 42) -> ()
    | Ok (`Ran _) | Ok `Interrupted | Ok (`Busy _) | Error _ ->
      fail "the Owner did not admit the next autonomous turn")
@@ -2864,7 +2876,7 @@ let test_chat_interrupt_cancels_the_turn_and_the_queue_continues () =
   (* Only an operator's explicit pause closes admission. *)
   ignore (owner_ok (Owner.apply_meta owner
     (Pause { reason = Keeper_latched_reason.Operator_paused { operator_actor = Grpc_directive }; updated_at = "manual" })));
-  (match Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () -> fail "paused autonomy ran") with
+  (match Owner.run_autonomous_turn owner (fun () -> fail "paused autonomy ran") with
    | Ok (`Busy Owner.Admission_paused) -> () | _ -> fail "autonomy bypassed the operator pause");
   ignore (owner_ok (Owner.submit_operation owner
     ~operation_id:fifth ~source:operation_source ~input:(operation_input "wait")));
@@ -3931,7 +3943,7 @@ let test_operation_id_interrupt_leaves_an_autonomous_slot_holder_alone () =
   let autonomous_result = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add autonomous_result
-      (Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+      (Owner.run_autonomous_turn owner (fun () ->
          Eio.Promise.resolve resolve_autonomous_started ();
          try Eio.Promise.await release_autonomous; `Completed with
          | exn when Keeper_registry_types.is_operator_interrupt exn -> `Cancelled)));
@@ -5076,7 +5088,7 @@ let test_availability_recovers_under_an_autonomous_child () =
       let autonomous_result = Eio.Stream.create 1 in
       Eio.Fiber.fork ~sw (fun () ->
         let result =
-          Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+          Owner.run_autonomous_turn owner (fun () ->
             Eio.Promise.resolve resolve_started ();
             Eio.Promise.await release)
         in
@@ -5165,11 +5177,14 @@ let test_owner_linearizes_autonomous_and_chat_children () =
   let autonomous_started, resolve_autonomous_started = Eio.Promise.create () in
   let release_autonomous, resolve_release_autonomous = Eio.Promise.create () in
   let operation_started, resolve_operation_started = Eio.Promise.create () in
+  let second_ran = ref false in
+  let second_ran_before_chat = ref None in
   let operation_executor ~sw:_ ~keeper_name:_ ~claim =
     match claim () with
     | Error error -> fail (Owner.error_to_string error)
     | Ok None -> fail "chat operation disappeared before Owner claim"
     | Ok (Some (operation : Chat_operation.t)) ->
+      second_ran_before_chat := Some !second_ran;
       Eio.Promise.resolve resolve_operation_started ();
       Owner.Operation_succeeded
         { outcome_ref =
@@ -5189,7 +5204,7 @@ let test_owner_linearizes_autonomous_and_chat_children () =
   let autonomous_result = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     let result =
-      Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+      Owner.run_autonomous_turn owner (fun () ->
         Eio.Promise.resolve resolve_autonomous_started ();
         Eio.Promise.await release_autonomous;
         42)
@@ -5215,7 +5230,18 @@ let test_owner_linearizes_autonomous_and_chat_children () =
      fail
        ("chat operation started beside autonomous child: "
         ^ Chat_operation.state_to_string state));
-  (match Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () -> fail "busy child ran") with
+  (* A second request waits for the line's next turn; the Owner keeps one
+     waiting request, so a third is answered busy. *)
+  let second_result = Eio.Stream.create 1 in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Stream.add
+      second_result
+      (Owner.run_autonomous_turn owner (fun () ->
+         second_ran := true;
+         43)));
+  await_request_kept owner;
+  check bool "the second request waits behind the running child" false !second_ran;
+  (match Owner.run_autonomous_turn owner (fun () -> fail "busy child ran") with
    | Ok (`Busy (Owner.Turn_busy (Some { lane = Owner.Autonomous; _ }))) -> ()
    | Ok (`Busy _) -> fail "busy result projected the wrong lane"
    | Ok (`Ran _) -> fail "Owner admitted two autonomous children"
@@ -5241,6 +5267,15 @@ let test_owner_linearizes_autonomous_and_chat_children () =
      fail
        ("queued operation did not run after autonomous release: "
         ^ Chat_operation.state_to_string state));
+  check (option bool) "the queued chat runs before the waiting request" (Some false)
+    !second_ran_before_chat;
+  (match Eio.Stream.take second_result with
+   | Ok (`Ran 43) -> ()
+   | Ok (`Ran value) -> failf "wrong second autonomous result: %d" value
+   | Ok (`Busy block) ->
+     fail ("the waiting request was sent away: " ^ Owner.autonomous_block_to_string block)
+   | Ok `Interrupted -> fail "nothing interrupted the waiting request"
+   | Error error -> fail (Owner.error_to_string error));
   check bool "Owner clears active turn projection" true (Option.is_none (Owner.turn_in_flight owner))
 ;;
 
@@ -5269,7 +5304,7 @@ let test_unready_chat_queue_does_not_block_autonomous () =
           ~operation_id
           ~source:operation_source
           ~input:(operation_input "remain queued")));
-  (match Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () -> 7) with
+  (match Owner.run_autonomous_turn owner (fun () -> 7) with
    | Ok (`Ran value) -> check int "autonomous callback ran" 7 value
    | Ok `Interrupted -> fail "nothing interrupted the autonomous callback"
    | Ok (`Busy block) ->
@@ -5303,7 +5338,7 @@ let test_owner_shutdown_linearizes_and_awaits_child () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       child_result
-      (Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+      (Owner.run_autonomous_turn owner (fun () ->
          Eio.Promise.resolve resolve_child_started ();
          Eio.Promise.await release_child)));
   Eio.Promise.await child_started;
@@ -5451,11 +5486,11 @@ let test_autonomous_children_of_distinct_owners_do_not_cross_block () =
   let second = start "turn-owner-second" in
   Eio.Fiber.fork ~sw (fun () ->
     ignore
-      (Owner.run_autonomous_turn first ~input:nothing_waiting (fun () ->
+      (Owner.run_autonomous_turn first (fun () ->
          Eio.Promise.resolve resolve_first_started ();
          Eio.Promise.await release_first)));
   Eio.Promise.await first_started;
-  (match Owner.run_autonomous_turn second ~input:nothing_waiting (fun () -> 7) with
+  (match Owner.run_autonomous_turn second (fun () -> 7) with
    | Ok (`Ran 7) -> ()
    | Ok (`Ran value) -> failf "wrong second Owner result: %d" value
    | Ok `Interrupted -> fail "nothing interrupted the second Keeper's autonomous child"
@@ -7098,17 +7133,6 @@ let blocking_chat_runner ~order ~started ~release ~sw:_ ~keeper_name:_ ~claim =
   Owner.Operation_succeeded { outcome_ref = "turn:" ^ id }
 ;;
 
-(* An autonomous line with input waiting. Its first read resolves [reached]:
-   the Owner reads it once it holds an offer behind a busy slot. *)
-let input_waiting_after reached =
-  let first = ref true in
-  fun () ->
-    if !first
-    then (
-      first := false;
-      Eio.Promise.resolve reached ());
-    Owner.Autonomous_input_waiting
-;;
 
 let within ~clock label f =
   try Eio.Time.with_timeout_exn clock fixture_start_deadline_s f with
@@ -7158,14 +7182,13 @@ let test_waiting_autonomous_turn_takes_the_slot_after_one_chat_turn () =
   let owner = start_alternation_owner ~sw ~order ~started ~release "slot-alternation" in
   submit_message owner "kmsg-first";
   check string "the first message takes the free slot" "kmsg-first" (next_started ~clock started);
-  let reached, resolve_reached = Eio.Promise.create () in
   let autonomous = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner ~input:(input_waiting_after resolve_reached) (fun () ->
+      (Owner.run_autonomous_turn owner (fun () ->
          order := "autonomous" :: !order)));
-  within ~clock "the autonomous offer reaching the Owner" (fun () -> Eio.Promise.await reached);
+  await_request_kept owner;
   submit_message owner "kmsg-second";
   Eio.Stream.add release ();
   expect_autonomous_ran
@@ -7193,7 +7216,7 @@ let test_autonomous_turn_that_admits_nothing_is_still_its_lines_turn () =
   let owner = start_alternation_owner ~sw ~order ~started ~release "slot-empty-turn" in
   expect_autonomous_ran
     "the autonomous turn with nothing to admit"
-    (Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+    (Owner.run_autonomous_turn owner (fun () ->
        order := "autonomous:empty" :: !order));
   let maintenance_started, resolve_maintenance_started = Eio.Promise.create () in
   let release_maintenance, resolve_release_maintenance = Eio.Promise.create () in
@@ -7206,14 +7229,13 @@ let test_autonomous_turn_that_admits_nothing_is_still_its_lines_turn () =
          Eio.Promise.await release_maintenance)));
   within ~clock "the maintenance run" (fun () -> Eio.Promise.await maintenance_started);
   submit_message owner "kmsg-after-maintenance";
-  let reached, resolve_reached = Eio.Promise.create () in
   let autonomous = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner ~input:(input_waiting_after resolve_reached) (fun () ->
+      (Owner.run_autonomous_turn owner (fun () ->
          order := "autonomous:second" :: !order)));
-  within ~clock "the autonomous offer reaching the Owner" (fun () -> Eio.Promise.await reached);
+  await_request_kept owner;
   Eio.Promise.resolve resolve_release_maintenance ();
   (match within ~clock "the maintenance result" (fun () -> Eio.Stream.take maintenance) with
    | Ok (`Ran ()) -> ()
@@ -7241,14 +7263,13 @@ let test_held_autonomous_offer_hears_a_shutdown_reservation () =
   let owner = start_alternation_owner ~sw ~order ~started ~release "slot-shutdown" in
   submit_message owner "kmsg-held";
   ignore (next_started ~clock started);
-  let reached, resolve_reached = Eio.Promise.create () in
   let autonomous = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner ~input:(input_waiting_after resolve_reached) (fun () ->
+      (Owner.run_autonomous_turn owner (fun () ->
          fail "an autonomous turn started under a shutdown reservation")));
-  within ~clock "the autonomous offer reaching the Owner" (fun () -> Eio.Promise.await reached);
+  await_request_kept owner;
   let shutdown_id = Keeper_shutdown_types.Operation_id.generate () in
   ignore (owner_ok (Owner.begin_shutdown owner ~operation_id:shutdown_id));
   (match within ~clock "the offer's answer" (fun () -> Eio.Stream.take autonomous) with
@@ -7276,14 +7297,13 @@ let test_cancelled_autonomous_offer_never_starts () =
   let owner = start_alternation_owner ~sw ~order ~started ~release "slot-withdrawn" in
   submit_message owner "kmsg-first";
   ignore (next_started ~clock started);
-  let reached, resolve_reached = Eio.Promise.create () in
   (try
      Eio.Switch.run (fun offer_sw ->
        Eio.Fiber.fork ~sw:offer_sw (fun () ->
          ignore
-           (Owner.run_autonomous_turn owner ~input:(input_waiting_after resolve_reached) (fun () ->
+           (Owner.run_autonomous_turn owner (fun () ->
               order := "autonomous" :: !order)));
-       within ~clock "the autonomous offer reaching the Owner" (fun () -> Eio.Promise.await reached);
+       await_request_kept owner;
        Eio.Switch.fail offer_sw Exit)
    with
    | Exit -> ());
@@ -7313,14 +7333,13 @@ let operator_next_turn_goes_to_chat name run_next =
   submit_message owner "kmsg-running";
   check string "the first message takes the free slot" "kmsg-running"
     (next_started ~clock started);
-  let reached, resolve_reached = Eio.Promise.create () in
   let autonomous = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner ~input:(input_waiting_after resolve_reached) (fun () ->
+      (Owner.run_autonomous_turn owner (fun () ->
          order := "autonomous" :: !order)));
-  within ~clock "the autonomous offer reaching the Owner" (fun () -> Eio.Promise.await reached);
+  await_request_kept owner;
   run_next owner (Owner.Observed_turn { interrupt_token = observed_token owner });
   check string "the operator's message takes the next turn" "kmsg-operator"
     (next_started ~clock started);
@@ -7386,14 +7405,13 @@ let message_that_interrupts_nothing_keeps_alternation name target_of =
   submit_message owner "kmsg-running";
   check string "the first message takes the free slot" "kmsg-running"
     (next_started ~clock started);
-  let reached, resolve_reached = Eio.Promise.create () in
   let autonomous = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner ~input:(input_waiting_after resolve_reached) (fun () ->
+      (Owner.run_autonomous_turn owner (fun () ->
          order := "autonomous" :: !order)));
-  within ~clock "the autonomous offer reaching the Owner" (fun () -> Eio.Promise.await reached);
+  await_request_kept owner;
   let queued = operation_id "kmsg-queued" in
   let _, receipt =
     owner_ok
@@ -7428,85 +7446,6 @@ let test_message_naming_itself_keeps_alternation () =
     Some (Owner.Direct_operation queued))
 ;;
 
-(* A waiting user message must keep its place when the keepalive observes
-   the same busy chat repeatedly with nothing of its own waiting. The live
-   failure recorded four such observations, then gave the released slot to
-   fresh Board work. The assertions below concern execution order, not a
-   bound on how many observations a lane may make. An autonomous line with
-   input waiting takes one turn between messages instead
-   ([test_waiting_autonomous_turn_takes_the_slot_after_one_chat_turn]). *)
-let test_pending_chat_survives_repeated_autonomous_observations () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let first = operation_id "kmsg-first-question" in
-  let next = operation_id "kmsg-next-question" in
-  let started, resolve_started = Eio.Promise.create () in
-  let next_started, resolve_next_started = Eio.Promise.create () in
-  let release_first, resolve_first = Eio.Promise.create () in
-  let release_next, resolve_next = Eio.Promise.create () in
-  let executed = ref [] in
-  let execute ~sw:_ ~keeper_name:_ ~claim =
-    let operation = Option.get (owner_ok (claim ())) in
-    let id = operation.Chat_operation.operation_id in
-    executed := Chat_operation.Operation_id.to_string id :: !executed;
-    if Chat_operation.Operation_id.equal id first then (
-      Eio.Promise.resolve resolve_started ();
-      Eio.Promise.await release_first)
-    else (
-      check string "the queued follow-up took the slot"
-        (Chat_operation.Operation_id.to_string next)
-        (Chat_operation.Operation_id.to_string id);
-      Eio.Promise.resolve resolve_next_started ();
-      Eio.Promise.await release_next);
-    Owner.Operation_succeeded { outcome_ref = "answered" }
-  in
-  let path = Filename.temp_file "keeper-owner-chat-handoff-" ".sqlite3" in
-  Unix.unlink path;
-  Eio.Switch.on_release sw (fun () ->
-    if Sys.file_exists path then Unix.unlink path);
-  let owner = owner_ok (Owner.start ~base_path:(Filename.dirname path) ~sw
-    ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
-    ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces") ~now:(fun () -> 42.0)
-    ~operation_runner:(Some Owner.
-      { ready = (fun ~keeper_name:_ -> true); execute
-      ; on_execution_settled = noop_execution_settled })
-    ~keeper_name:"chat-handoff"
-    ~initial_meta:(Some (make_meta "chat-handoff"))) in
-  let submit operation_id = ignore (owner_ok (Owner.submit_operation owner
-    ~operation_id ~source:operation_source ~input:(operation_input "answer me"))) in
-  let observe_busy () =
-    match Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
-      fail "autonomous work passed a claimable user message") with
-    | Ok (`Busy (Owner.Turn_busy (Some { lane = Owner.Chat_operation; _ }))) -> ()
-    | Ok (`Busy other) -> fail (Owner.autonomous_block_to_string other)
-    | Ok (`Ran _) -> fail "autonomous work ran ahead of direct input"
-    | Ok `Interrupted -> fail "nothing interrupted this observation"
-    | Error error -> fail (Owner.error_to_string error)
-  in
-  submit first;
-  Eio.Promise.await started;
-  submit next;
-  List.iter (fun () -> observe_busy ()) [ (); (); (); () ];
-  Eio.Promise.resolve resolve_first ();
-  ignore (await_terminal owner first 1_000);
-  (* This read is also decisive on the broken scheduler: it admits the
-     autonomous callback, so the regression fails without awaiting a chat
-     that the scheduler never started. *)
-  observe_busy ();
-  Eio.Promise.await next_started;
-  check (list string) "both direct messages run before autonomous work"
-    [ Chat_operation.Operation_id.to_string first
-    ; Chat_operation.Operation_id.to_string next ]
-    (List.rev !executed);
-  Eio.Promise.resolve resolve_next ();
-  ignore (await_terminal owner next 1_000);
-  match Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () -> "continued") with
-  | Ok (`Ran value) -> check string "autonomous work resumes" "continued" value
-  | Ok (`Busy other) -> fail (Owner.autonomous_block_to_string other)
-  | Ok `Interrupted -> fail "nothing interrupted the resumed autonomous work"
-  | Error error -> fail (Owner.error_to_string error)
-;;
-
 let test_input_writer_is_bound_to_child_and_predecessor () =
   Eio_main.run @@ fun _env -> Eio.Switch.run @@ fun sw ->
   let meta = make_meta "input-writer" in
@@ -7525,7 +7464,7 @@ let test_input_writer_is_bound_to_child_and_predecessor () =
   let release, release_child = Eio.Promise.create () in
   let finished, finish = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-    let result = Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+    let result = Owner.run_autonomous_turn owner (fun () ->
       Eio.Promise.resolve start ();
       Eio.Promise.await release) in
     Eio.Promise.resolve finish result);
@@ -7537,7 +7476,7 @@ let test_input_writer_is_bound_to_child_and_predecessor () =
    | Ok (`Ran ()) -> ()
    | Ok (`Busy _ | `Interrupted) | Error _ -> fail "isolated child did not finish");
   let leaked = ref None in
-  (match Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+  (match Owner.run_autonomous_turn owner (fun () ->
      let writer = Owner.begin_input_checkpoint owner ~trace_id |> owner_ok in
      let stale = Owner.begin_input_checkpoint owner ~trace_id |> owner_ok in
      let writer = Owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "wait") |> owner_ok in
@@ -7553,7 +7492,7 @@ let test_input_writer_is_bound_to_child_and_predecessor () =
   let writer = Option.get !leaked in
   refused "outside caller reused a former child"
     (Owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "after child"));
-  (match Owner.run_autonomous_turn owner ~input:nothing_waiting (fun () ->
+  (match Owner.run_autonomous_turn owner (fun () ->
      refused "new child borrowed an old token"
        (Owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "new child"));
      let current = Owner.begin_input_checkpoint owner ~trace_id |> owner_ok in
@@ -8145,7 +8084,7 @@ let test_registry_startup_failure_never_poisons_mutex_and_unavailable_recovers (
          | Some ghost ->
            check bool "started owner marked stopping after record_failed_operations exn" true
              (Owner.projection ghost).Keeper_owner_reducer.stopping;
-           (match Owner.run_autonomous_turn ghost ~input:nothing_waiting (fun () -> ()) with
+           (match Owner.run_autonomous_turn ghost (fun () -> ()) with
             | Error Owner.Owner_stopping -> ()
             | Error err ->
               fail ("expected Owner_stopping after record_failed_operations exn, got "
@@ -8180,7 +8119,7 @@ let test_registry_startup_failure_never_poisons_mutex_and_unavailable_recovers (
          | Some ghost ->
            check bool "started owner marked stopping after record_failed_operations cancel" true
              (Owner.projection ghost).Keeper_owner_reducer.stopping;
-           (match Owner.run_autonomous_turn ghost ~input:nothing_waiting (fun () -> ()) with
+           (match Owner.run_autonomous_turn ghost (fun () -> ()) with
             | Error Owner.Owner_stopping -> ()
             | Error err ->
               fail ("expected Owner_stopping after record_failed_operations cancel, got "
@@ -8307,10 +8246,6 @@ let () =
             "chat lane holder blocks autonomous admission"
             `Quick
             test_chat_lane_holder_blocks_autonomous_admission
-        ; test_case
-            "pending chat survives repeated autonomous observations"
-            `Quick
-            test_pending_chat_survives_repeated_autonomous_observations
         ; test_case
             "waiting autonomous turn takes the slot after one chat turn"
             `Quick

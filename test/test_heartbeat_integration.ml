@@ -930,6 +930,7 @@ let test_operator_interrupt_skips_turn_accounting () =
           ~registry_entry
           ~meta
           ~decided_channel:(Some Masc.Keeper_world_observation.Reactive)
+          ~wake:Masc.Keeper_world_observation.Attention_wake
           ~cause:None
           (Eio.Cancel.Cancelled R.Operator_interrupt)
       in

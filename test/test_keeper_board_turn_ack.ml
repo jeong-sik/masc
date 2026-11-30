@@ -217,11 +217,11 @@ data: [DONE]
     | _ -> failwith "expected one durable Board stimulus" in
   let shared_context = Agent_core.Context.create () in
   let cycle meta = Keeper_heartbeat_loop.run_keepalive_unified_turn
-    ~wake:Keeper_world_observation.Attention_wake ~ctx ~registry_entry
+    ~periodic_due:(fun () -> false) ~ctx ~registry_entry
     ~meta_after_triage:meta
     ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
-    ~reactive_wake:true ~shared_context ~deferred_runtime_lane:None
-    ~on_deferred_runtime_consumed:(fun () -> ())
+    ~reactive_wake:true ~shared_context ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
+    ~on_deferred_runtime_consumed:(fun _ -> ())
     ~settle_deferred_runtime_lane:(function
       | Some _ -> failwith "unexpected runtime failover"
       | None -> ()) in

@@ -19,12 +19,22 @@ val evict_all : unit -> unit
 (** Stop and remove every persistent ACP child process in the pool (used during
     server shutdown and root-switch teardown). Safe to call multiple times. *)
 
+type history_update
+(** Replay material from one completed candidate. The adapter settles its
+    vendor session separately. *)
+
+val publish_accepted_history :
+  update:history_update option -> ('a, 'error) result -> unit
+(** Commit the staged history only when the host accepted the result and
+    settled its result receipts. [None] means the candidate staged no row. *)
+
 val run :
   ?on_guidance_prepared:(unit -> (unit, Agent_core.Error.t) result) ->
   input_limit:Llm_provider.Input_budget.t ->
   (* The declared [max-context] of the runtime this attempt runs on
      ({!Keeper_turn_driver_try_provider.input_limit_of_runtime}). *)
   input_source:Keeper_request_source.t ->
+  on_history_ready:(history_update -> unit) ->
   media_store:Agent_core.History.media_store ->
   ?argument_source:Keeper_official_client_host.argument_source ->
   ?official_task_reference:Keeper_official_task_reference.t ->

@@ -2312,6 +2312,56 @@ let compact_for_rollover
       (Keeper_compaction.store_error_to_string err)
 ;;
 
+type history_update = History_update of (unit -> unit)
+
+let publish_accepted_history ~update = function
+  | Error _ -> ()
+  | Ok _ -> Option.iter (fun (History_update publish) -> publish ()) update
+;;
+
+let prepare_history_update
+      ~keepers_dir
+      ~keeper_name
+      ~runtime_id
+      ~turn_id
+      ~user_input
+      ~tool_calls_json
+      ~assistant_output
+      ~usage_json
+      ~created_at
+      ~after_append
+  =
+  History_update (fun () ->
+    let compaction_epoch_id =
+      match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:keeper_name with
+      | Ok (Some anchor) -> Some anchor.Keeper_compaction.epoch_id
+      | Ok None | Error _ -> None
+    in
+    (match
+       Keeper_canonical_turn_store.commit_turn
+         ~keepers_dir
+         ~keeper_id:keeper_name
+         ~turn_id:(Ids.Turn_id.of_string turn_id)
+         ~runtime_kind:Keeper_canonical_turn_store.Acp_cli
+         ~runtime_id
+         ~user_input
+         ~tool_calls_json
+         ~assistant_output
+         ~usage_json
+         ?compaction_epoch_id
+         ~created_at
+         ()
+     with
+     | Ok _ -> ()
+     | Error err ->
+       Log.Keeper.warn
+         ~keeper_name
+         "canonical turn store commit skipped for ACP turn_id=%s: %s"
+         turn_id
+         (Keeper_canonical_turn_store.store_error_to_string err));
+    after_append ())
+;;
+
 let effective_held_for_resume ~resume_system_notice previously_held =
   match resume_system_notice with
   | None -> previously_held
@@ -2569,6 +2619,7 @@ let run_without_lifecycle
       ~accepts_image_input
       ~on_session_settled
       ~on_results_ready
+      ~on_history_ready
       ~official_client_continuation
       ~outbox_viewer
       ~read_retained_media
@@ -3851,35 +3902,19 @@ let run_without_lifecycle
         in
         execute_with_entry entry ~persistent:false)
   in
-  let commit_acp_canonical_turn ~turn_id ~tool_calls_json ~assistant_output ~usage_json =
-    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-    let compaction_epoch_id =
-      match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:keeper_name with
-      | Ok (Some anchor) -> Some anchor.Keeper_compaction.epoch_id
-      | Ok None | Error _ -> None
-    in
-    match
-      Keeper_canonical_turn_store.commit_turn
-        ~keepers_dir
-        ~keeper_id:keeper_name
-        ~turn_id:(Ids.Turn_id.of_string turn_id)
-        ~runtime_kind:Keeper_canonical_turn_store.Acp_cli
-        ~runtime_id
-        ~user_input:goal
-        ~tool_calls_json
-        ~assistant_output
-        ~usage_json
-        ?compaction_epoch_id
-        ~created_at:(Time_compat.now ())
-        ()
-    with
-    | Ok _ -> ()
-    | Error err ->
-      Log.Keeper.warn
-        ~keeper_name
-        "canonical turn store commit skipped for ACP turn_id=%s: %s"
-        turn_id
-        (Keeper_canonical_turn_store.store_error_to_string err)
+  let stage_history ~turn_id ~tool_calls_json ~assistant_output ~usage_json ~after_append =
+    on_history_ready
+      (prepare_history_update
+         ~keepers_dir
+         ~keeper_name
+         ~runtime_id
+         ~turn_id
+         ~user_input:goal
+         ~tool_calls_json
+         ~assistant_output
+         ~usage_json
+         ~created_at:(Time_compat.now ())
+         ~after_append)
   in
   let turn_result =
     try
@@ -3974,16 +4009,16 @@ let run_without_lifecycle
         then clear_rollover_marker ~base_path ~keeper_id:keeper_name;
         session_state := settled;
         on_session_settled settled;
-        (* Commit settled non-error host-stopped turns (e.g. terminal surface
-           post / durable receipt wait) with empty visible prose so finalize's
-           [bind_turn_ref] rebinds them cleanly instead of dropping the turn. *)
+        (* Keep the tools of host-stopped turns in replay once accepted.
+           These turns have no visible assistant text. *)
         (match projected with
          | Ok _ ->
-           commit_acp_canonical_turn
+           stage_history
              ~turn_id
              ~tool_calls_json:acp_tool_calls_json
              ~assistant_output:""
              ~usage_json:(`Assoc [])
+             ~after_append:(fun () -> ())
          | Error _ -> ());
         projected
       | Ok
@@ -4141,8 +4176,8 @@ let run_without_lifecycle
         in
         session_state := settled;
         on_session_settled settled;
-        (* Commit canonically into per-Keeper SQLite WAL so ACP turns preserve
-           full unbroken dialogue & tool continuity across ACP <-> HTTP failover. *)
+        (* The host can still refuse the response after the vendor settled.
+           Its resolution owns publication of this row and its compaction. *)
         (let usage_json =
            if nonzero_usage
            then
@@ -4155,24 +4190,30 @@ let run_without_lifecycle
                ]
            else `Assoc []
          in
-         commit_acp_canonical_turn
+         let after_append () =
+           Option.iter
+             (fun rollover ->
+                compact_for_rollover
+                  ?keep_ratio:(Runtime.compaction_keep_ratio_of_runtime_id runtime_id)
+                  ~keepers_dir
+                  ~keeper_id:keeper_name
+                  ~rollover
+                  ~initial_messages
+                  ())
+             rollover
+         in
+         stage_history
            ~turn_id
            ~tool_calls_json:acp_tool_calls_json
            ~assistant_output:prompt_res.text
-           ~usage_json);
+           ~usage_json
+           ~after_append);
         (match rollover with
          | Some rollover ->
-          compact_for_rollover
-            ?keep_ratio:(Runtime.compaction_keep_ratio_of_runtime_id runtime_id)
-            ~keepers_dir
-            ~keeper_id:keeper_name
-            ~rollover
-            ~initial_messages
-            ();
           record_rollover_marker ~base_path ~keeper_id:keeper_name ~runtime_id ~session_id;
           Log.Keeper.info
             ~keeper_name
-            "ACP context occupancy reached the rollover threshold (%d/%d tokens); compacted anchor and armed fresh session rollover"
+            "ACP context occupancy reached the rollover threshold (%d/%d tokens); armed fresh session rollover"
             rollover.used_tokens
             rollover.limit_tokens
          | None ->
@@ -4339,6 +4380,7 @@ let run
       ?(on_guidance_prepared = fun () -> Ok ())
       ~input_limit
       ~input_source
+      ~on_history_ready
       ~media_store
       ?argument_source
       ?official_task_reference
@@ -4473,6 +4515,7 @@ let run
              ~accepts_image_input
              ~on_session_settled
              ~on_results_ready
+             ~on_history_ready
              ~official_client_continuation
              ~outbox_viewer
              ~read_retained_media

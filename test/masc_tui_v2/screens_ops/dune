@@ -2,6 +2,7 @@
 
 (test
  (name test_screens_ops)
+ (modules test_screens_ops)
  (libraries
   masc_tui_core
   masc_tui_term
@@ -10,6 +11,19 @@
   masc_tui_protocol
   masc.keeper_chat_operations
   masc.keeper_chat_delivery_identity
+  masc_tui_store
+  masc_tui_screens_ops
+  yojson
+  alcotest))
+
+(test
+ (name test_work_views_pure)
+ (modules test_work_views_pure)
+ (libraries
+  masc_tui_core
+  masc_tui_term
+  masc_tui_ui
+  masc_tui_protocol
   masc_tui_store
   masc_tui_screens_ops
   yojson

@@ -353,6 +353,7 @@ describe('workspaces/knowledge', () => {
       votes_up: 3,
       votes_down: 0,
       comment_count: 1,
+      supported_reaction_emojis: ['👍', '🔥'],
       created_at: '2026-11-24T05:00:00Z',
     }
     const listeners = new Set<observer.ObserverListener>()
@@ -370,7 +371,7 @@ describe('workspaces/knowledge', () => {
         return jsonResponse({
           post,
           comments: [
-            { id: 'ma-comment-1', post_id: 'ma-post-1', author: 'minsu', content: 'Member visible reply', created_at: '2026-11-24T06:00:00Z' },
+            { id: 'ma-comment-1', post_id: 'ma-post-1', author: 'minsu', content: 'Member visible reply', votes_up: 7, votes_down: 0, reactions: [{ emoji: '👍', count: 2, reacted: false }], created_at: '2026-11-24T06:00:00Z' },
           ],
         })
       }
@@ -394,6 +395,10 @@ describe('workspaces/knowledge', () => {
     const buttons = [...container.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim())
     expect(buttons.some((t) => t === '답글' || t === '댓글 등록' || t === '+ 새 글')).toBe(false)
     expect(container.querySelector('form.kn-reply-form')).toBeNull()
+    // Counts stay readable; nothing offers to add a reaction or a vote.
+    expect(container.querySelector('.kn-comment')?.textContent).toContain('▲ 7')
+    expect(container.querySelector('.kn-comment')?.textContent).toContain('👍2')
+    expect(container.querySelector('button[aria-label="반응 추가"]')).toBeNull()
 
     // The account server's only board event carries no post id; the open post
     // is read again.

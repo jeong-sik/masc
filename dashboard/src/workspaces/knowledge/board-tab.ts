@@ -134,6 +134,8 @@ function ReactionBar(props: {
   readonly supportedEmojis: readonly string[]
   readonly onToggle: (emoji: string) => void
   readonly disabled?: boolean
+  /** A read-only view shows the counts and offers no way to add one. */
+  readonly readOnly?: boolean
 }) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -141,6 +143,7 @@ function ReactionBar(props: {
     () => partitionReactions(props.reactions, props.supportedEmojis),
     [props.reactions, props.supportedEmojis],
   )
+  const canAdd = !props.readOnly && collapsedZero.length > 0
 
   useEffect(() => {
     if (!pickerOpen) return
@@ -185,7 +188,7 @@ function ReactionBar(props: {
           <span class="tnum">${r.count}</span>
         </button>
       `)}
-      ${collapsedZero.length > 0 && html`
+      ${canAdd && html`
         <button
           type="button"
           class="kn-react-pill"
@@ -197,7 +200,7 @@ function ReactionBar(props: {
           +☺
         </button>
       `}
-      ${pickerOpen && collapsedZero.length > 0 && html`
+      ${pickerOpen && canAdd && html`
         <div class="kn-react-picker" role="group" aria-label="이모지 선택">
           ${collapsedZero.map((emoji) => html`
             <button
@@ -1392,6 +1395,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             reactions=${activePost.reactions}
             supportedEmojis=${activePost.supportedReactionEmojis}
             disabled=${busy || !canReactBoard}
+            readOnly=${isMultiAccount}
             onToggle=${(emoji: string) => void handleToggleReaction('post', activePost.id, emoji)}
           />
 
@@ -1420,7 +1424,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                     ${renderAudienceBadges(c.audience)}
                     <span>${formatRelativeTime(c.createdAt)}</span>
                   </div>
-                  ${!isMultiAccount && html`<div class="kn-actions">
+                  ${isMultiAccount ? html`<span class="tnum">▲ ${c.votes}</span>` : html`<div class="kn-actions">
                     <button type="button" class="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'up')}>
                       ▲ ${c.votes}
                     </button>
@@ -1450,6 +1454,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                   reactions=${c.reactions}
                   supportedEmojis=${activePost.supportedReactionEmojis}
                   disabled=${busy || !canReactBoard}
+                  readOnly=${isMultiAccount}
                   onToggle=${(emoji: string) => void handleToggleReaction('comment', c.id, emoji)}
                 />
               </div>

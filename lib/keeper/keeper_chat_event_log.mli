@@ -289,6 +289,10 @@ type cursor_refusal =
   | Offset_inside_row
   | Cursor_pair_mismatch
 
+val all_of_cursor_refusal : cursor_refusal list
+(** [Keeper_chat_public_error.kind] carries a {!cursor_refusal} and
+    enumerates its cases through this list. *)
+
 val cursor_refusal_to_wire : cursor_refusal -> string
 
 (** How a held offset and a held seq failed to be the two halves of one page's

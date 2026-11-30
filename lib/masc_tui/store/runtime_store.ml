@@ -201,6 +201,8 @@ type t = {
   fusion_scroll_offset : int;
   connector_selected_index : int;
   connector_scroll_offset : int;
+  connector_binding_selected_index : int;
+  connector_binding_scroll_offset : int;
   mcp_client_selected_index : int;
   mcp_client_scroll_offset : int;
   addon_selected_index : int;
@@ -410,6 +412,8 @@ let empty =
     fusion_scroll_offset = 0;
     connector_selected_index = 0;
     connector_scroll_offset = 0;
+    connector_binding_selected_index = 0;
+    connector_binding_scroll_offset = 0;
     mcp_client_selected_index = 0;
     mcp_client_scroll_offset = 0;
     addon_selected_index = 0;
@@ -534,6 +538,8 @@ let set_tab active_tab t =
     fusion_scroll_offset = 0;
     connector_selected_index = 0;
     connector_scroll_offset = 0;
+    connector_binding_selected_index = 0;
+    connector_binding_scroll_offset = 0;
     mcp_client_selected_index = 0;
     mcp_client_scroll_offset = 0;
     tools_catalog_selected_index = 0;
@@ -2012,6 +2018,22 @@ let filtered_mcp_clients t =
         || List.exists (contains_ci ~needle:q) c.capabilities)
       items
 
+let connector_channel_names ~connector_id t =
+  match String_map.find_opt connector_id t.connector_names with
+  | Some xs -> xs
+  | None -> []
+
+let connector_channel_name ~connector_id ~channel_id t =
+  List.find_map
+    (fun (m : Wire_runtime.connector_name_mapping) ->
+      if String.equal m.id channel_id then Some m.name else None)
+    (connector_channel_names ~connector_id t)
+
+let connector_bindings (c : Wire_runtime.connector_row) =
+  match c.configured_bindings with
+  | Wire_runtime.Bindings_read bindings -> bindings
+  | Wire_runtime.Bindings_unreadable _ -> []
+
 let filtered_connectors t =
   let cs =
     match Observed.to_option t.connectors with
@@ -2025,9 +2047,14 @@ let filtered_connectors t =
       (fun (c : Wire_runtime.connector_row) ->
         contains_ci ~needle:q c.connector_id
         || contains_ci ~needle:q c.display_name
-        || (match c.channel with
-            | Some ch -> contains_ci ~needle:q ch
-            | None -> false)
+        || List.exists
+             (fun (b : Wire_runtime.connector_binding) ->
+               contains_ci ~needle:q b.channel_id
+               || contains_ci ~needle:q b.keeper_name
+               || Option.fold ~none:false ~some:(contains_ci ~needle:q)
+                    (connector_channel_name ~connector_id:c.connector_id
+                       ~channel_id:b.channel_id t))
+             (connector_bindings c)
         ||
         match c.error with
         | Some err -> contains_ci ~needle:q err
@@ -2222,6 +2249,12 @@ let select_lane_by_id lane_id t =
 let selected_connector t =
   let cs = filtered_connectors t in
   List.nth_opt cs (clamp_index (List.length cs) t.connector_selected_index)
+
+let selected_connector_binding t =
+  Option.bind (selected_connector t) (fun c ->
+    let bindings = connector_bindings c in
+    List.nth_opt bindings
+      (clamp_index (List.length bindings) t.connector_binding_selected_index))
 
 let subscription_window_count t =
   List.fold_left
@@ -2580,7 +2613,9 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                 (if changed then 0 else t.detail_scroll_offset);
             })
   | Nav.Runtime_connectors ->
-      if pane_index = 1 then
+      (* Panes: 0 connectors, 1 the selected connector's bindings, 2 MCP
+         clients. *)
+      if pane_index = 2 then
         let len = List.length (filtered_mcp_clients t) in
         let mcp_client_selected_index =
           clamp_index len (t.mcp_client_selected_index + delta)
@@ -2590,6 +2625,25 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
             ~scroll:t.mcp_client_scroll_offset mcp_client_selected_index
         in
         { t with mcp_client_selected_index; mcp_client_scroll_offset }
+      else if pane_index = 1 then
+        let len =
+          match selected_connector t with
+          | Some c -> List.length (connector_bindings c)
+          | None -> 0
+        in
+        let connector_binding_selected_index =
+          clamp_index len (t.connector_binding_selected_index + delta)
+        in
+        let connector_binding_scroll_offset =
+          Store_scroll.adjust_scroll ?viewport_rows
+            ~scroll:t.connector_binding_scroll_offset
+            connector_binding_selected_index
+        in
+        {
+          t with
+          connector_binding_selected_index;
+          connector_binding_scroll_offset;
+        }
       else
         let len = List.length (filtered_connectors t) in
         let connector_selected_index =
@@ -2599,7 +2653,18 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
           Store_scroll.adjust_scroll ?viewport_rows
             ~scroll:t.connector_scroll_offset connector_selected_index
         in
-        { t with connector_selected_index; connector_scroll_offset }
+        let moved =
+          not (Int.equal connector_selected_index t.connector_selected_index)
+        in
+        {
+          t with
+          connector_selected_index;
+          connector_scroll_offset;
+          connector_binding_selected_index =
+            (if moved then 0 else t.connector_binding_selected_index);
+          connector_binding_scroll_offset =
+            (if moved then 0 else t.connector_binding_scroll_offset);
+        }
   | Nav.Runtime_addons_browser ->
       if t.addon_catalog_mode then
         if pane_index = 1 then
@@ -2723,6 +2788,8 @@ let set_filter filter_query t =
     fusion_scroll_offset = 0;
     connector_selected_index = 0;
     connector_scroll_offset = 0;
+    connector_binding_selected_index = 0;
+    connector_binding_scroll_offset = 0;
     mcp_client_selected_index = 0;
     mcp_client_scroll_offset = 0;
     tools_catalog_selected_index = 0;
@@ -2964,11 +3031,6 @@ let apply_connector_names ~connector_id mappings t =
     t with
     connector_names = String_map.add connector_id mappings t.connector_names;
   }
-
-let connector_channel_names ~connector_id t =
-  match String_map.find_opt connector_id t.connector_names with
-  | Some xs -> xs
-  | None -> []
 
 let apply_tool_quality ~observed_at tq t =
   {

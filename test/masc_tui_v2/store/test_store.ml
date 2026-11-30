@@ -5744,17 +5744,16 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   Alcotest.(check int) "Down on pane 1 preserves Goals selected_index (4)" 4
     m_pipe_dn.work.selected_index;
 
-  (* Runtime_connectors: 6 connectors on pane 0, 2 MCP clients on pane 1 *)
+  (* Runtime_connectors: 6 connectors on pane 0, their bindings on pane 1, 2
+     MCP clients on pane 2 *)
   let conns6 =
     List.init 6 (fun i : Wire_runtime.connector_row ->
         {
           connector_id = Printf.sprintf "conn-%d" i;
           display_name = Printf.sprintf "Conn %d" i;
           connection = Wire_runtime.Connector_connected;
-          channel = None;
           error = None;
-          binding_count = 1;
-          configured_bindings = [];
+          configured_bindings = Wire_runtime.Bindings_read [];
         })
   in
   let mcps2 =
@@ -5787,8 +5786,11 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   in
   Alcotest.(check int) "Runtime connectors pane 0 End lands on index 5" 5
     m_tc_end.runtime.connector_selected_index;
-  let m_tc_tab, _ =
+  let m_tc_bindings, _ =
     Update.step ~now:t0 m_tc_end (Msg.Key_event (key Keymap.Input.Tab))
+  in
+  let m_tc_tab, _ =
+    Update.step ~now:t0 m_tc_bindings (Msg.Key_event (key Keymap.Input.Tab))
   in
   Alcotest.(check int) "Tab preserves Connectors selected_index (5)" 5
     m_tc_tab.runtime.connector_selected_index;
@@ -5797,9 +5799,9 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   let m_tc_dn, _ =
     Update.step ~now:t0 m_tc_tab (Msg.Key_event (key Keymap.Input.Down))
   in
-  Alcotest.(check int) "Down on pane 1 moves mcp_client_selected_index to 1" 1
+  Alcotest.(check int) "Down on pane 2 moves mcp_client_selected_index to 1" 1
     m_tc_dn.runtime.mcp_client_selected_index;
-  Alcotest.(check int) "Down on pane 1 preserves Connectors index (5)" 5
+  Alcotest.(check int) "Down on pane 2 preserves Connectors index (5)" 5
     m_tc_dn.runtime.connector_selected_index;
 
   (* Knowledge_memory: 4 conflicts on pane 0, 1 diff entry on pane 1 *)

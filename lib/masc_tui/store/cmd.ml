@@ -367,7 +367,7 @@ type post_request =
   | Post_connector_unbind of {
       connector : string;
       channel_id : string;
-      keeper_name : string option;
+      keeper_name : string;
     }
   | Post_repo_add of { url : string; branch : string option }
   | Post_task_cancel of {
@@ -1283,14 +1283,13 @@ let post_request_body = function
   | Post_connector_bind { connector = _; channel_id; keeper_name } ->
       Wire_runtime.encode_connector_bind ~channel_id ~keeper_name
   | Post_connector_unbind { connector = _; channel_id; keeper_name } ->
-      let base = [ ("channel_id", `String channel_id) ] in
-      let fields =
-        match keeper_name with
-        | Some k when not (String.equal (String.trim k) "") ->
-            base @ [ ("keeper_name", `String (String.trim k)) ]
-        | Some _ | None -> base
-      in
-      `Assoc fields
+      (* [keeper_name] makes the server refuse a channel that has since gone
+         to another Keeper. *)
+      `Assoc
+        [
+          ("channel_id", `String channel_id);
+          ("keeper_name", `String keeper_name);
+        ]
   | Post_repo_add { url; branch } ->
       let base = [ ("url", `String url) ] in
       let fields =

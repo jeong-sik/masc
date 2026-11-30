@@ -8364,58 +8364,60 @@ and execute_action ~now (m : Model.t) action =
             | Rbac.Allowed ->
             match Runtime_store.selected_connector m.runtime with
             | Some conn -> (
-                match conn.configured_bindings with
-                | b :: _ ->
-                    let keeper_name =
-                      if String.equal (String.trim b.keeper_name) "" then None
-                      else Some b.keeper_name
-                    in
+                match
+                  ( conn.configured_bindings
+                  , Runtime_store.selected_connector_binding m.runtime )
+                with
+                | Wire_runtime.Bindings_read _, Some b ->
+                    let connector = conn.connector_id in
+                    let channel_id = b.channel_id in
+                    let keeper_name = b.keeper_name in
                     (* The ask names the Keeper, so an ask repeated because the
                        channel went to another Keeper reads differently. *)
-                    let bound_to =
-                      match keeper_name with
-                      | Some name -> " -> " ^ name
-                      | None -> ""
-                    in
                     unbind_on_second_press ~now
                       ~target:
                         (Model.Unbind_connector_channel
-                           {
-                             connector = conn.connector_id;
-                             channel_id = b.channel_id;
-                             keeper_name;
-                           })
+                           { connector; channel_id; keeper_name })
                       ~ask:
                         (Say.make
                            ~ko:
                              (Printf.sprintf
-                                "한 번 더 [U]를 누르면 커넥터 바인딩을 해제합니다: %s (%s)%s"
-                                conn.connector_id b.channel_id bound_to)
+                                "한 번 더 [U]를 누르면 커넥터 바인딩을 해제합니다: %s (%s) -> %s"
+                                connector channel_id keeper_name)
                            ~en:
                              (Printf.sprintf
-                                "Press [U] again to unbind connector: %s (%s)%s"
-                                conn.connector_id b.channel_id bound_to))
+                                "Press [U] again to unbind connector: %s (%s) -> %s"
+                                connector channel_id keeper_name))
                       ~sent:
                         (Say.make
                            ~ko:
                              (Printf.sprintf "커넥터 바인딩 해제 요청: %s (%s)"
-                                conn.connector_id b.channel_id)
+                                connector channel_id)
                            ~en:
                              (Printf.sprintf "Unbinding connector: %s (%s)"
-                                conn.connector_id b.channel_id))
+                                connector channel_id))
                       ~req:
                         (Cmd.Post_connector_unbind
-                           {
-                             connector = conn.connector_id;
-                             channel_id = b.channel_id;
-                             keeper_name;
-                           })
+                           { connector; channel_id; keeper_name })
                       m
-                | [] ->
+                | Wire_runtime.Bindings_read _, None ->
                     ( Model.with_toast ~now ~level:Model.Toast_warning
                         (Say.make
                            ~ko:("해제할 바인딩이 없습니다: " ^ conn.connector_id)
                            ~en:("No bound channels to unbind: " ^ conn.connector_id))
+                        m
+                    , [] )
+                | Wire_runtime.Bindings_unreadable reason, (Some _ | None) ->
+                    ( Model.with_toast ~now ~level:Model.Toast_warning
+                        (Say.make
+                           ~ko:
+                             (Printf.sprintf
+                                "서버가 바인딩 저장소를 읽지 못했습니다: %s (%s)"
+                                conn.connector_id reason)
+                           ~en:
+                             (Printf.sprintf
+                                "The server cannot read the binding store: %s (%s)"
+                                conn.connector_id reason))
                         m
                     , [] ))
             | None -> (m, []))

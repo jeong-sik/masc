@@ -520,12 +520,15 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `a`
      restore, `x` delete), **Runtime Params** (`e` set, `x` clear), and live
      **Async Requests** (`/api/v1/async-requests`).
-6. **Connectors**: dedicated 2-pane screen for Channel Gate Connectors (`n`
+6. **Connectors**: dedicated 3-pane screen (`Tab` switches panes). Left top:
+   Channel Gate Connectors with their bound channels and binding count (`n`
    opens the Connector bind form: connector name such as `discord`, channel ID
    with live `/api/v1/gate/connector/names` picker via `←`/`→`, and the Keeper
-   to bind via `?name=<connector>`, `U` twice within 2.5 seconds unbind) on the
-   left and Connected MCP
-   Clients + Browser/Addons summary on the right (`Tab` switches panes).
+   to bind via `?name=<connector>`). Left bottom: the selected connector's
+   bindings (channel name, channel ID, Keeper); `U` twice within 2.5 seconds
+   unbinds the selected row. Right: Connected MCP Clients + Browser/Addons
+   summary. A binding row the client cannot decode fails the connector read, and
+   a binding store the server cannot read is shown as unreadable, not as empty.
 7. **Addons & Browser (Operator)**: dedicated 2-pane operator cockpit (`Tab`
    switches panes; press **`p`** to toggle the **Package Catalog** browser backed
    by `/api/v1/lane-addons/package-catalog` & `/api/v1/lane-addons/package-preview`

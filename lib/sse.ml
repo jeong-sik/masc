@@ -304,10 +304,6 @@ let event_buffer_events_for_test () =
 let set_event_buffer_for_test events =
   Atomic.set event_buffer (event_buffer_state_of_events events)
 
-let rewrite_event_buffer_for_test () =
-  Lockfree_atomic.update event_buffer (fun state ->
-    { state with count = state.count })
-
 (** Add one canonical delivery to the replay buffer, maintaining max size. *)
 let buffer_event delivery =
   Lockfree_atomic.update_with_commit event_buffer (fun state ->

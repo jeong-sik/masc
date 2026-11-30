@@ -544,8 +544,8 @@ let validate_receipt_recurrence ~payload ~recurrence =
        schedule"
 ;;
 
-(* The key an edit gives a receipt delivery; a new schedule gets a fresh one
-   where the write starts. An edit keeps the stored row's key, so a wait
+(* The key an edit gives a receipt delivery; [handle_write] gives a new
+   schedule a fresh one itself. An edit keeps the stored row's key, so a wait
    recorded under it goes on. The store edits only a row that is [Scheduled]
    or [Due] ([Schedule_domain.modify_allowed]) and refuses one that has
    started or ended, so an edit is always of the occurrence the key names. A
@@ -1046,9 +1046,8 @@ type write_action =
   | Create_schedule
   | Update_schedule
 
-(* What a write works on once the stored row has been read. A create may name
-   the id of the row it makes. An update always names the id and holds the row
-   it found under it. *)
+(* What a write works on. A create names at most the id of the row it makes. An
+   update names the id and holds the row it read under it. *)
 type write_target =
   | New_row of { schedule_id : string option }
   | Stored_row of
@@ -1092,7 +1091,11 @@ let handle_write ~action ~kind ~tool_name ~start_time ctx args =
       | Stored_row { stored; _ } ->
         (match supplied_kind with
          | Some _ -> plain (recurrence_of_arg args)
-         | None -> Ok stored.recurrence)
+         | None ->
+           (* Without a kind the create parser answers one_shot, which would
+              let a watch or a receipt through validation on a recurring row.
+              The store keeps the stored recurrence either way. *)
+           Ok stored.recurrence)
     in
     let* () = plain (validate_receipt_recurrence ~payload ~recurrence) in
     let* watch = plain (validate_watch_recurrence ~payload ~recurrence) in

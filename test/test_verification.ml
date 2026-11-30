@@ -4862,6 +4862,154 @@ let test_checkout_relative_artifact_is_not_guessed () =
    profile resolver, which raises for every undeclared producer, so a submit
    carrying an artifact reference died in the resolver instead of recording
    what the judge needs: the reference, and that it could not be read. *)
+(* [#55887 follow-up]: a producer-relative artifact path resolves against the
+   producer's sandbox root and nowhere else. #55887's project-root fallback
+   made server state, sibling playgrounds and the server checkout resolvable
+   behind the submitter's reference. These fixtures put files where only that
+   fallback can reach them and hold the typed miss. *)
+
+let test_server_masc_state_is_not_captured_as_evidence () =
+  with_temp_dir (fun base_path ->
+    let config = W.default_config base_path in
+    ignore (W.init config ~agent_name:(Some "fallback-worker"));
+    ensure_keeper_meta config "fallback-worker";
+    ensure_producer_playground config "fallback-worker";
+    (* project_root/.masc is the server's own state directory and
+       config/runtime.toml is where keys can live. Naming it in a reference
+       must answer a typed miss, never a capture of the file. *)
+    let runtime =
+      Filename.concat
+        (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config")
+        "runtime.toml"
+    in
+    Fs_compat.mkdir_p (Filename.dirname runtime);
+    Fs_compat.save_file runtime "server_side_keys_live_here = true\n";
+    let snapshot =
+      VS.snapshot_submitted_evidence_json
+        ~base_path:config.base_path
+        ~worker:"fallback-worker"
+        [ "artifact:.masc/config/runtime.toml" ]
+    in
+    let open Yojson.Safe.Util in
+    let item = snapshot |> to_list |> List.hd in
+    match item |> member "kind" |> to_string with
+    | "artifact_unreadable" ->
+      Alcotest.(check string)
+        "the server .masc miss is typed missing"
+        (VS.evidence_read_failure_code VS.Evidence_missing)
+        (item |> member "reason" |> member "code" |> to_string);
+      (* The judge-facing record, not only the snapshot JSON: the stored
+         request's submitted_evidence must carry the typed miss. *)
+      let request_id = "vrf-fallback-masc" in
+      let receipt =
+        match
+          V.create_request
+            ~base_path:config.base_path
+            ~request_id
+            ~task_id:"task-4223"
+            ~worker:"fallback-worker"
+            ~criteria:[ "inspect the submitted artifact" ]
+            ~output:(`Assoc [ ("submitted_evidence", snapshot) ])
+            ()
+        with
+        | Error detail -> Alcotest.failf "request creation refused: %s" detail
+        | Ok _ ->
+          VS.submission_receipt
+            ~base_path:config.base_path
+            ~request_id
+            ~task_id:"task-4223"
+            ~worker:"fallback-worker"
+      in
+      let open Yojson.Safe.Util in
+      let diagnostics =
+        match receipt with
+        | Error _ -> Alcotest.fail "no submission receipt for the stored request"
+        | Ok receipt_json -> receipt_json |> member "diagnostics" |> to_list
+      in
+      Alcotest.(check bool)
+        "the stored request's submitted_evidence shows the typed miss" true
+        (List.exists
+           (fun item -> member "kind" item = `String "artifact_unreadable")
+           diagnostics);
+      Alcotest.(check bool)
+        "no captured body reached the stored record" false
+        (List.exists
+           (fun item -> member "kind" item = `String "artifact")
+           diagnostics)
+    | captured -> Alcotest.failf "server .masc state was captured as %s" captured)
+
+let test_a_sibling_playground_is_not_captured_as_evidence () =
+  with_temp_dir (fun base_path ->
+    let config = W.default_config base_path in
+    ignore (W.init config ~agent_name:(Some "fallback-worker"));
+    ensure_keeper_meta config "fallback-worker";
+    ensure_producer_playground config "fallback-worker";
+    let project_root = VS.project_root_of_base_path config.base_path in
+    let sibling_root =
+      Keeper_sandbox_config.host_root_abs_of_producer
+        ~base_path:project_root
+        ~agent_name:"sibling-keeper"
+    in
+    let secret_path = Filename.concat sibling_root "secret.txt" in
+    Fs_compat.mkdir_p (Filename.dirname secret_path);
+    Fs_compat.save_file secret_path "another keeper's private notes\n";
+    let prefix =
+      if String.starts_with ~prefix:(project_root ^ "/") sibling_root
+      then
+        String.sub sibling_root (String.length project_root + 1)
+          (String.length sibling_root - String.length project_root - 1)
+      else sibling_root
+    in
+    let reference = "artifact:" ^ Filename.concat prefix "secret.txt" in
+    let snapshot =
+      VS.snapshot_submitted_evidence_json
+        ~base_path:config.base_path
+        ~worker:"fallback-worker"
+        [ reference ]
+    in
+    let open Yojson.Safe.Util in
+    let item = snapshot |> to_list |> List.hd in
+    Alcotest.(check string) "the judge is told which reference missed"
+      reference (item |> member "reference" |> to_string);
+    match item |> member "kind" |> to_string with
+    | "artifact_unreadable" ->
+      Alcotest.(check string)
+        "a sibling playground's file is not captured"
+        (VS.evidence_read_failure_code VS.Evidence_missing)
+        (item |> member "reason" |> member "code" |> to_string)
+    | captured -> Alcotest.failf "a sibling playground was captured as %s" captured)
+
+(* #27552 spelled evidence repository-relative ("lib/..."). That spelling is
+   the server checkout's tree, not the producer's; the policy above the
+   reader keeps it a typed miss for the judge, who holds Read/Grep and a
+   [root_layout] naming the checkouts, to resolve. *)
+let test_a_repo_relative_path_stays_a_typed_miss () =
+  with_temp_dir (fun base_path ->
+    let config = W.default_config base_path in
+    ignore (W.init config ~agent_name:(Some "fallback-worker"));
+    ensure_keeper_meta config "fallback-worker";
+    ensure_producer_playground config "fallback-worker";
+    let server_copy =
+      Filename.concat (VS.project_root_of_base_path config.base_path) "lib/proof.ml"
+    in
+    Fs_compat.mkdir_p (Filename.dirname server_copy);
+    Fs_compat.save_file server_copy "the server checkout's copy\n";
+    let snapshot =
+      VS.snapshot_submitted_evidence_json
+        ~base_path:config.base_path
+        ~worker:"fallback-worker"
+        [ "artifact:lib/proof.ml" ]
+    in
+    let open Yojson.Safe.Util in
+    let item = snapshot |> to_list |> List.hd in
+    match item |> member "kind" |> to_string with
+    | "artifact_unreadable" ->
+      Alcotest.(check string)
+        "a repo-relative path stays a typed miss"
+        (VS.evidence_read_failure_code VS.Evidence_missing)
+        (item |> member "reason" |> member "code" |> to_string)
+    | captured -> Alcotest.failf "the server checkout was captured as %s" captured)
+
 let test_undeclared_producer_artifact_is_typed_missing () =
   with_eio_temp_dir (fun base_path ->
     let snapshot =
@@ -5172,6 +5320,12 @@ let () =
         test_undeclared_producer_artifact_is_typed_missing;
       Alcotest.test_case "a checkout-relative artifact path is not guessed" `Quick
         test_checkout_relative_artifact_is_not_guessed;
+      Alcotest.test_case "server .masc state is not captured as evidence" `Quick
+        test_server_masc_state_is_not_captured_as_evidence;
+      Alcotest.test_case "a sibling playground is not captured as evidence" `Quick
+        test_a_sibling_playground_is_not_captured_as_evidence;
+      Alcotest.test_case "a repo-relative path stays a typed miss" `Quick
+        test_a_repo_relative_path_stays_a_typed_miss;
       Alcotest.test_case "an injected artifact read answers the snapshot" `Quick
         test_injected_artifact_read_answers_the_snapshot;
       Alcotest.test_case "the reader routes by where the tree lives" `Quick

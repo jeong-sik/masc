@@ -218,7 +218,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 - 파일 내용과 이름이 있는 줄: backend 로 읽는다(`Keeper_sandbox_read_backend.read_complete_file`, `lib/keeper/keeper_sandbox_read_backend.mli:232-233`).
 - 프로젝트 root 와 참조 색인: 마커 파일과 `.ocaml-index` 를 sandbox 안 명령 하나로 찾는다(`run_command_with_status`, `:186-196`). Read·Grep 과 같은 backend 다.
   - 같은 명령이 서버 실행 파일이 있는지(`command -v <argv0>`)도 본다. backend 명령은 세션과 같은 빈 환경으로 돈다(`~env:[||]`, `lib/keeper/keeper_sandbox_read_backend.ml:246`). 없으면 세션을 열지 않고 `Server_unavailable` 로 끝난다(D2).
-  - 찾은 파일의 첫 줄이 `#!` 이면 같은 명령이 그 interpreter 도 찾는다. `#!/usr/bin/env <이름>` 이면 `<이름>` 을 `command -v` 로, 그 밖에는 `#!` 뒤의 경로를 `test -x` 로 본다. npm 으로 까는 서버 다섯은 모두 `#!/usr/bin/env node` 로 시작한다(D8). interpreter 가 없으면 `Server_unavailable` 에 그 이름을 싣는다.
+  - 찾은 파일의 첫 줄이 `#!` 이면 같은 명령이 그 interpreter 도 찾는다. `#!` 뒤의 첫 낱말이 interpreter 경로다. 그것이 `/usr/bin/env` 면 그 뒤에서 `-` 로 시작하지 않는 첫 낱말(`env -S` 도 같다)을 `command -v` 로, 그 밖에는 그 경로를 `test -x` 로 본다. 그 뒤의 인자는 보지 않는다. npm 으로 까는 서버 다섯은 모두 `#!/usr/bin/env node` 로 시작한다(D8). interpreter 가 없으면 `Server_unavailable` 에 그 이름을 싣는다.
   - 같은 명령이 Keeper root 와 대상 파일의 `realpath` 도 돌려준다. 지금 코드가 양쪽을 `realpath` 로 맞추는 이유(`/var` 와 `/private/var`, `keeper_tool_code_query.ml:78-82`)는 endpoint 에서도 그대로다.
   - 답의 경로는 그 `realpath` 와 원래 root 둘 다와 글자로 비교한다. 둘 다 아니면 세션을 닫은 뒤 backend 명령 하나로 그 경로의 `realpath` 를 다시 묻는다. 호스트 `realpath` 는 쓰지 않는다.
 - 파일 URI 는 endpoint 경로로 만든다(`confined_path_of_host`, `:60-64`).
@@ -356,14 +356,15 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
     - 그래서 여덟과 `node` 는 `path=` 의 디렉터리에 있어야 한다. `path=` 에 넣는 디렉터리에는 규칙이 있다. 어기면 shim 이 설정 전체를 거절하고, 그 endpoint 의 요청은 Execute·Read 까지 모두 실패한다(`:1920-1924`).
       - `path=` 의 항목은 시스템 읽기 root(`/usr`·`/bin`·`/sbin`·`/lib`·`/lib64`·`/etc`·`/opt`·`/proc`·`/sys`)나 `read_roots=` 항목 아래에 있어야 한다(`:377-378`, `:537-548`). `/home` 은 시스템 읽기 root 가 아니다.
       - `path=` 의 항목은 `write_roots` 아래에 있으면 안 된다(`:518-525`). Effect 요청을 돌릴 때는 실제 경로로 푼 항목이 `remote_root` 안이나 그 위, 공유 `/tmp` 아래여도 거절한다(`:1060-1077`).
-      - `read_roots=` 항목은 `remote_root` 와 같거나, 그것을 품거나, 그 안에 있으면 안 된다(`:484-491`).
+      - `read_roots=` 항목은 `remote_root` 와 같거나, 그것을 품거나, 그 안에 있으면 안 된다(`:484-491`). 공유 `/tmp` 나 `write_roots` 항목 아래에 있어도 안 된다(`:500-509`).
     - opam 으로 깐 `ocamllsp` 는 switch 의 `bin` 만 읽지 않는다. 표준 라이브러리가 든 switch 의 `lib` 도 읽는다. 그래서 둘 중 하나로 깐다.
-      - opam root 를 통째로 `read_roots=` 에 넣고, switch 의 `bin` 을 `path=` 에 넣는다. microVM 기본값도 opam root 를 통째로 연다(`lib/config/env_config_sandbox.ml:326-332`, `:352-357`). `remote_root` 를 품는 opam root 는 넣을 수 없다.
+      - opam root 를 통째로 `read_roots=` 에 넣고, switch 의 `bin` 을 `path=` 에 넣는다. microVM 기본값도 opam root 를 통째로 연다(`lib/config/env_config_sandbox.ml:328-332`, `:352-357`). `remote_root` 를 품는 opam root 는 넣을 수 없다.
       - switch 를 `/opt` 같은 시스템 읽기 root 아래에 깐다.
       - nvm 이나 HOME 아래 npm prefix 로 깐 `node` 와 npm 서버도 같은 규칙을 따른다.
     - opam 변수가 필요하면 `env_file=` 로 준다. `path=` 와 같은 운영자 선언이다(`:114-121`). `env_file` 은 공유 `/tmp` 나 `write_roots` 아래에 둘 수 없다(`:527-535`).
-    - 확인은 masc 를 거쳐 한다. 깐 뒤 그 endpoint 의 Keeper 에게 아래 반복문을 Execute 의 Effect 요청으로 돌리게 한다.
-      - 이 요청은 D3 의 lease 전 명령과 같은 shim, 같은 설정, 같은 Effect 상자로 돈다(runner 기본값 `Effect`, `lib/keeper/keeper_sandbox_remote.ml:1477`). 설정이 거절되면 이 요청부터 실패한다.
+    - 확인은 masc 를 거쳐 한다. 깐 뒤 그 endpoint 의 Keeper 에게 아래 반복문을 Execute `intent="request_effect"` 로 돌리게 한다(`config/tools/Execute.toml:14-20`, `:77-81`). 이 요청은 Gate 를 거친다.
+      - 이 요청은 D3 의 lease 전 명령과 같은 shim, 같은 설정, 같은 Effect 상자로 돈다. D3 의 backend 명령도 runner 기본값 `Effect` 로 돈다(`lib/keeper/keeper_sandbox_remote.ml:1477`). 설정이 거절되면 이 요청부터 실패한다.
+      - 기본값 `intent="auto"` 로 부르면 안 된다. `private_home = true` 인 endpoint 에서는 읽기만 하는 명령이 Keeper 의 observation 설정대로 Effect 가 아닌 상자(`Observe`·`Guest_local`)로 갈 수 있다(`lib/keeper/keeper_sandbox_shell_ir_target.ml:197-220`).
 
       ```sh
       for c in ocamllsp marksman pyright-langserver bash-language-server \
@@ -386,7 +387,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
     - `.git` 은 git worktree 에서 디렉터리가 아니라 파일이다. 그래서 있는지만 본다. 지금 코드도 `Sys.file_exists` 로 본다(`lsp_project_root.ml:41-42`). D3 의 sandbox 명령도 같은 조건(`test -e`)으로 본다.
     - 바꾸는 곳은 A3 다(§8). A5 의 pyright 실측은 A3 뒤에야 masc checkout 의 `.py` 로 할 수 있다.
     - 같은 이유는 `Boundary_root` 언어(Markdown·Bash·JSON·YAML·C#)에도 맞는다. 이 언어들은 지금 Keeper root 를 root 로 쓴다(`lsp_process_manager.ml:166`, `lsp_project_root.ml:37`).
-      - Keeper root 는 모든 clone 의 한 층 위다(`lib/lsp_client/lsp_project_root.mli:3-8`). 그래서 이 언어들의 서버는 상관없는 clone 까지 읽는다. `lsp_process_manager.ml:141-147` 의 주석은 「서버가 checkout 전체를 본다」고 적지만, 실제로는 checkout 여럿의 위를 본다.
+      - 호스트 playground 에서 Keeper root 는 모든 clone 의 한 층 위다(`lib/lsp_client/lsp_project_root.mli:3-8`). endpoint 의 Keeper root 도 같은 모양인지는 이 RFC 가 확인하지 않았다. 같은 모양이면 이 언어들의 서버는 상관없는 clone 까지 읽는다. `lsp_process_manager.ml:141-147` 의 주석은 「서버가 checkout 전체를 본다」고 적지만, 실제로는 checkout 여럿의 위를 본다.
       - Markdown 은 장부 2위다(25.6%, Keeper 24명). Marksman 은 저장소 root 가 있어야 파일을 넘어 답한다(아래).
       - 운영자 결정(§9 8)은 Python 만 다뤘다. 이 RFC 는 이 언어들의 root 를 바꾸지 않는다. 바꾸기로 하면 같은 A3 에서 바꾼다.
   - 질문(정의·hover·참조)이 얼마나 쓸모 있는지는 언어마다 다르다. Marksman 은 링크와 heading 으로 답하고, 저장소 root(git 저장소나 `.marksman.toml`)가 있어야 파일을 넘어 답한다(marksman README). 쓸모는 첫 주 기록(§2-4)으로 본다.

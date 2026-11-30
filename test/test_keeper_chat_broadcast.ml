@@ -169,7 +169,27 @@ let test_projection_opens_a_reasoning_per_thinking_block () =
   Alcotest.(check (list string)) "another block's stop leaves it open" [ "3:0 CUSTOM -" ]
     (frame_summary (state, other_stop));
   Alcotest.(check (list string)) "a delta without a response has no frame" []
-    (frame_summary (project ~seq:3 state (thinking ~response:None "old line")))
+    (frame_summary (project ~seq:3 state (thinking ~response:None "old line")));
+  (* Text and thinking of one response share the stream scope: neither closes
+     the other. *)
+  let _, same_response =
+    project ~seq:4 state (E.Text_delta
+      {text="hi"; response=Observed_response { response_generation = 0; response_scope = 5 }})
+  in
+  Alcotest.(check (list string)) "text of the same response leaves the reasoning open"
+    [ "4:0 TEXT_MESSAGE_START keeper-message-run-2-0-5"
+    ; "4:1 TEXT_MESSAGE_CONTENT keeper-message-run-2-0-5" ]
+    (frame_summary (state, same_response));
+  let _, other_text =
+    project ~seq:4 state (E.Text_delta
+      {text="hi"; response=Observed_response { response_generation = 0; response_scope = 4 }})
+  in
+  Alcotest.(check (list string)) "another response's text closes the open reasoning first"
+    [ "4:0 REASONING_MESSAGE_END keeper-reasoning-run-2-0-5-0"
+    ; "4:1 REASONING_END keeper-reasoning-run-2-0-5-0"
+    ; "4:2 TEXT_MESSAGE_START keeper-message-run-2-0-4"
+    ; "4:3 TEXT_MESSAGE_CONTENT keeper-message-run-2-0-4" ]
+    (frame_summary (state, other_text))
 
 (* A turn's end and a provider retry close every open item, reasoning first,
    then the message, then the tool calls in start order. *)
@@ -189,10 +209,16 @@ let test_projection_closes_open_items () =
   let state, _ =
     project ~seq:3 state (E.Tool_call_end { occurrence = call 0; tool_call_id = None }) in
   let state, _ = project ~seq:4 state (E.Text_delta {text="hi"; response=Unobserved_scope (None)}) in
-  let state, _ = project ~seq:5 state (thinking "why") in
+  let state, reasoning_opened = project ~seq:5 state (thinking "why") in
+  Alcotest.(check (list string)) "another response's thinking closes the open message first"
+    [ "5:0 TEXT_MESSAGE_END keeper-message-run-6-0-server"
+    ; "5:1 REASONING_START keeper-reasoning-run-6-0-5-0"
+    ; "5:2 REASONING_MESSAGE_START keeper-reasoning-run-6-0-5-0"
+    ; "5:3 REASONING_MESSAGE_CONTENT keeper-reasoning-run-6-0-5-0" ]
+    (frame_summary (state, reasoning_opened));
   let open_items =
     [ "REASONING_MESSAGE_END keeper-reasoning-run-6-0-5-0"; "REASONING_END keeper-reasoning-run-6-0-5-0"
-    ; "TEXT_MESSAGE_END keeper-message-run-6-0-server"; "TOOL_CALL_END -" ] in
+    ; "TOOL_CALL_END -" ] in
   let without_positions summary =
     List.map (fun line -> String.sub line (String.index line ' ' + 1)
       (String.length line - String.index line ' ' - 1)) summary in

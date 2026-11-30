@@ -74,6 +74,17 @@ let reasoning state ~index (response : Ag_ui.response_identity option) : Ag_ui.r
 
 let same_reasoning a b = String.equal (Ag_ui.reasoning_id a) (Ag_ui.reasoning_id b)
 
+(* Whether [message] and [reasoning] belong to one provider response: same
+   turn and same stream scope. Another response's item must close first;
+   the same response keeps both (thinking and text of one answer). *)
+let same_response_message_reasoning (message : Ag_ui.text_message)
+    (reasoning : Ag_ui.reasoning) =
+  match message.author, reasoning with
+  | Ag_ui.Provider_scope scope, _ ->
+    Int.equal message.message_turn reasoning.reasoning_turn
+    && Int.equal scope reasoning.response.response_scope
+  | Ag_ui.Server_written, _ -> false
+
 let close_message ~timestamp state =
   match state.open_message with
   | None -> state, []
@@ -245,7 +256,16 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
            match state.open_message with
            | Some current when same_text_message current message -> state, []
            | Some _ | None ->
-             let state, closed = close_message ~timestamp state in
+             let state, closed =
+               match state.open_reasoning with
+               | Some r when not (same_response_message_reasoning message r) ->
+                 let state, closed = close_reasoning ~timestamp state in
+                 let state, closed_msg = close_message ~timestamp state in
+                 state, closed @ closed_msg
+               | Some _ | None ->
+                 let state, closed = close_message ~timestamp state in
+                 state, closed
+             in
              ( { state with open_message = Some message }
              , closed
                @ [ Ag_ui.text_message_start ~timestamp ~thread_id:state.thread_id
@@ -347,7 +367,16 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
            match state.open_reasoning with
            | Some current when same_reasoning current r -> state, []
            | Some _ | None ->
-             let state, closed = close_reasoning ~timestamp state in
+             let state, closed =
+               match state.open_message with
+               | Some m when not (same_response_message_reasoning m r) ->
+                 let state, closed = close_message ~timestamp state in
+                 let state, closed_reasoning = close_reasoning ~timestamp state in
+                 state, closed @ closed_reasoning
+               | Some _ | None ->
+                 let state, closed = close_reasoning ~timestamp state in
+                 state, closed
+             in
              ( { state with open_reasoning = Some r }
              , closed
                @ [ Ag_ui.reasoning_start ~timestamp ~thread_id:state.thread_id r

@@ -116,7 +116,15 @@ related: []
 | `KEEPER_CHAT_BATCH_BOUND`, `KEEPER_CONTINUATION_CHECKPOINT`, `KEEPER_EXTERNAL_EFFECT_COMPLETED`, `KEEPER_REPLY_DETAILS`, `KEEPER_TOOL_CALL_ADMITTED`, `KEEPER_TOOL_TRANSCRIPT_COMMITTED`, `KEEPER_ATTACHMENT` | masc 대화 operation 과 저장 사실 | 없다 | `masc.` |
 | `MASC_EVENT` | `/ag-ui/events` 의 masc 이벤트 | 없다 | `masc.` |
 
-- 마지막 세 묶음은 이벤트마다 뜻을 하나씩 맞대 보지 않았다. 단계 2 에서 이름을 바꿀 때 하나씩 본다.
+- 마지막 세 묶음은 층 2-b① 에서 이름을 바꿀 때 하나씩 맞대 봤다. 모두 1.0 에 같은 뜻의 이벤트가 없어 `masc.` 로 남는다.
+  - provider 스트림 이벤트(`KEEPER_STREAM_MESSAGE_*`, `KEEPER_STREAM_PING`, `KEEPER_CONTENT_BLOCK_*`): `RAW` 는 provider 이벤트를 번역하지 않고 넘긴다("untranslated"). masc 는 runtime 마다 다른 이벤트를 `Agent_core` 타입으로 옮겨 싣고, `stream_scope`·`content_generation` 같은 masc 의 값을 더한다.
+  - `KEEPER_RUNTIME_ATTEMPT_STARTED`: `STEP_STARTED` 는 `STEP_FINISHED` 와 짝을 이룬다. attempt 에는 끝 이벤트가 없고, 앞 attempt 의 끝나지 않은 글을 버리라는 뜻도 `STEP` 에 없다.
+  - `KEEPER_MODEL_CONTENT_ACTIVITY`: `ACTIVITY_*` 는 activity message 로 만들어져 message 순서 안에 자리를 남긴다(`ActivityMessage`). masc 의 것은 지나가는 진행 표시다.
+  - `KEEPER_STREAM_PROTOCOL_ERROR`: `RUN_ERROR` 는 run 을 끝낸다. 이 이벤트는 run 을 끝내지 않는다.
+  - `KEEPER_MEDIA_DELTA`, `KEEPER_ATTACHMENT`: 1.0 에는 서버가 내는 media 이벤트가 없다.
+  - `KEEPER_CHAT_BATCH_BOUND`: `SUBAGENT_*` 는 하위 agent 의 실행이다. 묶음은 operation 여럿이 모델 호출 하나를 나눠 쓰는 것이다.
+  - `KEEPER_REPLY_DETAILS`: `MESSAGES_SNAPSHOT` 은 producer 가 가진 message 전체를 보낸다. 이 이벤트는 한 턴의 최종 글과 outcome 을 알린다.
+  - `KEEPER_CONNECTED`, `KEEPER_PROVIDER_RETRY`, `KEEPER_CONTINUATION_CHECKPOINT`, `KEEPER_EXTERNAL_EFFECT_COMPLETED`, `KEEPER_TOOL_CALL_ADMITTED`, `KEEPER_TOOL_TRANSCRIPT_COMMITTED`, `MASC_EVENT`: 1.0 이벤트 목록에 뜻이 가까운 것이 없다.
 
 ### 1.4 run, operation, 턴
 
@@ -437,6 +445,11 @@ related: []
    - 층마다 서버, masc 클라이언트 셋, fixture 를 같이 바꾼다. 각 층의 CI 가 깨지지 않게 하기 위해서다.
    - 층 2-a: timestamp, `metadata.masc`, `toolCallId` 와 `providerToolCallId`, role.
    - 층 2-b: 응답 머리, 턴 CUSTOM, 기록으로 만드는 끝과 그 세 길, CUSTOM 이름과 생성기의 `.`, thinking, `messageId`, 두 SSE reader 와 observer 위치의 동시 전환, smoke 스크립트.
+     - PR 넷으로 나눠 쌓는다. 각 PR 이 서버와 masc 클라이언트를 같이 바꿔 main 이 늘 돈다.
+       - ①: CUSTOM 이름의 `masc.` 와 생성기의 `.`.
+       - ②: frame 위치 `(seq, 순번)`, SSE `id:`, 소비자 중복 제거, `since_seq` 포함 재생. frame 내용은 그대로라 순번은 늘 0 이다.
+       - ③: 응답마다 `messageId`, `REASONING_*`, 열린 item 닫기.
+       - ④: 응답 머리, 턴 CUSTOM, 기록으로 만드는 끝과 그 세 길, smoke 순서.
      - `messageId` 가 2-b 인 이유: 응답마다 message 를 열면 이벤트 하나가 frame 둘을 낸다(「frame 위치와 이어 받기」). 그 위치 `(seq, 순번)` 이 2-b 에서 생긴다. `TOOL_CALL_*` 는 이벤트 하나에 frame 하나라 2-a 에서 바꿀 수 있다.
    - 층 2-c: fixture 를 생성자마다 채우고 frame 시험과 순서 시험을 켠다.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.

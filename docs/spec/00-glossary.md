@@ -1021,7 +1021,7 @@ status: reference
   [Keeper_terminal_reason](../../lib/keeper_runtime/keeper_terminal_reason.mli)
 
 **Stop Reason (제공자 발화 중단 사유)**
-: 모델 제공자(LLM Provider)가 wire 스트림(`KEEPER_STREAM_MESSAGE_DELTA`)에 통보한 발화 중단 사유.
+: 모델 제공자(LLM Provider)가 wire 스트림(`masc.KEEPER_STREAM_MESSAGE_DELTA`)에 통보한 발화 중단 사유.
   MASC가 턴 전체를 어떻게 처리했는지를 분류하는 **Keeper Turn Outcome**(가시적 응답·체크포인트·게이트 대기 등)이나
   영수증 필드인 **Terminal Reason**과 다른 층위의 개념이다(#37723·#38508).
   - **Outcome과의 비일치**: 제공자의 12개 중단 사유 중 6개(`max_tokens`, `refusal`, `content_filter`,

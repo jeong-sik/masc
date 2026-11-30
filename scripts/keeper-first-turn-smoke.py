@@ -221,14 +221,14 @@ def require_chat_completion(output, expected_reply, keeper, request_id):
         kind = event.get('type')
         if kind == 'RUN_ERROR':
             raise SmokeError('Keeper chat stream reported a failed run')
-        if (state == 0 and kind == 'CUSTOM' and event.get('name') == 'KEEPER_CHAT_OPERATION_ACCEPTED'
+        if (state == 0 and kind == 'CUSTOM' and event.get('name') == 'masc.KEEPER_CHAT_OPERATION_ACCEPTED'
                 and isinstance(event.get('value'), dict)
                 and event['value'].get('operation_id') == request_id):
             state = 1
         elif (state == 1 and kind == 'RUN_STARTED' and event.get('threadId') == thread_id
               and event.get('runId') == run_id):
             state = 2
-        elif (state == 2 and kind == 'CUSTOM' and event.get('name') == 'KEEPER_REPLY_DETAILS'
+        elif (state == 2 and kind == 'CUSTOM' and event.get('name') == 'masc.KEEPER_REPLY_DETAILS'
               and masc_metadata(event).get('threadId') == thread_id
               and masc_metadata(event).get('runId') == run_id
               and isinstance(event.get('value'), dict)

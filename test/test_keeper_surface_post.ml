@@ -507,11 +507,33 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            (file_replay (SP.Files (png_id, [])))
        in
        (match half_sent.disposition, half_sent.failure_effect_disposition with
-        | Tool_result.Failed _, Tool_result.Proven_post_effect -> ()
+        | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
-          fail "a voice message that failed after its text is not a failure after the effect");
+          fail "a voice message that failed after its text is a partial post");
        check bool "the Keeper is told the text's id" true
          (Astring.String.is_infix ~affix:"discord-text-7" half_sent.raw_output);
+       let first_chunk_only =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta ~continuation_channel:discord_cont
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~mention_user_ids:_ ~attachments:_ ->
+             Error
+               (Channel_gate_discord_state.Send_failed
+                  (Channel_gate_discord_state.Partially_posted
+                     { posted =
+                         ( { Channel_gate_discord_state.message_id = "discord-chunk-1"
+                           ; content = "first"
+                           }
+                         , [] )
+                     ; error = Discord_rest_client.Network "timed out"
+                     })))
+           (file_replay (SP.Files (png_id, [])))
+       in
+       (match first_chunk_only.disposition, first_chunk_only.failure_effect_disposition with
+        | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
+        | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+          fail "a post whose later chunk failed is not reported as applied");
+       check bool "the Keeper is told which chunk is in the channel" true
+         (Astring.String.is_infix ~affix:"discord-chunk-1" first_chunk_only.raw_output);
        let missing_id = "att_" ^ String.make 64 'a' in
        let missing_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders

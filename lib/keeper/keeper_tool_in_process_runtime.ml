@@ -1706,6 +1706,17 @@ let replay_connector_post_with_senders
       (Keeper_surface_post.error_json
          (Printf.sprintf "%s send applied: %s" connector detail))
   in
+  (* Part of a post is in the channel and the rest is not, or may not be.
+     "Applied" would tell the Keeper it all went through, and "not applied"
+     would invite a repost of the posted part, so the outcome is unknown and
+     the detail names what is there. *)
+  let fail_partial connector detail =
+    Keeper_tool_execution.failure
+      ~class_:Tool_result.Runtime_failure
+      ~effect_disposition:Tool_result.Effect_outcome_unknown
+      (Keeper_surface_post.error_json
+         (Printf.sprintf "%s send partly applied: %s" connector detail))
+  in
   fun replay ->
   match replay with
   | Replay_native_post {input;route;content} ->
@@ -1815,10 +1826,10 @@ let replay_connector_post_with_senders
           in
           (match record_posted_text posted_text with
            | Error persist_detail ->
-             fail_after_effect Keeper_surface_post.discord_label
+             fail_partial Keeper_surface_post.discord_label
                (detail ^ "; local chat persistence of the posted part also failed: "
                 ^ persist_detail)
-           | Ok () -> fail_after_effect Keeper_surface_post.discord_label detail))
+           | Ok () -> fail_partial Keeper_surface_post.discord_label detail))
      | Error (Channel_gate_discord_state.Voice_failed_after_text _ as post_error) ->
        (* Discord returned the text's id, so the text is in the channel: the
           Keeper is told so and the conversation records it, or posting the
@@ -1828,9 +1839,9 @@ let replay_connector_post_with_senders
        in
        (match record_posted_text content with
         | Error persist_detail ->
-          fail_after_effect Keeper_surface_post.discord_label
+          fail_partial Keeper_surface_post.discord_label
             (detail ^ "; local chat persistence of the text also failed: " ^ persist_detail)
-        | Ok () -> fail_after_effect Keeper_surface_post.discord_label detail)
+        | Ok () -> fail_partial Keeper_surface_post.discord_label detail)
      | Ok message_id ->
        (match record_posted_text content with
         | Error detail ->

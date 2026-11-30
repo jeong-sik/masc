@@ -591,8 +591,11 @@ let send_files ?clock ~channel_id ~content ?reply_to_message_id
     let rec send first posted = function
       | [] -> Error (no_chunk_error ())
       | [ (last : outbound_message) ] ->
+        (* No request timeout for an upload: its duration grows with the
+           files, and a cancelled upload leaves the outcome unknown. The clock
+           is only for a rate limit's wait. *)
         Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
-          Discord_rest_client.send_files ?clock ~token ~channel_id
+          Discord_rest_client.send_files ~token ~channel_id
             ?content:(match last.content with "" -> None | text -> Some text)
             ?reply_to_message_id:(if first then reply_to_message_id else None)
             ~allowed_user_mentions:last.allowed_user_mentions ~files ())
@@ -655,8 +658,9 @@ let send_voice_message ?clock ~channel_id ~content ?reply_to_message_id
         message
     in
     let send_voice () =
+      (* As for files: no request timeout on an upload. *)
       Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
-        Discord_rest_client.send_voice_message ?clock ~token ~channel_id ~clip ())
+        Discord_rest_client.send_voice_message ~token ~channel_id ~clip ())
       |> Result.map_error (fun e -> Rest_error e)
     in
     post_text_then_voice ~send_text ~send_voice

@@ -241,7 +241,7 @@ val send_files :
     files ({!Discord_rest_client.send_files}) and earlier chunks are plain
     messages. Returns the id of the message that carries the files. A failure
     after an earlier chunk was sent returns [Partially_posted]. [clock] as in
-    {!send_message}. *)
+    {!send_message}, except that the upload itself has no request timeout. *)
 
 (** How a post that sends its text before its voice message failed. *)
 type post_error =

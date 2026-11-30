@@ -118,7 +118,6 @@ let storage_entries =
 
 let transport_entries =
   [
-    entry ~default:"true" "MASC_WS_ENABLED" "Enable WebSocket transport";
     entry ~default:"1048576" "MASC_WS_MAX_INBOUND_FRAME_BYTES"
       "Maximum inbound WebSocket frame payload size accepted before the \
        session is closed with WebSocket close code 1009. 0 disables the \
@@ -130,9 +129,6 @@ let transport_entries =
     Env_config_runtime.Transport.h2_snapshot_entry;
     entry ~default:"240" "MASC_STARTUP_STALL_SEC"
       "Seconds without boot progress before the startup watchdog ends the process";
-    entry ~default:"32" "MASC_WS_MAX_INBOUND_DISPATCHES_PER_SESSION"
-      "Maximum concurrent JSON-RPC request dispatch fibers admitted from one \
-       WebSocket session. 0 disables the per-session admission gate.";
   ]
 
 let keeper_entries =

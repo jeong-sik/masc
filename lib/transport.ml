@@ -5,13 +5,11 @@ type protocol =
   | JsonRpc
   | Rest
   | Sse
-  | Ws
 
 let protocol_to_string = function
   | JsonRpc -> "json-rpc"
   | Rest -> "rest"
   | Sse -> "sse"
-  | Ws -> "ws"
 
 (** REST API helpers *)
 module Rest = struct
@@ -29,18 +27,14 @@ module Rest = struct
     `List (List.map (fun value -> `String value) values)
 
   type auth_mode =
-    | Public
     | Conditional_bearer
     | Bearer_required
 
   let auth_mode_name = function
-    | Public -> "public"
     | Conditional_bearer -> "conditional_bearer"
     | Bearer_required -> "bearer_required"
 
   let auth_mode_description = function
-    | Public ->
-        "No bearer token is required for this route."
     | Conditional_bearer ->
         "Bearer token auth is required when workspace auth/token enforcement is active; loopback-local development may allow access without a bearer."
     | Bearer_required ->
@@ -75,8 +69,6 @@ module Rest = struct
         routes = [ (POST, "/api/v1/operator/action") ] };
       { operation = "masc_operator_confirm"; auth_mode = Bearer_required;
         routes = [ (POST, "/api/v1/operator/confirm") ] };
-      { operation = "masc_websocket_discovery"; auth_mode = Public;
-        routes = [ (GET, "/ws") ] };
       { operation = "masc_broadcast"; auth_mode = Bearer_required;
         routes = [ (POST, "/api/v1/broadcast") ] };
       { operation = "masc_agent_card"; auth_mode = Conditional_bearer;
@@ -95,7 +87,6 @@ module Rest = struct
 
   let auth_response_entries mode =
     match mode with
-    | Public -> []
     | Conditional_bearer | Bearer_required ->
         [
           ( "401",
@@ -114,7 +105,6 @@ module Rest = struct
       ]
     in
     match mode with
-    | Public -> base
     | Conditional_bearer | Bearer_required ->
         ("security", openapi_bearer_security) :: base
 
@@ -159,7 +149,6 @@ module Rest = struct
       ( "transport",
         [
           "masc_transport_status";
-          "masc_websocket_discovery";
         ] );
       ( "tasks",
         [

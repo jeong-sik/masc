@@ -471,8 +471,6 @@ let test_concurrent_enqueue_and_drain_metrics ~auth () =
 let test_observer_instance_scope ~auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
-  let base = auth.Sse.config in
-  let authority = Sse.runtime_authority_exn ~base_path:base in
   let sessions = ["scope-old"; "scope-current"; "scope-unbound"; "scope-agent"] in
   Fun.protect
     ~finally:(fun () -> List.iter Sse.unregister sessions; Sse.set_event_buffer_for_test original_buffer)
@@ -484,13 +482,12 @@ let test_observer_instance_scope ~auth () =
       ignore (register_exn ~auth ~kind:Agent_stream ~observer_instance_id:"old"
                 "scope-agent" ~last_event_id:0);
       let before = Sse.current_id () in
-      let scope = Sse.observer_scope ~runtime_authority:authority ~instance_id:"old" in
-      Sse.broadcast_to (Sse.Scoped_runtime_observers scope) (`Assoc ["type", `String "scope-change"]);
+      Sse.broadcast_to (Sse.Instance_observers "old") (`Assoc ["type", `String "scope-change"]);
       let received id = Option.is_some (Sse.try_pop id) in
       Alcotest.(check (list bool)) "only the exact instance receives the live event"
         [true; false; false; false] (List.map received sessions);
       let replay ?observer_instance_id () =
-        (Sse.replay_after_for_session ~runtime_authority:authority ?observer_instance_id
+        (Sse.replay_after_for_session ?observer_instance_id
            ~session_id:"scope-replay" ~kind:Observer before).deliveries in
       Alcotest.(check int) "matching instance can replay" 1
         (List.length (replay ~observer_instance_id:"old" ()));
@@ -499,9 +496,9 @@ let test_observer_instance_scope ~auth () =
       Alcotest.(check int) "unbound instance cannot replay" 0
         (List.length (replay ()));
       Alcotest.(check int) "agent streams cannot replay Observer events" 0
-        (List.length (Sse.replay_after_for_session ~runtime_authority:authority
+        (List.length (Sse.replay_after_for_session
           ~observer_instance_id:"old" ~session_id:"scope-agent" ~kind:Agent_stream before).deliveries);
-      Sse.broadcast_to (Sse.Runtime_observers authority) (`Assoc ["type", `String "workspace-change"]);
+      Sse.broadcast_to Sse.Observers (`Assoc ["type", `String "workspace-change"]);
       Alcotest.(check (list bool)) "workspace-wide events reach every observer"
         [true; true; true; false] (List.map received sessions))
 ;;
@@ -510,7 +507,6 @@ let test_keeper_composite_reaches_observer_and_presence ~auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
   let base = auth.Sse.config in
-  let authority = Sse.runtime_authority_exn ~base_path:base in
   let meta =
     match Masc_test_deps.meta_of_json_fixture
       (`Assoc [ "name", `String "alpha"; "trace_id", `String "trace-alpha" ]) with
@@ -530,7 +526,7 @@ let test_keeper_composite_reaches_observer_and_presence ~auth () =
       Sse.set_event_buffer_for_test [];
       ignore (register_exn ~auth ~kind:Observer "composite-observer" ~last_event_id:before);
       ignore (register_exn ~auth ~kind:Presence "composite-presence" ~last_event_id:before);
-      Sse.subscribe_external ~runtime_authority:authority ~id:"composite-external"
+      Sse.subscribe_external ~id:"composite-external"
         ~callback:(fun event -> external_events := event :: !external_events) ();
       let check_composite session ~presence =
         let frame = match Sse.try_pop session with
@@ -554,7 +550,7 @@ let test_keeper_composite_reaches_observer_and_presence ~auth () =
       Alcotest.(check int) "external receives the durable event once" 1
         (List.length !external_events);
       let replay kind =
-        (Sse.replay_after_for_session ~runtime_authority:authority
+        (Sse.replay_after_for_session
           ~session_id:"composite-replay" ~kind before).deliveries in
       Alcotest.(check int) "observer replays the durable event" 1 (List.length (replay Observer));
       Alcotest.(check int) "presence events are not replayed" 0 (List.length (replay Presence));

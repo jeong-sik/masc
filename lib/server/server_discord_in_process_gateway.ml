@@ -217,6 +217,17 @@ let discord_channel_directory_entries = function
     decode [] channels
   | _ -> Error "Discord guild channels response is not a list"
 
+(* The guild object lists its roles, so naming them costs no extra request. *)
+let discord_guild_role_entries guild =
+  match guild with
+  | `Assoc fields ->
+    (match List.assoc_opt "roles" fields with
+     | Some (`List roles) ->
+       discord_channel_directory_entries (`List roles)
+       |> Result.map_error (fun _ -> "Discord guild role has no id/name pair")
+     | Some _ | None -> Error "Discord guild response has no roles list")
+  | _ -> Error "Discord guild response is not an object"
+
 let discord_member_directory_page = function
   | `List members ->
     let entry member =
@@ -387,6 +398,13 @@ let refresh_discord_directory_once ~clock ~base_dir ~token =
           | Error detail ->
             errors := "server" :: !errors;
             Log.Server.warn "Discord directory server rejected guild=%s: %s"
+              guild_id detail);
+         (match discord_guild_role_entries json with
+          | Ok entries ->
+            remember_directory_entries ~base_dir ~scope:Keeper_connector_names.Role entries
+          | Error detail ->
+            errors := "roles" :: !errors;
+            Log.Server.warn "Discord directory roles rejected guild=%s: %s"
               guild_id detail));
       (match
          Discord_rest_client.get_guild_channels ~clock ~token
@@ -609,7 +627,16 @@ let resolve_binding_for_message ~channel_id =
    Keeper this channel is bound to and is written as that Keeper's name, as on
    Slack (#28401). Decoding already judged [mentions_bot] on the wire text with
    the same [bot_user_id]. *)
-let render_for_keeper ~bot_user_id ~keeper_name ~resolved_mentions raw_content =
+let render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content =
+  let recall scope id =
+    Keeper_connector_names.recall ~base_dir ~connector:State.channel ~scope ~id
+  in
+  let resolved_mentions =
+    Discord_gateway_state.name_place_mentions
+      ~channel_name:(recall Keeper_connector_names.Channel)
+      ~role_name:(recall Keeper_connector_names.Role)
+      resolved_mentions
+  in
   let self : Connector_self_mention.t =
     match bot_user_id with
     | None -> Connector_self_mention.Bot_user_id_unknown
@@ -684,7 +711,7 @@ let accept_message_create ~resolved_binding ~dispatch_for_delivery
     let content =
       Discord_gateway_state.content_with_attachments_hiding_urls ~hide_urls_for:image_ids
         ~content:
-          (render_for_keeper ~bot_user_id ~keeper_name ~resolved_mentions
+          (render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions
              raw_content)
         ~attachments
     in
@@ -917,7 +944,7 @@ let handle_ambient ?resolved_binding ~base_dir
     let content =
       Discord_gateway_state.content_with_attachments
         ~content:
-          (render_for_keeper ~bot_user_id ~keeper_name ~resolved_mentions
+          (render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions
              raw_content)
         ~attachments
     in
@@ -1089,6 +1116,7 @@ module For_testing = struct
   let discord_channel_directory_entry = discord_channel_directory_entry
   let discord_channel_directory_entries = discord_channel_directory_entries
   let discord_member_directory_page = discord_member_directory_page
+  let discord_guild_role_entries = discord_guild_role_entries
   let discord_message_people_entries = discord_message_people_entries
 end
 

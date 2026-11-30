@@ -1,10 +1,10 @@
-(** What a Discord turn tells its Keeper about where its messages arrived and
-    which messages they answer.
+(** What a Discord turn tells its Keeper about where its messages arrived, who
+    they mention and which messages they answer.
 
     The location comes from the coordinates recorded with the operation and the
-    names already seen on the connector, so it needs no request. The message is
+    names already seen on the connector, so it needs no request. Each message is
     read back from Discord, since only the original says which message it
-    answers. *)
+    answers and whom it mentions by id. *)
 
 type unread =
   | Binding_changed
@@ -37,10 +37,23 @@ type reply =
       (** The original message could not be read, so whether it replies to
           another message is unknown. *)
 
+type mentioned =
+  { kind : Discord_gateway_state.mention_kind
+  ; id : string
+  ; name : string option
+  }
+
+type message =
+  { reply : reply
+  ; mentioned : mentioned list
+      (** Users, roles and channels the message names, apart from this Keeper.
+          The stored text carries their names; the ids are only here. *)
+  }
+
 type t =
   { location : (string * string) list
-  ; reply : (string * reply) option
-      (** The turn's message id and what it replies to; [None] when the
+  ; message : (string * message) option
+      (** The turn's message id and what was read from it; [None] when the
           operation recorded no message id. *)
   }
 
@@ -55,20 +68,21 @@ val location :
 (** Metadata lines naming the server, channel, thread parent and message. A
     name nobody has seen is left out; the id stands alone. *)
 
-val reply_of_message :
+val message_of_json :
+  recall:(Keeper_connector_names.scope -> id:string -> string option) ->
   channel_id:string ->
   message_id:string ->
   bot_user_id:string option ->
   keeper_name:string ->
   Yojson.Safe.t ->
-  (reply, unread) result
-(** Read a Discord message object for the message it replies to. The object
-    must be the message [message_id] in [channel_id]. *)
+  (message, unread) result
+(** Read a Discord message object for what it mentions and replies to. The
+    object must be the message [message_id] in [channel_id]. *)
 
-val reply_lines : message_id:string -> reply -> string list
-(** What message [message_id] replies to, rendered for the invocation prompt,
-    one line each. Quoted text is prefixed with ["> "] after every line break,
-    so it cannot be read as a header of the envelope. *)
+val message_lines : message_id:string -> message -> string list
+(** Message [message_id]'s mentions and reply target, rendered for the
+    invocation prompt, one line each. Quoted text is prefixed with ["> "] after
+    every line break, so it cannot be read as a header of the envelope. *)
 
 val load :
   base_path:string ->

@@ -888,6 +888,17 @@ let test_decode_message_create_resolves_mention_global_name () =
   | Ok _ -> fail "expected resolved mention using global_name"
   | Error msg -> fail msg
 
+let test_render_names_places_without_calling_keepers () =
+  let resolved_mentions =
+    S.resolved_mentions_of_message
+      (`Assoc [ "content", `String "<#200> <@&600> <@&601>" ])
+    |> S.name_place_mentions
+         ~channel_name:(fun id -> if String.equal id "200" then Some "general" else None)
+         ~role_name:(fun id -> if String.equal id "600" then Some "sangsu" else None)
+  in
+  check string "channel and role names" "#general [role: sangsu] <@&601>"
+    (render_by_names ~resolved_mentions "<#200> <@&600> <@&601>")
+
 let test_decode_message_create_resolves_mention_username_fallback () =
   let bob_id = "222222222222222222" in
   let payload =
@@ -2651,6 +2662,8 @@ let () =
         ; test_case "MESSAGE_CREATE resolves mention to username fallback"
             `Quick
             test_decode_message_create_resolves_mention_username_fallback
+        ; test_case "channel and role mentions take names" `Quick
+            test_render_names_places_without_calling_keepers
         ; test_case "MESSAGE_CREATE leaves unknown mention untouched" `Quick
             test_decode_message_create_leaves_unknown_mention_untouched
         ; test_case "MESSAGE_CREATE leaves malformed mention unresolved" `Quick

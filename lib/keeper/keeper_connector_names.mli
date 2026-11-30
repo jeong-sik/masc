@@ -8,6 +8,7 @@ type scope =
   | Person
   | Channel
   | Server
+  | Role
 
 val remember :
   base_dir:string ->

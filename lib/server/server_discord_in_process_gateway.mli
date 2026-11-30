@@ -72,6 +72,9 @@ module For_testing : sig
     Yojson.Safe.t ->
     ((string * string) list * string option * int, string) result
 
+  val discord_guild_role_entries :
+    Yojson.Safe.t -> ((string * string) list, string) result
+
   val discord_message_people_entries :
     Yojson.Safe.t -> ((string * string) list, string) result
 

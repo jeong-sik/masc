@@ -426,32 +426,52 @@ let resolved_mentions_of_message message =
   | Some content ->
     parse_mentions ~mentions:(mention_names (mentioned_users message)) content
 
+let name_place_mentions ~channel_name ~role_name resolved_mentions =
+  List.map
+    (fun (mention : resolved_mention) ->
+       match mention.mention_kind with
+       | User_mention -> mention
+       | Role_mention -> { mention with mention_name = role_name mention.mention_id }
+       | Channel_mention ->
+         { mention with mention_name = channel_name mention.mention_id })
+    resolved_mentions
+
 (* The bot's own mention names the Keeper [self] is bound to; every other
-   user mention takes the name Discord supplied for it, and one without a
-   name keeps its exact wire form. Role and channel mentions stay raw until
-   a guild cache is wired in. *)
+   mention takes the name supplied for it, and one without a name keeps its
+   exact wire form. A role name is written without [@]: the chat store reads
+   [@name] in a stored message as a call to that Keeper. *)
 let render_content ~self ~resolved_mentions raw_content =
-  let supplied_name user_id =
+  let supplied_name kind id =
     List.find_map
       (fun (mention : resolved_mention) ->
-        match mention.mention_kind with
-        | User_mention when String.equal mention.mention_id user_id ->
-          mention.mention_name
-        | User_mention | Role_mention | Channel_mention -> None)
+        match mention.mention_kind, kind with
+        | User_mention, User_mention
+        | Role_mention, Role_mention
+        | Channel_mention, Channel_mention
+          when String.equal mention.mention_id id -> mention.mention_name
+        | (User_mention | Role_mention | Channel_mention), _ -> None)
       resolved_mentions
   in
   Re.replace discord_mention_re raw_content ~f:(fun group ->
     let raw = Re.Group.get group 0 in
-    let user_id = Re.Group.get group 2 in
+    let id = Re.Group.get group 2 in
     match mention_kind_of_prefix (Re.Group.get group 1) with
     | Some User_mention ->
-      (match Connector_self_mention.label self ~user_id with
+      (match Connector_self_mention.label self ~user_id:id with
        | Some keeper_name -> "@" ^ keeper_name
        | None ->
-         (match supplied_name user_id with
+         (match supplied_name User_mention id with
           | Some name -> "@" ^ name
           | None -> raw))
-    | Some (Role_mention | Channel_mention) | None -> raw)
+    | Some Role_mention ->
+      (match supplied_name Role_mention id with
+       | Some name -> "[role: " ^ name ^ "]"
+       | None -> raw)
+    | Some Channel_mention ->
+      (match supplied_name Channel_mention id with
+       | Some name -> "#" ^ name
+       | None -> raw)
+    | None -> raw)
 
 (* ── Frame parse / encode ──────────────────────────────────────── *)
 

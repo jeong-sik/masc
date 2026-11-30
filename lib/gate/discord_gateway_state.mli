@@ -106,6 +106,14 @@ val resolved_mentions_of_message : Yojson.Safe.t -> resolved_mention list
 (** The mentions in a Discord message object's [content], user mentions named
     from its [mentions] array. *)
 
+val name_place_mentions :
+  channel_name:(string -> string option) ->
+  role_name:(string -> string option) ->
+  resolved_mention list ->
+  resolved_mention list
+(** Name each role and channel mention with the given lookups; user mentions
+    keep the names Discord supplied. *)
+
 val render_content :
   self:Connector_self_mention.t ->
   resolved_mentions:resolved_mention list ->
@@ -113,9 +121,9 @@ val render_content :
   string
 (** Renders a message's [raw_content] for the Keeper bound to its channel.
     A user mention whose id equals [self]'s [bot_user_id] becomes
-    [@keeper_name]; any other user mention becomes [@name] with the name in
-    [resolved_mentions], and keeps its wire form when Discord supplied none.
-    Role and channel mentions keep their wire form. *)
+    [@keeper_name]. Every other mention takes the name in [resolved_mentions]:
+    a user becomes [@name], a channel [#name] and a role [[role: name]]. A
+    mention without a name keeps its wire form. *)
 
 (** {1 Dispatched events surfaced to caller} *)
 

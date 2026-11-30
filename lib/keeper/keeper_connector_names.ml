@@ -11,11 +11,13 @@ type scope =
   | Person
   | Channel
   | Server
+  | Role
 
 let scope_segment = function
   | Person -> "people"
   | Channel -> "channels"
   | Server -> "servers"
+  | Role -> "roles"
 ;;
 
 let dirname = "connector_names"

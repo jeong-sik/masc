@@ -1879,7 +1879,13 @@ let run_stdio ~handle_request ~sw ~env state =
                | Some req
                  when not (Mcp_transport_protocol.is_notification req)
                       && is_valid_request_id (get_id req)
-                      && List.mem req.method_ [ "tools/call"; "resources/read"; "prompts/get" ] ->
+                      && List.mem
+                           req.method_
+                           [ "tools/call"
+                           ; "resources/read"
+                           ; "prompts/get"
+                           ; "tasks/result"
+                           ] ->
                  start_request ~request_sw ~mode ~mcp_session_id ~id:(get_id req) request_str
                | Some _ | None ->
               let response =

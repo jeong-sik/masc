@@ -176,6 +176,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 - 한 질문은 세션 하나 안에서 끝난다. 순서는 이렇다.
   1. 서버 시작
   2. `initialize`(10초, `lsp_workspace_pool.ml:24`) → `initialized`
+     - sandbox 세션에서는 `processId` 를 `null` 로 보낸다. `initialize` 의 호스트 pid 는 guest 나 endpoint 에 없으므로 보내지 않는다. 서버의 수명은 호스트 부모가 아니라 stdio 의 끝이 정한다: 세션 callback 이 끝나면 relay 가 shim 을 취소하고 세션이 닫힌다(행 위). masc 서버가 죽거나 carrier 가 끊기면 stdin 이 닫혀 guest·endpoint 의 언어 서버도 stdin EOF 로 끝난다. shim 이 세션 budget 으로도 끝낸다(D2: 그 안에 질문이 끝난다).
   3. `didOpen`
   4. Python `references` 는 그 버전의 `publishDiagnostics` 를 기다린다(`lsp_workspace_pool.mli:100-113`)
   5. 질문 → `didClose` → `shutdown` → `exit`
@@ -259,6 +260,9 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 - REST 와 proxy 에는 턴이 없다. microVM 은 `attached_guest_endpoint` 로 잡는다(§1.5).
   - guest 가 꺼져 있으면 typed 오류로 거절한다. REST 와 proxy 는 guest 를 켜지 않는다. guest 의 수명은 그 Keeper 의 턴이 가진다.
 - `repo_id`·project 로 고른 호스트 트리는 typed 오류로 거절한다.
+- proxy 연결에는 Keeper root 의 endpoint 트리만 준다. 클라이언트에 알려 주는 root 는 endpoint 쪽 `realpath` 로 푼 Keeper root 다.
+  - 들어오는 문서 URI 의 포함 검사는 endpoint 쪽에서 푼다(호스트 `realpath` 로 맞추지 않는다). 클라이언트가 쓴 경로가 symlink 로 트리 밖을 가리키면 (지금 proxy 의 `resolve_relative`·`physical_relative_within` 와 같은 이유로) 거절한다.
+  - `rootUri`·`rootPath` 로 서버에 보내는 값과 `didOpen` params·서버 답의 URI 는 endpoint 경로를 바꾸지 않고 중계한다. `initialize` 결과의 `masc.workspaceRoot` 도 endpoint 트리로 준다. B4 의 확인은 「didOpen 뒤 `definition` 이 endpoint 트리의 위치를 돌려준다」로 둔다.
 - 그러면 호스트 갈래가 통째로 빠진다. 호스트에서 `Lsp_process_manager.spawn` 을 부르는 곳(`server_ide_lsp_proxy.ml:792-797`, `lsp_turn_pool.ml:14`), 환경 상속 문제(§1.3)가 같이 없어진다.
 - Docker 의 퇴보(D1)도 이 결정에서 나온다.
 - 호스트 트리를 남기려면 세 가지가 더 필요하다. `CanAdmin`, `Env_keeper_scrub` 환경, 호스트 쪽 상한이다. 이 RFC 는 세 번째를 설계하지 않는다. 운영자에게 묻는다(Q3).
@@ -268,8 +272,11 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 - media reader 는 세션을 열기 전에 `Keeper_gate.decide ~intent:Request_effect` 를 부른다(§1.5). Execute 의 Effect 요청도 Gate 를 거친다.
 - 언어 서버는 Effect 상자에서 Keeper 가 쓴 코드를 돌릴 수 있다(§1.3). Gate 를 건너뛰면 `keeper_code_query` 가 judge 를 비켜 가는 Effect 길이 된다.
 - 그래서 Keeper 도구의 세션도 같은 Gate 호출을 거친다.
-  - 요청에는 서버 argv 와 cwd 를 싣는다. Always Allow 와 exact rule 은 지금처럼 Gate 안에서 통한다.
-  - 판정이 미뤄지면 질문은 approval id 를 담은 typed 결과로 끝난다. 승인 뒤 Keeper 가 그 id 로 다시 물으면 one-shot 승인을 쓴다. media reader 의 `admit ?approval_id` 와 같은 모양이다.
+  - Gate 요청에는 서버 argv 와 cwd 를 싣는다. Always Allow 와 exact rule 은 지금처럼 Gate 안에서 통한다.
+  - operation 이름은 `keeper_code_query` 다. 미뤄진 호출은 Keeper 가 다시 부르지 않는다. host 가 `keeper_code_query` 의 승인 사업을 같은 입력으로 replay 한다(media reader `Keeper_media_reading_producer.replay` 와 같은 모양).
+  - Gate 가 저장하는 입력은 질문 전체(document root, path, line, symbol, 질문 종류)다. 서버 argv 와 cwd 만으로는 replay 할 수 없다. 저장한 입력을 replay 에 쓰고, 바뀐 argv·cwd 로 실행하지 않는다.
+  - 판정이 미뤄지면 질문은 approval id 를 담은 typed 결과로 끝난다. 승인 뒤 host 가 저장한 입력으로 replay 하고, Keeper 가 그 id 로 다시 부르지 않는다.
+  - 미뤄진 호출의 표준 안내문으로 host replay 을 쓴다: "The host replays the parked call once the approval resolves, so do not call it again." Keeper 가 다시 부르면 replay 가 끝나고 idle 이 되며, 되풀이 호출로 답이 오지 않는다. A3 의 확인은 「미룸, 승인, 답 도착」 시험을 추가한다. 승인에서 Keeper 가 받는 답과 거절에서 Keeper 가 받는 답을 함께 단언한다.
 - 비용: Auto Judge 모드에서는 질문마다 judge 를 한 번 부른다. Manual workspace 는 질문마다 사람이 본다. 이 비용을 받을지는 Q6 에서 묻는다.
 - 운영자의 `lsp/question`·proxy 는 Gate 를 거치지 않는다. Gate 는 Keeper 의 요청을 판정한다. 운영자 요청은 D5 의 `CanAdmin` 이 막는다.
 
@@ -380,12 +387,12 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 | 0 (끝남) | router 가 서버 요청을 응답과 나눠 읽고 답한다(#55817) | 병합됨. 그 PR 의 시험 |
 | A1 | `lsp_process` 가 호스트 프로세스 대신 「서버 stdin·stdout·끝내기」를 든다. 세션 종류와 실패 종류(D2)는 합타입이다. 동작은 그대로다 | type-check. hosted Test 의 `test_lsp_workspace_pool`·`test_lsp_message_router`·`test_lsp_process_manager`·`test_server_ide_lsp_proxy` 통과 |
 | A2 | sandbox 세션: `Stdio_request` 하나로 서버 하나를 열고 질문 하나를 묻는다(D1·D2). 상자는 Effect 로 못 박는다 | `test_keeper_sandbox_remote_stdio.ml` 처럼 실제 shim 과 로컬 carrier 로 가짜 언어 서버를 돌린다. definition 답이 온다. `workspace/configuration` 서버 요청에 답한다. 답하지 않는 가짜 서버는 budget 뒤 `Session_budget_expired` 를, 먼저 끝나는 가짜 서버는 `Server_exited` 를 받는다. 돌아온 뒤 서버 프로세스가 없고 semaphore 가 풀린다 |
-| A3 | `keeper_code_query` 가 Read 의 경로 해석, lease 전 backend 읽기, endpoint 쪽 `realpath`, A2 세션, Gate(D3·D7)를 쓴다. dispatch 가 `turn_sandbox_factory` 를 받는다. Docker 는 typed 거절. `keeper_agent_run.ml:755` 의 묶음을 지운다 | endpoint 쪽 절대 경로와 상대 경로가 같은 파일로 풀리는 시험. `max_concurrent_sessions = 1` endpoint 에서 질문이 끝나는 시험. Gate 가 미루면 approval id 가 돌아오는 시험. Docker 메타가 거절 이유를 받는 시험. `rg Lsp_turn_pool lib/keeper` 0건 |
+| A3 | `keeper_code_query` 가 Read 의 경로 해석, lease 전 backend 읽기, endpoint 쪽 `realpath`, A2 세션, Gate(D3·D7)를 쓴다. dispatch 가 `turn_sandbox_factory` 를 받는다. Docker 는 typed 거절. `keeper_agent_run.ml:755` 의 묶음을 지운다 | endpoint 쪽 절대 경로와 상대 경로가 같은 파일로 풀리는 시험. `max_concurrent_sessions = 1` endpoint 에서 질문이 끝나는 시험. Gate 가 미루면 approval id 가 돌아오고, 승인 뒤 host replay 로 답이 오며, 거절로 끝나면 Keeper 가 답을 받는 시험. Docker 메타가 거절 이유를 받는 시험. `rg Lsp_turn_pool lib/keeper` 0건 |
 | A4 | 이미지에 언어 서버를 넣는다(Q1·Q2 의 답대로) | 그 이미지의 빌드가 CI 에서 돈다. 지금 `sandbox-image.yml` 은 `base` 만 빌드한다(`.github/workflows/sandbox-image.yml:24-27`). 다른 이미지를 고르면 이 workflow 에 더한다. 운영 확인: 새 이미지로 뜬 Keeper 가 §2-1 의 질문에 답한다. 이것이 빈 환경과 Effect 상자에서 서버가 도는지(D1)를 처음 잰다 |
 | B1 | proxy·`lsp/question` 권한을 `CanAdmin` 으로 올리고 쿼리 토큰으로 들어오는 길을 지운다(D5) | 헤더 없이 `?token=` 만 붙인 upgrade 가 401 을 받는다. Worker 토큰의 upgrade 가 403 을 받는다. `test_server_login_http.ml` 의 감지기 행(`request_carries_query_credential`)은 그대로 `true` 다 |
 | B2 | proxy 의 중계 요청마다 30초 기한, 기한 뒤 `$/cancelRequest` 와 `RequestFailed`, 클라이언트 취소의 id 변환(D4) | 답하지 않는 가짜 서버로 mock clock 30초 뒤 오류 답. 늦은 답은 클라이언트에 가지 않는다. 클라이언트가 보낸 취소가 router id 로 서버에 닿는다. 답하지 않는 요청 4개 뒤에도 `masc/lspStatus` 가 답한다 |
 | B3 | `lsp/question` 의 `keeper=` 를 A2 세션으로 묻는다. microVM 은 `attached_guest_endpoint`. `Lsp_turn_pool` 모듈을 지운다 | A2 시험을 REST 핸들러로 다시 돌린다. 꺼진 guest 는 typed 거절이고 guest 를 켜지 않는다. `rg Lsp_turn_pool lib test` 0건 |
-| B4 | proxy 의 `keeper=` 연결을 sandbox 세션으로 연다(Q4 뒤) | 연결 하나에 언어 둘이 세션 둘을 연다. 연결이 닫히면 둘 다 끝나고 semaphore 가 풀린다 |
+| B4 | proxy 의 `keeper=` 연결을 sandbox 세션으로 연다(Q4 뒤) | 연결 하나에 언어 둘이 세션 둘을 연다. 연결이 닫히면 둘 다 끝나고 semaphore 가 풀린다. `didOpen` 뒤 `definition` 이 endpoint 트리의 위치를 돌려준다 |
 | B5 | 호스트 갈래를 지운다(Q3 뒤, D6) | `rg 'Lsp_process_manager.spawn' lib/server lib/lsp_client` 가 sandbox 세션 안의 호출만 찾는다. `server_ide_lsp_proxy.ml` 에 `state.Mcp_server.proc_mgr` 가 없다. `repo_id` 연결이 typed 오류를 받는다 |
 
 - 운영 확인은 PR 이 아니다. A4 이미지를 다시 만들고 Keeper 가 새 이미지로 뜬 뒤 §2 를 잰다.

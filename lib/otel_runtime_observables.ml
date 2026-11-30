@@ -34,8 +34,9 @@ let watched_store_dirs =
 let max_walk_depth = 32
 let max_walk_entries_per_store = 50_000
 
-(* Directory walks are not free on a 0.5s export tick; recompute at most
-   once per minute and serve the cached samples in between. The walk itself
+(* Directory walks are not free on a 0.5s export tick; recompute each store
+   at its own interval (60s small, 300s medium, 900s heavy) and serve the
+   cached samples in between. The walk itself
    is one lstat per file and one readdir per directory over every watched
    store; on the live root it held the sampler's fiber, and with it the main
    domain, for about 200 ms per refresh (2026-09-05 stack sample, RFC
@@ -120,8 +121,9 @@ let s_bytes = ref 0.0 in
 let s_files = ref 0 in
 let s_entries = ref 1 in
 let s_truncated = ref false in
+let s_failed = ref false in
 (match Unix.opendir shard_path with
-| exception (Unix.Unix_error _ | Sys_error _) -> ()
+| exception (Unix.Unix_error _ | Sys_error _) -> s_failed := true
 | dh ->
 Fun.protect
 ~finally:(fun () -> try Unix.closedir dh with Unix.Unix_error _ -> ())
@@ -137,7 +139,7 @@ else (
 incr s_entries;
 let child = Filename.concat shard_path name in
 match (Unix.LargeFile.lstat child : Unix.LargeFile.stats) with
-| exception (Unix.Unix_error _ | Sys_error _) -> ()
+| exception (Unix.Unix_error _ | Sys_error _) -> s_failed := true
 | cst ->
 (match cst.st_kind with
 | Unix.S_REG ->
@@ -146,7 +148,7 @@ incr s_files
 | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> ()))
 done
 with End_of_file -> ()));
-if not !s_truncated
+if not !s_truncated && not !s_failed
 then (
 let entry =
 { dev = st.st_dev
@@ -455,7 +457,7 @@ let register_once ~masc_root () =
 
 (* One refresh per half minute keeps queue-depth and byte-size surfaces
    near-live while the directory walks stay amortized behind their own
-   60s cache. *)
+   per-store intervals (60s / 300s / 900s). *)
 let store_writer_interval_s = 30.0
 
 let start_store_writer ~sw ~clock ~masc_root () =

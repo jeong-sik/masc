@@ -52,6 +52,17 @@ let token_usage_updated =
   {|{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":9000,"cachedInputTokens":8000,"cacheWriteInputTokens":0,"outputTokens":700,"reasoningOutputTokens":300,"totalTokens":9700},"last":{"inputTokens":1200,"cachedInputTokens":1000,"cacheWriteInputTokens":0,"outputTokens":80,"reasoningOutputTokens":30,"totalTokens":1280},"modelContextWindow":272000}}}|}
 ;;
 
+(* The same frame from an app-server that does not count cache writes: no
+   breakdown has [cacheWriteInputTokens]. *)
+let unreported_cache_write_token_usage_updated =
+  {|{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":9000,"cachedInputTokens":8000,"outputTokens":700,"reasoningOutputTokens":300,"totalTokens":9700},"last":{"inputTokens":1200,"cachedInputTokens":1000,"outputTokens":80,"reasoningOutputTokens":30,"totalTokens":1280},"modelContextWindow":272000}}}|}
+;;
+
+(* The same frame with cache writes counted in both breakdowns. *)
+let counted_cache_write_token_usage_updated =
+  {|{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":9000,"cachedInputTokens":8000,"cacheWriteInputTokens":600,"outputTokens":700,"reasoningOutputTokens":300,"totalTokens":9700},"last":{"inputTokens":1200,"cachedInputTokens":1000,"cacheWriteInputTokens":150,"outputTokens":80,"reasoningOutputTokens":30,"totalTokens":1280},"modelContextWindow":272000}}}|}
+;;
+
 (* The same frame for a turn this call is not awaiting. *)
 let other_turn_token_usage_updated =
   {|{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-9","tokenUsage":{"total":{"inputTokens":5,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":5,"reasoningOutputTokens":0,"totalTokens":10},"last":{"inputTokens":5,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":5,"reasoningOutputTokens":0,"totalTokens":10}}}}|}
@@ -1623,6 +1634,45 @@ let test_token_usage_of_this_turn_reaches_the_result () =
         check (option int) "the frame's model window" (Some 272000)
           result.model_context_window;
         check string "text still lands" "MASC_SUBSCRIPTION_OK" result.text)
+;;
+
+(* #47538: a breakdown without [cacheWriteInputTokens] reported no cache
+   write, so the count keeps it unreported instead of a reported zero. A
+   breakdown that sends the field keeps the count it sent. *)
+let test_cache_write_stays_unreported_unless_the_frame_sends_it () =
+  List.iter
+    (fun (label, frame, expected_last, expected_thread_total) ->
+       with_fixture
+         [ init_result
+         ; account_chatgpt
+         ; thread_result
+         ; turn_result
+         ; item_completed
+         ; frame
+         ; turn_completed
+         ]
+         (fun path ->
+            match run_fixture path with
+            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Ok result ->
+              (match result.usage with
+               | Some
+                   (Runtime_codex_app_server.Thread_count
+                     { last = Runtime_codex_app_server.Request_usage last; thread_total }) ->
+                 check token_usage (label ^ ": last breakdown") expected_last last;
+                 check token_usage (label ^ ": thread total") expected_thread_total thread_total
+               | Some (Runtime_codex_app_server.Thread_count { last = Runtime_codex_app_server.Context_estimate _; _ })
+               | Some Runtime_codex_app_server.Thread_count_replaced
+               | None -> fail (label ^ ": the turn's request frame was not kept as its count"))))
+    [ ( "no cacheWriteInputTokens"
+      , unreported_cache_write_token_usage_updated
+      , { fixture_last_usage with cache_write_input_tokens = None }
+      , { fixture_thread_total with cache_write_input_tokens = None } )
+    ; ( "counted cacheWriteInputTokens"
+      , counted_cache_write_token_usage_updated
+      , { fixture_last_usage with cache_write_input_tokens = Some 150 }
+      , { fixture_thread_total with cache_write_input_tokens = Some 600 } )
+    ]
 ;;
 
 let test_token_usage_of_another_turn_is_not_ours () =
@@ -9672,6 +9722,10 @@ let () =
             "token usage of this turn reaches the result"
             `Quick
             test_token_usage_of_this_turn_reaches_the_result
+        ; test_case
+            "cache write stays unreported unless the frame sends it"
+            `Quick
+            test_cache_write_stays_unreported_unless_the_frame_sends_it
         ; test_case
             "token usage of another turn is not ours"
             `Quick

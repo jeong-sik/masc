@@ -12,6 +12,8 @@
 type t =
   | Dashboard
   | Discord of { workspace_id : string option; channel_id : string option }
+      (** A server row of the binding store is [workspace_id = Some guild_id]
+          with no channel: the Keeper reaches every channel of that server. *)
   | Slack of { workspace_id : string option; channel_id : string option }
   | Gate of { channel : string; channel_id : string option }
       (** Any other connector speaking the generic gate protocol;

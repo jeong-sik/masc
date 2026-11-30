@@ -414,7 +414,12 @@ let refresh_discord_directory_once ~clock ~base_dir ~token =
        | Error error -> record_rest_error ~scope:"channels" ~target:guild_id error
        | Ok json ->
          (match discord_channel_directory_entries json with
-          | Ok entries -> remember ~scope:Keeper_connector_names.Channel channels entries
+          | Ok entries ->
+            remember ~scope:Keeper_connector_names.Channel channels entries;
+            List.iter
+              (fun (channel_id, _name) ->
+                 State.register_channel_guild ~channel_id ~guild_id)
+              entries
           | Error detail ->
             errors := "channels" :: !errors;
             Log.Server.warn "Discord directory channels rejected guild=%s: %s"
@@ -1016,6 +1021,9 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
       ; attachments
       ; mention_user_ids = _
       } ->
+    Option.iter
+      (fun guild_id -> State.register_channel_guild ~channel_id ~guild_id)
+      guild_id;
     (match State.resolve_keeper_for_channel_result ~channel_id ~guild_id with
      | Error error ->
        log_binding_lookup_failure ~channel_id error;

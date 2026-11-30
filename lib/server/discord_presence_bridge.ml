@@ -1,6 +1,6 @@
 (** Discord_presence_bridge — syncs live keeper liveness to Discord bot presence.
 
-    Periodically checks whether keepers with Discord channel bindings are
+    Periodically checks whether keepers with Discord bindings, channel or server, are
     running and updates the Discord gateway bot presence:
 
     - At least one active bound keeper → Online (green circle)
@@ -21,10 +21,12 @@ type keeper_presence =
   { keeper_name : string
   ; running : bool
   ; bound_channels : string list
+  ; bound_servers : string list
   }
 
+(* A server row binds a Keeper as much as a channel row does. *)
 let keeper_has_active_binding keeper =
-  keeper.running && keeper.bound_channels <> []
+  keeper.running && (keeper.bound_channels <> [] || keeper.bound_servers <> [])
 ;;
 
 let presence_status_for_keepers ~gateway_connected keepers =
@@ -37,11 +39,12 @@ let presence_status_for_keepers ~gateway_connected keepers =
 
 let keeper_presence_of_registry_entry ~base_path (entry : Keeper_registry.registry_entry)
   =
-  Channel_gate_discord_state.bound_channels_result ~keeper_name:entry.name
-  |> Result.map (fun bound_channels ->
+  Channel_gate_discord_state.bound_targets_result ~keeper_name:entry.name
+  |> Result.map (fun ({ channels; servers } : Channel_gate_discord_state.bound_targets) ->
        { keeper_name = entry.name
        ; running = Keeper_registry.is_running ~base_path entry.name
-       ; bound_channels
+       ; bound_channels = channels
+       ; bound_servers = servers
        })
 ;;
 

@@ -53,18 +53,9 @@ let test_current_variant_labels () =
 (* connected_surfaces_for_keeper                                    *)
 (* ---------------------------------------------------------------- *)
 
-let with_binding_store entries f =
+let with_binding_rows rows f =
   let path = Filename.temp_file "gate-surface-bindings" ".json" in
-  let json =
-    Channel_gate_discord_binding.encode
-      (List.map
-         (fun (channel_id, keeper_name) ->
-            { Channel_gate_discord_binding.target = Channel channel_id
-            ; keeper_name
-            ; stance = Channel_gate_discord_binding.default_stance
-            })
-         entries)
-  in
+  let json = Channel_gate_discord_binding.encode rows in
   let oc = open_out_bin path in
   Fun.protect
     ~finally:(fun () -> close_out_noerr oc)
@@ -74,6 +65,17 @@ let with_binding_store entries f =
     ~finally:(fun () ->
       Unix.putenv "MASC_DISCORD_BINDING_STORE_PATH" "";
       try Sys.remove path with Sys_error _ -> ())
+    f
+
+let with_binding_store entries f =
+  with_binding_rows
+    (List.map
+       (fun (channel_id, keeper_name) ->
+          { Channel_gate_discord_binding.target = Channel channel_id
+          ; keeper_name
+          ; stance = Channel_gate_discord_binding.default_stance
+          })
+       entries)
     f
 
 let register_discord () =
@@ -108,6 +110,48 @@ let test_bound_discord_channel_listed_offline_without_gateway () =
           }
         ]
         surfaces.surfaces)
+
+(* A server row names no channel: the Keeper is connected to the server. *)
+let test_server_binding_listed_as_a_server_surface () =
+  register_discord ();
+  let row target keeper_name =
+    { Channel_gate_discord_binding.target
+    ; keeper_name
+    ; stance = Channel_gate_discord_binding.default_stance
+    }
+  in
+  with_binding_rows
+    [ row (Channel "98791450001") "surface-keeper"
+    ; row (Server "55500001") "surface-keeper"
+    ; row (Server "55500002") "other-keeper"
+    ]
+    (fun () ->
+      let surfaces =
+        Surface.connected_surfaces_for_keeper ~keeper_name:"surface-keeper"
+      in
+      check int "no presence failures" 0 (List.length surfaces.failures);
+      check (list presence) "dashboard, the channel, then the server"
+        [ { Surface.surface = Surface.Dashboard; alive = true }
+        ; { Surface.surface =
+              Surface.Discord
+                { workspace_id = None; channel_id = Some "98791450001" }
+          ; alive = false
+          }
+        ; { Surface.surface =
+              Surface.Discord { workspace_id = Some "55500001"; channel_id = None }
+          ; alive = false
+          }
+        ]
+        surfaces.surfaces;
+      let targets =
+        Channel_gate_discord_state.bound_targets ~keeper_name:"surface-keeper"
+        |> Result.get_ok
+      in
+      check (list string) "bound channels" [ "98791450001" ] targets.channels;
+      check (list string) "bound servers" [ "55500001" ] targets.servers;
+      check (list string) "a blank name binds nothing" []
+        (Channel_gate_discord_state.bound_targets ~keeper_name:" "
+         |> Result.get_ok).servers)
 
 let test_binding_failure_is_not_empty_presence () =
   register_discord ();
@@ -156,6 +200,8 @@ let () =
             test_dashboard_always_present;
           test_case "bound discord channel listed, offline without gateway"
             `Quick test_bound_discord_channel_listed_offline_without_gateway;
+          test_case "a server binding is a server surface" `Quick
+            test_server_binding_listed_as_a_server_surface;
           test_case "bound_channels blank keeper" `Quick
             test_bound_channels_blank_keeper_is_empty;
           test_case "binding failure is not empty presence" `Quick

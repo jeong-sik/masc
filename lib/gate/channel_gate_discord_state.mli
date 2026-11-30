@@ -141,6 +141,9 @@ val record_ready :
 val current_guild_ids : unit -> string list
 (** Guild identities from the latest READY dispatch. *)
 
+val current_bot_user_id : unit -> string option
+(** The bot's own user id from the latest READY dispatch; [None] before one. *)
+
 val record_directory_refresh_started : unit -> unit
 
 val record_directory_refresh_finished :

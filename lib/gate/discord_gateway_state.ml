@@ -401,6 +401,31 @@ let parse_mentions ~mentions content =
            { mention_id = id; mention_name; mention_kind = kind
            ; raw_mention = raw })
 
+(* The user ids a message's [mentions] array names, each with the display name
+   Discord supplied for it. *)
+let mentioned_users message =
+  match message with
+  | `Assoc fields ->
+    (match List.assoc_opt "mentions" fields with
+     | Some (`List items) ->
+       List.filter_map
+         (fun item ->
+            Option.map
+              (fun id -> id, user_display_name item)
+              (field_string_opt "id" item))
+         items
+     | Some _ | None -> [])
+  | _ -> []
+
+let mention_names users =
+  List.filter_map (fun (id, name) -> Option.map (fun name -> id, name) name) users
+
+let resolved_mentions_of_message message =
+  match field_string_opt "content" message with
+  | None -> []
+  | Some content ->
+    parse_mentions ~mentions:(mention_names (mentioned_users message)) content
+
 (* The bot's own mention names the Keeper [self] is bound to; every other
    user mention takes the name Discord supplied for it, and one without a
    name keeps its exact wire form. Role and channel mentions stay raw until
@@ -601,26 +626,9 @@ let decode_message_create ~bot_user_id ~payload =
          | Some _ | None -> None)
     | _ -> None
   in
-  let mentions, mention_user_ids =
-    match assoc_opt "mentions" payload with
-    | Some (`List items) ->
-        let pairs_rev, ids_rev =
-          List.fold_left
-            (fun (pairs, ids) item ->
-              match field_string_opt "id" item with
-              | None -> (pairs, ids)
-              | Some id ->
-                  let pairs =
-                    match user_display_name item with
-                    | Some name -> (id, name) :: pairs
-                    | None -> pairs
-                  in
-                  (pairs, id :: ids))
-            ([], []) items
-        in
-        (List.rev pairs_rev, List.rev ids_rev)
-    | Some _ | None -> ([], [])
-  in
+  let users = mentioned_users payload in
+  let mentions = mention_names users in
+  let mention_user_ids = List.map fst users in
   let mentions_bot =
     match bot_user_id with
     | None -> false

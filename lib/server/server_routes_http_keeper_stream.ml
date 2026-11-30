@@ -244,6 +244,7 @@ let message_for_request payload =
       ~channel_user_name:payload.channel_user_name
       ~channel_workspace_id:payload.channel_workspace_id
       ~metadata:[]
+      ~quoted:[]
       ~content:payload.message
   else
     payload.message
@@ -544,6 +545,7 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
             ~channel_user_name
             ~channel_workspace_id
             ~metadata:[]
+            ~quoted:[]
             ~content:message
         else message
       in
@@ -740,7 +742,7 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
   let resolved_base_path =
     match base_path, connector_source with
     | Some bp, _ -> Some bp
-    | None, Some (bp, _) -> Some bp
+    | None, Some (bp, _, _) -> Some bp
     | None, None -> None
   in
   let invalid result = Result.map_error (fun detail -> Operation_input_invalid detail) result in
@@ -748,7 +750,7 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
   let* input = invalid (Keeper_chat_operation_payload.input_of_json input) in
   let* input, accepted_user_exists =
     match connector_source with
-    | Some (base_path, clock) ->
+    | Some (base_path, clock, _) ->
       connector_input ~base_path ~clock ~keeper_name ~operation_id source input
       |> Result.map_error (fun detail -> Operation_media_store_unavailable detail)
     | None when source.connector_attachments = [] -> Ok (input, false)
@@ -772,12 +774,33 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
     if String.trim source.channel_user_id = ""
     then message
     else
+      let metadata, quoted =
+        match connector_source with
+        | None -> [], []
+        | Some (base_path, clock, batch_message_ids) ->
+          (match
+             Server_discord_turn_context.load
+               ~base_path
+               ~clock
+               ~keeper_name
+               ~batch_message_ids
+               source
+           with
+           | None -> [], []
+           | Some context ->
+             ( context.location
+             , List.concat_map
+                 (fun (message_id, reply) ->
+                    Server_discord_turn_context.reply_lines ~message_id reply)
+                 context.replies ))
+      in
       Gate_keeper_backend.contextualize_message
         ~channel:source.channel
         ~channel_user_id:source.channel_user_id
         ~channel_user_name:source.channel_user_name
         ~channel_workspace_id:source.channel_workspace_id
-        ~metadata:[]
+        ~metadata
+        ~quoted
         ~content:message
   in
   let turn_instructions =
@@ -2880,6 +2903,19 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
         |> Result.map (fun _ -> ())) (Ok ()) members
 ;;
 
+(* The connector message ids of every member of a batched turn, in queue
+   order. *)
+let batch_message_ids (members : Keeper_chat_operation.t list) =
+  let open Result.Syntax in
+  List.fold_right
+    (fun (member : Keeper_chat_operation.t) ids ->
+       let* ids = ids in
+       let* source = Keeper_chat_operation_payload.source_of_json member.source in
+       Ok (Option.to_list source.external_message_id @ ids))
+    members
+    (Ok [])
+;;
+
 type operation_wire_projection_mode =
   | Adapter_projects
   | On_publish_projects
@@ -3070,7 +3106,13 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
            "Running Keeper chat operation has no execution input"
        | Some input ->
          (match
-            operation_payload_of_json ~connector_source:(base_path, clock)
+            let open Result.Syntax in
+            let* batch_message_ids =
+              batch_message_ids batch_members
+              |> Result.map_error (fun detail -> Operation_input_invalid detail)
+            in
+            operation_payload_of_json
+              ~connector_source:(base_path, clock, batch_message_ids)
               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
               ~keeper_name
               ~operation_id:operation.operation_id

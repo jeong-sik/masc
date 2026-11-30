@@ -79,10 +79,13 @@ val contextualize_message :
   channel_user_name:string ->
   channel_workspace_id:string ->
   metadata:(string * string) list ->
+  quoted:string list ->
   content:string ->
   string
 (** Render a stable external-channel context envelope ahead of the raw
-    user message so keeper memory can retain actor/channel metadata. *)
+    user message so keeper memory can retain actor/channel metadata.
+    [quoted] is what the message answers, one line each; it sits between the
+    metadata and the message. *)
 
 val filesystem_safe_or_unknown : string -> string
 (** Sanitize a value for use as a filesystem path component.

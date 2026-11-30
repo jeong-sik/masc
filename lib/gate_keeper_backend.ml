@@ -26,6 +26,13 @@ let normalized_context_value value =
   |> String.of_seq
   |> String.trim
 
+(* A quoted line stays one line, so it cannot open a new envelope section. *)
+let normalized_context_line line =
+  String.map (function
+    | '\n' | '\r' -> ' '
+    | ch -> ch)
+    line
+
 let normalized_or_unknown value =
   match normalized_context_value value with
   | "" -> "unknown"
@@ -57,7 +64,7 @@ let agent_name_for_channel_actor ~channel ~channel_workspace_id ~channel_user_id
     (filesystem_safe_or_unknown channel_user_id)
 
 let contextualize_message ~channel ~channel_user_id ~channel_user_name
-    ~channel_workspace_id ~metadata ~content =
+    ~channel_workspace_id ~metadata ~quoted ~content =
   let safe_channel = normalized_or_unknown channel in
   let safe_user_id = normalized_or_unknown channel_user_id in
   let safe_user_name = normalized_or_unknown channel_user_name in
@@ -84,9 +91,15 @@ let contextualize_message ~channel ~channel_user_id ~channel_user_name
     | [] -> []
     | lines -> "" :: "[External channel metadata]" :: lines
   in
+  let quoted_block =
+    match quoted with
+    | [] -> []
+    | lines -> "" :: List.map normalized_context_line lines
+  in
   String.concat "\n"
     (context_lines
      @ metadata_block
+     @ quoted_block
      @ [ ""; "[User message]"; content ])
 
 let metadata_value key metadata =

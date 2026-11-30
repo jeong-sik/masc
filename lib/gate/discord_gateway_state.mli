@@ -99,6 +99,13 @@ type resolved_mention =
   ; raw_mention : string
   }
 
+val user_display_name : Yojson.Safe.t -> string option
+(** A Discord user object's [global_name], else its [username]. *)
+
+val resolved_mentions_of_message : Yojson.Safe.t -> resolved_mention list
+(** The mentions in a Discord message object's [content], user mentions named
+    from its [mentions] array. *)
+
 val render_content :
   self:Connector_self_mention.t ->
   resolved_mentions:resolved_mention list ->

@@ -10,7 +10,7 @@ related: []
 
 # RFC effect-mode-stays-inside-the-keeper-root: Effect 명령도 자기 Keeper root 밖을 읽지 못한다
 
-- 상태: **Active**. 방향은 운영자가 정했다(2026-11-27). 이 문서는 구현과 같은 stack 으로 병합된다. 2026-11-29 에 1층·2층과 3층의 (a)가 native stack 의 PR 로 올라가 있다. 3층의 (b)·(c)와 문서는 아직 올라가지 않았다. #37324 의 11-05 댓글이 낸 세 길 가운데 (3) 「같은 endpoint 끼리는 믿고 닫는다」를 거절했다. 운영자 말은 「기계당 다른 계정일 수 있다고 본다」였다.
+- 상태: **Active**. 방향은 운영자가 정했다(2026-11-27). 이 문서는 구현과 같은 stack 으로 병합된다. 2026-11-29 에 1층·2층과 3층의 (a)가 native stack 의 PR 로 올라가 있다. 문서는 #55614 에 올라가 있고 3층의 (b)·(c)는 아직 올라가지 않았다. #37324 의 11-05 댓글이 낸 세 길 가운데 (3) 「같은 endpoint 끼리는 믿고 닫는다」를 거절했다. 운영자 말은 「기계당 다른 계정일 수 있다고 본다」였다.
 - 계기: #37324 의 남은 2층. 1층(요청 root 를 Keeper root 로 맞추기)은 #37325 로 병합됐다.
 - 코드 좌표는 `origin/main` `424198d565789` 에서 읽었다.
 - 운영 숫자는 운영 workspace 의 tool call 장부와 운영자가 만든 endpoint 설정을 2026-11-27 에 읽어 셌다. endpoint·Keeper·계정 이름은 이 문서에서 가린다.
@@ -123,7 +123,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 | shim 설정 `read_roots=` | 읽기·디렉터리 읽기·실행 |
 | shim 설정 `write_roots=` | 상자가 다루는 권한 전부 |
 
-- 그 밖에는 허용 규칙이 없다. 이웃 Keeper root 는 읽기도 쓰기도 안 된다.
+- 그 밖에는 허용 규칙이 없다. 이웃 Keeper root 가 공유 허용 경로 밖에 있으면 Effect 프로세스의 직접 파일 읽기와 쓰기가 거절된다. 로컬 IPC의 운영 조건은 §5를 따른다.
 - 호스트에 없는 내장 경로(예: `/lib64`)는 규칙을 만들지 않는다. 열 것이 없다.
 - 호스트에 없는 `write_roots` 항목도 규칙을 만들지 않고 요청은 돈다. 쓰기 root 는 접근을 더하기만 하므로, 없으면 더해지는 것이 없을 뿐이다. guest 의 build volume 은 backend 에 따라 있다(D6). 호스트에 없는 `read_roots` 항목은 요청을 거절한다. `path=` 가 그 아래의 toolchain 을 가리킬 수 있고, 거절이 몇 번째 항목인지 말한다.
 - 건너뛴 `write_roots` 항목은 어디에도 남지 않으면 운영자가 volume 이름을 틀리게 적은 것을 payload 의 실패로만 알게 된다. 상자를 만든 결과에 항목 번호가 남고(오름차순), shim 의 요청 trace 에 `plan=effect_boxed_without_write_roots=<번호,…>` 줄이 요청 줄 다음에 하나 더 적힌다. 모든 항목이 있으면 그 줄이 없다. trace 는 shim 이 시작할 때의 `TMPDIR` 아래 `masc-shim-<uid>/requests.log` 다(보통 `/tmp`). build volume 이 없는 guest 에서는 이 줄이 요청마다 적힌다. 거기서는 이름을 틀렸다는 신호가 아니다.
@@ -211,6 +211,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 
 - **공유 `/tmp`.** 같은 uid 라 sticky bit 와 `protected_symlinks` 가 막지 못한다. (1) A 가 `/tmp` 의 파일을 바꾸고 B 가 그것을 실행하면 B 의 상자 안에서 B 의 토큰을 읽는다. B 가 직접 실행해야 열리는 길이다. D2 는 설정으로 여는 길을 막는다(`read_roots`·`path` 가 `/tmp` 아래면 거절). (2) B 가 글자로 `/tmp/<이름>` 에 쓴 출력은 A 가 읽는다. 열린 질문 1.
 - **Landlock 이 못 막는 호출.** `chdir`·`stat`·`flock`·`chmod`·`chown`·`setxattr`·`utime`·`fcntl`·`access` 다(kernel 문서 「Current limitations」). A 는 이웃 파일이 있는지 알고, 모드를 바꿀 수 있다. 내용은 읽지 못한다.
+- **로컬 IPC.** 현재 Effect ruleset은 Unix 소켓 연결을 제한하지 않는다. 공유 SSH endpoint는 호스트 권한으로 요청을 처리하거나 다른 프로세스에서 명령을 실행하는 로컬 서비스에 접근할 수 없는 전용 계정을 사용한다. `effect_box` probe는 커널 ABI를 확인하므로 서비스 접근 권한은 운영자가 별도로 확인한다. 경로형 Unix 소켓 연결을 다루는 Landlock 권한은 [ABI 9부터 제공된다](https://docs.kernel.org/userspace-api/landlock.html#pathname-unix-sockets-abi-9).
 - **신호.** 같은 uid 라 A 는 이웃 프로세스를 죽일 수 있다. 토큰 문제는 아니다. 열린 질문 3.
 - **이름이 같은 Keeper.** 다른 workspace 의 같은 이름 Keeper 가 한 endpoint 를 쓰면 Keeper root 가 같다. 이 RFC 는 그것을 나누지 않는다.
 - **`/tmp` 아래의 endpoint root.** 상자는 `/tmp` 를 모든 payload 에게 연다. `remote_root` 가 `/tmp` 아래면 Keeper root 들도 그 안이라 서로 읽고 쓴다. 운영 endpoint(`/masc-work`)는 해당하지 않는다. 설정 검사는 이 겹침을 막지 않는다. 막으면 시험 픽스처(remote root 를 임시 디렉터리로 둔다)가 전부 깨져서 따로 정한다. 시험 `test_exec_shim_effect_box` 는 endpoint root 를 home 아래에 둔다.
@@ -232,7 +233,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
   1. shim 설정이 `read_roots=`·`write_roots=` 를 읽고 D3 의 겹침을 거절한다. 아무도 이 키를 쓰지 않으므로 동작은 그대로다. `lib/exec_shim/exec_shim.ml` 의 `config`·`render_config`, `test/test_exec_shim.ml`.
   2. shim 의 Effect 상자. `observe_stub.c` 에 허용 목록 ruleset, `plan_for_mode` 의 Effect 갈래, `effect_box_unsupported`, probe 의 `effect_box`, D4 의 `HOME`·`TMPDIR`, D3 의 `path=` 검사. Linux 전용 시험(§9). Effect 만 상자에 넣고 Observe 길을 열어 두면 이웃 토큰을 읽는 길이 옮겨 갈 뿐이므로, 같은 층에 서버의 Observe 경로(§5)와 shim 부모의 dumpable 끄기가 들어간다. microVM guest 설정의 두 root(D6)도 이 층이다. 이 층의 `path=` 검사가 `read_roots` 없는 guest 설정을 거절하므로 떼면 guest 의 모든 요청이 `remote_ssh_shim_config_error` 로 끝난다(2026-11-29 실측, keeper 이미지). 요청 때 풀린 경로로 다시 보는 검사(D3)와 건너뛴 `write_roots` 항목의 기록(D2)도 이 층이다.
   3. 서버. 셋이다. (a) bootstrap 이 Keeper 마다 git 설정을 심는다(D4). (b) probe 에 `effect_box` 가 없으면 Effect 를 거절한다(`runner_for_root`, interactive `prepare`, endpoint 점검 문구). (c) 영수증에 상자를 적는 멤버(§7-5).
-  4. 문서(§10).
+  4. 문서(§10, #55614).
 - 배포 전 준비(운영자):
   - 각 endpoint 에서 새 2층 shim 을 임시 경로에 띄워 그 probe `capabilities` 를 읽는다. `effect_box` 가 있으면 Landlock ABI 3 이상이고, `observe` 가 있으면 배포된 shim 도 관측 상자를 광고한다(§1.2). 교체 전의 배포된 shim 은 `effect_box` 를 광고하지 않으므로 그 probe 를 읽으면 항상 없음이다.
   - 운영 root 에서 2층 shim 으로 두 가지를 잰다. 자기 root 에 쓰기가 되는지, 이웃 root 읽기가 거절되는지. `effect_box` 광고는 ABI 번호만 보고 filesystem 은 보지 않는다. Docker Desktop 의 virtiofs bind mount 에서는 자기 root 규칙이 접근을 허용하지 않았다. 거기서는 영수증이 `sandbox_applied` 인데 Effect 명령이 자기 root 에서 `EACCES` 로 실패한다(2026-11-29 실측).
@@ -306,10 +307,10 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
 
 ## 10. 바뀌는 문서
 
-이 PR 은 문서를 고치지 않는다. 구현 층에서 같이 고친다.
+문서는 stack 의 문서 층(#55614)에서 고쳤다. 3층의 (b)·(c)가 들어가면 그때 runbook 의 서버 쪽 거절을 더 적는다.
 
-- `docs/operations/ssh-endpoints-runbook.md`: 「What one endpoint separates, and what it does not」(`:279`), 「Tools and environment the host declares」의 `HOME`·`TMPDIR`·`read_roots`·`write_roots`, 오류 표에 `effect_box_unsupported`.
-- `docs/KEEPER-USER-MANUAL.md`·`.ko.md`: `remote_ssh` 절의 같은 내용.
+- `docs/operations/ssh-endpoints-runbook.md`: 「What one endpoint separates, and what it does not」(계정이 여전히 함께 쓰는 것의 목록), 「Tools and environment the host declares」의 `HOME`·`TMPDIR`·`read_roots`·`write_roots`·설정 거절·풀린 경로 검사, 「Verify and upgrade」의 한 창 배포, 오류 표에 `effect_box_unsupported`·`effect_box_error`.
+- `docs/KEEPER-USER-MANUAL.md`·`.ko.md`: `remote_ssh` 행과 문단 하나에 요약. 세부는 runbook 으로 링크한다.
 
 ## 출처
 

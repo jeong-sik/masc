@@ -328,6 +328,7 @@ let emit_usage_metrics_and_log
       else Log.Keeper.info
     in
     log_usage
+      ~keeper_name:updated_meta.name
       "%s: keeper usage telemetry %s runtime_lane=%s reasons=%s input=%d output=%d"
       updated_meta.name
       (if Keeper_usage_trust.warns_operator usage_trust
@@ -339,6 +340,7 @@ let emit_usage_metrics_and_log
       result.usage.output_tokens
    | Keeper_usage_trust.Usage_missing ->
      Log.Keeper.info
+       ~keeper_name:updated_meta.name
        "%s: keeper usage telemetry missing runtime_lane=%s"
        updated_meta.name
        runtime_lane_label
@@ -349,6 +351,7 @@ let emit_usage_metrics_and_log
     | None -> 0
   in
   Log.Keeper.info
+    ~keeper_name:updated_meta.name
     ~category:Log.Turn
     "%s: keeper cycle %s runtime_lane=%s tokens=%d latency=%dms mode=%s stop=%s"
     updated_meta.name

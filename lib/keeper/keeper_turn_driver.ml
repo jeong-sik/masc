@@ -3221,6 +3221,7 @@ let run_named
       if not allowed
       then
         Log.Keeper.info
+          ~keeper_name:keeper_name
           "%s: runtime lane retry deferred after typed AGENT_CORE checkpoint stage \
            (runtime_id=%s attempt=%d error_kind=%s); the next keeper cycle \
            remains eligible"

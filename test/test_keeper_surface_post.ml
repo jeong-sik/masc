@@ -601,10 +601,12 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        check bool "Slack replay completed" true
          (slack_result.disposition = Tool_result.Completed ());
        match Store.load ~base_dir:base_path ~keeper_name:meta.name with
-       (* The text post, the file post, the text of the half-sent voice post
-          and the Slack post each persist a row; the refused posts persist
-          none. *)
-       | [ discord_row; file_row; half_sent_row; slack_row ] ->
+       (* The text post, the file post, the text of the half-sent voice post,
+          the chunk of the partly posted message and the Slack post each persist
+          a row; the refused posts persist none. *)
+       | [ discord_row; file_row; half_sent_row; first_chunk_row; slack_row ] ->
+         check string "the partly posted message's row carries only that chunk"
+           "first" first_chunk_row.content;
          check string "the file post's row carries its text" "악보와 그림이에요"
            file_row.content;
          check string "the half-sent post's row carries the text in the channel"
@@ -647,7 +649,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
               (Some "1700000000.000100") thread_ts
           | _ -> fail "expected Slack surface on persisted row")
        | rows ->
-         failf "expected 4 persisted assistant rows, got %d" (List.length rows))
+         failf "expected 5 persisted assistant rows, got %d" (List.length rows))
 
 let test_slack_mentions_require_stable_ids () =
   let args =

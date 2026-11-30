@@ -34,7 +34,7 @@ fetch_transport_health_json() {
   for _ in {1..25}; do
     if body="$(curl -fsS --max-time 5 \
       "${MASC_HTTP_BASE_URL}/api/v1/dashboard/transport-health" 2>/dev/null)" &&
-      jq -e '.streamable_http and .grpc and .websocket and .http2' \
+      jq -e '.streamable_http and .websocket and .http2' \
         <<<"$body" >/dev/null 2>&1; then
       printf '%s\n' "$body"
       return 0
@@ -111,23 +111,6 @@ for raw in payload.splitlines():
         print(error.get("message", "unknown MCP error"))
         sys.exit(0)
 sys.exit(1)
-PY
-}
-
-probe_tcp() {
-  local host="$1"
-  local port="$2"
-  python3 - "$host" "$port" <<'PY'
-import socket
-import sys
-
-host = sys.argv[1]
-port = int(sys.argv[2])
-try:
-    with socket.create_connection((host, port), timeout=2):
-        pass
-except OSError:
-    sys.exit(1)
 PY
 }
 
@@ -283,14 +266,14 @@ fi
 if transport_health_json="$(fetch_transport_health_json)"; then
   pass "dashboard transport-health contains transport sections"
 else
-  fail "dashboard transport-health" "missing one of streamable_http/grpc/websocket/http2"
+  fail "dashboard transport-health" "missing one of streamable_http/websocket/http2"
 fi
 
 transport_status_json='{}'
 if session_id="$(mcp_initialize_session 2>/dev/null)"; then
   transport_status_response="$(mcp_call_tool "$session_id" "masc_transport_status" '{}' 21 2>/dev/null || true)"
   transport_status_text="$(printf '%s' "$transport_status_response" | mcp_response_text || true)"
-  if jq -e '.http and .grpc and .websocket and .enabled_protocols' \
+  if jq -e '.http and .websocket and .enabled_protocols' \
     <<<"$transport_status_text" >/dev/null 2>&1; then
     transport_status_json="$transport_status_text"
     pass "masc_transport_status returns transport read model"
@@ -329,20 +312,6 @@ tool_sse="$(jq -r 'if (.http.sse_url // "") != "" then "true" else "missing" end
   <<<"$transport_status_json" 2>/dev/null || printf 'missing\n')"
 compare_truth "observer-sse" "$dashboard_sse" "$tool_sse" "$actual_sse" \
   "path=/mcp?sse_kind=observer"
-
-grpc_port="$(json_bool "$transport_health_json" '.grpc.port')"
-if [[ "$grpc_port" =~ ^[0-9]+$ ]] && probe_tcp "127.0.0.1" "$grpc_port"; then
-  actual_grpc="true"
-else
-  actual_grpc="false"
-fi
-if refreshed_transport_health_json="$(fetch_transport_health_json)"; then
-  transport_health_json="$refreshed_transport_health_json"
-fi
-dashboard_grpc="$(json_bool "$transport_health_json" '.grpc.listening')"
-tool_grpc="$(json_bool "$transport_status_json" '.grpc.listening')"
-compare_truth "grpc" "$dashboard_grpc" "$tool_grpc" "$actual_grpc" \
-  "tcp=127.0.0.1:${grpc_port}"
 
 # WebSocket is a same-origin upgrade on the HTTP listener, so the probe
 # targets the discovered ws_url rather than a dedicated port.

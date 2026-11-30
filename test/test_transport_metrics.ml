@@ -67,9 +67,6 @@ let test_init () =
   in
   check int "typed HTTP rate-limit cells zero-filled" 6
     (List.length rate_limit_cells);
-  TM.set_grpc_active_streams 0;
-  check bool "grpc active streams gauge appears once set" true
-    (has_metric "masc_grpc_active_streams_total");
   TM.observe_ws_dashboard_hello_latency ~success:true 0.0;
   check bool "ws hello latency appears once observed" true
     (has_metric "masc_ws_dashboard_hello_latency_seconds")
@@ -137,57 +134,6 @@ let test_sse_reconnect () =
   let after = Otel_metric_store.metric_value_or_zero
     "masc_sse_reconnects_total" () in
   check (float 0.01) "reconnect delta" 1.0 (after -. before)
-
-(* ============================================================
-   gRPC Metrics
-   ============================================================ *)
-
-let test_grpc_active_streams () =
-  TM.set_grpc_active_streams 3;
-  let v = Otel_metric_store.metric_value_or_zero
-    "masc_grpc_active_streams_total" () in
-  check (float 0.01) "grpc active streams" 3.0 v
-
-let test_grpc_heartbeat_latency () =
-  TM.observe_grpc_heartbeat_latency 0.002;
-  TM.observe_grpc_heartbeat_latency 0.008;
-  let sum = Otel_metric_store.metric_value_or_zero
-    "masc_grpc_heartbeat_latency_seconds" () in
-  check bool "heartbeat latency sum > 0" true (sum > 0.0)
-
-let test_grpc_subscribers () =
-  TM.set_grpc_subscribers 7;
-  let v = Otel_metric_store.metric_value_or_zero
-    "masc_grpc_subscribers_total" () in
-  check (float 0.01) "grpc subscribers" 7.0 v
-
-let test_grpc_events_delivered () =
-  let before = Otel_metric_store.metric_value_or_zero
-    "masc_grpc_events_delivered_total" () in
-  TM.inc_grpc_events_delivered ~delta:5 ();
-  let after = Otel_metric_store.metric_value_or_zero
-    "masc_grpc_events_delivered_total" () in
-  check (float 0.01) "grpc events delta" 5.0 (after -. before)
-
-let test_grpc_events_dropped () =
-  let before = Otel_metric_store.metric_value_or_zero
-    "masc_grpc_events_dropped_total" () in
-  TM.inc_grpc_events_dropped ();
-  TM.inc_grpc_events_dropped ();
-  TM.inc_grpc_events_dropped ();
-  let after = Otel_metric_store.metric_value_or_zero
-    "masc_grpc_events_dropped_total" () in
-  check (float 0.01) "three drop observations advance counter by 3"
-    3.0 (after -. before)
-
-let test_grpc_runtime_listening_cache () =
-  let previous = TM.grpc_listener_snapshot () in
-  Fun.protect ~finally:(fun () -> TM.set_grpc_listener_state previous)
-  @@ fun () ->
-  TM.set_grpc_listener_state Listening;
-  check bool "bound resource is listening" true (TM.grpc_listening ());
-  TM.set_grpc_listener_state Binding;
-  check bool "configuration alone is not readiness" false (TM.grpc_listening ())
 
 let test_ws_sessions () =
   TM.set_ws_sessions 4;
@@ -423,8 +369,6 @@ let test_transport_health_json () =
     ignore (register_exn ~kind:Masc.Sse.Presence "presence-session" ~last_event_id:0);
     check (list int) "actual registry commits publish the synchronized session inventory"
       [3; 2; 1] !committed_sessions);
-  TM.set_grpc_active_streams 1;
-  TM.set_grpc_subscribers 2;
   Otel_metric_store.set_gauge Otel_metric_store.metric_agent_core_sse_relay_queue_depth 4.0;
   Otel_metric_store.inc_counter Otel_metric_store.metric_agent_core_sse_relay_retries
     ~labels:[ ("stage", "append") ] ~delta:2.0 ();
@@ -448,7 +392,6 @@ let test_transport_health_json () =
   in
   let sse_json = json |> U.member "sse" in
   let streamable_json = json |> U.member "streamable_http" in
-  let grpc_json = json |> U.member "grpc" in
   let ws_json = json |> U.member "websocket" in
   let http2_json = json |> U.member "http2" in
   let summary_json = json |> U.member "summary" in
@@ -460,7 +403,6 @@ let test_transport_health_json () =
     ; "http_listener"
     ; "https_listener"
     ; "sse"
-    ; "grpc"
     ; "websocket"
     ; "streamable_http"
     ; "http2"
@@ -479,20 +421,6 @@ let test_transport_health_json () =
     "summary exact keys"
     [ "primary_path"; "queue_pressure"; "external_fanout_targets"; "source_notification_failures" ]
     summary_json;
-  check_assoc_keys
-    "grpc exact keys"
-    [ "configured"
-    ; "listening"
-    ; "listen_status"
-    ; "listen_failure"
-    ; "port"
-    ; "active_streams"
-    ; "subscribers"
-    ; "heartbeat_avg_seconds"
-    ; "events_delivered"
-    ; "events_dropped"
-    ]
-    grpc_json;
   check_assoc_keys
     "SSE exact keys"
     [ "sessions_observer"
@@ -570,15 +498,6 @@ let test_transport_health_json () =
     (sse_json |> U.member "relay_drop_total" |> U.to_int);
   check string "presence stream endpoint" "/events/presence"
     (streamable_json |> U.member "presence_stream" |> U.to_string);
-  check int "grpc active streams" 1
-    (grpc_json |> U.member "active_streams" |> U.to_int);
-  check int "grpc subscribers" 2
-    (grpc_json |> U.member "subscribers" |> U.to_int);
-  check bool "grpc events_dropped field present" true
-    (match grpc_json |> U.member "events_dropped" with
-     | `Int _ -> true | _ -> false);
-  check bool "grpc listening field exists" true
-    (match grpc_json |> U.member "listening" with `Bool _ -> true | _ -> false);
   check bool "websocket listening field exists" true
     (match ws_json |> U.member "listening" with `Bool _ -> true | _ -> false);
   check bool "websocket section exists" true
@@ -621,41 +540,6 @@ let test_transport_health_json () =
   cleanup_dir base_dir
 
 (* ============================================================
-   Listen Status (#3408)
-   ============================================================ *)
-
-let check_grpc_state state ~status ~listening ~failure =
-  TM.set_grpc_listener_state state;
-  let json = `Assoc (TM.grpc_listener_fields (TM.grpc_listener_snapshot ())) in
-  check string "public lifecycle" status
-    Yojson.Safe.Util.(json |> member "listen_status" |> to_string);
-  check bool "readiness from same observation" listening
-    Yojson.Safe.Util.(json |> member "listening" |> to_bool);
-  check bool "runtime predicate agrees" listening (TM.grpc_listening ());
-  check bool "closed failure class" true
-    (Yojson.Safe.Util.member "listen_failure" json =
-     match failure with None -> `Null | Some value -> `String value)
-
-let test_grpc_listen_status_lifecycle () =
-  check_grpc_state Not_started ~status:"not_started" ~listening:false ~failure:None;
-  check_grpc_state Binding ~status:"binding" ~listening:false ~failure:None;
-  check_grpc_state Listening ~status:"listening" ~listening:true ~failure:None;
-  check_grpc_state Stopped ~status:"stopped" ~listening:false ~failure:None
-
-let test_listen_status_bind_failed () =
-  check_grpc_state (Failed Address_in_use) ~status:"bind_failed" ~listening:false
-    ~failure:(Some "address_in_use");
-  check_grpc_state (Failed Bind_failed) ~status:"bind_failed" ~listening:false
-    ~failure:(Some "bind_failed");
-  check_grpc_state (Failed Initialization_failed) ~status:"failed" ~listening:false
-    ~failure:(Some "initialization_failed");
-  check_grpc_state (Failed Serve_failed) ~status:"failed" ~listening:false
-    ~failure:(Some "serve_failed")
-
-let test_listen_status_disabled () =
-  check_grpc_state Disabled ~status:"disabled" ~listening:false ~failure:None
-
-(* ============================================================
    Test Runner
    ============================================================ *)
 
@@ -695,8 +579,7 @@ let test_summary_words_round_trip () =
          (Printf.sprintf "primary_path %s round trips" word)
          true
          (Masc.Transport_metrics.primary_path_kind_of_string word = Some kind))
-    [ Masc.Transport_metrics.Grpc_subscribe
-    ; Masc.Transport_metrics.Websocket
+    [ Masc.Transport_metrics.Websocket
     ; Masc.Transport_metrics.Sse
     ; Masc.Transport_metrics.Streamable_http
     ];
@@ -767,16 +650,15 @@ let test_source_lifecycle_and_mirror_boundary () =
     let before = List.length !received in
     TM.set_sse_sessions ~kind:TM.Observer 0;
     TM.observe_broadcast_duration 0.001;
-    TM.observe_grpc_heartbeat_latency 0.001;
     ignore (TM.transport_health_json ());
     check int "delivery mirrors and explicit reads do not notify" before (List.length !received);
-    let streams = TM.transport_health_json () |> U.member "grpc" |> U.member "active_streams" |> U.to_int in
-    TM.set_grpc_active_streams (streams + 1);
-    check int "a new stream count is a source" (before + 1) (List.length !received);
-    TM.set_grpc_active_streams (streams + 1);
+    let sessions = TM.transport_health_json () |> U.member "websocket" |> U.member "sessions" |> U.to_int in
+    TM.set_ws_sessions (sessions + 1);
+    check int "a new session count is a source" (before + 1) (List.length !received);
+    TM.set_ws_sessions (sessions + 1);
     check int "maintenance of an unchanged gauge is not a source" (before + 1) (List.length !received);
     remove (); remove ();
-    TM.set_grpc_active_streams (streams + 2);
+    TM.set_ws_sessions (sessions + 2);
     check int "release is idempotent and removes only this subscriber" (before + 1) (List.length !received))
 ;;
 
@@ -824,14 +706,6 @@ let () =
       test_case "inc_sse_reject by reason label" `Quick test_sse_reject_labelled;
       test_case "inc_sse_reconnect increments" `Quick test_sse_reconnect;
     ]);
-    ("grpc", [
-      test_case "set_grpc_active_streams" `Quick test_grpc_active_streams;
-      test_case "observe_grpc_heartbeat_latency" `Quick test_grpc_heartbeat_latency;
-      test_case "set_grpc_subscribers" `Quick test_grpc_subscribers;
-      test_case "inc_grpc_events_delivered" `Quick test_grpc_events_delivered;
-      test_case "inc_grpc_events_dropped" `Quick test_grpc_events_dropped;
-      test_case "runtime listening cache" `Quick test_grpc_runtime_listening_cache;
-    ]);
     ("websocket", [
       test_case "set_ws_sessions" `Quick test_ws_sessions;
       test_case "observe dashboard hello latency" `Quick
@@ -864,14 +738,6 @@ let () =
     ("http protocol", [
       test_case "the version follows OpenTelemetry" `Quick
         test_http_protocol_version_follows_opentelemetry;
-    ]);
-    ("listen_status", [
-      test_case "grpc listen_status lifecycle" `Quick
-        test_grpc_listen_status_lifecycle;
-      test_case "listen_status bind_failed" `Quick
-        test_listen_status_bind_failed;
-      test_case "listen_status disabled" `Quick
-        test_listen_status_disabled;
     ]);
     ("source observation", [
       test_case "actual lifecycle excludes delivery mirrors" `Quick test_source_lifecycle_and_mirror_boundary;

@@ -69,11 +69,8 @@ val websocket_discovery_json : http_context -> Yojson.Safe.t
 
 val transport_status_json : http_context -> Yojson.Safe.t
 (** [transport_status_json ctx] returns the full transport
-    status JSON (HTTP + gRPC + WebSocket + protocol set), used by
+    status JSON (HTTP + WebSocket + protocol set), used by
     [masc_status] / dashboard / [transport_status] tool.
-
-    gRPC [listening], [reachable], [listen_status] and [listen_failure] come
-    from one typed lifecycle observation, shared with transport health.
 
     Includes [configured: <bool>] sub-fields when
     [ctx.include_configured] is [true] — this is the operator-
@@ -81,6 +78,3 @@ val transport_status_json : http_context -> Yojson.Safe.t
     via env-var, distinct from the runtime listening state.
     Default ([false]) hides the configured fields so dashboard
     UI does not leak operator-only knobs. *)
-
-val register_grpc_service_name : string -> unit
-val register_grpc_health_service_name : string -> unit

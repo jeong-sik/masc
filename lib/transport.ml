@@ -4,14 +4,12 @@
 type protocol =
   | JsonRpc
   | Rest
-  | Grpc
   | Sse
   | Ws
 
 let protocol_to_string = function
   | JsonRpc -> "json-rpc"
   | Rest -> "rest"
-  | Grpc -> "grpc"
   | Sse -> "sse"
   | Ws -> "ws"
 

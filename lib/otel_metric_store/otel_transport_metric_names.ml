@@ -1,4 +1,4 @@
-(** Transport, websocket, gRPC, HTTP, dashboard, and cache metric-name
+(** Transport, websocket, HTTP, dashboard, and cache metric-name
     constants.
 
     Included by {!Otel_metric_store} so existing callers keep using
@@ -38,16 +38,6 @@ let metric_sse_client_evictions = Otel_metric_store_core.declare_counter "masc_s
 let metric_workspace_broadcast_duration = "masc_workspace_broadcast_duration_seconds"
 let metric_file_lock_retries = Otel_metric_store_core.declare_counter "masc_file_lock_retries_total"
 let metric_file_lock_acquire_seconds = "masc_file_lock_acquire_seconds"
-let metric_grpc_active_streams = Otel_metric_store_core.declare_gauge "masc_grpc_active_streams_total"
-let metric_grpc_heartbeat_latency =
-  Otel_metric_store_core.declare_histogram "masc_grpc_heartbeat_latency_seconds"
-;;
-let metric_grpc_heartbeat_latency_count =
-  Otel_metric_store_core.histogram_count_name metric_grpc_heartbeat_latency
-;;
-let metric_grpc_subscribers = Otel_metric_store_core.declare_gauge "masc_grpc_subscribers_total"
-let metric_grpc_events_delivered = Otel_metric_store_core.declare_counter "masc_grpc_events_delivered_total"
-let metric_grpc_events_dropped = Otel_metric_store_core.declare_counter "masc_grpc_events_dropped_total"
 let metric_ws_sessions = Otel_metric_store_core.declare_gauge "masc_ws_sessions_total"
 
 let metric_ws_bytes_cache_hits = Otel_metric_store_core.declare_counter "masc_ws_bytes_cache_hits_total"
@@ -138,7 +128,6 @@ let metric_ws_client_acks = Otel_metric_store_core.declare_counter "masc_ws_clie
 let metric_ws_throttled_deliveries = Otel_metric_store_core.declare_counter "masc_ws_throttled_deliveries_total"
 let metric_ws_slice_fanout_skipped = Otel_metric_store_core.declare_counter "masc_ws_slice_fanout_skipped_total"
 let metric_ws_bytes_sent = Otel_metric_store_core.declare_counter "masc_ws_bytes_sent_total"
-let metric_grpc_bytes_sent = Otel_metric_store_core.declare_counter "masc_grpc_bytes_sent_total"
 let metric_ws_delta_built = Otel_metric_store_core.declare_counter "masc_ws_delta_built_total"
 
 let metric_ws_delta_payload_serializations =

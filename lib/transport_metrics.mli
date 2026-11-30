@@ -1,10 +1,9 @@
-(** Transport_metrics — Otel_metric_store observability for SSE, gRPC,
+(** Transport_metrics — Otel_metric_store observability for SSE and
     WebSocket transports + agent heartbeat liveness.
 
     Metric naming follows Otel_metric_store conventions:
 
     - [masc_sse_*] for SSE transport
-    - [masc_grpc_*] for gRPC transport
     - [masc_ws_*] for WebSocket transport
     - [masc_agent_heartbeat_*] for agent liveness
 
@@ -16,7 +15,7 @@
 val subscribe_source_changed : (unit -> unit) -> (unit -> unit)
 (** Observe completed transitions of transport state: a listener starting or
     stopping, its mode, status or last accept error taking another value,
-    SSE/gRPC/WebSocket membership counts taking another value, and an agent
+    SSE/WebSocket membership counts taking another value, and an agent
     going stale. Carries no rows. Callbacks must not block or yield; their
     exceptions cannot change the mutation's result. Removal is idempotent.
 
@@ -79,7 +78,7 @@ val inc_sse_broadcast_skipped_no_observer : unit -> unit
 (** Increments
     [masc_sse_external_subscriber_callback_failures_total].
     Counter is intentionally unlabelled because subscriber id is
-    high-cardinality (gRPC stream id); operators correlate via
+    high-cardinality (one per session); operators correlate via
     the warn log line. *)
 val inc_external_subscriber_callback_failure : unit -> unit
 
@@ -147,29 +146,6 @@ val inc_mcp_auth_reject : endpoint:string -> reason:string -> unit
     from a fresh connect — useful for rate-alerting on disconnect
     flapping (network instability, client buggy retry loops). *)
 val inc_sse_reconnect : unit -> unit
-
-(** {1 gRPC metrics} *)
-
-(** Sets [masc_grpc_active_streams] gauge. *)
-val set_grpc_active_streams : int -> unit
-
-(** Records a [masc_grpc_heartbeat_latency] histogram observation. *)
-val observe_grpc_heartbeat_latency : float -> unit
-
-(** Sets [masc_grpc_subscribers] gauge. *)
-val set_grpc_subscribers : int -> unit
-
-(** [inc_grpc_events_delivered ?(delta=1) ()] increments
-    [masc_grpc_events_delivered_total] by [delta]. *)
-val inc_grpc_events_delivered : ?delta:int -> unit -> unit
-
-(** Increments [masc_grpc_events_dropped_total]. *)
-val inc_grpc_events_dropped : unit -> unit
-
-(** [inc_grpc_bytes_sent ~bytes] increments
-    [masc_grpc_bytes_sent_total] by [bytes].  No-op when
-    [bytes <= 0]. *)
-val inc_grpc_bytes_sent : bytes:int -> unit
 
 (** {1 Primary HTTP listener state} *)
 
@@ -279,34 +255,6 @@ val inc_ws_delta_payload_serialization : unit -> unit
 
 (** {1 Transport listen state} *)
 
-type grpc_listener_failure =
-  | Initialization_failed
-  | Address_in_use
-  | Bind_failed
-  | Serve_failed
-
-type grpc_listener_state =
-  | Not_started
-  | Disabled
-  | Binding
-  | Listening
-  | Failed of grpc_listener_failure
-  | Stopped
-
-val set_grpc_listener_state : grpc_listener_state -> unit
-val grpc_listener_snapshot : unit -> grpc_listener_state
-(** One atomic lifecycle observation. Only the socket owner publishes
-    [Listening], after [Eio.Net.listen] returns a bound resource. *)
-
-val grpc_listener_is_listening : grpc_listener_state -> bool
-val grpc_listener_fields : grpc_listener_state -> (string * Yojson.Safe.t) list
-(** Public [listening], [listen_status] and nullable [listen_failure] fields
-    derived from the same observation. Failure labels never contain raw errors. *)
-
-val grpc_listening : unit -> bool
-(** Actual bound-listener readiness, independent of the configured enable flag.
-    Changing an environment flag does not close an already bound socket. *)
-
 (** Same-origin [/ws] readiness is independent of HTTP socket readiness. *)
 val set_ws_same_origin_runtime_ready : bool -> unit
 
@@ -335,11 +283,10 @@ val inc_agent_stale : unit -> unit
 (** {1 Transport health snapshot} *)
 
 (** Which transport carries the operator's stream right now. Closed so a
-    reader lands on one of the four values this module can publish; a spelling
+    reader lands on one of the three values this module can publish; a spelling
     it does not know is a decode failure rather than a word rendered as if it
     named a path (#27652). *)
 type primary_path_kind =
-  | Grpc_subscribe
   | Websocket
   | Sse
   | Streamable_http
@@ -364,7 +311,7 @@ val queue_pressure_kind_of_string : string -> queue_pressure_kind option
 
 
 (** [transport_health_json ()] returns a JSON object with
-    SSE / gRPC / WebSocket / agent-health metric values plus
+    SSE / WebSocket / agent-health metric values plus
     derived fields ([primary_path], [queue_pressure],
     [http_listener_mode]).  Reads metric values via
     [Otel_metric_store.required_metric_value] and performs no Workspace I/O. *)

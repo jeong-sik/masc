@@ -1,4 +1,4 @@
-(** Transport, websocket, gRPC, HTTP, dashboard, and cache metric-name
+(** Transport, websocket, HTTP, dashboard, and cache metric-name
     constants.
 
     Included by {!Otel_metric_store} so existing callers keep using
@@ -24,12 +24,6 @@ val metric_sse_client_evictions : string
 val metric_workspace_broadcast_duration : string
 val metric_file_lock_retries : string
 val metric_file_lock_acquire_seconds : string
-val metric_grpc_active_streams : string
-val metric_grpc_heartbeat_latency : string
-val metric_grpc_heartbeat_latency_count : string
-val metric_grpc_subscribers : string
-val metric_grpc_events_delivered : string
-val metric_grpc_events_dropped : string
 val metric_ws_sessions : string
 val metric_ws_bytes_cache_hits : string
 val metric_ws_bytes_cache_misses : string
@@ -154,7 +148,6 @@ val metric_ws_client_acks : string
 val metric_ws_throttled_deliveries : string
 val metric_ws_slice_fanout_skipped : string
 val metric_ws_bytes_sent : string
-val metric_grpc_bytes_sent : string
 val metric_ws_delta_built : string
 val metric_ws_delta_payload_serializations : string
 

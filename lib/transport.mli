@@ -4,7 +4,6 @@
 type protocol =
   | JsonRpc
   | Rest
-  | Grpc
   | Sse
   | Ws
 

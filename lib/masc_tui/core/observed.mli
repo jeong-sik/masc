@@ -7,8 +7,9 @@
 type freshness =
   | Fresh  (** The last answer stands. *)
   | Stale
-      (** The slot shows an older answer: the question changed after it
-          ({!mark_stale}) or a later read failed ({!fetch_failed}). *)
+      (** The slot shows an answer that may no longer stand: the question
+          changed after it, a later read failed, or the answer came from an
+          older question. *)
 
 type 'a t =
   | Loading of { since_ns : Clock.Mono.t }

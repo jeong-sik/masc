@@ -246,7 +246,9 @@ class Caller:
         self._lock = threading.Lock()
         logged: list[Call] = []
         if log.exists():
-            for line in log.read_text(encoding="utf-8").splitlines():
+            for line in log.read_text(encoding="utf-8").split("\n"):
+                if not line.strip():
+                    continue
                 call = call_from_row(json.loads(line))
                 if call is not None:
                     logged.append(call)

@@ -309,7 +309,7 @@ def read_rows[R: Row](folder: Path, parse: Callable[[Fields, Path], R]) -> Rows[
     path = folder / "rows.jsonl"
     text, sha256 = written_in(path)
     return Rows(tuple(parse(fields_of(line, f"{path} line {n}"), folder)
-                      for n, line in enumerate(text.splitlines(), 1)), sha256)
+                      for n, line in enumerate(text.split("\n"), 1) if line.strip()), sha256)
 
 
 def synth_counts(scored: Sequence[SynthRow], wrong_outside: int, merges: JsonObject) -> dict[Metric, Count]:

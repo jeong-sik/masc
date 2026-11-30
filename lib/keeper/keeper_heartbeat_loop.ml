@@ -1689,7 +1689,7 @@ let run_keepalive_unified_turn
           match !cycle_outcome_ref with
           | Some (Cycle.Rested _) -> Turn_cycle_rested
           | Some (Cycle.Completed { meta }) ->
-            Keeper_turn_broadcast.succeeded ~base_path:ctx.config.base_path
+            Keeper_turn_broadcast.succeeded
               ~keeper_name:meta.name ~elapsed_ms:meta.runtime.usage.last_latency_ms;
             Turn_cycle_turn_succeeded
           | Some (Cycle.Checkpointed _ | Cycle.Input_required _) -> Turn_cycle_turn_succeeded

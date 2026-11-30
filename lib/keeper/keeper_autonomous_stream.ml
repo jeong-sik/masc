@@ -88,7 +88,7 @@ let create ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
     with_current (fun () ->
       Hashtbl.replace current_turns (base_path, keeper_name)
         { current_ref = turn_ref; journal_grew = grew });
-    Keeper_turn_broadcast.changed ~base_path ~keeper_name) events;
+    Keeper_turn_broadcast.changed ~keeper_name) events;
   Option.iter (fun events ->
     Events.publish events (Events.Text_message_start { message_id = run_id ^ ":assistant"; role = Events.Assistant })) events;
   t)
@@ -210,7 +210,7 @@ let finish t ending =
         | Some _ | None -> false) in
       Eio.Condition.broadcast t.grew;
       if removed then
-        Keeper_turn_broadcast.changed ~base_path:t.base_path ~keeper_name:t.keeper_name) (fun () ->
+        Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name) (fun () ->
       flush t stream;
       (match ending with
        | Completed {reply; turn_outcome} ->

@@ -232,12 +232,8 @@ let remove_projection_hook_opt = function
   | Some hook -> ignore (Eio.Switch.try_remove_hook hook : bool)
 ;;
 
-let safe_broadcast_changed pool ~keeper_name =
-  try
-    Keeper_turn_broadcast.changed
-      ~base_path:pool.config.Workspace.base_path
-      ~keeper_name
-  with
+let safe_broadcast_changed ~keeper_name =
+  try Keeper_turn_broadcast.changed ~keeper_name with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
     Log.Keeper.warn ~keeper_name
@@ -278,7 +274,7 @@ let quarantine_faulted_owner pool ~keeper_name faulted_owner exn =
                ~base_path:pool.config.base_path
                ~keeper_name
                faulted_owner;
-             safe_broadcast_changed pool ~keeper_name
+             safe_broadcast_changed ~keeper_name
          with
          | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
          | cleanup_exn ->
@@ -379,7 +375,7 @@ let settle_restart_owner pool ~journal_terminal ~keeper_name owner =
              ~keeper_name
              owner);
         Log.Keeper.error ~keeper_name "restart settlement unavailable: %s" detail;
-        safe_broadcast_changed pool ~keeper_name;
+        safe_broadcast_changed ~keeper_name;
         Error Restart_owner_unavailable)
 ;;
 
@@ -594,7 +590,7 @@ let ensure_owner_in_pool pool ~keeper_name ~initial_meta =
                     | Ok prev_hook ->
                       resolve_once (Ok owner);
                       remove_projection_hook_opt prev_hook;
-                      safe_broadcast_changed pool ~keeper_name;
+                      safe_broadcast_changed ~keeper_name;
                       Ok owner)))
     in
     match installed with
@@ -671,7 +667,7 @@ let install_from_store ~sw ~operation_runner config =
                detail;
              Eio.Mutex.use_rw ~protect:true pool.owners_mu (fun () ->
                Hashtbl.replace pool.unavailable meta.name detail);
-             safe_broadcast_changed pool ~keeper_name:meta.name;
+             safe_broadcast_changed ~keeper_name:meta.name;
              start_all count rest
            | Error Inventory_stopping ->
              Error
@@ -742,7 +738,7 @@ let clear_unavailable ~base_path ~keeper_name =
           true)
         else false)
     in
-    if cleared then safe_broadcast_changed pool ~keeper_name;
+    if cleared then safe_broadcast_changed ~keeper_name;
     Ok cleared
 ;;
 

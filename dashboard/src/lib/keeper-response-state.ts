@@ -201,6 +201,8 @@ export function keeperResponseEventOf(event: KeeperChatStreamEvent): KeeperRespo
       return { kind: 'text-boundary' }
     case 'TEXT_MESSAGE_CONTENT':
       return { kind: 'observe', source: 'body', owner: event.textResponse ?? null, scope: event.textStreamScope ?? null }
+    case 'REASONING_MESSAGE_CONTENT':
+      return { kind: 'observe', source: 'body', scope: null, owner: event.reasoningResponse }
     case 'CUSTOM':
       switch (event.name) {
         case 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED':
@@ -218,7 +220,6 @@ export function keeperResponseEventOf(event: KeeperChatStreamEvent): KeeperRespo
         case 'masc.KEEPER_STREAM_MESSAGE_STOP':
           return { kind: 'stop', owner: event.value }
         case 'masc.KEEPER_THINKING_SNAPSHOT':
-        case 'masc.KEEPER_THINKING_DELTA':
           return { kind: 'observe', source: 'body', scope: null, owner: event.value.response ?? null }
         case 'masc.KEEPER_MODEL_CONTENT_ACTIVITY':
           return event.value.state === 'observed'

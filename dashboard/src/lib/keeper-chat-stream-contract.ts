@@ -10,7 +10,6 @@ export const KEEPER_CHAT_CUSTOM_EVENT_NAMES = [
   'masc.KEEPER_CONTENT_BLOCK_START',
   'masc.KEEPER_CONTENT_BLOCK_STOP',
   'masc.KEEPER_MODEL_CONTENT_ACTIVITY',
-  'masc.KEEPER_THINKING_DELTA',
   'masc.KEEPER_THINKING_SNAPSHOT',
   'masc.KEEPER_THINKING_SIGNATURE_DELTA',
   'masc.KEEPER_ATTACHMENT',
@@ -266,10 +265,6 @@ type KeeperChatCustomEvent =
   | { type: 'CUSTOM'; name: 'masc.KEEPER_MODEL_CONTENT_ACTIVITY'; value: KeeperModelContentActivity }
   | {
       type: 'CUSTOM'
-      name: 'masc.KEEPER_THINKING_DELTA'
-      value: { index?: number; delta?: string; response?: { content_generation: number; stream_scope: number } }
-    }  | {
-      type: 'CUSTOM'
       name: 'masc.KEEPER_THINKING_SNAPSHOT'
       value: { index: number; snapshot: string; response: { content_generation: number; stream_scope: number } }
     }
@@ -355,6 +350,14 @@ type KeeperChatCustomEvent =
       }
     }
 
+/** A reasoning frame's fields: one thinking block of one provider response
+ *  is one reasoning message (RFC-agui-1-0-conformance D2). */
+type KeeperReasoningFields = {
+  messageId: string
+  reasoningResponse: { content_generation: number; stream_scope: number }
+  thinkingBlockIndex: number
+}
+
 type KeeperChatStreamEventBase = {
   threadId?: string
   runId?: string
@@ -370,6 +373,9 @@ export type KeeperChatStreamEvent = KeeperChatStreamEventBase & (
       | { textStreamScope?: number; textResponse?: never }
     ))
   | { type: 'TEXT_MESSAGE_END'; messageId?: string }
+  | (KeeperReasoningFields & { type: 'REASONING_START' | 'REASONING_MESSAGE_END' | 'REASONING_END' })
+  | (KeeperReasoningFields & { type: 'REASONING_MESSAGE_START'; role: 'reasoning' })
+  | (KeeperReasoningFields & { type: 'REASONING_MESSAGE_CONTENT'; delta: string })
   | (KeeperToolStreamOccurrence & { type: 'TOOL_CALL_START'; toolCallName?: string })
   | (KeeperToolStreamOccurrence & { type: 'TOOL_CALL_ARGS'; delta?: string; snapshot?: string })
   | (KeeperToolStreamOccurrence & { type: 'TOOL_CALL_END' })

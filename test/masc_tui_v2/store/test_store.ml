@@ -10050,6 +10050,28 @@ let test_infra_changes_follow_the_selected_repository () =
     [ "docs" ] (activity_gets (Cmd.flatten cmds_docs_sent));
   Alcotest.(check bool) "once its read is sent, the changes panel waits for docs"
     true (is_waiting m_docs_sent.infra);
+  (* A repositories reply can move the cursor without pointing the panel. *)
+  let m_moved, cmds_moved =
+    Update.step ~now:t1 { on_repos with infra = inf2 }
+      (Msg.Http_reply
+         {
+           epoch = on_repos.epoch;
+           reply =
+             Msg.Reply_action_ack
+               {
+                 label = Say.literal "refresh";
+                 ack_scope = Msg.Ack_refresh_view;
+                 for_modal = None;
+                 result = Ok ();
+               };
+         })
+  in
+  Alcotest.(check (list string)) "the moved-to repository is read"
+    [ "docs" ] (activity_gets (Cmd.flatten cmds_moved));
+  Alcotest.(check (list string))
+    "the panel keeps masc's answer while the docs read is out"
+    [ "lib/a.ml"; "lib/b.ml" ]
+    (paths (Infra_store.move_selection ~pane_index:0 ~delta:(-1) m_moved.infra));
   let _, cmds_doc = Update_nav.set_active_filter_query "doc" m_docs in
   Alcotest.(check (list string))
     "a filter edit that keeps the cursor asks for nothing" []
@@ -11857,6 +11879,16 @@ let test_first_reads_wait_on_the_get_that_went_out () =
     (waits_on pulse Cmd.Get_dashboard_shell pulse.fleet.shell);
   Alcotest.(check bool) "the roster waits on the read that went out" true
     (waits_on pulse Cmd.Get_keepers_roster pulse.fleet.keepers);
+  let earlier =
+    Observed.loading
+      (Observed.read ~epoch:m0.epoch ~since_ns:t0 ~deadline_ns:t0)
+  in
+  let next_epoch = Epoch.next m0.epoch in
+  let moved, _ =
+    refresh { m0 with epoch = next_epoch; fleet = { m0.fleet with shell = earlier } }
+  in
+  Alcotest.(check bool) "a read from an earlier epoch gives way to this epoch's"
+    true (waits_on moved Cmd.Get_dashboard_shell moved.fleet.shell);
   let failed = Observed.failed ~reason:"HTTP 503" ~retryable:true ~at:t0 in
   let refailed, _ = refresh { m0 with fleet = { m0.fleet with shell = failed } } in
   Alcotest.(check bool) "a failed shell keeps its failure while it is read again"
@@ -11874,17 +11906,23 @@ let test_first_reads_wait_on_the_get_that_went_out () =
 
 (* Goals came back and the executor asks for tasks with a timeout of its own. *)
 let test_planning_tasks_wait_on_the_call_that_is_out () =
-  let first = Cmd.read_of_get ~epoch:Epoch.initial ~now:t0 Cmd.Get_planning in
-  let tasks_call = Cmd.read_of_get ~epoch:Epoch.initial ~now:t2 Cmd.Get_planning in
-  let work =
-    Work_store.start_planning_tasks ~read:first Work_store.empty
-    |> Work_store.await_planning_tasks ~read:tasks_call
+  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let first = Cmd.read_of_get ~epoch:m0.epoch ~now:t0 Cmd.Get_planning in
+  let sent =
+    { m0 with work = Work_store.start_planning_tasks ~read:first m0.work }
   in
+  let goals, _ =
+    Update.step ~now:t2 sent
+      (Msg.Http_reply
+         { epoch = sent.epoch; reply = Msg.Reply_planning_goals [ sample_goal () ] })
+  in
+  let tasks_call = Cmd.read_of_get ~epoch:sent.epoch ~now:t2 Cmd.Get_planning in
   Alcotest.(check bool)
     "the tasks read keeps when it began and takes the tasks call's deadline" true
-    (match work.planning with
+    (match goals.work.planning with
      | Observed.Loading (read : Observed.read) ->
-         Clock.Mono.equal read.since_ns t0
+         Epoch.equal read.epoch sent.epoch
+         && Clock.Mono.equal read.since_ns t0
          && Clock.Mono.equal read.deadline_ns tasks_call.deadline_ns
      | Observed.Value _ | Observed.Unreported | Observed.Absent
      | Observed.Failed _ ->

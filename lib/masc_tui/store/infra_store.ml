@@ -951,17 +951,21 @@ let request_repo_activity ~repo_id t =
       reset_change_cursor
         { t with repo_activity = Some { repo_id; activity = Observed.unreported } }
 
-let reserve_repo_activity ~read ~repo_id t =
+let reserve_repo_activity ~(read : Observed.read) ~repo_id t =
+  let waiting = Some { repo_id; activity = Observed.loading read } in
   match t.repo_activity with
   | Some slot when String.equal slot.repo_id repo_id -> (
       match slot.activity with
-      | Observed.Unreported ->
-          { t with repo_activity = Some { slot with activity = Observed.loading read } }
+      | Observed.Unreported -> { t with repo_activity = waiting }
+      | Observed.Loading (held : Observed.read)
+        when not (Epoch.equal held.epoch read.epoch) ->
+          { t with repo_activity = waiting }
       | Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Failed _ ->
           t)
-  | Some _ | None ->
-      reset_change_cursor
-        { t with repo_activity = Some { repo_id; activity = Observed.loading read } }
+  | None -> { t with repo_activity = waiting }
+  (* Another repository's answer stays until [repo_id]'s answer replaces it, so
+     moving back to that repository shows it again without a read. *)
+  | Some _ -> t
 
 let apply_repo_activity ~repo_id ~observed_at activity t =
   if is_selected_repository ~repo_id t then

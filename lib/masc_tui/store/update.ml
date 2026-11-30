@@ -967,8 +967,9 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
 (* The shell, the Keeper roster, the config schema, a chat history and the
    selected repository's changes start with no answer. Planner, SSE and reply
    paths all send their GETs, so each is reserved here once it is sent. A slot
-   nobody has answered waits on that read; one that holds an answer, a failure
-   or an earlier read keeps it until the reply, as before slots carried reads. *)
+   nobody has answered waits on that read, and so does one still waiting on a
+   read from an earlier epoch, whose reply is dropped. One that holds an answer,
+   a failure or a read of this epoch keeps it until the reply, as before. *)
 let reserve_first_reads ~now (m : Model.t) flat_cmds =
   let reserve (m : Model.t) cmd =
     (match cmd with
@@ -977,6 +978,9 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
          let wait slot set =
            match slot with
            | Observed.Unreported -> set (Observed.loading read)
+           | Observed.Loading (held : Observed.read)
+             when not (Epoch.equal held.epoch epoch) ->
+               set (Observed.loading read)
            | Observed.Loading _ | Observed.Value _ | Observed.Absent
            | Observed.Failed _ ->
                m

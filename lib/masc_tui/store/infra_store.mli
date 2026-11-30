@@ -212,9 +212,10 @@ val request_repo_activity : repo_id:string -> t -> t
     what it holds; otherwise the panel has no answer for [repo_id] yet. *)
 
 val reserve_repo_activity : read:Observed.read -> repo_id:string -> t -> t
-(** [repo_id]'s read went out. A slot for [repo_id] with no answer waits on
-    [read]; one that holds an answer, a failure or an earlier read is returned
-    as it is. A slot for another repository becomes [repo_id]'s, waiting. *)
+(** [repo_id]'s read went out. A slot for [repo_id] with no answer, or with a
+    read from an earlier epoch, waits on [read]; one that holds an answer, a
+    failure or a read of this epoch is returned as it is. An empty panel waits
+    on [read]. A slot holding another repository's answer is kept. *)
 
 val apply_repo_activity :
   repo_id:string ->

@@ -927,29 +927,25 @@ let apply_planning_goals ~observed_at goals t =
         Observed.settle (Observed.answer ~observed_at goals) t.planning_goals;
     }
 
-let start_planning_tasks ~read t =
-  let planning =
-    match t.planning with
-    | Observed.Value _ as kept -> Observed.invalidate kept
-    | Observed.Loading _ as kept -> kept
-    | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
-        Observed.loading read
-  in
-  { t with planning }
+let start_planning_tasks ~read t = { t with planning = Observed.reserve read t.planning }
 
 (* Goals came back, and the executor now asks for tasks with a timeout of its
-   own. A tasks read already out keeps when it began and waits until the
-   deadline of the call that is out now. *)
+   own. A tasks read already out is the same read: it keeps when it began, and
+   whether a notice invalidated it, and waits until the deadline of the call
+   that is out now. *)
 let await_planning_tasks ~(read : Observed.read) t =
-  match t.planning with
-  | Observed.Loading began ->
-      { t with
-        planning =
-          Observed.loading
-            (Observed.read ~epoch:read.epoch ~since_ns:began.since_ns
-               ~deadline_ns:read.deadline_ns) }
-  | Observed.Value _ | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
-      start_planning_tasks ~read t
+  let began =
+    match t.planning with
+    | Observed.Loading began
+    | Observed.Value { reading = Observed.Reading began; data = _; observed_at = _; freshness = _ } ->
+        began.since_ns
+    | Observed.Value
+        { reading = Observed.Idle | Observed.Read_failed _; data = _; observed_at = _; freshness = _ }
+    | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
+        read.since_ns
+  in
+  let next = Observed.read ~epoch:read.epoch ~since_ns:began ~deadline_ns:read.deadline_ns in
+  { t with planning = Observed.extend next t.planning }
 
 let apply_planning_tasks ~observed_at planning t =
   preserve_pipeline_selection t
@@ -1580,7 +1576,10 @@ let start_harness_read ~read t =
   {
     t with
     harness_health = Observed.invalidate t.harness_health;
-    harness_read = Observed.loading read;
+    (* [harness_read] carries the read for [harness_health] and holds no data,
+       so it starts each read from no answer: [Loading] is what the planner's
+       [is_loading] guard reads. *)
+    harness_read = Observed.reserve read Observed.unreported;
   }
 
 let fail_harness_read ~at ~reason ~retryable t =

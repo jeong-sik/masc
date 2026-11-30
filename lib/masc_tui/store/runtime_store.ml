@@ -1160,7 +1160,9 @@ let mark_browser_tabs_loading ~read ~client_id t =
   {
     t with
     browser_tabs =
-      String_map.add client_id (Observed.loading read) t.browser_tabs;
+      (* The tab list is dropped while it is re-read, as before: the screen
+         shows a spinner only for [Loading]. *)
+      String_map.add client_id (Observed.reserve read Observed.unreported) t.browser_tabs;
   }
 
 let mark_browser_tabs_failed ~at ~client_id ~reason ~retryable t =

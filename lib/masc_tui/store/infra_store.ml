@@ -956,17 +956,11 @@ let request_repo_activity ~repo_id t =
         { t with repo_activity = Some { repo_id; activity = Observed.unreported } }
 
 let reserve_repo_activity ~(read : Observed.read) ~repo_id t =
-  let waiting = Some { repo_id; activity = Observed.loading read } in
   match t.repo_activity with
-  | Some slot when String.equal slot.repo_id repo_id -> (
-      match slot.activity with
-      | Observed.Unreported -> { t with repo_activity = waiting }
-      | Observed.Loading (held : Observed.read)
-        when not (Epoch.equal held.epoch read.epoch) ->
-          { t with repo_activity = waiting }
-      | Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Failed _ ->
-          t)
-  | None -> { t with repo_activity = waiting }
+  | Some slot when String.equal slot.repo_id repo_id ->
+      { t with repo_activity = Some { slot with activity = Observed.reserve read slot.activity } }
+  | None ->
+      { t with repo_activity = Some { repo_id; activity = Observed.reserve read Observed.unreported } }
   (* Another repository's answer stays until [repo_id]'s answer replaces it, so
      moving back to that repository shows it again without a read. *)
   | Some _ -> t
@@ -1860,12 +1854,7 @@ let apply_file_peek ~observed_at ~keeper ~path content t =
 let fail_file_peek ~keeper ~path ~failure t = update_file_peek ~keeper ~path failure t
 
 let reserve_file_peek ~read ~keeper ~path t =
-  update_file_peek ~keeper ~path
-    (function
-      | (Observed.Value _ | Observed.Loading _) as kept -> kept
-      | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
-          Observed.loading read)
-    t
+  update_file_peek ~keeper ~path (Observed.reserve read) t
 
 let drop_file_peek_content t =
   {

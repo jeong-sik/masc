@@ -7,6 +7,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
  * - `/keepers/:k/memory-os-internals` (compaction, canonical_turns, memory_digest, librarian_molt)
  * - `POST /keepers/:k/memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
  * - `POST /keepers/:k/memory/retractions` cleanup CRUD with TargetLockedAction safety
+ * - `/keepers/:k/memory/personal` per-account facts, read when opened (keeper-personal-memory.ts)
  */
 
 import { html } from 'htm/preact'
@@ -28,6 +29,7 @@ import {
   sourceBoundFactKey,
   withToggled,
 } from './keeper-memory-fact-cells'
+import { KeeperPersonalMemory } from './keeper-personal-memory'
 import {
   fetchKeeperMemoryFactsApi,
   fetchKeeperMemoryJournalApi,
@@ -472,6 +474,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
                   `}
                 `)}
       </section>
+
+      <!-- Personal facts of each Discord account, read only when opened -->
+      <${KeeperPersonalMemory} keeperName=${keeperName} onRetracted=${() => void loadAll()} />
 
       <!-- Memory Recovery (memory/act) & Retraction Cleanup (memory/retractions) -->
       <details

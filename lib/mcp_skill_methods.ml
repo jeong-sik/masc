@@ -153,8 +153,8 @@ let read_file_bytes path =
       ~finally:(fun () -> close_in_noerr ic)
       (fun () -> Ok (really_input_string ic (in_channel_length ic)))
   with
-  | Unix.Unix_error (err, fn, arg) ->
-    Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message err))
+  | Sys_error message -> Error message
+  | End_of_file -> Error "the file ended before its declared length could be read"
 
 let observed_sha256 bytes =
   Skill_reference.content_revision_to_string
@@ -200,8 +200,13 @@ let handle_get ~base_path ~id ~name ~expected_sha256 ~expected_size snapshot =
           let file = Filename.concat directory "SKILL.md" in
           match read_file_bytes file with
       | Error detail ->
+        let path =
+          match relative_skill_file ~base_path directory with
+          | Some relative -> `String relative
+          | None -> `Null
+        in
         refusal ~id ~reason:File_unreadable
-          ~data:[ ("name", `String name); ("path", `String file) ]
+          ~data:[ ("name", `String name); ("path", path) ]
           (Printf.sprintf
              "Skill '%s' is published but its SKILL.md could not be read: %s"
              name detail)

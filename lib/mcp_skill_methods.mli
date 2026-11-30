@@ -14,7 +14,9 @@
     is not used; the snapshot is stale") or with the caller's own
     [expectedSha256]/[expectedSize] pin ("the file changed -> an approval
     pinned to the old bytes is invalidated; re-list and re-approve"). The
-    body is served only after every pin agrees with the observed bytes.
+    body is served only after every pin agrees with the observed bytes. The
+    served body is the snapshot's parsed document body — while the pin holds,
+    it is the parsed form of the re-read bytes.
 
     The surface is read-only: it never installs, overwrites, or writes a
     skill. The builtin receipt·backup·expected-revision CAS·

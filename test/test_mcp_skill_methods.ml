@@ -256,6 +256,40 @@ let test_changed_file_refuses_to_serve () =
   Alcotest.(check bool) "the stale body is not served either" false
     (String_util.contains_substring (Yojson.Safe.to_string refused) "OLD-BODY-MARKER-4213")
 
+let test_unreadable_file_refuses_without_body () =
+  let body = "# Demo\n\nUNREADABLE-MARKER-4213\n" in
+  let base_path, _text, source_dir = setup_one_skill ~body in
+  let listed_fields = listed_skill_fields ~base_path in
+  let listed_path = string_field "skills/list" listed_fields "path" in
+  Sys.remove
+    (Filename.concat
+       (Filename.concat (Filename.concat base_path source_dir) "demo-skill")
+       "SKILL.md");
+  let refused =
+    call ~base_path "skills/get"
+      (Some (`Assoc [ ("name", `String "demo-skill") ]))
+  in
+  Alcotest.(check int) "unreadable file refuses with not ready" (-32002)
+    (error_code "skills/get" refused);
+  Alcotest.(check string) "unreadable file names the refusal kind"
+    "file_unreadable" (error_reason "skills/get" refused);
+  let data =
+    match List.assoc_opt "data" (error_fields "skills/get" refused) with
+    | Some (`Assoc data) -> data
+    | Some _ | None -> Alcotest.fail "unreadable refusal without data object"
+  in
+  Alcotest.(check string)
+    "unreadable refusal addresses the file workspace-relative" listed_path
+    (match List.assoc_opt "path" data with
+     | Some (`String path) -> path
+     | Some _ | None -> Alcotest.fail "no path in unreadable refusal data");
+  Alcotest.(check bool) "unreadable refusal serves no body" false
+    (String_util.contains_substring (Yojson.Safe.to_string refused)
+       "UNREADABLE-MARKER-4213");
+  Alcotest.(check bool) "unreadable refusal data carries no host path" false
+    (String_util.contains_substring (Yojson.Safe.to_string (`Assoc data))
+       base_path)
+
 let test_unknown_skill_refuses () =
   let base_path, _text, _source_dir =
     setup_one_skill ~body:"# Demo\n\nUNKNOWN-4213\n"
@@ -320,6 +354,8 @@ let () =
             test_wrong_client_pin_refuses;
           Alcotest.test_case "changed file bytes refuse to serve" `Quick
             test_changed_file_refuses_to_serve;
+          Alcotest.test_case "unreadable file bytes refuse to serve" `Quick
+            test_unreadable_file_refuses_without_body;
           Alcotest.test_case "unknown skill refuses" `Quick
             test_unknown_skill_refuses;
           Alcotest.test_case "unpublished workspace refuses" `Quick

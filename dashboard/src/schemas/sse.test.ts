@@ -273,11 +273,10 @@ describe('SSEMessageSchema', () => {
       ts_unix: 1_712_000_000,
       ag_ui_event: {
         type: 'TEXT_MESSAGE_CONTENT',
-        threadId: 'keeper-consumer:sangsu',
-        runId: 'run-1',
         messageId: 'message-1',
         delta: '안녕하세요',
         timestamp: 1_712_000_000,
+        metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
       },
     })
     expect(r.success).toBe(true)
@@ -285,8 +284,9 @@ describe('SSEMessageSchema', () => {
 
   it.each([0, 2, -1, 0.5, Number.MAX_SAFE_INTEGER + 1, undefined])('validates producer-owned tool transcript ordinal %s', ordinal => {
     const parsed = SSEMessageSchema.safeParse({ type: 'keeper_chat_operation_event', name: 'sangsu', operation_id: 'operation',
-      ag_ui_event: { type: 'CUSTOM', threadId: 'keeper:sangsu', runId: 'run', timestamp: 1,
-        name: 'KEEPER_TOOL_TRANSCRIPT_COMMITTED', value: { deliveryKey: { kind: 'operation', operation_id: 'operation' }, executionId: 'execution', ordinal } } })
+      ag_ui_event: { type: 'CUSTOM', timestamp: 1,
+        name: 'KEEPER_TOOL_TRANSCRIPT_COMMITTED', value: { deliveryKey: { kind: 'operation', operation_id: 'operation' }, executionId: 'execution', ordinal },
+        metadata: { masc: { threadId: 'keeper:sangsu', runId: 'run' } } } })
     expect(parsed.success).toBe(ordinal === 0 || ordinal === 2)
   })
 
@@ -297,8 +297,6 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'CUSTOM',
-        threadId: 'keeper-consumer:sangsu',
-        runId: 'run-1',
         name: 'KEEPER_TOOL_RESULT_READY',
         value: {
           toolStreamScope: 3,
@@ -308,6 +306,7 @@ describe('SSEMessageSchema', () => {
           executionId: 'exec-7',
         },
         timestamp: 1_712_000_000,
+        metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
       },
     })
     expect(r.success).toBe(true)
@@ -320,11 +319,10 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'CUSTOM',
-        threadId: 'keeper-consumer:sangsu',
-        runId: 'run-1',
         name: 'KEEPER_TOOL_RESULT_READY',
         value: { toolStreamScope: 3, toolCallBlockIndex: 7 },
         timestamp: 1_712_000_000,
+        metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
       },
     })
     expect(r.success).toBe(false)
@@ -335,30 +333,23 @@ describe('SSEMessageSchema', () => {
     toolCallBlockIndex: 7,
   }
 
-  const toolOperationEvent = (agUiEvent: Record<string, unknown>) => ({
+  // A TOOL_CALL_* frame keeps its occurrence in metadata.masc; a CUSTOM value
+  // keeps it in the value.
+  const toolOperationEvent = (agUiEvent: Record<string, unknown>, masc: Record<string, unknown> = {}) => ({
     type: 'keeper_chat_operation_event',
     name: 'sangsu',
     operation_id: 'kmsg-operation-1',
     ag_ui_event: {
-      threadId: 'keeper-consumer:sangsu',
       timestamp: 1_712_000_000,
       ...agUiEvent,
+      metadata: { masc: { threadId: 'keeper-consumer:sangsu', ...masc } },
     },
   })
 
   it.each([
-    {
-      label: 'start',
-      event: { type: 'TOOL_CALL_START', ...exactToolOccurrence, toolCallName: 'Read' },
-    },
-    {
-      label: 'args',
-      event: { type: 'TOOL_CALL_ARGS', ...exactToolOccurrence, delta: '{}' },
-    },
-    {
-      label: 'end',
-      event: { type: 'TOOL_CALL_END', ...exactToolOccurrence },
-    },
+    { label: 'start', event: { type: 'TOOL_CALL_START', toolCallName: 'Read' }, masc: exactToolOccurrence },
+    { label: 'args', event: { type: 'TOOL_CALL_ARGS', delta: '{}' }, masc: exactToolOccurrence },
+    { label: 'end', event: { type: 'TOOL_CALL_END' }, masc: exactToolOccurrence },
     {
       label: 'result',
       event: {
@@ -366,9 +357,10 @@ describe('SSEMessageSchema', () => {
         name: 'KEEPER_TOOL_RESULT_READY',
         value: { ...exactToolOccurrence, executionId: 'exec-7' },
       },
+      masc: {},
     },
-  ])('accepts providerless $label with an exact stream occurrence', ({ event }) => {
-    expect(SSEMessageSchema.safeParse(toolOperationEvent(event)).success).toBe(true)
+  ])('accepts providerless $label with an exact stream occurrence', ({ event, masc }) => {
+    expect(SSEMessageSchema.safeParse(toolOperationEvent(event, masc)).success).toBe(true)
   })
 
   it.each([
@@ -384,46 +376,43 @@ describe('SSEMessageSchema', () => {
     expect(SSEMessageSchema.safeParse(toolOperationEvent(event)).success).toBe(false)
   })
 
-  it.each([
-    {
-      type: 'TOOL_CALL_START',
-      ...exactToolOccurrence,
-      toolStreamScope: -1,
-      toolCallName: 'Read',
-    },
-    {
-      type: 'TOOL_CALL_END',
-      ...exactToolOccurrence,
-      toolCallBlockIndex: 1.5,
-    },
-    {
-      type: 'CUSTOM',
-      name: 'KEEPER_TOOL_RESULT_READY',
-      value: { ...exactToolOccurrence, toolCallBlockIndex: -1, executionId: 'exec-7' },
-    },
-  ])('rejects a malformed tool stream occurrence: %o', event => {
-    expect(SSEMessageSchema.safeParse(toolOperationEvent(event)).success).toBe(false)
+  it('rejects a TOOL_CALL_* occurrence at the top of the frame instead of metadata.masc', () => {
+    expect(SSEMessageSchema.safeParse(toolOperationEvent(
+      { type: 'TOOL_CALL_END', ...exactToolOccurrence },
+    )).success).toBe(false)
   })
 
   it.each([
     {
-      type: 'TOOL_CALL_ARGS',
-      ...exactToolOccurrence,
-      providerMessageId: ' ',
-      delta: '{}',
+      event: { type: 'TOOL_CALL_START', toolCallName: 'Read' },
+      masc: { ...exactToolOccurrence, toolStreamScope: -1 },
     },
+    { event: { type: 'TOOL_CALL_END' }, masc: { ...exactToolOccurrence, toolCallBlockIndex: 1.5 } },
     {
-      type: 'TOOL_CALL_END',
-      ...exactToolOccurrence,
-      toolCallId: '',
+      event: {
+        type: 'CUSTOM',
+        name: 'KEEPER_TOOL_RESULT_READY',
+        value: { ...exactToolOccurrence, toolCallBlockIndex: -1, executionId: 'exec-7' },
+      },
+      masc: {},
     },
+  ])('rejects a malformed tool stream occurrence: %o', ({ event, masc }) => {
+    expect(SSEMessageSchema.safeParse(toolOperationEvent(event, masc)).success).toBe(false)
+  })
+
+  it.each([
+    { event: { type: 'TOOL_CALL_ARGS', delta: '{}' }, masc: { ...exactToolOccurrence, providerMessageId: ' ' } },
+    { event: { type: 'TOOL_CALL_END', toolCallId: '' }, masc: exactToolOccurrence },
     {
-      type: 'CUSTOM',
-      name: 'KEEPER_TOOL_RESULT_READY',
-      value: { ...exactToolOccurrence, providerMessageId: '', executionId: 'exec-7' },
+      event: {
+        type: 'CUSTOM',
+        name: 'KEEPER_TOOL_RESULT_READY',
+        value: { ...exactToolOccurrence, providerMessageId: '', executionId: 'exec-7' },
+      },
+      masc: {},
     },
-  ])('rejects a blank optional tool correlation field: %o', event => {
-    expect(SSEMessageSchema.safeParse(toolOperationEvent(event)).success).toBe(false)
+  ])('rejects a blank optional tool correlation field: %o', ({ event, masc }) => {
+    expect(SSEMessageSchema.safeParse(toolOperationEvent(event, masc)).success).toBe(false)
   })
 
   it('rejects legacy snake_case result identity fields', () => {
@@ -450,11 +439,10 @@ describe('SSEMessageSchema', () => {
     operation_id: 'kmsg-operation-1',
     ag_ui_event: {
       type: 'CUSTOM',
-      threadId: 'keeper-consumer:sangsu',
-      runId: 'run-1',
       name,
       value,
       timestamp: 1_712_000_000,
+      metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
     },
   })
 
@@ -475,7 +463,9 @@ describe('SSEMessageSchema', () => {
     expect(KeeperChatStreamEventSchema.safeParse(future.ag_ui_event).success).toBe(true)
     expect(SSEMessageSchema.safeParse(future).success).toBe(false)
     expect(KeeperChatStreamEventSchema.safeParse({ ...future.ag_ui_event, name: '' }).success).toBe(false)
-    expect(KeeperChatStreamEventSchema.safeParse({ ...future.ag_ui_event, threadId: '' }).success).toBe(false)
+    expect(KeeperChatStreamEventSchema.safeParse({
+      ...future.ag_ui_event, metadata: { masc: { threadId: '' } },
+    }).success).toBe(false)
     expect(KeeperChatStreamEventSchema.safeParse({ ...future.ag_ui_event, type: 'STEP_STARTED' }).success).toBe(false)
   })
 
@@ -967,11 +957,10 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'CUSTOM',
-        threadId: 'keeper-consumer:sangsu',
-        runId: 'run-1',
         name: 'KEEPER_STREAM_MESSAGE_DELTA',
         value: { stream_scope: 4, stop_reason: 'end_turn', usage },
         timestamp: 1_712_000_000,
+        metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
       },
     })
     // The classic wire shape: the final delta reports only the cumulative
@@ -1006,10 +995,11 @@ describe('SSEMessageSchema', () => {
     const event = (content_generation: unknown) => ({
       type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'operation',
       ag_ui_event: {
-        type: 'CUSTOM', threadId: 'fixture', runId: 'run',
+        type: 'CUSTOM',
         name: 'KEEPER_STREAM_MESSAGE_START',
         value: { content_generation, stream_scope: 4, provider_message_id: 'message', model: 'model' },
         timestamp: 1_712_000_000,
+        metadata: { masc: { threadId: 'fixture', runId: 'run' } },
       },
     })
     const parsed = SSEMessageSchema.safeParse(event(7))
@@ -1028,13 +1018,12 @@ describe('SSEMessageSchema', () => {
         operation_id: 'kmsg-operation-1',
         ag_ui_event: {
           type: 'CUSTOM',
-          threadId: 'keeper-consumer:sangsu',
-          runId: 'run-1',
           name,
           value: name === 'KEEPER_STREAM_MESSAGE_START'
             ? { stream_scope, provider_message_id: 'pm-1', model: 'observed-model' }
             : { stream_scope, stop_reason: 'end_turn' },
           timestamp: 1_712_000_000,
+          metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
         },
       })
       for (const scope of [0, 4]) {
@@ -1057,7 +1046,6 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'RUN_ERROR',
-        threadId: 'keeper-consumer:sangsu',
         message: 'Unsupported Keeper chat event: KEEPER_UNTYPED_EVENT',
         timestamp: 1_712_000_000,
       },
@@ -1072,10 +1060,10 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'CUSTOM',
-        threadId: 'keeper-consumer:sangsu',
         name: 'KEEPER_EXTERNAL_EFFECT_COMPLETED',
         value,
         timestamp: 1_712_000_000,
+        metadata: { masc: { threadId: 'keeper-consumer:sangsu' } },
       },
     })
     expect(SSEMessageSchema.safeParse(event(null)).success).toBe(false)
@@ -1112,10 +1100,10 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'CUSTOM',
-        threadId: 'keeper-consumer:sangsu',
         name: 'KEEPER_UNTYPED_EVENT',
         value: null,
         timestamp: 1_712_000_000,
+        metadata: { masc: { threadId: 'keeper-consumer:sangsu' } },
       },
     })
     expect(r.success).toBe(false)
@@ -1128,10 +1116,10 @@ describe('SSEMessageSchema', () => {
       operation_id: 'kmsg-operation-1',
       ag_ui_event: {
         type: 'TEXT_MESSAGE_CONTENT',
-        threadId: 'keeper-consumer:sangsu',
         delta: 'hello',
         toolCallId: 'not-valid-for-text',
         timestamp: 1_712_000_000,
+        metadata: { masc: { threadId: 'keeper-consumer:sangsu' } },
       },
     })
     expect(r.success).toBe(false)
@@ -1254,6 +1242,40 @@ describe('SSEMessageSchema', () => {
     expect(r.success).toBe(false)
   })
 
+})
+
+describe('AG-UI 1.0 metadata.masc', () => {
+  const start = {
+    type: 'TOOL_CALL_START', timestamp: 1, toolCallId: 'tc-1', toolCallName: 'Read',
+    metadata: { masc: { threadId: 'keeper:sangsu', runId: 'run-1', toolStreamScope: 3, toolCallBlockIndex: 7 } },
+  }
+
+  it('brings the metadata.masc fields up beside the AG-UI ones', () => {
+    const parsed = KeeperChatStreamEventSchema.safeParse(start)
+    expect(parsed.success && parsed.data).toEqual({
+      type: 'TOOL_CALL_START', timestamp: 1, toolCallId: 'tc-1', toolCallName: 'Read',
+      threadId: 'keeper:sangsu', runId: 'run-1', toolStreamScope: 3, toolCallBlockIndex: 7,
+    })
+  })
+
+  it('leaves the other metadata keys open', () => {
+    const metadata = { ...start.metadata, 'ag-ui': { reserved: true }, vendor: 2 }
+    expect(KeeperChatStreamEventSchema.safeParse({ ...start, metadata }).success).toBe(true)
+  })
+
+  it('refuses the shape before AG-UI 1.0', () => {
+    expect(KeeperChatStreamEventSchema.safeParse(
+      { type: 'TEXT_MESSAGE_END', threadId: 'keeper:sangsu', timestamp: 1, messageId: 'm' },
+    ).success).toBe(false)
+    expect(KeeperChatStreamEventSchema.safeParse(
+      { type: 'RUN_ERROR', threadId: 'keeper:sangsu', runId: 'run-1', timestamp: 1, message: 'boom' },
+    ).success).toBe(false)
+  })
+
+  it('refuses a field metadata.masc does not hold for the kind', () => {
+    const masc = { ...start.metadata.masc, textStreamScope: 0 }
+    expect(KeeperChatStreamEventSchema.safeParse({ ...start, metadata: { masc } }).success).toBe(false)
+  })
 })
 
 describe('parseSSEMessage', () => {
@@ -1534,8 +1556,8 @@ describe('schema drift log aggregation', () => {
 describe('Keeper response stop ownership protocol', () => {
   const event = (value: unknown) => ({
     type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
-    ag_ui_event: { type: 'CUSTOM', threadId: 'keeper-consumer:fixture', runId: 'run-1',
-      name: 'KEEPER_STREAM_MESSAGE_STOP', value, timestamp: 1712000000 },
+    ag_ui_event: { type: 'CUSTOM', name: 'KEEPER_STREAM_MESSAGE_STOP', value, timestamp: 1712000000,
+      metadata: { masc: { threadId: 'keeper-consumer:fixture', runId: 'run-1' } } },
   })
   it('retains an observed response identity', () => {
     expect(SSEMessageSchema.safeParse(event({ content_generation: 7, stream_scope: 2 })).success).toBe(true)
@@ -1554,8 +1576,8 @@ describe('Keeper response stop ownership protocol', () => {
 describe('Keeper response details generation protocol', () => {
   const event = (value: unknown) => ({
     type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
-    ag_ui_event: { type: 'CUSTOM', threadId: 'keeper-consumer:fixture', runId: 'run-1',
-      name: 'KEEPER_STREAM_MESSAGE_DELTA', value, timestamp: 1712000000 },
+    ag_ui_event: { type: 'CUSTOM', name: 'KEEPER_STREAM_MESSAGE_DELTA', value, timestamp: 1712000000,
+      metadata: { masc: { threadId: 'keeper-consumer:fixture', runId: 'run-1' } } },
   })
   it('accepts owned identity even without counters', () => {
     expect(SSEMessageSchema.safeParse(event({ content_generation: 7, stream_scope: 0 })).success).toBe(true)
@@ -1575,11 +1597,12 @@ describe('Keeper response details generation protocol', () => {
 describe.each(['KEEPER_THINKING_DELTA', 'KEEPER_MEDIA_DELTA'] as const)('Keeper %s response ownership protocol', name => {
   const event = (response: unknown) => ({
     type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
-    ag_ui_event: { type: 'CUSTOM', threadId: 'keeper-consumer:fixture', runId: 'run-1', name,
+    ag_ui_event: { type: 'CUSTOM', name,
       value: name === 'KEEPER_THINKING_DELTA'
         ? { index: 0, delta: 'reason', response }
         : { index: 0, media_type: 'image/png', source_type: 'url', media_ref: 'https://example.com/generated.png', response },
-      timestamp: 1712000000 },
+      timestamp: 1712000000,
+      metadata: { masc: { threadId: 'keeper-consumer:fixture', runId: 'run-1' } } },
   })
   it('retains the complete response identity with authored content', () => {
     const response = { content_generation: 7, stream_scope: 0 }
@@ -1608,8 +1631,10 @@ describe.each(['KEEPER_THINKING_DELTA', 'KEEPER_MEDIA_DELTA'] as const)('Keeper 
 describe('Keeper text response ownership protocol', () => {
   const event = (extra: Record<string, unknown>) => ({
     type: 'keeper_chat_operation_event', name: 'fixture', operation_id: 'kmsg-fixture',
-    ag_ui_event: { type: 'TEXT_MESSAGE_CONTENT', threadId: 'keeper-consumer:fixture', runId: 'run-1',
-      messageId: 'message-1', delta: 'answer', timestamp: 1712000000, ...extra },
+    ag_ui_event: {
+      type: 'TEXT_MESSAGE_CONTENT', messageId: 'message-1', delta: 'answer', timestamp: 1712000000,
+      metadata: { masc: { threadId: 'keeper-consumer:fixture', runId: 'run-1', ...extra } },
+    },
   })
   it('retains complete text response identity', () => {
     expect(SSEMessageSchema.safeParse(event({ textResponse: { content_generation: 7, stream_scope: 0 } })).success).toBe(true)
@@ -1631,8 +1656,8 @@ describe('provider retry observation transport', () => {
   }
   const parse = (payload: unknown) => SSEMessageSchema.safeParse({
     type: 'keeper_chat_operation_event', name: 'keeper', operation_id: 'operation',
-    ag_ui_event: { type: 'CUSTOM', threadId: 'keeper:keeper', runId: 'run', timestamp: 1,
-      name: 'KEEPER_PROVIDER_RETRY', value: payload },
+    ag_ui_event: { type: 'CUSTOM', timestamp: 1, name: 'KEEPER_PROVIDER_RETRY', value: payload,
+      metadata: { masc: { threadId: 'keeper:keeper', runId: 'run' } } },
   })
   it('preserves canonical retry metadata without assistant content', () => {
     const parsed = parse(value)
@@ -1652,10 +1677,10 @@ describe('provider retry observation transport', () => {
 
 
 describe('admitted tool identity', () => {
-  const event = { type: 'CUSTOM', threadId: 'thread', timestamp: 1712000000, name: 'KEEPER_TOOL_CALL_ADMITTED', value: {
+  const event = { type: 'CUSTOM', timestamp: 1712000000, name: 'KEEPER_TOOL_CALL_ADMITTED', value: {
     toolStreamScope: 3, toolCallBlockIndex: 2, toolCallId: 'call',
     providerToolName: 'keeper_skill1', toolCallName: 'keeper_skill',
-  } }
+  }, metadata: { masc: { threadId: 'thread' } } }
   it('accepts the exact occurrence and both name authorities', () => {
     expect(KeeperChatStreamEventSchema.safeParse(event).success).toBe(true)
   })
@@ -1709,11 +1734,10 @@ describe('KEEPER_ATTACHMENT wire contract (Attachment_store.meta_to_wire_json pa
   }
   const streamEvent = (value: Record<string, unknown>) => ({
     type: 'CUSTOM',
-    threadId: 'keeper-consumer:sangsu',
-    runId: 'run-1',
     timestamp: 1712000000,
     name: 'KEEPER_ATTACHMENT',
     value,
+    metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
   })
   const sseEnvelope = (value: Record<string, unknown>) => ({
     type: 'keeper_chat_operation_event',

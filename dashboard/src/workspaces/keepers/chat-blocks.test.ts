@@ -416,11 +416,11 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     const frames = [
       { type: 'CUSTOM', name: 'KEEPER_MODEL_CONTENT_ACTIVITY', value: { channel: 'thinking' } },
       { type: 'CUSTOM', name: 'KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Thinking via snapshot', response: { content_generation: 0, stream_scope: 1 } } },
-      { type: 'TOOL_CALL_START', toolStreamScope: 0, toolCallBlockIndex: 0, toolCallName: 'Read' },
-      { type: 'TOOL_CALL_START', toolStreamScope: 0, toolCallBlockIndex: 1, toolCallName: 'Grep' },
-      { type: 'TOOL_CALL_ARGS', toolStreamScope: 0, toolCallBlockIndex: 0, snapshot: '{"path":"a.ts"}' },
-      { type: 'TOOL_CALL_ARGS', toolStreamScope: 0, toolCallBlockIndex: 1, delta: '{"pattern":"foo"}' },
-      { type: 'TOOL_CALL_END', toolStreamScope: 0, toolCallBlockIndex: 0 },
+      { type: 'TOOL_CALL_START', toolCallName: 'Read', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
+      { type: 'TOOL_CALL_START', toolCallName: 'Grep', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 1 } } },
+      { type: 'TOOL_CALL_ARGS', snapshot: '{"path":"a.ts"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
+      { type: 'TOOL_CALL_ARGS', delta: '{"pattern":"foo"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 1 } } },
+      { type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
       { type: 'CUSTOM', name: 'KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-0' } },
       { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_START', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search' } },
       { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_PROGRESS', value: { toolStreamScope: 0, toolCallBlockIndex: 2, toolCallName: 'web_search', progress: { kind: 'heartbeat_reported', elapsed_seconds: 5 } } },
@@ -473,7 +473,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
 
   it('keeps MASC and native tool calls with identical occurrence indices distinct and honors isError on KEEPER_TOOL_RESULT_READY', async () => {
     const frames = [
-      { type: 'TOOL_CALL_START', toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'Execute' },
+      { type: 'TOOL_CALL_START', toolCallId: 'call_0', toolCallName: 'Execute', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
       { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_START', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search' } },
       { type: 'CUSTOM', name: 'KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', executionId: 'exec-err-1', isError: true } },
       { type: 'CUSTOM', name: 'KEEPER_NATIVE_TOOL_END', value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'call_0', toolCallName: 'web_search', completion: { kind: 'completion_reported', exit_code: 0 } } },
@@ -564,9 +564,9 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       if (url.includes('/api/v1/keepers/chat/stream')) {
         const frames = [
           { type: 'CUSTOM', name: 'KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Inspecting live status' } },
-          { type: 'TOOL_CALL_START', toolStreamScope: 0, toolCallBlockIndex: 0, toolCallName: 'Execute' },
-          { type: 'TOOL_CALL_ARGS', toolStreamScope: 0, toolCallBlockIndex: 0, snapshot: '{"command":"git status"}' },
-          { type: 'TOOL_CALL_END', toolStreamScope: 0, toolCallBlockIndex: 0 },
+          { type: 'TOOL_CALL_START', toolCallName: 'Execute', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
+          { type: 'TOOL_CALL_ARGS', snapshot: '{"command":"git status"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
+          { type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
           { type: 'CUSTOM', name: 'KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-live-1' } },
           { type: 'TEXT_MESSAGE_CONTENT', delta: 'All clean.' },
           { type: 'RUN_FINISHED' },
@@ -1014,6 +1014,22 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     expect(dispatcher.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'late' })).toEqual({ terminal: true })
 
     expect(seen).toEqual(['started', 'think:plan', 'tool-start:Read:tc-1', 'tool-end:tc-1', 'text:answer', 'finished'])
+  })
+
+  it('reads a tool occurrence from metadata.masc and not from the top of the frame', () => {
+    const keys: Array<string | undefined> = []
+    const dispatcher = createChatStreamFrameDispatcher({
+      operationId: 'op-masc-1',
+      startEpoch: 1,
+      callbacks: { onToolStart: (_name, _id, key) => keys.push(key) },
+    })
+    dispatcher.dispatch({
+      type: 'TOOL_CALL_START', toolCallName: 'Read',
+      metadata: { masc: { threadId: 'keeper:sangsu', toolStreamScope: 3, toolCallBlockIndex: 7 } },
+    })
+    // The shape before AG-UI 1.0 kept the occurrence at the top.
+    dispatcher.dispatch({ type: 'TOOL_CALL_START', toolCallName: 'Read', toolStreamScope: 4, toolCallBlockIndex: 1 })
+    expect(keys).toEqual(['occ:3:7', undefined])
   })
 
   it('retains active observer-streaming bubbles across mid-turn history refreshes and reconciles cleanly on persisted receipt', () => {

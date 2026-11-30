@@ -103,7 +103,7 @@ import {
   decodeWaitingUnavailable,
   waitingRowDetailLines,
 } from './turn-context'
-import { KeeperChatStreamEventSchema } from '../../schemas/sse'
+import { KeeperChatStreamEventSchema, keeperChatEventFields } from '../../schemas/sse'
 import type { KeeperProviderRetry } from '../../lib/keeper-chat-stream-contract'
 import type {
   CandleBalanceRow,
@@ -1900,8 +1900,11 @@ export function createChatStreamFrameDispatcher(params: {
     return true
   }
 
-  const dispatch = (parsed: Record<string, unknown>): { readonly terminal: boolean } => {
+  const dispatch = (frame: Record<string, unknown>): { readonly terminal: boolean } => {
     if (terminal) return { terminal: true }
+    // The stream fields ride in metadata.masc; the readers below take them
+    // from the top, where keeperChatEventFields puts them.
+    const parsed = keeperChatEventFields(frame)
     const type = asStr(parsed.type)
     if (type === 'RUN_STARTED') {
       params.callbacks.onRunStarted?.()
@@ -1949,7 +1952,7 @@ export function createChatStreamFrameDispatcher(params: {
       const val = isRecord(parsed.value) ? parsed.value : null
       if (name !== null && CONTRACT_NOTICE_EVENTS.has(name)) {
         if (name === 'KEEPER_RUNTIME_ATTEMPT_STARTED') mediaOwnership = retireAttempt(mediaOwnership)
-        dispatchContractNotice(name, parsed, params.callbacks)
+        dispatchContractNotice(name, frame, params.callbacks)
       } else if (name === 'KEEPER_STREAM_MESSAGE_START' && val) {
         admitMediaOwner(decodeTextOwner({ ...val, response: val }))
       } else if (name === 'KEEPER_MODEL_CONTENT_ACTIVITY' && val) {

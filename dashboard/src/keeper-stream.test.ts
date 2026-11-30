@@ -1063,7 +1063,7 @@ describe('Keeper operation stream projection', () => {
     ]
     const before = keeperThreads.value
     for (const event of events) {
-      const wire = { ...event, threadId: 'keeper:sangsu', runId: 'run-1', timestamp: 1_712_000_000 }
+      const wire = { ...event, timestamp: 1_712_000_000, metadata: { masc: { threadId: 'keeper:sangsu', runId: 'run-1' } } }
       const parsed = parseSSEMessage({
         type: 'keeper_chat_operation_event', name: 'sangsu', operation_id: operationId,
         ag_ui_event: wire,

@@ -259,43 +259,54 @@ const KEEPER_CHAT_CUSTOM_EVENT_NAME_SET: ReadonlySet<string> = new Set(
 function isKeeperCustomEventName(name: string): name is KeeperChatCustomEventName {
   return KEEPER_CHAT_CUSTOM_EVENT_NAME_SET.has(name)
 }
-const KEEPER_CHAT_AG_UI_BASE_FIELDS = ['type', 'threadId', 'timestamp'] as const
+// AG-UI 1.0 gives threadId and runId to RUN_STARTED and RUN_FINISHED only.
+// Every other frame masc writes carries them, and its stream fields, in
+// metadata.masc (RFC-agui-1-0-conformance D2).
+const KEEPER_CHAT_AG_UI_RUN_FIELDS = ['type', 'timestamp', 'threadId', 'runId'] as const
 const KEEPER_CHAT_AG_UI_FIELDS_BY_TYPE = new Map<string, ReadonlySet<string>>([
-  ['RUN_STARTED', new Set([...KEEPER_CHAT_AG_UI_BASE_FIELDS, 'runId'])],
-  ['RUN_FINISHED', new Set([...KEEPER_CHAT_AG_UI_BASE_FIELDS, 'runId'])],
-  ['RUN_ERROR', new Set([...KEEPER_CHAT_AG_UI_BASE_FIELDS, 'runId', 'message', 'code'])],
-  ['TEXT_MESSAGE_START', new Set([...KEEPER_CHAT_AG_UI_BASE_FIELDS, 'runId', 'messageId', 'role'])],
-  ['TEXT_MESSAGE_CONTENT', new Set([...KEEPER_CHAT_AG_UI_BASE_FIELDS, 'runId', 'messageId', 'delta', 'textStreamScope', 'textResponse'])],
-  ['TEXT_MESSAGE_END', new Set([...KEEPER_CHAT_AG_UI_BASE_FIELDS, 'runId', 'messageId'])],
-  ['TOOL_CALL_START', new Set([
-    ...KEEPER_CHAT_AG_UI_BASE_FIELDS,
-    'runId',
-    'toolStreamScope',
-    'toolCallBlockIndex',
-    'providerMessageId',
-    'toolCallId',
-    'toolCallName',
-  ])],
-  ['TOOL_CALL_ARGS', new Set([
-    ...KEEPER_CHAT_AG_UI_BASE_FIELDS,
-    'runId',
-    'toolStreamScope',
-    'toolCallBlockIndex',
-    'providerMessageId',
-    'toolCallId',
-    'delta',
-    'snapshot',
-  ])],
-  ['TOOL_CALL_END', new Set([
-    ...KEEPER_CHAT_AG_UI_BASE_FIELDS,
-    'runId',
-    'toolStreamScope',
-    'toolCallBlockIndex',
-    'providerMessageId',
-    'toolCallId',
-  ])],
-  ['CUSTOM', new Set([...KEEPER_CHAT_AG_UI_BASE_FIELDS, 'runId', 'name', 'value'])],
+  ['RUN_STARTED', new Set(KEEPER_CHAT_AG_UI_RUN_FIELDS)],
+  ['RUN_FINISHED', new Set(KEEPER_CHAT_AG_UI_RUN_FIELDS)],
+  ['RUN_ERROR', new Set(['type', 'timestamp', 'message', 'code'])],
+  ['TEXT_MESSAGE_START', new Set(['type', 'timestamp', 'messageId', 'role', 'metadata'])],
+  ['TEXT_MESSAGE_CONTENT', new Set(['type', 'timestamp', 'messageId', 'delta', 'metadata'])],
+  ['TEXT_MESSAGE_END', new Set(['type', 'timestamp', 'messageId', 'metadata'])],
+  ['TOOL_CALL_START', new Set(['type', 'timestamp', 'toolCallId', 'toolCallName', 'metadata'])],
+  ['TOOL_CALL_ARGS', new Set(['type', 'timestamp', 'toolCallId', 'delta', 'snapshot', 'metadata'])],
+  ['TOOL_CALL_END', new Set(['type', 'timestamp', 'toolCallId', 'metadata'])],
+  ['CUSTOM', new Set(['type', 'timestamp', 'name', 'value', 'metadata'])],
 ])
+const KEEPER_CHAT_MASC_FRAME_FIELDS = ['threadId', 'runId'] as const
+const KEEPER_CHAT_MASC_TOOL_FIELDS = [
+  ...KEEPER_CHAT_MASC_FRAME_FIELDS,
+  'toolStreamScope',
+  'toolCallBlockIndex',
+  'providerMessageId',
+] as const
+const KEEPER_CHAT_MASC_FIELDS_BY_TYPE = new Map<string, ReadonlySet<string>>([
+  ['TEXT_MESSAGE_START', new Set(KEEPER_CHAT_MASC_FRAME_FIELDS)],
+  ['TEXT_MESSAGE_CONTENT', new Set([...KEEPER_CHAT_MASC_FRAME_FIELDS, 'textStreamScope', 'textResponse'])],
+  ['TEXT_MESSAGE_END', new Set(KEEPER_CHAT_MASC_FRAME_FIELDS)],
+  ['TOOL_CALL_START', new Set(KEEPER_CHAT_MASC_TOOL_FIELDS)],
+  ['TOOL_CALL_ARGS', new Set(KEEPER_CHAT_MASC_TOOL_FIELDS)],
+  ['TOOL_CALL_END', new Set(KEEPER_CHAT_MASC_TOOL_FIELDS)],
+  ['CUSTOM', new Set(KEEPER_CHAT_MASC_FRAME_FIELDS)],
+])
+
+/** A frame with the fields masc keeps in metadata.masc brought up beside the
+ *  AG-UI ones: the shape of KeeperChatStreamEvent, which the stream readers
+ *  use. The fields are read from metadata.masc only, so a copy at the top of
+ *  the frame (the shape before AG-UI 1.0) is dropped, not read. */
+export function keeperChatEventFields(frame: Record<string, unknown>): Record<string, unknown> {
+  const mascFields = typeof frame.type === 'string' ? KEEPER_CHAT_MASC_FIELDS_BY_TYPE.get(frame.type) : undefined
+  if (!mascFields) return frame
+  const { metadata, ...fields } = frame
+  const masc = isRecord(metadata) && isRecord(metadata.masc) ? metadata.masc : {}
+  for (const key of mascFields) {
+    delete fields[key]
+    if (Object.prototype.hasOwnProperty.call(masc, key)) fields[key] = masc[key]
+  }
+  return fields
+}
 
 function ok<T>(data: T): SafeParseSuccess<T> {
   return { success: true, data }
@@ -1053,27 +1064,46 @@ function validateKeeperChatAgUiEvent(
   const allowedFields = KEEPER_CHAT_AG_UI_FIELDS_BY_TYPE.get(value.type)
   const unknown = Object.keys(value).find(key => !allowedFields?.has(key))
   if (unknown) return fail(`ag_ui_event.${unknown}`, `Unexpected ${value.type} event field`)
-  if (typeof value.threadId !== 'string' || value.threadId.trim() === '') {
-    return fail('ag_ui_event.threadId', 'Expected non-empty AG-UI threadId')
-  }
   // AG-UI 1.0 BaseEvent: whole milliseconds since the Unix epoch.
   if (typeof value.timestamp !== 'number' || !Number.isSafeInteger(value.timestamp)) {
     return fail('ag_ui_event.timestamp', 'Expected AG-UI timestamp in whole milliseconds')
   }
-  for (const key of [
-    'runId',
-    'messageId',
-    'delta',
-    'providerMessageId',
-    'toolCallId',
-    'toolCallName',
-    'message',
-    'code',
-    'name',
-  ]) {
+  for (const key of ['messageId', 'delta', 'toolCallId', 'toolCallName', 'message', 'code', 'name']) {
     if (value[key] != null && typeof value[key] !== 'string') {
       return fail(`ag_ui_event.${key}`, `Expected AG-UI ${key} to be a string`)
     }
+  }
+  if (value.toolCallId !== undefined && (typeof value.toolCallId !== 'string' || value.toolCallId.trim() === '')) {
+    return fail('ag_ui_event.toolCallId', 'Expected non-empty optional toolCallId')
+  }
+  if (value.type === 'RUN_ERROR') {
+    // RUN_ERROR names no thread or run: it ends the run its stream has open.
+    return typeof value.message === 'string' && value.message.trim() !== ''
+      ? ok(true)
+      : fail('ag_ui_event.message', 'Expected non-empty AG-UI error message')
+  }
+  // RUN_STARTED and RUN_FINISHED carry threadId and runId at the top; the
+  // other kinds carry them in metadata.masc.
+  const mascFields = KEEPER_CHAT_MASC_FIELDS_BY_TYPE.get(value.type)
+  let owner: Record<string, unknown> = value
+  let ownerPath = 'ag_ui_event'
+  if (mascFields) {
+    if (!isRecord(value.metadata)) return fail('ag_ui_event.metadata', 'Expected AG-UI metadata object')
+    // AG-UI 1.0 opens metadata by key; masc reads only its own.
+    const masc = value.metadata.masc
+    if (!isRecord(masc)) return fail('ag_ui_event.metadata.masc', 'Expected metadata.masc object')
+    const unknownMasc = Object.keys(masc).find(key => !mascFields.has(key))
+    if (unknownMasc) {
+      return fail(`ag_ui_event.metadata.masc.${unknownMasc}`, `Unexpected ${value.type} metadata.masc field`)
+    }
+    owner = masc
+    ownerPath = 'ag_ui_event.metadata.masc'
+  }
+  if (typeof owner.threadId !== 'string' || owner.threadId.trim() === '') {
+    return fail(`${ownerPath}.threadId`, 'Expected non-empty AG-UI threadId')
+  }
+  if (owner.runId != null && typeof owner.runId !== 'string') {
+    return fail(`${ownerPath}.runId`, 'Expected AG-UI runId to be a string')
   }
   switch (value.type) {
     case 'RUN_STARTED':
@@ -1081,10 +1111,6 @@ function validateKeeperChatAgUiEvent(
       return typeof value.runId === 'string' && value.runId.trim() !== ''
         ? ok(true)
         : fail('ag_ui_event.runId', 'Expected non-empty AG-UI runId')
-    case 'RUN_ERROR':
-      return typeof value.message === 'string' && value.message.trim() !== ''
-        ? ok(true)
-        : fail('ag_ui_event.message', 'Expected non-empty AG-UI error message')
     case 'TEXT_MESSAGE_START':
       if (typeof value.messageId !== 'string' || value.messageId.trim() === '') {
         return fail('ag_ui_event.messageId', 'Expected non-empty AG-UI messageId')
@@ -1093,21 +1119,21 @@ function validateKeeperChatAgUiEvent(
         ? ok(true)
         : fail('ag_ui_event.role', 'Expected assistant or user AG-UI role')
     case 'TEXT_MESSAGE_CONTENT':
-      if ('textResponse' in value) {
-        if ('textStreamScope' in value) return fail('ag_ui_event.textResponse', 'Conflicting text ownership fields')
-        const owner = exactCustomObject(value.textResponse, 'textResponse', ['content_generation', 'stream_scope'])
-        if (!owner.success) return owner
-        const generation = requiredInteger(owner.data, 'content_generation', 0)
+      if ('textResponse' in owner) {
+        if ('textStreamScope' in owner) return fail(`${ownerPath}.textResponse`, 'Conflicting text ownership fields')
+        const response = exactCustomObject(owner.textResponse, 'textResponse', ['content_generation', 'stream_scope'], `${ownerPath}.textResponse`)
+        if (!response.success) return response
+        const generation = requiredInteger(response.data, 'content_generation', 0)
         if (!generation.success) return generation
-        const scope = requiredInteger(owner.data, 'stream_scope', 0)
+        const scope = requiredInteger(response.data, 'stream_scope', 0)
         if (!scope.success) return scope
       }
-      if ('textStreamScope' in value && (
-        typeof value.textStreamScope !== 'number'
-        || !Number.isSafeInteger(value.textStreamScope)
-        || value.textStreamScope < 0
+      if ('textStreamScope' in owner && (
+        typeof owner.textStreamScope !== 'number'
+        || !Number.isSafeInteger(owner.textStreamScope)
+        || owner.textStreamScope < 0
       )) {
-        return fail('ag_ui_event.textStreamScope', 'Expected textStreamScope non-negative integer')
+        return fail(`${ownerPath}.textStreamScope`, 'Expected textStreamScope non-negative integer')
       }
       return typeof value.delta === 'string'
         ? ok(true)
@@ -1118,7 +1144,7 @@ function validateKeeperChatAgUiEvent(
         : fail('ag_ui_event.messageId', 'Expected non-empty AG-UI messageId')
     case 'TOOL_CALL_START':
       {
-        const occurrence = validateToolStreamOccurrence(value, 'ag_ui_event')
+        const occurrence = validateToolStreamOccurrence(owner, ownerPath)
         if (!occurrence.success) return occurrence
       }
       return typeof value.toolCallName === 'string' && value.toolCallName.trim() !== ''
@@ -1126,14 +1152,14 @@ function validateKeeperChatAgUiEvent(
         : fail('ag_ui_event.toolCallName', 'Expected non-empty AG-UI toolCallName')
     case 'TOOL_CALL_ARGS':
       {
-        const occurrence = validateToolStreamOccurrence(value, 'ag_ui_event')
+        const occurrence = validateToolStreamOccurrence(owner, ownerPath)
         if (!occurrence.success) return occurrence
       }
       return typeof value.delta === 'string' || typeof value.snapshot === 'string'
         ? ok(true)
         : fail('ag_ui_event', 'Expected AG-UI tool args delta or snapshot')
     case 'TOOL_CALL_END':
-      return validateToolStreamOccurrence(value, 'ag_ui_event')
+      return validateToolStreamOccurrence(owner, ownerPath)
     case 'CUSTOM':
       // The direct stream tolerates a name this build has not learned: the
       // frame carries nothing this view draws, so it is dropped with a debug
@@ -1201,11 +1227,13 @@ function schema<T>(
 }
 
 /** Both broadcast and direct operation streams use the same payload contract.
- * The direct stream additionally lets an unknown CUSTOM event name through. */
+ * The direct stream additionally lets an unknown CUSTOM event name through.
+ * The parsed event has the metadata.masc fields brought up beside the AG-UI
+ * ones (`keeperChatEventFields`). */
 export const KeeperChatStreamEventSchema = schema<KeeperChatStreamEvent>((value) => {
   if (!isRecord(value)) return fail('ag_ui_event', 'Expected an AG-UI event object')
   const validated = validateKeeperChatAgUiEvent(value, { tolerateUnknownCustomName: true })
-  return validated.success ? ok(value as unknown as KeeperChatStreamEvent) : validated
+  return validated.success ? ok(keeperChatEventFields(value) as unknown as KeeperChatStreamEvent) : validated
 })
 
 export const SSEEventTypeSchema = schema<SSEEventType>((value) => {
@@ -1294,10 +1322,10 @@ function malformedKeeperOperationProjection(
     ts_unix: timestamp,
     ag_ui_event: {
       type: 'CUSTOM',
-      threadId: `keeper-consumer:${raw.name}`,
       timestamp,
       name: 'KEEPER_STREAM_PROTOCOL_ERROR',
       value: { kind: 'sse_parse_failed', reason: `Keeper event could not be decoded: ${detail}` },
+      metadata: { masc: { threadId: `keeper-consumer:${raw.name}` } },
     },
   } as SSEMessage
 }

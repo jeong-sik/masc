@@ -352,11 +352,15 @@ describe('streamKeeperMessage', () => {
     // checkpoint turn. The unknown CUSTOM name stands for an event a newer
     // server adds before this build learns it.
     const frames = [
-      { type: 'CUSTOM', threadId: 'keeper:code-reviewer', timestamp: 1791696157730,
-        runId: 'keeper-operation-run-kmsg-stream-frames', name: 'KEEPER_FUTURE_EVENT', value: { anything: true } },
-      { type: 'CUSTOM', threadId: 'keeper:code-reviewer', timestamp: 1791696157730,
-        runId: 'keeper-operation-run-kmsg-stream-frames', name: 'KEEPER_CONTINUATION_CHECKPOINT',
-        value: { message: '', request_id: 'kmsg-stream-frames' } },
+      {
+        type: 'CUSTOM', timestamp: 1791696157730, name: 'KEEPER_FUTURE_EVENT', value: { anything: true },
+        metadata: { masc: { threadId: 'keeper:code-reviewer', runId: 'keeper-operation-run-kmsg-stream-frames' } },
+      },
+      {
+        type: 'CUSTOM', timestamp: 1791696157730, name: 'KEEPER_CONTINUATION_CHECKPOINT',
+        value: { message: '', request_id: 'kmsg-stream-frames' },
+        metadata: { masc: { threadId: 'keeper:code-reviewer', runId: 'keeper-operation-run-kmsg-stream-frames' } },
+      },
       { type: 'RUN_FINISHED', runId: 'keeper-operation-run-kmsg-stream-frames', threadId: 'keeper:code-reviewer', timestamp: 1791696157800 },
     ]
     const body = frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('')

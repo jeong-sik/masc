@@ -471,8 +471,16 @@ describe('keeperResponseStateFromUnknown', () => {
 describe('keeperResponseEventOf', () => {
   const base = { threadId: 't', timestamp: 1 }
   it('maps every frame that names a response to one reducer event', () => {
-    expect(keeperResponseEventOf({ ...base, type: 'RUN_STARTED', runId: 'r' } as never)).toEqual({ kind: 'started' })
-    expect(keeperResponseEventOf({ ...base, type: 'RUN_FINISHED', runId: 'r' } as never)).toEqual({ kind: 'terminal' })
+    // The response head names no response; the turn starts with its CUSTOM.
+    expect(keeperResponseEventOf({ ...base, type: 'RUN_STARTED', runId: 'r', protocolVersion: '1.0' })).toBeNull()
+    expect(keeperResponseEventOf({ ...base, type: 'CUSTOM', name: 'masc.KEEPER_TURN_STARTED', value: {} }))
+      .toEqual({ kind: 'started' })
+    // A turn's end is not the run's.
+    expect(keeperResponseEventOf({ ...base, type: 'CUSTOM', name: 'masc.KEEPER_TURN_FINISHED', value: {} })).toBeNull()
+    expect(keeperResponseEventOf({ ...base, type: 'CUSTOM', name: 'masc.KEEPER_TURN_FAILED',
+      value: { message: 'The Keeper turn failed.', code: 'event_error' } })).toBeNull()
+    expect(keeperResponseEventOf({ ...base, type: 'RUN_FINISHED', runId: 'r', outcome: { type: 'success' } }))
+      .toEqual({ kind: 'terminal' })
     expect(keeperResponseEventOf({ ...base, type: 'RUN_ERROR', message: 'x' } as never)).toEqual({ kind: 'terminal' })
     expect(keeperResponseEventOf({ ...base, type: 'TEXT_MESSAGE_START', messageId: 'm' } as never)).toEqual({ kind: 'text-boundary' })
     expect(keeperResponseEventOf({ ...base, type: 'TEXT_MESSAGE_END', messageId: 'm' } as never)).toEqual({ kind: 'text-boundary' })

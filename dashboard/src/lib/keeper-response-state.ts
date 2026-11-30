@@ -191,8 +191,10 @@ export function keeperResponseIsFailed(state: KeeperResponseState | undefined): 
  * admits a checkpoint instead. */
 export function keeperResponseEventOf(event: KeeperChatStreamEvent): KeeperResponseEvent | null {
   switch (event.type) {
+    // The response head names no response: the turn starts with
+    // masc.KEEPER_TURN_STARTED (RFC-agui-1-0-conformance D2).
     case 'RUN_STARTED':
-      return { kind: 'started' }
+      return null
     case 'RUN_FINISHED':
     case 'RUN_ERROR':
       return { kind: 'terminal' }
@@ -205,6 +207,8 @@ export function keeperResponseEventOf(event: KeeperChatStreamEvent): KeeperRespo
       return { kind: 'observe', source: 'body', scope: null, owner: event.reasoningResponse }
     case 'CUSTOM':
       switch (event.name) {
+        case 'masc.KEEPER_TURN_STARTED':
+          return { kind: 'started' }
         case 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED':
           return { kind: 'attempt' }
         case 'masc.KEEPER_CONTINUATION_CHECKPOINT':

@@ -268,10 +268,12 @@ function isKeeperCustomEventName(name: string): name is KeeperChatCustomEventNam
 // AG-UI 1.0 gives threadId and runId to RUN_STARTED and RUN_FINISHED only.
 // Every other frame masc writes carries them, and its stream fields, in
 // metadata.masc (RFC-agui-1-0-conformance D2).
+// RUN_STARTED's metadata.masc is the acceptance (KeeperRunAcceptance), not
+// the stream fields the other kinds carry there.
 const KEEPER_CHAT_AG_UI_RUN_FIELDS = ['type', 'timestamp', 'threadId', 'runId'] as const
 const KEEPER_CHAT_AG_UI_FIELDS_BY_TYPE = new Map<string, ReadonlySet<string>>([
-  ['RUN_STARTED', new Set(KEEPER_CHAT_AG_UI_RUN_FIELDS)],
-  ['RUN_FINISHED', new Set(KEEPER_CHAT_AG_UI_RUN_FIELDS)],
+  ['RUN_STARTED', new Set([...KEEPER_CHAT_AG_UI_RUN_FIELDS, 'protocolVersion', 'metadata'])],
+  ['RUN_FINISHED', new Set([...KEEPER_CHAT_AG_UI_RUN_FIELDS, 'outcome'])],
   ['RUN_ERROR', new Set(['type', 'timestamp', 'message', 'code'])],
   ['TEXT_MESSAGE_START', new Set(['type', 'timestamp', 'messageId', 'role', 'metadata'])],
   ['TEXT_MESSAGE_CONTENT', new Set(['type', 'timestamp', 'messageId', 'delta', 'metadata'])],
@@ -746,7 +748,9 @@ function validateKeeperCustomPayload(
     'masc.KEEPER_STREAM_MESSAGE_STOP': ['content_generation', 'stream_scope'],
     'masc.KEEPER_STREAM_PING': [],
     'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED': ['target'],
-    'masc.KEEPER_CHAT_OPERATION_ACCEPTED': ['operation_id', 'state', 'queued_count', 'interactive'],
+    'masc.KEEPER_TURN_STARTED': [],
+    'masc.KEEPER_TURN_FINISHED': [],
+    'masc.KEEPER_TURN_FAILED': ['message', 'code'],
     'masc.KEEPER_CHAT_BATCH_BOUND': ['operation_id', 'execution_id'],
     'masc.KEEPER_TOOL_APPROVAL_REQUESTED': [
       'approval_id',
@@ -934,43 +938,12 @@ function validateKeeperCustomPayload(
       const operationId = requiredString(value, 'operation_id')
       return operationId.success ? requiredString(value, 'execution_id') : operationId
     }
-    case 'masc.KEEPER_CHAT_OPERATION_ACCEPTED': {
-      const operationId = requiredString(value, 'operation_id')
-      if (!operationId.success) return operationId
-      const state = requiredString(value, 'state')
-      if (!state.success) return state
-      const count = requiredInteger(value, 'queued_count')
-      if (!count.success || value.interactive === undefined) return count
-      const receipt = exactCustomObject(value.interactive, 'interactive', [
-        'outcome', 'chat_control_token', 'signalled', 'resumed', 'interrupt_error',
-        'interrupt_error_code', 'interrupt_incident_id',
-      ])
-      if (!receipt.success) return receipt
-      const token = requiredString(receipt.data, 'chat_control_token')
-      if (!token.success) return token
-      const {
-        outcome, signalled, resumed, interrupt_error,
-        interrupt_error_code, interrupt_incident_id,
-      } = receipt.data
-      if (outcome !== 'applied' && outcome !== 'stale_control' && outcome !== 'paused' && outcome !== 'replayed') {
-        return fail('ag_ui_event.value.interactive.outcome', 'Unknown interactive admission outcome')
-      }
-      if (typeof signalled !== 'boolean' || typeof resumed !== 'boolean'
-          || (interrupt_error !== null && typeof interrupt_error !== 'string')) {
-        return fail('ag_ui_event.value.interactive', 'Invalid interactive control receipt')
-      }
-      if (outcome !== 'applied' && (signalled || resumed || interrupt_error !== null)) {
-        return fail('ag_ui_event.value.interactive', 'Inactive admission cannot report control effects')
-      }
-      if (interrupt_error === null) {
-        if (interrupt_error_code !== null || interrupt_incident_id !== null) {
-          return fail('ag_ui_event.value.interactive', 'Successful control cannot report an error incident')
-        }
-      } else if (interrupt_error_code !== 'interrupt_failed'
-          || interrupt_incident_id !== value.operation_id) {
-        return fail('ag_ui_event.value.interactive', 'Interrupt failure requires its code and incident identity')
-      }
+    case 'masc.KEEPER_TURN_STARTED':
+    case 'masc.KEEPER_TURN_FINISHED':
       return ok(true)
+    case 'masc.KEEPER_TURN_FAILED': {
+      const message = requiredString(value, 'message')
+      return message.success ? requiredString(value, 'code') : message
     }
     case 'masc.KEEPER_CONNECTED':
     case 'masc.KEEPER_STREAM_MESSAGE_STOP': {
@@ -1117,6 +1090,61 @@ function validateKeeperCustomPayload(
   return fail('ag_ui_event.name', `No payload contract for ${String(unhandled)}`)
 }
 
+const KEEPER_OPERATION_STATES: ReadonlySet<string> = new Set(['Queued', 'Running', 'Succeeded', 'Failed', 'Cancelled'])
+const RUN_ACCEPTANCE_PATH = 'ag_ui_event.metadata.masc'
+
+/** RUN_STARTED.metadata on a Keeper chat response: { masc: KeeperRunAcceptance }. */
+function validateRunStartedMetadata(metadata: unknown): SafeParseResult<true> {
+  const outer = exactCustomObject(metadata, 'metadata', ['masc'], 'ag_ui_event.metadata')
+  if (!outer.success) return outer
+  const acceptance = exactCustomObject(
+    outer.data.masc, 'acceptance', ['operationId', 'state', 'queuedCount', 'interactive'], RUN_ACCEPTANCE_PATH,
+  )
+  if (!acceptance.success) return acceptance
+  const { operationId, state, queuedCount, interactive } = acceptance.data
+  if (typeof operationId !== 'string' || operationId.trim() === '') {
+    return fail(`${RUN_ACCEPTANCE_PATH}.operationId`, 'Expected non-empty operationId')
+  }
+  if (typeof state !== 'string' || !KEEPER_OPERATION_STATES.has(state)) {
+    return fail(`${RUN_ACCEPTANCE_PATH}.state`, 'Expected a Keeper operation state')
+  }
+  if (typeof queuedCount !== 'number' || !Number.isSafeInteger(queuedCount) || queuedCount < 0) {
+    return fail(`${RUN_ACCEPTANCE_PATH}.queuedCount`, 'Expected queuedCount integer >= 0')
+  }
+  return interactive === undefined ? ok(true) : validateInteractiveReceipt(interactive, operationId)
+}
+
+function validateInteractiveReceipt(raw: unknown, operationId: string): SafeParseResult<true> {
+  const path = `${RUN_ACCEPTANCE_PATH}.interactive`
+  const receipt = exactCustomObject(
+    raw, 'interactive', ['outcome', 'chatControlToken', 'signalled', 'resumed', 'interruptError'], path,
+  )
+  if (!receipt.success) return receipt
+  const { outcome, chatControlToken, signalled, resumed, interruptError } = receipt.data
+  if (outcome !== 'applied' && outcome !== 'stale_control' && outcome !== 'paused' && outcome !== 'replayed') {
+    return fail(`${path}.outcome`, 'Unknown interactive admission outcome')
+  }
+  if (typeof chatControlToken !== 'string' || chatControlToken.trim() === '') {
+    return fail(`${path}.chatControlToken`, 'Expected non-empty chatControlToken')
+  }
+  if (typeof signalled !== 'boolean' || typeof resumed !== 'boolean') {
+    return fail(path, 'Invalid interactive control receipt')
+  }
+  if (outcome !== 'applied' && (signalled || resumed || interruptError !== undefined)) {
+    return fail(path, 'Inactive admission cannot report control effects')
+  }
+  if (interruptError === undefined) return ok(true)
+  const error = exactCustomObject(interruptError, 'interruptError', ['message', 'code', 'incidentId'], `${path}.interruptError`)
+  if (!error.success) return error
+  if (typeof error.data.message !== 'string' || error.data.message.trim() === '') {
+    return fail(`${path}.interruptError.message`, 'Expected non-empty interrupt error message')
+  }
+  // Keeper_chat_public_error: the interrupt's failure is its operation's incident.
+  return error.data.code === 'interrupt_failed' && error.data.incidentId === operationId
+    ? ok(true)
+    : fail(`${path}.interruptError`, 'Interrupt failure requires its code and incident identity')
+}
+
 function validateKeeperChatAgUiEvent(
   value: Record<string, unknown>,
   options: { readonly tolerateUnknownCustomName?: boolean } = {},
@@ -1170,10 +1198,23 @@ function validateKeeperChatAgUiEvent(
   }
   switch (value.type) {
     case 'RUN_STARTED':
-    case 'RUN_FINISHED':
-      return typeof value.runId === 'string' && value.runId.trim() !== ''
+      if (typeof value.runId !== 'string' || value.runId.trim() === '') {
+        return fail('ag_ui_event.runId', 'Expected non-empty AG-UI runId')
+      }
+      if (typeof value.protocolVersion !== 'string' || value.protocolVersion.trim() === '') {
+        return fail('ag_ui_event.protocolVersion', 'Expected AG-UI protocolVersion')
+      }
+      return value.metadata === undefined ? ok(true) : validateRunStartedMetadata(value.metadata)
+    case 'RUN_FINISHED': {
+      if (typeof value.runId !== 'string' || value.runId.trim() === '') {
+        return fail('ag_ui_event.runId', 'Expected non-empty AG-UI runId')
+      }
+      const outcome = exactCustomObject(value.outcome, 'outcome', ['type'], 'ag_ui_event.outcome')
+      if (!outcome.success) return outcome
+      return outcome.data.type === 'success' || outcome.data.type === 'cancelled'
         ? ok(true)
-        : fail('ag_ui_event.runId', 'Expected non-empty AG-UI runId')
+        : fail('ag_ui_event.outcome.type', 'Expected the run outcome success or cancelled')
+    }
     case 'TEXT_MESSAGE_START':
       if (typeof value.messageId !== 'string' || value.messageId.trim() === '') {
         return fail('ag_ui_event.messageId', 'Expected non-empty AG-UI messageId')

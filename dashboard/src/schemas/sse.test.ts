@@ -292,7 +292,7 @@ describe('SSEMessageSchema', () => {
     [{ seq: 4, frame_index: 0.5 }, false],
   ])('reads the frame position from seq and frame_index together: %o', (fields, accepted) => {
     const parsed = SSEMessageSchema.safeParse({ type: 'keeper_chat_operation_event', name: 'sangsu', operation_id: 'operation',
-      ...fields, ag_ui_event: { type: 'RUN_STARTED', threadId: 'keeper:sangsu', runId: 'run', timestamp: 1 } })
+      ...fields, ag_ui_event: { type: 'RUN_FINISHED', threadId: 'keeper:sangsu', runId: 'run', timestamp: 1, outcome: { type: 'success' } } })
     expect(parsed.success).toBe(accepted)
   })
 
@@ -905,58 +905,84 @@ describe('SSEMessageSchema', () => {
     expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_BATCH_BOUND', { operation_id: 'member-1' })).success).toBe(false)
   })
 
+  // A Keeper chat response opens with RUN_STARTED; the acceptance rides in
+  // metadata.masc (RFC-agui-1-0-conformance D2).
+  const runStarted = (masc: unknown) => ({
+    type: 'RUN_STARTED', timestamp: 1, threadId: 'keeper:sangsu', runId: 'keeper-operation-run-member-1',
+    protocolVersion: '1.0', metadata: { masc },
+  })
+  const parseFrame = (frame: unknown) => KeeperChatStreamEventSchema.safeParse(frame).success
+
+  it('accepts a durable chat operation acceptance on RUN_STARTED, and the prime without one', () => {
+    expect(parseFrame(runStarted({ operationId: 'kmsg-operation-1', state: 'Running', queuedCount: 2 }))).toBe(true)
+    // The /ag-ui/events prime: no operation, no metadata.
+    const prime = { type: 'RUN_STARTED', timestamp: 1, threadId: 'default', runId: 'session-1', protocolVersion: '1.0' }
+    expect(parseFrame(prime)).toBe(true)
+    expect(parseFrame({ ...prime, protocolVersion: undefined })).toBe(false)
+  })
+
+  it.each([
+    { operationId: '', state: 'Running', queuedCount: 0 },
+    { operationId: 'op', state: 'Waiting', queuedCount: 0 },
+    { operationId: 'op', state: 'Running', queuedCount: -1 },
+    { operationId: 'op', state: 'Running', queuedCount: 0, guessed: true },
+    { operation_id: 'op', state: 'Running', queued_count: 0 },
+  ])('rejects a malformed acceptance: %j', masc => {
+    expect(parseFrame(runStarted(masc))).toBe(false)
+  })
+
   it('retains interactive acceptance facts without inventing effects', () => {
-    const accepted = { operation_id: 'member-1', state: 'Queued', queued_count: 2 }
-    const interactive = {
-      outcome: 'stale_control', chat_control_token: 'fresh-control',
-      signalled: false, resumed: false, interrupt_error: null,
-      interrupt_error_code: null, interrupt_incident_id: null,
-    }
-    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', { ...accepted, interactive })).success).toBe(true)
-    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', { ...accepted, interactive: { ...interactive, resumed: true } })).success).toBe(false)
+    const accepted = { operationId: 'member-1', state: 'Queued', queuedCount: 2 }
+    const interactive = { outcome: 'stale_control', chatControlToken: 'fresh-control', signalled: false, resumed: false }
+    expect(parseFrame(runStarted({ ...accepted, interactive }))).toBe(true)
+    expect(parseFrame(runStarted({ ...accepted, interactive: { ...interactive, resumed: true } }))).toBe(false)
   })
 
   it('accepts a public interrupt failure with its actual operation correlation', () => {
     const interactive = {
-      outcome: 'applied', chat_control_token: 'actual-control-token',
-      signalled: false, resumed: false,
-      interrupt_error: 'The active turn could not be interrupted.',
-      interrupt_error_code: 'interrupt_failed', interrupt_incident_id: 'actual-operation-7',
+      outcome: 'applied', chatControlToken: 'actual-control-token', signalled: false, resumed: false,
+      interruptError: { message: 'The active turn could not be interrupted.', code: 'interrupt_failed', incidentId: 'actual-operation-7' },
     }
-    const wire = customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', {
-      operation_id: 'actual-operation-7', state: 'Queued', queued_count: 1, interactive,
-    })
-    const result = SSEMessageSchema.safeParse(wire)
+    const frame = runStarted({ operationId: 'actual-operation-7', state: 'Queued', queuedCount: 1, interactive })
+    const result = KeeperChatStreamEventSchema.safeParse(frame)
     expect(result.success).toBe(true)
-    if (result.success) expect(result.data).toEqual(wire)
+    if (result.success) expect(result.data).toEqual(frame)
   })
 
   it.each([
-    { interrupt_error: null, interrupt_error_code: 'interrupt_failed', interrupt_incident_id: 'actual-operation-7' },
-    { interrupt_error: 'The active turn could not be interrupted.', interrupt_error_code: null, interrupt_incident_id: 'actual-operation-7' },
-    { interrupt_error: 'The active turn could not be interrupted.', interrupt_error_code: 'guessed', interrupt_incident_id: 'actual-operation-7' },
-    { interrupt_error: 'The active turn could not be interrupted.', interrupt_error_code: 'interrupt_failed', interrupt_incident_id: '' },
-    { interrupt_error: 'The active turn could not be interrupted.', interrupt_error_code: 'interrupt_failed', interrupt_incident_id: null },
-    { interrupt_error: 'The active turn could not be interrupted.', interrupt_error_code: 'interrupt_failed', interrupt_incident_id: 'another-operation' },
-  ])('rejects incomplete or contradictory interrupt error facts: %j', errorFields => {
+    { message: '', code: 'interrupt_failed', incidentId: 'actual-operation-7' },
+    { message: 'The active turn could not be interrupted.', code: 'guessed', incidentId: 'actual-operation-7' },
+    { message: 'The active turn could not be interrupted.', code: 'interrupt_failed', incidentId: '' },
+    { message: 'The active turn could not be interrupted.', code: 'interrupt_failed', incidentId: 'another-operation' },
+    { message: 'The active turn could not be interrupted.', code: 'interrupt_failed' },
+    null,
+  ])('rejects incomplete or contradictory interrupt error facts: %j', interruptError => {
     const interactive = {
-      outcome: 'applied', chat_control_token: 'actual-control-token',
-      signalled: false, resumed: false, ...errorFields,
+      outcome: 'applied', chatControlToken: 'actual-control-token', signalled: false, resumed: false, interruptError,
     }
-    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', {
-      operation_id: 'actual-operation-7', state: 'Queued', queued_count: 1, interactive,
-    })).success).toBe(false)
+    expect(parseFrame(runStarted({ operationId: 'actual-operation-7', state: 'Queued', queuedCount: 1, interactive }))).toBe(false)
   })
 
-  it('accepts a durable chat operation acceptance', () => {
-    const r = SSEMessageSchema.safeParse(
-      customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', {
-        operation_id: 'kmsg-operation-1',
-        state: 'Running',
-        queued_count: 2,
-      }),
-    )
-    expect(r.success).toBe(true)
+  it.each([
+    [{ type: 'success' }, true],
+    [{ type: 'cancelled' }, true],
+    [{ type: 'interrupt' }, false],
+    [{ type: 'success', reason: 'x' }, false],
+    [undefined, false],
+  ])('reads the run outcome %j on RUN_FINISHED', (outcome, accepted) => {
+    expect(parseFrame({ type: 'RUN_FINISHED', timestamp: 1, threadId: 'keeper:sangsu', runId: 'run', outcome })).toBe(accepted)
+  })
+
+  it('accepts the turn CUSTOMs and rejects a failed turn without its message and code', () => {
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_TURN_STARTED', {})).success).toBe(true)
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_TURN_FINISHED', {})).success).toBe(true)
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_TURN_STARTED', { guessed: true })).success).toBe(false)
+    const failed = { message: 'The Keeper turn failed.', code: 'event_error' }
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_TURN_FAILED', failed)).success).toBe(true)
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_TURN_FAILED', { message: failed.message })).success).toBe(false)
+    expect(SSEMessageSchema.safeParse(customEvent('masc.KEEPER_CHAT_OPERATION_ACCEPTED', {
+      operation_id: 'kmsg-operation-1', state: 'Running', queued_count: 0,
+    })).success).toBe(false)
   })
 
   it('still rejects a field the approval contract does not carry', () => {

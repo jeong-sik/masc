@@ -15,7 +15,12 @@ export const KEEPER_CHAT_CUSTOM_EVENT_NAMES = [
   'masc.KEEPER_ATTACHMENT',
   'masc.KEEPER_MEDIA_DELTA',
   'masc.KEEPER_STREAM_PROTOCOL_ERROR',
-  'masc.KEEPER_CHAT_OPERATION_ACCEPTED',
+  // A turn of the run (RFC-agui-1-0-conformance D2). The run itself opens
+  // with RUN_STARTED and closes with RUN_FINISHED or RUN_ERROR, built from
+  // the operation record.
+  'masc.KEEPER_TURN_STARTED',
+  'masc.KEEPER_TURN_FINISHED',
+  'masc.KEEPER_TURN_FAILED',
   'masc.KEEPER_CHAT_BATCH_BOUND',
   'masc.KEEPER_CONTINUATION_CHECKPOINT',
   'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED',
@@ -38,15 +43,36 @@ export const KEEPER_CHAT_CUSTOM_EVENT_NAMES = [
   // fails the cross-language parity test the other way.
 ] as const
 
+/** The public failure of the interrupt an interactive submit asked for. */
+export interface KeeperInterruptError {
+  message: string
+  code: 'interrupt_failed'
+  incidentId: string
+}
+
 export interface KeeperInteractiveReceipt {
   outcome: 'applied' | 'stale_control' | 'paused' | 'replayed'
-  chat_control_token: string
+  chatControlToken: string
   signalled: boolean
   resumed: boolean
-  interrupt_error: string | null
-  interrupt_error_code: 'interrupt_failed' | null
-  interrupt_incident_id: string | null
+  interruptError?: KeeperInterruptError
 }
+
+export type KeeperOperationState = 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled'
+
+/** RUN_STARTED.metadata.masc on a Keeper chat response: how the server took
+ *  the request. The run is the operation; state and queuedCount are read when
+ *  the submit is accepted. */
+export interface KeeperRunAcceptance {
+  operationId: string
+  state: KeeperOperationState
+  queuedCount: number
+  interactive?: KeeperInteractiveReceipt
+}
+
+/** How a run that did not fail ended, from the operation record: success, or
+ *  cancelled while it waited in the queue. */
+export type KeeperRunOutcome = { type: 'success' } | { type: 'cancelled' }
 
 export type KeeperChatCustomEventName = typeof KEEPER_CHAT_CUSTOM_EVENT_NAMES[number]
 
@@ -203,16 +229,11 @@ type KeeperChatCustomEvent =
       name: 'masc.KEEPER_CHAT_BATCH_BOUND'
       value: { operation_id: string; execution_id: string }
     }
-  | {
-      type: 'CUSTOM'
-      name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED'
-      value: {
-        operation_id: string
-        state: 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled'
-        queued_count: number
-        interactive?: KeeperInteractiveReceipt
-      }
-    }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_TURN_STARTED' | 'masc.KEEPER_TURN_FINISHED'; value: Record<string, never> }
+  // A failed turn is not the end of the run: the operation can go on to a
+  // continuation turn. The run's failure is the RUN_ERROR built from the
+  // record.
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_TURN_FAILED'; value: { message: string; code: string } }
   | {
       type: 'CUSTOM'
       name: 'masc.KEEPER_STREAM_MESSAGE_START'
@@ -365,7 +386,10 @@ type KeeperChatStreamEventBase = {
 }
 
 export type KeeperChatStreamEvent = KeeperChatStreamEventBase & (
-  | { type: 'RUN_STARTED' | 'RUN_FINISHED' }
+  // A Keeper chat response opens with the acceptance; the /ag-ui/events
+  // prime has no operation and no metadata.
+  | { type: 'RUN_STARTED'; protocolVersion: string; metadata?: { masc: KeeperRunAcceptance } }
+  | { type: 'RUN_FINISHED'; outcome: KeeperRunOutcome }
   | { type: 'RUN_ERROR'; message?: string; code?: string }
   | { type: 'TEXT_MESSAGE_START'; messageId?: string; role?: 'assistant' | 'user' }
   | ({ type: 'TEXT_MESSAGE_CONTENT'; messageId?: string; delta?: string } & (

@@ -144,17 +144,17 @@ let inc_broadcast_failure ?target () =
   Otel_metric_store.inc_counter Otel_metric_store.metric_sse_broadcast_failures ~labels ()
 ;;
 
-(* P1 silent-failure fix (transport scan):
-   notify_external_subscribers in lib/sse.ml previously only logged
-   callback exceptions (Log.Misc.warn), leaving external subscriber
-   flapping invisible to dashboards.  Counter is unlabelled because
-   the subscriber identity is high-cardinality (one sub_id per
-   session); operators can correlate via the warn log line if needed. *)
 let inc_sse_broadcast_skipped_no_observer () =
   Otel_metric_store.inc_counter
     Otel_metric_store.metric_sse_broadcast_skipped_no_observer ()
 ;;
 
+(* P1 silent-failure fix (transport scan):
+   notify_external_subscribers in lib/sse.ml previously only logged
+   callback exceptions (Log.Misc.warn), leaving external subscriber
+   flapping invisible to dashboards.  Counter is unlabelled because
+   the subscriber identity is high-cardinality (each subscriber has its
+   own sub_id); operators can correlate via the warn log line if needed. *)
 let inc_external_subscriber_callback_failure () =
   Otel_metric_store.inc_counter Otel_metric_store.metric_sse_external_subscriber_callback_failures ()
 ;;
@@ -476,7 +476,7 @@ let http_listener_json ?now () =
     ]
 ;;
 
-(** {1 Environment-derived Transport Config} *)
+(** {1 WebSocket Runtime Readiness} *)
 
 let ws_same_origin_runtime_ready : bool Atomic.t = Atomic.make false
 let set_ws_same_origin_runtime_ready ready =

@@ -377,8 +377,8 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 
 | 단계 | 바꾸는 것 | 컴파일러가 찾는 곳 | 확인 |
 |---|---|---|---|
-| 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`known` 으로, `Observed.t` 를 `private` 로(1d). `Value` 에 `reading`(`Idle`·`Reading`·`Read_failed`), `Failed of failure`(1e-1). `mark_stale` 을 3.2 의 이름 `invalidate` 로(1e-2a). 3.2 전이와 `invalidated`, `loading` 을 지우고 보내는 자리를 `reserve`·`extend`·`supersede` 로, `fetch_failed` 가 값 칸에 `Read_failed` 를 남김(1e-2b). `answer_absent`·`answer_failed`·`answer_not_ready`, store 의 `absent`·`failed` 쓰기를 `settle` 로(1e-3) | `Observed.loading` 29곳, `Observed.value` lib 225곳·시험 215곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 다섯 칸 상태 모두에서 `settle (answer d)` 가 `Value Fresh d` 인지. 1e-1: `settle`·`known` 이 `reading = Idle` 을 만드는지. `reading` 을 다른 값으로 만드는 함수가 없어서, `map` 이 `reading` 을 두는지는 1e-2b 에서 봐요. 1e-2a: 정의 두 줄 말고는 바뀐 줄이 이름뿐인지. 1e-2b: 전이 표의 `reserve`·`extend`·`supersede`·`settle (answer d)`·`invalidate`·`answer_failed`(`fetch_failed`) 행의 모든 (칸, 일) 쌍과 `map` 을 `Observed` 단위 시험으로, 3.2 아래 표의 보내는 자리를 store 시험으로. 1e-3: `answer_absent`·`answer_failed`·`answer_not_ready` 행 |
-| 2 | 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`. `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외, `freshness` 갈래 54곳을 `needs_fetch` 로 | `needs_fetch` 160곳, `of_get` 의 136가지. `freshness` 갈래는 컴파일러가 못 찾아서, `view_fetches.ml` 에 `freshness` 패턴이 남지 않았는지 세는 시험을 둬요 | 아래 store 시험 1~5 |
+| 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`known` 으로, `Observed.t` 를 `private` 로(1d). `Value` 에 `reading`(`Idle`·`Reading`·`Read_failed`), `Failed of failure`(1e-1). `mark_stale` 을 3.2 의 이름 `invalidate` 로(1e-2a). 3.2 전이와 `invalidated`, `loading` 을 지우고 보내는 자리를 `reserve`·`extend`·`supersede` 로, `fetch_failed` 가 값 칸에 `Read_failed` 를 남김(1e-2b). `answer_absent`·`answer_failed`·`answer_not_ready` 와 `update_http` 답 갈래의 `absent`·`failed` 쓰기를 `settle` 로, 3.5 의 `Read_failed` 행을 `needs_fetch` 에(1e-3a). `keeper_context_store` 의 `mark_*`(1e-3b). 나머지 store 와 대체 값(1e-3c) | `Observed.loading` 29곳, `Observed.value` lib 225곳·시험 215곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 다섯 칸 상태 모두에서 `settle (answer d)` 가 `Value Fresh d` 인지. 1e-1: `settle`·`known` 이 `reading = Idle` 을 만드는지. `reading` 을 다른 값으로 만드는 함수가 없어서, `map` 이 `reading` 을 두는지는 1e-2b 에서 봐요. 1e-2a: 정의 두 줄 말고는 바뀐 줄이 이름뿐인지. 1e-2b: 전이 표의 `reserve`·`extend`·`supersede`·`settle (answer d)`·`invalidate`·`answer_failed`(`fetch_failed`) 행의 모든 (칸, 일) 쌍과 `map` 을 `Observed` 단위 시험으로, 3.2 아래 표의 보내는 자리를 store 시험으로. 1e-3: `answer_absent`·`answer_failed`·`answer_not_ready` 행 |
+| 2 | 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`(`Read_failed` 행은 1e-3a). `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외, `freshness` 갈래 54곳을 `needs_fetch` 로 | `needs_fetch` 160곳, `of_get` 의 136가지. `freshness` 갈래는 컴파일러가 못 찾아서, `view_fetches.ml` 에 `freshness` 패턴이 남지 않았는지 세는 시험을 둬요 | 아래 store 시험 1~5 |
 | 3 | 화면이 `shown` 을 그림. 그 뒤 `leave_old_epoch` 의 `Loading` 되돌림(`update.ml:688-702,775-780`)과 예약 함수들을 지움. 영역별로 `Untracked` 를 칸으로 | 없음 | 화면 모듈과 `Format_val` 에 `Observed.t` 생성자 패턴과 `is_loading` 이 없는지 세는 시험 |
 
 되돌림은 3단계에서 화면이 `shown` 을 그린 뒤에 지워요. 먼저 지우면 불일치 상태에서 work 칸과 연 파일이 「서버 미보고」에서 「불러오는 중」으로 나빠져요.
@@ -393,8 +393,8 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 6. 대기열 읽기의 첫 호출 기한은 지났지만 다음 쪽 호출의 기한 안이면 `needs_fetch` 가 거짓이에요.
 7. 대기열 읽기가 나가 있는 동안 run-next 를 보내면, 그 뒤에 도착한 옛 대기열 답은 칸을 바꾸지 않아요.
 
-시험 1~3 은 지금 main 에서 실패해야 해요. 먼저 실패하는 것을 확인하고 넣어요.
-1a #55695·1b #55702·1c #55772·1d #55803 은 병합됐어요. 1e 는 네 PR 로 나눠요. 1e-2 는 이름 바꾸기(1e-2a)와 전이(1e-2b)로 나눠서, 뜻이 바뀌는 diff 를 따로 봐요.
+시험 1·2 는 지금 main 에서 실패해야 해요. 먼저 실패하는 것을 확인하고 넣어요. 시험 3 의 decode 오류·503 은 1e-3a 가 넣어요. 알림 뒤 한 번만 보내는 것은 목록 칸을 예약하는 2단계에서 봐요.
+1a #55695·1b #55702·1c #55772·1d #55803 은 병합됐어요. 1e 는 네 PR 로 나눠요. 1e-2 는 이름 바꾸기(1e-2a)와 전이(1e-2b)로 나눠서, 뜻이 바뀌는 diff 를 따로 봐요. 1e-3 은 고치는 곳에 따라 세 PR(1e-3a·1e-3b·1e-3c)로 쌓아요.
 1a~1d 와 1e-1 은 planner 가 보내는 요청을 바꾸지 않아요. 층마다 따로 병합해도 돼요.
 1e-2b·1e-3 은 조금 바꿔요.
 
@@ -403,13 +403,16 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 - 실패·없음 칸을 다시 읽는 동안 실패 문구 대신 「불러오는 중」을 그려요. 1c 의 다섯 칸, 저장소 변경, 파일 미리보기예요.
 - 그 다시 읽기는 GET 이 하나 늘어요. 지금의 `needs_fetch` 는 `Loading` 을 다시 요청할 칸으로 보고, 다시 해 볼 수 없는 실패(`retryable = false`)는 보지 않아요. 그래서 읽는 동안 계획마다 같은 GET 이 들어가고, executor 가 이것을 하나로 합쳐 앞 읽기 뒤에 한 번 더 보내요.
 - `fetch_failed` 는 값 칸에 실패를 `Read_failed` 로 남겨요. 값은 지금처럼 stale 이고, 지금의 `needs_fetch` 는 `freshness` 만 봐서 요청은 같아요.
+- 1e-3a: `update_http` 의 401·403·404 갈래는 실패를 칸에 바로 써서, 값이 있던 칸도 값을 버리고 실패 문구를 그렸어요. 이제 `settle (answer_failed f)` 라 값을 stale 로 두고 `Read_failed` 를 남겨요. 3단계 `shown` 전까지 화면은 실패 이유 대신 stale 값을 그려요.
+- 1e-3a: `needs_fetch` 가 3.5 의 `Read_failed` 행을 먼저 읽어요. 이 행이 없으면 위 갈래가 값 칸에서 계획마다 같은 GET 을 보내요. 401·403·404·decode 오류처럼 다시 해도 안 될 실패는 이제 알림이나 r 전까지 다시 요청하지 않아요. 1e-2b 의 `fetch_failed` 자리도 같아요.
+- 1e-3a: 바로 쓰기로 남긴 자리가 있어요. 끊긴 답장의 실패는 일부러 부분 읽기를 버려요(주석에 이유). keeper sandbox 의 없음은 자기 `invalidated_during_read` 로 읽기를 따로 세요. board 삭제·skill 편집·preset 복원과 바꾸기 뒤의 리셋은 답이 아니라 쓰기의 결과예요.
 
-2단계 전까지 지금의 `needs_fetch` 는 `reading` 을 보지 않고 `freshness` 만 봐요. 그래서 다시 읽기를 예약해도 요청은 지금과 같고, 실패한 다시 읽기를 계속 요청하는 2.3 은 2단계에서 닫혀요. 1c 의 화면 차이는 #55772 본문에, 1e-2b 의 것은 위 목록과 그 PR 본문에 적었어요. 1d·1e-1·1e-2a 는 화면을 바꾸지 않아요.
+2단계 전까지 지금의 `needs_fetch` 는 `Reading` 을 보지 않고 `freshness` 를 봐요. 그래서 다시 읽기를 예약해도 요청은 지금과 같아요. 실패한 다시 읽기를 계속 요청하는 2.3 은 다시 해도 안 될 실패에서는 1e-3a 가 닫아요. 다시 해 볼 실패와 나가 있는 읽기를 다시 요청하는 것은 2단계에서 닫혀요. 1c 의 화면 차이는 #55772 본문에, 1e-2b 의 것은 위 목록과 그 PR 본문에 적었어요. 1d·1e-1·1e-2a 는 화면을 바꾸지 않아요.
 
 ## 6. 열린 질문
 
 - 1e-3: 다른 칸의 답에서 만든 값이나 로컬 편집을 칸에 쓰는 곳도 지금은 `settle` 이에요. sandboxes 대체 값(`Infra_store.apply_sandboxes_fallback`, roster·tool series 답마다 다시 계산), candle 대체 값(`Work_store.apply_candle_ledger_fallback`), 설정 편집(`Config_store.apply_tui_pref_op`), POST 결과 덧붙이기(`Knowledge_store` 의 artifact check·공유 결과)예요. 1e-2b 의 `settle` 은 칸의 읽기를 끝내요. 알림 뒤 이런 쓰기가 먼저 오면 쓴 값이 stale 로 들어가고, 뒤에 온 진짜 답은 읽기가 끝난 칸에 fresh 로 들어가요. 알림을 잃는 것은 지금과 같아요. 나가 있는 읽기를 끝내면 안 되는 칸은 1e-3 에서 다른 전이를 둬요.
-- 1e-3: 실패를 `Observed.failed` 로 바로 쓰는 자리는 읽기의 `invalidated` 를 보지 않아요. 대기열(`Reply_chat_queue`), harness(`Work_store.fail_harness_read`), 대화 기록(`Fleet_store.mark_chat_history_failed`), board 글, 브라우저 탭이에요. 알림 뒤의 실패도 최종 실패로 남고, 대화 기록은 값 칸에 `Reading` 을 남겨요. 1e-3 이 이 자리를 `settle (answer_failed f)` 로 바꿔요.
+- 1e-3: 실패를 `Observed.failed` 로 바로 쓰는 자리는 읽기의 `invalidated` 를 보지 않아요. 대기열(`Reply_chat_queue`), harness(`Work_store.fail_harness_read`), 대화 기록(`Fleet_store.mark_chat_history_failed`), board 글, 브라우저 탭이에요. 알림 뒤의 실패도 최종 실패로 남고, 대화 기록은 값 칸에 `Reading` 을 남겨요. 1e-3a 가 `update_http` 의 자리(대기열 포함)를, 1e-3b·1e-3c 가 store 의 자리를 `settle (answer_failed f)` 로 바꿔요.
 - 2단계: 쓰기 뒤의 다시 읽기 가운데 1e-2a 까지도 stale 로 두지 않던 자리는 그대로예요. provider 계정·integration, tool approval mode, 늦은 승인 시도예요. `Read_slot` 과 같이 쓰기 뒤 읽기를 봐요.
 - 2단계: executor 는 나가 있는 GET 과 같은 GET 을 뒤에 한 번 더 보내요(1절). 칸은 그 뒤 호출을 몰라요. `reserve` 는 살아 있는 앞 읽기를 두고, 그 답이 `settle` 로 읽기를 끝낸 뒤 뒤 호출이 나가요. 그 사이 온 알림은 값을 stale 로만 두고, 뒤 호출의 답이 fresh 로 덮어요. 뒤 호출을 칸에 적을지(앞 읽기의 답이 그 칸을 뒤 읽기로 넘김), executor 의 다시 보내기도 `step` 의 예약을 지나게 할지 `Read_slot` 과 같이 정해요.
 

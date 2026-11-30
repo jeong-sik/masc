@@ -242,20 +242,6 @@ module Transport = struct
     | H1_only -> "h1_only"
     | H2_only -> "h2_only"
 
-  (** gRPC server port. Default: 8936. *)
-  let grpc_port = get_port ~default:8936 "MASC_GRPC_PORT"
-
-  (** Whether gRPC transport is enabled. Default: false since 2026-08-25 —
-      the transport-health projection reported subscribers 0 and
-      events_delivered 0 for the whole time it has been listening, while
-      websocket carries primary_path and SSE carries the broadcasts.
-      Accessor-shaped reader; listener lifecycle is still decided at boot. *)
-  let grpc_enabled () = get_bool ~default:false "MASC_GRPC_ENABLED"
-
-  (** gRPC client target address. Derived from grpc_port when unset. *)
-  let grpc_target_opt () =
-    Sys.getenv_opt "MASC_GRPC_TARGET" |> trim_opt
-
   (** Whether WebSocket transport is enabled. Default: true.
       Accessor-shaped reader; listener lifecycle is still decided at boot. *)
   let ws_enabled () = get_bool ~default:true "MASC_WS_ENABLED"

@@ -95,9 +95,6 @@ module Transport : sig
   val effective_h2_mode : unit -> h2_mode
   val h2_snapshot_entry : Env_config_snapshot_collector.t
 
-  val grpc_port : int
-  val grpc_enabled : unit -> bool
-  val grpc_target_opt : unit -> string option
   val ws_enabled : unit -> bool
 
   val https_port_default : int

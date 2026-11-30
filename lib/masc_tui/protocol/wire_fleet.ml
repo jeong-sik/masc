@@ -3513,11 +3513,6 @@ let decode_custom_chat_chunk json =
              interactive_outcome;
              control_token;
            })
-  | "masc.KEEPER_THINKING_DELTA" ->
-      let* value = required_object_field json "value" in
-      let* delta = required_string_field value "delta" in
-      let* owner = optional_thinking_owner value in
-      Ok (Chunk_thinking_delta { operation_id = outer_op_id; delta; owner })
   | "masc.KEEPER_THINKING_SNAPSHOT" ->
       let* value = required_object_field json "value" in
       let* snapshot = required_string_field value "snapshot" in
@@ -3918,6 +3913,21 @@ let decode_chat_stream_chunk json =
       let* operation_id = chunk_operation_id json in
       Ok (Chunk_run_started { operation_id })
   | "TEXT_MESSAGE_START" | "TEXT_MESSAGE_END" -> Ok Chunk_ignored
+  (* One provider thinking block is one reasoning; its content carries the
+     response in metadata.masc.reasoningResponse (RFC-agui-1-0-conformance
+     D2). The boundaries add nothing the deltas do not. *)
+  | "REASONING_START" | "REASONING_MESSAGE_START" | "REASONING_MESSAGE_END"
+  | "REASONING_END" ->
+      Ok Chunk_ignored
+  | "REASONING_MESSAGE_CONTENT" ->
+      let* masc = masc_metadata json in
+      let* operation_id = chunk_operation_id masc in
+      let* delta = required_string_field json "delta" in
+      let* response = required_object_field masc "reasoningResponse" in
+      let* owner =
+        Wire_chat_journal.decode_response_owner ~owner_field:"reasoningResponse" response
+      in
+      Ok (Chunk_thinking_delta { operation_id; delta; owner = Some owner })
   | "TEXT_MESSAGE_CONTENT" ->
       let* masc = masc_metadata json in
       let* operation_id = chunk_operation_id masc in

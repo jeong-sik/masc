@@ -1792,6 +1792,7 @@ let test_live_chat_stream_ownership_roundtrip () =
       ("live stream new run resets", [ run_started; delta "a"; run_started; delta "b" ]);
       ( "live stream bare scope ahead of admitted response"
       , [
+          run_started;
           delta ~response:(observed 1 4) "A";
           delta ~response:(Chat_events.Unobserved_scope (Some 6)) "U";
           delta ~response:(observed 1 5) "B";
@@ -1815,7 +1816,10 @@ let test_live_chat_stream_ownership_roundtrip () =
     cases;
   let state = Random.State.make [| 54530 |] in
   for round = 1 to 300 do
-    let events = random_journal state in
+    (* A live stream starts with its turn's Run_started: the route and the
+       autonomous stream publish it before any text, and the projection gives
+       text outside an open turn no frame. *)
+    let events = run_started :: random_journal state in
     Alcotest.(check (option string))
       (Printf.sprintf "random live stream %d" round)
       (connector_reply events) (tui_live_stream_reply events)

@@ -17650,6 +17650,11 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
       {|{"index":0,"%s":"%s","response":{"content_generation":3,"stream_scope":%d}}|}
       key value scope)
   in
+  let reasoning m scope value =
+    apply_json m (Printf.sprintf
+      {|{"type":"REASONING_MESSAGE_CONTENT","messageId":"keeper-reasoning-run-3-%d-0","delta":"%s","metadata":{"masc":{"threadId":"keeper:alpha","reasoningResponse":{"content_generation":3,"stream_scope":%d},"thinkingBlockIndex":0}}}|}
+      scope value scope)
+  in
   Alcotest.(check string) "a prelude excludes stale bytes before its first content"
     "Earlier reply text" (buffer (delta next_response 2 " late")).text;
   let old_run = apply_json next_response
@@ -17673,9 +17678,9 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   Alcotest.(check string) "only this response can append text after its prelude"
     "Earlier reply text fresh" (buffer (delta current_bytes 2 " late")).text;
   let current_thought = thoughts next_response "masc.KEEPER_THINKING_SNAPSHOT" "snapshot" 3 "current" in
-  let current_thought = thoughts current_thought "masc.KEEPER_THINKING_DELTA" "delta" 3 "+" in
+  let current_thought = reasoning current_thought 3 "+" in
   let late = thoughts current_thought "masc.KEEPER_THINKING_SNAPSHOT" "snapshot" 2 "stale" in
-  let late = thoughts late "masc.KEEPER_THINKING_DELTA" "delta" 2 "stale" in
+  let late = reasoning late 2 "stale" in
   Alcotest.(check string) "late reasoning cannot replace or append to the current thought"
     "current+" (buffer late).thinking;
   let retrying =
@@ -17684,7 +17689,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
          { operation_id = None; runtime_id = None; attempt = 1;
            max_retries = 2; retry_delay_ms = 125; error_status = None })
   in
-  let retrying = thoughts retrying "masc.KEEPER_THINKING_DELTA" "delta" 2 "stale" in
+  let retrying = reasoning retrying 2 "stale" in
   Alcotest.(check (option string)) "stale reasoning preserves the retry notice"
     (Some "retry 1/2 (125ms)") (buffer retrying).retry_notice;
   let resumed = thoughts retrying "masc.KEEPER_THINKING_SNAPSHOT" "snapshot" 3 "resumed" in

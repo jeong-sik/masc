@@ -30,17 +30,18 @@ let new_pending ~tool_name ~arguments =
     created_iso = Masc_domain.now_iso ();
   }
 
-(* Single-use pending store, guarded the way the subscription tables in
-   [Mcp_server_eio_protocol] are. Module-level mutable state is deliberate:
-   the stateless HTTP server has no session object to hang this on, and a
-   restarted server correctly forgets every pending confirmation. *)
-let pending_lock = Eio.Mutex.create ()
+(* Single-use pending store. Module-level mutable state is deliberate: the
+   stateless HTTP server has no session object to hang this on, and a
+   restarted server correctly forgets every pending confirmation.
+   Guarded with a thread mutex rather than an Eio mutex so verdicts
+   evaluate from any context, including tests outside an Eio fiber. *)
+let pending_lock = Stdlib.Mutex.create ()
 
 let pending : (string, pending) Hashtbl.t = Hashtbl.create 16
 
 let with_pending_lock f =
-  Eio.Mutex.lock pending_lock;
-  Fun.protect ~finally:(fun () -> Eio.Mutex.unlock pending_lock) f
+  Stdlib.Mutex.lock pending_lock;
+  Fun.protect ~finally:(fun () -> Stdlib.Mutex.unlock pending_lock) f
 
 let register_pending (p : pending) =
   with_pending_lock (fun () -> Hashtbl.replace pending p.id p)

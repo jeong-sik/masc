@@ -48,7 +48,7 @@ minimum = 0
 description = """
 Zero-based comment offset. Omit it to read the newest comments; pass 0 to \
 read from the oldest. At the comment count: an empty end page; past it: \
-rejected."""
+rejected. To read from the end, use comment_tail; the offset is never negative."""
 
 # No machine-readable [default] on comment_offset or comment_limit: both are
 # mutually exclusive with comment_tail and after_comment_id (Board_types

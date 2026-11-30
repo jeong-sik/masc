@@ -21,8 +21,8 @@ type region_role =
    this boundary into a closed set; [Unknown] keeps the trimmed name. Nothing
    in lib or bin reads the classified value: [project] checks the scene, then
    [Browser_binding.annotate] adds or overwrites the outer fields it owns and
-   [project] replaces elapsed_ms; only the scene's role value passes through
-   unchanged. *)
+   [project] replaces elapsed_ms; the rest of the scene, roles included, passes
+   through unchanged. *)
 let region_role_of_string value =
   let trimmed = String.trim value in
   match String.lowercase_ascii trimmed with

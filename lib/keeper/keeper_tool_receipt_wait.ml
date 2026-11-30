@@ -168,7 +168,8 @@ let handle
     refusal ~class_:Tool_result.Workflow_rejection
       "This run serves no conversation, so it has no turn to end on a receipt. Nothing \
        needs waiting for here: the receipt of a background Execute run, or of a \
-       schedule created with delivery receipt, wakes this Keeper when it arrives."
+       schedule created with delivery receipt, joins this Keeper's queue when it arrives \
+       and a later run reads it."
   | Some scope ->
     (match target_of_args args with
      | Error detail -> refusal ~class_:Tool_result.Policy_rejection detail

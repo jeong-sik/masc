@@ -7,8 +7,8 @@ conversation starts with their receipts once all of them have arrived. A receipt
 that is already waiting is read by the next run at once. Give request_id for a run \
 and schedule_id for a schedule. An id that Execute or masc_schedule_create did not \
 return, or a schedule whose delivery is queue, is refused. A run that serves no \
-conversation, such as an autonomous turn, is refused too: it has no turn to end, \
-and the receipt wakes this Keeper without a wait."""
+conversation, such as an autonomous turn, is refused too: it has no turn to end on \
+a receipt, and the receipt joins this Keeper's queue for a later run to read."""
 additional_properties = false
 defer_loading = true
 

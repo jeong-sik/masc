@@ -1,6 +1,5 @@
 (** Which dashboard slice each pushed event type is delivered on -- the one
-    table the server's router and subscription acceptor read. See the
-    implementation for the copies that preceded it and how each drifted. *)
+    table the server's router and subscription acceptor read. *)
 
 type entry = {
   event_type : string;

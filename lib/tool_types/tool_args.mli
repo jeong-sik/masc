@@ -150,6 +150,8 @@ type field_constraint =
   | Min_int of int     (** Integer must be >= min. *)
   | Max_int of int     (** Integer must be <= max. *)
   | One_of of string list  (** String must be one of the listed values. *)
+  | Excludes of string list
+      (** Field must be absent when any of the listed fields is given. *)
 
 val field_constraint_to_string : field_constraint -> string
 

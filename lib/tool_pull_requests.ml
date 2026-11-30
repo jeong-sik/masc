@@ -6,10 +6,16 @@ type selection =
   | Every_placement
   | Only of P.placement
 
+type scope =
+  | By_placement of
+      { selection : selection
+      ; mine : bool
+      }
+  | By_number of int
+
 type request =
   { repository : string option
-  ; selection : selection
-  ; mine : bool
+  ; scope : scope
   ; limit : int
   }
 
@@ -18,6 +24,9 @@ let max_limit = 100
 let title_max_bytes = 120
 let needs_name = "needs"
 let every_name = "all"
+let placement_field = "placement"
+let mine_field = "mine"
+let number_field = "number"
 
 let selections =
   (needs_name, Needs_only)
@@ -28,12 +37,12 @@ let selections =
 let selection_names = List.map fst selections
 
 let selection_of_args args : (selection, Tool_args.field_error) result =
-  let received = Tool_args.get_string args "placement" needs_name in
+  let received = Tool_args.get_string args placement_field needs_name in
   match List.assoc_opt received selections with
   | Some selection -> Ok selection
   | None ->
     Error
-      { Tool_args.field = "placement"
+      { Tool_args.field = placement_field
       ; constraint_violated = Tool_args.One_of selection_names
       ; message =
           Printf.sprintf "placement must be one of: %s" (String.concat ", " selection_names)
@@ -42,18 +51,66 @@ let selection_of_args args : (selection, Tool_args.field_error) result =
       }
 ;;
 
+(* [number] is read strictly: a value that is present but not an integer is an
+   error, not an absent argument. *)
+let number_of_args args : (int option, Tool_args.field_error) result =
+  match Json_util.assoc_member_opt number_field args with
+  | None | Some `Null -> Ok None
+  | Some (`Int number) when number >= 1 -> Ok (Some number)
+  | Some (`Int number) ->
+    Error
+      { Tool_args.field = number_field
+      ; constraint_violated = Tool_args.Min_int 1
+      ; message = "number must be >= 1"
+      ; expected = Some ">= 1"
+      ; received = Some (Int.to_string number)
+      }
+  | Some json ->
+    Error
+      { Tool_args.field = number_field
+      ; constraint_violated = Tool_args.Type_int
+      ; message = "number must be an integer"
+      ; expected = Some "integer"
+      ; received = Some (Yojson.Safe.to_string json)
+      }
+;;
+
+let is_given args field =
+  match Json_util.assoc_member_opt field args with
+  | None | Some `Null -> false
+  | Some _ -> true
+;;
+
+(* A number names one pull request whatever its placement, so a placement or
+   [mine] beside it would filter nothing the caller could read back. *)
+let scope_of_args args ~number : (scope, Tool_args.field_error) result =
+  let mine = Tool_args.get_bool args mine_field false in
+  match number with
+  | None ->
+    Result.map
+      (fun selection -> By_placement { selection; mine })
+      (selection_of_args args)
+  | Some number ->
+    if is_given args placement_field || mine
+    then
+      Error
+        { Tool_args.field = number_field
+        ; constraint_violated = Tool_args.Excludes [ placement_field; mine_field ]
+        ; message = "number reads one pull request whatever its placement; give it without placement and mine"
+        ; expected = Some "number alone"
+        ; received = Some (Int.to_string number)
+        }
+    else Ok (By_number number)
+;;
+
 let request_of_args args =
+  let scope = Result.bind (number_of_args args) (fun number -> scope_of_args args ~number) in
   match
-    ( selection_of_args args
+    ( scope
     , Tool_args.validate_int_range args "limit" ~min_v:1 ~max_v:max_limit ~default:default_limit )
   with
-  | Ok selection, Ok limit ->
-    Ok
-      { repository = Tool_args.get_string_opt args "repository"
-      ; selection
-      ; mine = Tool_args.get_bool args "mine" false
-      ; limit
-      }
+  | Ok scope, Ok limit ->
+    Ok { repository = Tool_args.get_string_opt args "repository"; scope; limit }
   | Error error, Ok _ | Ok _, Error error -> Error [ error ]
   | Error first, Error second -> Error [ first; second ]
 ;;
@@ -130,16 +187,19 @@ let sort_key ~caller row =
 ;;
 
 let selected context row =
-  let by_selection =
-    match context.request.selection with
-    | Needs_only ->
-      (match row.placement with
-       | P.Needs _ -> true
-       | P.Not_listed _ -> false)
-    | Every_placement -> true
-    | Only placement -> P.equal placement row.placement
-  in
-  by_selection && ((not context.request.mine) || is_callers ~caller:context.caller row)
+  match context.request.scope with
+  | By_number number -> Int.equal row.pull.R.number number
+  | By_placement { selection; mine } ->
+    let by_selection =
+      match selection with
+      | Needs_only ->
+        (match row.placement with
+         | P.Needs _ -> true
+         | P.Not_listed _ -> false)
+      | Every_placement -> true
+      | Only placement -> P.equal placement row.placement
+    in
+    by_selection && ((not mine) || is_callers ~caller:context.caller row)
 ;;
 
 let review_json ~head_oid (review : R.latest_review) =
@@ -286,8 +346,14 @@ let entries_asked_for request (snapshot : R.snapshot) =
      | found -> Ok found)
 ;;
 
+let asks_for_own_pulls request =
+  match request.scope with
+  | By_placement { mine; selection = _ } -> mine
+  | By_number _ -> false
+;;
+
 let answer ~now ~caller request (snapshot : R.snapshot) =
-  if request.mine && not (keepers_are_listed snapshot.keepers)
+  if asks_for_own_pulls request && not (keepers_are_listed snapshot.keepers)
   then Error Keepers_unread
   else
     Result.bind (entries_asked_for request snapshot) (fun entries ->

@@ -16,15 +16,25 @@ type selection =
   | Every_placement
   | Only of Repository_pulls_placement.placement
 
+(** Which rows of a repository the request keeps. A number and a placement
+    filter never meet in one request. *)
+type scope =
+  | By_placement of
+      { selection : selection
+      ; mine : bool
+            (** Only pull requests whose newest single-parent commit was
+                written by the calling Keeper. *)
+      }
+  | By_number of int
+      (** The pull request with this number, whatever its placement. It is a
+          row only when the repository's reading holds it open. *)
+
 type request =
   { repository : string option
         (** The name of one repository as the answer shows it: its [owner/repo]
             slug, or its repository id when it has none. [None] is every
             repository. *)
-  ; selection : selection
-  ; mine : bool
-        (** Only pull requests whose newest single-parent commit was written by
-            the calling Keeper. *)
+  ; scope : scope
   ; limit : int  (** Most rows per repository, in [\[1, max_limit\]]. *)
   }
 
@@ -36,8 +46,10 @@ val selection_names : string list
     every placement by {!Repository_pulls_placement.to_string}. *)
 
 val request_of_args : Yojson.Safe.t -> (request, Tool_args.field_error list) result
-(** Reads ["repository"], ["placement"], ["mine"] and ["limit"]. An unknown
-    ["placement"] value or a ["limit"] outside the range is an error. *)
+(** Reads ["repository"], ["placement"], ["mine"], ["number"] and ["limit"].
+    An unknown ["placement"] value, a ["limit"] outside the range, a ["number"]
+    that is not an integer [>= 1], or a ["number"] given with ["placement"] or
+    with ["mine"] true is an error. *)
 
 type refusal =
   | Unknown_repository of
@@ -49,8 +61,8 @@ type refusal =
           repository list could not be read, or every repository failed. The
           payload is the answer that would have been sent, with each state. *)
   | Keepers_unread
-      (** [mine] was asked while the snapshot holds no Keeper list, so no pull
-          request can be called the caller's. *)
+      (** [By_placement] with [mine] was asked while the snapshot holds no
+          Keeper list, so no pull request can be called the caller's. *)
 
 val answer
   :  now:float

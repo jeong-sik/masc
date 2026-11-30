@@ -494,6 +494,7 @@ Your other open pull requests: #39410 (draft) #39422 (checks running)
   - §4.3 의 3번(`committedDate`)은 스냅숏에 칸이 없어 PR 번호로 대신한다.
   - 읽은 저장소가 하나도 없으면 `Dependency_unavailable` 에러에 저장소별 상태를 실어 돌려준다. 일부만 읽었으면 성공이고, 못 읽은 저장소는 `failed` 항목으로 나온다.
   - 스키마는 `defer_loading = true` 다. Keeper 는 도구 검색으로 찾아서 부른다.
+  - `number` 로 PR 하나를 번호로 읽는다. 자리와 상관없이 그 번호의 행을 돌려주고, `placement`·`mine` 과 같이 주면 거절한다. 열려 있지 않은 번호는 `matched` 0 이다.
 
 ## 5. GitHub 변화로 깨우나
 

@@ -54,6 +54,19 @@ type snowflake
 val snowflake_of_string : string -> (snowflake, string) result
 val snowflake_to_string : snowflake -> string
 
+type reaction_emoji
+(** What Create Reaction names: one Unicode emoji, or a server emoji as
+    [name:id]. *)
+
+val reaction_emoji_of_string : string -> (reaction_emoji, string) result
+(** Also accepts the [<:name:id>] and [<a:name:id>] forms a message carries a
+    server emoji in. Whether Discord knows a Unicode emoji is Discord's answer
+    (JSON error 10014). *)
+
+val reaction_emoji_to_string : reaction_emoji -> string
+(** The Unicode emoji, or [name:id]. {!reaction_emoji_of_string} returns the
+    same value for it. *)
+
 type nonce
 (** Validated Create Message nonce: 1 to 25 visible ASCII characters
     (Discord: "up to 25 characters"). *)
@@ -128,6 +141,30 @@ val edit_message :
     codepoint boundary (see {!truncate_to_limit}).
 
     @raise nothing — failures are surfaced as typed {!error}. *)
+
+val build_create_reaction_request :
+  token:string ->
+  channel_id:snowflake ->
+  message_id:snowflake ->
+  emoji:reaction_emoji ->
+  unit ->
+  string * (string * string) list * string
+(** URL, headers and body of
+    [PUT /channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me],
+    with the emoji percent-encoded into one path segment. *)
+
+val create_reaction :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:snowflake ->
+  message_id:snowflake ->
+  emoji:reaction_emoji ->
+  unit ->
+  (unit, error) result
+(** Add the bot's reaction to a message. Discord answers 204. It needs
+    [READ_MESSAGE_HISTORY], and [ADD_REACTIONS] when nobody has used the emoji
+    on that message yet. *)
 
 val trigger_typing :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

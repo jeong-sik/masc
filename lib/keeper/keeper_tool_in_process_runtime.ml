@@ -662,56 +662,75 @@ type discord_channel_selection_error =
   | Binding_lookup_failed of string
   | No_channel_binding of string
 
-let discord_channel_selection_failure = function
-  | Invalid_channel_request message ->
-    discord_tool_error ~code:Tool_args.Validation_error message
-  | Binding_lookup_failed message ->
-    discord_tool_error ~code:Tool_args.Internal_error message
-  | No_channel_binding message ->
-    discord_tool_error ~code:Tool_args.Precondition_failed message
+let discord_channel_selection_cause = function
+  | Invalid_channel_request message -> Tool_args.Validation_error, message
+  | Binding_lookup_failed message -> Tool_args.Internal_error, message
+  | No_channel_binding message -> Tool_args.Precondition_failed, message
+;;
+
+let discord_channel_selection_failure error =
+  let code, message = discord_channel_selection_cause error in
+  discord_tool_error ~code message
+;;
+
+(* For a write: the same refusal, marked as made before any effect. *)
+let discord_channel_selection_refusal error =
+  let code, message = discord_channel_selection_cause error in
+  Keeper_tool_execution.failure
+    ~class_:(Tool_args.failure_class_of_error_code code)
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    (Tool_args.error_response_typed ~code message)
+;;
+
+(* A thread is allowed when its parent is bound, whether the gateway has
+   registered the thread or [conversation] says (thread, parent). *)
+let discord_bound_channel_of ?conversation ~(meta : keeper_meta) requested =
+  match
+    Channel_gate_discord_state.bound_channels_result ~keeper_name:meta.name
+  with
+  | Error detail ->
+    Error
+      (Binding_lookup_failed
+         (Channel_gate_discord_state.binding_lookup_error_to_string detail))
+  | Ok bound_channels ->
+    let bound parent = List.mem parent bound_channels in
+    let allowed channel_id =
+      bound channel_id
+      || (match Channel_gate_discord_state.parent_channel_of_thread ~channel_id with
+          | Some parent -> bound parent
+          | None -> false)
+      ||
+      match conversation with
+      | Some (thread_id, parent) -> String.equal thread_id channel_id && bound parent
+      | None -> false
+    in
+    (match requested with
+     | Some channel_id when channel_id <> "" ->
+       if allowed channel_id then Ok channel_id
+       else
+         Error
+           (Invalid_channel_request
+              (Printf.sprintf
+                 "channel_id %S is not bound to keeper %s"
+                 channel_id meta.name))
+     | Some _ -> Error (Invalid_channel_request "channel_id must not be empty")
+     | None ->
+       (match bound_channels with
+        | [ channel_id ] -> Ok channel_id
+        | [] -> Error (No_channel_binding "this keeper has no bound Discord channel")
+        | channels ->
+          Error
+            (Invalid_channel_request
+               (Printf.sprintf
+                  "channel_id is required; this keeper has %d bound Discord channels: %s"
+                  (List.length channels)
+                  (String.concat ", " channels)))))
 ;;
 
 let discord_bound_channel ~meta ~args =
-  let requested = strict_string_opt "channel_id" args in
-  match requested with
+  match strict_string_opt "channel_id" args with
   | Error message -> Error (Invalid_channel_request message)
-  | Ok requested ->
-    (match
-       Channel_gate_discord_state.bound_channels_result ~keeper_name:meta.name
-     with
-     | Error detail ->
-       Error
-         (Binding_lookup_failed
-            (Channel_gate_discord_state.binding_lookup_error_to_string detail))
-     | Ok bound_channels ->
-       let allowed channel_id =
-         List.mem channel_id bound_channels
-         ||
-         match Channel_gate_discord_state.parent_channel_of_thread ~channel_id with
-         | Some parent -> List.mem parent bound_channels
-         | None -> false
-       in
-       match requested with
-       | Some channel_id when channel_id <> "" ->
-         if allowed channel_id then Ok channel_id
-         else
-           Error
-             (Invalid_channel_request
-                (Printf.sprintf
-                   "channel_id %S is not bound to keeper %s"
-                   channel_id meta.name))
-       | Some _ -> Error (Invalid_channel_request "channel_id must not be empty")
-       | None ->
-         (match bound_channels with
-          | [ channel_id ] -> Ok channel_id
-          | [] -> Error (No_channel_binding "this keeper has no bound Discord channel")
-          | channels ->
-            Error
-              (Invalid_channel_request
-                 (Printf.sprintf
-                    "channel_id is required; this keeper has %d bound Discord channels: %s"
-                    (List.length channels)
-                    (String.concat ", " channels)))))
+  | Ok requested -> discord_bound_channel_of ~meta requested
 ;;
 
 let discord_token () =
@@ -1934,6 +1953,126 @@ let replay_connector_post_with_outcome
     ?gate_context
     ?gate_grant
     replay
+;;
+
+(* The channel a reaction goes to: the one asked for, else the Discord channel
+   of the conversation in hand, else the only bound one. *)
+let discord_reaction_channel ~meta ?continuation_channel requested =
+  let conversation_channel, conversation =
+    match Option.map normalize_discord_continuation_channel continuation_channel with
+    | Some
+        (Keeper_continuation_channel.Discord { channel_id; parent_channel_id; _ }) ->
+      ( Some channel_id
+      , Option.map (fun parent -> channel_id, parent) parent_channel_id )
+    | Some
+        ( Keeper_continuation_channel.Dashboard _
+        | Keeper_continuation_channel.Slack _
+        | Keeper_continuation_channel.Telegram _
+        | Keeper_continuation_channel.Imessage _
+        | Keeper_continuation_channel.Gate _
+        | Keeper_continuation_channel.Keeper _
+        | Keeper_continuation_channel.Unrouted _ )
+    | None -> None, None
+  in
+  let requested =
+    match requested with
+    | Some _ -> requested
+    | None -> conversation_channel
+  in
+  discord_bound_channel_of ?conversation ~meta requested
+;;
+
+let replay_connector_reaction_with_outcome
+      ~config
+      ~(meta : keeper_meta)
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      (reaction : Keeper_surface_reaction.reaction)
+  =
+  let fail ~class_ ~effect_disposition message =
+    Keeper_tool_execution.failure
+      ~class_
+      ~effect_disposition
+      (Keeper_surface_post.error_json message)
+  in
+  with_external_gate_execution
+    ~config
+    ~meta
+    ?continuation_channel
+    ?gate_context
+    ?gate_grant
+    ~operation:Keeper_gate.connector_reaction_gate_operation
+    ~input:(Keeper_surface_reaction.gate_input reaction)
+    ~call_summary:(Some (Keeper_surface_reaction.call_summary reaction))
+  @@ fun () ->
+  (* The binding is read again after approval: a channel unbound while the
+     approval waited gets no reaction. *)
+  let channel_id = Discord_rest_client.snowflake_to_string reaction.channel_id in
+  match discord_reaction_channel ~meta ?continuation_channel (Some channel_id) with
+  | Error selection_error -> discord_channel_selection_refusal selection_error
+  | Ok (_ : string) ->
+    (match
+       Channel_gate_discord_state.add_reaction
+         ?clock:(Eio_context.get_clock_opt ())
+         ~channel_id:reaction.channel_id
+         ~message_id:reaction.message_id
+         ~emoji:reaction.emoji
+         ()
+     with
+     | Ok () -> Keeper_tool_execution.success (Keeper_surface_reaction.result_json reaction)
+     | Error send_error ->
+       let detail =
+         Format.asprintf "%a" Channel_gate_discord_state.pp_send_error send_error
+       in
+       let effect_disposition =
+         match send_error with
+         | Channel_gate_discord_state.Missing_token -> Tool_result.Proven_pre_effect
+         | Channel_gate_discord_state.Rest_error error ->
+           if Discord_rest_client.rejected_before_effect error
+           then Tool_result.Proven_pre_effect
+           else Tool_result.Effect_outcome_unknown
+         | Channel_gate_discord_state.Partially_posted _ ->
+           Tool_result.Proven_post_effect
+       in
+       fail
+         ~class_:Tool_result.Runtime_failure
+         ~effect_disposition
+         ("discord reaction failed: " ^ detail))
+;;
+
+let handle_surface_react_with_outcome
+      ~config
+      ~(meta : keeper_meta)
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ~args
+      ()
+  =
+  let refuse ~class_ message =
+    Keeper_tool_execution.failure
+      ~class_
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      (Keeper_surface_post.error_json message)
+  in
+  match Keeper_surface_reaction.request_of_args args with
+  | Error message -> refuse ~class_:Tool_result.Policy_rejection message
+  | Ok { Keeper_surface_reaction.channel_id; message_id; emoji } ->
+    (match discord_reaction_channel ~meta ?continuation_channel channel_id with
+     | Error selection_error -> discord_channel_selection_refusal selection_error
+     | Ok channel_id ->
+       (match Discord_rest_client.snowflake_of_string channel_id with
+        | Error message ->
+          refuse ~class_:Tool_result.Policy_rejection ("channel_id: " ^ message)
+        | Ok channel_id ->
+          replay_connector_reaction_with_outcome
+            ~config
+            ~meta
+            ?continuation_channel
+            ?gate_context
+            ?gate_grant
+            { Keeper_surface_reaction.channel_id; message_id; emoji }))
 ;;
 
 let handle_surface_post_with_outcome

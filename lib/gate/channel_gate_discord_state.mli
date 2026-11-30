@@ -277,6 +277,16 @@ type post_attachments =
   | Voice of Discord_rest_client.voice_clip
 (** What a Keeper's Discord post carries besides its text. *)
 
+val add_reaction :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  channel_id:Discord_rest_client.snowflake ->
+  message_id:Discord_rest_client.snowflake ->
+  emoji:Discord_rest_client.reaction_emoji ->
+  unit ->
+  (unit, send_error) result
+(** {!Discord_rest_client.create_reaction} with the configured bot token. One
+    resend after a rate limit's wait when [clock] is given. *)
+
 val edit_message :
   channel_id:string ->
   message_id:string ->

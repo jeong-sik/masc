@@ -1,0 +1,31 @@
+defer_loading = true
+name = "keeper_surface_react"
+description = """
+Add one emoji reaction to a Discord message, in a channel bound to this \
+Keeper or a thread under one. Use it to acknowledge a message without \
+posting: a reaction does not notify the author and does not end the turn. \
+Reacting needs the bot's Read Message History permission, and Add Reactions \
+when nobody has used that emoji on the message yet."""
+
+[[params]]
+name = "message_id"
+type = "string"
+required = true
+description = """
+Id of the message to react to: message_id from the turn's channel context or \
+from keeper_surface_read."""
+
+[[params]]
+name = "emoji"
+type = "string"
+required = true
+description = """
+One Unicode emoji, such as 👍 or 👀, or a server emoji written name:id (the \
+<:name:id> form from a message is accepted)."""
+
+[[params]]
+name = "channel_id"
+type = "string"
+description = """
+Discord channel or thread id that holds the message. Omit it to use the \
+channel of the conversation in hand, or the only bound channel."""

@@ -63,6 +63,76 @@ let snowflake_of_string value =
 
 let snowflake_to_string (Snowflake value) = value
 
+type reaction_emoji = Reaction_emoji of string
+
+let custom_emoji_name_min = 2
+let custom_emoji_name_max = 32
+
+(* A Unicode emoji is at most a few code points joined; this bounds a string
+   that is not one before Discord is asked. *)
+let unicode_emoji_max_bytes = 64
+
+let is_custom_emoji_name name =
+  let length = String.length name in
+  length >= custom_emoji_name_min
+  && length <= custom_emoji_name_max
+  && String.for_all
+       (function
+         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
+         | _ -> false)
+       name
+
+let reaction_emoji_of_string source =
+  let value = String.trim source in
+  (* The form a message carries a server emoji in: <:name:id> or <a:name:id>. *)
+  let value =
+    let length = String.length value in
+    if length > 2 && value.[0] = '<' && value.[length - 1] = '>' then
+      let inner = String.sub value 1 (length - 2) in
+      match String.split_on_char ':' inner with
+      | [ ("" | "a"); name; id ] -> name ^ ":" ^ id
+      | _ -> value
+    else value
+  in
+  let unusable =
+    Error
+      "emoji must be one Unicode emoji, or a server emoji written name:id (the \
+       <:name:id> form is accepted)"
+  in
+  match String.split_on_char ':' value with
+  | [ name; id ] ->
+    if is_custom_emoji_name name && id <> ""
+       && String.for_all (fun c -> c >= '0' && c <= '9') id
+    then Ok (Reaction_emoji value)
+    else unusable
+  | [ _ ] ->
+    let ascii_letter_or_space = function
+      | 'a' .. 'z' | 'A' .. 'Z' | ' ' | '\t' | '\n' | '\r' | '<' | '>' -> true
+      | _ -> false
+    in
+    if value <> ""
+       && String.length value <= unicode_emoji_max_bytes
+       && String.is_valid_utf_8 value
+       && String.exists (fun c -> Char.code c >= 0x80) value
+       && not (String.exists ascii_letter_or_space value)
+    then Ok (Reaction_emoji value)
+    else unusable
+  | _ -> unusable
+
+let reaction_emoji_to_string (Reaction_emoji value) = value
+
+(* RFC 3986 unreserved characters pass; every other byte is %XX, so a name:id
+   or a multi-byte emoji is one path segment. *)
+let percent_encode_segment value =
+  let buffer = Buffer.create (String.length value * 3) in
+  String.iter
+    (function
+      | ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '.' | '_' | '~') as c ->
+        Buffer.add_char buffer c
+      | c -> Printf.bprintf buffer "%%%02X" (Char.code c))
+    value;
+  Buffer.contents buffer
+
 type nonce = Nonce of string
 
 (* Discord Create Message: nonce is "up to 25 characters". Accepting only
@@ -159,6 +229,17 @@ let build_request ~token ~channel_id ~content ?reply_to_message_id
   let fields = add_message_reference reply_to_message_id fields in
   let body = Yojson.Safe.to_string (`Assoc fields) in
   (url, headers, body)
+
+let build_create_reaction_request ~token ~channel_id ~message_id ~emoji () =
+  let url =
+    Printf.sprintf
+      "%s/channels/%s/messages/%s/reactions/%s/@me"
+      api_base
+      (snowflake_to_string channel_id)
+      (snowflake_to_string message_id)
+      (percent_encode_segment (reaction_emoji_to_string emoji))
+  in
+  (url, auth_headers ~token, "")
 
 let build_typing_request ~token ~channel_id () =
   let url =
@@ -456,6 +537,16 @@ let trigger_typing ?clock ?(timeout_sec = Masc_http_client.default_request_timeo
     | Error msg -> Error (Network msg)
     | Ok (status, body) ->
       parse_empty_response ~request_id:(next_request_id "typing") ~status ~body ()
+
+let create_reaction ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+    ~token ~channel_id ~message_id ~emoji () =
+  let url, headers, body =
+    build_create_reaction_request ~token ~channel_id ~message_id ~emoji ()
+  in
+  match Masc_http_client.put_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) ->
+    parse_empty_response ~request_id:(next_request_id "reaction") ~status ~body ()
 
 let get_json ?clock ?max_body_bytes ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~request_id ~url ~headers () =

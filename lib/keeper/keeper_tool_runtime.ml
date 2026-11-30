@@ -136,6 +136,7 @@ let handle_filesystem ?prepared_read ?prepared_edit ?prepared_write ctx descript
   | Tool_wiki_read
   | Tool_surface_read
   | Tool_surface_post
+  | Tool_surface_react
   | Tool_voice_dispatch
   | Tool_task_dispatch
   | Tool_board_dispatch
@@ -242,6 +243,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) descrip
   | Tool_wiki_read
   | Tool_surface_read
   | Tool_surface_post
+  | Tool_surface_react
   | Tool_ide_annotate
   | Tool_voice_dispatch
   | Tool_task_dispatch
@@ -428,6 +430,16 @@ let handle_in_process ctx descriptor args =
          ~config:ctx.config
          ~meta:ctx.meta
          ?turn_ref:ctx.turn_ref
+         ?continuation_channel:ctx.continuation_channel
+         ?gate_context:ctx.gate_context
+         ?gate_grant:ctx.gate_grant
+         ~args
+         ())
+  | Tool_surface_react ->
+    Some
+      (Keeper_tool_in_process_runtime.handle_surface_react_with_outcome
+         ~config:ctx.config
+         ~meta:ctx.meta
          ?continuation_channel:ctx.continuation_channel
          ?gate_context:ctx.gate_context
          ?gate_grant:ctx.gate_grant

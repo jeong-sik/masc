@@ -119,6 +119,17 @@ val post_response_sync :
     its connection is closed. The login transport passes it, as a login
     reads a few KiB from its provider. *)
 
+val put_sync :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  url:string ->
+  headers:(string * string) list ->
+  body:string ->
+  unit ->
+  ((int * string), string) result
+(** [put_sync ?clock ?timeout_sec ~url ~headers ~body ()] performs
+    a [PUT url].  Same error handling as {!post_sync}. *)
+
 val patch_sync :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->

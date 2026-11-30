@@ -484,6 +484,9 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
       `Assoc
         [ ("surface", `String "dashboard");
           ("content", `String "tool matrix surface post") ]
+  | "keeper_surface_react" ->
+      (* No binding in the fresh workspace, so this is a refusal. *)
+      `Assoc [ ("message_id", `String "1"); ("emoji", `String "👍") ]
   | "keeper_tasks_list" -> `Assoc [ ("include_done", `Bool true) ]
   | "keeper_artifact_transfer" ->
       `Assoc ["action", `String "export"; "path", `String "lib/sample.ml"]

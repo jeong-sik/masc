@@ -186,6 +186,7 @@ let create_with_descriptors_policy
       | Keeper_tool_descriptor.Tool_wiki_read
       | Keeper_tool_descriptor.Tool_surface_read
       | Keeper_tool_descriptor.Tool_surface_post
+      | Keeper_tool_descriptor.Tool_surface_react
       | Keeper_tool_descriptor.Tool_ide_annotate
       | Keeper_tool_descriptor.Tool_voice_dispatch
       | Keeper_tool_descriptor.Tool_task_dispatch

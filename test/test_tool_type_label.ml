@@ -77,6 +77,7 @@ let test_keeper_prefixed_tools_take_their_declared_label () =
     ; "keeper_wiki_read", "read"
     ; "keeper_surface_read", "read"
     ; "keeper_surface_post", "write"
+    ; "keeper_surface_react", "write"
     ]
 ;;
 

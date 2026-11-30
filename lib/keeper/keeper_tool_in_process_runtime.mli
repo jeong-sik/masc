@@ -206,6 +206,29 @@ val discord_rest_error : Discord_rest_client.error -> Keeper_tool_execution.t
 (** Preserve the typed Discord REST cause in the error code and failed
     disposition. Exposed to test the read path without live network calls. *)
 
+val replay_connector_reaction_with_outcome :
+  config:Workspace.config ->
+  meta:keeper_meta ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  ?gate_context:(unit -> Keeper_gate.causal_context) ->
+  ?gate_grant:Keeper_gate.cycle_grant ->
+  Keeper_surface_reaction.reaction ->
+  Keeper_tool_execution.t
+(** Spend the approved grant and add exactly the approved reaction, after
+    checking again that the channel is bound. *)
+
+val handle_surface_react_with_outcome
+  :  config:Workspace.config
+  -> meta:keeper_meta
+  -> ?continuation_channel:Keeper_continuation_channel.t
+  -> ?gate_context:(unit -> Keeper_gate.causal_context)
+  -> ?gate_grant:Keeper_gate.cycle_grant
+  -> args:Yojson.Safe.t
+  -> unit
+  -> Keeper_tool_execution.t
+(** [keeper_surface_react]: one emoji reaction on a Discord message in a bound
+    channel or a thread under one. It does not end the turn. *)
+
 val handle_surface_post_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta

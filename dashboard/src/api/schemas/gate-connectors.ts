@@ -12,6 +12,7 @@ import {
   integer,
   minValue,
   nonEmpty,
+  nullable,
   number,
   object,
   optional,
@@ -33,6 +34,16 @@ const ConnectorBindingSchema = object({
   keeper_name: NonBlankString,
 })
 
+// Discord rows: a channel or a whole server, each with its stance. `trigger`
+// is null when the row inherits the connector's policy.
+const ConnectorTargetSchema = object({
+  target_kind: picklist(['channel', 'server']),
+  target_id: NonBlankString,
+  keeper_name: NonBlankString,
+  trigger: nullable(NonBlankString),
+  unmentioned: picklist(['wake', 'ignore']),
+})
+
 const ConnectorRowSchema = object({
   connector_id: NonBlankString,
   display_name: NonBlankString,
@@ -44,6 +55,7 @@ const ConnectorRowSchema = object({
 })
 
 const ReadBindingsSchema = object({ configured_bindings: array(ConnectorBindingSchema) })
+const TargetsSchema = object({ configured_targets: array(ConnectorTargetSchema) })
 const UnreadableBindingsSchema = object({ binding_store_error: NonBlankString })
 
 const GatewaySchema = object({
@@ -79,6 +91,7 @@ const ConnectorsEnvelopeSchema = object({
 })
 
 export type GateConnectorBinding = InferOutput<typeof ConnectorBindingSchema>
+export type GateConnectorTarget = InferOutput<typeof ConnectorTargetSchema>
 export type GatewayState = InferOutput<typeof GatewaySchema>['gateway_state']
 export type ServerDirectory = InferOutput<typeof ServerDirectorySchema>
 export type DirectoryState = ServerDirectory['directory_state']
@@ -93,6 +106,8 @@ export type GateConnectorGateway = InferOutput<typeof GatewaySchema> & {
 
 export type GateConnectorRow = InferOutput<typeof ConnectorRowSchema> & {
   readonly bindings: GateConnectorBindings
+  // Only Discord sends `configured_targets`; null for the connectors that bind channels only.
+  readonly targets: readonly GateConnectorTarget[] | null
   readonly gateway: GateConnectorGateway | null
 }
 
@@ -126,7 +141,10 @@ function parseConnectorRow(raw: Record<string, unknown>): GateConnectorRow {
           : null,
       }
     : null
-  return { ...row, bindings, gateway }
+  const targets = 'configured_targets' in raw
+    ? parseOrThrow(GateConnectorsSchemaDriftError, TargetsSchema, raw).configured_targets
+    : null
+  return { ...row, bindings, targets, gateway }
 }
 
 export function parseGateConnectorsResponse(data: unknown): GateConnectorsResponse {

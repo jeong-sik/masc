@@ -133,6 +133,7 @@ type acp_driver = Runtime_acp_client.driver =
   | Kimi_code
   | Mistral_vibe
   | Muse_code
+  | Grok_build
 [@@deriving show, eq]
 
 type acp_options =

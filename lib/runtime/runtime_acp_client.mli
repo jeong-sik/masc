@@ -1,6 +1,7 @@
 (** Unified persistent ACP v1 (Agent Client Protocol) JSON-RPC 2.0 over stdio
     client for official subscription CLIs: Antigravity ([agy acp]), Kimi Code
-    ([kimi acp]), Mistral Vibe ([vibe-acp]), and Muse Code ([muse acp]).
+    ([kimi acp]), Mistral Vibe ([vibe-acp]), Muse Code ([muse acp]) and Grok
+    Build ([grok agent stdio]).
 
     Each client value owns one persistent child process bound to a per-Keeper
     [Eio.Switch.t], amortizing CLI cold start across turns while keeping crash
@@ -13,6 +14,7 @@ type driver =
   | Kimi_code
   | Mistral_vibe
   | Muse_code
+  | Grok_build
 [@@deriving show, eq]
 
 val all_drivers : driver list
@@ -147,6 +149,10 @@ type usage_channel =
           estimate ({!Runtime_muse_session_log}), so [context_used] after a
           prompt, and [replayed_context_used] after a load or resume, are the
           newest request's counted input plus output from the journal. *)
+  | Usage_in_grok_prompt_meta
+      (** The host reports the turn's counts, summed over its model calls, in
+          the [session/prompt] result's [_meta.usage] (Grok Build 1.0.92). It
+          sends no [usage_update], so [context_used] stays unknown. *)
 
 (** Where {!prompt} sees that the host compacted its own session. *)
 type compaction_record =
@@ -182,6 +188,10 @@ type mcp_identifier_syntax =
           (Mistral Vibe). *)
   | Implicit_vendor_mcp_kind
       (** Unqualified tool name paired with wire [kind = "mcp"]. *)
+  | Grok_use_tool_wrapper
+      (** The host's native [use_tool], named in [_meta."x.ai/tool".name],
+          carrying [<server>__<tool>] in [rawInput.tool_name] (live-verified
+          against [grok 1.0.92]). *)
 [@@deriving show, eq]
 
 (** How a driver's host takes the name of the MCP server the Keeper passes with
@@ -240,6 +250,8 @@ type driver_profile =
   ; default_args : string list
   ; env_set : (string * string) list
   ; default_strip_env : string list
+  ; default_strip_env_prefixes : string list
+      (** Every variable whose name starts with one of these is left out too. *)
   ; mcp_wiring : mcp_wiring
   ; bridge_naming : bridge_naming
   ; mcp_identifier_syntaxes : mcp_identifier_syntax list
@@ -484,6 +496,16 @@ type mcp_server_qualifier =
       (** Wire payload declared ACP tool kind {!Tool_vendor_mcp} with an
           unqualified tool name. *)
 
+(** A host tool that touches only the host's own session. Grok Build asks
+    before these once MASC's [ask] rule applies ({!Runtime_grok_home}). *)
+type host_session_tool =
+  | Plan_list  (** Grok Build [todo_write]: the session's plan list. *)
+  | Mcp_tool_search
+  (** Grok Build [search_tool]: reads the schemas of the session's MCP servers. *)
+
+val host_session_tool_name : host_session_tool -> string
+(** The host's own name for the tool. *)
+
 type tool_call_identity =
   | Mcp_tool of
       { server : mcp_server_qualifier
@@ -495,6 +517,10 @@ type tool_call_identity =
       }
       (** Read-only lazy MCP schema file lookup strictly inside this client's
           MASC-managed [<gemini_dir>/antigravity-cli/mcp/<server>] directory. *)
+  | Host_session_tool of host_session_tool
+      (** Recognized only from the host's structured tool name under a driver
+          that has such tools, with no kind, [think] or [other]. A policy that
+          admits MASC's MCP tools admits it; [Deny_all] does not. *)
   | Native_tool of
       { name : string option
       ; kind : tool_kind option
@@ -1054,6 +1080,25 @@ module For_testing : sig
   val parse_capabilities : Yojson.Safe.t -> agent_capabilities
   val parse_session_update : driver:driver -> Yojson.Safe.t -> stream_event option
   val parse_prompt_usage : Yojson.Safe.t -> usage
+
+  (** Grok Build's counts from the prompt result's [_meta.usage]. *)
+  val parse_grok_prompt_usage : Yojson.Safe.t -> usage
+
+  (** The [HOME], [GROK_HOME] and [GROK_AUTH_PATH] a Grok Build host is
+      spawned with: [isolated_home], [isolated_home/.grok], and the
+      operator's sign-in file from [env] ([GROK_AUTH_PATH], else
+      [$GROK_HOME/auth.json], else [$HOME/.grok/auth.json]). [Error] when
+      none is set or the path is relative. *)
+  val grok_home_environment
+    :  env:string array
+    -> isolated_home:string
+    -> ((string * string) list, string) result
+
+  (** [args] with [--no-leader --agent-profile profile_path] right after the
+      [agent] subcommand. [Error] when [args] has no [agent], or carries any word
+      but [--no-auto-update], [agent] and [stdio]. *)
+  val grok_agent_args : profile_path:string -> string list -> (string list, string) result
+
   val parse_stop_reason : string -> stop_reason
   val max_prompt_stream_bytes : int
 end

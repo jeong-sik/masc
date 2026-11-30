@@ -206,6 +206,7 @@ let default_model_for_driver = function
   | Runtime_acp_client.Kimi_code -> None
   | Runtime_acp_client.Mistral_vibe -> None
   | Runtime_acp_client.Muse_code -> None
+  | Runtime_acp_client.Grok_build -> None
 ;;
 
 let parse_posture raw =

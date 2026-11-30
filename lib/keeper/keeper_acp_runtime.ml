@@ -1280,6 +1280,9 @@ let should_fence_tool_call_started
          ~server_isolation
          ~policy:(Acp.Allow_masc_mcp_only { mcp_server_name; allowed_tool_names })
          mcp_or_schema)
+  (* The host's plan list and MCP tool search leave nothing outside the
+     session, so a retry after them repeats no effect. *)
+  | Acp.Host_session_tool (Acp.Plan_list | Acp.Mcp_tool_search) -> false
   | Acp.Native_tool { kind; _ } ->
     (match native_posture with
      | Runtime_native_tools.Native_full -> true
@@ -1791,6 +1794,12 @@ let make_stream_projection
         match identity with
         | Acp.Native_tool { name; _ } ->
           record_native_tool_started ~tool_call_id ~title ~name ~raw_input
+        | Acp.Host_session_tool tool ->
+          record_native_tool_started
+            ~tool_call_id
+            ~title
+            ~name:(Some (Acp.host_session_tool_name tool))
+            ~raw_input
         | Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _ -> None
       in
       (* A fast native tool can arrive in one piece: a single tool_call whose
@@ -1826,6 +1835,14 @@ let make_stream_projection
             | (Some _ | None), (Some _ | None) -> "tool_call"
           in
           record_native_tool_started ~tool_call_id ~title:fallback_title ~name ~raw_input
+        | Some (Acp.Host_session_tool tool) ->
+          let name = Acp.host_session_tool_name tool in
+          let title =
+            match title with
+            | Some t when String.trim t <> "" -> t
+            | Some _ | None -> name
+          in
+          record_native_tool_started ~tool_call_id ~title ~name:(Some name) ~raw_input
         | Some (Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _) | None -> None
       in
       List.iter
@@ -2454,7 +2471,7 @@ let host_tool_profile ~driver native_posture =
   | Acp.Kimi_code, Runtime_native_tools.Native_none ->
     Some Runtime_kimi_agent_profile.surface_revision
   | Acp.Kimi_code, (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full)
-  | ( (Acp.Antigravity | Acp.Mistral_vibe | Acp.Muse_code)
+  | ( (Acp.Antigravity | Acp.Mistral_vibe | Acp.Muse_code | Acp.Grok_build)
     , ( Runtime_native_tools.Native_none
       | Runtime_native_tools.Native_read
       | Runtime_native_tools.Native_full ) ) -> None

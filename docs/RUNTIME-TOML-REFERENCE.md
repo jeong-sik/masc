@@ -96,7 +96,7 @@ Optional:
 | `exact-body-timeout-s` | positive float | bound on the whole exact-output request (connect, headers, body). See §7 for when it matters |
 | `is-non-interactive` | bool, default `false` | **required `true`** for every official-client protocol (`claude-code`, `codex-app-server`, `antigravity-cli`, `acp`); otherwise the runtime does not materialize |
 | `timeout-s` (+ `agent`, `effort`, `add-dirs`) | positive float (string; `low`\|`medium`\|`high`; absolute paths) | `antigravity-cli` options (`agent`, `add-dirs` and `timeout-s` are `antigravity-cli` only, and `timeout-s` is **required** there; `effort` is optional on `antigravity-cli` and `acp`). An `acp` provider that declares `timeout-s` fails to load: no ACP request has a silence deadline |
-| `driver` (+ `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code` (string arrays; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `mode` and `contributor-mode` are optional. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
+| `driver` (+ `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` (string arrays; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `mode` and `contributor-mode` are optional. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
 | `account-home` | non-empty absolute path | accepted for `claude-code`/`codex-app-server`; refused elsewhere |
 | `admission-priority-run-limit` | positive int | bounds consecutive `Priority` grants while a `Standard` request waits, and combined `Priority`/`Standard` grants while `Background` work (`Librarian`, `Librarian_memory`, `Workspace_memory_curator`) waits. Omitted means strict `Priority` → `Standard` → `Background` ordering (FIFO within each class; `Background` runs only when `Priority` and `Standard` queues are empty). Set only to bound `Background`/`Standard` starvation on an intentionally shared account, not to protect Keepers. Refused on official-client providers and when none of the provider's bindings declares `max-concurrent`. See [provider admission fairness](guides/provider-admission-fairness.md) |
 
@@ -109,8 +109,9 @@ for inherited versus explicit homes and Codex configuration requirements.
 `acp` runs a persistent ACP v1 (Agent Client Protocol) JSON-RPC 2.0 child over
 stdio for official subscription CLIs, selected by `driver`: `antigravity`
 (`command = "agy"`, `args = ["acp"]`), `kimi_code` (`command = "kimi"`,
-`args = ["acp"]`), `mistral_vibe` (`command = "vibe-acp"`), and `muse_code`
-(`command = "muse"`, `args = ["acp"]`). Each Keeper owns
+`args = ["acp"]`), `mistral_vibe` (`command = "vibe-acp"`), `muse_code`
+(`command = "muse"`, `args = ["acp"]`), and `grok_build` (`command = "grok"`,
+`args = ["--no-auto-update", "agent", "stdio"]`). Each Keeper owns
 an isolated child process and loopback HTTP MCP bridge. At native posture
 `none` the host runs in an empty temporary folder. At `read` and `full` it
 runs where a Codex Keeper does, never in the base path: the Keeper's sandbox
@@ -293,6 +294,98 @@ override of its `enabled_tools` setting:
 - `full` takes effect only when the Keeper's tool approval mode is `yolo`; in
   any other mode MASC runs the Keeper at `read`. Fusion and runtime
   verification run Vibe at `none`.
+
+`grok_build` runs Grok Build (`grok agent stdio`) signed in with the
+operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
+
+- The client signs in with `grok login`; the token is in `$GROK_HOME/auth.json`
+  (default `~/.grok/auth.json`). With a session token the host bills the
+  subscription and falls back to `XAI_API_KEY` only without one, so MASC
+  removes `XAI_API_KEY` from the host's environment.
+- With the operator's `$HOME`, the host loads the operator's Claude and Cursor
+  configuration: skills, rules, MCP servers, installed Claude plugins with
+  their hooks, and the permission settings of `~/.claude/settings.json`. In
+  that setup a Claude plugin hook ran at session start and at every stop, and
+  a native write, an `image_gen` call and an MCP call each ran with no
+  permission request to MASC. The `GROK_CLAUDE_*_ENABLED` and
+  `GROK_CURSOR_*_ENABLED` switches left the plugins, the hook and the write
+  in place. MASC therefore starts the host with `HOME` set to an empty
+  temporary folder (`masc-acp-iso-grok-home-<pid>-*`, removed with the
+  host). The sign-in held, no hook ran, only the host's own commands
+  loaded, and every write and MCP call sent a permission request.
+- The operator's Grok home holds Grok's own configuration: `config.toml`
+  with `[ui] permission_mode`, permission rules, hooks, MCP servers and
+  per-model keys, and saved approvals. With
+  `[ui] permission_mode = "always-approve"` in the host's `config.toml`,
+  `read_file` read a file outside its working directory with no permission
+  request, though MASC had set mode `default` and the `ask` rule below
+  applied. MASC therefore also sets `GROK_HOME` to `.grok` inside the
+  host's `HOME` and `GROK_AUTH_PATH` to the operator's sign-in file
+  (`GROK_AUTH_PATH` from the server's environment, else
+  `$GROK_HOME/auth.json`, else `$HOME/.grok/auth.json`). That file is all
+  the two homes share; the sign-in held and the read asked. Grok also
+  reads `GROK_*` variables above every configuration file, and some of
+  them change what the host asks about (`GROK_SANDBOX_AUTO_ALLOW_BASH`) or
+  carry credentials (`GROK_CODE_XAI_API_KEY`, `GROK_AUTH`). MASC therefore
+  passes none of the server's `GROK_*` variables to the host and sets its
+  own. The operator's `config.toml`, hooks and saved approvals and the
+  server's `GROK_*` variables thus do not reach a Keeper. The machine-wide
+  admin files (`/etc/grok/managed_config.toml`, `/etc/grok/requirements.toml`
+  and device management) still apply, as Grok intends. A credential file
+  binding is refused: the host signs in only through `grok login`. Grok
+  unpacks its bundled
+  files into the new home at start (about 15 MB). The host's sessions and
+  saved pictures live there and are removed with the host. A session
+  therefore cannot be reopened after the host restarts: an ordinary turn
+  opens a new session that starts from the history MASC stored, and a Gate
+  continuation is refused as unresumable.
+- A shell command the host runs sees the empty `HOME` for settings it finds
+  through `HOME`, such as git's global settings. OpenSSH finds its settings
+  and keys through the password database instead, `SSH_AUTH_SOCK` passes
+  through, and an `XDG_CONFIG_HOME` or `GH_CONFIG_DIR` in the server's
+  environment still applies.
+- The empty `HOME` alone still let the host run its read-only tools without
+  asking: `read_file` read a file outside its working directory and the
+  model answered with its content. Grok Build also runs `list_dir`, `grep`,
+  read-only shell commands such as `cat`, `todo_write` and `search_tool`
+  without asking. MASC therefore writes two files into that `HOME`.
+  `.claude/settings.json` holds the rule `{"permissions": {"ask": ["*"]}}`,
+  so the host asks before every tool call. `masc-agent.md` is an agent
+  profile with `discoverSkills: false`, named by
+  `grok agent --agent-profile`, so the host does not read its bundled skill
+  files first. MASC also sets `GROK_SUBAGENTS=0`, which removes
+  `spawn_subagent`, and `GROK_GOAL=0` and `GROK_WORKFLOWS=0`, which remove
+  Grok's own goal tool and background workflows with their `Execute`
+  tool. `args` may hold only `--no-auto-update`, `agent` and `stdio`, and
+  must name `agent`. Many of Grok's flags change what the host asks about
+  (`--always-approve`, `--yolo`, `--trust`, `--leader`,
+  `--agent-profile`), so MASC refuses any other word there. MASC adds
+  `--no-leader` after `agent`, so a leader turned on elsewhere, for example
+  by a remote setting, cannot run the tools in a process without these
+  rules and the profile.
+- The host advertises no session modes. MASC sets `default` (the ask mode)
+  at every posture and answers each permission request by the posture.
+  The host's plan list (`todo_write`) and MCP tool search (`search_tool`)
+  are allowed wherever MASC's MCP tools are. Rejecting a request ends the
+  turn with `stopReason` `cancelled`. A `none` Keeper whose model tries a
+  native tool therefore loses that turn. An unqualified `use_tool` name,
+  which the host itself refuses, also ends the turn.
+- The host's web search runs on xAI's side (`"backend": true`) and asks
+  nothing. MASC therefore writes `disable_web_search = true` into the
+  host's `config.toml` at every posture but `full`, and when no posture is
+  given. A turn told to search then answered that it had no search tool.
+- The host calls an MCP tool through its own `use_tool`, with
+  `rawInput.tool_name` = `<server>__<tool>`; MASC reads the server and tool
+  from there. `<server>` is the bridge's per-Keeper name (`masc_` and eight
+  hex digits), which has no `__`.
+- The host reports the turn's tokens, summed over its model calls, in the
+  prompt result's `_meta.usage`; it sends no `usage_update`.
+- Effort is the session option `reasoning_effort` (`xhigh`, `high`, `medium`,
+  `low`). The subscription offered `grok-4.7` (256k window by default),
+  `grok-4.7-build-fast`, `grok-4.6` and `grok-4.5`.
+- `/imagine` runs the host's `image_gen` tool, which saves the picture under
+  `$GROK_HOME/sessions/<cwd>/<session>/images/` and returns only its path.
+  MASC does not pick that file up yet.
 
 ### `[providers.<id>.credentials]`
 

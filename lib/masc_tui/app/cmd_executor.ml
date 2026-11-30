@@ -4064,7 +4064,9 @@ let execute_post_stream t ~epoch req =
                          the store sends with it clears that failure once the
                          reply is persisted. *)
                       | Ok
-                          ((Wire_fleet.Chunk_turn_done _ | Wire_fleet.Chunk_error _)
+                          (( Wire_fleet.Chunk_turn_done _
+                           | Wire_fleet.Chunk_run_cancelled _
+                           | Wire_fleet.Chunk_error _ )
                            as chunk) ->
                           Atomic.set terminal_seen true;
                           publish_chunk ~receipt:true ~position chunk

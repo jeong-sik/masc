@@ -1,7 +1,7 @@
-(** Sends {!Gate_connector_changed_event} to the observers of [base_path]'s
-    runtime when a connector's state changes (RFC-0480 §3.4). *)
+(** Sends {!Gate_connector_changed_event} to the observers when a connector's
+    state changes (RFC-0480 §3.4). *)
 
-val install : sw:Eio.Switch.t -> base_path:string -> unit
+val install : sw:Eio.Switch.t -> unit
 (** Installs the observer into [Gate_connector_announce] and the fiber that
     announces for it. The binding store and the connector name directory call
     the observer under their lock, so it only records which connector changed

@@ -1,6 +1,6 @@
-let announce ~base_path =
+let announce () =
   match
-    Sse.broadcast_to (Sse.Runtime_observers (Sse.runtime_authority_exn ~base_path))
+    Sse.broadcast_to Sse.Observers
       (Skill_catalog_published_event.json ~ts_unix:(Time_compat.now ()))
   with
   | () -> ()
@@ -14,7 +14,7 @@ let announce ~base_path =
       Skill_catalog_published_event.event_type (Printexc.to_string exn)
 ;;
 
-let publication_observer ~base_path ~invalidate_full_health () =
+let publication_observer ~invalidate_full_health () =
   invalidate_full_health ();
-  announce ~base_path
+  announce ()
 ;;

@@ -16,7 +16,7 @@ let test_the_observer_invalidates_health_and_announces () =
     let health_dropped_before = ref [] in
     let health_dropped = ref 0 in
     let id = "skill-catalog-announce" in
-    Sse.subscribe_external ~runtime_authority:(Sse.runtime_authority_exn ~base_path) ~id
+    Sse.subscribe_external ~id
       ~callback:(fun (event : Sse.external_event) ->
         match Json_util.assoc_string_opt "type" event.ext_payload with
         | Some kind when String.equal kind Skill_catalog_published_event.event_type ->
@@ -26,7 +26,7 @@ let test_the_observer_invalidates_health_and_announces () =
       ();
     Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
       let observe =
-        Server_skill_catalog_broadcast.publication_observer ~base_path
+        Server_skill_catalog_broadcast.publication_observer
           ~invalidate_full_health:(fun () -> incr health_dropped)
       in
       observe ();

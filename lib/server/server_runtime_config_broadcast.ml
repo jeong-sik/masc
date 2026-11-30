@@ -1,6 +1,6 @@
-let announce ~base_path =
+let announce () =
   match
-    Sse.broadcast_to (Sse.Runtime_observers (Sse.runtime_authority_exn ~base_path))
+    Sse.broadcast_to Sse.Observers
       (Runtime_config_changed_event.json ~ts_unix:(Time_compat.now ()))
   with
   | () -> ()
@@ -14,12 +14,12 @@ let announce ~base_path =
       Runtime_config_changed_event.event_type (Printexc.to_string exn)
 ;;
 
-let install ~sw ~base_path =
+let install ~sw =
   let revision = Runtime.config_text_revision () in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec watch ~after =
       let revision = Runtime.await_config_text_change ~after in
-      announce ~base_path;
+      announce ();
       watch ~after:revision
     in
     watch ~after:revision)

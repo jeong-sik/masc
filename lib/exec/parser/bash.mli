@@ -17,3 +17,11 @@
     refusal is returned unchanged. *)
 
 val parse_string : string -> Masc_exec.Shell_ir.t Masc_exec.Parsed.t
+
+val parse_string_then_word :
+  string -> Masc_exec.Shell_ir.arg -> Masc_exec.Shell_ir.t Masc_exec.Parsed.t
+(** [parse_string_then_word s w] parses the tokens of [s] followed by [w] as
+    one more word. [w] is not lexed: a quote, a separator or a space inside
+    it is a character of the word. A literal [w] stands where a word may
+    stand, as an argument, a program name or a redirect target. This is how
+    ksh reads [s "$@"] for the first argument behind [s]. *)

@@ -799,6 +799,88 @@ let test_expanded_word_piece_limit_aborts () =
   | Parsed.Parse_aborted `Token_limit_50k -> ()
   | _ -> assert false
 
+(* [Bash.parse_string_then_word s w]: the word [w] stands where the end of [s]
+   was. Whether it continues the last command, starts a new one or is a
+   redirect target is the grammar's answer for [s] ending there. *)
+let lit_word text = Shell_ir.Lit (text, Shell_ir.default_meta)
+
+let test_then_word_continues_the_last_command () =
+  match Bash.parse_string_then_word "echo a" (lit_word "b") with
+  | Parsed.Parsed (Shell_ir.Simple s) ->
+    assert (Exec_program.to_string s.bin = "echo");
+    assert (s.args = [ lit_word "a"; lit_word "b" ])
+  | _ -> assert false
+
+let test_then_word_after_a_separator_starts_a_command () =
+  match Bash.parse_string_then_word "cd /tmp;" (lit_word "rm") with
+  | Parsed.Parsed
+      (Shell_ir.Sequence
+         { head = Shell_ir.Simple first
+         ; tail = [ (Shell_ir.Seq, Shell_ir.Simple second) ]
+         }) ->
+    assert (Exec_program.to_string first.bin = "cd");
+    assert (first.args = [ lit_word "/tmp" ]);
+    assert (Exec_program.to_string second.bin = "rm");
+    assert (second.args = [])
+  | _ -> assert false
+
+let test_then_word_after_and_if_starts_a_command () =
+  match Bash.parse_string_then_word "true &&" (lit_word "rm") with
+  | Parsed.Parsed
+      (Shell_ir.Sequence
+         { head = Shell_ir.Simple first
+         ; tail = [ (Shell_ir.And_if, Shell_ir.Simple second) ]
+         }) ->
+    assert (Exec_program.to_string first.bin = "true");
+    assert (Exec_program.to_string second.bin = "rm");
+    assert (second.args = [])
+  | _ -> assert false
+
+let test_then_word_after_a_pipe_starts_a_stage () =
+  match Bash.parse_string_then_word "true |" (lit_word "rm") with
+  | Parsed.Parsed (Shell_ir.Pipeline [ Shell_ir.Simple first; Shell_ir.Simple second ]) ->
+    assert (Exec_program.to_string first.bin = "true");
+    assert (Exec_program.to_string second.bin = "rm");
+    assert (second.args = [])
+  | _ -> assert false
+
+let test_then_word_after_a_redirect_is_its_target () =
+  match Bash.parse_string_then_word "echo hi >" (lit_word "/etc/x") with
+  | Parsed.Parsed (Shell_ir.Simple s) ->
+    assert (Exec_program.to_string s.bin = "echo");
+    assert (s.args = [ lit_word "hi" ]);
+    (match s.redirects with
+     | [ Redirect_scope.File { fd = 1; target; mode = Redirect_scope.Write } ] ->
+       assert (Path_scope.raw (Redirect_scope.target_as_written target) = "/etc/x")
+     | _ -> assert false)
+  | _ -> assert false
+
+let test_then_word_after_an_assignment_is_the_program () =
+  match Bash.parse_string_then_word "A=1" (lit_word "rm") with
+  | Parsed.Parsed (Shell_ir.Simple s) ->
+    assert (s.env = [ ("A", lit_word "1") ]);
+    assert (Exec_program.to_string s.bin = "rm");
+    assert (s.args = [])
+  | _ -> assert false
+
+let test_then_word_after_an_empty_text_is_the_program () =
+  match Bash.parse_string_then_word "" (lit_word "rm") with
+  | Parsed.Parsed (Shell_ir.Simple s) ->
+    assert (Exec_program.to_string s.bin = "rm");
+    assert (s.args = [])
+  | _ -> assert false
+
+let test_then_word_after_an_unterminated_quote_is_a_parse_error () =
+  match Bash.parse_string_then_word "echo 'open" (lit_word "b") with
+  | Parsed.Parse_error _ -> ()
+  | _ -> assert false
+
+let test_then_word_is_not_lexed () =
+  match Bash.parse_string_then_word "echo a" (lit_word "it's; x y") with
+  | Parsed.Parsed (Shell_ir.Simple s) ->
+    assert (s.args = [ lit_word "a"; lit_word "it's; x y" ])
+  | _ -> assert false
+
 let () =
   test_ls_single_command ();
   test_ls_with_args ();
@@ -888,4 +970,13 @@ let () =
   test_heredoc_operator_must_end_its_line ();
   test_token_limit_aborts ();
   test_expanded_word_piece_limit_aborts ();
+  test_then_word_continues_the_last_command ();
+  test_then_word_after_a_separator_starts_a_command ();
+  test_then_word_after_and_if_starts_a_command ();
+  test_then_word_after_a_pipe_starts_a_stage ();
+  test_then_word_after_a_redirect_is_its_target ();
+  test_then_word_after_an_assignment_is_the_program ();
+  test_then_word_after_an_empty_text_is_the_program ();
+  test_then_word_after_an_unterminated_quote_is_a_parse_error ();
+  test_then_word_is_not_lexed ();
   print_endline "[test_bash_parser] all tests passed"

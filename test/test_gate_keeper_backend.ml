@@ -187,6 +187,7 @@ let test_contextualize_message_includes_external_metadata () =
       ~channel_user_name:"Alice"
       ~channel_workspace_id:"workspace-9"
       ~metadata:[]
+      ~quoted:[]
       ~content:"hello keeper"
   in
   check string "message envelope"
@@ -208,6 +209,7 @@ let test_contextualize_message_sanitizes_context_lines () =
       ~channel_user_name:"Alice\tOps"
       ~channel_workspace_id:"workspace-9\rthread"
       ~metadata:[]
+      ~quoted:[]
       ~content:"hello keeper"
   in
   check string "sanitized context"
@@ -228,6 +230,7 @@ let test_contextualize_message_includes_channel_metadata () =
       ~channel_user_id:"user-42"
       ~channel_user_name:"Alice"
       ~channel_workspace_id:"thread-9"
+      ~quoted:[]
       ~metadata:
         [
           ("discord.guild_id", "guild-1");
@@ -257,7 +260,7 @@ let test_contextualize_message_preserves_content () =
   let rendered =
     Gate_keeper_backend.contextualize_message
       ~channel:"discord" ~channel_user_id:"user-42" ~channel_user_name:"Alice"
-      ~channel_workspace_id:"thread-9" ~metadata:[] ~content
+      ~channel_workspace_id:"thread-9" ~metadata:[] ~quoted:[] ~content
   in
   check string "context remains separate from verbatim message"
     ("[External channel context]\nchannel: discord\nworkspace_id: thread-9\n"

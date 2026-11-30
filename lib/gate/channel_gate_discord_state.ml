@@ -154,6 +154,11 @@ let record_ready ~bot_user_id ~bot_user_name ~guild_ids =
 
 let current_guild_ids () = Atomic.get current_guild_ids_ref
 
+let current_bot_user_id () =
+  Option.map
+    (fun (ready : ready_info) -> ready.Channel_gate_connector.ready_bot_user_id)
+    (Atomic.get last_ready)
+
 type directory_phase =
   | Directory_not_started
   | Directory_refreshing

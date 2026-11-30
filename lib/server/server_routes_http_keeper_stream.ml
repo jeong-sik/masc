@@ -244,6 +244,7 @@ let message_for_request payload =
       ~channel_user_name:payload.channel_user_name
       ~channel_workspace_id:payload.channel_workspace_id
       ~metadata:[]
+      ~quoted:[]
       ~content:payload.message
   else
     payload.message
@@ -544,6 +545,7 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
             ~channel_user_name
             ~channel_workspace_id
             ~metadata:[]
+            ~quoted:[]
             ~content:message
         else message
       in
@@ -772,12 +774,29 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
     if String.trim source.channel_user_id = ""
     then message
     else
+      let metadata, quoted =
+        match connector_source with
+        | None -> [], []
+        | Some (base_path, clock) ->
+          (match
+             Server_discord_turn_context.load ~base_path ~clock ~keeper_name source
+           with
+           | None -> [], []
+           | Some context ->
+             ( context.location
+             , Option.fold
+                 ~none:[]
+                 ~some:(fun (message_id, reply) ->
+                   Server_discord_turn_context.reply_lines ~message_id reply)
+                 context.reply ))
+      in
       Gate_keeper_backend.contextualize_message
         ~channel:source.channel
         ~channel_user_id:source.channel_user_id
         ~channel_user_name:source.channel_user_name
         ~channel_workspace_id:source.channel_workspace_id
-        ~metadata:[]
+        ~metadata
+        ~quoted
         ~content:message
   in
   let turn_instructions =

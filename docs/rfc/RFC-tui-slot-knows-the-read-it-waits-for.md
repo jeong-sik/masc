@@ -145,9 +145,9 @@ provider 계정·integration 칸도 같은 경로를 타요.
 (* lib/masc_tui/core/observed.mli *)
 
 type read = {
-  epoch : Epoch.t;            (* 이 읽기를 보낸 epoch *)
-  since_ns : Clock.Mono.t;
-  deadline_ns : Clock.Mono.t; (* since_ns + 그 GET 의 timeout *)
+  epoch : Epoch.t;            (* 지금 나가 있는 호출을 보낸 epoch *)
+  since_ns : Clock.Mono.t;    (* 이 읽기의 첫 호출을 보낸 시각 *)
+  deadline_ns : Clock.Mono.t; (* 지금 나가 있는 호출을 보낸 시각 + 그 호출의 timeout *)
   invalidated : bool;         (* 읽기가 나간 뒤 데이터가 바뀌었다는 알림이 왔다 *)
 }
 
@@ -169,6 +169,8 @@ type +'a t = private
 type 'a answer                (* 답 하나. [settle] 로만 칸에 넣는다 *)
 
 val reserve : read -> 'a t -> 'a t
+val extend : read -> 'a t -> 'a t     (* 같은 읽기의 다음 호출이 나감 *)
+val supersede : read -> 'a t -> 'a t  (* 새 읽기가 나가 있는 읽기를 앞지름 *)
 val settle : 'a answer -> 'a t -> 'a t
 val invalidate : 'a t -> 'a t
 
@@ -186,7 +188,8 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 - `Epoch` 를 `lib/masc_tui/store` 에서 `lib/masc_tui/core` 로 옮겨요. 15줄이고 `Int` 만 써요. `core` 의 dune 은 `mtime.clock.os` 만 보고, `Epoch` 를 쓰는 21개 파일은 모두 `Masc_tui_core` 를 열거나 이름을 붙여 써요.
 - 지금의 `Observed.loading ~since_ns` 는 지워요. 1.3 의 29곳이 모두 컴파일에서 걸리고, 곳마다 셋 중 하나를 골라요.
   - 요청을 보내는 곳은 그 요청의 `read` 로 `reserve` 해요. 답이 칸을 채우는 POST 도 POST timeout 으로 `read` 를 만들어요.
-  - 요청 없이 「곧 읽을 것」은 `unreported` 로 둬요. 그 GET 이 나가는 `step` 에서 예약돼요. planner·SSE·답 처리 중 어느 경로가 보내도 같은 `step` 을 지나요. 그래서 화면은 지금처럼 읽는 동안 「불러오는 중」을 그려요. 예약 없이 남는 칸은 1.3 의 도구 결과(`tool_result_inflight` 로 그림), 실행되지 않는 `Reply_tools_catalog` 갈래, 화면이 만든 board 미리보기예요.
+  - 여러 번 답하는 읽기의 다음 호출은 `extend`, 나가 있는 읽기를 일부러 앞지르는 요청은 `supersede` 예요. 어느 자리가 어느 것을 쓰는지는 3.2 아래 표에 있어요.
+  - 요청 없이 「곧 읽을 것」은 `unreported` 로 둬요. 그 GET 이 나가는 `step` 에서 예약돼요. planner·SSE·답 처리 중 어느 경로가 보내도 같은 `step` 을 지나요. 그래서 화면은 지금처럼 읽는 동안 「불러오는 중」을 그려요. 첫 GET 이 나가기 전에는 미보고 문구를 그려요(예: health 답 전의 shell). 지금은 이때도 「불러오는 중」이에요. 예약 없이 남는 칸은 1.3 의 도구 결과(`tool_result_inflight` 로 그림), 실행되지 않는 `Reply_tools_catalog` 갈래, 화면이 만든 board 미리보기예요.
   - HTTP 가 아닌 일을 기다리는 칸은 `Observed.t` 에서 빼서 그 일의 타입을 둬요. memory diagram 렌더예요.
 - 임시 상태 생성자는 두지 않아요. 「읽을 의도」는 `Unreported` 와 `needs_fetch` 가 지금처럼 맡아요.
 - 지금의 `Observed.value` 는 지워요. 부르는 곳(lib 229곳, 시험 213곳)이 모두 컴파일에서 걸려요. 곳마다 셋 중 하나를 골라요.
@@ -205,9 +208,22 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 | `settle answer_absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` | `Absent` | `r.invalidated` 면 `Unreported`, 아니면 `Absent` |
 | `settle (answer_failed f)` | `Failed f` | `Failed f`. `r.invalidated` 면 `retryable = true` | `Value (Reread_failed f)` | `Value (Reread_failed f)`. `r.invalidated` 면 `retryable = true` |
 | `settle answer_not_ready` | `invalidate` 와 같아요 | `Unreported` | `Value Stale` | `Value Stale` |
+| `extend r'` (같은 읽기의 다음 호출) | `reserve r'` 와 같아요 | `r.since_ns = r'.since_ns` 면 `Loading { r' with invalidated = r.invalidated }`, 아니면 `reserve r'` 와 같아요 | `reserve r'` 와 같아요 | `r.since_ns = r'.since_ns` 면 `Value (Rereading { r' with invalidated = r.invalidated })`, 아니면 `reserve r'` 와 같아요 |
+| `supersede r'` (앞지르는 요청) | `Loading r'` | `Loading r'` | `Value (Rereading r')` | `Value (Rereading r')` |
 | `invalidate` (바뀌었다는 알림) | `Failed` 는 `retryable = true` 로, 나머지는 그대로 | `Loading { r with invalidated = true }` | `Value Stale` | `Value (Rereading { r with invalidated = true })` |
 
 - 「살아 있음」은 3.3 이 정해요. `reserve` 는 새 읽기 `r'` 의 epoch 와 `since_ns` 로 옛 읽기 `r` 가 살아 있는지 봐요.
+- `extend` 는 같은 읽기가 이어질 때 epoch 와 기한만 다음 호출의 것으로 옮겨요. 같은 읽기인지는 `since_ns` 로 봐요. 그래서 부르는 쪽은 첫 호출을 보낸 시각을 `r'.since_ns` 로 넣어요(지금 `Reply_chat_queue` 의 `requested_at`). `invalidated` 는 읽기 전체에 대한 사실이라 그대로 둬요.
+- `supersede` 는 나가 있는 읽기를 버려요. 버린 읽기의 답은 store 의 가드가 `since_ns` 로 버려요. `Reply_chat_queue` 는 칸에 적힌 시각(읽기의 `since_ns`, 값의 관측 시각, 실패 시각)보다 먼저 보낸 요청의 답을 버려요(`update_http.ml` 의 `Reply_chat_queue` 첫 가드). 새 읽기는 알림 뒤에 나갔으니 `invalidated` 가 거짓이에요.
+
+| 보내는 자리 | 전이 |
+|---|---|
+| planner·SSE·답 처리가 보내는 GET(`step` 의 예약) | `reserve` |
+| chat queue 의 다음 쪽(`Reply_chat_queue`, `result = None`) | `extend` |
+| planning 의 Goals 답 뒤 Tasks(`Work_store.await_planning_tasks`) | `extend` |
+| run-next POST(`update_input.ml`)와 그 답 뒤의 다시 읽기(`Reply_keeper_run_next`) | `supersede` |
+
+- run-next 를 `reserve` 로 두면 순서를 바꾸기 전에 나간 대기열 답이 가드를 지나 옛 순서를 화면에 넣어요. 지금 `cmd_executor.ml` 이 `Get_chat_queue` 를 합치지 않는 이유(새 요청이 멈춘 옛 요청을 앞지르기)와 같은 규칙이에요.
 - 읽는 동안 알림이 오면 답은 `Stale` 이나 `Unreported` 로 들어가요. 실패해도 다시 해 볼 실패로 남아요. 알림이 답에 덮여 사라지지 않아요.
 - 서버의 준비 중 답은 `answer_not_ready` 로 끝내요. 지금 그런 답은 `Reply_tools_dashboard` 의 `is_warming` 하나이고, `tools_dashboard` 를 stale 로 둬요(`update_http.ml:6070-6081`). 표의 결과가 지금 동작과 같아요. 값은 두고, 읽기는 끝내고, `needs_fetch` 가 다시 요청해요.
 - `invalidate` 가 `Failed` 를 `retryable = true` 로 바꾸는 지금 동작(`observed.ml:57`)은 그대로예요.
@@ -220,8 +236,10 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 - `r.epoch` 가 지금 epoch 예요. 지난 epoch 의 답은 버려지니까요(`update.ml:467-469`).
 - 지금 시각이 `r.deadline_ns` 보다 앞이에요.
 
-`deadline_ns` 는 GET 을 보낸 시각에 그 GET 의 timeout 을 더한 값이에요.
-timeout 표(`timeout_sec_for_get`)는 지금 `app/cmd_executor.ml:109` 에 있어요. 이것을 `store` 의 `Cmd` 로 옮겨 executor 와 예약이 같은 표를 읽어요.
+`deadline_ns` 는 지금 나가 있는 호출을 보낸 시각에 그 호출의 timeout 을 더한 값이에요.
+여러 번 답하는 읽기는 중간 답마다 `extend` 로 다음 호출의 기한을 받아요. `since_ns` 는 첫 호출을 보낸 시각으로 남아요.
+그래서 쪽이 여러 개인 대기열 읽기는 쪽마다 timeout 하나를 받아요. 읽기 전체가 한 호출 timeout 을 넘어도 죽은 읽기가 되지 않아요.
+timeout 표(`timeout_sec_for_get`)는 1c(#55772)에서 `store` 의 `Cmd` 로 옮겼어요. executor 와 예약이 같은 표를 읽어요.
 
 기한을 두는 이유예요.
 
@@ -330,7 +348,7 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 
 | 단계 | 바꾸는 것 | 컴파일러가 찾는 곳 | 확인 |
 |---|---|---|---|
-| 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`known` 으로, `Observed.t` 를 `private` 로(1d). 3.2 전이와 `invalidated`, `answer_absent`·`answer_failed`·`answer_not_ready`, store 의 `absent`·`failed` 쓰기를 `settle` 로(1e) | `Observed.loading` 29곳, `Observed.value` lib 229곳·시험 213곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 다섯 칸 상태 모두에서 `settle (answer d)` 가 `Value Fresh d` 인지. 1e: 전이 표의 모든 (칸, 일) 쌍을 `Observed` 단위 시험으로 |
+| 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`known` 으로, `Observed.t` 를 `private` 로(1d). 3.2 전이와 `invalidated`, `answer_absent`·`answer_failed`·`answer_not_ready`, store 의 `absent`·`failed` 쓰기를 `settle` 로(1e) | `Observed.loading` 29곳, `Observed.value` lib 229곳·시험 213곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 다섯 칸 상태 모두에서 `settle (answer d)` 가 `Value Fresh d` 인지. 1e: 전이 표의 모든 (칸, 일) 쌍을 `Observed` 단위 시험으로. `extend`·`supersede` 행과 3.2 아래 표의 보내는 자리를 store 시험으로 |
 | 2 | 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`. `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외를 `needs_fetch` 로 | `needs_fetch` 160곳, `of_get` 의 136가지 | 아래 store 시험 1~5 |
 | 3 | 화면이 `shown` 을 그림. 그 뒤 `leave_old_epoch` 의 `Loading` 되돌림(`update.ml:688-702,775-780`)과 예약 함수들을 지움. 영역별로 `Untracked` 를 칸으로 | 없음 | 화면 모듈과 `Format_val` 에 `Observed.t` 생성자 패턴과 `is_loading` 이 없는지 세는 시험 |
 
@@ -343,10 +361,14 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 3. 값이 있는 목록 칸을 다시 읽다 decode 오류가 나면 j/k 는 `Get_artifacts` 를 보내지 않아요. SSE `Published_artifacts` 알림 뒤에는 한 번 보내요. 다시 해 볼 오류(503)면 j/k 가 보내요.
 4. 읽기가 나간 뒤 알림이 오고 답이 도착하면 칸은 `Stale` 이고, 다음 계획에서 한 번 더 읽어요. 실패 답이면 다시 해 볼 실패로 남아요.
 5. 기한이 지난 읽기는 살아 있지 않아요. 같은 epoch 라도 `now` 가 기한을 넘으면 `needs_fetch` 가 참이에요.
+6. 대기열 읽기의 첫 호출 기한은 지났지만 다음 쪽 호출의 기한 안이면 `needs_fetch` 가 거짓이에요.
+7. 대기열 읽기가 나가 있는 동안 run-next 를 보내면, 그 뒤에 도착한 옛 대기열 답은 칸을 바꾸지 않아요.
 
 시험 1~3 은 지금 main 에서 실패해야 해요. 먼저 실패하는 것을 확인하고 넣어요.
 1a #55695·1b #55702·1c #55772 는 병합됐고, 1d 는 #55803 이에요.
-1단계는 planner 가 보내는 요청을 바꾸지 않아요. 층마다 따로 병합해도 돼요. 1c 의 화면 차이는 #55772 본문에 적었어요. 1d 는 화면을 바꾸지 않아요.
+1a~1d 는 planner 가 보내는 요청을 바꾸지 않아요. 층마다 따로 병합해도 돼요.
+1e 는 조금 바꿔요. 읽는 동안 알림이 온 답은 지금처럼 `Fresh` 가 아니라 `Stale` 로 들어가서, 다음 계획에서 한 번 더 읽어요. 그 사이 실패한 답은 다시 해 볼 실패가 돼요.
+2단계 전까지 지금의 `needs_fetch` 는 `Rereading` 과 `Reread_failed` 를 지금의 `Stale` 처럼 참으로 봐요. 그래서 실패한 다시 읽기를 계속 요청하는 2.3 은 2단계에서 닫혀요. 1c 의 화면 차이는 #55772 본문에 적었어요. 1d 는 화면을 바꾸지 않아요.
 
 ## 6. 열린 질문
 

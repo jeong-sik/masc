@@ -372,8 +372,9 @@ type post_request =
   | Post_schedule_create of Wire_work.schedule_create_request
   | Post_connector_bind of {
       connector : string;
-      channel_id : string;
+      target : Wire_runtime.binding_target;
       keeper_name : string;
+      stance : Wire_runtime.bind_stance;
     }
   | Post_connector_unbind of {
       connector : string;

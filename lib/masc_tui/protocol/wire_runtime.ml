@@ -3249,11 +3249,43 @@ let decode_connectors json =
   let* items = required_list_field body "connectors" in
   decode_list "connectors" decode_connector_row items
 
-(* [handle_bind_for_connector] reads exactly these two body fields and refuses
-   a blank one. *)
-let encode_connector_bind ~channel_id ~keeper_name =
+let unmentioned_to_wire = function
+  | Unmentioned_wake -> "wake"
+  | Unmentioned_ignore -> "ignore"
+
+type bind_stance = {
+  requested_trigger : string option;
+  requested_unmentioned : unmentioned_stance option;
+}
+
+let no_bind_stance = { requested_trigger = None; requested_unmentioned = None }
+
+(* [handle_gate_connector_bind] takes [channel_id], or on Discord [target_kind]
+   with [target_id] and optionally [trigger] and [unmentioned]. A plain channel
+   with no stance keeps the [channel_id] body every connector reads; any other
+   body names its target kind, which only Discord accepts. *)
+let encode_connector_bind ~target ~keeper_name ~stance =
+  let { requested_trigger; requested_unmentioned } = stance in
+  let target_fields =
+    match (target, requested_trigger, requested_unmentioned) with
+    | Channel_target channel_id, None, None ->
+        [ ("channel_id", `String channel_id) ]
+    | Channel_target id, (Some _ | None), (Some _ | None) ->
+        [ ("target_kind", `String "channel"); ("target_id", `String id) ]
+    | Server_target id, (Some _ | None), (Some _ | None) ->
+        [ ("target_kind", `String "server"); ("target_id", `String id) ]
+  in
+  let stance_fields =
+    Option.fold ~none:[]
+      ~some:(fun trigger -> [ ("trigger", `String trigger) ])
+      requested_trigger
+    @ Option.fold ~none:[]
+        ~some:(fun unmentioned ->
+          [ ("unmentioned", `String (unmentioned_to_wire unmentioned)) ])
+        requested_unmentioned
+  in
   `Assoc
-    [ ("channel_id", `String channel_id); ("keeper_name", `String keeper_name) ]
+    (target_fields @ [ ("keeper_name", `String keeper_name) ] @ stance_fields)
 
 (* [handle_gate_connector_unbind] takes [channel_id], or [target_kind] with
    [target_id] on Discord. [keeper_name] makes the server refuse a row that has

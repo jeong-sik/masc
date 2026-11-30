@@ -361,8 +361,9 @@ type post_request =
   | Post_schedule_create of Wire_work.schedule_create_request
   | Post_connector_bind of {
       connector : string;
-      channel_id : string;
+      target : Wire_runtime.binding_target;
       keeper_name : string;
+      stance : Wire_runtime.bind_stance;
     }
   | Post_connector_unbind of {
       connector : string;
@@ -1280,8 +1281,8 @@ let post_request_body = function
         ~shared ~operation_id ~expected_version ~expected_artifact_revision
         ~expected_artifact_sha256
   | Post_schedule_create req -> Wire_work.encode_schedule_create req
-  | Post_connector_bind { connector = _; channel_id; keeper_name } ->
-      Wire_runtime.encode_connector_bind ~channel_id ~keeper_name
+  | Post_connector_bind { connector = _; target; keeper_name; stance } ->
+      Wire_runtime.encode_connector_bind ~target ~keeper_name ~stance
   | Post_connector_unbind { connector = _; target; keeper_name } ->
       Wire_runtime.encode_connector_unbind ~target ~keeper_name
   | Post_repo_add { url; branch } ->

@@ -3963,6 +3963,64 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     [ {|{"channel_id":"1234","keeper_name":"alpha"}|} ]
     (List.map Yojson.Safe.to_string (posted_bodies cmds_conn));
 
+  (* A Discord server and a stance go out as target_kind, target_id, trigger
+     and unmentioned; a kind or setting the form cannot read posts nothing. *)
+  let bind_form fields = fill_modal fields m_conn_modal in
+  let _, cmds_server =
+    step
+      (bind_form
+         [
+           ("connector", "discord");
+           ("channel", "5544");
+           ("keeper", "alpha");
+           ("kind", "Server");
+           ("trigger", "all");
+           ("unmentioned", "ignore");
+         ])
+      (key Keymap.Input.Enter)
+  in
+  Alcotest.(check (list string)) "Connector form posts a server row with its stance"
+    [
+      {|{"target_kind":"server","target_id":"5544","keeper_name":"alpha","trigger":"all","unmentioned":"ignore"}|};
+    ]
+    (List.map Yojson.Safe.to_string (posted_bodies cmds_server));
+  let _, cmds_channel_stance =
+    step
+      (bind_form
+         [
+           ("connector", "discord");
+           ("channel", "1234");
+           ("keeper", "alpha");
+           ("unmentioned", "wake");
+         ])
+      (key Keymap.Input.Enter)
+  in
+  Alcotest.(check (list string))
+    "Connector form names a channel's kind once it carries a stance"
+    [
+      {|{"target_kind":"channel","target_id":"1234","keeper_name":"alpha","unmentioned":"wake"}|};
+    ]
+    (List.map Yojson.Safe.to_string (posted_bodies cmds_channel_stance));
+  List.iter
+    (fun (label, fields) ->
+      let m_bad, cmds_bad =
+        step
+          (bind_form
+             ([ ("connector", "discord"); ("channel", "5544"); ("keeper", "alpha") ]
+             @ fields))
+          (key Keymap.Input.Enter)
+      in
+      Alcotest.(check int) (label ^ " posts nothing") 0
+        (List.length (posted_bodies cmds_bad));
+      Alcotest.(check bool) (label ^ " keeps the form open with an error") true
+        (match m_bad.inline_modal with
+        | Some md -> Option.is_some md.error
+        | None -> false))
+    [
+      ("Connector form with kind guild", [ ("kind", "guild") ]);
+      ("Connector form with unmentioned shout", [ ("unmentioned", "shout") ]);
+    ];
+
   (* Zoomed Work > Goals: Awaiting_confirmation [a] NEVER fabricates proof — opens explicit server-proof modal *)
   let m_gdive_conf, _ = Update_nav.jump_to_goal ~zoomed:true m_work "goal-100" in
   let m_gconf_mod, cmds_gconf0 = step m_gdive_conf (char_key "a") in

@@ -5172,6 +5172,28 @@ let parse_schedule_repeat raw =
         (Printf.sprintf "\"%s\" is not a repeat such as once or every 1h"
            raw)
 
+(* A blank kind is a channel, the only target a connector without servers has. *)
+let parse_bind_target ~id raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "" | "channel" -> Ok (Wire_runtime.Channel_target id)
+  | "server" -> Ok (Wire_runtime.Server_target id)
+  | _ ->
+      Error
+        (Say.make
+           ~ko:(Printf.sprintf "대상 종류 \"%s\" 를 읽을 수 없습니다. channel 또는 server" raw)
+           ~en:(Printf.sprintf "\"%s\" is not a target kind: use channel or server" raw))
+
+let parse_bind_unmentioned raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "" -> Ok None
+  | "wake" -> Ok (Some Wire_runtime.Unmentioned_wake)
+  | "ignore" -> Ok (Some Wire_runtime.Unmentioned_ignore)
+  | _ ->
+      Error
+        (Say.make
+           ~ko:(Printf.sprintf "안 부른 글 설정 \"%s\" 를 읽을 수 없습니다. wake 또는 ignore" raw)
+           ~en:(Printf.sprintf "\"%s\" is not an unmentioned setting: use wake or ignore" raw))
+
 let post_keeper_operator_note ~keeper ~text ~modal_submission_id (m : Model.t) =
   let keeper_context = Keeper_context_store.start_operator_note_write ~keeper m.keeper_context in
   ( { m with keeper_context },
@@ -5396,9 +5418,9 @@ let submit_inline_modal ~now (m : Model.t) =
                               { keeper_name; message; first_due_in_sec; repeat };
                         };
                     ] ))
-          | Nav.Connector_form ->
+          | Nav.Connector_form -> (
               let connector = Model.modal_field_value ~key:"connector" modal in
-              let channel_id =
+              let target_id =
                 let cid = Model.modal_field_value ~key:"channel_id" modal in
                 if String.equal cid "" then
                   Model.modal_field_value ~key:"channel" modal
@@ -5410,16 +5432,41 @@ let submit_inline_modal ~now (m : Model.t) =
                   Model.modal_field_value ~key:"keeper" modal
                 else kn
               in
-              ( mark_submitting m
-              , [
-                  Cmd.Http_post
-                    {
-                      epoch = m.epoch;
-                      req =
-                        Cmd.Post_connector_bind
-                          { connector; channel_id; keeper_name };
-                    };
-                ] )
+              match
+                ( parse_bind_target ~id:target_id
+                    (Model.modal_field_value ~key:"kind" modal),
+                  parse_bind_unmentioned
+                    (Model.modal_field_value ~key:"unmentioned" modal) )
+              with
+              | Error err, (Ok _ | Error _) | Ok _, Error err ->
+                  set_modal_error (Say.resolve m.lang err)
+              | Ok target, Ok requested_unmentioned ->
+                  let requested_trigger =
+                    match
+                      String.trim (Model.modal_field_value ~key:"trigger" modal)
+                    with
+                    | "" -> None
+                    | trigger -> Some trigger
+                  in
+                  ( mark_submitting m
+                  , [
+                      Cmd.Http_post
+                        {
+                          epoch = m.epoch;
+                          req =
+                            Cmd.Post_connector_bind
+                              {
+                                connector;
+                                target;
+                                keeper_name;
+                                stance =
+                                  {
+                                    Wire_runtime.requested_trigger;
+                                    requested_unmentioned;
+                                  };
+                              };
+                        };
+                    ] ))
           | Nav.Board_comment { post_id; parent_id } ->
               let content = Model.modal_field_value ~key:"content" modal in
               ( mark_submitting m

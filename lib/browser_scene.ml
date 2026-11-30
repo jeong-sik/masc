@@ -39,23 +39,6 @@ let region_role_of_string value =
   | "scroll-area" -> Scroll_area
   | _ -> Unknown trimmed
 
-let region_role_to_string = function
-  | Main -> "main"
-  | Navigation -> "navigation"
-  | Complementary -> "complementary"
-  | Named_region -> "region"
-  | Section -> "section"
-  | Article -> "article"
-  | Header -> "header"
-  | Footer -> "footer"
-  | Search -> "search"
-  | Form -> "form"
-  | Log -> "log"
-  | Banner -> "banner"
-  | Content_info -> "contentinfo"
-  | Scroll_area -> "scroll-area"
-  | Unknown value -> value
-
 type checked_state = Unchecked | Checked | Mixed
 type control_selection = {
   checked : bool option;
@@ -74,47 +57,11 @@ type kind =
       href : string option;
       selection : control_selection;
     }
-let unobserved_control_selection = {
-  checked=None; indeterminate=None; aria_checked=None; aria_selected=None
-}
-let control_selection_text = function
-  | Control {selection;_} ->
-      let parts = List.filter_map Fun.id
-        [ Option.map (function true -> "checked" | false -> "unchecked") selection.checked
-        ; (match selection.indeterminate with Some true -> Some "mixed" | Some false | None -> None)
-        ; Option.map (function Checked -> "aria checked" | Unchecked -> "aria unchecked" | Mixed -> "aria mixed") selection.aria_checked
-        ; Option.map (function true -> "selected" | false -> "not selected") selection.aria_selected ] in
-      (match parts with [] -> None | _ -> Some (String.concat " · " parts))
-  | Text | Raster | Region _ -> None
 type region_ref = { node_id : string; role : region_role; label : string }
-(* HTML local names are observed browser data. Classify the closed heading
-   subset once at this boundary so TUI presentation can render an outline
-   without repeatedly matching tags or inventing selectors. *)
-type text_role =
-  | Plain_text
-  | Heading of int
-
-let text_role_of_tag tag =
-  match String.lowercase_ascii (String.trim tag) with
-  | "h1" -> Heading 1
-  | "h2" -> Heading 2
-  | "h3" -> Heading 3
-  | "h4" -> Heading 4
-  | "h5" -> Heading 5
-  | "h6" -> Heading 6
-  | _ -> Plain_text
-
 type node = { node_id : string; kind : kind; tag : string; text : string;
   heading_level : int option;
   ancestor_region : region_ref option;
   rects : rect list; color : string; font_size : float; font_weight : string; white_space : string; source_context : Browser_source_context.t }
-let text_role (node : node) =
-  match node.kind with
-  | Text | Control _ -> (match node.heading_level with
-      | Some level -> Heading level
-      | None -> text_role_of_tag node.tag)
-  | Raster | Region _ -> Plain_text
-
 type t = { document_id : string; url : string; title : string; width : float; height : float;
   scroll_x : float; scroll_y : float; nodes : node list; truncated : bool;
   view : Browser_lane.scene_view; scope : Browser_lane.node_ref option }

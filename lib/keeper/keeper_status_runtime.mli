@@ -10,8 +10,9 @@ type keeper_quiet_reason =
 
 val agent_staleness_threshold_s : float
 (** How long after creation a Keeper with no recorded turn still reads as
-    [Starting_up] rather than [Never_started]. The TUI reads a starting
-    Keeper's roster row again at that age. *)
+    [Starting_up] rather than [Never_started]. The dashboard's execution
+    snapshot takes that age as the next time a starting Keeper's row changes
+    ([Dashboard_execution_builders]). *)
 
 val keeper_quiet_reason_to_string : keeper_quiet_reason -> string
 (** Wire form of the keeper diagnostic's [quiet_reason]. The dashboard's
@@ -31,15 +32,6 @@ val keeper_next_action_path_to_string : keeper_next_action_path -> string
 (** Wire form of the keeper diagnostic's [next_action_path]. The dashboard's
     [KeeperNextActionPath] union must list exactly these strings; an unlisted
     one makes it reject the whole diagnostic. *)
-
-val keeper_next_action_path_of_string_opt :
-  string -> keeper_next_action_path option
-(** Strict inverse of {!keeper_next_action_path_to_string}.
-
-    [None] outside the published vocabulary: a reader that cannot spell an
-    action says so rather than resolving it to whichever action happens to be
-    first, which would paint an operator's screen for work that was never
-    asked for. *)
 
 val string_of_fiber_health : fiber_health -> string
 val keeper_turn_record_freshness_slo_s : keepalive_interval_s:float -> float

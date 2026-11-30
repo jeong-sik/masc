@@ -56,7 +56,7 @@ let tools_call_name = function
       | Some _ | None -> None)
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) | None -> None
 
-let is_unissued_continuation request =
+let is_unissued_continuation (request : P.jsonrpc_request) =
   let has_continuation = P.request_has_continuation_fields request.params in
   has_continuation
   && takes_continuation request.method_

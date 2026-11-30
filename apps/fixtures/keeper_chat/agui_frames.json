@@ -236,7 +236,7 @@
           "threadId": "keeper:imp"
         }
       },
-      "name": "KEEPER_CONNECTED",
+      "name": "masc.KEEPER_CONNECTED",
       "timestamp": 1795821563250,
       "type": "CUSTOM",
       "value": null
@@ -251,7 +251,7 @@
           "threadId": "keeper:imp"
         }
       },
-      "name": "KEEPER_REPLY_DETAILS",
+      "name": "masc.KEEPER_REPLY_DETAILS",
       "timestamp": 1795821563250,
       "type": "CUSTOM",
       "value": { "reply": "final", "turn_outcome": "visible_reply" }
@@ -261,7 +261,7 @@
     "case": "custom before RUN_STARTED (no run_id)",
     "frame": {
       "metadata": { "masc": { "threadId": "default" } },
-      "name": "KEEPER_ATTACHMENT",
+      "name": "masc.KEEPER_ATTACHMENT",
       "timestamp": 1795821563250,
       "type": "CUSTOM",
       "value": { "attachment_id": "att_1", "role": "assistant" }
@@ -271,7 +271,7 @@
     "case": "of_custom accepted",
     "frame": {
       "metadata": { "masc": { "threadId": "default" } },
-      "name": "KEEPER_CHAT_OPERATION_ACCEPTED",
+      "name": "masc.KEEPER_CHAT_OPERATION_ACCEPTED",
       "timestamp": 1795821563250,
       "type": "CUSTOM",
       "value": {
@@ -285,7 +285,7 @@
     "case": "of_custom MASC_EVENT",
     "frame": {
       "metadata": { "masc": { "threadId": "default" } },
-      "name": "MASC_EVENT",
+      "name": "masc.MASC_EVENT",
       "timestamp": 1795821563250,
       "type": "CUSTOM",
       "value": { "type": "task_updated" }

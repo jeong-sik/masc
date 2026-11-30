@@ -297,13 +297,6 @@ let verify_seat_mcp_auth ~base_path request =
     verify_mcp_auth_unscoped ~permission:Masc_domain.CanPlayMachine ~base_path request)
 ;;
 
-let verify_mcp_auth_for_authority ~base_path ~request_authority request =
-  Auth_oauth.with_expected_resource
-    (Server_oauth_metadata.resource request_authority)
-    (fun () ->
-      verify_mcp_auth_unscoped ~permission:Masc_domain.CanReadState ~base_path request)
-;;
-
 let verify_mcp_observer_stream_auth_unscoped ~base_path request =
   let auth_config = Auth.load_auth_config base_path in
   let credential = observer_sse_auth_credential_from_request request in

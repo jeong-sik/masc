@@ -252,7 +252,10 @@ let test_opaque_bearer_and_name_roundtrip () = with_workspace @@ fun base_path -
     match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok authority -> authority
     | Error `Malformed -> fail "fixture loopback request authority is malformed" in
-  (match Server_auth.verify_mcp_auth_for_authority ~base_path ~request_authority request with
+  (match
+     Server_request_authority.with_current request_authority (fun () ->
+       Server_auth.verify_mcp_auth ~base_path request)
+   with
    | Ok _ -> () (* Authorization succeeded; identity was checked above. *)
    | Error error -> fail (D.masc_error_to_string error));
   let report = auth_ok (Auth_login.mint ~base_path ~host:"127.0.0.1" ~port:8935 ~agent_name ~role:D.Worker
@@ -472,7 +475,10 @@ let test_formatted_admin_reaches_http_without_rotation () =
       (Some agent_name) (Server_auth.dashboard_actor_for_request ~base_path request);
     let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
       | Ok authority -> authority | Error `Malformed -> fail "fixture authority invalid" in
-    (match Server_auth.verify_mcp_auth_for_authority ~base_path ~request_authority:authority request with
+    (match
+       Server_request_authority.with_current authority (fun () ->
+         Server_auth.verify_mcp_auth ~base_path request)
+     with
      | Ok _ -> ()
      | Error error -> fail (D.masc_error_to_string error));
     check bool "HTTP authentication keeps persisted auth bytes unchanged" true (snapshot paths = before);

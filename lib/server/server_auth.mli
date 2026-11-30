@@ -102,15 +102,6 @@ val verify_seat_mcp_auth :
     {!verify_mcp_auth} but asking [CanPlayMachine], which an invite's
     [Player] credential holds. *)
 
-val verify_mcp_auth_for_authority :
-  base_path:string ->
-  request_authority:Server_request_authority.authority ->
-  Httpun.Request.t ->
-  (Auth.request_principal, Masc_domain.masc_error) result
-(** Bearer token check using an explicitly admitted authority.  Entry points
-    that already carry the typed authority should use this instead of
-    rebuilding a fiber-local dependency. *)
-
 val verify_mcp_observer_stream_auth :
   base_path:string ->
   Httpun.Request.t ->

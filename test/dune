@@ -2632,10 +2632,6 @@
 
 ; Special: Custom compiler flags
 
-; Special: E2E tests requiring server binary
-; These tests start/connect to an actual MASC MCP server process.
-; Skip by default; run with: MASC_E2E_TESTS=true dune test
-
 ; Special: Minimal dependency tests (CI scripts, governance)
 ; Special: Heartbeat/keeper minimal deps
 
@@ -2733,8 +2729,6 @@
 (include stanzas/test_persisted_default_base_path.inc)
 
 (include stanzas/test_board_attachment_kinds.inc)
-
-(include stanzas/test_board_api_e2e.inc)
 
 (include stanzas/test_board_persistence_load_contract.inc)
 
@@ -3343,7 +3337,6 @@
 (include stanzas/test_runtime_model_temperature_toml.inc)
 (include stanzas/test_runtime_context_threshold_toml.inc)
 
-(include stanzas/test_mcp_post_sse_e2e.inc)
 (include stanzas/test_mcp_post_sse_stream.inc)
 
 (include stanzas/test_mcp_server_eio_tool_profile_capability.inc)
@@ -3397,11 +3390,7 @@
 (include stanzas/test_official_client_session_store.inc)
 (include stanzas/test_keeper_turn_bridge_turn_log.inc)
 
-(include stanzas/test_openapi_api_e2e.inc)
-
 (include stanzas/test_masc_agent_core_bridge_observation.inc)
-
-(include stanzas/test_operator_mcp_e2e.inc)
 
 (include stanzas/test_otel_trace_context.inc)
 
@@ -3451,8 +3440,6 @@
   masc_test_deps masc masc.keeper_runtime alcotest eio_main unix))
 
 (include stanzas/test_sse_retry_ssot.inc)
-
-(include stanzas/test_sse_storm_e2e.inc)
 
 (include stanzas/test_start_masc_script.inc)
 

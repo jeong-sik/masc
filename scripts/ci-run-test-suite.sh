@@ -406,8 +406,8 @@ shard_target_list() {
 
 # Keep only the targets dune actually defines. The scan above is a candidate
 # list, and a candidate can have no alias: a `(test (name x))` carrying
-# `(enabled_if (= %{env:MASC_E2E_TESTS=false} "true"))` has none until that
-# variable is true, and dune refuses a target no rule defines ("Alias ...
+# `(enabled_if (= %{system} macosx))` has none on Linux, and dune refuses a
+# target no rule defines ("Alias ...
 # specified on the command line is empty"). Which condition is on is dune's
 # answer, not a text prediction, so this asks dune: `dune rules TARGET...`
 # validates targets without building anything, and names the alias it rejects.

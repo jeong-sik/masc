@@ -439,7 +439,7 @@ raise SystemExit(0 if is_alias else int(os.environ['FAKE_PREPARE_EXIT']))
 (test (name test_mac_only) (enabled_if (= %{system} macosx)))
 (test (name test_linux_only) (enabled_if (= %{system} linux)))
 (test (name test_non_win) (enabled_if (and (<> %{system} win32) (not (= %{system} macosx)))))
-(test (name test_or_pred) (enabled_if (or (= %{system} win32) (= %{env:MASC_E2E_TESTS=false} true))))
+(test (name test_or_pred) (enabled_if (or (= %{system} win32) (= %{system} macosx))))
 (test (name test_unknown_var) (enabled_if (= %{os_type} Unix)))
 (rule
  (alias runtest-test_linux_rule)
@@ -453,31 +453,28 @@ raise SystemExit(0 if is_alias else int(os.environ['FAKE_PREPARE_EXIT']))
  (deps (alias runtest-test_linux_rule)))
 (alias
  (name runtest)
- (enabled_if (= %{env:MASC_E2E_TESTS=false} true))
+ (enabled_if (= %{system} macosx))
  (deps (alias runtest-test_gated_bundle_rule)))
 """)
-        env_off = dict(os.environ)
-        env_off.pop("MASC_E2E_TESTS", None)
-        linux_off = subprocess.run(
+        linux = subprocess.run(
             [sys.executable, str(self.suite_tool), "enumerate",
              "--repo-root", str(self.root), "--system", "linux"],
-            env=env_off, text=True, capture_output=True, timeout=10,
+            text=True, capture_output=True, timeout=10,
         )
-        self.assertEqual(linux_off.returncode, 0, linux_off.stderr)
+        self.assertEqual(linux.returncode, 0, linux.stderr)
         self.assertEqual(
-            linux_off.stdout.splitlines(),
+            linux.stdout.splitlines(),
             ["test_linux_only", "test_linux_rule", "test_non_win", "test_unknown_var"],
         )
 
-        mac_on = subprocess.run(
+        mac = subprocess.run(
             [sys.executable, str(self.suite_tool), "enumerate",
              "--repo-root", str(self.root), "--system", "macosx"],
-            env=dict(env_off, MASC_E2E_TESTS="true"),
             text=True, capture_output=True, timeout=10,
         )
-        self.assertEqual(mac_on.returncode, 0, mac_on.stderr)
+        self.assertEqual(mac.returncode, 0, mac.stderr)
         self.assertEqual(
-            mac_on.stdout.splitlines(),
+            mac.stdout.splitlines(),
             [
                 "test_gated_bundle_rule",
                 "test_mac_only",

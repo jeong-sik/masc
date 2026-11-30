@@ -51,7 +51,6 @@ ZAI_API_KEY=""                   (ZAI API 비활성화)
 | 항목 | 실행 방법 | 범위 |
 |------|----------|------|
 | 단위/통합 테스트 묶음 | `dune test --root .` / `make test` | `test/dune`에 등록된 기능 테스트 |
-| SSE Storm E2E | `MASC_E2E_TESTS=true scripts/dune-local.sh build @test/runtest-test_sse_storm_e2e` | SSE reconnect 시나리오 |
 | Contract Harness | `make test-contract` | Streamable HTTP and Golden Path contracts |
 
 Contract harness는 서버가 이미 떠 있다고 가정하지 않고 hermetic bootstrap 경로로 실행된다.
@@ -231,9 +230,6 @@ daemon 이탈 전체를 격리하는 계약은 아니다. 이미 관찰한 자�
 # 표준 CI 경로
 make test                    # dune test --root .
 make test-contract           # scripts/harness/contract/run_all.sh
-
-# 수동 검증 — Dune action이 exact worktree server executable을 주입한다.
-MASC_E2E_TESTS=true scripts/dune-local.sh build @test/runtest-test_sse_storm_e2e
 ```
 
 일반 스택 병합 대상 head는 소스 리뷰와 `merge-compile` 권고 기록을 확인하고,

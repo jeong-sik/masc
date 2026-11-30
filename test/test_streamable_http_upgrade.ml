@@ -4,9 +4,9 @@
     streaming-tools registry: tools listed in
     [Server_mcp_streaming_tools] receive SSE framing; tools outside
     the registry stay on the chunked-JSON shape. The
-    full HTTP round-trip is covered by [test_mcp_post_sse_e2e.ml]
-    (e2e, slow); these are pure unit assertions on the gate's input
-    contract. *)
+    HTTP round-trip on the real POST route is covered by
+    [test_mcp_post_sse_stream.ml]; these are pure unit assertions on the
+    gate's input contract. *)
 
 open Alcotest
 
@@ -19,8 +19,9 @@ let tools_call_body ~tool_name =
     tool_name
 
 let test_registry_membership_known_tools () =
-  (* The hand-curated registry must include the tool the e2e suite exercises
-     with SSE expectations (test_mcp_post_sse_e2e.ml: [masc_status]).
+  (* The hand-curated registry must include the tool the POST route test
+     exercises with SSE expectations (test_mcp_post_sse_stream.ml:
+     [masc_status]).
      Non-listed tools keep the chunked-JSON shape. *)
   check bool "masc_status in registry" true
     (Streaming.is_streaming_capable "masc_status")

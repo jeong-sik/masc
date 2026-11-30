@@ -21,10 +21,10 @@
 
 let streaming_capable_tools =
   [ (* Workspace surface — long-poll messaging and status, currently the
-       only consumers of inline POST→SSE framing exercised by the e2e suite
-       (test/test_mcp_post_sse_e2e.ml). Promoting these to the registry
-       holds the public contract while non-listed tools default to chunked
-       JSON. *)
+       only consumers of inline POST→SSE framing, exercised over the real
+       HTTP/1 route by test/test_mcp_post_sse_stream.ml. Promoting these to
+       the registry holds the public contract while non-listed tools default
+       to chunked JSON. *)
     "masc_status"
   ]
 

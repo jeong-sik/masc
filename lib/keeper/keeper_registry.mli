@@ -404,6 +404,12 @@ val set_last_error_exact : registry_entry -> string -> exact_update_result
 val exact_update_succeeded :
   registry_entry -> site:string -> exact_update_result -> bool
 
+val set_failure_reason_exact :
+  registry_entry -> site:string -> failure_reason option -> bool
+(** Set or clear this exact lane's failure reason; [last_failure_at] is the
+    time it was set, and [None] with no reason. [false] when the exact update
+    did not land, as {!exact_update_succeeded} reports. *)
+
 (** Check if a keeper is in Running state. *)
 val is_running : base_path:string -> string -> bool
 

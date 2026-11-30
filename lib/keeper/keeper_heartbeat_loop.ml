@@ -239,6 +239,8 @@ type keepalive_turn_outcome = {
   decided_channel : Keeper_world_observation.keeper_cycle_channel option;
       (** A scheduled decision or an opened reactive turn. A reactive
           admission failure has no channel for idle accounting. *)
+  wake : Keeper_world_observation.cycle_wake;
+      (** Read when the turn started, or when the cycle ended without one. *)
 }
 
 (* The loop-local hint is the in-process view of
@@ -562,15 +564,6 @@ let record_replay_owned_turn_started_reactions ~ctx ~keeper_name stimuli =
    crash); the bug being fixed is that the crash was invisible to the
    scheduling/observation layer. Incrementing the registry counter routes the
    crash through the same [Turn_failed] telemetry channel as other failures. *)
-let set_failure_reason_exact registry_entry ~site reason =
-  Keeper_registry.update_entry_exact registry_entry (fun latest ->
-    { latest with
-      last_failure_reason = reason
-    ; last_failure_at = Option.map (fun _ -> Time_compat.now ()) reason
-    })
-  |> Keeper_registry.exact_update_succeeded registry_entry ~site
-;;
-
 let record_crashed_cycle_failure
       ?(record_pulse = true)
       ~(registry_entry : Keeper_registry.registry_entry)
@@ -583,7 +576,7 @@ let record_crashed_cycle_failure
   let keeper_name = registry_entry.name in
   let detail = Keeper_types_profile.short_preview (Printexc.to_string exn) in
   let current_lane =
-    set_failure_reason_exact
+    Keeper_registry.set_failure_reason_exact
       registry_entry
       ~site:"crashed_cycle_failure"
       (Some (Keeper_registry.Exception detail))
@@ -614,7 +607,7 @@ let record_crashed_cycle_failure
     (if String.equal backtrace "" then "" else "\n" ^ backtrace)
 ;;
 
-let interrupted_cycle_outcome ~(meta : keeper_meta) ~decided_channel =
+let interrupted_cycle_outcome ~(meta : keeper_meta) ~decided_channel ~wake =
   Log.Keeper.info
     ~keeper_name:meta.name
     "%s: keeper cycle interrupted by operator; no turn failure recorded"
@@ -625,6 +618,7 @@ let interrupted_cycle_outcome ~(meta : keeper_meta) ~decided_channel =
   ; after_failure = None
   ; due_schedule = No_due_schedule_served
   ; decided_channel
+  ; wake
   }
 ;;
 
@@ -633,11 +627,12 @@ let handle_cycle_exception
       ~registry_entry
       ~(meta : keeper_meta)
       ~decided_channel
+      ~wake
       ~cause
       exn
   =
   if Keeper_registry_types.is_operator_interrupt exn
-  then interrupted_cycle_outcome ~meta ~decided_channel
+  then interrupted_cycle_outcome ~meta ~decided_channel ~wake
   else (
     record_crashed_cycle_failure
       ~record_pulse
@@ -650,6 +645,7 @@ let handle_cycle_exception
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
     ; decided_channel
+    ; wake
     })
 ;;
 
@@ -992,26 +988,26 @@ let pending_stimulus_remains ~ctx ~keeper_name =
     false
 ;;
 
-(* The meta an autonomous turn starts from. The Owner can hold the offer while
-   a chat turn runs, and that turn commits meta of its own, so the turn reads
-   the Keeper's meta again as the cycle did instead of keeping the copy taken
-   when the cycle offered it. *)
-let meta_at_turn_start ~(ctx : _ context) ~(offered : keeper_meta) =
+(* The Keeper's meta as its Owner holds it now. The chores clock, each
+   requester cycle and each autonomous turn read it at their own start: the
+   Owner can hold a request while a chat turn runs, and that turn commits meta
+   of its own. *)
+let current_keepalive_meta ~(ctx : _ context) ~(fallback : keeper_meta) =
   let owner_meta =
     match
-      Keeper_owner_registry.get ~base_path:ctx.config.base_path ~keeper_name:offered.name
+      Keeper_owner_registry.get ~base_path:ctx.config.base_path ~keeper_name:fallback.name
     with
     | Ok owner -> (Keeper_owner.projection owner).meta
     | Error error ->
       Log.Keeper.error
-        "%s: owner projection unavailable at autonomous turn start: %s"
-        offered.name
+        "%s: owner projection unavailable for keepalive meta: %s"
+        fallback.name
         (Keeper_owner_registry.lookup_error_to_string error);
       None
   in
   effective_keepalive_meta
     ~base_path:ctx.config.base_path
-    ~fallback:offered
+    ~fallback
     ~disk_meta_opt:owner_meta
 ;;
 
@@ -1173,7 +1169,7 @@ let run_cycle_and_settle_lane ~run ~settle ~lane_of_outcome =
 ;;
 
 let run_keepalive_unified_turn
-      ~wake
+      ~(periodic_due : unit -> bool)
       ~(ctx : _ context)
       ~(registry_entry : Keeper_registry.registry_entry)
       ~(meta_after_triage : keeper_meta)
@@ -1182,15 +1178,31 @@ let run_keepalive_unified_turn
       ~(proactive_warmup_elapsed : bool)
       ~(reactive_wake : bool)
       ~(shared_context : Agent_core.Context.t)
-      ~(deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option)
-      ~(on_deferred_runtime_consumed : unit -> unit)
+      ~(deferred_runtime_lane :
+          assignment_id:string -> Keeper_turn_driver.deferred_runtime_lane option)
+      ~(on_deferred_runtime_consumed : Keeper_turn_driver.deferred_runtime_lane -> unit)
       ~(settle_deferred_runtime_lane :
           Keeper_turn_driver.deferred_runtime_lane option -> unit)
   : keepalive_turn_outcome
   =
-    let () = match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta:meta_after_triage with
-      | Ok () -> ()
-      | Error detail -> Log.Keeper.warn "Gate continuation reconciliation: %s" detail in
+  (* Gate continuations are reconciled here, at the head of a cycle that
+     lifecycle admission let through, and not on the chores clock. A wake
+     such as an approval lands on this fiber, so the cycle it starts resolves
+     the Gate at once. Reconciliation also reads the session checkpoint, and
+     here it never overlaps this Keeper's own autonomous turn. *)
+  (match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta:meta_after_triage with
+   | Ok () -> ()
+   | Error detail -> Log.Keeper.warn "Gate continuation reconciliation: %s" detail);
+  (* Why the cycle runs, from the periodic boundary and the suffix kept for
+     [meta]'s runtime assignment as they stand now. *)
+  let wake_now (meta : keeper_meta) =
+    let deferred_runtime_lane =
+      deferred_runtime_lane ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
+    in
+    deferred_runtime_lane, cycle_wake ~periodic_due:(periodic_due ()) ~deferred_runtime_lane
+  in
+  (* The outcome's wake. A turn that starts reads it again. *)
+  let outcome_wake = ref (snd (wake_now meta_after_triage)) in
   if not proactive_warmup_elapsed
   then (
     { meta = meta_after_triage
@@ -1199,6 +1211,7 @@ let run_keepalive_unified_turn
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
     ; decided_channel = None
+    ; wake = !outcome_wake
     })
   else
     (* Only a reactive turn that actually opens can pull the next self-wake
@@ -1213,19 +1226,17 @@ let run_keepalive_unified_turn
         (Keeper_tool_call_log.capture_commit_observer
          @@ Llm_provider.Http_request_observer.capture (fun () ->
            Keeper_turn_dispatch_authority.run (fun admission_token ->
-    let meta_after_triage = meta_at_turn_start ~ctx ~offered:meta_after_triage in
-    (* A runtime assignment that changed while the offer waited drops the
-       suffix recorded for the old one, as [Deferred_lane_slot.for_assignment]
-       does at the next cycle. *)
-    let deferred_runtime_lane =
-      match deferred_runtime_lane with
-      | Some (hint : Keeper_turn_driver.deferred_runtime_lane)
-        when not
-               (String.equal
-                  hint.assignment_id
-                  (Keeper_meta_contract.runtime_id_of_meta meta_after_triage)) ->
-        None
-      | Some _ | None -> deferred_runtime_lane
+    let meta_after_triage = current_keepalive_meta ~ctx ~fallback:meta_after_triage in
+    (* The request may have waited behind a chat turn, so the wake is read
+       again here. A runtime assignment that changed meanwhile keeps no suffix
+       recorded for the old one, and a dropped suffix no longer names this
+       turn's cause. Kept, the old label would skip the proactive gate and run
+       a scheduled turn for a suffix the turn no longer has (#46120 review
+       P2-3). A periodic boundary that fell due meanwhile counts. *)
+    let deferred_runtime_lane, wake = wake_now meta_after_triage in
+    outcome_wake := wake;
+    let on_deferred_runtime_consumed () =
+      Option.iter on_deferred_runtime_consumed deferred_runtime_lane
     in
     let source_batch = ref Keeper_heartbeat_source_batch.empty in
     let pulse_cause = ref None in
@@ -1702,6 +1713,7 @@ let run_keepalive_unified_turn
               (batch_has_due_schedule
                  (Keeper_heartbeat_source_batch.selections !source_batch))
       ; decided_channel = !decided_channel
+      ; wake
       }
     with
     | exn when Keeper_registry_types.is_operator_interrupt exn ->
@@ -1726,12 +1738,16 @@ let run_keepalive_unified_turn
         ~registry_entry
         ~meta:meta_after_triage
         ~decided_channel:!decided_channel
+        ~wake
         ~cause:!pulse_cause
         exn)))
     with
   | Ok (`Ran outcome) -> outcome
   | Ok `Interrupted ->
-    interrupted_cycle_outcome ~meta:meta_after_triage ~decided_channel:!decided_channel
+    interrupted_cycle_outcome
+      ~meta:meta_after_triage
+      ~decided_channel:!decided_channel
+      ~wake:!outcome_wake
   | Ok (`Busy ((Keeper_owner.Turn_busy (Some in_flight)) as block)) ->
     Log.Keeper.info
       ~keeper_name:meta_after_triage.name
@@ -1744,6 +1760,7 @@ let run_keepalive_unified_turn
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
     ; decided_channel = None
+    ; wake = !outcome_wake
     }
   | Ok
       (`Busy
@@ -1756,6 +1773,7 @@ let run_keepalive_unified_turn
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
     ; decided_channel = None
+    ; wake = !outcome_wake
     }
   | Error error ->
     let cycle_status = owner_turn_rejection_cycle_status error in
@@ -1775,12 +1793,12 @@ let run_keepalive_unified_turn
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
     ; decided_channel = None
+    ; wake = !outcome_wake
     }
 ;;
 
 let refresh_work_as_heartbeat = Keeper_heartbeat_loop_refresh_work.refresh_work_as_heartbeat
 
-let maybe_write_heartbeat_snapshot = Keeper_heartbeat_loop_snapshot_timing.maybe_write_heartbeat_snapshot
 
 (* Spec navigation (OCaml -> TLA+) — plan §19 Cycle 27 anchor for
    B1 (Heartbeat).  Authoritative spec mirror is
@@ -1820,16 +1838,17 @@ let run_heartbeat_loop
   : unit
   =
   let keepalive_started_ts = Time_compat.now () in
-  let snapshot_interval_sec () =
-    Runtime_params.get Runtime_settings.keeper_snapshot_sec
-  in
   let last_snapshot_ts = ref 0.0 in
+  (* The presence failure count. The chores clock raises and clears it, and
+     a work-health refresh here clears it (see
+     {!Keeper_heartbeat_chores_clock.tick}). *)
   let consecutive_failures = ref 0 in
   (* Cycle 43: KeeperHeartbeat.tla [turn_state] mirror. Single-fiber by
      construction — only this loop body reads/writes the ref. *)
   let turn_running = ref false in
-  (* Phase 0: per-stage timing rings. The ring size is read once at fiber
-     start, so a changed size applies at the next fiber restart. *)
+  (* Phase 0: per-stage timing rings, shared with the chores clock. The ring
+     size is read once at lane start, so a changed size applies at the next
+     lane start. *)
   let stage_timing = Keeper_keepalive_signal.create_stage_timing () in
   let work_as_hb () = Runtime_params.get Runtime_settings.keeper_work_as_hb_enabled in
   (* Persistent AGENT_CORE Context.t — created once per keeper lifecycle.
@@ -1878,63 +1897,15 @@ let run_heartbeat_loop
       Keeper_keepalive_signal.clear_at_tick_pending
         ~base_path:ctx.config.base_path
         ~keeper_name:m.name;
-      (* Phase 0: timing markers *)
-      let t_presence_start = Time_compat.now () in
-      let owner_meta =
-        match
-          Keeper_owner_registry.get
-            ~base_path:ctx.config.base_path
-            ~keeper_name:m.name
-        with
-        | Ok owner -> (Keeper_owner.projection owner).meta
-        | Error error ->
-          Log.Keeper.error
-            "%s: heartbeat owner projection unavailable: %s"
-            m.name
-            (Keeper_owner_registry.lookup_error_to_string error);
-          None
-      in
-      let meta_current =
-        effective_keepalive_meta
-          ~base_path:ctx.config.base_path
-          ~fallback:m
-          ~disk_meta_opt:owner_meta
-      in
+      let meta_current = current_keepalive_meta ~ctx ~fallback:m in
       (* A live lane evaluates every configured heartbeat tick. Busy/idle
          labels, observer count, and prior activity never suppress the cycle;
-         an explicit wake atomically cuts the sleep for this Keeper only. *)
-      let meta_current =
-        (* Phase 1: sync presence and emit heartbeat metric *)
-        let meta_current =
-          sync_keeper_presence
-            ~ctx
-            ~registry_entry
-            ~meta_current
-            ~consecutive_failures
-        in
-        if !consecutive_failures > 0
-        then (
-          let _committed =
-            set_failure_reason_exact
-              registry_entry
-              ~site:"heartbeat_failure_reason"
-              (Some (Keeper_registry.Heartbeat_consecutive_failures !consecutive_failures))
-          in
-          ());
-        meta_current
-      in
-        let t_presence_end = Time_compat.now () in
-        let now_ts = t_presence_end in
-        let t_snapshot_start = now_ts in
-        maybe_write_heartbeat_snapshot
-          ~ctx
-          ~meta_current
-          ~now_ts
-          ~last_snapshot_ts
-          ~snapshot_interval_sec:(snapshot_interval_sec ())
-          ~stage_timing;
-        let t_snapshot_end = Time_compat.now () in
-        let t_board_start = t_snapshot_end in
+         an explicit wake atomically cuts the sleep for this Keeper only.
+         Presence and the snapshot run on the chores clock, so a cycle that
+         waits for its turn does not hold them back. Gate reconciliation runs
+         at the head of the admitted cycle (see run_keepalive_unified_turn). *)
+        let now_ts = Time_compat.now () in
+        let t_board_start = now_ts in
         (* Compute warmup state BEFORE board collection so cursor
                  is not advanced while keeper cannot act on events. *)
         let proactive_warmup_elapsed =
@@ -1999,18 +1970,17 @@ let run_heartbeat_loop
         in
         let t_board_end = Time_compat.now () in
         let t_turn_start = t_board_end in
-        let periodic_due =
+        (* Read again when the turn starts: the request can wait while the
+           periodic boundary falls due. *)
+        let periodic_due () =
           Keeper_keepalive_signal.adaptive_idle_is_due
             ~base_interval_sec:(base_interval_sec ())
             ~now:(cadence_now ())
             !adaptive_idle
         in
-        let deferred_runtime_lane =
-          Deferred_lane_slot.for_assignment
-            deferred_runtime_lane_slot
-            ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta_current)
+        let deferred_runtime_lane ~assignment_id =
+          Deferred_lane_slot.for_assignment deferred_runtime_lane_slot ~assignment_id
         in
-        let wake = cycle_wake ~periodic_due ~deferred_runtime_lane in
         let dispatch_snapshot =
           Runtime.keeper_dispatch_snapshot ~keeper_name:m.name
         in
@@ -2023,6 +1993,13 @@ let run_heartbeat_loop
             ; after_failure = None
             ; due_schedule = No_due_schedule_served
             ; decided_channel = None
+            ; wake =
+                cycle_wake
+                  ~periodic_due:(periodic_due ())
+                  ~deferred_runtime_lane:
+                    (deferred_runtime_lane
+                       ~assignment_id:
+                         (Keeper_meta_contract.runtime_id_of_meta meta_current))
             })
           else (
             (* Cycle 43: KeeperHeartbeat.tla TurnComplete bracket — the
@@ -2039,13 +2016,9 @@ let run_heartbeat_loop
               | Keeper_keepalive_signal.Timeout | Keeper_keepalive_signal.Stopped ->
                 false
             in
-            let on_deferred_runtime_consumed () =
-              Option.iter
-                (Deferred_lane_slot.consume deferred_runtime_lane_slot)
-                deferred_runtime_lane
-            in
             let r =
-              run_keepalive_unified_turn ~wake
+              run_keepalive_unified_turn
+                ~periodic_due
                 ~ctx
                 ~registry_entry
                 ~meta_after_triage
@@ -2055,7 +2028,8 @@ let run_heartbeat_loop
                 ~reactive_wake
                 ~shared_context
                 ~deferred_runtime_lane
-                ~on_deferred_runtime_consumed
+                ~on_deferred_runtime_consumed:
+                  (Deferred_lane_slot.consume deferred_runtime_lane_slot)
                 ~settle_deferred_runtime_lane:
                   (Deferred_lane_slot.settle deferred_runtime_lane_slot)
             in
@@ -2139,10 +2113,9 @@ let run_heartbeat_loop
                  "%s: skipping work-as-heartbeat refresh after crashed keepalive cycle"
                  m.name));
         let t_turn_end = Time_compat.now () in
-        (* Phase 0: record each stage's time in its ring. *)
+        (* Phase 0: record this fiber's stages; the chores clock records its
+           own. *)
         Keeper_keepalive_signal.(
-          record_stage stage_timing.presence ~started:t_presence_start ~finished:t_presence_end;
-          record_stage stage_timing.snapshot ~started:t_snapshot_start ~finished:t_snapshot_end;
           record_stage stage_timing.board ~started:t_board_start ~finished:t_board_end;
           record_stage stage_timing.turn ~started:t_turn_start ~finished:t_turn_end);
         (* Carry the inter-cycle sleep result into the next iteration so the
@@ -2167,7 +2140,7 @@ let run_heartbeat_loop
         let cycle_now = cadence_now () in
         adaptive_idle :=
           adaptive_idle_after_cycle
-            ~wake
+            ~wake:turn_outcome.wake
             ~cycle_status:turn_outcome.cycle_status
             ~decided_channel:turn_outcome.decided_channel
             ~due_schedule:turn_outcome.due_schedule
@@ -2279,12 +2252,31 @@ let run_heartbeat_loop
         then Deferred_lane_slot.invalidate deferred_runtime_lane_slot;
       if Atomic.get stop then () else loop ())
   in
-  Fun.protect
-    ~finally:(fun () ->
-      Keeper_keepalive_signal.clear_at_tick_pending
-        ~base_path:ctx.config.base_path
-        ~keeper_name:m.name)
-    loop
+  Keeper_heartbeat_chores_clock.alongside
+    ~clock:ctx.clock
+    ~interval_sec:(fun () ->
+      (* An idle Keeper's chores spread out on the adaptive ladder, as its
+         cycles do. A wake starts a cycle at once but does not bring the next
+         chores round forward. *)
+      Keeper_keepalive_signal.adaptive_idle_interval
+        ~base_interval_sec:(base_interval_sec ())
+        (Keeper_keepalive_signal.adaptive_idle_stage !adaptive_idle))
+    ~stop
+    ~chores:(fun () ->
+      Keeper_heartbeat_chores_clock.tick
+        ~ctx
+        ~registry_entry
+        ~meta:(fun () -> current_keepalive_meta ~ctx ~fallback:m)
+        ~consecutive_failures
+        ~last_snapshot_ts
+        ~stage_timing)
+    (fun () ->
+      Fun.protect
+        ~finally:(fun () ->
+          Keeper_keepalive_signal.clear_at_tick_pending
+            ~base_path:ctx.config.base_path
+            ~keeper_name:m.name)
+        loop)
 ;;
 
 module For_testing = struct

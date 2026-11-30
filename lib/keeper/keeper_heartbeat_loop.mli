@@ -200,6 +200,9 @@ type keepalive_turn_outcome = {
   decided_channel : Keeper_world_observation.keeper_cycle_channel option;
       (** The opened turn's channel, or the scheduled channel for an empty
           self-wake. A rejection before dispatch has no channel. *)
+  wake : Keeper_world_observation.cycle_wake;
+      (** Why the cycle ran: read when its turn started, or when the cycle
+          ended without one. The loop's next self-wake follows from it. *)
 }
 
 (** Record a swallowed keepalive-cycle exception as a turn failure:
@@ -224,6 +227,7 @@ val handle_cycle_exception :
   registry_entry:Keeper_registry.registry_entry ->
   meta:keeper_meta ->
   decided_channel:Keeper_world_observation.keeper_cycle_channel option ->
+  wake:Keeper_world_observation.cycle_wake ->
   cause:Keeper_turn_pulse.cause option ->
   exn -> keepalive_turn_outcome
 
@@ -327,9 +331,20 @@ val refresh_failure_reason_after_turn :
     The caller classifies lifecycle state and fd/disk pressure
     with {!classify_turn_intake_admission} BEFORE this is invoked, so this
     function must not re-add inline admission gates: doing so would reinstate
-    the consume-before-gate churn that hoisting the decision removed. *)
+    the consume-before-gate churn that hoisting the decision removed.
+
+    It first reconciles Gate continuations, before it asks for a turn, so a
+    wake such as an approval resolves the Gate in the cycle it starts.
+
+    The cycle is the event line's request (RFC
+    a-keeper-takes-every-waiting-message-in-one-turn 4.1-3): it may wait for
+    the Owner while a chat turn holds the slot. So the turn reads what can
+    change meanwhile when it starts: the Keeper's meta, [periodic_due] and the
+    deferred runtime suffix kept for the meta's runtime assignment. The wake
+    follows from those two, and a suffix dropped meanwhile no longer names
+    the turn's cause. *)
 val run_keepalive_unified_turn :
-  wake:Keeper_world_observation.cycle_wake ->
+  periodic_due:(unit -> bool) ->
   ctx:'a context ->
   registry_entry:Keeper_registry.registry_entry ->
   meta_after_triage:keeper_meta ->
@@ -338,8 +353,9 @@ val run_keepalive_unified_turn :
   proactive_warmup_elapsed:bool ->
   reactive_wake:bool ->
   shared_context:Agent_core.Context.t ->
-  deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option ->
-  on_deferred_runtime_consumed:(unit -> unit) ->
+  deferred_runtime_lane:
+    (assignment_id:string -> Keeper_turn_driver.deferred_runtime_lane option) ->
+  on_deferred_runtime_consumed:(Keeper_turn_driver.deferred_runtime_lane -> unit) ->
   settle_deferred_runtime_lane:
     (Keeper_turn_driver.deferred_runtime_lane option -> unit) ->
   keepalive_turn_outcome
@@ -352,17 +368,9 @@ val refresh_work_as_heartbeat :
   consecutive_failures:int ref ->
   unit
 
-val maybe_write_heartbeat_snapshot :
-  ctx:'a context ->
-  meta_current:keeper_meta ->
-  now_ts:float ->
-  last_snapshot_ts:float ref ->
-  snapshot_interval_sec:int ->
-  stage_timing:Keeper_keepalive_signal.stage_timing ->
-  unit
-
-(** The heartbeat loop body, extracted for reuse by the supervisor.
-    Runs synchronously in the calling fiber until [stop] becomes true. *)
+(** The heartbeat loop body, extracted for reuse by the supervisor. Runs
+    until [stop] becomes true: the event line requester on the calling fiber
+    and the chores clock ({!Keeper_heartbeat_chores_clock}) beside it. *)
 val run_heartbeat_loop :
   proactive_warmup_sec:int -> registry_entry:Keeper_registry.registry_entry ->
   'a context -> keeper_meta -> bool Atomic.t ->

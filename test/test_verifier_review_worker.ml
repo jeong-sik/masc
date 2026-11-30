@@ -443,6 +443,47 @@ let prepare_domain config =
       started_at="2026-10-23T00:00:00Z";submitted_at="2026-10-23T00:01:00Z";verification_id}}) backlog.tasks};
   task_in_backlog config
 
+let test_wrapped_cancellation_closes_actual_host_run () =
+  with_workspace_runtime (fun config store clock ->
+    Eio.Switch.run (fun sw ->
+      let task = prepare_domain config in
+      let output =
+        `Assoc
+          [ "completion_note", `String "review cancellation fixture"
+          ; "evidence_refs", `List []
+          ; "required_artifacts", `List []
+          ; ( "submitted_evidence"
+            , `List
+                [ Store.submitted_evidence_item_to_yojson
+                    (Store.Evidence_note "fixture evidence") ] )
+          ]
+      in
+      ignore (get (Verification.create_request ~base_path:config.base_path ~task_id
+        ~worker:producer ~request_id:verification_id ~criteria:[] ~output ()));
+      let path = Filename.concat (Workspace_core.masc_dir config) "wrapped-cancel-runs.jsonl" in
+      let registry = R.replay path in
+      let cancelled = Fun.Finally_raised (Eio.Cancel.Cancelled Exit) in
+      with_reviewer
+        (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+             ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+             ~attempt_continuation:_ ~on_runtime_attempt_error:_ () -> raise cancelled)
+        (fun () ->
+          match Host.process_original_once ~registry ~config ~sw ~clock ~task
+            ~assignee:producer ~verification_id with
+          | exception exn when exn == cancelled -> ()
+          | exception exn -> raise exn
+          | Ok () | Error _ -> Alcotest.fail "wrapped cancellation did not propagate");
+      (match R.get (R.replay path) ~verification_id with
+       | Some { status = R.Completed { outcome = Review_cancelled _; _ }; _ } -> ()
+       | Some _ | None -> Alcotest.fail "wrapped cancellation did not close the durable run");
+      let saved = loaded (O.load_retained ~store ~verification_id ~attempt:0
+        ~installation_id:host_installation ~package_id:host_package) in
+      Alcotest.(check bool) "retained dispatch records uncertainty" true
+        (List.exists
+           (function P.Execution_observed (P.Outcome_unknown _) -> true | _ -> false)
+           (P.events (O.progress saved)))))
+;;
+
 let test_actual_host_commit_restart () = with_workspace_runtime (fun config store clock ->
   let task=prepare_domain config in
   let a=authority config in let first=original a 0 in retain store first;
@@ -1233,6 +1274,8 @@ let () =
     Alcotest.test_case "retry asks the same question again" `Quick test_known_retry_asks_the_same_question_again;
     Alcotest.test_case "bound scope plus definite pre-dispatch failure can retry safely" `Quick test_bound_scope_before_dispatch_failure_has_safe_retry;
     Alcotest.test_case "unknown and cancellation never redispatch" `Quick test_unknown_and_cancelled_never_redispatch;
+    Alcotest.test_case "wrapped cancellation closes the actual host run" `Quick
+      test_wrapped_cancellation_closes_actual_host_run;
     Alcotest.test_case "actual host commit and restart" `Quick test_actual_host_commit_restart;
     Alcotest.test_case "rejection commit is confirmed by its relation after a producer handoff edit" `Quick test_reject_commit_is_confirmed_by_its_relation;
     Alcotest.test_case "actual host recovers cancellation after domain write" `Quick test_actual_host_commit_cancel_after_domain_write;

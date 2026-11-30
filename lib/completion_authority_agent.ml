@@ -974,18 +974,23 @@ let admission_of_status = function
   | Masc_domain.Cancelled _ -> Not_awaiting
 ;;
 
-exception Retained_review_failed of exn
+exception Retained_review_failed of exn * Printexc.raw_backtrace
+
+let raise_retained_review_failure exn =
+  let backtrace = Printexc.get_raw_backtrace () in
+  raise (Retained_review_failed (exn, backtrace))
+;;
 
 let with_retained_publication fn =
   match fn () with
   | value -> value
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise (Retained_review_failed exn)
-  | exception exn -> raise (Retained_review_failed exn)
+  | exception exn -> raise_retained_review_failure exn
 
 let with_original_publication_guard ~store ~verification_id ~attempt ~installation_id ~package_id fn =
   match fn () with
   | value -> value
   | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
     let preserve =
       match Eio.Cancel.protect (fun () -> Verifier_review_owner.load_retained
         ~store ~verification_id ~attempt ~installation_id ~package_id) with
@@ -995,10 +1000,12 @@ let with_original_publication_guard ~store ~verification_id ~attempt ~installati
          | Lane_addon_request_receipt.Unobserved -> false
          | Pending _ | Acknowledged _ -> true)
       | Error _ -> true
-      | exception (Eio.Cancel.Cancelled _ as cancelled) ->
-        raise (Retained_review_failed cancelled)
+      | exception error when Llm_provider.Reserved_exn.contains_reserved error ->
+        raise_retained_review_failure error
       | exception _ -> true in
-    if preserve then raise (Retained_review_failed exn) else raise exn
+    if preserve
+    then raise (Retained_review_failed (exn, backtrace))
+    else Printexc.raise_with_backtrace exn backtrace
 
 let preserve_original_publication ~store ~verification_id ~task_id ~producer =
   match Eio.Cancel.protect (fun () -> Verifier_review_owner.pending_commits
@@ -1015,7 +1022,8 @@ let preserve_original_publication ~store ~verification_id ~task_id ~producer =
           (Verifier_review_owner.progress retained)).registration with
           | Lane_addon_request_receipt.Unobserved -> false
           | Pending _ | Acknowledged _ -> true)) pending
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise (Retained_review_failed exn)
+  | exception exn when Llm_provider.Reserved_exn.contains_reserved exn ->
+    raise_retained_review_failure exn
   | exception _ -> true
 
 let unless_original_publication ~store ~verification_id ~task_id ~producer ~otherwise =
@@ -1336,9 +1344,13 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                 ~verdict_label:(Task.Anti_rationalization.verdict_constructor_name review_verdict)
                 ~on_commit ~evaluator_runtime:(Some evaluator_runtime)))))
   with
-  | Retained_review_failed (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | Retained_review_failed exn -> Stalled (Raised {detail=Printexc.to_string exn})
-  | Eio.Cancel.Cancelled _ as exn ->
+  | Retained_review_failed (exn, backtrace)
+    when Llm_provider.Reserved_exn.contains_reserved exn ->
+    (* The retained publication owns its terminal observation. *)
+    Printexc.raise_with_backtrace exn backtrace
+  | Retained_review_failed (exn, _) -> Stalled (Raised {detail=Printexc.to_string exn})
+  | exn when Llm_provider.Reserved_exn.contains_cancellation exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
     (* Mirror the four exact lanes: a cancelled review completes its
        observation row before the cancellation continues, so it neither
        stays Running in memory nor vanishes on the next replay (lane audit
@@ -1350,7 +1362,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
         ~otherwise:(fun () -> complete
           ( (), Verification_run_registry.Review_cancelled
               {detail="review fiber cancelled: " ^ Printexc.to_string exn}))));
-    raise exn
+    Printexc.raise_with_backtrace exn backtrace
   | exn ->
     Llm_provider.Reserved_exn.reraise_if_reserved exn;
     stop (Raised { detail = Printexc.to_string exn })

@@ -63,6 +63,7 @@ type entry =
   ; directory : string
   ; document : Agent_core.Skill_document.t
   ; content_revision : content_revision
+  ; byte_size : int
   }
 
 type rejection_reason =
@@ -410,6 +411,7 @@ let build_entries sources =
                            ; directory
                            ; document
                            ; content_revision = content_revision source_text
+                           ; byte_size = String.length source_text
                            }
                            :: entries
                          , rejections )))))

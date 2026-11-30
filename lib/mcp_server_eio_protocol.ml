@@ -1480,6 +1480,20 @@ let handle_request
                          ~id
                          task_method
                          req.params)
+              | ("skills/list" | "skills/get") as method_name ->
+                with_required_auth
+                  ~base_path
+                  ~id
+                  ~requirement:Auth_requirement.Requires_auth
+                  ?auth_token
+                  (fun _auth_token ->
+                     match Mcp_skill_methods.method_of_string method_name with
+                     | None ->
+                       make_error_typed ~id Mcp_error_code.Method_not_found
+                         ("Method not found: " ^ method_name)
+                     | Some skill_method ->
+                       Mcp_skill_methods.handle ~base_path ~id skill_method
+                         req.params)
               | method_ ->
                 with_required_auth
                   ~base_path

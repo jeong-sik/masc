@@ -1174,7 +1174,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="runtime-addons-tab"]')?.classList.contains('ov--split')).toBe(true)
   })
 
-  it('loads multi_account provider_accounts, sends exact {integration_id,key} & {provider_account_id,model}, and rejects synthetic "latest" credential revision', async () => {
+  it.each(['receipt received', 'receipt lost', 'rollback failed'] as const)('refreshes provider accounts after key registration (%s) and requires a real single-user revision', async outcome => {
     authSession.value = {
       kind: 'multi_account_signed_in',
       mode: 'multi_account',
@@ -1188,11 +1188,25 @@ describe('workspaces/runtime', () => {
     }
 
     const postBodies: { url: string; body: Record<string, unknown> }[] = []
+    const newAccount = { provider_account_id: 'pa-key-02', integration_id: 'openai_codex', kind: 'key' }
+    let registered = false
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
         postBodies.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> })
+        if (url === '/api/v1/setup/accounts/key') {
+          registered = true
+          if (outcome === 'receipt lost') throw new TypeError('connection closed')
+          if (outcome === 'rollback failed') {
+            return jsonResponse({
+              error: 'The account could not be removed.',
+              code: 'account_not_removed',
+              provider_account_id: newAccount.provider_account_id,
+            }, 503)
+          }
+          return jsonResponse(newAccount)
+        }
         return jsonResponse({ ok: true })
       }
       if (url.startsWith('/api/v1/auth/provider-accounts')) {
@@ -1201,7 +1215,7 @@ describe('workspaces/runtime', () => {
             provider_account_id: 'pa-codex-01',
             integration_id: 'openai_codex',
             kind: 'login',
-          }],
+          }, ...(registered ? [newAccount] : [])],
           runtimes: [],
         })
       }
@@ -1282,6 +1296,17 @@ describe('workspaces/runtime', () => {
       url: '/api/v1/setup/accounts/key',
       body: { integration_id: 'openai_codex', key: 'sk-test-1234' },
     })
+
+    await vi.waitFor(() => expect(container.textContent).toContain(newAccount.provider_account_id))
+    expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
+    if (outcome === 'receipt lost') {
+      expect(container.textContent).toContain('개인 API 키가 등록됐는지 확인하지 못했어요.')
+      expect(form.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
+    } else if (outcome === 'rollback failed') {
+      expect(container.textContent).toContain('The account could not be removed. (계정 pa-key-02)')
+    } else {
+      expect(form.isConnected).toBe(false)
+    }
 
     // Single-user credential save MUST NOT fabricate source_revision: 'latest' when config/raw lacks revision
     resetAuthStateForTests()

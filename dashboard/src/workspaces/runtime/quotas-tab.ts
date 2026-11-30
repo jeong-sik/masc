@@ -40,6 +40,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { isUtilizationSpent } from '../../lib/quota-window'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { saveRuntimeSetupCredential } from '../../api/dashboard-runtime'
+import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from '../../accounts/key-add'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -239,6 +240,8 @@ const KNOWN_CAUSE_FILTERS: readonly RuntimeQuotaRest['cause'][] = [
   'usage_read',
 ]
 
+const PROVIDER_ACCOUNTS_KEY = 'runtime:auth-provider-accounts'
+
 export function QuotasTab(props: WorkspaceViewProps) {
   const win = timeWindow.value
   const providerDays = timeWindowProviderDays(win)
@@ -253,7 +256,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const historyKey = `runtime:provider-usage-history:${providerDays}`
   const historyObs = resourceCache.observe<ProviderUsageHistoryResponse>(historyKey).value
   const runtimeMetricsObs = resourceCache.observe<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
-  const inventoryKey = isMultiAccountSignedIn ? 'runtime:auth-provider-accounts' : SETUP_INVENTORY_KEY
+  const inventoryKey = isMultiAccountSignedIn ? PROVIDER_ACCOUNTS_KEY : SETUP_INVENTORY_KEY
   const inventoryObs = resourceCache.observe<SetupInventoryPayload | MultiAccountProviderAccountsResponse>(inventoryKey).value
   const personIntegObs = resourceCache.observe<MultiAccountIntegrationsResponse>('runtime:auth-integrations').value
 
@@ -337,7 +340,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       rawConfigAbortRef.current?.abort()
       jobs.push(
         resourceCache.fetch<MultiAccountProviderAccountsResponse>(
-          'runtime:auth-provider-accounts',
+          PROVIDER_ACCOUNTS_KEY,
           (signal) => apiGet<MultiAccountProviderAccountsResponse>('/api/v1/auth/provider-accounts', {
             signal,
             decode: decodeMultiAccountProviderAccounts,
@@ -661,21 +664,41 @@ export function QuotasTab(props: WorkspaceViewProps) {
     setActionBanner(null)
 
     if (multiSignedIn) {
-      // Exact wire shape: lib/server/server_key_account.ml:133-137 requires { integration_id, key }
-      const res = await apiMutate<unknown>('POST', '/api/v1/setup/accounts/key', {
+      const result = await apiMutate<unknown>('POST', addPath, {
         integration_id: providerId,
         key: secret,
       })
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      const sent: Sent = result.ok
+        ? readKeyAddAnswer(200, result.value)
+        : result.error.status === null
+          ? { kind: 'unreachable' }
+          : readKeyAddAnswer(result.error.status, result.error.body)
+      const uncertain = sent.kind === 'unreachable' || sent.kind === 'unreadable' || sent.kind === 'server_failed'
+      const refresh = sent.kind === 'stored' || uncertain
+        || (sent.kind === 'refused' && keyAddRefusalNeedsRefresh(sent.code))
+      if (refresh) resourceCache.invalidateKey(PROVIDER_ACCOUNTS_KEY)
+      if (!mountedRef.current) return
       setActionBusy(null)
-      if (!res.ok) {
-        setActionBanner({ kind: 'err', text: `키 저장 실패: ${res.error.message}` })
-        return
+      if (sent.kind === 'stored') {
+        setCredForm(null)
+        pushShellToast(`${providerId} 개인 API 키가 등록되었습니다.`, 'success')
+      } else if (uncertain) {
+        setCredForm(form => form && { ...form, secret: '' })
+        setActionBanner({
+          kind: 'err',
+          text: '개인 API 키가 등록됐는지 확인하지 못했어요. 다시 등록하기 전에 계정 목록을 확인하세요.',
+        })
+      } else {
+        const reason = sent.kind === 'refused' ? sent.reason : null
+        const accountId = sent.kind === 'refused' ? sent.accountId : null
+        const detail = reason ?? (result.ok ? '응답을 확인하지 못했어요.' : result.error.message)
+        setActionBanner({
+          kind: 'err',
+          text: `키 저장 실패: ${detail}${accountId ? ` (계정 ${accountId})` : ''}`,
+        })
       }
-      setActionBanner(null)
-      pushShellToast(`${providerId} 개인 API 키가 등록되었습니다.`, 'success')
-      setCredForm(null)
-      void loadAll('manual')
+      if (refresh) void loadAll('manual')
       return
     }
 

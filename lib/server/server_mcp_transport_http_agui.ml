@@ -74,27 +74,21 @@ let handle_ag_ui_events ~deps request reqd =
                    Sse.register ~kind:Sse.Observer ~auth session_id
                      (* DET-OK: unchanged from main; the authority wrapper only re-indented it. *)
                      ~last_event_id:(Option.value ~default:0 last_event_id)
-                     ~on_disconnect:(fun () ->
+                     ~on_disconnect:(fun removal ->
                        Atomic.set disconnected true;
-                       Option.iter stop_sse_conn_if_current (Atomic.get owned_info)))
+                       stop_removed_sse_conn ~session_id owned_info removal))
                with
                | Error reg_err ->
                    let msg = Sse.registration_error_to_string reg_err in
                    Log.Server.warn "%s" msg;
                    respond_sse_register_error ~deps ~origin ~protocol_version reqd msg
-               | Ok (client_id, event_stream, evicted) ->
+               | Ok (client_id, event_stream) ->
                   stop_sse_session_before ~client_id session_id;
                   let headers =
                     Httpun.Headers.of_list
                       (sse_stream_headers ~deps session_id protocol_version origin)
                   in
                   let response = Httpun.Response.create ~headers `OK in
-                  (match evicted with
-                  | Some evicted_sid ->
-                      (* [Sse.register] dropped the oldest session to
-                         stay under its client cap. *)
-                      stop_sse_session evicted_sid
-                  | None -> ());
                   (match deps.get_runtime_result () with
                   | Error msg ->
                       (* No supervisor could own the response, so the stream
@@ -189,26 +183,20 @@ let handle_presence_events ~deps request reqd =
           (match
              Auth_oauth.with_expected_resource expected_resource (fun () ->
                Sse.register ~kind:Sse.Presence ~auth session_id ~last_event_id:0
-                 ~on_disconnect:(fun () ->
+                 ~on_disconnect:(fun removal ->
                    Atomic.set disconnected true;
-                   Option.iter stop_sse_conn_if_current (Atomic.get owned_info)))
+                   stop_removed_sse_conn ~session_id owned_info removal))
            with
            | Error reg_err ->
                let msg = Sse.registration_error_to_string reg_err in
                Log.Server.warn "%s" msg;
                respond_sse_register_error ~deps ~origin ~protocol_version reqd msg
-           | Ok (client_id, event_stream, evicted) ->
+           | Ok (client_id, event_stream) ->
               stop_sse_session_before ~client_id session_id;
               let headers =
                 presence_stream_headers ~deps raw_session_id protocol_version origin
               in
               let response = Httpun.Response.create ~headers `OK in
-          (match evicted with
-          | Some evicted_sid ->
-              (* [Sse.register] dropped the oldest session to stay
-                 under its client cap. *)
-              stop_sse_session evicted_sid
-          | None -> ());
           match deps.get_runtime_result () with
           | Error msg ->
               (* No supervisor could own the response, so the stream ends at

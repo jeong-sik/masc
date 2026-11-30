@@ -20,10 +20,10 @@ let with_observer f =
           Wire.negotiate_observer ~instance_id ~current_event_id:(Sse.current_id ())
             ~headers ~last_event_id
         in
-        match Sse.register ~kind:Sse.Observer ~auth session_id
+        match Sse.register ~kind:Sse.Observer ~on_disconnect:ignore ~auth session_id
                 ~last_event_id:(Option.value ~default:0 cursor) with
         | Error error -> fail (Sse.registration_error_to_string error)
-        | Ok (_, stream, _) -> handshake, cursor, stream
+        | Ok (_, stream) -> handshake, cursor, stream
       in
       f ~session_id ~connect)
 ;;

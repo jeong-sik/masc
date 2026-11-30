@@ -405,7 +405,7 @@ let test_transport_health_json () =
     let (_ : Masc.Session.McpSessionStore.mcp_session) =
       Masc.Session.McpSessionStore.get_or_create ~id:session_id ()
     in
-    match Masc.Sse.register ?kind ~auth session_id ~last_event_id with
+    match Masc.Sse.register ?kind ~on_disconnect:ignore ~auth session_id ~last_event_id with
     | Ok result -> result
     | Error e ->
         fail

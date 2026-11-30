@@ -47,6 +47,22 @@ type delivery =
 type delivery_stream
 (** A registered client's queue, observed whenever a delivery is taken. *)
 
+(** Why a client left the registry. Its [on_disconnect] receives the reason
+    and closes only the connection that registered it, so a successor that
+    reuses the session id is not stopped (#47514). *)
+type removal =
+  | Unregistered
+      (** {!unregister} or {!unregister_if_current} removed it. A delivery its
+          queue refused removes it the same way. *)
+  | Replaced
+      (** A newer registration of the same session took its place. The
+          registry does not run this hook. A transport that needs the
+          returned previous client's cleanup runs it with [Replaced]. *)
+  | Evicted_at_cap
+      (** A new session took the place of the oldest at {!max_clients}. *)
+  | Idle_expired
+      (** {!cleanup_stale} found no delivery or keepalive within its age. *)
+
 type client = {
   id : int;
   kind : session_kind;
@@ -57,7 +73,7 @@ type client = {
   last_event_id : int Atomic.t;
   created_at : float;
   last_seen_at : float Atomic.t;
-  on_disconnect : (unit -> unit) option;
+  on_disconnect : removal -> unit;
 }
 
 type client_registry_state = {
@@ -106,9 +122,9 @@ val fresh_client_id : unit -> int
     id alone neither registers a client nor admits a credential. *)
 
 val register :
-  ?kind:session_kind -> ?on_disconnect:(unit -> unit) -> ?observer_instance_id:string ->
+  ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
   auth:registration_auth -> string -> last_event_id:int ->
-  (int * delivery_stream * string option, registration_error) result
+  (int * delivery_stream, registration_error) result
 (** [register ~auth session_id ~last_event_id] validates the supplied
     bearer token and MCP session pair before admitting the client.
 
@@ -116,8 +132,12 @@ val register :
     was handed out by an earlier process, since ids only grow within one, and
     is registered as 0: every new event reaches the client.
 
-    [?on_disconnect] is part of the client published atomically in the
+    [on_disconnect] is part of the client published atomically in the
     registry, so a removal wakes that client even if its session is reused.
+    Every removal except {!close_all_clients} (shutdown) calls it once the
+    removal is committed, with the {!removal} reason. A cap eviction runs the
+    evicted client's hook the same way; no session id is handed back to stop
+    again.
 
     [?observer_instance_id] binds an Observer to its server-advertised
     workspace generation. The authenticated base path is always derived from
@@ -129,22 +149,22 @@ val register :
     without leaking a half-registered SSE client. *)
 
 val register_with_client :
-  ?kind:session_kind -> ?on_disconnect:(unit -> unit) -> ?observer_instance_id:string ->
+  ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
   auth:registration_auth -> string -> last_event_id:int ->
-  (client * client option * string option, registration_error) result
-(** As {!register}, but returns the exact committed client, the replaced
-    same-session client, and any cap-evicted session. An older registration
-    cannot replace a newer same-session client and returns [Registration_stale]. *)
+  (client * client option, registration_error) result
+(** As {!register}, but returns the exact committed client and the replaced
+    same-session client. An older registration cannot replace a newer
+    same-session client and returns [Registration_stale]. *)
 
 type 'admission_error standalone_observer_error =
   | Credential_refused of registration_error
   | Admission_refused of 'admission_error
 
 val register_standalone_observer_with_client :
-  ?on_disconnect:(unit -> unit) -> observer_instance_id:string ->
+  on_disconnect:(removal -> unit) -> observer_instance_id:string ->
   admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
   auth:registration_auth -> string -> last_event_id:int ->
-  (client * client option * string option, 'admission_error standalone_observer_error) result
+  (client * client option, 'admission_error standalone_observer_error) result
 (** Register a read-only Observer on a fresh server-generated connection id.
     The transport must authenticate and admit the workspace before calling
     this entrypoint, and must not pass a client-supplied session id. Bearer
@@ -158,10 +178,10 @@ val register_standalone_observer_with_client :
     and owner checks. *)
 
 val register_session_with_client :
-  ?kind:session_kind -> ?on_disconnect:(unit -> unit) -> ?observer_instance_id:string ->
+  ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
   admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
   auth:registration_auth -> string -> last_event_id:int ->
-  (client * client option * string option, 'admission_error standalone_observer_error) result
+  (client * client option, 'admission_error standalone_observer_error) result
 (** As {!register_with_client}, but invokes [admit credential] only after
     verifying the credential and an existing, non-expired, owner-matching
     session, preventing unauthenticated or unknown session ids from consuming
@@ -175,7 +195,11 @@ val touch : string -> unit
 val client_count : unit -> int
 val client_count_by_kind : session_kind -> int
 val close_all_clients : unit -> int
-val cleanup_stale : ?max_age_s:float -> unit -> string list
+val cleanup_stale : ?max_age_s:float -> unit -> unit
+(** Remove the clients idle longer than [max_age_s] (default 30 minutes) and
+    run each one's [on_disconnect] with [Idle_expired]. That hook closes the
+    removed client's own connection, so nothing is left for the caller to
+    stop by session id. *)
 
 (** {1 Events} *)
 

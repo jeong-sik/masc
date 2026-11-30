@@ -28,13 +28,13 @@ let with_test_workspace f =
     ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace workspace)
     (fun () -> f ~workspace ~auth)
 
-let register_exn ?kind ~auth session_id ~last_event_id =
+let register_exn ?kind ?(on_disconnect = ignore) ~auth session_id ~last_event_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
   let (_ : Session.McpSessionStore.mcp_session) =
     Session.McpSessionStore.get_or_create ~id:session_id ()
   in
-  match Sse.register ?kind ~auth session_id ~last_event_id with
+  match Sse.register ?kind ~on_disconnect ~auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
       fail
@@ -47,11 +47,11 @@ let test_unregister_if_current () =
     let session_id = "test_session" in
     let _noop _ = () in
 
-    let (id1, _, _) = register_exn ~auth session_id ~last_event_id:0 in
+    let (id1, _) = register_exn ~auth session_id ~last_event_id:0 in
     check bool "registered" true (exists session_id);
 
     (* Re-register same session_id (simulates reconnect) *)
-    let (id2, _, _) = register_exn ~auth session_id ~last_event_id:0 in
+    let (id2, _) = register_exn ~auth session_id ~last_event_id:0 in
     check bool "still registered" true (exists session_id);
 
     (* Old connection cleanup must not unregister the new connection *)
@@ -69,14 +69,13 @@ let test_cleanup_stale_respects_touch () =
     let stale_sid = "stale_session_" ^ string_of_int (Random.int 1000000) in
     let alive_sid = "alive_session_" ^ string_of_int (Random.int 1000000) in
     let _noop _ = () in
-    let (_id1, _, _) = register_exn ~auth stale_sid ~last_event_id:0 in
-    let (_id2, _, _) = register_exn ~auth alive_sid ~last_event_id:0 in
+    let (_id1, _) = register_exn ~auth stale_sid ~last_event_id:0 in
+    let (_id2, _) = register_exn ~auth alive_sid ~last_event_id:0 in
 
     Unix.sleepf 0.05;
     touch alive_sid;
 
-    let evicted = cleanup_stale ~max_age_s:0.02 () in
-    check bool "stale evicted" true (List.mem stale_sid evicted);
+    cleanup_stale ~max_age_s:0.02 ();
     check bool "stale removed" false (exists stale_sid);
     check bool "touched connection survives" true (exists alive_sid);
 
@@ -98,7 +97,7 @@ let test_concurrent_register_unregister () =
       for i = 0 to n - 1 do
         Eio.Fiber.fork ~sw (fun () ->
           let sid = prefix ^ string_of_int i in
-          let (_id, _, _) = register_exn ~auth sid ~last_event_id:0 in
+          let (_id, _) = register_exn ~auth sid ~last_event_id:0 in
           Eio.Fiber.yield ();
           unregister sid)
       done);
@@ -131,11 +130,120 @@ let test_client_count_linearized_under_domain_contention () =
           (client_count ()));
     ())
 
+module Conn = Server_mcp_transport_http_conn
+
+(* A connection over an in-memory httpun connection, as the transports
+   publish one. Nothing reads it, so it stays open until it is closed. *)
+let open_conn ~sw ~clock ~session_id ~client_id =
+  let reqd_ref = ref None in
+  let connection = Httpun.Server_connection.create (fun reqd -> reqd_ref := Some reqd) in
+  let request = "GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n" in
+  let len = String.length request in
+  ignore
+    (Httpun.Server_connection.read connection (Bigstringaf.of_string request ~off:0 ~len) ~off:0 ~len
+     : int);
+  match !reqd_ref with
+  | None -> fail "the in-memory connection parsed no request"
+  | Some reqd ->
+    let response =
+      Server_sse_response.respond ~sw ~clock ~stalled_after_s:600.0
+        (Masc.Http_reqd.of_httpun reqd) (Httpun.Response.create `OK)
+    in
+    Conn.make_sse_conn ~session_id ~client_id ~response ()
+
+(* Registers and publishes a connection the way the SSE transports do, with
+   [Conn.stop_removed_sse_conn] as its hook. [before_close] runs inside the
+   hook: after the registry removed the client, before anything is closed. *)
+let connect ~sw ~clock ~auth ?(before_close = fun () -> ()) session_id =
+  ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
+  let owned = Atomic.make None in
+  let on_disconnect removal =
+    before_close ();
+    Conn.stop_removed_sse_conn ~session_id owned removal
+  in
+  match
+    Sse.register_with_client ~kind:Sse.Observer ~on_disconnect ~auth session_id
+      ~last_event_id:0
+  with
+  | Error e -> fail (Sse.registration_error_to_string e)
+  | Ok (client, _) ->
+    let info = open_conn ~sw ~clock ~session_id ~client_id:client.Sse.id in
+    check bool "connection published" true (Conn.register_sse_conn_if_newer ~session_id ~info);
+    Atomic.set owned (Some info);
+    client.Sse.id, info
+
+(* #47514. The registry removes A, then runs A's hook. A reconnect under A's
+   session id lands first, as B. The hook closes A only: B keeps the session's
+   client and its published connection. The session's connect guard is
+   cleared, as it was when the transport stopped the session by id. *)
+let test_successor_survives_removal ~prepare ~remove () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_test_workspace (fun ~workspace:_ ~auth ->
+    Eio.Switch.run @@ fun sw ->
+    let clock = Eio.Stdenv.clock env in
+    ignore (Sse.close_all_clients () : int);
+    let session_id = "successor-" ^ string_of_int (Random.bits ()) in
+    let successor = ref None in
+    let reconnect () =
+      if Option.is_none !successor then
+        successor := Some (connect ~sw ~clock ~auth session_id)
+    in
+    let _, removed = connect ~sw ~clock ~auth ~before_close:reconnect session_id in
+    let others = prepare ~auth session_id in
+    Fun.protect ~finally:(fun () -> List.iter Sse.unregister (session_id :: others))
+      (fun () ->
+        check bool "the guard admits the first connect" true
+          (Result.is_ok (Conn.check_sse_connect_guard session_id));
+        check bool "the guard holds back a second connect" true
+          (Result.is_error (Conn.check_sse_connect_guard session_id));
+        remove ~auth session_id;
+        match !successor with
+        | None -> fail "no successor registered inside the removal hook"
+        | Some (successor_id, next) ->
+          check bool "the removed connection closed" true (Atomic.get removed.Conn.closed);
+          check bool "the successor connection stays open" false
+            (Atomic.get next.Conn.closed);
+          check bool "the successor stays published" true
+            (Conn.is_active_sse_session session_id);
+          check (option int) "the session's client is the successor" (Some successor_id)
+            (Option.map (fun (client : Sse.client) -> client.id)
+               (Sse.SMap.find_opt session_id (Atomic.get Sse.clients).entries));
+          check bool "the removal cleared the session's guard" true
+            (Result.is_ok (Conn.check_sse_connect_guard session_id))))
+
+let no_others ~auth:_ _session_id = []
+
+let remove_idle ~auth:_ _session_id =
+  Unix.sleepf 0.05;
+  Sse.cleanup_stale ~max_age_s:0.02 ()
+
+let newcomer session_id = session_id ^ "-newcomer"
+
+(* The removed connection is the oldest. The fillers bring the registry to
+   the cap, so the newcomer evicts it. *)
+let fill_to_cap ~auth session_id =
+  Unix.sleepf 0.01;
+  newcomer session_id
+  :: List.init (Sse.max_clients - Sse.client_count ()) (fun index ->
+    let filler = session_id ^ "-filler-" ^ string_of_int index in
+    ignore (register_exn ~auth filler ~last_event_id:0);
+    filler)
+
+let evict_at_cap ~auth session_id =
+  ignore (register_exn ~auth (newcomer session_id) ~last_event_id:0)
+
 let () =
   run "sse"
     [
       ("unregister_if_current", [test_case "guards reconnect" `Quick test_unregister_if_current]);
       ("cleanup_stale", [test_case "uses idle time" `Quick test_cleanup_stale_respects_touch]);
+      ("removal_hook", [
+        test_case "idle cleanup keeps a reconnected successor" `Quick
+          (test_successor_survives_removal ~prepare:no_others ~remove:remove_idle);
+        test_case "cap eviction keeps a reconnected successor" `Quick
+          (test_successor_survives_removal ~prepare:fill_to_cap ~remove:evict_at_cap);
+      ]);
       ("concurrency", [
         test_case "concurrent register/unregister" `Quick test_concurrent_register_unregister;
         test_case "client_count linearized under domain contention" `Quick

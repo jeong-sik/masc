@@ -34,13 +34,13 @@ let test_format_event_preserves_multiline_data () =
   | Error Sse.Missing_data_payload ->
       Alcotest.fail "format_event emitted a frame without a data field"
 
-let register_exn ~auth ?kind ?on_disconnect ?observer_instance_id session_id ~last_event_id =
+let register_exn ~auth ?kind ?(on_disconnect = ignore) ?observer_instance_id session_id ~last_event_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
   let (_ : Session.McpSessionStore.mcp_session) =
     Session.McpSessionStore.get_or_create ~id:session_id ()
   in
-  match Sse.register ?kind ?on_disconnect ?observer_instance_id ~auth session_id ~last_event_id with
+  match Sse.register ?kind ~on_disconnect ?observer_instance_id ~auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
       Alcotest.fail
@@ -60,7 +60,7 @@ let test_failed_broadcast_keeps_reconnected_successor ~auth () =
     (fun () ->
       ignore (register_exn ~auth ~kind:Observer successor_session ~last_event_id:0);
       ignore (register_exn ~auth ~kind:Observer first_session ~last_event_id:0
-        ~on_disconnect:(fun () ->
+        ~on_disconnect:(fun _ ->
           ignore (register_exn ~auth ~kind:Observer successor_session ~last_event_id:0);
           reconnected := true));
       (* The configured stream capacity is clamped to at most 1024. *)
@@ -401,7 +401,7 @@ let check_queue ~label ~max_depth ~hot_count =
 
 let test_queue_metrics_follow_delivery ~auth () =
   reset ();
-  let _, stream, _ =
+  let _, stream =
     register_exn ~auth ~kind:Observer "queue-metrics-drain" ~last_event_id:0 in
   Fun.protect ~finally:(fun () -> Sse.unregister "queue-metrics-drain") (fun () ->
     Sse.broadcast_to Observers (`Assoc ["type", `String "queued"]);
@@ -416,11 +416,11 @@ let test_queue_metrics_follow_delivery ~auth () =
 let test_retired_stream_cannot_change_successor_metrics ~auth () =
   reset ();
   let session_id = "queue-metrics-reconnect" in
-  let old_id, old_stream, _ =
+  let old_id, old_stream =
     register_exn ~auth ~kind:Observer session_id ~last_event_id:0 in
   Fun.protect ~finally:(fun () -> Sse.unregister session_id) (fun () ->
     Sse.broadcast_to Observers (`Assoc ["type", `String "old"]);
-    let new_id, new_stream, _ =
+    let new_id, new_stream =
       register_exn ~auth ~kind:Observer session_id ~last_event_id:0 in
     Alcotest.(check bool) "replacement has a new owner" true (old_id <> new_id);
     Sse.broadcast_to Observers (`Assoc ["type", `String "new"]);
@@ -433,7 +433,7 @@ let test_retired_stream_cannot_change_successor_metrics ~auth () =
 let test_concurrent_enqueue_and_drain_metrics ~auth () =
   reset ();
   let session_id = "queue-metrics-domains" in
-  let _, stream, _ =
+  let _, stream =
     register_exn ~auth ~kind:Observer session_id ~last_event_id:0 in
   let produced = Atomic.make 0 and acknowledged = Atomic.make 0 in
   let stop = Atomic.make false and failure = Atomic.make None in

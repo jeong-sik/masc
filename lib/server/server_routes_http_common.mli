@@ -85,10 +85,6 @@ val validate_origin :
 val mcp_headers : string -> string -> (string * string) list
 val json_headers : string -> string -> string -> (string * string) list
 
-(** {1 SSE session control} *)
-
-val stop_sse_session : string -> unit
-
 (** {1 MCP HTTP route handlers} *)
 
 val handle_get_mcp :

@@ -916,9 +916,7 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
             if not (Atomic.get previous_cleanup_done) then
               match Atomic.get previous_cleanup with
               | Some previous when Atomic.compare_and_set previous_cleanup_done false true ->
-                (match previous.Sse.on_disconnect with
-                 | Some hook -> hook ()
-                 | None -> ())
+                previous.Sse.on_disconnect Sse.Replaced
               | Some _ | None -> ()
           in
           let disconnect_play () =
@@ -932,7 +930,7 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
                   session_id (Play_room.error_message error))
               (Atomic.get play_registration)
           in
-          let on_disconnect () =
+          let on_disconnect removal =
             Eio.Cancel.protect (fun () ->
               Atomic.set disconnected true;
               !disconnect_test_hook (Atomic.get owned_info);
@@ -940,7 +938,7 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
                 ~finally:(fun () ->
                   disconnect_play ();
                   cleanup_previous ())
-                (fun () -> Option.iter stop_sse_conn_if_current (Atomic.get owned_info)));
+                (fun () -> stop_removed_sse_conn ~session_id owned_info removal));
             Eio.Fiber.check ()
           in
           let renew_play () =
@@ -1034,19 +1032,19 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
                   unauthenticated or mismatched caller disconnect a live
                   victim session. *)
                respond_sse_register_error ~deps ~origin ~protocol_version reqd msg
-           | Ok (client, previous, _) when not (scope_is_current ()) ->
+           | Ok (client, previous) when not (scope_is_current ()) ->
               Atomic.set previous_cleanup previous;
               Sse.unregister_if_current session_id client.id;
               stop_sse_session_before ~client_id:client.id session_id;
               cleanup_previous ();
               refuse_workspace Workspace.Workspace_precondition_failed
-           | Ok (client, previous, _) when sse_kind = Sse.Observer && not (deps.is_ready ()) ->
+           | Ok (client, previous) when sse_kind = Sse.Observer && not (deps.is_ready ()) ->
               Atomic.set previous_cleanup previous;
               Sse.unregister_if_current session_id client.id;
               stop_sse_session_before ~client_id:client.id session_id;
               cleanup_previous ();
               respond_not_ready ~deps request reqd
-           | Ok (client, previous, evicted) ->
+           | Ok (client, previous) ->
               with_play_presence previous client (fun () ->
               let client_id = client.id in
               let event_stream = client.event_stream in
@@ -1124,12 +1122,6 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
                 Sse.unregister_if_current session_id client_id;
                 respond_not_ready ~deps request reqd
               end else (
-          (match evicted with
-          | Some evicted_sid ->
-              (* [Sse.register] dropped the oldest session to stay
-                 under its client cap. *)
-              stop_sse_session evicted_sid
-          | None -> ());
           match (match attested_runtime with
              | Some result -> result
              | None -> deps.get_runtime_result ()) with

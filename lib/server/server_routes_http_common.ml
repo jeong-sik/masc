@@ -163,8 +163,6 @@ let mcp_headers = Server_mcp_transport_http.mcp_headers
 
 let json_headers = mcp_transport_json_headers
 
-let stop_sse_session = Server_mcp_transport_http.stop_sse_session
-
 let handle_get_mcp ?(profile = Server_mcp_transport_http.Full) ?sse_kind
     request reqd =
   Server_mcp_transport_http.handle_get_mcp ~deps:(mcp_transport_http_deps ())

@@ -906,14 +906,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
         ; "memory_writers", pulse_memory_writers
         ];
       (try
-         let stale_sids = Sse.cleanup_stale () in
-         List.iter Server_routes_http_common.stop_sse_session stale_sids;
-         if stale_sids <> []
-         then
-           Log.Server.info
-             "Reaped %d stale connections (active: %d)"
-             (List.length stale_sids)
-             (Sse.client_count ());
+         Sse.cleanup_stale ();
          let evicted_events = Sse.cleanup_expired_events () in
          if evicted_events > 0
          then

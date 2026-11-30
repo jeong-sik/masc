@@ -25,12 +25,12 @@ val handle_ag_ui_events :
     3. Read [last-event-id] header (replay anchor).
     4. Run {!check_sse_connect_guard} — on rate-limit reject with
        {!respond_sse_rate_limited} (HTTP 429) and stop.
-    5. {!stop_sse_session_preserve_guard} on the session id (drops a
-       previous SSE stream for the same session without re-arming the
-       guard).
-    6. Register as an {!Sse.Observer} with {!Sse.register} — receives a
-       per-client event stream and a possibly-evicted prior session id.
-       Evicted session is fully stopped.
+    5. Register as an {!Sse.Observer} with {!Sse.register} — receives a
+       per-client event stream. Its [on_disconnect] is
+       {!Server_mcp_transport_http_conn.stop_removed_sse_conn}, so a removal
+       or cap eviction closes only this connection.
+    6. {!stop_sse_session_before} with the new client id (drops an older
+       SSE stream for the same session without re-arming the guard).
     7. Send a synthetic AG-UI [Run_started] prime event so the client
        can observe the connection has settled.
     8. If [last-event-id] was present, replay missed observer events via

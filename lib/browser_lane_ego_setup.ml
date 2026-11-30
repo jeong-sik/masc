@@ -111,7 +111,11 @@ let set_key ~(table : Browser_configuration.live_ego) text = function
        Toml_line_editor.edit_table_scalar text ~path:table_path ~key:"space" ~value:(Some name)
      | Existing_space id -> Toml_line_editor.edit_table_int text ~path:table_path ~key:"space" ~value:id)
 
-let edit_text ~table ~set text = List.fold_left (set_key ~table) text set
+let edit_text ~table ~set text =
+  List.fold_left
+    (fun edited key -> Result.bind edited (fun text -> set_key ~table text key))
+    (Ok text)
+    set
 
 (* What the loader reads from the edited text is the table that was asked for. *)
 let reads_back ~table text =
@@ -136,7 +140,11 @@ let editable ~existing text =
 
 let edited ~existing ~table ~set text =
   let* () = editable ~existing text in
-  let text = edit_text ~table ~set text in
+  let* text =
+    edit_text ~table ~set text
+    |> Result.map_error (fun unclosed ->
+      Table_refused (Toml_line_editor.unclosed_value_message unclosed))
+  in
   let* () = reads_back ~table text in
   Ok text
 

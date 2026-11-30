@@ -1163,9 +1163,7 @@ let fresh_turn_state ~(model : Model.t) ~keeper =
         (fun (row : Wire_fleet.keeper_turn_row) ->
           if String.equal row.keeper_name keeper then Some row.state else None)
         data
-  | Observed.Value { freshness = Observed.Stale; _ }
-  | Observed.Value { freshness = Observed.Rereading _; _ }
-  | Observed.Value { freshness = Observed.Reread_failed _; _ } | Observed.Loading _
+  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _
   | Observed.Absent | Observed.Unreported | Observed.Failed _ -> None
 
 let live_turn_observed ~model ~keeper (turn : Wire_fleet.active_turn) =

@@ -1088,8 +1088,6 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
           (Some post_id)
     | Observed.Loading _
     | Observed.Value { freshness = Observed.Stale; _ }
-    | Observed.Value { freshness = Observed.Rereading _; _ }
-    | Observed.Value { freshness = Observed.Reread_failed _; _ }
     | Observed.Absent
     | Observed.Unreported
     | Observed.Failed _ ->
@@ -1199,8 +1197,6 @@ let jump_to_knowledge_wiki ?zoomed ?return_from (m : Model.t) (slug : string) =
     | ( Some _
       , ( Observed.Loading _
         | Observed.Value { freshness = Observed.Stale; _ }
-        | Observed.Value { freshness = Observed.Rereading _; _ }
-        | Observed.Value { freshness = Observed.Reread_failed _; _ }
         | Observed.Absent
         | Observed.Unreported
         | Observed.Failed _ ) )
@@ -2106,8 +2102,6 @@ let open_palette (m : Model.t) mode =
           | Observed.Value { freshness = Observed.Fresh; _ } -> []
           | Observed.Loading _
           | Observed.Value { freshness = Observed.Stale; _ }
-          | Observed.Value { freshness = Observed.Rereading _; _ }
-          | Observed.Value { freshness = Observed.Reread_failed _; _ }
           | Observed.Absent
           | Observed.Unreported
           | Observed.Failed _ ->
@@ -2118,8 +2112,6 @@ let open_palette (m : Model.t) mode =
           | Observed.Value { freshness = Observed.Fresh; _ } -> []
           | Observed.Loading _
           | Observed.Value { freshness = Observed.Stale; _ }
-          | Observed.Value { freshness = Observed.Rereading _; _ }
-          | Observed.Value { freshness = Observed.Reread_failed _; _ }
           | Observed.Absent
           | Observed.Unreported
           | Observed.Failed _ ->
@@ -7919,9 +7911,7 @@ let queue_run_next_target (m : Model.t) =
                            else Some turn.interrupt_token
                        | Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _ -> None)
                      data
-               | Observed.Value { freshness = Observed.Stale; _ }
-               | Observed.Value { freshness = Observed.Rereading _; _ }
-               | Observed.Value { freshness = Observed.Reread_failed _; _ } | Observed.Loading _
+               | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _
                | Observed.Absent | Observed.Unreported | Observed.Failed _ -> None
              in
              Some { keeper; request_id; body; interrupt_token }
@@ -14099,8 +14089,6 @@ let apply_move (m : Model.t) dir =
                                     Option.equal String.equal
                                       knowledge.active_thread_target (Some post_id)
                                 | Observed.Value { freshness = Observed.Stale; _ }
-                                | Observed.Value { freshness = Observed.Rereading _; _ }
-                                | Observed.Value { freshness = Observed.Reread_failed _; _ }
                                 | Observed.Absent
                                 | Observed.Unreported
                                 | Observed.Failed { retryable = true; _ } ->
@@ -14530,8 +14518,6 @@ let apply_move (m : Model.t) dir =
                                 []
                             | Observed.Loading _
                             | Observed.Value { freshness = Observed.Stale; _ }
-                            | Observed.Value { freshness = Observed.Rereading _; _ }
-                            | Observed.Value { freshness = Observed.Reread_failed _; _ }
                             | Observed.Absent
                             | Observed.Unreported
                             | Observed.Failed { retryable = true; _ } ->

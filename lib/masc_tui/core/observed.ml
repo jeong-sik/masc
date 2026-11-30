@@ -1,3 +1,14 @@
+type freshness = Fresh | Stale
+
+let equal_freshness a b =
+  match a, b with
+  | Fresh, Fresh | Stale, Stale -> true
+  | Fresh, Stale | Stale, Fresh -> false
+
+let freshness_is_stale = function
+  | Fresh -> false
+  | Stale -> true
+
 type read = { epoch : Epoch.t; since_ns : Clock.Mono.t; deadline_ns : Clock.Mono.t }
 
 let read ~epoch ~since_ns ~deadline_ns = { epoch; since_ns; deadline_ns }
@@ -14,26 +25,26 @@ let equal_failure a b =
   && Bool.equal a.retryable b.retryable
   && Clock.Mono.equal a.at b.at
 
-type freshness = Fresh | Stale | Rereading of read | Reread_failed of failure
+type reading = Idle | Reading of read | Read_failed of failure
 
-let equal_freshness a b =
+let equal_reading a b =
   match a, b with
-  | Fresh, Fresh | Stale, Stale -> true
-  | Rereading r1, Rereading r2 -> equal_read r1 r2
-  | Reread_failed f1, Reread_failed f2 -> equal_failure f1 f2
-  | Fresh, (Stale | Rereading _ | Reread_failed _)
-  | Stale, (Fresh | Rereading _ | Reread_failed _)
-  | Rereading _, (Fresh | Stale | Reread_failed _)
-  | Reread_failed _, (Fresh | Stale | Rereading _) ->
+  | Idle, Idle -> true
+  | Reading r1, Reading r2 -> equal_read r1 r2
+  | Read_failed f1, Read_failed f2 -> equal_failure f1 f2
+  | Idle, (Reading _ | Read_failed _)
+  | Reading _, (Idle | Read_failed _)
+  | Read_failed _, (Idle | Reading _) ->
       false
-
-let freshness_is_stale = function
-  | Fresh -> false
-  | Stale | Rereading _ | Reread_failed _ -> true
 
 type +'a t =
   | Loading of read
-  | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
+  | Value of {
+      data : 'a;
+      observed_at : Clock.Mono.t;
+      freshness : freshness;
+      reading : reading;
+    }
   | Absent
   | Unreported
   | Failed of failure
@@ -48,18 +59,20 @@ type 'a answer = { data : 'a; observed_at : Clock.Mono.t }
 let answer ~observed_at data = { data; observed_at }
 
 let settle (answer : 'a answer) (_ : 'a t) =
-  Value { data = answer.data; observed_at = answer.observed_at; freshness = Fresh }
+  Value
+    { data = answer.data; observed_at = answer.observed_at; freshness = Fresh; reading = Idle }
 
-let known ~observed_at data = Value { data; observed_at; freshness = Fresh }
+let known ~observed_at data = Value { data; observed_at; freshness = Fresh; reading = Idle }
 
 let fetch_failed ~reason ~retryable ~at = function
-  | Value { data; observed_at; freshness = _ } -> Value { data; observed_at; freshness = Stale }
+  | Value { data; observed_at; freshness = _; reading } ->
+      Value { data; observed_at; freshness = Stale; reading }
   | Loading _ | Absent | Unreported | Failed _ -> Failed { reason; retryable; at }
 
 let map f = function
   | Loading read -> Loading read
-  | Value { data; observed_at; freshness } ->
-      Value { data = f data; observed_at; freshness }
+  | Value { data; observed_at; freshness; reading } ->
+      Value { data = f data; observed_at; freshness; reading }
   | Absent -> Absent
   | Unreported -> Unreported
   | Failed failure -> Failed failure
@@ -67,13 +80,13 @@ let map f = function
 let bind t f =
   match t with
   | Loading read -> Loading read
-  | Value { data; observed_at = _; freshness = _ } -> f data
+  | Value { data; observed_at = _; freshness = _; reading = _ } -> f data
   | Absent -> Absent
   | Unreported -> Unreported
   | Failed failure -> Failed failure
 
 let to_option = function
-  | Value { data; observed_at = _; freshness = _ } -> Some data
+  | Value { data; observed_at = _; freshness = _; reading = _ } -> Some data
   | Loading _ | Absent | Unreported | Failed _ -> None
 
 let is_loading = function
@@ -85,7 +98,7 @@ let is_value = function
   | Loading _ | Absent | Unreported | Failed _ -> false
 
 let is_stale = function
-  | Value { freshness; data = _; observed_at = _ } -> freshness_is_stale freshness
+  | Value { freshness; data = _; observed_at = _; reading = _ } -> freshness_is_stale freshness
   | Loading _ | Absent | Unreported | Failed _ -> false
 
 let is_failed = function
@@ -93,13 +106,13 @@ let is_failed = function
   | Loading _ | Value _ | Absent | Unreported -> false
 
 let mark_stale = function
-  | Value { data; observed_at; freshness = _ } ->
-      Value { data; observed_at; freshness = Stale }
+  | Value { data; observed_at; freshness = _; reading } ->
+      Value { data; observed_at; freshness = Stale; reading }
   | Failed failure -> Failed { failure with retryable = true }
   | (Loading _ | Absent | Unreported) as other -> other
 
 let observed_at = function
-  | Value { observed_at; data = _; freshness = _ } -> Some observed_at
+  | Value { observed_at; data = _; freshness = _; reading = _ } -> Some observed_at
   | Loading _ | Absent | Unreported | Failed _ -> None
 
 let equal eq a b =
@@ -109,6 +122,7 @@ let equal eq a b =
       eq v1.data v2.data
       && Clock.Mono.equal v1.observed_at v2.observed_at
       && equal_freshness v1.freshness v2.freshness
+      && equal_reading v1.reading v2.reading
   | Absent, Absent | Unreported, Unreported -> true
   | Failed f1, Failed f2 -> equal_failure f1 f2
   | Loading _, (Value _ | Absent | Unreported | Failed _)

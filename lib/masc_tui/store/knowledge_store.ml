@@ -1997,12 +1997,14 @@ let invalidate_artifacts t =
     artifacts = Observed.mark_stale t.artifacts;
     artifact_list_generation = t.artifact_list_generation + 1 }
 
-let apply_artifacts ~observed_at artifacts t =
-  { t with artifacts = Observed.settle (Observed.answer ~observed_at artifacts) t.artifacts }
-
-let apply_older_artifacts ~observed_at artifacts t =
-  let t = apply_artifacts ~observed_at artifacts t in
-  { t with artifacts = Observed.mark_stale t.artifacts }
+let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
+  let settled = Observed.settle (Observed.answer ~observed_at artifacts) t.artifacts in
+  let artifacts =
+    match freshness with
+    | Observed.Fresh -> settled
+    | Observed.Stale -> Observed.mark_stale settled
+  in
+  { t with artifacts }
 
 let apply_world_memory ~observed_at mem t =
   {

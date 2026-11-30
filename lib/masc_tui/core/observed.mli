@@ -4,6 +4,13 @@
     items, metrics unreported by the provider/backend, and structured fetch
     failures so missing data is never collapsed to [0] or [""]. *)
 
+type freshness =
+  | Fresh  (** The last answer stands. *)
+  | Stale
+      (** The slot shows an answer that may no longer stand: the question
+          changed after it, a later read failed, or the answer came from an
+          older question. *)
+
 type read = private {
   epoch : Epoch.t;  (** The epoch the request was sent in. *)
   since_ns : Clock.Mono.t;  (** When the request was sent. *)
@@ -20,22 +27,21 @@ type failure = { reason : string; retryable : bool; at : Clock.Mono.t }
 (** Why a read failed, whether the same read may succeed later, and when it
     failed. *)
 
-type freshness =
-  | Fresh  (** The last answer stands. *)
-  | Stale
-      (** The slot shows an answer that may no longer stand: the question
-          changed after it, a later read failed, or the answer came from an
-          older question. *)
-  | Rereading of read  (** The slot keeps its answer while [read] is out. *)
-  | Reread_failed of failure
-      (** The slot keeps its answer; the last read for it failed. *)
-(** Nothing builds [Rereading] or [Reread_failed] yet. Until the planner can
-    tell whether a read is still alive, both count as stale ([is_stale] is
-    true), so the slot is asked for again as a [Stale] one is. *)
+type reading =
+  | Idle  (** No read for this slot is out, and the last one did not fail. *)
+  | Reading of read  (** The slot keeps its answer while [read] is out. *)
+  | Read_failed of failure  (** The slot keeps its answer; the last read failed. *)
+(** What the slot's reads are doing, apart from whether its answer still
+    stands ([freshness]). Nothing sets [Reading] or [Read_failed] yet. *)
 
 type +'a t = private
   | Loading of read  (** A request whose answer fills this slot is out. *)
-  | Value of { data : 'a; observed_at : Clock.Mono.t; freshness : freshness }
+  | Value of {
+      data : 'a;
+      observed_at : Clock.Mono.t;
+      freshness : freshness;
+      reading : reading;
+    }
   | Absent
   | Unreported
   | Failed of failure

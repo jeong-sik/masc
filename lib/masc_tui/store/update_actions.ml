@@ -920,11 +920,7 @@ let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
   match Knowledge_store.wiki_page_for ~slug m.knowledge with
   | Observed.Value { data = d; freshness = Observed.Fresh; _ } ->
       (Model.open_wiki_edit_modal_for_detail d m, [])
-  | Observed.Value { freshness = Observed.Stale; _ }
-  | Observed.Value { freshness = Observed.Rereading _; _ }
-  | Observed.Value { freshness = Observed.Reread_failed _; _ }
-  | Observed.Loading _
-  | Observed.Absent
+  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
   | Observed.Unreported | Observed.Failed _ ->
       let m =
         {
@@ -9543,8 +9539,6 @@ and execute_action ~now (m : Model.t) action =
               not (Wire_infra.equal_workspace_scope sc scope)
           | Observed.Loading _
           | Observed.Value { freshness = Observed.Stale; _ }
-          | Observed.Value { freshness = Observed.Rereading _; _ }
-          | Observed.Value { freshness = Observed.Reread_failed _; _ }
           | Observed.Absent
           | Observed.Unreported
           | Observed.Failed _ ->

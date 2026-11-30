@@ -2921,7 +2921,7 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
    is no measured fill. *)
 let context_gauge_reading (k : Wire_fleet.keeper_summary) =
   match k.context with
-  | Observed.Value { data; observed_at = _; freshness = _ } ->
+  | Observed.Value { data; observed_at = _; freshness = _; reading = _ } ->
       let used, estimated =
         match Fleet_store.context_display data with
         | Fleet_store.Context_fill { ratio; estimated } ->
@@ -3158,9 +3158,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   match queue.read with
                   | Observed.Value { freshness = Observed.Fresh; _ } ->
                       Say.make ~ko:"실행 중인 묶음" ~en:"Running batch"
-                  | Observed.Value { freshness = Observed.Stale; _ }
-                  | Observed.Value { freshness = Observed.Rereading _; _ }
-                  | Observed.Value { freshness = Observed.Reread_failed _; _ } | Observed.Failed _
+                  | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _
                   | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
                       Say.make ~ko:"마지막 확인 묶음" ~en:"Last observed batch"
                 in

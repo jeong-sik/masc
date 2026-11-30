@@ -1741,7 +1741,8 @@ let mark_operator_note_absent ~requested_at ~keeper t =
 let mark_operator_note_failed ~at ~requested_at ~keeper ~reason ~retryable t =
   update_keeper ~keeper
     (fun ks ->
-      { ks with operator_note = Observed.fetch_failed ~reason ~retryable ~at ks.operator_note;
+      { ks with operator_note =
+                  Observed.settle (Observed.answer_failed { reason; retryable; at }) ks.operator_note;
                 operator_note_absent = false;
                 operator_note_read_after = Clock.Mono.max ks.operator_note_read_after requested_at })
     t

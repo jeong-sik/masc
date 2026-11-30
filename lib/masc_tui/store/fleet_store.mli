@@ -464,7 +464,8 @@ val set_chat_queue :
 
 val queue_read_slot : chat_queue -> unit Observed.t
 (** The slot a queue read's transition starts from. The queue read holds no
-    data, so a finished read counts as no answer. The slot is [Loading] from a
+    data, so a finished read counts as no answer ([Observed.without_value]).
+    The slot is [Loading] from a
     read's first partial page, or from the run-next POST and its read-back,
     until the answer;
     the queue GETs the planner and the SSE handler send are not reserved.

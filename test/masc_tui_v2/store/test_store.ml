@@ -9136,8 +9136,9 @@ let test_fetch_failure_lands_on_panel_slot () =
 let test_failure_is_asked_again_for_a_new_question () =
   (match
      Observed.invalidate
-       (Observed.fetch_failed ~reason:"board[0]: drift" ~retryable:false
-          ~at:t0 Observed.unreported)
+       (Observed.settle
+          (Observed.answer_failed { reason = "board[0]: drift"; retryable = false; at = t0 })
+          Observed.unreported)
    with
   | Observed.Failed { retryable; reason; _ } ->
       Alcotest.(check bool) "new parameters make the failure retryable" true
@@ -10020,7 +10021,8 @@ let test_infra_changes_follow_the_selected_repository () =
     |> Infra_store.apply_repo_activity ~repo_id:"masc" ~observed_at:t1
          masc_answer
     |> Infra_store.fail_repo_activity ~repo_id:"masc"
-         (Observed.fetch_failed ~reason:"HTTP 503" ~retryable:true ~at:t1)
+         (Observed.settle
+            (Observed.answer_failed { reason = "HTTP 503"; retryable = true; at = t1 }))
   in
   Alcotest.(check (list string))
     "a late answer for the previous repository is dropped" [] (paths inf3);
@@ -12120,6 +12122,62 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
   in
   check_tab "Work pipeline" Nav.Work_pipeline;
   check_tab "Work inbox" Nav.Work_inbox
+
+(* A refusal a branch used to write straight into the slot still replaces the
+   value, so the planner stops asking until a notice or r. A notice during
+   the read makes the refusal retryable. *)
+let test_a_refused_read_replaces_the_value_and_keeps_a_notice () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let held =
+    { base with
+      nav = { base.nav with workspace = Nav.Pulse };
+      runtime =
+        { base.runtime with
+          lane_addon_asks =
+            Observed.settle (Observed.answer ~observed_at:t0 []) Observed.unreported } }
+  in
+  let refuse (m : Model.t) =
+    fst
+      (Update.step ~now:t1 m
+         (Msg.Http_reply
+            { epoch = m.epoch;
+              reply =
+                Msg.Reply_lane_addon_asks
+                  (Error (Msg.Http_error { status = 403; body = "no"; api_error = None })) }))
+  in
+  let asks_again ~force (m : Model.t) =
+    List.exists
+      (function
+        | Cmd.Http_get { req = Cmd.Get_lane_addon_asks { include_resolved = false }; _ } -> true
+        | _ -> false)
+      (Cmd.flatten (View_fetches.fetches_for_current_view ~force m))
+  in
+  let failed_with ~retryable = function
+    | Observed.Failed f -> Bool.equal f.retryable retryable
+    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported -> false
+  in
+  let refused = refuse held in
+  Alcotest.(check bool) "a refusal replaces the value with a final failure" true
+    (failed_with ~retryable:false refused.runtime.lane_addon_asks);
+  Alcotest.(check bool) "a final refusal is not asked again" false
+    (asks_again ~force:false refused);
+  Alcotest.(check bool) "r asks again" true (asks_again ~force:true refused);
+  let read =
+    Cmd.read_of_get ~epoch:held.epoch ~now:t0
+      (Cmd.Get_lane_addon_asks { include_resolved = false })
+  in
+  let noticed =
+    { held with
+      runtime =
+        { held.runtime with
+          lane_addon_asks =
+            Observed.invalidate (Observed.reserve read held.runtime.lane_addon_asks) } }
+  in
+  let refused_after_notice = refuse noticed in
+  Alcotest.(check bool) "a refusal after a notice is retryable" true
+    (failed_with ~retryable:true refused_after_notice.runtime.lane_addon_asks);
+  Alcotest.(check bool) "a retryable refusal is asked again" true
+    (asks_again ~force:false refused_after_notice)
 
 (* Each backlog notice sends the next verification generation, and the reply
    guard drops older generations' answers. The newer generation takes the slot,
@@ -26213,6 +26271,8 @@ let () =
             `Quick test_a_newer_verification_generation_takes_the_slot;
           Alcotest.test_case "A write refresh turns the slots it re-reads stale"
             `Quick test_a_write_refresh_turns_the_slots_it_rereads_stale;
+          Alcotest.test_case "A refused read replaces the value and keeps a notice"
+            `Quick test_a_refused_read_replaces_the_value_and_keeps_a_notice;
           Alcotest.test_case "A goals failure ends the planning read"
             `Quick test_a_goals_failure_ends_the_planning_read;
           Alcotest.test_case

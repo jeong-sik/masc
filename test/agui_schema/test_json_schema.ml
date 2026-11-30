@@ -1,7 +1,7 @@
 open Agui_json_schema
 
 let json text =
-  match Json_value.of_yojson (Yojson.Safe.from_string text) with
+  match Json_value.parse text with
   | Ok value -> value
   | Error e -> Alcotest.fail (Json_value.parse_error_to_string e)
 
@@ -122,7 +122,7 @@ let fractions_order_against_integers =
 
 let patterns_match_code_points =
   expect (compiled {|"pattern": "^[^a]{2}$|^x.y$|^\\/-[\\--z]$"|})
-    [ ({|"ê한"|}, []); ({|"ab"|}, [ "pattern@" ]); ({|"x한y"|}, []); ("\"x\ny\"", [ "pattern@" ]);
+    [ ({|"ê한"|}, []); ({|"ab"|}, [ "pattern@" ]); ({|"x한y"|}, []); ({|"x\ny"|}, [ "pattern@" ]); ({|"x\u2028y"|}, [ "pattern@" ]);
       ({|"/-q"|}, []); ({|"/-!"|}, [ "pattern@" ]) ]
 
 let refuses text expected () =
@@ -157,6 +157,8 @@ let refusals =
       ("/pattern", {|schema "/pattern": pattern "a{2": at code point 3: expected } or , in {n,m}|}) );
     ( document {|"pattern": "[a-]"|},
       ("/pattern", {|schema "/pattern": pattern "[a-]": at code point 2: escape - inside a class unless it joins a range|}) );
+    ( document {|"pattern": "a{100001}"|},
+      ("/pattern", {|schema "/pattern": pattern "a{100001}": expands to more than 100000 states|}) );
     ( document {|"pattern": "^*"|},
       ("/pattern", {|schema "/pattern": pattern "^*": at code point 1: an anchor cannot be repeated|}) );
     ( document {|"$defs": {"A": {"allOf": [{"$ref": "#/$defs/B"}]}, "B": {"$ref": "#/$defs/A"}}|},
@@ -167,9 +169,46 @@ let refusals =
   |> List.map (fun (text, expected) -> Alcotest.test_case (fst expected) `Quick (refuses text expected))
 
 let parse_refuses text expected () =
-  match Json_value.of_yojson (Yojson.Safe.from_string text) with
+  match Json_value.parse text with
   | Ok _ -> Alcotest.fail "parsed"
-  | Error e -> Alcotest.(check string) text expected (Json_value.parse_error_to_string e)
+  | Error e -> Alcotest.(check string) (String.escaped text) expected (Json_value.parse_error_to_string e)
+
+let blank_is_a_syntax_error () =
+  match Json_value.parse " " with
+  | Error (Syntax _) -> ()
+  | Ok _ | Error (Not_utf_8 _ | Unescaped_control _ | Comment _ | Non_finite_number _ | Duplicate_member _) ->
+    Alcotest.fail "expected Yojson's syntax error"
+
+(* A long integer literal is read exactly, beyond binary64. *)
+let long_integer_literals_are_exact =
+  let ten_to_400 = "1" ^ String.make 400 '0' in
+  expect (compiled {|"type": "integer", "maximum": 1e300|})
+    [ (ten_to_400, [ "maximum@" ]); ("-" ^ ten_to_400, []); ("1e300", []) ]
+
+(* An escaped lone low surrogate is one code point, as ECMA-262 reads it,
+   not three U+FFFD. *)
+let lone_surrogates_are_one_code_point () =
+  expect (compiled {|"pattern": "^.$"|}) [ ({|"\udc00"|}, []); ({|"\udc00\udc00"|}, [ "pattern@" ]) ] ();
+  expect (compiled {|"pattern": "^[\udc00]$"|})
+    [ ({|"\udc00"|}, []); ({|"\ufffd"|}, [ "pattern@" ]) ] ()
+
+(* Each of these took time exponential in the repeat count or the string
+   length when matching backtracked; one pass over the automaton is linear
+   in the string. *)
+let patterns_run_in_linear_time () =
+  expect (compiled {|"pattern": "^(|){60}x"|}) [ ({|""|}, [ "pattern@" ]) ] ();
+  expect (compiled {|"pattern": "^(a|a)*$"|})
+    [ ({|"|} ^ String.make 40 'a' ^ {|b"|}, [ "pattern@" ]); ({|"|} ^ String.make 40 'a' ^ {|"|}, []) ] ();
+  let pointer = "/" ^ String.make 1_000_000 'a' in
+  expect (compiled {|"pattern": "^(/([^/~]|~[01])*)*$"|})
+    [ ({|"|} ^ pointer ^ {|"|}, []); ({|"|} ^ pointer ^ {|~"|}, [ "pattern@" ]) ] ()
+
+let wide_objects_parse () =
+  let members = List.init 100_000 (fun i -> Printf.sprintf {|"k%d": %d|} i i) in
+  match Json_value.parse ("{" ^ String.concat ", " members ^ "}") with
+  | Ok (Object members) -> Alcotest.(check int) "members" 100_000 (List.length members)
+  | Ok (Null | Bool _ | Number _ | String _ | Array _) -> Alcotest.fail "not an object"
+  | Error e -> Alcotest.fail (Json_value.parse_error_to_string e)
 
 (* The pinned copy compiles, and a frame differs from its 1.0 definition
    exactly as RFC-agui-1-0-conformance §1.1 counts: a float timestamp fails
@@ -219,13 +258,25 @@ let () =
           Alcotest.test_case "additionalProperties schema" `Quick additional_properties_schema_rejects;
           Alcotest.test_case "numbers across forms" `Quick numbers_compare_across_forms;
           Alcotest.test_case "fractions against integers" `Quick fractions_order_against_integers;
-          Alcotest.test_case "patterns over code points" `Quick patterns_match_code_points ] );
+          Alcotest.test_case "patterns over code points" `Quick patterns_match_code_points;
+          Alcotest.test_case "long integer literals" `Quick long_integer_literals_are_exact;
+          Alcotest.test_case "lone surrogates" `Quick lone_surrogates_are_one_code_point;
+          Alcotest.test_case "patterns in linear time" `Quick patterns_run_in_linear_time;
+          Alcotest.test_case "wide objects" `Quick wide_objects_parse ] );
       ("compile refuses", refusals);
       ( "parse refuses",
         [ Alcotest.test_case "NaN" `Quick
-            (parse_refuses {|{"a": NaN}|} {|"/a": NaN, Infinity and numbers beyond binary64 are not JSON numbers|});
+            (parse_refuses {|{"a": NaN}|} {|"/a": NaN, Infinity and fraction or exponent literals beyond binary64 are refused|});
           Alcotest.test_case "beyond binary64" `Quick
-            (parse_refuses {|[1e400]|} {|"/0": NaN, Infinity and numbers beyond binary64 are not JSON numbers|});
+            (parse_refuses {|[1e400]|} {|"/0": NaN, Infinity and fraction or exponent literals beyond binary64 are refused|});
+          Alcotest.test_case "raw control character" `Quick
+            (parse_refuses "[\"a\tb\"]" "byte 3: a string escapes every character below U+0020 (RFC 8259 section 7)");
+          Alcotest.test_case "not UTF-8" `Quick
+            (parse_refuses "[\"\xff\"]" "byte 2: JSON text is UTF-8 (RFC 8259 section 8.1)");
+          Alcotest.test_case "raw surrogate bytes" `Quick
+            (parse_refuses "[\"\xed\xb0\x80\"]" "byte 2: JSON text is UTF-8 (RFC 8259 section 8.1)");
+          Alcotest.test_case "comment" `Quick (parse_refuses {|[1 /* " */]|} "byte 3: JSON has no comments");
+          Alcotest.test_case "blank" `Quick blank_is_a_syntax_error;
           Alcotest.test_case "repeated member" `Quick
             (parse_refuses {|{"a": 1, "a": 2}|} {|"": member "a" appears more than once|}) ] );
       ("pinned schema", [ Alcotest.test_case "RUN_STARTED" `Quick pinned_schema ]) ]

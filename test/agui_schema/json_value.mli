@@ -6,11 +6,17 @@
     fraction or an exponent is read as binary64 first, the way JavaScript
     and Python's json read it, so [1.0000000000000000001] is the integer 1.
 
-    {!of_yojson} refuses what is not JSON rather than carrying it into a
-    comparison: NaN, Infinity, a literal beyond binary64's range, and a
-    member name that appears twice in one object. Yojson itself also reads
-    comments and unquoted member names; such input parses as the JSON it
-    spells. *)
+    {!parse} reads JSON text (RFC 8259) and refuses what is not JSON rather
+    than carrying it into a comparison: bytes that are not UTF-8, a control
+    character left unescaped in a string, a comment, NaN, Infinity, a
+    literal with a fraction or an exponent beyond binary64's range, and a
+    member name that appears twice in one object. An integer literal of any
+    length is read exactly. Yojson also reads unquoted member names; such
+    input parses as the JSON it spells.
+
+    A string holds its UTF-8 bytes. Yojson refuses a lone high surrogate
+    escape; it keeps a lone low one such as [\uDC00] as the three bytes
+    ED B0 80, which {!Ecma_pattern} reads as that code point. *)
 
 type number
 
@@ -24,10 +30,14 @@ type t = private
       (** Member names are unique; members keep the order they were written in. *)
 
 type parse_error =
+  | Not_utf_8 of { offset : int }  (** [offset] counts bytes from the start of the text. *)
+  | Unescaped_control of { offset : int }
+  | Comment of { offset : int }
+  | Syntax of string  (** Yojson's message. *)
   | Non_finite_number of { pointer : string }
   | Duplicate_member of { pointer : string; name : string }
 
-val of_yojson : Yojson.Safe.t -> (t, parse_error) result
+val parse : string -> (t, parse_error) result
 val parse_error_to_string : parse_error -> string
 
 val equal : t -> t -> bool

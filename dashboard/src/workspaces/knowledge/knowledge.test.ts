@@ -461,6 +461,33 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).toContain('Sub-board 목록 조회 실패')
   })
 
+  it('keeps the way back to all hearths when the hearth list fails under a selected hearth', async () => {
+    let hearthsUp = true
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/board/hearths')) {
+        return hearthsUp
+          ? jsonResponse({ hearths: [{ name: 'architecture', count: 1 }] })
+          : jsonResponse({ error: 'source temporarily unavailable' }, 503)
+      }
+      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
+      if (url.startsWith('/api/v1/board')) return jsonResponse({ posts: [] })
+      return jsonResponse({ error: 'unexpected route' }, 404)
+    }) as typeof fetch
+
+    render(
+      html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(10)
+    hearthsUp = false
+    const chip = (label: string) =>
+      [...container.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim().startsWith(label))
+    chip('#architecture')?.click()
+    await vi.waitFor(() => { expect(container.textContent).toContain('Hearth 목록 조회 실패') }, { timeout: 2000 })
+    expect(chip('전체 Hearth')).toBeDefined()
+  })
+
   it('Artifacts reads a published document for a multi-account member', async () => {
     setMultiAccountSessionForTest('worker')
     const artifact = {

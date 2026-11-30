@@ -1120,7 +1120,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           aria-label="게시판 검색"
         />
 
-        ${allHearthOptions.length > 0 && html`
+        ${(allHearthOptions.length > 0 || selectedHearth !== '') && html`
           <div class="kn-hearth-bar">
             <div class="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
               <button

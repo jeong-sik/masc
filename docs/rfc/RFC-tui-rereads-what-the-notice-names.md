@@ -81,7 +81,8 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 - `keeper_composite`·`keeper_runtime_trace` 알림은 대부분 `Keeper <이름>` 범위로 와요(`server_dashboard_observation_broadcast.ml:12-31, 48-60`). workspace 범위로 오는 것도 있어요(예: `Every_keeper_row`, 34행).
 - 서버는 Keeper 범위 알림을 받으면 그 Keeper 의 composite 캐시만 버려요(같은 파일 106-116행).
 - TUI 는 범위를 보지 않고 목록 전체를 읽어요(`update_sse.ml:525-527`). 한 번에 평균 175.5 KB 예요.
-- 서버 `/api/v1/gate/keepers` 는 `name=` 으로 한 Keeper 만 읽을 수 있어요(`server_routes_http_routes_channel_gate.ml:637-645`).
+- TUI 는 `fresh=true` 로 읽어요. 이 읽기는 서버의 2초 캐시를 건너뛰고 `masc_keeper_list` 도구를 매번 돌려요(`server_routes_http_routes_channel_gate.ml:581, 671-674`). 1분 257번이 모두 도구 실행이었어요.
+- 서버 `/api/v1/gate/keepers` 는 `name=` 으로 한 Keeper 만 읽을 수 있어요(`server_routes_http_routes_channel_gate.ml:636-645`). 도구 주석도 이 쓰임을 적어 두었어요. 한 Keeper 가 바뀌었다는 알림을 받은 쪽이 그 줄만 다시 읽어요(`keeper_tool_surface.ml:25-28`).
 
 ## 3. 제안
 
@@ -183,6 +184,15 @@ Pulse 에서 모델 지표 stream(`/api/v1/models/metrics/stream`)을 열기:
 - 장점: 서버가 `model_metrics` 때만 보내요. 2층과 기준이 같아요.
 - 단점: 연결이 하나 늘고, 한 번에 114 KB 는 그대로예요. 읽는 양은 2층과 비슷해요.
 
+알림 뒤 Keeper 목록 읽기에서 `fresh=true` 를 빼고 서버의 2초 캐시를 쓰기:
+
+- 장점: TUI 한 줄만 바꿔요.
+- 단점: 캐시는 stamp 가 같으면 2초 안에 만든 목록을 다시 줘요(`server_routes_http_routes_channel_gate.ml:684-686`). stamp 는 Keeper 설정·runtime 폴더와 candle 파일의 stat, 대시보드 투영 캐시의 무효화 세대, registry 수예요(같은 파일 536-569행).
+- 단점: Keeper 범위 알림은 그 무효화 세대를 올리지 않아요. broadcast 는 그 Keeper 의 composite·trace 캐시만 버려요(`server_dashboard_observation_broadcast.ml:106-116`). 세대는 operator 조작과 Keeper API POST 만 올려요(`invalidate_snapshot_json` 호출처 여섯 곳).
+- 그래서 알림을 만든 변화가 stamp 의 파일을 쓰지 않았으면, 알림 바로 뒤 읽기가 바뀌기 전 목록을 받아요. TUI 는 다음 알림까지 그 목록을 Fresh 로 둬요.
+- 단점: stamp 가 모든 변화를 본다 해도 아낄 것이 적어요. 1분 알림 357개 사이의 읽기는 대부분 stamp 가 바뀐 뒤라 캐시를 못 써요.
+- 도구 설명도 알림 뒤에는 `fresh` 를 쓰라고 해요(`config/tools/masc_keeper_list.toml:31-34`). 그래서 `fresh=true` 는 그대로 두고 3층으로 가요.
+
 ## 5. 단계와 확인
 
 ### 5.1 층마다
@@ -222,8 +232,6 @@ Pulse 에서 모델 지표 stream(`/api/v1/models/metrics/stream`)을 열기:
 
 ## 6. 열린 질문
 
-- `fresh=true` 나 `name=` 가 붙은 Keeper 목록 읽기는 서버의 2초 캐시를 건너뛰고 `masc_keeper_list` 도구를 매번 돌려요(`server_routes_http_routes_channel_gate.ml:581, 671-674`). 지금 TUI 는 `fresh=true` 로 읽으니 1분 257번이 모두 도구 실행이었어요.
-- 그 캐시는 stamp 가 같을 때만 답을 다시 써요(같은 파일 544-570행). stamp 는 Keeper 설정·runtime 폴더와 candle 파일의 stat, 대시보드 투영 캐시의 무효화 세대, registry 수예요. 알림을 만든 변화가 stamp 를 바꾸는지는 아직 안 봤어요. 바꾼다면 `fresh=true` 를 빼는 길도 3층과 견줄 수 있어요.
 - `name=` 한 줄 읽기의 실제 크기와 도구 실행 비용은 3층을 만들 때 재요.
 - 요청 수가 늘 때 읽기 quota(`check_agent_rate_limit`)에 걸리는지. 측정 동안 429 는 0건이었어요.
 - 대시보드도 알림마다 목록 전체를 읽는지. #56018 의 HITL 다섯 경로도 frame 마다 다시 읽어요.

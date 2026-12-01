@@ -709,10 +709,16 @@ let test_synthetic_blocks_reassemble () =
      :: ContentBlockDelta { index = 0; delta = ThinkingSignatureDelta "signature" }
      :: ContentBlockStop { index = 0 } :: _ -> ()
    | _ -> Alcotest.fail "signed reasoning was not framed in order");
-  let starts = List.filter_map (function ContentBlockStart { index; _ } -> Some index | _ -> None) events in
+  let starts = List.filter_map (function
+    | ContentBlockStart { index; tool_id; tool_name; _ } -> Some (index, tool_id, tool_name)
+    | _ -> None) events in
   let stops = List.filter_map (function ContentBlockStop { index } -> Some index | _ -> None) events in
   let indices = List.mapi (fun index _ -> index) response.content in
-  Alcotest.(check (list int)) "each block opens in order" indices starts;
+  Alcotest.(check (list (triple int (option string) (option string))))
+    "only tool blocks announce tool identities"
+    [ 0, None, None; 1, None, None; 2, Some "first", Some "lookup"
+    ; 3, None, None; 4, None, None; 5, None, None; 6, Some "second", Some "calculate" ]
+    starts;
   Alcotest.(check (list int)) "each block closes in order" indices stops;
   let snapshots = List.filter_map (function
     | ContentBlockDelta { index; delta = InputJsonSnapshot _ } -> Some index

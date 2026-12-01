@@ -549,7 +549,8 @@ let apply_observation_changed (m : Model.t)
       match payload.scope with
       | `Keeper keeper | `Operation { keeper_name = keeper; _ } ->
           apply_sandbox_invalidation ~keeper m
-      | `Workspace -> apply_sandbox_invalidation m)
+      | `Workspace -> apply_sandbox_invalidation m
+      | `Artifact _ -> (m, []))
   | `Keeper_memory_health ->
       apply_dataset_invalidation m (Wire_observer.Dataset_memory_health None)
   | `Scheduled_automation ->
@@ -585,7 +586,7 @@ let apply_observation_changed (m : Model.t)
             else []
           in
           ({ m with fleet }, cmds)
-      | `Workspace -> (m, []))
+      | `Workspace | `Artifact _ -> (m, []))
   | `Async_requests ->
       let runtime =
         {
@@ -616,7 +617,8 @@ let apply_observation_changed (m : Model.t)
   | `Tlc_results
   | `Activity
   | `Ide_presence
-  | `Ide_events ->
+  | `Ide_events
+  | `Artifact_draft ->
       (m, [])
 
 let apply_agent_core (m : Model.t) (ev : Wire_observer.agent_core_event) =

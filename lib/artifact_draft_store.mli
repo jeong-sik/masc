@@ -76,6 +76,43 @@ type discuss_result =
   ; replayed : bool
   }
 
+type mention_delivery_status =
+  | Delivered of Workspace_broadcast.mention_delivery
+  | Delivery_not_recorded
+  | Delivery_status_unavailable of string
+
+val mention_delivery_status_to_json : mention_delivery_status -> Yojson.Safe.t
+
+val format_comment_mention_body :
+  artifact_id:string ->
+  thread_id:string ->
+  block_id:Draft_block.Block_id.t ->
+  body_text:string ->
+  string
+(** Deterministic server-formatted [Fleet_conversation] body carrying
+    [artifact_id], [thread_id], [block_id], and the comment/reply text. Used
+    identically by {!dispatch_discussion_mentions} and {!lookup_mention_statuses}
+    so {!Workspace_broadcast.find_broadcast} always matches the persisted row. *)
+
+val dispatch_discussion_mentions :
+  config:Workspace.config ->
+  artifact_id:string ->
+  threads:thread_view list ->
+  event:Artifact_discussion.event ->
+  (Artifact_discussion.mention_receipt * mention_delivery_status) list
+(** Deliver each recorded mention receipt of [event] to its typed Keeper
+    recipient via {!Workspace_broadcast.broadcast_to_keepers}. Never discards a
+    committed discussion event when delivery fails or is rejected. *)
+
+val lookup_mention_statuses :
+  config:Workspace.config ->
+  artifact_id:string ->
+  threads:thread_view list ->
+  (string * Yojson.Safe.t) list
+(** Project persisted mention delivery status per [request_id] via
+    {!Workspace_broadcast.find_broadcast}, keeping [Delivery_not_recorded] and
+    [Delivery_status_unavailable] distinct from delivered states. *)
+
 type publish_result =
   | Published of
       { publication : Published_artifact.revision

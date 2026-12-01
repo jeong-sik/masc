@@ -143,6 +143,7 @@
 (include stanzas/test_runtime_response_identity.inc)
 (include stanzas/test_keeper_sandbox_observation.inc)
 (include stanzas/test_draft_block.inc)
+(include stanzas/test_artifact_draft_routes.inc)
 (include stanzas/test_published_artifact.inc)
 (include stanzas/test_keeper_artifact_search.inc)
 (include stanzas/test_structured_response_evidence.inc)

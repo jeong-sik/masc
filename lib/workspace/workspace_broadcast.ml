@@ -3,6 +3,8 @@
     Extracted from workspace_state.ml. Depends on Workspace_state for
     next_seq and normalized_string_list. *)
 
+module Registry_keeper_name = Keeper_id.Keeper_name
+
 open Masc_domain
 open Workspace_utils
 
@@ -1013,16 +1015,20 @@ let find_mention_outbox_message ~request_id config ~from_agent ~content =
         fanout_state = Fanout_not_started })
 
 let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery=Immediate_fleet) ?(msg_type = Msg_broadcast) ?task_cache_signal
-      ?sender_origin ~audience config ~from_agent ~content =
+      ?sender_origin ?explicit_mention
+      ~audience config ~from_agent ~content =
   ensure_initialized config;
   (* Preserve original content and extract mention tokens before any
      fleet-wide invariant rewrite. Explicit mentions share the recovery lock,
      so sequence assignment, commit, intake materialization, and wake request
      cannot overtake an older explicit mention. Passive fanout remains
      unsynchronized. *)
-  let pre_extract_mention = match fleet_delivery with
-    | Deferred_passive_fleet -> None
-    | Immediate_fleet | Deferred_fleet -> Board_addressing.routing_target content in
+  let pre_extract_mention = match explicit_mention, fleet_delivery with
+    | Some keeper, (Immediate_fleet | Deferred_fleet) ->
+      Some (Registry_keeper_name.to_string keeper)
+    | Some _, Deferred_passive_fleet -> None
+    | None, Deferred_passive_fleet -> None
+    | None, (Immediate_fleet | Deferred_fleet) -> Board_addressing.routing_target content in
   match rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content with
   | Error _ as error -> error
   | Ok (content, msg_type) ->
@@ -1123,16 +1129,36 @@ type broadcast_lookup =
   | Committed_broadcast of message * broadcast_delivery
   | Deferred_outbox of broadcast_delivery
 
-let broadcast_once ?(fleet_delivery=Immediate_fleet) ~request_id config ~from_agent ~content =
+type keeper_recipient =
+  { keeper : Registry_keeper_name.t
+  ; request_id : string
+  }
+
+type keeper_delivery =
+  { keeper : Registry_keeper_name.t
+  ; request_id : string
+  ; result : (broadcast_delivery, broadcast_error) result
+  }
+
+let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) ~request_id config ~from_agent ~content =
   let audience = Fleet_conversation in
   let open Result.Syntax in
   let* () = match fleet_delivery with
     | Deferred_fleet -> validate_deferred_fleet_content content
     | Immediate_fleet | Deferred_passive_fleet -> Ok () in
+  let matches_explicit_recipient (mention : string option) =
+    match explicit_mention, mention with
+    | None, (Some _ | None) -> Ok ()
+    | Some keeper, Some actual
+      when String.equal actual (Registry_keeper_name.to_string keeper) -> Ok ()
+    | Some _, (Some _ | None) ->
+      Error (Broadcast_policy_rejected "Broadcast request identity already names a different recipient")
+  in
   let lookup () =
     let* found = find_broadcast_message ~request_id config ~from_agent ~content in
     match found with
     | Some (message, delivery) ->
+        let* () = matches_explicit_recipient message.mention in
         (match fleet_delivery with
          | Immediate_fleet | Deferred_fleet -> Ok (Some (Committed_broadcast (message, delivery)))
          | Deferred_passive_fleet ->
@@ -1146,6 +1172,7 @@ let broadcast_once ?(fleet_delivery=Immediate_fleet) ~request_id config ~from_ag
          | Some _, Deferred_passive_fleet ->
              Error (Broadcast_policy_rejected "passive Broadcast identity names a non-passive row")
          | Some deferred_delivery, (Immediate_fleet | Deferred_fleet) ->
+             let* () = matches_explicit_recipient deferred_delivery.mention in
              Ok (Some (Deferred_outbox deferred_delivery))) in
   let replay message delivery =
     (* Each Keeper's transcript projects by the persisted request ID. Replaying
@@ -1187,11 +1214,33 @@ let broadcast_once ?(fleet_delivery=Immediate_fleet) ~request_id config ~from_ag
              | Some (Committed_broadcast (message, delivery)) ->
                  signal_exact_request operation Row_visible;
                  replay message delivery
-             | None -> broadcast_internal ~request_id ~fleet_delivery ~audience
+             | None -> broadcast_internal ~request_id ?explicit_mention ~fleet_delivery ~audience
                  ~on_committed:(fun () -> signal_exact_request operation Row_visible)
                  config ~from_agent ~content))
   in
   send ()
+
+let broadcast_once ?fleet_delivery ~request_id config ~from_agent ~content =
+  broadcast_once_internal ?fleet_delivery ~request_id config ~from_agent ~content
+
+let broadcast_once_to_keeper ~request_id ~recipient config ~from_agent ~content =
+  broadcast_once_internal ~explicit_mention:recipient ~fleet_delivery:Immediate_fleet
+    ~request_id config ~from_agent ~content
+
+let broadcast_to_keepers config ~from_agent ~content ~recipients =
+  List.map
+    (fun ({ keeper; request_id } : keeper_recipient) ->
+       let result =
+         try
+           broadcast_once_to_keeper ~request_id ~recipient:keeper config
+             ~from_agent ~content
+         with
+         | Eio.Cancel.Cancelled _ as exn -> raise exn
+         | exn ->
+           Error (Broadcast_dependency_unavailable (Printexc.to_string exn))
+       in
+       { keeper; request_id; result })
+    recipients
 
 module For_testing = struct
   let replace_on_exact_request_wait handler = Atomic.exchange on_exact_request_wait handler

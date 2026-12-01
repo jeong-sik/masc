@@ -132,6 +132,124 @@ type discuss_result =
   ; replayed : bool
   }
 
+type mention_delivery_status =
+  | Delivered of Workspace_broadcast.mention_delivery
+  | Delivery_not_recorded
+  | Delivery_status_unavailable of string
+
+let mention_delivery_status_to_json = function
+  | Delivered md -> Workspace_broadcast.mention_delivery_to_yojson md
+  | Delivery_not_recorded ->
+    `Assoc
+      [ "kind", `String "not_recorded"
+      ; "reason", `String "no delivery record found"
+      ]
+  | Delivery_status_unavailable detail ->
+    `Assoc
+      [ "kind", `String "lookup_unavailable"
+      ; "reason", `String detail
+      ]
+
+let format_comment_mention_body ~artifact_id ~thread_id ~block_id ~body_text =
+  Printf.sprintf "[artifact:%s thread:%s block:%s] %s"
+    artifact_id thread_id (Draft_block.Block_id.to_string block_id) body_text
+
+let dispatch_discussion_mentions ~config ~artifact_id ~(threads : thread_view list) ~event =
+  match event with
+  | Discussion.Answered _ -> []
+  | Discussion.Command { request; actor; mentions; at = _; applied_revision = _ } ->
+    if mentions = [] then []
+    else
+      let target_meta =
+        match request.command with
+        | Discussion.Comment { anchor; body; proposal = _ } ->
+          Some (request.id, anchor.block, Draft_block.inline_to_string body)
+        | Discussion.Reply { thread_id; body } ->
+          List.find_opt
+            (fun (tv : thread_view) -> String.equal tv.thread.id thread_id)
+            threads
+          |> Option.map (fun (tv : thread_view) ->
+            thread_id, tv.thread.anchor.block, Draft_block.inline_to_string body)
+        | Discussion.Resolve _
+        | Discussion.Reopen _
+        | Discussion.Accept _
+        | Discussion.Reject _ -> None
+      in
+      (match target_meta with
+       | None -> []
+       | Some (thread_id, block_id, body_text) ->
+         let content =
+           format_comment_mention_body ~artifact_id ~thread_id ~block_id ~body_text
+         in
+         let recipients =
+           List.map
+             (fun (m : Discussion.mention_receipt) ->
+                { Workspace_broadcast.keeper = m.keeper
+                ; request_id = m.request_id
+                })
+             mentions
+         in
+         let deliveries =
+           Workspace_broadcast.broadcast_to_keepers config
+             ~from_agent:actor ~content ~recipients
+         in
+         List.map
+           (fun (d : Workspace_broadcast.keeper_delivery) ->
+              let receipt =
+                { Discussion.keeper = d.keeper; request_id = d.request_id }
+              in
+              let status =
+                match d.result with
+                | Ok bd -> Delivered bd.mention_delivery
+                | Error err ->
+                  Delivery_status_unavailable
+                    (Workspace_broadcast.broadcast_error_to_string err)
+              in
+              receipt, status)
+           deliveries)
+
+let lookup_mention_statuses ~config ~artifact_id ~(threads : thread_view list) =
+  let lookup_one ~thread_id ~block_id ~from_agent ~body_text (m : Discussion.mention_receipt) =
+    let content =
+      format_comment_mention_body ~artifact_id ~thread_id ~block_id ~body_text
+    in
+    let status =
+      match
+        Workspace_broadcast.find_broadcast
+          ~request_id:m.request_id config ~from_agent ~content
+      with
+      | Ok (Some d) -> Delivered d.mention_delivery
+      | Ok None -> Delivery_not_recorded
+      | Error err ->
+        Delivery_status_unavailable
+          (Workspace_broadcast.broadcast_error_to_string err)
+      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+      | exception exn -> Delivery_status_unavailable (Printexc.to_string exn)
+    in
+    m.request_id, mention_delivery_status_to_json status
+  in
+  List.concat_map
+    (fun (tv : thread_view) ->
+       let t = tv.thread in
+       let block_id = t.anchor.block in
+       let comment_statuses =
+         List.map
+           (lookup_one ~thread_id:t.id ~block_id ~from_agent:t.author
+              ~body_text:(Draft_block.inline_to_string t.body))
+           t.mentions
+       in
+       let reply_statuses =
+         List.concat_map
+           (fun (r : Discussion.reply) ->
+              List.map
+                (lookup_one ~thread_id:t.id ~block_id ~from_agent:r.actor
+                   ~body_text:(Draft_block.inline_to_string r.body))
+                r.mentions)
+           t.replies
+       in
+       comment_statuses @ reply_statuses)
+    threads
+
 type publish_result =
   | Published of
       { publication : Published_artifact.revision
@@ -242,6 +360,12 @@ let rec classify_append_error = function
     | Rewrite_stage_failed _) as err ->
     Failed (Fs_compat.private_jsonl_transaction_error_to_string err)
 
+let notify_draft_written ~base_path ~artifact_id =
+  Dashboard_observation_commit.written
+    ~base_path
+    ~scope:(`Artifact artifact_id)
+    `Artifact_draft
+
 let append_entry ~base_path ~artifact_id ~(snapshot : Fs_compat.private_jsonl_snapshot) entry =
   let line = Draft.entry_to_jsonl_line entry in
   match
@@ -250,8 +374,15 @@ let append_entry ~base_path ~artifact_id ~(snapshot : Fs_compat.private_jsonl_sn
       ~expected:snapshot
       line
   with
-  | Ok _ -> Appended
-  | Error err -> classify_append_error err
+  | Ok _ ->
+    notify_draft_written ~base_path ~artifact_id;
+    Appended
+  | Error err ->
+    let outcome = classify_append_error err in
+    (match outcome with
+     | Uncertain -> notify_draft_written ~base_path ~artifact_id
+     | Appended | Retry | Failed _ -> ());
+    outcome
 
 let block_source_map (draft : Draft.t) =
   List.fold_left

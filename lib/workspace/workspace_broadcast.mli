@@ -177,6 +177,39 @@ val broadcast_once :
   ?fleet_delivery:fleet_delivery_mode -> request_id:string ->
   Workspace_utils_backend_setup.config -> from_agent:string -> content:string ->
   (broadcast_delivery, broadcast_error) result
+
+type keeper_recipient =
+  { keeper : Keeper_id.Keeper_name.t
+  ; request_id : string
+  }
+
+type keeper_delivery =
+  { keeper : Keeper_id.Keeper_name.t
+  ; request_id : string
+  ; result : (broadcast_delivery, broadcast_error) result
+  }
+
+val broadcast_once_to_keeper :
+  request_id:string ->
+  recipient:Keeper_id.Keeper_name.t ->
+  Workspace_utils_backend_setup.config ->
+  from_agent:string ->
+  content:string ->
+  (broadcast_delivery, broadcast_error) result
+(** Producer-targeted fleet conversation broadcast to one explicit Keeper
+    recipient, bypassing {!Board_addressing.routing_target} text parsing while
+    preserving exact [request_id] idempotency, mention outbox durability, and
+    predecessor ordering without changing the persisted message schema. *)
+
+val broadcast_to_keepers :
+  Workspace_utils_backend_setup.config ->
+  from_agent:string ->
+  content:string ->
+  recipients:keeper_recipient list ->
+  keeper_delivery list
+(** Deliver one server-formatted [Fleet_conversation] body to each typed Keeper
+    recipient under its own pre-minted [request_id]. One recipient's failure or
+    rejection never aborts delivery to other recipients. *)
 (** Reconcile an exact producer-owned request after an unanswered call. A
     committed authoritative message returns its receipt without another message
     write. In [Immediate_fleet], an idle retry replays the idempotent fleet

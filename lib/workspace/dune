@@ -78,6 +78,7 @@
   masc.skill_reference
   ; the one @-address grammar; broadcast routes a mention on it
   masc.board_addressing
+  masc.keeper_registry
   time_compat
   fs_compat
   yojson

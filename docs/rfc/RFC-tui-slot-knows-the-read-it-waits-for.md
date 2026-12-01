@@ -1,9 +1,9 @@
 ---
 rfc: "tui-slot-knows-the-read-it-waits-for"
 title: "A TUI Slot Knows the Read It Waits For"
-status: Draft
+status: Draft (2·3단계 보류)
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 author: vincent
 related: []
 ---
@@ -11,6 +11,8 @@ related: []
 # RFC tui-slot-knows-the-read-it-waits-for: TUI 칸은 자기가 기다리는 읽기를 안다
 
 ## 0. 요약
+
+**2026-12-01: 1단계만 들어갔고 2·3단계는 보류했어요.** 이유와 다시 여는 조건은 5.1절에 있어요.
 
 TUI 에 고장이 두 가지 있어요.
 
@@ -378,8 +380,8 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 | 단계 | 바꾸는 것 | 컴파일러가 찾는 곳 | 확인 |
 |---|---|---|---|
 | 1 | `Epoch` 를 `core` 로(1a). `stale` 을 `freshness` 로(1b). `Loading` 이 `read` 를 담고, timeout 표를 `Cmd` 로, 첫 읽기를 `step` 에서 예약(1c). `value` 를 `settle`·`answer`·`known` 으로, `Observed.t` 를 `private` 로(1d). `Value` 에 `reading`(`Idle`·`Reading`·`Read_failed`), `Failed of failure`(1e-1). `mark_stale` 을 3.2 의 이름 `invalidate` 로(1e-2a). 3.2 전이와 `invalidated`, `loading` 을 지우고 보내는 자리를 `reserve`·`extend`·`supersede` 로, `fetch_failed` 가 값 칸에 `Read_failed` 를 남김(1e-2b). `answer_absent`·`answer_failed`·`answer_not_ready`, `without_value`, `update_http` 답 갈래의 `absent`·`failed` 쓰기를 `settle` 로(1e-3a). `keeper_context_store` 의 `mark_*`(1e-3b). 나머지 store 와 대체 값(1e-3c) | `Observed.loading` 29곳, `Observed.value` lib 225곳·시험 215곳, `stale` 필드(패턴 107곳, `stale = _` 5곳, 이름만 쓴 `stale` 9곳, `~stale` 6곳) | 1c: GET 이 나간 `step` 뒤 칸이 그 GET 의 epoch·시각·기한을 담는지. 1d: 다섯 칸 상태 모두에서 `settle (answer d)` 가 `Value Fresh d` 인지. 1e-1: `settle`·`known` 이 `reading = Idle` 을 만드는지. `reading` 을 다른 값으로 만드는 함수가 없어서, `map` 이 `reading` 을 두는지는 1e-2b 에서 봐요. 1e-2a: 정의 두 줄 말고는 바뀐 줄이 이름뿐인지. 1e-2b: 전이 표의 `reserve`·`extend`·`supersede`·`settle (answer d)`·`invalidate`·`answer_failed`(`fetch_failed`) 행의 모든 (칸, 일) 쌍과 `map` 을 `Observed` 단위 시험으로, 3.2 아래 표의 보내는 자리를 store 시험으로. 1e-3: `answer_absent`·`answer_failed`·`answer_not_ready` 행 |
-| 2 | 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`. `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외, `freshness` 갈래 54곳을 `needs_fetch` 로 | `needs_fetch` 160곳, `of_get` 의 136가지. `freshness` 갈래는 컴파일러가 못 찾아서, `view_fetches.ml` 에 `freshness` 패턴이 남지 않았는지 세는 시험을 둬요 | 아래 store 시험 1~5 |
-| 3 | 화면이 `shown` 을 그림. 그 뒤 `leave_old_epoch` 의 `Loading` 되돌림(`update.ml:688-702,775-780`)과 예약 함수들을 지움. 영역별로 `Untracked` 를 칸으로 | 없음 | 화면 모듈과 `Format_val` 에 `Observed.t` 생성자 패턴과 `is_loading` 이 없는지 세는 시험 |
+| 2 | **보류(5.1).** 3.4 의 `Read_slot`. 3.5 의 `needs_fetch`. `view_fetches.ml` 의 `Observed.Loading` 30줄과 `is_loading` 예외, `freshness` 갈래 54곳을 `needs_fetch` 로 | `needs_fetch` 160곳, `of_get` 의 136가지. `freshness` 갈래는 컴파일러가 못 찾아서, `view_fetches.ml` 에 `freshness` 패턴이 남지 않았는지 세는 시험을 둬요 | 아래 store 시험 1~5 |
+| 3 | **보류(5.1).** 화면이 `shown` 을 그림. 그 뒤 `leave_old_epoch` 의 `Loading` 되돌림(`update.ml:688-702,775-780`)과 예약 함수들을 지움. 영역별로 `Untracked` 를 칸으로 | 없음 | 화면 모듈과 `Format_val` 에 `Observed.t` 생성자 패턴과 `is_loading` 이 없는지 세는 시험 |
 
 되돌림은 3단계에서 화면이 `shown` 을 그린 뒤에 지워요. 먼저 지우면 불일치 상태에서 work 칸과 연 파일이 「서버 미보고」에서 「불러오는 중」으로 나빠져요.
 
@@ -421,9 +423,40 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
   - keeper sandbox 의 없음: 자기 `invalidated_during_read` 로 읽기를 따로 세요.
   - board 삭제·skill 편집·preset 복원과 바꾸기 뒤의 리셋: 답이 아니라 쓰기의 결과예요.
 
-2단계 전까지 지금의 `needs_fetch` 는 `reading` 을 보지 않고 `freshness` 만 봐요. 그래서 다시 읽기를 예약해도 요청은 지금과 같고, 실패한 다시 읽기를 계속 요청하는 2.3 은 2단계에서 닫혀요. 1c 의 화면 차이는 #55772 본문에, 1e-2b 의 것은 위 목록과 그 PR 본문에 적었어요. 1d·1e-1·1e-2a 는 화면을 바꾸지 않아요.
+2단계 전까지 지금의 `needs_fetch` 는 `reading` 을 보지 않고 `freshness` 만 봐요. 그래서 다시 읽기를 예약해도 요청은 지금과 같아요. 실패한 다시 읽기를 계속 요청하는 2.3 은 열려 있어요(5.1). 1c 의 화면 차이는 #55772 본문에, 1e-2b 의 것은 위 목록과 그 PR 본문에 적었어요. 1d·1e-1·1e-2a 는 화면을 바꾸지 않아요.
+
+### 5.1 2·3단계 보류 (2026-12-01)
+
+1단계(1a~1e-3c, #55695~#55955)만 들어갔어요. 2·3단계는 보류해요.
+
+- 고칠 고장이 드물어요.
+  - 2.1(#55532)은 불일치가 두 번 잇달아 올 때만 생기고, r 로 풀려요.
+  - 2.3(#55562 둘째)은 값이 있는 칸을 다시 읽다 4xx 나 decode 오류가 났을 때만 생겨요.
+  - 2.2(#55562 첫째)는 r 을 누를 때마다 GET 이 한 번 더 나가요. 되풀이되는 비용은 이것뿐인데, 얼마나 자주 생기는지는 재지 않았어요.
+- 남은 비용은 PR 여럿과 리뷰 왕복이에요. 같은 TUI 파일을 고치는 다른 PR 과 충돌할 위험도 있어요.
+- 2.1·2.2·2.3 은 지금도 그대로예요. 1단계가 바꾼 동작은 5절 목록에 있어요.
+
+다시 여는 조건이에요.
+
+- 2.2 의 중복 GET 이 실제로 잦다는 측정값이 나와요.
+- 또는 2.1·2.3 이 운영 중에 보고돼요.
+
+다시 열 때 먼저 볼 것이에요. 12-01 에 코드를 읽고, Codex 검토로 한 번 더 확인했어요.
+
+- 3.5 의 「살아 있는 읽기는 다시 묻지 않는다」는 key 를 data 에 두는 칸을 깨요. 읽기에는 key 가 없어서, A 를 읽는 동안 B 로 옮겨도 B 를 읽지 않아요. 예약하는 key 칸(`open_file` 등)은 key 를 칸 밖에 둔 뒤에 이 규칙을 따라야 해요.
+- key 칸 planner 는 Fresh 값일 때만 key 를 비교해요. `Read_failed` 행을 넣기 전에 모든 `Value` 에서 key 를 비교해야 해요.
+- 다른 key 의 실패를 `unreported` 칸으로 받으면 안 돼요. 값이 있던 칸이 다시 해도 안 될 `Failed` 가 되어, 세 번째 key 까지 막아요(`observed.ml:98-104`).
+- key 를 data 에 두는 칸은 34개예요. 값이 없는 칸의 최종 실패에는 key 가 없어서 다른 key 를 막아요.
+  - runtime trace 에서 시험으로 확인했어요(run 46599986511). alpha 의 404 뒤에 beta 로 옮겨도 beta 를 읽지 않았어요.
+  - 서버는 Keeper 이름이 틀렸거나 메타가 없을 때만 이 404 를 줘서, 드물어요.
+  - 고치려면 key 를 칸 밖으로 꺼내요. 새 core 타입 없이 `wiki_pages` 같은 key map 이나 `(key * 'a Observed.t)` 로 할 수 있어요.
+- `view_fetches.ml` 의 `freshness` 갈래는 한꺼번에 바꾸지 않아요. `skills_fresh` 처럼 다시 읽을지가 아니라 요청의 전제를 보는 자리가 있어요.
+- 대기열과 board 복구는 `needs_fetch` 와 따로 `is_loading` 을 봐요(`view_fetches.ml:395`, `:582`). 이 두 곳도 같이 바꿔야 해요.
+- epoch 를 떠날 때의 정리는 예약하는 모든 칸에 해야 해요. 두 칸만 더하면 다음 예약이 또 빠뜨려요(4절 A).
 
 ## 6. 열린 질문
+
+2단계 항목은 5.1 의 보류와 같이 멈춰 있어요.
 
 - 2단계: 다른 칸의 답에서 만든 값이나 로컬 편집을 칸에 쓰는 곳도 지금은 `settle` 이에요. sandboxes 대체 값(`Infra_store.apply_sandboxes_fallback`, roster·tool series 답마다 다시 계산), candle 대체 값(`Work_store.apply_candle_ledger_fallback`), 설정 편집(`Config_store.apply_tui_pref_op`), POST 결과 덧붙이기(`Knowledge_store` 의 artifact check·공유 결과)예요. 1e-2b 의 `settle` 은 칸의 읽기를 끝내요. 알림 뒤 이런 쓰기가 먼저 오면 쓴 값이 stale 로 들어가고, 뒤에 온 진짜 답은 읽기가 끝난 칸에 fresh 로 들어가요. 알림을 잃는 것은 지금과 같아요. 1e-3c 에서 세어 보니 이 칸들(`sandboxes`·`candle_ledger`·`preferences`·`artifact_checks`·`active_artifact_detail`)은 예약되지 않아 끝낼 읽기가 없어요. 2단계가 이 칸들을 예약할 때 읽기를 끝내지 않는 전이를 같이 둬요.
 - 2단계: 값이 있는 대화 기록의 실패는 값과 `Reading` 을 그대로 둬요(1e-3c). 3.5 의 `Read_failed` 행이 들어올 때 `settle (answer_failed f)` 로 바꿔요. 실패를 바로 쓰던 다른 자리는 1e-3a·1e-3b·1e-3c 가 바꿨어요.

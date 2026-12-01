@@ -400,35 +400,8 @@ let process_msg ~restore_scopes config state msg =
            Eio.Promise.resolve_ok p ();
            { state with sessions })
 
-let apply_msg registry msg =
-  registry.state := process_msg ~restore_scopes:registry.restore_scopes
-      registry.config !(registry.state) msg
-
-let dispatch registry msg =
-  Stdlib.Mutex.protect registry.state_mutex (fun () ->
-    if Atomic.get registry.loop_started
-    then Mailbox.enqueue registry.mailbox ~apply:(apply_msg registry) msg
-    else apply_msg registry msg)
-
-(* Plain-promise variant for McpSessionStore, whose actor resolves bare values
-   (not [('a, exn) result]). The registry actor uses [await_exn_if_needed] so
-   its drain path can resolve_error on shutdown; McpSessionStore keeps the
-   non-result protocol, so it still needs this. *)
-let await_if_needed promise =
-  match Eio.Promise.peek promise with
-  | Some value -> value
-  | None -> Eio.Promise.await promise
-
-let await_exn_if_needed promise =
-  match Eio.Promise.peek promise with
-  | Some (Ok value) -> value
-  | Some (Error exn) -> raise exn
-  | None -> Eio.Promise.await_exn promise
-
-let registry_closed_error = Registry_closed
-
-let resolve_msg_error msg =
-  let cancel u = Eio.Promise.resolve_error u registry_closed_error in
+let reject_msg error msg =
+  let cancel u = Eio.Promise.resolve_error u error in
   match msg with
   | Register (_, _, u) -> cancel u
   | Unregister _ -> ()
@@ -441,6 +414,27 @@ let resolve_msg_error msg =
   | Get_sessions u -> cancel u
   | Restore_discovered_req (_, _, _, u) -> cancel u
 
+let apply_msg registry msg =
+  match process_msg ~restore_scopes:registry.restore_scopes registry.config !(registry.state) msg with
+  | next -> registry.state := next
+  | exception exn ->
+    reject_msg exn msg;
+    Log.Session.error "session registry transition failed: %s" (Printexc.to_string exn)
+
+let dispatch registry msg =
+  Stdlib.Mutex.protect registry.state_mutex (fun () ->
+    if Atomic.get registry.loop_started
+    then Mailbox.enqueue registry.mailbox ~apply:(apply_msg registry) msg
+    else apply_msg registry msg)
+
+let await_exn_if_needed promise =
+  match Eio.Promise.peek promise with
+  | Some (Ok value) -> value
+  | Some (Error exn) -> raise exn
+  | None -> Eio.Promise.await_exn promise
+
+let registry_closed_error = Registry_closed
+
 let start_loop registry ~sw =
   if Atomic.compare_and_set registry.loop_started false true then begin
     Eio.Switch.on_release sw (fun () ->
@@ -450,7 +444,7 @@ let start_loop registry ~sw =
         let rec drain () =
           match Queue.take_opt registry.mailbox.pending with
           | None -> ()
-          | Some msg -> resolve_msg_error msg; drain ()
+          | Some msg -> reject_msg registry_closed_error msg; drain ()
         in
         drain ())
     );
@@ -619,14 +613,14 @@ module McpSessionStore = struct
   }
 
   type store_msg =
-    | Generate_id of string Eio.Promise.u
-    | Create of string option * float * mcp_session Eio.Promise.u
-    | Get of string * float * mcp_session option Eio.Promise.u
-    | Peek of string * mcp_session option Eio.Promise.u
-    | Get_or_create of string * string option * float * mcp_session Eio.Promise.u
-    | Cleanup_stale of float * float * int Eio.Promise.u
-    | List_all of mcp_session list Eio.Promise.u
-    | Remove of string * bool Eio.Promise.u
+    | Generate_id of string resolver
+    | Create of string option * float * mcp_session resolver
+    | Get of string * float * mcp_session option resolver
+    | Peek of string * mcp_session option resolver
+    | Get_or_create of string * string option * float * mcp_session resolver
+    | Cleanup_stale of float * float * int resolver
+    | List_all of mcp_session list resolver
+    | Remove of string * bool resolver
 
   (* Bound: same rationale as [max_registry_mailbox] above. McpSessionStore
      handles 4 message types (Put/Get/Cleanup_stale/List_all/Remove); 10k
@@ -645,7 +639,7 @@ module McpSessionStore = struct
     match msg with
     | Generate_id p ->
         let id = Random_id.prefixed ~prefix:"mcp_" ~bytes:16 in
-        Eio.Promise.resolve p id;
+        Eio.Promise.resolve_ok p id;
         state
 
     | Create (agent_name, now, p) ->
@@ -658,27 +652,27 @@ module McpSessionStore = struct
           metadata = [];
           request_count = 0;
         } in
-        Eio.Promise.resolve p session;
+        Eio.Promise.resolve_ok p session;
         AgentMap.add session.id session state
 
     | Get (session_id, now, p) ->
         (match AgentMap.find_opt session_id state with
          | None ->
-             Eio.Promise.resolve p None;
+             Eio.Promise.resolve_ok p None;
              state
          | Some session ->
              let session' = { session with last_activity = now; request_count = session.request_count + 1 } in
-             Eio.Promise.resolve p (Some session');
+             Eio.Promise.resolve_ok p (Some session');
              AgentMap.add session_id session' state)
 
     | Peek (session_id, p) ->
-        Eio.Promise.resolve p (AgentMap.find_opt session_id state);
+        Eio.Promise.resolve_ok p (AgentMap.find_opt session_id state);
         state
 
     | Get_or_create (id, agent_name, now, p) ->
         (match AgentMap.find_opt id state with
          | Some session ->
-             Eio.Promise.resolve p session;
+             Eio.Promise.resolve_ok p session;
              state
          | None ->
              let session = {
@@ -689,7 +683,7 @@ module McpSessionStore = struct
                metadata = [];
                request_count = 0;
              } in
-             Eio.Promise.resolve p session;
+             Eio.Promise.resolve_ok p session;
              AgentMap.add id session state)
 
     | Cleanup_stale (now, max_age_val, p) ->
@@ -701,20 +695,31 @@ module McpSessionStore = struct
               (acc_state, acc_count)
           ) state (state, 0)
         in
-        Eio.Promise.resolve p stale_count;
+        Eio.Promise.resolve_ok p stale_count;
         state'
 
     | List_all p ->
         let all = AgentMap.fold (fun _ s acc -> s :: acc) state [] in
-        Eio.Promise.resolve p all;
+        Eio.Promise.resolve_ok p all;
         state
 
     | Remove (id, p) ->
         let mem = AgentMap.mem id state in
-        Eio.Promise.resolve p mem;
+        Eio.Promise.resolve_ok p mem;
         if mem then AgentMap.remove id state else state
 
-  let apply_msg msg = state := process_msg !state msg
+  let reject_msg exn = function
+    | Generate_id reply -> Eio.Promise.resolve_error reply exn
+    | Create (_, _, reply) | Get_or_create (_, _, _, reply) -> Eio.Promise.resolve_error reply exn
+    | Get (_, _, reply) | Peek (_, reply) -> Eio.Promise.resolve_error reply exn
+    | Cleanup_stale (_, _, reply) -> Eio.Promise.resolve_error reply exn
+    | List_all reply -> Eio.Promise.resolve_error reply exn
+    | Remove (_, reply) -> Eio.Promise.resolve_error reply exn
+
+  let apply_msg msg =
+    match process_msg !state msg with
+    | next -> state := next
+    | exception exn -> reject_msg exn msg
 
   let dispatch msg =
     Stdlib.Mutex.protect state_mutex (fun () ->
@@ -728,9 +733,7 @@ module McpSessionStore = struct
          falls back to synchronous processing, and drain the mailbox so
          stranded callers get a defined answer instead of awaiting an
          unresolved promise forever (영구 먹통 방지).  Mirrors the registry
-         start_loop above; McpSessionStore resolves bare values rather than
-         results, so the drain answers with throwaway values that are not
-         stored. *)
+         start_loop above; the drain preserves the answers returned by this store on close. *)
       Eio.Switch.on_release sw (fun () ->
         Stdlib.Mutex.protect state_mutex (fun () ->
           Atomic.set loop_started false;
@@ -738,9 +741,9 @@ module McpSessionStore = struct
             match Queue.take_opt mailbox.pending with
             | None -> ()
             | Some msg ->
-              (match msg with
+              (try match msg with
                | Generate_id u ->
-                 Eio.Promise.resolve u (Random_id.prefixed ~prefix:"mcp_" ~bytes:16)
+                 Eio.Promise.resolve_ok u (Random_id.prefixed ~prefix:"mcp_" ~bytes:16)
                | Create (agent_name, now, u) ->
                  let session = {
                    id = Random_id.prefixed ~prefix:"mcp_" ~bytes:16;
@@ -750,9 +753,9 @@ module McpSessionStore = struct
                    metadata = [];
                    request_count = 0;
                  } in
-                 Eio.Promise.resolve u session
-               | Get (_, _, u) -> Eio.Promise.resolve u None
-               | Peek (_, u) -> Eio.Promise.resolve u None
+                 Eio.Promise.resolve_ok u session
+               | Get (_, _, u) -> Eio.Promise.resolve_ok u None
+               | Peek (_, u) -> Eio.Promise.resolve_ok u None
                | Get_or_create (id, agent_name, now, u) ->
                  let session = {
                    id;
@@ -762,10 +765,11 @@ module McpSessionStore = struct
                    metadata = [];
                    request_count = 0;
                  } in
-                 Eio.Promise.resolve u session
-               | Cleanup_stale (_, _, u) -> Eio.Promise.resolve u 0
-               | List_all u -> Eio.Promise.resolve u []
-               | Remove (_, u) -> Eio.Promise.resolve u false);
+                 Eio.Promise.resolve_ok u session
+               | Cleanup_stale (_, _, u) -> Eio.Promise.resolve_ok u 0
+               | List_all u -> Eio.Promise.resolve_ok u []
+               | Remove (_, u) -> Eio.Promise.resolve_ok u false
+               with exn -> reject_msg exn msg);
               drain ()
           in
           drain ()));
@@ -776,32 +780,32 @@ module McpSessionStore = struct
   let generate_id () =
     let p, r = Eio.Promise.create () in
     dispatch (Generate_id r);
-    await_if_needed p
+    await_exn_if_needed p
 
   let create ?agent_name () =
     let p, r = Eio.Promise.create () in
     dispatch (Create (agent_name, Time_compat.now (), r));
-    await_if_needed p
+    await_exn_if_needed p
 
   let get session_id =
     let p, r = Eio.Promise.create () in
     dispatch (Get (session_id, Time_compat.now (), r));
-    await_if_needed p
+    await_exn_if_needed p
 
   let peek session_id =
     let p, r = Eio.Promise.create () in
     dispatch (Peek (session_id, r));
-    await_if_needed p
+    await_exn_if_needed p
 
   let get_or_create ~id ?agent_name () =
     let p, r = Eio.Promise.create () in
     dispatch (Get_or_create (id, agent_name, Time_compat.now (), r));
-    await_if_needed p
+    await_exn_if_needed p
 
   let cleanup_stale () =
     let p, r = Eio.Promise.create () in
     dispatch (Cleanup_stale (Time_compat.now (), max_age, r));
-    await_if_needed p
+    await_exn_if_needed p
 
   let to_json (s : mcp_session) : Yojson.Safe.t =
     `Assoc [
@@ -816,12 +820,12 @@ module McpSessionStore = struct
   let list_all () =
     let p, r = Eio.Promise.create () in
     dispatch (List_all r);
-    await_if_needed p
+    await_exn_if_needed p
 
   let remove id =
     let p, r = Eio.Promise.create () in
     dispatch (Remove (id, r));
-    await_if_needed p
+    await_exn_if_needed p
 end
 
 let start_mcp_session_cleanup_loop ~sw ~clock () =

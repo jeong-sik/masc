@@ -162,6 +162,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 8.5
 const BOTTOM_STICKY_THRESHOLD_PX = 72
 const INITIAL_RENDER_WINDOW = 120
 const MAX_RENDER_WINDOW = 1000
+const STEERED_STREAM = Symbol('steered chat stream')
 
 /** RFC open-tool-carries-cohort-and-reach D4: the turn's open work, one row
  *  each, with how long it has been in its current stage. */
@@ -2464,7 +2465,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         return
       }
 
-      streamAbortRef.current?.abort('steered')
+      streamAbortRef.current?.abort(STEERED_STREAM)
       abortController = new AbortController()
       streamAbortRef.current = abortController
 
@@ -2494,13 +2495,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         callbacks: createdStreamCallbacks.callbacks,
       })
     } finally {
-      const stillCurrent =
+      const sameView =
         mountedRef.current
         && activeKeeperRef.current === targetKeeper
         && isEpochCurrent(startEpoch)
-        && streamRunIdRef.current === runId
-        && !abortController?.signal.aborted
-      if (stillCurrent) {
+      const stillCurrent = streamRunIdRef.current === runId && !abortController?.signal.aborted
+      const wasSteered = abortController?.signal.reason === STEERED_STREAM
+      // A steer leaves the prior reply in this view, including text already read.
+      if (sameView && (stillCurrent || wasSteered)) {
         streamCallbackHandle?.flushAndCancel()
       } else {
         streamCallbackHandle?.cancelPending()

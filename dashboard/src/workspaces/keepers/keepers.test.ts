@@ -1668,6 +1668,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(streamBodies.length).toBe(1))
     // Batch-bound + first delta rendered: sendingOperationRef now holds exec-live-1.
     await waitFor(() => expect(container.textContent).toContain('Working hard'))
+    const scheduleFrame = vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1)
+    const cancelFrame = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {})
+    firstController!.enqueue(new TextEncoder().encode(
+      frame({ type: 'TEXT_MESSAGE_CONTENT', delta: ' and still writing' }),
+    ))
+    await waitFor(() => expect(scheduleFrame).toHaveBeenCalledTimes(1))
+    expect(container.textContent).not.toContain('and still writing')
 
     fireEvent.input(input, { target: { value: 'Urgent pivot' } })
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
@@ -1691,6 +1698,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       // already cancelled by the steer abort
     }
     await waitFor(() => expect(container.textContent).toContain('Steered!'))
+    await waitFor(() => expect(container.textContent).toContain('Working hard and still writing'))
+    expect(cancelFrame).toHaveBeenCalledWith(1)
   })
 
   it('steer (⌘↵) without a control token leaves the running stream and its slot alone', async () => {

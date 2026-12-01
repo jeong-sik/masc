@@ -133,8 +133,8 @@ let test_put_text_fast_general_parity () =
   let cases =
     [
       ("mixed ascii latin1 e2 hangul fit", 20, 0, Rect.make ~x:0 ~y:0 ~w:20 ~h:1, "ab©·─가나漢字z");
-      ("odd boundary wide ellipsis", 10, 0, Rect.make ~x:0 ~y:0 ~w:7 ~h:1, "ab·가나");
-      ("even boundary wide exact fit", 10, 0, Rect.make ~x:0 ~y:0 ~w:8 ~h:1, "ab·가나");
+      ("wide glyph crossing the right clip", 10, 0, Rect.make ~x:0 ~y:0 ~w:6 ~h:1, "ab·가나");
+      ("mixed-width exact fit", 10, 0, Rect.make ~x:0 ~y:0 ~w:7 ~h:1, "ab·가나");
       ("ascii prefix clip before non-ascii", 10, 0, Rect.make ~x:0 ~y:0 ~w:3 ~h:1, "abcdef한");
       ("offset x inside clip", 14, 2, Rect.make ~x:1 ~y:0 ~w:8 ~h:1, "é─가나A");
       ("space and wide only", 10, 1, Rect.make ~x:0 ~y:0 ~w:6 ~h:1, " 가나 ");

@@ -100,6 +100,7 @@ type t = [ Event of payload ] |} ^ type_field,
   ; "two fields that become one name", "type t = { run_id : int; run__id : int }", "both become runId"
   ; "two types that become one name", "type a_b = { x : int }\ntype a__b = { x : int }", "both become AB"
   ; "a type the generated Swift names", "type double = { x : int }", "already names"
+  ; "a type that shadows the Swift standard library", "type swift = { x : int }", "generated Swift"
   ; "an open case named unrecognized", "type t = [ A | Unrecognized ] <native open>", "<native open> adds"
   ; "a field that holds a tagged sum", "type r = { x : int }\ntype t = [ A of r ] " ^ type_field ^ "\ntype u = { f : t }", "a tagged sum"
   ; "a field that becomes a Kotlin keyword", "type t = { val : int }", "a Kotlin keyword"

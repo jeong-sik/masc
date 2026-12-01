@@ -1,7 +1,7 @@
 import Foundation
 import yyjson
 
-public enum WireDecodingError: Error, Equatable {
+public enum WireDecodingError: Swift.Error, Equatable {
     case invalidJSON(byteOffset: Int)
     case expectedObject
     case expectedArray
@@ -39,9 +39,9 @@ public struct JSONValue: @unchecked Sendable, Equatable {
     /// The C document is immutable after parsing. All operations on it are reads
     /// with local iterators, and all node views retain this owner.
     private final class Document {
-        let pointer: UnsafeMutablePointer<yyjson_doc>
+        let pointer: Swift.UnsafeMutablePointer<yyjson_doc>
 
-        init(_ pointer: UnsafeMutablePointer<yyjson_doc>) {
+        init(_ pointer: Swift.UnsafeMutablePointer<yyjson_doc>) {
             self.pointer = pointer
         }
 
@@ -49,9 +49,9 @@ public struct JSONValue: @unchecked Sendable, Equatable {
     }
 
     private let document: Document
-    private let node: UnsafeMutablePointer<yyjson_val>
+    private let node: Swift.UnsafeMutablePointer<yyjson_val>
 
-    private init(document: Document, node: UnsafeMutablePointer<yyjson_val>) {
+    private init(document: Document, node: Swift.UnsafeMutablePointer<yyjson_val>) {
         self.document = document
         self.node = node
     }
@@ -63,8 +63,8 @@ public struct JSONValue: @unchecked Sendable, Equatable {
         // the input without modifying it.
         let parsed = data.withUnsafeBytes { bytes in
             yyjson_read_opts(
-                UnsafeMutablePointer(mutating: bytes.bindMemory(to: CChar.self).baseAddress),
-                bytes.count, UInt32(YYJSON_READ_NUMBER_AS_RAW), nil, &error)
+                Swift.UnsafeMutablePointer(mutating: bytes.bindMemory(to: Swift.CChar.self).baseAddress),
+                bytes.count, Swift.UInt32(YYJSON_READ_NUMBER_AS_RAW), nil, &error)
         }
         guard let parsed else { throw .invalidJSON(byteOffset: error.pos) }
         let document = Document(parsed)
@@ -74,9 +74,10 @@ public struct JSONValue: @unchecked Sendable, Equatable {
     }
 
     private static func text(
-        _ bytes: UnsafePointer<CChar>, at node: UnsafeMutablePointer<yyjson_val>
+        _ bytes: Swift.UnsafePointer<Swift.CChar>, at node: Swift.UnsafeMutablePointer<yyjson_val>
     ) -> String {
-        String(decoding: UnsafeRawBufferPointer(start: bytes, count: yyjson_get_len(node)), as: UTF8.self)
+        let buffer = Swift.UnsafeRawBufferPointer(start: bytes, count: yyjson_get_len(node))
+        return String(decoding: buffer, as: Swift.UTF8.self)
     }
 
     public var kind: Kind {
@@ -206,7 +207,7 @@ extension Double: WireValue {
     }
 }
 
-extension Array: WireValue where Element: WireValue {
+extension Swift.Array: WireValue where Element: WireValue {
     init(wire: JSONValue) throws(WireDecodingError) {
         guard case .array(let values) = wire.kind else { throw .expectedArray }
         self = []

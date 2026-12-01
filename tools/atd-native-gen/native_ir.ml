@@ -310,12 +310,11 @@ let kotlin_keywords =
   ; "try"; "typealias"; "typeof"; "val"; "var"; "when"; "while"
   ]
 
-(* Type names the generated Swift already uses, plus Self and Any, which
-   swiftc refuses as type names. A definition with one of these names would
-   shadow or break the generated code. *)
+(* Names used by the generated Swift or its runtime, plus Self and Any,
+   which swiftc refuses as type names. *)
 let swift_taken_types =
   [ "String"; "Int"; "Double"; "Bool"; "Data"; "JSONValue"; "WireValue"; "WireDecodingError"
-  ; "Equatable"; "Sendable"; "Self"; "Any"
+  ; "Swift"; "Equatable"; "Sendable"; "Self"; "Any"
   ]
 
 (* Type names the generated Kotlin already uses. *)
@@ -494,16 +493,3 @@ let of_module (atd : A.module_) =
   in
   let* () = check_names defs in
   Ok defs
-
-let uses_json defs =
-  let rec ty_uses = function
-    | Scalar Json -> true
-    | Scalar (String | Int | Float | Bool) | Ref _ -> false
-    | List item -> ty_uses item
-  in
-  List.exists
-    (function
-      | Record { fields; _ } -> List.exists (fun field -> ty_uses field.ty) fields
-      | Tagged { openness = Open; _ } -> true
-      | Tagged { openness = Closed; _ } | Enum _ -> false)
-    defs

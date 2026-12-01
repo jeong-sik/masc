@@ -914,7 +914,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
         ${error && html`<div class="ap-error" role="alert" data-testid="ma-create-keeper-error">${error}</div>`}
 
         <label class="kp-kv-box">
-          <span class="kp-kv-k">Keeper ID (필수 · 영문/숫자/._-)</span>
+          <span class="kp-kv-k">Keeper ID (필수 · 영문 소문자/숫자/._-)</span>
           <input
             ref=${inputRef}
             type="text"

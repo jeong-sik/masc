@@ -7282,41 +7282,75 @@ let submit_inline_modal ~now (m : Model.t) =
                         };
                     ] ))
           | Nav.Ma_keeper_turn_form { keeper_id } -> (
-              let raw_msg =
-                Model.modal_field_raw_value ~key:"ma_turn_message" modal
-              in
-              match Wire_personal_keepers.validate_turn_message raw_msg with
-              | Error Wire_personal_keepers.Message_blank ->
-                  set_modal_error "Message cannot be empty"
-              | Error
-                  (Wire_personal_keepers.Message_too_long { bytes; max_bytes }) ->
-                  set_modal_error
-                    (Printf.sprintf
-                       "Message is too long (%d bytes; max %d bytes)" bytes
-                       max_bytes)
-              | Ok message ->
-                  let preview =
-                    let s = Text_util.sanitize_single_line message in
-                    Masc_tui_term.Grapheme.truncate_to_width ~max_width:60
-                      ~ellipsis:"..." s
+              match m.personal_keepers.turn_in_flight with
+              | Some (tk, _) ->
+                  let msg =
+                    if String.equal tk keeper_id then
+                      Say.make
+                        ~ko:
+                          (Printf.sprintf
+                             "%s에 대한 턴이 이미 전송 중입니다 — 완료 후 다시 시도하세요"
+                             keeper_id)
+                        ~en:
+                          (Printf.sprintf
+                             "A turn for %s is already in flight — wait for it to finish"
+                             keeper_id)
+                    else
+                      Say.make
+                        ~ko:
+                          (Printf.sprintf
+                             "다른 키퍼(%s)의 턴이 전송 중입니다 — 완료 후 다시 시도하세요"
+                             tk)
+                        ~en:
+                          (Printf.sprintf
+                             "A turn for %s is already in flight — wait for it to finish"
+                             tk)
                   in
-                  let personal_keepers =
-                    Personal_keepers_store.start_turn_in_flight ~keeper_id
-                      ~preview m.personal_keepers
+                  ( Model.with_toast ~now ~level:Model.Toast_warning msg
+                      {
+                        m with
+                        inline_modal =
+                          Some { modal with error = Some (Say.resolve m.lang msg) };
+                      }
+                  , [] )
+              | None -> (
+                  let raw_msg =
+                    Model.modal_field_raw_value ~key:"ma_turn_message" modal
                   in
-                  ( close_with_inflight_toast
-                      ~msg:
-                        (Say.make
-                           ~ko:("개인 키퍼에 전송 중: " ^ keeper_id)
-                           ~en:("Sending turn to personal keeper: " ^ keeper_id))
-                      { m with personal_keepers }
-                  , [
-                      Cmd.Http_post
-                        {
-                          epoch = m.epoch;
-                          req = Cmd.Post_auth_keeper_turn { keeper_id; message };
-                        };
-                    ] )) ))
+                  match Wire_personal_keepers.validate_turn_message raw_msg with
+                  | Error Wire_personal_keepers.Message_blank ->
+                      set_modal_error "Message cannot be empty"
+                  | Error
+                      (Wire_personal_keepers.Message_too_long
+                         { bytes; max_bytes }) ->
+                      set_modal_error
+                        (Printf.sprintf
+                           "Message is too long (%d bytes; max %d bytes)" bytes
+                           max_bytes)
+                  | Ok message ->
+                      let preview =
+                        let s = Text_util.sanitize_single_line message in
+                        Masc_tui_term.Grapheme.truncate_to_width ~max_width:60
+                          ~ellipsis:"..." s
+                      in
+                      let personal_keepers =
+                        Personal_keepers_store.start_turn_in_flight ~keeper_id
+                          ~preview m.personal_keepers
+                      in
+                      ( close_with_inflight_toast
+                          ~msg:
+                            (Say.make
+                               ~ko:("개인 키퍼에 전송 중: " ^ keeper_id)
+                               ~en:("Sending turn to personal keeper: " ^ keeper_id))
+                          { m with personal_keepers }
+                      , [
+                          Cmd.Http_post
+                            {
+                              epoch = m.epoch;
+                              req =
+                                Cmd.Post_auth_keeper_turn { keeper_id; message };
+                            };
+                        ] ))) ))
 
 let move_delta = function
   | Keymap.Up -> -1

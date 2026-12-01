@@ -20,6 +20,7 @@ type t = {
   turn_in_flight : (string * string) option;
   last_turn_error : (string * string) option;
   delete_armed_conv_id : string option;
+  delete_in_flight : string option;
   last_delete_notice : string option;
   transcript_scroll : int;
 }
@@ -38,6 +39,7 @@ let empty =
     turn_in_flight = None;
     last_turn_error = None;
     delete_armed_conv_id = None;
+    delete_in_flight = None;
     last_delete_notice = None;
     transcript_scroll = 0;
   }
@@ -198,6 +200,7 @@ let mark_own_keeper_forbidden ~at ~reason t =
     conversation = Observed.failed ~reason ~retryable:false ~at;
     own_keeper_forbidden = Some reason;
     delete_armed_conv_id = None;
+    delete_in_flight = None;
     turn_in_flight = None;
   }
 
@@ -322,6 +325,7 @@ let max_transcript_scroll ~pane_w ~pane_h t =
       | None -> false
     in
     count_opt t.delete_armed_conv_id
+    + count_opt t.delete_in_flight
     + count_opt t.last_delete_notice
     + count_opt t.conversation_forbidden
     + (if matches_sel t.turn_in_flight then 1 else 0)
@@ -392,6 +396,11 @@ let start_turn_in_flight ~keeper_id ~preview t =
     delete_armed_conv_id = None;
   }
 
+let clear_turn_in_flight_for ~keeper_id current =
+  match current with
+  | Some (tk, _) when not (String.equal tk keeper_id) -> current
+  | Some _ | None -> None
+
 let finish_turn_ok ~keeper_id ~message (answer : Wire_personal_keepers.turn_answer) t =
   let ephemeral_turns =
     match answer.recording with
@@ -406,7 +415,7 @@ let finish_turn_ok ~keeper_id ~message (answer : Wire_personal_keepers.turn_answ
   in
   {
     t with
-    turn_in_flight = None;
+    turn_in_flight = clear_turn_in_flight_for ~keeper_id t.turn_in_flight;
     last_turn_error = None;
     ephemeral_turns;
     requested_conversation_id;
@@ -415,7 +424,7 @@ let finish_turn_ok ~keeper_id ~message (answer : Wire_personal_keepers.turn_answ
 let finish_turn_error ~keeper_id ~reason t =
   {
     t with
-    turn_in_flight = None;
+    turn_in_flight = clear_turn_in_flight_for ~keeper_id t.turn_in_flight;
     last_turn_error = Some (keeper_id, reason);
   }
 
@@ -423,5 +432,14 @@ let arm_delete ~conversation_id t =
   { t with delete_armed_conv_id = Some conversation_id }
 
 let disarm_delete t = { t with delete_armed_conv_id = None }
+
+let start_delete_in_flight ~conversation_id t =
+  {
+    t with
+    delete_armed_conv_id = None;
+    delete_in_flight = Some conversation_id;
+  }
+
+let finish_delete_in_flight t = { t with delete_in_flight = None }
 
 let set_delete_notice notice t = { t with last_delete_notice = notice }

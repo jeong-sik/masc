@@ -1810,13 +1810,13 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let should_reload_conv =
         match err with
-        | Msg.Decode_error _ -> true
+        | Msg.Decode_error _ | Msg.Transport _ -> true
         | Msg.Http_error { status; _ }
           when status >= 500 || status = 409 || status = 429
                || Option.equal String.equal (api_error_other_code err)
                     (Some "answer_unrecorded") ->
             true
-        | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ -> false
+        | Msg.Http_error _ | Msg.Workspace_mismatch _ -> false
       in
       let personal_keepers =
         let pk0 =
@@ -1864,6 +1864,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let personal_keepers =
         m.personal_keepers
         |> Personal_keepers_store.disarm_delete
+        |> Personal_keepers_store.finish_delete_in_flight
         |> Personal_keepers_store.set_delete_notice (Some notice)
         |> Personal_keepers_store.set_requested_conversation None
       in
@@ -1916,6 +1917,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let personal_keepers =
         m.personal_keepers
         |> Personal_keepers_store.disarm_delete
+        |> Personal_keepers_store.finish_delete_in_flight
         |> Personal_keepers_store.set_delete_notice (Some notice)
         |> Personal_keepers_store.set_requested_conversation None
       in
@@ -1958,7 +1960,9 @@ let apply_http_reply ~now (m : Model.t) reply =
         result = Error (Msg.Http_error { status = 403; _ } as err);
       } ->
       let personal_keepers =
-        Personal_keepers_store.disarm_delete m.personal_keepers
+        m.personal_keepers
+        |> Personal_keepers_store.disarm_delete
+        |> Personal_keepers_store.finish_delete_in_flight
       in
       let m1 = { m with personal_keepers } in
       (match api_error_other_code err with
@@ -1986,8 +1990,20 @@ let apply_http_reply ~now (m : Model.t) reply =
             err m1)
   | Msg.Reply_auth_keeper_conversation_delete
       { keeper_id; conversation_id; result = Error err } ->
+      let should_reload_conv =
+        match err with
+        | Msg.Decode_error _ | Msg.Transport _ -> true
+        | Msg.Workspace_mismatch _ | Msg.Http_error _ -> false
+      in
       let personal_keepers =
-        Personal_keepers_store.disarm_delete m.personal_keepers
+        let pk0 =
+          m.personal_keepers
+          |> Personal_keepers_store.disarm_delete
+          |> Personal_keepers_store.finish_delete_in_flight
+        in
+        if should_reload_conv then
+          Personal_keepers_store.set_requested_conversation None pk0
+        else pk0
       in
       let next, cmds =
         record_http_incident ~now
@@ -1999,18 +2015,17 @@ let apply_http_reply ~now (m : Model.t) reply =
           err { m with personal_keepers }
       in
       let refresh_cmds =
-        match err with
-        | Msg.Decode_error _ ->
-            [
-              Cmd.Http_get
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Get_auth_keeper_conversation
-                      { keeper_id; conversation_id = None };
-                };
-            ]
-        | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> []
+        if should_reload_conv then
+          [
+            Cmd.Http_get
+              {
+                epoch = m.epoch;
+                req =
+                  Cmd.Get_auth_keeper_conversation
+                    { keeper_id; conversation_id = None };
+              };
+          ]
+        else []
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next

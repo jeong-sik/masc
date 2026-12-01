@@ -41,8 +41,15 @@ export const PERSONAL_KEEPER_NAME_MAX_LENGTH = 128
 /** Maximum ECMAScript Date timestamp in ms. */
 const MAX_SAFE_TIMESTAMP_MS = 8_640_000_000_000_000
 
-/** Matches OCaml `Safe_identifier.portable_name_pattern`. */
-const PORTABLE_KEEPER_NAME_RE = /^[A-Za-z0-9._-]+$/
+/** Matches OCaml `Keeper_id.Keeper_name.of_string` (lowercase portable name). */
+const PORTABLE_KEEPER_NAME_RE = /^[a-z0-9._-]+$/
+
+/** Matches OCaml `Common.keepers_root_store_dirnames` (`is_keepers_root_store_dirname`). */
+const RESERVED_KEEPERS_ROOT_STORE_DIRNAMES: ReadonlySet<string> = new Set([
+  'tool_usage',
+  '.shutdown-operations',
+  '.configuration-removals',
+])
 
 /** Matches OCaml `String.trim` whitespace bytes. */
 const OCAML_BLANK_RE = /^[ \t\n\f\r]*$/
@@ -221,10 +228,23 @@ export function validatePersonalKeeperName(
       error: `Keeper 이름은 최대 ${PERSONAL_KEEPER_NAME_MAX_LENGTH}자까지 입력할 수 있습니다.`,
     }
   }
-  if (!PORTABLE_KEEPER_NAME_RE.test(trimmed)) {
+  if (RESERVED_KEEPERS_ROOT_STORE_DIRNAMES.has(trimmed.toLowerCase())) {
     return {
       ok: false,
-      error: 'Keeper 이름은 영문, 숫자, 마침표(.), 밑줄(_), 하이픈(-)만 사용할 수 있습니다.',
+      error: `예약된 런타임 저장소 이름("${trimmed}")은 Keeper 이름으로 사용할 수 없습니다.`,
+    }
+  }
+  if (!PORTABLE_KEEPER_NAME_RE.test(trimmed)) {
+    if (/[A-Z]/.test(trimmed)) {
+      return {
+        ok: false,
+        error:
+          'Keeper 이름에는 영문 대문자(A-Z)를 사용할 수 없습니다. 영문 소문자(a-z), 숫자, 마침표(.), 밑줄(_), 하이픈(-)만 사용하세요.',
+      }
+    }
+    return {
+      ok: false,
+      error: 'Keeper 이름은 영문 소문자(a-z), 숫자, 마침표(.), 밑줄(_), 하이픈(-)만 사용할 수 있습니다.',
     }
   }
   return { ok: true, value: trimmed }

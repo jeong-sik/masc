@@ -2040,10 +2040,36 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                 , [] ))
       | Keymap.Input.Char ("s" | "i") when is_printable_key norm -> (
           match Personal_keepers_store.selected_keeper m.personal_keepers with
-          | Some { keeper_id; runtime_id = Some _ } ->
-              Some
-                (Update_nav.open_inline_modal m
-                   (Nav.Ma_keeper_turn_form { keeper_id }))
+          | Some { keeper_id; runtime_id = Some _ } -> (
+              match m.personal_keepers.turn_in_flight with
+              | Some (tk, _) ->
+                  let msg =
+                    if String.equal tk keeper_id then
+                      Say.make
+                        ~ko:
+                          (Printf.sprintf
+                             "%s에 대한 턴이 이미 전송 중입니다 — 완료 후 다시 시도하세요"
+                             keeper_id)
+                        ~en:
+                          (Printf.sprintf
+                             "A turn for %s is already in flight — wait for it to finish"
+                             keeper_id)
+                    else
+                      Say.make
+                        ~ko:
+                          (Printf.sprintf
+                             "다른 키퍼(%s)의 턴이 전송 중입니다 — 완료 후 다시 시도하세요"
+                             tk)
+                        ~en:
+                          (Printf.sprintf
+                             "A turn for %s is already in flight — wait for it to finish"
+                             tk)
+                  in
+                  Some (Model.with_toast ~now ~level:Model.Toast_warning msg m, [])
+              | None ->
+                  Some
+                    (Update_nav.open_inline_modal m
+                       (Nav.Ma_keeper_turn_form { keeper_id })))
           | Some { keeper_id; runtime_id = None } ->
               Some
                 ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -2066,56 +2092,77 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                     m
                 , [] ))
       | Keymap.Input.Char "d" when is_printable_key norm -> (
-          match
-            ( Personal_keepers_store.selected_keeper_id m.personal_keepers
-            , Personal_keepers_store.delete_target_conversation_id
-                m.personal_keepers )
-          with
-          | Some keeper_id, Some cid ->
-              if Option.equal String.equal armed_conv_id (Some cid) then
-                let personal_keepers =
-                  Personal_keepers_store.disarm_delete m.personal_keepers
-                in
-                Some
-                  ( Model.with_toast ~now ~level:Model.Toast_info
-                      (Say.make
-                         ~ko:("대화 삭제 중: " ^ cid)
-                         ~en:("Deleting conversation: " ^ cid))
-                      { m with personal_keepers }
-                  , [
-                      Cmd.Http_delete
-                        {
-                          epoch = m.epoch;
-                          req =
-                            Cmd.Delete_auth_keeper_conversation
-                              { keeper_id; conversation_id = cid };
-                        };
-                    ] )
-              else
-                let personal_keepers =
-                  Personal_keepers_store.arm_delete ~conversation_id:cid
-                    m.personal_keepers
-                in
-                Some
-                  ( Model.with_toast ~now ~level:Model.Toast_warning
-                      (Say.make
-                         ~ko:
-                           (Printf.sprintf
-                              "한 번 더 [d]를 누르면 대화 %s를 삭제합니다 (Esc 취소)"
-                              cid)
-                         ~en:
-                           (Printf.sprintf
-                              "Press [d] again to delete conversation %s (Esc to cancel)"
-                              cid))
-                      { m with personal_keepers }
-                  , [] )
-          | (Some _ | None), None | None, Some _ ->
+          match m.personal_keepers.delete_in_flight with
+          | Some deleting_cid ->
               Some
                 ( Model.with_toast ~now ~level:Model.Toast_warning
-                    (Say.make ~ko:"삭제할 대화가 없습니다"
-                       ~en:"No conversation to delete")
-                    m
-                , [] ))
+                    (Say.make
+                       ~ko:
+                         (Printf.sprintf
+                            "대화 삭제가 이미 진행 중입니다 (%s) — 완료 후 다시 시도하세요"
+                            deleting_cid)
+                       ~en:
+                         (Printf.sprintf
+                            "Conversation delete already in flight (%s) — wait for it to finish"
+                            deleting_cid))
+                    {
+                      m with
+                      personal_keepers =
+                        Personal_keepers_store.disarm_delete m.personal_keepers;
+                    }
+                , [] )
+          | None -> (
+              match
+                ( Personal_keepers_store.selected_keeper_id m.personal_keepers
+                , Personal_keepers_store.delete_target_conversation_id
+                    m.personal_keepers )
+              with
+              | Some keeper_id, Some cid ->
+                  if Option.equal String.equal armed_conv_id (Some cid) then
+                    let personal_keepers =
+                      Personal_keepers_store.start_delete_in_flight
+                        ~conversation_id:cid m.personal_keepers
+                    in
+                    Some
+                      ( Model.with_toast ~now ~level:Model.Toast_info
+                          (Say.make
+                             ~ko:("대화 삭제 중: " ^ cid)
+                             ~en:("Deleting conversation: " ^ cid))
+                          { m with personal_keepers }
+                      , [
+                          Cmd.Http_delete
+                            {
+                              epoch = m.epoch;
+                              req =
+                                Cmd.Delete_auth_keeper_conversation
+                                  { keeper_id; conversation_id = cid };
+                            };
+                        ] )
+                  else
+                    let personal_keepers =
+                      Personal_keepers_store.arm_delete ~conversation_id:cid
+                        m.personal_keepers
+                    in
+                    Some
+                      ( Model.with_toast ~now ~level:Model.Toast_warning
+                          (Say.make
+                             ~ko:
+                               (Printf.sprintf
+                                  "한 번 더 [d]를 누르면 대화 %s를 삭제합니다 (Esc 취소)"
+                                  cid)
+                             ~en:
+                               (Printf.sprintf
+                                  "Press [d] again to delete conversation %s (Esc to cancel)"
+                                  cid))
+                          { m with personal_keepers }
+                      , [] )
+              | (Some _ | None), None | None, Some _ ->
+                  Some
+                    ( Model.with_toast ~now ~level:Model.Toast_warning
+                        (Say.make ~ko:"삭제할 대화가 없습니다"
+                           ~en:"No conversation to delete")
+                        m
+                    , [] )))
       | Keymap.Input.Char "[" when is_printable_key norm -> cycle_conv (-1)
       | Keymap.Input.Char "]" when is_printable_key norm -> cycle_conv 1
       | Keymap.Input.Char "r" when is_printable_key norm ->

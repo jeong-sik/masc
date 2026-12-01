@@ -253,10 +253,47 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       vendor_copy: 'may_remain',
     })
 
-    // 7. Validators
+    // 7. Validators (parity with Keeper_id.Keeper_name.of_string & Common.is_keepers_root_store_dirname)
+    expect(validatePersonalKeeperName('').ok).toBe(false)
+    expect(validatePersonalKeeperName('   ').ok).toBe(false)
+    expect(validatePersonalKeeperName('.').ok).toBe(false)
     expect(validatePersonalKeeperName('..').ok).toBe(false)
     expect(validatePersonalKeeperName('bad/name').ok).toBe(false)
-    expect(validatePersonalKeeperName('good_keeper-1.0').ok).toBe(true)
+    expect(validatePersonalKeeperName('has space').ok).toBe(false)
+    expect(validatePersonalKeeperName('한글').ok).toBe(false)
+    expect(validatePersonalKeeperName('a'.repeat(128)).ok).toBe(true)
+    expect(validatePersonalKeeperName('a'.repeat(129)).ok).toBe(false)
+    expect(validatePersonalKeeperName('good_keeper-1.0')).toEqual({ ok: true, value: 'good_keeper-1.0' })
+    expect(validatePersonalKeeperName('  .hidden-1  ')).toEqual({ ok: true, value: '.hidden-1' })
+
+    // Uppercase A-Z rejected explicitly (APFS/case-insensitive FS parity with #55074)
+    for (const upper of ['Alpha', 'my-Keeper', 'BOT_1', 'aB']) {
+      const res = validatePersonalKeeperName(upper)
+      expect(res.ok).toBe(false)
+      if (!res.ok) {
+        expect(res.error).toContain('대문자')
+      }
+    }
+
+    // Reserved keepers root store dirnames rejected case-insensitively
+    for (const reserved of [
+      'tool_usage',
+      'Tool_Usage',
+      'TOOL_USAGE',
+      '.shutdown-operations',
+      '.Shutdown-Operations',
+      '.SHUTDOWN-OPERATIONS',
+      '.configuration-removals',
+      '.Configuration-Removals',
+      '.CONFIGURATION-REMOVALS',
+    ]) {
+      const res = validatePersonalKeeperName(reserved)
+      expect(res.ok).toBe(false)
+      if (!res.ok) {
+        expect(res.error).toContain('예약된')
+      }
+    }
+
     expect(validatePersonalTurnMessage('   \n\t ').ok).toBe(false)
     expect(validatePersonalTurnMessage('a'.repeat(PERSONAL_KEEPER_MESSAGE_MAX_BYTES + 1)).ok).toBe(false)
     expect(validatePersonalTurnMessage('안녕').ok).toBe(true)
@@ -1062,5 +1099,54 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     })
     expect(shellToasts.value[0]?.tone).toBe('info')
     expect(shellToasts.value[0]?.message).toContain('런타임 연결에 실패했습니다')
+  })
+
+  it('blocks uppercase and reserved root store keeper names in the create modal with zero POST calls', async () => {
+    authSession.value = makeMaSession('worker')
+    const postCalls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'POST') {
+        postCalls.push(url)
+      }
+      if (method === 'GET' && url === '/api/v1/auth/keepers') {
+        return jsonResponse({ keepers: [] })
+      }
+      if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
+        return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`)
+    }))
+
+    const view = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.getByTestId('ma-keepers-empty')).toBeTruthy()
+    })
+
+    fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
+    const nameInput = view.getByLabelText('개인 Keeper 이름')
+
+    // Uppercase name blocked client-side with explicit uppercase error
+    fireEvent.input(nameInput, { target: { value: 'MyKeeper' } })
+    fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
+    await waitFor(() => {
+      expect(view.getByTestId('ma-create-keeper-error').textContent).toContain('대문자')
+    })
+
+    // Reserved keepers root store dirname blocked case-insensitively
+    fireEvent.input(nameInput, { target: { value: 'Tool_Usage' } })
+    fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
+    await waitFor(() => {
+      expect(view.getByTestId('ma-create-keeper-error').textContent).toContain('예약된')
+    })
+
+    fireEvent.input(nameInput, { target: { value: '.SHUTDOWN-OPERATIONS' } })
+    fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
+    await waitFor(() => {
+      expect(view.getByTestId('ma-create-keeper-error').textContent).toContain('예약된')
+    })
+
+    expect(postCalls).toEqual([])
   })
 })

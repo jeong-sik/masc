@@ -28,6 +28,9 @@ type t = {
   turn_in_flight : (string * string) option;
   last_turn_error : (string * string) option;
   delete_armed_conv_id : string option;
+  delete_in_flight : string option;
+  (** [Some cid] while a [DELETE /api/v1/auth/keepers/conversation/<cid>]
+      request is in flight; [None] when no conversation deletion is pending. *)
   last_delete_notice : string option;
   transcript_scroll : int;
 }
@@ -84,4 +87,6 @@ val finish_turn_error : keeper_id:string -> reason:string -> t -> t
 
 val arm_delete : conversation_id:string -> t -> t
 val disarm_delete : t -> t
+val start_delete_in_flight : conversation_id:string -> t -> t
+val finish_delete_in_flight : t -> t
 val set_delete_notice : string option -> t -> t

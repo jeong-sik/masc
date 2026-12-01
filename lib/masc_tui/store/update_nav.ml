@@ -5228,10 +5228,7 @@ let enter_hint (m : Model.t) =
           | None -> false
           | Some feed ->
               List.exists
-                (fun (p : Wire_knowledge.board_post) ->
-                  p.is_signal
-                  && Wire_knowledge.is_signal_board_post ~post_kind:p.post_kind
-                       ~hearth:p.hearth ~title:p.title ~body:p.body)
+                (fun (p : Wire_knowledge.board_post) -> p.is_signal)
                 feed.posts)
     in
     if has_target then Enter_hint_dive else Enter_hint_hidden
@@ -5260,10 +5257,7 @@ let enter_hint (m : Model.t) =
           else
             List.exists
               (fun (p : Wire_knowledge.board_post) ->
-                (not k.board_signal_only
-                 || (p.is_signal
-                     && Wire_knowledge.is_signal_board_post ~post_kind:p.post_kind
-                          ~hearth:p.hearth ~title:p.title ~body:p.body))
+                (not k.board_signal_only || p.is_signal)
                 && (match k.board_hearth with
                     | None -> true
                     | Some h ->

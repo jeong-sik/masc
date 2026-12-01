@@ -7,6 +7,7 @@ type t =
   ; author : string
   ; hearth : string
   ; post_kind : string
+  ; is_signal : bool
   ; created_at : float
   ; updated_at : float
   ; votes_up : int
@@ -47,6 +48,7 @@ let of_post config ~reactions (post : Board.post) =
        ; author = Board.Agent_id.to_string post.author
        ; hearth
        ; post_kind = Board.post_kind_to_string post.post_kind
+       ; is_signal = Board.is_signal_post post
        ; created_at = post.created_at
        ; updated_at = post.updated_at
        ; votes_up = post.votes_up
@@ -89,6 +91,7 @@ let to_yojson ~attachment_meta t : Yojson.Safe.t =
     ; "author", `String t.author
     ; "hearth", `String t.hearth
     ; "post_kind", `String t.post_kind
+    ; "is_signal", `Bool t.is_signal
     ; "created_at", `Float t.created_at
     ; "updated_at", `Float t.updated_at
     ; "votes_up", `Int t.votes_up

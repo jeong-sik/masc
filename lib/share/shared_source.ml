@@ -113,7 +113,7 @@ let board_path = "/api/v1/shared/board"
    value of one that is goes out as the member wrote it: the installation
    decides what it means, and the encoding of the URL keeps it one value. *)
 let posts_query_names =
-  [ "hearth"; "sort_by"; "limit"; "offset"; "q"; "exclude_system"; "exclude_automation" ]
+  [ "hearth"; "sort_by"; "limit"; "offset"; "q"; "exclude_system"; "exclude_automation"; "signal_only" ]
 let post_query_names = [ "comment_offset"; "comment_limit" ]
 
 let asked ~query names =

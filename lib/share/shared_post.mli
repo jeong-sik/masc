@@ -30,5 +30,6 @@ val hearth_counts : Share_config.t -> Board.post list -> (string * int) list
 
 val to_yojson :
   attachment_meta:(string -> Attachment_store.meta option) -> t -> Yojson.Safe.t
-(** The columns of [t]. [attachments] is the {!Shared_attachment_ref} list of
-    the [attachment_ids] of [t]. *)
+(** The columns of [t]. [is_signal] is the Board feed's classification;
+    [attachments] is the {!Shared_attachment_ref} list of the
+    [attachment_ids] of [t]. *)

@@ -2751,10 +2751,7 @@ let hottest_signal_threads t =
   | None -> []
   | Some feed ->
       feed.posts
-      |> List.filter (fun (p : Wire_knowledge.board_post) ->
-             p.is_signal
-             && Wire_knowledge.is_signal_board_post ~post_kind:p.post_kind
-                  ~hearth:p.hearth ~title:p.title ~body:p.body)
+      |> List.filter (fun (p : Wire_knowledge.board_post) -> p.is_signal)
       |> List.sort
            (fun (a : Wire_knowledge.board_post) (b : Wire_knowledge.board_post)
             ->

@@ -127,7 +127,7 @@ export interface BoardPostItem {
   /** Audio and MIDI entries of the post's typed `meta.attachments`. */
   readonly typedMedia: readonly BoardTypedMedia[]
   readonly closed: BoardPostCloseState | null
-  readonly isSignal: boolean
+  readonly isSignal: boolean | null
 }
 
 export interface BoardCommentItem {
@@ -159,31 +159,6 @@ export interface SubBoardItem {
 }
 
 export const DEFAULT_REACTION_EMOJIS: readonly string[] = ['👍', '🔥', '👀', '🎉', '❤️', '🤔']
-
-/**
- * Defense-in-depth signal classifier matching TUI `#6` (`wire_knowledge.mli:99-108`).
- */
-export function isSignalBoardPost(input: {
-  readonly postKind: 'direct' | 'automation' | 'system' | null
-  readonly hearth: string | null
-  readonly title: string
-  readonly body: string
-  readonly serverIsSignal?: boolean
-}): boolean {
-  if (typeof input.serverIsSignal === 'boolean') return input.serverIsSignal
-  if (input.postKind === 'system') return false
-  if (input.hearth?.toLowerCase() === 'verification') return false
-  const t = input.title.trim()
-  if (
-    t.startsWith('Verify:')
-    || t.startsWith('[verify]')
-    || t.startsWith('Approved task')
-    || t.startsWith('Rejected task')
-  ) {
-    return false
-  }
-  return true
-}
 
 /**
  * Partitions reactions into visible non-zero pills (`count > 0`) vs zero-count
@@ -418,13 +393,7 @@ export function decodeBoardPost(raw: unknown): BoardPostItem | null {
     attachments: decodeBoardAttachments(raw),
     typedMedia: boardTypedMedia(normalizeBoardAttachments(isRecord(raw.meta) ? raw.meta.attachments : undefined)),
     closed,
-    isSignal: isSignalBoardPost({
-      postKind,
-      hearth,
-      title,
-      body,
-      serverIsSignal: typeof raw.is_signal === 'boolean' ? raw.is_signal : undefined,
-    }),
+    isSignal: typeof raw.is_signal === 'boolean' ? raw.is_signal : null,
   }
 }
 

@@ -95,7 +95,7 @@ flowchart LR
 
 고르지 않은 id 와 slug 는 404 다. 첨부의 `/meta` 와 Ephemeral 첨부는 없다.
 
-글 목록은 `exclude_system` 과 `exclude_automation` 을 원본의 Board 경로처럼 읽는다. 두 제외는 page 를 자르기 전에 적용한다.
+글 목록은 `exclude_system`, `exclude_automation`, `signal_only`를 받는다. 공유할 글을 고르고 요청한 필터를 적용한 뒤 페이지를 자른다. `signal_only`일 때 `filtered_out_count`는 공유 범위 안에서 시스템 글과 비신호 글을 제외한 건수다. `exclude_automation`도 요청하면 제외한 자동화 글을 함께 센다.
 
 첨부는 저장한 bytes 를 그대로 준다. byte `Range` 는 받고, query 로 크기·형식·poster 를 바꾸지 않는다. 밖의 구성원이 원본에서 이미지·영상 변환을 돌리지 않게 하려는 것이다. 고른 hearth 도 wiki 쪽도 없으면 아무것도 읽지 않고 404 다. 있으면 원본은 첨부의 metadata 를 먼저 읽고, 그 id 의 Durable 첨부가 없으면 Board 를 찾지 않고 404 다. 첨부가 있으면 Board 를 먼저 찾고, 없으면 고른 wiki 쪽을 읽는다.
 
@@ -111,7 +111,7 @@ flowchart LR
 
 | 종류 | 싣는 칸 | 싣지 않는 것 |
 |---|---|---|
-| 글 | id, title, body, author, hearth, post_kind, created_at, updated_at, votes_up, votes_down, comment_count, pinned, closed 의 누가·언제, 반응 emoji 와 수, attachment_ids, attachments | meta, origin, thread_id, audience, classification_reason, closed 의 successor 와 summary, 반응한 사람 |
+| 글 | id, title, body, author, hearth, post_kind, is_signal, created_at, updated_at, votes_up, votes_down, comment_count, pinned, closed 의 누가·언제, 반응 emoji 와 수, attachment_ids, attachments | meta, origin, thread_id, audience, classification_reason, closed 의 successor 와 summary, 반응한 사람 |
 | 댓글 | id, post_id, parent_id, author, body, created_at, 투표 수, attachment_ids, attachments | meta, origin |
 | 글·댓글의 attachments 항목 | id, url, mime_type, kind, bytes, width, height, filename(basename) | origin, created_by, created_at_unix, retention |
 | sub-board | id, slug, name, description, post_count | owner, members, access |
@@ -155,7 +155,7 @@ artifacts = []       # artifact id
   - `/api/v1/media/<sha256>`(`shared_source` 가 있을 때만 등록한다. wiki 쪽과 artifact 문서가 이 경로로 첨부를 가리킨다)
 - wiki `PUT`, wiki log, wiki lint 는 404 `not_shared` 다.
 - 이 경로는 모두 `Member_read` 로 판정한다. 지금 service 도 읽는 `/api/v1/dashboard/board` 와 wiki 도 사람의 세션과 읽기 PAT 만 부른다.
-- 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 목록에 hearth, sort_by, limit, offset, q, exclude_system, exclude_automation 을, 글 상세에 comment_offset 과 comment_limit 을 넘기고 그 밖의 것은 넘기지 않는다. 이름은 원본의 기존 Board 경로와 같다.
+- 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 목록에 hearth, sort_by, limit, offset, q, exclude_system, exclude_automation, signal_only 를, 글 상세에 comment_offset 과 comment_limit 을 넘기고 그 밖의 것은 넘기지 않는다. 이름은 원본의 기존 Board 경로와 같다.
 - wiki 목록에는 tag 를, wiki 검색에는 q 와 limit 을 넘긴다. 검색어는 q 이고, q 가 없으면 계정 서버의 자기 검색처럼 query 를 읽어 q 로 넘긴다. 검색어가 비면 원본에 묻지 않고 400 `invalid_param` 이다. slug 는 wiki 쪽 이름 규칙에 맞고 `search` 가 아닐 때만 원본에 묻고, 그 밖에는 404 `not_found` 다.
 - artifact 문서에는 revision 만 넘긴다. 양의 정수가 아닌 revision 은 원본에 묻지 않고 계정 서버의 자기 artifact 읽기와 같은 400 `invalid_artifact_request` 다. artifact id 모양이 아닌 id 는 원본에 묻지 않고 404 `not_found` 다.
 - 첨부와 media 는 path 의 digest 로 만든 `/api/v1/shared/attachments/att_<sha256>` 와 parse 한 `Range` 하나만 넘긴다. media path 는 `att_<sha256>` 도 받는다. 옛 media 저장소의 token 과 id 모양이 아닌 것은 404 `not_found` 다.

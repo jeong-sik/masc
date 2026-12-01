@@ -60,6 +60,7 @@ val board_memory_cache_key :
   sort_by:Board_dispatch.sort_order ->
   exclude_system:bool ->
   exclude_automation:bool ->
+  signal_only:bool ->
   limit:int ->
   offset:int ->
   voter:string option ->

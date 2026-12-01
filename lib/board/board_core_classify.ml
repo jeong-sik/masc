@@ -36,6 +36,38 @@ let take = List.take
 
 let classify_post_kind (p : post) = p.post_kind
 
+let is_verification_meta (meta : Yojson.Safe.t option) : bool =
+  match meta with
+  | Some (`Assoc fields) ->
+    (match List.assoc_opt "kind" fields with
+     | Some (`String k) ->
+       let lk = String.lowercase_ascii (String.trim k) in
+       lk = "verification" || lk = "verify" || lk = "system"
+     | Some _ | None ->
+       (match List.assoc_opt "source" fields with
+        | Some (`String s) ->
+          let ls = String.lowercase_ascii (String.trim s) in
+          ls = "verification" || ls = "verify" || ls = "system"
+        | Some _ | None ->
+          Option.is_some (List.assoc_opt "verification_id" fields)))
+  | Some _ | None -> false
+;;
+
+let is_verify_noise_title (title : string) : bool =
+  let lower = String.lowercase_ascii (String.trim title) in
+  String.starts_with ~prefix:"verify:" lower
+  || String.starts_with ~prefix:"[verify]" lower
+  || String.starts_with ~prefix:"[system]" lower
+;;
+
+let is_signal_post ?(exclude_automation = false) (p : post) : bool =
+  match p.post_kind with
+  | System_post -> false
+  | Automation_post when exclude_automation -> false
+  | Human_post | Automation_post ->
+    not (is_verification_meta p.meta_json || is_verify_noise_title p.title)
+;;
+
 let post_classification_reason (p : post) =
   match p.meta_json with
   | Some (`Assoc fields) ->

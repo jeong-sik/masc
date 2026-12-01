@@ -6282,14 +6282,22 @@ let test_dashboard_board_payload_narrows_to_the_query () =
       check (list string) "another query has its own payload"
         [ "beta search fixture" ] (titles (path ^ "&q=beta"));
       check (list string) "a blank query is no query" both
-        (titles (path ^ "&q=%20%20")))
+        (titles (path ^ "&q=%20%20"));
+      create "Verify: newer routine check";
+      Dashboard_cache.invalidate_all ();
+      check (list string) "unfiltered account feed starts with newer noise"
+        [ "Verify: newer routine check" ] (titles (path ^ "&limit=1"));
+      check (list string) "signal account feed filters before the page limit"
+        [ "beta search fixture" ] (titles (path ^ "&limit=1&signal_only=true"));
+      check (list string) "subsequent unfiltered read still has its own page"
+        [ "Verify: newer routine check" ] (titles (path ^ "&limit=1")))
 ;;
 
 (* The sub-board, the author, the voter and the query come from the request,
    and any of them may hold the [;] between the parts of the key. Two reads
    that differ in a part do not share a key, whatever the parts hold. *)
 let test_board_cache_key_keeps_its_parts_apart () =
-  let key ?hearth ?author_filter ?text_query ?voter () =
+  let key ?hearth ?author_filter ?text_query ?voter ?(signal_only = false) () =
     Server_dashboard_http.board_memory_cache_key
       ~reader:Masc_board_handlers.Board_access.Operator
       ~base_path:(Some "/workspace")
@@ -6299,6 +6307,7 @@ let test_board_cache_key_keeps_its_parts_apart () =
       ~sort_by:Lib.Board_dispatch.Hot
       ~exclude_system:false
       ~exclude_automation:false
+      ~signal_only
       ~limit:100
       ~offset:0
       ~voter
@@ -6316,6 +6325,7 @@ let test_board_cache_key_keeps_its_parts_apart () =
   differ "a written length is not taken from the value"
     (key ~hearth:"1:a" ())
     (key ~hearth:"a" ());
+  differ "signal and unfiltered pages use separate keys" (key ()) (key ~signal_only:true ());
   check string "equal reads share a key"
     (key ~hearth:"ops" ~text_query:"needle" ())
     (key ~hearth:"ops" ~text_query:"needle" ())

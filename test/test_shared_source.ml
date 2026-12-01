@@ -163,6 +163,7 @@ let member_query =
   ; "author", "someone"
   ; "exclude_system", "true"
   ; "exclude_automation", "false"
+  ; "signal_only", "true"
   ; "token", "member-secret"
   ; "tag", "a/b c&d"
   ; "query", "other words"
@@ -211,7 +212,7 @@ let asked label = function
 ;;
 
 let posts_names =
-  [ "hearth"; "sort_by"; "limit"; "offset"; "q"; "exclude_system"; "exclude_automation" ]
+  [ "hearth"; "sort_by"; "limit"; "offset"; "q"; "exclude_system"; "exclude_automation"; "signal_only" ]
 ;;
 let post_names = [ "comment_offset"; "comment_limit" ]
 

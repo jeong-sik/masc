@@ -35,7 +35,6 @@ import {
   buildWorldMemoryDiffUrl,
   decodeWorldMemory,
   foldSuccessionChains,
-  isSignalBoardPost,
   partitionReactions,
   preloadKnowledgeSubroute,
   type BoardPostItem,
@@ -154,11 +153,6 @@ describe('workspaces/knowledge', () => {
   })
 
   it('Board enforces Signal-only default, folds Succession Chains, collapses zero-count emojis behind [+☺], and bounds DOM < 1,200 on 250 posts', async () => {
-    // Classifier & folding unit assertions
-    expect(isSignalBoardPost({ postKind: 'system', hearth: 'general', title: 'Boot', body: '' })).toBe(false)
-    expect(isSignalBoardPost({ postKind: 'direct', hearth: 'verification', title: 'Verify: t1', body: '' })).toBe(false)
-    expect(isSignalBoardPost({ postKind: 'direct', hearth: 'engineering', title: 'Proposal A+', body: 'Design' })).toBe(true)
-
     const p1: BoardPostItem = {
       id: 'p-old', title: 'Old Spec', body: 'v1', author: 'sangsu', originatingTurn: null, keeperAuthored: false, hearth: 'arch', postKind: 'direct',
       visibility: 'internal', pinned: false, votes: 2, currentVote: null, commentCount: 0,
@@ -187,13 +181,14 @@ describe('workspaces/knowledge', () => {
     // Render 250 posts to verify VirtualList DOM bound & zero-count emoji collapse
     const rawPosts = Array.from({ length: 250 }, (_, i) => ({
       id: `post-${i}`,
-      title: i === 0 ? 'Signal Head Post' : `Post #${i}`,
+      title: i === 0 ? 'Approved task rollout summary' : i === 1 ? 'Other feed traffic' : `Post #${i}`,
       body: `Body for post ${i}`,
       author: 'code-reviewer-sister',
       origin: i === 0 ? { source: 'masc_board_post' } : undefined,
       meta: { source: 'masc_board_post' },
       hearth: 'engineering',
-      post_kind: i === 1 ? 'system' : 'direct',
+      post_kind: 'direct',
+      is_signal: i !== 1,
       votes_up: 4,
       votes_down: 0,
       comment_count: 0,
@@ -232,6 +227,9 @@ describe('workspaces/knowledge', () => {
       container,
     )
     await flushUi()
+
+    expect(container.textContent).toContain('Approved task rollout summary')
+    expect(container.textContent).not.toContain('Other feed traffic')
 
     const authored = [...container.querySelectorAll('.kn-badge')]
       .filter((badge) => badge.textContent === 'Keeper 작성')
@@ -392,13 +390,13 @@ describe('workspaces/knowledge', () => {
     setMultiAccountSessionForTest('worker', readsSharedSource)
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(() => () => {})
     vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation(() => () => {})
-    const post = { id: 'ma-post-1', title: 'Source post', body: 'body', author: 'sangsu', hearth: 'architecture', post_kind: 'direct', votes_up: 0, votes_down: 0, comment_count: 1, created_at: '2026-11-24T05:00:00Z' }
+    const post = { id: 'ma-post-1', is_signal: true, title: 'Source post', body: 'body', author: 'sangsu', hearth: 'architecture', post_kind: 'direct', votes_up: 0, votes_down: 0, comment_count: 1, created_at: '2026-11-24T05:00:00Z' }
     const comment = (id: string, content: string) => ({ id, post_id: 'ma-post-1', author: 'minsu', content, votes_up: 0, votes_down: 0, created_at: '2026-11-24T06:00:00Z' })
     let comments = [comment('ma-comment-1', 'Read at open')]
     let detailReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: [post] })
+      if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ signal_only: true, posts: [post] })
       if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [] })
       if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
       if (url.startsWith('/api/v1/board/ma-post-1?')) {
@@ -420,6 +418,30 @@ describe('workspaces/knowledge', () => {
 
     expect(detailReads - readsAtOpen).toBe(rereads)
     expect(container.textContent?.includes('Arrived at the source')).toBe(readsSharedSource)
+  })
+
+  it('Board reports an unconfirmed shared signal page without inferring signal from content', async () => {
+    setMultiAccountSessionForTest('worker', true)
+    const unknown = { id: 'unknown', title: 'Unclassified source post', body: 'body', author: 'alice' }
+    const signal = { ...unknown, id: 'signal', title: 'Confirmed source post', is_signal: true }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/board?')) {
+        expect(url).toContain('signal_only=true')
+        return jsonResponse({ posts: [unknown, signal] })
+      }
+      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [] })
+      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
+      if (url.startsWith('/api/v1/board/signal?')) return jsonResponse({ post: signal, comments: [] })
+      return jsonResponse({ error: 'unexpected route' }, 404)
+    }) as typeof fetch
+
+    render(html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(10)
+
+    expect(container.textContent).toContain('공유 원본에서 신호 필터 적용을 확인할 수 없습니다')
+    expect(container.textContent).toContain('Confirmed source post')
+    expect(container.textContent).not.toContain('Unclassified source post')
   })
 
   it('Board in multi_account_signed_in mode reads the member feed and post detail with no write controls', async () => {

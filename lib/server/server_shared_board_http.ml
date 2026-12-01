@@ -132,19 +132,27 @@ let posts config ~base_path request : response =
   let exclude_automation =
     bool_query_param request "exclude_automation" ~default:false
   in
+  let signal_only = bool_query_param request "signal_only" ~default:false in
   let chosen =
     Board_dispatch.list_posts
       ~reader
       ?hearth
       ?text_query
       ~sort_by
-      ~exclude_system
-      ~exclude_automation
+      ~exclude_system:(exclude_system && not signal_only)
+      ~exclude_automation:(exclude_automation && not signal_only)
       ~limit:max_int
       ()
     |> List.filter (Shared_post.selected config)
   in
-  let page = chosen |> drop offset |> take limit in
+  let filtered, filtered_out_count =
+    if signal_only
+    then (
+      let signals = List.filter (Board.is_signal_post ~exclude_automation) chosen in
+      signals, List.length chosen - List.length signals)
+    else chosen, 0
+  in
+  let page = filtered |> drop offset |> take limit in
   let* reactions_for = reactions_of page in
   let shown =
     List.filter_map
@@ -163,7 +171,9 @@ let posts config ~base_path request : response =
       ; "offset", `Int offset
       ; "sort_by", `String (board_sort_label sort_by)
       (* [offset + limit] can pass [max_int]; the difference cannot. *)
-      ; "has_more", `Bool (List.length chosen - offset > limit)
+      ; "has_more", `Bool (List.length filtered - offset > limit)
+      ; "signal_only", `Bool signal_only
+      ; "filtered_out_count", `Int filtered_out_count
       ] )
 ;;
 

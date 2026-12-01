@@ -750,6 +750,7 @@ let test_warm_dashboard_surfaces_populates_caches () =
           ~sort_by:Lib.Board_dispatch.Hot
           ~exclude_system:false
           ~exclude_automation:false
+          ~signal_only:false
           ~limit:100
           ~offset:0
           ~voter:None

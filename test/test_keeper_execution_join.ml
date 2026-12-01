@@ -909,22 +909,30 @@ let run_real_tool_bridge ~durable inspect =
     | ElicitationCompleted _ | ToolApprovalCompleted _ | InferenceTelemetry _ | Custom _->false in
   let early=List.exists completed !during_hook in
   let delivered= !during_hook @ Core.Event_bus.drain subscription in
-  let completion=List.find completed delivered in
-  let json=Bridge.native_event_to_json completion |> Option.get in
-  inspect !expected_id early json
+  match List.partition completed delivered with
+  | [completion], [call] ->
+    let project event = Bridge.native_event_to_json event |> Option.get in
+    inspect !expected_id early (project call) (project completion)
+  | _ -> fail "expected one call and one completion from the tool subscription"
 
 let test_durable_completion_waits_for_product_observer () =
-  run_real_tool_bridge ~durable:true (fun _expected early _json->
+  run_real_tool_bridge ~durable:true (fun _expected early _call _completion->
     check bool "post-hook row commit precedes completion delivery" false early)
 let test_durable_completion_keeps_product_occurrence_association () =
-  run_real_tool_bridge ~durable:true (fun expected _early json->
-    check (option string) "real bridge resolves the completed canonical occurrence"
-      expected (string_of_field (payload_member "execution_id" json)))
+  run_real_tool_bridge ~durable:true (fun expected _early call completion ->
+    let execution_id json = string_of_field (payload_member "execution_id" json) in
+    let expected = Option.get expected in
+    check (option string) "durable call cites the journal node"
+      (Some expected) (execution_id call);
+    check (option string) "durable completion cites the same journal node"
+      (Some expected) (execution_id completion))
 let test_transient_completion_keeps_product_occurrence_association () =
-  run_real_tool_bridge ~durable:false (fun expected early json->
+  run_real_tool_bridge ~durable:false (fun expected early call completion ->
     check bool "transient post-hook still precedes completion" false early;
+    check (option string) "transient call lacks a journal node" None
+      (string_of_field (payload_member "execution_id" call));
     check (option string) "transient bridge control" expected
-      (string_of_field (payload_member "execution_id" json)))
+      (string_of_field (payload_member "execution_id" completion)))
 
 let () =
   run "keeper_execution_join"

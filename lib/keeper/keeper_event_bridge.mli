@@ -38,6 +38,8 @@ val subscription_loss_event_type : string
     later relayed events. *)
 
 (** Serialize a single AGENT_CORE event to SSE JSON.
+    Journalled tool calls and completions both carry the tool invocation's
+    canonical node as [payload.execution_id].
     Exposed for unit testing. *)
 val native_event_to_json : Agent_core.Event_bus.event -> Yojson.Safe.t option
 

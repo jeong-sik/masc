@@ -167,9 +167,10 @@ let caller_scope_fields = function
 (** Build the durable/SSE JSON wrapper from the canonical event envelope.
     [event_id], [correlation_id], and [run_id] are producer-owned mandatory
     identity; adapters must not reconstruct them from content or timestamps.
-    [caused_by] is the envelope's causation pointer (agent-core boundary) — for
-    [agent_core:tool_completed] it equals the matching [agent_core:tool_called] row's
-    [run_id], the only key that pairs the two rows. The envelope's
+    [caused_by] is the envelope's optional causation pointer. Journalled tool
+    observations can pair start and completion by their [payload.execution_id]
+    within the run. Non-journalled completions use the start row's [run_id] as
+    their [caused_by] when the producer observed publication. The envelope's
     [caller_scope] is written as [keeper_turn_id] ({!caller_scope_fields}). *)
 let wrap_event
       ~event_id
@@ -360,12 +361,18 @@ let native_event_to_json (evt : Agent_core.Event_bus.event) : Yojson.Safe.t opti
     Some
       (wrap ~event_type:"agent_cancelled" ~payload ~agent_name ~task_id ())
   | Agent_core.Event_bus.ToolCalled { invocation; agent_name; tool_name; _ } ->
-    (* Admission precedes the keeper result row. The completion payload adds
-       the product execution association after post-effect observers finish. *)
+    (* The journal owns the node before the call starts. Non-journalled
+       invocations only acquire a product identity at completion. *)
+    let execution_id_fields =
+      match Keeper_execution_join.canonical_id invocation with
+      | Some execution_id -> [ "execution_id", `String execution_id ]
+      | None -> []
+    in
     let payload =
       `Assoc
         ([ "agent_name", `String agent_name; "tool_name", `String tool_name ]
-         @ invocation_payload_fields invocation)
+         @ invocation_payload_fields invocation
+         @ execution_id_fields)
     in
     Some (wrap ~event_type:"tool_called" ~payload ~agent_name ~tool_name ())
   | Agent_core.Event_bus.ToolCompleted { invocation; agent_name; tool_name; _ } ->

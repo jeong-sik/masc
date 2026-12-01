@@ -3,6 +3,10 @@
     non-journalled invocations retain a weak, in-flight product association.
     These values never authorize execution or recovery. *)
 
+val canonical_id : Agent_core.Tool_contract.Invocation.t -> string option
+(** Return the journal node identity available from admission onward. [None]
+    denotes an explicitly non-journalled invocation. *)
+
 val record :
   invocation:Agent_core.Tool_contract.Invocation.t -> execution_id:string -> unit
 (** Record a non-journalled invocation/execution pair; canonical identity is already fixed. *)

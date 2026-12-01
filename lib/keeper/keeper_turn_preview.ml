@@ -304,6 +304,12 @@ let block_stopped ~tool_use_id ~tool_name before =
 let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
   let work = preview.open_activities in
   match event with
+  | Agent_core.Types.Connected ->
+      (match work with
+       | Response_open { channel = Prefill _; _ } :: rest ->
+           Response_open (open_response ~channel:No_content ~now) :: rest
+       | Response_open { channel = No_content | Thinking | Text; _ } :: _
+       | Tool_open _ :: _ | [] -> work)
   | Agent_core.Types.MessageStart _ ->
       (match work with
        | Response_open _ :: _ -> work
@@ -352,7 +358,7 @@ let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
   | Agent_core.Types.SSEUnsupportedPart _ | Agent_core.Types.SSEUnsupportedResponse _
   | Agent_core.Types.Timeout _ | Agent_core.Types.StreamIncomplete _
   | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _
-  | Agent_core.Types.Ping | Agent_core.Types.Connected -> work
+  | Agent_core.Types.Ping -> work
 
 (* Enough to recognize the work ("ah, it is writing the PR body"), small
    enough that the turns poll stays a light projection. The tail is cut with

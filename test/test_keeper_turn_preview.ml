@@ -893,7 +893,13 @@ let test_reasoning_and_answer_are_two_channels_of_one_response () =
   Alcotest.(check bool) "the message stop ends the response" true
     ((current ()).open_activities = []);
   Alcotest.(check bool) "so the turn no longer says it is receiving" true
-    ((current ()).activity = Preview.Awaiting_response)
+    ((current ()).activity = Preview.Awaiting_response);
+  Preview.note_request ~writer ~now:7.;
+  Preview.note_stream ~writer ~now:7.1 (prefill 16);
+  Preview.note_stream ~writer ~now:7.2 Agent_core.Types.Connected;
+  Alcotest.(check bool) "another physical response clears prior prefill" true
+    ((current ()).open_activities =
+     [ Preview.Response_open { channel = Preview.No_content; started_at = 7.2; since = 7.2 } ])
 ;;
 
 let test_parallel_tools_stay_open_one_by_one () =

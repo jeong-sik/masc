@@ -1004,7 +1004,8 @@ let test_refused_source_is_left_as_it_is_while_a_deletion_is_pending source () =
   let settled = watched.board.Board.deletion_state in
   watched.board.Board.deletion_state <-
     Board.Deletion_refused
-      { last_observed = None; failure = Board.Deletion_marker_missing; diagnostics = [] };
+      { last_observed = None; read_entries = None;
+        failure = Board.Deletion_marker_missing; diagnostics = [] };
   damaged.repair watched.data;
   let before = !(watched.closes) in
   Alcotest.(check bool) "the repaired source is not reported while the deletion is pending"

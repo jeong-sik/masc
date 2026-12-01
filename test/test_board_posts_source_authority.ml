@@ -1270,7 +1270,8 @@ let test_contended_posts_read_waits_for_no_deletion base_path _workspace =
   let settled = store.Board.deletion_state in
   let pending =
     Board.Deletion_refused
-      { last_observed = None; failure = Board.Deletion_marker_missing; diagnostics = [] }
+      { last_observed = None; read_entries = None;
+        failure = Board.Deletion_marker_missing; diagnostics = [] }
   in
   let require_reported name = function
     | [ Paths.Posts, Board.Io_error _ ] -> ()

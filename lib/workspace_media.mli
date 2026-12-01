@@ -1,6 +1,6 @@
 (** Workspace media lookup for references in persisted content. *)
 
-type reference =
+type reference = Media_ref_scan.reference =
   | Attachment of string
   | Media_alias of string
 

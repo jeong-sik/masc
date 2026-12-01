@@ -859,8 +859,12 @@ let test_wiki_page_embeds_roundtrip () =
       let sha = String.make 64 'a' in
       let legacy_dir = Filename.concat base ".masc/media" in
       mkdir_p legacy_dir;
-      Out_channel.with_open_bin (Filename.concat legacy_dir (sha ^ ".png"))
-        (fun channel -> Out_channel.output_string channel "historical media");
+      let link_sha = String.make 64 'b' in
+      List.iter
+        (fun digest ->
+          Out_channel.with_open_bin (Filename.concat legacy_dir (digest ^ ".png"))
+            (fun channel -> Out_channel.output_string channel "historical media"))
+        [ sha; link_sha ];
       let store = Attachment_store.create ~base_path in
       let canonical =
         match
@@ -885,6 +889,7 @@ let test_wiki_page_embeds_roundtrip () =
             "![[media:" ^ sha ^ "|Chart]]";
             "![Chart](/api/v1/media/" ^ sha ^ ")";
             "![Att](/api/v1/attachments/att_" ^ sha ^ ")";
+            "[Raw attachment](/api/v1/attachments/att_" ^ link_sha ^ ")";
             "![[media:" ^ canonical.id ^ "|Canonical]]";
             "![By digest](/api/v1/media/" ^ canonical.sha256 ^ ")";
             "![[artifact:" ^ artifact ^ "]]";

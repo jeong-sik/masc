@@ -1,10 +1,8 @@
-type reference =
+type reference = Media_ref_scan.reference =
   | Attachment of string
   | Media_alias of string
 
-let sha256 = function
-  | Attachment sha256 | Media_alias sha256 -> sha256
-;;
+let sha256 = Media_ref_scan.reference_sha256
 
 let resolve_path ~base_path reference =
   let sha256 = sha256 reference in
@@ -25,9 +23,7 @@ let exists ~base_path reference =
   resolve_path ~base_path reference |> Result.map Option.is_some
 ;;
 
-let digests references =
-  List.map sha256 references |> List.sort_uniq String.compare
-;;
+let digests = Media_ref_scan.reference_digests
 
 let is_known_missing ~base_path reference =
   match exists ~base_path reference with

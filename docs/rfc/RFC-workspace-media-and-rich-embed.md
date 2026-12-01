@@ -85,17 +85,17 @@ All embed forms are skipped inside fenced code blocks (backtick or tilde fences)
   - Wiki embed: `![[wiki:<slug>]]` or `![[wiki:<slug>|label]]` (bare `![[<slug>|label]]` accepted when no `:` is present)
   - Artifact embed: `![[artifact:<id>]]` or `![[artifact:<id>|label]]`
 - **Strict parsing rules** (optional label splits on the first `|`, trimmed; empty label becomes `None`):
-  1. `![[media:<raw>]]` -> `Media_embed sha256` if `Attachment_store.parse_id_or_sha256 raw = Ok sha256`, else `Invalid_embed { kind = Embed_media; raw }`.
+  1. `![[media:<raw>]]` -> `Media_embed (Attachment sha256)` for an explicit `att_<64hex>` ID, `Media_embed (Media_alias sha256)` for a bare digest, or `Invalid_embed { kind = Embed_media; raw }`.
   2. `![[wiki:<raw>]]` or bare `![[<raw>]]` -> `Wiki_embed slug` if `Wiki_page_name.validate_page_name raw = Ok slug`, else `Invalid_embed { kind = Embed_wiki; raw }`.
   3. `![[artifact:<raw>]]` -> `Artifact_embed id` if `Published_artifact.valid_id raw` (`^artifact-[0-9a-f]{32}$`), else `Invalid_embed { kind = Embed_artifact; raw }`.
   4. `![[<scheme>:<raw>]]` for any other `<scheme>` -> `Unsupported_embed { scheme; raw }`.
-  5. `![alt](/api/v1/attachments/<raw>)` or `![alt](/api/v1/media/<raw>)` -> `Media_embed sha256` (syntax `Markdown_media`, label from trimmed non-empty `alt`) when `raw` (before optional `?query`) passes `parse_id_or_sha256`, else `Invalid_embed { kind = Embed_media; raw }`. Non-workspace `![alt](...)` remains ignored by the wiki link/embed graph.
+  5. Markdown images on `/api/v1/attachments/` require an explicit attachment ID. Images on `/api/v1/media/` use the same token grammar as Obsidian media embeds. The parser validates the token before any `?query` and takes the label from trimmed non-empty `alt`. A malformed workspace token is `Invalid_embed`. The wiki link/embed graph skips images on other routes.
 
 ### 5.2 OCaml Types (`Media_ref_scan`, `Wiki_link`, `Wiki_graph`, `Wiki_lint`, `Published_artifact`)
 
-- Cycle-free leaf scanner `lib/media_ref_scan.{ml,mli}` shared by `Wiki_link` and `Published_artifact`:
+- Cycle-free leaf scanner `lib/media_ref_scan/` shared by `Wiki_link` and `Published_artifact`:
   - Provides Markdown fence/code-span blanking, Obsidian embed splitting, and HTML comment + `<script>` blanking (preserving `<style>` CSS `url(...)`).
-  - Extracts normalized 64-hex SHA-256 tokens from `/api/v1/attachments/att_<64hex>` (with optional query), `/api/v1/media/<64hex>` (or `att_<64hex>`), and `![[media:...]]`.
+  - Preserves typed references for Wiki write warnings, including ordinary Markdown links. Its digest projection extracts normalized SHA-256 tokens from `/api/v1/attachments/att_<64hex>` (with optional query), `/api/v1/media/<64hex>` (or `att_<64hex>`), and `![[media:...]]`.
 - `Wiki_link`:
   - `Wiki_link.extract` skips `![[...]]` so existing `outgoing_links` stays within the 9 closed kinds decoded by `lib/masc_tui/protocol/wire_knowledge.ml`.
   - Adds `embed_kind`, `embed_target`, `embed_syntax`, `embed`, and `extract_embeds : string -> embed list`.

@@ -17,7 +17,7 @@ let warn_report_issues (report : Tool_blob_sweep.report) =
   if report.touches.current_evicted || report.touches.previous_evicted
   then
     Log.Server.warn
-      "tool blob sweep: touch ledger evicted marks (current_evicted=%b previous_evicted=%b); deletion blocked fail-closed"
+      "tool blob sweep: touch ledger evicted marks (current_evicted=%b previous_evicted=%b), nothing deletable"
       report.touches.current_evicted
       report.touches.previous_evicted;
   (match report.malformed_warnings with
@@ -42,13 +42,8 @@ let warn_report_issues (report : Tool_blob_sweep.report) =
        (List.length warnings)
        pinned
        unpinnable
-       (if unpinnable > 0 then ", deletion blocked fail-closed" else "")
-       sample);
-  if report.delete_failures > 0
-  then
-    Log.Server.warn
-      "tool blob sweep: %d blob deletion failure(s); failed blobs retained in candidates-v2"
-      report.delete_failures
+       (if unpinnable > 0 then ", nothing deletable" else "")
+       sample)
 ;;
 
 (* The scan parses every durable consumer. [Systhread_host] runs it on the
@@ -56,8 +51,11 @@ let warn_report_issues (report : Tool_blob_sweep.report) =
    caller's own systhread would hold the main domain's lock while it parses. *)
 let scan ~base_path =
   match
+    (* Observation only. Some references a model sees have no durable record,
+       so a deleting sweep could remove a blob the model still reads; the
+       .mli lists them and what deleting again needs. *)
     Systhread_host.run ~label:"tool-blob-sweep" (fun () ->
-      Tool_blob_sweep.reclaim ~base_path ~scope:Server_tool_blob_scope.scope ())
+      Tool_blob_sweep.observe ~base_path ~scope:Server_tool_blob_scope.scope)
   with
   | Ok ({ previous = Tool_blob_sweep.Previous_record_invalid _; _ } as report) ->
     Log.Server.warn "tool blob sweep replaced an invalid record: %s"

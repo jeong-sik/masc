@@ -11,9 +11,11 @@
     [/api/v1/attachments/att_<sha256>] URLs (with read compatibility on
     [/api/v1/media/<token>]). Non-allowlisted model-generated formats (e.g.
     FLAC, AAC, PCM, video) are preserved via {!Attachment_store.put_opaque} as
-    downloadable evidence rather than dropped. Unreferenced blobs are reclaimed
-    by {!Tool_blob_sweep.sweep_attachments} (wired into {!Tool_blob_sweep.reclaim});
-    the voice-clip TTL sweep only owns [<masc_dir>/audio]. *)
+    downloadable evidence rather than dropped.
+    {!Tool_blob_sweep.sweep_attachments} (also run by
+    {!Tool_blob_sweep.reclaim}) deletes unreferenced blobs; the server's daily
+    sweep runs neither ([Server_tool_blob_sweep]). The voice-clip TTL sweep
+    only owns [<masc_dir>/audio]. *)
 
 let media_subdir = "media"
 

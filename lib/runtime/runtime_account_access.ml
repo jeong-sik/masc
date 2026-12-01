@@ -873,10 +873,12 @@ let seal_person_api ~provider_account_id config =
   Person_api { provider_account_id; template_config = strip_api_credentials config }
 ;;
 
-let is_person_api = function
-  | Host_api _ -> false
-  | Person_api _ -> true
+let api_provider_account_id = function
+  | Host_api _ -> None
+  | Person_api { provider_account_id; _ } -> Some provider_account_id
 ;;
+
+let is_person_api sealed = Option.is_some (api_provider_account_id sealed)
 
 let raw_api_config = function
   | Host_api config -> config

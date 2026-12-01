@@ -60,6 +60,9 @@ val same_account_selection : t -> t -> bool
 (** Compare captured official-client contexts without exposing credentials.
     Other same-kind execution owners retain their existing binding comparison. *)
 
+val provider_account_id : t -> Authz_types.Provider_account_id.t option
+(** The personal account sealed into this execution, when one is present. *)
+
 val is_person_execution : t -> bool
 (** Whether this execution owner targets a person's account rather than an
     operator/host account. *)

@@ -2704,7 +2704,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     (has_path "/api/v1/tool-metrics/series?bucket=hour&since_hours=24");
   Alcotest.(check bool) "Pulse fetches candle/ledger" true
     (has_path "/api/v1/candle/ledger?limit=50");
-  (* 3. Graceful 404 fallbacks for sandboxes, candle/ledger & 401 runtime/metrics *)
+  (* 3. Sandbox fallback, Candle read failure and runtime metrics denial. *)
   let k_masc =
     {
       (sample_keeper "alpha-builder") with
@@ -2878,11 +2878,8 @@ let test_v25_data_pipeline_and_settings_2pane () =
       (Msg.Sse_event { epoch = rebuilt.epoch; event = Msg.Sse_tool_series ts_summary })
   in
   check_fallback_activity series_seen 120;
-  (match Observed.to_option m6.work.candle_ledger with
-  | Some cl ->
-      Alcotest.(check string) "fallback candle circulating" "7500"
-        cl.circulating_milli
-  | None -> Alcotest.fail "expected fallback candle ledger");
+  Alcotest.(check bool) "the Candle ledger stays failed after 404" true
+    (Observed.is_failed m6.work.candle_ledger);
   let mm : Wire_runtime.models_metrics_snapshot =
     {
       window_minutes = 1440;
@@ -2930,7 +2927,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check (option (float 0.01))) "hero spend_24h_usd = 2.40" (Some 2.40)
     (Observed.to_option hero.spend_24h_usd);
   Alcotest.(check int) "hero microvm_count = 1" 1 hero.microvm_count;
-  Alcotest.(check (option string)) "hero candle circulating" (Some "7500")
+  Alcotest.(check (option string)) "Pulse displays the roster Candle supply" (Some "7500")
     hero.candle_circulating_milli;
   Alcotest.(check int) "cache_hit_series_24h has 1 bucket" 1
     (List.length (Runtime_store.cache_hit_series_24h m7.runtime));

@@ -4523,10 +4523,13 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
           ; counted_to = Hashtbl.create 4
           }
     in
-    let resolved_cli_path =
-      Runtime_official_cli_install.spawn_path
-        (install_client_of_driver config.driver)
-        ~command:config.cli_path
+    let* resolved_cli_path =
+      match Runtime_official_cli_install.spawn_path
+              (install_client_of_driver config.driver) ~command:config.cli_path with
+      | Ok path -> Ok path
+      | Error error ->
+        cleanup_gemini_dir ();
+        Error (Invalid_config (Runtime_official_cli_install.path_error_message error))
     in
     let* cwd_path =
       let resolved =

@@ -1499,14 +1499,20 @@ let validate_codex_provider (provider : Runtime_schema.provider) =
      | None -> Ok command)
 ;;
 
+let official_cli_path client ~command =
+  Runtime_official_cli_install.spawn_path client ~command
+  |> Result.map_error Runtime_official_cli_install.path_error_message
+;;
+
 let codex_app_server_execution (provider : Runtime_schema.provider)
     (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
   let open Result.Syntax in
   let* command = validate_codex_provider provider in
+  let* cli_path = official_cli_path Codex ~command in
   let* captured = Runtime_official_account.capture ~client:Codex ~declaration:provider.account_home in
   Ok
     (Runtime_execution.Codex_app_server
-       { cli_path = Runtime_official_cli_install.spawn_path Codex ~command
+       { cli_path
        ; account_home = Runtime_account_access.seal captured
        ; model = Some spec.api_name
        ; timeout_s = Runtime_codex_app_server.default_timeout_s
@@ -1523,10 +1529,11 @@ let codex_app_server_person_execution
   =
   let open Result.Syntax in
   let* command = validate_codex_provider provider in
+  let* cli_path = official_cli_path Codex ~command in
   let* home = Runtime_account_home.of_string account_home in
   Ok
     (Runtime_execution.Codex_app_server
-       { cli_path = Runtime_official_cli_install.spawn_path Codex ~command
+       { cli_path
        ; account_home =
            Runtime_account_access.seal_person
              ~client:Codex
@@ -1592,9 +1599,11 @@ let antigravity_cli_execution (provider : Runtime_schema.provider)
             "provider %S uses antigravity-cli without typed Antigravity options"
             provider.id)
      | Some (File oauth_source), Some options ->
+       let open Result.Syntax in
+       let* cli_path = official_cli_path Antigravity ~command in
        Ok
          (Runtime_execution.Antigravity_cli
-            { cli_path = Runtime_official_cli_install.spawn_path Antigravity ~command
+            { cli_path
             ; model = spec.api_name
             ; agent = options.agent
             ; effort = Option.map runtime_antigravity_effort options.effort
@@ -1640,9 +1649,9 @@ let validate_claude_provider (provider : Runtime_schema.provider) =
      | Some (Runtime_schema.File path) -> Ok (command, Key_file path))
 ;;
 
-let claude_code_execution_of ~command ~account_home ~(spec : Runtime_schema.model_spec) =
+let claude_code_execution_of ~cli_path ~account_home ~(spec : Runtime_schema.model_spec) =
   Runtime_execution.Claude_code
-    { cli_path = Runtime_official_cli_install.spawn_path Claude ~command
+    { cli_path
     ; account_home
     ; model = Some spec.api_name
     ; timeout_s = Runtime_claude_code.default_timeout_s
@@ -1653,10 +1662,11 @@ let claude_code_execution (provider : Runtime_schema.provider)
     (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
   let open Result.Syntax in
   let* command, credential = validate_claude_provider provider in
+  let* cli_path = official_cli_path Claude ~command in
   match credential with
   | No_claude_credential ->
     let* captured = Runtime_official_account.capture ~client:Claude_code ~declaration:provider.account_home in
-    Ok (claude_code_execution_of ~command ~account_home:(Runtime_account_access.seal captured) ~spec)
+    Ok (claude_code_execution_of ~cli_path ~account_home:(Runtime_account_access.seal captured) ~spec)
   | Key_file path ->
     (* The key goes the way of the declaration of the provider (RFC
        a-persons-api-key-is-their-own-provider-account 3.4): read by the
@@ -1668,7 +1678,7 @@ let claude_code_execution (provider : Runtime_schema.provider)
          ~key_file:path
      with
      | Ok captured ->
-       Ok (claude_code_execution_of ~command ~account_home:(Runtime_account_access.seal captured) ~spec)
+       Ok (claude_code_execution_of ~cli_path ~account_home:(Runtime_account_access.seal captured) ~spec)
      | Error (Runtime_official_account.Key_not_read error) ->
        Error
          (Printf.sprintf
@@ -1696,6 +1706,7 @@ let claude_code_person_execution
           credentials in runtime configuration"
          provider.id)
   | No_claude_credential ->
+    let* cli_path = official_cli_path Claude ~command in
     let* home = Runtime_account_home.of_string account_home in
     let account_home =
       Runtime_account_access.seal_person
@@ -1704,7 +1715,7 @@ let claude_code_person_execution
         ~integration_id
         ~account_home:home
     in
-    Ok (claude_code_execution_of ~command ~account_home ~spec)
+    Ok (claude_code_execution_of ~cli_path ~account_home ~spec)
 ;;
 
 let acp_execution (provider : Runtime_schema.provider)
@@ -1724,8 +1735,9 @@ let acp_execution (provider : Runtime_schema.provider)
          provider.id)
   | Cli command ->
     let make_acp_execution (options : Runtime_schema.acp_options) ~oauth_source =
+      let open Result.Syntax in
       let install_client = Runtime_acp_client.install_client_of_driver options.driver in
-      let cli_path = Runtime_official_cli_install.spawn_path install_client ~command in
+      let+ cli_path = official_cli_path install_client ~command in
       Runtime_execution.Acp
         { driver = options.driver
         ; cli_path
@@ -1753,8 +1765,8 @@ let acp_execution (provider : Runtime_schema.provider)
             "provider %S uses protocol acp with a relative credential path %S"
             provider.id
             path)
-     | Some options, Some (File path) -> Ok (make_acp_execution options ~oauth_source:(Some path))
-     | Some options, None -> Ok (make_acp_execution options ~oauth_source:None))
+     | Some options, Some (File path) -> make_acp_execution options ~oauth_source:(Some path)
+     | Some options, None -> make_acp_execution options ~oauth_source:None)
 ;;
 
 let refuse_anthropic_thinking_control_on_official_client

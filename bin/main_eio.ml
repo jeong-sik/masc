@@ -3361,14 +3361,21 @@ let build_commit_cmd =
   let doc = "Print the Git commit embedded in this server binary at build time." in
   Cmd.v (Cmd.info "build-commit" ~doc) Term.(const build_commit_cmd_exit $ const ())
 
+let with_official_cli_path client ~command run =
+  match Runtime_official_cli_install.spawn_path client ~command with
+  | Ok path -> run path
+  | Error error ->
+    prerr_endline (Runtime_official_cli_install.path_error_message error);
+    1
+
 let runtime_codex_models_cmd =
   let cli = Arg.(value & opt string "codex" & info ["cli-path"] ~docv:"EXECUTABLE") in
   let account_home = Arg.(value & opt (some string) None & info ["account-home"]
     ~docv:"DIRECTORY" ~doc:"Selected CODEX_HOME for metadata discovery.") in
   let run base_path cli_path account_home =
-    Masc_cli_codex_models.run ~base_path
-      ~cli_path:(Runtime_official_cli_install.spawn_path Codex ~command:cli_path)
-      ~account_home ~timeout_s:runtime_probe_subscription_timeout_s
+    with_official_cli_path Codex ~command:cli_path (fun cli_path ->
+      Masc_cli_codex_models.run ~base_path ~cli_path
+        ~account_home ~timeout_s:runtime_probe_subscription_timeout_s)
   in
   Cmd.v (Cmd.info "runtime-codex-models" ~doc:"Refresh selected Codex model metadata in an isolated connection home without a model turn. The workspace decides whether the operator may start Codex on the account.")
     Term.(const run $ base_path $ cli $ account_home)
@@ -3388,9 +3395,8 @@ let runtime_account_login_cmd =
     let command = match cli_path with
       | Some command -> command
       | None -> Runtime_official_cli_install.name install_client in
-    Masc_cli_account_login.run ~client
-      ~cli_path:(Runtime_official_cli_install.spawn_path install_client ~command)
-      ~account_home in
+    with_official_cli_path install_client ~command (fun cli_path ->
+      Masc_cli_account_login.run ~client ~cli_path ~account_home) in
   Cmd.v (Cmd.info "runtime-account-login"
     ~doc:"Run the official sign-in for a declared Codex or Claude Code account home with the environment /login gives that client.")
     Term.(const run $ client $ cli $ account_home)
@@ -3577,9 +3583,9 @@ let antigravity_account_cmd =
     match action with
     | None -> prerr_endline "Choose sign-in or an existing account reference."; 1
     | Some action ->
-      Masc_cli_antigravity.account ~base_path
-        ~cli_path:(Runtime_official_cli_install.spawn_path Antigravity ~command:cli_path)
-        ~timeout_s:runtime_probe_subscription_timeout_s ~action in
+      with_official_cli_path Antigravity ~command:cli_path (fun cli_path ->
+        Masc_cli_antigravity.account ~base_path ~cli_path
+          ~timeout_s:runtime_probe_subscription_timeout_s ~action) in
   Cmd.v (Cmd.info "runtime-antigravity-account" ~doc:"Select an Antigravity account and list its actual models without a model turn.")
     Term.(const run $ base_path $ cli_path $ sign_in $ credential)
 
@@ -3587,9 +3593,9 @@ let antigravity_models_cmd =
   let cli_path = Arg.(value & opt string "agy" & info ["cli-path"] ~docv:"EXECUTABLE") in
   let credential = Arg.(required & opt (some string) None & info ["credential-file"] ~docv:"PRIVATE_REFERENCE") in
   let run base_path cli_path oauth_source =
-    Masc_cli_antigravity.models ~base_path
-      ~cli_path:(Runtime_official_cli_install.spawn_path Antigravity ~command:cli_path)
-      ~oauth_source ~timeout_s:runtime_probe_subscription_timeout_s
+    with_official_cli_path Antigravity ~command:cli_path (fun cli_path ->
+      Masc_cli_antigravity.models ~base_path ~cli_path
+        ~oauth_source ~timeout_s:runtime_probe_subscription_timeout_s)
   in
   Cmd.v (Cmd.info "runtime-antigravity-models" ~doc:"Refresh the selected Antigravity account's models without a model turn. The workspace decides whether the host account may start.")
     Term.(const run $ base_path $ cli_path $ credential)

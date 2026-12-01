@@ -6,6 +6,12 @@
 open Alcotest
 module Install = Runtime_official_cli_install
 
+let spawn_path client ~command =
+  match Install.spawn_path client ~command with
+  | Ok path -> path
+  | Error error -> fail (Install.path_error_message error)
+;;
+
 let executable path =
   Out_channel.with_open_text path (fun oc -> output_string oc "#!/bin/sh\necho fixture\n");
   Unix.chmod path 0o700
@@ -50,7 +56,7 @@ let test_the_vendor_directory_when_path_has_no_client () =
   check bool "as the link, not its target" true
     (Install.locate Install.Claude ~command:"claude" <> Some target);
   check string "and that is what the runtime spawns" link
-    (Install.spawn_path Install.Claude ~command:"claude")
+    (spawn_path Install.Claude ~command:"claude")
 ;;
 
 let test_path_first_as_the_shell_finds_it () =
@@ -73,7 +79,7 @@ let test_a_custom_name_is_not_looked_for_in_the_vendor_directory () =
   check (option string) "a custom command is the operator's, found on PATH or not at all" None
     (Install.locate Install.Claude ~command:"my-claude");
   check string "the spawn is asked for what was configured" "my-claude"
-    (Install.spawn_path Install.Claude ~command:"my-claude")
+    (spawn_path Install.Claude ~command:"my-claude")
 ;;
 
 let test_a_path_is_answered_as_given () =
@@ -159,7 +165,7 @@ let test_muse_code_is_found_where_its_installer_writes () =
   check (option string) "without MUSE_INSTALL_DIR, ~/.local/bin" (Some default_path)
     (Install.locate Install.Muse_code ~command:"muse");
   check string "and that is what the runtime spawns" default_path
-    (Install.spawn_path Install.Muse_code ~command:"muse");
+    (spawn_path Install.Muse_code ~command:"muse");
   Masc_test_deps.with_process_env "CODEX_INSTALL_DIR" (Some custom) (fun () ->
     check (option string) "Codex's variable does not move Muse Code" (Some default_path)
       (Install.locate Install.Muse_code ~command:"muse"));
@@ -189,7 +195,7 @@ let test_relative_muse_install_dir_spawns_from_another_workspace () =
     Unix.chdir setup;
     with_path [] @@ fun () ->
     Masc_test_deps.with_process_env "MUSE_INSTALL_DIR" (Some "vendor-bin") @@ fun () ->
-    let resolved = Install.spawn_path Install.Muse_code ~command:"muse" in
+    let resolved = spawn_path Install.Muse_code ~command:"muse" in
     check bool "setup resolves an absolute spawn path" false (Filename.is_relative resolved);
     Unix.chdir workspace;
     let input = Unix.openfile "/dev/null" [Unix.O_RDONLY] 0 in
@@ -223,8 +229,8 @@ let test_explicit_relative_commands_survive_workspace_change () =
       let expected = Filename.concat materialization_cwd command in
       check (option string) "explicit path keeps absolute link spelling" (Some expected)
         (Install.locate client ~command);
-      let resolved = Install.spawn_path client ~command in
-      let missing = Install.spawn_path client ~command:"./tools/missing" in
+      let resolved = spawn_path client ~command in
+      let missing = spawn_path client ~command:"./tools/missing" in
       check string "absent explicit path cannot drift into native cwd"
         (Filename.concat materialization_cwd "./tools/missing") missing;
       Unix.chdir workspace;
@@ -241,6 +247,30 @@ let test_explicit_relative_commands_survive_workspace_change () =
       [Install.Codex; Install.Claude; Install.Antigravity])
 ;;
 
+let test_removed_working_directory () =
+  with_home @@ fun home ->
+  let gone = Filename.concat home "gone" in
+  let absolute = Filename.concat home "client" in
+  Unix.mkdir gone 0o700;
+  executable absolute;
+  let original = Unix.getcwd () in
+  Fun.protect ~finally:(fun () -> Unix.chdir original) (fun () ->
+    Unix.chdir gone;
+    Unix.rmdir gone;
+    let check_unavailable label = function
+      | Error (Install.Working_directory_unavailable _) -> ()
+      | Ok path -> failf "%s unexpectedly resolved to %s" label path
+    in
+    check_unavailable "relative command" (Install.spawn_path Install.Claude ~command:"./client");
+    check (option string) "availability query has no executable" None
+      (Install.locate Install.Claude ~command:"./client");
+    check string "absolute command still resolves" absolute
+      (spawn_path Install.Claude ~command:absolute);
+    with_path [] @@ fun () ->
+    Masc_test_deps.with_process_env "CODEX_INSTALL_DIR" (Some "./vendor") @@ fun () ->
+    check_unavailable "relative vendor directory" (Install.spawn_path Install.Codex ~command:"codex"))
+;;
+
 let test_vibe_and_kimi_vendor_and_uv_tool_bin_dir () =
   with_home @@ fun home ->
   Masc_test_deps.with_process_env "UV_TOOL_BIN_DIR" None @@ fun () ->
@@ -255,7 +285,7 @@ let test_vibe_and_kimi_vendor_and_uv_tool_bin_dir () =
     (Install.locate Install.Mistral_vibe ~command:"vibe-acp");
   check string "spawn_path resolves vibe-acp to ~/.local/bin/vibe-acp"
     local_vibe
-    (Install.spawn_path Install.Mistral_vibe ~command:"vibe-acp");
+    (spawn_path Install.Mistral_vibe ~command:"vibe-acp");
   check (option string) "kimi found in ~/.local/bin when PATH is empty"
     (Some local_kimi)
     (Install.locate Install.Kimi_code ~command:"kimi");
@@ -292,6 +322,8 @@ let () =
             test_relative_muse_install_dir_spawns_from_another_workspace
         ; test_case "explicit relative commands survive workspace changes" `Quick
             test_explicit_relative_commands_survive_workspace_change
+        ; test_case "a removed cwd gives a typed error for relative paths" `Quick
+            test_removed_working_directory
         ; test_case "vibe-acp and kimi resolve via UV_TOOL_BIN_DIR and ~/.local/bin" `Quick
             test_vibe_and_kimi_vendor_and_uv_tool_bin_dir
         ] )

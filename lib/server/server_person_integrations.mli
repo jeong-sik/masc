@@ -56,7 +56,7 @@ type integration =
   }
 
 (** The providers of runtime.toml a person may connect, in declared order:
-    official clients allowed by {!Server_setup_account_login.person_target}
+    official clients allowed by {!Server_setup_account_login.person_client}
     and HTTP API-key providers allowed by {!Server_key_account.http_takes_key}. *)
 val of_config : Runtime_schema.config -> integration list
 

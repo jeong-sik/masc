@@ -179,7 +179,7 @@ let key_target config ~integration_id =
          "This workspace declares no provider of this id.")
   | Some provider when http_takes_key provider -> Ok Runtime_key_account_files.No_home
   | Some (_ : Runtime_schema.provider) ->
-    (match Login.person_target config ~integration_id:id with
+    (match Login.person_client config ~integration_id:id with
      | Error
          ( Login.Invalid_integration
          | Login.Not_declared
@@ -187,7 +187,7 @@ let key_target config ~integration_id =
          | Login.Copy_without_owner
          | Login.Host_keyring_without_owner (_ : Client.client) ) ->
        Error takes_no_key
-     | Ok { Server_runtime_setup_actions.client; cli_path = _; spawn_path = _ } ->
+     | Ok client ->
        if takes_key client then Ok Runtime_key_account_files.Claude_home else Error takes_no_key)
 ;;
 

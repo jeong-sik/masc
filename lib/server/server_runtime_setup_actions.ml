@@ -3,6 +3,7 @@ type error = Invalid_request | Configuration_unavailable of config_unread | Netw
   | Credential_unavailable | Discovery_failed of Runtime_model_discovery.error
   | Save_failed of Runtime_setup_batch.error
   | Account_refused of Runtime_account_access.refusal
+  | Executable_path_unavailable of Runtime_official_cli_install.path_error
 let error_message = function
   | Invalid_request -> "Choose a connection and models with reported context metadata."
   | Configuration_unavailable (Unreadable _ | Unparsable _) -> "The workspace configuration could not be read."
@@ -13,6 +14,7 @@ let error_message = function
   | Discovery_failed error -> Runtime_model_discovery.error_message error
   | Save_failed error -> Runtime_setup_batch.error_message error
   | Account_refused refusal -> Runtime_account_access.refusal_to_string refusal
+  | Executable_path_unavailable error -> Runtime_official_cli_install.path_error_message error
 (* 400: the request or the selected connection is wrong. 409: the workspace
    moved under the request. 502: the runtime or server behind the connection
    answered badly. 503: this server cannot serve the request right now. 403:
@@ -20,7 +22,8 @@ let error_message = function
 let status_of_error : error -> Httpun.Status.t = function
   | Account_refused _ -> `Forbidden
   | Invalid_request | Unsupported_connection | Disabled_connection | Credential_unavailable -> `Bad_request
-  | Configuration_unavailable (Unreadable _ | Unparsable _) | Network_unavailable -> `Service_unavailable
+  | Configuration_unavailable (Unreadable _ | Unparsable _) | Network_unavailable
+  | Executable_path_unavailable _ -> `Service_unavailable
   | Discovery_failed (Runtime_model_discovery.Invalid_connection
       | Runtime_model_discovery.Credential_unavailable) -> `Bad_request
   | Discovery_failed (Runtime_model_discovery.Request_failed | Runtime_model_discovery.Http_error _
@@ -365,7 +368,7 @@ type login_target = {
   spawn_path : string;
 }
 
-let login_target_of_config config ~integration_id =
+let login_declaration_of_config config ~integration_id =
   let rows = match Runtime_wizard_inventory.to_json config with
     | `Assoc row -> (match value "integrations" row with `List rows -> rows | _ -> [])
     | _ -> [] in
@@ -384,7 +387,10 @@ let login_target_of_config config ~integration_id =
     | Antigravity_acp -> Ok Runtime_setup_login_client.Antigravity_acp
     | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages
     | Gemini | Vertex_gemini -> Error Unsupported_connection in
-  let* command = text (value "command" selected) in
+  let+ command = text (value "command" selected) in
+  client, command
+
+let resolve_login_target client ~command =
   let install_client = match client with
     | Runtime_setup_login_client.Codex -> Runtime_official_cli_install.Codex
     | Runtime_setup_login_client.Claude -> Runtime_official_cli_install.Claude
@@ -392,8 +398,15 @@ let login_target_of_config config ~integration_id =
     | Runtime_setup_login_client.Mistral_vibe -> Runtime_official_cli_install.Mistral_vibe
     | Runtime_setup_login_client.Kimi_code -> Runtime_official_cli_install.Kimi_code
     | Runtime_setup_login_client.Antigravity_acp -> Runtime_official_cli_install.Antigravity in
-  let spawn_path = Runtime_official_cli_install.spawn_path install_client ~command in
-  Ok {client; cli_path = command; spawn_path}
+  let+ spawn_path =
+    Runtime_official_cli_install.spawn_path install_client ~command
+    |> Result.map_error (fun error -> Executable_path_unavailable error)
+  in
+  {client; cli_path = command; spawn_path}
+
+let login_target_of_config config ~integration_id =
+  let* client, command = login_declaration_of_config config ~integration_id in
+  resolve_login_target client ~command
 
 let login_target ~base_path ~integration_id =
   let* config = config ~base_path in

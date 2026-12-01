@@ -95,9 +95,9 @@ let of_config (config : Runtime_schema.config) =
           ; takes_key = true
           }
       else
-        (match Server_setup_account_login.person_target config ~integration_id:provider.id with
+        (match Server_setup_account_login.person_client config ~integration_id:provider.id with
          | Error (_ : Server_setup_account_login.person_refusal) -> None
-         | Ok { Server_runtime_setup_actions.client; cli_path = _; spawn_path = _ } ->
+         | Ok client ->
            let models, withheld =
              models_and_withheld_by ~verdict:(official_verdict config) config provider.id
            in
@@ -222,19 +222,10 @@ let start_note_to_string = function
             withheld))
 ;;
 
-(* [Server_runtime_setup_actions.config] writes a file it cannot read to the
-   log itself, so that failure has no line here. It gives no other error;
-   one that it came to give would be said here. [of_config] finds the command
-   of each provider, which reads the working directory for a relative one
-   ([Runtime_official_cli_install]): with that directory gone it raises, and
-   a start says so and goes on. *)
+(* [Server_runtime_setup_actions.config] logs unreadable files itself. *)
 let start_lines ~base_path =
   match Server_runtime_setup_actions.config ~base_path with
-  | Ok config ->
-    (match of_config config with
-     | integrations -> List.map start_note_to_string (start_notes integrations)
-     | exception Sys_error reason ->
-       [ Printf.sprintf "what people may connect was not read at this start: %s" reason ])
+  | Ok config -> List.map start_note_to_string (start_notes (of_config config))
   | Error
       Server_runtime_setup_actions.(
         Configuration_unavailable
@@ -248,7 +239,8 @@ let start_lines ~base_path =
          | Credential_unavailable
          | Discovery_failed (_ : Runtime_model_discovery.error)
          | Save_failed (_ : Runtime_setup_batch.error)
-         | Account_refused (_ : Runtime_account_access.refusal) )) as error) ->
+         | Account_refused (_ : Runtime_account_access.refusal)
+         | Executable_path_unavailable (_ : Runtime_official_cli_install.path_error) )) as error) ->
     [ Printf.sprintf
         "runtime.toml was not read for what people may connect: %s"
         (Server_runtime_setup_actions.error_message error)

@@ -517,6 +517,10 @@ let parse_fetch_query (request : Httpun.Request.t) =
   | Error msg, _ | _, Error msg -> Error msg
 ;;
 
+let invalid_query message =
+  `Bad_request, error_body ~code:"invalid_query" ~message ~extra:[]
+;;
+
 let etag_for_query ~(meta : Attachment_store.meta) (q : fetch_query) =
   if q.poster || (meta.kind = Attachment_store.Video && q.target_format = Attachment_store.Force_png)
   then Printf.sprintf "%s-poster-%d" meta.sha256 (Option.value q.max_px ~default:640)
@@ -536,62 +540,19 @@ type byte_range_outcome =
       }
   | Unsatisfiable
 
-let parse_ascii_nonneg_int s =
-  let len = String.length s in
-  if len = 0
-  then None
-  else (
-    let rec check i =
-      if i >= len
-      then int_of_string_opt s
-      else (
-        match s.[i] with
-        | '0' .. '9' -> check (i + 1)
-        | _ -> None)
-    in
-    check 0)
-;;
-
-(* Parse RFC 9110 §14.1.2 single byte range: bytes=start-end, bytes=start-,
-   or bytes=-suffix. Rejects malformed, non-ASCII-digit (0x10, 1_0, +1, -1),
-   inverted, multi-range, and out-of-bounds specs cleanly as [Unsatisfiable] -> HTTP 416. *)
+(* The [Range] header read with {!Attachment_range}: a header that names no
+   single range of the body is [Unsatisfiable], which answers HTTP 416. *)
 let parse_byte_range ~total (request : Httpun.Request.t) =
   match Http.Request.header request "range" with
   | None -> No_range
-  | Some raw ->
-    let trimmed = String.trim raw in
-    let lower = String.lowercase_ascii trimmed in
-    if total <= 0 || not (String.starts_with ~prefix:"bytes=" lower)
-    then Unsatisfiable
-    else (
-      let spec = String.trim (String.sub trimmed 6 (String.length trimmed - 6)) in
-      if String.equal spec "" || String.contains spec ','
-      then Unsatisfiable
-      else (
-        match String.split_on_char '-' spec with
-        | [ left; right ] ->
-          let left = String.trim left in
-          let right = String.trim right in
-          (match left, right with
-           | "", "" -> Unsatisfiable
-           | "", suffix_s ->
-             (match parse_ascii_nonneg_int suffix_s with
-              | Some suffix when suffix > 0 ->
-                let start_pos = max 0 (total - suffix) in
-                Satisfiable { start_pos; end_pos = total - 1 }
-              | Some _ | None -> Unsatisfiable)
-           | start_s, "" ->
-             (match parse_ascii_nonneg_int start_s with
-              | Some start_pos when start_pos >= 0 && start_pos < total ->
-                Satisfiable { start_pos; end_pos = total - 1 }
-              | Some _ | None -> Unsatisfiable)
-           | start_s, end_s ->
-             (match parse_ascii_nonneg_int start_s, parse_ascii_nonneg_int end_s with
-              | Some start_pos, Some end_req
-                when start_pos >= 0 && end_req >= start_pos && start_pos < total ->
-                Satisfiable { start_pos; end_pos = min end_req (total - 1) }
-              | _ -> Unsatisfiable))
-        | _ -> Unsatisfiable))
+  | Some value ->
+    (match Attachment_range.of_header value with
+     | None -> Unsatisfiable
+     | Some range ->
+       (match Attachment_range.resolve ~total range with
+        | Attachment_range.Satisfiable { start_pos; end_pos } ->
+          Satisfiable { start_pos; end_pos }
+        | Attachment_range.Unsatisfiable -> Unsatisfiable))
 ;;
 
 let respond_get_error delivery request reqd err =
@@ -834,7 +795,8 @@ let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
   | Ok (Some meta) ->
     (match parse_fetch_query request with
      | Error msg ->
-       respond_err ~status:`Bad_request ~code:"invalid_query" ~message:msg request reqd;
+       let status, body = invalid_query msg in
+       respond_json_value_with_cors ~status request reqd body;
        true
      | Ok query ->
        let may_read store meta = authorize_http_read_meta ~base_path ~store ~meta request in
@@ -900,7 +862,8 @@ let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
         | Ok sha256 ->
           (match parse_fetch_query request with
            | Error msg ->
-             respond_err ~status:`Bad_request ~code:"invalid_query" ~message:msg request reqd
+             let status, body = invalid_query msg in
+             respond_json_value_with_cors ~status request reqd body
            | Ok query ->
              let store = Attachment_store.create ~base_path in
              let meta_res =

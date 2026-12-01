@@ -4,13 +4,16 @@
     The [shared_source] member of [config.json] names the installation by its
     [url] and by the file that holds the bearer of its [shared-reader]
     credential. {!of_config} judges the member once, when the account server
-    boots. {!fetch} asks the installation for one answer.
+    boots. {!fetch} asks the installation for one JSON answer and
+    {!fetch_attachment} for the bytes of one attachment.
 
-    The account server sends the installation three things and no more: a path
+    The account server sends the installation four things and no more: a path
     that this module builds from a parsed id or page name, the query names this
-    module lists with their parsed or copied values, and the bearer. A cookie, a token or a path of the member never goes
-    with it. {!fetch} reads the token file for each request, so a token issued
-    after the boot is used by the next request and the server is not restarted. *)
+    module lists with their parsed or copied values, the parsed byte range of
+    an attachment request, and the bearer. A cookie, a token or a path of the
+    member never goes with it. The token file is read for each request, so a
+    token issued after the boot is used by the next request and the server is
+    not restarted. *)
 
 type t
 
@@ -112,3 +115,42 @@ val fetch
   -> clock:float Eio.Time.clock_ty Eio.Resource.t
   -> request
   -> (Yojson.Safe.t, failure) result
+
+(** One request for the bytes of an attachment. It is not a {!request}: its
+    answer is not JSON. *)
+type attachment_request
+
+(** [GET /api/v1/shared/attachments/att_<sha256>], with [range] as the [Range]
+    header when one is asked for. [None] when [sha256] is not 64 lowercase hex
+    digits: no such attachment exists. *)
+val attachment :
+  sha256:string -> range:Attachment_range.t option -> attachment_request option
+
+(** The digest of the attachment that is asked for. *)
+val attachment_sha256 : attachment_request -> string
+
+(** Which part of the attachment the bytes are. *)
+type attachment_part =
+  | Whole
+  | Part of { content_range : string }  (** A 206. *)
+  | Range_not_satisfiable of { content_range : string }  (** A 416. *)
+
+(** The bytes of an answer, with the headers of the installation that describe
+    them. Its other headers, the security headers among them, are not kept. *)
+type attachment_answer =
+  { part : attachment_part
+  ; content_type : string
+  ; content_disposition : string
+  ; bytes : string  (** Empty with {!Range_not_satisfiable}. *)
+  }
+
+(** The bytes the installation answers with 200, 206 or 416. An answer of one
+    of these without the headers that describe it is {!Unavailable}. Every
+    other status is judged as for a record: 404 is {!No_such_record} and 401
+    or 403 {!Unauthorized}. An answer longer than the larger of the two upload
+    limits of {!Attachment_store} is {!Unavailable}. *)
+val fetch_attachment
+  :  t
+  -> clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> attachment_request
+  -> (attachment_answer, failure) result

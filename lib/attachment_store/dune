@@ -10,7 +10,7 @@
  (name masc_attachment_store)
  (public_name masc.attachment_store)
  (wrapped false)
- (modules attachment_store)
+ (modules attachment_store attachment_range)
  (flags
   (:standard -w +4 -w +33 -w +37))
  (libraries

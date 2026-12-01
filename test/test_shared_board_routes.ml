@@ -960,6 +960,41 @@ let test_the_account_server_reads_this_installation () =
     [ "the chosen artifact is listed", Shared_source.artifacts
     ; "the chosen artifact", the_artifact
     ];
+  let attachment_digest =
+    match Attachment_store.parse_id installation.chosen_attachment_id with
+    | Ok sha256 -> sha256
+    | Error reason -> fail reason
+  in
+  let attachment_through ~sha256 ~range =
+    match Shared_source.attachment ~sha256 ~range with
+    | Some request ->
+      Shared_source.fetch_attachment source ~clock:installation.clock request
+    | None -> failf "the digest %s was refused" sha256
+  in
+  (match attachment_through ~sha256:attachment_digest ~range:None with
+   | Ok { Shared_source.part = Shared_source.Whole; bytes; _ } ->
+     check string "the attachment of the chosen post" attachment_bytes bytes
+   | Ok _ | Error _ -> fail "the attachment of the chosen post did not come whole");
+  (match
+     attachment_through
+       ~sha256:attachment_digest
+       ~range:(Attachment_range.of_header "bytes=0-5")
+   with
+   | Ok { Shared_source.part = Shared_source.Part { content_range }; bytes; _ } ->
+     check string "its first six bytes" (String.sub attachment_bytes 0 6) bytes;
+     check
+       string
+       "their range"
+       (Printf.sprintf "bytes 0-5/%d" (String.length attachment_bytes))
+       content_range
+   | Ok _ | Error _ -> fail "the first bytes of the attachment did not come");
+  check
+    bool
+    "an attachment that is not there is no record"
+    true
+    (match attachment_through ~sha256:(String.make 64 'f') ~range:None with
+     | Error Shared_source.No_such_record -> true
+     | Ok _ | Error (Shared_source.Unauthorized _ | Shared_source.Unavailable _) -> false);
   let before_the_rotation = copy_of_the_token "shared-reader.before-rotation" in
   (match Auth_login.mint_shared_reader ~base_path:installation.base_path with
    | Ok token_file ->

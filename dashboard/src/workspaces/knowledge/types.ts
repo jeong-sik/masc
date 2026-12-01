@@ -109,6 +109,7 @@ export interface BoardPostItem {
   readonly body: string
   readonly author: string
   readonly originatingTurn: string | null
+  readonly keeperAuthored: boolean
   readonly hearth: string | null
   readonly postKind: 'direct' | 'automation' | 'system' | null
   readonly visibility: string | null
@@ -392,13 +393,15 @@ export function decodeBoardPost(raw: unknown): BoardPostItem | null {
 
   const createdRaw = raw.created_at_iso ?? raw.created_at
   const updatedRaw = raw.updated_at_iso ?? raw.updated_at ?? createdRaw
+  const origin = isRecord(raw.origin) ? raw.origin : null
 
   return {
     id,
     title,
     body,
     author,
-    originatingTurn: isRecord(raw.origin) ? asNonEmptyString(raw.origin.turn_ref) : null,
+    originatingTurn: asNonEmptyString(origin?.turn_ref),
+    keeperAuthored: origin?.source === 'masc_board_post',
     hearth,
     postKind,
     visibility: asNonEmptyString(raw.visibility),

@@ -142,7 +142,7 @@ describe('workspaces/knowledge', () => {
     expect(isSignalBoardPost({ postKind: 'direct', hearth: 'engineering', title: 'Proposal A+', body: 'Design' })).toBe(true)
 
     const p1: BoardPostItem = {
-      id: 'p-old', title: 'Old Spec', body: 'v1', author: 'sangsu', originatingTurn: null, hearth: 'arch', postKind: 'direct',
+      id: 'p-old', title: 'Old Spec', body: 'v1', author: 'sangsu', originatingTurn: null, keeperAuthored: false, hearth: 'arch', postKind: 'direct',
       visibility: 'internal', pinned: false, votes: 2, currentVote: null, commentCount: 0,
       createdAt: '2026-11-23T00:00:00Z', updatedAt: '2026-11-23T00:00:00Z', tags: [],
       reactions: [], supportedReactionEmojis: ['👍', '🔥', '👀'], attachments: [], typedMedia: [],
@@ -172,6 +172,8 @@ describe('workspaces/knowledge', () => {
       title: i === 0 ? 'Signal Head Post' : `Post #${i}`,
       body: `Body for post ${i}`,
       author: 'code-reviewer-sister',
+      origin: i === 0 ? { source: 'masc_board_post' } : undefined,
+      meta: { source: 'masc_board_post' },
       hearth: 'engineering',
       post_kind: i === 1 ? 'system' : 'direct',
       votes_up: 4,
@@ -212,6 +214,11 @@ describe('workspaces/knowledge', () => {
       container,
     )
     await flushUi()
+
+    const authored = [...container.querySelectorAll('.kn-badge')]
+      .filter((badge) => badge.textContent === 'Keeper 작성')
+    expect(authored).toHaveLength(2)
+    expect(authored.filter((badge) => badge.closest('.kn-board-row'))).toHaveLength(1)
 
     // DOM bound < 1,200 nodes even with 250 posts!
     const totalDomNodes = container.querySelectorAll('*').length

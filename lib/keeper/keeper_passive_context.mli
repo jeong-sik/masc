@@ -14,32 +14,34 @@
     conversations. *)
 
 type error =
-  | Upper_bound_not_found of { row_id : string }
-      (** No passive row of the conversation has this id, so the interval it
-          bounds cannot be read. *)
+  | Trigger_id_not_a_message_id of { message_id : string }
+      (** The trigger's id is not a Discord message id, so no row can be
+          ordered against it. *)
   | Quoted_row_not_found of { row_id : string }
       (** A recorded quote names a row that is not a passive row of the
           conversation. *)
 
 val error_to_string : error -> string
 
-val newest_row_id :
-  conversation_id:string ->
-  Keeper_chat_store.chat_message list ->
-  string option
-(** The newest passive row, which a trigger accepted now records as the end of
-    what it may quote. [None] when there is no passive row. *)
-
 val select :
   conversation_id:string ->
-  upper_bound_row_id:string ->
+  trigger_message_id:string ->
   Keeper_chat_store.chat_message list ->
   (Keeper_chat_store.passive_quote option, error) result
-(** The passive rows after the read position and up to [upper_bound_row_id],
-    keeping the newest
+(** The passive rows after the read position whose Discord message is older
+    than [trigger_message_id], keeping the newest
     {!Keeper_world_observation_message_scope.default_recent_direct_limit} and
-    counting the older ones as omitted. [Ok None] when every row up to the
-    bound has been read. *)
+    counting the older ones as omitted. [Ok None] when there is none.
+
+    The trigger's own id is the upper bound. Discord message ids order by
+    creation time, passive rows are written in the order the gateway delivers
+    them, and the id is already part of the accepted operation. A passive row
+    of an older message that is written after a turn selected is appended
+    after the read position, so the next trigger quotes it. The one row this
+    never quotes is a newer message that sits before an older, later-written
+    row in the transcript when a trigger between the two is answered; it stays
+    readable through [keeper_surface_read]. A row without a Discord message id
+    cannot be ordered and is never quoted. *)
 
 type line =
   { speaker : string

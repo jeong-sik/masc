@@ -107,13 +107,15 @@ conversation preview. A standalone Keeper cycle may explicitly read those
 rows through `keeper_surface_read` under the same binding checks.
 
 **Read interval and budget.** Select only rows from the exact Discord
-conversation and Keeper resolved for the trigger. At ingress acceptance,
-record the conversation's durable passive-row upper bound on the submitted
-operation. Capture it in the same ingress ordering that persists passive
-rows. Read in durable transcript order after that conversation's last consumed
-position and through the recorded upper bound. Rows recorded after acceptance
-are ineligible for this trigger, even if its user row is written when execution
-starts. Parent channels and sibling threads stay separate.
+conversation and Keeper resolved for the trigger. The trigger's own Discord
+message id is the upper bound: a passive row is eligible when its message is
+older than the trigger's. Message ids order by creation time, the gateway
+delivers messages in that order, passive rows are written on the Keeper's FIFO
+ingress lane, and the accepted operation already carries the id, so acceptance
+stores nothing new. Read in durable transcript order after that conversation's
+last consumed position. A row of an older message that is written after a turn
+selected is appended after that position and the next trigger quotes it. Parent
+channels and sibling threads stay separate.
 On the first trigger, start at the beginning of the eligible passive rows.
 Reuse the transcript preview limits already applied by
 `Keeper_world_observation_message_scope` (`default_recent_direct_limit`, eight
@@ -123,15 +125,16 @@ copying constants. Keep the newest eligible lines that fit, then restore source
 order. Mark omitted older lines and truncated individual previews. Quote
 external authors and message bodies as conversation data.
 
-**Consumption.** Save the selected row identities and the high-water position
-with the triggered turn. Advance the durable cursor for this Keeper and exact
-conversation only after the turn commits its response, in the same durable
-commit. The cursor covers the input interval through its newest eligible
-passive row, including any older rows omitted by the preview limit. Omission
+**Consumption.** Save the selected row identities and the count of omitted
+rows on the triggered turn's user row. No cursor is stored. That quote counts
+as read once the transcript holds the Keeper's reply for the same delivery, so
+appending the reply is what moves the position, in one durable commit. The
+position is the newest row any reply reached. It covers the input interval
+through that row, including any older rows omitted by the preview limit. Omission
 only affects the automatic preview. Those rows remain available through
 `keeper_surface_read`. Retry of the same accepted trigger reuses its selected
-rows. A failed turn or unreadable interval does not advance the cursor, and a
-late commit cannot move it backwards.
+rows. A failed turn or unreadable interval does not advance the position, and a
+late reply cannot move it backwards.
 
 `handle_ambient` today states that no flag may suppress the stimulus. That
 sentence is rewritten, not worked around: the stance is the operator's

@@ -1967,12 +1967,14 @@ let with_passive_transcript name run =
         { K.speaker_id = Some "u1"; speaker_name = Some "ann";
           speaker_authority = K.External }
       in
-      let passive ?(conversation_id = passive_room) key content =
+      let passive ?(conversation_id = passive_room) message_id content =
         appended_row_id
           (K.append_user_message_once ~base_dir ~keeper_name
              ~delivery_key:
-               (Keeper_chat_delivery_identity.Connector_message (request_id key))
-             ~content ~speaker ~conversation_id ~disposition:K.Passive_row ())
+               (Keeper_chat_delivery_identity.Connector_message
+                  (request_id ("passive-" ^ message_id)))
+             ~content ~speaker ~conversation_id ~external_message_id:message_id
+             ~disposition:K.Passive_row ())
       in
       let operation op = Keeper_chat_delivery_identity.Operation (request_id op) in
       let trigger ?passive_quote op =
@@ -2003,69 +2005,61 @@ let with_passive_transcript name run =
 let quote_shape (quote : K.passive_quote) =
   quote.earlier_row_ids, quote.through_row_id, quote.omitted_older
 
-let selected ~bound rows =
+let selected ~trigger rows =
   match
-    PC.select ~conversation_id:passive_room ~upper_bound_row_id:bound rows
+    PC.select ~conversation_id:passive_room ~trigger_message_id:trigger rows
   with
   | Ok quote -> quote
   | Error error -> Alcotest.fail (PC.error_to_string error)
 
-let check_selected label expected ~bound rows =
+let check_selected label expected ~trigger rows =
   Alcotest.(check (option (triple (list string) string int)))
     label expected
-    (Option.map quote_shape (selected ~bound rows))
+    (Option.map quote_shape (selected ~trigger rows))
 
-let required_quote ~bound rows =
-  match selected ~bound rows with
+let required_quote ~trigger rows =
+  match selected ~trigger rows with
   | Some quote -> quote
   | None -> Alcotest.fail "expected rows to quote"
 
 let test_passive_quote_is_read_only_after_its_reply () =
   with_passive_transcript "keeper-passive-quote-read"
     (fun ~base_dir:_ ~keeper_name:_ ~passive ~trigger ~reply ~fail_turn ~rows ->
-      let first = passive "m1" "one" in
-      let elsewhere =
-        passive ~conversation_id:passive_other_room "m2" "elsewhere"
-      in
+      let first = passive "101" "one" in
+      ignore (passive ~conversation_id:passive_other_room "102" "elsewhere");
       ignore (appended_row_id (trigger "op-plain"));
-      let second = passive "m3" "two" in
-      Alcotest.(check (option string)) "the bound is this room's newest passive row"
-        (Some second)
-        (PC.newest_row_id ~conversation_id:passive_room (rows ()));
-      Alcotest.(check (option string)) "another room has its own bound"
-        (Some elsewhere)
-        (PC.newest_row_id ~conversation_id:passive_other_room (rows ()));
-      let third = passive "m4" "three" in
-      check_selected "rows recorded after acceptance are not quoted"
-        (Some ([ first ], second, 0)) ~bound:second (rows ());
-      let quote = required_quote ~bound:second (rows ()) in
+      let second = passive "103" "two" in
+      let third = passive "105" "three" in
+      check_selected "newer rows and other rooms are not quoted"
+        (Some ([ first ], second, 0)) ~trigger:"104" (rows ());
+      let quote = required_quote ~trigger:"104" (rows ()) in
       ignore (appended_row_id (trigger ~passive_quote:quote "op-failed"));
       check_selected "a quote with no reply has read nothing"
-        (Some ([ first; second ], third, 0)) ~bound:third (rows ());
+        (Some ([ first; second ], third, 0)) ~trigger:"106" (rows ());
       fail_turn "op-failed";
       check_selected "a failed turn has read nothing"
-        (Some ([ first; second ], third, 0)) ~bound:third (rows ());
+        (Some ([ first; second ], third, 0)) ~trigger:"106" (rows ());
       ignore (appended_row_id (trigger ~passive_quote:quote "op-answered"));
       reply "op-answered";
       check_selected "the reply moves the position to the quote's newest row"
-        (Some ([], third, 0)) ~bound:third (rows ());
-      check_selected "nothing is left up to a bound already read"
-        None ~bound:second (rows ()))
+        (Some ([], third, 0)) ~trigger:"106" (rows ());
+      check_selected "nothing is left before a trigger already read past"
+        None ~trigger:"104" (rows ()))
 
 let test_passive_quote_position_never_moves_back () =
   with_passive_transcript "keeper-passive-quote-late"
     (fun ~base_dir:_ ~keeper_name:_ ~passive ~trigger ~reply ~fail_turn:_ ~rows ->
-      let first = passive "m1" "one" in
-      let older = required_quote ~bound:first (rows ()) in
+      ignore (passive "101" "one");
+      let older = required_quote ~trigger:"150" (rows ()) in
       ignore (appended_row_id (trigger ~passive_quote:older "op-older"));
-      let second = passive "m2" "two" in
-      let newer = required_quote ~bound:second (rows ()) in
+      ignore (passive "201" "two");
+      let newer = required_quote ~trigger:"250" (rows ()) in
       ignore (appended_row_id (trigger ~passive_quote:newer "op-newer"));
       reply "op-newer";
       reply "op-older";
-      let third = passive "m3" "three" in
+      let third = passive "301" "three" in
       check_selected "the late reply of the older quote moves nothing back"
-        (Some ([], third, 0)) ~bound:third (rows ()))
+        (Some ([], third, 0)) ~trigger:"350" (rows ()))
 
 let test_passive_quote_keeps_the_newest_lines () =
   with_passive_transcript "keeper-passive-quote-limit"
@@ -2074,16 +2068,16 @@ let test_passive_quote_keeps_the_newest_lines () =
       let ids =
         List.init (limit + 2) (fun index ->
           passive
-            (Printf.sprintf "m%d" index)
+            (string_of_int (101 + index))
             (if index = limit + 1
              then "first part\n" ^ String.make 700 'x'
              else Printf.sprintf "line %d" index))
       in
-      let bound = List.nth ids (limit + 1) in
-      let quote = required_quote ~bound (rows ()) in
+      let newest = List.nth ids (limit + 1) in
+      let quote = required_quote ~trigger:"999" (rows ()) in
       Alcotest.(check (triple (list string) string int))
         "the newest rows are quoted and the older ones counted"
-        (List.filteri (fun index _ -> index >= 2 && index <= limit) ids, bound, 2)
+        (List.filteri (fun index _ -> index >= 2 && index <= limit) ids, newest, 2)
         (quote_shape quote);
       match PC.quoted_lines ~conversation_id:passive_room quote (rows ()) with
       | Error error -> Alcotest.fail (PC.error_to_string error)
@@ -2100,37 +2094,38 @@ let test_passive_quote_keeps_the_newest_lines () =
            && String.ends_with ~suffix:"..." long.text
            && not (String.contains long.text '\n')))
 
-let test_passive_quote_refuses_unreadable_intervals () =
+let test_passive_quote_bounds_and_errors () =
   with_passive_transcript "keeper-passive-quote-errors"
     (fun ~base_dir:_ ~keeper_name:_ ~passive ~trigger ~reply:_ ~fail_turn:_ ~rows ->
-      let elsewhere =
-        passive ~conversation_id:passive_other_room "m1" "elsewhere"
-      in
-      let own = passive "m2" "own" in
-      let ordinary = appended_row_id (trigger "op-ordinary") in
+      let shorter = passive "99" "older by number" in
+      ignore (passive "1001" "newer by number");
+      check_selected "message ids order as numbers, not as text"
+        (Some ([], shorter, 0)) ~trigger:"100" (rows ());
       (match
-         PC.select ~conversation_id:passive_room ~upper_bound_row_id:elsewhere
+         PC.select ~conversation_id:passive_room ~trigger_message_id:"msg-1"
            (rows ())
        with
-       | Error (PC.Upper_bound_not_found { row_id }) ->
-         Alcotest.(check string) "the error names the bound" elsewhere row_id
+       | Error (PC.Trigger_id_not_a_message_id { message_id }) ->
+         Alcotest.(check string) "the error names the id" "msg-1" message_id
        | Error (PC.Quoted_row_not_found _) | Ok _ ->
-         Alcotest.fail "another room's row bounded this room");
+         Alcotest.fail "a trigger id that is no message id bounded a quote");
+      let ordinary = appended_row_id (trigger "op-ordinary") in
       match
         PC.quoted_lines ~conversation_id:passive_room
-          { K.earlier_row_ids = [ own ]; through_row_id = ordinary; omitted_older = 0 }
+          { K.earlier_row_ids = [ shorter ]; through_row_id = ordinary;
+            omitted_older = 0 }
           (rows ())
       with
       | Error (PC.Quoted_row_not_found { row_id }) ->
         Alcotest.(check string) "an ordinary row cannot be quoted" ordinary row_id
-      | Error (PC.Upper_bound_not_found _) | Ok _ ->
+      | Error (PC.Trigger_id_not_a_message_id _) | Ok _ ->
         Alcotest.fail "a quote naming an ordinary row was read")
 
 let test_passive_quote_row_contract () =
   with_passive_transcript "keeper-passive-quote-contract"
     (fun ~base_dir ~keeper_name ~passive ~trigger ~reply:_ ~fail_turn:_ ~rows ->
-      let first = passive "m1" "one" in
-      let second = passive "m2" "two" in
+      let first = passive "101" "one" in
+      let second = passive "102" "two" in
       let quote =
         { K.earlier_row_ids = [ first ]; through_row_id = second; omitted_older = 3 }
       in
@@ -4725,8 +4720,8 @@ let () =
             test_passive_quote_position_never_moves_back;
           Alcotest.test_case "a passive quote keeps the newest lines" `Quick
             test_passive_quote_keeps_the_newest_lines;
-          Alcotest.test_case "unreadable passive intervals are errors" `Quick
-            test_passive_quote_refuses_unreadable_intervals;
+          Alcotest.test_case "passive quote bounds and errors" `Quick
+            test_passive_quote_bounds_and_errors;
           Alcotest.test_case "passive quote row contract" `Quick
             test_passive_quote_row_contract;
           Alcotest.test_case "completed output survives failure reload" `Quick

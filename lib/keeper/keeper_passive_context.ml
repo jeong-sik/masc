@@ -7,12 +7,12 @@ module Delivery_keys = Set.Make (struct
   end)
 
 type error =
-  | Upper_bound_not_found of { row_id : string }
+  | Trigger_id_not_a_message_id of { message_id : string }
   | Quoted_row_not_found of { row_id : string }
 
 let error_to_string = function
-  | Upper_bound_not_found { row_id } ->
-    Printf.sprintf "no passive row %s in this conversation" row_id
+  | Trigger_id_not_a_message_id { message_id } ->
+    Printf.sprintf "trigger id %S is not a Discord message id" message_id
   | Quoted_row_not_found { row_id } ->
     Printf.sprintf "quoted row %s is not a passive row of this conversation" row_id
 ;;
@@ -75,32 +75,57 @@ let read_position ~rows messages =
     messages
 ;;
 
-let newest_row_id ~conversation_id messages =
-  match List.rev (passive_rows ~conversation_id messages) with
-  | newest :: _ -> Some newest.id
-  | [] -> None
+(* A Discord message id is a snowflake: decimal digits without a leading zero,
+   larger for a later message. *)
+let is_message_id value =
+  String.length value > 0
+  && value.[0] <> '0'
+  && String.for_all Char.Ascii.is_digit value
 ;;
 
-let select ~conversation_id ~upper_bound_row_id messages =
-  let rows = passive_rows ~conversation_id messages in
-  match position rows upper_bound_row_id with
-  | None -> Error (Upper_bound_not_found { row_id = upper_bound_row_id })
-  | Some upper ->
-    (* A quote names rows of this conversation only, so a quote another
-       conversation recorded has no position here and moves nothing. *)
-    let read = read_position ~rows messages in
-    let eligible = List.filteri (fun index _ -> index > read && index <= upper) rows in
-    let quoted = List_util.take_last Scope.default_recent_direct_limit eligible in
-    (* Newest first, so the head is the position the quote reaches. *)
-    (match List.rev_map (fun (row : Keeper_chat_store.chat_message) -> row.id) quoted with
-     | [] -> Ok None
-     | through_row_id :: older ->
-       Ok
-         (Some
-            { Keeper_chat_store.through_row_id
-            ; earlier_row_ids = List.rev older
-            ; omitted_older = List.length eligible - List.length quoted
-            }))
+(* Without leading zeros a shorter decimal is the smaller number. *)
+let older_message ~than message_id =
+  match Int.compare (String.length message_id) (String.length than) with
+  | 0 -> String.compare message_id than < 0
+  | by_length -> by_length < 0
+;;
+
+let before_trigger ~trigger_message_id (row : Keeper_chat_store.chat_message) =
+  match row.external_message_id with
+  | Some message_id ->
+    is_message_id message_id && older_message ~than:trigger_message_id message_id
+  | None -> false
+;;
+
+let select_before ~trigger_message_id ~rows messages =
+  (* A quote names rows of this conversation only, so a quote another
+     conversation recorded has no position here and moves nothing. *)
+  let read = read_position ~rows messages in
+  let eligible =
+    List.filteri
+      (fun index row -> index > read && before_trigger ~trigger_message_id row)
+      rows
+  in
+  let quoted = List_util.take_last Scope.default_recent_direct_limit eligible in
+  (* Newest first, so the head is the position the quote reaches. *)
+  match List.rev_map (fun (row : Keeper_chat_store.chat_message) -> row.id) quoted with
+  | [] -> None
+  | through_row_id :: older ->
+    Some
+      { Keeper_chat_store.through_row_id
+      ; earlier_row_ids = List.rev older
+      ; omitted_older = List.length eligible - List.length quoted
+      }
+;;
+
+let select ~conversation_id ~trigger_message_id messages =
+  if is_message_id trigger_message_id
+  then
+    Ok
+      (select_before ~trigger_message_id
+         ~rows:(passive_rows ~conversation_id messages)
+         messages)
+  else Error (Trigger_id_not_a_message_id { message_id = trigger_message_id })
 ;;
 
 type line =

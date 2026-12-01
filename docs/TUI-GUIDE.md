@@ -58,16 +58,17 @@ Run `masc-tui --help` for the exact CLI flags (`lib/masc_tui/app/cli_args.ml`):
 | `--base-path <path>` (`--base`) | Workspace base path containing `.masc/` (falls back to `MASC_BASE_PATH`, then cwd) |
 | `--workspace <name>` | Workspace display label (defaults to basename of `--base-path`) |
 | `--theme <midnight\|arcade\|paper\|mono\|muted\|muted_warm\|muted_green\|muted_dusk\|muted_graphite\|solarized_dark\|nord\|dracula\|gruvbox_dark\|catppuccin_mocha>` | Color theme preset (default `midnight`) |
+| `--themes-dir <path>` | Directory of `<preset>.toml` palette override files (default `<base-path>/.masc/config/themes`; see [TUI-THEMES.md](TUI-THEMES.md)) |
 | `--lang <ko\|en>` | UI language (default `ko`) |
+| `--token <token>` | Bearer token or PAT (overrides `MASC_TOKEN` and `<base-path>/.masc/auth/admin.token`) |
 | `--no-auto-start` | Do not auto-start a local `masc` server when the port is offline |
 | `--version` | Print executable build version with embedded 8-char Git commit SHA (e.g. `0.81.0 (2a58dc57)`) and exit |
 | `--build-commit` | Print full embedded 40-char Git commit SHA and exit (exits `1` if unembedded) |
 | `-h`, `--help` | Print usage and exit |
 
-The legacy `--reasoning` and `--tool-view` startup flags were removed in v2.5
-and exit with code `2`. Switch reasoning display at runtime with `Alt+T`, and
-tool call detail with `Ctrl+O` or `/tools compact|results|full` (in Memory
-Explorer, `Ctrl+O` opens the Formation Tree diagram).
+Switch reasoning display at runtime with `Alt+T`, and tool call detail with
+`Ctrl+O` or `/tools compact|results|full` (in Memory Explorer, `Ctrl+O` opens
+the Formation Tree diagram).
 
 ## Navigation & Keybindings
 
@@ -80,11 +81,11 @@ All shortcuts come from `lib/masc_tui/keymap/keymap.ml`; VT100 control aliases
 
 | Key | Scope | Action |
 |---|---|---|
-| `b` / `Ctrl+B` / `Alt+B` | Unfocused / Global | Toggle or focus the **Collapsible Left Navigation Sidebar** (auto-docked when `cols >= 132`, floating drawer overlay when `cols < 132`): lists all 6 workspaces, every 1st-class sub-tab (including `Work → Harness` and `Infra → Code`), Fleet + specialized Keeper tabs (`Context & Turns`, `Tool Calls`, `Logs`, `Identity`; all 9 Keeper tabs via `[` / `]` in Keepers pane 1 / Dive), and System overlays (31 targets; `↑`/`↓`/`j`/`k` live-preview, `Enter`/`→`/`l` focus body, `Tab`/`Shift+Tab` unified focus ring, `Esc` return to main pane) |
+| `b` / `Ctrl+B` / `Alt+B` | Unfocused / Global | Toggle or focus the **Collapsible Left Navigation Sidebar** (auto-docked when `cols >= 132`, floating drawer overlay when `cols < 132`): lists all 6 workspaces, every 1st-class sub-tab (including `Work → Harness` and `Infra → Code`), Fleet + all 6 Keeper tabs (`Chat`, `Trace`, `Memory`, `Work & Sandbox`, `Config`, `Identity`), and System overlays (`Account`, `Settings`, `Incidents`, `Queue/Context`, `Help`) — 34 targets (`↑`/`↓`/`j`/`k` live-preview, `Enter`/`→`/`l` focus body, `Tab`/`Shift+Tab` unified focus ring, `Esc` return to main pane) |
 | `1`–`6` (or `Ctrl+1`–`6`, `Alt+1`–`6`, `F1`–`F6`) | Unfocused / Global | Switch to workspace `1 Pulse`, `2 Work`, `3 Knowledge`, `4 Keepers`, `5 Runtime`, `6 Infra` |
 | `7` / `8` / `9` / `0` | Unfocused | Quick utility overlays: `7` Settings (`,`), `8` Incidents (`I`), `9` Queue/Context (`Ctrl+T`), `0` Help (`?`) — never hijack focused text inputs |
 | `←` / `→` | Unfocused | Spatial pane movement ONLY: move between Left Navigation Sidebar ↔ Pane 0 ↔ Pane 1 across every workspace and dive (never cycles sub-tabs; inside text inputs moves cursor; in Settings Tree collapses/expands categories; in Settings Inspector / Keeper Config ONLY adjusts enum/bool/numeric values — never teleports focus back to the Tree) |
-| `[ / ]` (or `Alt+[` / `Alt+]`) | Unfocused / Overlay / Global | Cycle sub-tabs / modes / questions ONLY (Workspaces, Keepers fleet modes, 9-tab Keeper Dive or Keepers split right pane, Settings tabs, Queue/Context drawer, and multi-question Ask modal) |
+| `[ / ]` (or `Alt+[` / `Alt+]`) | Unfocused / Overlay / Global | Cycle sub-tabs / modes / questions ONLY (Workspaces, Keepers fleet modes, 6-tab Keeper Dive or Keepers split right pane, Settings tabs, Queue/Context drawer, and multi-question Ask modal) |
 | `< / >` (`{` / `}` alias on Artifacts) | Unfocused / Overlay | Step secondary items, history, and revisions (Context Inspector turns, Tools Surface keepers, Prompts & Presets sections, Board Thread comments, and Published Artifact revisions) |
 | `+ / -` | Unfocused (Board / Thread) | Two-press armed upvote / downvote on Board posts and comments |
 | `↑` / `↓` or `j` / `k` | Unfocused / Overlay | Move list selection or scroll Keeper Chat |
@@ -124,6 +125,7 @@ All shortcuts come from `lib/masc_tui/keymap/keymap.ml`; VT100 control aliases
 | `Ctrl+K` | — | Universal Command & Entity Palette (strictly separated from Approvals) |
 | `Ctrl+G` | `/keeper [name]` | Keeper/Chat quick switcher |
 | `Ctrl+L` | `/model [lane]` | Runtime/Model switcher |
+| Left Sidebar (`b` → Account) | `/account` | Account, Session, Token & Multi-Account Provider overlay |
 | `7` / `,` (unfocused), `Ctrl+,`, `Alt+,`, `F10` | `/config [query]` | 2-pane, 7-category **Settings** overlay (header shows running TUI & Server build version/commit) |
 | `9` (unfocused), `Ctrl+T` | `/queue`, `/context` | 3-tab **Queue / Context / Schedules** drawer (`[`/`]` or `Tab` switches tabs); the Context tab shows the selected Keeper's context fill per turn over its last 60 turns, and its latest compaction and history reset |
 | `8` / `I` (unfocused), `Alt+I` | `/incidents` | Historical Incidents drawer (`d` dismiss, `c`/`D` clear all, `Space` show dismissed, `o`/`Enter` dive) |
@@ -137,7 +139,7 @@ composer dispatches navigation or overlay shortcuts (`1`–`6`, `,`, `I`, `?`,
 `j`/`k`, etc.). To talk to a Keeper:
 
 1. Press `4` (**Keepers**), select the Keeper with `↑`/`↓` (`j`/`k`), and press
-   `Enter` to enter the 5-tab **Keeper Dive** (opens on **Chat & Stream**).
+   `Enter` to enter the 6-tab **Keeper Dive** (opens on **Chat**).
    - Shortcut: press `c` on a selected Keeper (or use `Ctrl+G`) to jump straight
      into Chat with the composer already focused.
 2. Press `i` to focus the bottom composer.
@@ -209,6 +211,13 @@ Type a `/` command in the focused composer and press `Enter`
 | `/incidents` | Open Historical Incidents drawer |
 | `/jump` | Jump to highest-priority blocked item |
 | `/voice` | Toggle Voice Push-to-Talk |
+| `/attach <path>` | Attach a local image, PDF, audio, MIDI, or video file to the composer draft |
+| `/detach [index\|all]` | Remove draft attachment(s) |
+| `/paste-image` (alias `/paste-img`) | Attach image from the system clipboard (`Ctrl+V`) |
+| `/play [index\|att_id\|path]` | Play latest chat audio/MIDI/video attachment or a local media file |
+| `/stop` | Stop active audio/MIDI playback |
+| `/music [midi <path>]` | Open the music workbench (sequencer/arranger via `masc-alphatex --music`) or import a MIDI file |
+| `/score [N]` | Open the N-th newest alphaTex score from chat (default `1`; accepted directly, unlisted in `/` popup) |
 | `/discord-reply` | Reply to a recorded Discord message in the current Keeper chat |
 | `/btw <question>` | Ask an ephemeral side-query to the target Keeper without polluting chat history |
 | `/wake [name]` | Smart wake / bring online / resume the target Keeper (same logic as `W`) |
@@ -230,6 +239,7 @@ Type a `/` command in the focused composer and press `Enter`
 | `/clear` | Clear active composer draft and reset chat scroll (also clears active view filter when draft is empty) |
 | `/theme [midnight\|arcade_hi\|paper_light\|mono\|muted\|muted_warm\|muted_green\|muted_dusk\|muted_graphite\|solarized_dark\|nord\|dracula\|gruvbox_dark\|catppuccin_mocha]` | Cycle or set color theme preset (persisted via `/api/v1/tui/preferences`) |
 | `/lang [ko\|en]` | Toggle or set UI language (persisted via `/api/v1/tui/preferences`) |
+| `/account` | Open Account, Session, Token & Multi-Account Provider overlay |
 | `/help` | Open dynamic keymap help |
 | `/restart` | Request graceful TUI restart (re-execs `masc-tui` while preserving owned server) |
 | `/quit` | Quit MASC TUI cleanly |
@@ -265,7 +275,7 @@ The organization cockpit (`lib/masc_tui/screens_core/screen_pulse.ml`):
 - **Goals, Scorecard & 24h World Pulse**: active Goals summary and workspace
   health snapshot.
 - Selecting a Keeper row and pressing `Enter` dives straight into that Keeper's
-  5-tab view.
+  6-tab view.
 
 ### `2` Work
 
@@ -424,48 +434,52 @@ The same lifecycle controls are available from `Ctrl+K` (`Keeper: Wake / Online`
 `Pause`, `Resume`, `Shutdown`) and slash commands (`/wake`, `/up`, `/boot`,
 `/resume`, `/pause`, `/down`).
 When focusing the right split pane (`Tab`) or diving into any Keeper (`Enter`,
-or `c` straight into Chat), the top sub-tab bar syncs to all **9 Keeper tabs**
-(`[` / `]` cycles tabs):
+or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
+(`[` / `]` cycles tabs; `lib/masc_tui/core/nav.mli`):
 
-1. **Chat & Stream**: live streaming conversation (`POST /api/v1/keepers/chat/stream`),
+1. **Chat** (`Keeper_chat`): live streaming conversation (`POST /api/v1/keepers/chat/stream`),
    per-Keeper durable drafts, pending-delivery states (`Queued`, `Sending`,
    `Pending_processing`, `Confirming_delivery`), tool/thinking/origin toggles,
    and turn interrupt (`Ctrl+X` or `Esc` during an active turn).
-2. **Context & Turns**: per-turn context window & execution-flow inspector backed
-   by live `/turn-records`, `/turn-flow`, `/provider-input`, `/cache-outcome`,
-   `/next-request`, `/turn-transcript`, `/tool-calls`, `/checkpoints`, and
-   `/operator-note`, with SSE auto-refresh and live retry/checkpoint/native-tool
-   progress tracking. Press `<`/`>` to step turns and `v` to cycle all **5 views**:
-   **Composition** (context occupancy bar, carried history reach, stacked
-   prompt/tool/message composition, and Next-Request Forecast band), **Turn Flow**
-   (per-turn Intake · Failover attempts · parallel tool batches · block diff
-   details · `memory_os` recall waterfall), **Exact Input** (wire-captured parts
-   list, lazy `Enter` part viewer, graceful 401/403 permission notice, and Cache
-   Outcome TTL + message-diff diagnosis), **Input Map** (SHA-256/bytes proof
-   table), and **Response** (turn transcript joined by `execution_ids`). Also
-   summarized in `Ctrl+T` → **Context** drawer (`Enter` dives straight into full
-   view). Keeper lifecycle & context actions are available via `/ctl`.
-3. **Tool Calls**: per-Keeper `/tool-stats` summary, `/tool-calls` table,
-   unfolded `Json_tree` payload viewer, and lazy `Enter` `/tool-result` fetch.
-4. **Memory**: `[v]` cycles 4 per-Keeper sub-views — **Diff & Flow** (scoped
+2. **Trace** (`Keeper_trace`): unified 4-section inspector (`t` or `{` / `}` cycles sections):
+   - **Context** (`Trace_context`): per-turn context window & execution-flow inspector backed
+     by live `/turn-records`, `/turn-flow`, `/provider-input`, `/cache-outcome`,
+     `/next-request`, `/turn-transcript`, `/tool-calls`, `/checkpoints`, and
+     `/operator-note`, with SSE auto-refresh and live retry/checkpoint/native-tool
+     progress tracking. Press `<`/`>` to step turns and `v` to cycle all **5 views**:
+     **Composition** (context occupancy bar, carried history reach, stacked
+     prompt/tool/message composition, and Next-Request Forecast band), **Turn Flow**
+     (per-turn Intake · Failover attempts · parallel tool batches · block diff
+     details · `memory_os` recall waterfall), **Exact Input** (wire-captured parts
+     list, lazy `Enter` part viewer, graceful 401/403 permission notice, and Cache
+     Outcome TTL + message-diff diagnosis), **Input Map** (SHA-256/bytes proof
+     table), and **Response** (turn transcript joined by `execution_ids`). Also
+     summarized in `Ctrl+T` → **Context** drawer (`Enter` dives straight into full
+     view). Keeper lifecycle & context actions are available via `/ctl`.
+   - **Tools** (`Trace_tool_calls`): per-Keeper `/tool-stats` summary, `/tool-calls` table,
+     unfolded `Json_tree` payload viewer, and lazy `Enter` `/tool-result` fetch.
+   - **Logs** (`Trace_metrics_logs`): remote-safe HTTP telemetry & sandbox stdout/stderr viewer (`v`
+     toggles `/api/v1/keepers/:name/metrics` vs
+     `/api/v1/gate/keeper-sandbox-logs`; zero local filesystem reads).
+   - **Runtime** (`Trace_runtime`): per-Keeper runtime execution trace
+     (`/api/v1/keepers/:name/runtime-trace`).
+3. **Memory** (`Keeper_memory`): `[v]` cycles 4 per-Keeper sub-views — **Diff & Flow** (scoped
    Temporal Diff `[w]`, **Memory Flow** Braille chart where `[M]` toggles
    between `Flow ▲/▼` and `Net Total`,
    **Retrieval Heat** stacked bar, Librarian recovery `[a]`/`[A]`), **Health**
    (`/api/v1/dashboard/keeper-memory-health?keeper=<name>`), **Facts Tree**
    (`/api/v1/keepers/:name/memory-facts` with `Enter` category expand/collapse),
    and **Journal** (`/api/v1/keepers/:name/memory-journal?limit=50&activity=1`).
-5. **Work & Candle**: Keeper's linked Tasks, Goals, and Candle balance/equipped
-   portrait items.
-6. **Sandbox**: Keeper's sandbox backend, network mode, agent socket, shim
-   parity, 24h tool metrics, and on-demand probe (`p`).
-7. **Config**: in-place editor of Keeper TOML fields (`↑`/`↓`, `←`/`→`,
+4. **Work & Sandbox** (`Keeper_work_sandbox`): split overview combining Keeper's
+   work (Board quarantine recovery `[v]`, turn cadence, assigned Tasks, Goals,
+   Schedules, Board posts, and Candle balance/equipped portrait items) and
+   Sandbox (backend, network mode, agent socket, shim parity, 24h tool metrics,
+   and on-demand probe `[p]`).
+5. **Config** (`Keeper_config`): in-place editor of Keeper TOML fields (`↑`/`↓`, `←`/`→`,
    `Enter`, `d` dry-run diff, `Ctrl+S` save, `Delete`/`Ctrl+D` remove, `/`
    filter, `e` full Settings). Works identically in both Keeper Dive and the
    `4 Keepers` split preview right pane.
-8. **Logs**: remote-safe HTTP telemetry & sandbox stdout/stderr viewer (`v`
-   toggles `/api/v1/keepers/:name/metrics` vs
-   `/api/v1/gate/keeper-sandbox-logs`; zero local filesystem reads).
-9. **Identity**: per-Keeper OAuth & GitHub identity manager (`l` OAuth login or
+6. **Identity** (`Keeper_identity`): per-Keeper OAuth & GitHub identity manager (`l` OAuth login or
    GitHub SSE device flow login, `L` poll OAuth attempt status, `r` refresh
    identity, `a` / `Enter` switch OAuth enabled/disabled, `U` twice within 2.5 seconds
    disconnect OAuth, `K`
@@ -677,7 +691,7 @@ you can set `keeper.group` directly in the creation form.
   (zero fabricated points): default `Flow ▲/▼` shows added facts/claims upward
   and removed/invalidated/retracted downward; press **`g`** to toggle to the
   backward-anchored `Net Total` curve. Press **`w`** to cycle the
-  **Temporal Diff Scrubber** (`24h` → `7d` → `30d` → `rev`), **`k`** to toggle
+  **Temporal Diff Scrubber** (`24h` → `7d` → `30d` → `rev`), **`m`** to toggle
   World vs Keeper scope, and **`Enter`** to open a `rev A..B` revision-range
   dive. Inspect Librarian writer states and press `a` (quick `resume`) or `A`
   (recovery modal for `adopt`, `restart_reading`, `skip_item`, `skip_line`)
@@ -804,7 +818,9 @@ reflects the **actual** data mode of the active view in the top bar and footer:
   `gruvbox_dark`, and `catppuccin_mocha`. A published color that falls below
   the AA contrast floor is lightened, so the dimmest text of these presets is
   brighter than in a Solarized or Dracula terminal. Switch at runtime via
-  `/theme [preset]` or at launch via `--theme`. `/theme` without an argument
+  `/theme [preset]` or at launch via `--theme`, or override palette colors with
+  TOML files under `<base-path>/.masc/config/themes` (`--themes-dir`; see
+  [TUI-THEMES.md](TUI-THEMES.md)). `/theme` without an argument
   steps through them in that order and returns to `midnight` after
   `catppuccin_mocha`.
 - **Language**: `ko` (default) or `en`. Switch at runtime via `/lang [ko|en]`
@@ -837,9 +853,8 @@ set in the environment, it is sent as a bearer token; otherwise the TUI reads
   enforces workspace parity. A `409 workspace_mismatch` halts streams and
   prompts you to verify `--base-path` / `--port` before pressing `r` to retry
   handshake.
-- **No legacy `tui-keepers.toml`**: v2.5+ no longer reads or writes
-  `tui-keepers.toml`; UI preferences live in `[tui]` via
-  `/api/v1/tui/preferences`.
+- **UI preferences**: runtime theme, language, and board sort persist under
+  `[tui]` in `runtime.toml` via `/api/v1/tui/preferences`.
 
 ## Requirements
 
@@ -926,4 +941,4 @@ Historical Incidents drawer and `r` to force-refresh.
 
 ### Board quarantine recovery
 
-Open a Keeper’s **Work & Candle** tab and press `v` to read its Board quarantine inventory. Select a candidate with the arrow keys. The detail shows its full candidate, partition and quarantine IDs. Press `c` to acknowledge and requeue that generation. The TUI reads the same Keeper’s ledger again and displays the recorded phase beside the command result. Press `r` to read the ledger again.
+Open a Keeper’s **Work & Sandbox** tab and press `v` to read its Board quarantine inventory. Select a candidate with the arrow keys. The detail shows its full candidate, partition and quarantine IDs. Press `c` to acknowledge and requeue that generation. The TUI reads the same Keeper’s ledger again and displays the recorded phase beside the command result. Press `r` to read the ledger again.

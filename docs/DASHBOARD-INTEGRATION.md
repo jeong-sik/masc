@@ -17,7 +17,7 @@ status: reference
 - SSE
   - `/mcp?agent=<agent_name>&token=<token>&session_id=<session_id>&sse_kind=observer`
 
-## Canonical Read Models
+## Canonical Dashboard Read Models
 - `GET /api/v1/dashboard/shell`
   - overview + runtime shell metadata
 - `GET /api/v1/dashboard/project-snapshot`
@@ -25,20 +25,20 @@ status: reference
   - goal navigator runtime status
 - `GET /api/v1/dashboard/telemetry/summary`, `GET /api/v1/dashboard/telemetry?source=tool_call_io`
   - Tool Monitor evidence-log lens and source freshness metadata
-- `GET /api/v1/attribution/summary`
-  - fleet-health attribution view
-- `GET /api/v1/dashboard/transport-health`
-  - runtime transport health + connection freshness view
-- `GET /api/v1/diagnostics/heap-roots`
-  - admin-only: reachable size of each registered heap root; stalls the process for the walk
+- `GET /api/v1/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`, `GET /api/v1/keepers/tool-approvals`
+  - Keeper fleet inventory, live chat stream, pending asks, and held tool approvals
 - `GET /api/v1/models/metrics`, `GET /api/v1/dashboard/keeper-costs`
   - runtime cost/latency view
 - `GET /api/v1/dashboard/keeper-decisions`
   - runtime decision and heuristic feeds; payloads expose `dashboard_surface`, `source`, and `retention` so the Cost/Runtime subviews can distinguish visible read-model state from the backing JSONL logs
-- `GET /api/v1/providers`
-  - runtime provider inventory
+- `GET /api/v1/providers`, `GET /api/v1/runtime/resolved`
+  - runtime provider inventory and resolved routing state
 - `GET /api/v1/runtime/config/raw`
-  - runtime runtime config inspector read models
+  - runtime config inspector read models
+- `GET /api/v1/dashboard/fusion-runs`, `GET /api/v1/dashboard/exact-lane-runs`
+  - Fusion multi-model runs and exact-output lane run history
+- `GET /api/v1/lane-addons`, `GET /api/v1/dashboard/browser-lane/clients`
+  - lane add-on instances and connected browser-lane clients
 - `GET /api/v1/operator/digest`
   - operations read model
 - `GET /api/v1/gate/connectors`
@@ -47,36 +47,48 @@ status: reference
   - workspace board
 - `POST /api/v1/tools/masc_board_post`, `masc_board_comment`, `masc_board_vote`, `masc_board_comment_vote`
   - Each Board write accepts optional `"expected_workspace": {"base_path": "...", "masc_root": "..."}` using the canonical paths observed in `/health`. Invalid or mismatched identities return 400 before a write, including comment votes. The route consumes this precondition before dispatching the Board tool; omitting it preserves the authenticated write behavior.
-- `GET /api/v1/board/hearths`, `GET /api/v1/board/curation`, `GET /api/v1/board/karma/ledger`
-  - workspace board filters, curation, and karma ledger
-- `GET /api/v1/board/sub-boards`
-  - workspace named board spaces
-- `GET /api/v1/dashboard/planning`
-  - planning + goal tree
-- `GET /api/v1/repositories`, `GET /api/v1/workspace/tree`
-  - workspace repository registry and source tree browser read models
-- `GET /api/v1/verification/requests`, `GET /api/v1/verification/summary`
-  - workspace verification table and status rollup
+- `GET /api/v1/board/hearths`, `GET /api/v1/board/sub-boards`
+  - workspace board filters and named board spaces
+- `GET /api/v1/wiki`, `GET /api/v1/published-artifacts`, `GET /api/v1/attachments`
+  - workspace wiki pages, published artifacts, and typed workspace attachments
+- `GET /api/v1/memory/world`, `GET /api/v1/memory/diff`, `GET /api/v1/dashboard/keeper-memory-health`
+  - world memory graph/claims, temporal memory diffs, and per-Keeper memory health
+- `GET /api/v1/dashboard/planning`, `GET /api/v1/candle/ledger`
+  - planning + goal tree and fleet Candle ledger
+- `GET /api/v1/repositories`, `GET /api/v1/ide/repository-activity`
+  - workspace repository registry and repository write activity
+- `GET /api/v1/infra/sandboxes`
+  - microVM, SSH pool, and Docker sandbox fleet inventory
+- `GET /api/v1/verification/requests`
+  - workspace verification table
 - `GET /api/v1/verification/specs`, `GET /api/v1/verification/tlc-results`
   - TLA+ spec index and TLC result panels
-- `GET /api/v1/dashboard/tools`
-  - lab tools inventory
+- `GET /api/v1/dashboard/tools`, `GET /api/v1/skills`
+  - lab tools inventory and skills catalog/editor
 - `GET /api/v1/dashboard/tool-quality`, `GET /api/v1/tool-metrics`, `GET /api/v1/prompts`
   - lab tool quality aggregates, unified usage metrics, and prompt registry read model
 - `GET /api/v1/dashboard/harness-health`
   - lab harness health
-- `GET /api/v1/ide/file-activity`, `GET /api/v1/ide/presence`
-  - durable Keeper writes by repository file, and live collaboration presence
 - `GET /api/v1/dashboard/logs`
   - log viewer
 
-## Supporting / Compatibility Read Models
+## Additional Dashboard Read Models
 - `GET /api/v1/dashboard/briefing`
 - `GET /api/v1/dashboard/briefing/sections`
 - `GET /api/v1/dashboard/execution`
 - `GET /api/v1/dashboard/gate`
 - `GET /api/v1/dashboard/goals`
 - `GET /api/v1/dashboard/config`
+
+## Additional Server Read Models (not queried by current dashboard screens)
+- `GET /api/v1/attribution/summary` — fleet-health attribution view
+- `GET /api/v1/board/curation` — LLM board curation snapshot
+- `GET /api/v1/board/karma/ledger` — server karma ledger (not a dashboard contract; see [10-dashboard.md](spec/10-dashboard.md#5-task-goal-board-and-fusion))
+- `GET /api/v1/dashboard/transport-health` — runtime transport health + connection freshness
+- `GET /api/v1/diagnostics/heap-roots` — admin-only reachable size of each registered heap root; stalls the process for the walk
+- `GET /api/v1/ide/file-activity`, `GET /api/v1/ide/presence` — durable Keeper writes by repository file and live collaboration presence
+- `GET /api/v1/verification/summary` — verification status rollup (consumed by TUI Verification Dive)
+- `GET /api/v1/workspace/tree` — workspace source tree browser read model
 
 ## SSE Expectations
 - SSE는 freshness transport다. canonical hydration source는 REST projection이다.

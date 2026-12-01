@@ -159,8 +159,13 @@ module For_testing : sig
   val restore_lock_path : base_path:string -> string
   (** The production restore's stable workspace lock. Tests use its actual
       holder/waiter observation to coordinate overlapping calls. *)
+  val commit_runtime_restore :
+    observation:Runtime.config_observation -> string ->
+    (Runtime.config_commit_receipt, string) result
+  (** The production conditional writer used by preset restore. *)
+
   val restore_with_config_commit :
-    commit:(runtime_config_path:string -> string ->
+    commit:(observation:Runtime.config_observation -> string ->
       (Runtime.config_commit_receipt, string) result) ->
     base_path:string -> string -> (restore_report, string) result
   (** The production restore path with an injected runtime writer. Tests use

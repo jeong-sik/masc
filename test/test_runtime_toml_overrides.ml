@@ -350,86 +350,6 @@ let test_float_application_status_uses_the_numeric_value () =
   check string "simple effective display is unchanged" "0.65"
     (sleep simple |> member "effective_value" |> to_string)
 
-(* Before exact boot serialization, both nearby values were rounded to the
-   same six-digit string. A now-visible ordering violation must be refused by
-   the existing runtime freeze rule, even though per-row TOML validation passes. *)
-let test_close_timeout_values_still_obey_the_freeze_rule () =
-  with_env "MASC_CONFIG_DIR" None @@ fun () ->
-  List.iter (fun budget_key ->
-    with_clean_boot_overrides @@ fun () ->
-    with_base_path @@ fun base_path ->
-    let doc ~deadline ~budget = Printf.sprintf
-        "[turn]\nprovider_call_deadline_sec = %s\n%s = %s\n" deadline budget_key budget in
-    let invalid = doc ~deadline:"100.1234561" ~budget:"100.1234562" in
-    check bool "each value is in its declared range" true
-      (Keeper_runtime_config.validation_report_is_valid
-         (Keeper_runtime_config.validate_doc (parse_or_fail invalid)));
-    write_toml base_path invalid;
-    (match Keeper_runtime_config.load_and_apply ~base_path with
-     | Ok _ -> ()
-     | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
-    let message =
-      match Keeper_runtime_resolved.init () with
-      | () -> failf "%s beyond the exact deadline was accepted" budget_key
-      | exception Env_config_core.Config_error message -> message
-    in
-    check string "refusal gives exact values, sources and usable lower bound"
-      (Printf.sprintf
-         "turn.provider_call_deadline_sec (100.1234561, toml) is shorter than \
-          turn.%s (100.1234562, toml): the no-progress threshold would end a silence \
-          that budget still allows; declare turn.provider_call_deadline_sec >= 100.1234562"
-         budget_key)
-      message;
-    let lower_bound_start = String.rindex message ' ' + 1 in
-    let recommended = String.sub message lower_bound_start (String.length message - lower_bound_start) in
-    Config_boot_overrides.reset_for_tests ();
-    Keeper_runtime_resolved.reset_for_tests ();
-    write_toml base_path (doc ~deadline:recommended ~budget:"100.1234562");
-    (match Keeper_runtime_config.load_and_apply ~base_path with
-     | Ok _ -> ()
-     | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
-    Keeper_runtime_resolved.init ();
-    check bool "the reported lower bound is accepted" true
-      (Float.equal 100.1234562 (Keeper_runtime_resolved.provider_call_deadline_sec ())))
-    [ "first_event_timeout_sec"; "stream_idle_timeout_sec" ]
-
-let test_timeout_recommendation_covers_both_declared_budgets () =
-  with_env "MASC_CONFIG_DIR" None @@ fun () ->
-  List.iter (fun (first, idle, lower_bound) ->
-    with_clean_boot_overrides @@ fun () ->
-    with_base_path @@ fun base_path ->
-    let doc deadline = Printf.sprintf
-        "[turn]\nprovider_call_deadline_sec = %s\nfirst_event_timeout_sec = %s\nstream_idle_timeout_sec = %s\n"
-        deadline first idle in
-    write_toml base_path (doc "100.1234561");
-    (match Keeper_runtime_config.load_and_apply ~base_path with
-     | Ok _ -> ()
-     | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
-    let message =
-      match Keeper_runtime_resolved.init () with
-      | () -> fail "deadline shorter than both budgets was accepted"
-      | exception Env_config_core.Config_error message -> message
-    in
-    check string "refusal covers the higher declared budget"
-      (Printf.sprintf
-         "turn.provider_call_deadline_sec (100.1234561, toml) is shorter than \
-          turn.first_event_timeout_sec (%s, toml): the no-progress threshold would end a silence \
-          that budget still allows; declare turn.provider_call_deadline_sec >= %s"
-         first lower_bound)
-      message;
-    let lower_bound_start = String.rindex message ' ' + 1 in
-    let recommended = String.sub message lower_bound_start (String.length message - lower_bound_start) in
-    Config_boot_overrides.reset_for_tests ();
-    Keeper_runtime_resolved.reset_for_tests ();
-    write_toml base_path (doc recommended);
-    (match Keeper_runtime_config.load_and_apply ~base_path with
-     | Ok _ -> ()
-     | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
-    Keeper_runtime_resolved.init ();
-    check string "the actual recommendation covers both budgets" lower_bound recommended)
-    [ "100.1234562", "110.1234567", "110.1234567"
-    ; "110.1234567", "100.1234562", "110.1234567" ]
-
 let test_resolved_runtime_freezes_toml_values_after_init () =
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
@@ -511,38 +431,6 @@ let test_resolved_provider_call_deadline_defaults_to_failsafe_floor () =
     true
     (Keeper_runtime_resolved.provider_call_deadline_failsafe_floor_sec
      > Keeper_runtime_resolved.first_event_failsafe_floor_sec)
-
-(* The no-progress threshold must cover a declared stream budget. An
-   operator who allows a longer silent prefill than the threshold has
-   written a budget that can never be reached: the watchdog would rotate the
-   lane first. The pair is refused where the configuration is frozen, naming
-   both values and their sources. A floored budget is a ceiling, not an
-   allowance, so an explicit threshold shorter than one stands. *)
-let test_a_stream_budget_longer_than_the_threshold_is_refused () =
-  with_env "MASC_KEEPER_FIRST_EVENT_TIMEOUT_SEC" None @@ fun () ->
-  with_env "MASC_KEEPER_PROVIDER_CALL_DEADLINE_SEC" None @@ fun () ->
-  with_clean_boot_overrides @@ fun () ->
-  with_base_path @@ fun base_path ->
-  let longer_than_the_floor =
-    Keeper_runtime_resolved.provider_call_deadline_failsafe_floor_sec +. 600.0
-  in
-  write_toml
-    base_path
-    (Printf.sprintf "[turn]\nfirst_event_timeout_sec = %g\n" longer_than_the_floor);
-  (match Keeper_runtime_config.load_and_apply ~base_path with
-   | Error msg -> failf "unexpected error: %s" (Keeper_runtime_config.load_failure_to_string msg)
-   | Ok _ -> ());
-  Keeper_runtime_resolved.reset_for_tests ();
-  match Keeper_runtime_resolved.provider_call_deadline_sec () with
-  | _ -> fail "a first-event budget above the floored threshold was frozen"
-  | exception Env_config_core.Config_error message ->
-    let names needle = String.length needle > 0 && Astring.String.is_infix ~affix:needle message in
-    check bool "the refusal names the threshold and its floor source" true
-      (names "turn.provider_call_deadline_sec" && names "failsafe_floor");
-    check bool "the refusal names the budget and its toml source" true
-      (names "turn.first_event_timeout_sec" && names "toml");
-    check bool "the refusal says what to declare" true
-      (names (Printf.sprintf ">= %g" longer_than_the_floor))
 
 let test_a_threshold_covering_the_stream_budgets_is_frozen () =
   with_env "MASC_KEEPER_FIRST_EVENT_TIMEOUT_SEC" None @@ fun () ->
@@ -1126,6 +1014,24 @@ let test_wake_prompt_is_readable_in_the_settings_projection () =
        |> List.exists (fun c -> to_string c = "Keeper_unified_prompt"))
 ;;
 
+let test_source_validation_checks_stream_timeouts () =
+  let check_source expected source =
+    match Keeper_runtime_config.validate_source_text source with
+    | Error detail -> fail detail
+    | Ok report ->
+      check bool source expected (Keeper_runtime_config.validation_report_is_valid report)
+  in
+  check_source true
+    "[turn]\nfirst_event_timeout_sec = 800\nstream_idle_timeout_sec = 120\nprovider_call_deadline_sec = 900\n";
+  check_source false
+    "[turn]\nfirst_event_timeout_sec = 1801\nprovider_call_deadline_sec = 1800\n";
+  check_source false "[turn]\nstream_idle_timeout_sec = 901\n";
+  check_source true "[turn]\nprovider_call_deadline_sec = 60\n";
+  check_source false
+    "[turn]\nfirst_event_timeout_sec = 100.1234562\nprovider_call_deadline_sec = 100.1234561\n";
+  check_source true
+    "[turn]\nfirst_event_timeout_sec = 100.1234562\nprovider_call_deadline_sec = 100.1234562\n"
+
 (* PR #28225 review (comment 3761300276): the raw-config preview computed
    can_save from the keeper schema alone, but the raw-save path also runs the
    runtime parser (Runtime.save_config_text). A config that parses and passes
@@ -1402,6 +1308,8 @@ let () =
             test_applies_wire_capture_overrides
         ; test_case "applies lifecycle enabled overrides (RFC-0297 P0-1)" `Quick test_applies_lifecycle_enabled_overrides
         ; test_case "parse error returns Error" `Quick test_parse_error_returns_error
+        ; test_case "source validation checks the watchdog against stream timeouts" `Quick
+            test_source_validation_checks_stream_timeouts
         ; test_case "current schema rejects unknown Keeper key" `Quick
             test_current_schema_unknown_keeper_key_is_rejected
         ; test_case "removed Keeper key is unknown" `Quick
@@ -1443,15 +1351,10 @@ let () =
         ; test_case "float value round trip" `Quick test_float_value_round_trip
         ; test_case "float application status uses numeric equality" `Quick
             test_float_application_status_uses_the_numeric_value
-        ; test_case "close timeout values still obey freeze validation" `Quick
-            test_close_timeout_values_still_obey_the_freeze_rule
-        ; test_case "timeout recommendation covers both declared budgets" `Quick
-            test_timeout_recommendation_covers_both_declared_budgets
         ; test_case "resolved runtime freezes toml values after init" `Quick test_resolved_runtime_freezes_toml_values_after_init
         ; test_case "resolved stream idle timeout defaults to fail-safe floor" `Quick test_resolved_stream_idle_timeout_defaults_to_failsafe_floor
         ; test_case "resolved first-event timeout defaults to fail-safe floor" `Quick test_resolved_first_event_timeout_defaults_to_failsafe_floor
         ; test_case "resolved provider-call threshold defaults to fail-safe floor" `Quick test_resolved_provider_call_deadline_defaults_to_failsafe_floor
-        ; test_case "a stream budget longer than the threshold is refused" `Quick test_a_stream_budget_longer_than_the_threshold_is_refused
         ; test_case "a stream budget no threshold can cover is refused where it is read" `Quick test_a_stream_budget_no_threshold_can_cover_is_refused_where_it_is_read
         ; test_case "a threshold covering the stream budgets is frozen" `Quick test_a_threshold_covering_the_stream_budgets_is_frozen
         ; test_case "an explicit threshold under the floored budgets stands" `Quick test_an_explicit_threshold_under_the_floored_budgets_stands

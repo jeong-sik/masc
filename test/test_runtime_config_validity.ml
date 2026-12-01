@@ -7553,6 +7553,27 @@ default = "local.sample"
   check string "conflict preserves source" after (Fs_compat.load_file path)
 ;;
 
+let test_runtime_save_refuses_invalid_stream_timeouts () =
+  let source = scoped_context_config ~provider_context:"max-context = 400000" () in
+  with_temp_runtime_toml source (fun path ->
+    let revision = Runtime.config_observation ~path source in
+    let save = Runtime.save_config_text_if_current ~runtime_config_path:path
+        ~expected_source_path:path
+        ~expected_source_revision:(Runtime.config_source_revision_to_string revision.source_revision)
+    in
+    List.iter (fun timeout ->
+      let candidate = source ^ "\n[turn]\n" ^ timeout ^ "\n" in
+      check bool "preview refuses" true
+        (Result.is_error (Runtime.validate_config_text ~runtime_config_path:path candidate));
+      (match save candidate with
+       | Error (Runtime.Config_edit_failed _) -> ()
+       | Error (Runtime.Config_source_conflict _) | Ok _ -> fail "invalid timeouts reached the writer");
+      check string "source survives refusal" source (Fs_compat.load_file path))
+      [ "first_event_timeout_sec = 1801\nprovider_call_deadline_sec = 1800";
+        {|first_event_timeout_sec = "1801"|};
+        "provider_call_deadline_sec = 0" ])
+;;
+
 let test_browser_config_publication_follows_visible_file () =
   with_runtime_binding_targets @@ fun () ->
   with_config_save_model_catalog @@ fun () ->
@@ -8017,7 +8038,9 @@ let () =
           test_case "selected price absence survives catalog replacement" `Quick
             (test_runtime_selection_owns_catalog ~initially_known:false ~fact:Price_row) ] );
       ( "runtime TOML gate",
-        [ test_case "Browser settings and machine activity follow the visible config across save failure and reload" `Quick
+        [ test_case "runtime preview and save reject invalid stream timeouts" `Quick
+            test_runtime_save_refuses_invalid_stream_timeouts;
+          test_case "Browser settings and machine activity follow the visible config across save failure and reload" `Quick
             test_browser_config_publication_follows_visible_file;
           test_case "API concurrency updates capped peers at one revision" `Quick
             test_api_concurrency_save_updates_shared_allowance;

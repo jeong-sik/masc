@@ -1391,12 +1391,12 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
       Atomic.set flag true;
       Mutex.protect mutex (fun () -> Condition.broadcast changed)
     in
-    let commit ~runtime_config_path text =
+    let commit ~(observation : Runtime.config_observation) text =
       Mutex.protect mutex (fun () ->
         writer_entered := true;
         Condition.broadcast changed;
         while not !release_writer do Condition.wait changed mutex done);
-      Runtime.save_config_text ~runtime_config_path text
+      Runtime.save_config_text ~runtime_config_path:observation.path text
     in
     let first = Domain.spawn (fun () ->
       Fun.protect ~finally:(finished first_done) (fun () ->
@@ -1438,6 +1438,28 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
       (Preset.same_settings first_target autosave))
 ;;
 
+let test_restore_preserves_concurrent_runtime_edit () =
+  with_runtime_catalog @@ fun () ->
+  with_base (fun ~base_path ~keepers:_ ~config ->
+    let path = Filename.concat config "runtime.toml" in
+    let initial = runtime_fixture ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n" in
+    write_file path initial;
+    let target = or_fail (Preset.capture ~base_path ~name:"race" ~description:"") in
+    or_fail (Preset.save ~base_path
+      { target with Preset.assignments = ["routingtest", "runpod_mtp.qwen"] });
+    let concurrent = initial ^ "\n# an edit made while restore was preparing\n" in
+    let commit ~observation text =
+      ignore (or_fail (Runtime.edit_config_text ~runtime_config_path:path (fun _ -> concurrent)));
+      Preset.For_testing.commit_runtime_restore ~observation text
+    in
+    let report = or_fail (Preset.For_testing.restore_with_config_commit ~commit ~base_path "race") in
+    (match report.runtime_result with
+     | Preset.Runtime_failed _ -> ()
+     | Preset.Runtime_committed _ | Preset.Runtime_unchanged ->
+       Alcotest.fail "restore missed the concurrent source revision");
+    Alcotest.(check string) "concurrent source survives" concurrent (Fs_compat.load_file path))
+;;
+
 (* The real restore, runtime replacement and response decoder share one
    observation. Directory fsync fails only after the new file is visible;
    neither that warning nor a decoder error may replay the restore. *)
@@ -1456,14 +1478,14 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
     ignore (or_fail (Runtime.save_config_text ~runtime_config_path:path drifted));
     let before = or_fail (Preset.capture ~base_path ~name:"before" ~description:"") in
     let calls = ref 0 and syncs = ref 0 and observed = ref None in
-    let commit ~runtime_config_path text =
+    let commit ~(observation : Runtime.config_observation) text =
       incr calls;
       let outcome =
         if sync_fails then
-          Runtime.For_testing.save_config_text_with_sync_parent ~runtime_config_path
+          Runtime.For_testing.save_config_text_with_sync_parent ~runtime_config_path:observation.path
             ~sync_parent:(fun _ -> incr syncs;
               raise (Unix.Unix_error (Unix.EIO, "fsync", "preset commit fixture"))) text
-        else Runtime.save_config_text ~runtime_config_path text
+        else Runtime.save_config_text ~runtime_config_path:observation.path text
       in
       (match outcome with Ok receipt -> observed := Some receipt | Error _ -> ());
       outcome
@@ -1555,6 +1577,8 @@ let () =
     [ ( "presets"
       , [ Alcotest.test_case "overlapping restores keep complete settings and the preceding autosave" `Quick
             test_overlapping_restores_preserve_the_full_preceding_state
+        ; test_case "restore preserves a concurrent runtime edit" `Quick
+            test_restore_preserves_concurrent_runtime_edit
         ; Alcotest.test_case "visible restore retains fsync uncertainty without replay" `Quick
             (test_restore_retains_visible_commit_observation ~sync_fails:true)
         ; Alcotest.test_case "durable restore retains its actual commit receipt" `Quick

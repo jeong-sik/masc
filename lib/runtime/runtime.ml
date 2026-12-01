@@ -2529,6 +2529,7 @@ let validate_table_redefinition_change ~config_path content =
 ;;
 
 let validate_save_text ~config_path content =
+  let* () = Keeper_runtime_config.validate_turn_timeouts content in
   let* validated = parse_and_validate_config_text ~config_path content in
   let* () = validate_table_redefinition_change ~config_path content in
   let* () =

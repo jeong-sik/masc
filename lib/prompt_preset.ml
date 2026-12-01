@@ -1107,7 +1107,7 @@ let restore_runtime ~commit ~base_path ~assignments ~lanes =
        | Ok (accepted_text, skipped_assignments, skipped_runtime_lanes) ->
        let result =
          if String.equal accepted_text content then Runtime_unchanged
-         else match commit ~runtime_config_path:path accepted_text with
+         else match commit ~observation:(Runtime.config_observation ~path content) accepted_text with
            | Ok receipt -> Runtime_committed receipt
            | Error message -> Runtime_failed message
        in
@@ -1151,15 +1151,25 @@ let restore_with_config_commit ~commit ~base_path name =
     value
 ;;
 
+let commit_runtime_restore ~(observation : Runtime.config_observation) text =
+  Runtime.save_config_text_if_current
+    ~runtime_config_path:observation.path
+    ~expected_source_path:observation.path
+    ~expected_source_revision:(Runtime.config_source_revision_to_string observation.source_revision)
+    text
+  |> Result.map_error (function
+    | Runtime.Config_edit_failed detail -> detail
+    | Runtime.Config_source_conflict _ ->
+      "runtime.toml changed during preset restore. Reload its current configuration before restoring again.")
+;;
+
 let restore ~base_path name =
-  restore_with_config_commit
-    ~commit:(fun ~runtime_config_path text ->
-      Runtime.save_config_text ~runtime_config_path text)
-    ~base_path name
+  restore_with_config_commit ~commit:commit_runtime_restore ~base_path name
 ;;
 
 module For_testing = struct
   let restore_lock_path = restore_lock_path
+  let commit_runtime_restore = commit_runtime_restore
   let restore_with_config_commit = restore_with_config_commit
 end
 

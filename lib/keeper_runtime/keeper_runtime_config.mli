@@ -123,11 +123,15 @@ type validation_report =
 val validate_doc : Keeper_toml_loader.toml_doc -> validation_report
 (** Every owned key against its registry row: the type, the range, and what
     the row says the value has to mean
-    ({!Keeper_runtime_setting_registry.setting.value_meaning}). Saving,
+    ({!Keeper_runtime_setting_registry.setting.value_meaning}). Also checks that
+    the watchdog covers explicit stream timeouts. Saving,
     previewing, the deployment check and the boot load all decide by this
     report. *)
 
 val validate_source_text : string -> (validation_report, string) result
+
+val validate_turn_timeouts : string -> (unit, string) result
+(** Check timeout ordering when a targeted edit uses the shared runtime writer. *)
 
 val owned_namespaces : string list
 (** The top-level runtime.toml tables the keeper runtime settings live in:

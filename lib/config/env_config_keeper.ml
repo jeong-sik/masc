@@ -778,6 +778,19 @@ module KeeperKeepalive = struct
      runtime.toml value overrides it. *)
   let provider_call_deadline_failsafe_floor_sec = 900.0
 
+  type stream_budget = First_event | Idle_gap
+
+  let stream_budget_exceeding_watchdog ~first_event ~idle_gap ~watchdog =
+    let exceeds = Option.fold ~none:false ~some:(fun value -> value > watchdog) in
+    let minimum =
+      max (Option.value ~default:watchdog first_event)
+        (Option.value ~default:watchdog idle_gap)
+    in
+    if exceeds first_event then Some (First_event, minimum)
+    else if exceeds idle_gap then Some (Idle_gap, minimum)
+    else None
+  ;;
+
   (** The keeper's no-progress threshold for a provider call attempt, in
       seconds (#27349; measured against the turn's progress signal since
       #28417, not against elapsed time). The attempt watchdog ends an attempt

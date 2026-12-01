@@ -338,6 +338,14 @@ module KeeperKeepalive : sig
       seconds. The settings registry projects and validates against these;
       the reader refuses a value outside them. *)
 
+  type stream_budget = First_event | Idle_gap
+
+  val stream_budget_exceeding_watchdog :
+    first_event:float option -> idle_gap:float option -> watchdog:float ->
+    (stream_budget * float) option
+  (** The first explicit stream budget the watchdog would interrupt, and the
+      minimum watchdog timeout that covers both explicit budgets. *)
+
   val provider_call_deadline_sec_override : unit -> float option
   (** The keeper's no-progress threshold for a provider call attempt
       (#27349, #28417), read on every call (from the runtime.toml boot

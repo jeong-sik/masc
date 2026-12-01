@@ -935,15 +935,23 @@ let dispatch_keeper_receipt config (request : Schedule_domain.schedule_request)
      unread in the outbox while the occurrence reads as delivered. *)
   let* () =
     match owner_meta with
-    | Owner_meta_answered (Ok meta)
-      when not (Keeper_client_tool_outbox_wake.route_can_consume meta) ->
-      terminal_dispatch_result
-        (Error
-           (Printf.sprintf
-              "keeper %s has a route that cannot consume receipts, so a receipt \
-               delivery would stay unread"
-              keeper_name))
-    | Owner_meta_answered (Ok _ | Error _)
+    | Owner_meta_answered (Ok meta) ->
+      (match Keeper_client_tool_outbox_wake.receipt_route meta with
+       | Route_ready -> Ok ()
+       | Route_unpublished ->
+         retryable_dispatch_failure (Printf.sprintf "keeper %s has no published runtime route" keeper_name)
+       | Route_catalog_unavailable missing ->
+         retryable_dispatch_failure
+           (Printf.sprintf "keeper %s has an unavailable runtime: %s" keeper_name
+              (Runtime.missing_catalog_model_to_string missing))
+       | Route_cannot_consume ->
+         terminal_dispatch_result
+           (Error
+              (Printf.sprintf
+                 "keeper %s has a route that cannot consume receipts, so a receipt \
+                  delivery would stay unread"
+                 keeper_name)))
+    | Owner_meta_answered (Error _)
     | Owner_meta_not_current _
     | Owner_meta_unavailable _ -> Ok ()
   in

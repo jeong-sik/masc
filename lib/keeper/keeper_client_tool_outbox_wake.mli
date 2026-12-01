@@ -25,11 +25,20 @@ val notify : base_path:string -> keeper_name:string -> (unit, notify_error) resu
     hold stops at the first refused receipt, before the live hint and the
     Owner's arrival notice, exactly as a failed enqueue does. *)
 
-val route_can_consume : Keeper_meta_contract.keeper_meta -> bool
+type receipt_route =
+  | Route_ready
+  | Route_unpublished
+  | Route_catalog_unavailable of Runtime.missing_catalog_model
+  | Route_cannot_consume
+
+val receipt_route : Keeper_meta_contract.keeper_meta -> receipt_route
 (** Every candidate in the current route must resolve to original-result
-    delivery. Quota ordering or fallback may select any declared candidate;
-    checking just the entry cannot establish consumption. Empty,
-    missing or unavailable candidates retain their unread receipts. *)
+    delivery. Quota ordering or fallback may select any declared candidate.
+    A runtime still being set up and a declared binding missing from the
+    catalog are distinguishable from a route that cannot consume receipts. *)
+
+val route_can_consume : Keeper_meta_contract.keeper_meta -> bool
+(** True only for {!Route_ready}. *)
 
 type t
 

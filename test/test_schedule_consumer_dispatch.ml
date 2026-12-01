@@ -899,6 +899,88 @@ let outbox_snapshot config =
   | Error detail -> fail detail
 ;;
 
+let test_receipt_schedule_retries_while_a_configured_route_is_unavailable () =
+  with_workspace
+  @@ fun config ->
+  let original_runtime = Runtime.For_testing.snapshot () in
+  let original_startup = Runtime_startup_state.get () in
+  let original_catalog = Llm_provider.Catalog_snapshot.current () in
+  let path = Filename.concat config.Workspace_utils.base_path "runtime.toml" in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore original_runtime;
+      Runtime_startup_state.set original_startup;
+      Llm_provider.Catalog_snapshot.publish original_catalog)
+    (fun () ->
+       ignore (persist_keeper_meta config "schedule-keeper");
+       let catalog =
+         match Llm_provider.Model_catalog.of_toml_string ~source:"schedule-receipt-fixture"
+           {|[[models]]
+model_id = "unrelated-fixture"
+base = "openai_chat"
+max_context_tokens = 8192
+|} with
+         | Ok catalog -> catalog
+         | Error detail -> fail detail
+       in
+       Llm_provider.Catalog_snapshot.publish
+         (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None);
+       write_file path
+         {|[providers.codex]
+protocol = "codex-app-server"
+command = "/bin/false"
+is-non-interactive = true
+[models.codex]
+api-name = "gpt-fixture"
+max-context = 400000
+[codex.codex]
+[providers.http]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+[models.http]
+api-name = "unavailable-receipt-fixture"
+max-context = 400000
+[http.http]
+[runtime]
+default = "codex.codex"
+[runtime.assignments]
+schedule-keeper = "http.http"
+|};
+       (match Runtime.init_default_degraded_report ~config_path:path with
+        | Ok (Runtime.Initialized_degraded _) -> ()
+        | Ok Runtime.Initialized -> fail "the configured HTTP runtime must be unavailable"
+        | Error error -> fail (Runtime.strict_init_error_to_string error));
+       (match Runtime.resolve_assignment "http.http" with
+        | `Unavailable _ -> ()
+        | `Missing | `Lane _ -> fail "the catalog must withhold the assigned binding");
+       let schedule_id = "wait-for-receipt-route" in
+       let receipt_key = "schedule-receipt:route-recovery" in
+       ignore (create_receipt_schedule config ~schedule_id ~now:100.0 ~due_at:200.0 ~receipt_key);
+       let stored_status () =
+         match Schedule_store.get_schedule config ~schedule_id with
+         | Some stored -> stored.status
+         | None -> fail "the schedule disappeared"
+       in
+       let first = tick_ok config ~now:201.0 in
+       check int "the runner attempted the unavailable route" 1 (List.length first.dispatches);
+       check string "the original schedule stays due" "due"
+         (Schedule_domain.schedule_status_to_string (stored_status ()));
+       check bool "no receipt is written during the hold" false
+         (Keeper_client_tool_outbox.contains_call (outbox_snapshot config) ~call_id:receipt_key);
+       (match Runtime.init_default ~config_path:path with
+        | Ok () -> ()
+        | Error detail -> fail detail);
+       let retried = tick_ok config ~now:202.0 in
+       check int "the next tick retries the same schedule" 1 (List.length retried.dispatches);
+       check string "the schedule completes once the binding resolves" "succeeded"
+         (Schedule_domain.schedule_status_to_string (stored_status ()));
+       let outbox = outbox_snapshot config in
+       check int "one receipt was written" 1
+         (List.length (Keeper_client_tool_outbox.receipt_ids outbox));
+       check bool "the original receipt key is delivered" true
+         (Keeper_client_tool_outbox.contains_call outbox ~call_id:receipt_key))
+;;
+
 (* The schedule id is the Keeper's to pick, so a schedule created again under
    the id of a pruned one is another occurrence. The first one's receipt is
    still in the outbox, unread, and must neither stand for the second nor stop
@@ -5144,6 +5226,8 @@ let () =
         ; test_case "keeper wake with receipt delivery writes a receipt and no wake message"
             `Quick
             test_keeper_wake_with_receipt_delivery_writes_a_receipt_and_no_wake_message
+        ; test_case "receipt delivery retries a configured runtime that is unavailable" `Quick
+            test_receipt_schedule_retries_while_a_configured_route_is_unavailable
         ; test_case "a settled run watch keeps the receipt under the receipt key" `Quick
             test_a_settled_run_watch_keeps_the_receipt_under_the_receipt_key
         ; test_case "a schedule created again after a prune writes its own receipt" `Quick

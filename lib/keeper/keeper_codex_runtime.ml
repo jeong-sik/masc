@@ -1057,7 +1057,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Runtime_shutting_down -> ()
 ;;
 
-let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~quota_scope ~keeper_name
+let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~quota_scope ~keeper_name
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1377,9 +1377,12 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
       system_plan.developer_context
       @ Keeper_client_tool_outbox.carrier_context retained_carrier in
     let terminal_error = ref None in
+    let prompt_sent_at = ref None in
+    let terminal_http_failure = ref None in
     (* Reported only after the complete turn/start write. A Resume sent none of
        the conversation; the thread holds it. *)
     let report_transmitted_input () =
+      prompt_sent_at := Some (Mtime_clock.now ());
       match
         on_transmitted_model_input
           (match thread_mode with
@@ -1850,6 +1853,8 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
            | Thread_start | Thread_resume -> thread_request_transmitted := true
            | Thread_inject_items | Turn_start | Dynamic_tool_response -> ())
          ~on_prompt_sent:report_transmitted_input
+         ~on_terminal_http_failure:(fun ~status ~received_at ->
+           terminal_http_failure := Some (status, received_at))
          ~on_turn_starting:(fun ~thread_id ->
            update_session "turn-starting transition" (fun expected ->
              Keeper_official_client_session_store.mark_turn_starting
@@ -1958,6 +1963,23 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
        recovery_failure :=
          recovery_failure_of_attempt ~thread_mode
            ~gate_continuation:(Option.is_some official_client_continuation) error;
+       (match !prompt_sent_at, !terminal_http_failure with
+        | Some sent, Some (status, received) ->
+            let latency_ms =
+              Int.of_float (Mtime.Span.to_float_ns (Mtime.span sent received) /. 1e6)
+            in
+            let capture =
+              Runtime_observation.create_attempt_capture ~runtime_id ~keeper_name ()
+            in
+            Runtime_observation.record_attempt_terminal capture
+              ~model_id:(Option.value config.model ~default:runtime_id)
+              ~latency_ms:(Some latency_ms)
+              ~error:(Some (Printf.sprintf "Codex reported HTTP %d" status));
+            on_failed_execution
+              (Runtime_observation.runtime_observation_of_capture ~selected_model:None
+                 ~capture ~attempt_details_source:"codex_http_error"
+                 ~agent_core_internal_runtime_allowed:false ())
+        | None, _ | Some _, None -> ());
        Error (codex_error_to_core_error error)
      | Ok turn ->
        (* A zero-pending terminal does not emit Tool_delivery_closed. Freeze
@@ -2280,7 +2302,8 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
   let outcome =
     Keeper_official_client_attempt.run ~event_bus ~keeper_name
       (fun ~result_scope
-           { Keeper_official_client_attempt.on_session_settled; on_results_ready; effect_cell; _ } ->
+           { Keeper_official_client_attempt.on_session_settled; on_results_ready;
+             on_failed_execution; effect_cell } ->
       let observe_effect_attempted () =
         Keeper_official_client_attempt.Effect_cell.attempted effect_cell
       in
@@ -2344,7 +2367,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
         (* A read in an abandoned attempt cannot certify a tool-only answer
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
-        run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
+        run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
           ~configured_reasoning_effort ~turn_timeout_s
           ~required_native_posture
           ~runtime_id

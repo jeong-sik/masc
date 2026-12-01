@@ -427,7 +427,7 @@ let run_fixture ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_to
     ?(developer_context = []) ?developer_instructions ?context_window ?(cwd = "/tmp")
     ?(timeout_s = 2.0) ?admission_timeout_s ?(no_turn_deadline = false)
     ?on_thread_ready ?on_thread_ready_delay_s ?on_turn_started_delay_s ?on_stream_event
-    ?on_prompt_sent ?on_context_submission ?on_context_submission_delay_s ?on_reasoning_effort_resolved ?on_undelivered_tool_result ?(prompt = "Return the fixture marker")
+    ?on_prompt_sent ?on_terminal_http_failure ?on_context_submission ?on_context_submission_delay_s ?on_reasoning_effort_resolved ?on_undelivered_tool_result ?(prompt = "Return the fixture marker")
     ?(images = []) ?output_schema ?(native = Runtime_native_tools.codex_default)
     ?(git_author_environment = []) path =
   let observer_failure = ref None in
@@ -488,6 +488,7 @@ let run_fixture ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_to
       ?on_turn_started
       ?on_stream_event
       ?on_prompt_sent
+      ?on_terminal_http_failure
       ~on_context_submission:(fun event ->
         Option.iter (Eio.Time.sleep clock) on_context_submission_delay_s;
         Option.iter (fun callback -> callback event) on_context_submission)
@@ -3098,6 +3099,40 @@ let test_failed_turn_reads_object_and_unknown_error_info () =
          }) -> ()
   | Error error -> fail (Runtime_codex_app_server.error_to_string error)
   | Ok _ -> fail "unknown error info reported as completed"
+;;
+
+let failed_http_terminal ~turn_id ~status =
+  Printf.sprintf
+    {|{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"%s","items":[],"status":"failed","error":{"message":"fixture terminal","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":%d}}}}}}|}
+    turn_id status
+;;
+
+let test_http_failure_requires_a_matching_terminal () =
+  let notice ~turn_id ~retry ~status =
+    Printf.sprintf
+      {|{"method":"error","params":{"threadId":"thread-1","turnId":"%s","willRetry":%b,"error":{"message":"fixture notice","codexErrorInfo":{"responseTooManyFailedAttempts":{"httpStatusCode":%d}}}}}|}
+      turn_id retry status
+  in
+  let check_reports expected terminal_frames =
+    let reports = ref [] in
+    let frames = [init_result; account_chatgpt; thread_result; turn_result] @ terminal_frames in
+    with_fixture frames (fun path ->
+      let result =
+        run_fixture ~on_terminal_http_failure:(fun ~status ~received_at:_ ->
+          reports := status :: !reports) path
+      in
+      check bool "the terminal still fails the turn" true (Result.is_error result);
+      check (list int) "only the matching terminal HTTP status is reported" expected
+        (List.rev !reports))
+  in
+  check_reports [502]
+    [notice ~turn_id:"turn-1" ~retry:true ~status:503;
+     failed_http_terminal ~turn_id:"turn-1" ~status:502];
+  check_reports [429] [notice ~turn_id:"turn-1" ~retry:false ~status:429];
+  check_reports [] [notice ~turn_id:"other-turn" ~retry:false ~status:429];
+  check_reports [] [failed_http_terminal ~turn_id:"other-turn" ~status:502];
+  check_reports [] [failed_http_terminal ~turn_id:"turn-1" ~status:200];
+  check_reports [] [usage_limit_terminal]
 ;;
 
 (* The named-field form could not distinguish "the server sent no scalar" from
@@ -5822,6 +5857,36 @@ let test_keeper_dispatches_codex_turn_runtime () =
        | Ok result ->
          check string "Keeper response" "MASC_SUBSCRIPTION_OK" (keeper_response_text result);
          check bool "measured observation" true (Option.is_some result.runtime_observation))
+;;
+
+let test_keeper_retains_codex_http_terminal () =
+  let keeper_name = "codex-http-terminal-fixture" in
+  Log.set_level Log.Info;
+  with_fixture
+    [ init_result; account_chatgpt; thread_result; turn_result;
+      failed_http_terminal ~turn_id:"turn-1" ~status:502 ]
+    (fun cli_path ->
+      let since_seq = (Log.Ring.bounds ()).total - 1 in
+      let result = run_keeper_turn ~keeper_name ~cli_path ~model:"gpt-fixture" () in
+      check bool "the Keeper still receives a failed turn" true (Result.is_error result);
+      let rows =
+        Log.Ring.recent ~since_seq ~module_filter:"Telemetry" ~order:`Oldest_first ()
+        |> List.filter (fun (row : Log.Ring.entry) -> row.keeper_name = Some keeper_name)
+      in
+      let field key (row : Log.Ring.entry) = Yojson.Safe.Util.member key row.details in
+      match rows with
+      | [terminal; host] ->
+          check bool "the capture is followed by a separate host rejection" true
+            (field "stage" terminal = `String "runtime_execution"
+             && field "outcome" terminal = `String "failure"
+             && field "stage" host = `String "host_acceptance"
+             && field "outcome" host = `String "rejected");
+          check bool "the execution keeps the reported status and elapsed time" true
+            (field "error_message" terminal = `String "Codex reported HTTP 502"
+             && (match field "latency_ms" terminal with `Int ms -> ms >= 0 | _ -> false));
+          check bool "the host decision joins the original captured execution" true
+            (field "observation_id" terminal = field "observation_id" host)
+      | _ -> fail "expected one execution event and its host rejection")
 ;;
 
 let test_keeper_spawn_failure_has_no_transmitted_input () =
@@ -9579,6 +9644,8 @@ let () =
             test_usage_frames_report_the_thread_count_before_a_usage_limit_ends_the_turn
         ; test_case "failed turn reads object and unknown error info" `Quick
             test_failed_turn_reads_object_and_unknown_error_info
+        ; test_case "HTTP failure requires a matching terminal" `Quick
+            test_http_failure_requires_a_matching_terminal
         ; test_case "failed turn keeps unnamed error scalars" `Quick
             test_failed_turn_keeps_unnamed_error_scalars
         ; test_case "history bytes sum text only" `Quick
@@ -9811,6 +9878,8 @@ let () =
             "Keeper dispatches Codex runtime"
             `Quick
             test_keeper_dispatches_codex_turn_runtime
+        ; test_case "Keeper retains the Codex HTTP terminal" `Quick
+            test_keeper_retains_codex_http_terminal
         ; test_case "Keeper spawn failure has no transmitted input" `Quick
             test_keeper_spawn_failure_has_no_transmitted_input
         ; test_case "Keeper partial write retains transport evidence" `Quick

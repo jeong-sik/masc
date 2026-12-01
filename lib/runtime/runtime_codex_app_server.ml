@@ -1567,6 +1567,28 @@ let codex_error_info_of_json ~message json =
     unrecognized
 ;;
 
+let terminal_http_status ~message fields =
+  match List.assoc_opt "codexErrorInfo" fields with
+  | None -> None
+  | Some json ->
+      (match codex_error_info_of_json ~message json with
+       | Turn_failure
+           (Http_connection_failed { http_status_code }
+           | Response_stream_connection_failed { http_status_code }
+           | Response_stream_disconnected { http_status_code }
+           | Response_too_many_failed_attempts { http_status_code }) ->
+           (match http_status_code with
+            | Some status when status >= 400 && status <= 599 -> Some status
+            | Some _ | None -> None)
+       | Context_window
+       | Turn_failure
+           (Session_budget_exceeded | Usage_limit_exceeded | Rate_limit_exceeded
+           | Server_overloaded | Cyber_policy | Misalignment_policy_violation
+           | Internal_server_error | Unauthorized | Bad_request | Thread_rollback_failed
+           | Sandbox_error | Other | Active_turn_not_steerable _ | Unrecognized _) ->
+           None)
+;;
+
 let turn_error_of_fields ~tool_effect_attempted ~response_emitted ~message error_fields =
   let detail = turn_error_detail ~message error_fields in
   match List.assoc_opt "codexErrorInfo" error_fields with
@@ -1969,7 +1991,8 @@ let prefer_tool_error ~previous next =
    tool calls had finished on the host. *)
 let with_turn_dispatch io ~terminal_tools_closed
     ~tools ~tool_call_count ~tool_effect_attempted ~on_stream_event
-    ~on_undelivered_tool_result ~on_tool_response_confirmed ~thread_id ~turn_id run =
+    ~on_undelivered_tool_result ~on_tool_response_confirmed
+    ~on_terminal_http_failure ~thread_id ~turn_id run =
     Eio.Switch.run (fun sw ->
       let incoming = Eio.Stream.create max_int in
       let pending = ref 0 in
@@ -2116,11 +2139,24 @@ let with_turn_dispatch io ~terminal_tools_closed
              | Some previous -> prefer_tool_error ~previous error)
          | Ok () -> ())
       in
+      let save_terminal ~http_status terminal =
+        let http_failure =
+          Option.map (fun status -> status, Mtime_clock.now ()) http_status
+        in
+        close_delivery ();
+        vendor_terminal := Some (terminal, http_failure)
+      in
       let rec receive () =
         match !vendor_terminal, !pending, !stopped with
-        | Some terminal, 0, _ ->
+        | Some (terminal, http_failure), 0, _ ->
           vendor_terminal := None;
-          (match !stopped with None -> Ok terminal | Some error -> Error error)
+          (match !stopped with
+           | Some error -> Error error
+           | None ->
+               Option.iter
+                 (fun (status, received_at) -> on_terminal_http_failure ~status ~received_at)
+                 http_failure;
+               Ok terminal)
         | None, 0, Some error -> Error error
         | (Some _ | None), _, (Some _ | None) ->
           match take_input () with
@@ -2137,8 +2173,18 @@ let with_turn_dispatch io ~terminal_tools_closed
             let* turn_fields = assoc_at "turn/completed.turn" turn in
             let* terminal_turn = required_string "turn/completed.turn" "id" turn_fields in
             if terminal_thread = thread_id && terminal_turn = turn_id then begin
-              close_delivery ();
-              vendor_terminal := Some terminal;
+              let http_status =
+                match List.assoc_opt "status" turn_fields, List.assoc_opt "error" turn_fields with
+                | Some (`String "failed"), Some (`Assoc error) ->
+                    let message =
+                      match List.assoc_opt "message" error with
+                      | Some (`String message) -> String.trim message
+                      | Some _ | None -> ""
+                    in
+                    terminal_http_status ~message error
+                | _ -> None
+              in
+              save_terminal ~http_status terminal;
               receive ()
             end else Ok terminal
           | Provider_message (Ok (Notification {method_ = "error"; params} as terminal)) ->
@@ -2146,8 +2192,17 @@ let with_turn_dispatch io ~terminal_tools_closed
             let* will_retry = required_bool "error notification" "willRetry" fields in
             if will_retry then Ok terminal
             else begin
-              close_delivery ();
-              vendor_terminal := Some terminal;
+              let http_status =
+                match List.assoc_opt "error" fields with
+                | Some (`Assoc error)
+                  when List.assoc_opt "threadId" fields = Some (`String thread_id)
+                       && List.assoc_opt "turnId" fields = Some (`String turn_id) ->
+                    (match List.assoc_opt "message" error with
+                     | Some (`String message) -> terminal_http_status ~message error
+                     | Some _ | None -> None)
+                | Some _ | None -> None
+              in
+              save_terminal ~http_status terminal;
               receive ()
             end
           | Provider_message (Ok (Notification {method_ = "item/completed"; params} as message)) ->
@@ -2725,6 +2780,7 @@ let history_item (message : history_message) =
 
 let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_response_confirmed ~protocol_cwd ~dynamic_tools ~reasoning_effort
     ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent
+    ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved =
   send_control_request io ~id:1 ~method_:"initialize"
     ~params:
@@ -2955,7 +3011,8 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
   let* text, turn_usage =
     with_turn_dispatch io ~terminal_tools_closed
       ~tools:dynamic_tools ~tool_call_count ~tool_effect_attempted ~on_stream_event
-      ~on_undelivered_tool_result ~on_tool_response_confirmed ~thread_id ~turn_id (fun io ->
+      ~on_undelivered_tool_result ~on_tool_response_confirmed ~on_terminal_http_failure
+      ~thread_id ~turn_id (fun io ->
     await_turn_terminal
       io ~terminal_tools_closed
       ~tools:dynamic_tools
@@ -3226,7 +3283,8 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
 
 let run_spawned ~mgr ~clock ~cwd ~account ~protocol_cwd config ~on_undelivered_tool_result ~on_tool_response_confirmed ~dynamic_tools ~on_context_submission
     ~reasoning_effort ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready
-    ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_turn_started ~on_stream_event
+    ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_terminal_http_failure
+    ~on_turn_started ~on_stream_event
     ~on_reasoning_effort_resolved =
   with_spawned_client ~on_context_submission
     ~mgr
@@ -3258,6 +3316,7 @@ let run_spawned ~mgr ~clock ~cwd ~account ~protocol_cwd config ~on_undelivered_t
         with_admission_timeout (fun () -> on_turn_starting ~thread_id))
       ~on_turn_dispatched
       ~on_prompt_sent
+      ~on_terminal_http_failure
       ~on_turn_started:(fun ~thread_id ~turn_id ->
         with_admission_timeout (fun () -> on_turn_started ~thread_id ~turn_id))
       ~on_stream_event)
@@ -3400,6 +3459,7 @@ let run_turn ?(dynamic_tools = []) ?(on_undelivered_tool_result = fun _ -> Error
     ?(developer_context = [])
     ?(on_context_submission = fun _ -> ())
     ?(on_prompt_sent = fun () -> ())
+    ?(on_terminal_http_failure = fun ~status:_ ~received_at:_ -> ())
     ?(on_reasoning_effort_resolved = fun ~model:_ ~requested:_ ~effective:_ -> ())
     ?(on_thread_ready = fun ~thread_id:_ -> Ok ())
     ?(on_turn_starting = fun ~thread_id:_ -> Ok ())
@@ -3467,6 +3527,7 @@ let run_turn ?(dynamic_tools = []) ?(on_undelivered_tool_result = fun _ -> Error
               ~on_turn_starting
               ~on_turn_dispatched:(fun () -> turn_accepted := true)
               ~on_prompt_sent
+              ~on_terminal_http_failure
               ~on_turn_started
               ~on_stream_event
           with

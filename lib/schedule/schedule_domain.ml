@@ -66,6 +66,7 @@ type schedule_request =
   ; source : schedule_source
   ; recurrence : recurrence
   ; cancellation : cancellation option
+  ; cancelled_at : float option
   }
 
 type wake_status = Schedule_contract_values.wake_status =
@@ -940,7 +941,7 @@ let wake_record_of_yojson = function
 ;;
 
 let schedule_request_to_yojson (request : schedule_request) =
-  `Assoc
+  `Assoc (
     [ "schedule_instance_id", `String request.schedule_instance_id
     ; "schedule_id", `String request.schedule_id
     ; "requested_by", actor_to_yojson request.requested_by
@@ -954,6 +955,9 @@ let schedule_request_to_yojson (request : schedule_request) =
     ; "recurrence", recurrence_to_yojson request.recurrence
     ; "cancellation", option_to_yojson cancellation_to_yojson request.cancellation
     ]
+    @ (match request.cancelled_at with
+       | None -> []
+       | Some at -> [ "cancelled_at", float_to_yojson at ]))
 ;;
 
 let schedule_request_of_yojson = function
@@ -990,6 +994,16 @@ let schedule_request_of_yojson = function
         let* value = cancellation_of_yojson value in
         Ok (Some value)
     in
+    let* cancelled_at =
+      match List.assoc_opt "cancelled_at" fields, status with
+      | (None | Some `Null), _ -> Ok None
+      | Some value, Cancelled ->
+        let* at = float_of_yojson value in
+        let* at = valid_unix_seconds "cancelled_at" at in
+        Ok (Some at)
+      | Some _, (Scheduled | Due | Running | Succeeded | Failed | Expired) ->
+        Error "cancelled_at requires a cancelled schedule"
+    in
     Ok
       { schedule_instance_id
       ; schedule_id
@@ -1003,6 +1017,7 @@ let schedule_request_of_yojson = function
       ; source
       ; recurrence
       ; cancellation
+      ; cancelled_at
       }
   | _ -> Error "expected schedule_request object"
 ;;
@@ -1044,6 +1059,7 @@ let create_request
     ; source
     ; recurrence
     ; cancellation = None
+    ; cancelled_at = None
     }
 ;;
 

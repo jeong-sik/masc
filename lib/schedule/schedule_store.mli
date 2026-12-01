@@ -289,9 +289,9 @@ val cancel_request :
      Schedule_domain.cancellation ->
      (unit, string) result) ->
   (Schedule_domain.schedule_request, store_error) result
-(** Marks a [Scheduled] or [Due] request [Cancelled], stores [cancellation]
-    on it, and settles its in-flight wake rows. Before the write, under the
-    ledger lock, it calls [withdraw_queued_wakes] with the stored request so
+(** Marks a [Scheduled] or [Due] request [Cancelled], records [cancellation]
+    and the cancellation time, and settles its in-flight wake rows. Before
+    the write, under the ledger lock, it calls [withdraw_queued_wakes] with the stored request so
     the caller removes the wakes already queued for it; this library has no
     view of those queues. A withdrawal [Error] is [Persistence_failed] and
     no schedule ledger change is written; earlier queue withdrawals remain
@@ -307,10 +307,11 @@ val refresh_due :
 (** Marks stored [Scheduled] requests as [Due] when [due_at <= now]. The
     integer is the number of requests changed.
 
-    The same pass forgets terminal schedules and their wakes when both the
-    current instance's last finished wake and any committed note for the
-    schedule are older than [retention_days]. Notes stay in the log. If the
-    note log cannot be read, the pass reports the failure and retains the
+    The same pass forgets terminal schedules and their wakes when the
+    current instance's last finished wake, its recorded cancellation time,
+    and any committed note for the schedule are older than [retention_days].
+    Notes stay in the log. If the note log cannot be read, the pass reports
+    the failure and retains the
     terminal schedules while still marking due work. A schedule that never
     ran has no finishing time and is left to {!prune_completed}. At most a
     bounded number are forgotten per pass. The count is logged separately
@@ -322,8 +323,7 @@ val refresh_due :
 
 val terminal_schedule_retention_days : int
 (** The window a caller with no policy of its own should pass as
-    [retention_days]: how long a finished schedule stays in the ledger after
-    the wake that ended it. *)
+    [retention_days] to {!refresh_due}. *)
 
 val reschedule_due_recurring :
   Workspace_utils.config ->
@@ -437,9 +437,9 @@ val cancel_matching :
   Workspace_utils.config ->
   should_cancel:(Schedule_domain.schedule_request -> bool) ->
   (unit, store_error) result
-(** Atomically cancels every matching [Scheduled] or [Due] request, for a
-    consumer that is being retired. A matching [Running] request refuses the
-    whole call with [Transition_refused] and [Cancel_for_consumer_retirement],
+(** Atomically cancels and timestamps every matching [Scheduled] or [Due]
+    request for a consumer that is being retired. A matching [Running]
+    request refuses the whole call with [Transition_refused] and [Cancel_for_consumer_retirement],
     because wake delivery is still in progress. When [withdraw_queued_wakes] is
     supplied and at least one schedule matches, it runs under the ledger lock
     after primary authority is verified and [Running] schedules have been

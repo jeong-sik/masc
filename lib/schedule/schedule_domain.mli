@@ -94,6 +94,9 @@ type schedule_request =
       (** [Some] only on a row [Schedule_store.cancel_request] cancelled. A
           row cancelled because its consumer retired
           ([Schedule_store.cancel_matching]) carries [None]. *)
+  ; cancelled_at : float option
+      (** When the store changed the row to [Cancelled], including consumer
+          retirement. [None] means no cancellation time was recorded. *)
   }
 
 type wake_status = Schedule_contract_values.wake_status =

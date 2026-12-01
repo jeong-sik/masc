@@ -1155,24 +1155,28 @@ let bump_state state ~schedules ~wakes =
   }
 ;;
 
-let last_finished_at_if_terminal ~finished_by_instance (request : schedule_request) =
+let retention_anchor ~finished_by_instance (request : schedule_request) =
   if Schedule_domain.is_terminal request.status
   then
     Schedule_instance_map.find_opt
       (request.schedule_id, request.schedule_instance_id)
       finished_by_instance
+    |> Option.map (fun finished_at ->
+      match request.cancelled_at with
+      | None -> finished_at
+      | Some cancelled_at -> Float.max finished_at cancelled_at)
   else None
 ;;
 
-(* A note can only extend retention. Until an instance's newest finished
-   wake is old enough, the note log cannot affect the decision. *)
-let oldest_finished_at ~finished_by_instance schedules =
+(* A note can only extend retention. Until a terminal instance reaches its
+   window, the note log cannot affect the decision. *)
+let oldest_retention_anchor ~finished_by_instance schedules =
   List.fold_left
     (fun oldest request ->
-       match last_finished_at_if_terminal ~finished_by_instance request, oldest with
+       match retention_anchor ~finished_by_instance request, oldest with
        | None, _ -> oldest
-       | Some finished_at, None -> Some finished_at
-       | Some finished_at, Some earlier -> Some (Float.min_num earlier finished_at))
+       | Some at, None -> Some at
+       | Some at, Some earlier -> Some (Float.min earlier at))
     None
     schedules
 ;;
@@ -1182,7 +1186,7 @@ type prepared_state =
   ; schedules_by_id : Schedule_domain.schedule_request Schedule_id_map.t
   ; wakes_by_instance : Schedule_domain.wake_record list Schedule_instance_map.t
   ; finished_by_instance : float Schedule_instance_map.t
-  ; oldest_finished_at : float option
+  ; oldest_retention_anchor : float option
   }
 
 let build_prepared_state (state : state) : prepared_state =
@@ -1221,7 +1225,7 @@ let build_prepared_state (state : state) : prepared_state =
   ; schedules_by_id
   ; wakes_by_instance
   ; finished_by_instance
-  ; oldest_finished_at = oldest_finished_at ~finished_by_instance state.schedules
+  ; oldest_retention_anchor = oldest_retention_anchor ~finished_by_instance state.schedules
   }
 ;;
 
@@ -1589,10 +1593,12 @@ let cancel_request config ~authority ~schedule_id ~cancellation ~withdraw_queued
            |> Result.map_error (fun detail ->
              Persistence_failed ("queued wake withdrawal failed: " ^ detail))
          in
+         let stamp = now () in
          let updated_request =
            { request with
              Schedule_domain.status = Schedule_domain.Cancelled
            ; cancellation = Some cancellation
+           ; cancelled_at = Some stamp
            }
          in
          let schedules = replace_schedule state.schedules updated_request in
@@ -1602,7 +1608,7 @@ let cancel_request config ~authority ~schedule_id ~cancellation ~withdraw_queued
             evidence). [bump_state] then sees finished rows, not orphaned
             running ones. *)
          let wakes =
-           settle_wakes_for_cancelled_schedule ~now:(now ()) state.wakes ~schedule_id
+           settle_wakes_for_cancelled_schedule ~now:stamp state.wakes ~schedule_id
          in
          let next_state =
            bump_state state ~schedules ~wakes
@@ -1618,11 +1624,9 @@ let cancel_request config ~authority ~schedule_id ~cancellation ~withdraw_queued
    window the user chose on that date, and it is what the runtime setting
    starts at; the caller passes the window it wants to each pass.
 
-   Only a wake tells the ledger when a schedule finished. A cancellation or an
-   expiry writes no time of its own, so a schedule that never ran is not
-   forgotten here at all -- [prune_completed] is what forgets those, when an
-   operator asks. Reading the retention off [due_at] instead would delete a
-   long-overdue schedule the moment someone cancelled it. *)
+   For a schedule that ran, a recorded cancellation extends the window beyond
+   the last wake. Schedules with no finished wake are handled by explicit
+   [prune_completed], independent of this runner pass. *)
 let terminal_schedule_retention_days = 7
 
 let retention_seconds ~retention_days =
@@ -1644,13 +1648,13 @@ let past_retention ~now ~retention_days last_written =
    still what someone wrote. *)
 let forget_finished_schedules ~now ~retention_days ~finished_by_instance ~notes schedules wakes =
   let forgettable request =
-    match last_finished_at_if_terminal ~finished_by_instance request with
+    match retention_anchor ~finished_by_instance request with
     | None -> false
-    | Some finished_at ->
+    | Some anchor ->
       let last_written =
         match Schedule_id_map.find_opt request.schedule_id notes.rev_by_schedule_id with
-        | Some (note :: _) -> Float.max finished_at note.created_at
-        | Some [] | None -> finished_at
+        | Some (note :: _) -> Float.max anchor note.created_at
+        | Some [] | None -> anchor
       in
       past_retention ~now ~retention_days last_written
   in
@@ -1699,15 +1703,15 @@ let refresh_due config ~now ~retention_days =
     let kept_all = schedules, state.wakes, 0 in
     let schedules, wakes, forgotten =
       (* A clock behind the ledger's last write only marks due work. The
-         wake-only lower bound avoids reading the log until a terminal
+         lower bound avoids reading the note log until a terminal
          instance can actually be old enough to forget. *)
       if now < state.updated_at
       then kept_all
       else
         let prepared = prepared_of_state state in
         let oldest =
-          if changed = 0 then prepared.oldest_finished_at
-          else oldest_finished_at ~finished_by_instance:prepared.finished_by_instance schedules
+          if changed = 0 then prepared.oldest_retention_anchor
+          else oldest_retention_anchor ~finished_by_instance:prepared.finished_by_instance schedules
         in
         match oldest with
         | Some at when past_retention ~now ~retention_days at ->
@@ -1728,7 +1732,7 @@ let refresh_due config ~now ~retention_days =
       if forgotten > 0
       then
         Log.Misc.info
-          "schedule_store: forgot %d schedule(s) whose wake finished more than %d days ago"
+          "schedule_store: forgot %d schedule(s) past the %d-day retention window"
           forgotten
           retention_days;
       let next_state = bump_state state ~schedules ~wakes in
@@ -1949,12 +1953,13 @@ let accept_running ?finished_at config ~now ~attempt ?detail () =
 let cancel_matching ?withdraw_queued_wakes config ~should_cancel =
   with_observed_mutation config (fun write_state ->
     let* state = load_for_mutation config in
-    let rec cancel schedules changed matched = function
-      | [] -> Ok (List.rev schedules, changed, List.rev matched)
+    let rec collect rows cancelled_ids matched = function
+      | [] -> Ok (List.rev rows, cancelled_ids, List.rev matched)
       | (request : schedule_request) :: rest when not (should_cancel request) ->
-        cancel (request :: schedules) changed matched rest
+        collect ((request, false) :: rows) cancelled_ids matched rest
       | ({ status = (Scheduled | Due); _ } as request) :: rest ->
-        cancel ({ request with status = Cancelled } :: schedules) true (request :: matched) rest
+        collect ((request, true) :: rows)
+          (Schedule_id_set.add request.schedule_id cancelled_ids) (request :: matched) rest
       | ({ status = Running; _ } as request) :: _ ->
         Error
           (transition_refused state request ~attempted:Cancel_for_consumer_retirement)
@@ -1962,9 +1967,9 @@ let cancel_matching ?withdraw_queued_wakes config ~should_cancel =
          but still pass to [withdraw_queued_wakes] so already-delivered stimuli
          waiting in the consumer's queue are withdrawn under the ledger lock. *)
       | ({ status = Succeeded | Failed | Cancelled | Expired; _ } as request) :: rest ->
-        cancel (request :: schedules) changed (request :: matched) rest
+        collect ((request, false) :: rows) cancelled_ids (request :: matched) rest
     in
-    let* schedules, changed, matched = cancel [] false [] state.schedules in
+    let* rows, cancelled_ids, matched = collect [] Schedule_id_set.empty [] state.schedules in
     let* () =
       match withdraw_queued_wakes, matched with
       | None, ([] | _ :: _) | Some _, [] -> Ok ()
@@ -1973,21 +1978,20 @@ let cancel_matching ?withdraw_queued_wakes config ~should_cancel =
         |> Result.map_error (fun detail ->
           Persistence_failed ("scheduled wake withdrawal failed: " ^ detail))
     in
-    if changed
+    if not (Schedule_id_set.is_empty cancelled_ids)
     then
       (* Disposition at the cancel boundary: the matched schedules just
          landed in Cancelled, so their in-flight wake rows are settled
          here -- same boundary, same argument as [cancel_request]. *)
-      let cancelled_ids =
-        List.fold_left
-          (fun acc (request : schedule_request) ->
-             if should_cancel request
-             then Schedule_id_set.add request.schedule_id acc
-             else acc)
-          Schedule_id_set.empty
-          schedules
-      in
       let stamp = now () in
+      let schedules =
+        List.map
+          (fun ((request : schedule_request), selected) ->
+             if selected
+             then { request with status = Cancelled; cancelled_at = Some stamp }
+             else request)
+          rows
+      in
       let wakes =
         List.map
           (fun (wake : wake_record) ->

@@ -11,7 +11,9 @@ type t =
   { port : int
   ; mutable answer : string -> int * (string * string) list * string
         (** From the target, a status, the headers and a body.
-            [Content-Length], [Location] and [Connection] are added. *)
+            [Location] and [Connection] are added, and [Content-Length]
+            unless the headers name one, so an answer can promise another
+            length than it sends. *)
   ; mutable location : string option
         (** Sent as the [Location] header of every answer, when set. *)
   ; mutable received : seen list  (** Newest first. *)
@@ -53,6 +55,14 @@ let serve_one t flow =
          (fun (name, value) -> Printf.sprintf "%s: %s\r\n" name value)
          answer_headers)
   in
+  let length_header =
+    if List.exists
+         (fun (name, (_ : string)) ->
+            String.equal (String.lowercase_ascii name) "content-length")
+         answer_headers
+    then ""
+    else Printf.sprintf "Content-Length: %d\r\n" (String.length body)
+  in
   let location_header =
     match t.location with
     | Some location -> Printf.sprintf "Location: %s\r\n" location
@@ -61,13 +71,13 @@ let serve_one t flow =
   Eio.Flow.copy_string
     (Printf.sprintf
        "HTTP/1.1 %d Stub\r\n\
-        %sContent-Length: %d\r\n\
+        %s%s\
         %sConnection: close\r\n\
         \r\n\
         %s"
        status
        header_lines
-       (String.length body)
+       length_header
        location_header
        body)
     flow

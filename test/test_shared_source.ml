@@ -659,6 +659,26 @@ let test_what_a_bytes_answer_means () =
         ]))
 ;;
 
+(* A body that stops short of its length is not the attachment, and a length
+   past both upload limits is refused before it is read. *)
+let test_bytes_not_whole () =
+  with_origin (fun ~net:_ ~clock origin ->
+    with_token_file "reader-token" (fun token_file ->
+      let source = source_of ~url:(Stub.url origin) ~token_file in
+      let request = asked "an attachment" (S.attachment ~sha256:a_digest ~range:None) in
+      List.iter
+        (fun (label, length, body) ->
+           Stub.answers_with origin (fun (_ : string) ->
+             200, ("Content-Length", length) :: bytes_headers (), body);
+           Alcotest.(check string)
+             label
+             "unavailable"
+             (bytes_outcome (S.fetch_attachment source ~clock request)))
+        [ "a body cut short", "10", "GIF8"
+        ; "a length past both upload limits", "1000000000000", ""
+        ]))
+;;
+
 let () =
   Alcotest.run
     "shared_source"
@@ -692,6 +712,7 @@ let () =
       , [ Alcotest.test_case "digests" `Quick test_attachment_digests
         ; Alcotest.test_case "what is sent" `Quick test_what_is_sent_for_bytes
         ; Alcotest.test_case "statuses" `Quick test_what_a_bytes_answer_means
+        ; Alcotest.test_case "bytes not whole" `Quick test_bytes_not_whole
         ] )
     ]
 ;;

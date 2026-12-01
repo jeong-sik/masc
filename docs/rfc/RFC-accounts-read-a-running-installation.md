@@ -3,7 +3,7 @@ rfc: "accounts-read-a-running-installation"
 title: "계정 서버의 구성원은 돌고 있는 단일 사용자 설치에서 운영자가 고른 공유 기록을 읽는다"
 status: Draft
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 author: claude
 related: ["a-person-reads-their-own-and-the-shared"]
 ---
@@ -142,7 +142,7 @@ artifacts = []       # artifact id
   - `/api/v1/published-artifacts`(`/<id>`), `/api/v1/attachments/<id>`
 - wiki `PUT`, wiki log, wiki lint 는 404 다.
 - 이 경로는 모두 `Member_read` 로 판정한다. 지금 service 도 읽는 `/api/v1/dashboard/board` 와 wiki 도 사람의 세션과 읽기 PAT 만 부른다.
-- 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 hearth, sort, limit, offset, q 만 넘긴다.
+- 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 목록에 hearth, sort_by, limit, offset, q 를, 글 상세에 comment_offset 과 comment_limit 을 넘기고 그 밖의 것은 넘기지 않는다. 이름은 원본의 기존 Board 경로와 같다.
 - 구성원의 cookie 와 token 은 원본에 보내지 않는다. 응답의 보안 header 는 계정 서버의 것을 쓴다.
 - 원본이 404 면 404다. 원본의 401·403 은 `shared_source_unauthorized` 로 구별해서 돌려준다. 그 밖의 2xx 가 아닌 답은 `502 shared_source_unavailable` 이다. 원본의 오류 body 는 넘기지 않는다. 자기 base path 로 되돌아가 읽지 않는다.
 
@@ -213,3 +213,4 @@ artifacts = []       # artifact id
 
 - 2026-11-30: 처음 쓴다. 운영자 결정 둘을 반영했다. 원본은 단일 사용자로 두고 밖의 계정은 계정 서버로 들어온다. 보이는 것은 운영자가 고른 것만이다.
 - 2026-11-30: 반박 검토를 반영했다. 기존 경로의 권한을 낮추는 대신, 항상 거르는 shared 경로를 새로 두고 싣는 칸을 정했다. 첨부는 가리키는 것만 열고 artifact 는 `[share]` 에서 고른다. 계정 서버는 path 를 새로 만들고 오류 body 를 넘기지 않는다. `Reader` 가 격리라는 주장을 지웠다.
+- 2026-12-01: 쿼리 이름을 원본의 기존 Board 경로가 쓰는 이름에 맞췄다(`sort` 는 `sort_by`, 글 상세의 댓글 쪽은 `comment_offset`·`comment_limit`). 계정 서버가 이름을 바꾸지 않고 그대로 넘기려는 것이다.

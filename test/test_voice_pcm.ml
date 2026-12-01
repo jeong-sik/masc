@@ -57,7 +57,7 @@ let wav_of_samples ?(declared_length = None) ?(header_chunk = "") ?(trailing_chu
     | None -> String.length data
   in
   let body = "WAVE" ^ fmt ^ header_chunk ^ "data" ^ le32 declared ^ data ^ trailing_chunk in
-  let riff_length = if declared = 0 then 0 else String.length body in
+  let riff_length = if declared = 0 || declared = -1 then declared else String.length body in
   "RIFF" ^ le32 riff_length ^ body
 ;;
 
@@ -90,12 +90,16 @@ let test_a_constant_amplitude_reads_as_that_amplitude () =
     check rms "3277/32768" (3_277.0 /. 32_768.0) (read ~window_seconds:0.1 path))
 ;;
 
-(* The recorder writes the length field when it closes the file. Every read
-   before that sees zero, and a reader that trusts it measures nothing. *)
-let test_a_length_field_of_zero_does_not_hide_the_audio () =
+(* A live header may carry zero or all ones (unsigned 0xffffffff) for the
+   unfinished data length. The file already contains the complete samples. *)
+let test_a_provisional_length_does_not_hide_the_audio () =
   let samples = List.init 1600 (fun _ -> 1_000) in
-  with_wav (wav_of_samples ~declared_length:(Some 0) samples) (fun path ->
-    check rms "1000/32768" (1_000.0 /. 32_768.0) (read ~window_seconds:0.1 path))
+  List.iter
+    (fun declared_length ->
+      with_wav (wav_of_samples ~declared_length:(Some declared_length) samples)
+        (fun path ->
+          check rms "1000/32768" (1_000.0 /. 32_768.0) (read ~window_seconds:0.1 path)))
+    [ 0; -1 ]
 ;;
 
 let test_a_header_longer_than_44_bytes_is_still_found () =
@@ -195,9 +199,9 @@ let () =
       ] )
   ; ( "a file the recorder still holds"
     , [ test_case
-          "a length field of zero does not hide the audio"
+          "a provisional length does not hide the audio"
           `Quick
-          test_a_length_field_of_zero_does_not_hide_the_audio
+          test_a_provisional_length_does_not_hide_the_audio
       ; test_case
           "a header longer than 44 bytes is still found"
           `Quick

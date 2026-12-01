@@ -405,12 +405,12 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 - `fetch_failed` 는 값 칸에 실패를 `Read_failed` 로 남겨요. 값은 지금처럼 stale 이고, 지금의 `needs_fetch` 는 `freshness` 만 봐서 요청은 같아요.
 - 1e-3a: `update_http` 의 404 답(그 항목이 없음, `skills` 는 401·403 도 같은 갈래) 7곳은 `settle answer_absent` 예요. 읽는 동안 알림이 왔으면 `Unreported` 가 되고 planner 가 다시 물어요.
 - 1e-3a: 실패를 칸에 바로 쓰던 갈래 13곳(401·403·404, 늦은 승인의 503, board 격리 목록과 MCP 호출 결과의 모든 실패)은 `Observed.without_value` 칸에 `settle (answer_failed f)` 를 해요. 값은 지금처럼 실패로 바뀌고, 나가 있는 읽기에 온 알림은 그 실패를 다시 해 볼 실패로 만들어요. 값을 stale `Read_failed` 로 남기면 지금의 `needs_fetch` 가 계획마다 다시 물어요.
-- 1e-3a: 오늘 요청이 바뀌는 곳은 대기열뿐이에요. 쪽을 나눠 읽거나 run-next 뒤 다시 읽는 동안 알림이 오고 그 읽기가 실패하면, 그 실패가 다시 해 볼 실패가 돼요. board 격리 목록과 MCP 호출 결과는 예약되지만 읽는 동안 알림을 받지 않아요(board 격리 목록은 알림에 목록을 통째로 비워요). 나머지 칸은 예약되지 않아 알림을 담지 못하고, 2단계 예약이 들어오면 알림을 봐요.
+- 1e-3a: 오늘 요청이 바뀌는 곳은 대기열뿐이에요. 쪽을 나눠 읽거나 run-next 뒤 다시 읽는 동안 알림이 오고 그 읽기가 실패하면, 그 실패가 다시 해 볼 실패가 돼요. board 격리 목록과 MCP 호출 결과는 예약되지만 읽는 동안 변경 알림을 받지 않아요. board 격리 목록은 epoch 가 바뀔 때만 목록을 비워요(`leave_old_epoch`). 나머지 칸은 예약되지 않아 알림을 담지 못하고, 2단계 예약이 들어오면 알림을 봐요.
 - 1e-3a: 3.5 의 `Read_failed` 행을 이 층에 당겨 넣었다가 되돌렸어요. key 칸의 실패가 다른 key 의 값에 `Read_failed { retryable = false }` 로 남아, 다른 key 로 옮겨도 읽지 않았어요(6절). 이 행은 2단계에서 key 칸과 예약 없는 읽기를 다룬 뒤 넣어요.
 - 1e-3a: `tools_dashboard` 의 준비 중 답은 `settle answer_not_ready` 예요. 이 칸은 예약되지 않아 `Loading` 이 없으니 요청은 같아요.
 - 1e-3b: `keeper_context_store` 에서 flag 를 세우지 않는 실패 8곳(provider input 조각, turn records, 도구 결과 첫 실패, turn flow, checkpoints, metrics, sandbox logs)을 `without_value` 칸에 `settle` 해요. 이 칸들은 예약되지 않아 요청은 같아요. flag 를 세우는 `mark_*_denied` 판정과 없음 표시는 `*_auth_denied`·`*_absent`·`absent_*_ref` 가 planner 를 막으니 바로 쓰기로 둬요. provider input 조각의 거절은 flag 를 세우지 않아 `settle` 해요. 1e-3a 가 바꾼 `preset_detail` 401·403 도 `presets_auth_denied` 를 세우는 판정이라 바로 쓰기로 되돌려요.
 - 1e-3c: 예약되는 칸의 실패 다섯 곳(harness, 대화 기록, board 글, 브라우저 탭, inspector 이미지)이 `settle (answer_failed f)` 를 해요. 읽는 동안 알림(재연결, 대화 기록의 stale 표시)이 오면 실패가 다시 해 볼 실패가 되고, planner 가 다시 물어요. inspector 이미지의 실패는 원래 다시 해 볼 실패라 요청이 같아요.
-- 1e-3c: 알림은 store 가 예약한 읽기에만 닿아요. board 글은 글을 열 때의 읽기만 예약해요. 같은 글의 값이 있으면 그 읽기도 예약하지 않아요. 브라우저 탭은 `r` 새로고침만 예약해요. planner 와 화면 이동이 보내는 나머지 읽기는 2단계가 예약해요.
+- 1e-3c: 알림은 store 가 예약한 읽기에만 닿아요. board 글은 글을 열 때의 읽기만 예약해요. 같은 글의 값이 있으면 그 읽기도 예약하지 않아요. 브라우저 탭은 `t`(탭 새로고침)만 예약해요. `r` 은 예약 없이 탭 목록을 보내요. planner 와 화면 이동이 보내는 나머지 읽기는 2단계가 예약해요.
 - 1e-3c: board 글의 댓글 커서는 실패 뒤 다시 읽을 때 남아요. 알림이 다시 해 볼 실패로 만든 경우도 같아요.
 - 1e-3c: 값이 있는 대화 기록은 실패에도 값과 읽기를 그대로 둬요. 실패를 `settle` 하면 값이 stale 이 되고, 지금의 `needs_fetch` 가 계획마다 다시 물어요. 이 갈래는 2단계에서 `Read_failed` 행과 같이 바꿔요.
 - 1e-3c: `knowledge_store` 에서 flag 를 세우지 않는 실패 7곳(artifact 상세, memory health 두 칸, workspace memory ledger·context, keeper memory facts·journal)도 `settle` 해요. 이 칸들은 예약되지 않아 요청은 같아요. `auth_denied` 가 참인 실패는 flag 를 세우니 바로 써요. keeper memory health 는 전처럼 값을 stale 로 두고, 실패를 `Read_failed` 로 더해요.

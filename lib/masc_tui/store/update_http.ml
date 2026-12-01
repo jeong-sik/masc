@@ -719,6 +719,7 @@ let api_error_other_code = function
       | Wire_common.Sandbox_telemetry_missing
       | Wire_common.Conflict_cas
       | Wire_common.Workspace_mismatch
+      | Wire_common.Workspace_precondition_failed
       | Wire_common.Validation_failed
       | Wire_common.Sandbox_probe_pending | Wire_common.Store_unavailable ->
           None)

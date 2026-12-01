@@ -1796,6 +1796,17 @@ let test_sse_hub_and_http_client () =
       "observed_workspace_sha256": "sha-new-ws"
     }|}
   in
+  let declined_read =
+    {|{"error_code":"workspace_precondition_failed","error":"workspace precondition failed","code":"workspace_precondition_failed"}|}
+  in
+  (match Http_client.classify_response ep ~status:409 ~body:declined_read with
+   | Error (Http_client.Http_error
+       { status = 409; api_error = Some api_error; _ })
+     when api_error.code = Wire_common.Workspace_precondition_failed -> ()
+   | Error
+       (Http_client.Workspace_mismatch _ | Http_client.Transport _
+       | Http_client.Http_error _ | Http_client.Decode_error _)
+   | Ok _ -> Alcotest.fail "expected a source-scoped workspace refusal");
   match Http_client.classify_response ep ~status:409 ~body:body_409 with
   | Error
       (Http_client.Workspace_mismatch

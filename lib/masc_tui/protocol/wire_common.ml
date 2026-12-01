@@ -640,6 +640,7 @@ type api_error_code =
   | Sandbox_probe_pending
   | Conflict_cas
   | Workspace_mismatch
+  | Workspace_precondition_failed
   | Validation_failed
   | Store_unavailable
   | Other_code of string
@@ -661,6 +662,7 @@ let api_error_code_of_string = function
   | "sandbox_telemetry_missing" -> Sandbox_telemetry_missing
   | "conflict_cas" -> Conflict_cas
   | "workspace_mismatch" | "workspace_changed" -> Workspace_mismatch
+  | "workspace_precondition_failed" -> Workspace_precondition_failed
   | "validation_failed" -> Validation_failed
   | "store_unavailable" -> Store_unavailable
   | other -> Other_code other
@@ -673,6 +675,7 @@ let api_error_code_to_string = function
   | Sandbox_telemetry_missing -> "sandbox_telemetry_missing"
   | Conflict_cas -> "conflict_cas"
   | Workspace_mismatch -> "workspace_mismatch"
+  | Workspace_precondition_failed -> "workspace_precondition_failed"
   | Validation_failed -> "validation_failed"
   | Store_unavailable -> "store_unavailable"
   | Other_code s -> s

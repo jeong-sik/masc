@@ -570,7 +570,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   turnOwnerRef.current = activeTurn?.owner_key
   const invalidateTurn = useCallback(() => {
     const read = turnReadRef.current
-    if (read?.kind === 'value') setInvalidatedTurnData(read.data)
+    const confirmedData = lastTurn.current?.currentData
+    setInvalidatedTurnData(confirmedData ?? (read?.kind === 'value' ? read.data : undefined))
     setTurnPreviews((previous) => previous.some((sample) => sample.live)
       ? previous.map((sample) => ({ ...sample, live: false }))
       : previous)
@@ -2609,11 +2610,13 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const lastObserved = effectivePreview ? formatChatTime(effectivePreview.updated_at_unix) : null
   const snapshotLive = activeTurn !== null && row?.status === 'ok' && turnRead?.kind === 'value'
     && !turnRead.stale && turnRead.data !== invalidatedTurnData
-  // The cache marks data stale as soon as a refresh is requested. While the
-  // observer is connected, keep presenting the same turn until a new answer or
-  // an explicit turn/stream invalidation arrives.
+  // A superseded read can publish a new map marked stale. Its matching owner
+  // can carry the display only while the last confirmed turn still stands.
+  const confirmedData = snapshot?.currentData
   const presentingRetainedTurn = activeTurn !== null && turnRead?.kind === 'value' && turnRead.stale
-    && turnRead.data === snapshot?.currentData && turnRead.data !== invalidatedTurnData
+    && confirmedData !== undefined && confirmedData !== invalidatedTurnData
+    && (turnRead.data === confirmedData
+      || (activeTurn.owner_key != null && row?.active?.owner_key === activeTurn.owner_key))
   const turnLive = observerConnected.value
     && (snapshotLive || presentingRetainedTurn || matchedPreview?.live === true)
   const turnAnimating = turnLive && liveTurnTone !== 'bad'

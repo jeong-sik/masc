@@ -137,6 +137,10 @@ type t = {
   turns_background_refresh : bool;
       (** The last turn snapshot remains presentable through a connected
           background refresh. Command authority still depends on [turns]. *)
+  turns_pending_lifecycle : String_set.t;
+      (** Keepers with a lifecycle notice received after the last fresh reply. *)
+  turns_queued_read : Observed.read option;
+      (** Follow-up requested while the executor is serving another turn read. *)
   turn_preview_updates : Wire_fleet.turn_preview_update String_map.t;
   worked : (float * int) String_map.t;
       (** Last observed successful completion per Keeper as (Unix time, elapsed ms). *)

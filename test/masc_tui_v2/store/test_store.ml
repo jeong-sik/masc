@@ -18917,6 +18917,9 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
   let base =
     { base with nav = { base.nav with workspace = Nav.Keepers };
+      freshness =
+        { base.freshness with observer = Health.Live { last_event_ns = t0; revision = 1 };
+                              last_wall_unix = 100.0 };
       server_identity =
         { base.server_identity with observer_instance_id = Some "before-restart" } }
   in
@@ -18977,6 +18980,11 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
          (Msg.Http_reply { epoch = model.epoch; reply = Msg.Reply_keeper_turns (Ok rows) }))
   in
   let active model name = Fleet_store.active_turn_for ~keeper:name model.Model.fleet in
+  let presenting model name =
+    Option.bind (active model name)
+      (fun turn -> Chat_transcript.live_turn_elapsed ~model ~keeper:name turn)
+    |> Option.is_some
+  in
   let check_preview label expected model name =
     Alcotest.(check (option string)) label expected
       (Option.bind (active model name)
@@ -19011,7 +19019,10 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
      | Observed.Value { freshness = Observed.Stale; reading = Observed.Reading _; _ } ->
          Option.is_none (Chat_transcript.fresh_turn_state ~model:rereading ~keeper)
          && Option.is_some (active rereading keeper)
-     | Observed.Value _ | Observed.Absent | Observed.Unreported
+     | Observed.Value { freshness = Observed.Fresh; _ }
+     | Observed.Value { freshness = Observed.Stale;
+                        reading = (Observed.Idle | Observed.Read_failed _); _ }
+     | Observed.Absent | Observed.Unreported
      | Observed.Loading _ | Observed.Failed _ -> false);
   let repeated, repeat_cmds = refresh rereading in
   Alcotest.(check bool) "repeated notices retain display while scheduling a follow-up" true
@@ -19028,28 +19039,69 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   Alcotest.(check bool) "an overlapping older answer keeps the follow-up pending" true
     (first_answer.fleet.turns_background_refresh
      && Option.is_none (Chat_transcript.fresh_turn_state ~model:first_answer ~keeper));
-  let ending, _ =
-    frame repeated
-      (`Assoc [ "type", `String "keeper_turn_changed"; "name", `String keeper ])
+  let beta_changed model =
+    frame model (`Assoc [ "type", `String "keeper_turn_changed"; "name", `String "beta" ])
   in
-  Alcotest.(check bool) "a lifecycle change supersedes the pending observation" true
-    ((not ending.fleet.turns_background_refresh)
+  let initial, initial_cmds =
+    refresh { pending with fleet = { pending.fleet with turns = Observed.absent } }
+  in
+  Alcotest.(check bool) "the first authorized read reserves the missing observation" true
+    (has_fleet_read initial_cmds && Observed.is_loading initial.fleet.turns);
+  let initial_changed, _ = beta_changed initial in
+  let initial_old = reply initial_changed [ a; other ] in
+  Alcotest.(check bool) "a lifecycle notice invalidates an outstanding initial read" true
+    (Observed.is_stale initial_old.fleet.turns && not (presenting initial_old "beta"));
+  let ending, _ = beta_changed repeated in
+  Alcotest.(check bool) "lifecycle change only withdraws the affected Keeper" true
+    (presenting ending keeper && not (presenting ending "beta")
      && match ending.fleet.turns with
      | Observed.Value { reading = Observed.Reading { invalidated = true; _ }; _ } -> true
-     | Observed.Value _ | Observed.Absent | Observed.Unreported
+     | Observed.Value
+         { reading = (Observed.Reading { invalidated = false; _ }
+                     | Observed.Idle | Observed.Read_failed _); _ }
+     | Observed.Absent | Observed.Unreported
      | Observed.Loading _ | Observed.Failed _ -> false);
-  let failed, _ =
-    Update.step ~now:t2 rereading
-      (Msg.Http_reply { epoch = rereading.epoch; reply =
-          Msg.Reply_keeper_turns (Error (Msg.Transport Health.Timeout)) })
+  let old_answer = reply ending [ a; other ] in
+  Alcotest.(check bool) "an old answer revives neither the changed Keeper nor authority" true
+    (presenting old_answer keeper && not (presenting old_answer "beta")
+     && Option.is_none (Chat_transcript.fresh_turn_state ~model:old_answer ~keeper));
+  let fresh_answer = reply old_answer [ a; other ] in
+  Alcotest.(check bool) "the authoritative answer can present both Keepers" true
+    (presenting fresh_answer keeper && presenting fresh_answer "beta");
+  let during_followup, _ = beta_changed first_answer in
+  let older_followup = reply during_followup [ a; other ] in
+  Alcotest.(check bool) "notice during the queued read survives that read's old answer" true
+    (presenting older_followup keeper && not (presenting older_followup "beta")
+     && Option.is_none (Chat_transcript.fresh_turn_state ~model:older_followup ~keeper));
+  let hidden = { rereading with nav = { rereading.nav with workspace = Nav.Knowledge } } in
+  let after_gap, hidden_gap_cmds = Update.step ~now:t2 hidden (Msg.Stream_gap 1) in
+  Alcotest.(check bool) "a hidden stream gap clears continuity without requesting turns" true
+    (not (has_fleet_read hidden_gap_cmds) && not after_gap.fleet.turns_background_refresh
+     && not (presenting (reply after_gap [ a; other ]) keeper));
+  let fail model =
+    fst (Update.step ~now:t2 model
+      (Msg.Http_reply { epoch = model.Model.epoch; reply =
+          Msg.Reply_keeper_turns (Error (Msg.Transport Health.Timeout)) }))
   in
+  let failed = fail rereading in
   let retrying, retry_cmds = refresh failed in
-  Alcotest.(check bool) "the next read keeps the previous failure visible" true
-    (has_fleet_read retry_cmds
+  Alcotest.(check bool) "retry tracks its read without live display after a failure" true
+    (has_fleet_read retry_cmds && not retrying.fleet.turns_background_refresh
      && match retrying.fleet.turns with
-        | Observed.Value { reading = Observed.Read_failed _; _ } -> true
-        | Observed.Value _ | Observed.Absent | Observed.Unreported
+        | Observed.Value { reading = Observed.Reading _; _ } -> true
+        | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
+        | Observed.Absent | Observed.Unreported
         | Observed.Loading _ | Observed.Failed _ -> false);
+  let changed_during_retry, _ = beta_changed retrying in
+  let old_retry = reply changed_during_retry [ a; other ] in
+  Alcotest.(check bool) "a lifecycle notice invalidates an outstanding retry" true
+    (Observed.is_stale old_retry.fleet.turns && not (presenting old_retry "beta"));
+  let queued_after_failure = fail repeated in
+  let changed_during_queued_read, _ = beta_changed queued_after_failure in
+  let old_queued = reply changed_during_queued_read [ a; other ] in
+  Alcotest.(check bool) "a read queued before failure still honors later lifecycle changes" true
+    (Observed.is_stale old_queued.fleet.turns
+     && not (presenting old_queued keeper) && not (presenting old_queued "beta"));
   Alcotest.(check bool) "a successful answer restores fresh-read authority" true
     (Option.is_some (Chat_transcript.fresh_turn_state
         ~model:(reply retrying [ a; other ]) ~keeper));

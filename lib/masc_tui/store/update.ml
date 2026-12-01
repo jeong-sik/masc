@@ -963,7 +963,7 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
       let knowledge = List.fold_left reserve m.knowledge flat_cmds in
       if knowledge == m.knowledge then m else { m with knowledge }
 
-(* The shell, the Keeper roster, the config schema, a chat history and the
+(* The shell, the Keeper roster and turns, the config schema, a chat history and the
    selected repository's changes start with no answer. Planner, SSE and reply
    paths all send their GETs, so each is reserved here once it is sent
    ([Observed.reserve]). A slot with an answer keeps it while it is re-read. A
@@ -982,6 +982,21 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
          | Cmd.Get_keepers_roster ->
              wait m.fleet.keepers (fun keepers ->
                  { m with fleet = { m.fleet with keepers } })
+         | Cmd.Get_keeper_turns ->
+             let fleet = m.fleet in
+             let fleet =
+               match fleet.turns with
+               | Observed.Value { reading = Observed.Reading current; _ }
+               | Observed.Loading current when Epoch.equal current.epoch epoch ->
+                   { fleet with turns_queued_read = Some read }
+               | Observed.Value
+                   { reading = (Observed.Reading _ | Observed.Idle | Observed.Read_failed _); _ }
+               | Observed.Loading _ | Observed.Absent
+               | Observed.Failed _ | Observed.Unreported ->
+                   { fleet with turns = Observed.reserve read fleet.turns;
+                                turns_queued_read = None }
+             in
+             { m with fleet }
          | Cmd.Get_config_schema target
            when Config_store.equal_config_target target m.config.target ->
              wait m.config.schema (fun schema ->

@@ -2206,9 +2206,16 @@ let apply_http_reply ~now (m : Model.t) reply =
       err_reply
         ~fail:
           (on_fleet (fun (x : Fleet_store.t) ->
+               let turns = failed_slot err x.turns in
+               let turns =
+                 match x.turns_queued_read with
+                 | Some read -> Observed.reserve read turns
+                 | None -> turns
+               in
                { x with
-                 turns = failed_slot err x.turns;
+                 turns;
                  turns_background_refresh = false;
+                 turns_queued_read = None;
                }))
         ~source:Health.Source_client_http ~ko:"키퍼 턴 상태 조회"
         ~en:"Keeper turns fetch" err

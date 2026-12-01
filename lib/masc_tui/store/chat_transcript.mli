@@ -107,9 +107,9 @@ val active_turn_short_activity : Wire_fleet.active_turn -> Say.t
 
 val live_turn_elapsed :
   model:Model.t -> keeper:string -> Wire_fleet.active_turn -> Say.t option
-(** How long [turn] has run, the figure the chat view shows. [None] unless
-    the fresh turns snapshot still holds this turn, and when the wall clock
-    cannot be read against its start. *)
+(** How long [turn] has run in the chat view. The turn must be current or
+    retained through a connected background read, and the wall clock must
+    be comparable with its start. *)
 
 type keeper_work_row =
   | Work_status of (Glyph.t * Theme.status_token * Say.t)

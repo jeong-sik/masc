@@ -1171,13 +1171,14 @@ let fresh_turn_state ~(model : Model.t) ~keeper =
 
 let live_turn_observed ~(model : Model.t) ~keeper (turn : Wire_fleet.active_turn) =
   let state =
-    match model.fleet.turns, model.freshness.observer with
-    | Observed.Value { data; freshness = Observed.Stale; _ }, Health.Live _
-      when model.fleet.turns_background_refresh ->
-        turn_state_for ~keeper data
-    | _, (Health.Live _ | Health.Connecting) -> fresh_turn_state ~model ~keeper
-    | _, (Health.Reconnecting _ | Health.Disconnected _ | Health.Stale _
-         | Health.Workspace_mismatch _) -> None
+    if Fleet_store.String_set.mem keeper model.fleet.turns_pending_lifecycle then None
+    else
+      match model.freshness.observer with
+      | Health.Live _ when model.fleet.turns_background_refresh ->
+          Option.bind (Observed.to_option model.fleet.turns) (turn_state_for ~keeper)
+      | Health.Live _ | Health.Connecting -> fresh_turn_state ~model ~keeper
+      | Health.Reconnecting _ | Health.Disconnected _ | Health.Stale _
+      | Health.Workspace_mismatch _ -> None
   in
   match state with
   | Some (Wire_fleet.Turn_active observed) ->

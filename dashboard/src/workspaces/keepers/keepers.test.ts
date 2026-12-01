@@ -7,7 +7,7 @@ import { html } from 'htm/preact'
 import { act, render, fireEvent, waitFor, cleanup } from '@testing-library/preact'
 import { formatObserved, observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
+import { observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { setStoredToken } from '../../lib/dashboard-bearer'
 import { canFetchPortraitForSession, resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { navigate, resetRouterForTests } from '../../routes/router'
@@ -511,6 +511,77 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     running = false
     await act(async () => { await loadKeeperRoster('sse') })
     await waitFor(() => expect(status()).toBeUndefined())
+  })
+
+  it.each([false, true])('handles a superseded turn read (selected Keeper changed: %s)', async selectedChanged => {
+    const keeper = makeRosterKeeper()
+    const turn = {
+      keeper_name: keeper.name,
+      status: 'ok',
+      turn: { owner_key: 'active-turn', lane: 'chat', started_at_unix: Date.now() / 1000 - 25 },
+    }
+    let observer!: ReadableStreamDefaultController<Uint8Array>
+    const reads = [0, 1].map(() => {
+      let release!: () => void
+      const promise = new Promise<void>(resolve => { release = resolve })
+      return { promise, release }
+    })
+    let turnReads = 0
+    let receivedChanges = 0
+    const unsubscribe = subscribeObserverFrames(frame => {
+      if (frame.raw.includes('keeper_turn_changed')) receivedChanges += 1
+    })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/mcp?sse_kind=observer') {
+        return new Response(new ReadableStream({ start: controller => { observer = controller } }),
+          { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.includes('/api/v1/gate/keepers')) return Response.json({ keepers: [keeper] })
+      if (url.includes('/api/v1/keepers/turns')) {
+        const read = reads[turnReads - 1]
+        turnReads += 1
+        if (read) await read.promise
+        return Response.json({ keepers: [turn] })
+      }
+      return Response.json({ operations: [], messages: [], rows: [] })
+    }))
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const status = () => view.container.querySelector('.kp-turn-progress-active strong')?.textContent
+    const change = (name: string) => observer.enqueue(new TextEncoder().encode(
+      `data: ${JSON.stringify({ type: 'keeper_turn_changed', name })}\n\n`,
+    ))
+    try {
+      await waitFor(() => expect(status()).toBe('Working'))
+      change('another-keeper')
+      await waitFor(() => expect(turnReads).toBe(2))
+      const initialObservation = readKeeperRosterSources().turns
+      change(selectedChanged ? keeper.name : 'another-keeper')
+      await waitFor(() => expect(receivedChanges).toBe(2))
+      if (selectedChanged) await waitFor(() => expect(status()).toBe('마지막 확인'))
+      reads[0]!.release()
+      await waitFor(() => {
+        const turnObservation = readKeeperRosterSources().turns
+        expect(turnObservation.kind === 'value' && turnObservation.stale).toBe(true)
+        expect(turnObservation).not.toBe(initialObservation)
+        expect(status()).toBe(selectedChanged ? '마지막 확인' : 'Working')
+      })
+      await waitFor(() => expect(turnReads).toBe(3))
+      expect(status()).toBe(selectedChanged ? '마지막 확인' : 'Working')
+      reads[1]!.release()
+      await waitFor(() => {
+        const turnObservation = readKeeperRosterSources().turns
+        expect(turnObservation.kind === 'value' && !turnObservation.stale).toBe(true)
+        expect(status()).toBe('Working')
+      })
+    } finally {
+      reads.forEach(read => read.release())
+      unsubscribe()
+      observer.close()
+      await stream
+    }
   })
 
   it('retains the mounted Keeper chat and draft on a retryable roster refresh failure', async () => {

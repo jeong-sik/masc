@@ -3,6 +3,14 @@ open Masc_tui_protocol
 
 let get_cmd epoch req = Cmd.Http_get { epoch; req }
 
+let can_retain_keeper_turns (fleet : Fleet_store.t) =
+  fleet.turns_background_refresh
+  || match fleet.turns with
+     | Observed.Value { freshness = Observed.Fresh; _ } -> true
+     | Observed.Value { freshness = Observed.Stale; _ }
+     | Observed.Loading _ | Observed.Absent | Observed.Failed _ | Observed.Unreported ->
+         false
+
 let keeper_queue_target (m : Model.t) =
   if Option.equal Nav.equal_overlay m.nav.overlay
        (Some (Nav.Queue_context Nav.Drawer_queue))
@@ -471,7 +479,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
   | Wire_observer.Dataset_other _ ->
       (m, [])
 
-let apply_observation_changed ~now (m : Model.t)
+let apply_observation_changed (m : Model.t)
     (payload : Sse_event.Types.dashboard_observation_changed_payload) =
   let e = m.epoch in
   match payload.topic with
@@ -532,17 +540,7 @@ let apply_observation_changed ~now (m : Model.t)
       let send_read = wants_turns && Rbac_policy.can_fetch_get m.auth_session req in
       let turns = Observed.invalidate m.fleet.turns in
       let turns_background_refresh =
-        send_read
-        && (m.fleet.turns_background_refresh
-            || match m.fleet.turns with
-               | Observed.Value { freshness = Observed.Fresh; _ } -> true
-               | Observed.Value _ | Observed.Loading _ | Observed.Absent
-               | Observed.Failed _ | Observed.Unreported -> false)
-      in
-      let turns =
-        if turns_background_refresh then
-          Observed.reserve (Cmd.read_of_get ~epoch:e ~now req) turns
-        else turns
+        send_read && can_retain_keeper_turns m.fleet
       in
       let cmds = if send_read then [ get_cmd e req ] else [] in
       ({ m with fleet = { m.fleet with turns; turns_background_refresh } }, cmds)
@@ -765,20 +763,36 @@ let keeper_turns_changed ?keeper ?(preview_only = false) (m : Model.t) =
             && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_activity_logs
         | Nav.Work | Nav.Knowledge | Nav.Runtime -> false)
   in
-  (* Keep the watched Keeper's observation when another Keeper changes.
-     The missing row makes that Keeper's next view request a new observation. *)
-  let turns =
+  let send_read = wants_turns && Rbac_policy.can_fetch_get m.auth_session Cmd.Get_keeper_turns in
+  let turns, turns_background_refresh =
     match keeper with
-    | Some name when not wants_turns ->
+    | None -> Observed.invalidate m.fleet.turns, false
+    | Some _ when send_read ->
+        Observed.invalidate m.fleet.turns, can_retain_keeper_turns m.fleet
+    | Some name ->
+        (* The name's missing row triggers a read when that view opens. Keep
+           the other rows, but a read already out may contain the old row. *)
+        let turns =
+          match m.fleet.turns with
+          | Observed.Value { reading = Observed.Reading _; _ } | Observed.Loading _ ->
+              Observed.invalidate m.fleet.turns
+          | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
+          | Observed.Absent | Observed.Failed _ | Observed.Unreported -> m.fleet.turns
+        in
         Observed.map
           (List.filter (fun (row : Wire_fleet.keeper_turn_row) ->
-               not (String.equal row.keeper_name name)))
-          m.fleet.turns
-    | Some _ | None -> Observed.invalidate m.fleet.turns
+               not (String.equal row.keeper_name name))) turns,
+        m.fleet.turns_background_refresh
   in
-  let cmds = if wants_turns then [ get_cmd m.epoch Cmd.Get_keeper_turns ] else [] in
-  let turns_background_refresh = m.fleet.turns_background_refresh && not wants_turns in
-  ({ m with fleet = { m.fleet with turns; turns_background_refresh } }, cmds)
+  let turns_pending_lifecycle =
+    match keeper with
+    | Some name when not preview_only ->
+        Fleet_store.String_set.add name m.fleet.turns_pending_lifecycle
+    | Some _ | None -> m.fleet.turns_pending_lifecycle
+  in
+  let fleet = { m.fleet with turns; turns_background_refresh; turns_pending_lifecycle } in
+  let cmds = if send_read then [ get_cmd m.epoch Cmd.Get_keeper_turns ] else [] in
+  ({ m with fleet }, cmds)
 
 (* A run registry changed. Which slot each registry feeds follows the server's
    endpoints: the run list, the lane table and a run's detail are built from
@@ -818,9 +832,9 @@ let apply_internal_agent_runs_changed (m : Model.t)
   let next = { m with runtime = rt } in
   (next, queue_cmds @ View_fetches.internal_agent_run_fetches next)
 
-let apply_observer_event ~now (m : Model.t) = function
+let apply_observer_event (m : Model.t) = function
   | Wire_observer.Observation_changed payload ->
-      apply_observation_changed ~now m payload
+      apply_observation_changed m payload
   | Wire_observer.Dataset_changed ds -> apply_dataset_invalidation m ds
   | Wire_observer.Agent_core ev -> apply_agent_core m ev
   | Wire_observer.Keeper_heartbeat { keeper; in_turn; at_unix; _ } ->
@@ -1299,7 +1313,7 @@ let apply_sse_event ~now (m : Model.t) = function
       let m' = { m with freshness } in
       match delivery.decoded with
       | Wire_observer.Event ev ->
-          let next, cmds = apply_observer_event ~now m' ev in
+          let next, cmds = apply_observer_event m' ev in
           (next, Rbac_policy.filter_cmds next.auth_session cmds)
       | Wire_observer.Undecodable reason ->
           let incidents, _ =

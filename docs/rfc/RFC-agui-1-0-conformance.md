@@ -3,7 +3,7 @@ rfc: "agui-1-0-conformance"
 title: "Keeper 대화 스트림을 AG-UI 1.0 에 맞추고 외부 AG-UI 클라이언트가 붙는 길을 연다"
 status: Draft
 created: 2026-11-28
-updated: 2026-11-30
+updated: 2026-12-01
 author: claude
 related: []
 ---
@@ -381,10 +381,10 @@ related: []
 
 | 필드 | 받는 값과 하는 일 | 그 밖의 값 |
 |---|---|---|
-| `threadId` | `keeper:<경로의 keeper>` | 400. Keeper 하나에 대화는 하나라 새 thread 를 만들 수 없다. 클라이언트 설정으로 threadId 를 정해야 한다 |
+| `threadId` | `keeper:<경로의 keeper>` | 400. Keeper 하나에 대화는 하나라 새 thread 를 만들 수 없다. 클라이언트 설정으로 threadId 를 정해야 한다. CopilotKit 기본값은 UUID 라 설정 없이는 이 갈래다. React 는 `CopilotChat` 의 `threadId`, Core 는 agent 의 `threadId` 가 그 설정이다(Q6) |
 | `runId` | 아무 문자열. 이 응답의 `RUN_*` 에 그대로 쓰고 저장하지 않는다 | — |
 | `messages` 의 마지막 user 메시지 | 그 id 로 operation 을 찾거나 만든다(아래). 그 뒤에 assistant·reasoning·tool 메시지가 있어도 같다 | user 메시지가 없으면 턴을 만들지 않는다. `RUN_STARTED` → `MESSAGES_SNAPSHOT` → `RUN_FINISHED` 로 닫는다 |
-| 그 메시지의 content part | text part 를 이어 붙여 입력으로 쓴다 | 다른 part 는 건너뛰고 `masc.KEEPER_INPUT_PART_SKIPPED` 를 보낸다(`run-input.md`: 쓸 수 없는 part 로 run 을 실패시키지 MUST NOT). text 가 하나도 없으면 턴을 만들지 않고 위처럼 닫는다 |
+| 그 메시지의 content part | text part 를 이어 붙여 입력으로 쓴다 | 다른 part 는 건너뛰고 `masc.KEEPER_INPUT_PART_SKIPPED` 를 보낸다(`run-input.md`: 쓸 수 없는 part 로 run 을 실패시키지 MUST NOT). 이은 글이 비었거나 공백뿐이면 턴을 만들지 않고 위처럼 닫는다 |
 | `protocolVersion` | 없음, `1.x`, 해석할 수 없는 값. 그대로 진행하고 응답에는 `"1.0"` 을 쓴다. `1.0` 이 아니면 서버 로그에 경고한다 | 다른 major 만 `RUN_STARTED` 전에 400 이다(`versioning.md`) |
 | `tools` | 무시한다. 첫 버전 Keeper 는 클라이언트 도구를 부르지 않는다 | — |
 | `context` | 첫 버전은 모델에 넘기지 않는다. `run-input.md` 의 SHOULD 를 따르지 않는 곳이다(Q6) | — |
@@ -396,7 +396,11 @@ related: []
 - operation id: (보낸 주체, keeper, 마지막 user 메시지 id)의 sha256 앞 32자에 `agui-` 를 붙인다. `Keeper_operation_id` 규칙(영문·숫자·`_`·`-`·`.`, 128 byte 이하)을 늘 지킨다.
 - 마지막 user 메시지를 U 라 하면, 응답은 다음 셋 중 하나다.
   1. U 의 operation id 로 operation 이 있으면 그 operation 에 붙는다.
-  2. 없고 U 의 id 가 masc 기록이 아는 id(행 id, 저장한 클라이언트 id)면 턴을 만들지 않는다. snapshot 으로 받은 옛 메시지를 다른 클라이언트가 다시 보낸 경우다.
+  2. 없고 U 의 id 가 masc 가 snapshot 에 준 id 면 그 id 가 가리키는 operation 에 붙는다. snapshot 으로 받은 메시지를 클라이언트가 다시 보낸 경우다.
+     - 이 Keeper 의 operation id 면 그 operation 이다. 행이 아직 없는 user 메시지는 snapshot 에서 operation id 를 받는다(「이벤트 순서」).
+     - user 행 id 면 그 행의 delivery key `Operation <id>` 가 가리키는 operation 이다. 다른 key 의 행(connector 입력 등)이면 턴을 만들지 않고 `RUN_STARTED` → `MESSAGES_SNAPSHOT` → `RUN_FINISHED` 로 닫는다.
+     - id 의 문자열 모양으로 가르지 않는다. `Keeper_operation_id.of_string` 으로 읽은 값으로 operation 을 찾고, 없으면 행을 찾는다.
+     - 붙기 전에 U 의 글을 snapshot 이 그 id 로 보낸 글과 비교한다. operation id 면 operation 입력의 글, user 행 id 면 그 행의 content 다. 다르면 붙지 않고 `RUN_ERROR` 하나로 끝낸다. code 는 `idempotency_conflict` 다(정함 2026-12-01 운영자, 아래 표 「고쳐 보냄」). 클라이언트가 snapshot 으로 받은 메시지를 고쳐 다시 보낸 경우다.
   3. 둘 다 아니면 U 로 새 operation 을 만든다.
 - operation 저장소는 같은 id 를 다시 받으면 있는 operation 을 돌려준다. 같은 id 에 다른 입력이면 `Idempotency_conflict` 를 낸다(`lib/keeper_chat_operations/keeper_chat_operation_store.mli:14`). 판정은 Keeper 의 Owner 안에서 하므로, 동시에 온 요청 둘이 operation 둘을 만들지 않는다.
 
@@ -404,12 +408,12 @@ related: []
 |---|---|
 | 답이 일부 온 뒤 끊겨 다시 보냄(새 runId) | 같은 operation 에 붙는다. SDK 는 `TEXT_MESSAGE_START` 에서 assistant 메시지를 `messages` 에 쌓으므로 마지막 메시지가 assistant 여도 U 로 찾는다. 끝날 때 snapshot 으로 답을 받는다(아래 상태 표) |
 | 큐에서 기다리는 중 다시 보냄 | 같은 operation 에 붙는다. 턴은 한 번만 돈다 |
-| 앞 메시지가 operation 이 되기 전에 거절됨(400, `Keeper_not_started`, paused) | 그 메시지에는 operation 이 없다. 새 마지막 user 메시지가 입력이 된다. 거절된 메시지는 쓰지 않고, snapshot 이 화면에서 지운다 |
+| 앞 메시지가 operation 이 되기 전에 거절됨(400, `keeper_not_started`) | 그 메시지에는 operation 이 없다. 새 마지막 user 메시지가 입력이 된다. 거절된 메시지는 쓰지 않고, snapshot 이 화면에서 지운다 |
 | 끝난 operation 의 메시지를 다시 보냄 | 붙어서 기록 행으로 만든 snapshot 과 끝을 받는다. 같은 말을 다시 시도하려면 클라이언트가 새 메시지로 보내야 한다 |
-| 같은 id 의 메시지를 고쳐 보냄 | `Idempotency_conflict`. 응답은 `RUN_ERROR` 하나다(code `masc.idempotency_conflict`). 스트림은 `RUN_ERROR` 로 시작해도 된다(`lifecycle.md`) |
+| 같은 id 의 메시지를 고쳐 보냄 | `Idempotency_conflict`. 응답은 `RUN_ERROR` 하나다. code 는 `chat/stream` 과 같은 공개 코드 `idempotency_conflict` 다(`Keeper_chat_public_error`). 스트림은 `RUN_ERROR` 로 시작해도 된다(`lifecycle.md`). 클라이언트 id 면 operation 저장소가(1번), snapshot 이 준 masc id 면 위의 글 비교가(2번) 판정한다 |
 
-- 클라이언트 메시지 id 는 수락 때 operation source 에 저장한다. user 행은 턴이 실행될 때 쓰이므로(`append_queued_user_row_once`, `server_routes_http_keeper_stream.ml:1711`), 그때 이 id 를 행에 옮긴다.
-- 이 저장은 새 필드다. 없으면 snapshot 이 방금 보낸 메시지를 다른 id 로 바꾼다. 클라이언트는 그 메시지를 지웠다가 다른 id 로 다시 붙인다.
+- paused Keeper 는 거절하지 않는다. operation 은 큐에 들어가고, 응답은 큐 대기와 같다.
+- 클라이언트 메시지 id 는 저장하지 않는다(정함 2026-12-01 운영자). operation id 를 만드는 데만 쓴다. snapshot 은 그 메시지를 masc 의 id 로 보낸다(「snapshot 의 id」).
 
 #### 이벤트 순서
 
@@ -418,14 +422,21 @@ related: []
   - journal 을 접은 snapshot 은 클라이언트가 받은 답을 지울 수 있다. 클라이언트는 snapshot 에 없는 assistant·tool 메시지를 버린다(`state.md`).
     - journal 쓰기는 실패해도 턴을 멈추지 않는다(`keeper_chat_event_log.mli` `append`). 보존 기간이 지나면 지워진다(`server_runtime_startup_maintenance.ml`).
     - continuation 턴 하나의 쓰기가 통째로 빠지면 seq 는 이어지고 마지막 이벤트도 앞 턴의 경계라, journal 만 봐서는 빠진 것을 알 수 없다.
-  - 각 요청의 user 행은 그 요청의 operation id로 찾는다. 답·tool·reasoning 행은 `batch_membership.execution_id`의 delivery key로 찾고, 묶음이 없으면 요청의 operation id를 쓴다(`Server_keeper_operation_transcript.persist`). 턴의 답, tool call, trace block 이 행에 있다. 미뤄진 runtime 시도(`Runtime_deferred`)는 tool 행만 쓴다(`tools_only`).
-- 응답은 live를 먼저 등록하고 operation 기록을 읽은 뒤, 기록 상태로 갈린다. 처음 claim한 사실을 operation에 단조 증가하는 저장 사실로 남긴다. 이미 claim한 native call을 재시작 뒤 `Queued`로 돌려도 이 사실은 유지한다. 묶음 member는 실행 head의 claim 여부를 따른다. 이 사실이 혼재하는 기존 기록에서 첫 claim 전임을 확인할 수 없으면 이미 claim한 경로를 쓴다.
+  - 각 요청의 user 행은 그 요청의 operation id로 찾는다. 답·tool 행은 `batch_membership.execution_id`의 delivery key로 찾고, 묶음이 없으면 요청의 operation id를 쓴다(`Server_keeper_operation_transcript.persist`). 미뤄진 runtime 시도(`Runtime_deferred`)는 tool 행만 쓴다(`tools_only`).
+  - 채팅 기록 행에서 snapshot 을 만든다. 채팅 행과 trace 의 thinking 줄에는 본문이 없고, trace 는 metadata 를 남긴다(`trajectory.mli` `withheld_thinking_entry`). operation journal 의 thinking 보존과 live 제한은 아래 「reasoning」을 따른다.
+- 응답은 live를 먼저 등록하고 operation 을 만들거나 찾은 뒤, 그 결과와 기록 상태로 갈린다.
+- 이 요청이 operation 을 새로 만들었으면(submit 의 `existing = false`) live frame 을 보낸다. live 를 먼저 등록했으므로 이 operation 의 이벤트는 모두 live 로 온다. submit 결과의 `existing` 으로 안다. live 에는 「reasoning」의 송신 규칙을 적용한다.
+- 이미 있던 operation 에 붙으면 첫 claim 사실을 보지 않는다. 그 사실은 저장하지 않는다(정함 2026-12-01 운영자). `Queued` 는 claim 여부와 상관없이 하나로 다룬다.
+  - 이 목적으로 저장한 사실은 없다. `claim_next` 는 native call 행을 쓰지 않고, journal 은 fail-open 이고 보존 기간이 지나면 지워진다.
+  - 「`Queued` 이고 direct semantic execution 행이 없으면 claim 된 적 없다」는 지금 코드에서 읽어 낼 수 있다. running → queued 는 `requeue_continuation_with_db` 하나뿐이고(`keeper_chat_operation_store.ml:2276`), 그 호출 9곳이 같은 transaction 에서 그 행을 쓰거나 그 행이 있어야 들어간다(#55982 리뷰).
+  - 이 판정은 쓰지 않는다(정함 2026-12-01 운영자, 위 사실을 알린 뒤 다시 물음). 이 목적으로 둔 필드가 아니라 호출 9곳의 관례다. 새 requeue 길이 그 행을 쓰지 않으면 판정이 조용히 틀리고, client 는 앞 턴의 글을 놓친다.
+  - 새 필드는 durable truth 를 지키는 데 필요하지 않다. 없어도 답이 틀리지 않고, 큐에 있는 operation 에 다시 붙은 client 가 live frame 대신 끝에서 한 번에 받을 뿐이다.
 
-| 기록 상태 | 응답 |
+| 경우 | 응답 |
 |---|---|
-| `Queued`, 한 번도 claim되지 않았음을 확인함 | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 U) → live frame → 끝. 등록한 뒤에 읽었으므로 이 operation 의 이벤트는 모두 live 로 온다 |
-| `Queued`, 이미 claim됨 또는 claim 이력 미확인 | `RUN_STARTED` → SSE comment → operation 이 끝나면 끝난 상태의 행대로 보낸다. live frame 은 보내지 않는다 |
-| `Running` | 위와 같다 |
+| 새로 만든 operation | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 U) → live frame(「reasoning」 규칙 적용) → 기록으로 만든 끝 |
+| 이미 있던 `Queued` | `RUN_STARTED` → SSE comment → operation 이 끝나면 `MESSAGES_SNAPSHOT`(끝난 상태의 행) → 끝. live frame 은 보내지 않는다 |
+| 이미 있던 `Running` | 위와 같다 |
 | `Succeeded`·`Failed`·`Cancelled` | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 이 operation 의 행) → 기록으로 만든 끝(D2 「run 의 끝」) |
 | 끝났는데 행 읽기가 `Error` | `RUN_STARTED` → `masc.KEEPER_RESTORE_FAILED` → 기록으로 만든 끝. snapshot 을 보내지 않으므로 클라이언트가 가진 메시지는 그대로다 |
 
@@ -436,11 +447,26 @@ related: []
 - snapshot 은 masc 기록과 같다. 기록에 없는 것은 1.0 클라이언트 화면에서도 없어진다.
 - snapshot 범위: masc 기록의 마지막 N 행과 이 operation 의 행이다. user 행이 아직 없으면 operation source 의 메시지로 채운다.
   - N 은 단계 3 에서 응답 크기를 재고 정한다. 잘라 보내면 클라이언트 화면에서 그보다 앞 메시지가 지워진다. 다른 connector 에서 온 메시지도 masc 기록이라 들어간다.
-  - reasoning: 행의 thinking block 을 reasoning 메시지로 넣는다. snapshot 에 reasoning 메시지가 하나라도 있으면 클라이언트는 snapshot 에 없는 reasoning 을 버리므로(`state.md`), 끊긴 응답의 조각이 남지 않는다.
-- snapshot 의 id:
-  - user 메시지는 클라이언트 id 가 있으면 그것을, 없으면 masc 행 id 를 쓴다.
-  - assistant·tool·reasoning 메시지 id의 operation 부분에는 접속한 요청의 id를 쓴다(D2). 묶음 member도 live와 snapshot에서 같은 id로 계산한다. 기록 행 검색에 쓰는 execution id와 구분한다. 그래야 끊긴 응답에서 받은 메시지가 같은 자리에서 바뀐다.
-  - 기록 행과 stream message 가 1:1 로 맞는지는 단계 3 의 첫 확인이다.
+- reasoning: 이 길은 snapshot 에도 live 에도 reasoning 을 넣지 않는다(정함 2026-12-01 운영자, 아래 사실을 알린 뒤 다시 물음). masc 앱·Dashboard 의 live thinking 은 그대로다.
+  - 채팅 기록 행과 trace 에 thinking 본문이 없다. operation journal 에는 비밀값을 가린 thinking delta 와 snapshot 이 일정 기간 남을 수 있다(`Keeper_chat_event_log`). journal 은 fail-open 이고 보존 기간 뒤 정리된다. 이 길의 snapshot 은 채팅 행에서만 만들므로 journal 의 thinking 을 복원하지 않는다.
+  - 외부 응답으로 내보낼 projected frame 에서 reasoning 계열 `REASONING_*`, 본문을 담는 `masc.KEEPER_THINKING_SNAPSHOT`, 서명 크기만 담는 `masc.KEEPER_THINKING_SIGNATURE_DELTA` 를 제외한다. frame 종류와 CUSTOM 이름의 타입을 기준으로 구분한다.
+  - `@ag-ui/client` 1.0.5 는 snapshot 에 reasoning 이 없으면 클라이언트의 reasoning 을 그 자리에 남기고, 바뀐 메시지는 뒤에 붙인다(`apply/default.ts:1327-1346`). live 로 reasoning 을 받은 클라이언트는 다음 snapshot 에서 그 reasoning 이 자기 질문 위로 올라가고, 턴마다 맨 위에 쌓인다. SDK 를 실제로 돌려 확인했다(두 턴, 결과 `[reasoning(1턴), user 1, assistant 1, user 2, ...]`).
+  - 글 없는 reasoning 자리를 snapshot 에 넣으면 순서는 맞지만 live 로 본 글이 다음 턴에 비고, 창 안 어느 턴에도 trace 가 없으면 다시 위로 올라간다.
+  - 외부 클라이언트에서 reasoning 을 다시 표시하려면 snapshot 이 사용할 지속적인 본문 출처와 보존·노출 계약을 별도로 정한다.
+- 행 → 메시지:
+
+| 행 | 메시지 |
+|---|---|
+| `User` | user. content 는 글이다. 첨부는 첫 버전에서 넣지 않는다 |
+| `Assistant` | assistant. content 는 행의 글이다 |
+| `Tool` | assistant 의 `toolCalls` 하나. 메시지 id 와 tool call id 는 모두 행 id 다(provider id 는 D2 처럼 id 로 쓰지 않는다). 함수 이름은 행의 `tool_call_name`(읽을 때 빈 값을 거절함), 인자는 행의 content 다. 결과(`ToolMessage`)는 Q2 전까지 넣지 않는다 |
+| `System` | system |
+| `Request_failure` | 넣지 않는다. 1.0 메시지에 실패 자리가 없고, 지금 run 의 실패는 `RUN_ERROR` 가 알린다 |
+
+- snapshot 의 id 는 모두 masc 가 정한다(정함 2026-12-01 운영자). 행 id 를 쓰고, 행이 아직 없는 이 operation 의 user 메시지는 operation id 를 쓴다. 클라이언트 id 와 live id 는 쓰지 않는다.
+  - 이유: `@ag-ui/client` 1.0.5 는 id 가 같은 메시지를 그 자리에서 바꾸고, 새 id 는 뒤에 붙이고, snapshot 에 없는 메시지는 버린다. id 가 일부만 맞으면 순서가 깨진다. 예: 클라이언트 `[U1, A1(live id), U2]` 에 user 만 같은 id 인 snapshot 이 오면 `[U1, U2, A1]` 이 된다.
+  - masc id 만 쓰면 맞는 것은 앞선 snapshot 으로 받은 오래된 메시지뿐이다. 나머지는 모두 바뀌어 snapshot 순서대로 뒤에 붙으므로 순서가 맞다.
+  - 행으로는 live id 를 다시 만들 수 없다. live id 는 턴 seq·stream scope·block index 로 만드는데(D2) 행에는 그 값이 없다. 그래서 클라이언트는 live 로 받은 메시지를 snapshot 때 한 번 바꿔 그린다.
 
 #### 첫 버전에서 1.0 클라이언트가 못 하는 것
 
@@ -456,6 +482,7 @@ related: []
   - run 하나를 끝까지 받는다.
   - 답이 일부 온 뒤 끊고, SDK 가 쌓은 `messages` 로 다시 보내 같은 답을 한 번만 받는다.
   - 큐에서 기다리는 중 다시 보내도 턴이 한 번 돈다.
+  - snapshot 을 받은 뒤 클라이언트의 메시지 순서가 masc 기록 순서와 같다.
 - 받은 이벤트와 SDK 경고를 PR 본문에 남긴다.
 - CopilotKit 화면에서 대화가 보이는지는 사람이 확인한다.
 
@@ -474,7 +501,7 @@ related: []
   1. 네이티브 앱 RFC 의 단계 1 스택 #55396 이 main 에 들어간다. 이 RFC 는 그 스택의 ATD 와 생성기를 쓴다.
   2. 이 RFC 의 단계 1·2.
   3. 네이티브 앱 RFC 의 단계 2(기록 쪽, 요청 본문, 첨부 meta, CUSTOM payload, 목록 행). CUSTOM payload 를 새 이름 위에서 타입으로 적는다.
-  4. 이 RFC 의 단계 3. `MESSAGES_SNAPSHOT` 의 `Message` 를 ATD 에 더한다.
+  4. 이 RFC 의 단계 3. `RunAgentInput`·`Message` 는 OCaml 전용 ATD 에 둔다. frame 의 `MESSAGES_SNAPSHOT.messages` 는 네이티브 생성물에 `json` 으로 간다. 네이티브 생성기는 `"type"` 으로 갈리는 합만 받고(`tools/atd-native-gen/native_ir.ml`) `Message` 는 `"role"` 로 갈린다. masc 앱은 이 길을 쓰지 않는다.
   5. 네이티브 앱 RFC 의 단계 3(Apple 앱).
 - 3 과 4 는 서로 기다리지 않는다. 같은 ATD 를 고치므로 나중 것을 먼저 들어간 것 위에 다시 얹는다. 네이티브 단계 2 가 기록 쪽을 `Message` 모양으로 받을지는 그쪽에서 정한다.
 - 네이티브 앱 RFC 의 단계 번호는 #55489(그 RFC 의 단계 나누기, 아직 병합 전)의 것이다.
@@ -505,9 +532,9 @@ related: []
      - TUI `fleet_store` 는 run 끝(`Chunk_turn_done`·`Chunk_run_cancelled`·`Chunk_error`)에서 stream 을 닫는다. 응답 머리의 끝 상태(`Succeeded`·`Failed`·`Cancelled`)로는 닫지 않으므로, 끝난 operation 에 붙어도 재생 frame 과 실패 메시지를 받는다. 이 RFC 전에는 머리로 닫았다.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**
-   - 먼저 정할 것: 첫 claim 사실(「이벤트 순서」)을 어디에 둘지와, 그 사실이 없는 기존 기록을 어떻게 읽을지. 기존 기록에서 첫 claim 전임을 확인할 수 없으면 이미 claim 한 경로를 쓴다는 규칙은 그대로다.
-   - 확인: 입력 해석 표의 행마다 시험, 중복 전송 표의 행마다 시험(붙은 응답의 최종 글이 한 번인지 포함), `MESSAGES_SNAPSHOT` 을 포함한 응답이 순서 시험을 통과.
-   - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, active native call 중 재시작해 다시 대기하는 경우, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. 묶음의 실행 head가 아닌 member로 다시 붙었을 때 기존 live id와 답·tool·reasoning id가 일치하는지도 본다. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
+   - 정함(2026-12-01): 첫 claim 사실은 저장하지 않는다. snapshot id 는 masc 가 정한 것만 쓰고, 이 길은 reasoning 을 보내지 않는다. 고쳐 다시 보낸 masc id 메시지는 conflict 다(「이벤트 순서」「operation 찾기」). CopilotKit 이 보내는 값은 Q6 에서 쟀다.
+   - 확인: 새로 만든 operation 의 응답이 끝 전에 live frame 을 받는 시험, 입력 해석 표의 행마다 시험, 중복 전송 표의 행마다 시험(붙은 응답의 최종 글이 한 번인지 포함), `MESSAGES_SNAPSHOT` 을 포함한 응답이 순서 시험을 통과, snapshot frame 이 스키마 사본의 `MessagesSnapshotEvent` 를 통과.
+   - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, active native call 중 재시작해 다시 대기하는 경우, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. 묶음의 실행 head가 아닌 member로 다시 붙었을 때와 같은 operation 에 여러 번 다시 붙었을 때 snapshot 의 메시지 id 가 매번 같은지도 본다. 새 operation 에 thinking delta·snapshot·signature 이벤트를 보내서 외부 live 응답에 thinking 본문이나 해당 frame 이 없고 assistant 글은 도착하는지 본다. 고쳐 다시 보낸 masc id 메시지가 `idempotency_conflict` 인지도 본다. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
 4. **외부 클라이언트 확인**(D4)
 
 ## 5. 열린 질문
@@ -517,7 +544,20 @@ related: []
 - **Q3. provider native 도구, 큐 대기와 `ACTIVITY_*`.** `ACTIVITY_*` 는 `messages` 로 되돌아가지 않는 진행 표시다. native 도구의 진행과 큐 대기가 그 뜻에 맞는지 이벤트마다 본다.
 - **Q4. 검사기.** 정함(2026-11-30 운영자): pip 를 쓰지 않는다. 2026-11-28 `opam search` 로 JSON Schema 2020-12 검사기를 찾지 못했고, Python `jsonschema` 를 쓰면 `type-check` job 에 설치가 는다. 그래서 이 스키마가 쓰는 키워드만 OCaml 로 검사한다(D1).
 - **Q5. 인자 `snapshot`.** 정함(2026-12-01 운영자): 보낸 글과 같으면 frame 없음, 보낸 글로 시작하면 늘어난 부분만 `delta`, 앞부분이 다르면 `masc.KEEPER_TOOL_CALL_ARGS_REPLACED`(D2 「`snapshot`」). snapshot 은 OpenAI 호환·Ollama 서버가 `arguments` 를 문자열 대신 JSON 객체로 보낼 때와 Gemini 가 같은 값을 다시 보낼 때 온다(agent_sdk `InputJsonSnapshot`).
-- **Q6. CopilotKit 이 기본으로 보내는 값.** 단계 3 전에 실제 요청으로 본다. 볼 것은 `tools`·`context`·`forwardedProps` 의 값, threadId 를 정하는 설정, `protocolVersion` 이다. `context` 를 모델에 넘길지는 이 측정 뒤 정한다.
+- **Q6. CopilotKit 이 기본으로 보내는 값.** 측정함(2026-12-01, `@copilotkit/core`·`@copilotkit/runtime` 1.90.2, `@ag-ui/client` 1.0.5).
+  - 방법: `CopilotKitCore`(React hook 아래의 client)를 Node 에서 돌려 `CopilotRuntime`(v2, `HttpAgent` 하나)에 붙이고, `HttpAgent` 가 부르는 주소에 요청을 기록하는 로컬 서버를 뒀다. 밖으로 나가는 요청은 막고 기록했고 0건이었다.
+  - runtime 은 client 가 보낸 본문을 그대로 agent 에 넘긴다. 아래 값은 Node 에서 돌린 `CopilotKitCore` 가 정한 값이다. React provider 와 브라우저는 돌리지 않았다.
+  - `protocolVersion`: `"1.0"`. `state`: `{}`. `parentRunId`: 없음.
+  - `threadId`: agent 마다 만든 UUID. 같은 agent 의 run 끼리는 같다.
+    - Core 를 직접 쓸 때는 그 agent 의 `threadId` 를 바꾼다(`@ag-ui/client` `AgentConfig.threadId`, `AbstractAgent.threadId` setter).
+    - React 의 `CopilotChat` 은 마운트할 때 agent 의 `threadId` 를 자기 값으로 덮어쓴다. 그 값은 prop 또는 chat configuration 의 `threadId` 이고, 없으면 새 UUID 다(`@copilotkit/react-core` 1.90.2 배포물, #55982 리뷰). 그래서 React 앱은 그 `threadId` 를 `keeper:<name>` 으로 줘야 한다. 실제 화면은 D4 에서 확인한다.
+  - `runId`: run 마다 만든 UUID.
+  - `messages`: run 마다 그 thread 의 기록 전체. 앞 run 의 assistant 메시지도 agent 가 준 id 로 들어 있다.
+  - `tools`: 기본은 `[]`. frontend tool 을 등록하면 `{name, description, parameters(JSON Schema)}`.
+  - `context`: Core 측정에서는 기본이 `[]` 이고, 앱이 넣은 항목만 `{description, value}` 로 왔다. React provider 는 A2UI·Open Generative UI 를 켜면 앱 코드 없이 catalog·schema·design guideline 을 `context` 에 넣는다(#55982 리뷰). 기본 구성에서 켜지는지는 확인하지 않았다.
+  - `forwardedProps`: 늘 `__copilotkitRequestId`(요청마다 UUID)가 있고, 앱이 정한 `properties` 가 더해진다.
+  - 헤더(runtime → agent): `content-type: application/json`, `accept: text/event-stream`. 인증 헤더는 `HttpAgent` 의 `headers` 로 따로 줘야 한다.
+  - `context` 를 모델에 넘기지 않는 첫 버전 동작을 바꿀 근거는 측정에서 나오지 않았다.
 - **Q7. 실행 중 다시 붙기의 이어 흘리기.** 첫 버전은 끝날 때 snapshot 으로 보낸다. 실행 중에 이어 흘리려면 그 시점까지의 내용을 journal 에서 만들어야 하고, 아래가 같이 정해져야 한다.
   - journal 이 빠짐없다는 판정. seq 연속만으로는 continuation 턴 하나가 통째로 빠진 경우를 못 잡는다.
   - live owner 의 위치와 journal 끝을 맞대는 길.

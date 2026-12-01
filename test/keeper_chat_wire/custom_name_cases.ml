@@ -21,7 +21,8 @@ let custom_of (event : Ag_ui.event) =
   | Run_started _ | Run_finished _ | Run_error _ | Text_message_start _
   | Text_message_content _ | Text_message_end _ | Reasoning_start _
   | Reasoning_message_start _ | Reasoning_message_content _ | Reasoning_message_end _
-  | Reasoning_end _ | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ -> None
+  | Reasoning_end _ | Tool_call_start _ | Tool_call_args _ | Tool_call_end _
+  | Messages_snapshot _ -> None
 
 let carries (name : W.custom_name) event =
   Option.fold ~none:false ~some:(fun (custom : W.custom) -> custom.name = name) (custom_of event)

@@ -97,15 +97,20 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 ### D1. 자율 턴은 최종 판정에 따라 답 행을 쓰거나 쓰지 않는다
 
-행은 provider 까지 간 턴만 쓴다. "provider 까지 갔다"는 그 턴이 receipt 를 썼다(`Keeper_agent_run_receipt.finalize` 를 지났다)는 뜻으로 정한다.
+행은 receipt 를 쓴 턴만 쓴다. receipt 를 썼다는 것은 `Keeper_agent_run_receipt.finalize`(`keeper_agent_run.ml:2351`)를 지났다는 뜻이다. TurnRecord(`:2665`)도 그 뒤에 쓰이므로, 행은 "기록에 남은 턴"을 따라간다.
 
-- 지금 `turn_state.degraded_retry_settled` 는 이 판별에 쓸 수 없다. provider 전에 끝나는 여섯 출구(context 준비, tool 설정, checkpoint admission, gate evidence, 권한 gate, 소비하지 못한 continuation)도 `not_dispatched` settlement 를 만들고, 그 값도 `Some` 으로 올라간다(`keeper_unified_turn_execution.ml:328-339`, `keeper_agent_result.ml:141`).
+- 이 경계는 "provider 에 요청이 나갔다"와 다르다. `run_named` 안에서 요청 전에 거절된 시도(공식 client 의 pre-turn 인증 확인 실패, guidance 준비 실패, 요청 전 `InvalidConfig`·`Media` 거절, `Keeper_attempt_dispatch.Rejected_before_dispatch`)도 `finalize` 를 지나 receipt 를 남긴다. receipt 는 이때 `No_provider_attempt` 로 적는다(`keeper_agent_run_receipt.ml:25-32`).
+- 이런 턴은 D1 표의 다른 `Error` 갈래와 똑같이 다룬다. rest 나 deferred lane 이 아니면 실패 행을 쓴다. 인증·설정 문제는 운영자가 고칠 실패이므로 대화에 보인다.
+- 같은 원인이 깨어날 때마다 반복되면 실패 행도 턴마다 붙는다. 출처가 `turn_ref` 라서 행 수는 턴 수를 넘지 않는다. 묶거나 줄이는 장치(dedup·cap)는 두지 않는다. 반복은 원인을 고쳐 멈춘다.
+- "요청이 나갔다"를 경계로 삼는 안(시도 단위 `Keeper_attempt_dispatch` 를 settlement 까지 올림)은 고르지 않았다. 새 연결 코드가 들고, 운영자가 고칠 인증·설정 실패가 대화에서 빠진다.
+
+- 지금 `turn_state.degraded_retry_settled` 는 이 판별에 쓸 수 없다. receipt 전에 끝나는 여섯 출구(context 준비, tool 설정, checkpoint admission, gate evidence, 권한 gate, 소비하지 못한 continuation)도 `not_dispatched` settlement 를 만들고, 그 값도 `Some` 으로 올라간다(`keeper_unified_turn_execution.ml:328-339`, `keeper_agent_result.ml:141`). 이 출구들은 `keeper_agent_run.ml:1229` 까지에 있다.
 - 그래서 `Keeper_agent_result.turn_settlement` 를 닫힌 합타입으로 바꾼다. `not_dispatched` 의 lane·spend 칸은 늘 빈 값이므로 생성자에서 뺀다.
 
   ```ocaml
   type turn_settlement =
-    | Not_dispatched of Agent_core.Error.t
-    | Dispatched of
+    | Before_receipt of Agent_core.Error.t
+    | Receipted of
         { result : (run_result, Agent_core.Error.t) result
         ; degraded_retry_applied : Keeper_error_classify.degraded_retry option
         ; degraded_retry_deferred : Keeper_error_classify.degraded_retry option
@@ -114,10 +119,10 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
         }
   ```
 
-- `Not_dispatched` 는 행을 쓰지 않는다. 깨어날 때마다 같은 provider 전 실패가 반복되면 대화가 실패 행으로 찬다. 이 실패는 지금처럼 Keeper 상태와 결정 기록에 남는다. phase gate 에서 끝난 턴(`Turn_cancelled`·`Turn_skipped`, `keeper_unified_turn.ml:1397`)은 settlement 가 없으므로 쓰지 않는다.
-- 이 타입을 읽는 곳은 정의 밖의 `lib/keeper/` 7개 파일이다(`keeper_agent_run`·`keeper_agent_run_receipt`·`keeper_memory_os_recall`·`keeper_turn`·`keeper_unified_turn`·`keeper_unified_turn_execution`·`keeper_unified_turn_types`). 모두 2층에서 같이 고친다.
+- `Before_receipt` 는 행을 쓰지 않는다. 이 턴은 receipt 도 TurnRecord 도 남기지 않는, 기록상 돌지 않은 턴이다. 그 실패는 지금처럼 Keeper 상태와 결정 기록에 남는다. 권한 gate 처럼 흐름을 막는 출구가 섞여 있어, 대화에 실패로 보이면 실패가 아닌 것까지 실패로 읽힌다. phase gate 에서 끝난 턴(`Turn_cancelled`·`Turn_skipped`, `keeper_unified_turn.ml:1397`)은 settlement 가 없으므로 쓰지 않는다.
+- 이 타입을 쓰는 곳은 정의(`keeper_agent_result.ml`·`.mli`) 밖에 `lib/keeper/` 의 `keeper_agent_run`(`.ml`·`.mli`)·`keeper_agent_run_receipt`·`keeper_turn`·`keeper_unified_turn`·`keeper_unified_turn_execution`·`keeper_unified_turn_success.mli`·`keeper_unified_turn_types`(`.ml`·`.mli`)와, 레코드를 직접 만드는 시험 `test/test_keeper_terminal_reason_typed.ml:1599` 다. `keeper_memory_os_recall` 의 `turn_settlement_status` 는 이름만 비슷한 다른 타입이다. 모두 2층에서 같이 고친다.
 
-`Dispatched` 턴은 `run_turn` 의 최종 판정마다 행을 정한다. 모든 갈래를 적고 `_` 로 묶지 않는다.
+`Receipted` 턴은 `run_turn` 의 최종 판정마다 행을 정한다. 모든 갈래를 적고 `_` 로 묶지 않는다.
 
 | 최종 판정 | 대화 저장소 | 이유 |
 |---|---|---|
@@ -140,7 +145,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 ### D2. 쓰는 자리는 최종 판정 한 곳이고, 도구 투사와 따로 쓴다
 
-- 쓰는 자리는 `Keeper_unified_turn` 의 최종 판정(`keeper_unified_turn.ml:915` `match run_result with`) 하나다. 모든 자율 턴의 판정이 여기서 정해진다. 답 본문, `turn_outcome`, 도구 호출 목록은 이미 `turn_state.degraded_retry_settled` 의 settlement 로 올라온다(`keeper_unified_turn_execution.ml:339`). D1 의 합타입으로 바꾼 뒤에는 `Dispatched` 일 때만 쓴다.
+- 쓰는 자리는 `Keeper_unified_turn` 의 최종 판정(`keeper_unified_turn.ml:915` `match run_result with`) 하나다. 모든 자율 턴의 판정이 여기서 정해진다. 답 본문, `turn_outcome`, 도구 호출 목록은 이미 `turn_state.degraded_retry_settled` 의 settlement 로 올라온다(`keeper_unified_turn_execution.ml:339`). D1 의 합타입으로 바꾼 뒤에는 `Receipted` 일 때만 쓴다.
 - 판정을 행으로 바꾸는 함수는 D1 표를 그대로 옮긴 전체 함수다. 결과는 닫힌 합타입이다.
 
   ```ocaml
@@ -225,7 +230,14 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 표시는 배달 출처로만 정한다. 게시 도구로 올린 행(2.2)은 출처가 없으므로 「자율 턴」 표시가 붙지 않는다. 그 행은 지금처럼 게시한 대상(Discord·Slack·대시보드·native)의 lane 표시를 단다. 어느 턴이 게시했는지는 이 RFC 에서 화면에 드러내지 않는다.
 - 「Memory & Internal」 보기 설정은 자율 턴 답을 가리지 않는다. 지금은 도구를 안 쓴 자율 턴이 기본 설정에서 숨는다(`chat-blocks.ts` `isInternalOnly`).
 - 따로 접히는 자율 턴 카드(`chat-autonomous-card`)와 JSON 모양으로 자율 턴을 알아내던 분기는 지운다. 행의 배달 키가 종류를 정한다.
+- 상태 행(`Status { kind = No_visible_reply }`)은 "답 없이 끝남" 표시와 붙은 `Trace` 의 도구로 그린다. 대시보드에서 고칠 곳은 셋이다.
+  - 대화 탭의 행 디코더 `decodeHistoryRow`(`keepers-api.ts:750`)는 지금 `status` 블록을 옮기지 않는다.
+  - `normalizeBlocks`(`keeper-state.ts:575`)와 `ChatStatusBlock`(`types/core.ts:957`)은 `continuation_checkpoint`·`external_effect_pending` 두 값만 받는다. `no_visible_reply` 를 더한다.
+  - `api/schemas/keeper-chat-history.ts:225` 의 status 값 목록도 같이 고친다. 이 schema 는 모르는 값의 행을 거절한다.
+  - 3층 전에는 상태 행이 본문 없이 붙은 `Trace` 의 도구만 가진 행으로 보인다. 페이지는 깨지지 않는다.
+- 실패 행은 직접 대화의 실패 행과 같은 모양으로 그리고 「자율 턴」 표시를 단다.
 - TUI 는 `chat_transcript.ml` 이 `Autonomous_turn` 키를 도구 묶음에만 쓴다. 답 행이 assistant 답으로 들어가게 한다.
+- TUI 의 `Wire_fleet.chat_message`(`wire_fleet.mli`)는 `trace_tools` 는 읽지만 `Status` 블록은 읽지 않는다. 상태 종류만 담는 선택 필드를 더해 상태 행을 "답 없이 끝남" 으로 그린다. 실패 행은 이미 `Role_request_failure` 로 읽는다(`chat_transcript.ml:1568`).
 
 ### D7. 읽을 때 두 저장소를 섞던 길을 지운다
 
@@ -264,7 +276,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 대화 저장소는 보관 한도가 없으므로 자율 턴 답이 오래 남는다.
 - 대가:
   - 주인 규칙을 지키는 네 곳을 고친다(D3).
-  - `turn_settlement` 를 합타입으로 바꾸고 읽는 7개 파일을 고친다(D1).
+  - `turn_settlement` 를 합타입으로 바꾸고 쓰는 곳(lib 9개 파일, 시험 하나)을 고친다(D1).
   - `status_kind` 에 생성자 하나를 더한다(D5).
   - 모델 입력에서 새 행을 빼는 자리 둘(대화 창, Librarian)을 더한다(D4).
   - 답 행도 4 MiB 창과 `keeper_surface_read` 페이지의 자리를 차지한다. 여유와 줄어드는 폭은 D4 에 셌다.
@@ -279,7 +291,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 진행 중 카드가 비어 있던 일(11-30 17:57, 미리보기 없이 「자율 턴」 표시만 남음)은 다루지 않는다. 원인을 아직 모른다. 1층 PR 본문의 "남은 것"에 적는다.
 - 대시보드 `mergeLatestHistoryPage` 는 새로 읽은 첫 페이지와 가진 행이 겹치지 않으면 그 사이를 비워 둔다. 지금도 있는 동작이다. 행이 자주 붙는 Keeper 에서 더 자주 생길 수 있으므로 3층 PR 본문의 "남은 것"에 적는다.
 - 직접 대화의 행 모양은 바꾸지 않는다.
-- 취소된 자율 턴, provider 전에 끝난 자율 턴(`Not_dispatched`), 판정에 닿지 못한 자율 턴은 행을 남기지 않는다(D1). 앞의 둘은 결정 기록과 Keeper 상태에, 마지막은 TurnRecord 에 남는다.
+- 취소된 자율 턴, receipt 전에 끝난 자율 턴(`Before_receipt`), 판정에 닿지 못한 자율 턴은 행을 남기지 않는다(D1). 앞의 둘은 결정 기록과 Keeper 상태에, 마지막은 TurnRecord 에 남는다.
 - 말도 도구도 없이 끝난 자율 턴은 행을 남기지 않는다(D1).
 - `keeper_surface_read` 가 lane 으로 먼저 거른 뒤 한도를 적용하게 바꾸지 않는다. 도구 행에도 걸린 지금 동작이고, 바꾸려면 페이지 읽기가 행을 해석하며 세어야 한다.
 - 대화 창이 행 수를 채울 때까지 파일을 거슬러 읽게 바꾸지 않는다(D4).
@@ -300,14 +312,15 @@ native stack 다섯 층이다. 층마다 자기 changelog 조각을 둔다.
    → 확인:
    - 승인 없이 도구도 안 쓴 `Visible_reply` 턴 하나가 답 행 하나를 쓰고, `keeper_chat_appended` 를 한 번 내고, 페이지에 나온다.
    - D1 표의 갈래마다 행이 표대로 생기거나 생기지 않는다. input_required·rest·deferred lane·lane 없는 실패를 각각 하나씩 시험한다.
-   - provider 전에 끝난 턴(`Not_dispatched`)은 행을 쓰지 않는다. 권한 gate 거절과 context 준비 실패를 하나씩 시험한다.
+   - receipt 전에 끝난 턴(`Before_receipt`)은 행을 쓰지 않는다. 권한 gate 거절과 context 준비 실패를 하나씩 시험한다.
+   - `run_named` 안에서 요청 전에 거절된 턴(예: 요청 전 `InvalidConfig`)은 receipt 가 `No_provider_attempt` 이고, 실패 행 하나를 쓴다. 같은 거절이 이어진 두 턴은 행 둘을 쓴다.
    - 승인으로 이어진 턴에서 도구 투사가 `Projection_dropped` 여도 답 행이나 상태 행은 생긴다.
    - 도구를 쓴 `Reply` 행과 상태 행의 페이지 응답에 `Trace` 블록이 정확히 하나다.
    - 같은 턴을 두 번 쓰면 `Already_present` 이고 신호는 더 가지 않는다.
 3. **대시보드**: D6 의 대시보드 부분.
    → 확인(vitest): 도구 없는 자율 턴 답이 기본 보기 설정에서 보이고, 페이지의 행 순서가 그대로 그려진다. 상태 행이 "답 없이 끝남"으로 그려진다. 도구 행과 `Trace` 를 같이 가진 승인 턴이 도구를 한 번만 그린다.
 4. **TUI**: D6 의 TUI 부분.
-   → 확인: 답 행을 받은 저장 상태가 assistant 답을 담는다. 화면 문구는 시험하지 않는다(헌장 `build_and_ci`).
+   → 확인: 답 행을 받은 저장 상태가 assistant 답을 담는다. 상태 행을 받은 저장 상태가 상태 종류 `no_visible_reply` 를 담는다. 자율 턴 실패 행이 실패 행으로 담긴다. 화면 문구는 시험하지 않는다(헌장 `build_and_ci`).
 5. **지우기**: D7.
    → 확인: 지운 이름이 `lib/ test/ dashboard/src` 에서 `rg` 로 0건이고, `dune build @check` 와 대시보드 type-check 가 통과한다.
 
@@ -354,3 +367,13 @@ head `5bd8a06` 리뷰의 지적과 반영한 자리다. 지적마다 코드를 �
 | P3 | 4 MiB 여유의 단위가 다르다. 422 KB 는 본문 값이다 | 맞다. 422 KB 는 글자 수였고, JSON 문자열 바이트는 710 KB 다. 하루 글을 남긴 자율 턴도 258 이 아니라 572 였다(258 은 예약 채널만) | §3 표에 행 바이트(약 0.93 MB/일)를 더하고 D4 여유를 약 1.3배로 고쳤다. §8 열린 질문 |
 | P3 | 승인으로 이어진 `No_visible_reply` 턴은 투사가 버려지면 흔적이 없다 | 맞다 | 그 턴도 상태 행을 쓰도록 D1 표를 합쳤다 |
 | 권고 | 자율 답 행이 사람의 대기 메시지를 지우지 않는다는 읽기를 남긴다 | 맞다(`keeper_chat_observation_index.ml:75-122`) | D4 「대기 메시지」, §7 1층 확인 |
+
+## 부록 D. PR 리뷰 3회차 (context-reviewer, 2026-12-01)
+
+head `c7654e4` 리뷰의 지적과 반영한 자리다. 부록 C 의 `Not_dispatched`·`Dispatched` 는 이 회차에서 `Before_receipt`·`Receipted` 로 이름을 바꿨다.
+
+| 등급 | 지적 | 확인 | 반영 |
+|---|---|---|---|
+| P2 | "`finalize` 를 지났다"는 "provider 까지 갔다"가 아니다. 요청 전 거절도 receipt 를 남기고 실패 행을 쓴다 | 맞다(`keeper_agent_run.ml:1229`·`:2351`, `keeper_agent_run_receipt.ml:25-32`, `Keeper_attempt_dispatch.Rejected_before_dispatch`) | 리뷰가 낸 두 안 가운데 "receipt 가 있다"를 경계로 골랐다. D1 의 이름·문장·반복 처리, 6장, §7 2층 확인 |
+| P3 | 상태 행의 화면 규칙이 D6 과 4층에 없다 | 맞다(`keepers-api.ts:750`, `keeper-state.ts:575`, `types/core.ts:957`, `wire_fleet.mli` 의 `chat_message`) | D6, §7 4층 확인 |
+| P3 | 타입을 쓰는 파일 목록이 틀렸다 | 맞다. `keeper_memory_os_recall` 은 다른 타입이고, 시험 `test_keeper_terminal_reason_typed.ml:1599` 가 빠졌다 | D1 목록, 5.4 |

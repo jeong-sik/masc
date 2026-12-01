@@ -7,7 +7,7 @@
    [emit_transition] over it.
 
    Dependency direction: Keeper -> Turn, never the reverse. This module has zero
-   Keeper_* references (deps: Masc_domain from masc_types, ppx_tla, stdlib).
+   Keeper_* references. The implementation uses the standard library and ppx_tla.
 
    Formal contract: specs/keeper-turn-fsm/KeeperTurnFSM.tla. The [@tla.*] /
    [@@deriving tla] / [@@fsm_guard] annotations bind each state and the

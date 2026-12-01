@@ -1053,6 +1053,52 @@ let test_unreadable_metrics_store_is_not_an_empty_tool_audit () =
       | Complete -> Alcotest.fail "an unreadable tool audit settled as complete"))
 ;;
 
+let test_unreadable_activity_does_not_hide_the_keeper () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let dir = temp_dir () in
+  let previous_runtime = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore previous_runtime;
+      cleanup_dir dir)
+    (fun () ->
+      init_runtime_default_for_snapshot dir;
+      let config = Workspace.default_config dir in
+      ignore (Workspace.init config ~agent_name:None);
+      let meta = health_projection_meta ~total_turns:1 in
+      (match Keeper_meta_store.replace_snapshot config meta with
+       | Ok () -> () | Error detail -> Alcotest.fail detail);
+      let store = Keeper_types_support.keeper_metrics_store config meta.name in
+      let day = Filename.concat (Dated_jsonl.base_dir store) "2026-11/19.jsonl" in
+      Fs_compat.mkdir_p day;
+      let observation =
+        match Operator_control.snapshot_read ~read_policy:Dashboard_projection_read.Current
+                ~view:"keepers" ~include_messages:false ~include_summary_fields:false
+                ~lightweight_summary:false (operator_ctx env sw config "owner") with
+        | Dashboard_projection_cache.Observed observation -> observation
+        | Cached_json _ -> Alcotest.fail "Current returned cached JSON"
+      in
+      (match observation.completeness with
+       | Partial detail ->
+         Alcotest.(check bool) "recent activity read failure is recorded" true
+           (String_util.contains_substring detail "recent activity")
+       | Complete -> Alcotest.fail "unreadable recent activity settled as complete");
+      let open Yojson.Safe.Util in
+      let keepers = observation.json |> member "keepers" in
+      let row =
+        match keepers |> member "items" |> to_list
+              |> List.find_opt (fun item -> item |> member "name" = `String meta.name) with
+        | Some row -> row
+        | None -> Alcotest.fail "the recent activity read failure hid the Keeper"
+      in
+      Alcotest.(check bool) "recent activity is unavailable" true
+        (row |> member "recent_activity" = `Null);
+      Alcotest.(check bool) "Keeper is not listed as unread" true
+        (keepers |> member Keeper_snapshot_unread.section_field = `List []))
+;;
+
 (* #53379: when the compact runtime-trust cache hits its timeout circuit under
    [Reuse], the projection must report [`Null] with [Partial] completeness
    rather than projecting missing envelope fields as an empty trust object with
@@ -1317,6 +1363,8 @@ let () =
             test_unreadable_metrics_store_is_not_an_empty_tool_audit
         ; Alcotest.test_case "a trust cache timeout is partial and null rather than an empty trust summary" `Quick
             test_reuse_timeout_is_not_an_empty_runtime_trust
+        ; Alcotest.test_case "recent activity failure preserves the Keeper row" `Quick
+            test_unreadable_activity_does_not_hide_the_keeper
         ; Alcotest.test_case "Current retains actual inventory failure and confirmation expiry" `Quick
             test_current_snapshot_retains_inventory_failure_and_confirmation_deadline] );
       ( "runtime status"

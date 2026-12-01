@@ -400,6 +400,13 @@ is-default = true
      | Keeper_turn.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)
      | Keeper_turn.Turn_settled result ->
        if not (Tool_result.is_success result) then fail (Tool_result.message result));
+    (match Keeper_transition_audit.recent_completed_turns ~keeper_name ~limit:1 with
+     | [ turn ] ->
+       check bool "accepted direct turn is substantive in the audit" true
+         (turn.outcome = Keeper_transition_audit.Turn_substantive);
+       check bool "direct turn retains its chat cause" true
+         (turn.wake = Some Keeper_transition_audit.Chat_request)
+     | turns -> failf "expected one completed audit turn, got %d" (List.length turns));
     let terminal_call = match native_state binding with
       | Keeper_native_call.Terminal_unacknowledged (call, {Agent_core.Agent.outcome; recovery=Retire}) ->
         (* Core still rejects an empty terminal. Keeper's saved-tool proof

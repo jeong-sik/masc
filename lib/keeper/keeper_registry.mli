@@ -335,8 +335,11 @@ val set_turn_selected_runtime :
     [runtime.usage.last_turn_ts] for the completed turn. Idempotent —
     a stale token cannot finish a successor. Does not consume [fiber_wakeup]:
     an input may have arrived while this turn was running, and the heartbeat
-    sleep owns consumption of that signal. *)
+    sleep owns consumption of that signal. Chat supplies its dispatch
+    outcome. When omitted, the outcome is derived from the last phase of
+    the live observation. *)
 val mark_turn_finished :
+  ?outcome:Keeper_transition_audit.completed_turn_outcome ->
   observation_token:Keeper_turn_observation_token.t ->
   base_path:string -> string -> unit
 

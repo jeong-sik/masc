@@ -84,7 +84,7 @@ let set_turn_selected_runtime ~observation_token ~base_path name selected_runtim
 ;;
 
 
-let mark_turn_finished ~observation_token ~base_path name =
+let mark_turn_finished ?outcome ~observation_token ~base_path name =
   (* Terminal turn lifecycle step: freeze [current_turn_observation] into
      [last_completed_turn] and clear the live observation.  This is
      intentionally NOT routed through [set_turn_phase_direct]: it mutates the
@@ -105,7 +105,10 @@ let mark_turn_finished ~observation_token ~base_path name =
           { Keeper_transition_audit.turn_id = obs.turn_id
           ; started_at = obs.started_at
           ; ended_at = now
-          ; outcome = completed_turn_outcome_of_observation obs
+          ; outcome =
+              (match outcome with
+               | Some outcome -> outcome
+               | None -> completed_turn_outcome_of_observation obs)
           ; wake = Some (observe_turn_wake obs.wake)
           };
         let last_completed_turn = Some

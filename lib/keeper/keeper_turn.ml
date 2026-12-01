@@ -359,6 +359,7 @@ let run_direct_turn_with_fsm ~(keeper_name : string) ~(turn_id : int) f =
    direct-message entrypoint constructs a valid invocation request before
    reaching this function. *)
 let run_keeper_invocation_turn_admitted_inner
+      ~on_continuation_committed
       ~observation_token
       ~keeper_turn_id
       ~operation_id
@@ -1005,6 +1006,7 @@ let run_keeper_invocation_turn_admitted_inner
                     (Keeper_request_failure.Turn_continuation_unpersisted
                        { stage = Keeper_request_failure.Gate_suspend; detail })
                 | Ok true ->
+                  on_continuation_committed ();
                   let () = match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta with
                     | Ok () -> ()
                     | Error detail -> Log.Keeper.warn "direct Gate reconciliation: %s" detail in
@@ -1025,7 +1027,8 @@ let run_keeper_invocation_turn_admitted_inner
                 | None -> Error "direct runtime continuation was not captured"
                 | Some lane -> Keeper_direct_runtime_continuation.defer
                     ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
-                    ~session_dir ~session_id ~dispatch_snapshot lane in
+                    ~session_dir ~session_id ~dispatch_snapshot lane
+                    |> Result.map on_continuation_committed in
               commit_ended_turn ();
               Progress.stop_tracking turn_task_id;
               (match deferred with
@@ -1052,6 +1055,7 @@ let run_keeper_invocation_turn_admitted_inner
                   Keeper_direct_checkpoint_continuation.wait_preparation
                     ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
                     ~execution_digest:native_binding.execution_digest ~failure:err admission
+                  |> Result.map on_continuation_committed
                 | Some _, (None | Some (Keeper_agent_run.Gate_continuation _ | Runtime_continuation _))
                 | None, _ -> Ok () in
               let e_str = Agent_core.Error.to_string err in
@@ -1125,10 +1129,10 @@ let run_keeper_invocation_turn_admitted_inner
                     | _ :: _ -> Error "a turn cannot wait for a receipt and for input at once" in
                   let* _ = Keeper_owner_registry.defer_direct_input_wait
                       ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id ~request |> owner in
-                  Ok ()
+                  Ok (on_continuation_committed ())
                 | Runtime_agent.Completed _ | Yielded_to_durable_stimulus _ ->
                 if checkpoint_yield then
-                  match result.checkpoint with
+                  let continuation = match result.checkpoint with
                   | Some checkpoint -> Keeper_direct_checkpoint_continuation.defer
                       ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
                       ~session_dir ~session_id ~checkpoint ~receipt_waits
@@ -1141,6 +1145,8 @@ let run_keeper_invocation_turn_admitted_inner
                         | Ok frame -> Keeper_direct_checkpoint_continuation.defer_official
                             ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
                             ~settled_session ~frame ~receipt_waits))
+                  in
+                  Result.map on_continuation_committed continuation
                 else (match receipt_waits with
                   | [] -> Ok ()
                   | _ :: _ -> Error "the turn asked to wait for a receipt but did not end on a checkpoint") in
@@ -1288,16 +1294,24 @@ let run_keeper_invocation_turn_admitted
 
      [Cancelled] is logged like any other failure. Swallowing it silently is
      what let the same shape lose sandbox containers unnoticed (#30590). *)
-  let finish () =
+  (* Keep the acknowledged Owner write even if later projection or cleanup
+     raises. The tool result may carry a visible question for the same wait. *)
+  let continuation_committed = ref false in
+  let on_continuation_committed () = continuation_committed := true in
+  let finish outcome =
+    let outcome =
+      if !continuation_committed then Keeper_transition_audit.Turn_deferred else outcome
+    in
     try
       Eio.Cancel.protect (fun () ->
-        Keeper_registry.mark_turn_finished ~observation_token ~base_path name)
+        Keeper_registry.mark_turn_finished ~outcome ~observation_token ~base_path name)
     with
     | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
       Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn
   in
   match
     run_keeper_invocation_turn_admitted_inner
+      ~on_continuation_committed
       ~observation_token
       ~keeper_turn_id
       ~operation_id
@@ -1313,11 +1327,19 @@ let run_keeper_invocation_turn_admitted
       ctx
   with
   | result ->
-    finish ();
+    let outcome =
+      match result with
+      | Turn_settled (Tool_result.Completed _) -> Keeper_transition_audit.Turn_substantive
+      | Turn_settled (Tool_result.Deferred _) -> Keeper_transition_audit.Turn_deferred
+      | Turn_settled (Tool_result.Failed _) | Turn_failed _ ->
+        Keeper_transition_audit.Turn_failed
+    in
+    finish outcome;
     result
   | exception exn ->
-    finish ();
-    raise exn
+    let backtrace = Printexc.get_raw_backtrace () in
+    finish Keeper_transition_audit.Turn_failed;
+    Printexc.raise_with_backtrace exn backtrace
 ;;
 
 let handle_keeper_msg_admitted

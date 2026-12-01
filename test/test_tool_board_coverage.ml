@@ -1289,11 +1289,20 @@ let test_board_post_records_only_the_admitted_turn_origin () =
   let persisted = stored_post_json (parse_create_response_json result.raw_output) in
   Alcotest.(check string) "post carries the admitted turn" (Ids.Turn_ref.to_string turn_ref)
     Yojson.Safe.Util.(persisted |> member "origin" |> member "turn_ref" |> to_string);
+  let without_turn = Keeper_tool_board_runtime.handle_board_tool_with_outcome
+      ~meta ~turn_ref:None ~result_projection:Tool_output.default_model_projection
+      ~name:"masc_board_post" ~args in
+  let keeper_post = stored_post_json (parse_create_response_json without_turn.raw_output) in
+  let keeper_origin = Yojson.Safe.Util.member "origin" keeper_post in
+  Alcotest.(check string) "keeper provenance survives without an admitted turn" "masc_board_post"
+    Yojson.Safe.Util.(keeper_origin |> member "source" |> to_string);
+  Alcotest.(check bool) "no turn is invented" true
+    Yojson.Safe.Util.(keeper_origin |> member "turn_ref" = `Null);
   let unbound = dispatch_result "masc_board_post"
       (make_args [
         "author", `String "operator";
         "content", `String "Unbound origin coverage";
-        "origin", `Assoc [ "turn_ref", `String "invented#99" ];
+        "origin", `Assoc [ "turn_ref", `String "invented#99"; "source", `String "masc_board_post" ];
       ]) in
   let unbound_post = stored_post_json (Tool_result.data unbound) in
   Alcotest.(check bool) "caller-supplied origin does not enter the post" true

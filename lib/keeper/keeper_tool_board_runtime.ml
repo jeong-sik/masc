@@ -161,12 +161,9 @@ let handle_board_name_with_outcome
            args)
     in
     Log.Keeper.debug "board_args: %s" (Yojson.Safe.pretty_to_string board_args);
-    let post_origin =
-      Option.map (fun turn_ref ->
-        Board.keeper_authored_origin ~source:keeper_source ~turn_ref ()) turn_ref
-    in
+    let post_origin = Board.keeper_authored_origin ?turn_ref ~source:keeper_source () in
     let result =
-      Board_tool_dispatch.handle_tool ?post_origin ~reader
+      Board_tool_dispatch.handle_tool ~post_origin ~reader
         ~result_boundary keeper_source
         board_args
     in

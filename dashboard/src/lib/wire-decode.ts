@@ -96,6 +96,26 @@ export function expectRequiredNumberField(
   return value
 }
 
+/** `null` when the field is omitted. A field that is sent must be a string. */
+export function expectOptionalStringField(
+  record: Record<string, unknown>,
+  field: string,
+  context: string,
+): string | null {
+  if (record[field] === undefined) return null
+  return expectRequiredStringField(record, field, context)
+}
+
+/** `null` when the field is omitted. A field that is sent must be a finite number. */
+export function expectOptionalNumberField(
+  record: Record<string, unknown>,
+  field: string,
+  context: string,
+): number | null {
+  if (record[field] === undefined) return null
+  return expectRequiredNumberField(record, field, context)
+}
+
 export function expectRecordElements<T>(
   items: readonly unknown[],
   field: string,

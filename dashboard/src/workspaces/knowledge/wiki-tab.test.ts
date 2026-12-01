@@ -204,3 +204,134 @@ describe('WikiTab body links', () => {
     }
   })
 })
+
+describe('Knowledge reading a shared source', () => {
+  let container: HTMLDivElement
+  const origFetch = globalThis.fetch
+  const requested: string[] = []
+
+  beforeAll(async () => {
+    await preloadKnowledgeSubroute('wiki')
+  })
+
+  beforeEach(() => {
+    resetAuthStateForTests()
+    // An account admin: the editor stays closed because of the source, not the role.
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'acct-admin',
+      email: null,
+      displayName: 'admin',
+      role: 'admin',
+      csrfToken: 'csrf',
+      authMethods: { google: true, github: false, dev_token: false },
+      workspaceId: 'default',
+      readsSharedSource: true,
+    }
+    resetObserverStateForTests()
+    resourceCache.clearAll()
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    window.history.replaceState(null, '', '#/knowledge/wiki')
+    requested.length = 0
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      requested.push(url)
+      if (url.startsWith('/api/v1/wiki?')) {
+        const tag = new URL(url, 'http://dashboard').searchParams.get('tag')
+        // The columns the shared routes send, and no others (RFC 3.3).
+        const rows = [
+          { slug: 'page-a', title: 'Page A', summary: '', revision: 2, tags: ['x'] },
+          { slug: 'page-b', title: 'Page B', summary: 'The second page', revision: 1, tags: [] as string[] },
+        ]
+        return Promise.resolve(jsonResponse(sharedEnvelope({
+          pages: tag === null ? rows : rows.filter((row) => row.tags.includes(tag)),
+          tags: [{ tag: 'x', count: 1 }],
+        })))
+      }
+      if (url === '/api/v1/wiki/page-a') {
+        return Promise.resolve(jsonResponse(sharedEnvelope({
+          slug: 'page-a',
+          sha256: 'a'.repeat(64),
+          body_markdown: 'See [B](page-b.md) and [gone](page-gone.md).',
+          frontmatter: { title: 'Page A', revision: 2, tags: ['x'] },
+          media_refs: [],
+        })))
+      }
+      return Promise.resolve(jsonResponse({}))
+    }) as typeof fetch
+  })
+
+  afterEach(() => {
+    render(null, container)
+    container.remove()
+    globalThis.fetch = origFetch
+    vi.restoreAllMocks()
+    resourceCache.clearAll()
+    resetAuthStateForTests()
+    resetObserverStateForTests()
+  })
+
+  const sharedEnvelope = (data: unknown) =>
+    ({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000, data })
+
+  async function openKnowledge(subroute: string): Promise<void> {
+    act(() => {
+      render(html`<${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    })
+    await settle()
+  }
+
+  const byText = (text: string) =>
+    [...container.querySelectorAll<HTMLAnchorElement>('.kn-md-panel a')].find((a) => a.textContent === text)
+  const buttonLabels = () =>
+    [...container.querySelectorAll('button')].map((button) => (button.textContent ?? '').replace(/\s+/g, ' ').trim())
+
+  it('shows only what the source sends, read only, and opens links to listed pages in the tab', async () => {
+    await openKnowledge('wiki')
+
+    expect(container.querySelector('.kn-root > [role="note"]')?.textContent?.trim())
+      .toBe('다른 설치를 읽기 전용으로 보는 중입니다.')
+    expect(container.querySelector('.kn-md-panel')).not.toBeNull()
+    const labels = buttonLabels()
+    for (const label of ['+ 새 페이지', 'CAS 편집', 'Log']) expect(labels).not.toContain(label)
+    expect(labels.some((label) => label.startsWith('Lint'))).toBe(false)
+    expect(container.querySelector('select[aria-label="출처 필터"]')).toBeNull()
+    expect(container.querySelector('select[aria-label="페이지 정렬"]')).toBeNull()
+    const rowText = [...container.querySelectorAll('.kn-row-btn')].map((row) => row.textContent).join(' ')
+    expect(rowText).toContain('rev 2')
+    expect(rowText).not.toContain('←')
+    expect(container.textContent).not.toContain('수정:')
+    expect(container.querySelector('[data-testid="wiki-links-disclosure"]')).toBeNull()
+
+    expect(byText('B')?.getAttribute('href')).toBe('#/knowledge/wiki/page-b')
+    expect(byText('B')?.getAttribute('title')).toBe('The second page')
+    expect(byText('B')?.hasAttribute('target')).toBe(false)
+    expect(byText('gone')?.getAttribute('href')).toBe('page-gone.md')
+    expect(requested.filter((url) => /\/api\/v1\/wiki\/(lint|log)/.test(url))).toEqual([])
+  })
+
+  it('keeps a body link in the tab when a tag filter leaves its page out of the list', async () => {
+    await openKnowledge('wiki')
+
+    act(() => container.querySelector<HTMLElement>('[data-testid="wiki-tag-filter"]')!.click())
+    await settle()
+    act(() => document.querySelector<HTMLElement>('[data-testid="wiki-tag-x"]')!.click())
+    await settle()
+
+    expect(requested.some((url) => url.startsWith('/api/v1/wiki?') && url.includes('tag=x'))).toBe(true)
+    const rowTitles = [...container.querySelectorAll('.kn-row-title')].map((title) => title.textContent)
+    expect(rowTitles).toEqual(['Page A'])
+    expect(byText('B')?.getAttribute('href')).toBe('#/knowledge/wiki/page-b')
+  })
+
+  it("does not mount Memory, which would show this server's own records", async () => {
+    await openKnowledge('memory')
+
+    expect(container.textContent).toContain('다른 설치를 읽는 동안에는 이 서버의 Memory 를 보여 주지 않습니다.')
+    expect(requested.filter((url) => url.includes('memory'))).toEqual([])
+  })
+})

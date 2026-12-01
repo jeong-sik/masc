@@ -20,7 +20,6 @@ depends: [
   "atd" {= "4.2.0"}
   "atdgen" {= "4.2.0"}
   "atdgen-runtime" {= "4.2.0"}
-  "atdts" {= "4.2.0"}
   "atomic" {= "base"}
   "base" {= "v0.17.3"}
   "base-bigarray" {= "base"}

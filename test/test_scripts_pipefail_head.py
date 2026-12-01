@@ -92,7 +92,6 @@ class ScriptsPipefailHeadTest(unittest.TestCase):
 
     def test_modified_scripts_pass_bash_syntax_check(self):
         modified_scripts = [
-            "dashboard/scripts/gen-sse-types.sh",
             "scripts/build-linux-release.sh",
             "scripts/build-shim-static.sh",
             "scripts/bump-version.sh",

@@ -691,6 +691,23 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(view.getByTestId('tool-call-inspector-output').textContent).toBe(log)
   })
 
+  it('shows only recorded metadata for a delegation status lookup', () => {
+    const entry: KeeperToolCallEntry = {
+      ts: 100,
+      record_kind: 'tool_call',
+      keeper: 'code-reviewer-sister',
+      tool: 'masc_keeper_delegate_status',
+      duration_ms: 12,
+      wire_outcome: 'ok',
+      input: { operation_id: 'delegated-request' },
+      output: { state: 'queued' },
+    }
+    const view = render(html`<${KeeperToolCallInspector} keeperName=${entry.keeper} entry=${entry} />`)
+    const labels = [...view.getByTestId('tool-call-inspector-meta').querySelectorAll('.kp-pill')]
+      .map((label) => label.textContent?.trim())
+    expect(labels).toEqual(['masc_keeper_delegate_status', 'ok', '12ms'])
+  })
+
   it('preserves literal tool output and honors stored Markdown in history and live events', async () => {
     const log = '[WARN]: phase\n  * worker[2]\n\n<log>\n'
     const marker = `[masc:blob sha256=${'a'.repeat(64)} bytes=64 mime=text/markdown preview="**report**"]`

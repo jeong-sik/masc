@@ -409,7 +409,7 @@ load 실패를 말없이 버리는 reader 셋:
 - 서버 텔레메트리의 이름 분류는 그대로 둔다. 메트릭 라벨이고 화면 묶음이 아니다. 같은 뿌리라서 PR 본문 「남은 것」에 적는다.
   - `Tool_telemetry.tool_type_of_name`(`lib/tool_telemetry.ml:46`)
   - `Tool_dispatch.surface_of_tool_name`(`lib/tool/tool_dispatch.ml:127`)
-- 대시보드 Keeper 도구 호출의 reach 배지는 다른 축이다. 서버 `reach` 가 없을 때 이름으로 고른다(`dashboard/src/workspaces/keepers/tool-hierarchy.ts:98`).
+- 대시보드는 진행 중인 Keeper 도구 호출의 `reach` 를 서버 관측값에서 읽는다. 기록된 호출을 검사하는 화면은 해당 기록에 `reach` 가 없어 표시하지 않는다.
 - `effective_keeper_surface.tools`, add-on export, MCP 연결 도구는 inventory 행이 아니다. 이 도구들이 inventory 에 들어오는 날, 그 출처(add-on manifest 등)가 `domain` 을 선언해야 한다.
 - #49176 의 나머지는 다루지 않는다. 마지막 호출·Keeper 수·권한·상태 열과 Skill 사용량이다.
 

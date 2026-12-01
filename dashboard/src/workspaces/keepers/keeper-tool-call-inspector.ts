@@ -15,11 +15,6 @@ import { isAdminLockedForSession } from '../../routes/router'
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
 import { fetchKeeperToolResultApi, recordedToolOutcomeTone } from './keepers-api'
 import {
-  ToolHierarchyView,
-  buildToolCallHierarchy,
-  inferReachFromToolName,
-} from './tool-hierarchy'
-import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
   TOOL_RESULT_PAGE_BYTES,
   applyToolResultError,
@@ -35,8 +30,6 @@ import type { KeeperToolCallEntry } from './types'
 export interface KeeperToolCallInspectorProps {
   readonly keeperName: string
   readonly entry: KeeperToolCallEntry
-  readonly relatedEntries?: readonly KeeperToolCallEntry[]
-  readonly onSelectEntry?: (entry: KeeperToolCallEntry) => void
 }
 
 function formatEntryPayload(value: unknown): string {
@@ -213,12 +206,6 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   const formattedInput = useMemo(() => formatEntryPayload(entry.input), [entry.input])
   const previewOutput = useMemo(() => formatEntryPayload(entry.output), [entry.output])
   const rawEntryJson = useMemo(() => JSON.stringify(entry, null, 2), [entry])
-  const reachBadge = useMemo(() => inferReachFromToolName(entry.tool), [entry.tool])
-  const hierarchyNodes = useMemo(() => {
-    if (!props.relatedEntries || props.relatedEntries.length === 0) return []
-    const built = buildToolCallHierarchy(props.relatedEntries)
-    return built.filter((n) => n.kind === 'parallel_batch' || n.kind === 'delegate_chain')
-  }, [props.relatedEntries])
 
   const hydratedLoaded = resultState?.status === 'loaded'
   const effectiveOutput = hydratedLoaded
@@ -261,9 +248,6 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           ${entry.disposition ?? entry.wire_outcome}
         </span>
         <span class="kp-pill">${Math.round(entry.duration_ms)}ms</span>
-        <span class="kp-pill" data-tone=${reachBadge === '외부 · 네트워크' ? 'warn' : 'default'}>
-          ${reachBadge}
-        </span>
         ${entry.failure_class && html`
           <span class="kp-pill" data-tone="bad">${entry.failure_class}</span>
         `}
@@ -303,16 +287,6 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
             </div>
           </div>
         </details>
-      `}
-
-      ${hierarchyNodes.length > 0 && html`
-        <section class="kp-inspector-section" aria-label="실행 계층 (병렬 · 위임)" data-testid="tool-call-inspector-hierarchy">
-          <${ToolHierarchyView}
-            nodes=${hierarchyNodes}
-            activeExecutionId=${executionId || undefined}
-            onSelectEntry=${props.onSelectEntry}
-          />
-        </section>
       `}
 
       <!-- Input (Args) -->

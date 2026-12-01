@@ -1,27 +1,224 @@
-(** Mutable shared-source documents, distinct from immutable publications. *)
-type target = { artifact_id : string; generation : string }
-type selection = { target : target; position : Artifact_document_engine.selection }
-type t = private
-  { target : target; base_revision : int; base_sha256 : string; state : string
-  ; sequence : int; updated_by : string; updated_at : string; discussion : Artifact_discussion.event list }
-type command =
-  | Open of { artifact_id : string; revision : int }
-  | Merge of { target : target; updates : string list }
-  | Select of { target : target; anchor : int; head : int }
-  | Resolve of selection
-  | Edit of { selection : selection; expected : string; replacement : string }
-  | Discuss of { target : target; request : Artifact_discussion.request }
+(** Typed block-level shared artifact draft, 3-way merge batch execution,
+    and append-only JSONL journal (schema [masc.artifact_draft.v3],
+    RFC workspace-documents-are-written-together §4.2). *)
 
-val create : target:target -> base_revision:int -> base_sha256:string ->
-  state:string -> actor:string -> at:string -> (t, string) result
-val advance : ?discussion:Artifact_discussion.event list -> t -> state:string -> actor:string -> at:string -> (t, string) result
-val checkpoint : t -> base_revision:int -> base_sha256:string -> actor:string -> at:string -> (t, string) result
-(** Advance the publication base while retaining the exact CRDT state and
-    discussion. The store must establish that the new publication matches the
-    same observed draft before calling this constructor. *)
-val of_json : Yojson.Safe.t -> (t, string) result
-val to_json : t -> Yojson.Safe.t
+val schema : string
+
+type target =
+  { artifact_id : string
+  ; generation : string
+  }
+
+val equal_target : target -> target -> bool
+
+type block =
+  { id : Draft_block.Block_id.t
+  ; parent : Draft_block.Block_id.t option
+  ; body : Draft_block.body
+  ; rev : int
+  ; edited_by : string
+  ; edited_at : string
+  }
+
+type t = private
+  { target : target
+  ; base_publication : int
+  ; base_sha256 : string
+  ; rev : int
+  ; blocks : block list
+  ; discussion : Artifact_discussion.event list
+  }
+
+type position =
+  { parent : Draft_block.Block_id.t option
+  ; after : Draft_block.Block_id.t option
+  }
+
+type op =
+  | Insert of
+      { id : Draft_block.Block_id.t
+      ; at : position
+      ; body : Draft_block.body
+      }
+  | Update of
+      { id : Draft_block.Block_id.t
+      ; body : Draft_block.body
+      }
+  | Move of
+      { id : Draft_block.Block_id.t
+      ; at : position
+      }
+  | Delete of Draft_block.Block_id.t
+
+type save =
+  { target : target
+  ; expected : int
+  ; request : Draft_block.Draft_request_id.t
+  ; ops : op list
+  ; answering : string option
+  }
+
+type structure_problem =
+  | Parent_not_toggle
+  | Has_children
+  | Cycle
+
+type conflict_reason =
+  | Overlap of Draft_block_diff3.hunk list
+  | Kind_changed
+  | Deleted_meanwhile
+  | Changed_meanwhile
+  | Anchor_gone
+  | Structure of structure_problem
+
+type block_conflict =
+  { block : Draft_block.Block_id.t
+  ; reason : conflict_reason
+  }
+
+type invalid =
+  | Empty_batch
+  | Unknown_block of Draft_block.Block_id.t
+  | Expected_ahead
+  | Id_taken of Draft_block.Block_id.t
+  | Attachment_unreadable of Draft_block.Attachment_id.t
+  | Unknown_thread of string
+  | Request_reused
+
+type save_result =
+  | Saved of
+      { rev : int
+      ; blocks : block list
+      ; merged : Draft_block.Block_id.t list
+      }
+  | Conflict of
+      { current_rev : int
+      ; conflicts : block_conflict list
+      ; merged : block list
+      }
+  | Generation_changed of target
+  | Invalid of invalid
+  | Unavailable of string
+  | Commit_uncertain
+
+type delta =
+  { from_rev : int
+  ; rev : int
+  ; changed_blocks : block list
+  ; deleted_blocks : Draft_block.Block_id.t list
+  ; block_order : Draft_block.Block_id.t list
+  }
+
+type journal_entry =
+  | Opened of
+      { target : target
+      ; base_publication : int
+      ; base_sha256 : string
+      ; blocks : block list
+      ; actor : string
+      ; at : string
+      }
+  | Saved_entry of
+      { rev : int
+      ; request : Draft_block.Draft_request_id.t
+      ; fingerprint : string
+      ; actor : string
+      ; at : string
+      ; changed_blocks : block list
+      ; deleted_ids : Draft_block.Block_id.t list
+      ; block_order : Draft_block.Block_id.t list
+      ; merged_ids : Draft_block.Block_id.t list
+      ; answering : string option
+      }
+  | Discussed of
+      { event : Artifact_discussion.event
+      ; rev : int option
+      ; changed_block : block option
+      }
+  | Published of
+      { publication : int
+      ; base_sha256 : string
+      ; draft_revision : int
+      ; actor : string
+      ; at : string
+      }
+  | Exported of
+      { format : string
+      ; draft_revision : int
+      ; actor : string
+      ; at : string
+      }
+
+type history
+
+val current : history -> t
+val blocks_at_rev : history -> int -> block list option
+val render_at_rev : history -> int -> (string, string) result
+val delta : history -> since:int -> delta option
+val find_block : t -> Draft_block.Block_id.t -> block option
+val blocks_of_doc_nodes :
+  actor:string -> at:string -> Draft_block_markdown.doc_node list -> block list
+val doc_nodes_of_blocks :
+  block list -> (Draft_block_markdown.doc_node list, string) result
+val render_markdown : t -> (string, string) result
+val attachments_of_save : save -> Draft_block.Attachment_id.t list
+
+val open_entry :
+  target:target ->
+  base_publication:int ->
+  base_sha256:string ->
+  blocks:block list ->
+  actor:string ->
+  at:string ->
+  (journal_entry * history, string) result
+
+val fold_jsonl : string -> (history, string) result
+val entry_to_jsonl_line : journal_entry -> string
+val entry_of_json : Yojson.Safe.t -> (journal_entry, string) result
+
+val apply_save :
+  history ->
+  actor:string ->
+  at:string ->
+  save ->
+  [ `Commit of journal_entry * history * save_result | `Return of save_result ]
+
+val apply_discussion :
+  history ->
+  actor:string ->
+  at:string ->
+  mentions:Artifact_discussion.mention_receipt list ->
+  ?updated_block:block ->
+  Artifact_discussion.request ->
+  (journal_entry * history * Artifact_discussion.event, string) result
+
+val apply_published :
+  history ->
+  publication:int ->
+  base_sha256:string ->
+  draft_revision:int ->
+  actor:string ->
+  at:string ->
+  (journal_entry * history, string) result
+
+val invalid_to_string : invalid -> string
+val structure_problem_to_string : structure_problem -> string
+
 val target_to_json : target -> Yojson.Safe.t
-val selection_to_json : selection -> Yojson.Safe.t
 val target_of_json : Yojson.Safe.t -> (target, string) result
-val command_of_json : Yojson.Safe.t -> (command, string) result
+val block_to_json : block -> Yojson.Safe.t
+val block_of_json : Yojson.Safe.t -> (block, string) result
+val position_to_json : position -> Yojson.Safe.t
+val position_of_json : Yojson.Safe.t -> (position, string) result
+val op_to_json : op -> Yojson.Safe.t
+val op_of_author_json :
+  is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
+  Yojson.Safe.t ->
+  (op, string) result
+val save_of_author_json :
+  is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
+  Yojson.Safe.t ->
+  (save, string) result
+val save_result_to_json : save_result -> Yojson.Safe.t
+val delta_to_json : delta -> Yojson.Safe.t
+val draft_to_json : t -> Yojson.Safe.t

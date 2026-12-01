@@ -1,119 +1,475 @@
 module Draft = Artifact_draft
 module Store = Artifact_draft_store
+module Discussion = Artifact_discussion
 module Discovery = Keeper_artifact_discovery
+
 open Result.Syntax
+
 type command =
-  | Draft_command of Draft.command
-  | Read of Draft.target
   | Find of Discovery.query
   | Published of string
-  | Checkpoint of { target : Draft.target; expected_sequence : int; revision : int }
+  | Open of { artifact_id : string; revision : int }
+  | Read of
+      { target : Draft.target
+      ; blocks : Draft_block.Block_id.t list option
+      ; since : int option
+      }
+  | Edit of Draft.save
+  | Discuss of { target : Draft.target; request : Discussion.request }
+  | Publish of
+      { target : Draft.target
+      ; draft_revision : int
+      ; title : string option
+      ; summary : string option
+      ; task_id : Published_artifact.link_update
+      ; goal_id : Published_artifact.link_update
+      }
 
-let checkpoint_of_json = function
+let exact_fields allowed = function
   | `Assoc fields ->
     let names = List.map fst fields in
-    if List.length names <> List.length (List.sort_uniq String.compare names)
-       || List.exists (fun name -> not (List.mem name ["action"; "target"; "expected_sequence"; "revision"])) names
-    then Error "duplicate or unknown checkpoint field"
-    else
-      let* target = match List.assoc_opt "target" fields with
-        | Some json -> Draft.target_of_json json
-        | None -> Error "checkpoint requires target" in
-      let safe minimum = function
-        | Some (`Int n) when n >= minimum && Int64.of_int n <= 9_007_199_254_740_991L -> Ok n
-        | _ -> Error "checkpoint requires a valid sequence and revision" in
-      let* expected_sequence = safe 0 (List.assoc_opt "expected_sequence" fields) in
-      let* revision = safe 1 (List.assoc_opt "revision" fields) in
-      Ok (Checkpoint { target; expected_sequence; revision })
-  | _ -> Error "expected a checkpoint object"
+    if List.length names <> List.length (List.sort_uniq String.compare names) then
+      Error "duplicate fields"
+    else if List.exists (fun n -> not (List.mem n allowed)) names then
+      Error "unknown field"
+    else Ok fields
+  | _ -> Error "expected an object"
 
-let parse json =
-  let action = match json with `Assoc fields -> List.assoc_opt "action" fields | _ -> None in
+let safe_int ~min key fields =
+  match List.assoc_opt key fields with
+  | Some (`Int n) when n >= min && Int64.of_int n <= 9_007_199_254_740_991L ->
+    Ok n
+  | _ -> Error (Printf.sprintf "%s must be an integer >= %d" key min)
+
+let opt_safe_int ~min key fields =
+  match List.assoc_opt key fields with
+  | None | Some `Null -> Ok None
+  | Some (`Int n) when n >= min && Int64.of_int n <= 9_007_199_254_740_991L ->
+    Ok (Some n)
+  | Some _ -> Error (Printf.sprintf "%s must be an integer >= %d" key min)
+
+let opt_nonblank key fields =
+  match List.assoc_opt key fields with
+  | None | Some `Null -> Ok None
+  | Some (`String s) when String.trim s <> "" && String.is_valid_utf_8 s ->
+    Ok (Some s)
+  | Some _ -> Error (key ^ " must be a nonblank UTF-8 string")
+
+let parse_link_update key fields =
+  match List.assoc_opt key fields with
+  | None -> Ok Published_artifact.Unspecified
+  | Some `Null -> Ok Published_artifact.Clear
+  | Some (`String s) when String.trim s <> "" && String.is_valid_utf_8 s ->
+    Ok (Published_artifact.Set s)
+  | Some _ -> Error (key ^ " must be null or a nonblank UTF-8 string")
+
+let req_target fields =
+  match List.assoc_opt "target" fields with
+  | Some j -> Draft.target_of_json j
+  | None -> Error "target is required"
+
+let list_map_result f xs =
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | x :: rest ->
+      let* y = f x in
+      loop (y :: acc) rest
+  in
+  loop [] xs
+
+let parse ~is_keeper json =
+  let action =
+    match json with
+    | `Assoc fields -> List.assoc_opt "action" fields
+    | _ -> None
+  in
   match action with
   | Some (`String "find") ->
-    let* query = Discovery.query_of_json json in Ok (Find query)
+    let* query = Discovery.query_of_json json in
+    Ok (Find query)
   | Some (`String "published") ->
-    let* id = Discovery.published_id_of_json json in Ok (Published id)
-  | Some (`String "checkpoint") -> checkpoint_of_json json
+    let* id = Discovery.published_id_of_json json in
+    Ok (Published id)
+  | Some (`String "open") ->
+    let* fields = exact_fields [ "action"; "artifact_id"; "revision" ] json in
+    let* artifact_id =
+      match List.assoc_opt "artifact_id" fields with
+      | Some (`String id) when Published_artifact.valid_id id -> Ok id
+      | _ -> Error "open requires a valid artifact_id"
+    in
+    let* revision = safe_int ~min:1 "revision" fields in
+    Ok (Open { artifact_id; revision })
   | Some (`String "read") ->
-    (match json with
-     | `Assoc fields when List.length fields = 2 && List.mem_assoc "action" fields && List.mem_assoc "target" fields ->
-       let* target = Draft.target_of_json (List.assoc "target" fields) in
-       Ok (Read target)
-     | _ -> Error "read requires only action and target")
-  | _ ->
-    let* command = Draft.command_of_json json in match command with
-    | Draft.Merge _ -> Error "Keeper edits use selected text, not CRDT wire updates"
-    | Open _ | Select _ | Resolve _ | Edit _ | Discuss _ -> Ok (Draft_command command)
-let fail class_ message = Keeper_tool_execution.failure ~class_ ~effect_disposition:Tool_result.Proven_pre_effect message
-let refused = function
-  | Store.Invalid message -> fail Tool_result.Policy_rejection message
-  | Missing | Generation_conflict _ | Discussion_conflict _ as error -> fail Tool_result.Workflow_rejection (Store.error_message error)
-  | Transform_error { kind = (Invalid_request | Invalid_document | Invalid_selection); message } -> fail Tool_result.Policy_rejection message
-  | Transform_error { kind = Changed_selection; message } -> fail Tool_result.Workflow_rejection message
-  | Commit_uncertain draft -> Keeper_tool_execution.failure_data ~class_:Tool_result.Runtime_failure
-      ~effect_disposition:Tool_result.Effect_outcome_unknown
-      ~message:"The draft write may have committed. Read the current draft before retrying."
-      (`Assoc ["target", Draft.target_to_json draft.target; "attempted_sequence", `Int draft.sequence])
-  | Artifact_error (Published_artifact_store.Commit_uncertain { id; revision; message }) ->
-      Keeper_tool_execution.failure_data ~class_:Tool_result.Runtime_failure
-        ~effect_disposition:Tool_result.Effect_outcome_unknown ~message
-        (`Assoc ["artifact_id", `String id; "revision", `Int revision])
-  | Artifact_error (Published_artifact_store.Invalid message) -> fail Tool_result.Policy_rejection message
-  | Artifact_error (Published_artifact_store.Missing | Conflict _) as error -> fail Tool_result.Workflow_rejection (Store.error_message error)
-  | Artifact_error (Published_artifact_store.Unavailable _) | Transform_error { kind = Unavailable; _ } | Unavailable _ as error ->
-      fail Tool_result.Runtime_failure (Store.error_message error)
-let data (view : Store.view) =
-  `Assoc ["target", Draft.target_to_json view.draft.target;
-    "base_revision", `Int view.draft.base_revision; "base_sha256", `String view.draft.base_sha256;
-    "sequence", `Int view.draft.sequence; "updated_by", `String view.draft.updated_by;
-    "updated_at", `String view.draft.updated_at; "content", `String view.content;
-    "next_request_id", `String (Random_id.uuid_v7 ());
-    "discussion_receipts", Artifact_discussion.events_to_json view.draft.discussion;
-    "threads", `List (List.map Artifact_discussion.thread_to_json (Artifact_discussion.threads view.draft.discussion |> Result.get_ok));
-    "selection", (match view.selection with None -> `Null | Some (selection, _, _) -> Draft.selection_to_json selection);
-    "range", (match view.selection with None -> `Null | Some (_, anchor, head) -> `Assoc ["anchor", `Int anchor; "head", `Int head])]
-let result ~base_path start_time data =
-  let result = Tool_result.make_ok ~tool_name:"keeper_artifact_draft" ~start_time ~data () in
-  match Tool_bridge.attach_artifact_manifest ~projection:Tool_output.Inline_with_reference ~base_path result with
+    let* fields =
+      exact_fields [ "action"; "target"; "blocks"; "since" ] json
+    in
+    let* target = req_target fields in
+    let* blocks =
+      match List.assoc_opt "blocks" fields with
+      | None | Some `Null -> Ok None
+      | Some (`List items) ->
+        let* ids =
+          list_map_result
+            (function
+              | `String raw -> Draft_block.Block_id.of_string raw
+              | _ -> Error "blocks must contain block id strings")
+            items
+        in
+        Ok (Some ids)
+      | Some _ -> Error "blocks must be an array of block ids"
+    in
+    let* since = opt_safe_int ~min:0 "since" fields in
+    Ok (Read { target; blocks; since })
+  | Some (`String "edit") ->
+    let* fields =
+      exact_fields
+        [ "action"; "target"; "expected"; "request"; "ops"; "answering" ]
+        json
+    in
+    let save_fields =
+      List.filter (fun (k, _) -> not (String.equal k "action")) fields
+    in
+    let* save = Draft.save_of_author_json ~is_keeper (`Assoc save_fields) in
+    Ok (Edit save)
+  | Some (`String "discuss") ->
+    let* fields =
+      exact_fields [ "action"; "target"; "discussion_request" ] json
+    in
+    let* target = req_target fields in
+    let* req_json =
+      match List.assoc_opt "discussion_request" fields with
+      | Some j -> Ok j
+      | None -> Error "discuss requires discussion_request"
+    in
+    let* request = Discussion.request_of_author_json ~is_keeper req_json in
+    Ok (Discuss { target; request })
+  | Some (`String "publish") ->
+    let* fields =
+      exact_fields
+        [ "action"
+        ; "target"
+        ; "draft_revision"
+        ; "title"
+        ; "summary"
+        ; "task_id"
+        ; "goal_id"
+        ]
+        json
+    in
+    let* target = req_target fields in
+    let* draft_revision = safe_int ~min:0 "draft_revision" fields in
+    let* title = opt_nonblank "title" fields in
+    let* summary = opt_nonblank "summary" fields in
+    let* task_id = parse_link_update "task_id" fields in
+    let* goal_id = parse_link_update "goal_id" fields in
+    Ok (Publish { target; draft_revision; title; summary; task_id; goal_id })
+  | Some (`String other) ->
+    Error ("unknown keeper_artifact_draft action: " ^ other)
+  | Some _ | None ->
+    Error
+      "action must be one of find, published, open, read, edit, discuss, publish"
+
+let fail class_ message =
+  Keeper_tool_execution.failure ~class_
+    ~effect_disposition:Tool_result.Proven_pre_effect message
+
+let fail_data ~class_ ~effect_disposition ~message data =
+  Keeper_tool_execution.failure_data ~class_ ~effect_disposition ~message data
+
+let thread_view_to_json (tv : Store.thread_view) =
+  Discussion.thread_to_json ~anchor_state:tv.anchor_state tv.thread
+
+let full_view_json (view : Store.full_view) =
+  `Assoc
+    [ "mode", `String "full"
+    ; "target", Draft.target_to_json view.draft.target
+    ; "base_publication", `Int view.draft.base_publication
+    ; "base_sha256", `String view.draft.base_sha256
+    ; "rev", `Int view.draft.rev
+    ; "blocks", `List (List.map Draft.block_to_json view.blocks)
+    ; "content", `String view.content
+    ; "threads", `List (List.map thread_view_to_json view.threads)
+    ; "next_request_id", `String (Random_id.uuid_v7 ())
+    ]
+
+let delta_view_json (view : Store.delta_view) =
+  `Assoc
+    [ "mode", `String "delta"
+    ; "target", Draft.target_to_json view.target
+    ; "base_publication", `Int view.base_publication
+    ; "base_sha256", `String view.base_sha256
+    ; "from_rev", `Int view.delta.from_rev
+    ; "rev", `Int view.delta.rev
+    ; "changed_blocks", `List (List.map Draft.block_to_json view.delta.changed_blocks)
+    ; "deleted_blocks",
+      `List
+        (List.map
+           (fun id -> `String (Draft_block.Block_id.to_string id))
+           view.delta.deleted_blocks)
+    ; "block_order",
+      `List
+        (List.map
+           (fun id -> `String (Draft_block.Block_id.to_string id))
+           view.delta.block_order)
+    ; "threads", `List (List.map thread_view_to_json view.threads)
+    ; "next_request_id", `String (Random_id.uuid_v7 ())
+    ]
+
+let ok_result ~base_path start_time data =
+  let result =
+    Tool_result.make_ok ~tool_name:"keeper_artifact_draft" ~start_time ~data ()
+  in
+  match
+    Tool_bridge.attach_artifact_manifest
+      ~projection:Tool_output.Inline_with_reference
+      ~base_path
+      result
+  with
   | Ok result -> Keeper_tool_execution.of_tool_result result
-  | Error _ -> Keeper_tool_execution.failure_data ~class_:Tool_result.Runtime_failure
+  | Error _ ->
+    fail_data
+      ~class_:Tool_result.Runtime_failure
       ~effect_disposition:Tool_result.Proven_post_effect
-      ~message:"The draft operation completed, but its result manifest could not be stored. Read the current draft before retrying."
+      ~message:
+        "The draft operation completed, but its result manifest could not be stored. Read the current draft before retrying."
       data
-let handle ?runner ~base_path ~keeper ~args () =
+
+let refused_artifact_error = function
+  | Published_artifact_store.Invalid msg -> fail Tool_result.Policy_rejection msg
+  | Published_artifact_store.Missing | Published_artifact_store.Conflict _ as err ->
+    fail Tool_result.Workflow_rejection
+      (Published_artifact_store.error_message err)
+  | Published_artifact_store.Unavailable msg ->
+    fail Tool_result.Runtime_failure msg
+  | Published_artifact_store.Commit_uncertain { id; revision; message } ->
+    fail_data
+      ~class_:Tool_result.Runtime_failure
+      ~effect_disposition:Tool_result.Effect_outcome_unknown
+      ~message
+      (`Assoc [ "artifact_id", `String id; "revision", `Int revision ])
+
+let refused_open = function
+  | Store.Open_invalid msg -> fail Tool_result.Policy_rejection msg
+  | Store.Html_publication ->
+    fail Tool_result.Workflow_rejection
+      (Store.open_error_message Store.Html_publication)
+  | Store.Open_publication_moved { latest } as err ->
+    fail_data
+      ~class_:Tool_result.Workflow_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      ~message:(Store.open_error_message err)
+      (`Assoc
+         [ "status", `String "publication_moved"
+         ; "latest", `Int latest
+         ])
+  | Store.Unsupported_markdown { line; structure } as err ->
+    fail_data
+      ~class_:Tool_result.Workflow_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      ~message:(Store.open_error_message err)
+      (`Assoc
+         [ "reason", `String "unsupported_markdown"
+         ; "line", `Int line
+         ; "structure",
+           `String (Draft_block_markdown.unsupported_structure_to_string structure)
+         ])
+  | Store.Open_parse_error msg -> fail Tool_result.Workflow_rejection msg
+  | Store.Open_artifact_error err -> refused_artifact_error err
+  | Store.Open_unavailable msg -> fail Tool_result.Runtime_failure msg
+  | Store.Open_commit_uncertain ->
+    fail_data
+      ~class_:Tool_result.Runtime_failure
+      ~effect_disposition:Tool_result.Effect_outcome_unknown
+      ~message:(Store.open_error_message Store.Open_commit_uncertain)
+      (`Assoc [ "status", `String "commit_uncertain" ])
+
+let refused_read = function
+  | Store.Read_invalid msg -> fail Tool_result.Policy_rejection msg
+  | Store.Read_missing ->
+    fail Tool_result.Workflow_rejection (Store.read_error_message Store.Read_missing)
+  | Store.Read_generation_changed target as err ->
+    fail_data
+      ~class_:Tool_result.Workflow_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      ~message:(Store.read_error_message err)
+      (`Assoc
+         [ "status", `String "generation_changed"
+         ; "target", Draft.target_to_json target
+         ])
+  | Store.Read_unavailable msg -> fail Tool_result.Runtime_failure msg
+
+let refused_discuss = function
+  | Store.Discuss_invalid msg -> fail Tool_result.Policy_rejection msg
+  | Store.Discuss_missing ->
+    fail Tool_result.Workflow_rejection
+      (Store.discuss_error_message Store.Discuss_missing)
+  | Store.Discuss_generation_changed target as err ->
+    fail_data
+      ~class_:Tool_result.Workflow_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      ~message:(Store.discuss_error_message err)
+      (`Assoc
+         [ "status", `String "generation_changed"
+         ; "target", Draft.target_to_json target
+         ])
+  | Store.Discuss_conflict msg -> fail Tool_result.Workflow_rejection msg
+  | Store.Discuss_anchor_unavailable state as err ->
+    fail_data
+      ~class_:Tool_result.Workflow_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      ~message:(Store.discuss_error_message err)
+      (`Assoc [ "anchor_state", Discussion.anchor_state_to_json state ])
+  | Store.Discuss_unavailable msg -> fail Tool_result.Runtime_failure msg
+  | Store.Discuss_commit_uncertain ->
+    fail_data
+      ~class_:Tool_result.Runtime_failure
+      ~effect_disposition:Tool_result.Effect_outcome_unknown
+      ~message:(Store.discuss_error_message Store.Discuss_commit_uncertain)
+      (`Assoc [ "status", `String "commit_uncertain" ])
+
+let handle ?is_keeper ~base_path ~keeper ~args () =
   let start_time = Tool_timing.start () in
-  match parse args with
+  let keeper_pred =
+    match is_keeper with
+    | Some pred -> pred
+    | None -> Store.is_known_keeper ~base_path
+  in
+  match parse ~is_keeper:keeper_pred args with
   | Error message -> fail Tool_result.Policy_rejection message
   | Ok command ->
-      let read target =
-        let* view = Store.read ?runner ~base_path ~artifact_id:target.Draft.artifact_id () in
-        if view.draft.target = target then Ok view else Error (Store.Generation_conflict view.draft.target) in
-      match command with
-      | Find query -> Discovery.find ~base_path query
-      | Published id -> Discovery.published ~base_path ~id
-      | Checkpoint { target; expected_sequence; revision } ->
-        (match Store.checkpoint ?runner ~base_path ~actor:keeper ~target ~expected_sequence ~revision () with
-         | Error (Store.Draft_error error) -> refused error
-         | Error (Store.Sequence_conflict _ | Store.Draft_snapshot_changed | Store.Published_content_mismatch
-                 | Store.Published_base_mismatch | Store.Published_format_mismatch as error) ->
-           fail Tool_result.Workflow_rejection (Store.checkpoint_error_message error)
-         | Ok outcome ->
-           let view, status = match outcome with
-             | Store.Checkpointed view -> view, "checkpointed"
-             | Store.Already_current view -> view, "already_current" in
-           Eio.Cancel.protect (fun () ->
-             let payload = match data view with
-               | `Assoc fields -> `Assoc (("checkpoint", `String status) :: fields)
-               | other -> other in
-             result ~base_path start_time payload))
-      | Read target ->
-        (match read target with Error error -> refused error | Ok view ->
-          Eio.Cancel.protect (fun () -> result ~base_path start_time (data view)))
-      | Draft_command command ->
-        match Store.execute ?runner ~base_path ~actor:keeper command with
-        | Error error -> refused error
+    (match command with
+     | Find query -> Discovery.find ~base_path query
+     | Published id -> Discovery.published ~base_path ~id
+     | Open { artifact_id; revision } ->
+       (match
+          Store.open_draft ~is_keeper:keeper_pred ~base_path ~actor:keeper
+            ~artifact_id ~revision ()
+        with
+        | Error err -> refused_open err
         | Ok view ->
-          (* A suspended operation can commit while its owner ends. Preserve
-             its committed result. *)
-          Eio.Cancel.protect (fun () -> result ~base_path start_time (data view))
+          Eio.Cancel.protect (fun () ->
+            ok_result ~base_path start_time (full_view_json view)))
+     | Read { target; blocks; since } ->
+       (match
+          Store.read ~require_generation:target.generation
+            ~since_generation:target.generation ?since ?blocks
+            ~base_path ~artifact_id:target.artifact_id ()
+        with
+        | Error err -> refused_read err
+        | Ok (Store.Full view) ->
+          Eio.Cancel.protect (fun () ->
+            ok_result ~base_path start_time (full_view_json view))
+        | Ok (Store.Delta view) ->
+          Eio.Cancel.protect (fun () ->
+            ok_result ~base_path start_time (delta_view_json view)))
+     | Edit save ->
+       (match Store.save ~actor_is_keeper:true ~base_path ~actor:keeper save with
+        | Draft.Saved _ as res ->
+          Eio.Cancel.protect (fun () ->
+            let payload =
+              match Draft.save_result_to_json res with
+              | `Assoc fields ->
+                `Assoc
+                  (("next_request_id", `String (Random_id.uuid_v7 ())) :: fields)
+              | other -> other
+            in
+            ok_result ~base_path start_time payload)
+        | Draft.Conflict _ as res ->
+          fail_data
+            ~class_:Tool_result.Workflow_rejection
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            ~message:
+              "Some blocks conflicted with concurrent edits. Preserve returned merged blocks, resolve conflicts, advance expected to current_rev, and retry with a new request id."
+            (Draft.save_result_to_json res)
+        | Draft.Generation_changed _ as res ->
+          fail_data
+            ~class_:Tool_result.Workflow_rejection
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            ~message:"shared draft generation changed; reopen the document"
+            (Draft.save_result_to_json res)
+        | Draft.Invalid reason ->
+          fail Tool_result.Policy_rejection (Draft.invalid_to_string reason)
+        | Draft.Unavailable msg -> fail Tool_result.Runtime_failure msg
+        | Draft.Commit_uncertain ->
+          fail_data
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:Tool_result.Effect_outcome_unknown
+            ~message:
+              "The draft save may have committed. Read the current draft or replay the exact request id before retrying."
+            (Draft.save_result_to_json Draft.Commit_uncertain))
+     | Discuss { target; request } ->
+       (match
+          Store.discuss ~is_keeper:keeper_pred ~actor_is_keeper:true
+            ~base_path ~actor:keeper ~target request
+        with
+        | Error err -> refused_discuss err
+        | Ok { view; event; replayed } ->
+          Eio.Cancel.protect (fun () ->
+            let payload =
+              match full_view_json view with
+              | `Assoc fields ->
+                `Assoc
+                  (("event", Discussion.event_to_json event)
+                   :: ("replayed", `Bool replayed)
+                   :: fields)
+              | other -> other
+            in
+            ok_result ~base_path start_time payload))
+     | Publish { target; draft_revision; title; summary; task_id; goal_id } ->
+       (match
+          Store.publish ~base_path ~actor:keeper ~target ~draft_revision
+            ?title ?summary ~task_id ~goal_id ()
+        with
+        | Store.Published { publication; draft; already_current } ->
+          Eio.Cancel.protect (fun () ->
+            ok_result ~base_path start_time
+              (`Assoc
+                 [ "status", `String "published"
+                 ; "already_current", `Bool already_current
+                 ; "artifact",
+                   Published_artifact.summary_to_json
+                     ~id:draft.target.artifact_id publication
+                 ; "target", Draft.target_to_json draft.target
+                 ; "base_publication", `Int draft.base_publication
+                 ; "base_sha256", `String draft.base_sha256
+                 ; "rev", `Int draft.rev
+                 ; "next_request_id", `String (Random_id.uuid_v7 ())
+                 ]))
+        | Store.Publication_moved { latest } ->
+          fail_data
+            ~class_:Tool_result.Workflow_rejection
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            ~message:
+              (Printf.sprintf
+                 "artifact was published externally (latest revision %d); reconcile before publishing"
+                 latest)
+            (`Assoc
+               [ "status", `String "publication_moved"
+               ; "latest", `Int latest
+               ])
+        | Store.Base_uncertain { publication } ->
+          fail_data
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:Tool_result.Effect_outcome_unknown
+            ~message:
+              (Printf.sprintf
+                 "Publication revision %d succeeded, but updating the draft base did not complete. Retry the exact publish call to record the base idempotently."
+                 publication)
+            (`Assoc
+               [ "status", `String "base_uncertain"
+               ; "publication", `Int publication
+               ])
+        | Store.Publish_invalid msg -> fail Tool_result.Policy_rejection msg
+        | Store.Publish_missing ->
+          fail Tool_result.Workflow_rejection "shared draft not found"
+        | Store.Publish_generation_changed current_target ->
+          fail_data
+            ~class_:Tool_result.Workflow_rejection
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            ~message:"shared draft generation changed; reopen the document"
+            (`Assoc
+               [ "status", `String "generation_changed"
+               ; "target", Draft.target_to_json current_target
+               ])
+        | Store.Publish_artifact_error err -> refused_artifact_error err
+        | Store.Publish_unavailable msg -> fail Tool_result.Runtime_failure msg))

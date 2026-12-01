@@ -2,42 +2,45 @@ name = "keeper_artifact_draft"
 defer_loading = true
 description = """
 Find published workspace artifacts, read their latest published source, and
-edit a shared artifact source together with other Keepers.
-find searches title, summary, all revision authors, Task and Goal references, returning
-candidate ids and current revisions. It does not decide whether a candidate is
-the same document. Follow next_cursor with the same query; if matching artifacts
-or catalog diagnostics change, restart the search. An unreadable_count above zero means that absence
-is not established. The catalog is read entry by entry, so an empty result is
-not an atomic proof of absence while other writers publish. published reads the latest immutable publication. Open an
-artifact revision to obtain its bound target, then select UTF-16 source indices
-and copy the returned selection unchanged into edit with the exact expected
-text and replacement. Other edits move relative positions; changed selected
-text is refused. Read current source after a refused or uncertain write before
-retrying. No CRDT state/base64 is exposed. This changes the shared draft;
-publishing a document revision is a separate operation.
-After publishing the exact shared draft content, checkpoint its target, observed
-sequence and returned revision. It only advances the draft's base if the latest
-publication, format, source and draft sequence still match. A refusal or
-uncertain result requires reading the publication and draft before deciding
-what to do next; later edits are never discarded.
-For comments and proposals use discuss with target and request. Copy next_request_id
-from the previous result into request.id once per new operation; reuse it only to
-reconcile that exact operation. request.command.kind is comment/reply/resolve/
-reopen/accept/reject. A comment binds position and exact quote from the shared
-source, body is your comment, and optional proposal is replacement source text.
-Accept applies a pending proposal only if the original quoted text still matches."""
+collaboratively edit, discuss, and publish shared Markdown artifact drafts by
+typed block ID.
+find searches title, summary, all revision authors, Task and Goal references,
+returning candidate ids and current revisions. Follow next_cursor with the same
+query; if matching artifacts or catalog diagnostics change, restart the search.
+published reads the latest immutable publication.
+open creates or returns the shared block draft for a Markdown publication
+revision (HTML publications and unsupported Markdown structures are refused).
+read returns the current blocks and derived thread anchor states, optionally
+filtered by block IDs or returning a delta since a known draft revision.
+edit submits an atomic batch of typed block ops (insert/update/move/delete)
+with expected draft revision and a fresh UUIDv7 request id from next_request_id.
+Concurrent edits to different blocks or non-overlapping lines in the same block
+auto-merge via 3-way diff. On partial Conflict, keep the returned merged blocks,
+resolve each conflicting block, advance expected to current_rev, and retry with
+a fresh request id. Media blocks promote readable ephemeral captures to durable
+retention atomically on save. Optional answering marks a discussion thread
+answered by this save.
+discuss posts or resolves block-anchored comments and replacement proposals via
+discussion_request ({id, command}). Mentioning @<Keeper> in a comment or reply
+records a mention receipt. Accept applies a pending proposal atomically only
+while the quote anchor resolves uniquely (anchored).
+publish renders the requested draft_revision to Markdown, publishes the next
+artifact revision, and records the new base_publication in the draft. If
+base_uncertain is returned, retrying the same publish call records the draft
+base idempotently without publishing a duplicate revision."""
 additional_properties = false
 
 [[params]]
 name = "action"
 type = "string"
-enum = ["find", "published", "open", "read", "select", "resolve", "edit", "discuss", "checkpoint"]
+enum = ["find", "published", "open", "read", "edit", "discuss", "publish"]
 required = true
 
 [[params]]
 name = "query"
 type = "string"
 description = "find: whitespace-separated search terms; an empty string lists all published workspace artifacts."
+
 [[params]]
 name = "cursor"
 type = "object"
@@ -56,23 +59,18 @@ required = true
 name = "artifact_id"
 type = "string"
 description = "open or published: existing published artifact id."
+
 [[params]]
 name = "revision"
 type = "integer"
 minimum = 1
-description = "open: publication used to create the draft; checkpoint: the newly published revision."
-
-[[params]]
-name = "expected_sequence"
-type = "integer"
-minimum = 0
-description = "checkpoint: exact shared draft sequence whose content was published."
+description = "open: publication revision used to seed the shared block draft."
 
 [[params]]
 name = "target"
 type = "object"
 additional_properties = false
-description = "read/select/checkpoint: exact target returned by open."
+description = "read/edit/discuss/publish: exact target returned by open."
 [[params.params]]
 name = "artifact_id"
 type = "string"
@@ -83,70 +81,71 @@ type = "string"
 required = true
 
 [[params]]
-name = "anchor"
-type = "integer"
-minimum = 0
-description = "select: UTF-16 source index."
-[[params]]
-name = "head"
-type = "integer"
-minimum = 0
-description = "select: UTF-16 source index."
+name = "blocks"
+type = "array"
+description = "read: optional subset of block UUIDv7 IDs to project."
+[params.items]
+type = "string"
 
 [[params]]
-name = "selection"
-type = "object"
-additional_properties = false
-description = "resolve/edit: exact selection object returned by select."
-[[params.params]]
-name = "target"
-type = "object"
-required = true
-additional_properties = false
-[[params.params.params]]
-name = "artifact_id"
-type = "string"
-required = true
-[[params.params.params]]
-name = "generation"
-type = "string"
-required = true
-[[params.params]]
-name = "position"
-type = "object"
-required = true
-additional_properties = false
-[[params.params.params]]
-name = "anchor"
-type = "array"
-required = true
-[params.params.params.items]
+name = "since"
 type = "integer"
 minimum = 0
-maximum = 255
-[[params.params.params]]
-name = "head"
-type = "array"
-required = true
-[params.params.params.items]
-type = "integer"
-minimum = 0
-maximum = 255
+description = "read: optional draft revision to request a compact delta (changed_blocks, deleted_blocks, block_order)."
 
 [[params]]
 name = "expected"
-type = "string"
-description = "edit: exact text previously read in the selected range."
-[[params]]
-name = "replacement"
-type = "string"
-description = "edit: replacement source text."
+type = "integer"
+minimum = 0
+description = "edit: draft revision the caller last observed; used as the 3-way merge ancestor."
 
 [[params]]
 name = "request"
+type = "string"
+description = "edit: fresh lowercase UUIDv7 idempotency id (copy next_request_id). Reuse only to replay the identical batch."
+
+[[params]]
+name = "ops"
+type = "array"
+description = "edit: non-empty list of typed block operations ({op: insert|update|move|delete, id, at?, body?})."
+[params.items]
 type = "object"
 additional_properties = false
-description = "discuss: stable operation id plus a typed discussion command. Use next_request_id from the last result."
+[[params.items.params]]
+name = "op"
+type = "string"
+enum = ["insert", "update", "move", "delete"]
+required = true
+[[params.items.params]]
+name = "id"
+type = "string"
+required = true
+[[params.items.params]]
+name = "at"
+type = "object"
+additional_properties = false
+description = "insert/move: placement {parent: block_id|null, after: block_id|null}."
+[[params.items.params.params]]
+name = "parent"
+type = "string"
+[[params.items.params.params]]
+name = "after"
+type = "string"
+[[params.items.params]]
+name = "body"
+type = "object"
+description = "insert/update: typed Draft_block body object tagged by kind (heading, paragraph, bullets, numbered, checklist, table, code, quote, callout, toggle, media, youtube, math, divider)."
+
+[[params]]
+name = "answering"
+type = "string"
+description = "edit: optional discussion thread UUIDv7 marked answered when this save commits."
+
+[[params]]
+name = "discussion_request"
+type = "object"
+additional_properties = false
+description = "discuss: stable UUIDv7 id plus a typed discussion command."
 [[params.params]]
 name = "id"
 type = "string"
@@ -164,61 +163,92 @@ required = true
 [[params.params.params]]
 name = "thread_id"
 type = "string"
-description = "All except comment: exact thread id from the result."
+description = "reply/resolve/reopen/accept/reject: exact thread UUIDv7."
 [[params.params.params]]
 name = "body"
 type = "string"
-description = "comment/reply: nonblank message."
-[[params.params.params]]
-name = "quote"
-type = "string"
-description = "comment: exact selected source text."
+description = "comment/reply: nonblank message (may include @<Keeper> mentions)."
 [[params.params.params]]
 name = "proposal"
 type = "string"
-description = "comment: optional replacement source. Empty string proposes deletion; omit for a comment without a proposal."
+description = "comment: optional replacement Markdown text for the quoted span."
 [[params.params.params]]
-name = "position"
+name = "anchor"
 type = "object"
 additional_properties = false
+description = "comment: block-local quote anchor {block, quote, prefix?, suffix?}."
 [[params.params.params.params]]
-name = "anchor"
-type = "array"
+name = "block"
+type = "string"
 required = true
-[params.params.params.params.items]
+[[params.params.params.params]]
+name = "quote"
+type = "string"
+required = true
+[[params.params.params.params]]
+name = "prefix"
+type = "string"
+[[params.params.params.params]]
+name = "suffix"
+type = "string"
+
+[[params]]
+name = "draft_revision"
 type = "integer"
 minimum = 0
-maximum = 255
-[[params.params.params.params]]
-name = "head"
-type = "array"
-required = true
-[params.params.params.params.items]
-type = "integer"
-minimum = 0
-maximum = 255
+description = "publish: exact draft revision to render and publish."
+
+[[params]]
+name = "title"
+type = "string"
+description = "publish: optional updated publication title (defaults to latest published title)."
+
+[[params]]
+name = "summary"
+type = "string"
+description = "publish: optional updated publication summary (defaults to latest published summary)."
+
+[[params]]
+name = "task_id"
+type = "string"
+description = "publish: optional Task reference to bind (omit to preserve previous link)."
+
+[[params]]
+name = "goal_id"
+type = "string"
+description = "publish: optional Goal reference to bind (omit to preserve previous link)."
 
 [[one_of]]
 description = "Find published artifacts across the current workspace."
 required = ["query"]
-forbidden = ["artifact_id", "revision", "expected_sequence", "target", "selection", "anchor", "head", "expected", "replacement", "request"]
+forbidden = ["artifact_id", "revision", "target", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+
 [[one_of]]
 description = "Read the latest published revision of an existing artifact."
 required = ["artifact_id"]
-forbidden = ["revision", "expected_sequence", "query", "cursor", "target", "selection", "anchor", "head", "expected", "replacement", "request"]
+forbidden = ["query", "cursor", "revision", "target", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+
 [[one_of]]
-description = "Open a publication revision. Action-specific fields are validated by the producer."
+description = "Open a published Markdown artifact revision as a shared block draft."
 required = ["artifact_id", "revision"]
-forbidden = ["query", "cursor", "expected_sequence", "target", "selection", "anchor", "head", "expected", "replacement", "request"]
+forbidden = ["query", "cursor", "target", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+
 [[one_of]]
-description = "Advance a shared draft's base after its exact content was published."
-required = ["target", "expected_sequence", "revision"]
-forbidden = ["artifact_id", "query", "cursor", "selection", "anchor", "head", "expected", "replacement", "request"]
-[[one_of]]
-description = "Read, select, or discuss the exact shared draft target."
+description = "Read the shared block draft (full or compact delta since a revision)."
 required = ["target"]
-forbidden = ["artifact_id", "revision", "expected_sequence", "query", "cursor", "selection", "expected", "replacement"]
+forbidden = ["query", "cursor", "artifact_id", "revision", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+
 [[one_of]]
-description = "Resolve or edit a previously selected source range."
-required = ["selection"]
-forbidden = ["artifact_id", "revision", "expected_sequence", "query", "cursor", "target", "anchor", "head"]
+description = "Submit an atomic batch of block edits with 3-way merge."
+required = ["target", "expected", "request", "ops"]
+forbidden = ["query", "cursor", "artifact_id", "revision", "blocks", "since", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+
+[[one_of]]
+description = "Post, reply to, resolve, reopen, accept, or reject a block-anchored comment thread."
+required = ["target", "discussion_request"]
+forbidden = ["query", "cursor", "artifact_id", "revision", "blocks", "since", "expected", "request", "ops", "answering", "draft_revision", "title", "summary", "task_id", "goal_id"]
+
+[[one_of]]
+description = "Publish a shared draft revision as the next artifact publication."
+required = ["target", "draft_revision"]
+forbidden = ["query", "cursor", "artifact_id", "revision", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request"]

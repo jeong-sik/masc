@@ -1,37 +1,184 @@
-type error =
-  | Invalid of string
-  | Missing
-  | Generation_conflict of Artifact_draft.target
-  | Discussion_conflict of string
-  | Artifact_error of Published_artifact_store.error
-  | Transform_error of Artifact_document_engine.error
-  | Unavailable of string
-  | Commit_uncertain of Artifact_draft.t
-type view =
-  { draft : Artifact_draft.t; content : string
-  ; selection : (Artifact_draft.selection * int * int) option }
-type checkpoint_outcome = Checkpointed of view | Already_current of view
-type checkpoint_error =
-  | Draft_error of error
-  | Sequence_conflict of { expected : int; actual : int }
-  | Draft_snapshot_changed
-  | Published_content_mismatch
-  | Published_base_mismatch
-  | Published_format_mismatch
-val error_message : error -> string
-val checkpoint_error_message : checkpoint_error -> string
-val read : ?runner:Artifact_document_engine.runner -> base_path:string -> artifact_id:string -> unit -> (view, error) result
-val execute : ?runner:Artifact_document_engine.runner -> base_path:string -> actor:string -> Artifact_draft.command -> (view, error) result
-val checkpoint : ?runner:Artifact_document_engine.runner -> base_path:string -> actor:string ->
-  target:Artifact_draft.target -> expected_sequence:int -> revision:int -> unit ->
-  (checkpoint_outcome, checkpoint_error) result
-(** Bind a shared draft to an exact latest publication. A change requires the
-    same target, observed sequence, draft snapshot, base format and byte-identical
-    published source. Publication and draft use their existing locks in that order; an
-    uncertain draft commit is returned without retry. [Already_current]
-    observes that the requested publication is already the draft's base; it
-    does not certify which request installed it or discard later edits. A later
-    publication or draft edit can occur after this observation returns. *)
+(** Durable append-only JSONL storage for shared block-based artifact drafts
+    ([<base_path>/.masc/artifact_drafts/<artifact_id>.json], schema
+    [masc.artifact_draft.v3], RFC workspace-documents-are-written-together
+    §4.2–§4.4 & §4.8). *)
 
 val dirname : string
-(** The directory drafts sit in below [<base>/.masc]. *)
+(** Directory name directly below [<base_path>/.masc]: ["artifact_drafts"]. *)
+
+val is_known_keeper : base_path:string -> Keeper_id.Keeper_name.t -> bool
+(** Default Keeper existence predicate checking live registration and on-disk
+    Keeper config/runtime declarations. *)
+
+type open_error =
+  | Open_invalid of string
+  | Html_publication
+  | Open_publication_moved of { latest : int }
+  | Unsupported_markdown of
+      { line : int
+      ; structure : Draft_block_markdown.unsupported_structure
+      }
+  | Open_parse_error of string
+  | Open_artifact_error of Published_artifact_store.error
+  | Open_unavailable of string
+  | Open_commit_uncertain
+
+val open_error_message : open_error -> string
+
+type read_error =
+  | Read_invalid of string
+  | Read_missing
+  | Read_generation_changed of Artifact_draft.target
+  | Read_unavailable of string
+
+val read_error_message : read_error -> string
+
+type thread_view =
+  { thread : Artifact_discussion.thread
+  ; anchor_state : Artifact_discussion.anchor_state
+  }
+
+type full_view =
+  { draft : Artifact_draft.t
+  ; blocks : Artifact_draft.block list
+      (** All blocks by default, or the requested subset in document order when
+          [?blocks] is passed to {!read}. *)
+  ; content : string
+  ; threads : thread_view list
+  }
+
+type delta_view =
+  { target : Artifact_draft.target
+  ; base_publication : int
+  ; base_sha256 : string
+  ; delta : Artifact_draft.delta
+  ; threads : thread_view list
+  }
+
+type read_view =
+  | Full of full_view
+  | Delta of delta_view
+
+type discuss_error =
+  | Discuss_invalid of string
+  | Discuss_missing
+  | Discuss_generation_changed of Artifact_draft.target
+  | Discuss_conflict of string
+  | Discuss_anchor_unavailable of Artifact_discussion.anchor_state
+  | Discuss_unavailable of string
+  | Discuss_commit_uncertain
+
+val discuss_error_message : discuss_error -> string
+
+type discuss_result =
+  { view : full_view
+  ; event : Artifact_discussion.event
+  ; replayed : bool
+  }
+
+type publish_result =
+  | Published of
+      { publication : Published_artifact.revision
+      ; draft : Artifact_draft.t
+      ; already_current : bool
+      }
+  | Publication_moved of { latest : int }
+  | Base_uncertain of { publication : int }
+  | Publish_invalid of string
+  | Publish_missing
+  | Publish_generation_changed of Artifact_draft.target
+  | Publish_artifact_error of Published_artifact_store.error
+  | Publish_unavailable of string
+
+val open_draft :
+  ?is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
+  base_path:string ->
+  actor:string ->
+  artifact_id:string ->
+  revision:int ->
+  unit ->
+  (full_view, open_error) result
+(** Open (or return the existing) shared draft for a published Markdown
+    artifact. Rejects HTML publications with {!Html_publication}, non-latest
+    revisions on initial draft creation with {!Open_publication_moved} without
+    writing any draft file, and unsupported Markdown structures with
+    {!Unsupported_markdown}. *)
+
+val read :
+  ?require_generation:string ->
+  ?since_generation:string ->
+  ?since:int ->
+  ?blocks:Draft_block.Block_id.t list ->
+  base_path:string ->
+  artifact_id:string ->
+  unit ->
+  (read_view, read_error) result
+(** Read a shared draft.
+    - When [require_generation] is set and does not match the current draft
+      generation, returns [Error (Read_generation_changed current_target)].
+    - When [since] is set and [since_generation] matches the current generation
+      (or is omitted) and [since] is within [[0, rev]], returns [Delta _]
+      carrying [changed_blocks], [deleted_blocks], [block_order], and threads.
+      Otherwise falls back to [Full _]. *)
+
+val save :
+  ?actor_is_keeper:bool ->
+  base_path:string ->
+  actor:string ->
+  Artifact_draft.save ->
+  Artifact_draft.save_result
+(** Validate, 3-way merge, verify and promote referenced attachments to
+    durable retention, and atomically append a save batch. *)
+
+val discuss :
+  ?is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
+  ?actor_is_keeper:bool ->
+  base_path:string ->
+  actor:string ->
+  target:Artifact_draft.target ->
+  Artifact_discussion.request ->
+  (discuss_result, discuss_error) result
+(** Apply a discussion command. [Comment] requires an [Anchored _] quote;
+    [Accept] applies the proposal, verifies and promotes any referenced
+    attachments to durable retention under [actor]/[actor_is_keeper], and
+    commits the updated block and discussion event in one JSONL append only
+    when the anchor resolves to [Anchored _]. *)
+
+val publish :
+  base_path:string ->
+  actor:string ->
+  target:Artifact_draft.target ->
+  draft_revision:int ->
+  ?title:string ->
+  ?summary:string ->
+  ?task_id:Published_artifact.link_update ->
+  ?goal_id:Published_artifact.link_update ->
+  unit ->
+  publish_result
+(** Publish the exact rendered Markdown of [draft_revision] as the next
+    revision of [target.artifact_id] and append a [Published] entry to the
+    draft. Returns [Publication_moved] when an external publication advanced
+    past [base_publication], and [Base_uncertain] if publication succeeded but
+    recording [Published] in the draft failed (idempotently recoverable by
+    retrying the same call). *)
+
+val validate_all_files :
+  base_path:string -> ((string * (unit, string) result) list, string) result
+(** Read-only preflight scan for {!Keeper_durable_store}: decodes every
+    [*.json] draft journal under [<base_path>/.masc/artifact_drafts/] with the
+    production v3 decoder and verifies filename-to-artifact-id identity. *)
+
+module For_testing : sig
+  val publish_with_draft_append_hook :
+    after_publish:(unit -> (unit, string) result) ->
+    base_path:string ->
+    actor:string ->
+    target:Artifact_draft.target ->
+    draft_revision:int ->
+    ?title:string ->
+    ?summary:string ->
+    ?task_id:Published_artifact.link_update ->
+    ?goal_id:Published_artifact.link_update ->
+    unit ->
+    publish_result
+end

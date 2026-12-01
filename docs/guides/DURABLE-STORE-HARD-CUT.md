@@ -273,3 +273,22 @@ rg -a -l -F --hidden --no-ignore --glob events.v1.wal \
 
 Delete the `<call ID>` directory that holds a listed journal only when that
 execution's history is no longer needed.
+
+### Artifact drafts
+
+Shared Markdown artifact drafts are stored at
+`.masc/artifact_drafts/<artifact_id>.json` and switched from Yjs binary state
+(`masc.artifact_draft.v2`) to the typed block JSONL journal (`masc.artifact_draft.v3`).
+`validate-stores` scans every `*.json` file in `.masc/artifact_drafts/` and
+refuses legacy v2 files or unreadable rows with their file path; an absent
+directory passes.
+
+Before deleting legacy v2 files, publish or export any unpublished v2 draft
+edits—legacy v2 files are not migrated automatically. With the server stopped,
+list legacy v2 draft files and remove only those `<artifact_id>.json` files
+(avoid deleting the entire `.masc/artifact_drafts/` directory after upgrading so
+new v3 drafts are preserved):
+
+```sh
+rg -l -F '"masc.artifact_draft.v2"' /path/to/workspace/.masc/artifact_drafts
+```

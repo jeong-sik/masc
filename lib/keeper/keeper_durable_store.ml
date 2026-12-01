@@ -889,6 +889,27 @@ let keeper_reaction_ledger_store =
   }
 ;;
 
+let artifact_drafts_store =
+  { store = "artifact drafts"
+  ; on_refusal =
+      "opening, reading, saving, discussing, or publishing that shared draft \
+       refuses until the undecodable journal (including pre-v3 Yjs drafts) is \
+       removed while the server is stopped; published artifacts remain intact \
+       and can be reopened cleanly (docs/guides/DURABLE-STORE-HARD-CUT.md)"
+  ; scan =
+      (fun ~base_path ->
+         let* entries = Artifact_draft_store.validate_all_files ~base_path in
+         Ok
+           (List.fold_left
+              (fun report (path, verdict) ->
+                 count_row
+                   report
+                   (Result.map_error (fun detail -> path ^ ": " ^ detail) verdict))
+              empty_report
+              entries))
+  }
+;;
+
 module Id = struct
   type t =
     | Keeper_meta
@@ -911,6 +932,7 @@ module Id = struct
     | Keeper_chat_operations
     | Keeper_tool_outbox
     | Keeper_reaction_ledger
+    | Artifact_drafts
   [@@deriving enumerate]
 end
 
@@ -957,6 +979,7 @@ let reader : Id.t -> reader = function
   | Id.Keeper_chat_operations -> Preflight_only keeper_chat_operation_store
   | Id.Keeper_tool_outbox -> Preflight_only keeper_tool_outbox_store
   | Id.Keeper_reaction_ledger -> Preflight_only keeper_reaction_ledger_store
+  | Id.Artifact_drafts -> Preflight_only artifact_drafts_store
 ;;
 
 let name id =

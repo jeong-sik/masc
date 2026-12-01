@@ -57,6 +57,7 @@ module Id : sig
     | Keeper_chat_operations
     | Keeper_tool_outbox
     | Keeper_reaction_ledger
+    | Artifact_drafts
   val all : t list
   (** Every constructor in declaration order, derived by
       [\[@@deriving enumerate\]]. *)

@@ -166,7 +166,7 @@ let workspace =
     ; no_reference Exact_lane_run_registry.storage_filename
     ; no_reference Fusion_run_registry.storage_filename
     ; no_reference Fusion_delivery_obligation.root_dirname
-    ; no_reference Artifact_draft_store.dirname
+    ; attachment_only Artifact_draft_store.dirname
     ; no_reference Tool_misc_web_fetch.artifacts_dirname
     ; no_reference Voice_bridge_core.audio_dirname
     ; no_reference Voice_config.filename

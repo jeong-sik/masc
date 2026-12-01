@@ -2405,7 +2405,8 @@ let test_keeper_group_patch_roundtrips_toml_layouts () =
         Candle_cfg_api.config_patch_json ~config ~actor:"tester" ~body_str ()
         |> ok_or_fail "PATCH keeper.group"
       in
-      Alcotest.(check bool) "writes the requested change" true (json_bool_exn "changed" result)
+      Alcotest.(check bool) "writes the requested change" true
+        (json_bool_exn "changed" (json_member_exn "data" result))
     in
     List.iter
       (fun source ->

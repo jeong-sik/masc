@@ -1889,6 +1889,39 @@ let sips_format_name = function
   | R_webp -> "png" (* macOS sips cannot write WebP; emit PNG *)
 ;;
 
+let ffmpeg_first_frame_argv ~input_demuxer ~in_file ~out_file ~max_px =
+  let scale =
+    match max_px with
+    | None -> []
+    | Some px ->
+      [ "-vf"
+      ; Printf.sprintf
+          "scale='min(%d,iw)':'min(%d,ih)':force_original_aspect_ratio=decrease"
+          px
+          px
+      ]
+  in
+  [ "ffmpeg"
+  ; "-nostdin"
+  ; "-hide_banner"
+  ; "-loglevel"
+  ; "error"
+  ; "-y"
+  ; "-ss"
+  ; "0"
+  ; "-protocol_whitelist"
+  ; "file"
+  ; "-f"
+  ; input_demuxer
+  ; "-i"
+  ; in_file
+  ; "-frames:v"
+  ; "1"
+  ]
+  @ scale
+  @ [ "-f"; "image2"; "-vcodec"; "png"; out_file ]
+;;
+
 let run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_raster =
   let sips_argv =
     let fmt =
@@ -1908,15 +1941,26 @@ let run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_ras
     | R_gif -> in_file ^ "[0]"
     | R_png | R_jpeg | R_webp -> in_file
   in
+  let gif_to_png = src_raster = R_gif && out_raster = R_png in
   let magick_plan bin =
+    (* The selected GIF frame may be an offset patch. Coalesce only that
+       frame onto the logical canvas before resizing. *)
+    let canvas = if gif_to_png then [ "-background"; "none"; "-coalesce" ] else [] in
     let resize =
       match max_px with
       | Some px -> [ "-resize"; Printf.sprintf "%dx%d>" px px ]
       | None -> []
     in
-    (bin :: magick_in :: resize) @ [ out_file ]
+    [ bin; magick_in ] @ canvas @ resize @ [ out_file ]
   in
-  let plans = [ sips_argv; magick_plan "magick"; magick_plan "convert" ] in
+  let ffmpeg_fallback =
+    if gif_to_png
+    then [ ffmpeg_first_frame_argv ~input_demuxer:"gif" ~in_file ~out_file ~max_px ]
+    else []
+  in
+  let plans =
+    [ sips_argv; magick_plan "magick"; magick_plan "convert" ] @ ffmpeg_fallback
+  in
   let rec try_plans errors = function
     | [] -> Error (String.concat "; " (List.rev errors))
     | argv :: rest ->
@@ -2017,37 +2061,8 @@ let remove_temp_quietly path =
 let run_ffmpeg_poster_argv ~blocking ~input_demuxer ~in_file ~out_file ~max_px =
   blocking.run_blocking (fun () ->
     try remove_file_if_exists out_file with Unix.Unix_error _ -> ());
-  let scale_filter =
-    Printf.sprintf
-      "scale='min(%d,iw)':'min(%d,ih)':force_original_aspect_ratio=decrease"
-      max_px
-      max_px
-  in
   let argv =
-    [ "ffmpeg"
-    ; "-nostdin"
-    ; "-hide_banner"
-    ; "-loglevel"
-    ; "error"
-    ; "-y"
-    ; "-ss"
-    ; "0"
-    ; "-protocol_whitelist"
-    ; "file"
-    ; "-f"
-    ; input_demuxer
-    ; "-i"
-    ; in_file
-    ; "-frames:v"
-    ; "1"
-    ; "-vf"
-    ; scale_filter
-    ; "-f"
-    ; "image2"
-    ; "-vcodec"
-    ; "png"
-    ; out_file
-    ]
+    ffmpeg_first_frame_argv ~input_demuxer ~in_file ~out_file ~max_px:(Some max_px)
   in
   (* Subprocess invocation runs directly on the caller's Eio fiber (never
      inside [blocking]), matching [run_transform_argv]. *)
@@ -2210,10 +2225,15 @@ let get_image_derivative
        else (
          let out_mime_supported = supported_mime_of_raster out_raster in
          let out_ext = extension_of_mime out_mime_supported in
-         let variant_key =
+         let size_key =
            match quantized_px with
            | Some px -> string_of_int px
            | None -> "orig"
+         in
+         let variant_key =
+           if src_raster = R_gif && out_raster = R_png
+           then size_key ^ "_gif_canvas"
+           else size_key
          in
          let cache_path = thumb_path t ~sha256:meta.sha256 ~variant_key ~ext:out_ext in
          let generate () =

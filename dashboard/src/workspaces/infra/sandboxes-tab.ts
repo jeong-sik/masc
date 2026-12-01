@@ -7,7 +7,7 @@
  *   Volume GC / Host storage, unobserved_reasons, and POST /api/v1/infra/sandboxes/probe trigger.
  */
 
-import { subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
@@ -337,14 +337,14 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   }, [epoch, canReadSandboxes])
 
   useEffect(() => {
-    if (canReadSandboxes && obs.kind === 'value' && obs.stale && !obs.refreshError) void loadSandboxes()
-  }, [obs, canReadSandboxes])
-  useEffect(() => {
     if (!canReadSandboxes) return
+    const frames = subscribeObserverFrames(frame => {
+      if (extractObserverTopics(frame).includes('infra_sandboxes')) void loadSandboxes()
+    })
     const refresh = () => { void loadSandboxes('manual') }
     const reconnect = subscribeObserverReconnect(refresh)
     const resync = subscribeObserverResync(refresh)
-    return () => { reconnect(); resync() }
+    return () => { frames(); reconnect(); resync() }
   }, [epoch, canReadSandboxes])
 
   const handleTriggerProbe = async () => {

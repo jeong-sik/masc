@@ -765,8 +765,11 @@ let record_probe_failure ~base_path exn =
         | Some (_, Ok (`Assoc fields)) ->
           let mark_data = function
             | "data", `Assoc data ->
+              let last_measurement = Option.bind (List.assoc_opt "probe_state" data)
+                  (Json_util.assoc_member_opt "measured_at_unix")
+                |> Option.value ~default:`Null in
               let probe = `Assoc [ "kind", `String "error"; "error", `String detail;
-                                    "measured_at_unix", `Float now ] in
+                                    "measured_at_unix", last_measurement ] in
               "data", `Assoc (("probe_state", probe) :: List.remove_assoc "probe_state" data)
             | field -> field
           in

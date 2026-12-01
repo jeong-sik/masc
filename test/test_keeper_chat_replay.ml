@@ -571,6 +571,9 @@ let test_live_events_queued_during_the_replay_follow_it () =
 
 let delta () = live_event_of_kind Live_delta
 
+(* A run's end with no item left open. *)
+let closing run_end = { Stream.For_testing.item_ends = []; run_end }
+
 let failure =
   Ag_ui.run_error ~message:"failed" ~code:"failed" ()
 
@@ -584,7 +587,7 @@ let test_the_run_end_follows_the_live_events_of_the_replay () =
   let replayed = ref false in
   let written, ending =
     serve_accepted ~replay:[ at 0, delta ]
-      ~run_end:(fun () -> asked_after_replay := !replayed; Some failure)
+      ~run_end:(fun () -> asked_after_replay := !replayed; Some (closing failure))
       ~after_send:(fun n ->
         if n = 2 then (replayed := true; [ Stream.For_testing.Live (Some (at 1), delta) ])
         else [])
@@ -670,14 +673,18 @@ let test_a_quiet_stream_follows_the_operation () =
     ; sequence = 0L; source = `Null; input = None; state; created_at = 0.0 }
   in
   let idle state =
-    let queued = ref [] in
-    let answer =
-      idle_name
-        (Stream.For_testing.keeper_chat_idle ~keeper_name:"idle"
-           ~operation:(fun () -> Option.map operation state)
-           ~queue_run_end:(fun event -> queued := Ag_ui.chat_event_to_sse event :: !queued))
-    in
-    answer, List.rev !queued
+    with_base "keeper-chat-idle" (fun base_path ->
+      let queued = ref [] in
+      let answer =
+        idle_name
+          (Stream.For_testing.keeper_chat_idle
+             ~operation:(fun () -> Option.map operation state)
+             ~run_close:(Stream.For_testing.operation_run_close ~base_path ~keeper_name:"idle")
+             ~queue_run_end:(fun { Stream.For_testing.item_ends; run_end } ->
+               queued :=
+                 List.rev_append (List.map Ag_ui.chat_event_to_sse (item_ends @ [ run_end ])) !queued))
+      in
+      answer, List.rev !queued)
   in
   let check name expected_answer expected_queued state =
     let answer, queued = idle state in
@@ -705,7 +712,7 @@ let test_the_step_drops_only_what_the_replay_wrote () =
     serve_chat ~replayed
       Stream.For_testing.
         [ Live (Some (at 4), delta); Live (Some (at 5), delta); Live (Some (at 6), delta)
-        ; Live (None, delta); Run_end finished ]
+        ; Live (None, delta); Run_end (closing finished) ]
   in
   Alcotest.(check string) "the run's end ends the stream" "Finished" ending;
   Alcotest.(check (list string))
@@ -727,13 +734,13 @@ let test_a_run_end_ends_the_stream () =
   in
   let open Stream.For_testing in
   let written, ending =
-    serve_chat ~replayed [ Live (Some (at 7), delta); Run_end failure; Live (Some (at 8), delta) ]
+    serve_chat ~replayed [ Live (Some (at 7), delta); Run_end (closing failure); Live (Some (at 8), delta) ]
   in
   Alcotest.(check string) "the queued end ends the stream" "Finished" ending;
   Alcotest.(check (list string)) "live first, then the end without a position"
     [ sse_at 7 delta; Ag_ui.chat_event_to_sse failure ] written;
   let written, ending =
-    serve_chat ~replayed [ Live (None, finished); Live (Some (at 10), delta); Run_end failure ]
+    serve_chat ~replayed [ Live (None, finished); Live (Some (at 10), delta); Run_end (closing failure) ]
   in
   Alcotest.(check string) "a live end ends the stream" "Finished" ending;
   Alcotest.(check (list string)) "nothing after the first end"

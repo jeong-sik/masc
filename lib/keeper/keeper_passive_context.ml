@@ -1,20 +1,21 @@
 module Scope = Keeper_world_observation_message_scope
-
-module Delivery_keys = Set.Make (struct
-    type t = Keeper_chat_delivery_identity.delivery_key
-
-    let compare = Keeper_chat_delivery_identity.delivery_key_compare
-  end)
+module Request_id = Keeper_chat_delivery_identity.Request_id
 
 type error =
   | Trigger_id_not_a_message_id of { message_id : string }
   | Quoted_row_not_found of { row_id : string }
+  | Operation_unread of
+      { operation_id : string
+      ; detail : string
+      }
 
 let error_to_string = function
   | Trigger_id_not_a_message_id { message_id } ->
     Printf.sprintf "trigger id %S is not a Discord message id" message_id
   | Quoted_row_not_found { row_id } ->
     Printf.sprintf "quoted row %s is not a passive row of this conversation" row_id
+  | Operation_unread { operation_id; detail } ->
+    Printf.sprintf "operation %s could not be read: %s" operation_id detail
 ;;
 
 let in_conversation ~conversation_id (message : Keeper_chat_store.chat_message) =
@@ -32,47 +33,66 @@ let passive_rows ~conversation_id messages =
     messages
 ;;
 
-let position rows row_id =
-  List.find_index
-    (fun (row : Keeper_chat_store.chat_message) -> String.equal row.id row_id)
-    rows
+let has_rows ~conversation_id messages =
+  match passive_rows ~conversation_id messages with
+  | [] -> false
+  | _ :: _ -> true
 ;;
 
-(* Deliveries that have a reply. A failed request fills the same terminal slot,
-   so the role decides: only the Keeper's own reply counts. *)
-let replied_deliveries messages =
-  List.fold_left
-    (fun replied (message : Keeper_chat_store.chat_message) ->
-      match message.role with
-      | Keeper_chat_store.Role.Assistant ->
-        (match message.delivery_provenance with
-         | Some { Keeper_chat_delivery_identity.delivery_key; transcript_slot }
-           when Keeper_chat_delivery_identity.transcript_slot_equal transcript_slot
-                  Keeper_chat_delivery_identity.Terminal_result ->
-           Delivery_keys.add delivery_key replied
-         | Some _ | None -> replied)
-      | Keeper_chat_store.Role.User
-      | Keeper_chat_store.Role.System
-      | Keeper_chat_store.Role.Tool
-      | Keeper_chat_store.Role.Request_failure -> replied)
-    Delivery_keys.empty
+(* The operation whose user row recorded a quote. *)
+let quoting_operation (message : Keeper_chat_store.chat_message) =
+  match message.delivery_provenance with
+  | Some { Keeper_chat_delivery_identity.delivery_key; _ } ->
+    (match delivery_key with
+     | Keeper_chat_delivery_identity.Operation operation_id -> Some operation_id
+     | Keeper_chat_delivery_identity.Operation_checkpoint _
+     | Keeper_chat_delivery_identity.Operation_native _
+     | Keeper_chat_delivery_identity.Fusion_run _
+     | Keeper_chat_delivery_identity.Workspace_message _
+     | Keeper_chat_delivery_identity.Connector_message _
+     | Keeper_chat_delivery_identity.Approval_lifecycle _
+     | Keeper_chat_delivery_identity.Autonomous_turn _ -> None)
+  | None -> None
+;;
+
+(* Each quote of this conversation as the position it reaches and the operation
+   that made it. A quote names rows of its own conversation only, so another
+   conversation's quote has no position here. *)
+let recorded_quotes ~rows messages =
+  let positions = Hashtbl.create (List.length rows) in
+  List.iteri
+    (fun index (row : Keeper_chat_store.chat_message) ->
+      Hashtbl.replace positions row.id index)
+    rows;
+  List.filter_map
+    (fun (message : Keeper_chat_store.chat_message) ->
+      match message.passive_quote, quoting_operation message with
+      | Some quote, Some operation_id ->
+        Option.map
+          (fun reached -> reached, operation_id)
+          (Hashtbl.find_opt positions quote.through_row_id)
+      | Some _, None | None, (Some _ | None) -> None)
     messages
 ;;
 
-(* Position of the newest passive row any reply has read; [-1] before the first. *)
-let read_position ~rows messages =
-  let replied = replied_deliveries messages in
-  List.fold_left
-    (fun furthest (message : Keeper_chat_store.chat_message) ->
-      match message.passive_quote, message.delivery_provenance with
-      | Some quote, Some { Keeper_chat_delivery_identity.delivery_key; _ }
-        when Delivery_keys.mem delivery_key replied ->
-        (match position rows quote.through_row_id with
-         | Some reached -> Int.max furthest reached
-         | None -> furthest)
-      | Some _, (Some _ | None) | None, (Some _ | None) -> furthest)
-    (-1)
-    messages
+(* Position of the newest passive row a succeeded operation quoted; [-1] before
+   the first. The furthest quote is asked about first, so the first success
+   answers. *)
+let read_position ~succeeded ~rows messages =
+  let rec first_succeeded = function
+    | [] -> Ok (-1)
+    | (reached, operation_id) :: nearer ->
+      (match succeeded operation_id with
+       | Ok true -> Ok reached
+       | Ok false -> first_succeeded nearer
+       | Error detail ->
+         Error
+           (Operation_unread
+              { operation_id = Request_id.to_string operation_id; detail }))
+  in
+  recorded_quotes ~rows messages
+  |> List.stable_sort (fun (left, _) (right, _) -> Int.compare right left)
+  |> first_succeeded
 ;;
 
 (* A Discord message id is a snowflake: decimal digits without a leading zero,
@@ -97,10 +117,7 @@ let before_trigger ~trigger_message_id (row : Keeper_chat_store.chat_message) =
   | None -> false
 ;;
 
-let select_before ~trigger_message_id ~rows messages =
-  (* A quote names rows of this conversation only, so a quote another
-     conversation recorded has no position here and moves nothing. *)
-  let read = read_position ~rows messages in
+let quote_after ~read ~trigger_message_id rows =
   let eligible =
     List.filteri
       (fun index row -> index > read && before_trigger ~trigger_message_id row)
@@ -118,13 +135,13 @@ let select_before ~trigger_message_id ~rows messages =
       }
 ;;
 
-let select ~conversation_id ~trigger_message_id messages =
+let select ~succeeded ~conversation_id ~trigger_message_id messages =
   if is_message_id trigger_message_id
-  then
-    Ok
-      (select_before ~trigger_message_id
-         ~rows:(passive_rows ~conversation_id messages)
-         messages)
+  then (
+    let rows = passive_rows ~conversation_id messages in
+    Result.map
+      (fun read -> quote_after ~read ~trigger_message_id rows)
+      (read_position ~succeeded ~rows messages))
   else Error (Trigger_id_not_a_message_id { message_id = trigger_message_id })
 ;;
 

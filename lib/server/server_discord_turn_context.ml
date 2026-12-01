@@ -463,13 +463,18 @@ let accepted_user_row ~delivery_key (row : Keeper_chat_store.chat_message) =
   | None -> false
 ;;
 
-let passive_of_rows ~delivery_key ~conversation_id ~trigger_message_id rows =
+let passive_of_rows ~succeeded ~delivery_key ~conversation_id ~trigger_message_id rows =
   let open Result.Syntax in
   let read =
     let* quote =
       match List.find_opt (accepted_user_row ~delivery_key) rows with
       | Some accepted -> Ok accepted.Keeper_chat_store.passive_quote
-      | None -> Keeper_passive_context.select ~conversation_id ~trigger_message_id rows
+      | None ->
+        Keeper_passive_context.select
+          ~succeeded
+          ~conversation_id
+          ~trigger_message_id
+          rows
     in
     match quote with
     | None -> Ok No_passive_rows
@@ -482,9 +487,28 @@ let passive_of_rows ~delivery_key ~conversation_id ~trigger_message_id rows =
   | Error error -> Passive_unread (Keeper_passive_context.error_to_string error)
 ;;
 
+(* The whole transcript, when the conversation has passive rows to quote. The
+   cached lenient view answers whether there is anything to read. Only then does
+   the turn pay for the strict read, and only then can an unreadable row put a
+   notice in its prompt. *)
+let transcript_with_passive_rows ~base_path ~keeper_name ~conversation_id =
+  Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
+    if
+      not
+        (Keeper_passive_context.has_rows
+           ~conversation_id
+           (Keeper_chat_store.load_all ~base_dir:base_path ~keeper_name))
+    then Ok None
+    else
+      Keeper_chat_store.load_all_result ~base_dir:base_path ~keeper_name
+      |> Result.map Option.some
+      |> Result.map_error Keeper_chat_store.strict_decode_error_to_string)
+;;
+
 let passive
       ~base_path
       ~keeper_name
+      ~succeeded
       ~delivery_key
       (source : Keeper_chat_operation_payload.decoded_source)
   =
@@ -492,12 +516,19 @@ let passive
   | Surface_ref.Discord _ ->
     (match source.conversation_id, source.external_message_id with
      | Some conversation_id, Some trigger_message_id ->
-       Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
-         match Keeper_chat_store.load_all_result ~base_dir:base_path ~keeper_name with
-         | Ok rows ->
-           passive_of_rows ~delivery_key ~conversation_id ~trigger_message_id rows
-         | Error error ->
-           Passive_unread (Keeper_chat_store.strict_decode_error_to_string error))
+       (match
+          transcript_with_passive_rows ~base_path ~keeper_name ~conversation_id
+        with
+        | Ok None -> No_passive_rows
+        | Ok (Some rows) ->
+          (* Outside the pool: [succeeded] asks the Keeper's Owner. *)
+          passive_of_rows
+            ~succeeded
+            ~delivery_key
+            ~conversation_id
+            ~trigger_message_id
+            rows
+        | Error detail -> Passive_unread detail)
      | Some _, None | None, (Some _ | None) -> No_passive_rows)
   | Surface_ref.Dashboard _
   | Surface_ref.Slack _

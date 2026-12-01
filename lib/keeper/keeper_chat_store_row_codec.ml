@@ -167,6 +167,12 @@ let passive_quote_of_json (json : Yojson.Safe.t) : (passive_quote, string) resul
   | _ -> invalid
 ;;
 
+let check_passive_quote quote =
+  Result.map
+    (fun (_ : passive_quote) -> ())
+    (passive_quote_of_json (passive_quote_to_json quote))
+;;
+
 let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_call_id
     ?execution_id ?tool_call_name ?surface ?conversation_id ?external_message_id ?workspace_id
     ?speaker

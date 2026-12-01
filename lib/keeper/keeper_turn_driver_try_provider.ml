@@ -560,7 +560,7 @@ let rec observe_checkpoint_stage progress (stage : Agent_core.Agent.checkpoint_s
     then observe_checkpoint_stage progress stage
 ;;
 
-(* RFC last-path-resumes-after-progress §3.2: a chat operation resumes from its
+(* A chat operation resumes from its
    latest saved checkpoint, so only a stage written after tools ran, and
    written to that checkpoint, is progress a resumed attempt does not repeat.
    [After_assistant_collected] is saved before accept judges the answer and

@@ -51,7 +51,7 @@ val note_open_save : t -> unit
 
 (** Said by the turn of an operation that can resume from its checkpoint: a
     chat operation, which is handed on after a failure that passes with time
-    (RFC last-path-resumes-after-progress 3.1) and picked up by the process
+    and picked up by the process
     that starts next when this one stops (RFC
     restart-resumes-running-chat-operations 4.3). Whichever way such a turn
     ends, its end leaves what it saved open: the turn that resumes opens

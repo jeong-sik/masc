@@ -343,7 +343,7 @@ let promote t ~name ~store ~reference =
 let header =
   "# Builds this host promoted for each image store. The binary's shipped\n\
    # sandbox-images.toml supplies the image names. `masc sandbox-image promote`\n\
-   # rewrites this file. RFC keeper-sandbox-images-have-versions.\n"
+   # rewrites this file.\n"
 
 let to_toml t =
   let buf = Buffer.create 512 in

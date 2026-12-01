@@ -250,6 +250,8 @@ type operation_runner =
       operations:Chat_operation.t list ->
       execution:operation_execution ->
       unit
+  ; on_queued_operation_cancelled :
+      keeper_name:string -> operations:Chat_operation.t list -> unit
   }
 (** Typed admission for the durable operation drain. [ready] must be a
     non-yielding in-memory read. When it returns [false], the FIFO head remains
@@ -266,7 +268,14 @@ type operation_runner =
     admission capability. It projects retained facts idempotently; its failure
     cannot undo them. Failed operations are available through
     {!failed_operations_at_start} for restart projection recovery. Deferred
-    executions may have no terminal and must not be projected as completed. *)
+    executions may have no terminal and must not be projected as completed.
+
+    [on_queued_operation_cancelled] runs after {!cancel_queued_operation}
+    commits and before it answers. No child ran, so [on_execution_settled]
+    never sees this settlement. [operations] is the cancelled operation's
+    batch read back from this Owner's store: the operation alone, or every
+    member the cancel settled with it. The same rules hold: no re-entry, no
+    new admission, idempotent projection whose failure undoes nothing. *)
 
 type t
 

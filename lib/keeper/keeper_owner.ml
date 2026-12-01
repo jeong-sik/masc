@@ -194,6 +194,8 @@ type operation_runner =
       operations:Chat_operation.t list ->
       execution:operation_execution ->
       unit
+  ; on_queued_operation_cancelled :
+      keeper_name:string -> operations:Chat_operation.t list -> unit
   }
 
 type 'a autonomous_response =
@@ -1175,6 +1177,31 @@ let chat_child_in_flight t =
   match Atomic.get t.turn_in_flight with
   | Some { lane = Chat_operation; _ } -> true
   | Some { lane = Autonomous | Maintenance; _ } | None -> false
+;;
+
+(* A queue cancel settles its batch with no child, so no execution
+   settlement reaches the runner. The batch is read back as the cancel
+   committed it and handed to the runner before the cancel answers. A read or
+   hook that fails is logged: the Cancelled rows stand, and the response's
+   heartbeat or a reattach still sends the run's end from them. *)
+let project_queued_cancellation t operation_id =
+  match t.operation_runner with
+  | None -> ()
+  | Some runner ->
+    let log_pending detail =
+      Log.Keeper.error ~keeper_name:t.keeper_name
+        "chat operation cancellation projection pending operation=%s: %s"
+        (Chat_operation.Operation_id.to_string operation_id) detail in
+    (match
+       run_operation_store ~label:"read cancelled queue batch" (fun () ->
+         Chat_operation_store.batch_operations t.operation_store ~operation_id)
+       |> Result.map_error (record_operation_error t)
+     with
+     | Error error -> log_pending (error_to_string error)
+     | Ok operations ->
+       (try runner.on_queued_operation_cancelled ~keeper_name:t.keeper_name ~operations with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn -> log_pending ("projection raised: " ^ Printexc.to_string exn)))
 ;;
 
 (* [settled] are the rows as read before settlement, still Running. Each batch
@@ -3137,6 +3164,9 @@ let start_impl
                   ~operation_id)
               |> Result.map fst)
           in
+          (match response with
+           | Ok _ -> project_queued_cancellation t operation_id
+           | Error _ -> ());
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Batch_operations operation_id, resolve) ->

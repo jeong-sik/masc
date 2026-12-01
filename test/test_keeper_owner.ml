@@ -131,9 +131,12 @@ let noop_execution_settled ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ 
   ()
 ;;
 
+let noop_queued_operation_cancelled ~keeper_name:_ ~operations:_ = ()
+
 let start_owner_with_executor_ready
       ?(now = fun () -> 42.0)
       ?(on_execution_settled = noop_execution_settled)
+      ?(on_queued_operation_cancelled = noop_queued_operation_cancelled)
       ~operation_ready
       ~sw
       ~store
@@ -154,7 +157,8 @@ let start_owner_with_executor_ready
     ~operation_runner:
       (Option.map
          (fun execute ->
-            Owner.{ ready = operation_ready; execute; on_execution_settled })
+            Owner.{ ready = operation_ready; execute; on_execution_settled
+                  ; on_queued_operation_cancelled })
          operation_executor)
     ~keeper_name
     ~initial_meta
@@ -2990,6 +2994,7 @@ let test_chat_interrupt_during_settle_has_nothing_to_cancel () =
       ; on_execution_settled = (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations ~execution:_ ->
           Eio.Promise.resolve mark_settling operations;
           Eio.Promise.await release)
+      ; on_queued_operation_cancelled = noop_queued_operation_cancelled
       }
   in
   let path = Filename.temp_file "keeper-owner-settle-stop-" ".sqlite3" in
@@ -3834,7 +3839,8 @@ let test_a_failed_claim_closes_the_inherited_call_and_the_next_operation_runs ()
       ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
       ~now:(fun () -> 20.)
       ~operation_runner:(Some Owner.{ ready = (fun ~keeper_name:_ -> !ready); execute
-                                    ; on_execution_settled = noop_execution_settled })
+                                    ; on_execution_settled = noop_execution_settled
+                                    ; on_queued_operation_cancelled = noop_queued_operation_cancelled })
       ~keeper_name:"failed-claim"
       ~initial_meta:(Some (make_meta "failed-claim")) |> owner_ok in
   owner_cell := Some owner;
@@ -4556,6 +4562,7 @@ let test_startup_queued_waits_for_runner_readiness () =
                      { ready = (fun ~keeper_name:_ -> !ready)
                      ; execute
                      ; on_execution_settled = noop_execution_settled
+                     ; on_queued_operation_cancelled = noop_queued_operation_cancelled
                      })
               ~keeper_name:"ready-after-registration"
               ~initial_meta:(Some (make_meta "ready-after-registration")))
@@ -4917,7 +4924,8 @@ let test_recovery_settles_an_orphaned_child_row_without_replay () =
   let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution =
     settled := (claimed_operation_id, execution) :: !settled in
   with_recovery_store ~sw ~keeper_name:"recovery-active"
-    ~runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute; on_execution_settled})
+    ~runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute; on_execution_settled
+      ; on_queued_operation_cancelled = noop_queued_operation_cancelled})
     (fun owner _path ->
       let original = operation_id "kmsg-recovery-active" in
       ignore (owner_ok (Owner.submit_operation owner ~operation_id:original
@@ -4986,7 +4994,8 @@ let test_recovery_closes_an_active_native_call_instead_of_running_it () =
   let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution =
     settled := (claimed_operation_id, execution) :: !settled in
   with_recovery_store ~sw ~keeper_name:"recovery-native-call"
-    ~runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute; on_execution_settled})
+    ~runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute; on_execution_settled
+      ; on_queued_operation_cancelled = noop_queued_operation_cancelled})
     (fun owner _path ->
       owner_ref := Some owner;
       let original = operation_id "kmsg-recovery-native-call" in
@@ -5273,6 +5282,61 @@ let test_unready_chat_queue_does_not_block_autonomous () =
     fail
       ("autonomous work mutated the unready chat operation: "
        ^ Chat_operation.state_to_string state)
+;;
+
+(* A queue cancel runs no child, so the settle hook never sees it. The
+   runner's cancel hook gets the batch as the cancel committed it, before the
+   cancel answers. A cancel that commits nothing calls no hook. *)
+let test_queue_cancel_hands_the_committed_batch_to_the_runner () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let keeper_name = "queue-cancel-hook" in
+  let hooked = ref [] in
+  let on_queued_operation_cancelled ~keeper_name:hooked_keeper ~operations =
+    check string "the hook names the Owner's Keeper" keeper_name hooked_keeper;
+    hooked := operations :: !hooked
+  in
+  let operation_executor ~sw:_ ~keeper_name:_ ~claim:_ =
+    fail "an unready runner must not start"
+  in
+  let owner =
+    owner_ok
+      (start_owner_with_executor_ready
+         ~on_queued_operation_cancelled
+         ~operation_ready:(fun ~keeper_name:_ -> false)
+         ~sw
+         ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+         ~operation_executor:(Some operation_executor)
+         ~keeper_name
+         ~initial_meta:(Some (make_meta keeper_name))
+         ())
+  in
+  let operation_id = operation_id "kmsg-queue-cancel-hook" in
+  ignore
+    (owner_ok
+       (Owner.submit_operation
+          owner
+          ~operation_id
+          ~source:operation_source
+          ~input:(operation_input "cancel before it runs")));
+  check int "a queued operation calls no hook" 0 (List.length !hooked);
+  let cancelled = owner_ok (Owner.cancel_queued_operation owner operation_id) in
+  (match !hooked with
+   | [ [ (operation : Chat_operation.t) ] ] ->
+     check bool "the hook got the cancelled operation" true
+       (Chat_operation.Operation_id.equal operation.operation_id operation_id);
+     (match operation.state, cancelled.state with
+      | Chat_operation.Cancelled { completed_at }, Chat_operation.Cancelled answered ->
+        check (float 0.) "the hook saw the record the cancel answered with"
+          answered.completed_at completed_at
+      | state, _ -> fail ("the hook saw " ^ Chat_operation.state_to_string state))
+   | batches ->
+     failf "one batch of one operation by the time the cancel answered, got %d batches"
+       (List.length batches));
+  (match Owner.cancel_queued_operation owner operation_id with
+   | Ok _ -> fail "a cancelled operation was cancelled again"
+   | Error _ -> ());
+  check int "a cancel that commits nothing calls no hook" 1 (List.length !hooked)
 ;;
 
 let test_owner_shutdown_linearizes_and_awaits_child () =
@@ -7994,7 +8058,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
             else if !attempts=3 then Eio.Promise.resolve finished_resolver ()
           | Some current when Chat_operation.Operation_id.equal current other -> Eio.Promise.resolve independent_resolver ()
           | Some current when Chat_operation.Operation_id.equal current queued -> Eio.Promise.resolve queued_finished_resolver ()
-          | Some _ | None -> ())}) |> owner_ok in
+          | Some _ | None -> ()); on_queued_operation_cancelled = noop_queued_operation_cancelled}) |> owner_ok in
   Eio.Promise.resolve owner_resolver owner;
   Owner.submit_operation owner ~operation_id:id ~source:operation_source ~input |> owner_ok |> ignore;
   Eio.Promise.await blocked;
@@ -8126,7 +8190,7 @@ let test_owner_receipt_wait_holds_the_claim_until_the_receipt_arrives () =
             if !attempts=2 then Eio.Promise.resolve finished_resolver ()
           | Some current when Chat_operation.Operation_id.equal current other ->
             Eio.Promise.resolve independent_resolver ()
-          | Some _ | None -> ())}) |> owner_ok in
+          | Some _ | None -> ()); on_queued_operation_cancelled = noop_queued_operation_cancelled}) |> owner_ok in
   Eio.Promise.resolve owner_resolver owner;
   Owner.submit_operation owner ~operation_id:id ~source:operation_source ~input |> owner_ok |> ignore;
   Eio.Promise.await deferred;
@@ -8875,6 +8939,10 @@ let () =
             "unready chat queue does not block autonomous"
             `Quick
             test_unready_chat_queue_does_not_block_autonomous
+        ; test_case
+            "queue cancel hands the committed batch to the runner"
+            `Quick
+            test_queue_cancel_hands_the_committed_batch_to_the_runner
         ; test_case
             "Owner shutdown linearizes and awaits child"
             `Quick

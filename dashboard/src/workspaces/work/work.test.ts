@@ -897,7 +897,19 @@ describe('workspaces/work', () => {
       status: 200, receipt: { ask_id: 'other-ask', recorded: true },
       message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
     },
-  ])('Inbox follows the Ask receipt instead of inferring delivery from HTTP $status ($message)', async ({ status, receipt, message, terminal }) => {
+    {
+      status: 500, receipt: { ask_id: 'ask-receipt', state: 'recording_unconfirmed', recorded: true },
+      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+    },
+    {
+      status: 200, receipt: '{"ask_id":',
+      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+    },
+    {
+      status: null, receipt: null,
+      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+    },
+  ])('Inbox uses the Ask receipt to decide whether to clear the draft ($status, $message)', async ({ status, receipt, message, terminal }) => {
     let submitted = false
     let askReads = 0
     const ask = {
@@ -913,11 +925,16 @@ describe('workspaces/work', () => {
       if (url === '/api/v1/keepers/ask-answer' && init?.method === 'POST') {
         expect(JSON.parse(String(init.body))).toMatchObject({ ask_id: 'ask-receipt' })
         submitted = true
+        if (status === null) throw new TypeError('connection lost after sending the answer')
+        if (typeof receipt === 'string') {
+          return new Response(receipt, { status, headers: { 'content-type': 'application/json' } })
+        }
         return jsonResponse(receipt, status)
       }
       if (url.startsWith('/api/v1/keepers/asks')) {
         askReads += 1
-        return jsonResponse({ asks: submitted && terminal ? [] : [ask] })
+        // Return the same snapshot again to verify the draft independently of row removal.
+        return jsonResponse({ asks: [ask] })
       }
       if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
       if (url.startsWith('/api/v1/dashboard/gate')) return jsonResponse({ approval_queue: [], recent_resolved: [] })
@@ -944,8 +961,7 @@ describe('workspaces/work', () => {
     expect(askReads).toBeGreaterThan(beforeSubmit)
     expect(container.textContent).toContain(message)
     const retained = container.querySelector<HTMLInputElement>('#ask-text-reason')
-    if (terminal) expect(retained).toBeNull()
-    else expect(retained?.value).toBe('Keep this answer')
+    expect(retained?.value).toBe(terminal ? '' : 'Keep this answer')
   })
 
   it('Inbox shows ready sources during a slow Gate read and preserves audit availability independently', async () => {

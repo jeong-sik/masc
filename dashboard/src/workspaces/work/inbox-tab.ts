@@ -815,6 +815,11 @@ export function InboxTab(props: WorkspaceViewProps) {
           setFeedback({ kind: 'err', message: unconfirmedMessage })
           break
         case null:
+          if (res.error.kind === 'decode' || res.error.kind === 'network'
+            || res.error.kind === 'timeout' || res.error.kind === 'aborted') {
+            setFeedback({ kind: 'err', message: unconfirmedMessage })
+            break
+          }
           if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
             setFeedback({ kind: 'err', message: '질문 상태를 다시 확인합니다.' })
             break

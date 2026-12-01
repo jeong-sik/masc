@@ -53,12 +53,15 @@ describe('keeper turn context', () => {
   it('shows the operator sentence and never an action name as the due time', () => {
     const summary = decodeWaitingSummary({
       keeper_name: 'wkbl-growth', state: 'busy', waiting_count: 4, sources: { operation_queue: 4 },
+      state_holding_count: 3,
       since: 100, due_at: null, waiting_heads: [head()],
     })
     expect(summary?.primary_reason).toBe('진행 중인 대화 요청')
     expect(summary?.due_at).toBeNull()
     expect(summary?.heads[0]?.next_action).toBe('keeper_owner_settle_operation')
     expect(summary?.state).toBe('busy')
+    expect(summary?.state_holding_count).toBe(3)
+    expect(decodeWaitingSummary({ state: 'busy', waiting_count: 1, state_holding_count: 2, waiting_heads: [] })).toBeNull()
   })
 
   it('turns a due time into an instant', () => {

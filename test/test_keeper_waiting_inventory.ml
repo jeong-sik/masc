@@ -1528,8 +1528,8 @@ let test_health_retains_recovery_observation_without_known_totals () =
 
 let test_turns_waiting_keeps_one_head_per_source_and_producer () =
   let module W = Server_keeper_waiting_inventory in
-  let row ?(wake_producer = W.Keeper_owner_actor) ~source ~waiting_on since =
-    { W.keeper_name = Some "alpha"; source; bearing = W.Holds_state; waiting_on
+  let row ?(wake_producer = W.Keeper_owner_actor) ?(bearing = W.Holds_state) ~source ~waiting_on since =
+    { W.keeper_name = Some "alpha"; source; bearing; waiting_on
     ; what = waiting_on ^ " what"; wake_producer; since = Some since; due_at = None
     ; next_action = "wait"; detail = `Assoc [ "private", `String "detail-text" ] }
   in
@@ -1537,7 +1537,7 @@ let test_turns_waiting_keeps_one_head_per_source_and_producer () =
     [ row ~source:W.Event_queue_pending ~waiting_on:"e1" 3.0
     ; row ~source:W.Event_queue_pending ~waiting_on:"e2" 1.0
     ; row ~source:W.Event_queue_pending ~wake_producer:W.Keeper_delegate ~waiting_on:"d1" 5.0
-    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~waiting_on:"s1" 4.0
+    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~bearing:W.Listed_only ~waiting_on:"s1" 4.0
     ; row ~source:W.Event_queue_pending ~waiting_on:"e3" 2.0
     ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~waiting_on:"s2" 6.0
     ]
@@ -1548,12 +1548,14 @@ let test_turns_waiting_keeps_one_head_per_source_and_producer () =
     U.(json |> member "waiting_heads" |> to_list
        |> List.map (fun head -> head |> member "waiting_on" |> to_string));
   check int "every row is counted" 6 (json_int_member "waiting_count" json);
+  check int "an upcoming schedule stays out of the state-holding count" 5
+    (json_int_member "state_holding_count" json);
   check (list (pair string int)) "rows per source"
     [ "event_queue_pending", 4; "schedule_waiting", 2 ]
     U.(json |> member "sources" |> to_assoc |> List.map (fun (k, v) -> k, to_int v));
   check (float 0.0) "the earliest row starts the wait" 1.0 U.(json |> member "since" |> to_number);
   check (list string) "the row fields the TUI reads"
-    [ "keeper_name"; "state"; "waiting_count"; "sources"; "since"; "due_at"; "waiting_heads" ]
+    [ "keeper_name"; "state"; "waiting_count"; "state_holding_count"; "sources"; "since"; "due_at"; "waiting_heads" ]
     U.(json |> to_assoc |> List.map fst);
   check (list string) "the head fields the TUI reads"
     [ "source"; "waiting_on"; "what"; "wake_producer"; "since"; "due_at"; "next_action" ]

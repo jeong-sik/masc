@@ -23,8 +23,9 @@ val dashboard_json_for_keeper :
 val keeper_turns_json_by_name :
   Workspace.config -> ((string * Yojson.Safe.t) list, Yojson.Safe.t list) result
 (** One fleet snapshot's per-Keeper waiting for [GET /api/v1/keepers/turns],
-    keyed by Keeper name. A row carries [keeper_name], [state],
-    [waiting_count], [sources] (rows per source), [since], [due_at] and
+    keyed by Keeper name. A row carries [keeper_name], [state], [waiting_count]
+    (all rows), [state_holding_count] (rows that contribute to Keeper state),
+    [sources] (rows per source), [since], [due_at] and
     [waiting_heads]: the first row of each (source, wake producer) pair in
     inventory order, without [detail]. It carries no value counted from the
     read's clock, so an unchanged inventory serializes to the same bytes.

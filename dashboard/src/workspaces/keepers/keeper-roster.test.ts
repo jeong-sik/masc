@@ -141,16 +141,16 @@ describe('a roster row', () => {
   })
 
   it('identifies an inactive Keeper before its backlog and omits listed-only rows from idle waiting', () => {
-    const idleInventory = { ...waiting(5), state: 'idle' } as const
+    const idleInventory = { ...waiting(5), state: 'idle', state_holding_count: 0 } as const
     const seen = rows([
-      keeper('stopped', { keepalive_running: false, waiting_summary: waiting(59) }),
+      keeper('stopped', { keepalive_running: false, waiting_summary: { ...waiting(59), state_holding_count: 57 } }),
       keeper('paused', { paused: true, keepalive_running: false, waiting_summary: { unavailable: true, reason: null } }),
       keeper('idle-with-schedules', { waiting_summary: idleInventory }),
       keeper('manual-turn', { keepalive_running: false, active_turn: turn([tool('Execute', 'executing')]) }),
     ])
-    expect(seen.get('stopped')).toMatchObject({ line: '자동 실행 꺼짐 · 대기 59 · rt-1' })
+    expect(seen.get('stopped')).toMatchObject({ line: '자동 실행 꺼짐 · 대기 57 · 예약 2 · rt-1' })
     expect(seen.get('paused')).toMatchObject({ line: '일시정지 · 대기 목록 읽기 실패 · rt-1' })
-    expect(seen.get('idle-with-schedules')).toMatchObject({ line: 'rt-1' })
+    expect(seen.get('idle-with-schedules')).toMatchObject({ line: '예약 5 · rt-1' })
     expect(seen.get('manual-turn')).toMatchObject({ line: 'Execute' })
   })
 

@@ -3541,8 +3541,8 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
          ?subtitle:(if preview_has_warnings then None
                     else Option.map (fun (l : Wire_runtime.failover_lane) -> l.id) sel_lane)
          ~hotkey:(if preview_has_warnings then
-                    Say.resolve lang (Say.make ~ko:"[↑↓] 스크롤 · [Esc] 닫기"
-                      ~en:"[↑↓] Scroll · [Esc] Dismiss")
+                    Say.resolve lang (Say.make ~ko:"[Tab] 상세 선택 · [↑↓] 스크롤 · [Esc] 닫기"
+                      ~en:"[Tab] Focus detail · [↑↓] Scroll · [Esc] Dismiss")
                   else setup_hint)
          (Say.resolve lang
             (if preview_has_warnings then

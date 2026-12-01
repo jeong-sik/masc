@@ -499,9 +499,11 @@ let no_answer_in_conversation =
   {|{"error":"The client ended the turn without an answer. When the turns of this conversation keep failing, start a new conversation.","code":"no_answer"}|}
 ;;
 
-let body ~keeper ~message =
-  Yojson.Safe.to_string (`Assoc [ "keeper_id", `String keeper; "message", `String message ])
+let turn_body ~keeper ~message extra =
+  Yojson.Safe.to_string (`Assoc ([ "keeper_id", `String keeper; "message", `String message ] @ extra))
 ;;
+
+let body ~keeper ~message = turn_body ~keeper ~message []
 
 let seen script =
   match Yojson.Safe.from_file (script ^ ".turn.json") with
@@ -948,7 +950,8 @@ let test_turn () =
             ~runtime:alice_runtime
             ~text:"echo: hello"
             ~continued:false
-            (reply alice (body ~keeper:"keeper-alice" ~message:"hello"))
+            (reply alice
+               (turn_body ~keeper:"keeper-alice" ~message:"hello" [ "expected_conversation_id", `Null ]))
         in
         let first = seen claude in
         let session =
@@ -1229,6 +1232,21 @@ let test_turn () =
              | _ -> Alcotest.failf "the new conversation is answered as %s" body)
           | status, body -> Alcotest.failf "no new conversation: %d %s" status body
         in
+        let send_with_expectation id message =
+          reply alice
+            (turn_body ~keeper:"keeper-alice-idle" ~message [ "expected_conversation_id", id ])
+        in
+        let stale =
+          (409, {|{"error":"The current conversation changed. Review it before sending your message.","code":"conversation_changed"}|})
+        in
+        check_reply "a tab showing the old conversation is refused" stale
+          (send_with_expectation (`String elsewhere) "stale draft");
+        check_reply "a tab showing no conversation is refused when one already exists" stale
+          (send_with_expectation `Null "first draft from another tab");
+        Alcotest.(check bool) "refusing stale messages does not start the client" false
+          (Sys.file_exists (claude ^ ".turn.json"));
+        Alcotest.(check bool) "refusing stale messages writes no turns in the new conversation" false
+          (Sys.file_exists (Filename.concat alice_records renewed));
         Alcotest.(check string)
           "the turn after it runs in the new conversation"
           renewed
@@ -1238,7 +1256,7 @@ let test_turn () =
              ~runtime:alice_runtime
              ~text:"echo: fresh"
              ~continued:false
-             (reply alice (body ~keeper:"keeper-alice-idle" ~message:"fresh")));
+             (send_with_expectation (`String renewed) "fresh"));
         Alcotest.(check (option string))
           "in a session of its own"
           None

@@ -239,7 +239,8 @@ export function createTalk({ send, leave, left, token }: TalkDeps): TalkModel {
   }
 
   const sayTo = (message: string): Promise<Act | null> => {
-    if (left() || view.peek().kind !== 'read' || running(act.peek())) return Promise.resolve(null)
+    const selected = view.peek()
+    if (left() || selected.kind !== 'read' || running(act.peek())) return Promise.resolve(null)
     const why = unsendable(message)
     if (why !== null) {
       act.value = { kind: 'not_sent', why, attempts: failedBefore(act.peek(), 'say') + 1 }
@@ -248,7 +249,7 @@ export function createTalk({ send, leave, left, token }: TalkDeps): TalkModel {
     return ask(
       'say',
       { kind: 'sending', message },
-      (csrfToken, keeperId) => say(send, csrfToken, keeperId, message),
+      (csrfToken, keeperId) => say(send, csrfToken, keeperId, selected.conversation.id, message),
       (answer) => ({ kind: 'answered', answer }),
     )
   }

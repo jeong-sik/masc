@@ -46,6 +46,7 @@ export function refusalOf(code: TalkRefusal): Refusal | null {
     case 'unknown_account': return before('이 모델의 구독 계정을 서버에서 찾지 못했어요. 페이지를 새로 고쳐 주세요.')
     case 'keeper_has_no_runtime': return before('이 Keeper는 쓸 모델이 아직 없어요. 카드에서 모델을 먼저 정해 주세요.')
     case 'account_call_running': return before('이 구독 계정으로 다른 호출이 돌고 있어요. 끝나면 다시 해 주세요.')
+    case 'conversation_changed': return before('대화가 바뀌었어요. 현재 대화를 확인한 뒤 다시 보내 주세요.')
     case 'conversation_on_other_subscription': return before('지금 대화는 다른 구독에서 시작했어요. 새 대화를 시작하면 보낼 수 있어요.')
     case 'runtime_reassigned': return before('보내는 사이에 이 Keeper의 모델이 바뀌었어요. 다시 보내 주세요.')
     case 'not_signed_in': return after('이 모델의 구독 계정이 로그인돼 있지 않아요. 위 구독 카드에서 다시 연결해 주세요.')

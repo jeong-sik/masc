@@ -416,14 +416,27 @@ let current ~deleted listed =
   | None -> None
 ;;
 
-let current_or_start root keeper_id provider_account_id ~deleted ~draw ~now_ms =
+type current_expectation = Any_current | Expected_current of Conversation_id.t option
+
+type current_error = Current_changed | Current_record_failed of error
+
+let current_or_start root keeper_id provider_account_id ~expected ~deleted ~draw ~now_ms =
   Eio.Mutex.use_ro index_lock (fun () ->
-    let* () = private_directory root in
+    let recorded result = Result.map_error (fun error -> Current_record_failed error) result in
+    let* () = private_directory root |> recorded in
     let index = Filename.concat root index_name in
-    let* started = recovered Index started_of index in
-    match current ~deleted (of_keeper keeper_id started) with
+    let* started = recovered Index started_of index |> recorded in
+    let observed = current ~deleted (of_keeper keeper_id started) in
+    let* () =
+      match expected with
+      | Any_current -> Ok ()
+      | Expected_current expected ->
+        let observed_id = Option.map (fun conversation -> conversation.conversation_id) observed in
+        if Option.equal Conversation_id.equal expected observed_id then Ok () else Error Current_changed
+    in
+    match observed with
     | Some conversation -> Ok conversation
-    | None -> append_started ~index keeper_id provider_account_id ~draw ~now_ms)
+    | None -> append_started ~index keeper_id provider_account_id ~draw ~now_ms |> recorded)
 ;;
 
 (* A person who has no record has no index, and reading makes none: the

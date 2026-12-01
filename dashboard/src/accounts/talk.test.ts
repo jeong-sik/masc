@@ -179,13 +179,13 @@ describe('sending a message and starting a conversation', () => {
 
   it('sends the message and the start with the token of the session and no other credential', async () => {
     const { send, sent } = answering([json(200, turnAnswer('alpha')), json(200, { keeper_id: 'alpha', conversation_id: 'cv_2' })])
-    await say(send, 'token-1', 'alpha', '안녕')
+    await say(send, 'token-1', 'alpha', 'cv_1', '안녕')
     await start(send, 'token-1', 'alpha')
     expect(sent.map((one) => {
       const headers = new Headers(one.init.headers)
       return [one.path, one.init.method, one.init.credentials, headers.get(csrfHeader), headers.has('authorization'), JSON.parse(String(one.init.body))]
     })).toEqual([
-      [turnPath, 'POST', 'same-origin', 'token-1', false, { keeper_id: 'alpha', message: '안녕' }],
+      [turnPath, 'POST', 'same-origin', 'token-1', false, { keeper_id: 'alpha', message: '안녕', expected_conversation_id: 'cv_1' }],
       [conversationPath, 'POST', 'same-origin', 'token-1', false, { keeper_id: 'alpha' }],
     ])
   })
@@ -197,7 +197,7 @@ describe('sending a message and starting a conversation', () => {
       expect(init.signal ?? null).toBe(null)
       answer = resolve
     })
-    const run = say(send, 'token-1', 'alpha', '안녕')
+    const run = say(send, 'token-1', 'alpha', null, '안녕')
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     answer(json(200, { keeper_id: 'alpha', runtime_id: 'pa_x.gpt-5.5', model: 'gpt-5.5', text: '네' }))
     expect(await run).toEqual({ ok: true, value: { text: '네', model: 'gpt-5.5', recorded: false } })
@@ -394,6 +394,30 @@ describe('a message and a new conversation of the Keeper', () => {
     const second = await model.say('안녕')
     await settled(model, sent, 3)
     expect(second).toEqual({ kind: 'refused', step: 'say', problem: { kind: 'refused', status: 409, code: 'account_call_running', reason: 'A sentence of the server.' }, attempts: 2 })
+  })
+
+  it('sends the displayed conversation and keeps the draft when another tab starts one', async () => {
+    const { model, sent } = await readFirst([
+      refusedAnswer(409, 'conversation_changed'),
+      conversationAnswer('alpha', ['cv_1', 'cv_2'], []),
+    ])
+    const container = cardOf(model)
+    const field = container.querySelector('textarea')
+    if (field === null || field.form === null) throw new Error('no send form')
+    fireEvent.input(field, { target: { value: '이전 대화에 쓰던 말' } })
+    fireEvent.submit(field.form)
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role=alert]')?.textContent).toContain('대화가 바뀌었어요.')
+    })
+    const request = sent.find((entry) => entry.path === turnPath)
+    expect(JSON.parse(String(request?.init.body))).toEqual({
+      keeper_id: 'alpha',
+      message: '이전 대화에 쓰던 말',
+      expected_conversation_id: 'cv_1',
+    })
+    expect(readOf(model)?.id).toBe('cv_2')
+    expect(field.value).toBe('이전 대화에 쓰던 말')
   })
 
   it('does not know what came of a message with no answer, or with a failure from in front of the server', async () => {

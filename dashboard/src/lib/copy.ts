@@ -1,0 +1,200 @@
+/**
+ * Cross-surface Bilingual UI Copy SSOT (`ko` | `en`) paired with TUI `Say.t`
+ * (`lib/masc_tui/core/say.ml`) and `dashboard/design-system/SPEC.md` §7.
+ *
+ * - Closed language union (`'ko' | 'en'`).
+ * - Strict language parser (`parseUiLang` returns `null` for unknown codes).
+ * - Closed key tables for workspaces, settings categories, common actions,
+ *   feedback states, reload scopes, diff statuses, and the 15 closed
+ *   `Prompt_block_id` labels.
+ */
+
+import { signal } from '@preact/signals'
+
+export type UiLang = 'ko' | 'en'
+
+export interface BilingualCopy {
+  readonly ko: string
+  readonly en: string
+}
+
+export const DEFAULT_UI_LANG: UiLang = 'ko'
+
+const uiLangSignal = signal<UiLang | null>(null)
+
+/** Update the reactive UI language signal (called by `userPrefs` on apply/change). */
+export function setUiLang(lang: UiLang | null): void {
+  uiLangSignal.value = lang
+}
+
+/** Strict parser aligned with `Say.lang_of_code` (`lib/masc_tui/core/say.ml`). */
+export function parseUiLang(raw: string): UiLang | null {
+  switch (raw.trim().toLowerCase()) {
+    case 'ko':
+    case 'ko-kr':
+      return 'ko'
+    case 'en':
+    case 'en-us':
+      return 'en'
+    default:
+      return null
+  }
+}
+
+export function currentUiLang(): UiLang {
+  // Always read the Preact signal so components calling `tCommon(...)` re-render on language change.
+  const reactive = uiLangSignal.value
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.dataset.lang ?? document.documentElement.lang
+    const parsedAttr = attr ? parseUiLang(attr) : null
+    if (parsedAttr !== null) return parsedAttr
+  }
+  return reactive ?? DEFAULT_UI_LANG
+}
+
+export function resolveCopy(entry: BilingualCopy, lang: UiLang = currentUiLang()): string {
+  return lang === 'en' ? entry.en : entry.ko
+}
+
+export const WORKSPACE_COPY = Object.freeze({
+  pulse: { ko: '펄스', en: 'Pulse' },
+  work: { ko: '작업', en: 'Work' },
+  knowledge: { ko: '지식', en: 'Knowledge' },
+  keepers: { ko: '키퍼', en: 'Keepers' },
+  runtime: { ko: '런타임', en: 'Runtime' },
+  infra: { ko: '인프라', en: 'Infra' },
+  settings: { ko: '설정', en: 'Settings' },
+  account: { ko: '계정', en: 'Account' },
+} as const satisfies Record<string, BilingualCopy>)
+
+export type WorkspaceCopyKey = keyof typeof WORKSPACE_COPY
+
+export const SETTINGS_CATEGORY_COPY = Object.freeze({
+  general: { ko: '일반 · UI', en: 'General & UI' },
+  providers: { ko: '프로바이더 · 모델', en: 'Providers & Models' },
+  routing: { ko: '라우팅 · 페일오버', en: 'Routing & Failover' },
+  keepers: { ko: '키퍼 · 회사', en: 'Keepers & Companies' },
+  sandbox: { ko: '샌드박스 · SSH', en: 'Sandbox & SSH' },
+  voice: { ko: '음성 · 연동', en: 'Voice & Integrations' },
+  board_memory_candle: { ko: '보드 · 기억 · 캔들', en: 'Board, Memory & Candle' },
+} as const satisfies Record<string, BilingualCopy>)
+
+export type SettingsCategoryKey = keyof typeof SETTINGS_CATEGORY_COPY
+
+export const COMMON_COPY = Object.freeze({
+  working: { ko: '작업 중', en: 'Working' },
+  loading: { ko: '불러오는 중…', en: 'Loading…' },
+  empty: { ko: '없음', en: 'Empty' },
+  noData: { ko: '데이터 없음', en: 'No data' },
+  nothingToDisplay: { ko: '표시할 내용이 없습니다.', en: 'Nothing to display.' },
+  selectItem: { ko: '항목을 선택하세요.', en: 'Select an item.' },
+  listPane: { ko: '목록', en: 'List' },
+  detailPane: { ko: '상세 정보', en: 'Details' },
+  viewRegion: { ko: '표시할 영역', en: 'Visible pane' },
+  retry: { ko: '다시 시도', en: 'Retry' },
+  reload: { ko: '다시 불러오기', en: 'Reload' },
+  apply: { ko: '적용', en: 'Apply' },
+  cancel: { ko: '취소', en: 'Cancel' },
+  close: { ko: '닫기', en: 'Close' },
+  resetDefault: { ko: '기본값 복원', en: 'Reset to default' },
+  revertChange: { ko: '변경 취소', en: 'Revert change' },
+  removed: { ko: '제거 예정', en: 'Removed' },
+  recoverable: { ko: '복구 가능', en: 'Recoverable' },
+  fatal: { ko: '치명적', en: 'Fatal' },
+  errorOccurred: { ko: '오류가 발생했습니다.', en: 'An error occurred.' },
+  viewCards: { ko: '카드', en: 'Cards' },
+  viewTable: { ko: '테이블', en: 'Table' },
+  previewDiff: { ko: '변경 미리보기', en: 'Preview Diff' },
+  applyPatch: { ko: '패치 적용', en: 'Apply Patch' },
+  exportWorldConfig: { ko: '월드 설정 내보내기', en: 'Export World Config' },
+  readOnly: { ko: '읽기 전용', en: 'Read-only' },
+  secret: { ko: '비밀', en: 'Secret' },
+  splitHandleHint: {
+    ko: '드래그 또는 방향키로 조절, 더블클릭/Enter로 기본값 복원',
+    en: 'Drag or use arrow keys to resize; double-click or press Enter to reset',
+  },
+  scrollTabsLeft: { ko: '이전 탭 보기', en: 'Scroll tabs left' },
+  scrollTabsRight: { ko: '다음 탭 보기', en: 'Scroll tabs right' },
+  noMatchingCommands: { ko: '일치하는 명령이 없습니다.', en: 'No matching commands.' },
+} as const satisfies Record<string, BilingualCopy>)
+
+export type CommonCopyKey = keyof typeof COMMON_COPY
+
+export const DIFF_STATUS_COPY = Object.freeze({
+  added: { ko: '추가됨', en: 'Added' },
+  removed: { ko: '제거됨', en: 'Removed' },
+  changed: { ko: '변경됨', en: 'Changed' },
+  unchanged: { ko: '동일', en: 'Unchanged' },
+} as const satisfies Record<string, BilingualCopy>)
+
+export type DiffStatusKey = keyof typeof DIFF_STATUS_COPY
+
+export const RELOAD_SCOPE_COPY = Object.freeze({
+  hot_reload: {
+    label: { ko: '즉시 반영 (hot_reload)', en: 'Hot-reload (hot_reload)' },
+    detail: {
+      ko: '적용 즉시 실행 중인 서버에 반영됩니다. 재시작이 필요하지 않습니다.',
+      en: 'Takes effect immediately on the running server. No restart required.',
+    },
+    tone: 'ok' as const,
+  },
+  next_turn: {
+    label: { ko: '다음 턴 반영 (next_turn)', en: 'Next turn (next_turn)' },
+    detail: {
+      ko: '이미 진행 중인 턴은 유지되며 다음 턴부터 새 설정이 적용됩니다.',
+      en: 'In-flight turns continue unchanged; new settings apply on the next turn.',
+    },
+    tone: 'info' as const,
+  },
+  restart_required: {
+    label: { ko: '서버 재시작 필요 (restart_required)', en: 'Restart required (restart_required)' },
+    detail: {
+      ko: '이 변경은 TOML에 저장되지만 MASC 서버를 재시작해야 완전히 반영됩니다.',
+      en: 'Saved to TOML, but the MASC server must restart for full effect.',
+    },
+    tone: 'warn' as const,
+  },
+})
+
+export type ReloadScopeCopyKey = keyof typeof RELOAD_SCOPE_COPY
+
+/** Closed 15 `Prompt_block_id` labels matching `prompt-capture-wire.ts` and `SPEC.md` §7.3. */
+export const PROMPT_BLOCK_COPY = Object.freeze({
+  keeper_instructions: { ko: '키퍼 지침', en: 'Keeper Instructions' },
+  dynamic_context: { ko: '동적 컨텍스트', en: 'Dynamic Context' },
+  active_goals: { ko: '활성 목표', en: 'Active Goals' },
+  direct_input_source: { ko: '직접 입력 출처', en: 'Direct Input Source' },
+  completion_authority: { ko: '완료 판정 권한', en: 'Completion Authority' },
+  goals_awaiting_proof: { ko: '증명 대기 목표', en: 'Goals Awaiting Proof' },
+  constitution_amendments: { ko: '헌법 개정 사항', en: 'Constitution Amendments' },
+  temporal_summary: { ko: '시간 경과 요약', en: 'Temporal Summary' },
+  memory_os_recall: { ko: '메모리 OS 회상', en: 'Memory OS Recall' },
+  librarian_working_context: { ko: '사서 작업 컨텍스트', en: 'Librarian Working Context' },
+  recalled_memory: { ko: '회상된 기억', en: 'Recalled Memory' },
+  recalled_memory_status: { ko: '기억 회상 상태', en: 'Recalled Memory Status' },
+  operator_note: { ko: '운영자 메모', en: 'Operator Note' },
+  skill_compositions: { ko: '스킬 조합', en: 'Skill Compositions' },
+  arrived_stimuli: { ko: '도착한 자극', en: 'Arrived Stimuli' },
+} as const satisfies Record<string, BilingualCopy>)
+
+export type PromptBlockCopyKey = keyof typeof PROMPT_BLOCK_COPY
+
+export function tCommon(key: CommonCopyKey, lang?: UiLang): string {
+  return resolveCopy(COMMON_COPY[key], lang)
+}
+
+export function tWorkspace(key: WorkspaceCopyKey, lang?: UiLang): string {
+  return resolveCopy(WORKSPACE_COPY[key], lang)
+}
+
+export function tSettingsCategory(key: SettingsCategoryKey, lang?: UiLang): string {
+  return resolveCopy(SETTINGS_CATEGORY_COPY[key], lang)
+}
+
+export function tDiffStatus(key: DiffStatusKey, lang?: UiLang): string {
+  return resolveCopy(DIFF_STATUS_COPY[key], lang)
+}
+
+export function tPromptBlock(key: PromptBlockCopyKey, lang?: UiLang): string {
+  return resolveCopy(PROMPT_BLOCK_COPY[key], lang)
+}

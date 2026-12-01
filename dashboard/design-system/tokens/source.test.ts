@@ -11,6 +11,7 @@ import '../../src/styles/primitives.css'
 import '../../src/styles/charts.css'
 import '../../src/styles/chat.css'
 import '../../src/styles/surfaces.css'
+import '../../src/styles/user-prefs.css'
 
 const RAW: readonly TokenBase[] = source.raw
 const SEMANTIC: readonly TokenBase[] = source.semantic
@@ -74,7 +75,7 @@ describe('single OKLCH design-system token SSOT (source.ts)', () => {
     expect(hcDark?.media).toBe('(prefers-contrast: more)')
   })
 
-  it('defines the 4px spacing scale (+ --sp-0 hairline) and 44px mobile touch target', () => {
+  it('defines the 4px spacing scale (+ --sp-0 hairline), control heights, motion aliases, and 44px mobile touch target', () => {
     const byName = new Map(ALL.map((tok) => [tok.name, tok.value]))
     expect(byName.get('sp-0')).toBe('2px')
     expect(byName.get('sp-1')).toBe('4px')
@@ -83,12 +84,21 @@ describe('single OKLCH design-system token SSOT (source.ts)', () => {
     expect(byName.get('sp-4')).toBe('16px')
     expect(byName.get('sp-5')).toBe('24px')
     expect(byName.get('sp-6')).toBe('32px')
+    expect(byName.get('ctrl-h-sm')).toBe('26px')
+    expect(byName.get('ctrl-h-md')).toBe('32px')
+    expect(byName.get('ctrl-h-lg')).toBe('40px')
+    expect(byName.get('enter-duration')).toBe('var(--t-fast)')
+    expect(byName.get('enter-easing')).toBe('var(--ease-out)')
+    expect(byName.get('color-border-subtle')).toBe('var(--line-1)')
+    expect(byName.get('color-fg-accent')).toBe('var(--brass-1)')
+    expect(byName.get('track-caps')).toBe('0.06em')
+    expect(byName.get('scroll-shadow')).toBe('oklch(0 0 0 / 0.36)')
     expect(byName.get('mobile-touch-target-min')).toBe('44px')
   })
 
   it('keeps zero off-grid spacing px literals across layout stylesheets', () => {
-    const offGridRe = /\b(?:padding|margin|gap):\s*[^;]*\b(?:1|2|3|5|6|10)px\b/
-    const sheets = ['shell.css', 'primitives.css', 'charts.css', 'chat.css', 'surfaces.css']
+    const offGridRe = /\b(?:(?:padding|margin)(?:-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end))?|gap):\s*[^;]*\b(?:1|2|3|5|6|10)px\b/
+    const sheets = ['shell.css', 'primitives.css', 'charts.css', 'chat.css', 'surfaces.css', 'user-prefs.css']
     const violations: string[] = []
     for (const sheet of sheets) {
       const text = readFileSync(resolve(process.cwd(), 'src/styles', sheet), 'utf8')

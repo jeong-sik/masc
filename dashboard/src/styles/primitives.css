@@ -92,17 +92,6 @@
   flex: none;
 }
 
-.sigil-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--kc, var(--brass-1)) 14%, transparent);
-  border: 1px solid color-mix(in oklch, var(--kc, var(--brass-1)) 35%, transparent);
-  font-size: var(--fs-12);
-}
-
 /* ── VirtualList ── */
 .vlist {
   position: relative;
@@ -127,6 +116,7 @@
   top: 0;
   left: 0;
   width: 100%;
+  contain: layout style;
 }
 
 /* ── DataTable (@container mobile card collapse + right-aligned tabular-nums) ── */
@@ -552,7 +542,12 @@
 }
 
 /* ── Shared Buttons, Badges, Markdown & Modals ── */
-.btn-primary {
+.btn-primary,
+.btn-ghost,
+.btn-danger,
+.btn-subtle,
+.btn-ok,
+.btn-warn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -561,33 +556,100 @@
   padding: var(--sp-1) var(--sp-3);
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
-  background: var(--cta-bg);
-  color: var(--cta-fg);
   font-size: var(--fs-12);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.25;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
-.btn-primary:hover:not(:disabled) { background: var(--cta-bg-hover); }
-.btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.btn-primary {
+  border-color: var(--button-primary-border);
+  background: var(--button-primary-bg);
+  color: var(--button-primary-fg);
+  font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) { background: var(--button-primary-bg-hover); }
+.btn-primary[aria-pressed="true"] { background: var(--button-primary-bg-pressed); }
 
 .btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-1);
-  min-height: var(--btn-h, 32px);
-  padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
+  border-color: var(--button-ghost-border);
   background: var(--bg-2);
-  color: var(--fg-1);
-  font-size: var(--fs-12);
-  line-height: 1.25;
-  cursor: pointer;
+  color: var(--button-ghost-fg);
 }
 .btn-ghost:hover:not(:disabled) { background: var(--bg-3); border-color: var(--line-2); }
-.btn-ghost:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-ghost[aria-pressed="true"] {
+  background: var(--button-ghost-bg-pressed);
+  border-color: var(--brass-border);
+  color: var(--brass-1);
+}
+
+.btn-danger {
+  border-color: var(--button-danger-border);
+  background: var(--button-danger-bg);
+  color: var(--button-danger-fg);
+}
+.btn-danger:hover:not(:disabled) { background: var(--button-danger-bg-hover); }
+.btn-danger[aria-pressed="true"] { background: var(--button-danger-bg-pressed); }
+
+.btn-subtle {
+  border-color: var(--button-subtle-border);
+  background: var(--button-subtle-bg);
+  color: var(--button-subtle-fg);
+}
+.btn-subtle:hover:not(:disabled) {
+  background: var(--button-subtle-bg-hover);
+  color: var(--fg-1);
+}
+.btn-subtle[aria-pressed="true"] {
+  background: var(--button-subtle-bg-pressed);
+  color: var(--fg-1);
+}
+
+.btn-ok {
+  border-color: var(--button-ok-border);
+  background: var(--button-ok-bg);
+  color: var(--button-ok-fg);
+}
+.btn-ok:hover:not(:disabled) { background: var(--button-ok-bg-hover); }
+.btn-ok[aria-pressed="true"] { background: var(--button-ok-bg-pressed); }
+
+.btn-warn {
+  border-color: var(--button-warn-border);
+  background: var(--button-warn-bg);
+  color: var(--button-warn-fg);
+}
+.btn-warn:hover:not(:disabled) { background: var(--button-warn-bg-hover); }
+.btn-warn[aria-pressed="true"] { background: var(--button-warn-bg-pressed); }
+
+:where(.btn-primary, .btn-ghost, .btn-danger, .btn-subtle, .btn-ok, .btn-warn):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-sm {
+  min-height: var(--ctrl-h-sm, 26px);
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-12);
+}
+
+.btn-md {
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-13);
+}
+
+.btn-lg {
+  min-height: var(--ctrl-h-lg, 40px);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.btn-block {
+  width: 100%;
+}
 
 .btn-compact,
 .btn-primary.btn-compact,
@@ -814,6 +876,8 @@
   z-index: var(--z-dropdown);
   min-width: 180px;
   max-width: min(320px, calc(100vw - var(--sp-4) * 2));
+  max-height: min(60dvh, 360px);
+  overflow-y: auto;
   padding: var(--sp-1);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
@@ -1193,7 +1257,7 @@
 }
 .att-wave-time {
   max-width: 420px;
-  margin-top: 2px;
+  margin-top: var(--sp-0);
   font-size: var(--fs-10);
   color: var(--fg-3);
 }
@@ -1231,4 +1295,427 @@
   border-color: var(--brass-border);
   background: var(--brass-soft);
   color: var(--brass-1);
+}
+
+/* ── Shared Form Controls & Inline Validation (Pattern Atlas: inline-validation) ── */
+.ap-select,
+.ap-textarea {
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--input-fg);
+  font-size: var(--fs-12);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+
+.ap-select {
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-2);
+}
+
+.ap-textarea {
+  padding: var(--sp-2);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+
+.ap-select:hover:not(:disabled),
+.ap-textarea:hover:not(:disabled),
+.ap-input:hover:not(:disabled) {
+  background: var(--input-bg-hover);
+}
+
+.ap-select:disabled,
+.ap-textarea:disabled,
+.ap-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ap-field-error {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--err-fg);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.ap-field-hint {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  line-height: 1.35;
+}
+
+.ap-touch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+}
+
+/* ── Pattern Atlas: scroll-shadows (zero-layout-cost edge overflow cue) ── */
+.ap-scroll-shadow {
+  --scroll-bg: var(--bg-1);
+  background:
+    linear-gradient(var(--scroll-bg) 30%, transparent) center top,
+    linear-gradient(transparent, var(--scroll-bg) 70%) center bottom,
+    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow), transparent) center top,
+    radial-gradient(farthest-side at 50% 100%, var(--scroll-shadow), transparent) center bottom;
+  background-repeat: no-repeat;
+  background-size: 100% 24px, 100% 24px, 100% 10px, 100% 10px;
+  background-attachment: local, local, scroll, scroll;
+}
+
+.ap-scroll-shadow-x {
+  --scroll-bg: var(--bg-1);
+  background:
+    linear-gradient(90deg, var(--scroll-bg) 30%, transparent) left center,
+    linear-gradient(270deg, var(--scroll-bg) 30%, transparent) right center,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left center,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right center;
+  background-repeat: no-repeat;
+  background-size: 20px 100%, 20px 100%, 10px 100%, 10px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+/* ── Pattern Atlas: segmented-control (radiogroup) ── */
+.ap-seg {
+  display: inline-flex;
+  align-items: stretch;
+  gap: var(--sp-0);
+  padding: var(--sp-0);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  max-width: 100%;
+  min-width: 0;
+  transition: border-color var(--t-fast) var(--ease);
+}
+
+.ap-seg:focus-within {
+  border-color: var(--focus);
+}
+
+.ap-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-height: var(--ctrl-h-sm, 26px);
+  padding: var(--sp-0) var(--sp-3);
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.ap-seg-btn:hover:not(:disabled) {
+  color: var(--fg-1);
+}
+
+.ap-seg-btn[aria-checked="true"] {
+  background: var(--bg-4);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.ap-seg-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.ap-seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ap-seg--sm .ap-seg-btn {
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-11);
+}
+
+/* ── Pattern Atlas: overflow-tabs (multi-doc & subtab strip) ── */
+.ap-otabs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  width: 100%;
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-1);
+  padding: var(--sp-1) var(--sp-2);
+}
+
+.ap-otabs-track {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ap-otabs-track::-webkit-scrollbar {
+  display: none;
+}
+
+.ap-otabs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: var(--ctrl-h-sm, 26px);
+  min-height: var(--ctrl-h-sm, 26px);
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.ap-otabs-btn:hover:not(:disabled) {
+  background: var(--bg-3);
+  border-color: var(--line-2);
+  color: var(--fg-1);
+}
+
+.ap-otabs-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ap-otab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+  min-height: var(--ctrl-h-sm, 26px);
+  padding: var(--sp-0) var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.ap-otab:hover {
+  background: var(--bg-2);
+  color: var(--fg-1);
+}
+
+.ap-otab[aria-selected="true"] {
+  background: var(--bg-3);
+  border-color: var(--line-2);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.ap-otab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.ap-otab-dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-circle);
+  background: var(--brass-1);
+  flex: none;
+}
+
+.ap-otab-item {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  border-radius: var(--radius-sm);
+}
+
+.ap-otab-item.is-selected {
+  background: var(--bg-3);
+}
+
+.ap-otab-badge {
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-pill);
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+}
+
+.ap-otab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: var(--sp-0);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.ap-otab-close:hover {
+  background: var(--bg-4);
+  color: var(--fg-1);
+}
+
+.ap-otab-close:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+/* ── Pattern Atlas: slash-command-menu ── */
+.ap-slash-menu {
+  position: absolute;
+  top: calc(100% + var(--sp-1));
+  left: 0;
+  z-index: var(--z-dropdown);
+  min-width: 240px;
+  max-width: min(440px, calc(100vw - var(--sp-4) * 2));
+  max-height: min(48dvh, 300px);
+  overflow-y: auto;
+  padding: var(--sp-1);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  --scroll-bg: var(--bg-2);
+}
+
+.ap-slash-menu[data-placement="above"] {
+  top: auto;
+  bottom: calc(100% + var(--sp-1));
+}
+
+.ap-slash-group {
+  padding: var(--sp-1) var(--sp-2) var(--sp-0);
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: var(--track-caps);
+  color: var(--fg-3);
+}
+
+.ap-slash-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ap-slash-item:hover,
+.ap-slash-item.is-selected,
+.ap-slash-item[data-active="true"],
+.ap-slash-item[aria-selected="true"] {
+  background: var(--bg-3);
+  border-color: var(--line-2);
+}
+
+.ap-slash-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ap-slash-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.ap-slash-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ap-slash-title {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--brass-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-slash-desc {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+/* ── Pattern Atlas: empty-state / error-state / loading-state ── */
+.ap-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-13);
+  min-width: 0;
+}
+
+.ap-feedback--compact {
+  padding-top: var(--sp-4);
+  padding-bottom: var(--sp-4);
+}
+
+.ap-feedback-badge {
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  letter-spacing: var(--track-caps);
+  color: var(--fg-3);
+}
+
+.ap-feedback-alert {
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.ap-feedback-alert--err {
+  border-color: var(--err-border);
+  background: var(--err-soft);
+}
+
+.ap-feedback-alert--warn {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
 }

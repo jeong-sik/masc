@@ -3,8 +3,7 @@
  *
  * Emits:
  *   1. dashboard/src/styles/tokens.generated.css (sole runtime CSS token SSOT + Tailwind v4 @theme)
- *   2. dashboard/design-system/source_styles/tokens.generated.css (preview mirror)
- *   3. dashboard/design-system/tokens/build/tokens.json (DTCG 2025.10)
+ *   2. dashboard/design-system/tokens/build/tokens.json (DTCG 2025.10)
  *
  * Run: pnpm --dir dashboard tokens:build
  */
@@ -19,7 +18,6 @@ const REPO = resolve(HERE, '..', '..', '..')
 
 const OUT = {
   runtimeCss: resolve(REPO, 'dashboard/src/styles/tokens.generated.css'),
-  previewCss: resolve(REPO, 'dashboard/design-system/source_styles/tokens.generated.css'),
   dtcgJson: resolve(REPO, 'dashboard/design-system/tokens/build/tokens.json'),
 } as const
 
@@ -77,15 +75,6 @@ function buildRuntimeCss(): string {
   ].join('')
 }
 
-function buildPreviewCss(): string {
-  const all = [...source.raw, ...source.semantic]
-  return [
-    HEADER,
-    `:root {\n  color-scheme: dark;\n${all.map(renderLine).join('\n')}\n}\n\n`,
-    renderThemeBlocks(),
-  ].join('')
-}
-
 function dtcgKindToType(kind: TokenBase['kind']): string {
   switch (kind) {
     case 'color': return 'color'
@@ -132,7 +121,6 @@ function buildDtcgJson(): string {
 function main(): void {
   console.log('MASC OKLCH tokens codegen')
   writeFile(OUT.runtimeCss, buildRuntimeCss())
-  writeFile(OUT.previewCss, buildPreviewCss())
   writeFile(OUT.dtcgJson, buildDtcgJson())
   console.log('done')
 }

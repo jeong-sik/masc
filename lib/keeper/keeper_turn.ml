@@ -1288,10 +1288,10 @@ let run_keeper_invocation_turn_admitted
 
      [Cancelled] is logged like any other failure. Swallowing it silently is
      what let the same shape lose sandbox containers unnoticed (#30590). *)
-  let finish () =
+  let finish outcome =
     try
       Eio.Cancel.protect (fun () ->
-        Keeper_registry.mark_turn_finished ~observation_token ~base_path name)
+        Keeper_registry.mark_turn_finished ~outcome ~observation_token ~base_path name)
     with
     | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
       Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn
@@ -1313,11 +1313,19 @@ let run_keeper_invocation_turn_admitted
       ctx
   with
   | result ->
-    finish ();
+    let outcome =
+      match result with
+      | Turn_settled (Tool_result.Completed _) -> Keeper_transition_audit.Turn_substantive
+      | Turn_settled (Tool_result.Deferred _) -> Keeper_transition_audit.Turn_deferred
+      | Turn_settled (Tool_result.Failed _) | Turn_failed _ ->
+        Keeper_transition_audit.Turn_failed
+    in
+    finish outcome;
     result
   | exception exn ->
-    finish ();
-    raise exn
+    let backtrace = Printexc.get_raw_backtrace () in
+    finish Keeper_transition_audit.Turn_failed;
+    Printexc.raise_with_backtrace exn backtrace
 ;;
 
 let handle_keeper_msg_admitted

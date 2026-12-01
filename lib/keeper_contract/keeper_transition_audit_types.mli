@@ -13,6 +13,7 @@ val to_json : transition_record -> Yojson.Safe.t
 
 type completed_turn_outcome =
   | Turn_substantive
+  | Turn_deferred
   | Turn_failed
 
 type turn_wake =

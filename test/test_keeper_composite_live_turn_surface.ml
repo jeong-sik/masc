@@ -227,7 +227,9 @@ let test_chat_turn_clears_live_turn_on_finish () =
         let observation_token = Masc.Keeper_turn_observation_token.fresh () in
         Keeper_registry.mark_turn_started ~turn_id:1 ~observation_token ~base_path:base
           ~wake:Keeper_registry.Chat_request name;
-        Keeper_registry.mark_turn_finished ~observation_token ~base_path:base name)
+        Keeper_registry.mark_turn_finished
+          ~outcome:Masc.Keeper_transition_audit.Turn_substantive
+          ~observation_token ~base_path:base name)
       ()
   in
   check bool "is_live false after the chat turn finishes" false
@@ -240,7 +242,9 @@ let test_chat_turn_clears_live_turn_on_finish () =
   match Audit.recent_completed_turns ~keeper_name:name ~limit:1 with
   | [ turn ] ->
     check bool "the terminal audit retains the chat wake" true
-      (turn.Audit.wake = Some Audit.Chat_request)
+      (turn.Audit.wake = Some Audit.Chat_request);
+    check bool "the audit retains the dispatch outcome while the phase is still prompting" true
+      (turn.outcome = Audit.Turn_substantive)
   | turns -> failf "expected one completed audit turn, got %d" (List.length turns)
 ;;
 

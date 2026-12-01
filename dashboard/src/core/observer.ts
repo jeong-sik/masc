@@ -19,6 +19,8 @@ import {
   sessionEpoch,
   type AuthSession,
 } from './auth'
+import { isSseResponse, readSse, scheduleSseRetry } from '../lib/sse-reader'
+import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout, readObserverHandshake } from '../lib/observer-protocol'
 import { resourceCache } from './resource-cache'
 
 export type ViewProvenance = 'LIVE SSE' | 'SYNCED' | 'SNAPSHOT' | 'STREAM_GAP'
@@ -34,8 +36,6 @@ export type ObserverListener = (frame: ObserverFrame) => void
 export type ResyncListener = (reason: string) => void
 export type ReconnectListener = () => void
 
-export const OBSERVER_SSE_INSTANCE_HEADER = 'x-masc-sse-instance-id'
-export const OBSERVER_IDLE_TIMEOUT_HEADER = 'x-masc-observer-idle-timeout-ms'
 
 const provenanceSignal = signal<ViewProvenance>('SNAPSHOT')
 const connectedSignal = signal<boolean>(false)
@@ -81,12 +81,11 @@ function getReconnectListenersSnapshot(): readonly ReconnectListener[] {
 let activeController: AbortController | null = null
 let activeEpoch = 0
 let sseInstanceIdEpoch = 0
+let cursorInstance: string | null = null
 let trackedInstanceEpoch = sessionEpoch.peek()
-let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+let cancelRetry: (() => void) | null = null
 let reconnectAttempt = 0
-
-const DEFAULT_RECONNECT_BASE_MS = 1_000
-const MAX_RECONNECT_DELAY_MS = 30_000
+let retryDelayMs: number | null = null
 
 const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   keeper_row_changed: ['keeper', 'keeper_lifecycle', 'shell'],
@@ -148,6 +147,8 @@ sessionEpoch.subscribe((epoch) => {
     trackedInstanceEpoch = epoch
     clearReconnectTimer()
     reconnectAttempt = 0
+    retryDelayMs = null
+    cursorInstance = null
     sseInstanceIdEpoch = 0
     batch(() => {
       lastEventIdSignal.value = null
@@ -239,49 +240,7 @@ export function subscribeObserverReconnect(listener: ReconnectListener): () => v
   }
 }
 
-export function parseSseBlock(block: string): ObserverFrame | null {
-  let id: string | null = null
-  let event = 'message'
-  let singleData: string | null = null
-  let multiData: string[] | null = null
-
-  const len = block.length
-  let pos = 0
-  while (pos < len) {
-    const nl = block.indexOf('\n', pos)
-    const rawEnd = nl === -1 ? len : nl
-    const lineEnd = rawEnd > pos && block.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd
-    if (lineEnd > pos && block.charCodeAt(pos) !== 58) {
-      const colonIdx = block.indexOf(':', pos)
-      const sep = colonIdx !== -1 && colonIdx < lineEnd ? colonIdx : -1
-      const field = sep === -1 ? block.slice(pos, lineEnd) : block.slice(pos, sep)
-      let value: string
-      if (sep === -1) {
-        value = ''
-      } else {
-        const valStart = sep + 1 < lineEnd && block.charCodeAt(sep + 1) === 32 ? sep + 2 : sep + 1
-        value = block.slice(valStart, lineEnd)
-      }
-
-      if (field === 'id') id = value
-      else if (field === 'event') event = value || 'message'
-      else if (field === 'data') {
-        if (multiData !== null) {
-          multiData.push(value)
-        } else if (singleData === null) {
-          singleData = value
-        } else {
-          multiData = [singleData, value]
-          singleData = null
-        }
-      }
-    }
-    if (nl === -1) break
-    pos = nl + 1
-  }
-
-  if (singleData === null && multiData === null && id === null && event === 'message') return null
-  const raw = multiData !== null ? multiData.join('\n') : (singleData ?? '')
+export function observerFrame(event: string, raw: string, id: string | null = null): ObserverFrame {
   let data: unknown = raw
   if (raw.length > 0) {
     try { data = JSON.parse(raw) } catch { /* plain text payload */ }
@@ -362,7 +321,7 @@ function dispatchNormalSegment(
   }
   for (let i = 0; i < frames.length; i++) {
     const frame = frames[i]!
-    if (frame.id) lastEventIdSignal.value = frame.id
+    if (frame.id !== null) lastEventIdSignal.value = frame.id || null
     const listeners = getFrameListenersSnapshot()
     for (let j = 0; j < listeners.length; j++) {
       try { listeners[j]!(frame) } catch { /* isolate listener */ }
@@ -389,7 +348,7 @@ function dispatchFrameBurst(frames: readonly ObserverFrame[]): void {
       const topics = extractObserverTopics(frame)
       if (topics.includes('observer_resync_required')) {
         flushSegment()
-        if (frame.id) lastEventIdSignal.value = frame.id
+        if (frame.id !== null) lastEventIdSignal.value = frame.id || null
         markStreamGap('observer_resync_required')
         continue
       }
@@ -407,10 +366,8 @@ function dispatchFrameBurst(frames: readonly ObserverFrame[]): void {
 }
 
 function clearReconnectTimer(): void {
-  if (reconnectTimer !== null) {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
-  }
+  cancelRetry?.()
+  cancelRetry = null
 }
 
 export function stopObserverStream(): void {
@@ -432,22 +389,19 @@ export interface StartObserverOptions {
 function scheduleObserverReconnect(startEpoch: number, opts: StartObserverOptions): void {
   if (opts.autoReconnect === false) return
   if (!isEpochCurrent(startEpoch)) return
-  if (reconnectTimer !== null) return
-  const baseMs = Math.max(10, opts.reconnectBaseDelayMs ?? DEFAULT_RECONNECT_BASE_MS)
-  const delayMs = Math.min(MAX_RECONNECT_DELAY_MS, baseMs * (2 ** Math.min(reconnectAttempt, 5)))
-  reconnectAttempt += 1
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null
-    if (!isEpochCurrent(startEpoch)) return
-    if (activeController !== null) return
+  if (cancelRetry !== null) return
+  cancelRetry = scheduleSseRetry(reconnectAttempt++, retryDelayMs, () => {
+    cancelRetry = null
+    if (!isEpochCurrent(startEpoch) || activeController !== null) return
     void startObserverStream(opts)
-  }, delayMs)
+  }, opts.reconnectBaseDelayMs)
 }
 
 /**
  * Starts the mode-aware shared Observer SSE connection for the current `AuthSession`.
  * Automatically disconnects and clears `Last-Event-ID` if `sessionEpoch` changes,
- * and schedules bounded exponential-backoff reconnection on transient drops.
+ * and reconnects after transient drops with bounded exponential backoff and a
+ * minimum delay from the server's most recent SSE retry hint.
  */
 export async function startObserverStream(
   opts: StartObserverOptions = {},
@@ -471,6 +425,7 @@ export async function startObserverStream(
   const unsubEpoch = sessionEpoch.subscribe((epoch) => {
     if (epoch !== startEpoch) {
       reconnectAttempt = 0
+      retryDelayMs = null
       batch(() => {
         lastEventIdSignal.value = null
         stopObserverStream()
@@ -481,17 +436,17 @@ export async function startObserverStream(
 
   const headers: Record<string, string> = { ...endpoint.headers }
   const resumeId = lastEventIdSignal.peek()
-  if (resumeId) headers['Last-Event-ID'] = resumeId
+  const scoped = session.kind === 'single_user_local'
+  const cursor = scoped && resumeId && /^\d+$/.test(resumeId) && cursorInstance
+    ? { id: resumeId, instance: cursorInstance } : null
+  if (cursor) {
+    headers[OBSERVER_INSTANCE_HEADER] = cursor.instance
+    headers['Last-Event-ID'] = cursor.id
+  } else if (!scoped && resumeId) {
+    headers['Last-Event-ID'] = resumeId
+  }
 
   let shouldReconnect = false
-  let readerRef: ReadableStreamDefaultReader<Uint8Array> | null = null
-  const onAbort = () => {
-    if (readerRef) {
-      void readerRef.cancel().catch(() => {})
-    }
-  }
-  controller.signal.addEventListener('abort', onAbort, { once: true })
-
   try {
     const response = await fetchImpl(endpoint.url, {
       method: 'GET',
@@ -501,7 +456,7 @@ export async function startObserverStream(
     })
 
     if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
-      if (!response.ok || !response.body) {
+      if (!isSseResponse(response)) {
         batch(() => {
           connectedSignal.value = false
           setObserverSseInstanceId(null)
@@ -512,31 +467,31 @@ export async function startObserverStream(
           response.status === 408
           || response.status === 429
           || response.status >= 500
-          || (response.ok && !response.body)
+          || (response.status === 200 && !response.body)
       } else {
-        const prevSseInstanceId = getObserverSseInstanceId()
-        const sseInstanceHeader = response.headers.get(OBSERVER_SSE_INSTANCE_HEADER)
-        const nextSseInstanceId = sseInstanceHeader && sseInstanceHeader.trim().length > 0
-          ? sseInstanceHeader.trim()
-          : null
-        const idleHeader = response.headers.get(OBSERVER_IDLE_TIMEOUT_HEADER)?.trim() ?? null
-        const parsedIdleMs = idleHeader !== null && /^[1-9][0-9]*$/.test(idleHeader)
-          ? Number(idleHeader)
-          : NaN
-        const idleTimeoutMs =
-          Number.isSafeInteger(parsedIdleMs) && parsedIdleMs <= 2_147_483_647
-            ? parsedIdleMs
-            : undefined
+        const handshake = scoped ? readObserverHandshake(response.headers, cursor) : null
+        const idleTimeoutMs = readObserverIdleTimeout(response.headers)
 
+        if (scoped && (!handshake || idleTimeoutMs === undefined)) {
+          void response.body.cancel().catch(() => {})
+          lastEventIdSignal.value = null
+          cursorInstance = null
+          setObserverSseInstanceId(null)
+          markStreamGap('observer_invalid_handshake')
+          if (!controller.signal.aborted) scheduleObserverReconnect(startEpoch, opts)
+          return
+        }
+        const resetCursor = handshake?.replay === 'reset-cursor-ahead' || handshake?.replay === 'reset-instance-changed'
         const wasGapOrReconnect =
-          provenanceSignal.peek() === 'STREAM_GAP'
-          || reconnectAttempt > 0
-          || (prevSseInstanceId !== null && nextSseInstanceId !== null && prevSseInstanceId !== nextSseInstanceId)
+          provenanceSignal.peek() === 'STREAM_GAP' || reconnectAttempt > 0
+          || resetCursor || handshake?.replay === 'resumed-after-gap'
 
         reconnectAttempt = 0
         batch(() => {
-          if (nextSseInstanceId) {
-            setObserverSseInstanceId(nextSseInstanceId)
+          if (handshake) {
+            if (handshake.replay === 'fresh' || resetCursor) lastEventIdSignal.value = null
+            cursorInstance = handshake.instance
+            setObserverSseInstanceId(handshake.instance)
           }
           connectedSignal.value = true
           // Wait for mounted views to complete recovery reads before declaring LIVE SSE
@@ -553,65 +508,23 @@ export async function startObserverStream(
           }
         })
 
-        const reader = response.body.getReader()
-        readerRef = reader
-        const decoder = new TextDecoder()
-        let buffer = ''
-        const blockSepRegex = /\r?\n\r?\n/g
-
-        const readChunk = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
-          if (idleTimeoutMs === undefined) return reader.read()
-          let timer: ReturnType<typeof setTimeout> | undefined
-          try {
-            return await Promise.race([
-              reader.read(),
-              new Promise<never>((_resolve, reject) => {
-                timer = setTimeout(() => {
-                  void reader.cancel().catch(() => {})
-                  reject(new Error('observer stream idle timeout'))
-                }, idleTimeoutMs)
-              }),
-            ])
-          } finally {
-            if (timer !== undefined) clearTimeout(timer)
-          }
+        let frames: ObserverFrame[] = []
+        const flush = () => {
+          dispatchFrameBurst(frames)
+          frames = []
         }
-
-        while (true) {
-          const { value, done } = await readChunk()
-          if (done) break
-          if (!isEpochCurrent(startEpoch) || controller.signal.aborted) break
-          buffer += decoder.decode(value, { stream: true })
-
-          const parsedFrames: ObserverFrame[] = []
-          if (buffer.indexOf('\r') === -1) {
-            let start = 0
-            while (true) {
-              const sepIdx = buffer.indexOf('\n\n', start)
-              if (sepIdx === -1) break
-              const block = buffer.slice(start, sepIdx)
-              const frame = parseSseBlock(block)
-              if (frame) parsedFrames.push(frame)
-              start = sepIdx + 2
-            }
-            if (start > 0) buffer = buffer.slice(start)
-          } else {
-            blockSepRegex.lastIndex = 0
-            let start = 0
-            let match: RegExpExecArray | null
-            while ((match = blockSepRegex.exec(buffer)) !== null) {
-              const block = buffer.slice(start, match.index)
-              const frame = parseSseBlock(block)
-              if (frame) parsedFrames.push(frame)
-              start = match.index + match[0].length
-            }
-            if (start > 0) buffer = buffer.slice(start)
-          }
-
-          if (parsedFrames.length > 0) {
-            dispatchFrameBurst(parsedFrames)
-          }
-        }
+        await readSse(response.body, (event, data, id) => {
+          frames.push(observerFrame(event, data, id))
+        }, {
+          signal: controller.signal,
+          idleTimeoutMs,
+          onChunkEnd: flush,
+          onCursor: id => {
+            flush()
+            lastEventIdSignal.value = id || null
+          },
+          onRetry: milliseconds => { retryDelayMs = milliseconds },
+        })
 
         if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
           batch(() => {
@@ -633,8 +546,6 @@ export async function startObserverStream(
       shouldReconnect = true
     }
   } finally {
-    controller.signal.removeEventListener('abort', onAbort)
-    readerRef = null
     unsubEpoch()
     if (activeController === controller && activeEpoch === startEpoch) {
       activeController = null
@@ -650,8 +561,10 @@ export function resetObserverStateForTests(): void {
   batch(() => {
     stopObserverStream()
     reconnectAttempt = 0
+    retryDelayMs = null
     lastEventIdSignal.value = null
     sseInstanceIdSignal.value = null
+    cursorInstance = null
     sseInstanceIdEpoch = 0
     trackedInstanceEpoch = sessionEpoch.peek()
     provenanceSignal.value = 'SNAPSHOT'

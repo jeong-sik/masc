@@ -1545,15 +1545,13 @@ let test_wire_observer () =
   let chunk =
     "id: 100\ndata: {\"type\":\"tui_v2_dataset_changed\",\"dataset\":\"infra_sandboxes\",\"ts_unix\":1795252090.0}\n\n"
     ^ "id: 101\ndata: {\"type\":\"workspace_dataset_changed\",\"dataset\":\"wiki\"}\n\n"
-    ^ "id: 102\ndata: {\"type\":\"msx_frame_ready\",\"slot\":1}\n\n"
     ^ "id: 103\ndata: {\"type\":\"dashboard_observation_changed\",\"payload\":{\"topic\":\"tool_metrics\",\"scope\":\"workspace\"}}\n\n"
   in
   let deliveries = Wire_observer.feed_chunk dec chunk in
-  Alcotest.(check int) "4 deliveries" 4 (List.length deliveries);
+  Alcotest.(check int) "3 deliveries" 3 (List.length deliveries);
   (match List.map (fun (d : Wire_observer.delivery) -> (d.cursor, d.decoded)) deliveries with
   | [ (Some 100, Wire_observer.Event (Wire_observer.Dataset_changed Wire_observer.Dataset_infra_sandboxes))
     ; (Some 101, Wire_observer.Event (Wire_observer.Dataset_changed Wire_observer.Dataset_wiki))
-    ; (Some 102, Wire_observer.Event (Wire_observer.Ignored_legacy "msx_frame_ready"))
     ; (Some 103, Wire_observer.Event (Wire_observer.Observation_changed payload))
     ] ->
       Alcotest.(check bool) "observation topic tool_metrics" true (payload.topic = `Tool_metrics)
@@ -7715,8 +7713,6 @@ let test_wave4_layer2_wire_codecs () =
     (List.assoc_opt "Mcp-Method" hdrs);
   Alcotest.(check (option string)) "Mcp-Name" (Some "masc_status")
     (List.assoc_opt "Mcp-Name" hdrs);
-  Alcotest.(check (option string)) "X-Masc-Force-Json" (Some "true")
-    (List.assoc_opt "X-Masc-Force-Json" hdrs);
   let mcp_tools =
     expect_ok "decode_mcp_tools_list"
       (Wire_runtime.decode_mcp_tools_list

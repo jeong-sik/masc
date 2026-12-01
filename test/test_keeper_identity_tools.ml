@@ -1403,7 +1403,7 @@ let test_catalog_discovery_cannot_reattach_after_disconnect () =
       (match Identity_tools.detach_local ~base_path ~keeper_name ~provider with
        | Ok _ -> ()
        | Error message -> Alcotest.fail message);
-      Ok {Masc_http_client.status=200;headers=[];
+      Ok {Masc_http_client.status=200;headers=["content-type", "application/json"];
           body=echo_request_id body {|{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}|}})
     else normal_post ~url ~headers ~body
   in
@@ -1471,14 +1471,14 @@ let test_post_send_401_does_not_refresh_and_repeat () =
       incr calls;
       Ok { Masc_http_client.status = 401; headers = []; body = "{}" })
     else if method_ = `String "initialize" then
-      Ok { Masc_http_client.status = 200; headers = [];
+      Ok { Masc_http_client.status = 200; headers = [ "content-type", "application/json" ];
            body = Printf.sprintf
              {|{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":%S,"capabilities":{}}}|}
              Mcp_transport_protocol.default_protocol_version }
     else if method_ = `String "server/discover" then
-      Ok { Masc_http_client.status = 200; headers = [];
+      Ok { Masc_http_client.status = 200; headers = [ "content-type", "application/json" ];
            body = {|{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"not found"}}|} }
-    else Ok { Masc_http_client.status = 200; headers = []; body = "{}" }
+    else Ok { Masc_http_client.status = 200; headers = [ "content-type", "application/json" ]; body = "{}" }
   in
   let mcp_post : Mcp_client.post =
     { deadline_s = 60.; send = (fun ~deadline:_ -> mcp_post) }

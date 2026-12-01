@@ -117,32 +117,6 @@ s.close()
 PY
 }
 
-normalize_json() {
-  local src="$1"
-  local dest="$2"
-  python3 - "$src" "$dest" <<'PY'
-import json
-import sys
-
-src, dest = sys.argv[1], sys.argv[2]
-text = open(src, encoding="utf-8").read()
-payload = None
-stripped = text.lstrip()
-if stripped.startswith("{") or stripped.startswith("["):
-    payload = text
-else:
-    for line in text.splitlines():
-        if line.startswith("data: "):
-            payload = line[6:]
-if payload is None:
-    raise SystemExit(f"no JSON payload found in {src}")
-obj = json.loads(payload)
-with open(dest, "w", encoding="utf-8") as fh:
-    json.dump(obj, fh, indent=2, ensure_ascii=False, sort_keys=True)
-    fh.write("\n")
-PY
-}
-
 status_code() {
   local header_file="$1"
   awk 'toupper($1) ~ /^HTTP\/[0-9.]+$/ { code=$2 } END { print code }' "$header_file"
@@ -164,7 +138,7 @@ normalize_http_json() {
       exit 1
       ;;
   esac
-  normalize_json "$body" "$dest"
+  python3 -m json.tool "$body" "$dest"
 }
 
 header_value() {
@@ -329,7 +303,7 @@ if ! wait_for_initialize_ready "$init_payload"; then
   tail -n 40 "$server_log" >&2 || true
   exit 1
 fi
-normalize_json "$initialize_body" "$initialize_json"
+python3 "$repo_root/scripts/lib/mcp_http_wire.py" 1 --headers "$initialize_headers" <"$initialize_body" >"$initialize_json"
 
 session_id="$(header_value "$initialize_headers" "Mcp-Session-Id")"
 protocol_version="$(header_value "$initialize_headers" "Mcp-Protocol-Version")"
@@ -342,7 +316,7 @@ post_json "$MCP_URL" "$tools_payload" "$tools_headers" "$tools_body" \
   -H "Authorization: Bearer ${auth_token}" \
   -H "Mcp-Session-Id: ${session_id}" \
   -H "Mcp-Protocol-Version: ${protocol_version}"
-normalize_json "$tools_body" "$tools_json"
+python3 "$repo_root/scripts/lib/mcp_http_wire.py" 2 --headers "$tools_headers" <"$tools_body" >"$tools_json"
 
 status_payload='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"masc_status","arguments":{}}}'
 post_json "$MCP_URL" "$status_payload" "$status_headers" "$status_body" \
@@ -350,7 +324,7 @@ post_json "$MCP_URL" "$status_payload" "$status_headers" "$status_body" \
   -H "Authorization: Bearer ${auth_token}" \
   -H "Mcp-Session-Id: ${session_id}" \
   -H "Mcp-Protocol-Version: ${protocol_version}"
-normalize_json "$status_body" "$status_json"
+python3 "$repo_root/scripts/lib/mcp_http_wire.py" 3 --headers "$status_headers" <"$status_body" >"$status_json"
 
 curl -sS -D "$briefing_headers" -o "$briefing_body" \
   -H 'Accept: application/json' \

@@ -21,7 +21,7 @@ MCP(Model Context Protocol)를 다중 트랜스포트(HTTP/1.1, HTTP/2(h2c 와 T
 핵심 설계 결정:
 
 - **httpun-eio** 기반 HTTP/1.1이 canonical transport. Eio direct-style async.
-- SSE는 per-session `Eio.Stream.t` mailbox 패턴. broadcast 시 global write-lock 없음.
+- SSE는 세션마다 전달 큐를 둔다. 발행 순서는 공유 mutex로 정하고 각 연결에서 별도로 전송한다.
 - HTTP/2는 `h2-eio` 기반이다. cleartext 리스너(8935)는 `MASC_USE_H2=auto|1|0`로 mode 를 고르고, 기본값 `auto`는 HTTP/1.1과 h2c를 같은 포트에서 자동 감지한다. TLS 리스너(8938, `transport.https_port`)는 ALPN 으로 h2 또는 http/1.1 을 고른다. 두 리스너와 두 프로토콜은 경로 표 하나(`Server_http_ingress` → `Router`)를 탄다.
 - stdio 모드는 Claude Code 등 로컬 MCP 클라이언트의 표준 연결 방식.
 
@@ -87,6 +87,18 @@ graph TB
 | stdio | Eio stdin/stdout | `main_stdio_eio` + `mcp_server_eio.run_stdio` | N/A | `masc-stdio` 실행 | Available |
 
 ---
+
+### 요청 종류별 경로
+
+| 요청 | 전송과 응답 |
+|---|---|
+| 도구 호출 | 로컬 프로세스는 stdio로, 원격 클라이언트는 `POST /mcp`로 JSON-RPC를 보낸다. HTTP 클라이언트는 `Accept: application/json, text/event-stream`을 보내고 응답의 Content-Type에 따라 읽는다. |
+| MCP 알림 구독 | 세션 기반 MCP의 에이전트 스트림은 `GET /mcp`다. 2026-07-28의 구독은 `POST /mcp`로 보낸 `subscriptions/listen`의 SSE 응답에서 읽는다. |
+| Dashboard 실시간 갱신 | 단일 사용자 관찰자는 `GET /mcp?sse_kind=observer`, 로그인한 다계정 사용자는 세션 쿠키로 `GET /api/v1/auth/events`를 구독한다. |
+| TUI 관찰과 현재 상태 조회 | 관찰 이벤트는 observer SSE에서, Keeper 목록 변경은 `GET /api/v1/stream/fleet`에서 읽는다. 초기 상태나 재동기화에 필요한 스냅샷은 해당 HTTP 조회 API에서 읽는다. |
+| Presence | `GET /events/presence`의 SSE는 연결 중 발생한 상태 변화를 전한다. |
+| AG-UI | `POST /api/v1/keepers/chat/stream`은 Keeper 대화 프레임을, `GET /ag-ui/events`는 MASC 이벤트를 AG-UI 프레임으로 보낸다. 둘 다 SSE 응답이다. |
+| IDE 언어 서버 | 양방향 LSP는 HTTP/1.1의 `GET /api/v1/ide/lsp`에서 WebSocket으로 업그레이드한다(§9). |
 
 ## 4. MCP Protocol
 
@@ -154,7 +166,7 @@ MCP는 JSON-RPC 2.0 위에 구축된다. 모든 요청은 동일한 구조를 �
 
 ### 4.3 MCP Protocol Version
 
-지원 버전은 `Mcp_transport_protocol.supported_protocol_versions`에 정의된다. 세션 생성 시 `initialize` 요청의 `params.protocolVersion` 필드로 버전을 협상한다.
+`Mcp_transport_protocol.supported_protocol_versions`가 서버에서 지원하는 버전을 정한다. 세션 기반 버전(2025-03-26, 2025-06-18, 2025-11-25)은 `initialize`의 `params.protocolVersion`으로 협상한다. 2026-07-28은 매 요청에 버전을 명시한다.
 
 - `mcp_protocol_versions`: 지원 버전 목록(위 값의 별칭)
 - `mcp_protocol_version_default`: 기본 버전(`Mcp_transport_protocol.default_protocol_version` 의 별칭)
@@ -163,13 +175,15 @@ MCP는 JSON-RPC 2.0 위에 구축된다. 모든 요청은 동일한 구조를 �
 
 ### 4.4 MCP Session Management
 
-HTTP MCP 세션은 `Mcp-Session-Id` 헤더로 식별된다. 세션 ID는 `Mcp_session.generate()`가 `mcp_<ts>_<pid>_<rand>` 꼴로 만든다. 세션 레코드는 `Session.McpSessionStore.mcp_session`(`lib/session.mli`)이다.
+세션 기반 MCP에서 세션은 `Mcp-Session-Id` 헤더로 식별된다. 세션 ID는 서버가 발급하는 불투명한 문자열이다. 세션 레코드는 `Session.McpSessionStore.mcp_session`(`lib/session.mli`)이다.
 
 세션 생명주기:
 
 1. **생성**: `initialize` 요청 시 새 session ID 발급. 서버가 `Mcp-Session-Id` 응답 헤더로 반환.
 2. **유지**: 이후 모든 요청에 `Mcp-Session-Id` 헤더 포함 필수 (initialize/ping 제외).
 3. **삭제**: `DELETE /mcp` 요청 시 세션 종료. SSE 연결 해제 + 리소스 구독 정리.
+
+2026-07-28 요청은 세션 ID를 쓰지 않는다. 각 요청의 `MCP-Protocol-Version`과 본문 `params._meta`가 버전을 지정하며, `Mcp-Method` 헤더는 본문의 메서드와 일치해야 한다.
 
 ### 4.5 Tool Profile (Endpoint 분리)
 
@@ -196,17 +210,9 @@ type tool_profile =
 SSE는 per-session `Eio.Stream.t` mailbox 패턴으로 구현된다:
 
 1. SSE 연결 시 `Sse.register`가 session당 `Eio.Stream.t`를 생성한다. capacity 는 `MASC_SSE_STREAM_CAPACITY`(기본 256, 8~1024)다.
-2. `broadcast`는 registry의 읽기 스냅샷을 잡고, 각 client의 stream에 이벤트를 push한다.
-3. 각 SSE connection fiber는 `Sse.pop`으로 자기 stream을 drain하며, transport writer에 write한다.
-4. broadcast 중 global write-lock을 잡지 않으므로, 느린 client가 다른 client의 broadcast를 지연시키지 않는다.
-
-```
-broadcast() --> [registry snapshot under read-lock]
-            --> for each client: Eio.Stream.add client.event_stream event
-            --> notify_external_subscribers(event)  // play 방 이벤트·metrics 스트림 등
-
-SSE fiber --> loop: Sse.pop session_id --> send_raw to HTTP body writer
-```
+2. `broadcast`는 세션 종류, workspace instance와 payload 가시성에 맞는 수신자를 선택한다.
+3. `delivery_fanout_mutex` 안에서 이벤트 ID 할당, replay 기록, 선택한 세션들의 큐에 넣기를 순서대로 처리한다.
+4. 각 연결은 자기 큐를 읽어 HTTP 응답에 쓴다. 큐가 찬 연결은 mutex를 놓은 뒤 종료한다.
 
 ### 5.2 Session Kind
 
@@ -214,8 +220,8 @@ SSE 세션은 세 종류로 분류된다(`Sse.session_kind`):
 
 | Kind | 대상 | 수신 이벤트 |
 |------|------|-----------|
-| `Observer` | Dashboard, 읽기 전용 뷰어 | dashboard snapshot |
-| `Agent_stream` | MCP 에이전트 연결 | heartbeat, task event |
+| `Observer` | Dashboard, 읽기 전용 뷰어 | 관찰 이벤트·스냅샷 갱신 |
+| `Agent_stream` | MCP 에이전트 연결 | 해당 세션에 보낸 JSON-RPC 메시지와 `All` 대상 JSON-RPC broadcast |
 | `Presence` | presence 스트림 | presence 이벤트. replay buffer 에 넣지 않는다 |
 
 `broadcast_to` 함수로 대상을 지정할 수 있다:
@@ -231,11 +237,11 @@ type broadcast_target =
 서버 프로세스 하나는 base path 하나만 맡는다. 그래서 대상은 세션 종류로 고르고,
 `Instance_observers` 는 Observer 가 등록한 workspace instance 로 한 번 더 고른다.
 
-`broadcast json`은 `broadcast_to All json`과 동일하다 (하위 호환).
+`broadcast json`은 `broadcast_to All json`과 동일하다.
 
 ### 5.3 Event Format
 
-SSE 이벤트는 MCP Spec 2025-03-26을 따른다:
+MCP 알림 한 건의 SSE 예시다.
 
 ```
 id: 42
@@ -244,16 +250,15 @@ data: {"jsonrpc":"2.0","method":"notifications/message","params":{...}}
 
 ```
 
-- `id`: 단조 증가하는 정수 (`Atomic.fetch_and_add event_counter 1 + 1`)
-- `event`: 항상 `"message"`
-- `data`: JSON-RPC notification 또는 응답
+MCP 스트림의 `data`는 JSON-RPC 메시지다. Presence는 `event: presence`를 쓰고, Keeper 채팅의 `data`는 AG-UI 프레임이다. MASC broadcast ID는 증가하는 정수이며, Keeper 채팅 프레임의 ID는 저널 위치 `<seq>:<index>`다.
 
 ### 5.4 Resumability
 
-MCP Spec에서 MUST인 event replay를 지원한다:
+MASC broadcast 스트림은 전달 이력을 보관한다.
 
 - 최근 이벤트를 replay buffer(`event_buffer`)에 둔다. 크기는 `MASC_SSE_REPLAY_BUFFER_SIZE`(기본 1000, 50~1000), TTL 은 300초다
-- 클라이언트가 `Last-Event-Id` 헤더로 마지막 수신 ID를 전달하면, `Sse.replay_after_for_session`으로 누락분을 replay
+- 단일 사용자 observer는 응답의 `X-Masc-Sse-Instance-Id`와 `X-Masc-Sse-Replay`를 확인한다. 재연결 시 같은 인스턴스 ID와 마지막 이벤트의 `Last-Event-ID`를 함께 보낸다. 인스턴스가 바뀌었거나 보관 범위를 벗어났으면 스냅샷을 다시 읽는다.
+- 2026-07-28의 `subscriptions/listen`은 요청 단위 스트림이다. 위 observer 커서의 적용 대상은 단일 사용자 MASC observer다.
 
 ### 5.5 Connection Guard
 
@@ -401,12 +406,12 @@ credential 을 확인하므로 다른 요청처럼 센다
 | Method | Path | Handler | 설명 |
 |--------|------|---------|------|
 | POST | `/mcp` | `handle_post_mcp ~profile:Full` | MCP JSON-RPC (전체 도구) |
-| GET | `/mcp` | `handle_get_mcp` | SSE 스트림. 기본은 `Agent_stream`, query `sse_kind=observer` 또는 `presence` 로 종류를 고른다 |
+| GET | `/mcp` | `handle_get_mcp` | SSE 스트림. 기본은 `Agent_stream`, `sse_kind=observer`는 관찰 스트림을 연다 |
 | DELETE | `/mcp` | `handle_delete_mcp` | MCP 세션 종료 |
 | POST | `/mcp/managed` | `handle_post_mcp ~profile:Managed_agent` | 관리 에이전트 MCP |
 | DELETE | `/mcp/managed` | `handle_delete_mcp ~profile:Managed_agent` | 관리 에이전트 세션 종료 |
 | POST | `/mcp/operator` | `handle_post_mcp ~profile:Operator_remote` | Operator MCP |
-| GET | `/mcp/operator` | `handle_get_operator_mcp` | Operator SSE |
+| GET | `/mcp/operator` | `handle_get_mcp ~profile:Operator_remote` | Operator SSE |
 | DELETE | `/mcp/operator` | `handle_delete_mcp ~profile:Operator_remote` | Operator 세션 종료 |
 | POST | `/mcp/play` | `handle_post_mcp ~profile:Seat` | Seat MCP. GET 은 없다(405) |
 | DELETE | `/mcp/play` | `handle_delete_mcp ~profile:Seat` | Seat 세션 종료 |
@@ -519,7 +524,7 @@ Access-Control-Allow-Credentials: true
 ```
 
 HTTP/1.1과 HTTP/2 모두 MCP 경로(`/mcp`, `/mcp/managed`,
-`/mcp/operator`, `/mcp/play`, `/sse`, `POST /`)에서 같은 typed request authority를 기준으로
+`/mcp/operator`, `/mcp/play`)에서 같은 typed request authority를 기준으로
 Origin을 비교한다. `Origin`은 `get_multi`로 정확히 한 필드만 허용하고, path,
 query, fragment, trailing bytes 없이 HTTP(S) serialized-origin 문법 전체를
 소비한다. scheme/host/effective-port가 모두 같아야 `Same_origin`이며,
@@ -562,9 +567,9 @@ cloudflared 는 origin 에 HTTP/2 를 TLS 로만 보낸다. `service: https://12
 
 ## 9. WebSocket 업그레이드
 
-**소스**: `lib/server/server_mcp_transport_ws.ml`
+**소스**: `lib/server/server_websocket_upgrade.ml`
 
-MCP 요청은 WebSocket 으로 받지 않는다. 이 모듈은 RFC 6455 업그레이드 도구만 둔다.
+IDE LSP 프록시는 RFC 6455 업그레이드로 양방향 연결을 연다.
 
 - `ws_upgrade_accept`: 업그레이드 요청의 `Sec-WebSocket-Key`(16바이트)와 `Sec-WebSocket-Version: 13` 을 검사하고 accept 토큰을 만든다.
 - `respond_and_drive_upgrade`: 101 을 보낸 뒤 소켓을 ws-direct 런타임에 넘긴다.
@@ -761,7 +766,7 @@ sequenceDiagram
 
 **INV-SERVER-004**: 동일 세션에서 protocol version 변경 불가 (`validate_protocol_version_continuity`).
 
-**INV-SERVER-005**: SSE broadcast는 registry에 global write-lock을 잡지 않는다. Read snapshot -> per-client stream add -> external subscriber notify 순서.
+**INV-SERVER-005**: SSE broadcast는 registry에 global write-lock을 잡지 않는다. 발행 순서·replay·enqueue는 `delivery_fanout_mutex`로 직렬화하고, 외부 구독자에게는 mutex를 놓은 뒤 알린다.
 
 **INV-SERVER-006**: `Sse.register`가 `max_clients` (200) 도달 시 oldest client를 evict하고 새 client를 받는다. 토큰·세션 검증에 실패한 등록은 `registration_error`로 거절한다. evict 한 client 와 idle 로 정리한 client 는 자기 `on_disconnect` 가 자기 연결만 닫는다. 같은 session ID 로 다시 붙은 연결은 닫지 않는다.
 
@@ -810,7 +815,7 @@ sequenceDiagram
 | `server_mcp_transport_http_protocol.ml` | 프로토콜 버전/세션 유효성 |
 | `server_h2_gateway.ml` | HTTP/2 연결 어댑터 |
 | `server_http_ingress.ml` | HTTP/1.1·HTTP/2 공용 입구 |
-| `server_mcp_transport_ws.ml` | WebSocket 업그레이드 도구 (§9) |
+| `server_websocket_upgrade.ml` | WebSocket 업그레이드 도구 (§9) |
 | `server_auth.ml` | HTTP 레벨 인증/권한 |
 | `server_routes_http.ml` | 라우트 조립 진입점 |
 | `server_routes_http_routes_dashboard.ml` | 대시보드 라우트 |
@@ -824,6 +829,8 @@ sequenceDiagram
 | 문서 | 위치 |
 |------|------|
 | MCP Specification | https://modelcontextprotocol.io/specification |
+| Streamable HTTP와 요청 단위 SSE | https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http |
+| SSE 프레임과 EventSource | https://html.spec.whatwg.org/multipage/server-sent-events.html |
 | httpun-eio | https://github.com/anmonteiro/httpun |
 | h2-eio | https://github.com/anmonteiro/ocaml-h2 |
 | Cloudflare Tunnel | `docs/spec/01-system-overview.md` |

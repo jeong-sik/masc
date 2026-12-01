@@ -51,6 +51,8 @@ val request_carries_auth_credential : Httpun.Request.t -> bool
     distinguish a genuinely anonymous request from a credential that must fail
     closed during parsing or validation. *)
 
+val mcp_stream_kind : Httpun.Request.t -> ([ `Agent_stream | `Observer ], unit) result
+
 val observer_sse_auth_token_from_request : Httpun.Request.t -> string option
 (** Combined header-or-query lookup for the SSE observer endpoint. *)
 
@@ -68,13 +70,13 @@ val request_carries_query_credential : Httpun.Request.t -> bool
     ([Authz_browser_request.request.query_credential]). *)
 
 val ide_lsp_upgrade_path : string
+(** Route of the IDE language-server WebSocket. A browser WebSocket cannot
+    set headers, so token-bound auth also reads the token query parameter on
+    a GET to exactly this path; a credential header still takes precedence. *)
 
 val play_page_path : string
 (** [/play], the page an invite link opens. A public read path: the page
     carries no data and sends the link's bearer on every request it makes. *)
-(** Route of the IDE language-server WebSocket. A browser WebSocket cannot
-    set headers, so token-bound auth also reads the token query parameter on
-    a GET to exactly this path; a credential header still takes precedence. *)
 
 val agent_from_request : Httpun.Request.t -> string option
 (** Caller-declared agent name from the request (header / query). *)
@@ -292,10 +294,6 @@ val public_read_cors_origin_opt :
   Httpun.Headers.value option
 (** Origin to echo back on public-read CORS responses after comparison with the
     admitted authority; [None] when the request is not eligible. *)
-
-val cors_allow_headers_value : string
-(** Static [Access-Control-Allow-Headers] value used for protected
-    routes. *)
 
 val cors_headers : string -> (string * string) list
 (** Build a CORS header set for [origin]. *)

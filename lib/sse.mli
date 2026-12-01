@@ -206,10 +206,7 @@ val cleanup_stale : ?max_age_s:float -> unit -> unit
 type data_payload_error = Missing_data_payload
 
 val data_payload_of_frame : string -> (string, data_payload_error) result
-(** Extracts and joins the payloads of every [data:] field in one SSE frame.
-    The parser accepts the optional single space after the colon and the
-    LF/CRLF line endings emitted on the wire.  A frame without a [data:]
-    field is rejected; bare JSON is not an SSE frame. *)
+(** Payload of one complete data event. *)
 
 val stream_capacity : int
 (** The most events one client's stream holds. A client that leaves this many

@@ -13,8 +13,6 @@
 MCP_LAST_TIME_TOTAL=""
 
 _HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=scripts/harness/jsonrpc_sse.sh
-source "${_HARNESS_DIR}/jsonrpc_sse.sh"
 
 mcp_default_auth_token() {
   # Contract harnesses use MCP_TOKEN as the canonical workspace-local token.
@@ -230,7 +228,6 @@ mcp_jsonrpc_call() {
   local attempt=1
   local max_attempts="${CURL_RETRY_COUNT:-1}"
   local retry_delay="${CURL_RETRY_DELAY_SEC:-1}"
-  local raw=""
   local status=0
   local stderr_text=""
   local cumulative_time="0"
@@ -245,17 +242,18 @@ mcp_jsonrpc_call() {
   fi
 
   while :; do
-    local body_file stderr_file resp_file
+    local body_file stderr_file resp_file headers_file
     body_file="$(mcp_mktemp_file "masc-jsonrpc-body" ".json")"
     stderr_file="$(mcp_mktemp_file "masc-jsonrpc-stderr" ".log")"
     resp_file="$(mcp_mktemp_file "masc-jsonrpc-resp" ".json")"
     printf '%s' "$request_body" >"$body_file"
 
+    headers_file="$(mcp_mktemp_file "masc-jsonrpc-headers")"
     local -a cmd=(
       curl -sS --max-time "$timeout_sec"
       -X POST "$endpoint"
       -o "$resp_file"
-      -w '%{time_total}'
+      -D "$headers_file" -w '%{time_total}'
       -H 'Content-Type: application/json'
       -H 'Accept: application/json, text/event-stream'
     )
@@ -282,29 +280,22 @@ mcp_jsonrpc_call() {
     cumulative_time="$(awk -v c="$cumulative_time" -v a="${attempt_time:-0}" 'BEGIN{printf "%.6f", c + a}')"
     MCP_LAST_TIME_TOTAL="$cumulative_time"
     stderr_text="$(cat "$stderr_file" 2>/dev/null || true)"
-    raw="$(cat "$resp_file" 2>/dev/null || true)"
-    # Per-attempt files only. The auth header file is read by every retry, so
-    # it is removed once, when the call returns.
-    rm -f "$body_file" "$stderr_file" "$resp_file"
-
     if [[ "$status" -eq 0 ]]; then
       local normalized
-      normalized="$(jsonrpc_normalize_response "$raw" "$id")"
-      if printf '%s' "$normalized" | jq -e . >/dev/null 2>&1; then
-        rm -f "$auth_header_file"
+      if normalized="$(python3 "${_HARNESS_DIR}/../lib/mcp_http_wire.py" "$id" --headers "$headers_file" <"$resp_file" 2>"$stderr_file")"; then
+        rm -f "$body_file" "$stderr_file" "$resp_file" "$headers_file" "$auth_header_file"
         printf '%s' "$normalized"
         return 0
       fi
-
-      if grep -Eq '^(retry:|id:|event:|data:)' <<<"$raw"; then
-        stderr_text="MCP SSE response did not contain JSON-RPC data"
-        status=28
-      else
-        rm -f "$auth_header_file"
-        printf '%s' "$normalized"
-        return 0
-      fi
+      local http_status response_preview
+      http_status="$(awk '/^HTTP\// { status = $2 } END { print status }' "$headers_file")"
+      response_preview="$(head -c 512 "$resp_file" | tr -d '\000')"
+      stderr_text="HTTP ${http_status:-unknown}: $(cat "$stderr_file"); response: ${response_preview}"
+      rm -f "$body_file" "$stderr_file" "$resp_file" "$headers_file" "$auth_header_file"
+      _mcp_build_transport_error "invalid MCP response" "$endpoint" "protocol" "$stderr_text" "$timeout_sec"
+      return 0
     fi
+    rm -f "$body_file" "$stderr_file" "$resp_file" "$headers_file"
 
     if [[ "$attempt" -ge "$max_attempts" ]]; then
       break

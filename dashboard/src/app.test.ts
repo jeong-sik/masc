@@ -102,6 +102,11 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           role: 'worker',
         })
       }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), {
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }
       if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
       if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
       return jsonResponse({ ok: true })

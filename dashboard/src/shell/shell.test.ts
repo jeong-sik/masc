@@ -1,3 +1,4 @@
+import { observerHeaders } from '../../fixtures/observer/headers'
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, render } from 'preact'
@@ -956,7 +957,7 @@ describe('Proposal A+ Shell components', () => {
       })
       const observerFetch: typeof fetch = vi.fn(async () => new Response(observerStream, {
         status: 200,
-        headers: { 'content-type': 'text/event-stream' },
+        headers: observerHeaders,
       }))
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
@@ -1016,7 +1017,7 @@ describe('Proposal A+ Shell components', () => {
       })
       const observerFetch: typeof fetch = vi.fn(async () => new Response(observerStream, {
         status: 200,
-        headers: { 'content-type': 'text/event-stream' },
+        headers: observerHeaders,
       }))
       registerWorkspaceTargets([
         { id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' },

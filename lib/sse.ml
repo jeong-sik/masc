@@ -1,24 +1,13 @@
 (** SSE (Server-Sent Events) module for MCP Streamable HTTP Transport
-    MCP Spec 2025-03-26 compliant
 
-    Concurrency model (per-session stream):
-    Each registered client owns an [Eio.Stream.t] mailbox.
-    [broadcast] and [send_to] push formatted SSE strings into per-client
-    streams under a read-only registry snapshot -- no global write-lock
-    during fan-out.  Each SSE connection fiber drains its own stream via
-    [pop], calling the transport-layer write independently.
+    Each registered client owns a delivery queue. Publishers hold
+    [delivery_fanout_mutex] while assigning an id, recording replay and
+    enqueueing that delivery. Connection writers drain their queues independently.
+    A full queue disconnects its own client.
 
-    Session registries use immutable maps behind [Atomic.t] CAS loops.
-    Broadcast fan-out runs over a snapshot and never holds a global lock
-    while enqueueing per-client events.
-
-    Session kinds:
-    [Observer] sessions receive dashboard snapshots but not agent
-    workspace traffic.  [Agent_stream] sessions receive heartbeats
-    and task events but not dashboard snapshots.  [Presence] sessions
-    receive ephemeral liveness/awareness updates through the bufferless
-    presence channel.  [broadcast_to All] reaches every durable session
-    (backward-compatible with the old [broadcast]).
+    [All] delivers to Observers and, for JSON-RPC payloads, Agent_stream
+    clients. [Presence_only] serves live presence. Workspace instance and
+    payload visibility restrict delivery to matching observers and identities.
 
     Signal handler safety: registry operations avoid [Eio.Mutex] and rely on
     immutable snapshots plus CAS, so readers can inspect counts without
@@ -63,15 +52,10 @@ let registration_error_to_string = function
 
 type data_payload_error = Missing_data_payload
 
-let data_payload_line = Sse_wire.data_payload_line
-
 let data_payload_of_frame frame =
-  match
-    String.split_on_char '\n' frame
-    |> List.filter_map data_payload_line
-  with
-  | [] -> Error Missing_data_payload
-  | payload_lines -> Ok (String.concat "\n" payload_lines)
+  match Sse_wire.data_payloads_of_stream frame with
+  | [payload] -> Ok payload
+  | [] | _ :: _ :: _ -> Error Missing_data_payload
 
 (** Classification of an SSE session's traffic role. *)
 module SMap = Set_util.StringMap
@@ -95,7 +79,7 @@ type session_kind = Transport_metrics.sse_session_kind =
 
 (** Broadcast targeting selector. *)
 type broadcast_target =
-  | All          (** Every connected session (backward-compatible default) *)
+  | All          (** Observer delivery, plus agent streams for JSON-RPC payloads. *)
   | Observers    (** Only [Observer] sessions *)
   | Instance_observers of string
       (** Only [Observer] sessions registered for this workspace instance *)
@@ -1154,20 +1138,8 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
          See TLA+ SSEBroadcastBlock spec. *)
       (let queue_len = Eio.Stream.length client.event_stream.queue in
        if queue_len >= stream_capacity then begin
-         (* Tier-A perf fix: queue overflow is now a {b disconnect}
-            signal, not a silent drop.  The session is added to
-            [failed] (so [unregister_if_current] runs below); the disconnect hook
-            installed at register-time closes that client's own connection,
-            which stops its drain fiber and HTTP writer.  The client's
-            EventSource will reconnect with [Last-Event-Id]; the bumped
-            [max_buffer_size] (1000 vs. previous 100) covers the gap.
-
-            Previously the [unregister] removed the broadcast entry but
-            left the drain fiber blocked on [Eio.Stream.take], holding
-            the HTTP socket open until keep-alive timeout — operators
-            saw "WS events stop arriving" with no error indication and
-            had to manually refresh.  See plan
-            [planning/claude-plans/me-workspace-yousleepwhen-masc-radiant-piglet.md]. *)
+         (* Retire this connection after releasing the fanout mutex. Its
+            disconnect hook closes the writer and lets the client reconnect. *)
          failed := (session_id, client.id, `Full queue_len) :: !failed
        end else
          let enqueued =
@@ -1231,11 +1203,11 @@ let broadcast_impl ?(buffer = true) ?(notify_external = true)
   then Transport_metrics.inc_sse_broadcast_skipped_no_observer ()
   else broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_committed target payload
 
-(** Broadcast event to all connected clients (backward-compatible). *)
+(** Publish to the [All] target. *)
 let broadcast json = broadcast_impl All (Value json)
 
 (** Broadcast event to sessions matching [target].
-    - [All]: every session (same as [broadcast])
+    - [All]: same recipients as [broadcast]
     - [Observers]: dashboard / read-only viewers only *)
 let broadcast_to target json = broadcast_impl target (Value json)
 

@@ -1,3 +1,4 @@
+import { isSseResponse, readSse } from '../lib/sse-reader'
 // A person's login to a subscription. POST /api/v1/setup/accounts/login
 // answers an event stream (lib/server/server_setup_account_login.ml, `start`):
 // `started` once the official client runs, `output` for what it prints to a
@@ -89,19 +90,6 @@ function endOf(status: unknown): LoginEnd | null {
 /** A frame of the stream: its event name and its data, read as JSON. */
 interface Frame { readonly event: string; readonly data: unknown }
 
-/** The frame of the text between two blank lines, or null when it is not one
-    `event:` line and one `data:` line of JSON, as the server writes them. */
-function frameOf(block: string): Frame | null {
-  const [eventLine, dataLine, ...rest] = block.split('\n')
-  if (eventLine === undefined || dataLine === undefined || rest.length > 0) return null
-  if (!eventLine.startsWith('event: ') || !dataLine.startsWith('data: ')) return null
-  try {
-    return { event: eventLine.slice('event: '.length), data: JSON.parse(dataLine.slice('data: '.length)) as unknown }
-  } catch {
-    return null
-  }
-}
-
 type Reading =
   | { readonly kind: 'next'; readonly loginId: string }
   | { readonly kind: 'last'; readonly outcome: LoginOutcome }
@@ -167,39 +155,24 @@ export async function connect(
   })
   if (response === null) return { kind: 'problem', problem: { kind: 'unreachable' } }
   if (!response.ok) return { kind: 'problem', problem: await problemOf(response) }
-  if (response.body === null) return { kind: 'problem', problem: { kind: 'unreadable' } }
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
+  if (!isSseResponse(response)) return { kind: 'problem', problem: { kind: 'unreadable' } }
   const unreadable: LoginOutcome = { kind: 'problem', problem: { kind: 'unreadable' } }
-  let buffer = ''
   let loginId: string | null = null
-  /** What the last frame said, once it came. The server closes the stream
-      after it, and the reading goes on to that end. */
   let last: LoginOutcome | null = null
+  let invalid = false
   try {
-    for (;;) {
-      let chunk: ReadableStreamReadResult<Uint8Array>
-      try {
-        chunk = await reader.read()
-      } catch {
-        return last ?? { kind: 'cut', loginId }
-      }
-      buffer = (buffer + decoder.decode(chunk.value, { stream: !chunk.done })).replace(/\r\n/g, '\n')
-      for (let cut = buffer.indexOf('\n\n'); cut >= 0; cut = buffer.indexOf('\n\n')) {
-        const frame = frameOf(buffer.slice(0, cut))
-        buffer = buffer.slice(cut + 2)
-        const reading: Reading | null = frame === null || last !== null ? null : read(frame, integrationId, loginId, onProgress)
-        if (reading === null) return unreadable
-        if (reading.kind === 'last') last = reading.outcome
-        else loginId = reading.loginId
-      }
-      if (last !== null && buffer.trim() !== '') return unreadable
-      // A stream that ends inside a frame was cut there.
-      if (chunk.done) return last ?? { kind: 'cut', loginId }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined)
+    await readSse(response.body, (event, raw) => {
+      let data: unknown
+      try { data = JSON.parse(raw) } catch { invalid = true; return }
+      const reading = last === null ? read({ event, data }, integrationId, loginId, onProgress) : null
+      if (reading === null) invalid = true
+      else if (reading.kind === 'last') last = reading.outcome
+      else loginId = reading.loginId
+    }, { signal, until: () => invalid })
+  } catch {
+    return last ?? { kind: 'cut', loginId }
   }
+  return invalid ? unreadable : last ?? { kind: 'cut', loginId }
 }
 
 const readAccepted = (json: unknown): null | undefined => (isRecord(json) && json.accepted === true ? null : undefined)

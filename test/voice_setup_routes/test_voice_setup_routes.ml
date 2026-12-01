@@ -104,7 +104,7 @@ let test_an_unknown_kind_is_refused_by_name () =
         [ "change", `String "put_endpoint"
         ; "section", `String "stt"
         ; "endpoint",
-          `Assoc [ "id", `String "new"; "kind", `String "grpc_stream" ]
+          `Assoc [ "id", `String "new"; "kind", `String "unknown_endpoint" ]
         ]
     in
     match Actions.apply ~base_path (request (revision ~base_path) [ change ]) with
@@ -112,7 +112,7 @@ let test_an_unknown_kind_is_refused_by_name () =
     | Error error ->
       let message = Actions.error_message error in
       Alcotest.(check bool) "the refusal quotes what was asked for" true
-        (Astring.String.is_infix ~affix:"grpc_stream" message);
+        (Astring.String.is_infix ~affix:"unknown_endpoint" message);
       Alcotest.(check string) "and nothing was written" before (read path))
 
 let test_an_unknown_change_is_refused () =

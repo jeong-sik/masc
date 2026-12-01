@@ -7,10 +7,14 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, ProxyHandler, build_opener
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
+from mcp_http_wire import response_for
 
 
 def main():
@@ -52,7 +56,11 @@ def main():
             except HTTPError as error:
                 response = error
             with response:
-                status, raw = response.status, response.read().decode()
+                status, data = response.status, response.read()
+                if path == '/mcp' and status == 200:
+                    raw = json.dumps(response_for(data, response.headers.items(), body['id']))
+                else:
+                    raw = data.decode()
             assert token not in raw, 'credential echoed'
             observations.append({'method': request.get_method(), 'path': path, 'status': status})
             return status, raw
@@ -101,8 +109,7 @@ def main():
                 for index in range(4):
                     status, raw = mcp(index)
                     assert status == 200, (index, status, raw)
-                    wire = next((line[6:] for line in raw.splitlines() if line.startswith('data: ')), raw)
-                    result = json.loads(wire)
+                    result = json.loads(raw)
                     assert 'result' in result and not result['result'].get('isError'), result
                 status, raw = mcp(4)
                 assert status == 429 and json.loads(raw)['message'] == 'Per-agent rate limit exceeded', (status, raw)

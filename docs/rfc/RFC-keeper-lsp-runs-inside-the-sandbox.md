@@ -112,7 +112,6 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 | 쓰기 | 쓰기 쪽 method 는 중계하지 않는다. 「관측 면은 언어 서버로 workspace 를 바꾸지 않는다」 | `server_ide_lsp_proxy.ml:1074-1077` |
 
 - 답하지 않는 서버에 요청 4개를 보내면 그 연결의 일꾼이 모두 묶인다. 상태 메시지도 멈춘다. 클라이언트는 취소로 풀 수 없다.
-- `/ws` MCP 전송을 지우는 stack(#55829 등, Draft)은 WebSocket upgrade helper 를 이 proxy 하나 때문에 남긴다(#55832).
 
 ### 1.5 sandbox 안의 stdio 세션은 이미 있다
 
@@ -536,14 +535,13 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
 ## 8. 층
 
-두 stack 으로 나눈다. Stack A 는 Keeper 길이고, Stack B 는 proxy·REST 다. Stack B 는 `/ws` 를 지우는 stack 이 먼저 병합되면 그 위에 올린다. B3 는 A2 뒤에 온다.
+두 stack 으로 나눈다. Stack A 는 Keeper 길이고, Stack B 는 proxy·REST 다. B3 는 A2 뒤에 온다.
 
 Stack B 의 순서는 B1 → B3 → B5 다. B2 는 B4 와 같이 클라이언트가 생길 때 올린다.
 
 - B5 뒤 B4 전에는 proxy 가 모든 연결을 typed 오류로 거절한다. `repo_id`·project 는 D6 이, `keeper=` 는 B4 가 없어서 거절된다.
 - 중계할 요청이 없으니 B2 의 기한과 취소는 그동안 쓰이지 않는다. 그래서 B2 는 B4 와 같이 간다.
 - B1 은 먼저 한다. 지금 이 경로는 Worker 토큰으로 호스트에 서버를 띄운다(§1.4). B5 전까지 그 길을 막는다.
-- `/ws` 를 지우는 stack 은 upgrade helper 를 이 proxy 하나 때문에 남긴다(§1.4). B5 뒤 B4 전에는 거절만 하는 경로를 위해 남는다.
 
 | 층 | 한 일 | 확인 |
 |---|---|---|

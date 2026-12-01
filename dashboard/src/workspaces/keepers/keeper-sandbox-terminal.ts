@@ -19,7 +19,7 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../../core/auth'
-import { parseSseBlock } from '../../core/observer'
+import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { apiGet } from '../../core/transport'
 import { parseAnsiSgr, stripAnsi, type AnsiSpan } from '../../lib/ansi-sgr'
 import { pushShellToast } from '../../shell/shell-state'
@@ -478,7 +478,6 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
 
     const startEpoch = currentSessionEpoch()
     const controller = new AbortController()
-    let readerRef: ReadableStreamDefaultReader<Uint8Array> | null = null
     let disposed = false
 
     const clearTimer = () => {
@@ -492,10 +491,6 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
       disposed = true
       clearTimer()
       controller.abort()
-      if (readerRef) {
-        void readerRef.cancel().catch(() => {})
-        readerRef = null
-      }
     }
 
     const unsubEpoch = sessionEpoch.subscribe((nextEpoch) => {
@@ -538,53 +533,29 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
         }
 
         const ct = res.headers.get('content-type') ?? ''
-        if (!res.body || (ct !== '' && !ct.includes('text/event-stream'))) {
+        if (!isSseResponse(res)) {
           setConnStatus('disconnected')
           setConnDetail(ct ? `예상치 못한 응답 형식 (${ct})` : '스트림 본문 없음')
           return
         }
 
         setConnStatus('connected')
-        const reader = res.body.getReader()
-        readerRef = reader
-        const decoder = new TextDecoder()
-        let buffer = ''
-
-        while (!disposed && !controller.signal.aborted && isEpochCurrent(startEpoch)) {
-          const { value, done } = await reader.read()
-          if (done) break
-          if (disposed || controller.signal.aborted || !isEpochCurrent(startEpoch)) break
-          buffer += decoder.decode(value, { stream: true })
-          const normalized = buffer.replace(/\r\n/g, '\n')
-          let start = 0
-          const incomingEvents: unknown[] = []
-          for (;;) {
-            const sep = normalized.indexOf('\n\n', start)
-            if (sep === -1) break
-            const frame = parseSseBlock(normalized.slice(start, sep))
-            if (frame && isRecord(frame.data)) incomingEvents.push(frame.data)
-            start = sep + 2
-          }
-          buffer = normalized.slice(start)
-          if (incomingEvents.length > 0) {
-            setTermState((prev) => {
-              let next = prev
-              for (const ev of incomingEvents) {
-                next = reduceTerminalEvent(next, ev)
-              }
-              return next
-            })
-          }
-        }
+        let events: Record<string, unknown>[] = []
+        await readSse(res.body, (_name, data) => {
+          let event: unknown
+          try { event = JSON.parse(data) } catch { return }
+          if (isRecord(event)) events.push(event)
+        }, {
+          signal: controller.signal,
+          onChunkEnd: () => {
+            if (!events.length || disposed || !isEpochCurrent(startEpoch)) return
+            const incoming = events
+            events = []
+            setTermState(prev => incoming.reduce((state, event) => reduceTerminalEvent(state, event), prev))
+          },
+        })
 
         if (!disposed && !controller.signal.aborted && isEpochCurrent(startEpoch)) {
-          const tail = buffer.trim()
-          if (tail) {
-            const frame = parseSseBlock(tail)
-            if (frame && isRecord(frame.data)) {
-              setTermState((prev) => reduceTerminalEvent(prev, frame.data))
-            }
-          }
           setConnStatus('disconnected')
           setConnDetail('스트림 종료')
         }
@@ -592,8 +563,6 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
         if (disposed || controller.signal.aborted || !isEpochCurrent(startEpoch)) return
         setConnStatus('disconnected')
         setConnDetail(err instanceof Error ? err.message : '연결 오류')
-      } finally {
-        readerRef = null
       }
     }
 

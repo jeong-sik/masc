@@ -1225,7 +1225,7 @@ candidates = ["safe.model"]
     })
     startKeeperGithubDeviceFlow({
       keeper: 'sangsu',
-      fetchImpl: async () => new Response(body),
+      fetchImpl: async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
       onUpdate: update,
       onSettled: settled,
     })

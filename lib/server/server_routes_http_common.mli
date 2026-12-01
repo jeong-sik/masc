@@ -71,7 +71,7 @@ val current_server_state_opt :
 
 (** {1 Origin} *)
 
-val is_mcp_transport_request : Httpun.Request.t -> bool
+val is_mcp_transport_request : Http.Router.t -> Httpun.Request.t -> bool
 (** [true] only for requests entering the MCP HTTP/SSE surface. *)
 
 val validate_origin :
@@ -80,22 +80,14 @@ val validate_origin :
 (** Validate a browser Origin against the authority admitted at request entry.
     Requests without Origin are native clients and remain valid. *)
 
-(** {1 Header builders} *)
-
-val mcp_headers : string -> string -> (string * string) list
-val json_headers : string -> string -> string -> (string * string) list
-
 (** {1 MCP HTTP route handlers} *)
 
 val handle_get_mcp :
   ?profile:Server_mcp_transport_http.tool_profile ->
-  ?sse_kind:Sse.session_kind ->
+  ?sse_kind:[ `Agent_stream | `Observer ] ->
   Httpun.Request.t ->
   Http_reqd.t ->
   unit
-
-val handle_get_operator_mcp :
-  Httpun.Request.t -> Http_reqd.t -> unit
 
 val handle_post_mcp :
   ?profile:Server_mcp_transport_http.tool_profile ->

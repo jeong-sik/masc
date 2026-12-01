@@ -24,7 +24,7 @@ import {
 import { apiGet, apiMutate, type ApiError } from './transport'
 import { extractDeviceCode, extractOAuthUrl, stripAnsi } from './setup-login-stream'
 import type { Result } from '../lib/result'
-import { readSse } from '../lib/sse-reader'
+import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
 
 export type OAuthAttemptKind =
@@ -420,8 +420,8 @@ export function startKeeperGithubDeviceFlow(params: {
         params.onSettled(false)
         return
       }
-      if (!res.body) {
-        emit({ phase: 'failed', message: 'GitHub 로그인 스트림 응답이 비어 있습니다.' })
+      if (!isSseResponse(res)) {
+        emit({ phase: 'failed', message: 'GitHub 로그인 SSE 스트림을 받을 수 없습니다.' })
         params.onSettled(false)
         return
       }

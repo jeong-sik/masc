@@ -41,7 +41,7 @@ import {
   type TaskItem,
   type WorkspacePreconditionSnapshot,
 } from './index'
-import { filterTasksByChip, readWorkspacePrecondition } from './types'
+import { callMcpToolViaCore, filterTasksByChip, readWorkspacePrecondition } from './types'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -129,6 +129,38 @@ describe('workspaces/work', () => {
     resetPortraitCacheForTests()
     resetAuthStateForTests()
     resetObserverStateForTests()
+  })
+
+  it('reads the matching MCP response across SSE data lines and ignores notifications', async () => {
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      const { id } = JSON.parse(String(init?.body))
+      const payload = JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'done' }] } }, null, 2)
+      const response = payload.split('\n').map(line => `data: ${line}\r`).join('')
+      return new Response(`${response}\rdata: {"jsonrpc":"2.0","method":"notifications/progress"}\r\r`, {
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    })
+    const reply = await callMcpToolViaCore('masc_status', {})
+    expect(reply).toEqual({ ok: true, value: { rawText: 'done', parsed: 'done' } })
+  })
+
+  it.each([
+    ['text/plain', 'sse'],
+    ['application/json', 'sse'],
+    ['text/event-stream', 'duplicate'],
+    ['application/json', 'result-and-error'],
+    ['text/event-stream', 'result-and-error'],
+  ])('rejects MCP media %s with %s reply', async (media, shape) => {
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      const { id } = JSON.parse(String(init?.body))
+      const reply = { jsonrpc: '2.0', id, result: { content: [] },
+        ...(shape === 'result-and-error' ? { error: { code: -32603, message: 'failed' } } : {}) }
+      const frame = `data: ${JSON.stringify(reply)}\n\n`
+      const body = shape === 'duplicate' ? frame + frame
+        : media === 'application/json' && shape === 'result-and-error' ? JSON.stringify(reply) : frame
+      return new Response(body, { headers: { 'Content-Type': media } })
+    })
+    expect(await callMcpToolViaCore('masc_status', {})).toMatchObject({ ok: false, error: { kind: 'decode' } })
   })
 
   it('strict Goal phase decoder rejects legacy status field and requires resume_phase for Paused/Blocked', () => {

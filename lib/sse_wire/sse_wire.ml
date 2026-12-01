@@ -123,20 +123,23 @@ let write_event ~id ?event_type data =
   let data_len = String.length data in
   let buf = Buffer.create (data_len + 32) in
   add_id_and_type buf ~id ?event_type ();
-  let rec add_lines start =
-    match String.index_from_opt data start '\n' with
-    | None ->
-      let len = data_len - start in
-      add_header_sub buf "data" data start len
-    | Some idx ->
-      let len = idx - start in
-      add_header_sub buf "data" data start len;
-      add_lines (idx + 1)
+  let rec add_lines start pos =
+    if pos = data_len then add_header_sub buf "data" data start (pos - start)
+    else match data.[pos] with
+      | ('\r' | '\n') as newline ->
+          add_header_sub buf "data" data start (pos - start);
+          let next =
+            if newline = '\r' && pos + 1 < data_len && data.[pos + 1] = '\n'
+            then pos + 2 else pos + 1 in
+          add_lines next next
+      | _ -> add_lines start (pos + 1)
   in
-  add_lines 0;
+  add_lines 0 0;
   Buffer.add_char buf '\n';
   Buffer.contents buf
 ;;
+
+let retry_frame ~milliseconds = Printf.sprintf "retry: %d\n\n" milliseconds
 
 let format_event ?id ?event_type data =
   write_event ~id:(Option.map string_of_int id) ?event_type data
@@ -214,6 +217,8 @@ type observer_identity = { version : string; binary_commit : string option }
 let instance_header = "x-masc-sse-instance-id"
 let replay_header = "x-masc-sse-replay"
 let missed_through_header = "x-masc-sse-replay-missed-through"
+
+let observer_replay_header_names = [instance_header; replay_header; missed_through_header]
 
 let headers_named name headers =
   List.filter_map
@@ -307,7 +312,6 @@ let decode_observer_response headers =
   let replays = headers_named replay_header headers in
   let gaps = headers_named missed_through_header headers in
   match instances, replays, gaps with
-  | [], [], [] -> Ok None
   | (_ :: _ :: _, _, _) | (_, _ :: _ :: _, _) | (_, _, _ :: _ :: _) ->
     Error "Duplicate observer replay response header"
   | [ instance_id ], [ replay ], gaps when valid_instance_id instance_id ->
@@ -328,7 +332,7 @@ let decode_observer_response headers =
         Error "Unexpected observer replay gap"
       | _ -> Error "Unknown observer replay response"
     in
-    Result.map (fun replay -> Some { instance_id; replay }) replay
+    Result.map (fun replay -> { instance_id; replay }) replay
   | _ ->
     Error "Incomplete observer instance/replay response"
 ;;
@@ -346,31 +350,28 @@ let validate_observer_response ~(cursor : observer_cursor option) headers =
   in
   match decode_observer_response headers with
   | Error detail -> retry_without_cursor detail
-  | Ok None when Option.is_some cursor ->
-    retry_without_cursor "Observer peer did not advertise scoped replay"
-  | Ok (Some ({ instance_id; replay = Resumed } as handshake)) ->
+  | Ok ({ instance_id; replay = Resumed } as handshake) ->
     (match cursor with
-     | Some requested when String.equal requested.instance_id instance_id -> Ok (Some handshake)
+     | Some requested when String.equal requested.instance_id instance_id -> Ok handshake
      | Some _ | None -> invalid "Observer resumed without a matching cursor and replay range")
-  | Ok (Some ({ instance_id; replay = Resumed_after_gap { missed_through } } as handshake)) ->
+  | Ok ({ instance_id; replay = Resumed_after_gap { missed_through } } as handshake) ->
     (match cursor with
      | Some requested
        when String.equal requested.instance_id instance_id && missed_through > requested.event_id ->
-       Ok (Some handshake)
+       Ok handshake
      | Some _ | None -> invalid "Observer resumed without a matching cursor and replay range")
-  | Ok (Some ({ replay = Fresh; _ } as handshake)) ->
+  | Ok ({ replay = Fresh; _ } as handshake) ->
     (match cursor with
-     | None -> Ok (Some handshake)
+     | None -> Ok handshake
      | Some _ -> invalid "Observer reported a fresh stream for a requested cursor")
-  | Ok (Some ({ instance_id; replay = Reset Instance_changed } as handshake)) ->
+  | Ok ({ instance_id; replay = Reset Instance_changed } as handshake) ->
     (match cursor with
-     | Some requested when not (String.equal requested.instance_id instance_id) -> Ok (Some handshake)
+     | Some requested when not (String.equal requested.instance_id instance_id) -> Ok handshake
      | Some _ | None -> invalid "Observer reported an instance change without a changed requested instance")
-  | Ok (Some ({ instance_id; replay = Reset Cursor_ahead } as handshake)) ->
+  | Ok ({ instance_id; replay = Reset Cursor_ahead } as handshake) ->
     (match cursor with
-     | Some requested when String.equal requested.instance_id instance_id -> Ok (Some handshake)
+     | Some requested when String.equal requested.instance_id instance_id -> Ok handshake
      | Some _ | None -> invalid "Observer reset a future cursor without its requested instance")
-  | Ok (Some { replay = Reset Unscoped_cursor; _ }) ->
+  | Ok { replay = Reset Unscoped_cursor; _ } ->
     retry_without_cursor "Observer reported an unscoped cursor for a scoped request"
-  | Ok None -> Ok None
 ;;

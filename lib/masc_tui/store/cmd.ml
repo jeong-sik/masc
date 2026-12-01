@@ -1010,7 +1010,7 @@ let post_request_path = function
   | Post_task_create _
   | Post_task_transition _
   | Post_goal_upsert _ ->
-      Wire_work.mcp_path
+      Wire_runtime.mcp_rpc_path
   | Post_task_link_goal { task_id; _ } ->
       Wire_work.task_link_goal_path ~task_id
   | Post_board_pin _ -> Wire_knowledge.board_pin_path
@@ -1326,14 +1326,14 @@ let post_request_body = function
         Wire_work.encode_task_create ~title ~priority ?description ?goal_id
           ?expected_workspace ()
       in
-      Wire_work.encode_mcp_tool_call ~id:"tui-task-create"
+      Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-task-create")
         ~tool_name:"masc_add_task" ~arguments
   | Post_task_transition { task_id; action; notes; expected_workspace } ->
       let arguments =
         Wire_work.encode_task_transition ~task_id ~action ?notes
           ?expected_workspace ()
       in
-      Wire_work.encode_mcp_tool_call ~id:"tui-task-transition"
+      Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-task-transition")
         ~tool_name:"masc_transition" ~arguments
   | Post_task_link_goal { task_id = _; goal_id; expected_workspace } ->
       Wire_work.encode_task_link_goal ~goal_id ~expected_workspace
@@ -1344,7 +1344,7 @@ let post_request_body = function
         Wire_work.encode_goal_upsert ?id ~title ?measure ~procedure ?priority
           ?due_date ?expected_workspace ()
       in
-      Wire_work.encode_mcp_tool_call ~id:"tui-goal-upsert"
+      Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-goal-upsert")
         ~tool_name:"masc_goal_upsert" ~arguments
   | Post_board_pin { post_id; pinned } ->
       Wire_knowledge.encode_board_pin ~post_id ~pinned
@@ -1410,7 +1410,7 @@ let post_request_body = function
   | Post_mcp_tools_list { rpc_id } ->
       Wire_runtime.encode_mcp_tools_list_body ~id:rpc_id
   | Post_mcp_tools_call { rpc_id; tool_name; arguments } ->
-      Wire_runtime.encode_mcp_tools_call_body ~id:rpc_id ~tool_name ~arguments
+      Wire_runtime.encode_mcp_tools_call_body ~id:(`Int rpc_id) ~tool_name ~arguments
   | Post_skill_editor_read { reference_json; _ } ->
       Wire_runtime.encode_skill_read_body ~reference_json
   | Post_skill_editor_preview_new { source_id; package_id; kind; source_text }

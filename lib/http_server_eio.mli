@@ -622,6 +622,11 @@ module Router : sig
       otherwise. *)
   val resolve : t -> Httpun.Request.t -> resolution
 
+  val has_access : t -> Httpun.Request.t -> Route_access.t -> bool
+  (** The matched route's access. For an unsupported method on an exact path,
+      check its registered methods so preflight receives the path's origin checks. *)
+
+
   (** [dispatch routes request reqd] wires {!resolve} to the route's
       handler, falling back to {!Response.not_found} /
       {!Response.method_not_allowed} based on the resolution.

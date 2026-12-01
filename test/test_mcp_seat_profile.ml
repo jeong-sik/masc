@@ -521,7 +521,7 @@ let test_the_routes_serve_post_and_delete_but_no_stream () =
   check string "DELETE /mcp/play is routed" "matched" (resolves `DELETE);
   check string "GET /mcp/play opens no stream" "405" (resolves `GET);
   check bool "/mcp/play takes the MCP origin and version checks" true
-    (Server_routes_http_common.is_mcp_transport_request (http_request "/mcp/play"))
+    (Server_routes_http_common.is_mcp_transport_request router (http_request "/mcp/play"))
 
 let () =
   run "mcp_seat_profile"

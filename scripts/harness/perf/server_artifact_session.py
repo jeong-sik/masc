@@ -12,25 +12,19 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
 from linux_probe_artifact import digest, require
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from mcp_http_wire import response_for
+
 
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
-
-
-def decode_response(raw):
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        events = [json.loads(line[5:].strip()) for line in raw.decode().splitlines()
-                  if line.startswith("data:")]
-        require(len(events) == 1, "expected one JSON-RPC SSE event")
-        return events[0]
 
 
 def run(args):
@@ -142,7 +136,11 @@ def run(args):
                             with lock:
                                 receipts.write(json.dumps(row, ensure_ascii=False) + "\n")
                                 receipts.flush()
-                        return decode_response(raw), rh, row
+                        if path == "/mcp" and payload is not None and "id" in payload:
+                            decoded = response_for(raw, response.getheaders(), payload["id"])
+                        else:
+                            decoded = json.loads(raw)
+                        return decoded, rh, row
                     finally:
                         connection.close()
 

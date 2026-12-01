@@ -147,7 +147,7 @@
 
 1. **다계정 프로세스가 Keeper 엔진을 띄우는 층이 없다.** 계획의 층 목록에서 엔진(지시문, 기억, 도구, 스스로 시작하는 턴)을 다계정에 올리는 층을 찾지 못했다. S1b-3 은 그것들을 "하지 않는 것"으로 적었다. 계정 서버는 `Mcp_server.server_state` 를 만들지 않는다.
 2. **이름으로 도는 엔진과 (주인, 이름)으로 찾는 기록을 잇는 규칙이 없다.** 엔진의 등록부, 저장소 경로, 도구 행위자, Board 작성자가 모두 Keeper 이름 하나를 쓴다(§3, §4). 로그의 Keeper 는 사람마다 이름을 따로 센다. 한 작업 공간에서 두 사람의 같은 이름 Keeper 가 돌 때 엔진이 무엇으로 구분하는지 정한 곳이 없다.
-3. **Board 를 누가 읽고 쓰는지가 없다.** 계획이 그대로 적었다. "다계정에서 Board를 누가 읽고 쓰는지, 남의 글이 Keeper를 깨우는지는 설계에 없다. 설계 절을 따로 써서 정한다(S1b-2)"(계획 1168행). WebSocket 과 Dashboard 도 같은 문단이 따로 정한다고 적었다.
+3. **Board 를 누가 읽고 쓰는지가 없다.** 계획이 그대로 적었다. "다계정에서 Board를 누가 읽고 쓰는지, 남의 글이 Keeper를 깨우는지는 설계에 없다. 설계 절을 따로 써서 정한다(S1b-2)"(계획 1168행). Dashboard 도 같은 문단이 따로 정한다고 적었다.
 4. **경로마다 누구의 것을 읽는지가 없다.** §6 의 386개 경로 가운데 계정 서버가 받는 것은 세 종류다. 나머지를 사람의 신원으로 열려면 경로마다 읽는 범위(자기 것, 작업 공간 공용, 운영자 것)가 정해져야 한다. 설계에는 projection 원칙 한 줄이 있다.
 
 귀속(설계 §10.3, §10.5)은 기록의 규칙이 정해져 있다. 계획 F4 가 2단계라 구현이 없다. 이미 Keeper 가 도는 설치를 넘기려면 이 층이 있어야 한다.
@@ -394,7 +394,7 @@ HTTP provider 의 자격 증명이 호스트 계정이라는 결정(계획 D4)�
 - 거절의 글이 연산의 `detail` 과 오류 이벤트에 실린다(조사만 함: `lib/server/server_routes_http_keeper_stream.ml:2409-2420, 2510-2533`). 다시 붙은 요청은 실패한 연산에 고정 문구 하나를 받는다(조사만 함: `:3103-3120`).
 - 엔진은 줄 선 연산 가운데 이어진 것을 한 턴으로 묶는다. 묶는 조건은 `source` 가 바깥 메시지 id 만 빼고 같은 것이다(`lib/keeper/keeper_chat_operation_batch.ml:12-14`). 묶인 턴의 payload 는 맨 앞 연산의 `source` 로 만든다(조사만 함: `server_routes_http_keeper_stream.ml:2597-2603`).
 - `source` 는 필드 열넷의 닫힌 schema 다. 모르는 필드는 거절한다(`lib/keeper/keeper_chat_operation_payload.ml:1-42`). 주인이나 범위를 든 필드는 없다.
-- 연속이 있는 `Running` 연산은 재시작 뒤 `Queued` 로 돌아간다(`lib/keeper_chat_operations/keeper_chat_operation_store.mli:518-527`). 설계 679행은 재시작 때 직접 HTTP/WS 요청이 `Cancelled_before_effect` 를 본다고 적었다.
+- 연속이 있는 `Running` 연산은 재시작 뒤 `Queued` 로 돌아간다(`lib/keeper_chat_operations/keeper_chat_operation_store.mli:518-527`). 설계 679행은 재시작 때 직접 HTTP 요청이 `Cancelled_before_effect` 를 본다고 적었다.
 - 연산 실행기에서 판정까지 가는 인자는 세 층이다(조사만 함: `lib/keeper/keeper_turn.ml:1193-1204`, `lib/keeper/keeper_agent_run.ml:1491-1492`).
 
 다계정에서 지금 도는 것이다.
@@ -708,7 +708,7 @@ RFC §4 가 S1 앞에 남긴 읽지 않은 것을 읽었다. "조사만 함"은 
 ### 20.1 stdio 서버와 단일 사용자 서버가 엔진을 띄우는 방식
 
 - stdio 서버는 listener 없이 엔진만 조립한다(`bin/main_stdio_eio.ml:125-204`). 순서는 준비 상태 초기화, owner state 초기화, 활성화(`:161`), 준비 표시(`:182`), 준비 뒤 lane(`:189-194`), serve(`:204`)다. serve 앞까지는 그 자리에서 끝까지 돈다. 하나가 실패하면 `[FATAL]` 을 남기고 프로세스를 끝낸다(`:146-179, 183-188`).
-- stdio 서버는 server state 를 전역에 올리지 않고, gateway, WebSocket, Dashboard loop 를 띄우는 `Server_auxiliary_startup.run_all` 도 부르지 않는다. 준비 뒤 lane 을 띄우는 함수의 주석은 HTTP 와 stdio 가 같은 순서를 쓴다고 적는다(`lib/server/server_runtime_bootstrap.ml:1520-1522`).
+- stdio 서버는 server state 를 전역에 올리지 않고, gateway 와 Dashboard loop 를 띄우는 `Server_auxiliary_startup.run_all` 도 부르지 않는다. 준비 뒤 lane 을 띄우는 함수의 주석은 HTTP 와 stdio 가 같은 순서를 쓴다고 적는다(`lib/server/server_runtime_bootstrap.ml:1520-1522`).
 - owner state 초기화(`:712`)가 부르는 `create_server_state`(`:392, 957`)가 `Eio_context` 의 switch, net, clock 을 놓는다(`:408-411`). environment 는 받았을 때만 놓는다(`:422`). stdio 서버는 초기화에 environment 를 넘기고(`bin/main_stdio_eio.ml:132`) 초기화는 그것을 그대로 넘긴다(`:966`).
 - 계정 서버는 포트를 알린 뒤에 접근 값을 올린다(`lib/server/server_accounts.ml:311-333`). 주석은 알림이 boot 를 멈출 수 있는 검사 뒤에 온다고 적고, 알림 뒤에 거절할 수 있는 단계로 접근 값 올리기 하나를 든다(`:307-310`). 접근 값 올리기 뒤에는 거절하는 단계가 없다고 주석이 적는다(`:334-335`). 조사만 함: socket 은 그 앞에서 이미 잡혀 있다(`:246-253`).
 - 계정 서버는 `Eio_context` 의 environment 와 switch 를 직접 놓는다(`:340-341`). 주석은 단일 사용자 boot 가 owner state 에서 놓는 것을 이 서버가 만들지 않아서라고 적는다(`:336-339`). 엔진을 띄우면 둘이 같은 것을 놓는다. 조사만 함: 같은 switch 로 두 번 놓으면 stream 과 daemon 이 둘 남고 일은 한 번만 돈다(`lib/eio_context/eio_context.ml:99-138`).
@@ -767,7 +767,7 @@ config root 와 `runtime.toml` 두 줄은 직접 읽었다. 나머지는 조사�
 - stdio 서버와 단일 사용자 HTTP 서버는 같은 넷을 부른다. `initialize_owner_state_blocking`, `activate_owner_state`, `mark_owner_state_ready`, `start_post_ready_owner_lanes` 다(`bin/main_stdio_eio.ml:125-204`, `lib/server/server_runtime_bootstrap.ml:1836, 1840, 1860, 2055-2058`).
 - 활성화는 prompt 상태, Gate 저장소, MCP session, lazy task 를 차례로 놓고 Keeper persistence 를 claim 해 시작한다(`:1660-1702`). 조사만 함: Keeper loop 는 그 마지막 단계에서 뜬다.
 - 준비 뒤 lane 은 model setup resume, Candle, Librarian wake, completion authority, goal verifier, memory curator, 정리 넷, 보고 셋, background maintenance 다(`:1540-1581`).
-- HTTP 서버에만 있는 것은 server state 공개(`:1854`), gateway·WebSocket·Dashboard 를 띄우는 단계(`:2001`), 시작 감시(`:2198`)다.
+- HTTP 서버에만 있는 것은 server state 공개(`:1854`), gateway·Dashboard 를 띄우는 단계(`:2001`), 시작 감시(`:2198`)다.
 
 ### 21.2 host 의 자격으로는 모델을 부르지 못한다
 

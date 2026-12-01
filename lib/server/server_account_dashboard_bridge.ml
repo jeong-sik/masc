@@ -400,13 +400,10 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
            let is_current () = Server_observer_scope.stream_is_current owner in
            let headers =
              Httpun.Headers.of_list
-               [ "content-type", "text/event-stream"
-               ; "cache-control", "private, no-store"
-               ; "connection", "close"
-               ; "x-accel-buffering", "no"
-               ; ( Server_mcp_transport_http_headers.observer_idle_timeout_header
+               (Server_sse_headers.stream Private_no_store
+                @ [ ( Server_mcp_transport_http_headers.observer_idle_timeout_header
                  , string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms )
-               ]
+               ])
            in
            let active_auth () =
              if not (is_current ()) then None

@@ -181,7 +181,7 @@ unauth_code="$(curl -sS -o "$unauth_body" -w '%{http_code}' \
   exit 1
 }
 
-auth_code="$(curl -sS -o "$initialize_body" -w '%{http_code}' \
+auth_code="$(curl -sS -D "$tmp/initialize.headers" -o "$initialize_body" -w '%{http_code}' \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -H "Authorization: Bearer ${MASC_TOKEN}" \
@@ -192,23 +192,15 @@ auth_code="$(curl -sS -o "$initialize_body" -w '%{http_code}' \
   exit 1
 }
 
-python3 - "$initialize_body" <<'PY'
+python3 "$repo_root/scripts/lib/mcp_http_wire.py" 1 --headers "$tmp/initialize.headers" <"$initialize_body" >"$tmp/initialize-response.json"
+python3 - "$tmp/initialize-response.json" <<'PY_CHECK'
 import json
-import pathlib
 import sys
 
-text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-payload = text
-if not text.lstrip().startswith("{"):
-    payload = next(
-        (line[6:] for line in text.splitlines() if line.startswith("data: ")),
-        "",
-    )
-if not payload:
-    raise SystemExit("quickstart-smoke: initialize returned no JSON payload")
-name = json.loads(payload).get("result", {}).get("serverInfo", {}).get("name")
+with open(sys.argv[1], encoding="utf-8") as response:
+    name = json.load(response).get("result", {}).get("serverInfo", {}).get("name")
 if name != "masc":
     raise SystemExit(f"quickstart-smoke: unexpected serverInfo.name={name!r}")
-PY
+PY_CHECK
 
 printf 'quickstart-smoke: dashboard=200 unauthenticated_mcp=401 authenticated_mcp=200 env_mode=600 server=masc\n'

@@ -186,94 +186,6 @@ let unique_member key json =
      | _ :: _ :: _ -> Error (Malformed ("the response repeats " ^ key)))
   | _ -> Error (Malformed "the result is not an object")
 
-(* Streamable HTTP answers a POST either with a JSON body or with an event
-   stream carrying the same message. Which one arrives is the server's
-   choice, so both are read. The content type decides -- not the shape of
-   the bytes, which would make a JSON body that happens to start with
-   "data:" into a stream. *)
-let json_of_body ~id ~content_type body =
-  let is_event_stream =
-    match content_type with
-    | Some value ->
-      let lowered = String.lowercase_ascii value in
-      let prefix = "text/event-stream" in
-      String.starts_with ~prefix lowered
-    | None -> false
-  in
-  if not is_event_stream
-  then (
-    match Yojson.Safe.from_string body with
-    | json -> Ok json
-    | exception Yojson.Json_error detail -> Error (Malformed detail))
-  else (
-    (* One event is the lines up to a blank one, and its payload is every
-       [data:] line in it joined with a newline -- a JSON object wrapped at
-       eighty columns arrives as several of them, and reading each line as
-       its own message would find nothing parseable in any of them.
-
-       Match the response carrying our request [id] so trailing server
-       notifications after the response do not shadow the RPC result. *)
-    let strip_cr line =
-      match String.length line with
-      | length when length > 0 && Char.equal line.[length - 1] '\r' ->
-        String.sub line 0 (length - 1)
-      | _ -> line
-    in
-    let payload_of_event lines =
-      let prefix = "data:" in
-      let data =
-        List.filter_map
-          (fun line ->
-            if String.starts_with ~prefix line
-            then (
-              let rest = String.sub line 5 (String.length line - 5) in
-              (* One optional space after the colon belongs to the framing,
-                 not to the payload. *)
-              Some
-                (if String.length rest > 0 && Char.equal rest.[0] ' '
-                 then String.sub rest 1 (String.length rest - 1)
-                 else rest))
-            else None)
-          lines
-      in
-      if data = [] then None else Some (String.concat "\n" data)
-    in
-    let events =
-      List.fold_left
-        (fun (current, finished) line ->
-          let line = strip_cr line in
-          if String.equal (String.trim line) ""
-          then ([], List.rev current :: finished)
-          else (line :: current, finished))
-        ([], [])
-        (String.split_on_char '\n' body)
-      |> fun (current, finished) -> List.rev (List.rev current :: finished)
-    in
-    let parsed =
-      List.filter_map
-        (fun lines ->
-          match payload_of_event lines with
-          | None -> None
-          | Some payload -> (
-            match Yojson.Safe.from_string payload with
-            | json -> Some json
-            | exception Yojson.Json_error _ -> None))
-        events
-    in
-    let matches_request_id json =
-      match unique_member "id" json with
-      | Ok (Some (`Int actual)) when actual = id -> true
-      | Ok (Some _ | None) | Error _ -> false
-    in
-    match List.filter matches_request_id parsed with
-    | [ matching ] -> Ok matching
-    | _ :: _ :: _ ->
-      Error (Malformed "the event stream carried multiple responses for the request")
-    | [] ->
-      (match List.rev parsed with
-       | last :: _ -> Ok last
-       | [] -> Error (Malformed "the event stream carried no readable message")))
-
 let result_of_rpc ~id json =
   let* version = unique_member "jsonrpc" json in
   let* response_id = unique_member "id" json in
@@ -394,10 +306,9 @@ let rpc ?deadline ~extra_headers ~post t ~include_protocol_version ~id ~method_ 
   match request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body with
   | Ok response ->
     let* json =
-      json_of_body
-        ~id
-        ~content_type:(header_value response.Masc_http_client.headers "content-type")
-        response.Masc_http_client.body
+      Mcp_transport_protocol.decode_http_response ~id:(`Int id)
+        ~headers:response.Masc_http_client.headers response.body
+      |> Result.map_error (fun detail -> Malformed detail)
     in
     let* result = result_of_rpc ~id json in
     Ok (response, result)
@@ -430,7 +341,7 @@ let notify ~post t ~method_ =
     (request ~post t ~include_protocol_version:true ~method_ ~name:None ~extra_headers:[] ~body)
 
 let connect_legacy ~post ~url ~access_token () =
-  let offered = Mcp_transport_protocol.legacy_default_protocol_version in
+  let offered = Mcp_transport_protocol.default_protocol_version in
   let opening =
     { url
     ; access_token

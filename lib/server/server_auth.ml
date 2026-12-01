@@ -107,17 +107,18 @@ let reject_malformed_request_credential = function
   | Malformed_credential _ -> Error (malformed_request_credential_error ())
   | Absent_credential | Parsed_credential _ -> Ok ()
 
+let mcp_stream_kind request =
+  match Option.map (fun raw -> String.lowercase_ascii (String.trim raw))
+          (query_param request "sse_kind") with
+  | None | Some "agent_stream" -> Ok `Agent_stream
+  | Some "observer" -> Ok `Observer
+  | Some _ -> Error ()
+
 let observer_sse_query_credential_from_request request =
   let path = Http_server_eio.Request.path request in
-  let observer_stream_requested =
-    match query_param request "sse_kind" with
-    | Some raw ->
-        String.equal "observer" (String.lowercase_ascii (String.trim raw))
-    | None -> false
-  in
   match request.Httpun.Request.meth with
   | `GET
-    when (observer_stream_requested && String.equal path "/mcp")
+    when (String.equal path "/mcp" && mcp_stream_kind request = Ok `Observer)
          || String.equal path "/events/presence" ->
       (match query_param request "token" with
        | None -> Absent_credential
@@ -800,7 +801,7 @@ let public_read_cors_origin_opt ~request_authority (request : Httpun.Request.t) 
 let cors_allow_headers_value =
   String.concat ", "
     [ "Content-Type, Accept, Origin, Authorization, Idempotency-Key, Mcp-Session-Id, \
-       Mcp-Protocol-Version, Last-Event-Id, X-Gate-Agent, X-MASC-Agent, X-MASC-Agent-Name"
+       Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-Id, X-Gate-Agent, X-MASC-Agent, X-MASC-Agent-Name"
     ; Request_workspace_precondition.expected_base_path_header
     ; Request_workspace_precondition.expected_masc_root_header
     ; "x-masc-expected-instance"
@@ -813,8 +814,8 @@ let cors_expose_headers_value =
     ; fst Workspace.read_precondition_admission_header
     ; fst Server_utils.goal_tree_direct_read_header
     ; "x-masc-runtime-instance-id, x-masc-execution-publication-epoch"
-    ; Sse_wire.instance_header
-    ; Server_mcp_transport_http_headers.observer_idle_timeout_header ]
+    ; Server_mcp_transport_http_headers.observer_idle_timeout_header
+    ; String.concat ", " Sse_wire.observer_replay_header_names ]
 
 let cors_headers origin =
   let base = [

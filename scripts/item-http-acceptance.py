@@ -19,9 +19,14 @@ import signal
 import struct
 import zlib
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from mcp_http_wire import response_for
+
 
 class RejectRedirects(urllib.request.HTTPRedirectHandler):
     """Keep authenticated probe requests on their original route and origin."""
@@ -106,7 +111,7 @@ fixture_paths = [('runtime.toml', 'config/runtime.toml'),
                  ('keeper.toml', 'config/keepers/item-runtime-probe.toml'),
                  ('keeper.json', 'keepers/item-runtime-probe.json'),
                  ('restart-credit.jsonl', 'candle-ledger.jsonl')]
-input_paths = ['scripts/item-http-acceptance.py', 'test/fixtures/item-http/paid-credit.jsonl'] + [
+input_paths = ['scripts/item-http-acceptance.py', 'scripts/lib/mcp_http_wire.py', 'test/fixtures/item-http/paid-credit.jsonl'] + [
     f'test/fixtures/item-http/{name}' for name, _ in fixture_paths]
 if args.capture_browser:
     input_paths.append('dashboard/e2e/item-server.mjs')
@@ -250,13 +255,7 @@ def rpc(method, params, notification=False):
             rpc_session['Mcp-Protocol-Version'] = '2025-11-25'
     if notification:
         return None
-    try:
-        envelope = json.loads(body)
-    except json.JSONDecodeError:
-        events = [json.loads(line[5:].strip()) for line in body.decode().splitlines()
-                  if line.startswith('data:')]
-        require(len(events) == 1, 'expected one JSON-RPC SSE event')
-        envelope = events[0]
+    envelope = response_for(body, response.headers.items(), rpc_sequence)
     require(envelope.get('id') == rpc_sequence and 'error' not in envelope, envelope)
     return envelope['result']
 

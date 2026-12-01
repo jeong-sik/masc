@@ -1256,18 +1256,19 @@ let apply_observer_event (m : Model.t) = function
       apply_internal_agent_runs_changed m registry
   | Wire_observer.Transport_health_snapshot ->
       (m, [ get_cmd m.epoch Cmd.Get_dashboard_shell ])
-  | Wire_observer.Ignored_legacy _ | Wire_observer.Other _ -> (m, [])
+  | Wire_observer.Other _ -> (m, [])
 
 let apply_sse_event ~now (m : Model.t) = function
   | Msg.Sse_observer_handshake hs ->
-      let observer_instance_id =
-        match hs.handshake with
-        | Some h -> Some h.instance_id
-        | None -> m.server_identity.observer_instance_id
+      let instance_id = hs.handshake.instance_id in
+      let instance_changed =
+        Option.fold ~none:false ~some:(fun previous -> not (String.equal previous instance_id))
+          m.server_identity.observer_instance_id
       in
       let observer_version, observer_commit =
         match hs.identity with
         | Some id -> (Some id.version, id.binary_commit)
+        | None when instance_changed -> (None, None)
         | None ->
             ( m.server_identity.observer_version
             , m.server_identity.observer_commit )
@@ -1275,17 +1276,12 @@ let apply_sse_event ~now (m : Model.t) = function
       let server_identity =
         {
           m.server_identity with
-          observer_instance_id;
+          observer_instance_id = Some instance_id;
           observer_version;
           observer_commit;
         }
       in
       let next = { m with server_identity } in
-      let instance_changed =
-        match m.server_identity.observer_instance_id, observer_instance_id with
-        | Some previous, Some current -> not (String.equal previous current)
-        | Some _, None | None, _ -> false
-      in
       if hs.needs_cold_resync || instance_changed then
         let fleet = Fleet_store.clear_turn_preview_updates next.fleet in
         let next =
@@ -1295,10 +1291,9 @@ let apply_sse_event ~now (m : Model.t) = function
         (next, View_fetches.bootstrap_fetches next)
       else
         let fresh_connection =
-          match hs.handshake with
-          | Some { replay = Fresh; _ } -> true
-          | Some { replay = Resumed | Resumed_after_gap _ | Reset _; _ } -> false
-          | None -> Option.is_none m.freshness.last_observer_cursor
+          match hs.handshake.replay with
+          | Fresh -> true
+          | Resumed | Resumed_after_gap _ | Reset _ -> false
         in
         if fresh_connection
         then

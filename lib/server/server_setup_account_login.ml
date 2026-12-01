@@ -294,8 +294,7 @@ let start ~owner ~base_path ~body request reqd =
       | Ok (home, child_env, initial_receipt) ->
         let receipt = ref initial_receipt in
         let headers = Httpun.Headers.of_list
-          (["content-type", "text/event-stream"; "cache-control", "no-store";
-            "connection", "close"; "x-accel-buffering", "no"]
+          (Server_sse_headers.stream No_store
             @ stream_cors_headers owner request) in
         (* The login runs inside this handler, so a switch of its own holds
            the response's keepalive: a sign-in waits quietly for the person,
@@ -310,7 +309,7 @@ let start ~owner ~base_path ~body request reqd =
            reports it and the login ends there. *)
         let send event json =
           match Server_sse_response.send response
-            ("event: " ^ event ^ "\ndata: " ^ Yojson.Safe.to_string json ^ "\n\n") with
+            (Sse_wire.format_event_yojson ~event_type:event json) with
           | Server_sse_response.Written | Closed | Stalled -> () in
         let save next = Eio.Cancel.protect (fun () ->
           let* () = Receipt.save ~workspace:base_path ~actor next

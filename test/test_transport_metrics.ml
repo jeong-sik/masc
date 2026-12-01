@@ -394,7 +394,7 @@ let test_transport_health_json () =
     ; "observer_stream"
     ; "presence_stream"
     ; "supports_post"
-    ; "supports_sse_upgrade"
+    ; "supports_sse_stream"
     ; "auth_rejects_total"
     ]
     streamable_json;

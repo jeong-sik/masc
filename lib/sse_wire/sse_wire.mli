@@ -21,6 +21,9 @@ val data_payloads_of_stream : string -> string list
 
 (** Canonical Server-Sent Events wire framing. *)
 
+val retry_frame : milliseconds:int -> string
+(** A reconnect delay directive without an event or replay position. *)
+
 val format_event : ?id:int -> ?event_type:string -> string -> string
 (** Frame a text payload. Each logical payload line receives its own [data:]
     field; optional replay identity and event type precede the payload. *)
@@ -79,6 +82,9 @@ type observer_identity = { version : string; binary_commit : string option }
 val instance_header : string
 (** Header carrying the process and workspace generation of an observer. *)
 
+val observer_replay_header_names : string list
+(** Response headers a browser reads to validate observer replay. *)
+
 val observer_identity_headers : observer_identity -> (string * string) list
 (** Encode only valid header tokens. An invalid value advertises no identity. *)
 
@@ -113,10 +119,8 @@ val observer_after_replay :
 val observer_response_headers : observer_handshake -> (string * string) list
 
 val decode_observer_response :
-  (string * string) list -> (observer_handshake option, string) result
-(** [Ok None] means the peer did not advertise scoped replay. Partial or invalid
-    metadata, including duplicate or contradictory headers, is an error, never
-    an assumed continuation of a previous epoch. *)
+  (string * string) list -> (observer_handshake, string) result
+(** A successful observer response identifies its instance and replay outcome. *)
 
 type observer_validation_error =
   | Retry_without_cursor of observer_cursor * string
@@ -124,11 +128,10 @@ type observer_validation_error =
 
 val validate_observer_response :
   cursor:observer_cursor option -> (string * string) list ->
-  (observer_handshake option, observer_validation_error) result
+  (observer_handshake, observer_validation_error) result
 (** Validate response metadata against the cursor actually requested.
-    An unadvertised capability is usable only without a requested cursor;
-    a resumed stream must name that cursor's instance and a gap must pass it.
+    A resumed stream must name that cursor's instance and a gap must pass it.
     Fresh and reset responses must also be consistent with the request. Missing,
     malformed, or unscoped replay metadata rejects the current stream and asks
-    the caller to discard only the named cursor before retrying. A successful
-    retry without replay cannot recover events missed while disconnected. *)
+    the caller to discard only the named cursor before retrying. A fresh
+    subscription after discarding a cursor needs a snapshot. *)

@@ -76,7 +76,7 @@ let keeper_waiting_inventory_path ~keeper =
     (percent_encode (String.trim keeper))
 
 let mcp_rpc_path = "/mcp"
-let mcp_protocol_version = "2026-07-28"
+let mcp_protocol_version = Mcp_transport_protocol.protocol_version_2026_07_28
 
 let skills_path = "/api/v1/skills"
 let skill_editor_sources_path = "/api/v1/skills/editor/sources"
@@ -5688,12 +5688,11 @@ let mcp_headers ~method_ ?tool_name () =
       ("Accept", "application/json, text/event-stream");
       ("MCP-Protocol-Version", mcp_protocol_version);
       ("Mcp-Method", String.trim method_);
-      ("X-Masc-Force-Json", "true");
     ]
   in
   match tool_name with
   | Some name when not (String.equal (String.trim name) "") ->
-      base @ [ ("Mcp-Name", String.trim name) ]
+      base @ [ ("Mcp-Name", Mcp_transport_protocol.encode_header_value (String.trim name)) ]
   | Some _ | None -> base
 
 let mcp_request_meta_json () =
@@ -5716,7 +5715,7 @@ let encode_mcp_tools_call_body ~id ~tool_name ~arguments =
   `Assoc
     [
       ("jsonrpc", `String "2.0");
-      ("id", `Int id);
+      ("id", (id :> Yojson.Safe.t));
       ("method", `String "tools/call");
       ( "params",
         `Assoc

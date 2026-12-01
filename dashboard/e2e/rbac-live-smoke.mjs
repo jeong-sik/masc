@@ -357,7 +357,6 @@ function attachNetworkAuditor(page, allowExpected = () => false) {
 
   const isEventStreamUrl = (url) =>
     url.pathname === '/api/v1/auth/events'
-    || url.pathname === '/sse'
     || url.pathname.endsWith('/events')
     || url.pathname.includes('/stream')
 

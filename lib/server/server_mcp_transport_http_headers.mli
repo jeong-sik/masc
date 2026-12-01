@@ -33,7 +33,7 @@ val request_uses_stateless_protocol : Httpun.Request.t -> string -> bool
 
 val header_selects_per_request_protocol : Httpun.Request.t -> bool
 (** A known stateless or unknown version in any protocol-version header must
-    not inherit a legacy session before the request body is available. *)
+    not inherit a session before the request body is available. *)
 
 type header_rejection =
   | Mirrored_header_mismatch of string
@@ -62,13 +62,12 @@ val header_rejection_body : string -> header_rejection -> string
 val modern_response_http_error_status :
   request:Httpun.Request.t -> body_str:string -> Yojson.Safe.t ->
   Httpun.Status.t option
-(** HTTP status required for modern protocol-level JSON-RPC errors. Legacy
-    responses retain their existing transport behavior. *)
+(** HTTP status required for stateless MCP errors. *)
 
 val validate_2026_request_headers :
   Httpun.Request.t -> string -> (unit, header_rejection) result
 (** Enforces the 2026-07-28 mirrored-header contract when a request
-    opts into a stateless MCP revision. Legacy requests return [Ok ()].
+    opts into a stateless MCP revision. Session-based requests return [Ok ()].
     Modern requests require [MCP-Protocol-Version], matching body
     [_meta], [Mcp-Method], and, for [tools/call], [resources/read],
     and [prompts/get], matching [Mcp-Name] after decoding the MCP Base64
@@ -82,10 +81,7 @@ val validate_2026_request_headers :
 (** {1 Accept-header classification}
 
     The MCP spec mandates [Accept: application/json, text/event-stream]
-    for streamable transports.  One opt-out remains:
-
-    - The [x-masc-force-json] request header overrides the Accept
-      negotiation entirely. *)
+    for Streamable HTTP POST requests. *)
 
 val classify_mcp_accept :
   Httpun.Request.t ->
@@ -104,17 +100,6 @@ val should_use_sse_for_body :
     handshake (always JSON) OR [accept_mode <> Streamable] OR the
     Accept header does not include [text/event-stream]. *)
 
-val request_force_json_response : Httpun.Request.t -> bool
-(** [request_force_json_response request] returns [true] iff the
-    [x-masc-force-json] header is set to a truthy value
-    ([1]/[true]/[yes]/[on], case-insensitive, trimmed).  Header
-    overrides Accept negotiation. *)
-
-val force_json_response : bool
-(** Module-init cache of the [MASC_FORCE_JSON_RESPONSE] env flag (truthy
-    semantics matching {!request_force_json_response}).  Forces every
-    response to plain JSON regardless of Accept negotiation. *)
-
 (** {1 Header builders} *)
 
 val protocol_version_headers : string -> (string * string) list
@@ -123,7 +108,7 @@ val protocol_version_headers : string -> (string * string) list
 
 val mcp_headers : string -> string -> (string * string) list
 (** [mcp_headers session_id protocol_version] returns MCP envelope
-    headers. Legacy protocol revisions include [mcp-session-id] and
+    headers. Session-based revisions include [mcp-session-id] and
     [mcp-protocol-version]; stateless revisions include only
     [mcp-protocol-version]. *)
 
@@ -134,23 +119,18 @@ val session_cookie_header : string -> string * string
     operators relying on shorter sessions must reset cookies via
     a separate path. *)
 
-val session_cookie_headers : string -> string -> (string * string) list
-(** [session_cookie_headers protocol_version session_id] returns no
-    cookie headers for stateless protocol revisions, otherwise the
-    legacy {!session_cookie_header}. *)
-
 val sse_headers :
   deps:deps -> string -> string -> string -> (string * string) list
 (** [sse_headers ~deps session_id protocol_version origin] returns
     SSE response headers: [content-type] (from
-    {!Http_negotiation.sse_content_type}), optional legacy session
+    {!Http_negotiation.sse_content_type}), optional session
     cookie, {!mcp_headers}, plus [deps.cors_headers origin].  Used
     by the one-shot SSE response path. *)
 
 val sse_stream_headers :
   deps:deps -> string -> string -> string -> (string * string) list
 (** [sse_stream_headers ~deps session_id protocol_version origin] is
-    {!sse_headers} plus [cache-control: no-cache] and
+    {!sse_headers} plus [cache-control: no-cache], [x-accel-buffering: no] and
     [connection: close]. The stream remains open until its writer closes;
     the connection then closes to delimit the response. Used by the AG-UI
     bridge and the per-session event stream. *)
@@ -163,7 +143,7 @@ val json_headers :
     builder used by every JSON-bodied response in the transport. *)
 
 val sessionless_json_headers :
-  deps:deps -> string -> string -> (string * string) list
+  cors_headers:(string * string) list -> string -> (string * string) list
 (** JSON content type, negotiated protocol version and CORS headers, without
     an MCP session id or session cookie. A standalone Observer's refusal must
     not advertise its internal connection id as a reusable MCP session. *)

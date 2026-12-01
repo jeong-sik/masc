@@ -7,8 +7,7 @@ source "${ROOT_DIR}/scripts/harness/lib/dashboard_dev_server.sh"
 DASHBOARD_DIR="${ROOT_DIR}/dashboard"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-5194}"
-# The test answers the dev token and the series endpoint itself. Every other request must not
-# reach a live server, so the proxy points at a port nothing listens on.
+# Playwright routes boot, observer and metrics requests to its loopback fixture.
 PROXY_TARGET="${MASC_DASHBOARD_PROXY_TARGET:-http://127.0.0.1:9}"
 APP_URL="http://${HOST}:${PORT}/dashboard/"
 SERVER_LOG="${TMPDIR:-/tmp}/masc-dashboard-tool-series-vite-${PORT}.log"

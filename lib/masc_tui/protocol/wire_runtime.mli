@@ -46,7 +46,6 @@ val dashboard_tools_path : ?keeper:string -> unit -> string
 val tool_quality_path : ?n:int -> ?window_hours:int -> unit -> string
 val keeper_waiting_inventory_path : keeper:string -> string
 val mcp_rpc_path : string
-val mcp_protocol_version : string
 val skills_path : string
 val skill_editor_sources_path : string
 val skill_editor_tools_path : string
@@ -1518,13 +1517,13 @@ val decode_keeper_waiting_inventory :
 val mcp_headers :
   method_:string -> ?tool_name:string -> unit -> (string * string) list
 (** Required HTTP headers for stateless MCP [2026-07-28] [POST /mcp], including
-    [Accept], [MCP-Protocol-Version], [Mcp-Method], optional [Mcp-Name], and
-    [X-Masc-Force-Json: true]. *)
+    [Accept], [MCP-Protocol-Version], [Mcp-Method], and optional [Mcp-Name]. *)
 
 val encode_mcp_tools_list_body : id:int -> Yojson.Safe.t
 
 val encode_mcp_tools_call_body :
-  id:int -> tool_name:string -> arguments:Yojson.Safe.t -> Yojson.Safe.t
+  id:[ `Int of int | `String of string ] -> tool_name:string ->
+  arguments:Yojson.Safe.t -> Yojson.Safe.t
 
 type mcp_tool_schema_entry = {
   name : string;

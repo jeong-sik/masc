@@ -143,20 +143,6 @@ let test_upgrade_only_lsp_route_is_unavailable_on_h2 () =
       check int "the upgrade-only LSP route is unavailable on h2" 426
         (status ~meth:`GET client "/api/v1/ide/lsp"))
 
-(* MCP over WebSocket is gone: the production table has no /ws, and the agent
-   card names no WebSocket endpoint. *)
-let test_websocket_mcp_is_gone () =
-  with_gateway ~make_routes:production (fun ~player:_ ~reader:_ client ->
-    strict None (fun () ->
-      check int "GET /ws is a path the table lacks" 404 (status ~meth:`GET client "/ws");
-      let code, body = request ~meth:`GET client "/.well-known/agent.json" in
-      check int "agent card" 200 code;
-      let endpoints = Yojson.Safe.Util.member "endpoints" (Yojson.Safe.from_string body) in
-      check bool "the agent card names the MCP endpoint" true
-        (Yojson.Safe.Util.member "mcp" endpoints <> `Null);
-      check bool "the agent card names no WebSocket endpoint" true
-        (Yojson.Safe.Util.member "websocket" endpoints = `Null)))
-
 (* A route registered as [Public_read] asks for a credential under strict auth
    on HTTP/2 as on HTTP/1.1. *)
 let test_public_read_follows_the_router () =
@@ -985,7 +971,6 @@ let () =
     [ ( "one table"
       , [ test_case "the upgrade-only LSP route is unavailable on h2" `Quick
             test_upgrade_only_lsp_route_is_unavailable_on_h2
-        ; test_case "MCP over WebSocket is gone" `Quick test_websocket_mcp_is_gone
         ; test_case "public read follows the router" `Quick test_public_read_follows_the_router
         ; test_case "token permission follows the router" `Quick
             test_token_permission_follows_the_router

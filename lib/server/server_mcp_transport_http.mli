@@ -132,7 +132,6 @@ val validate_protocol_version_continuity :
   (unit, protocol_version_rejection) result
 val get_protocol_version_for_session :
   ?session_id:string -> Httpun.Request.t -> string
-val request_force_json_response : Httpun.Request.t -> bool
 val classify_mcp_accept :
   Httpun.Request.t -> Mcp_transport_protocol.Http_negotiation.accept_mode
 val request_uses_stateless_protocol : Httpun.Request.t -> string -> bool
@@ -165,7 +164,6 @@ val should_use_sse_for_body :
   string ->
   Mcp_transport_protocol.Http_negotiation.accept_mode ->
   bool
-val force_json_response : bool
 val mcp_headers : string -> string -> (string * string) list
 val json_headers :
   deps:deps -> string -> string -> string -> (string * string) list
@@ -184,7 +182,7 @@ val handle_post_mcp :
 val handle_get_mcp :
   deps:deps ->
   ?profile:tool_profile ->
-  ?sse_kind:Sse.session_kind ->
+  ?sse_kind:[ `Agent_stream | `Observer ] ->
   Httpun.Request.t ->
   Http_reqd.t ->
   unit
@@ -192,8 +190,6 @@ val handle_get_mcp :
     a fresh server-generated connection id, scoped to the admitted workspace.
     It does not initialize an MCP session. Supplied session ids and other
     stream kinds keep the initialized-session registration checks. *)
-val handle_get_operator_mcp :
-  deps:deps -> Httpun.Request.t -> Http_reqd.t -> unit
 val handle_delete_mcp :
   deps:deps ->
   ?profile:tool_profile ->

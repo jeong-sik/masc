@@ -118,31 +118,13 @@ let add_routes router =
   |> Server_route.get Server_route.Always_public "/static/js/middleware.js"
        (serve_playground_asset "static/js/middleware.js")
   |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp" (fun request reqd ->
-       (* Observer/presence SSE streams authenticate via the `token` query
-          param — an EventSource cannot set an Authorization header. Parse
-          sse_kind and let handle_get_mcp route it: Observer/Presence go to
-          verify_mcp_observer_stream_auth (accepts header OR `token` query),
-          the default (Agent_stream) still requires a bearer header via
-          verify_mcp_auth. Do NOT wrap in with_read_auth — that gate is
-          header-only and 401s ("Token required") the query-token SSE
-          handshake before the sse_kind-aware auth runs, which is why the
-          dashboard observer stream failed and the client fell back/looped.
-          Mirrors POST /mcp, which already self-auths via handle_post_mcp. *)
-       let sse_kind =
-         match Server_utils.query_param request "sse_kind" with
-         | Some raw
-           when String.equal "observer"
-                  (String.lowercase_ascii (String.trim raw)) ->
-             Some Sse.Observer
-         | Some raw
-           when String.equal "presence"
-                  (String.lowercase_ascii (String.trim raw)) ->
-             Some Sse.Presence
-         | _ -> None
-       in
-       handle_get_mcp ?sse_kind request reqd)
-  |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp/operator" handle_get_operator_mcp
-  |> Server_route.post (Server_route.Self_authenticated Route_access.Mcp_transport) "/" handle_post_mcp
+       match Server_auth.mcp_stream_kind request with
+       | Ok sse_kind -> handle_get_mcp ~sse_kind request reqd
+       | Error () ->
+           Http.Response.json ~status:`Bad_request ~request
+             (json_rpc_error Mcp_error_code.Invalid_request "Unknown sse_kind") reqd)
+  |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp/operator"
+       (handle_get_mcp ~profile:Server_mcp_transport_http.Operator_remote)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp" handle_post_mcp
   |> Server_route.post (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp/managed"
        (handle_post_mcp ~profile:Server_mcp_transport_http.Managed_agent)

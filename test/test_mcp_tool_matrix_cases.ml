@@ -103,7 +103,6 @@ let strict_success_names =
     "masc_status";
     "masc_tool_help";
     "masc_transition";
-    "masc_transport_status";
     "masc_workflow_guide";
     (* Removed post-pruning:
        masc_init, masc_auth_*, masc_handover_*, masc_verify_* *)

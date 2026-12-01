@@ -1,3 +1,4 @@
+import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**
  * Keepers Workspace — Epoch-fenced, mode-aware API & AG-UI SSE transport layer.
  *
@@ -1975,13 +1976,10 @@ export async function enqueueKeeperChat(params: {
       const txt = await res.text().catch(() => `HTTP ${res.status}`)
       return { accepted: false, rejected: true, state: null, controlToken: null, error: txt.trim() || `HTTP ${res.status}` }
     }
-    if (!res.body) {
-      return { accepted: false, rejected: false, state: null, controlToken: null, error: '스트림 본문 없음' }
+    if (!isSseResponse(res)) {
+      return { accepted: false, rejected: false, state: null, controlToken: null, error: 'SSE 스트림을 받을 수 없습니다.' }
     }
 
-    const reader = res.body.getReader()
-    const decoder = new TextDecoder()
-    let buf = ''
     let result: {
       readonly accepted: boolean
       readonly rejected: boolean
@@ -1990,14 +1988,7 @@ export async function enqueueKeeperChat(params: {
       readonly error: string | null
     } | null = null
 
-    const inspectFrame = (rawFrame: string) => {
-      let dataLine = ''
-      for (const line of rawFrame.split(/\r?\n/)) {
-        if (line.startsWith('data:')) {
-          dataLine += (dataLine ? '\n' : '') + line.slice(5).trim()
-        }
-      }
-      if (!dataLine) return
+    const inspectFrame = (_name: string, dataLine: string) => {
       let ev: Record<string, unknown>
       try {
         const parsed = JSON.parse(dataLine)
@@ -2037,48 +2028,13 @@ export async function enqueueKeeperChat(params: {
       }
     }
 
-    let abortedBeforeClose = false
-    let abortReasonBeforeClose: unknown = undefined
-    try {
-      while (result === null) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (!isEpochCurrent(startEpoch) || controller.signal.aborted) {
-          abortedBeforeClose = controller.signal.aborted
-          abortReasonBeforeClose = controller.signal.reason
-          break
-        }
-        buf += decoder.decode(value, { stream: true })
-        const parts = buf.split(/\r?\n\r?\n/)
-        buf = parts.pop() ?? ''
-        for (const frame of parts) {
-          inspectFrame(frame)
-          if (result !== null) break
-        }
-      }
-      if (result === null && buf.trim() && isEpochCurrent(startEpoch) && !controller.signal.aborted) {
-        inspectFrame(buf)
-      }
-    } finally {
-      try {
-        await reader.cancel()
-      } catch { /* ignore */ }
-      reader.releaseLock()
+    await readSse(res.body, inspectFrame, { signal: controller.signal, until: () => result !== null })
+    if (result !== null) {
       if (!controller.signal.aborted) controller.abort('accepted_close')
+      return result
     }
-
-    if (result !== null) return result
     if (!isEpochCurrent(startEpoch)) {
       return { accepted: false, rejected: false, state: null, controlToken: null, error: 'session_epoch_changed' }
-    }
-    if (abortedBeforeClose) {
-      return {
-        accepted: false,
-        rejected: false,
-        state: null,
-        controlToken: null,
-        error: abortReasonBeforeClose === 'session_epoch_changed' ? 'session_epoch_changed' : 'aborted',
-      }
     }
     return { accepted: false, rejected: false, state: null, controlToken: null, error: 'acceptance_unconfirmed' }
   } catch (e) {
@@ -2409,59 +2365,22 @@ export async function streamKeeperChat(params: {
           params.callbacks.onError?.(msg)
           return { terminal: true, error: msg }
         }
-        if (!res.body) {
-          return { terminal: false, error: '스트림 본문 없음' }
+        if (!isSseResponse(res)) {
+          return { terminal: false, error: 'SSE 스트림을 받을 수 없습니다.' }
         }
 
-        const reader = res.body.getReader()
-        const decoder = new TextDecoder()
-        let buf = ''
         const dispatcher = createChatStreamFrameDispatcher({
           operationId: params.operationId,
           startEpoch,
           callbacks: params.callbacks,
         })
 
-        const handleFrame = (rawFrame: string) => {
+        await readSse(res.body, (_name, data) => {
           if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
-          const dataLines = rawFrame
-            .split(/\r?\n/)
-            .filter((l) => l.startsWith('data:'))
-            .map((l) => l.slice(5).trimStart())
-          if (dataLines.length === 0) return
           let parsed: unknown
-          try {
-            parsed = JSON.parse(dataLines.join('\n'))
-          } catch {
-            return
-          }
-          if (!isRecord(parsed)) return
-          dispatcher.dispatch(parsed)
-        }
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            if (!isEpochCurrent(startEpoch) || controller.signal.aborted) break
-            buf += decoder.decode(value, { stream: true })
-            const parts = buf.split(/\r?\n\r?\n/)
-            buf = parts.pop() ?? ''
-            for (const frame of parts) {
-              handleFrame(frame)
-              if (dispatcher.isTerminal()) break
-            }
-            if (dispatcher.isTerminal()) break
-          }
-          if (!dispatcher.isTerminal() && buf.trim() && isEpochCurrent(startEpoch) && !controller.signal.aborted) {
-            handleFrame(buf)
-          }
-        } finally {
-          try {
-            await reader.cancel()
-          } catch { /* ignore */ }
-          reader.releaseLock()
-        }
+          try { parsed = JSON.parse(data) } catch { return }
+          if (isRecord(parsed)) dispatcher.dispatch(parsed)
+        }, { signal: controller.signal, until: () => dispatcher.isTerminal() })
 
         return { terminal: dispatcher.isTerminal(), error: null }
       } catch (cause) {

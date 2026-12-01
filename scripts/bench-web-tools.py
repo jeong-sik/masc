@@ -25,6 +25,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from email.message import Message
 import glob
 import json
 import os
@@ -38,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from mcp_http_wire import response_for
 
 import masc_base_path  # noqa: E402
 
@@ -62,7 +64,7 @@ def http(
     url: str,
     body: bytes | None = None,
     headers: dict[str, str] | None = None,
-) -> tuple[int, dict[str, str], bytes, float]:
+) -> tuple[int, Message, bytes, float]:
     """One HTTP round trip. Returns (status, headers, body, elapsed_ms)."""
     req = urllib.request.Request(url, data=body, headers=headers or {})
     start = time.monotonic()
@@ -70,11 +72,11 @@ def http(
         with urllib.request.urlopen(req, timeout=TIMEOUT_SEC) as resp:
             payload = resp.read()
             elapsed = (time.monotonic() - start) * 1000.0
-            return resp.status, dict(resp.headers.items()), payload, elapsed
+            return resp.status, resp.headers, payload, elapsed
     except urllib.error.HTTPError as err:
         payload = err.read()
         elapsed = (time.monotonic() - start) * 1000.0
-        return err.code, dict(err.headers.items()), payload, elapsed
+        return err.code, err.headers, payload, elapsed
 
 
 def probe(fn, *args) -> dict[str, Any]:
@@ -219,20 +221,11 @@ class McpClient:
         )
         if status >= 400:
             raise RuntimeError(f"HTTP {status}: {text[:300]}")
-        if "text/event-stream" in content_type:
-            data_lines = [
-                line[len("data:"):].strip()
-                for line in text.splitlines()
-                if line.startswith("data:")
-            ]
-            if not data_lines:
-                raise RuntimeError(f"SSE response without data lines: {text[:300]}")
-            text = data_lines[-1]
         try:
-            return json.loads(text), ms, len(payload)
-        except json.JSONDecodeError as err:
+            return response_for(payload, resp_headers.items(), self.next_id), ms, len(payload)
+        except ValueError as err:
             raise RuntimeError(
-                f"{method}: non-JSON body status={status} "
+                f"{method}: invalid MCP body status={status} "
                 f"content_type={content_type!r} head={text[:160]!r}"
             ) from err
 

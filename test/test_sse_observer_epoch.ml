@@ -100,7 +100,7 @@ let test_unusable_epoch_cannot_suppress_new_live expected headers =
       (received.event_id < max_int && received.payload = payload);
     check bool "response carries the new epoch and reset reason" true
       (Wire.decode_observer_response (Wire.observer_response_headers handshake)
-       = Ok (Some handshake)))
+       = Ok handshake))
 ;;
 
 let test_future_cursor_cannot_claim_resume () =
@@ -182,7 +182,7 @@ let test_a_gap_reaches_the_observer_headers () =
   check bool "a fresh handshake read no replay, so it has no gap" true
     (Wire.observer_after_replay fresh ~missed_through:(Some 41) = fresh);
   check bool "the gap survives the response headers" true
-    (Wire.decode_observer_response (Wire.observer_response_headers after_gap) = Ok (Some after_gap))
+    (Wire.decode_observer_response (Wire.observer_response_headers after_gap) = Ok after_gap)
 ;;
 
 let test_identity_receipt_rejects_ambiguous_headers () =
@@ -213,8 +213,8 @@ let test_identity_receipt_rejects_ambiguous_headers () =
 ;;
 
 let test_missing_or_malformed_response () =
-  check bool "absent capability is explicitly unavailable" true
-    (Wire.decode_observer_response [] = Ok None);
+  check bool "missing observer metadata is rejected" true
+    (Result.is_error (Wire.decode_observer_response []));
   List.iter
     (fun headers ->
       check bool "partial or unknown metadata cannot claim replay" true

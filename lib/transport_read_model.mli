@@ -1,74 +1,8 @@
-(** Transport_read_model — typed model of the HTTP transport's
-    advertised endpoints.
-
-    Single source of truth for "what URL should clients connect
-    to", consolidating env-var resolution + loopback-host
-    canonicalisation + base-URL trailing-slash hygiene.  The
-    JSON projections drive the [masc_status] transport block
-    and the dashboard's connection-info card.
-
-    All hostname / IP / URI manipulation helpers stay private —
-    operator-visible surface is the {!http_context} record + its
-    constructors + the JSON projection + the configured
-    host/port env readers. *)
-
-(** {1 HTTP context} *)
-
-type http_context = {
-  base_url : string;
-  host : string;
-  include_configured : bool;
-}
-(** Concrete record because callers
-    ({!Server_routes_http_runtime}) field-access [base_url] / [host]
-    when composing operator-visible URLs.
-
-    Field invariants enforced by every constructor:
-    - [base_url] has trailing slashes stripped
-      (single-pass; runs on every binding/handshake).
-    - [host] is canonicalised through
-      {!normalize_advertised_host}.
-    - [include_configured] toggles whether
-      [(configured: <bool>)] sub-fields appear in the
-      [transport_status_json] output (operator-only flag — UI
-      never sets it). *)
+(** HTTP endpoints advertised in server health and the agent card. *)
 
 val normalize_advertised_host : string -> string
-(** Re-export of {!Masc_network_defaults.normalize_advertised_host}, which
-    owns the rule and documents the exact input table.
 
-    Named here because the operator-visible callers reach for it through this
-    module: the frontend redirect helpers and the runtime route build URLs out
-    of a request [Host] header, which a client is free to send as
-    ["0.0.0.0:8935"].
+val transport_status_json : base_url:string -> Yojson.Safe.t
+(** Build the MCP and observer URLs from the admitted request authority. *)
 
-    The table this file used to carry said any [127.x.x.x] folded to
-    127.0.0.1. It never did — [test_transport_read_model] has pinned
-    [127.0.1.1] as preserved the whole time (#30383). *)
-
-val make_http_context :
-  ?include_configured:bool ->
-  base_url:string ->
-  host:string ->
-  unit ->
-  http_context
-(** [make_http_context ?include_configured ~base_url ~host
-    ()] returns a context with [base_url] normalised through
-    {!normalize_loopback_base_url} (private, delegates to
-    {!normalize_advertised_host} for host component + trailing-slash
-    strip) and [host] normalised through {!normalize_advertised_host}.
-    [include_configured] defaults to [false]. *)
-
-(** {1 JSON projections} *)
-
-val transport_status_json : http_context -> Yojson.Safe.t
-(** [transport_status_json ctx] returns the full transport
-    status JSON (HTTP + protocol set), used by
-    [masc_status] / dashboard / [transport_status] tool.
-
-    Includes [configured: <bool>] sub-fields when
-    [ctx.include_configured] is [true] — this is the operator-
-    only diagnostics path that reveals enable/disable state
-    via env-var, distinct from the runtime listening state.
-    Default ([false]) hides the configured fields so dashboard
-    UI does not leak operator-only knobs. *)
+val agent_card_transports_json : host:string -> port:int -> Yojson.Safe.t

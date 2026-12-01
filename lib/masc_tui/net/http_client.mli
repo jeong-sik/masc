@@ -117,6 +117,17 @@ val get_raw_limited :
     can be retried after the indicated delay, and an unavailable resource.
     The caller owns the retry and cancellation policy. *)
 
+val post_response :
+  io:Io_domain.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  ?extra_headers:(string * string) list ->
+  content_type:string ->
+  body:string ->
+  endpoint ->
+  path:string ->
+  (Masc_http_client.response, http_error) result
+
 val post_raw :
   io:Io_domain.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -149,6 +160,9 @@ val delete_raw :
   endpoint ->
   path:string ->
   (string, http_error) result
+
+val validate_event_stream : status:int -> headers:(string * string) list -> (unit, string) result
+(** Validate successful response headers before exposing a stream to its consumer. *)
 
 val post_stream :
   io:Io_domain.t ->

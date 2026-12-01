@@ -9,8 +9,6 @@ val execution_tasks_path : string
 val goals_path : string
 val goal_confirmation_path : string
 val goal_confirmation_get_path : goal_id:string -> string
-val mcp_path : string
-val mcp_protocol_version : string
 val task_link_goal_path : task_id:string -> string
 val verification_requests_path :
   view:string -> limit:int -> offset:int -> string
@@ -185,15 +183,10 @@ val encode_goal_upsert :
 (** Arguments object for MCP [masc_goal_upsert]. Strictly omits [status] and
     [phase] ([additional_properties = false]). *)
 
-val encode_mcp_tool_call :
-  id:string -> tool_name:string -> arguments:Yojson.Safe.t -> Yojson.Safe.t
-(** Stateless MCP 2026-07-28 JSON-RPC 2.0 [tools/call] request envelope for
-    [POST /mcp]. *)
+type mcp_tool_ack = Accepted | Refused of string
 
-val decode_mcp_tool_call_ack : string -> (unit, string) result
-(** Validate a [POST /mcp] response (JSON or SSE [data:] frame), returning
-    [Error] if JSON-RPC [error], [result.isError = true], or
-    [structuredContent.ok = false] is reported. *)
+val decode_mcp_tool_call_ack : Yojson.Safe.t -> (mcp_tool_ack, string) result
+(** Distinguish a tool or JSON-RPC refusal from a malformed reply. *)
 
 (** {1 Tasks & Goal Link Checks} *)
 

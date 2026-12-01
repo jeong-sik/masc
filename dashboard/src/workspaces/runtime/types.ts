@@ -1,7 +1,8 @@
+import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import type { ComponentChildren } from 'preact'
 import { isWindowCurrentlySpent } from '../../lib/quota-window'
 import { decodeCachedInput, type CachedInputMetric } from '../../lib/cached-input'
-import { readSse } from '../../lib/sse-reader'
+import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import type { Result } from '../../lib/result'
 import {
   describeWireType,
@@ -13,11 +14,11 @@ import {
   isJsonRecord,
 } from '../../lib/wire-decode'
 import {
-  OBSERVER_SSE_INSTANCE_HEADER,
   apiGet,
   authSession,
   currentSessionEpoch,
   getObserverSseInstanceId,
+  observerFrame,
   getSingleUserToken,
   isEpochCurrent,
   observedAbsent,
@@ -1049,20 +1050,17 @@ export function decodeMultiAccountIntegrations(raw: unknown): MultiAccountIntegr
 }
 // ── Single-user view SSE ──
 
-const VIEW_SSE_RECONNECT_BASE_MS = 1_000
-const VIEW_SSE_RECONNECT_MAX_MS = 30_000
-
-function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+function waitForSseRetry(attempt: number, serverFloorMs: number | null, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false)
   return new Promise<boolean>((resolve) => {
     const onAbort = () => {
-      clearTimeout(timer)
+      cancelRetry()
       resolve(false)
     }
-    const timer = setTimeout(() => {
+    const cancelRetry = scheduleSseRetry(attempt, serverFloorMs, () => {
       signal.removeEventListener('abort', onAbort)
       resolve(!signal.aborted)
-    }, ms)
+    })
     signal.addEventListener('abort', onAbort, { once: true })
   })
 }
@@ -1084,6 +1082,7 @@ export function openViewSseStream(
 
   void (async () => {
     let attempt = 0
+    let retryMs: number | null = null
     while (!signal.aborted && isEpochCurrent(startEpoch)) {
       const sseInstanceId = getObserverSseInstanceId()
       if (!sseInstanceId) {
@@ -1092,7 +1091,7 @@ export function openViewSseStream(
       }
       const headers: Record<string, string> = {
         Accept: 'text/event-stream',
-        [OBSERVER_SSE_INSTANCE_HEADER]: sseInstanceId,
+        [OBSERVER_INSTANCE_HEADER]: sseInstanceId,
       }
       const token = getSingleUserToken()
       if (token) headers.Authorization = `Bearer ${token}`
@@ -1106,29 +1105,31 @@ export function openViewSseStream(
           signal,
         })
         if (signal.aborted || !isEpochCurrent(startEpoch)) return
-        if (!res.ok || !res.body) {
+        if (!isSseResponse(res)) {
           onStatus?.('error', `HTTP ${res.status}`)
           shouldReconnect =
             res.status === 408
             || res.status === 429
             || res.status >= 500
-            || (res.ok && !res.body)
+            || (res.status === 200 && !res.body)
         } else {
+          const idleTimeoutMs = readObserverIdleTimeout(res.headers)
+          if (res.headers.get(OBSERVER_INSTANCE_HEADER) !== sseInstanceId
+            || getObserverSseInstanceId() !== sseInstanceId || idleTimeoutMs === undefined) {
+            void res.body.cancel().catch(() => {})
+            onStatus?.('error', 'observer_invalid_handshake')
+            return
+          }
           attempt = 0
           onStatus?.('open')
           await readSse(
             res.body,
-            (event, rawData) => {
-              if (signal.aborted || !isEpochCurrent(startEpoch)) return
-              let data: unknown = rawData
-              try {
-                data = JSON.parse(rawData)
-              } catch {
-                // keep raw text for non-JSON frames
+            (event, rawData, id) => {
+              if (!signal.aborted && isEpochCurrent(startEpoch) && getObserverSseInstanceId() === sseInstanceId) {
+                onFrame(observerFrame(event, rawData, id))
               }
-              onFrame({ id: null, event, data, raw: rawData })
             },
-            { signal },
+            { signal, idleTimeoutMs, onRetry: ms => { retryMs = ms } },
           )
           if (!signal.aborted && isEpochCurrent(startEpoch)) {
             onStatus?.('closed')
@@ -1143,9 +1144,7 @@ export function openViewSseStream(
       }
 
       if (!shouldReconnect || signal.aborted || !isEpochCurrent(startEpoch)) return
-      const delayMs = Math.min(VIEW_SSE_RECONNECT_MAX_MS, VIEW_SSE_RECONNECT_BASE_MS * (2 ** Math.min(attempt, 5)))
-      attempt += 1
-      const okToRetry = await waitAbortable(delayMs, signal)
+      const okToRetry = await waitForSseRetry(attempt++, retryMs, signal)
       if (!okToRetry || !isEpochCurrent(startEpoch)) return
     }
   })()

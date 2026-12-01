@@ -13,7 +13,6 @@ import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { fetchWithTimeout } from '../../api/core'
 import {
-  OBSERVER_SSE_INSTANCE_HEADER,
   acquireViewStream,
   apiGet,
   authSession,
@@ -30,8 +29,8 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { isRecord } from '../../lib/type-guards'
 import { formatTimestampKo } from '../../lib/format-time'
-import { OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
-import { readSse } from '../../lib/sse-reader'
+import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
+import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { PopoverMenu, VirtualList } from '../../components/primitives'
 import type {
   TimelineEntry,
@@ -292,7 +291,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
       const streamUrl = resolveWorkspaceUrl('/api/v1/dashboard/logs/stream?limit=200')
       const headers: Record<string, string> = {
         Accept: 'text/event-stream',
-        [OBSERVER_SSE_INSTANCE_HEADER]: sseInstanceId,
+        [OBSERVER_INSTANCE_HEADER]: sseInstanceId,
       }
       const token = getSingleUserToken()
       if (token) headers.Authorization = `Bearer ${token}`
@@ -309,12 +308,10 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             void body?.cancel().catch(() => {})
             return
           }
-          const timeout = res.headers.get(OBSERVER_IDLE_TIMEOUT_HEADER)
-          const idleTimeoutMs = timeout !== null && /^[1-9][0-9]*$/.test(timeout) ? Number(timeout) : NaN
-          if (!res.ok || !body
-            || !res.headers.get('content-type')?.toLowerCase().startsWith('text/event-stream')
-            || res.headers.get(OBSERVER_SSE_INSTANCE_HEADER) !== sseInstanceId
-            || !Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs > 2_147_483_647) {
+          const idleTimeoutMs = readObserverIdleTimeout(res.headers)
+          if (!isSseResponse(res) || !body
+            || res.headers.get(OBSERVER_INSTANCE_HEADER) !== sseInstanceId
+            || idleTimeoutMs === undefined) {
             void body?.cancel().catch(() => {})
             setStreamStatus('error')
             return

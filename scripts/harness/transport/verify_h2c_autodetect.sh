@@ -107,12 +107,10 @@ else
   fail "MCP over h2c" "status=${h2_mcp_code}"
 fi
 
-# Test 4: HTTP/1.1 SSE endpoint (most critical path)
-sse_headers=$(curl -sf -I -m 3 --http1.1 "${MASC_HTTP_BASE_URL}/sse" 2>&1 || true)
-if grep -qi "200\|text/event-stream" <<<"$sse_headers"; then
-  pass "HTTP/1.1 SSE endpoint accessible"
+if probe_observer_sse --http1.1; then
+  pass "observer GET returns 200 text/event-stream"
 else
-  skip "HTTP/1.1 SSE endpoint" "may need session"
+  fail "observer SSE" "GET did not open the event stream"
 fi
 
 # Test 5: Concurrent connections (HTTP/1.1 while h2c might be active)

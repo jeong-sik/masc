@@ -5902,10 +5902,17 @@ let test_composite_blocked_uses_terminal_contract_not_observational_metadata () 
 module Keeper_config_post = Server_dashboard_http_keeper_api_post
 
 let test_keeper_github_login_stream_headers_include_cors () =
-  let origin = "http://localhost:5173" in
-  let headers =
-    Keeper_config_post.For_testing.github_login_stream_headers origin
+  Eio_main.run @@ fun _ ->
+  let origin = "http://localhost:8935" in
+  let authority =
+    match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
+    | Ok authority -> authority
+    | Error `Malformed -> fail "invalid fixture authority"
   in
+  let request = Httpun.Request.create
+    ~headers:(Httpun.Headers.of_list ["origin", origin]) `POST "/api/v1/keepers/test/oauth-login" in
+  let headers = Server_request_authority.with_current authority (fun () ->
+    Keeper_config_post.For_testing.github_login_stream_request_headers request) in
   Alcotest.(check (option string)) "CORS origin is reflected" (Some origin)
     (Httpun.Headers.get headers "access-control-allow-origin");
   Alcotest.(check (option string)) "credentials are allowed" (Some "true")

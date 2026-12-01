@@ -5,6 +5,7 @@
  (public_name masc.server)
  (wrapped false)
  (private_modules
+  browser_sse_source
   server_dashboard_json_cache_state
   server_full_health_observation
   keeper_stream_media_state
@@ -215,3 +216,13 @@
    ppx_enumerate))
  (instrumentation
   (backend bisect_ppx)))
+
+; Inline the browser wire reader in the nonce-authorized Play page.
+(rule
+ (target browser_sse_source.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let module_source = {browser_sse|")
+    (cat %{dep:../../dashboard/src/lib/sse-wire.mjs})
+    (echo "|browser_sse}")))))

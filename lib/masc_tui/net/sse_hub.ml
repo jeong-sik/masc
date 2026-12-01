@@ -249,6 +249,7 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
   let cursor_ref : Sse_wire.observer_cursor option Atomic.t =
     Atomic.make None
   in
+  let resync_without_cursor = Atomic.make false in
   let instance_id_ref : string option Atomic.t = Atomic.make None in
   if Float.is_finite spec.stale_after_s && spec.stale_after_s > 0.0 then
     Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -315,8 +316,13 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
           ep
       in
       let decoder = Sse_wire.create_decoder () in
+      let exception Stream_closed_by_server in
       let on_response ~status ~headers:resp_headers =
+        if status = 204 then raise Stream_closed_by_server;
         if status >= 200 && status <= 299 then begin
+          (match Http_client.validate_event_stream ~status ~headers:resp_headers with
+           | Ok () -> ()
+           | Error message -> raise (Handshake_rejected (Handshake_invalid message)));
           (match spec.kind with
           | Stream_spec.Observer -> (
               let requested_cursor = Atomic.get cursor_ref in
@@ -325,11 +331,10 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
                   ~headers:resp_headers
               with
               | Handshake_ok res ->
-                  Atomic.set instance_id_ref
-                    (Option.map
-                       (fun (hs : Sse_wire.observer_handshake) -> hs.instance_id)
-                       res.handshake);
-                  emit (Observer_handshake res)
+                  Atomic.set instance_id_ref (Some res.handshake.instance_id);
+                  let after_cursor_loss = Atomic.exchange resync_without_cursor false in
+                  emit (Observer_handshake
+                    { res with needs_cold_resync = res.needs_cold_resync || after_cursor_loss })
               | (Handshake_retry_without_cursor _ | Handshake_invalid _) as bad
                 ->
                   raise (Handshake_rejected bad))
@@ -358,6 +363,7 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
         | exception (Eio.Cancel.Cancelled _ as cancelled_exn) ->
             raise cancelled_exn
         | exception Handshake_rejected outcome -> `Handshake_rejected outcome
+        | exception Stream_closed_by_server -> `Closed_by_server
       in
       Atomic.set is_connected false;
       let schedule_reconnect reason =
@@ -377,12 +383,16 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
         loop ~attempt:next_attempt
       in
       match outcome with
+      | `Closed_by_server ->
+          emit_freshness (Health.Disconnected
+            { since_ns = Clock.Mono.now (); reason = Health.Http_status 204 })
       | `Handshake_rejected
           (Handshake_retry_without_cursor { stale_cursor; reason }) ->
           (match Atomic.get cursor_ref with
           | Some cur
             when String.equal cur.instance_id stale_cursor.instance_id
                  && cur.event_id = stale_cursor.event_id ->
+              Atomic.set resync_without_cursor true;
               Atomic.set cursor_ref None;
               Atomic.set instance_id_ref None;
               Atomic.set revision_ref 0

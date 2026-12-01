@@ -36,10 +36,6 @@ let respond_mcp_error ?(extra_headers = []) ?data ?id
   let body =
     Yojson.Safe.to_string (error_body ~id:id_for_body ?data ~code msg)
   in
-  (* Constructors qualified explicitly (Mcp_error_code.Auth_error rather
-     than bare Auth_error) — consistent with #15759 P1 review on the
-     legacy path; defence-in-depth against future loss of the
-     [~(code : Mcp_error_code.t)] type annotation or relocation. *)
   let per_code_headers : (string * string) list =
     match code with
     | Mcp_error_code.Auth_error ->
@@ -197,7 +193,7 @@ let respond_sse_rate_limited ~(deps : Server_mcp_transport_http_types.deps) ~ori
   in
   let protocol_headers = match session_id with
     | Some session_id -> json_headers ~deps session_id protocol_version origin
-    | None -> Server_mcp_transport_http_headers.sessionless_json_headers ~deps protocol_version origin
+    | None -> Server_mcp_transport_http_headers.sessionless_json_headers ~cors_headers:(deps.cors_headers origin) protocol_version
   in
   let headers =
     Httpun.Headers.of_list

@@ -313,7 +313,7 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
 
 ## 부록 A. 자리 표
 
-셈: `rg -n 'Printexc.to_string' lib/server lib/dashboard` 는 266곳(101개 파일)이다(`807a5e46ab99`). A1·B·C·D·미확인 표가 그 가운데 60곳이다. A2 의 2곳은 `masc_error_to_string` 자리라 이 셈 밖이다. `server_routes_http_routes_workspace.ml` 의 8곳은 #52174 가 다루는 파일이라 표에 넣지 않았다. 나머지 198곳은 로그 호출의 인자이거나 서버 안 상태(시작 인계, bootstrap, gRPC, gateway)다. 줄마다 끝까지 따라가지 않았고, 근처에 응답을 만드는 코드가 없는 것을 보고 나눴다.
+셈: `rg -n 'Printexc.to_string' lib/server lib/dashboard` 는 266곳(101개 파일)이다(`807a5e46ab99`). A1·B·C·D·미확인 표가 그 가운데 60곳이다. A2 의 2곳은 `masc_error_to_string` 자리라 이 셈 밖이다. `server_routes_http_routes_workspace.ml` 의 8곳은 #52174 가 다루는 파일이라 표에 넣지 않았다. 나머지 198곳은 로그 호출의 인자이거나 서버 안 상태(시작 인계, bootstrap, gateway)다. 줄마다 끝까지 따라가지 않았고, 근처에 응답을 만드는 코드가 없는 것을 보고 나눴다.
 
 인증은 `Route_access` 의 종류다. 「확인 못함」은 route 등록까지 따라가지 못한 것이다.
 

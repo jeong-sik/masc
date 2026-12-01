@@ -14,7 +14,6 @@ type component =
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
-  | Transport_providers
   | Execution_refresh
   | Transport_health_refresh
   | Execution_trust_refresh
@@ -35,7 +34,6 @@ type starts =
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
-  ; transport_providers : unit -> unit
   ; execution_refresh : unit -> unit
   ; transport_health_refresh : unit -> unit
   ; execution_trust_refresh : unit -> unit

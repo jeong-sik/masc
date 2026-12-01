@@ -21,8 +21,8 @@ let health_probe_exempt ~path request =
       && not (Server_auth.request_carries_auth_credential request))
 ;;
 
-let charges_agent_bucket (request : Httpun.Request.t) =
-  Common.is_mcp_transport_request request
+let charges_agent_bucket ~is_mcp_transport (request : Httpun.Request.t) =
+  is_mcp_transport
   ||
   match request.Httpun.Request.meth with
   | `GET | `HEAD -> false
@@ -67,11 +67,11 @@ let try_client_rate_limit_block ~exempt ~client_addr reqd =
 ;;
 
 (* True when the request was refused with a 429 on [reqd]. *)
-let try_rate_limit_block ~path ~client_addr ~request reqd =
+let try_rate_limit_block ~is_mcp_transport ~path ~client_addr ~request reqd =
   let exempt = health_probe_exempt ~path request in
   if try_client_rate_limit_block ~exempt ~client_addr reqd
   then true
-  else if exempt || not (charges_agent_bucket request)
+  else if exempt || not (charges_agent_bucket ~is_mcp_transport request)
   then false
   else (
     match Server_auth.auth_token_from_request request with
@@ -93,8 +93,7 @@ let try_rate_limit_block ~path ~client_addr ~request reqd =
 
 (* True when the request failed the MCP origin or protocol-version check and
    the error response was sent on [reqd]. *)
-let try_mcp_validation_block ~request_authority ~request ~protocol_version ~origin reqd =
-  let is_mcp_transport = Common.is_mcp_transport_request request in
+let try_mcp_validation_block ~is_mcp_transport ~request_authority ~request ~protocol_version reqd =
   if is_mcp_transport && not (Common.validate_origin ~request_authority request)
   then (
     let body =
@@ -106,23 +105,24 @@ let try_mcp_validation_block ~request_authority ~request ~protocol_version ~orig
          ; "content-type", "application/json"
          ; "vary", "Origin"
          ]
-         @ Common.mcp_headers "-" protocol_version)
+         @ Server_mcp_transport_http_headers.protocol_version_headers protocol_version)
     in
     Http_reqd.respond_with_string reqd (Httpun.Response.create ~headers `Forbidden) body;
     true)
   else if is_mcp_transport
           && request.Httpun.Request.meth <> `OPTIONS
+          && request.Httpun.Request.meth <> `POST
           && not (Transport.is_valid_protocol_version protocol_version)
   then (
     let body =
-      Server_routes_http_runtime.json_rpc_error
-        Mcp_error_code.Invalid_request
-        "Unsupported protocol version"
+      Transport.protocol_version_rejection_body
+        (Transport.Unsupported_version { requested = protocol_version })
     in
     let headers =
       Httpun.Headers.of_list
         (("content-length", string_of_int (String.length body))
-         :: Common.json_headers "-" protocol_version origin)
+         :: Server_mcp_transport_http_headers.sessionless_json_headers
+              ~cors_headers:(Server_auth.admitted_cors_headers request) protocol_version)
     in
     Http_reqd.respond_with_string reqd (Httpun.Response.create ~headers `Bad_request) body;
     true)
@@ -132,14 +132,9 @@ let try_mcp_validation_block ~request_authority ~request ~protocol_version ~orig
 (* Board reads/reactions are owned by the typed route table: exact routes win
    over the board prefix route, and the prefix route resolves the
    bearer-bound reaction actor itself. *)
-let dispatch_route ~router ~request ~path reqd =
-  match request.Httpun.Request.meth, path with
-  | `OPTIONS, _ -> Server_routes_http_runtime.options_handler request reqd
-  | `DELETE, "/mcp" -> Common.handle_delete_mcp request reqd
-  | `DELETE, "/mcp/managed" ->
-    Common.handle_delete_mcp ~profile:Transport.Managed_agent request reqd
-  | `DELETE, "/mcp/operator" ->
-    Common.handle_delete_mcp ~profile:Transport.Operator_remote request reqd
+let dispatch_route ~router ~request reqd =
+  match request.Httpun.Request.meth with
+  | `OPTIONS -> Server_routes_http_runtime.options_handler request reqd
   | _ -> Http.Router.dispatch router request reqd
 ;;
 
@@ -227,7 +222,8 @@ let answering_failures reqd steps =
 let admitted ~routes ~client_addr ~request_authority request reqd =
   Server_request_authority.with_current request_authority (fun () ->
     let path = Http.Request.path request in
-    if try_rate_limit_block ~path ~client_addr ~request reqd
+    let is_mcp_transport = Common.is_mcp_transport_request routes request in
+    if try_rate_limit_block ~is_mcp_transport ~path ~client_addr ~request reqd
     then ()
     else
       answering_failures reqd (fun () ->
@@ -235,12 +231,11 @@ let admitted ~routes ~client_addr ~request_authority request reqd =
         let protocol_version =
           Transport.get_protocol_version_for_session ?session_id:session_id_for_version request
         in
-        let origin = Server_auth.get_origin request in
-        if try_mcp_validation_block ~request_authority ~request ~protocol_version ~origin reqd
+        if try_mcp_validation_block ~is_mcp_transport ~request_authority ~request ~protocol_version reqd
         then ()
         else
           Server_workspace_precondition.guard ~path request reqd ~admitted:(fun () ->
-            dispatch_route ~router:routes ~request ~path reqd)))
+            dispatch_route ~router:routes ~request reqd)))
 ;;
 
 (* The whole surface is the table: no agent bucket, no MCP check, no

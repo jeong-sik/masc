@@ -74,9 +74,7 @@ call_method() {
   local id="$1"
   local method="$2"
   local params_json="$3"
-  local raw
-  raw="$(curl_post_mcp "$(jq -cn --argjson id "$id" --arg method "$method" --argjson params "$params_json" '{jsonrpc:"2.0",id:$id,method:$method,params:$params}')")"
-  jsonrpc_normalize_response "$raw" "$id"
+  mcp_jsonrpc_call "$id" "$method" "$params_json"
 }
 
 CLEANUP_TASK_FINALIZED=0

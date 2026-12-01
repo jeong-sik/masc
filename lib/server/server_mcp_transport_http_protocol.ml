@@ -90,9 +90,6 @@ let validate_session_known ~session_was_provided ~is_known body_str =
 
 let protocol_version_from_body = Mcp_transport_protocol.protocol_version_from_body
 
-let request_force_json_response =
-  Server_mcp_transport_http_headers.request_force_json_response
-
 let classify_mcp_accept = Server_mcp_transport_http_headers.classify_mcp_accept
 
 let request_uses_stateless_protocol =
@@ -103,5 +100,3 @@ let validate_2026_request_headers =
 
 let should_use_sse_for_body =
   Server_mcp_transport_http_headers.should_use_sse_for_body
-
-let force_json_response = Server_mcp_transport_http_headers.force_json_response

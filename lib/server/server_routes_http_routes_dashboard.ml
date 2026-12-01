@@ -150,12 +150,7 @@ let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
        | Some keeper_name ->
          let headers =
            Httpun.Headers.of_list
-             ([ "content-type", "text/event-stream"
-              ; "cache-control", "private, no-store"
-              (* Httpun delimits this streaming body by closing the connection. *)
-              ; "connection", "close"
-              ; "x-accel-buffering", "no"
-              ]
+             (Server_sse_headers.stream Private_no_store
               @ Http.Response.scoped_headers ()
               @ public_read_cors_headers req)
          in
@@ -188,7 +183,7 @@ let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
               | Some subscriber ->
                 let wrote_initial =
                   write_string
-                    (Printf.sprintf "retry: %d\n\n" sse_dashboard_retry_backoff_ms)
+                    (Sse_wire.retry_frame ~milliseconds:sse_dashboard_retry_backoff_ms)
                   && write_json (Dashboard_execute_output.initial_event_json subscriber)
                 in
                 if wrote_initial then (

@@ -18,11 +18,7 @@ let response_headers ?request () =
   Httpun.Headers.of_list
     (Http_server_eio.Response.scoped_headers ()
      @ cors_headers
-     @ [ "content-type", "text/event-stream"
-    ; "cache-control", "no-cache"
-    ; "connection", "close"
-    ; "x-accel-buffering", "no"
-    ])
+     @ Server_sse_headers.stream Revalidate)
 ;;
 
 let serve ?(scope_is_current = fun () -> true) ?scope_replaced ?request

@@ -6,6 +6,7 @@
  (libraries
   masc_tui_core
   masc_tui_protocol
+  masc.mcp_transport_protocol
   masc.http_client
   masc.sse_event
   masc.sse_wire

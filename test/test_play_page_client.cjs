@@ -4,10 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
+const { createSseParser, isSseResponse } = require('../dashboard/src/lib/sse-wire.mjs');
 
 const source = fs.readFileSync(path.join(__dirname,
   '../lib/server/server_routes_http_routes_play_page.ml'), 'utf8');
-const script = source.match(/let page_script =\s*\{play\|">([\s\S]*?)<\/script>/)?.[1];
+const script = source.match(/let page_script =\s*\{play\|([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script, 'the script served by /play exists');
 
 const activity = [{ at: 1, who: 'operator', action: 'pass minsu' }];
@@ -25,7 +26,7 @@ const roomMessage = (id, text, who = 'keeper-a') => ({ id, text, who, at:1, spea
 const gameReply = ({ url }) => response(url === '/api/v1/play/seat' ? seat : url === '/api/v1/play/pad' ? layout
   : url === PARTICIPANTS_PATH ? roster : frame);
 
-function fixture(reply, { storage = new Map(), hash = '#fixture-token', roomReply = () => response(emptyRoom),
+function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamType = 'text/event-stream', roomReply = () => response(emptyRoom),
   sessionReply = ({ body }) => response({ ok:true, connected:body.connected }) } = {}) {
   const nodes = new Map();
   function element() {
@@ -80,7 +81,7 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', roomRepl
     };
     stream.close = finish;
     signal.addEventListener('abort', finish, { once:true });
-    return { status:200, body:{ getReader() { return {
+    return { status:200, headers:new Headers({ 'content-type':streamType }), body:{ cancel:async () => finish(), getReader() { return {
       read() {
         if (stream.closed) return Promise.resolve({ done:true });
         if (stream.chunks.length) return Promise.resolve({ done:false, value:stream.chunks.shift() });
@@ -89,20 +90,23 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', roomRepl
       cancel() { finish(); return Promise.resolve(); }
     }; } } };
   };
-  const emit = (change, fields = {}) => {
+  const sendChunk = text => {
     if (!observation || observation.closed) return;
-    const value = new TextEncoder().encode('event: play\ndata: ' + JSON.stringify({ change, ...fields }) + '\n\n');
+    const value = new TextEncoder().encode(text);
     if (observation.pending) { const deliver = observation.pending; observation.pending = null; deliver({ done:false, value }); }
     else observation.chunks.push(value);
   };
+  const emit = (change, fields = {}) =>
+    sendChunk('event: play\ndata: ' + JSON.stringify({ change, ...fields }) + '\n\n');
   const requests = [];
   const windowHandlers = new Map();
   let reloads = 0;
   let now = 0;
   const location = { hash, pathname: '/play', search: '', reload() { reloads += 1; } };
+  get('play-client').dataset.retryMs = "3000";
   const context = vm.createContext({
+    createSseParser, isSseResponse,
     document: {
-      currentScript: { dataset:{ retryMs:"3000" } },
       getElementById: get,
       createElement: element,
       querySelectorAll: selector => {
@@ -145,6 +149,7 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', roomRepl
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return {
     get, padButton, rendered, settle,
+    async sendChunk(text) { sendChunk(text); await settle(); },
     evaluate(code) { return vm.runInContext(code, context); },
     get streamCount() { return observation && !observation.closed ? 1 : 0; },
     get idleTimerCount() { return timers.length; },
@@ -3438,4 +3443,23 @@ test('a Keeper holder change during a seat read retains exactly one authority fo
   assert.equal(reads, during + 1);
   assert.equal(page.padButton.disabled, false, 'the related phase change reaches recoverability without a frame event');
   assert.equal(page.requests.some(request => request.method === 'POST'), false);
+});
+
+test('Play dispatches a room invalidation once across split CRLF and CR boundaries', async () => {
+  const page = fixture(gameReply);
+  await page.settle();
+  const before = page.roomRequests.length;
+  await page.sendChunk('event: play\r');
+  await page.sendChunk('\ndata: {"change":\r');
+  await page.sendChunk('data: "room"}\r');
+  assert.equal(page.roomRequests.length, before);
+  await page.sendChunk('\r');
+  assert.equal(page.roomRequests.length, before + 1);
+});
+
+test('a Play response with the wrong media type closes and schedules reconnect', async () => {
+  const page = fixture(gameReply, { streamType:'application/json' });
+  await page.settle();
+  assert.equal(page.streamCount, 0);
+  assert.equal(page.idleTimerCount, 1);
 });

@@ -197,6 +197,11 @@ module Http_negotiation : sig
       allowing media-type parameters such as [charset]. Wildcards and
       comma-separated Accept-style lists are rejected. *)
 
+  type response_media = Json | Event_stream
+
+  val response_media : (string * string) list -> response_media option
+  (** Classify a single Content-Type including its parameters. *)
+
   val accepts_streamable_mcp : string option -> bool
   (** [true] iff the header advertises both JSON and SSE
       (the Streamable HTTP transport requirement). *)
@@ -206,26 +211,29 @@ module Http_negotiation : sig
       advertised, else [Rejected]. *)
 end
 
+val decode_http_response :
+  id:Yojson.Safe.t -> headers:(string * string) list -> string ->
+  (Yojson.Safe.t, string) result
+(** Decode a Streamable HTTP POST response according to Content-Type and
+    select the unique JSON-RPC response for the request id. *)
+
 (** {1 Protocol Version} *)
 
 val protocol_version_2026_07_28 : string
 (** Current stateless revision implemented by this module. *)
 
 val supported_protocol_versions : string list
-(** Versions accepted by this server (delegates to
-    {!Mcp_protocol.Version.supported_versions}, with the 2026-07-28
-    stateless revision overlaid while the vendored SDK catches up). *)
+(** Published MCP revisions supported on the MASC transport. *)
 
 val default_protocol_version : string
-(** Latest version (delegates to {!Mcp_protocol.Version.latest}). *)
+(** The session-based revision offered by [initialize]. *)
 
 val is_supported_protocol_version : string -> bool
 (** Membership test against {!supported_protocol_versions}. *)
 
 val is_stateless_protocol_version : string -> bool
 (** [true] for protocol revisions that do not use the initialize
-    handshake or [Mcp-Session-Id] as protocol state. Accepts both
-    the release-candidate date label and the current draft alias. *)
+    handshake or [Mcp-Session-Id] as protocol state. *)
 
 val validate_protocol_version : string -> (string, string) result
 (** [Ok v] if supported, otherwise [Error msg] listing the supported set. *)
@@ -233,27 +241,9 @@ val validate_protocol_version : string -> (string, string) result
 val normalize_protocol_version : string -> string
 (** Returns the input if supported, else {!default_protocol_version}. *)
 
-val legacy_default_protocol_version_of :
-  latest:string -> supported:string list -> (string, string) result
-(** The version an [initialize] counter-offer falls back to: [latest] when it
-    is not stateless, otherwise the newest legacy entry of [supported]
-    (oldest first, as the SDK lists them). [Error] when [supported] has no
-    legacy entry. Exposed so each branch can be tested without moving the SDK
-    pin. *)
-
-val legacy_default_protocol_version : string
-(** {!legacy_default_protocol_version_of} applied to the SDK's latest and
-    {!supported_protocol_versions}. Raises [Invalid_argument] when the module
-    loads if no legacy version is supported. *)
-
-val negotiate_legacy_protocol_version_with : legacy_default:string -> string -> string
-(** {!negotiate_legacy_protocol_version} with the counter-offer given, so a
-    test can use one that differs from the SDK's latest. *)
-
-val negotiate_legacy_protocol_version : string -> string
-(** The [initialize] handshake negotiates only legacy versions. An unknown or
-    stateless proposal receives {!legacy_default_protocol_version}, the latest
-    supported legacy counter-offer. *)
+val negotiate_initialize_version : string -> string
+(** Return the requested session-based revision when supported, otherwise
+    offer {!default_protocol_version}. *)
 
 val protocol_version_from_params : Yojson.Safe.t option -> string
 (** Extract [protocolVersion] from a JSON-RPC [params] object,

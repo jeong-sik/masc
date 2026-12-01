@@ -304,7 +304,14 @@ function decodeWirePayload<T>(
   return ok(payload as T)
 }
 
-export async function apiRequest<T>(opts: ApiRequestOptions<T>): Promise<Result<T, ApiError>> {
+export function apiRequest<T>(opts: ApiRequestOptions<T>): Promise<Result<T, ApiError>> {
+  return executeRequest(opts)
+}
+
+async function executeRequest<T>(
+  opts: ApiRequestOptions<T>,
+  readMutationBody?: (response: Response) => Promise<T>,
+): Promise<Result<T, ApiError>> {
   const method: HttpMethod = opts.method ?? 'GET'
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const startEpoch = currentSessionEpoch()
@@ -636,13 +643,14 @@ export async function apiRequest<T>(opts: ApiRequestOptions<T>): Promise<Result<
       }
 
       let parsedBody: unknown = null
-      if (response.status !== 204) {
+      if (response.status !== 204 || (response.ok && readMutationBody)) {
         const contentType = response.headers.get('content-type') ?? ''
         try {
+          const bodyRead = response.ok && readMutationBody
+            ? readMutationBody(response)
+            : contentType.includes('application/json') || contentType === '' ? response.json() : response.text()
           parsedBody = await Promise.race([
-            contentType.includes('application/json') || contentType === ''
-              ? response.json()
-              : response.text(),
+            bodyRead,
             deadlinePromise,
           ])
         } catch (cause) {
@@ -668,8 +676,8 @@ export async function apiRequest<T>(opts: ApiRequestOptions<T>): Promise<Result<
           return err({
             kind: 'decode',
             status: response.status,
-            code: 'invalid_json',
-            message: 'Failed to parse JSON response',
+            code: readMutationBody ? 'response_read_failed' : 'invalid_json',
+            message: readMutationBody ? 'Failed to read response body' : 'Failed to parse JSON response',
             retryable: false,
             cause,
           })
@@ -748,6 +756,20 @@ export function apiMutate<T>(
   opts: Omit<ApiRequestOptions<T>, 'method' | 'path' | 'body'> = {},
 ): Promise<Result<T, ApiError>> {
   return apiRequest<T>({ ...opts, method, path, body })
+}
+
+/** Read a successful mutation's wire representation when the protocol negotiates its media type. */
+export function apiMutateText(
+  method: Exclude<HttpMethod, 'GET'>,
+  path: string,
+  body: unknown,
+  opts: Pick<ApiRequestOptions<unknown>, 'headers' | 'signal' | 'timeoutMs'> = {},
+): Promise<Result<{ status: number; contentType: string | null; text: string }, ApiError>> {
+  return executeRequest({ ...opts, method, path, body }, async response => ({
+    status: response.status,
+    contentType: response.headers.get('content-type'),
+    text: await response.text(),
+  }))
 }
 
 export function apiMutateV2<T>(

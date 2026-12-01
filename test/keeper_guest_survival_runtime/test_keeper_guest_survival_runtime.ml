@@ -187,7 +187,7 @@ let fixture_work_mount_response ~root guest =
          workspace storage. *)
       (match volume_name with
        | Some name when (name = legacy_name || name = scoped_name) && volume_exists name ->
-         "mounted\\n"
+         "mounted\n"
        | Some _ | None -> "")
     | _ :: _ :: _ -> fail "fixture has duplicate work mount destinations"
 

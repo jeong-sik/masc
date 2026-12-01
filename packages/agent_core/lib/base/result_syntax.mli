@@ -19,22 +19,12 @@
     @since 0.187.7
     @stability Stable *)
 
-(** Alias for {!Result.bind}. Sequential bind. *)
-val ( let* ) : ('a, 'e) result -> ('a -> ('b, 'e) result) -> ('b, 'e) result
-
-(** Alias for [Result.map f]. Sequential map. *)
-val ( let+ ) : ('a, 'e) result -> ('a -> 'b) -> ('b, 'e) result
-
-(** Parallel accumulate — both must succeed. *)
-val ( and* ) : ('a, 'e) result -> ('b, 'e) result -> ('a * 'b, 'e) result
-
-(** Parallel accumulate — both must succeed. *)
-val ( and+ ) : ('a, 'e) result -> ('b, 'e) result -> ('a * 'b, 'e) result
+include module type of Result.Syntax
 
 (** ppx_let integration module.
 
-    Provides [bind], [map], [return], and [both] for [let%bind] /
-    [let%map] / [and%bind] expansion. *)
+    Callers enabling [ppx_let] can [open Result_syntax] to bring
+    [Let_syntax.bind], [map], [return], and [both] into scope for expansion. *)
 module Let_syntax : sig
   val return : 'a -> ('a, 'e) result
   val bind : ('a, 'e) result -> f:('a -> ('b, 'e) result) -> ('b, 'e) result

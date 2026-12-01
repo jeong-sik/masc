@@ -794,7 +794,7 @@ let test_fleet_projection_from_an_unregistered_author_is_external () =
     (speaker.speaker_authority = Keeper_chat_store.External)
 ;;
 
-let test_sender_origin_with_keeper_name ~origin ~authority () =
+let test_sender_origin_with_keeper_name ~origin ~authority ~urgency ~expected_wakeups () =
   with_workspace @@ fun config ->
   List.iter (persist_meta config) [ "beta"; "alpha" ];
   let from_agent = "beta" in
@@ -827,10 +827,12 @@ let test_sender_origin_with_keeper_name ~origin ~authority () =
     check bool "name collision does not manufacture Keeper speech" true
       (speaker.speaker_authority = authority)) [ "beta"; "alpha" ];
   let mention_request = "wmsg-00fleet0000000109" in
+  let wakeups = ref [] in
   ignore
     (Broadcast_wakeup.deliver_broadcast_mention
        ~config ~base_path:config.base_path ~is_running:(fun _ -> true)
-       ~is_registered_keeper:(String.equal from_agent) ~wakeup:(fun _ -> ())
+       ~is_registered_keeper:(String.equal from_agent)
+       ~wakeup:(fun keeper -> wakeups := keeper :: !wakeups)
        { (delivery ~target:"alpha" ~request_id:mention_request ~seq:42 ~content:"@alpha hello")
          with from_agent; sender_origin = reloaded.sender_origin
        });
@@ -838,7 +840,12 @@ let test_sender_origin_with_keeper_name ~origin ~authority () =
     speaker_of_row ~base_path:config.base_path ~keeper_name:"alpha" ~request_id:mention_request
   in
   check bool "mention transcript also uses committed origin" true
-    (speaker.speaker_authority = authority)
+    (speaker.speaker_authority = authority);
+  check (list string) "mention wake matches the sender authority" expected_wakeups !wakeups;
+  match queued_workspace_messages ~base_path:config.base_path ~keeper_name:"alpha" with
+  | [ (_, observed, _) ] ->
+    check bool "queued mention has the expected urgency" true (observed = urgency)
+  | queued -> failf "expected one queued mention, got %d" (List.length queued)
 ;;
 
 let post_http_broadcast ~router ~token content =
@@ -1224,10 +1231,12 @@ let () =
             test_fleet_projection_from_an_unregistered_author_is_external
         ; test_case "external credential with a Keeper name stays external" `Quick
             (test_sender_origin_with_keeper_name ~origin:Masc_domain.External_request
-               ~authority:Keeper_chat_store.External)
+               ~authority:Keeper_chat_store.External ~urgency:Keeper_event_queue.Normal
+               ~expected_wakeups:[])
         ; test_case "authenticated operator sharing a Keeper name stays an operator" `Quick
             (test_sender_origin_with_keeper_name ~origin:Masc_domain.Authenticated_operator
-               ~authority:Keeper_chat_store.Owner)
+               ~authority:Keeper_chat_store.Owner ~urgency:Keeper_event_queue.Immediate
+               ~expected_wakeups:[ "alpha" ])
         ; test_case "authenticated HTTP broadcast records external speech" `Quick
             test_http_broadcast_records_external_sender
         ; test_case "a Keeper's mention is Keeper speech" `Quick

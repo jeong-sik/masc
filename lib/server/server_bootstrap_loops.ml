@@ -267,9 +267,12 @@ let deliver_broadcast_mention
               ~mention_targets:meta.mention_targets
           in
           let sender_kind =
-            if is_registered_keeper delivery.from_agent
-            then Keeper_keepalive_signal.Keeper_sender
-            else Keeper_keepalive_signal.Human_sender
+            match delivery.sender_origin with
+            | Some Masc_domain.Authenticated_operator -> Keeper_keepalive_signal.Human_sender
+            | Some (Masc_domain.Keeper_runtime | Masc_domain.External_request) | None ->
+              if is_registered_keeper delivery.from_agent
+              then Keeper_keepalive_signal.Keeper_sender
+              else Keeper_keepalive_signal.Human_sender
           in
           let wake_policy =
             Keeper_keepalive_signal.stimulus_wake_policy_of

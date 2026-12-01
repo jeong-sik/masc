@@ -5650,3 +5650,5 @@
 (include stanzas/test_share_config.inc)
 
 (include stanzas/test_shared_board.inc)
+
+(include stanzas/test_shared_board_routes.inc)

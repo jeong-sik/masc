@@ -376,7 +376,7 @@ let test_the_start_waiter_keeps_its_outcome_and_rings_the_loop () =
   (match settle ~script:"#!/bin/sh\nexit 3\n" ~port:18997 ~attempts:100 with
    | owned, [ { L.server; port = 18997; outcome = L.Server_exited report; _ } ] ->
      Alcotest.(check bool) "for its own server" true (server == owned);
-     Alcotest.(check string) "an exit, with its status" "exit 3" report.status
+     Alcotest.(check string) "an exit, with its status" "exited with status 3" report.status
    | _, _ -> Alcotest.fail "an exited child settles as Server_exited");
   match settle ~script:"#!/bin/sh\nexec sleep 30\n" ~port:18996 ~attempts:1 with
   | owned, [ { L.outcome = L.Timed_out 1; _ } ] -> L.stop owned ~grace_sec:0.3

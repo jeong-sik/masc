@@ -108,8 +108,9 @@ type refusal =
       (** The folder the engine reads Keeper definitions from
           ([Config_dir_resolver.keepers_dir_for_base_path]) holds these
           files. The account engine currently runs only person Keepers
-          named in the authorization log. A path that is missing or is
-          not a folder holds none, as the engine reads it. *)
+          named in the authorization log. A missing path holds no definitions.
+          An existing path that is not a directory is refused with
+          [Keeper_definitions_not_read]. *)
   | Keeper_definitions_not_read of
       { folder : string
       ; detail : string

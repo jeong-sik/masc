@@ -52,6 +52,12 @@ val keeper_turn_record_store : Workspace.config -> string -> Dated_jsonl.t
     the system prompt, transmitted messages, and tool schemas. *)
 val keeper_provider_input_store : Workspace.config -> string -> Dated_jsonl.t
 
+(** Date-split per-turn assembled prompt capture store:
+    [.masc/keepers/<name>/prompt-captures/YYYY-MM/DD.jsonl]. Each row joins to
+    one TurnRecord through [turn_ref] and owns content-addressed references to
+    the redacted prompt blocks, extra context, and issued system prompt. *)
+val keeper_prompt_capture_store : Workspace.config -> string -> Dated_jsonl.t
+
 (** Per-keeper AGENT_CORE raw-trace store directory:
     [.masc/keepers/<name>/raw-traces/]. One JSONL file per keeper turn —
     a fresh file per turn keeps [Agent_core.Raw_trace.create] from scanning

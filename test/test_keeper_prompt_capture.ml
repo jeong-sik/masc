@@ -43,6 +43,33 @@ let with_workspace f =
   f config
 ;;
 
+let latest_day_file config keeper =
+  let store = Masc.Keeper_types_support.keeper_prompt_capture_store config keeper in
+  match Dated_jsonl.month_dir_paths_newest_first_result store with
+  | Ok (month_dir :: _) ->
+    (match Dated_jsonl.day_file_paths_newest_first_result month_dir with
+     | Ok (day_path :: _) -> day_path
+     | Ok [] | Error _ -> Alcotest.fail "no prompt-captures day file")
+  | Ok [] | Error _ -> Alcotest.fail "no prompt-captures month dir"
+;;
+
+let read_single_row_json config keeper =
+  let path = latest_day_file config keeper in
+  match Fs_compat.load_file_opt path with
+  | None -> Alcotest.fail "capture day file was not written"
+  | Some contents ->
+    (match Yojson.Safe.from_string (String.trim contents) with
+     | `Assoc fields -> path, fields
+     | _ -> Alcotest.fail "persisted capture row must be a JSON object")
+;;
+
+let write_single_row_fields path fields =
+  let line = Yojson.Safe.to_string (`Assoc fields) ^ "\n" in
+  match Fs_compat.save_file_atomic path line with
+  | Ok () -> ()
+  | Error detail -> Alcotest.failf "rewrite failed: %s" detail
+;;
+
 (* A recall block with the shape a live keeper writes, including the newlines
    and the leading rule that a naive JSON round trip would be tempted to trim. *)
 let recall_text =
@@ -84,19 +111,63 @@ let test_text_survives_the_round_trip () =
         capture.assembled)
 ;;
 
-(* One turn, not a history. A prompt history would grow at the rate the keeper
-   runs, which is the cost this subsystem exists to bound. *)
-let test_capture_overwrites_rather_than_accumulates () =
+(* Turns accumulate in the dated history store; [read] returns the latest,
+   [read_turn] addresses any prior turn by [turn_ref], and [list_recent]
+   enumerates turns newest-first with shared content-addressed digests. *)
+let test_multi_turn_history_and_read_turn () =
   with_workspace (fun config ->
     Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
-      ~blocks:[ Block_id.Keeper_instructions, "first" ] ~assembled:(Some "first");
-    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-b" ~absolute_turn:2
-      ~blocks:[ Block_id.Keeper_instructions, "second" ] ~assembled:(Some "second");
-    match Capture.read ~config ~keeper with
-    | Error error -> Alcotest.failf "read failed: %s" (Capture.read_error_to_string error)
-    | Ok capture ->
-      Alcotest.(check int) "only the last turn remains" 2 capture.absolute_turn;
-      Alcotest.(check (option string)) "and its text" (Some "second") capture.assembled)
+      ~blocks:[ Block_id.Keeper_instructions, "shared" ] ~assembled:(Some "shared");
+    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
+      ~blocks:
+        [ Block_id.Keeper_instructions, "shared"
+        ; Block_id.Dynamic_context, "turn-2"
+        ]
+      ~assembled:(Some "shared\nturn-2");
+    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-b" ~absolute_turn:3
+      ~blocks:[ Block_id.Keeper_instructions, "third" ] ~assembled:(Some "third");
+    (match Capture.read ~config ~keeper with
+     | Error error -> Alcotest.failf "read failed: %s" (Capture.read_error_to_string error)
+     | Ok latest ->
+       Alcotest.(check string) "latest trace" "trace-b" latest.trace_id;
+       Alcotest.(check int) "latest turn" 3 latest.absolute_turn;
+       Alcotest.(check (option string)) "latest text" (Some "third") latest.assembled);
+    let ref_1 = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:1 in
+    let ref_2 = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:2 in
+    let ref_missing = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:99 in
+    (match Capture.read_turn ~config ~keeper ~turn_ref:ref_1 with
+     | Error error -> Alcotest.failf "read_turn 1 failed: %s" (Capture.read_error_to_string error)
+     | Ok c1 -> Alcotest.(check (option string)) "turn 1 preserved" (Some "shared") c1.assembled);
+    (match Capture.read_turn ~config ~keeper ~turn_ref:ref_2 with
+     | Error error -> Alcotest.failf "read_turn 2 failed: %s" (Capture.read_error_to_string error)
+     | Ok c2 ->
+       Alcotest.(check int) "turn 2 has two blocks" 2 (List.length c2.blocks);
+       let wire = Capture.capture_response_to_json ~keeper c2 in
+       Alcotest.(check string) "capture response schema" Capture.capture_schema
+         (Yojson.Safe.Util.(wire |> member "schema" |> to_string)));
+    (match Capture.read_turn ~config ~keeper ~turn_ref:ref_missing with
+     | Error (Capture.Turn_not_captured missing) ->
+       Alcotest.(check bool) "matches requested ref" true (Ids.Turn_ref.equal missing ref_missing)
+     | Ok _ | Error _ -> Alcotest.fail "expected Turn_not_captured");
+    match Capture.list_recent ~config ~keeper ~limit:10 with
+    | Error error -> Alcotest.failf "list_recent failed: %s" (Capture.read_error_to_string error)
+    | Ok page ->
+      Alcotest.(check int) "no skipped rows" 0 page.ip_skipped_rows;
+      Alcotest.(check (list int)) "newest first" [ 3; 2; 1 ]
+        (List.map (fun (e : Capture.index_entry) -> e.ie_absolute_turn) page.ip_entries);
+      (match page.ip_entries with
+       | [ _; e2; e1 ] ->
+         let sha_of entry id =
+           match List.find_opt (fun (b : Capture.index_block) -> Block_id.equal b.ib_id id) entry.Capture.ie_blocks with
+           | Some b -> b.ib_sha256
+           | None -> Alcotest.fail "missing expected index block"
+         in
+         Alcotest.(check string) "unchanged block reuses identical sha256"
+           (sha_of e1 Block_id.Keeper_instructions) (sha_of e2 Block_id.Keeper_instructions)
+       | _ -> Alcotest.fail "expected three index entries");
+      let index_json = Capture.index_page_to_json page in
+      Alcotest.(check string) "index schema" Capture.index_schema
+        (Yojson.Safe.Util.(index_json |> member "schema" |> to_string)))
 ;;
 
 (* [None] is a turn that assembled no blocks. An empty string would be a block
@@ -105,11 +176,20 @@ let test_no_blocks_is_none_not_empty_string () =
   with_workspace (fun config ->
     Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1 ~blocks:[]
       ~assembled:None;
-    match Capture.read ~config ~keeper with
-    | Error error -> Alcotest.failf "read failed: %s" (Capture.read_error_to_string error)
+    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
+      ~blocks:[ Block_id.Dynamic_context, "" ] ~assembled:(Some "");
+    let ref_1 = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:1 in
+    let ref_2 = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:2 in
+    (match Capture.read_turn ~config ~keeper ~turn_ref:ref_1 with
+     | Error error -> Alcotest.failf "read 1 failed: %s" (Capture.read_error_to_string error)
+     | Ok capture ->
+       Alcotest.(check (option string)) "assembled is absent" None capture.assembled;
+       Alcotest.(check int) "no blocks" 0 (List.length capture.blocks));
+    match Capture.read_turn ~config ~keeper ~turn_ref:ref_2 with
+    | Error error -> Alcotest.failf "read 2 failed: %s" (Capture.read_error_to_string error)
     | Ok capture ->
-      Alcotest.(check (option string)) "assembled is absent" None capture.assembled;
-      Alcotest.(check int) "no blocks" 0 (List.length capture.blocks))
+      Alcotest.(check (option string)) "empty string distinct from None" (Some "") capture.assembled;
+      Alcotest.(check int) "one empty block" 1 (List.length capture.blocks))
 ;;
 
 let test_never_captured_is_its_own_error () =
@@ -150,24 +230,23 @@ let test_system_observation_has_a_separate_physical_capture () =
       (match capture.system_prompt_partition with
        | Some json -> Yojson.Safe.Util.member "carrier" json = `String "system_prompt"
        | None -> false);
-    let fields = match Capture.to_json capture with
-      | `Assoc fields -> fields | _ -> Alcotest.fail "capture must be an object" in
-    let earlier = List.filter (fun (key, _) ->
-        key <> "system_prompt" && key <> "system_prompt_partition") fields in
-    let rewrite fields = match Fs_compat.save_file_atomic (Capture.path_for config keeper)
-        (Yojson.Safe.to_string (`Assoc fields)) with
-      | Ok () -> () | Error detail -> Alcotest.fail detail in
-    rewrite earlier;
+    let path, row_fields = read_single_row_json config keeper in
+    let replace_field key value fields = (key, value) :: List.remove_assoc key fields in
+    write_single_row_fields path
+      (row_fields
+       |> replace_field "system_prompt" `Null
+       |> replace_field "system_prompt_partition" `Null);
     let earlier_capture = match Capture.read ~config ~keeper with
       | Ok capture -> capture | Error error -> Alcotest.fail (Capture.read_error_to_string error) in
-    Alcotest.(check (option string)) "an earlier capture means system unrecorded" None
+    Alcotest.(check (option string)) "both-null system fields mean system unrecorded" None
       earlier_capture.system_prompt;
-    rewrite (("system_prompt", `String "base") :: earlier);
+    write_single_row_fields path (replace_field "system_prompt_partition" `Null row_fields);
     (match Capture.read ~config ~keeper with
      | Error (Capture.Malformed _) -> ()
      | Ok _ | Error _ -> Alcotest.fail "a half-present system carrier must be malformed");
-    rewrite (("system_prompt_partition", `Assoc ["carrier", `String "extra_system_context"])
-      :: List.remove_assoc "system_prompt_partition" fields);
+    write_single_row_fields path
+      (replace_field "system_prompt_partition"
+         (`Assoc [ "carrier", `String "extra_system_context" ]) row_fields);
     match Capture.read ~config ~keeper with
     | Error (Capture.Malformed _) -> ()
     | Ok _ | Error _ -> Alcotest.fail "a system receipt must not claim another carrier")
@@ -189,7 +268,7 @@ let test_unknown_block_id_is_malformed_not_dropped () =
   with_workspace (fun config ->
     Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
       ~blocks:[ Block_id.Keeper_instructions, "text" ] ~assembled:(Some "text");
-    let path = Capture.path_for config keeper in
+    let path = latest_day_file config keeper in
     let contents =
       match Fs_compat.load_file_opt path with
       | Some c -> c
@@ -201,18 +280,23 @@ let test_unknown_block_id_is_malformed_not_dropped () =
     (match Fs_compat.save_file_atomic path widened with
      | Ok () -> ()
      | Error detail -> Alcotest.failf "rewrite failed: %s" detail);
-    match Capture.read ~config ~keeper with
-    | Ok capture ->
-      Alcotest.failf
-        "an unknown block id must not decode; got %d blocks"
-        (List.length capture.blocks)
-    | Error (Capture.Malformed detail) ->
-      Alcotest.(check bool)
-        "the reason quotes the unknown id"
-        true
-        (Astring.String.is_infix ~affix:"future_block" detail)
-    | Error error ->
-      Alcotest.failf "expected Malformed, got %s" (Capture.read_error_to_string error))
+    (match Capture.read ~config ~keeper with
+     | Ok capture ->
+       Alcotest.failf
+         "an unknown block id must not decode; got %d blocks"
+         (List.length capture.blocks)
+     | Error (Capture.Malformed detail) ->
+       Alcotest.(check bool)
+         "the reason quotes the unknown id"
+         true
+         (Astring.String.is_infix ~affix:"future_block" detail)
+     | Error error ->
+       Alcotest.failf "expected Malformed, got %s" (Capture.read_error_to_string error));
+    match Capture.list_recent ~config ~keeper ~limit:5 with
+    | Error error -> Alcotest.failf "list_recent failed: %s" (Capture.read_error_to_string error)
+    | Ok page ->
+      Alcotest.(check int) "malformed row is counted as skipped" 1 page.ip_skipped_rows;
+      Alcotest.(check int) "malformed row is never emitted" 0 (List.length page.ip_entries))
 ;;
 
 (* The assembly is a cached prefix, so its order decides what gets re-billed.
@@ -333,9 +417,9 @@ let () =
         ; Alcotest.test_case "no blocks is None, not empty string" `Quick
             test_no_blocks_is_none_not_empty_string
         ] )
-    ; ( "bounded"
-      , [ Alcotest.test_case "capture overwrites rather than accumulates" `Quick
-            test_capture_overwrites_rather_than_accumulates
+    ; ( "multi-turn history"
+      , [ Alcotest.test_case "turns accumulate and read back by turn_ref" `Quick
+            test_multi_turn_history_and_read_turn
         ] )
     ; ( "boundaries"
       , [ Alcotest.test_case "never captured is its own error" `Quick

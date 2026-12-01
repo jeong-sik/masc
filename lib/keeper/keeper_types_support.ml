@@ -125,6 +125,26 @@ let keeper_provider_input_store config name : Dated_jsonl.t =
   in
   Eio_guard.with_mutex provider_input_store_mu lookup
 
+let prompt_capture_store_cache : (string, Dated_jsonl.t) Hashtbl.t =
+  Hashtbl.create 8
+
+let prompt_capture_store_mu = Eio.Mutex.create ()
+
+let keeper_prompt_capture_store config name : Dated_jsonl.t =
+  let location =
+    keeper_store_location config name Dated_jsonl.Store.Keeper.Prompt_captures
+  in
+  let dir = Dated_jsonl.Store.dir location in
+  let lookup () =
+    match Hashtbl.find_opt prompt_capture_store_cache dir with
+    | Some store -> store
+    | None ->
+      let store = Dated_jsonl.open_store location in
+      Hashtbl.replace prompt_capture_store_cache dir store;
+      store
+  in
+  Eio_guard.with_mutex prompt_capture_store_mu lookup
+
 let keeper_runtime_dir config name =
   let dir = Filename.concat (keeper_dir_ config) name in
   ensure_dir_ dir

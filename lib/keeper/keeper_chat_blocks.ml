@@ -1,4 +1,5 @@
-(** Backend mirror of dashboard/src/lib/chat-blocks.ts:parseTextToChatBlocks.
+(** Backend block serializer aligned with
+    dashboard/src/workspaces/keepers/chat-blocks.ts:parseChatMessageBlocks.
 
     The output JSON is intentionally identical to the dashboard's block
     shape so the dashboard can prefer server-provided blocks and skip its

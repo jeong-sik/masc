@@ -52,7 +52,6 @@ const TARGET_FILES = [
   'src/schemas/sse.ts',
   'src/sse-store.ts',
   'src/tab-refresh.ts',
-  'src/tool-call-output-store.ts',
   'src/types/sse.ts',
 ]
 

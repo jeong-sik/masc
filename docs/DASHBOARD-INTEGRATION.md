@@ -27,6 +27,8 @@ status: reference
   - Tool Monitor evidence-log lens and source freshness metadata
 - `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`, `GET /api/v1/keepers/tool-approvals`
   - Keeper fleet inventory, live chat stream, pending asks, and held tool approvals
+- `GET /api/v1/keepers/<name>/prompt-captures`, `GET /api/v1/keepers/<name>/prompt-capture`, `GET /api/v1/keepers/<name>/prompt-diff`
+  - Admin-protected (`CanAdmin`) multi-turn prompt capture index (`?limit=...`), hydrated turn capture (`?turn_ref=...`), and structural/line-level turn diff (`?from=...&to=...`); replaces the retired `/last-prompt` route
 - `GET /api/v1/models/metrics`, `GET /api/v1/dashboard/keeper-costs`
   - runtime cost/latency view
 - `GET /api/v1/dashboard/keeper-decisions`
@@ -50,10 +52,10 @@ status: reference
   - Each Board write accepts optional `"expected_workspace": {"base_path": "...", "masc_root": "..."}` using the canonical paths observed in `/health`. Invalid or mismatched identities return 400 before a write, including comment votes. The route consumes this precondition before dispatching the Board tool; omitting it preserves the authenticated write behavior.
 - `GET /api/v1/board/hearths`, `GET /api/v1/board/sub-boards`
   - workspace board filters and named board spaces
-- `GET /api/v1/wiki`, `GET /api/v1/published-artifacts`, `POST /api/v1/attachments`, `GET /api/v1/attachments/<id>`
-  - workspace wiki pages, published artifacts, and typed workspace attachments
-- `GET /api/v1/memory/world`, `GET /api/v1/memory/diff`, `GET /api/v1/dashboard/keeper-memory-health`
-  - world memory graph/claims, temporal memory diffs, and per-Keeper memory health
+- `GET /api/v1/wiki`, `GET /api/v1/published-artifacts`, `POST /api/v1/attachments`, `GET /api/v1/attachments/<id>` (plus `/meta`, `/rendition`, `/pages/<page>`, `/rendition.pdf`, `/text`)
+  - workspace wiki pages, published artifacts, and typed workspace attachments; 9-format documents (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) render through the isolated `masc-document-renderer:latest` container (`masc document-renderer-setup`) with cached page PNGs, normalized PDF, and extracted Markdown text (`builtin.document_text` Keeper reader; PDF text uses the builtin PDF reader)
+- `GET /api/v1/memory/world`, `GET /api/v1/memory/diff`, `GET /api/v1/keepers/<name>/memory-facts`, `GET /api/v1/dashboard/keeper-memory-health`
+  - world memory graph/claims (with typed `edges` and Pele compound clusters), temporal memory diffs, per-Keeper facts (`merged_from` provenance, `CanAdmin`), and per-Keeper memory health
 - `GET /api/v1/dashboard/planning`, `GET /api/v1/candle/ledger`
   - planning + goal tree and fleet Candle ledger
 - `GET /api/v1/repositories`, `GET /api/v1/ide/repository-activity`

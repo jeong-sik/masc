@@ -783,6 +783,23 @@ Keeper의 턴을 열고 **입력과 실행**을 선택합니다. **같은 턴의
 기록이 없으면 댓글·반응 여부와 무응답 이유를 알 수 없습니다. 이 증거가 추가되기 전의
 기록도 미확인으로 남습니다.
 
+## 턴별 프롬프트 캡처와 차이 비교하기
+
+구 `/last-prompt` 엔드포인트는 제거되었고, 턴 단위로 저장된 프롬프트 이력은 Admin
+권한(`CanAdmin`)이 필요한 세 경로로 조회합니다.
+
+- `GET /api/v1/keepers/<name>/prompt-captures?limit=...` — 최신순 캡처 턴 목록
+- `GET /api/v1/keepers/<name>/prompt-capture?turn_ref=<ref>` — 특정 턴의 전체
+  프롬프트 블록과 조립 결과
+- `GET /api/v1/keepers/<name>/prompt-diff?from=<ref>&to=<ref>` — 두 턴 사이의
+  블록 단위·줄 단위 차이
+
+TUI에서는 **Keepers → 트레이스(Trace) → 컨텍스트(Context) → Prompt Blocks**에서
+`<` / `>`로 턴을 오가고, `Space`로 4가지 보기(블록 본문 · 블록 diff · 시스템
+프롬프트 · 조립 결과)를 전환하며, `w`로 턴 비교 모드(`Block Diff`)에 들어가 기준
+턴을 바꿀 수 있습니다. 프롬프트 캡처는 직렬화된 조립 프롬프트 스냅샷이며, 프로바이더가
+수락한 전체 요청 패킷과 동일하지는 않습니다.
+
 ## Lane Add-on을 연결한 Keeper의 턴
 
 연결된 패키지는 해당 Keeper에게 허용된 도구와 읽기 전용 Skill을 제공할 수 있다.

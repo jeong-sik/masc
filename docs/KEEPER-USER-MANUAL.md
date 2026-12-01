@@ -939,9 +939,17 @@ absolute turn together — rather than joining nearby timestamps.
   reasons. Multiple starts remain ambiguous; incomplete or damaged scans cannot
   establish that a start was unique.
 - **Prompt and actual input** opens that turn's request-capture messages, System
-  prompt and tool schemas. `/last-prompt` is the latest assembled context, not
-  the complete submitted user packet. A request capture describes serialization,
-  not provider acceptance.
+  prompt, and tool schemas. Multi-turn prompt captures are read through the
+  Admin-protected routes `GET /api/v1/keepers/<name>/prompt-captures` (newest-first
+  turn index), `GET /api/v1/keepers/<name>/prompt-capture?turn_ref=<ref>` (hydrated
+  turn capture), and `GET /api/v1/keepers/<name>/prompt-diff?from=<ref>&to=<ref>`
+  (structural and line-level turn diff); the retired `/last-prompt` endpoint has
+  been removed. In the TUI, open **Keepers → Trace → Context → Prompt Blocks**
+  (`v` to switch Context views, `<` / `>` to step turns across captured history,
+  `Space` to cycle `Block Text` / `Block Diff` / `System Prompt` / `Assembled`,
+  and `w` to enter `Block Diff` and cycle the comparison turn). A prompt capture
+  records the assembled prompt snapshot and serialization, not the complete
+  provider wire packet or provider acceptance.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each

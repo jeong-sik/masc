@@ -18,14 +18,21 @@ the dashboard never edits persistence directly.
 The UI projects source facts from:
 
 - Keeper lanes, turns, transcripts (including offline or archived Keepers read
-  directly from durable transcript stores), Jobs, and lifecycle events;
+  directly from durable transcript stores), multi-turn prompt captures and turn
+  diffs (`CanAdmin` `/prompt-captures`, `/prompt-capture`, `/prompt-diff`), Jobs,
+  and lifecycle events;
 - Task and Goal versions, judgments, and evidence references;
 - Board posts, comments, reactions, mentions, and LLM curation snapshots;
 - Channel/Connector scope and message correlations;
 - Gate pending/resolved records, persisted `auto`/`yolo` mode state, rule
   renewal expiry (`expires_at`), and LLM/operator provenance;
 - Fusion panel runs, individual results, Judge results, and failures;
-- Memory events and consolidation provenance;
+- World and Keeper Memory events, typed edges, consolidation `merged_from`
+  provenance, interactive `MemoryGraphView` layouts, and bucket-aligned
+  `UPlotChart` timeline brushing over observed revisions;
+- Typed workspace attachments and isolated 9-format document renditions
+  (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) backed by
+  immutable originals and cached page PNGs, normalized PDF, and extracted text;
 - agent core runtime/provider/model call telemetry, canonical IDE execution
   identities, and Skill catalog/editor and tool execution telemetry.
 
@@ -39,10 +46,16 @@ fork mutable client state.
 
 Keeper chat preserves the provider stream order and renders interleaved:
 
-- user/assistant/system text;
+- user/assistant/system text (including rich Markdown callouts, inline/block
+  math, syntax-highlighted code blocks with copy/wrap, rich diffs, YouTube and
+  typed media embeds);
 - reasoning or thinking parts exposed by the provider contract;
-- tool calls and tool results joined by typed call id;
-- images, audio, voice, files, and other multimodal parts;
+- tool calls and tool results joined by typed call id (rendered with searchable,
+  copyable `StructuredPayloadView` JSON trees whose secret redaction matches
+  server `Secret_patterns`);
+- images, audio, voice, MIDI, video, 9-format documents (`DocumentPreviewCard`
+  + app-level lazy `DocumentPageViewerModal`), unified `MediaLightbox`, and
+  other multimodal parts;
 - Job, Fusion, and Gate references;
 - errors and cancellation.
 
@@ -150,6 +163,15 @@ correlation ids. Metrics explain behavior; they do not authorize it.
 All error surfaces include a typed code and trace/correlation where available.
 Filtering and text search are presentation functions only and do not reclassify
 source state.
+
+Visual presentation uses generated OKLCH design tokens
+(`dashboard/src/styles/tokens.generated.css` from
+`dashboard/design-system/tokens/source.ts`), shared accessible Pattern Atlas
+primitives (`dashboard/src/components/primitives/`), six theme presets
+(`system`, `dark`, `midnight`, `ash`, `light`, `paper-sepia`), five accents,
+contrast and reduced-motion preferences, and a runtime UI language toggle
+(`ko` / `en`, persisted in client `userPrefs` and `?lang=`). These settings
+affect presentation only and never alter server state.
 
 ## 8. Required invariants
 

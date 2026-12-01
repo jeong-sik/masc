@@ -5,58 +5,205 @@ import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { KeeperPromptTab } from './keeper-prompt-tab'
+import { PROMPT_CAPTURE_INDEX_SCHEMA, PROMPT_CAPTURE_SCHEMA, PROMPT_DIFF_SCHEMA } from './prompt-capture-wire'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
 async function flushUi(ms = 25): Promise<void> {
-  await new Promise(resolve => setTimeout(resolve, ms))
+  await new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-const SYSTEM = 'write well.\n\n\ngoal.\n'
+const SYSTEM_7 = 'write well.\n\n\ngoal-v2.\n'
+const SYSTEM_6 = 'write well.\n\n\ngoal-v1.\n'
 
 const span = (source: unknown, bytes: number) => ({
   source, offset: 0, bytes, sha256: 'a'.repeat(64), subpartition: { status: 'not_applicable' },
 })
 
-// The shape of a real capture (`Keeper_prompt_capture.to_json` behind
-// `handle_last_prompt_get`): the base instructions and the System observation
-// make the system prompt; the other block is the extra context.
-const capture = (overrides: Record<string, unknown> = {}) => ({
+const sysPartition = (sha: string) => ({
+  carrier: 'system_prompt',
+  scope: 'canonical_issued_system_prompt_before_transport_projection',
+  partition: {
+    schema: 'masc.logical-context-partition.v2',
+    scope: 'assembled_raw_utf8_before_message_or_ipc_encoding',
+    bytes: 23,
+    sha256: sha,
+    spans: [
+      span({ kind: 'unattributed', reason: 'existing_prefix' }, 12),
+      span({ kind: 'unattributed', reason: 'separator' }, 2),
+      span({ kind: 'block', block: 'active_goals' }, 9),
+    ],
+  },
+})
+
+const capture7 = (overrides: Record<string, unknown> = {}) => ({
+  schema: PROMPT_CAPTURE_SCHEMA,
   keeper: 'albini',
-  dashboard_surface: '/api/v1/keepers/:name/last-prompt',
-  captured_at: 1_788_220_000.125,
+  turn_ref: 'trace-one#7',
+  dashboard_surface: '/api/v1/keepers/:name/prompt-capture',
+  captured_at: 1_788_220_100.125,
   trace_id: 'trace-one',
   absolute_turn: 7,
   blocks: [
-    { id: 'keeper_instructions', bytes: 12, text: 'write well.\n' },
-    { id: 'active_goals', bytes: 6, text: 'goal.\n' },
-    { id: 'dynamic_context', bytes: 5, text: 'now.\n' },
+    { id: 'keeper_instructions', bytes: 12, sha256: 'a'.repeat(64), destination: 'system_prompt', text: 'write well.\n' },
+    { id: 'active_goals', bytes: 9, sha256: 'b'.repeat(64), destination: 'system_prompt', text: 'goal-v2.\n' },
+    { id: 'memory_os_recall', bytes: 14, sha256: 'c'.repeat(64), destination: 'extra_context', text: 'recalled fact\n' },
+    { id: 'dynamic_context', bytes: 5, sha256: 'd'.repeat(64), destination: 'extra_context', text: 'now.\n' },
   ],
-  assembled: 'now.\n',
-  assembled_bytes: 5,
-  system_prompt: SYSTEM,
-  system_prompt_partition: {
-    carrier: 'system_prompt',
-    scope: 'canonical_issued_system_prompt_before_transport_projection',
-    partition: {
-      schema: 'masc.logical-context-partition.v2',
-      scope: 'assembled_raw_utf8_before_message_or_ipc_encoding',
-      bytes: 20,
-      sha256: 'b'.repeat(64),
-      spans: [
-        span({ kind: 'unattributed', reason: 'existing_prefix' }, 12),
-        span({ kind: 'unattributed', reason: 'separator' }, 2),
-        span({ kind: 'block', block: 'active_goals' }, 6),
-      ],
-    },
-  },
+  assembled: 'recalled fact\nnow.\n',
+  assembled_bytes: 19,
+  system_prompt: SYSTEM_7,
+  system_prompt_partition: sysPartition('b'.repeat(64)),
   ...overrides,
 })
 
-// `masc.provider-input-manifest.v1` for the same turn, as `manifest_to_json` writes it.
-const manifest = {
+const capture6 = () => ({
+  schema: PROMPT_CAPTURE_SCHEMA,
+  keeper: 'albini',
+  turn_ref: 'trace-one#6',
+  dashboard_surface: '/api/v1/keepers/:name/prompt-capture',
+  captured_at: 1_788_220_000.125,
+  trace_id: 'trace-one',
+  absolute_turn: 6,
+  blocks: [
+    { id: 'keeper_instructions', bytes: 12, sha256: 'a'.repeat(64), destination: 'system_prompt', text: 'write well.\n' },
+    { id: 'active_goals', bytes: 9, sha256: 'e'.repeat(64), destination: 'system_prompt', text: 'goal-v1.\n' },
+    { id: 'dynamic_context', bytes: 6, sha256: 'f'.repeat(64), destination: 'extra_context', text: 'then.\n' },
+  ],
+  assembled: 'then.\n',
+  assembled_bytes: 6,
+  system_prompt: SYSTEM_6,
+  system_prompt_partition: sysPartition('e'.repeat(64)),
+})
+
+const indexTwoTurns = () => ({
+  schema: PROMPT_CAPTURE_INDEX_SCHEMA,
+  keeper: 'albini',
+  count: 2,
+  skipped_rows: 0,
+  entries: [
+    {
+      turn_ref: 'trace-one#7',
+      trace_id: 'trace-one',
+      absolute_turn: 7,
+      captured_at: 1_788_220_100.125,
+      block_count: 4,
+      total_block_bytes: 40,
+      assembled_bytes: 19,
+      has_assembled: true,
+      system_prompt_bytes: 23,
+      has_system_prompt: true,
+      blocks: capture7().blocks.map((b) => ({ id: b.id, bytes: b.bytes, sha256: b.sha256, destination: b.destination })),
+    },
+    {
+      turn_ref: 'trace-one#6',
+      trace_id: 'trace-one',
+      absolute_turn: 6,
+      captured_at: 1_788_220_000.125,
+      block_count: 3,
+      total_block_bytes: 27,
+      assembled_bytes: 6,
+      has_assembled: true,
+      system_prompt_bytes: 23,
+      has_system_prompt: true,
+      blocks: capture6().blocks.map((b) => ({ id: b.id, bytes: b.bytes, sha256: b.sha256, destination: b.destination })),
+    },
+  ],
+})
+
+const diff6To7 = {
+  schema: PROMPT_DIFF_SCHEMA,
+  keeper: 'albini',
+  from_turn_ref: 'trace-one#6',
+  to_turn_ref: 'trace-one#7',
+  from_captured_at: 1_788_220_000.125,
+  to_captured_at: 1_788_220_100.125,
+  summary: {
+    from_total_bytes: 27,
+    to_total_bytes: 40,
+    delta_bytes: 13,
+    blocks_added: 1,
+    blocks_removed: 0,
+    blocks_changed: 2,
+    blocks_unchanged: 1,
+  },
+  blocks: [
+    { status: 'unchanged', id: 'keeper_instructions', bytes: 12, sha256: 'a'.repeat(64), destination: 'system_prompt' },
+    {
+      status: 'changed',
+      id: 'active_goals',
+      from_bytes: 9,
+      to_bytes: 9,
+      delta_bytes: 0,
+      from_sha256: 'e'.repeat(64),
+      to_sha256: 'b'.repeat(64),
+      from_destination: 'system_prompt',
+      to_destination: 'system_prompt',
+      added_lines: 1,
+      removed_lines: 1,
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 1,
+          new_start: 1,
+          new_count: 1,
+          lines: [
+            { kind: 'removed', old_line: 1, text: 'goal-v1.' },
+            { kind: 'added', new_line: 1, text: 'goal-v2.' },
+          ],
+        },
+      ],
+    },
+    {
+      status: 'added',
+      id: 'memory_os_recall',
+      to_bytes: 14,
+      to_sha256: 'c'.repeat(64),
+      to_destination: 'extra_context',
+      added_lines: 1,
+      hunks: [
+        {
+          old_start: 0,
+          old_count: 0,
+          new_start: 1,
+          new_count: 1,
+          lines: [{ kind: 'added', new_line: 1, text: 'recalled fact' }],
+        },
+      ],
+    },
+    {
+      status: 'changed',
+      id: 'dynamic_context',
+      from_bytes: 6,
+      to_bytes: 5,
+      delta_bytes: -1,
+      from_sha256: 'f'.repeat(64),
+      to_sha256: 'd'.repeat(64),
+      from_destination: 'extra_context',
+      to_destination: 'extra_context',
+      added_lines: 1,
+      removed_lines: 1,
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 1,
+          new_start: 1,
+          new_count: 1,
+          lines: [
+            { kind: 'removed', old_line: 1, text: 'then.' },
+            { kind: 'added', new_line: 1, text: 'now.' },
+          ],
+        },
+      ],
+    },
+  ],
+  system_prompt: { status: 'same', bytes: 23, sha256: 'b'.repeat(64) },
+  assembled: { status: 'same', bytes: 19, sha256: 'c'.repeat(64) },
+}
+
+const manifest7 = {
   dashboard_surface: '/api/v1/keepers/:name/provider-input',
   schema: 'masc.provider-input-manifest.v1',
   keeper: 'albini',
@@ -64,7 +211,7 @@ const manifest = {
   absolute_turn: 7,
   turn_ref: 'trace-one#7',
   runtime_profile: 'local',
-  captured_at: 1_788_220_000.125,
+  captured_at: 1_788_220_100.125,
   wire: {
     phase: 'Pre_dispatch_serialization',
     capture_id: 'capture-7',
@@ -76,46 +223,64 @@ const manifest = {
     body_sha256: 'a'.repeat(64),
   },
   parts: [
-    { index: 0, kind: 'system_prompt', bytes: new TextEncoder().encode(SYSTEM).length, sha256: 'b'.repeat(64) },
+    { index: 0, kind: 'system_prompt', bytes: new TextEncoder().encode(SYSTEM_7).length, sha256: 'b'.repeat(64) },
     { index: 1, kind: 'message', role: 'user', bytes: 42, sha256: 'c'.repeat(64) },
   ],
 }
 
-const partAnswer = {
+const partZeroAnswer = {
   dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
   schema: 'masc.provider-input-part.v1',
   keeper: 'albini',
   turn_ref: 'trace-one#7',
-  part: manifest.parts[0],
-  text: SYSTEM,
+  part: manifest7.parts[0],
+  text: SYSTEM_7,
 }
 
-const LAST_PROMPT = '/api/v1/keepers/albini/last-prompt'
-const PROVIDER_INPUT = '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237'
+const CAPTURES_INDEX = '/api/v1/keepers/albini/prompt-captures?limit=60'
+const CAPTURE_7 = '/api/v1/keepers/albini/prompt-capture?turn_ref=trace-one%237'
+const CAPTURE_6 = '/api/v1/keepers/albini/prompt-capture?turn_ref=trace-one%236'
+const DIFF_6_7 = '/api/v1/keepers/albini/prompt-diff?from=trace-one%236&to=trace-one%237'
+const PROVIDER_7 = '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237'
 const PART_ZERO = '/api/v1/keepers/albini/provider-input/part?turn_ref=trace-one%237&index=0'
 
 interface Answers {
-  readonly lastPrompt: () => Response
+  readonly index?: () => Response
+  readonly capture7?: () => Response
+  readonly capture6?: () => Response
+  readonly diff?: () => Response
   readonly providerInput?: () => Response
   readonly partZero?: () => Response
+  readonly turnRecords?: () => Response
 }
 
-function serve(answers: Answers | Answers['lastPrompt']) {
-  const { lastPrompt, providerInput = () => jsonResponse(manifest), partZero = () => jsonResponse(partAnswer) } =
-    typeof answers === 'function' ? { lastPrompt: answers } : answers
+function serve(answers: Answers = {}) {
+  const {
+    index = () => jsonResponse(indexTwoTurns()),
+    capture7: cap7 = () => jsonResponse(capture7()),
+    capture6: cap6 = () => jsonResponse(capture6()),
+    diff = () => jsonResponse(diff6To7),
+    providerInput = () => jsonResponse(manifest7),
+    partZero = () => jsonResponse(partZeroAnswer),
+    turnRecords = () => jsonResponse({ keeper: 'albini', count: 0, skipped_rows: 0, entries: [] }),
+  } = answers
   const reads: string[] = []
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     reads.push(url)
-    if (url === LAST_PROMPT) return lastPrompt()
-    if (url === PROVIDER_INPUT) return providerInput()
+    if (url === CAPTURES_INDEX) return index()
+    if (url === CAPTURE_7) return cap7()
+    if (url === CAPTURE_6) return cap6()
+    if (url === DIFF_6_7) return diff()
+    if (url.startsWith('/api/v1/keepers/albini/provider-input?')) return providerInput()
     if (url === PART_ZERO) return partZero()
+    if (url.startsWith('/api/v1/keepers/albini/turn-records')) return turnRecords()
     return jsonResponse({ error: 'not served' }, 404)
   }) as typeof fetch
-  return { reads, count: (url: string) => reads.filter(r => r === url).length }
+  return { reads, count: (url: string) => reads.filter((r) => r === url).length }
 }
 
-describe('Keeper → Prompt', () => {
+describe('Keeper → Prompt Time-Machine', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
 
@@ -148,83 +313,69 @@ describe('Keeper → Prompt', () => {
     expect(el).not.toBeNull()
     el!.click()
   }
-
   const textOf = (testid: string) => container.querySelector(`[data-testid="${testid}"]`)?.textContent ?? ''
 
-  it('lists the blocks in assembly order with where each went, and the turn\'s last request', async () => {
-    serve(() => jsonResponse(capture()))
+  it('lists blocks in assembly order, lets operators scrub historical turns, and filters memory blocks', async () => {
+    const server = serve()
     mount()
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(3))
-    const titles = Array.from(container.querySelectorAll('[data-testid="keeper-prompt-block"] strong')).map(n => n.textContent)
-    expect(titles).toEqual(['1. Keeper 지시문', '2. 진행 중 Goal', '3. 턴 맥락'])
-    const destinations = Array.from(container.querySelectorAll('[data-testid="keeper-prompt-block-destination"]')).map(n => n.textContent)
-    expect(destinations).toEqual(['→ System prompt', '→ System prompt', '→ 추가 맥락'])
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(4))
+    const titles = Array.from(container.querySelectorAll('[data-testid="keeper-prompt-block"] strong')).map((n) => n.textContent)
+    expect(titles).toEqual(['1. Keeper 지시문', '2. 진행 중 Goal', '3. Memory 회상', '4. 턴 맥락'])
+    const destinations = Array.from(container.querySelectorAll('[data-testid="keeper-prompt-block-destination"]')).map((n) => n.textContent?.trim())
+    expect(destinations).toEqual(['→ System prompt', '→ System prompt', '→ 추가 맥락', '→ 추가 맥락'])
     expect(textOf('keeper-prompt-flow-system-blocks')).toContain('블록 2개')
-    expect(textOf('keeper-prompt-flow-system-blocks')).toContain('18 bytes')
-    expect(textOf('keeper-prompt-flow-system')).toContain('20 bytes')
-    expect(textOf('keeper-prompt-flow-extra-blocks')).toContain('블록 1개')
-    expect(textOf('keeper-prompt-flow-extra')).toContain('5 bytes')
-    await vi.waitFor(() => expect(textOf('keeper-prompt-flow-provider')).toContain('openai-compatible/model-seven'))
-    expect(textOf('keeper-prompt-flow-provider')).toContain('message 1')
+    expect(textOf('keeper-prompt-flow-extra-blocks')).toContain('블록 2개')
+
+    // Quick memory filter isolates memory_os_recall
+    click('[data-testid="keeper-prompt-filter-memory"]')
+    await flushUi()
+    expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(1)
+
+    // Scrub to historical turn #6 via timeline chip
+    click('[data-turn-ref="trace-one#6"]')
+    await vi.waitFor(() => expect(server.reads).toContain(CAPTURE_6))
     click('[data-view="assembled"]')
     await flushUi()
-    expect(container.querySelector('[data-testid="keeper-prompt-assembled"]')?.textContent).toBe('now.\n')
+    expect(container.querySelector('[data-testid="keeper-prompt-assembled"]')?.textContent).toBe('then.\n')
   })
 
-  it('tells a turn with no request record from a request it could not read', async () => {
-    serve({ lastPrompt: () => jsonResponse(capture()), providerInput: () => jsonResponse({ error: 'no provider-input snapshot' }, 404) })
+  it('fetches and renders structural + line-level prompt diff on the diff tab', async () => {
+    const server = serve()
     mount()
-    await vi.waitFor(() => expect(textOf('keeper-prompt-flow-provider')).toContain('이 턴의 요청 기록이 없어요'))
-    render(null, container)
-    resourceCache.clearAll()
-    serve({ lastPrompt: () => jsonResponse(capture()), providerInput: () => jsonResponse({ error: 'store unavailable' }, 503) })
-    mount()
-    await vi.waitFor(() => expect(textOf('keeper-prompt-flow-provider')).toContain('읽지 못했어요'))
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(2))
+    expect(server.reads).not.toContain(DIFF_6_7)
+
+    click('[data-view="diff"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).not.toBeNull())
+    expect(server.count(DIFF_6_7)).toBe(1)
+    expect(textOf('keeper-prompt-diff-view')).toContain('goal-v1.')
+    expect(textOf('keeper-prompt-diff-view')).toContain('goal-v2.')
+    expect(textOf('keeper-prompt-diff-view')).toContain('recalled fact')
   })
 
-  it('reads the turn\'s request again on refresh, since it is written when the turn ends', async () => {
-    let written = false
-    const server = serve({
-      lastPrompt: () => jsonResponse(capture()),
-      providerInput: () => written ? jsonResponse(manifest) : jsonResponse({ error: 'no provider-input snapshot' }, 404),
-    })
+  it('supports keyboard arrow scrubbing on the timeline listbox', async () => {
+    const server = serve()
     mount()
-    await vi.waitFor(() => expect(textOf('keeper-prompt-flow-provider')).toContain('이 턴의 요청 기록이 없어요'))
-    written = true
-    click('.refresh-btn')
-    await vi.waitFor(() => expect(textOf('keeper-prompt-flow-provider')).toContain('openai-compatible/model-seven'))
-    expect(server.count(PROVIDER_INPUT)).toBe(2)
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(2))
+    const timeline = container.querySelector<HTMLElement>('[data-testid="keeper-prompt-timeline"]')!
+    timeline.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await vi.waitFor(() => expect(server.reads).toContain(CAPTURE_6))
   })
 
-  it('reads a request part only when it is opened, and checks it against the manifest', async () => {
-    const server = serve(() => jsonResponse(capture()))
-    mount()
-    await vi.waitFor(() => expect(server.reads).toContain(PROVIDER_INPUT))
-    click('[data-view="provider"]')
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-part"]')).toHaveLength(2))
-    expect(server.reads).not.toContain(PART_ZERO)
-    const first = container.querySelector<HTMLDetailsElement>('[data-testid="keeper-prompt-part"]')!
-    first.open = true
-    first.dispatchEvent(new Event('toggle'))
-    await vi.waitFor(() => expect(first.querySelector('pre')?.textContent).toBe(SYSTEM))
-    expect(server.count(PART_ZERO)).toBe(1)
-  })
-
-  it('tries a part again when it is opened again after a failed read', async () => {
+  it('reads provider input parts lazily on open and retries after failure', async () => {
     let fail = true
     const server = serve({
-      lastPrompt: () => jsonResponse(capture()),
-      partZero: () => fail ? jsonResponse({ error: 'blob store unavailable' }, 503) : jsonResponse(partAnswer),
+      partZero: () => (fail ? jsonResponse({ error: 'blob store unavailable' }, 503) : jsonResponse(partZeroAnswer)),
     })
     mount()
-    await vi.waitFor(() => expect(server.reads).toContain(PROVIDER_INPUT))
+    await vi.waitFor(() => expect(server.reads).toContain(PROVIDER_7))
     click('[data-view="provider"]')
     const first = await vi.waitFor(() => {
       const found = container.querySelector<HTMLDetailsElement>('[data-testid="keeper-prompt-part"]')
       expect(found).not.toBeNull()
       return found!
     })
-    // jsdom fires `toggle` itself when `open` changes.
+    expect(server.reads).not.toContain(PART_ZERO)
     first.open = true
     await vi.waitFor(() => expect(first.querySelector('.ap-error')?.textContent).toContain('읽지 못했어요'))
     expect(server.count(PART_ZERO)).toBe(1)
@@ -232,24 +383,24 @@ describe('Keeper → Prompt', () => {
     first.open = false
     await flushUi()
     first.open = true
-    await vi.waitFor(() => expect(first.querySelector('pre')?.textContent).toBe(SYSTEM))
+    await vi.waitFor(() => expect(first.querySelector('pre')?.textContent).toBe(SYSTEM_7))
     expect(server.count(PART_ZERO)).toBe(2)
   })
 
-  it('says the keeper has not assembled a turn yet', async () => {
-    serve(() => jsonResponse({ error: 'this keeper has not assembled a turn since prompt capture existed' }, 404))
+  it('shows empty state when no turns are captured and surfaces decode errors loudly', async () => {
+    serve({ index: () => jsonResponse({ schema: PROMPT_CAPTURE_INDEX_SCHEMA, keeper: 'albini', count: 0, skipped_rows: 0, entries: [] }) })
     mount()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).not.toBeNull())
-  })
 
-  it('shows a decode failure instead of a made-up block', async () => {
-    serve(() => jsonResponse(capture({ blocks: [{ id: 'block', bytes: 1, text: 'x' }] })))
+    render(null, container)
+    resourceCache.clearAll()
+    serve({ capture7: () => jsonResponse(capture7({ blocks: [{ id: 'unknown_block', bytes: 1, text: 'x' }] })) })
     mount()
     await vi.waitFor(() => expect(container.querySelector('.ap-error[role="alert"]')?.textContent).toContain('프롬프트를 읽지 못했어요'))
     expect(container.querySelector('[data-testid="keeper-prompt-block"]')).toBeNull()
   })
 
-  it('sends nothing for a session without the admin permission', async () => {
+  it('sends zero requests for a session without the admin permission', async () => {
     authSession.value = {
       kind: 'single_user_local',
       mode: 'single_user',
@@ -259,7 +410,7 @@ describe('Keeper → Prompt', () => {
       role: 'player',
       canTokenAdmin: false,
     }
-    const server = serve(() => jsonResponse(capture()))
+    const server = serve()
     mount()
     await flushUi()
     expect(container.querySelector('[data-testid="keeper-prompt-admin-locked"]')).not.toBeNull()

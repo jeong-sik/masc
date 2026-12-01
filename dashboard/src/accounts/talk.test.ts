@@ -46,10 +46,10 @@ const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 const listedOne = (id: string, at = 1_000) => ({ conversation_id: id, provider_account_id: 'pa_1', started_at_ms: at })
-const asked = { message: '안녕', asked_at_ms: 2_000 }
+const asked = { turn_id: 'turn_seen', message: '안녕', asked_at_ms: 2_000 }
 const answered = { ...asked, outcome: 'answered', text: '안녕하세요', model: 'claude-sonnet-5', answered_at_ms: 3_000 }
-const failed = { ...asked, outcome: 'failed', failure: 'no_quota', failed_at_ms: 3_000, model_may_have_read: true }
-const unrecorded = { ...asked, outcome: 'unrecorded', model_may_have_read: true }
+const failed = { ...asked, turn_id: 'turn_failed', outcome: 'failed', failure: 'no_quota', failed_at_ms: 3_000, model_may_have_read: true }
+const unrecorded = { ...asked, turn_id: 'turn_unrecorded', outcome: 'unrecorded', model_may_have_read: true }
 
 /** The answer of a reading of `keeper` whose current conversation is the last listed. */
 const body = (keeper: string, ids: readonly string[], turns: readonly unknown[]) => {
@@ -77,9 +77,9 @@ describe('reading the answers about a conversation', () => {
       id: 'cv_2',
       earlier: 1,
       turns: [
-        { message: '안녕', askedAtMs: 2_000, outcome: { kind: 'answered', text: '안녕하세요', model: 'claude-sonnet-5', atMs: 3_000 } },
-        { message: '안녕', askedAtMs: 2_000, outcome: { kind: 'failed', failure: 'no_quota', atMs: 3_000, modelMayHaveRead: true } },
-        { message: '안녕', askedAtMs: 2_000, outcome: { kind: 'unrecorded', modelMayHaveRead: true } },
+        { id: 'turn_seen', message: '안녕', askedAtMs: 2_000, outcome: { kind: 'answered', text: '안녕하세요', model: 'claude-sonnet-5', atMs: 3_000 } },
+        { id: 'turn_failed', message: '안녕', askedAtMs: 2_000, outcome: { kind: 'failed', failure: 'no_quota', atMs: 3_000, modelMayHaveRead: true } },
+        { id: 'turn_unrecorded', message: '안녕', askedAtMs: 2_000, outcome: { kind: 'unrecorded', modelMayHaveRead: true } },
       ],
     })
   })
@@ -102,6 +102,8 @@ describe('reading the answers about a conversation', () => {
     ['no list of conversations', { ...body('alpha', ['cv_1'], []), conversations: null }],
     ['no list of turns', { ...body('alpha', ['cv_1'], []), turns: {} }],
     ['an outcome it does not know', body('alpha', ['cv_1'], [{ ...asked, outcome: 'pending' }])],
+    ['a turn with no id', body('alpha', ['cv_1'], [{ ...answered, turn_id: undefined }])],
+    ['a repeated turn id', body('alpha', ['cv_1'], [answered, { ...answered, text: 'another turn' }])],
     ['an answer with no model', body('alpha', ['cv_1'], [{ ...answered, model: null }])],
     ['a time before 1970', body('alpha', ['cv_1'], [{ ...answered, asked_at_ms: -1 }])],
     ['a time that is not a whole number', body('alpha', ['cv_1'], [{ ...answered, answered_at_ms: 1.5 }])],
@@ -137,14 +139,14 @@ describe('reading the answers about a conversation', () => {
   })
 })
 
-const turnAnswer = (keeper: string, extra: Record<string, unknown> = { conversation_id: 'cv_1', continued: true }) =>
+const turnAnswer = (keeper: string, extra: Record<string, unknown> = { conversation_id: 'cv_1', turn_id: 'turn_new', continued: true }) =>
   ({ keeper_id: keeper, runtime_id: 'rt_1', model: 'claude-sonnet-5', text: '네', ...extra })
 
 describe('sending a message and starting a conversation', () => {
   it('reads an answer the conversation recorded, and one it did not', () => {
     expect([readAnswered(turnAnswer('alpha'), 'alpha'), readAnswered(turnAnswer('alpha', {}), 'alpha')]).toEqual([
-      { text: '네', model: 'claude-sonnet-5', recorded: true },
-      { text: '네', model: 'claude-sonnet-5', recorded: false },
+      { text: '네', model: 'claude-sonnet-5', recorded: { conversationId: 'cv_1', turnId: 'turn_new' } },
+      { text: '네', model: 'claude-sonnet-5', recorded: null },
     ])
   })
 
@@ -153,7 +155,8 @@ describe('sending a message and starting a conversation', () => {
     ['no Runtime', { ...turnAnswer('alpha'), runtime_id: '' }],
     ['no model', { ...turnAnswer('alpha'), model: '' }],
     ['no text', { ...turnAnswer('alpha'), text: null }],
-    ['a conversation and no word of whether it went on', turnAnswer('alpha', { conversation_id: 'cv_1' })],
+    ['a conversation and no word of whether it went on', turnAnswer('alpha', { conversation_id: 'cv_1', turn_id: 'turn_new' })],
+    ['a recorded answer missing its turn id', turnAnswer('alpha', { conversation_id: 'cv_1', continued: true })],
     ['a word of whether it went on and no conversation', turnAnswer('alpha', { continued: false })],
   ])('refuses the answer of a turn with %s', (_name, answer) => {
     expect(readAnswered(answer, 'alpha')).toBeNull()
@@ -200,7 +203,7 @@ describe('sending a message and starting a conversation', () => {
     const run = say(send, 'token-1', 'alpha', null, '안녕')
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     answer(json(200, { keeper_id: 'alpha', runtime_id: 'pa_x.gpt-5.5', model: 'gpt-5.5', text: '네' }))
-    expect(await run).toEqual({ ok: true, value: { text: '네', model: 'gpt-5.5', recorded: false } })
+    expect(await run).toEqual({ ok: true, value: { text: '네', model: 'gpt-5.5', recorded: null } })
   })
 })
 
@@ -379,12 +382,54 @@ const settled = async (model: TalkModel, sent: readonly Sent[], gets: number) =>
 describe('a message and a new conversation of the Keeper', () => {
   it('sends the message, says it waits, takes the answer, and reads the conversation again', async () => {
     const wait = later()
-    const { model, sent } = await readFirst([wait.answer, conversationAnswer('alpha', ['cv_1'], [answered, answered])])
+    const { model, sent } = await readFirst([wait.answer, conversationAnswer('alpha', ['cv_1'], [answered, { ...answered, turn_id: 'turn_new', text: '네' }])])
     const run = model.say('안녕')
     const during = model.act.value
     wait.give(json(200, turnAnswer('alpha')))
-    expect([during, await run]).toEqual([{ kind: 'sending', message: '안녕' }, { kind: 'answered', answer: { text: '네', model: 'claude-sonnet-5', recorded: true } }])
+    expect([during, await run]).toEqual([{ kind: 'sending', message: '안녕' }, { kind: 'answered', answer: { text: '네', model: 'claude-sonnet-5', recorded: { conversationId: 'cv_1', turnId: 'turn_new' } } }])
     await vi.waitFor(() => { expect([reads(sent), readOf(model)?.turns.length]).toEqual([2, 2]) })
+  })
+
+  it('shows the accepted reply through a failed history refresh and hands it off to the matching recorded turn', async () => {
+    const refresh = later()
+    const saved = { ...answered, turn_id: 'turn_new', text: '네' }
+    const { model, sent } = await readFirst([
+      json(200, turnAnswer('alpha')),
+      refresh.answer,
+      conversationAnswer('alpha', ['cv_1'], [answered, saved]),
+    ])
+    const container = cardOf(model)
+    const field = container.querySelector('textarea')
+    if (field === null || field.form === null) throw new Error('no send form')
+    const shownReplies = () => [...container.querySelectorAll('.turn-text')].filter((row) => row.textContent === '네')
+    fireEvent.input(field, { target: { value: '안녕' } })
+    fireEvent.submit(field.form)
+
+    await vi.waitFor(() => { expect(shownReplies()).toHaveLength(1) })
+    expect(model.act.value.kind).toBe('refreshing_answer')
+    expect(await model.say('겹치는 전송')).toBeNull()
+    expect(posted(sent)).toEqual([turnPath])
+
+    refresh.give(refusedAnswer(503, 'conversation_record_unavailable'))
+    await vi.waitFor(() => { expect(field.value).toBe('') })
+    expect(container.querySelector('[role=alert]')?.textContent).toContain('대화를 불러오지 못했어요')
+    expect(shownReplies()).toHaveLength(1)
+
+    await act(() => model.retry())
+    expect(shownReplies()).toHaveLength(1)
+    expect(shownReplies()[0]?.closest('.turns')).not.toBeNull()
+    expect(container.querySelector('[role=alert]')).toBeNull()
+    expect(posted(sent)).toEqual([turnPath])
+  })
+
+  it('keeps the accepted reply when history includes another turn with the same answer text', async () => {
+    const { model } = await readFirst([
+      json(200, turnAnswer('alpha')),
+      conversationAnswer('alpha', ['cv_1'], [{ ...answered, text: '네' }]),
+    ])
+    const container = cardOf(model)
+    await act(async () => { await model.say('안녕') })
+    expect([...container.querySelectorAll('.turn-text')].filter((row) => row.textContent === '네')).toHaveLength(2)
   })
 
   it('reads a refusal by its code, counts refusals in a row, and reads the conversation again after each', async () => {
@@ -493,15 +538,15 @@ describe('a message and a new conversation of the Keeper', () => {
     expect([model.act.value, readOf(model)?.earlier]).toEqual([{ kind: 'started' }, 1])
   })
 
-  it('shows what a message came to only once the conversation was read again, and sends nothing meanwhile', async () => {
+  it('shows the reply while reading history and sends nothing meanwhile', async () => {
     const reread = later()
     const { model, sent } = await readFirst([json(200, turnAnswer('alpha')), reread.answer])
     const run = model.say('안녕')
     await vi.waitFor(() => { expect(reads(sent)).toBe(2) })
     const during = model.act.value.kind
     const second = await model.say('또')
-    reread.give(conversationAnswer('alpha', ['cv_1'], [answered, answered]))
-    expect([during, second, (await run)?.kind, posted(sent)]).toEqual(['sending', null, 'answered', [turnPath]])
+    reread.give(conversationAnswer('alpha', ['cv_1'], [answered, { ...answered, turn_id: 'turn_new', text: '네' }]))
+    expect([during, second, (await run)?.kind, posted(sent)]).toEqual(['refreshing_answer', null, 'answered', [turnPath]])
   })
 
   it('counts on a reading that fails again after a request, so the same failure is announced again', async () => {
@@ -549,7 +594,7 @@ describe('a message and a new conversation of the Keeper', () => {
 
 // ---- the place of the conversation in a card ----
 
-const turn = (outcome: Turn['outcome']): Turn => ({ message: '긴 말\n두 줄', askedAtMs: 1_763_000_000_000, outcome })
+const turn = (outcome: Turn['outcome']): Turn => ({ id: outcome.kind, message: '긴 말\n두 줄', askedAtMs: 1_763_000_000_000, outcome })
 const conversation = (turns: readonly Turn[], earlier = 0): Conversation => ({ id: 'cv_1', turns, earlier })
 const showingTalk = (view: TalkView, act: Act = { kind: 'idle' }): TalkModel => ({
   view: signal(view),
@@ -726,8 +771,11 @@ describe('the form of a message', () => {
     ['before anything is sent', read, { kind: 'idle' }],
     ['while a message is sent', read, { kind: 'sending', message: '긴 말\n두 줄' }],
     ['while a conversation starts', read, { kind: 'starting' }],
-    ['after an answer', read, { kind: 'answered', answer: { text: '네', model: 'claude-sonnet-5', recorded: true } }],
-    ['after an answer the record does not keep', read, { kind: 'answered', answer: { text: '네', model: 'gpt-5.5', recorded: false } }],
+    ['after an answer', {
+      ...read,
+      conversation: conversation([{ ...turn({ kind: 'answered', text: '네', model: 'claude-sonnet-5', atMs: 3_000 }), id: 'turn_new' }]),
+    }, { kind: 'answered', answer: { text: '네', model: 'claude-sonnet-5', recorded: { conversationId: 'cv_1', turnId: 'turn_new' } } }],
+    ['after an answer the record does not keep', read, { kind: 'answered', answer: { text: '네', model: 'gpt-5.5', recorded: null } }],
     ['after a start', read, { kind: 'started' }],
     ['with a blank message', read, { kind: 'not_sent', why: 'blank', attempts: 1 }],
     ['with a refusal it has words for', read, { kind: 'refused', step: 'say', problem: noQuota, attempts: 2 }],
@@ -812,7 +860,7 @@ describe('the form of a message', () => {
 
   it('sends what is typed, on the button and on Ctrl+Enter, and empties the field once the Keeper answered', async () => {
     const talk = showingTalk(read)
-    vi.mocked(talk.say).mockResolvedValue({ kind: 'answered', answer: { text: '네', model: 'claude-sonnet-5', recorded: true } })
+    vi.mocked(talk.say).mockResolvedValue({ kind: 'answered', answer: { text: '네', model: 'claude-sonnet-5', recorded: { conversationId: 'cv_1', turnId: 'turn_new' } } })
     const container = cardOf(talk)
     const field = container.querySelector('textarea')
     if (field === null) throw new Error('no field')

@@ -74,6 +74,7 @@ export type Outcome =
   | { readonly kind: 'unrecorded'; readonly modelMayHaveRead: boolean }
 
 export interface Turn {
+  readonly id: string
   readonly message: string
   readonly askedAtMs: number
   readonly outcome: Outcome
@@ -125,10 +126,11 @@ function readOutcome(json: Readonly<Record<string, unknown>>): Outcome | null {
 
 function readTurn(json: unknown): Turn | null {
   if (!isRecord(json)) return null
+  const id = text(json.turn_id)
   const askedAtMs = time(json.asked_at_ms)
   const outcome = readOutcome(json)
-  if (typeof json.message !== 'string' || askedAtMs === null || outcome === null) return null
-  return { message: json.message, askedAtMs, outcome }
+  if (id === null || typeof json.message !== 'string' || askedAtMs === null || outcome === null) return null
+  return { id, message: json.message, askedAtMs, outcome }
 }
 
 /** The current conversation in the answer of a read of the Keeper
@@ -150,6 +152,7 @@ export function readConversation(json: unknown, keeperId: string): Conversation 
   if (new Set(listed).size !== listed.length) return null
   const turns = (json.turns as readonly unknown[]).map(readTurn)
   if (!turns.every((one): one is Turn => one !== null)) return null
+  if (new Set(turns.map((turn) => turn.id)).size !== turns.length) return null
   if (shown === null) return turns.length === 0 ? { id: null, turns, earlier: listed.length } : null
   return listed.at(-1) === shown ? { id: shown, turns, earlier: listed.length - 1 } : null
 }
@@ -171,12 +174,12 @@ export async function talkProblemOf(response: Response): Promise<TalkProblem> {
 }
 
 /** What a turn the Keeper answered came to. `recorded` is whether the
-    server wrote it in the conversation of the Keeper: a turn on a Codex
-    Runtime is written nowhere, so its answer is only in this answer. */
+    server wrote the answer under those conversation and turn IDs. A Codex
+    turn has no recorded identity and is shown from the POST response. */
 export interface Answered {
   readonly text: string
   readonly model: string
-  readonly recorded: boolean
+  readonly recorded: { readonly conversationId: string; readonly turnId: string } | null
 }
 
 /** The answer of a turn of the Keeper `keeperId`. A turn written in a
@@ -185,9 +188,14 @@ export interface Answered {
 export function readAnswered(json: unknown, keeperId: string): Answered | null {
   if (!isRecord(json) || json.keeper_id !== keeperId || text(json.runtime_id) === null || typeof json.text !== 'string') return null
   const model = text(json.model)
-  const named = json.conversation_id !== undefined || json.continued !== undefined
-  if (model === null || (named && (text(json.conversation_id) === null || typeof json.continued !== 'boolean'))) return null
-  return { text: json.text, model, recorded: named }
+  if (model === null) return null
+  if (json.conversation_id === undefined && json.turn_id === undefined && json.continued === undefined) {
+    return { text: json.text, model, recorded: null }
+  }
+  const conversationId = text(json.conversation_id)
+  const turnId = text(json.turn_id)
+  if (conversationId === null || turnId === null || typeof json.continued !== 'boolean') return null
+  return { text: json.text, model, recorded: { conversationId, turnId } }
 }
 
 /** The id of the conversation a start of the Keeper `keeperId` made. */

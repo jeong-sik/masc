@@ -937,7 +937,7 @@ let test_turn () =
           in
           Alcotest.(check (list string))
             (label ^ ": the fields of the answer")
-            [ "keeper_id"; "runtime_id"; "model"; "text"; "conversation_id"; "continued" ]
+            [ "keeper_id"; "runtime_id"; "model"; "text"; "conversation_id"; "turn_id"; "continued" ]
             (List.map fst fields);
           List.iter
             (fun (name, expected) ->
@@ -959,6 +959,10 @@ let test_turn () =
         in
         let check_reply label expected actual = Alcotest.(check (pair int string)) label expected actual in
         (* The person's Keeper answers on the home of their own account. *)
+        let first_reply =
+          reply alice
+            (turn_body ~keeper:"keeper-alice" ~message:"hello" [ "expected_conversation_id", `Null ])
+        in
         let conversation =
           answered
             "her Keeper answers"
@@ -966,8 +970,10 @@ let test_turn () =
             ~runtime:alice_runtime
             ~text:"echo: hello"
             ~continued:false
-            (reply alice
-               (turn_body ~keeper:"keeper-alice" ~message:"hello" [ "expected_conversation_id", `Null ]))
+            first_reply
+        in
+        let first_turn_id =
+          Yojson.Safe.Util.(Yojson.Safe.from_string (snd first_reply) |> member "turn_id" |> to_string)
         in
         let first = seen claude in
         let session =
@@ -1419,8 +1425,12 @@ let test_turn () =
          | answered_turn :: _ ->
            Alcotest.(check (list string))
              "an answered turn names no session"
-             [ "message"; "asked_at_ms"; "outcome"; "text"; "model"; "answered_at_ms" ]
+             [ "turn_id"; "message"; "asked_at_ms"; "outcome"; "text"; "model"; "answered_at_ms" ]
              (List.map fst answered_turn);
+           Alcotest.(check string)
+             "the recorded answer has the same turn id as the POST response"
+             first_turn_id
+             (text_of answered_turn "turn_id");
            Alcotest.(check string) "with the answer" "echo: hello" (text_of answered_turn "text")
          | [] -> Alcotest.fail "the first conversation has no turn");
         Alcotest.(check (list (pair string bool)))

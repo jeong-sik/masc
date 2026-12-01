@@ -185,7 +185,7 @@ type operator_registration_error =
   | Registration_body_refused of Authz_body.error
   | Registration_write_failed of
       { engine_name : Authz_types.Engine_name.t
-      ; registered_before_failure : int
+      ; registered_before_failure : Authz_types.Engine_name.t list
       ; error : Authz_zone.error
       }
 

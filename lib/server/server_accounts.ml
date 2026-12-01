@@ -328,7 +328,7 @@ type operator_registration_error =
   | Registration_body_refused of Authz_body.error
   | Registration_write_failed of
       { engine_name : Authz_types.Engine_name.t
-      ; registered_before_failure : int
+      ; registered_before_failure : Authz_types.Engine_name.t list
       ; error : Authz_zone.error
       }
 
@@ -344,10 +344,14 @@ let operator_registration_error_to_string = function
     Printf.sprintf "Keeper engine name %S already belongs to a user" (Engine_name.to_string name)
   | Registration_body_refused error -> Authz_body.error_to_string error
   | Registration_write_failed { engine_name; registered_before_failure; error } ->
+    let earlier_names =
+      String.concat ", " (List.map (fun name -> Printf.sprintf "%S" (Engine_name.to_string name))
+                            registered_before_failure)
+    in
     Printf.sprintf
-      "registration of %S stopped after %d confirmed registrations: %s"
+      "stopped while registering %S. Earlier confirmed registrations: [%s]. %s"
       (Engine_name.to_string engine_name)
-      registered_before_failure
+      earlier_names
       (Authz_zone.error_detail error)
 ;;
 
@@ -387,21 +391,26 @@ let register_operator_keepers ~base_path ~zone names =
       let* entry = check name in
       plan (entry :: checked) rest
   in
-  let rec write registered results = function
+  let rec write results = function
     | [] -> Ok (List.rev results)
     | (name, None) :: rest ->
-      write registered (Already_registered name :: results) rest
+      write (Already_registered name :: results) rest
     | (name, Some draft) :: rest ->
       (match Authz_zone.commit zone draft with
        | Ok (_ : Authz_zone.committed) ->
-         write (registered + 1) (Registered name :: results) rest
+         write (Registered name :: results) rest
        | Error error ->
-         Error
-           (Registration_write_failed
-              { engine_name = name; registered_before_failure = registered; error }))
+         let registered_before_failure =
+           List.fold_left
+             (fun names -> function
+                | Registered name -> name :: names
+                | Already_registered _ -> names)
+             [] results
+         in
+         Error (Registration_write_failed { engine_name = name; registered_before_failure; error }))
   in
   let* checked = plan [] (List.sort_uniq Engine_name.compare names) in
-  write 0 [] checked
+  write [] checked
 ;;
 
 (* The port the CLI of the workspace reads when none is given

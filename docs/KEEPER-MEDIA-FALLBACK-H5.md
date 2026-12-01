@@ -12,8 +12,9 @@ first grants a document, the second grants a request combining media kinds.
 Unstated media flags grant nothing. A native Ollama wire and official-client
 transports cannot gain document support from a model declaration.
 
-For a candidate that does not admit the original input, `project_input_for_attempt` uses
-these rules:
+`Keeper_turn_media.admit` projects input for official clients and completion reviews.
+For Keeper history on Agent Core, `Keeper_turn_media.prepare_request` applies the same
+rules to the messages selected for each request.
 
 - A supported single modality keeps its original blocks.
 - Unsupported images become existing vision readings or explicit unread references.

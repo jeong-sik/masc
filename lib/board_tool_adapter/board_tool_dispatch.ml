@@ -9,7 +9,7 @@ open Masc_board_handlers
     registry via {!Tool_spec.register_all}. All handler arms return
     {!Tool_result.result}. *)
 
-let handle_tool ~reader ~result_boundary name args : Tool_result.result =
+let handle_tool ?post_origin ~reader ~result_boundary name args : Tool_result.result =
   let start_time = Tool_timing.start () in
   let module B = Tool_name.Board_name in
   let require_target target_type target_id =
@@ -48,7 +48,7 @@ let handle_tool ~reader ~result_boundary name args : Tool_result.result =
       ~start_time
       (Printf.sprintf "Unknown tool: %s" name)
   | Some B.Board_post ->
-    Board_tool_post.handle_post_create ~tool_name:name ~start_time args
+    Board_tool_post.handle_post_create ?origin:post_origin ~tool_name:name ~start_time args
   | Some B.Board_post_update ->
     Board_tool_format.with_yojson_boundary ~tool_name:name ~start_time (fun () ->
       Board_tool_post.handle_post_edit ~tool_name:name ~start_time args)

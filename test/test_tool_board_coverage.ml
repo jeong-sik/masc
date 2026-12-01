@@ -1253,6 +1253,33 @@ let test_masc_board_post_preserves_meta_reason () =
   Alcotest.(check string) "keeper provenance remains automation" "automation"
     Yojson.Safe.Util.(json |> member "post_kind" |> to_string)
 
+let test_board_post_records_only_the_admitted_turn_origin () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let meta = make_keeper_meta ~name:"board-origin-keeper" () in
+  let turn_ref = Ids.Turn_ref.make ~trace_id:"board-origin-trace" ~absolute_turn:19 in
+  let args = make_args [
+    "author", `String "operator";
+    "content", `String "Board origin coverage";
+    "origin", `Assoc [ "turn_ref", `String "invented#99" ];
+  ] in
+  let result = Keeper_tool_board_runtime.handle_board_tool_with_outcome
+      ~meta ~turn_ref:(Some turn_ref) ~result_projection:Tool_output.default_model_projection
+      ~name:"masc_board_post" ~args in
+  let persisted = stored_post_json (parse_create_response_json result.raw_output) in
+  Alcotest.(check string) "post carries the admitted turn" (Ids.Turn_ref.to_string turn_ref)
+    Yojson.Safe.Util.(persisted |> member "origin" |> member "turn_ref" |> to_string);
+  let unbound = dispatch_result "masc_board_post"
+      (make_args [
+        "author", `String "operator";
+        "content", `String "Unbound origin coverage";
+        "origin", `Assoc [ "turn_ref", `String "invented#99" ];
+      ]) in
+  let unbound_post = stored_post_json (Tool_result.data unbound) in
+  Alcotest.(check bool) "caller-supplied origin does not enter the post" true
+    Yojson.Safe.Util.(unbound_post |> member "origin" = `Null)
+
 let test_keeper_board_sub_board_owner_is_runtime_bound () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -3505,7 +3532,7 @@ let test_keeper_board_read_pages_by_the_projection_it_is_given () =
   let keeper_meta = make_keeper_meta ~name:"thread-reader-keeper" () in
   let read result_projection =
     let execution =
-      Keeper_tool_board_runtime.handle_board_tool_with_outcome
+      Keeper_tool_board_runtime.handle_board_tool_with_outcome ~turn_ref:None
         ~meta:keeper_meta
         ~result_projection
         ~name:"masc_board_post_get"
@@ -4140,7 +4167,7 @@ let test_reaction_evidence_preserves_parent_and_removal () =
     | Error error -> Alcotest.fail (Board.show_board_error error) in
   let meta = make_keeper_meta ~name:"reaction-evidence-keeper" () in
   List.iter (fun expected_reacted ->
-    let result = Keeper_tool_board_runtime.handle_board_tool_with_outcome
+    let result = Keeper_tool_board_runtime.handle_board_tool_with_outcome ~turn_ref:None
         ~meta ~result_projection:Tool_output.default_model_projection
         ~name:"masc_board_reaction"
         ~args:(make_args [ "target_type", `String "comment"; "target_id", `String comment_id
@@ -4687,7 +4714,7 @@ let test_direct_tool_readers_cannot_be_supplied_in_arguments () =
   let args = make_args ["post_id", `String post_id; "viewer", `String "direct-team"] in
   let stranger = make_keeper_meta ~name:"stranger" () in
   let target = { (make_keeper_meta ~name:"recipient" ()) with mention_targets = ["DIRECT-TEAM"] } in
-  let call meta name args = Keeper_tool_board_runtime.handle_board_tool_with_outcome
+  let call meta name args = Keeper_tool_board_runtime.handle_board_tool_with_outcome ~turn_ref:None
     ~meta ~result_projection:Tool_output.default_model_projection ~name ~args in
   let denied = call stranger "masc_board_post_get" args in
   Alcotest.(check bool) "forged viewer cannot authorize a Keeper read" true
@@ -4786,6 +4813,8 @@ let () =
             test_post_create_sources_footer_and_meta;
           Alcotest.test_case "keeper board post preserves meta reason" `Quick
             test_masc_board_post_preserves_meta_reason;
+          Alcotest.test_case "post origin comes from the admitted Keeper turn" `Quick
+            test_board_post_records_only_the_admitted_turn_origin;
           Alcotest.test_case "keeper sub-board owner is runtime-bound" `Quick
             test_keeper_board_sub_board_owner_is_runtime_bound;
           Alcotest.test_case "sub-board unknown access is rejected" `Quick

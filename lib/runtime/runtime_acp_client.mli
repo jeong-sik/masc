@@ -713,8 +713,7 @@ type context_compaction =
   | Not_compacted
   | Compacted
       (** A Muse prompt says so in its journal: a
-          [context_compaction_installed] record of its runs, or a last request
-          that left less than [prior_context_used]. Over ACP, a counted
+          [context_compaction_installed] record of its runs. Over ACP, a counted
           [usage_update.used] lower than the one before it, the first compared
           with [prior_context_used]. A Kimi Code prompt also says so when its
           session record gained a [full_compaction.begin] or a
@@ -1058,8 +1057,8 @@ val prompt
     the calling fiber is cancelled, which sends [session/cancel]. No other
     request ([initialize], [session/new], [session/load], [session/resume],
     [session/set_*]) has a silence deadline either. [prior_context_used] is
-    the session's last counted occupancy before this prompt; it decides
-    [context_compaction] for the prompt's first count. *)
+    the session's last counted occupancy before this prompt. When using ACP
+    usage updates to detect compaction, the first update is compared with it. *)
 
 val cancel : t -> session_id:string -> unit
 (** Send a best-effort [session/cancel] notification for [session_id]. *)

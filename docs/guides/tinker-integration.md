@@ -77,12 +77,12 @@ When `save_weights_for_sampler` produces a checkpoint URI, bind it as a new mode
 
 The checkpoint is an exact-output slot only when runtime.toml states five keys. `max-context` may sit on the model, the binding or the provider table. A provider's `max-context` is the operator's value too: it counts, answers for every model of that provider, and is read before the model table's. The capabilities block states the other four: `accepted-reasoning-efforts`, `supports-response-format-json`, `supports-structured-output` and `max-output-tokens`. The rest of what an exact request reads describes the provider's API and follows the `openai_chat` preset unless stated. Of those, `thinking-support` on the model table and `thinking-control-format` and `supports-system-prompt` in the block have keys; the schema dialect, document input and the endpoint's behaviour without a reasoning control have none.
 
-The example uses an explicit output ceiling for the checkpoint. Each exact request takes its output budget from the lane. Measure the checkpoint’s sampling window, including prompt and output, and use that value for `max-context`. The packaged base model samples up to 1,048,576 tokens. A training context limit gives no sampling limit for a specific checkpoint. Replace the placeholder before saving.
+The example uses an explicit output ceiling for the checkpoint. Each exact request takes its output budget from the lane. Measure the checkpoint’s sampling window, including prompt and output, and use that value for `max-context`. The packaged base model samples up to 1,048,576 tokens. A training context limit gives no sampling limit for a specific checkpoint. Use the 400,000-token example only after verifying that the checkpoint serves at least that much.
 
 ```toml
 [models.tinker-inkling-ckpt]
 api-name = "tinker://<run-id>:train:0/sampler_weights/<step>"
-max-context = <verified-sampling-window-in-tokens>
+max-context = 400000
 tools-support = true
 thinking-support = true
 streaming = true

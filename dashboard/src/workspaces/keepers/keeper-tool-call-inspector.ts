@@ -500,7 +500,13 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           `}
         </div>
         ${showRawJson && html`
-          <pre class="kp-block-pre" data-testid="tool-call-inspector-raw">${rawEntryJson}</pre>
+          <${StructuredPayloadView}
+            value=${entry}
+            defaultCollapsed=${false}
+            defaultMode="tree"
+            testId="tool-call-inspector-raw-view"
+            bodyTestId="tool-call-inspector-raw"
+          />
         `}
       </div>
     </div>

@@ -102,6 +102,7 @@ let append_metrics_snapshot
           ]
         ();
       Log.Keeper.error
+        ~keeper_name:updated_meta.name
         "write metrics snapshot failed after keeper cycle: %s"
         (Printexc.to_string exn);
       Otel_metric_store.inc_counter

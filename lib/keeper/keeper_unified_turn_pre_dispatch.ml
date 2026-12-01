@@ -115,6 +115,7 @@ let build_runtime_execution
   in
   let log_pre_dispatch_error ~site detail =
     Log.Keeper.error
+      ~keeper_name:meta.name
       "%s: pre_dispatch: %s failed for runtime_id=%s: %s"
       meta.name
       site
@@ -163,6 +164,7 @@ let build_runtime_execution
             with
             | Error error ->
               Log.Keeper.warn
+                ~keeper_name:meta.name
                 "%s: pre_dispatch: lane candidate %s has no resolvable \
                  context window (%s); it does not bound the turn budget"
                 meta.name
@@ -180,6 +182,7 @@ let build_runtime_execution
     if max_context_resolution.effective_budget < entry_resolution.effective_budget
     then
       Log.Keeper.info
+        ~keeper_name:meta.name
         "%s: pre_dispatch: lane %s turn budget bound by a smaller sibling \
          window: entry effective=%d lane-min effective=%d"
         meta.name

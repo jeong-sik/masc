@@ -456,10 +456,22 @@ let test_transient_network_failure_advances_crash_streak () =
     ~finally:(fun () -> R.For_testing.clear ())
     (fun () ->
        ignore (R.For_testing.register ~base_path meta.name meta);
+       let since_seq = (Log.Ring.bounds ()).total - 1 in
        KUF.record_failure_observation ~config ~meta ~err
          ~terminal_reason:(Keeper_turn_terminal.of_failure ~raw_error:"TLS handshake" err)
          ~error_text:"TLS handshake"
          ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate;
+       let terminal_warning =
+         Log.Ring.recent ~since_seq ~module_filter:"Keeper" ()
+         |> List.find_opt (fun (entry : Log.Ring.entry) ->
+                String.starts_with ~prefix:(meta.name ^ ": turn failure observed ") entry.message)
+       in
+       (match terminal_warning with
+        | Some entry ->
+          Alcotest.(check (option string))
+            "terminal failure has a structured Keeper name"
+            (Some meta.name) entry.keeper_name
+        | None -> Alcotest.fail "the failed turn did not publish its terminal warning");
        Alcotest.(check int)
          "first network failure counts toward the streak"
          1

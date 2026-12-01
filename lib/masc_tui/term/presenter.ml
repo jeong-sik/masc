@@ -339,29 +339,7 @@ let rec find_first_diff_general front back (f_glyphs : Raw.int_buf)
       find_first_diff_general front back f_glyphs b_glyphs f_styles b_styles
         extra_flag link_bit (idx + 1) n
 
-let rec find_first_dirty_simple (f_glyphs : Raw.int_buf) (b_glyphs : Raw.int_buf)
-    (f_styles : Raw.int_buf) (b_styles : Raw.int_buf) row_base cols col =
-  if col >= cols then -1
-  else
-    let idx = row_base + col in
-    if Ba1.unsafe_get f_glyphs idx = Ba1.unsafe_get b_glyphs idx
-       && Ba1.unsafe_get f_styles idx = Ba1.unsafe_get b_styles idx
-    then
-      find_first_dirty_simple f_glyphs b_glyphs f_styles b_styles row_base cols
-        (col + 1)
-    else col
 
-let rec find_first_dirty_slow front back (f_glyphs : Raw.int_buf)
-    (b_glyphs : Raw.int_buf) (f_styles : Raw.int_buf) (b_styles : Raw.int_buf)
-    row_base cols col =
-  if col >= cols then -1
-  else if
-    cells_differ_slow ~front ~back ~f_glyphs ~b_glyphs ~f_styles ~b_styles
-      (row_base + col)
-  then col
-  else
-    find_first_dirty_slow front back f_glyphs b_glyphs f_styles b_styles
-      row_base cols (col + 1)
 
 let rec find_tail_start_loop (b_glyphs : Raw.int_buf) (b_styles : Raw.int_buf)
     glyph_empty el0_mask row_base col =
@@ -583,21 +561,14 @@ let diff_and_emit t ~next_grid ~cursor ~write =
   end
   else begin
     let flags = t.dirty_row_flags in
-    let start_row, first_row_col =
-      if pre_first_idx < 0 then (rows, -1)
-      else (pre_first_idx / cols, pre_first_idx mod cols)
-    in
-    for row = start_row to rows - 1 do
+    let total_cells = cols * rows in
+    let next_dirty_idx = ref pre_first_idx in
+    while !next_dirty_idx >= 0 do
+      let idx0 = !next_dirty_idx in
+      let row = idx0 / cols in
       let row_base = row * cols in
-      let first_dirty =
-        if row = start_row && first_row_col >= 0 then first_row_col
-        else if simple_grids then
-          find_first_dirty_simple f_glyphs b_glyphs f_styles b_styles row_base cols 0
-        else
-          find_first_dirty_slow t.front next_grid f_glyphs b_glyphs f_styles
-            b_styles row_base cols 0
-      in
-      if first_dirty >= 0 then begin
+      let first_dirty = idx0 - row_base in
+      begin
         ensure_header ();
         if first_dirty > 0 then Array.fill flags 0 first_dirty false;
         Array.unsafe_set flags first_dirty true;
@@ -701,7 +672,16 @@ let diff_and_emit t ~next_grid ~cursor ~write =
           incr dirty_runs;
           pen_x := cols
         end
-      end
+      end;
+      let next_row_start = row_base + cols in
+      next_dirty_idx :=
+        if next_row_start >= total_cells then -1
+        else if simple_grids then
+          find_first_diff_linear f_glyphs b_glyphs f_styles b_styles
+            next_row_start total_cells
+        else
+          find_first_diff_general t.front next_grid f_glyphs b_glyphs f_styles
+            b_styles glyph_extra_flag link_bit next_row_start total_cells
     done
   end;
   if not !header_emitted && not cursor_changed then

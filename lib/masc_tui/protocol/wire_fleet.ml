@@ -1349,6 +1349,11 @@ let decode_turn_slot slot =
       (Printf.sprintf "recent_turns slot %d: causes do not add up to its outcomes" starts_at)
   else Ok { starts_at; ok; rested; failed; scheduled; reacted; chat; own; unknown }
 
+let rec turn_slots_strictly_ascending prev = function
+  | [] -> true
+  | (s : turn_slot) :: rest ->
+      s.starts_at > prev && turn_slots_strictly_ascending s.starts_at rest
+
 let decode_turn_pulse json =
   match optional_object_field json "recent_turns" with
   | Error _ as err -> err
@@ -1357,18 +1362,102 @@ let decode_turn_pulse json =
       let* known_since = required_nonnegative_float rt "known_since" in
       let* raw_slots = optional_list_field rt "slots" in
       let* slots = decode_list "recent_turns.slots" decode_turn_slot raw_slots in
-      let oldest_first =
-        List.sort (fun (a : turn_slot) b -> Int.compare a.starts_at b.starts_at) slots
+      if turn_slots_strictly_ascending min_int slots then
+        Ok (Some { known_since; slots })
+      else
+        let oldest_first =
+          List.sort (fun (a : turn_slot) b -> Int.compare a.starts_at b.starts_at) slots
+        in
+        let rec repeated = function
+          | (a : turn_slot) :: (b :: _ as rest) ->
+              if a.starts_at = b.starts_at then Some a.starts_at else repeated rest
+          | [ _ ] | [] -> None
+        in
+        (match repeated oldest_first with
+         | Some starts_at ->
+             Error (Printf.sprintf "recent_turns holds slot %d twice" starts_at)
+         | None -> Ok (Some { known_since; slots = oldest_first }))
+
+(* Validate [recent_turns] without allocating [turn_slot] records or sorting
+   when timestamps are already strictly ascending (common server output). *)
+let validate_turn_pulse json =
+  match optional_object_field json "recent_turns" with
+  | Error _ as err -> err
+  | Ok None -> Ok ()
+  | Ok (Some rt) ->
+      let* _known_since = required_nonnegative_float rt "known_since" in
+      let* raw_slots = optional_list_field rt "slots" in
+      let validate_slot slot =
+        let* starts_at = required_int_field slot "starts_at" in
+        let count = required_nonnegative_int_field slot in
+        let* ok = count "ok" in
+        let* rested = count "rested" in
+        let* failed = count "failed" in
+        let* scheduled = count "scheduled" in
+        let* reacted = count "reacted" in
+        let* chat = count "chat" in
+        let* own = count "own" in
+        let* unknown = count "unknown" in
+        if starts_at mod turn_slot_seconds <> 0 then
+          Error
+            (Printf.sprintf "recent_turns slot %d is not on a half-hour boundary"
+               starts_at)
+        else if scheduled + reacted + chat + own + unknown <> ok + rested + failed then
+          Error
+            (Printf.sprintf
+               "recent_turns slot %d: causes do not add up to its outcomes"
+               starts_at)
+        else Ok starts_at
       in
-      let rec repeated = function
-        | (a : turn_slot) :: (b :: _ as rest) ->
-            if a.starts_at = b.starts_at then Some a.starts_at else repeated rest
-        | [ _ ] | [] -> None
+      let seen : (int, unit) Hashtbl.t option ref = ref None in
+      let rec check prev idx = function
+        | [] -> Ok ()
+        | slot :: rest -> (
+            match validate_slot slot with
+            | Error msg ->
+                Error (Printf.sprintf "recent_turns.slots[%d]: %s" idx msg)
+            | Ok starts_at -> (
+                match !seen with
+                | Some tbl ->
+                    if Hashtbl.mem tbl starts_at then
+                      Error
+                        (Printf.sprintf "recent_turns holds slot %d twice"
+                           starts_at)
+                    else begin
+                      Hashtbl.add tbl starts_at ();
+                      check starts_at (idx + 1) rest
+                    end
+                | None ->
+                    if starts_at > prev then check starts_at (idx + 1) rest
+                    else if starts_at = prev then
+                      Error
+                        (Printf.sprintf "recent_turns holds slot %d twice"
+                           starts_at)
+                    else begin
+                      let tbl = Hashtbl.create (max 16 (idx + 8)) in
+                      let rec seed n = function
+                        | _ when n >= idx -> ()
+                        | s :: tl -> (
+                            match required_int_field s "starts_at" with
+                            | Ok ts ->
+                                Hashtbl.replace tbl ts ();
+                                seed (n + 1) tl
+                            | Error _ -> seed (n + 1) tl)
+                        | [] -> ()
+                      in
+                      seed 0 raw_slots;
+                      if Hashtbl.mem tbl starts_at then
+                        Error
+                          (Printf.sprintf "recent_turns holds slot %d twice"
+                             starts_at)
+                      else begin
+                        Hashtbl.add tbl starts_at ();
+                        seen := Some tbl;
+                        check starts_at (idx + 1) rest
+                      end
+                    end))
       in
-      (match repeated oldest_first with
-       | Some starts_at ->
-           Error (Printf.sprintf "recent_turns holds slot %d twice" starts_at)
-       | None -> Ok (Some { known_since; slots = oldest_first }))
+      check min_int 0 raw_slots
 
 let decode_lane_turn_count ~observed_at json =
   match optional_object_field json "runtime_lane_observation" with
@@ -1473,7 +1562,7 @@ let decode_keeper_summary ~observed_at json =
   (* Validate recent_turns strictly so a malformed pulse fails roster decode;
      actual 24h sparklines and sums are projected from [turn_pulses] against
      current wall time at render/selector time (Issue #54536). *)
-  let* _pulse = decode_turn_pulse json in
+  let* () = validate_turn_pulse json in
   let company =
     match classify_company_single ~group name with
     | Some c -> c

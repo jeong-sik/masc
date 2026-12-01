@@ -223,3 +223,4 @@ artifacts = []       # artifact id
 - 2026-12-01: 계정 서버의 판정을 구현하며 3.5 를 고쳤다. `url` 은 loopback 의 `http` origin, `token_file` 은 절대 경로다. 원본의 401·403 과 읽지 못한 token 은 `502 shared_source_unauthorized`, 목록의 404 는 `502`, 닫은 경로는 404 `not_shared` 다.
 - 2026-12-01: `url` 은 port 를 1~65535 로 적어야 한다. `Uri` 는 범위를 넘는 port 를 그대로 받고, 읽지 못하는 port 는 없는 것으로 읽는다. glibc 의 `getaddrinfo` 는 아래 16 bit 만 남겨 다른 port 로 잇는다. redirect 를 따라가지 않는다고 적었다.
 - 2026-12-01: wiki 목록·검색의 칸을 적고, `wiki_pages` 항목이 쪽 이름 규칙에 맞아야 한다고 했다. 원본 wiki 경로는 고른 쪽의 파일만 읽고, 검색 순서와 점수도 그 쪽들만으로 계산한다.
+- 2026-12-01: artifact 칸을 적었다. `url` 은 dashboard 안의 상대 경로이고, 문서의 `?revision` 은 지금 revision 만 받는다. 원본 artifact 경로의 목록은 고른 id 의 metadata 만 읽는다.

@@ -21,6 +21,15 @@ let fresh_base_path () =
   dir
 ;;
 
+(* A Direct post needs a declared target, so every name written after [@] is a
+   Keeper here. *)
+let every_name_declared =
+  Recipient_lookup.make (fun candidate ->
+    Ok
+      (Result.to_option
+         (Board.Agent_id.parse (Recipient_lookup.Candidate.to_string candidate))))
+;;
+
 let with_board f () =
   Eio_main.run
   @@ fun env ->
@@ -31,7 +40,7 @@ let with_board f () =
   Result.get_ok
     (Board_dispatch.init_jsonl
        ~base_path:(Env_config_core.base_path ())
-       ~recipient_lookup:Recipient_lookup.none_declared
+       ~recipient_lookup:every_name_declared
        ());
   f ()
 ;;
@@ -96,7 +105,7 @@ let make_fixture () =
       ~hearth:"open"
       ~visibility:Board.Direct
       ~title:"Open direct"
-      "DIRECT-MARKER"
+      "DIRECT-MARKER @bob"
   in
   let public_closed =
     create_post

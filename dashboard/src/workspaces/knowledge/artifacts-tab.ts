@@ -11,7 +11,7 @@ import { html } from 'htm/preact'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { authSession, canReadPublishedArtifacts, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, canReadPublishedArtifacts, currentSessionEpoch, isEpochCurrent, isReadingSharedSource, sessionEpoch } from '../../core/auth'
 import { markViewSnapshot } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { apiGet } from '../../core/transport'
@@ -219,6 +219,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
   }, [selectedId, selectedRevision, epoch, loadDocument])
 
+  // A shared source sends this screen no events, so a manual refresh reads the
+  // open document again with the list.
+  const refreshByHand = () => {
+    if (!isReadingSharedSource(authSession.peek()) || selectedId === null) return loadList('manual')
+    docAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    docAbortRef.current = ctrl
+    return Promise.all([loadList('manual'), loadDocument(selectedId, selectedRevision, ctrl.signal)])
+  }
+
   const htmlDocKey = doc && doc.artifact.format === 'html'
     ? `${epoch}:${doc.artifact.id}:${doc.artifact.revision}:${doc.artifact.sha256}:${doc.content.length}`
     : null
@@ -329,7 +339,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     <div class="kn-pane-col">
       <div class="kn-pane-head">
         <h2 class="kn-pane-title">Artifacts <span class="kn-chip-count">(${filtered.length})</span></h2>
-        <${RefreshButton} onRefresh=${() => loadList('manual')} />
+        <${RefreshButton} onRefresh=${refreshByHand} />
       </div>
 
       <div class="kn-filter-bar">
@@ -408,6 +418,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const detailPane = doc
     ? html`
         <div class="kn-detail-pad">
+          ${docError && html`<div class="kn-notice kn-notice--err" role="alert">${docError}</div>`}
           <div class="kn-section-head">
             <div class="kn-min-w-0">
               <div class="kn-row-meta">

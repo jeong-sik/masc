@@ -25,7 +25,7 @@ import {
 import { BoardTypedMediaList } from '../../components/attachments/board-typed-media'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { authSession, canUseSingleUserTokenRead, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canUseSingleUserTokenRead, currentSessionEpoch, isEpochCurrent, isReadingSharedSource } from '../../core/auth'
 import {
   extractObserverTopics,
   markViewSynced,
@@ -809,6 +809,15 @@ export function BoardTab(props: WorkspaceViewProps) {
     await loadPostDetail(postId, ctrl.signal, { preserveOnError: true, resetWindow: false })
   }
 
+  // A shared source sends this screen no events, so a manual refresh is how its
+  // changes arrive: the open post and its comments are read again with the list.
+  const refreshByHand = () => Promise.all([
+    loadBoard('manual'),
+    isReadingSharedSource(authSession.peek()) && selectedPostId !== null
+      ? refreshActiveDetail(selectedPostId)
+      : undefined,
+  ])
+
   const handleToggleCreatePost = () => {
     if (showCreate) {
       const uploading = postAttachmentsRef.current.filter((item) => item.status === 'uploading')
@@ -1091,7 +1100,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               ${showCreate ? '닫기' : '+ 새 글'}
             </button>
           `}
-          <${RefreshButton} onRefresh=${() => loadBoard('manual')} />
+          <${RefreshButton} onRefresh=${refreshByHand} />
         </div>
       </div>
 

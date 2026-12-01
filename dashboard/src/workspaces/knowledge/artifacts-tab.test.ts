@@ -61,6 +61,53 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('ArtifactsTab reading a shared source', () => {
+  it('reads the open document again on a manual refresh, and says why when it cannot', async () => {
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'acct-member',
+      email: null,
+      displayName: 'member',
+      role: 'worker',
+      csrfToken: 'csrf',
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+      readsSharedSource: true,
+    }
+    const artId = `artifact-${'4'.repeat(32)}`
+    // null is what the source answers once it no longer shares the artifact.
+    let content: string | null = 'Read at open'
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/published-artifacts')) {
+        return Promise.resolve(jsonResponse({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] }))
+      }
+      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
+        return Promise.resolve(content === null
+          ? jsonResponse({ error: 'not_found' }, 404)
+          : jsonResponse({ artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content, revisions: [] }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    }))
+
+    const view = render(html`
+      <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await waitFor(() => expect(view.container.textContent).toContain('Read at open'))
+
+    content = 'Changed at the source'
+    view.container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
+    await waitFor(() => expect(view.container.textContent).toContain('Changed at the source'))
+
+    // The source stops sharing it: the read fails, and the document stays with the reason.
+    content = null
+    view.container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
+    await waitFor(() => expect(view.queryByRole('alert')?.textContent).toBe('not_found'))
+    expect(view.container.textContent).toContain('Changed at the source')
+  })
+})
+
 describe('ArtifactsTab sandboxed HTML media hydration', () => {
   it('gates srcDoc until workspace media resolves, keeps sandbox="", preserves DOCTYPE, and sends Bearer auth', async () => {
     const artId = `artifact-${'1'.repeat(32)}`

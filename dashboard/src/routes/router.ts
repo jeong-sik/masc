@@ -567,6 +567,14 @@ export function isHiddenForSession(
   return entry.ownRecordsOnly === true && isReadingSharedSource(session)
 }
 
+/** {@link isHiddenForSession} for the page at [path]: a button or a control
+ * that leads to a hidden page is not drawn either. */
+export function isPathHiddenForSession(path: string, session: AuthSession): boolean {
+  const route = resolveRoute(path)
+  const subtab = WORKSPACE_NAV_BY_ID[route.workspace].subtabs.find((tab) => tab.id === route.subroute)
+  return subtab !== undefined && isHiddenForSession(subtab, session)
+}
+
 export function isAdminLockedForSession(access: RouteAccess, session: AuthSession): boolean {
   if (access === 'member' || access === 'single_user_only') {
     return session.kind === 'single_user_local' && session.role === 'player'

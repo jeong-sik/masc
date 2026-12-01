@@ -209,6 +209,9 @@ describe('Knowledge reading a shared source', () => {
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
   const requested: string[] = []
+  const pageABody = 'See [B](page-b.md) and [gone](page-gone.md).'
+  // What the source answers for page-a: a body, or null for a page it no longer shares.
+  let sourcePageABody: string | null = pageABody
 
   beforeAll(async () => {
     await preloadKnowledgeSubroute('wiki')
@@ -237,6 +240,7 @@ describe('Knowledge reading a shared source', () => {
     document.body.appendChild(container)
     window.history.replaceState(null, '', '#/knowledge/wiki')
     requested.length = 0
+    sourcePageABody = pageABody
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       requested.push(url)
@@ -253,10 +257,13 @@ describe('Knowledge reading a shared source', () => {
         })))
       }
       if (url === '/api/v1/wiki/page-a') {
+        if (sourcePageABody === null) {
+          return Promise.resolve(new Response(JSON.stringify({ error: 'not_found' }), { status: 404 }))
+        }
         return Promise.resolve(jsonResponse(sharedEnvelope({
           slug: 'page-a',
           sha256: 'a'.repeat(64),
-          body_markdown: 'See [B](page-b.md) and [gone](page-gone.md).',
+          body_markdown: sourcePageABody,
           frontmatter: { title: 'Page A', revision: 2, tags: ['x'] },
           media_refs: [],
         })))
@@ -326,6 +333,36 @@ describe('Knowledge reading a shared source', () => {
     const rowTitles = [...container.querySelectorAll('.kn-row-title')].map((title) => title.textContent)
     expect(rowTitles).toEqual(['Page A'])
     expect(byText('B')?.getAttribute('href')).toBe('#/knowledge/wiki/page-b')
+  })
+
+  it('reads the open page again on a manual refresh, and under a tag filter every page too', async () => {
+    await openKnowledge('wiki')
+    act(() => container.querySelector<HTMLElement>('[data-testid="wiki-tag-filter"]')!.click())
+    await settle()
+    act(() => document.querySelector<HTMLElement>('[data-testid="wiki-tag-x"]')!.click())
+    await settle()
+    requested.length = 0
+
+    sourcePageABody = 'Changed at the source.'
+    act(() => container.querySelector<HTMLButtonElement>('.refresh-btn')!.click())
+    await settle()
+
+    const lists = requested.filter((url) => url.startsWith('/api/v1/wiki?'))
+    expect(lists.some((url) => url.includes('tag=x'))).toBe(true)
+    expect(lists.some((url) => !url.includes('tag='))).toBe(true)
+    expect(requested).toContain('/api/v1/wiki/page-a')
+    expect(container.querySelector('.kn-md-panel')?.textContent).toContain('Changed at the source.')
+  })
+
+  it('keeps the open page and says why when a manual refresh cannot read it again', async () => {
+    await openKnowledge('wiki')
+
+    sourcePageABody = null
+    act(() => container.querySelector<HTMLButtonElement>('.refresh-btn')!.click())
+    await settle()
+
+    expect(container.querySelector('.kn-md-panel')?.textContent).toContain('See')
+    expect([...container.querySelectorAll('[role="alert"]')].some((alert) => alert.textContent?.includes('404'))).toBe(true)
   })
 
   it("does not mount Memory, which would show this server's own records", async () => {

@@ -54,7 +54,7 @@ async function flushUi(rounds = 6): Promise<void> {
   }
 }
 
-function setMultiAccountSessionForTest(role: 'admin' | 'worker' = 'admin'): void {
+function setMultiAccountSessionForTest(role: 'admin' | 'worker' = 'admin', readsSharedSource = false): void {
   authSession.value = {
     kind: 'multi_account_signed_in',
     mode: 'multi_account',
@@ -65,7 +65,7 @@ function setMultiAccountSessionForTest(role: 'admin' | 'worker' = 'admin'): void
     csrfToken: 'csrf-tok-1',
     authMethods: { google: true, github: false, dev_token: false },
     workspaceId: 'default',
-    readsSharedSource: false,
+    readsSharedSource,
   }
 }
 
@@ -358,6 +358,43 @@ describe('workspaces/knowledge', () => {
     await flushUi()
     expect(newDraft.value).toBe('Keep this new draft')
     expect(detailReads).toHaveLength(readsBeforeReceipt)
+  })
+
+  it.each([
+    { readsSharedSource: true, rereads: 1 },
+    { readsSharedSource: false, rereads: 0 },
+  ])('Board manual refresh reads the open post $rereads more time(s) when readsSharedSource is $readsSharedSource', async ({ readsSharedSource, rereads }) => {
+    setMultiAccountSessionForTest('worker', readsSharedSource)
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(() => () => {})
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation(() => () => {})
+    const post = { id: 'ma-post-1', title: 'Source post', body: 'body', author: 'sangsu', hearth: 'architecture', post_kind: 'direct', votes_up: 0, votes_down: 0, comment_count: 1, created_at: '2026-11-24T05:00:00Z' }
+    const comment = (id: string, content: string) => ({ id, post_id: 'ma-post-1', author: 'minsu', content, votes_up: 0, votes_down: 0, created_at: '2026-11-24T06:00:00Z' })
+    let comments = [comment('ma-comment-1', 'Read at open')]
+    let detailReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: [post] })
+      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [] })
+      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
+      if (url.startsWith('/api/v1/board/ma-post-1?')) {
+        detailReads += 1
+        return jsonResponse({ post, comments })
+      }
+      return jsonResponse({ error: 'unexpected route' }, 404)
+    }) as typeof fetch
+
+    render(
+      html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(10)
+    const readsAtOpen = detailReads
+    comments = [...comments, comment('ma-comment-2', 'Arrived at the source')]
+    container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
+    await flushUi(10)
+
+    expect(detailReads - readsAtOpen).toBe(rereads)
+    expect(container.textContent?.includes('Arrived at the source')).toBe(readsSharedSource)
   })
 
   it('Board in multi_account_signed_in mode reads the member feed and post detail with no write controls', async () => {

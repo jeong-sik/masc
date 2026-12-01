@@ -30,7 +30,8 @@ import {
   timeWindow,
   type TimeWindow,
 } from '../../core/time-window'
-import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { isPathHiddenForSession } from '../../routes/router'
 import { useLateRead } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -804,9 +805,11 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               <section class="pulse-card" aria-label="World Memory">
                 <div class="pulse-card-head">
                   <h2>World Memory</h2>
-                  <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/knowledge/memory')}>
-                    Memory →
-                  </button>
+                  ${!isPathHiddenForSession('/knowledge/memory', authSession.value) && html`
+                    <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/knowledge/memory')}>
+                      Memory →
+                    </button>
+                  `}
                 </div>
                 ${bundle.worldMemory.kind === 'failed'
                   ? html`<div class="ap-error" role="alert">World Memory 조회 실패: ${bundle.worldMemory.error.message}</div>`

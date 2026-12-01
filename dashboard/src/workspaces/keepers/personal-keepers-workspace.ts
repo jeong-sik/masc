@@ -35,6 +35,7 @@ import {
 import {
   KEEPER_ENTITY_TAB_LABELS,
   KEEPER_ENTITY_TABS,
+  isPathHiddenForSession,
   parseKeeperEntityTab,
   type KeeperEntityTab,
 } from '../../routes/router'
@@ -733,6 +734,10 @@ function SingleUserOnlyTabNotice(props: {
   readonly onNavigate: (path: string) => void
 }) {
   const details = singleUserOnlyTabDetails(props.tab, props.keeperId)
+  // A button to a page this session hides is not drawn.
+  const secondary = details.secondary !== null && !isPathHiddenForSession(details.secondary.path, authSession.value)
+    ? details.secondary
+    : null
 
   return html`
     <div class="kp-scroll-pane" data-keeper-tab=${props.tab}>
@@ -751,13 +756,13 @@ function SingleUserOnlyTabNotice(props: {
           <button type="button" class="btn-primary" onClick=${props.onBackToChat}>
             Chat으로 돌아가기
           </button>
-          ${details.secondary !== null && html`
+          ${secondary !== null && html`
             <button
               type="button"
               class="btn-ghost"
-              onClick=${() => { if (details.secondary !== null) props.onNavigate(details.secondary.path) }}
+              onClick=${() => props.onNavigate(secondary.path)}
             >
-              ${details.secondary.label}
+              ${secondary.label}
             </button>
           `}
         </div>

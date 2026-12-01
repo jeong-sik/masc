@@ -11,6 +11,7 @@ import {
   evaluateRouteAccess,
   isAdminLockedForSession,
   isHiddenForSession,
+  isPathHiddenForSession,
   isSingleUserOnlyLockedForSession,
   navigate,
   resetRouterForTests,
@@ -211,6 +212,11 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       .map((tab) => tab.id)
     expect(hidden(member)).toEqual([])
     expect(hidden(shared)).toEqual(['memory'])
+    // A button or a control that leads to the page asks by its path.
+    expect(isPathHiddenForSession('/knowledge/memory', shared)).toBe(true)
+    expect(isPathHiddenForSession('/knowledge/memory', member)).toBe(false)
+    expect(isPathHiddenForSession('/knowledge/wiki', shared)).toBe(false)
+    expect(isPathHiddenForSession('/work/candle', shared)).toBe(false)
 
     const offered = (session: AuthSession) => buildPaletteCommands(session).map((command) => command.id)
     expect(offered(member)).toContain('route:knowledge-memory')

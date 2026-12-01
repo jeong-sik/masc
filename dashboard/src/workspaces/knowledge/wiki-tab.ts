@@ -531,6 +531,22 @@ export function WikiTab(props: WorkspaceViewProps) {
     }
   }, [selectedSlug, creatingNew, loadPage, resetUploadUi])
 
+  // A shared source sends this screen no events, so a manual refresh is how its
+  // changes arrive: the open page is read again with the list, and under a tag
+  // filter so is the list of every page that body links are made from.
+  const refreshByHand = () => {
+    if (!readsShared) return loadIndex('manual')
+    const reads: Promise<unknown>[] = [loadIndex('manual')]
+    if (tagFilter !== '') reads.push(readWikiIndex(ALL_PAGES_INDEX_QUERY, 'manual'))
+    if (selectedSlug !== null) {
+      pageAbortRef.current?.abort()
+      const ctrl = new AbortController()
+      pageAbortRef.current = ctrl
+      reads.push(loadPage(selectedSlug, ctrl.signal))
+    }
+    return Promise.all(reads)
+  }
+
   const startEdit = (page: WikiPageData) => {
     if (editLocked) return
     const { summary, source } = page.frontmatter
@@ -714,7 +730,7 @@ export function WikiTab(props: WorkspaceViewProps) {
         </div>
         <div class="kn-actions">
           ${!editLocked && html`<button type="button" class="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}
-          <${RefreshButton} onRefresh=${() => loadIndex('manual')} />
+          <${RefreshButton} onRefresh=${refreshByHand} />
         </div>
       </div>
 
@@ -1318,6 +1334,7 @@ export function WikiTab(props: WorkspaceViewProps) {
       ? html`
           <div class="kn-detail-pad">
             ${saveFeedback && html`<div class="kn-notice kn-notice--err" role="alert">${saveFeedback.message}</div>`}
+            ${pageError && html`<div class="kn-notice kn-notice--err" role="alert">${pageError}</div>`}
             <div class="kn-section-head">
               <div class="kn-min-w-0">
                 <div class="kn-row-meta">

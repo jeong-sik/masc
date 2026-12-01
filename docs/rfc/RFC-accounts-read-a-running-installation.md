@@ -149,17 +149,20 @@ artifacts = []       # artifact id
   - `/api/v1/dashboard/board`, `/api/v1/board/<id>`, `/api/v1/board/hearths`, `/api/v1/board/sub-boards`(`/<id>`)
   - `/api/v1/wiki`, `/api/v1/wiki/search`, `/api/v1/wiki/<slug>`
   - `/api/v1/published-artifacts`(`/<id>`), `/api/v1/attachments/<id>`
-- wiki `PUT`, wiki log, wiki lint 는 404 `not_shared` 다. 위 경로 중 아직 넘기는 길이 없는 것도 404 `not_shared` 로 닫는다.
+  - `/api/v1/media/<sha256>`(`shared_source` 가 있을 때만 등록한다. wiki 쪽과 artifact 문서가 이 경로로 첨부를 가리킨다)
+- wiki `PUT`, wiki log, wiki lint 는 404 `not_shared` 다.
 - 이 경로는 모두 `Member_read` 로 판정한다. 지금 service 도 읽는 `/api/v1/dashboard/board` 와 wiki 도 사람의 세션과 읽기 PAT 만 부른다.
 - 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 목록에 hearth, sort_by, limit, offset, q 를, 글 상세에 comment_offset 과 comment_limit 을 넘기고 그 밖의 것은 넘기지 않는다. 이름은 원본의 기존 Board 경로와 같다.
 - wiki 목록에는 tag 를, wiki 검색에는 q 와 limit 을 넘긴다. 검색어는 q 이고, q 가 없으면 계정 서버의 자기 검색처럼 query 를 읽어 q 로 넘긴다. 검색어가 비면 원본에 묻지 않고 400 `invalid_param` 이다. slug 는 wiki 쪽 이름 규칙에 맞고 `search` 가 아닐 때만 원본에 묻고, 그 밖에는 404 `not_found` 다.
 - artifact 문서에는 revision 만 넘긴다. 양의 정수가 아닌 revision 은 원본에 묻지 않고 계정 서버의 자기 artifact 읽기와 같은 400 `invalid_artifact_request` 다. artifact id 모양이 아닌 id 는 원본에 묻지 않고 404 `not_found` 다.
-- 구성원의 cookie 와 token 은 원본에 보내지 않는다. 응답의 보안 header 는 계정 서버의 것을 쓴다.
+- 첨부와 media 는 path 의 digest 로 만든 `/api/v1/shared/attachments/att_<sha256>` 와 parse 한 `Range` 하나만 넘긴다. media path 는 `att_<sha256>` 도 받는다. 옛 media 저장소의 token 과 id 모양이 아닌 것은 404 `not_found` 다.
+- 원본은 저장한 bytes 만 준다. 그래서 `/meta`, `poster`, `format` 은 원본에 묻지 않고 404 `not_shared` 다. 원본 첨부 경로가 거절하는 query 는 그 경로와 같은 400 `invalid_query` 이고, 읽지 못하는 `Range` 는 원본에 묻지 않고 416 이며 `Content-Range` 는 없다. `max_px` 와 `download` 는 답을 바꾸지 않는다. dashboard 는 받은 bytes 를 자기가 정한 이름으로 저장한다.
+- 구성원의 cookie 와 token 은 원본에 보내지 않는다. 응답의 보안 header 는 계정 서버의 것을 쓴다. 첨부 bytes 응답에서 원본에게서 옮기는 header 는 `Content-Type`, `Content-Disposition`, `Content-Range` 뿐이고, 계정 서버는 `private, no-store` 로 CORS header 없이 준다.
 - 원본이 redirect 로 답해도 따라가지 않는다. bearer 는 설정한 origin 에만 간다.
 - 글, sub-board, wiki, artifact, 첨부처럼 하나를 묻는 경로에 원본이 404 로 답하면 404 `not_found` 다. 목록의 404 는 원본에 그 경로가 없다는 뜻이라(원본이 아직 옛 빌드다) `502 shared_source_unavailable` 이다.
 - 원본의 401·403 과, 보낼 token 을 읽지 못한 경우는 `502 shared_source_unauthorized` 다. 401 이나 403 으로 답하면 dashboard 가 구성원의 session 이 끝난 것으로 읽는다.
 - 그 밖의 2xx 가 아닌 답, JSON 이 아닌 답, 연결 실패는 `502 shared_source_unavailable` 이다. 원본의 오류 body 는 넘기지 않는다. 자기 base path 로 되돌아가 읽지 않는다.
-- 원본의 답은 32 MiB 까지 읽고, 넘으면 `502 shared_source_unavailable` 이다. artifact 문서는 본문(최대 32 MiB, `Tool_blob_store.max_served_bytes`)을 JSON 문자열 하나로 싣고, 문자열은 escape 만큼 길어진다. 그래서 문서만 본문 상한의 6배(제어 문자 하나가 `\u001f` 여섯 바이트)에 32 MiB 를 더한 크기까지 읽는다.
+- 원본의 JSON 답은 32 MiB 까지 읽고, 넘으면 `502 shared_source_unavailable` 이다. artifact 문서는 본문(최대 32 MiB, `Tool_blob_store.max_served_bytes`)을 JSON 문자열 하나로 싣고, 문자열은 escape 만큼 길어진다. 그래서 문서만 본문 상한의 6배(제어 문자 하나가 `\u001f` 여섯 바이트)에 32 MiB 를 더한 크기까지 읽는다. 첨부 bytes 는 `Attachment_store` 의 업로드 상한 두 개 가운데 큰 값까지 읽는다. 계정 서버는 자기 설정을 읽으므로, 원본의 상한을 늘렸으면 계정 서버도 같게 둔다.
 
 ### 3.6 화면
 
@@ -207,6 +210,7 @@ artifacts = []       # artifact id
 | revoke 한 자격은 다음 요청부터 401 이다 | 서버를 띄운 채 revoke 한다 |
 | 원본의 기존 응답은 그대로다 | 기존 경로를 바꾸지 않는다. diff 가 증명이다 |
 | 계정 서버는 parse 한 path 와 정한 query 만 보낸다 | 원본 역할의 시험 서버가 받은 요청을 본다 |
+| 첨부 bytes 는 원본의 type·disposition 과 계정 서버의 보안 header 로 나가고, 원본이 주지 않는 것은 묻지 않는다 | 원본 역할의 시험 서버와 실제 원본에 묻는다 |
 | 원본이 꺼지면 502 이고 자기 기록을 읽지 않는다. 원본의 401·403 은 `shared_source_unauthorized` 이다 | 두 서버 시험 |
 | rotation 뒤 계정 서버가 재시작 없이 새 자격을 읽어 복구된다 | token 을 바꾼 뒤 계정 서버를 재시작하지 않고 부른다 |
 | service 자격은 넘기는 경로에서 403 이다 | 두 서버 시험 |
@@ -241,3 +245,4 @@ artifacts = []       # artifact id
 - 2026-12-01: 원본 첨부 route 의 답을 정리했다. 가리키는 기록을 다 찾아보지 못했으면 404 대신 503 이고, 고른 hearth 와 wiki 쪽이 없으면 첨부를 읽지 않는다. wiki 쪽을 고칠 수 있는 이의 digest 위험을 5 에 더했다.
 - 2026-12-01: 계정 서버의 artifact relay 를 구현하며 3.5 에 revision 과 id 판정, 원본 답의 크기 상한을 적었다.
 - 2026-12-01: shared 글·댓글에 `attachments` 항목을 더했다. dashboard 는 `attachment_ids` 만으로는 첨부를 그리지 않는다.
+- 2026-12-01: 계정 서버의 첨부·media relay 를 구현하며 3.5 에 보내는 값, 묻지 않고 답하는 경우, 옮기는 header 와 bytes 상한을 적었다.

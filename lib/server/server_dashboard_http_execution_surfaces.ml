@@ -312,14 +312,18 @@ let execution_cached_observation_for_scope ~state scope =
   let owner = execution_owner_for_scope ~state scope in
   with_execution_publication_lock ~owner (fun () ->
     let source = Server_dashboard_http_cache.snapshot owner.cache in
-    let completeness = match !(owner.retained_read) with
-      | Some (generation, completeness) when generation = !(owner.generation) -> Some completeness
-      | Some _ | None ->
-          (match source.last_error, source.last_success_unix with
-           | Some detail, _ -> Some (Dashboard_projection_read.Partial detail)
-           | None, Some _ -> Some Dashboard_projection_read.Complete
-           | None, None -> None) in
-    source, completeness)
+    match !(owner.retained_read) with
+    | Some (generation, completeness) when generation = !(owner.generation) ->
+        source, Some completeness
+    | Some _ | None ->
+        match source.last_success_unix, source.last_error with
+        | Some _, Some detail -> source, Some (Dashboard_projection_read.Partial detail)
+        | Some _, None -> source, Some Dashboard_projection_read.Complete
+        | None, detail ->
+            (* The raw cache retains its retired rows for diagnostics. Namespace
+               can still report a failed read and updated Shell independently. *)
+            {source with json = `Assoc []},
+            Option.map (fun message -> Dashboard_projection_read.Partial message) detail)
 ;;
 
 let subscribe_execution_completion ~owner completed =
@@ -439,11 +443,18 @@ let execution_surface_has_fresh_success_unlocked ~owner () =
   | None, _ -> false
 ;;
 
+let current_execution_read_unlocked ~owner =
+  match !(owner.retained_read) with
+  | Some (generation, completeness) when generation = !(owner.generation) ->
+      Some completeness
+  | Some _ | None -> None
+;;
+
 let execution_surface_has_retained_read_unlocked ~owner () =
   execution_surface_has_fresh_success_unlocked ~owner ()
-  || (execution_owner_is_current owner && match !(owner.retained_read) with
-      | Some (generation, Dashboard_projection_read.Partial _) -> generation = !(owner.generation)
-      | Some (_, Complete) | None -> false)
+  || (execution_owner_is_current owner && match current_execution_read_unlocked ~owner with
+      | Some (Dashboard_projection_read.Partial _) -> true
+      | Some Complete | None -> false)
 ;;
 
 let execution_attempt_now ~owner ~origin () =
@@ -1001,35 +1012,51 @@ let refresh_execution_default_light_http_body ~owner ~config =
 
 let execution_publication_field = "execution_publication"
 
-let execution_publication_is_unchanged ~owner body =
+type execution_publication_source = {
+  snapshot : Server_dashboard_http_cache.surface_snapshot;
+  generation : int;
+}
+
+let select_execution_publication_source ~owner =
   with_execution_publication_lock ~owner (fun () ->
-    match !(owner.published) with
-    | Some previous -> String.equal previous.body body
-    | None -> false)
+    if execution_owner_is_current owner && Option.is_some (current_execution_read_unlocked ~owner)
+    then Some { snapshot = Server_dashboard_http_cache.snapshot owner.cache;
+                generation = !(owner.generation) }
+    else None)
 ;;
 
-(* Keep [body] as the owner's publication when its bytes are new, and say
-   which publication it is. [prepare] compresses on the caller's worker,
-   outside the lock, and only for new bytes; the lock then checks again,
-   since another publication may have landed meanwhile. *)
-let record_execution_publication ~owner ~body ~prepare =
-  if execution_publication_is_unchanged ~owner body then None
+let execution_publication_source_is_current_unlocked ~owner (source : execution_publication_source) =
+  execution_owner_is_current owner
+  && source.generation = !(owner.generation)
+  && source.snapshot == Server_dashboard_http_cache.snapshot owner.cache
+;;
+
+let execution_publication_can_install_unlocked ~owner ~source body =
+  execution_publication_source_is_current_unlocked ~owner source
+  && match !(owner.published) with
+     | Some previous -> not (String.equal previous.body body)
+     | None -> true
+;;
+
+(* Preparation may yield while a task mutation invalidates the source.
+   Check the captured observation again before installing the encoded body. *)
+let record_execution_publication ~owner ~source ~body ~prepare =
+  if not (with_execution_publication_lock ~owner (fun () ->
+      execution_publication_can_install_unlocked ~owner ~source body)) then None
   else
     let encoded = prepare body in
     with_execution_publication_lock ~owner (fun () ->
-      match !(owner.published) with
-      | Some previous when String.equal previous.body body -> None
-      | Some _ | None ->
-          let publication = match !(owner.published) with
-            | Some previous -> previous.publication + 1
-            | None -> 1 in
-          owner.published := Some { publication; body; encoded };
-          Some publication)
+      if not (execution_publication_can_install_unlocked ~owner ~source body) then None
+      else
+        let publication = match !(owner.published) with
+          | Some previous -> previous.publication + 1
+          | None -> 1 in
+        owner.published := Some { publication; body; encoded };
+        Some publication)
 ;;
 
-(* A ready alert: what changed, never the projection itself. *)
-let execution_ready_alert ~owner ~publication =
-  let generation = current_execution_publication_generation ~owner () in
+(* A ready alert identifies the generation of the installed body. *)
+let execution_ready_alert ~owner ~generation ~publication =
   `Assoc
     [ execution_publication_epoch_field, `String owner.stream_epoch
     ; execution_publication_generation_field, `Int generation
@@ -1483,41 +1510,39 @@ let patch_surface_json_for_running_keepers (config : Workspace.config) = functio
 let patchexecution_cache_for_keeper ~owner ~keeper_name ~event ~keepalive_running =
   let patch =
     with_execution_publication_lock ~owner (fun () ->
-      let previous_generation = !(owner.generation) in
+      let source_read = current_execution_read_unlocked ~owner in
+      (* Even a cold patch supersedes an active read and owes a trailing read.
+         Only an admitted observation can supply rows for the new generation. *)
       owner.generation := next_execution_generation ();
       let generation = !(owner.generation) in
       clear_execution_default_light_http_body ~owner ();
-      let publish json =
+      let publish completeness json =
         incr owner.namespace_revision;
         let json = with_execution_publication_generation ~owner ~generation json in
         Server_dashboard_http_cache.update_cached_surface owner.cache
           (fun current -> { current with json });
-        (* This authoritative patch changes row fields, not the completeness
-           of their original source read. Transport that exact outcome only
-           when it belonged to the generation actually patched. *)
-        owner.retained_read := Option.bind !(owner.retained_read) (fun (read_generation, completeness) ->
-          if read_generation = previous_generation then Some (generation, completeness) else None);
+        owner.retained_read := Some (generation, completeness);
         Patched ()
       in
-      match (Server_dashboard_http_cache.snapshot owner.cache).json with
-      | `Assoc fields ->
+      match source_read, (Server_dashboard_http_cache.snapshot owner.cache).json with
+      | Some completeness, `Assoc fields ->
         (match List.assoc_opt "keepers" fields with
          | Some (`List rows) ->
            (match patch_keeper_rows ~keeper_name ~event ~keepalive_running rows with
             | Declaration_row_is_stale -> Declaration_row_is_stale
             | Patched keeper_rows ->
               if keeper_rows = rows
-              then publish (`Assoc fields)
+              then publish completeness (`Assoc fields)
               else
-                publish
+                publish completeness
                   (`Assoc
                     (replace_keeper_rows_and_rebuild_briefs
                        ~now_ts:(Time_compat.now ())
                        ~keeper_rows
                        ~keepers_json:(`List keeper_rows)
                        fields)))
-         | Some _ | None -> publish (`Assoc fields))
-      | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
+         | Some _ | None -> publish completeness (`Assoc fields))
+      | None, _ | Some _, (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) ->
         Patched ())
   in
   (* Invalidation takes the publication lock itself and broadcasts outside it,
@@ -1576,14 +1601,11 @@ let start_execution_refresh_loop ~state ~sw ~clock ~net ~mono_clock =
           if Server_observation_refresh.affects Execution input then changed ());
       let enqueue_completion = ref (fun () -> ()) in
       let publish_current () =
-        let selected = with_execution_publication_lock ~owner (fun () ->
-          let snapshot = Server_dashboard_http_cache.snapshot owner.cache in
-          if Option.is_some snapshot.last_success_unix || Option.is_some snapshot.last_error_unix
-          then Some snapshot else None) in
-        Option.iter (fun snapshot ->
+        let selected = select_execution_publication_source ~owner in
+        Option.iter (fun source ->
           if is_current () then (
-            let still_current () = is_current () && execution_owner_is_current owner
-              && snapshot == Server_dashboard_http_cache.snapshot owner.cache in
+            let still_current () = is_current () && with_execution_publication_lock ~owner (fun () ->
+              execution_publication_source_is_current_unlocked ~owner source) in
             let json = prepare_execution_snapshot_broadcast ~owner ~config:scope.config () in
             let on_pool work = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ work in
             let body = on_pool (fun () -> Yojson.Safe.to_string json) in
@@ -1593,14 +1615,14 @@ let start_execution_refresh_loop ~state ~sw ~clock ~net ~mono_clock =
                  [/api/v1/dashboard/execution/publication]. Same bytes as the
                  last publication announce nothing. *)
               let prepare body = on_pool (fun () -> Http_response_payload.prepare body) in
-              (match record_execution_publication ~owner ~body ~prepare with
-               | None -> ()
+              (match record_execution_publication ~owner ~source ~body ~prepare with
+               | None -> if not (still_current ()) then !enqueue_completion ()
                | Some publication ->
                    broadcast_cached_surface ~target:owner.target ~encoding:Encode_inline
                      ~event_type:Dashboard_event_slices.execution_snapshot_type
-                     (execution_ready_alert ~owner ~publication));
-              !broadcast_namespace_truth_ref state
-            end)) selected
+                     (execution_ready_alert ~owner ~generation:source.generation ~publication))
+            end)) selected;
+        if is_current () then !broadcast_namespace_truth_ref state
       in
       let enqueue = Execution_completions.start ~sw ~mono_clock
           ~publish:(fun () -> publish_current ()) in
@@ -1744,8 +1766,9 @@ module For_testing = struct
     | Shell_installed
   type nonrec execution_attempt = execution_attempt
   let subscribe_completion = subscribe_execution_completion
-  let record_publication ~owner body =
-    record_execution_publication ~owner ~body ~prepare:Http_response_payload.prepare
+  let record_publication ?(prepare = Http_response_payload.prepare) ~owner body =
+    Option.bind (select_execution_publication_source ~owner) (fun source ->
+      record_execution_publication ~owner ~source ~body ~prepare)
 
   let create_owner () =
     let owner = create_execution_owner None in

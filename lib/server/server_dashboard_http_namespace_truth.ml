@@ -302,7 +302,8 @@ type namespace_publication = {
 let namespace_publication_for_scope ~state (scope : Mcp_server.workspace_scope) =
   let cache = Execution_surfaces.execution_cache_for_scope ~state scope in
   let completion_revision = Execution_surfaces.namespace_cache_revision ~state scope in
-  let execution_source, completeness =
+  let execution_source = Server_dashboard_http_cache.snapshot cache in
+  let observed, completeness =
     Execution_surfaces.execution_cached_observation_for_scope ~state scope in
   match completeness with
   | None -> None
@@ -313,7 +314,7 @@ let namespace_publication_for_scope ~state (scope : Mcp_server.workspace_scope) 
         | Some _ | None -> namespace_truth_bootstrap_shell_json () in
       let json = Namespace_truth_support.compose_namespace_truth_snapshot
           ~config:scope.config ~initialized:(Workspace.is_initialized scope.config)
-          ~shell_json ~execution_json:execution_source.json
+          ~shell_json ~execution_json:observed.json
         |> with_execution_read_diagnostics (Some completeness)
         |> with_observer_instance ~scope in
       Some {scope; cache; execution_source; shell_source; completion_revision; json}

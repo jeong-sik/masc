@@ -38,10 +38,10 @@ val execution_cache_for_scope :
 val execution_cached_observation_for_scope :
   state:Mcp_server.server_state -> Mcp_server.workspace_scope ->
   Server_dashboard_http_cache.surface_snapshot * Dashboard_projection_read.completeness option
-(** Capture one immutable cache source and its typed read outcome under the
+(** Capture the readable surface and its typed read outcome under the
     same owner lock. [None] means no admitted observation/error in the current
     hard generation; it must not become a complete namespace observation.
-    Actual failure with no body is [Partial] for canonical error reporting,
+    Failure without a current read yields an empty body and [Partial] diagnostics,
     while default Execution GET still distinguishes it from retained rows.
     An explicit canonical cache success marker is also complete; ordinary
     invalidation clears both success and error markers. *)
@@ -119,10 +119,12 @@ module For_testing : sig
     | Cache_patched
     | Shell_installed
   val create_owner : unit -> owner
-  val record_publication : owner:owner -> string -> int option
-  (** Keep [body] as the owner's announced projection. [Some n] names the new
-      publication; [None] means the bytes equal the last one and nothing is
-      announced. *)
+  val record_publication :
+    ?prepare:(string -> Http_response_payload.prepared) ->
+    owner:owner -> string -> int option
+  (** Exercises the production selection and installation checks. [Some n]
+      names the new publication. A retired source or unchanged bytes produce
+      no announcement. [prepare] runs outside the publication lock. *)
   val owner_for_state : state:Mcp_server.server_state -> owner
   val cache : owner -> cached_surface
   val invalidate : owner -> unit

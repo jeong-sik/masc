@@ -122,14 +122,12 @@ export type Fact<T, Unread extends string> =
   | { readonly read: true; readonly value: T }
   | { readonly read: false; readonly unread: Unread | 'unrecognised' }
 
-/** Why the model of a Runtime is not known (lib/auth_preview.ml,
-    `provider_accounts`). A Runtime id names its binding, so of the codes of
-    lib/runtime/runtime_account_runtime.ml (`error_code`) only the last two
-    come. */
+/** Why the model of a Runtime is not available to this account. */
 export type ModelUnread =
   | 'configuration_unavailable'
   | 'template_not_declared'
   | 'runtime_not_bound'
+  | 'not_materialized'
 
 /** What the server found of the key file of a key account
     (lib/auth_preview.ml, `key_code`): a key it can read, no file, a file
@@ -305,6 +303,7 @@ function readModelUnread(code: string): ModelUnread | 'unrecognised' {
     case 'configuration_unavailable':
     case 'template_not_declared':
     case 'runtime_not_bound':
+    case 'not_materialized':
       return code
     default: return 'unrecognised'
   }

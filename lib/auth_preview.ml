@@ -524,19 +524,29 @@ let model_unread_code = function
    Runtime id, the binding a turn of the Runtime finds: the key of its
    [models.<id>] table, as the integrations list names it and a
    verification takes it. A turn sends that model's [api-name], which may
-   be another name. A Runtime id names its binding, so only
-   [template_not_declared] and [runtime_not_bound] come back. *)
+   be another name. Use the model declaration lookup from materialization:
+   a binding may remain after the operator removes its model. *)
 let model_of ~config ~integration id (runtime : Authz_runtime_state.runtime) =
   match config with
   | None -> Error Configuration_unavailable
   | Some config ->
-    Runtime_account_runtime.binding_of
-      config
-      ~template:integration
-      ~provider_id:(Provider_account_id.to_string runtime.provider_account_id)
-      ~binding:(Runtime_account_runtime.Runtime (Runtime_id.to_string id))
-    |> Result.map (fun (binding : Runtime_schema.binding) -> binding.model_id)
-    |> Result.map_error (fun error -> Not_bound error)
+    (match
+       Runtime_account_runtime.binding_of
+         config
+         ~template:integration
+         ~provider_id:(Provider_account_id.to_string runtime.provider_account_id)
+         ~binding:(Runtime_account_runtime.Runtime (Runtime_id.to_string id))
+     with
+     | Error error -> Error (Not_bound error)
+     | Ok binding ->
+       (match Runtime_schema.model_of_id config binding.model_id with
+        | Some _ -> Ok binding.model_id
+        | None ->
+          let detail =
+            Runtime_config_error.string_of_drop_reason
+              (Runtime_config_error.Model_not_declared binding.model_id)
+          in
+          Error (Not_bound (Runtime_account_runtime.Not_materialized detail))))
 ;;
 
 (* A fact as [name], or [null] and the code of why it was not read. *)

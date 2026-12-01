@@ -534,7 +534,7 @@ let whoami router browser ?(headers = []) () =
 (* The localhost preview (plan, preview scope P3) as a browser uses it: the
    pages, a GitHub login from the invitation, who-am-I, and the sign-out. *)
 (* A provider a person may connect and one they may not (plan L2a). *)
-let declared_toml =
+let declared_toml_with_model model_declaration =
   {|[runtime]
 default = "claude_code.claude-sonnet-5"
 
@@ -556,12 +556,9 @@ display-name = "Local server"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-
+|}
+  ^ model_declaration
+  ^ {|
 [claude_code."claude-sonnet-5"]
 
 [models.agy-only]
@@ -573,13 +570,23 @@ tools-support = true
 |}
 ;;
 
+let declared_toml =
+  declared_toml_with_model
+    {|[models."claude-sonnet-5"]
+api-name = "claude-sonnet-5"
+max-context = 1000000
+tools-support = true
+streaming = true
+|}
+;;
+
 (* The workspace of [t] declares the providers of [declared_toml]. *)
-let declare_providers t =
+let declare_providers ?(toml = declared_toml) t =
   let config = Filename.concat (Common.masc_dir_from_base_path ~base_path:t.base) "config" in
   Fs_compat.mkdir_p config;
   Out_channel.with_open_bin
     (Filename.concat config Config_dir_resolver.runtime_toml_filename)
-    (fun out -> output_string out declared_toml)
+    (fun out -> output_string out toml)
 ;;
 
 (* An account [login_id] of the person whose login of [integration] left its
@@ -940,6 +947,19 @@ let the_preview_follows_a_login () =
           [ "agy-only", unread "runtime_not_bound"
           ; "claude-opus-9", unread "runtime_not_bound"
           ; "claude-sonnet-5", {|"model":"claude-sonnet-5"|}
+          ] )
+      (accounts ());
+    declare_providers ~toml:(declared_toml_with_model "") t;
+    check_reply
+      "an account binding whose model declaration was removed is unavailable"
+      ( 200
+      , answer
+          ~account_1_model:(unread "runtime_not_bound")
+          ~codex_model:(unread "template_not_declared")
+          ~spoiled_model:(unread "not_materialized")
+          [ "agy-only", unread "runtime_not_bound"
+          ; "claude-opus-9", unread "runtime_not_bound"
+          ; "claude-sonnet-5", unread "not_materialized"
           ] )
       (accounts ());
     let out = send admin router ~meth:"POST" ~path:"/auth/logout" ~headers:(changing ~csrf ()) in

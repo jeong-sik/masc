@@ -630,10 +630,10 @@ val count_entries : t -> int
 [@@@warning "+32"]
 (* [count_entries t] returns the total number of non-empty,
    newline-terminated lines across all day-files. Scans bytes without
-   JSON parsing, backed by a per-file (dev, ino, boundary, count) cache:
-   closed files with matching identity and unchanged size avoid content reads;
-   growing files with matching identity read only appended bytes; replaced
-   files (different device or inode) or shrunk files rescan from byte 0. Every
+   JSON parsing, backed by a per-file count cache. Closed files with an
+   unchanged observation avoid content reads. Live append-only files
+   with matching identity read only added bytes. A changed restored file,
+   replaced file or shrunk file is rescanned from byte 0. Every
    call still lists retained files and stats each one, with no TTL staleness
    window. A trailing line not yet terminated by '\n' is not counted until its
    newline lands; audit callers that must include it use
@@ -648,18 +648,15 @@ val count_cache_filename : string
 (** The count cache's file name below [<base>/.masc]. *)
 
 val save_count_cache : path:string -> (unit, string) result
-(** Writes the per-file (path, dev, ino, boundary, count) cache to [path] via a
-    temp-file rename. The cache is never an authority: every entry is validated
-    against the file's current device, inode, and size when used, so a stale
-    or absent file only costs a full count. An empty cache writes nothing. *)
+(** Atomically saves descriptor-verified counts and the device, inode, size,
+    and timestamps of the observations that supplied them. An empty cache
+    writes nothing. *)
 
 val load_count_cache : path:string -> (int, string) result
-(** Loads a cache written by {!save_count_cache}, returning how many rows were
-    read. Cache files from before descriptor-verified counts are ignored.
-    Rows merge into the in-memory table
-    and never overwrite an entry this process has measured for another file
-    identity or advanced further. A missing file is [Ok 0]: counting from
-    scratch is correct, just slower. *)
+(** Loads counts written by {!save_count_cache}, returning the number of
+    supported rows read. Restored rows can answer only while the full file
+    observation matches. Rows already in memory win. A missing cache file
+    is [Ok 0]. *)
 
 val reset_count_cache_for_testing : unit -> unit
 (** Reset the per-file incremental count cache. Test-only. *)

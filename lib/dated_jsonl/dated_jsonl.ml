@@ -1919,13 +1919,9 @@ let iter_range t ~since ~until f =
       end)
       months
 
-(* Per-file non-empty-line count cached as (boundary, count). Day-files are
-   append-only and split by date, so the count of newline-terminated lines
-   before a byte boundary is a pure function of the file prefix: a closed
-   (past-day) file hits the cache forever, and the growing current-day file
-   re-reads only the bytes appended since the last call instead of the whole
-   file. A boundary past the current size (prune/rewrite) falls back to a
-   full rescan, so the cached count never drifts.
+(* Per-file non-empty-line count bound to the file observation and complete
+   line boundary. A settled closed file hits the cache. A live append-only
+   day file normally reads only the bytes added since the last scan.
 
    Counting contract: only '\n'-terminated lines are counted. A trailing
    partially-flushed line is invisible until its newline lands — for the
@@ -1933,11 +1929,21 @@ let iter_range t ~since ~until f =
    correct staleness direction (undercount by at most the in-flight line).
    Audit callers that must count an unterminated trailing line use
    [count_entries_uncached]. *)
+type count_origin = Scanned | Restored
+
+type file_count_stamp =
+  { dev : int
+  ; ino : int
+  ; size : int
+  ; mtime : float
+  ; ctime : float
+  }
+
 type file_count_entry =
-  { fc_dev : int
-  ; fc_ino : int
+  { fc_stamp : file_count_stamp
   ; fc_boundary : int
   ; fc_count : int
+  ; fc_origin : count_origin
   }
 
 let file_count_cache : (string, file_count_entry) Hashtbl.t = Hashtbl.create 64
@@ -1979,8 +1985,23 @@ let stat_for_count path =
   | exception Unix.Unix_error _ -> None
 ;;
 
-let count_entry_matches entry stats =
-  entry.fc_dev = stats.Unix.st_dev && entry.fc_ino = stats.Unix.st_ino
+let file_count_stamp stats =
+  { dev = stats.Unix.st_dev
+  ; ino = stats.Unix.st_ino
+  ; size = stats.Unix.st_size
+  ; mtime = stats.Unix.st_mtime
+  ; ctime = stats.Unix.st_ctime
+  }
+;;
+
+let count_entry_can_resume entry observed =
+  let previous = entry.fc_stamp in
+  match entry.fc_origin with
+  | Restored -> previous = observed
+  | Scanned ->
+    previous = observed
+    || (previous.dev = observed.dev && previous.ino = observed.ino
+        && previous.size < observed.size)
 ;;
 
 let scan_complete_lines ~path ~from =
@@ -1996,13 +2017,14 @@ let count_non_empty_lines_cached_with
   match stat_for_count path with
   | None -> count_non_empty_lines path
   | Some observed ->
+    let observed_stamp = file_count_stamp observed in
     let cached =
       Stdlib.Mutex.protect file_count_cache_mu (fun () ->
         Hashtbl.find_opt file_count_cache path)
     in
     match cached with
     | Some entry
-      when count_entry_matches entry observed && entry.fc_boundary = observed.Unix.st_size ->
+      when entry.fc_stamp = observed_stamp && entry.fc_boundary = observed_stamp.size ->
       entry.fc_count
     | cached ->
       let labels = [ "store", Filename.basename (Filename.dirname path) ] in
@@ -2013,8 +2035,8 @@ let count_non_empty_lines_cached_with
       let from, base =
         match cached with
         | Some entry
-          when count_entry_matches entry observed
-               && entry.fc_boundary < observed.Unix.st_size ->
+          when count_entry_can_resume entry observed_stamp
+               && entry.fc_boundary < observed_stamp.size ->
           entry.fc_boundary, entry.fc_count
         | Some _ ->
           mark_rescan ();
@@ -2039,10 +2061,10 @@ let count_non_empty_lines_cached_with
             in
             if same_cache then
               Hashtbl.replace file_count_cache path
-                { fc_dev = stats.Unix.st_dev
-                ; fc_ino = stats.Unix.st_ino
+                { fc_stamp = file_count_stamp stats
                 ; fc_boundary = boundary
                 ; fc_count = count
+                ; fc_origin = Scanned
                 });
         count
       in
@@ -2131,49 +2153,22 @@ let reset_count_cache_for_testing () =
    worst at 225.70s and 5,704MB against tool_calls 1.1GB +
    agent-core-events 935MB + trajectories 654MB.
 
-   Persisting (path, dev, ino, boundary, count) turns that back into the
-   incremental read it already is in steady state. The file is a cache and
-   never an authority: each entry is checked against the file's current device,
-   inode, and size on use, so an identical path backed by a replaced file or
-   smaller size falls back to a full rescan, while a matching file whose
-   boundary grew reads only the delta. The persisted format accepts only
-   counts recorded with the descriptor-verified reader. A missing, truncated,
-   or unreadable cache file costs
-   exactly what cold start costs. *)
+   Store the observation that supplied each count. After restart, a path with
+   the same device and inode may already name a recycled inode. A restored
+   entry can answer only for the original size and timestamps. Growing live
+   day files continue to read only new bytes under their append-only contract. *)
 
 let count_cache_rows () =
   Stdlib.Mutex.protect file_count_cache_mu (fun () ->
-    Hashtbl.fold
-      (fun path entry acc ->
-         (path, entry.fc_dev, entry.fc_ino, entry.fc_boundary, entry.fc_count) :: acc)
-      file_count_cache
-      [])
+    Hashtbl.fold (fun path entry acc -> (path, entry) :: acc) file_count_cache [])
 ;;
 
-(* Entries are merged rather than replacing the table: a load races nothing at
-   startup, but a caller that reloads later must not drop counts this process
-   has already measured. A live entry measured for a different file identity
-   or at least as advanced a boundary wins. *)
 let install_count_cache_rows rows =
   Stdlib.Mutex.protect file_count_cache_mu (fun () ->
     List.iter
-      (fun (path, dev, ino, boundary, count) ->
-         if String.length path > 0 && boundary >= 0 && count >= 0
-         then (
-           match Hashtbl.find_opt file_count_cache path with
-           | Some existing
-             when existing.fc_dev <> dev
-                  || existing.fc_ino <> ino
-                  || existing.fc_boundary >= boundary -> ()
-           | Some _ | None ->
-             Hashtbl.replace
-               file_count_cache
-               path
-               { fc_dev = dev
-               ; fc_ino = ino
-               ; fc_boundary = boundary
-               ; fc_count = count
-               }))
+      (fun (path, entry) ->
+         if not (Hashtbl.mem file_count_cache path) then
+           Hashtbl.add file_count_cache path entry)
       rows)
 ;;
 
@@ -2182,15 +2177,19 @@ let count_cache_version = 2
 let count_cache_to_json rows =
   let rows =
     List.map
-       (fun (path, dev, ino, boundary, count) ->
-          `Assoc
-            [ "path", `String path
-            ; "dev", `Int dev
-            ; "ino", `Int ino
-            ; "boundary", `Int boundary
-            ; "count", `Int count
-            ])
-       rows
+      (fun (path, entry) ->
+         let stamp = entry.fc_stamp in
+         `Assoc
+           [ "path", `String path
+           ; "dev", `Int stamp.dev
+           ; "ino", `Int stamp.ino
+           ; "size", `Int stamp.size
+           ; "mtime", `Float stamp.mtime
+           ; "ctime", `Float stamp.ctime
+           ; "boundary", `Int entry.fc_boundary
+           ; "count", `Int entry.fc_count
+           ])
+      rows
   in
   `Assoc [ "version", `Int count_cache_version; "rows", `List rows ]
 ;;
@@ -2206,23 +2205,32 @@ let count_cache_of_json json =
     | _ -> []
   in
   List.filter_map
-    (fun entry ->
-       match entry with
-       | `Assoc fields ->
-         (match
-            ( List.assoc_opt "path" fields
-            , List.assoc_opt "dev" fields
-            , List.assoc_opt "ino" fields
-            , List.assoc_opt "boundary" fields
-            , List.assoc_opt "count" fields )
-          with
-          | ( Some (`String path)
-            , Some (`Int dev)
-            , Some (`Int ino)
-            , Some (`Int boundary)
-            , Some (`Int count) ) -> Some (path, dev, ino, boundary, count)
-          | _ -> None)
-       | _ -> None)
+    (function
+      | `Assoc fields ->
+        (match
+           ( List.assoc_opt "path" fields
+           , List.assoc_opt "dev" fields
+           , List.assoc_opt "ino" fields
+           , List.assoc_opt "size" fields
+           , List.assoc_opt "mtime" fields
+           , List.assoc_opt "ctime" fields
+           , List.assoc_opt "boundary" fields
+           , List.assoc_opt "count" fields )
+         with
+         | ( Some (`String path)
+           , Some (`Int dev)
+           , Some (`Int ino)
+           , Some (`Int size)
+           , Some (`Float mtime)
+           , Some (`Float ctime)
+           , Some (`Int fc_boundary)
+           , Some (`Int fc_count) )
+           when path <> "" && fc_boundary >= 0 && fc_boundary <= size
+             && fc_count >= 0 && Float.is_finite mtime && Float.is_finite ctime ->
+           Some (path, { fc_stamp = { dev; ino; size; mtime; ctime }
+                       ; fc_boundary; fc_count; fc_origin = Restored })
+         | _ -> None)
+      | _ -> None)
     rows
 ;;
 

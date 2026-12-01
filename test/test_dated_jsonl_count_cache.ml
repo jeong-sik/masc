@@ -236,8 +236,28 @@ let test_saved_cache_survives_a_restart () =
   check int "the restored count is the same count" 12 (Dated_jsonl.count_entries t)
 ;;
 
-(* The restored entry is still only a boundary claim. Growth behind it has to
-   show up, or the cache would serve a number the store no longer has. *)
+let replace_saved_count path ~expected ~count =
+  let module Json = Yojson.Safe in
+  let update_field = function
+    | "count", `Int actual when actual = expected -> "count", `Int count
+    | "count", _ -> fail "unexpected saved count"
+    | field -> field
+  in
+  let edited =
+    match Json.from_file path with
+    | `Assoc fields ->
+      (match List.assoc_opt "rows" fields with
+       | Some (`List [ `Assoc row ]) when List.mem_assoc "count" row ->
+         let rows = `List [ `Assoc (List.map update_field row) ] in
+         `Assoc (("rows", rows) :: List.remove_assoc "rows" fields)
+       | _ -> fail "expected one saved count row")
+    | _ -> fail "expected a versioned count cache"
+  in
+  Json.to_file path edited
+;;
+
+(* Growth after a restart requires a fresh count even if the device and
+   inode numbers still match. An unrelated file can reuse those numbers. *)
 let test_a_restored_entry_still_sees_growth () =
   Dated_jsonl.reset_count_cache_for_testing ();
   let location = temp_store "count_cache_growth" in
@@ -248,6 +268,7 @@ let test_a_restored_entry_still_sees_growth () =
   let cache_file = Filename.concat (tmpdir "count_cache_file2") "counts.json" in
   (match Dated_jsonl.save_count_cache ~path:cache_file with
    | Ok () -> () | Error detail -> failf "save failed: %s" detail);
+  replace_saved_count cache_file ~expected:4 ~count:4242;
   Dated_jsonl.reset_count_cache_for_testing ();
   seed_store base 3;
   (match Dated_jsonl.load_count_cache ~path:cache_file with
@@ -312,8 +333,7 @@ let test_missing_and_corrupt_cache_files_are_survivable () =
    a value the file cannot produce while its boundary is left alone, so a
    count that still matches the file proves the load did nothing. This is also
    the honest shape of the cache's risk: a boundary that matches is trusted,
-   and the size check is the only thing standing between a stale row and a
-   wrong number. *)
+   so a mismatch in the real file observation must force a fresh count. *)
 let test_a_restored_entry_is_actually_used () =
   Dated_jsonl.reset_count_cache_for_testing ();
   let location = temp_store "count_cache_consumed" in
@@ -324,34 +344,7 @@ let test_a_restored_entry_is_actually_used () =
   let cache_file = Filename.concat (tmpdir "count_cache_file6") "counts.json" in
   (match Dated_jsonl.save_count_cache ~path:cache_file with
    | Ok () -> () | Error detail -> failf "save failed: %s" detail);
-  let saved =
-    let ic = open_in cache_file in
-    Fun.protect
-      ~finally:(fun () -> close_in_noerr ic)
-      (fun () -> really_input_string ic (in_channel_length ic))
-  in
-  let replace_first ~needle ~replacement haystack =
-    let nlen = String.length needle and hlen = String.length haystack in
-    let rec scan i =
-      if i + nlen > hlen
-      then haystack
-      else if String.equal (String.sub haystack i nlen) needle
-      then
-        String.sub haystack 0 i
-        ^ replacement
-        ^ String.sub haystack (i + nlen) (hlen - i - nlen)
-      else scan (i + 1)
-    in
-    scan 0
-  in
-  let tampered =
-    replace_first ~needle:"\"count\":6" ~replacement:"\"count\":4242" saved
-  in
-  check bool "the fixture edited the saved count" true
-    (not (String.equal tampered saved));
-  let oc = open_out cache_file in
-  output_string oc tampered;
-  close_out oc;
+  replace_saved_count cache_file ~expected:6 ~count:4242;
   Dated_jsonl.reset_count_cache_for_testing ();
   (match Dated_jsonl.load_count_cache ~path:cache_file with
    | Ok _ -> () | Error detail -> failf "load failed: %s" detail);
@@ -359,8 +352,8 @@ let test_a_restored_entry_is_actually_used () =
     (Dated_jsonl.count_entries t)
 ;;
 
-(* Replace [path] via atomic rename so the replacement always carries a distinct
-   inode even on filesystems that eagerly reuse unlinked inodes. *)
+(* Create the replacement while the current file still owns its inode.
+   A later replacement may reuse the number of an older, removed file. *)
 let replace_via_rename path content =
   let dir = Filename.dirname path in
   if not (Sys.file_exists dir) then Unix.mkdir dir 0o755;

@@ -5,8 +5,12 @@
     client's reading an effect stays in its adapter; how readings combine is
     decided here. *)
 
-type outcome =
-  { result : (Runtime_agent.run_result, Agent_core.Error.t) result
+type invocation
+(** Whether the official client's run callback was entered. *)
+
+type outcome = private
+  { invocation : invocation
+  ; result : (Runtime_agent.run_result, Agent_core.Error.t) result
   ; settled_session : Keeper_official_client_session_store.t option
   ; pending_result_receipts : Keeper_client_tool_outbox.consumption option
       (** [Some] names exact receipt snapshots of a durably settled candidate,
@@ -20,10 +24,13 @@ val refused_before_dispatch : Agent_core.Error.t -> outcome
     no receipts, and [No_effect_observed]. *)
 
 val dispatch_of_client_result :
-  provider_config_transform:'a option ->
-  ('b, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
-(** Classify a returned result using the explicit local preparation markers
-    and the official client's supported configuration surface. *)
+  ('a, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
+(** Classify a client result using its explicit local preparation markers. *)
+
+val dispatch_evidence :
+  outcome -> finalized:('a, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
+(** An attempt refused by local admission never reached the client. If the
+    client ran, use its finalized result, including guidance preparation. *)
 
 module Effect_cell : sig
   type t

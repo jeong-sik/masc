@@ -1,12 +1,16 @@
+type invocation = Not_invoked | Client_invoked
+
 type outcome =
-  { result : (Runtime_agent.run_result, Agent_core.Error.t) result
+  { invocation : invocation
+  ; result : (Runtime_agent.run_result, Agent_core.Error.t) result
   ; settled_session : Keeper_official_client_session_store.t option
   ; pending_result_receipts : Keeper_client_tool_outbox.consumption option
   ; effect_disposition : Keeper_provider_attempt_effect.t
   }
 
 let refused_before_dispatch error =
-  { result = Error error
+  { invocation = Not_invoked
+  ; result = Error error
   ; settled_session = None
   ; pending_result_receipts = None
   ; effect_disposition = Keeper_provider_attempt_effect.No_effect_observed
@@ -58,16 +62,19 @@ let dispatch_of_error (error : Agent_core.Error.t) =
   | Agent_core.Error.Internal _
   | Agent_core.Error.Internal_carried _ -> Keeper_attempt_dispatch.Dispatched
 
-(* An official-client lane cannot apply a provider config transform, so a
-   transform on such a lane is refused before the client is invoked. *)
-let dispatch_of_client_result ~provider_config_transform result =
-  match provider_config_transform, result with
-  | Some _, _ -> Keeper_attempt_dispatch.Rejected_before_dispatch
-  | None, Ok _ -> Keeper_attempt_dispatch.Dispatched
-  | None, Error error ->
+let dispatch_of_client_result = function
+  | Ok _ -> Keeper_attempt_dispatch.Dispatched
+  | Error error ->
     if Option.is_some (Keeper_internal_error.guidance_preparation_failure error)
     then Keeper_attempt_dispatch.Rejected_before_dispatch
     else dispatch_of_error error
+;;
+
+let dispatch_evidence outcome ~finalized =
+  match outcome.invocation with
+  | Not_invoked -> Keeper_attempt_dispatch.Rejected_before_dispatch
+  | Client_invoked -> dispatch_of_client_result finalized
+;;
 
 module Effect_cell = struct
   type t = Keeper_provider_attempt_effect.t Atomic.t
@@ -129,7 +136,8 @@ let run ~event_bus ~keeper_name attempt =
       Keeper_official_client_host.with_run_lifecycle_events ~event_bus ~keeper_name
         (fun () -> attempt ~result_scope recorder))
   in
-  { result
+  { invocation = Client_invoked
+  ; result
   ; settled_session = Atomic.get settled_session
   ; pending_result_receipts =
       (match result with

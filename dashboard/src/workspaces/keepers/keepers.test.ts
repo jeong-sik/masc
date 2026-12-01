@@ -66,6 +66,18 @@ import { KeepersWorkspace } from './index'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 
+const absentCompaction = {
+  present: false,
+  epoch_count: 0,
+  archived_turns_count: 0,
+  anchor_bytes: 0,
+  latest_epoch_id: null,
+  observations_count: 0,
+  archived_epochs_through: null,
+  covers_through_turn: null,
+  read_error: null,
+}
+
 const queuedOperations = (
   sequences: readonly number[] = [],
   messageFor = (sequence: number) => `Pending request ${sequence}`,
@@ -2677,7 +2689,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         retractions.push(JSON.parse(String(init?.body)))
         return retraction
       }
-      return json({ keeper, compaction: { present: false }, canonical_turns: { present: false },
+      return json({ keeper, compaction: absentCompaction, canonical_turns: { present: false },
         memory_digest: { present: false }, librarian_molt: {} })
     }))
     const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} />`)
@@ -3067,7 +3079,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/memory-os-internals')) {
         return json({
           keeper: 'code-reviewer-sister',
-          compaction: { present: false, epoch_count: 0, archived_turns_count: 0, anchor_bytes: 0, latest_epoch_id: null, observations_count: 0, archived_epochs_through: null, covers_through_turn: null, read_error: 'compaction crc mismatch' },
+          compaction: { ...absentCompaction, read_error: 'compaction crc mismatch' },
           canonical_turns: { present: false, turn_count: 0, latest_turn_id: null, compaction_watermark_seq: null, compaction_watermark_epoch: null, history_resets_count: 0, read_error: 'canonical log truncated' },
           memory_digest: { present: true, revision: 4, digest_sha256: 'abc', bytes: 120, fact_count: 2, derived_count: 1 },
           librarian_molt: { writer_kind: 'in_process', writer_state: { state: 'stopped', stop: 'snapshot_mismatch' }, pending_molt: { kind: 'compaction' }, available_acts: ['resume'] },
@@ -3472,7 +3484,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         undecodable_lines: 0,
         entries: [],
         activity: { events: [], notes: [] },
-        compaction: { present: false },
+        compaction: absentCompaction,
         canonical_turns: { present: false },
         memory_digest: { present: false },
         librarian_molt: {},

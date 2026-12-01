@@ -264,10 +264,17 @@ let test_current_task_isolation () =
       check (option string) "Bob reads his own selection"
         (Some bob_task) (selected (bob_tool ~id:3 "masc_plan_get_task" []));
       let alice_status = alice_tool ~id:4 "masc_status" [] |> status_snapshot_exn in
-      check bool "Alice's status projects her own selection and claim" true
-        (alice_status |> String.split_on_char '\n' |> List.exists (String.equal
-          (Printf.sprintf "🧭 You: agent=%s | bound=yes | owned=%s | current=%s"
-             alice alice_task alice_task)));
+      let alice_display_name = Masc.Workspace.resolve_agent_name config alice in
+      let expected_identity =
+        Printf.sprintf "🧭 You: agent=%s | bound=yes | owned=%s | current=%s"
+          alice_display_name alice_task alice_task
+      in
+      let observed_identity =
+        String.split_on_char '\n' alice_status
+        |> List.find_opt (String.starts_with ~prefix:"🧭 You: ")
+      in
+      check (option string) "Alice's status projects her own selection and claim"
+        (Some expected_identity) observed_identity;
       check bool "Alice receives no false selection drift" false
         (String_util.contains_substring alice_status "Owned/current drift detected");
       ignore (alice_tool ~id:5 "masc_plan_clear_task" []);

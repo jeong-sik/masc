@@ -128,18 +128,61 @@ let validate_schema schema =
          || List.sort String.compare shape.required <> ["incarnation"; "instance_id"]
       then Error "action context must require exactly instance_id and incarnation"
       else Ok ()
-let check_arguments ~schema ~name ~args =
+let describe_field_constraint
+    ({ path; expected; actual } : Agent_core.Tool_input_validation.field_error) =
+  let expectation = Agent_core.Tool_input_validation.describe_expected expected in
+  match actual with
+  | Missing -> Printf.sprintf "%s is required (%s)" path expectation
+  | Received _ -> Printf.sprintf "%s requires %s" path expectation
+
+let check_arguments ~include_input ~schema ~name ~args =
   Tool_input_contract.check_arguments ~contract:Declared_schema ~schema:(Some schema) ~name ~args
   |> Result.map (fun _ -> ())
-  |> Result.map_error (fun rejection -> rejection.Tool_input_contract.message)
-let rec validate_node ~name schema value =
+  |> Result.map_error (fun (rejection : Tool_input_contract.rejection) ->
+    match include_input, rejection.violation with
+    | false, Field_errors errors ->
+        String.concat ", " (List.map describe_field_constraint errors)
+    | _, _ -> rejection.message)
+
+let alternative_label index schema =
+  let member key = Json_util.assoc_member_opt key schema in
+  let title = List.find_map (fun key -> match member key with
+    | Some (`String label) when String.trim label <> "" -> Some label
+    | Some _ | None -> None) ["title"; "description"] in
+  match title with
+  | Some label -> label
+  | None ->
+      let constants = match member "properties" with
+        | Some (`Assoc properties) ->
+            List.filter_map (fun (key, property) ->
+              Json_util.assoc_member_opt "const" property
+              |> Option.map (fun value -> key ^ ": " ^ Yojson.Safe.to_string value)) properties
+        | Some _ | None -> [] in
+      match constants with
+      | [] -> Printf.sprintf "Alternative %d" (index + 1)
+      | _ :: _ -> String.concat " · " constants
+
+let rec validate_node ?(include_input = true) ~name schema value =
   let* fields = object_ schema in
   let* () = match List.assoc_opt "oneOf" fields with
     | None -> Ok ()
     | Some (`List branches) ->
-        let matches = List.fold_left (fun count branch ->
-          if Result.is_ok (validate_node ~name branch value) then count + 1 else count) 0 branches in
-        if matches = 1 then Ok () else Error (name ^ " must match exactly one schema alternative")
+        let matches, failures =
+          List.mapi (fun index branch ->
+            (* Branch diagnostics describe constraints without echoing the same input. *)
+            match validate_node ~include_input:false ~name branch value with
+            | Ok () -> Either.Left ()
+            | Error reason -> Either.Right (index, branch, reason)) branches
+          |> List.partition_map Fun.id in
+        let expected = name ^ " must match exactly one schema alternative" in
+        (match matches with
+         | [()] -> Ok ()
+         | [] ->
+             let details = List.map (fun (index, branch, reason) ->
+               Printf.sprintf "%s: %s" (alternative_label index branch) reason) failures in
+             Error (String.concat "\n" (expected :: details))
+         | _ :: _ :: _ ->
+             Error (Printf.sprintf "%s (%d matched)" expected (List.length matches)))
     | Some _ -> Error "schema oneOf requires an array" in
   let schema = `Assoc (List.remove_assoc "oneOf" fields) in
   (* The outer value property preserves this node's type/enum/range contract,
@@ -148,7 +191,7 @@ let rec validate_node ~name schema value =
     "required", `List [`String "value"]; "additionalProperties", `Bool false] in
   (* Alternative probes are schema calculations, not dispatched tool calls.
      Only the caller owns the final refusal and its observation. *)
-  let* () = check_arguments ~schema:wrapper ~name ~args:(`Assoc ["value", value]) in
+  let* () = check_arguments ~include_input ~schema:wrapper ~name ~args:(`Assoc ["value", value]) in
   match value with
   | `Assoc _ when List.mem_assoc "oneOf" fields && not (List.mem_assoc "properties" fields) -> Ok ()
   | `Assoc values ->
@@ -159,17 +202,17 @@ let rec validate_node ~name schema value =
                The wrapper above already checks its type/enum/const/ranges;
                canonicalization checks every contained JSON value. *)
             Ok ()
-        | _ -> check_arguments ~schema ~name ~args:value in
+        | _ -> check_arguments ~include_input ~schema ~name ~args:value in
       (match List.assoc_opt "properties" fields with
        | Some (`Assoc properties) ->
            let* _ = traverse (fun (key, value) -> match List.assoc_opt key properties with
-             | Some schema -> validate_node ~name schema value
+             | Some schema -> validate_node ~include_input ~name schema value
              | None -> (match List.assoc_opt "additionalProperties" fields with
                  | Some (`Bool true) -> Ok ()
                  | None | Some _ -> Error ("unknown action field: " ^ key))) values in Ok ()
        | _ -> Error "object action requires declared properties")
   | `List values -> (match List.assoc_opt "items" fields with
-      | Some schema -> let* _ = traverse (validate_node ~name schema) values in Ok ()
+      | Some schema -> let* _ = traverse (validate_node ~include_input ~name schema) values in Ok ()
       | None -> Error "array action requires declared items")
   | _ -> Ok ()
 let validate_value_schema schema =

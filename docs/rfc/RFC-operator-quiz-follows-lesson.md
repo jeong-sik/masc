@@ -169,7 +169,7 @@ cursor 는 지금처럼 문항을 낸 세션만 옮긴다(`quiz_flow.py` `_start
 
 - 수업을 묶은 퀴즈의 binding 은 `since` 를 받는다. 뜻은 수업의 `since` 와 같다: 지난 세션이 남긴 cursor 가 없는 기록 source 를 읽기 시작하는 Unix 시각(초)이다. 가이드는 수업 선언과 같은 값을 적으라고 쓴다.
 - 수업 source 가 있으면 `since` 가 꼭 있어야 하고, 없으면 `since` 를 받지 않는다. binding 스키마를 object 의 `oneOf` 두 갈래로 쓴다: `sources` 가 빈 배열이고 `since` 가 없는 갈래, `sources` 가 하나이고 `since` 가 있는 갈래. host 의 검사기는 object 단위 `oneOf` 를 받고, 값이 갈래 하나에만 맞아야 통과시킨다(`lib/lane_addon/lane_addon_action.ml:82-85, 137-143`). 그래서 틀린 선언은 저장할 때 거절된다.
-  - 갈래로 나누면 거절 문구가 `lane binding must match exactly one schema alternative` 하나가 된다. 검사기가 갈래마다의 거절 이유를 버려서다(#52319). 수업을 묶지 않은 선언의 실수(`timezone` 없음, 모르는 키)도 어느 칸이 틀렸는지 나오지 않는다. 통과와 거절은 그대로다.
+  - 두 갈래에 모두 맞지 않으면 각 갈래의 거절 사유를 보여 준다. 항상 한 갈래에만 맞아야 한다.
 - 값 검사는 수업과 같다. 정수나 실수이고, 유한하고, 0 이상이다. 수업의 `since_of_binding` 을 `addons/records.py` 로 옮겨 두 패키지가 같이 쓴다.
 - `FollowsLesson` 에 `since` 를 더한다(`addons/operator-quiz/quiz_log.py:471-476`). 세션을 열 때 binding 에서 읽어 적고, 그 뒤에는 log 만 읽는다(§3.4).
 - 첫 읽기는 기록 source 마다 이렇게 고른다.

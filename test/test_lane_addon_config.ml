@@ -431,20 +431,20 @@ visibilities = ["public"]
                  [[binding.records]]\nsource_id = \"prs\"\nkind = \"github_pulls\"\nrepository_id = \"masc\"\n";
     check int "the binding also takes wiki and github_pulls grants" 3
       (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true (unwrap (load_in_repository ~path)).binding)));
-    (* The binding schema is two alternatives, and the host's validator names
-       no member of an alternative: a binding that fits neither is refused
-       with this one message, whichever member is wrong (#52319).
-       docs/guides/operator-quiz.md quotes it and the other messages below. *)
-    let unmatched = "lane binding must match exactly one schema alternative" in
+    (* Each rejected branch names the field that prevented a match. *)
     declaration "";
-    check_refusal ~load:load_in_repository "a binding without a time zone is refused before install" path unmatched;
+    check_refusal ~load:load_in_repository "missing time zone names the standalone branch and field" path
+      "Quiz on its own: /value/timezone is required";
+    check_refusal ~load:load_in_repository "the other alternative is named too" path
+      "Quiz after a lesson:";
     declaration "timezone = \"Asia/Seoul\"\nwindow = 3\n";
-    check_refusal ~load:load_in_repository "a binding key the package does not read is refused" path unmatched;
+    check_refusal ~load:load_in_repository "an extra key names the offending field" path
+      "/value/window";
     (* since says where a quiz that follows a lesson reads a record source
        from until a session that asked has left a cursor on that source (RFC
        operator-quiz-follows-lesson §3.8). *)
     declaration "timezone = \"Asia/Seoul\"\nsince = 1794441600\n";
-    check_refusal ~load:load_in_repository "a quiz on its own refuses since" path unmatched;
+    check_refusal ~load:load_in_repository "a quiz on its own refuses since" path "/value/since";
     (* Before the schema the host reads the TOML, turns the binding into JSON
        and checks the shape of each source: a declaration wrong there is
        refused with that check's message. *)
@@ -1163,10 +1163,14 @@ let judge_source_schema_is_enforced () =
     check bool "load_declaration accepts panel snapshot declaration" true (Result.is_ok (load_in_repository ~path)));
   let branch = `Assoc ["type",`String "string"] in
   let union branches = `Assoc ["type",`String "string";"oneOf",`List branches] in
-  check bool "oneOf rejects overlapping alternatives" true
-    (Result.is_error (Lane_addon_action.validate_value ~schema:(union [branch;branch]) ~name:"value" (`String "x")));
-  check bool "oneOf rejects no matching alternative" true
-    (Result.is_error (Lane_addon_action.validate_value ~schema:(union [branch]) ~name:"value" (`Int 1)));
+  let check_union_error label branches value expected =
+    match Lane_addon_action.validate_value ~schema:(union branches) ~name:"value" value with
+    | Ok _ -> fail (label ^ ": accepted")
+    | Error message -> check bool label true (contains message expected) in
+  check_union_error "oneOf reports the number of overlapping alternatives" [branch; branch]
+    (`String "x") "(2 matched)";
+  check_union_error "unnamed alternatives identify their position and expected type" [branch]
+    (`Int 1) "Alternative 1: /value requires string";
   let unconstrained = `Assoc ["type",`String "object";"properties",`Assoc [];
     "additionalProperties",`Bool false] in
   check bool "pure union cannot silently ignore object constraints" true

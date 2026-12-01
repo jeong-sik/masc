@@ -48,7 +48,7 @@ let expect_out_of_range ~label ~schema ~name ~args ~path ~keyword =
   | Error (rejection : Tool_input_validation.rejection) ->
     (match rejection.violation with
      | Tool_input_validation.Argument_out_of_range
-         { path = actual_path; keyword = actual_keyword } ->
+         { path = actual_path; keyword = actual_keyword; _ } ->
        Alcotest.(check string) (label ^ ": path") path actual_path;
        Alcotest.(check bool) (label ^ ": keyword") true (actual_keyword = keyword)
      | Tool_input_validation.Schema_not_registered

@@ -751,6 +751,20 @@ let inflightHitlEpoch: number | null = null
 const inflightHitlSources = new Set<HitlSourceKey>()
 const hitlIncidentLastSig = new Map<string, string>()
 let hitlParsersPromise: Promise<typeof import('./hitl-parsers')> | null = null
+// When the server rejects the tab's credentials (HTTP 401) on the gated
+// HITL paths, auto-refires of the same paths must stop for the rest of the
+// epoch: every notification frame would otherwise re-send the rejected
+// requests, spamming the server log with 401 bundles. The mark is epoch
+// keyed, so a sign-out/rotation/observer-epoch change that re-validates the
+// credentials clears it and normal refresh resumes.
+let hitlCredentialRejectedEpoch: number | null = null
+function noteHitlCredentialRejected(startEpoch: number): void {
+  hitlCredentialRejectedEpoch = startEpoch
+}
+export function hitlCredentialRejectedInCurrentEpoch(): boolean {
+  return hitlCredentialRejectedEpoch !== null
+    && hitlCredentialRejectedEpoch === currentSessionEpoch()
+}
 
 type HitlParsersLoadResult =
   | { readonly ok: true; readonly parsers: typeof import('./hitl-parsers') }
@@ -789,6 +803,14 @@ export async function refreshPendingHitl(
   hitlAbortCtrl?.abort()
   const seq = ++hitlRefreshSeq
   const session = authSession.peek()
+  // Observer-driven refires (subset sources from notification frames) are
+  // suppressed while credentials are rejected in this epoch (#56018).
+  // Explicit full refreshes (no sources) still retry once so credential
+  // rotation recovers without manual reload.
+  const eventDriven = opts !== undefined && opts.sources !== undefined && opts.sources.length > 0
+  if (eventDriven && hitlCredentialRejectedEpoch !== null && hitlCredentialRejectedEpoch === startEpoch) {
+    return
+  }
   if (!canAccessMemberWorkspace(session)) {
     hitlAbortCtrl = null
     inflightHitlEpoch = null
@@ -886,6 +908,7 @@ export async function refreshPendingHitl(
           planRes.error.kind !== 'epoch_stale'
           && planRes.error.kind !== 'aborted'
         ) {
+          if (planRes.error.kind === 'unauthorized') noteHitlCredentialRejected(startEpoch)
           setHitlSourceState('planning', { kind: 'failed', message: planRes.error.message })
           recordHitlIncidentOnce(
             'planning',
@@ -943,6 +966,7 @@ export async function refreshPendingHitl(
           && approvalsRes.error.kind !== 'epoch_stale'
           && approvalsRes.error.kind !== 'aborted'
         ) {
+          if (approvalsRes.error.kind === 'unauthorized') noteHitlCredentialRejected(startEpoch)
           setHitlSourceState('approvals', { kind: 'failed', message: approvalsRes.error.message })
           recordHitlIncidentOnce(
             'approvals',
@@ -987,6 +1011,7 @@ export async function refreshPendingHitl(
           && asksRes.error.kind !== 'epoch_stale'
           && asksRes.error.kind !== 'aborted'
         ) {
+          if (asksRes.error.kind === 'unauthorized') noteHitlCredentialRejected(startEpoch)
           setHitlSourceState('asks', { kind: 'failed', message: asksRes.error.message })
           recordHitlIncidentOnce(
             'asks',
@@ -1037,6 +1062,7 @@ export async function refreshPendingHitl(
           && gateRes.error.kind !== 'epoch_stale'
           && gateRes.error.kind !== 'aborted'
         ) {
+          if (gateRes.error.kind === 'unauthorized') noteHitlCredentialRejected(startEpoch)
           setHitlSourceState('gate', { kind: 'failed', message: gateRes.error.message })
           recordHitlIncidentOnce(
             'gate',
@@ -1078,6 +1104,7 @@ export async function refreshPendingHitl(
           && planRes.error.kind !== 'epoch_stale'
           && planRes.error.kind !== 'aborted'
         ) {
+          if (planRes.error.kind === 'unauthorized') noteHitlCredentialRejected(startEpoch)
           setHitlSourceState('planning', { kind: 'failed', message: planRes.error.message })
           recordHitlIncidentOnce(
             'planning',
@@ -1141,6 +1168,7 @@ export async function refreshPendingHitl(
           && verifRes.error.kind !== 'epoch_stale'
           && verifRes.error.kind !== 'aborted'
         ) {
+          if (verifRes.error.kind === 'unauthorized') noteHitlCredentialRejected(startEpoch)
           setHitlSourceState('verification', { kind: 'failed', message: verifRes.error.message })
           recordHitlIncidentOnce(
             'verification',
@@ -1386,6 +1414,9 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
   const unsubEpoch = sessionEpoch.subscribe((epoch) => {
     if (epoch === lastEpoch) return
     lastEpoch = epoch
+    // An epoch change means sign-out/rotation/observer state changed; the
+    // credential may now be valid, so release the suppression mark.
+    hitlCredentialRejectedEpoch = null
     if (hitlDebounceTimer) {
       clearTimeout(hitlDebounceTimer)
       hitlDebounceTimer = null
@@ -1451,6 +1482,7 @@ export function resetShellStateForTests(): void {
   inflightHitlEpoch = null
   inflightHitlSources.clear()
   hitlIncidentLastSig.clear()
+  hitlCredentialRejectedEpoch = null
   for (const id of [...shellToastTimers.keys()]) {
     clearShellToastTimer(id)
   }

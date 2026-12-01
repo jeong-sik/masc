@@ -613,6 +613,45 @@ describe('Proposal A+ Shell components', () => {
     expect(historicalIncidents.value.some((inc) => inc.source === 'verification' && inc.summary.includes('timeout'))).toBe(true)
   })
 
+  it('refreshPendingHitl stops observer-driven refires once credentials are rejected in the epoch (#56018)', async () => {
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      authMethods: AUTH_METHODS,
+      workspaceId: 'default',
+    }
+    const rejectedFetch = vi.fn((_input: RequestInfo | URL) =>
+      Promise.resolve(new Response(JSON.stringify({ auth_error_code: 'invalid' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      })))
+    const fetchImpl = rejectedFetch as unknown as typeof fetch
+
+    // First full refresh retries the rejected paths and marks this epoch.
+    await refreshPendingHitl(fetchImpl)
+    expect(rejectedFetch.mock.calls.length).toBeGreaterThan(0)
+
+    // Observer-driven (subset sources) refires are suppressed in this epoch.
+    const before = rejectedFetch.mock.calls.length
+    await refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
+    expect(rejectedFetch.mock.calls.length).toBe(before)
+
+    // An explicit full refresh still retries once (credential rotation recovery).
+    await refreshPendingHitl(fetchImpl)
+    expect(rejectedFetch.mock.calls.length).toBeGreaterThan(before)
+
+    // Suppression remains after that retry re-confirmed the rejection.
+    const settled = rejectedFetch.mock.calls.length
+    await refreshPendingHitl(fetchImpl, { sources: ['gate'] })
+    expect(rejectedFetch.mock.calls.length).toBe(settled)
+
+    // An epoch change (rotation/re-auth) releases the suppression.
+    bumpSessionEpoch()
+    await refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
+    expect(rejectedFetch.mock.calls.length).toBeGreaterThan(settled)
+  })
+
   it('surfaces multi-account unbridged HITL sources and single-user fetch failures honestly in FastApprovalStrip & Quick-Peek without imposing a default timeout on apiMutate', async () => {
     // 1. P2-1: apiMutate has NO implicit 15s default timeout (must not abort slow mutations)
     vi.useFakeTimers()

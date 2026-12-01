@@ -8102,9 +8102,9 @@ and execute_action ~now (m : Model.t) action =
             ( m.server_identity.workspace
             , Knowledge_store.artifact_detail_for_entry art m.knowledge )
           with
-          | Some ws, Some detail ->
+          | Some ws, Some ({ sharing = Some sharing; _ } as detail) ->
               let operation_id = Random_id.uuid_v7 () in
-              let next_shared = not detail.shared in
+              let next_shared = not sharing.shared in
               ( Model.with_toast ~now ~level:Model.Toast_info
                   (Say.make
                      ~ko:
@@ -8125,7 +8125,7 @@ and execute_action ~now (m : Model.t) action =
                             id = detail.artifact.id;
                             shared = next_shared;
                             operation_id;
-                            expected_version = detail.share_version;
+                            expected_version = sharing.version;
                             expected_artifact_revision = detail.artifact.revision;
                             expected_artifact_sha256 = detail.artifact.body.sha256;
                           };
@@ -8135,6 +8135,13 @@ and execute_action ~now (m : Model.t) action =
               ( Model.with_toast ~now ~level:Model.Toast_warning
                   (Say.make ~ko:"서버 워크스페이스 정보가 아직 로드되지 않았습니다"
                      ~en:"Server workspace identity not loaded yet")
+                  m
+              , [] )
+          | Some _, Some { sharing = None; _ } ->
+              ( Model.with_toast ~now ~level:Model.Toast_warning
+                  (Say.make
+                     ~ko:"이 산출물의 외부 공유 상태를 알 수 없습니다"
+                     ~en:"External sharing status is unavailable for this artifact")
                   m
               , [] )
           | Some _, None ->

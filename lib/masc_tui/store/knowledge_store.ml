@@ -1110,7 +1110,7 @@ let apply_artifact_share_result ~observed_at
     | Some d when String.equal d.artifact.id res.id ->
         Observed.settle
           (Observed.answer ~observed_at
-             { d with shared = res.shared; share_version = res.version })
+             { d with sharing = Some { shared = res.shared; version = res.version } })
           t.active_artifact_detail
     | Some _ | None -> t.active_artifact_detail
   in

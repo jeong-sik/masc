@@ -258,6 +258,8 @@ let test_a_document_holds_the_latest_revision fixture =
   (match Wire.decode_published_artifact_detail json with
    | Error message -> fail message
    | Ok detail ->
+     check bool "external sharing observation was withheld" true
+       (Option.is_none detail.sharing);
      check (pair string string) "the TUI reads the shared document and its MIME"
        (current_content, "text/markdown")
        (detail.content, detail.artifact.body.mime));

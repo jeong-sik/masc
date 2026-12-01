@@ -5121,8 +5121,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       artifact = art1;
       content = "<!doctype html><h1>Full Report</h1>";
       revisions = [];
-      shared = false;
-      share_version = 0;
+      sharing = Some { shared = false; version = 0 };
     }
   in
   let m_mv_loaded =
@@ -10912,8 +10911,7 @@ let test_feature_wave1_store_and_polish_nits () =
       artifact = art_a;
       content = "<h1>STALE ALPHA</h1>";
       revisions = [];
-      shared = false;
-      share_version = 0;
+      sharing = Some { shared = false; version = 0 };
     }
   in
   let m_art_after_stale, _ =
@@ -13803,8 +13801,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       artifact = art_dive;
       content = "<h1>Dive</h1>";
       revisions = [];
-      shared = false;
-      share_version = 1;
+      sharing = Some { shared = false; version = 1 };
     }
   in
   let m_with_ws =
@@ -22683,8 +22680,7 @@ let test_layer1_input_esc_focus_traps () =
       artifact = art;
       content = "needle line 1\n\nfiller\n\nneedle line 2";
       revisions = [];
-      shared = false;
-      share_version = 1;
+      sharing = Some { shared = false; version = 1 };
     }
   in
   let m_art_n =
@@ -29695,8 +29691,7 @@ let () =
                 {
                   artifact = art_entry;
                   content = "# Rev 2";
-                  shared = false;
-                  share_version = 0;
+                  sharing = Some { shared = false; version = 0 };
                   revisions =
                     [
                       mk_rev 1 "Rev 1" '1' 64 1_795_253_900.0;
@@ -31965,8 +31960,7 @@ let () =
                   artifact = art;
                   content = art_body;
                   revisions = [];
-                  shared = false;
-                  share_version = 1;
+                  sharing = Some { shared = false; version = 1 };
                 }
               in
               let base0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in

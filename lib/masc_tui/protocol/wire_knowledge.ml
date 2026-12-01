@@ -1669,12 +1669,13 @@ type artifact_revision_summary = {
   goal_id : string option;
 }
 
+type artifact_sharing = { shared : bool; version : int }
+
 type published_artifact_detail = {
   artifact : artifact_entry;
   content : string;
   revisions : artifact_revision_summary list;
-  shared : bool;
-  share_version : int;
+  sharing : artifact_sharing option;
 }
 
 let artifact_format_of_mime mime_type =
@@ -1803,11 +1804,16 @@ let decode_published_artifact_detail json =
   let* revisions =
     decode_list "revisions" decode_artifact_revision_summary rev_items
   in
-  let* shared_opt = optional_bool_field body "shared" in
-  let shared = Option.value ~default:false shared_opt in
-  let* share_ver_opt = optional_int_field body "share_version" in
-  let share_version = Option.value ~default:0 share_ver_opt in
-  Ok { artifact; content; revisions; shared; share_version }
+  let* shared = optional_bool_field body "shared" in
+  let* version = optional_int_field body "share_version" in
+  let* sharing =
+    match (shared, version) with
+    | None, None -> Ok None
+    | Some shared, Some version -> Ok (Some { shared; version })
+    | None, Some _ | Some _, None ->
+        Error "artifact sharing requires both shared and share_version"
+  in
+  Ok { artifact; content; revisions; sharing }
 
 type board_hearth_entry = {
   name : string;

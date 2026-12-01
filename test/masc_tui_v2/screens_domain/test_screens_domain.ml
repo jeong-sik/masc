@@ -3844,8 +3844,7 @@ let test_feature_wave1_domain_renders () =
       artifact = sel_art;
       content = "<!doctype html>\n<h1>Daily Scorecard HTML Body</h1>";
       revisions = [];
-      shared = false;
-      share_version = 0;
+      sharing = Some { shared = false; version = 0 };
     }
   in
   let m_art =
@@ -4265,8 +4264,7 @@ let test_wave2_tools_artifacts_board_renders () =
             goal_id = None;
           };
         ];
-      shared = true;
-      share_version = 1;
+      sharing = Some { shared = true; version = 1 };
     }
   in
   let chk : Wire_knowledge.artifact_check =

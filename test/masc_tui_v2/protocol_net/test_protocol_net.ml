@@ -5071,7 +5071,10 @@ let test_feature_wave1_wire_decoders () =
   Alcotest.(check int) "detail revisions" 1 (List.length detail.revisions);
   Alcotest.(check string) "detail revision _blob sha" "prevsha"
     (List.hd detail.revisions).sha256;
-  Alcotest.(check bool) "detail shared" true detail.shared;
+  Alcotest.(check (option (pair bool int))) "detail sharing includes its version"
+    (Some (true, 2))
+    (Option.map (fun (s : Wire_knowledge.artifact_sharing) -> (s.shared, s.version))
+       detail.sharing);
 
   (* 2. Rich Browser Lane clients + inventoryIssues + per-tab read *)
   let bl =

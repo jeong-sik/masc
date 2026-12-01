@@ -2077,19 +2077,21 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     | `Document -> Say.resolve lang (Say.make ~ko:"문서" ~en:"Doc")
     | `Raw_source -> Say.resolve lang (Say.make ~ko:"원본" ~en:"Raw")
   in
+  let sharing = Option.bind detail_opt (fun d -> d.sharing) in
   let badge =
     match art_opt with
     | None -> None
     | Some a ->
-        let rev_total =
-          match detail_opt with
-          | Some d when d.revisions <> [] -> List.length d.revisions
-          | Some _ | None -> a.revision
-        in
         let eff_rev =
           match detail_opt with
           | Some d -> d.artifact.revision
           | None -> a.revision
+        in
+        let revision =
+          match detail_opt with
+          | Some d when d.revisions <> [] ->
+              Printf.sprintf "r%d/%d" eff_rev (List.length d.revisions)
+          | Some _ | None -> Printf.sprintf "r%d" eff_rev
         in
         let chk_s =
           match Knowledge_store.artifact_check_for ~id:a.id ~revision:eff_rev k with
@@ -2097,14 +2099,15 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           | Some _ | None -> ""
         in
         let share_s =
-          match detail_opt with
-          | Some d when d.shared -> " · Shared"
-          | Some _ | None -> ""
+          match sharing with
+          | Some { shared = true; _ } ->
+              " · " ^ Say.resolve lang (Say.make ~ko:"외부 공유 중" ~en:"Shared")
+          | Some { shared = false; _ } | None -> ""
         in
         Some
           (H.make_badge ~tone:Theme.Status_active
-             (Printf.sprintf "%s%s · r%d/%d · %s%s" chk_s fmt_tok eff_rev
-                (Int.max eff_rev rev_total) mode_lbl share_s))
+             (Printf.sprintf "%s%s · %s · %s%s" chk_s fmt_tok revision
+                mode_lbl share_s))
   in
   let is_html_artifact =
     match art_opt with
@@ -2152,23 +2155,30 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         let check_opt =
           Knowledge_store.artifact_check_for ~id:eff_art.id ~revision:eff_rev k
         in
-        let checked =
-          match check_opt with Some c -> c.checked | None -> false
+        let check_label =
+          match (check_opt, Observed.to_option k.artifact_checks) with
+          | Some { checked = true; _ }, _ ->
+              Some
+                (Glyph.to_utf8 Glyph.Check_mark ^ " "
+                 ^ Say.resolve lang (Say.make ~ko:"확인됨" ~en:"Checked"))
+          | Some { checked = false; _ }, _ | None, Some _ ->
+              Some
+                (Glyph.to_utf8 Glyph.Live_idle ^ " "
+                 ^ Say.resolve lang (Say.make ~ko:"미확인" ~en:"Unchecked"))
+          | None, None -> None
         in
-        let shared =
-          match detail_opt with Some d -> d.shared | None -> false
+        let share_label =
+          Option.map
+            (fun (s : Wire_knowledge.artifact_sharing) ->
+              Say.resolve lang
+                (if s.shared then Say.make ~ko:"외부 공유 중" ~en:"Shared"
+                 else Say.make ~ko:"비공개" ~en:"Private"))
+            sharing
         in
         let sub_s =
-          Printf.sprintf "%s · %s · %s · %s" eff_art.id eff_art.body.mime
-            (if checked then
-               Glyph.to_utf8 Glyph.Check_mark ^ " "
-               ^ Say.resolve lang (Say.make ~ko:"확인됨" ~en:"Checked")
-             else
-               Glyph.to_utf8 Glyph.Live_idle ^ " "
-               ^ Say.resolve lang (Say.make ~ko:"미확인" ~en:"Unchecked"))
-            (if shared then
-               Say.resolve lang (Say.make ~ko:"외부 공유 중" ~en:"Shared")
-             else Say.resolve lang (Say.make ~ko:"비공개" ~en:"Private"))
+          String.concat " · "
+            ([ eff_art.id; eff_art.body.mime ]
+             @ List.filter_map Fun.id [ check_label; share_label ])
         in
         Card.draw_section_band ~pad_x grid
           ~rect:(Rect.make ~x:inner.x ~y:inner.y ~w:inner.w ~h:band_h)

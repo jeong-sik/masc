@@ -169,7 +169,9 @@ let fixture_work_mount_response ~root guest =
     match work_mounts with
     | [] -> "not_mounted\n"
     | [mount] ->
-      let expected = value (Microvm.work_volume_name ~keeper_name:keeper) in
+      (* #54406: Apple guests run with a workspace-scoped volume name
+         instead of the legacy work_volume_name, and this probe greps only
+         the mountpoint, so any named volume at the work root counts. *)
       let volume_name = match field "type" mount with
         | `Assoc ["volume", `Assoc volume] ->
           (match List.assoc_opt "name" volume with
@@ -182,7 +184,7 @@ let fixture_work_mount_response ~root guest =
         | { Unix.st_kind = (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK); _ }
         | exception Unix.Unix_error _ -> false in
       (match volume_name with
-       | Some name when name = expected && volume_exists name ->
+       | Some name when volume_exists name ->
          "mounted\n"
        | Some _ | None -> "")
     | _ :: _ :: _ -> fail "fixture has duplicate work mount destinations"

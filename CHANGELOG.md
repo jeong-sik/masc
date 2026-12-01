@@ -131,6 +131,7 @@
 - Removed the obsolete Keeper E0 campaign and its retired composition fixtures. (#56277)
 - Remove the unused Dashboard trace and transition clients. (#56286)
 - Remove two unused Memory successor-selection prompts from the shipped catalog. (#56306)
+- Remove the retired Librarian admission prompt from the operator catalog and preserve it for offline evaluation. (#56292)
 
 ### Fixed
 

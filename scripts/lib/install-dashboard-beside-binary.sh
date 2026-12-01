@@ -3,6 +3,17 @@
 # are selected together, using the exact staged binary's source declaration.
 # The release installer has its own manifest-bound publication path.
 
+# The Vite marker is only issued from a clean source checkout. Do not treat
+# a directory that belongs to some parent worktree as the source root.
+dashboard_checkout_clean_commit() {
+  local root=$1 top status
+  top=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || return 1
+  [ "$top" = "$root" ] || return 1
+  status=$(git -C "$root" status --porcelain --untracked-files=normal) || return 1
+  [ -z "$status" ] || return 1
+  git -C "$root" rev-parse --verify HEAD
+}
+
 # Print the declared source. Exit 2 means no bundle, and 1 means an existing
 # or unobservable bundle cannot prove its source.
 dashboard_bundle_commit() {
@@ -150,7 +161,7 @@ install_server_and_dashboard() {
       printf '%s\n' "install-local-build: kept Dashboard at $dest for server source $source"
     else
       if [ -z "$checkout_commit" ] || [ "$checkout_commit/clean" != "$source" ]; then
-        refuse "no Dashboard bundle matches server source $source; the installed pair was not changed. Build the Dashboard and server from the same clean checkout."
+        refuse "no Dashboard bundle matches server source $source; the installed pair was not changed. Run scripts/build-dashboard-if-needed.sh and build the server from the same clean checkout."
       fi
       install_bundle=true
     fi

@@ -52,7 +52,8 @@
 # commit as the staged binary. The install keeps a matching bundle, installs a
 # matching checkout bundle with a backup, or stops before replacing the pair.
 # If neither location has a built bundle, a binary-only install is allowed.
-# This script uses the output from build-dashboard-if-needed.sh (make build).
+# A normal build prepares a matching Dashboard from its clean checkout.
+# --skip-build uses the existing output of build-dashboard-if-needed.sh.
 #
 # Pele, the TUI's Mermaid and SVG renderer, goes with masc-tui (#47301). A
 # prefix that holds masc-pele gets this checkout's tools/pele through
@@ -72,7 +73,7 @@
 #                   checkout, e.g. `git fetch origin main &&
 #                   scripts/install-local-build.sh --from origin/main`. The
 #                   worktree is detached and only --from moves it, so the
-#                   server and the guest exec shim are built from one source
+#                   server, Dashboard and guest exec shim use one source
 #                   while other sessions pull or edit this checkout. The
 #                   selected revision supplies its own installer. Not with
 #                   --skip-build or --build-dir, which install another build
@@ -736,6 +737,17 @@ prepare_server_workspace() {
 if ! lock_local_install_prefix "$prefix"; then
   echo "install-local-build: could not lock $prefix; the installed programs were not changed" >&2
   exit 1
+fi
+# A build we own can prepare its Dashboard in the same checkout, including
+# the detached --from worktree. Reuse a matching prefix bundle under the same
+# lock that protects its publication. The transaction still checks the
+# staged binary's declaration before replacing the pair.
+if [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
+   [ -f "$repo/dashboard/package.json" ] &&
+   dashboard_commit=$(dashboard_checkout_clean_commit "$repo") &&
+   [ "$(dashboard_bundle_commit "$prefix/assets/dashboard")" != "$dashboard_commit" ]; then
+  "$repo/scripts/build-dashboard-if-needed.sh"
+  step_done "Dashboard build"
 fi
 install_server_and_dashboard "$repo/assets/dashboard" "$prefix" "$build_dir/main_eio.exe" prepare_server_workspace
 step_done "server, Dashboard and exec shim"

@@ -3,7 +3,7 @@
 # Default target — OCaml + dashboard
 all: build-all
 
-# Build OCaml + dashboard (dashboard rebuilds only when sources changed)
+# Build OCaml and keep the Dashboard on the checkout source revision
 build:
 	scripts/dune-local.sh build
 	@scripts/build-dashboard-if-needed.sh

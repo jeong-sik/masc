@@ -164,9 +164,12 @@ ln -sf "$PWD/_build/default/bin/masc_tui.exe" ~/.local/bin/masc-tui
 
 Alternatively, `scripts/install-local-build.sh` builds and copies `masc`,
 `masc-tui` and the deployment preflight tools into `~/.local/bin` in one step.
-It puts the dashboard bundle that `make build` made beside them, in
-`~/.local/bin/assets/dashboard`, so every workspace you start with that `masc`
-serves the same bundle.
+From a clean checkout with pnpm or Corepack, it prepares the Dashboard
+for the same commit and puts it in `~/.local/bin/assets/dashboard`. Every
+workspace started with that `masc` serves the same bundle. With
+`--skip-build`, prepare the server and Dashboard from the same clean
+checkout first. A server built from local edits can install without a
+Dashboard when neither the checkout nor the prefix holds a bundle.
 Run it in the shell where you applied `eval "$(opam env)"`. If an update
 changes `masc.opam.locked`, rerun `opam install ./masc.opam --deps-only --locked`
 in that switch before rebuilding. For a new workspace:
@@ -178,8 +181,8 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 
 When other sessions pull or edit the checkout while you install, install a
 commit with `--from`. It builds and installs that commit from the detached
-worktree `.worktrees/deploy`, which only `--from` moves, so the server and the
-guest exec shim come from one source:
+worktree `.worktrees/deploy`, which only `--from` moves. The server, Dashboard
+and guest exec shim use the selected commit.
 
 ```bash
 git fetch origin main && scripts/install-local-build.sh --from origin/main

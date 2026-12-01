@@ -4599,7 +4599,9 @@
  (alias runtest-test_install_dashboard_beside_binary)
  (deps
   test_install_dashboard_beside_binary.sh
+  ../mk/build.mk
   ../scripts/install-local-build.sh
+  ../scripts/build-dashboard-if-needed.sh
   ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/lib/install-dashboard-beside-binary.sh)
  (action

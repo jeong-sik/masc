@@ -241,4 +241,91 @@ if run_installer "$dir" >"$OUT" 2>"$ERR"; then fail "CLI installed a mismatched 
 assert_server "$dir/prefix" "$new_commit"
 assert_bundle "$dir/prefix" "$new_commit" selected
 
+# Use the real Make target, builder, and installer for a Git checkout. The
+# tool stand-ins only provide the outputs of Dune and Vite.
+dir="$FIXTURE_DIR/source-workflow"
+configure_installer "$dir"
+repo="$dir/repo"
+mkdir -p "$repo/dashboard" "$repo/mk" "$dir/tools"
+cp "$ROOT_DIR/scripts/build-dashboard-if-needed.sh" "$repo/scripts/"
+cp "$ROOT_DIR/mk/build.mk" "$repo/mk/"
+cp -R "$repo/_build/default/bin" "$dir/build-outputs"
+export MASC_TEST_BUILD_OUTPUTS="$dir/build-outputs"
+export MASC_TEST_DASHBOARD_BUILDS="$dir/dashboard-builds"
+printf '%s\n' '/_build/' '/assets/' '/.worktrees/' '/dashboard/node_modules/' >"$repo/.gitignore"
+printf '%s\n' '{"scripts":{"build":"vite build"}}' >"$repo/dashboard/package.json"
+cat >"$repo/scripts/dune-local.sh" <<'DUNE'
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p _build/default/bin
+cp "$MASC_TEST_BUILD_OUTPUTS"/*.exe _build/default/bin/
+printf '#!/usr/bin/env bash\n# MASC_SOURCE_IDENTITY=%s/clean;\nexit 0\n' \
+  "$(git rev-parse HEAD)" >_build/default/bin/main_eio.exe
+chmod +x _build/default/bin/main_eio.exe
+DUNE
+cat >"$dir/tools/pnpm" <<'PNPM'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "${MASC_TEST_FORBID_DASHBOARD_BUILD:-0}" != 1 ] || exit 1
+case "$1" in
+  install) mkdir -p node_modules ;;
+  run)
+    [ "$2" = build ]
+    [ -z "$(git status --porcelain --untracked-files=normal)" ]
+    commit=$(git rev-parse HEAD)
+    out=../assets/dashboard
+    mkdir -p "$out/accounts"
+    printf '%s\n' "$commit" >"$out/index.html"
+    printf '%s\n' "$commit" >"$out/accounts/index.html"
+    printf '{"schema":"masc.dashboard-build.v1","source_commit":"%s"}\n' "$commit" >"$out/.build-identity.json"
+    printf '%s\n' "$commit" >>"$MASC_TEST_DASHBOARD_BUILDS"
+    ;;
+  *) exit 2 ;;
+esac
+PNPM
+chmod +x "$repo/scripts/dune-local.sh" "$dir/tools/pnpm"
+git init -q -b fixture "$repo"
+git -C "$repo" config core.hooksPath "$dir/no-hooks"
+git -C "$repo" config user.name fixture
+git -C "$repo" config user.email fixture@example.invalid
+commit_fixture() {
+    printf '%s\n' "$1" >"$repo/core.ml"
+    git -C "$repo" add -- .gitignore core.ml scripts mk dashboard
+    git -C "$repo" commit -qm "$1"
+    git -C "$repo" rev-parse HEAD
+}
+export PATH="$dir/tools:$PATH"
+first=$(commit_fixture first)
+(cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first make build failed"; }
+run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first install failed"; }
+assert_server "$dir/prefix" "$first"
+assert_bundle "$dir/prefix" "$first" "$first"
+
+second=$(commit_fixture second)
+(cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "second make build failed"; }
+run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "server-only source change did not install"; }
+assert_server "$dir/prefix" "$second"
+assert_bundle "$dir/prefix" "$second" "$second"
+(cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || fail "unchanged make build failed"
+[ "$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')" = 2 ] ||
+    fail "unchanged clean build rebuilt the Dashboard"
+
+third=$(commit_fixture third)
+(cd "$repo" && bash scripts/install-local-build.sh --from "$third" \
+    --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "selected worktree did not build and install its Dashboard"; }
+assert_server "$dir/prefix" "$third"
+assert_bundle "$dir/prefix" "$third" "$third"
+[ "$(dashboard_bundle_commit "$repo/.worktrees/deploy/assets/dashboard" checkout)" = "$third" ] ||
+    fail "the deploy worktree did not build its own Dashboard"
+
+# A prefix with the right Dashboard can reinstall offline even if this
+# deploy worktree no longer holds the generated bundle.
+mv "$repo/.worktrees/deploy/assets/dashboard" "$dir/removed-deploy-dashboard"
+(cd "$repo" && MASC_TEST_FORBID_DASHBOARD_BUILD=1 bash scripts/install-local-build.sh --from "$third" \
+    --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "matching prefix bundle did not reinstall offline"; }
+assert_server "$dir/prefix" "$third"
+assert_bundle "$dir/prefix" "$third" "$third"
+
 echo "local installer publishes the selected server and matching Dashboard, or preserves the previous pair"

@@ -395,19 +395,6 @@ let authorize_account walk_owner ~runtime_id account =
   |> Result.map_error account_refused
 ;;
 
-let provider_account_id_of_attempt ~(runtime : Runtime_instance.t) =
-  match runtime.Runtime_instance.execution with
-  | Runtime_execution.Claude_code config ->
-    Runtime_account_access.person_provider_account_id config.account_home
-  | Runtime_execution.Codex_app_server config ->
-    Runtime_account_access.person_provider_account_id config.account_home
-  | Runtime_execution.Agent_core _ ->
-    if Runtime_execution.is_person_execution runtime.execution
-    then Authz_types.Provider_account_id.of_string runtime.provider.id |> Result.to_option
-    else None
-  | Runtime_execution.Antigravity_cli _ | Runtime_execution.Acp _ -> None
-;;
-
 let account_call_wait_timeout_override_sec : float option ref = ref None
 
 let account_call_wait_timeout_sec () =
@@ -424,7 +411,7 @@ let with_account_call_wait_timeout_sec timeout_s f =
 ;;
 
 let with_account_call_slot ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on_busy f =
-  match provider_account_id_of_attempt ~runtime with
+  match Runtime_execution.provider_account_id runtime.execution with
   | None -> f ()
   | Some account_id ->
     let acquired =

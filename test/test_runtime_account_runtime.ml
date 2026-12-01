@@ -272,7 +272,10 @@ streaming = true
            runtime.provider.catalog_provider;
          (match runtime.execution with
           | Runtime_execution.Agent_core sealed ->
-            check bool "HTTP runtime sealed as Person_api" true (Runtime_account_access.is_person_api sealed);
+            check (option string) "HTTP call slot belongs to the sealed account"
+              (Some (Authz_types.Provider_account_id.to_string account_id))
+              (Option.map Authz_types.Provider_account_id.to_string
+                 (Runtime_execution.provider_account_id runtime.execution));
             let decl = Runtime_account_access.api_declaration sealed in
             check string "api_declaration api_key empty" "" (decl.api_key :> string);
             check int "api_declaration headers stripped" 0 (List.length decl.headers);

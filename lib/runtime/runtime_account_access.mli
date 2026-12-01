@@ -425,6 +425,10 @@ val seal_person_api
   -> Llm_provider.Provider_config.t
   -> api_sealed
 
+(** The account that owns a sealed personal API configuration. A host
+    configuration has no personal call slot. *)
+val api_provider_account_id : api_sealed -> Authz_types.Provider_account_id.t option
+
 (** Whether [api_sealed] is sealed for a person's API key account rather than a
     host/operator account. *)
 val is_person_api : api_sealed -> bool

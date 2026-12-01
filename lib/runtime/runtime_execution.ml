@@ -61,12 +61,14 @@ let same_account_selection left right =
     , _ -> false
 ;;
 
-let is_person_execution = function
-  | Claude_code { account_home; _ } -> Runtime_account_access.is_person_sealed account_home
-  | Codex_app_server { account_home; _ } -> Runtime_account_access.is_person_sealed account_home
-  | Agent_core sealed -> Runtime_account_access.is_person_api sealed
-  | Antigravity_cli _ | Acp _ -> false
+let provider_account_id = function
+  | Claude_code { account_home; _ } -> Runtime_account_access.person_provider_account_id account_home
+  | Codex_app_server { account_home; _ } -> Runtime_account_access.person_provider_account_id account_home
+  | Agent_core sealed -> Runtime_account_access.api_provider_account_id sealed
+  | Antigravity_cli _ | Acp _ -> None
 ;;
+
+let is_person_execution t = Option.is_some (provider_account_id t)
 
 type checkpoint_owner =
   | Masc_agent_core

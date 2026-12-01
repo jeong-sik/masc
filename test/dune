@@ -784,7 +784,6 @@
   test_shell_costume
   test_subset_rewrite
   test_keeper_classifier_helper
-  test_turn_id_propagation
   test_keeper_turn_fsm_emit
   test_keeper_event_queue
   test_keeper_event_queue_bulk
@@ -1143,7 +1142,6 @@
   test_shell_costume
   test_subset_rewrite
   test_keeper_classifier_helper
-  test_turn_id_propagation
   test_keeper_turn_fsm_emit
   test_keeper_event_queue
   test_keeper_event_queue_bulk

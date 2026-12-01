@@ -111,26 +111,18 @@ let test_entry_to_json_keeper_name_none_serializes_system () =
   in
   Alcotest.(check string) "keeper_name None → \"system\"" "system" keeper_name_val
 
-let test_entry_to_json_keeper_name_some_preserves () =
-  let entry : Log.Ring.entry = {
-    seq = 2;
-    ts = "2026-05-26T00:00:00Z";
-    level = Log.Info;
-    source = Log.Structured;
-    module_name = "test";
-    keeper_name = Some "my-keeper";
-    turn_id = None;
-    message = "test message";
-    details = `Null;
-    category = None;
-    diagnostic_kind = None;
-  } in
-  let json = Log.Ring.entry_to_json entry in
-  let keeper_name_val =
-    Yojson.Safe.Util.member "keeper_name" json
-    |> Yojson.Safe.Util.to_string
-  in
-  Alcotest.(check string) "keeper_name Some preserved" "my-keeper" keeper_name_val
+let test_keeper_turn_identity_reaches_the_log_row () =
+  let before = latest_seq () in
+  let message = "retaining a Keeper turn in the log" in
+  Log.Keeper.error ~keeper_name:"my-keeper" ~turn_id:17 "%s" message;
+  let entries = Log.Ring.recent ~module_filter:"Keeper" ~since_seq:before () in
+  match List.find_opt (fun (entry : Log.Ring.entry) -> String.equal entry.message message) entries with
+  | None -> Alcotest.fail "Keeper event missing from the log"
+  | Some entry ->
+    let json = Log.Ring.entry_to_json entry in
+    let open Yojson.Safe.Util in
+    Alcotest.(check string) "emitting Keeper" "my-keeper" (member "keeper_name" json |> to_string);
+    Alcotest.(check int) "emitting turn" 17 (member "turn_id" json |> to_int)
 
 (* #49742: the diagnostic kind is an in-memory field only — the sink wire
    schema (LogEntryRawSchema) must not gain a key for it. *)
@@ -374,8 +366,8 @@ let () =
           "entry_to_json: keeper_name=None serializes as \"system\" (#18465)"
           `Quick test_entry_to_json_keeper_name_none_serializes_system;
         Alcotest.test_case
-          "entry_to_json: keeper_name=Some preserves value"
-          `Quick test_entry_to_json_keeper_name_some_preserves;
+          "Keeper turn identity reaches the log row"
+          `Quick test_keeper_turn_identity_reaches_the_log_row;
         Alcotest.test_case
           "entry_to_json: diagnostic_kind stays off the wire (#49742)"
           `Quick test_entry_to_json_omits_diagnostic_kind;

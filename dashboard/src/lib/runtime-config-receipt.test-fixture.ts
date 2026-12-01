@@ -62,7 +62,7 @@ export function committedRuntimeTomlConfigFixture(
   config: RuntimeTomlConfigFixtureInput,
   options: CommittedRuntimeTomlConfigFixtureOptions = {},
 ): CommittedRuntimeTomlConfig {
-  const sourceRevision = 'runtime-source-revision'
+  const sourceRevision = 'a'.repeat(64)
   const application = config.application
   const skills = options.skills ?? {
     state: 'published',

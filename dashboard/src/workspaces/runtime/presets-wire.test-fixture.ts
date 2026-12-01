@@ -83,10 +83,10 @@ export const committedRuntime = {
   status: 'committed',
   commit: {
     source_revision: 'a'.repeat(64),
-    order: 'replaced',
+    order: '7',
     durability: 'unconfirmed',
     durability_detail: 'parent directory sync failed',
-    warnings: [{ code: 'lock_release_unconfirmed', detail: 'flock release returned EIO' }],
+    warnings: [{ code: 'runtime_config_lock_release_unconfirmed', detail: 'flock release returned EIO' }],
     ignored_legacy_keys: [],
   },
   exact_output_registry: { status: 'unpublished', requires_restart: true },

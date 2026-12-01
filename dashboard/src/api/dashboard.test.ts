@@ -4330,7 +4330,7 @@ describe('runtime.toml raw config API', () => {
       provider_protocols: providerProtocols,
       reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
       commit: {
-        source_revision: 'runtime-source-revision',
+        source_revision: 'a'.repeat(64),
         order: '8',
         durability: 'durable',
         durability_detail: null,
@@ -4436,7 +4436,7 @@ describe('runtime.toml raw config API', () => {
       label: 'open config state',
       skills: {
         state: 'published',
-        input_source_revision: 'runtime-source-revision',
+        input_source_revision: 'a'.repeat(64),
         snapshot_revision: 'skill-snapshot-revision',
         catalog_revision: 'skill-catalog-revision',
         config_state: 'future',

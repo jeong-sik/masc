@@ -581,7 +581,7 @@ val run_named :
   ?on_request_execution_ready:(runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result) ->
   ?runtime_retry_deferral:runtime_retry_deferral ->
   ?checkpoint_progress:
-    Keeper_turn_driver_try_provider.checkpoint_progress Atomic.t ->
+    Keeper_checkpoint_progress.t ->
   ?attempt_continuation:
     (dispatch:Keeper_attempt_dispatch.t -> Agent_core.Error.t -> Runtime_attempt_dispatch.continuation) ->
   ?on_runtime_attempt_error:
@@ -945,27 +945,6 @@ module For_testing : sig
       candidate is [Untried], as in a walk that resumes no hint. A walk that
       stops before its last candidate defers the [Untried] candidates it did
       not reach, and defers no suffix when it reached none. *)
-
-  val observe_checkpoint_stage :
-    Keeper_turn_driver_try_provider.checkpoint_progress Atomic.t ->
-    Agent_core.Agent.checkpoint_stage ->
-    unit
-
-  val observing_checkpoint_sink :
-    Keeper_turn_driver_try_provider.checkpoint_progress Atomic.t ->
-    Agent_core.Agent.checkpoint_sink option ->
-    Agent_core.Agent.checkpoint_sink
-
-  val observe_checkpoint_saved :
-    Keeper_turn_driver_try_provider.checkpoint_progress Atomic.t ->
-    Agent_core.Agent.checkpoint_stage ->
-    unit
-
-  val same_run_retry_allowed :
-    Keeper_turn_driver_try_provider.checkpoint_progress Atomic.t -> bool
-
-  val tool_results_saved :
-    Keeper_turn_driver_try_provider.checkpoint_progress Atomic.t -> bool
 
   val accept_no_progress_should_try_next : Agent_core.Error.t -> bool
 

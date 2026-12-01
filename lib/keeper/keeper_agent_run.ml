@@ -1589,7 +1589,7 @@ let run_turn
             it was. The runtime lane reads this to decide whether a failed last
             candidate has tool results to resume from. *)
          let checkpoint_progress =
-           Atomic.make Keeper_turn_driver_try_provider.No_checkpoint_stage
+           Keeper_checkpoint_progress.create ()
          in
          let checkpoint_cadence = Keeper_checkpoint_cadence.create () in
          let checkpoint_cadence_clock = Mtime_clock.counter () in
@@ -1657,7 +1657,7 @@ let run_turn
                     ~checkpoint
                     ~now_s:(checkpoint_cadence_now_s ());
                   last_persisted_checkpoint_ref := Some stored;
-                  Keeper_turn_driver_try_provider.observe_checkpoint_saved
+                  Keeper_checkpoint_progress.record_saved
                     checkpoint_progress
                     stage;
                   Ok ()

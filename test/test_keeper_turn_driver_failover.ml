@@ -8,6 +8,7 @@ let load_list_text ~config_path =
 
 module Runtime_manifest = Masc.Keeper_runtime_manifest
 module Driver = Masc.Keeper_turn_driver
+module Progress = Masc.Keeper_checkpoint_progress
 module Attempt_checkpoint = Masc.Keeper_attempt_checkpoint
 module Try_provider = Masc.Keeper_turn_driver_try_provider
 module Deferred_store = Masc.Keeper_deferred_runtime_lane_store
@@ -3757,14 +3758,14 @@ let test_failed_lane_receipt_counts_missing_tail () =
 let test_attempt_loop_retries_transport_failure_before_checkpoint () =
   let attempts = ref [] in
   let events = ref [] in
-  let checkpoint_progress = Atomic.make Try_provider.No_checkpoint_stage in
+  let checkpoint_progress = Progress.create () in
   let result =
     Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _error ->
-        Driver.For_testing.same_run_retry_allowed checkpoint_progress)
+        Progress.same_run_retry_allowed checkpoint_progress)
       ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
         attempts := !attempts @ [ runtime_id ];
         match candidate with
@@ -3790,7 +3791,7 @@ let test_attempt_loop_retries_transport_failure_before_checkpoint () =
   Alcotest.(check bool)
     "transport failed before any checkpoint stage"
     true
-    (Driver.For_testing.same_run_retry_allowed checkpoint_progress);
+    (Progress.same_run_retry_allowed checkpoint_progress);
   let events = List.rev !events in
   Alcotest.(check (list string))
     "manifest events"
@@ -7347,56 +7348,40 @@ let test_a_one_shot_walks_answer_clears_another_keepers_mark () =
       [ lane_head; lane_fallback ] (fresh_order_for keeper_b))
 ;;
 
+let progress_snapshot stage =
+  { Agent_core.Agent.stage
+  ; turn = 1
+  ; timestamp = 1.
+  ; checkpoint =
+      Masc.Keeper_context_runtime.checkpoint_of_context
+        (Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"progress")
+  }
+;;
+
 let test_typed_checkpoint_is_the_same_run_retry_authority () =
-  let stages =
-    [ Agent_core.Agent.After_assistant_collected
-    ; Agent_core.Agent.After_tool_results_appended
-    ; Agent_core.Agent.After_context_injection
-    ; Agent_core.Agent.After_input_wait_changed
-    ; Agent_core.Agent.After_rejected_response_dropped
-    ]
+  let progress = Progress.create () in
+  let primary_error = retryable_network_error "response-stage failure" in
+  let events = ref [] in
+  let result =
+    Driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      ~runtime_id:"resilient" ~runtime_id_of:Fun.id
+      ~emit_runtime_manifest:(emit_manifest_collector events)
+      ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> Progress.same_run_retry_allowed progress)
+      ~run_attempt:(fun ~idx:_ ~runtime_id:_ candidate ->
+        if candidate <> "primary.test_model" then
+          Alcotest.fail "checkpoint stage must block same-run fallback";
+        let snapshot = progress_snapshot Agent_core.Agent.After_tool_results_appended in
+        Alcotest.(check (result unit string)) "stage without an owner" (Ok ())
+          (Progress.observe_sink progress None snapshot);
+        attempt_without_effect (Error primary_error) None)
+      [ "primary.test_model"; "fallback.test_model" ]
   in
-  List.iter
-    (fun stage ->
-       let attempts = ref [] in
-       let events = ref [] in
-       let checkpoint_progress = Atomic.make Try_provider.No_checkpoint_stage in
-       Driver.For_testing.observe_checkpoint_stage checkpoint_progress stage;
-       let primary_error = retryable_network_error "response-stage failure" in
-       let result =
-         Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
-           ~runtime_id:"resilient"
-           ~runtime_id_of:(fun runtime_id -> runtime_id)
-           ~emit_runtime_manifest:(emit_manifest_collector events)
-           ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _error ->
-             Driver.For_testing.same_run_retry_allowed checkpoint_progress)
-           ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
-             attempts := !attempts @ [ runtime_id ];
-             match candidate with
-             | "primary.test_model" ->
-               attempt_without_effect (Error primary_error) None
-             | "fallback.test_model" ->
-               Alcotest.fail "checkpoint stage must block same-run fallback"
-             | other -> Alcotest.failf "unexpected candidate %s" other)
-           [ "primary.test_model"; "fallback.test_model" ]
-       in
-       (match result with
-        | Error err ->
-          Alcotest.(check string)
-            "primary error preserved"
-            (Agent_core.Error.to_string primary_error)
-            (Agent_core.Error.to_string err)
-        | Ok runtime_id ->
-          Alcotest.failf "unexpected fallback success: %s" runtime_id);
-       Alcotest.(check (list string))
-         "only primary attempted after checkpoint stage"
-         [ "primary.test_model" ]
-         !attempts;
-       Alcotest.(check int)
-         "only routed and failed manifests emitted"
-         2
-         (List.length !events))
-    stages
+  Alcotest.(check (result string string)) "original error returned"
+    (Error (Agent_core.Error.to_string primary_error))
+    (Result.map_error Agent_core.Error.to_string result);
+  Alcotest.(check int) "only routed and failed manifests emitted" 2 (List.length !events)
+;;
 
 let test_attempt_loop_preserves_last_core_error () =
   let events = ref [] in
@@ -8210,101 +8195,39 @@ let test_single_candidate_checkpoint_failure_has_no_hint () =
   Alcotest.(check int) "no successor means no hint" 0 (List.length !deferred)
 
 
-let progress_snapshot stage =
-  { Agent_core.Agent.stage
-  ; turn = 1
-  ; timestamp = 1.
-  ; checkpoint =
-      Masc.Keeper_context_runtime.checkpoint_of_context
-        (Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"progress")
-  }
-;;
-
-let progress_label = function
-  | Try_provider.No_checkpoint_stage -> "no checkpoint stage"
-  | Try_provider.Checkpoint_stage_reached -> "checkpoint stage reached"
-  | Try_provider.Tool_results_saved _ -> "tool results saved"
-  | Try_provider.Assistant_checkpoint_saved {tool_result_saves=Some _;_} -> "tool results saved"
-  | Try_provider.Assistant_checkpoint_saved {tool_result_saves=None;_} -> "assistant checkpoint saved"
-;;
-
-(* Reaching a stage ends same-run
-   retry whatever the sink answers, and only the sink's owner marks the tool
-   results it actually wrote. A sink answers [Ok ()] for a write it skipped as
-   well ([Keeper_checkpoint_store.Stale_noop]), so the wrapper never reads
-   progress out of that answer. *)
-let test_a_sink_answer_is_not_progress () =
-  let sinks =
-    [ "no sink", None, Ok ()
-    ; "a save that answers Ok", Some (fun _ -> Ok ()), Ok ()
-    ; "a save that fails", Some (fun _ -> Error "disk full"), Error "disk full"
+let test_checkpoint_saves_drive_retry_and_completion () =
+  let progress = Progress.create () in
+  let write (snapshot : Agent_core.Agent.checkpoint_snapshot) =
+    Alcotest.(check bool) "same-run retry closed before writing" false
+      (Progress.same_run_retry_allowed progress);
+    Progress.record_saved progress snapshot.stage;
+    Ok ()
+  in
+  let open Agent_core.Agent in
+  let failed = Error "disk full" in
+  let steps =
+    [ After_input_wait_changed, Some write, Ok (), false, 0, 0
+    ; After_assistant_collected, None, Ok (), false, 0, 0
+    ; After_tool_results_appended, Some (fun _ -> Ok ()), Ok (), false, 0, 0
+    ; After_tool_results_appended, Some (fun _ -> failed), failed, false, 0, 0
+    ; After_rejected_response_dropped, Some write, Ok (), false, 0, 0
+    ; After_assistant_collected, Some write, Ok (), false, 0, 1
+    ; After_context_injection, Some write, Ok (), true, 0, 1
+    ; After_tool_results_appended, Some write, Ok (), true, 1, 1
+    ; After_assistant_collected, Some write, Ok (), true, 1, 2
+    ; After_context_injection, Some write, Ok (), true, 1, 2
+    ; After_tool_results_appended, Some write, Ok (), true, 2, 2
     ]
   in
-  List.iter
-    (fun stage ->
-       List.iter
-         (fun (sink_label, sink, answer) ->
-            let progress = Atomic.make Try_provider.No_checkpoint_stage in
-            let returned =
-              Driver.For_testing.observing_checkpoint_sink progress sink (progress_snapshot stage)
-            in
-            let label =
-              Agent_core.Agent.checkpoint_stage_to_string stage ^ " with " ^ sink_label
-            in
-            Alcotest.(check (result unit string)) (label ^ ": the sink's answer passes through")
-              answer returned;
-            Alcotest.(check string) label
-              (progress_label Try_provider.Checkpoint_stage_reached)
-              (progress_label (Atomic.get progress));
-            Alcotest.(check bool) (label ^ ": no same-run retry") false
-              (Driver.For_testing.same_run_retry_allowed progress);
-            Alcotest.(check bool) (label ^ ": no tool results") false
-              (Driver.For_testing.tool_results_saved progress))
-         sinks)
-    [ Agent_core.Agent.After_assistant_collected
-    ; Agent_core.Agent.After_tool_results_appended
-    ; Agent_core.Agent.After_context_injection
-    ; Agent_core.Agent.After_input_wait_changed
-    ; Agent_core.Agent.After_rejected_response_dropped
-    ]
-;;
-
-(* What the owner marks: a stage written after tools ran counts, the answer
-   stages do not, and a later answer stage does not erase it. *)
-let test_the_sink_owner_marks_written_tool_results () =
-  List.iter
-    (fun (stage, counts) ->
-       let progress = Atomic.make Try_provider.No_checkpoint_stage in
-       Driver.For_testing.observe_checkpoint_saved progress stage;
-       Alcotest.(check bool)
-         (Agent_core.Agent.checkpoint_stage_to_string stage)
-         counts (Driver.For_testing.tool_results_saved progress))
-    [ Agent_core.Agent.After_tool_results_appended, true
-    ; Agent_core.Agent.After_context_injection, true
-    ; Agent_core.Agent.After_assistant_collected, false
-    ; Agent_core.Agent.After_input_wait_changed, false
-    ; Agent_core.Agent.After_rejected_response_dropped, false
-    ];
-  let progress = Atomic.make Try_provider.No_checkpoint_stage in
-  Driver.For_testing.observe_checkpoint_saved progress Agent_core.Agent.After_tool_results_appended;
-  let (_ : (unit, string) result) =
-    Driver.For_testing.observing_checkpoint_sink
-      progress
-      (Some (fun _ -> Ok ()))
-      (progress_snapshot Agent_core.Agent.After_assistant_collected)
-  in
-  Alcotest.(check string) "a later answer stage keeps the written tool results"
-    (progress_label (Try_provider.Tool_results_saved { tool_result_saves = 1 }))
-    (progress_label (Atomic.get progress));
-  Driver.For_testing.observe_checkpoint_saved progress Agent_core.Agent.After_assistant_collected;
-  Alcotest.(check bool) "a classified assistant save preserves tool retry progress" true
-    (Driver.For_testing.tool_results_saved progress);
-  Driver.For_testing.observe_checkpoint_saved progress Agent_core.Agent.After_context_injection;
-  Alcotest.(check int) "context after an assistant save does not invent a tool-result save" 1
-    (Try_provider.For_testing.tool_result_save_count progress);
-  Driver.For_testing.observe_checkpoint_saved progress Agent_core.Agent.After_tool_results_appended;
-  Alcotest.(check int) "later tool saves still advance their own count" 2
-    (Try_provider.For_testing.tool_result_save_count progress)
+  List.iter (fun (stage, sink, answer, resumable, tools, assistants) ->
+    let label = checkpoint_stage_to_string stage in
+    Alcotest.(check (result unit string)) label answer
+      (Progress.observe_sink progress sink (progress_snapshot stage));
+    Alcotest.(check bool) label false (Progress.same_run_retry_allowed progress);
+    Alcotest.(check (triple bool int int)) label (resumable, tools, assistants)
+      (Progress.can_resume_after_tools progress, Progress.tool_result_saves progress,
+       Progress.assistant_saves progress))
+    steps
 ;;
 
 let bad_gateway =
@@ -8341,7 +8264,7 @@ type write_outcome =
 let same_path_walk ~continuation candidates attempt =
   let deferred = ref [] in
   let events = ref [] in
-  let progress = Atomic.make Try_provider.No_checkpoint_stage in
+  let progress = Progress.create () in
   (* As the keeper's own sink does: the stage goes through the wrapper, and the
      owner marks what its write actually reached. [Wrote_nothing] is the
      store's stale no-op, which answers [Ok ()] and leaves the canonical
@@ -8353,20 +8276,20 @@ let same_path_walk ~continuation candidates attempt =
       | Write_failed -> Error "disk full"
     in
     let (_ : (unit, string) result) =
-      Driver.For_testing.observing_checkpoint_sink progress
+      Progress.observe_sink progress
         (Some (fun _ -> answer))
         (progress_snapshot stage)
     in
     match outcome with
-    | Wrote -> Driver.For_testing.observe_checkpoint_saved progress stage
+    | Wrote -> Progress.record_saved progress stage
     | Wrote_nothing | Write_failed -> ()
   in
   let result =
     Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ ->
-        Driver.For_testing.same_run_retry_allowed progress)
+        Progress.same_run_retry_allowed progress)
       ~retry_deferral:(collecting_deferral continuation deferred)
-      ~tool_results_saved:(fun () -> Driver.For_testing.tool_results_saved progress)
+      ~tool_results_saved:(fun () -> Progress.can_resume_after_tools progress)
       ~runtime_id:"lane.chat"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -9863,13 +9786,8 @@ let () =
             `Quick
             test_single_candidate_checkpoint_failure_has_no_hint;
           Alcotest.test_case
-            "a sink answer is not progress"
-            `Quick
-            test_a_sink_answer_is_not_progress;
-          Alcotest.test_case
-            "the sink owner marks written tool results"
-            `Quick
-            test_the_sink_owner_marks_written_tool_results;
+            "only classified checkpoint writes authorize resume and completion"
+            `Quick test_checkpoint_saves_drive_retry_and_completion;
           Alcotest.test_case
             "a chat operation resumes its last candidate after saved tool results"
             `Quick

@@ -162,7 +162,7 @@ let run (ctx : ctx)
       failure before any stage may fall back, while every typed stage blocks a
       same-run fallback. *)
    let checkpoint_progress =
-     Atomic.make Keeper_turn_driver_try_provider.No_checkpoint_stage
+     Keeper_checkpoint_progress.create ()
    in
    (* One collector for this approval continuation's common tool stream.
       The actual preparer supplies its input association; runtime attempt
@@ -312,8 +312,7 @@ let run (ctx : ctx)
                  ~tool_result_commit_policy:Keeper_hooks_agent_core.Observe_commit
                  ?trace_link:(trace_link ())
                  ~on_checkpoint_stage:
-                   (Keeper_turn_driver_try_provider.observe_checkpoint_stage
-                      checkpoint_progress)
+                   (fun _stage -> Keeper_checkpoint_progress.reach_stage checkpoint_progress)
                  ()
             with
             | Eio.Cancel.Cancelled _ as exn ->
@@ -428,7 +427,7 @@ let run (ctx : ctx)
       in
       let checkpoint_observed =
         not
-          (Keeper_turn_driver_try_provider.same_run_retry_allowed
+          (Keeper_checkpoint_progress.same_run_retry_allowed
              checkpoint_progress)
       in
       let same_run_retry_has_input_authority = not checkpoint_observed in

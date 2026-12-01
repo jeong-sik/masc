@@ -1,3 +1,5 @@
+module Progress = Masc.Keeper_checkpoint_progress
+
 let contains ~needle haystack =
   let needle_len = String.length needle in
   let haystack_len = String.length haystack in
@@ -182,8 +184,8 @@ let empty_terminal_error stop_reason =
 
 let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
   let module Attempt = Masc.Keeper_turn_driver_try_provider in
-  let progress = Atomic.make Attempt.No_checkpoint_stage in
-  let saved_count () = Attempt.For_testing.tool_result_save_count progress in
+  let progress = Progress.create () in
+  let saved_count () = Progress.tool_result_saves progress in
   let checkpoint = checkpoint_with_messages [] in
   let decide ~before ?(checkpoint = Some checkpoint)
       ?(observed_provider_turn_ordinal = Some 17)
@@ -197,11 +199,11 @@ let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
   in
   let before = saved_count () in
   check_decision "tool-free terminal retains its failure" false (decide ~before ());
-  Attempt.observe_checkpoint_saved progress Agent_core.Agent.After_context_injection;
+  Progress.record_saved progress Agent_core.Agent.After_context_injection;
   check_decision "context-only save does not complete" false (decide ~before ());
-  Attempt.observe_checkpoint_stage progress Agent_core.Agent.After_tool_results_appended;
+  Progress.reach_stage progress;
   check_decision "reaching the tool-save stage does not complete" false (decide ~before ());
-  Attempt.observe_checkpoint_saved progress Agent_core.Agent.After_tool_results_appended;
+  Progress.record_saved progress Agent_core.Agent.After_tool_results_appended;
   check_decision "this attempt's saved tool result completes" true (decide ~before ());
   let no_ordinal = empty_terminal_error Agent_core.Types.EndTurn in
   (match Attempt.complete_saved_tool_terminal
@@ -234,7 +236,7 @@ let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
   let next_attempt = saved_count () in
   check_decision "an earlier attempt cannot authorize completion" false
     (decide ~before:next_attempt ());
-  Attempt.observe_checkpoint_saved progress Agent_core.Agent.After_context_injection;
+  Progress.record_saved progress Agent_core.Agent.After_context_injection;
   check_decision "context injection cannot reuse earlier tool proof" false
     (decide ~before:next_attempt ());
   let unrelated = Agent_core.Error.Internal "unrelated" in
@@ -280,8 +282,8 @@ let run_tool_then_empty_with_checkpoint_store store_case () =
   Fun.protect ~finally:(fun () -> remove_owned_tree root) (fun () ->
   let session_dir = Filename.concat root "sessions" in
   let session_id = "quiet-terminal-session" in
-  let progress = Atomic.make Attempt.No_checkpoint_stage in
-  let before = Attempt.For_testing.tool_result_save_count progress in
+  let progress = Progress.create () in
+  let before = Progress.tool_result_saves progress in
   let tool_executions = ref 0 in
   let provider_calls = ref 0 in
   let replies = ref
@@ -338,12 +340,12 @@ let run_tool_then_empty_with_checkpoint_store store_case () =
     match Store.save_agent_core_classified ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~session_dir ~history_retained:0 checkpoint with
     | Ok (Store.Saved _) ->
       incr saves;
-      Attempt.observe_checkpoint_saved progress snapshot.stage;
+      Progress.record_saved progress snapshot.stage;
       Ok ()
     | Ok (Store.Stale_noop _) -> incr stale_noops; Ok ()
     | Error detail -> incr failed_saves; Error detail
   in
-  let checkpoint_sink = Attempt.observing_checkpoint_sink progress (Some checkpoint_owner) in
+  let checkpoint_sink = Progress.observe_sink progress (Some checkpoint_owner) in
   let agent = Core.Agent.create ~media_store:(Agent_core.History.Memory_store.create ()) ~net:(Eio.Stdenv.net env)
       ~config:(Core.Types.default_config ~model:"mock-model") ~options ~tools:[tool]
       ~checkpoint_sink () in
@@ -353,12 +355,12 @@ let run_tool_then_empty_with_checkpoint_store store_case () =
   let checkpoint = Core.Agent.checkpoint ~session_id agent in
   let result = Attempt.complete_saved_tool_terminal
       ~tool_results_saved_in_attempt:
-        (Attempt.For_testing.tool_result_save_count progress > before)
+        (Progress.tool_result_saves progress > before)
       ~observed_provider_turn_ordinal:!observed_provider_turn_ordinal
       ~checkpoint:(Some checkpoint) (Error error) in
   Alcotest.(check int) "one real tool execution" 1 !tool_executions;
   Alcotest.(check bool) "observed checkpoint boundary prevents same-run replay" false
-    (Attempt.same_run_retry_allowed progress);
+    (Progress.same_run_retry_allowed progress);
   (match store_case, error with
    | (Fresh_checkpoint | Ahead_checkpoint),
        Core.Error.Provider (Llm_provider.Error.EmptyCompletion {stop_reason=Core.Types.EndTurn; _}) -> ()

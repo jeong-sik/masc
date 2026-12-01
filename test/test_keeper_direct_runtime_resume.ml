@@ -655,13 +655,13 @@ is-default = true
          what is marked. A [Stale_noop] answers [Ok ()] and leaves the
          canonical checkpoint untouched, so it marks nothing. *)
       let checkpoint_progress =
-        Atomic.make Keeper_turn_driver_try_provider.No_checkpoint_stage in
+        Keeper_checkpoint_progress.create () in
       let checkpoint_sink (snapshot : Agent_core.Agent.checkpoint_snapshot) =
         let checkpoint = {snapshot.checkpoint with session_id} in
         match Checkpoint.save_agent_core_classified ~boundary:Agent_core.Checkpoint_objects.Turn_closes
                 ~history_retained:(history_retained ()) ~session_dir checkpoint with
         | Ok (Checkpoint.Saved _) ->
-          Keeper_turn_driver_try_provider.observe_checkpoint_saved
+          Keeper_checkpoint_progress.record_saved
             checkpoint_progress snapshot.stage;
           Ok ()
         | Ok (Checkpoint.Stale_noop _) -> Ok ()

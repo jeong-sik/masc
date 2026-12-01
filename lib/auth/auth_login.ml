@@ -1,5 +1,7 @@
 open Masc_domain
 
+let local_operator_agent = "local-admin"
+
 type auth_change = Auth.login_auth_change =
   | Auth_already_required
   | Auth_enabled

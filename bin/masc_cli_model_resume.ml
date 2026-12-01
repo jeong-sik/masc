@@ -6,7 +6,7 @@ let bounded_cause text =
   if String.length text <= bounded_cause_max_bytes then text
   else String_util.utf8_prefix ~max_bytes:bounded_cause_max_bytes text ^ "..."
 
-let response ~status body =
+let response ~expected_imp_directory ~status body =
   let decoded = try Some (Yojson.Safe.from_string body) with Yojson.Json_error _ -> None in
   let one key fields = match List.filter (fun (name, _) -> name = key) fields with
     | [(_, value)] -> Some value | _ -> None in
@@ -28,7 +28,11 @@ let response ~status body =
        (match one "runtime_ready" fields, one "exact_output_authority_available" fields,
               one "model_setup" fields with
         | Some (`Bool true), Some (`Bool exact_output_available), Some (`Assoc setup)
-            when one "status" setup = Some (`String "available") -> Resumed {exact_output_available}
+            when one "status" setup = Some (`String "available") ->
+          if Option.is_some expected_imp_directory
+             && one "imp_directory_confirmed" fields <> Some (`Bool true)
+          then Refused "The running server did not confirm imp's configuration directory. Restart this workspace from setup before applying the sandbox selection."
+          else Resumed {exact_output_available}
         | _ -> Refused "The server did not confirm that model setup resumed. Retry setup.")
      | _ -> Refused "The server returned an unreadable model setup result.")
   | _ ->
@@ -41,7 +45,7 @@ module Upgrade = Server_upgrade_preparation
    of a single user that the kernel names as lease owner of [base_path] and
    announcer of [port], asked again right before the POST. The port is read
    without credentials only for [/health/ready]. *)
-let resume ~clock ~base_path ~port ~agent =
+let resume ~expected_imp_directory ~clock ~base_path ~port ~agent =
   let refused_with tail sentence = Refused (sentence ^ tail) in
   let not_sent = " The saved model settings were not sent." in
   let root = (Host_config.host ()).base_path_lease_root in
@@ -71,10 +75,15 @@ let resume ~clock ~base_path ~port ~agent =
            | Ok () ->
              let headers = ["authorization", "Bearer " ^ token; "x-masc-agent", agent;
                             "content-type", "application/json"] in
+             let body = match expected_imp_directory with
+               | None -> "{}"
+               | Some directory -> Yojson.Safe.to_string
+                   (`Assoc ["expected_imp_directory", `String directory])
+             in
              match Masc_http_client.post_sync ~clock ~url:(origin ^ "/api/v1/runtime/setup/resume")
-                     ~headers ~body:"{}" () with
+                     ~headers ~body () with
              | Error _ -> Refused "The workspace server did not answer. Retry when it is running."
-             | Ok (status, body) -> response ~status body))
+             | Ok (status, body) -> response ~expected_imp_directory ~status body))
      | Ok ((_ : int), (_ : string)) ->
        Refused "The workspace server is not ready. Retry when workspace preparation finishes."
      | Error (_ : string) ->
@@ -85,7 +94,7 @@ let resume ~clock ~base_path ~port ~agent =
         | Upgrade.Account_server_elsewhere _ | Upgrade.Owner_unannounced _) as owner) ->
     refused_with not_sent (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner)
 
-let run ~base_path ~port ~agent =
+let run ~expected_imp_directory ~base_path ~port ~agent =
   try
     let base_path = Unix.realpath base_path in
     let outcome = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
@@ -94,7 +103,7 @@ let run ~base_path ~port ~agent =
       Eio_context.set_net (Eio.Stdenv.net env);
       Eio_context.set_clock (Eio.Stdenv.clock env);
       Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-        resume ~clock:(Eio.Stdenv.clock env) ~base_path ~port ~agent))) in
+        resume ~expected_imp_directory ~clock:(Eio.Stdenv.clock env) ~base_path ~port ~agent))) in
     match outcome with
     | Resumed {exact_output_available} ->
       print_endline "The running workspace has loaded your saved model settings.";

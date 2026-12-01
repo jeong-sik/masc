@@ -718,7 +718,8 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertFalse((base/'.masc').exists(), 'a usage error must not seed a workspace')
 
     def scenario(self, foreign=False, missing_key=False, stale_token=False, linked_root=False, unsupported_sandbox=False, reject_resume=False, imp_without_image=False,
-                 holder_kind='single-user', withdraw_at=None, while_waiting=None, own_server=False):
+                 holder_kind='single-user', withdraw_at=None, while_waiting=None, own_server=False,
+                 keeper_directory='workspace'):
         # holder_kind: what the lease holder behind the stand-in announces.
         # withdraw_at: 'ready' or 'resume', the answer before which that
         # holder withdraws its announcement, as a server that shuts down does.
@@ -786,6 +787,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                     'sandbox_profile = "microvm"\nmicrovm_backend = "apple_container"\n',
                     what='the default imp sandbox profile and image lines'))
             original = manifest.read_bytes()
+            expected_resume = {'expected_imp_directory': str(base.resolve() / '.masc/config/keepers')}
             if stale_token:
                 token = base / '.masc/auth/local-admin.token'
                 token.parent.mkdir(parents=True, exist_ok=True)
@@ -863,9 +865,17 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                         withdraw_before('resume')
                         if reject_resume:
                             self.send({'error': 'fixture resume unavailable'}, status=503)
+                        elif body != expected_resume:
+                            self.send({'error': 'setup omitted its imp configuration directory'}, status=400)
+                        elif keeper_directory == 'different':
+                            self.send({'error': 'The running server reads imp from a different configuration directory.'},
+                                      status=409)
                         else:
-                            self.send({'runtime_ready': True, 'exact_output_authority_available': False,
-                                       'model_setup': {'status': 'available', 'reason': None, 'message': None}})
+                            answer = {'runtime_ready': True, 'exact_output_authority_available': False,
+                                      'model_setup': {'status': 'available', 'reason': None, 'message': None}}
+                            if keeper_directory != 'unreported':
+                                answer['imp_directory_confirmed'] = True
+                            self.send(answer)
                     elif self.path == '/api/v1/keepers/imp/boot':
                         self.send({'ok': True, 'action': 'up', 'name': 'imp',
                                    'detail': {'name': 'imp'}})
@@ -921,6 +931,8 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                         self.assertEqual(receipt['observed_model'],'setup-fixture-owned-model')
                         self.assertEqual(receipt['checks'],{'response':True,'tool_called':True,'tool_roundtrip':True})
                     sandbox_args = ['--sandbox-profile','microvm','--microvm-backend','microsandbox'] if unsupported_sandbox else []
+                    if keeper_directory != 'workspace':
+                        sandbox_args.extend(['--network-mode', 'none'])
                     if own_server:
                         # A real boot: bounded by the 60 s setup gives its
                         # server, and the steps after it.
@@ -1017,7 +1029,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             elif withdraw_at == 'resume':
                 # And again before the bearer goes to the Keeper boot.
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', {})])
+                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
                 self.assertIn(f"(pid {held['holder'].pid}) withdrew its announcement", result.stderr)
             elif foreign or missing_key or unsupported_sandbox:
                 self.assertNotEqual(result.returncode, 0)
@@ -1025,15 +1037,22 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertFalse((base / '.masc/auth/local-admin.token').exists())
                 self.assertIn('MASC_SETUP_TEST_KEY' if missing_key else 'microsandbox cannot express' if unsupported_sandbox
                               else f'Port {server.server_port} is in use by a process that does not hold', result.stderr)
+            elif keeper_directory != 'workspace':
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
+                self.assertIs(holder_alive, True)
+                expected = ('reads imp from a different configuration directory'
+                            if keeper_directory == 'different' else 'did not confirm imp')
+                self.assertIn(expected, result.stderr)
             elif reject_resume:
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', {})])
+                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
                 self.assertIn('Saved model settings could not be activated.', result.stderr)
                 self.assertIn('fixture resume unavailable', result.stderr)
                 self.assertIn('Activating saved model settings', result.stderr)
             else:
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', {}),
+                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume),
                                           ('/api/v1/keepers/imp/boot', {'name': 'imp'})])
                 persisted = (base / '.masc/auth/local-admin.token').read_text().strip()
                 self.assertTrue(all(auth == 'Bearer ' + persisted for _, auth, _ in accepted_auth))
@@ -1051,6 +1070,11 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertTrue(all(request['model']=='setup-fixture-owned-model' for request in model_requests))
                 self.assertTrue(any(message['role']=='tool' for message in model_requests[-1]['messages']))
                 self.assertNotIn((base / '.masc/auth/local-admin.token').read_text().strip(), result.stdout)
+
+    def test_reused_server_must_confirm_the_wizard_keeper_directory(self):
+        for directory in ('different', 'unreported'):
+            with self.subTest(directory=directory):
+                self.scenario(keeper_directory=directory)
 
     def test_resume_refusal_prevents_keeper_boot(self):
         self.scenario(reject_resume=True)

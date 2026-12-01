@@ -432,7 +432,11 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
         let server = prepare_server ~base_path ~port ~owned in
         confirm_or_fail server;
         require_ok "Local operator sign-in" login;
-        require_ok "Activating saved model settings" resume_models;
+        let expected_imp_directory =
+          if Option.is_none !owned then Some (Filename.dirname path) else None
+        in
+        require_ok "Activating saved model settings" (fun () -> resume_models ~expected_imp_directory);
+        confirm_or_fail server;
         require_ok "Sandbox selection commit"
           (fun () -> match Sandbox.commit_staged ~path ~original ~staged with
             | Ok () -> 0 | Error reason -> prerr_endline reason; 1);

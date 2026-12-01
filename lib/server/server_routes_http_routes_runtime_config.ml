@@ -429,6 +429,52 @@ let handle_runtime_routing_post state agent_name req reqd body_str =
      | Ok receipt ->
        respond_runtime_config_commit state agent_name ~operation ~receipt req reqd)
 
+let expected_imp_directory body =
+  if String.trim body = "" then Ok None
+  else
+    match Server_json_object_body.fields body with
+    | Ok [] -> Ok None
+    | Ok ["expected_imp_directory", `String directory]
+      when not (Filename.is_relative directory) -> Ok (Some directory)
+    | Ok _ | Error _ -> Error "Expected an absolute imp configuration directory."
+;;
+
+let resume_model_setup state agent_name req reqd =
+  let base_path = (Mcp_server.workspace_config state).base_path in
+  let refuse status message =
+    Keeper_api_types.respond_error ~status ~request:req reqd message
+  in
+  let resume directory_confirmed =
+    match Server_model_setup_resume.request ~base_path with
+    | Error error -> refuse `Service_unavailable (Server_model_setup_resume.error_message error)
+    | Ok authority_available ->
+      let confirmation =
+        if directory_confirmed then ["imp_directory_confirmed", `Bool true] else []
+      in
+      Server_auth.respond_json_value_with_cors req reqd
+        (`Assoc (["runtime_ready", `Bool true;
+                  "exact_output_authority_available", `Bool authority_available;
+                  "model_setup", Runtime_startup_state.to_json ()] @ confirmation))
+  in
+  Http.Request.read_body_async reqd (fun body ->
+    match expected_imp_directory body with
+    | Error detail -> refuse `Bad_request detail
+    | Ok None -> resume false
+    | Ok (Some _) when not (String.equal agent_name Auth_login.local_operator_agent) ->
+      refuse `Forbidden "Only the local Setup operator can confirm imp's configuration directory."
+    | Ok (Some expected) ->
+      let actual = Filename.dirname (Sandbox_readiness.imp_declaration_path ~base_path) in
+      let same_directory =
+        String.equal expected actual
+        || (try String.equal (Unix.realpath expected) (Unix.realpath actual)
+            with Unix.Unix_error _ -> false)
+      in
+      if same_directory then resume true
+      else
+        refuse `Conflict
+          "The running server reads imp from a different configuration directory. Restart this workspace from setup before applying the sandbox selection.")
+;;
+
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/config/raw" (fun _state _agent_name req reqd ->
@@ -572,15 +618,8 @@ let add_routes router =
                       ; "keeper_setting_schema", Keeper_runtime_config.setting_schema_to_yojson ()
                       ])
                     reqd)))
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/setup/resume" (fun state _agent_name req reqd ->
-           match Server_model_setup_resume.request
-             ~base_path:(Mcp_server.workspace_config state).base_path with
-           | Error error -> Keeper_api_types.respond_error ~status:`Service_unavailable
-               ~request:req reqd (Server_model_setup_resume.error_message error)
-           | Ok authority_available -> Server_auth.respond_json_value_with_cors req reqd
-               (`Assoc ["runtime_ready", `Bool true;
-                 "exact_output_authority_available", `Bool authority_available;
-                 "model_setup", Runtime_startup_state.to_json ()]))
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/setup/resume"
+       resume_model_setup
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/config/raw" (fun state agent_name req reqd ->
            Http.Request.read_body_async reqd (fun body_str ->
              handle_runtime_config_raw_post state agent_name req reqd body_str))

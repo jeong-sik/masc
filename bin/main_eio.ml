@@ -269,7 +269,7 @@ let login_role =
    it and [keeper-create] presents what [login] wrote, so the two reading
    different names would send a keeper-create out with no credential while
    [masc login] reported success. *)
-let default_login_agent = "local-admin"
+let default_login_agent = Auth_login.local_operator_agent
 
 let login_agent =
   let doc = "Agent identity bound to the minted bearer token" in
@@ -3554,7 +3554,8 @@ let setup_cmd_exit base_path port no_tui sandbox_profile microvm_backend network
       let runtime = Masc.Sandbox_readiness.microvm_backend selection.Masc.Sandbox_readiness.backend in
       Masc_cli_sandbox_image.sandbox_image_ensure_exit ~base_path runtime)
     ~login:(fun () -> ensure_local_operator_login ~base_path ~port ~agent:default_login_agent)
-    ~resume_models:(fun () -> Masc_cli_model_resume.run ~base_path ~port ~agent:default_login_agent)
+    ~resume_models:(fun ~expected_imp_directory ->
+      Masc_cli_model_resume.run ~expected_imp_directory ~base_path ~port ~agent:default_login_agent)
     ~start_keeper:(fun () ->
       keeper_lifecycle_post ~action:`Boot ~base_path ~host:"127.0.0.1" ~port
         ~agent:default_login_agent ~keeper_name:"imp"
@@ -3566,7 +3567,8 @@ let setup_preflight_cmd =
   Cmd.v info Term.(const Masc_cli_setup.preflight_cmd_exit $ base_path)
 
 let runtime_resume_cmd =
-  let run base_path port agent = Masc_cli_model_resume.run ~base_path ~port ~agent in
+  let run base_path port agent =
+    Masc_cli_model_resume.run ~expected_imp_directory:None ~base_path ~port ~agent in
   Cmd.v (Cmd.info "runtime-resume" ~doc:"Apply saved model settings to this running workspace after sign-in.")
     Term.(const run $ base_path $ port $ login_agent)
 

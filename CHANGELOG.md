@@ -21,6 +21,7 @@
 - The Discord bind request accepts `unmentioned: "passive"`. The Dashboard connector schema and bind form and the TUI connector list and bind form read and send it (#55980).
 - Shared Board posts and comments carry an `attachments` list beside `attachment_ids`: the id, url, media type, kind, size, dimensions and file name of each durable attachment of the record that the store holds. The dashboard draws attachments from this list, so an account server's Board could not show them before (#55986). An id the store does not hold or cannot read has no entry and is logged. On an account server the files themselves load from #55988 on.
 - With `shared_source` set, a member's attachment reads on the account server (`GET /api/v1/attachments/<id>`, and `GET /api/v1/media/<sha256>`, a route added only then) read the attachments that the records the source installation chose point at (#55988). Only the digest and one parsed `Range` are sent. The bytes keep the installation's content type and disposition under the account server's own security headers. `/meta`, `poster` and `format` answer 404 `not_shared` without asking, and `max_px` and `download` change nothing.
+- The TUI Tools catalog shows registered catalog permission and visibility from `/api/v1/dashboard/tools`; unclassified tools show no catalog access value, hidden tools carry a `hidden` badge, and a value the TUI cannot read marks only that row with `ERR` (#55941).
 
 ### Changed
 
@@ -34,6 +35,9 @@
 - On a passive row these do not wake the Keeper: a reply to the bot account's message with the ping off and no typed @mention, where a mention is needed to start a turn; and a mention or reply by a bot or a webhook under `all`, `mention_only` or `mention_or_thread`. Bind with `wake` to keep waking it (#55980).
 - Pending passive rows are now written before their channel's name is looked up. In a channel whose name is not on file, rows written before the lookup returns record the channel by its id, and rows written after it carry the name (#55980).
 - A server stop that cancels the ingress lane now ends its drain of pending passive rows after the write in progress instead of finishing the backlog. Rows still pending are lost with the process (#55980).
+- `/api/v1/dashboard/tools` inventory rows omit `visibility`, `requiredPermission`, `reason` and `direct_call_allowed` for names the tool catalog does not register, such as the Keeper `Write` projection, instead of sending values derived from the catalog's fail-closed fallback (#55941).
+- The account server's `GET /auth/session` now says whether it shows the records of a source installation, as `reads_shared_source` (#56004). The source's address and token file are not sent.
+- The shared post list of the source installation now reads `exclude_system` and `exclude_automation` as the Board routes read them, before the page is cut, and the account server passes both on (#56004).
 
 ### Fixed
 
@@ -50,12 +54,38 @@
   empty at once; before, a streaming request with no idle limit never ended.
   piaf 0.2.0 does not finish iterating such a body.
 - Display the exact runtime ID in paused quota groups (#56001).
+- The guest survival fixture now accepts workspace-scoped volume names
+  (#55927, #54406, #55936), legacy-intended tests seed the legacy volume
+  images before boot, and the `volume create` and `volume delete` fakes
+  model the build filesystem root for workspace-scoped build volume names
+  (#55936).
+- Keeper chat retains unsent drafts through transient roster failures and keeps the Working indicator steady during background turn refreshes (#55983).
+- Render TUI section rules from typed rows and preserve box-drawing characters in body text (#55993).
+- Admit dashboard Git cache refresh using the live Eio root's owner domain (#55997).
+- Preserve passive Discord messages outside the coverage of earlier triggers (#56002).
+- The `keeper_surface_react` description tells a Keeper that MASC already marks a taken Discord message with 👀, so it picks another emoji there. The Discord setup doc now asks for the Server Members Intent, which Discord requires for List Guild Members, and says how to grant reaction permissions to a bot that is already invited. (#56003)
+- Keep already-received dashboard chat text visible when steering a running Keeper turn (#56005).
+- Scoped dashboard inbox refreshes carry over unfinished sources, including approvals and asks, when replacing an in-flight refresh (#56005).
+- Classify TUI activity rows by the published tool and Keeper turn event names. Other activity keeps its name and appears as a generic event (#56014).
 
 ### Internal
 
 - The Muse permission test in `test_runtime_acp_client` starts its stand-in host through `muse_python_shim`, as the other Muse host tests do. Since #55128 a Muse start first lists plugins with `<cli> plugins list --json`, which the test's `python3 <mock>` start could not answer, so the case failed on main. No behavior change (#55956)
 - The last step after #55934: `Keeper_owned_job_runtime.handle` no longer takes `owned_job_replay`, and the branches that took a value are gone, with the code only they called (`Keeper_owned_job_invocation.replay`, `replay_source` and `reserve_existing`, and `Keeper_owned_job_store.source_absent` and `load_any`). `Fs_compat.update_private_file_durable_locked_result` loses its `?create` argument, which only `reserve_existing` passed. Without it the call creates the file, as every remaining caller already did. No behavior change (#55968)
 - Fusion picks an ACP host's Grok tool list and its prompt's permission policy in one function, `Fusion_official_client.acp_host`, and a test checks every driver and grant. Before, two separate matches chose them and no test pinned the tool list. No behavior change (#55984)
+
+### Upgrade notes
+
+- A `[memory]` table with `category_cap` and `facts_per_category_cap` in `<resolved-config-root>/runtime.toml` is no longer read. The server starts with it; delete the table (#55943).
+
+### Removed
+
+- The Keeper memory count caps `memory.category_cap` and `memory.facts_per_category_cap` are removed, with `Keeper_memory_limits`, the `memory_limits` field of `keeper_context_status` and the `memory` runtime.toml table. They were only reported; nothing acted on them. Growing current memory past the byte threshold (`MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES`, 512 KiB by default) requests a Librarian molt. A source-bound write can be refused past four times that threshold while the molt receiver is unavailable (#55943, #49169).
+- Read Schedule notes from `schedule_notes.jsonl` alone (#55996). If either ledger still contains a `notes` key, even an empty list, finish the cutover in `docs/guides/DURABLE-STORE-HARD-CUT.md` with a #55230 build before upgrading. If both ledgers carry the key, Schedule reads and writes are refused and both files are preserved.
+
+### Performance
+
+- Optimize TUI presenter diff scanning, `Cell_grid.put_text` unclipped fast path, `Card.Cache` `Hashtbl.Make` lookup, fleet turn-pulse validation, and Dashboard keeper chat stream delta coalescing (#55946).
 
 ## [0.83.19] - 2026-12-01
 

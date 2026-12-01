@@ -18,6 +18,11 @@ let measured_context ratio : Wire_fleet.context_reading =
 
 let obs v = Observed.known ~observed_at:Clock.Mono.zero v
 
+let empty_gate_snapshot : Wire_work.gate_snapshot =
+  { generated_at = None; pending = []; pending_error = None; retry_meta = [];
+    rules = []; rules_error = None; recent_resolved = [];
+    recent_resolved_error = None; recent_resolved_partial = false; hitl = None }
+
 let grid_row_text (grid : Cell_grid.t) y =
   let cols = Cell_grid.cols grid in
   let buf = Buffer.create cols in
@@ -1219,7 +1224,7 @@ let test_pulse_populated_and_empty () =
                 m_empty.work
                 |> Work_store.apply_asks ~observed_at:t_obs []
                 |> Work_store.apply_tool_approvals ~observed_at:t_obs []
-                |> Work_store.apply_gate_pending ~observed_at:t_obs []
+                |> Work_store.apply_gate_snapshot ~observed_at:t_obs empty_gate_snapshot
                 |> Work_store.apply_planning ~observed_at:t_obs
                      { Wire_work.goals = []; tasks = [] }
                 |> Work_store.apply_schedules ~observed_at:t_obs ([], None);
@@ -4262,7 +4267,7 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
         m0.work
         |> Work_store.apply_asks ~observed_at:t0 []
         |> Work_store.apply_tool_approvals ~observed_at:t0 []
-        |> Work_store.apply_gate_pending ~observed_at:t0 []
+        |> Work_store.apply_gate_snapshot ~observed_at:t0 empty_gate_snapshot
         |> Work_store.apply_planning ~observed_at:t0
              { Wire_work.goals = []; tasks = [] };
     }
@@ -4315,7 +4320,7 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
         m0.work
         |> Work_store.apply_asks ~observed_at:t0 []
         |> Work_store.apply_tool_approvals ~observed_at:t0 []
-        |> Work_store.apply_gate_pending ~observed_at:t0 []
+        |> Work_store.apply_gate_snapshot ~observed_at:t0 empty_gate_snapshot
         |> Work_store.apply_planning ~observed_at:t0
              { Wire_work.goals = []; tasks = [] }
         |> Work_store.apply_schedules ~observed_at:t0 ([], None);

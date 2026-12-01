@@ -2897,16 +2897,6 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with tool_approvals = failed_slot err x.tool_approvals }))
         ~source:Health.Source_client_http ~ko:"도구 승인 대기 조회"
         ~en:"Tool approvals fetch" err
-  | Msg.Reply_gate_pending (Ok gates) ->
-      let work = Work_store.apply_gate_pending ~observed_at:now gates m.work in
-      (Model.rebuild_attention { m with work }, [])
-  | Msg.Reply_gate_pending (Error err) ->
-      err_reply
-        ~fail:
-          (on_work (fun (x : Work_store.t) ->
-               { x with gate_pending = failed_slot err x.gate_pending }))
-        ~source:Health.Source_client_http ~ko:"게이트 승인 조회"
-        ~en:"Gate pending fetch" err
   | Msg.Reply_candle_ledger (Ok ledger) ->
       ( {
           m with

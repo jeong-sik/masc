@@ -167,8 +167,6 @@ val apply_asks :
   observed_at:Clock.Mono.t -> Wire_work.ask_row list -> t -> t
 val apply_tool_approvals :
   observed_at:Clock.Mono.t -> Wire_work.held_tool_approval list -> t -> t
-val apply_gate_pending :
-  observed_at:Clock.Mono.t -> Wire_work.gate_pending list -> t -> t
 val apply_candle_ledger :
   observed_at:Clock.Mono.t -> Wire_work.candle_ledger -> t -> t
 

@@ -2270,33 +2270,35 @@ let test_round2_wire_regressions () =
         "approval_queue_state": { "state": "ready" }
       }|}
   in
-  let live_gates =
-    expect_ok "live gate approval_queue"
-      (Wire_work.decode_gate_pending_list live_gate_json)
+  let live_gate =
+    expect_ok "live gate approval_queue" (Wire_work.decode_gate_snapshot live_gate_json)
   in
-  Alcotest.(check int) "1 live gate decoded" 1 (List.length live_gates);
-  let g0 = List.hd live_gates in
+  Alcotest.(check int) "1 live gate decoded" 1 (List.length live_gate.pending);
+  let g0 = List.hd live_gate.pending in
   Alcotest.(check string) "gate id" "gate-42" g0.id;
   Alcotest.(check string) "gate keeper" "wkbl-growth" g0.keeper;
   Alcotest.(check string) "gate tool_name" "masc_shell" g0.tool_name;
   Alcotest.(check string) "gate phase" "human_required" g0.phase;
-  let empty_gates =
+  let empty_gate =
     expect_ok "live gate empty approval_queue"
-      (Wire_work.decode_gate_pending_list
+      (Wire_work.decode_gate_snapshot
          (parse_json
             {|{ "approval_queue": [], "approval_queue_state": { "state": "ready" } }|}))
   in
-  Alcotest.(check int) "0 live gates" 0 (List.length empty_gates);
-  (* An unreadable queue store is a failed read, not an empty queue. *)
-  Alcotest.(check string) "unavailable approval queue is an error"
-    "Approval queue unavailable: queue file corrupt"
-    (expect_err "unavailable approval queue"
-       (Wire_work.decode_gate_pending_list
-          (parse_json
-             {|{ "approval_queue": null,
-                 "approval_queue_state": { "state": "unavailable", "code": "reset_required",
-                   "title": "Approval queue unavailable", "operator_detail": "queue file corrupt",
-                   "severity": "critical", "icon": "alert" } }|})));
+  Alcotest.(check int) "0 live gates" 0 (List.length empty_gate.pending);
+  Alcotest.(check (option string)) "an empty readable queue has no error"
+    None empty_gate.pending_error;
+  let unreadable_gate =
+    expect_ok "gate snapshot with an unavailable queue"
+      (Wire_work.decode_gate_snapshot
+         (parse_json
+            {|{ "approval_queue": null,
+                "approval_queue_state": { "state": "unavailable", "code": "reset_required",
+                  "title": "Approval queue unavailable", "operator_detail": "queue file corrupt",
+                  "severity": "critical", "icon": "alert" } }|}))
+  in
+  Alcotest.(check (option string)) "unavailable queue is a partial snapshot failure"
+    (Some "Approval queue unavailable: queue file corrupt") unreadable_gate.pending_error;
 
   (* R2-P1-4: /api/v1/infra/sandboxes/:keeper live remote_ssh {keeper, backend, pool, session}
      and unbound SSH keeper (binding_state). *)

@@ -850,6 +850,54 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         next
     else next
 
+(* Personal rows stay only while the operator looks at them. The view is
+   dropped when the epoch or the workspace identity changes, when the session
+   may no longer read the rows it holds, and when the Keepers workspace leaves
+   the view's Keeper Memory tab. A reply of an older epoch never arrives, so a
+   retraction still unanswered then is said out loud. *)
+let settle_personal_memory ~now ~(before : Model.t) (after : Model.t) =
+  let epoch_left = not (Epoch.equal before.epoch after.epoch) in
+  let after =
+    if
+      epoch_left
+      && Personal_memory_store.has_unanswered after.personal_memory
+    then
+      Model.with_toast ~now ~level:Model.Toast_warning
+        (Say.make
+           ~ko:"개인 기억 철회의 답을 받기 전에 연결이 바뀌었어요. 결과 미확인"
+           ~en:
+             "The connection changed before a personal-memory retraction was \
+              answered. Outcome unknown")
+        { after with
+          personal_memory =
+            Personal_memory_store.forget_unanswered after.personal_memory
+        }
+    else after
+  in
+  match Personal_memory_store.view after.personal_memory with
+  | None -> after
+  | Some _ ->
+      let identity_left =
+        epoch_left
+        || not
+             (Option.equal ( = ) before.server_identity.workspace
+                after.server_identity.workspace)
+      in
+      let rows_refused =
+        Personal_memory_store.holds_rows after.personal_memory
+        && not
+             (Rbac.is_allowed after.auth_session
+                Rbac.Single_user_token_admin_only)
+      in
+      if
+        identity_left || rows_refused
+        || Option.is_none (Model.personal_memory_in_front after)
+      then
+        { after with
+          personal_memory = Personal_memory_store.close after.personal_memory
+        }
+      else after
+
 (* The view planner only returns commands. Reserve its inventory read before the
    next UI event can plan the same generation or submit from the previous read.
    Explicit refreshes and post-command read-backs have already reserved theirs. *)
@@ -1094,6 +1142,9 @@ let step ~now m msg =
   let next0, cmds = step_raw ~now m msg in
   let unchanged = next0 == m in
   let next0 = if unchanged then next0 else leave_old_epoch ~now ~before:m next0 in
+  let next0 =
+    if unchanged then next0 else settle_personal_memory ~now ~before:m next0
+  in
   let next0 =
     if Option.is_none next0.nav.overlay then
       let max_pane = Int.max 0 (Model.focusable_pane_count next0 - 1) in

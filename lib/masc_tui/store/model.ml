@@ -292,6 +292,7 @@ type t = {
   config : Config_store.t;
   account : Account_store.t;
   personal_keepers : Personal_keepers_store.t;
+  personal_memory : Personal_memory_store.t;
   palette : palette_state;
   inline_modal : inline_modal_state option;
   image_inspector : image_inspector_state option;
@@ -828,6 +829,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     config = Config_store.empty;
     account = Account_store.empty;
     personal_keepers = Personal_keepers_store.empty;
+    personal_memory = Personal_memory_store.empty;
     palette = { mode = Palette_commands; query = ""; selected = 0 };
     inline_modal = None;
     image_inspector = None;
@@ -2284,6 +2286,32 @@ let body_has_focus m =
 
 let pane_focused m idx = body_has_focus m && Int.equal m.nav.pane_index idx
 
+let personal_memory_in_front m =
+  match Personal_memory_store.view m.personal_memory with
+  | Some view
+    when Nav.equal_workspace m.nav.workspace Nav.Keepers
+         && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
+         && Option.equal String.equal (selected_keeper_name m)
+              (Some view.keeper) ->
+      Some view
+  | Some _ | None -> None
+
+let personal_memory_focused m =
+  if
+    body_has_focus m
+    && Option.is_none (active_inspector m)
+    && (m.nav.pane_index >= 1 || is_zoomed_active m)
+  then personal_memory_in_front m
+  else None
+
+let personal_memory_confirming m =
+  match personal_memory_focused m with
+  | None -> false
+  | Some view -> (
+      match view.retraction with
+      | Personal_memory_store.Confirming _ -> true
+      | Idle | Withdrawn | Sending _ | Answered _ -> false)
+
 let detail_pane_focused ~detail_index m =
   if is_zoomed_active m then body_has_focus m
   else pane_focused m detail_index
@@ -2716,7 +2744,9 @@ let is_text_capture_active m =
         | Nav.System_gate
             (Nav.Server_offline | Nav.Micro_viewport | Nav.Media_viewer) ) ->
         false
-    | None -> is_keeper_config_active m && Config_store.is_editing_field m.config
+    | None ->
+        (is_keeper_config_active m && Config_store.is_editing_field m.config)
+        || personal_memory_confirming m
 
 let is_keeper_lifecycle_surface m =
   (not (Rbac.is_multi_account m.auth_session))

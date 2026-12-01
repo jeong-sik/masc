@@ -182,6 +182,7 @@ type get_request =
       attempt_id : string;
     }
   | Get_board_quarantines of { keeper : string; generation : int }
+  | Get_keeper_personal_memory of { keeper : string; generation : int }
   | Get_github_identity of { keeper : string }
   | Get_addon_package_catalog of { directory : string option }
   | Get_addon_package_preview of { manifest_path : string }
@@ -398,6 +399,8 @@ type post_request =
     }
   | Post_oauth_disconnect of { keeper : string; provider : string }
   | Post_board_recovery of Board_quarantine.inventory_item
+  | Post_keeper_personal_memory_retraction of
+      Wire_personal_memory.retraction_request
   | Post_github_token of {
       keeper : string;
       token : string;
@@ -913,6 +916,8 @@ let get_request_path = function
       Wire_keeper_context.oauth_attempt_status_path ~keeper ~provider ~attempt_id
   | Get_board_quarantines { keeper; _ } ->
       Wire_knowledge.board_quarantines_path ~keeper
+  | Get_keeper_personal_memory { keeper; generation = _ } ->
+      Wire_personal_memory.path ~keeper
   | Get_github_identity { keeper } ->
       Wire_keeper_context.github_identity_path ~keeper
   | Get_addon_package_catalog { directory } ->
@@ -1018,6 +1023,8 @@ let post_request_path = function
   | Post_board_recovery item ->
       Wire_knowledge.board_quarantines_path ~keeper:item.keeper_name ^ "/" ^
       Wire_common.percent_encode item.partition_id ^ "/recovery"
+  | Post_keeper_personal_memory_retraction request ->
+      Wire_personal_memory.retraction_path ~keeper:request.keeper
   | Post_github_token { keeper; _ } ->
       Wire_keeper_context.github_token_path ~keeper
   | Post_task_create _
@@ -1164,6 +1171,7 @@ let mcp_tool_name_of_post_request = function
   | Post_oauth_identity_switch _
   | Post_oauth_disconnect _
   | Post_board_recovery _
+  | Post_keeper_personal_memory_retraction _
   | Post_github_token _
   | Post_task_link_goal _
   | Post_board_pin _
@@ -1328,6 +1336,8 @@ let post_request_body = function
       Wire_keeper_context.encode_oauth_switch_body ~provider ~enabled
   | Post_oauth_disconnect { keeper; provider } ->
       Wire_keeper_context.encode_oauth_disconnect_body ~keeper ~provider
+  | Post_keeper_personal_memory_retraction request ->
+      Wire_personal_memory.retraction_body request
   | Post_board_recovery item ->
       Board_quarantine.request_to_json
         { candidate_id = item.candidate_id; expected_quarantine_id = item.quarantine_id;
@@ -1570,6 +1580,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_oauth_attached_tools _
   | Get_oauth_attempt_status _
   | Get_board_quarantines _
+  | Get_keeper_personal_memory _
   | Get_keeper_operator_note _
   | Get_tool_approval_modes
   | Get_late_approval_attempts
@@ -1778,6 +1789,7 @@ let timeout_sec_for_post : post_request -> float = function
   | Post_fusion_launch _
   | Post_config_patch _
   | Post_memory_act _
+  | Post_keeper_personal_memory_retraction _
   | Post_oauth_identity_refresh _
   | Post_oauth_login _
   | Post_browser_tabs _

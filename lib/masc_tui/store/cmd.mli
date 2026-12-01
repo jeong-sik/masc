@@ -189,6 +189,9 @@ type get_request =
       attempt_id : string;
     }
   | Get_board_quarantines of { keeper : string; generation : int }
+  | Get_keeper_personal_memory of { keeper : string; generation : int }
+      (** The private personal-Memory read of one Keeper. It is sent only when
+          the operator opens or reloads the view. *)
   | Get_github_identity of { keeper : string }
   | Get_addon_package_catalog of { directory : string option }
   | Get_addon_package_preview of { manifest_path : string }
@@ -409,6 +412,8 @@ type post_request =
     }
   | Post_oauth_disconnect of { keeper : string; provider : string }
   | Post_board_recovery of Board_quarantine.inventory_item
+  | Post_keeper_personal_memory_retraction of
+      Wire_personal_memory.retraction_request
   | Post_github_token of {
       keeper : string;
       token : string;

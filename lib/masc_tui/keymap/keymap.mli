@@ -96,6 +96,7 @@ type action =
   | Probe_sandbox
   | Refresh_browser_tabs
   | Open_memory_recovery
+  | Open_personal_memory
   | Search_prev_match
   | Toggle_memory_chart
   | Open_external_editor

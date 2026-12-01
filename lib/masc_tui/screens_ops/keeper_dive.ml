@@ -2033,30 +2033,42 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
       if subbar_h = 1 then Rect.split_v rect ~top_h:1
       else (Rect.empty, rect)
     in
+    let personal =
+      match Model.personal_memory_in_front model with
+      | Some view when String.equal view.keeper name -> Some view
+      | Some _ | None -> None
+    in
     if subbar_h = 1 then begin
       let ksv = model.knowledge.keeper_memory_subview in
+      let shown subview =
+        Option.is_none personal
+        && Knowledge_store.equal_keeper_memory_subview ksv subview
+      in
       let sub_pills =
         [
           ( Ops_common.say model ~ko:"[v] 탐색·Diff" ~en:"[v] Explorer & Diff"
-          , Knowledge_store.equal_keeper_memory_subview ksv
-              Knowledge_store.Kmem_diff_flow
+          , shown Knowledge_store.Kmem_diff_flow
           , Some Theme.Status_active );
           ( Ops_common.say model ~ko:"헬스" ~en:"Health"
-          , Knowledge_store.equal_keeper_memory_subview ksv
-              Knowledge_store.Kmem_health
+          , shown Knowledge_store.Kmem_health
           , Some Theme.Status_ok );
           ( Ops_common.say model ~ko:"팩트 트리" ~en:"Facts Tree"
-          , Knowledge_store.equal_keeper_memory_subview ksv
-              Knowledge_store.Kmem_facts_tree
+          , shown Knowledge_store.Kmem_facts_tree
           , Some Theme.Status_ai );
           ( Ops_common.say model ~ko:"저널" ~en:"Journal"
-          , Knowledge_store.equal_keeper_memory_subview ksv
-              Knowledge_store.Kmem_journal
+          , shown Knowledge_store.Kmem_journal
+          , Some Theme.Status_attention );
+          ( Ops_common.say model ~ko:"[E] 개인 기억" ~en:"[E] Personal"
+          , Option.is_some personal
           , Some Theme.Status_attention );
         ]
       in
       ignore (Ops_common.draw_pills grid ~rect:subbar_rect ~theme ~bg sub_pills)
     end;
+    match personal with
+    | Some view ->
+        Keeper_personal_memory_view.draw grid ~rect ~theme ~model ~view
+    | None ->
     match model.knowledge.memory_diagram with
     | Some diagram
       when Knowledge_store.memory_diagram_matches_scope

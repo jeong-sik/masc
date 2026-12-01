@@ -320,6 +320,7 @@ type t = {
   config : Config_store.t;
   account : Account_store.t;
   personal_keepers : Personal_keepers_store.t;
+  personal_memory : Personal_memory_store.t;
   palette : palette_state;
   inline_modal : inline_modal_state option;
   image_inspector : image_inspector_state option;
@@ -677,6 +678,14 @@ val body_has_focus : t -> bool
     appear simultaneously focused. *)
 val pane_focused : t -> int -> bool
 (** [body_has_focus m && m.nav.pane_index = idx]. *)
+val personal_memory_in_front : t -> Personal_memory_store.view option
+(** The open personal-Memory view, when the Keepers workspace is on the Memory
+    tab of the view's Keeper. Away from it the view is dropped. *)
+val personal_memory_focused : t -> Personal_memory_store.view option
+(** {!personal_memory_in_front} when keys reach that tab: no overlay, inspector,
+    filter, sidebar or composer focus, and the detail pane focused or zoomed. *)
+val personal_memory_confirming : t -> bool
+(** A retraction's reason is being typed into {!personal_memory_focused}. *)
 val detail_pane_focused : detail_index:int -> t -> bool
 (** [body_has_focus m] when zoomed into the active detail surface, otherwise
     {!pane_focused} [m detail_index]. *)
@@ -695,7 +704,8 @@ val is_artifact_doc_search_active : t -> bool
     in-document artifact search. *)
 val is_text_capture_active : t -> bool
 (** [true] when a free-text input surface (composer, filter bar, palette,
-    settings field editor, or inline modal) owns printable characters. *)
+    settings field editor, retraction reason, or inline modal) owns printable
+    characters. *)
 
 val inline_modal_for : Nav.inline_action_kind -> inline_modal_state
 val is_viewing_wiki_slug : slug:string -> t -> bool

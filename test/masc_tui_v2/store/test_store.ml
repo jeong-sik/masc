@@ -250,6 +250,7 @@ let has_get_health cmds =
               | Cmd.Get_oauth_attached_tools _
               | Cmd.Get_oauth_attempt_status _
               | Cmd.Get_board_quarantines _
+              | Cmd.Get_keeper_personal_memory _
               | Cmd.Get_github_identity _
               | Cmd.Get_addon_package_catalog _
               | Cmd.Get_addon_package_preview _
@@ -2195,6 +2196,7 @@ let test_verifier_regressions () =
         | Cmd.Post_goal_confirmation _
         | Cmd.Post_verification_verdict _
         | Cmd.Post_memory_act _
+        | Cmd.Post_keeper_personal_memory_retraction _
         | Cmd.Post_fusion_launch _
         | Cmd.Post_runtime_assignment _
         | Cmd.Post_runtime_default_route _

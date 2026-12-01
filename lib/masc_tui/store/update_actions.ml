@@ -1875,6 +1875,46 @@ let board_recovery_keeper (m : Model.t) =
 let set_board_recovery (m : Model.t) board_recovery =
   { m with knowledge = { m.knowledge with board_recovery } }
 
+let set_personal_memory (m : Model.t) personal_memory =
+  { m with personal_memory }
+
+(* Esc steps back once: from the confirmation to the list, then out. *)
+let back_out_of_personal_memory (m : Model.t) =
+  if Model.personal_memory_confirming m then
+    set_personal_memory m
+      (Personal_memory_store.cancel_confirmation m.personal_memory)
+  else set_personal_memory m (Personal_memory_store.close m.personal_memory)
+
+let begin_personal_memory_confirmation ~now (m : Model.t) =
+  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Allowed ->
+      ( set_personal_memory m
+          (Personal_memory_store.begin_confirmation m.personal_memory)
+      , [] )
+
+(* The second step of a retraction: the typed reason goes with the exact id.
+   A blank reason sends nothing. *)
+let send_personal_memory_retraction ~now (m : Model.t) =
+  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Allowed -> (
+      let plan_id = "tui-retract-" ^ Random_id.uuid_v7 () in
+      match Personal_memory_store.send ~plan_id m.personal_memory with
+      | Some (personal_memory, request) ->
+          ( set_personal_memory m personal_memory
+          , [ Cmd.Http_post
+                { epoch = m.epoch
+                ; req = Cmd.Post_keeper_personal_memory_retraction request
+                }
+            ] )
+      | None ->
+          ( Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make ~ko:"철회 사유를 입력하세요"
+                 ~en:"Type a reason for the retraction")
+              m
+          , [] ))
+
 let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
     (m : Model.t) =
   match Rbac.decide m.auth_session Rbac.Single_user_write with
@@ -4906,6 +4946,8 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Dive_selected -> (
       if Model.sidebar_has_focus m then
         Update_nav.activate_sidebar_cursor m
+      else if Option.is_some (Model.personal_memory_focused m) then
+        begin_personal_memory_confirmation ~now m
       else
         match Model.active_inspector m with
         | Some (Nav.File_inspector peek) -> open_file_peek_in_code m peek
@@ -5509,6 +5551,8 @@ and execute_action ~now (m : Model.t) action =
             in
             if keeper_config_has_search then
               ({ m with config = Config_store.set_search_query "" m.config }, [])
+            else if Option.is_some (Model.personal_memory_focused m) then
+              (back_out_of_personal_memory m, [])
             else if Option.is_some (Memory_diagram.active_diagram m) then
               ( {
                   m with
@@ -5867,6 +5911,13 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Submit_steer -> submit_composer ~now ~mode:Drafts.Mode_steer m
   | Keymap.Submit_followup -> submit_composer ~now ~mode:Drafts.Mode_follow_up m
   | Keymap.Move dir -> (
+      match Model.personal_memory_focused m, dir with
+      | Some _, (Keymap.Up | Down | Page_up | Page_down | Home | End) ->
+          ( set_personal_memory m
+              (Personal_memory_store.move ~direction:dir
+                 ~page_rows:m.viewport.rows m.personal_memory)
+          , [] )
+      | Some _, (Keymap.Left | Right) | None, _ ->
       match board_recovery_keeper m, dir with
       | Some keeper, (Keymap.Up | Down | Page_up | Page_down | Home | End) ->
           let board_recovery = Board_recovery.move ~keeper ~direction:dir ~page_rows:m.viewport.rows
@@ -6554,6 +6605,8 @@ and execute_action ~now (m : Model.t) action =
               { instance_id = None; workspace_sha256 = None };
             Cmd.Http_get { epoch = next_epoch; req = Cmd.Get_health };
           ] )
+      else if Option.is_some (Model.personal_memory_focused m) then
+        View_fetches.reread_personal_memory m
       else (match board_recovery_keeper m with
       | Some keeper -> View_fetches.read_board_quarantines ~keeper ~now m
       | None ->
@@ -7473,6 +7526,11 @@ and execute_action ~now (m : Model.t) action =
         if Option.is_some (Memory_diagram.active_diagram next) then
           Update_nav.refresh_open_memory_diagram ~now next
         else (next, cmds)
+  | (Keymap.Cycle_memory_view | Keymap.Cycle_view_mode)
+    when Option.is_some (Model.personal_memory_focused m) ->
+      (* [t] and [v] change the Memory tab under the view, so they leave it. *)
+      ( set_personal_memory m (Personal_memory_store.close m.personal_memory)
+      , [] )
   | Keymap.Cycle_memory_view ->
       let trace_keeper_opt =
         if
@@ -7950,6 +8008,9 @@ and execute_action ~now (m : Model.t) action =
                     | Nav.Runtime | Nav.Infra ->
                         (m, [])))))
   | Keymap.Context_primary_action -> (
+      if Option.is_some (Model.personal_memory_focused m) then
+        begin_personal_memory_confirmation ~now m
+      else
       match board_recovery_keeper m with
       | Some keeper -> (
           match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
@@ -9842,6 +9903,19 @@ and execute_action ~now (m : Model.t) action =
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
         | Nav.Infra ->
             (m, []))
+  | Keymap.Open_personal_memory -> (
+      match Model.personal_memory_focused m with
+      | Some _ ->
+          ( set_personal_memory m
+              (Personal_memory_store.close m.personal_memory)
+          , [] )
+      | None -> (
+          match
+            if Model.sidebar_has_focus m then None
+            else active_keeper_for_tab Nav.Keeper_memory m
+          with
+          | Some keeper -> View_fetches.open_personal_memory ~keeper m
+          | None -> (m, [])))
   | Keymap.Open_memory_recovery ->
       let keeper_default =
         Option.value (resolve_memory_act_keeper m) ~default:""

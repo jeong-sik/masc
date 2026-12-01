@@ -1800,6 +1800,13 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                             Nav.Keeper_memory ->
                     Update_actions.execute_action ~now m
                       Keymap.Open_memory_recovery
+                | Some "E"
+                  when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
+                       && Option.is_some (Model.selected_keeper_name m)
+                       && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
+                            Nav.Keeper_memory ->
+                    Update_actions.execute_action ~now m
+                      Keymap.Open_personal_memory
                 | Some _ | None -> (m, []))
             | Nav.Knowledge -> (
                 match printable_char with
@@ -2403,6 +2410,42 @@ let dispatch_keeper_config_key ~now (m : Model.t)
     | Keymap.Input.Insert
     | Keymap.Input.Function _ ->
         None
+
+(* While a retraction's reason is typed, every key belongs to it: letters are
+   text, not hotkeys. Only quitting passes through. *)
+let dispatch_personal_memory_reason_key ~now (m : Model.t)
+    (norm : Keymap.Input.key_event) =
+  let edit f = ({ m with personal_memory = f m.personal_memory }, []) in
+  let only_quit () =
+    match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
+    | Some act when Keymap.equal_action act Keymap.Quit_app ->
+        Update_actions.execute_action ~now m Keymap.Quit_app
+    | Some _ | None -> (m, [])
+  in
+  match norm.key with
+  | Keymap.Input.Escape -> edit Personal_memory_store.cancel_confirmation
+  | Keymap.Input.Enter when (not norm.mods.ctrl) && not norm.mods.alt ->
+      Update_actions.send_personal_memory_retraction ~now m
+  | Keymap.Input.Backspace -> edit Personal_memory_store.backspace_reason
+  | Keymap.Input.Char "u" when norm.mods.ctrl && not norm.mods.alt ->
+      edit Personal_memory_store.clear_reason
+  | Keymap.Input.Char text when is_printable_key norm ->
+      edit (Personal_memory_store.append_reason text)
+  | Keymap.Input.Char _
+  | Keymap.Input.Enter
+  | Keymap.Input.Tab
+  | Keymap.Input.Delete
+  | Keymap.Input.Insert
+  | Keymap.Input.Up
+  | Keymap.Input.Down
+  | Keymap.Input.Left
+  | Keymap.Input.Right
+  | Keymap.Input.Home
+  | Keymap.Input.End
+  | Keymap.Input.Page_up
+  | Keymap.Input.Page_down
+  | Keymap.Input.Function _ ->
+      only_quit ()
 
 let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   let norm = Keymap.normalize_key_event ev in
@@ -3541,6 +3584,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | None ->
                   let pre_dispatch =
                     if Model.sidebar_has_focus m then None
+                    else if Model.personal_memory_confirming m then
+                      Some (dispatch_personal_memory_reason_key ~now m norm)
                     else if
                       Model.is_keeper_config_active m
                       && not (Drafts.is_focused m.drafts)
@@ -4004,6 +4049,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Probe_sandbox
                       | Keymap.Refresh_browser_tabs
                       | Keymap.Open_memory_recovery
+                      | Keymap.Open_personal_memory
                       | Keymap.Search_prev_match
                       | Keymap.Toggle_memory_chart
                       | Keymap.Open_external_editor
@@ -4363,6 +4409,13 @@ let apply_paste ~now (m : Model.t) text =
         if m.nav.filter_focused then
           let q = Update_nav.current_filter_query m ^ strip_newlines text in
           Update_nav.set_active_filter_query q m
+        else if Model.personal_memory_confirming m then
+          ( { m with
+              personal_memory =
+                Personal_memory_store.append_reason (strip_newlines text)
+                  m.personal_memory
+            }
+          , [] )
         else if
           Model.is_keeper_config_active m && Config_store.is_editing_field m.config
         then

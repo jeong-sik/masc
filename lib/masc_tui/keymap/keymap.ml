@@ -83,6 +83,7 @@ type action =
   | Probe_sandbox
   | Refresh_browser_tabs
   | Open_memory_recovery
+  | Open_personal_memory
   | Search_prev_match
   | Toggle_memory_chart
   | Open_external_editor
@@ -256,6 +257,7 @@ let action_tag = function
   | Keeper_stop_armed -> 72
   | Open_account -> 73
   | Reset_pane_sizes -> 74
+  | Open_personal_memory -> 75
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -327,6 +329,7 @@ let equal_action a b =
     | Probe_sandbox, Probe_sandbox
     | Refresh_browser_tabs, Refresh_browser_tabs
     | Open_memory_recovery, Open_memory_recovery
+    | Open_personal_memory, Open_personal_memory
     | Search_prev_match, Search_prev_match
     | Toggle_memory_chart, Toggle_memory_chart
     | Open_external_editor, Open_external_editor
@@ -402,6 +405,7 @@ let equal_action a b =
       | Probe_sandbox
       | Refresh_browser_tabs
       | Open_memory_recovery
+      | Open_personal_memory
       | Search_prev_match
       | Toggle_memory_chart
       | Open_external_editor
@@ -1022,6 +1026,11 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"기억 복구" ~en:"Recovery")
         ~help_desc:(Say.make ~ko:"[기억 탭] 사서 라이터 복구 모달 열기" ~en:"[Memory] Open librarian writer recovery modal")
         ~footer_priority:0 (bare_char 'A');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
+        ~action:Open_personal_memory ~key_display:"E"
+        ~hint_label:(Say.make ~ko:"개인 기억" ~en:"Personal")
+        ~help_desc:(Say.make ~ko:"[키퍼 기억 탭] Discord 계정별 개인 기억 열기·닫기" ~en:"[Keeper Memory] Open or close personal memory by Discord account")
+        ~footer_priority:0 (bare_char 'E');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Search_prev_match ~key_display:"N"
         ~hint_label:(Say.make ~ko:"이전 일치" ~en:"Prev match")
@@ -1741,6 +1750,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Probe_sandbox
         | Refresh_browser_tabs
         | Open_memory_recovery
+        | Open_personal_memory
         | Search_prev_match
         | Toggle_memory_chart
         | Open_external_editor
@@ -1835,6 +1845,7 @@ let palette_commands ~lang =
           | Probe_sandbox
           | Refresh_browser_tabs
           | Open_memory_recovery
+          | Open_personal_memory
           | Search_prev_match
           | Toggle_memory_chart
           | Open_external_editor

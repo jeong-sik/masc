@@ -39,6 +39,11 @@
 - `GET /api/v1/shared/attachments/<id>` answers 503 instead of 404 when no record that reads points at the attachment but something that did not read could: a Board posts or comments source that did not load whole, a chosen wiki page, or the wiki's page list. With no hearth and no wiki page chosen it answers 404 without reading the attachment store (#55978).
 - TUI: when a reconnect or change notice arrives during a harness read, the read of a board thread being opened, a chat history's first read or a browser tab list refreshed with `t`, and that read fails, the panel asks again instead of keeping a final failure. A board thread read again this way keeps its comment cursor (#55955).
 - Cancelling a triggered turn that is writing pending passive rows now takes effect while it waits for another fiber and between writes, instead of after the whole backlog. The write in progress is not cut short, and the rows not yet taken stay pending (#55980).
+- HTTP requests no longer wait out their time limit on an answer of length 0
+  (`Content-Length: 0`, or a status without a body such as 204) (#55990). Bounded reads
+  (`max_body_bytes`) and the failure body of a streaming request now come back
+  empty at once; before, a streaming request with no idle limit never ended.
+  piaf 0.2.0 does not finish iterating such a body.
 
 ### Internal
 

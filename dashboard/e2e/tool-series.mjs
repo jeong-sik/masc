@@ -1,15 +1,7 @@
-// Draws the Tools page series panel (`#/lab/tools`) in a real browser against a stubbed server.
-//
-// The panel reads its series from the event stream `GET /api/v1/tool-metrics/series/stream`. The page
-// opens it only for an admitted observer: the observer connection (`/mcp?sse_kind=observer`) admits
-// the page, and the execution snapshot names that observer instance. The page sends the instance
-// with each stream request and the stream answers with it. The stub answers all three. Both event
-// streams stay open, as the server keeps them: the page takes a stream that ends for a failure.
-//
-// The stub answers each series request from a fixed clock, so a screenshot and the numbers on it do
-// not move between runs. `TOOL_SERIES_RECORDED_JSON` replaces the answer for the 24-hour window of
-// every tool with a recorded response of the live endpoint; the checks that depend on the synthetic
-// numbers are skipped for it.
+// Draws Runtime → Tools in Chromium against a stubbed server. Tools opens a 24h
+// stream after the Observer connection admits it, and reads 7d/30d snapshots.
+// The synthetic metrics use a fixed clock so screenshot data is repeatable.
+// TOOL_SERIES_RECORDED_JSON can supply the 24h payload in place of synthetic data.
 import { chromium } from 'playwright'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -148,7 +140,7 @@ function sumStats(rows) {
   }
 }
 
-function synthesize(query) {
+function synthesize(query, transport) {
   const sinceHours = Number(query.get('since_hours'))
   const bucket = query.get('bucket')
   const utcOffsetMin = Number(query.get('utc_offset_min'))
@@ -156,10 +148,12 @@ function synthesize(query) {
   const picked = tool === null ? TOOLS : TOOLS.filter(entry => entry.name === tool)
   const { since, length, starts } = bucketStarts(sinceHours, bucket, utcOffsetMin)
   const factor = bucket === 'hour' ? 1 : 24
+  // Give the stream different totals so its chart cannot pass using the snapshot.
+  const phase = transport === 'stream' ? 1 : 0
   const quietAt = starts.length - 1 - (bucket === 'hour' ? QUIET_BUCKET_FROM_END : 3)
   const perTool = picked.map(entry => ({
     entry,
-    rows: starts.map((_, index) => statOf(entry, index, factor, index === quietAt)),
+    rows: starts.map((_, index) => statOf(entry, index + phase, factor, index === quietAt)),
   }))
   const buckets = starts.map((start, index) => ({ start, ...sumStats(perTool.map(item => item.rows[index])) }))
   const total = sumStats(buckets)
@@ -180,10 +174,10 @@ function synthesize(query) {
 }
 
 const requests = []
-function answer(query) {
-  requests.push(Object.fromEntries(query))
+function answer(query, transport) {
+  requests.push({ transport, ...Object.fromEntries(query) })
   if (recorded !== null && query.get('tool') === null && query.get('since_hours') === '24') return recorded
-  return synthesize(query)
+  return synthesize(query, transport)
 }
 
 // The two event streams. Route handlers cannot keep a response open, so the page's requests for
@@ -206,8 +200,12 @@ const streamServer = createServer((request, response) => {
   if (url.pathname === '/mcp' && url.searchParams.get('sse_kind') === 'observer') {
     openEventStream(response, { 'x-masc-sse-replay': 'fresh' })
   } else if (url.pathname === '/api/v1/tool-metrics/series/stream') {
+    if (request.headers['x-masc-sse-instance-id'] !== OBSERVER_INSTANCE) {
+      response.writeHead(409).end()
+      return
+    }
     openEventStream(response, {})
-    response.write(`data: ${JSON.stringify(answer(url.searchParams))}\n\n`)
+    response.write(`data: ${JSON.stringify(answer(url.searchParams, 'stream'))}\n\n`)
   } else {
     response.writeHead(404).end()
   }
@@ -224,152 +222,109 @@ function check(ok, message) {
   if (!ok) failures.push(message)
 }
 
-const browser = await chromium.launch({ headless: true })
+let browser
 let page
 try {
+  browser = await chromium.launch({ headless: true })
   const context = await browser.newContext({ viewport: { width: 1360, height: 2000 }, timezoneId: 'Asia/Seoul' })
   page = await context.newPage()
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(String(error)))
+  await page.route(url => url.pathname === '/health', route => json(route, {
+    account_mode: 'Single_user',
+    auth_methods: { dev_token: true },
+  }))
   await page.route('**/api/v1/dashboard/dev-token', route => json(route, {
     token: 'fixture-worker-token', actor: 'dashboard', role: 'worker',
   }))
+  await page.route('**/api/v1/dashboard/shell', route => json(route, {
+    auth: { enabled: true, require_token: true, token_valid: true, effective_role: 'worker', effective_admin: false },
+  }))
+  await page.route('**/api/v1/dashboard/tools', route => json(route, { tools: [] }))
   await page.route(url => url.pathname === '/mcp' && url.searchParams.get('sse_kind') === 'observer', toStreamServer)
   await page.route(url => url.pathname === '/api/v1/dashboard/execution', route => json(route, EXECUTION_SNAPSHOT))
+  await page.route(url => url.pathname === '/api/v1/tool-metrics/series', route => {
+    const query = new URL(route.request().url()).searchParams
+    return json(route, answer(query, 'snapshot'))
+  })
   await page.route(url => url.pathname === '/api/v1/tool-metrics/series/stream', toStreamServer)
 
-  await page.goto(`${appUrl}#/lab/tools`)
-  const callChart = page.getByLabel('구간별 호출 수', { exact: true }).first()
-  await callChart.waitFor({ timeout: 20_000 })
-  const panel = page.locator('.section', { has: page.getByText('도구 실행 통계', { exact: true }) }).last()
-  await panel.scrollIntoViewIfNeeded()
-  const shot = name => panel.screenshot({ path: `${artifactDir}/${name}.png` })
+  const toolsHash = '#/runtime/tools'
+  await page.goto(`${appUrl}${toolsHash}`)
+  const chart = page.getByRole('region', { name: '도구 호출 & 실패 시계열' })
+  const canvas = chart.locator('canvas')
+  const badge = page.getByTestId('tools-stream-badge')
+  const shot = name => chart.screenshot({ path: `${artifactDir}/${name}.png` })
+
+  function requestFor(sinceHours, bucket) {
+    return new URLSearchParams({
+      since_hours: String(sinceHours), bucket, utc_offset_min: String(SEOUL_OFFSET_MIN),
+    })
+  }
+
+  function sawRequest(transport, sinceHours, bucket, after = 0) {
+    return requests.slice(after).some(request =>
+      request.transport === transport
+      && request.since_hours === String(sinceHours)
+      && request.bucket === bucket
+      && request.utc_offset_min === String(SEOUL_OFFSET_MIN))
+  }
+
+  async function waitForMetrics(data) {
+    await chart.getByText(new RegExp(`실패 ${data.total.failure_count} · p95`)).waitFor({ timeout: 20_000 })
+    await canvas.waitFor({ timeout: 20_000 })
+  }
+
+  const liveMetrics = recorded ?? synthesize(requestFor(24, 'hour'), 'stream')
+  await badge.filter({ hasText: 'LIVE SSE (tool-metrics)' }).waitFor({ timeout: 20_000 })
+  await waitForMetrics(liveMetrics)
+  check(sawRequest('snapshot', 24, 'hour'), '24h chart did not request the hourly snapshot in Asia/Seoul')
+  check(sawRequest('stream', 24, 'hour'), '24h chart did not attach its hourly stream to the Observer')
   await shot('tool-series-24h')
 
-  // textContent: the tiles upper-case their label with CSS, which innerText would return.
-  const labels = await page.locator('.kpi-label').allTextContents()
-  for (const label of ['호출', '실패', '실패율', '실행 시간 합계', '1분 이상 걸린 호출', '1분 이상 걸린 시간', '지연 p50', '지연 p95']) {
-    check(labels.includes(label), `stat tile "${label}" is missing, tiles: ${labels.join(' | ')}`)
-  }
-  for (const label of ['구간별 호출 수', '구간별 실패율', '구간별 실행 시간 합계', '구간별 지연 p50 / p95']) {
-    check((await page.getByLabel(label, { exact: true }).count()) >= 1, `chart "${label}" is missing`)
-    const polylines = await page.locator(`figure[aria-label="${label}"] polyline`).count()
-    check(polylines >= 1, `chart "${label}" draws no line`)
-  }
-  const firstSeries = requests[0]
-  check(firstSeries?.since_hours === '24' && firstSeries?.bucket === 'hour', `first request was ${JSON.stringify(firstSeries)}`)
-  check(firstSeries?.utc_offset_min === String(SEOUL_OFFSET_MIN), `utc_offset_min was ${firstSeries?.utc_offset_min}`)
-
-  if (recorded === null) {
-    check(await page.getByText('처음과 끝의 덜 찬 구간은 그래프에서 뺐어요').count() === 1, 'the cut-short note is missing')
-    // 25 hourly buckets, the first and the last cut short by the window, leave 23 to draw. One of them
-    // is quiet: it is a zero in the call chart and a gap, never a zero, in the latency chart.
-    const calls = await page.locator('figure[aria-label="구간별 호출 수"] figcaption').innerText()
-    check(calls.includes('관측 23/23 · 미관측 0'), `the call chart does not hold 23 observed buckets: ${calls.replace(/\s+/g, ' ')}`)
-    const latency = await page.locator('figure[aria-label="구간별 지연 p50 / p95"] figcaption').innerText()
-    check(latency.split('관측 22/23 · 미관측 1').length === 3, `the quiet bucket is not a gap in both latency lines: ${latency.replace(/\s+/g, ' ')}`)
-    const latencyLines = await page.locator('figure[aria-label="구간별 지연 p50 / p95"] polyline').count()
-    check(latencyLines === 4, `a quiet bucket must split each latency line in two, found ${latencyLines} polylines`)
-    // The failure rate of the quiet bucket is not 0%: no call ran, so there is nothing to divide.
-    const rate = await page.locator('figure[aria-label="구간별 실패율"] figcaption').innerText()
-    check(rate.includes('관측 22/23 · 미관측 1'), `the quiet bucket is not a gap in the failure rate: ${rate.replace(/\s+/g, ' ')}`)
-    const rateLines = await page.locator('figure[aria-label="구간별 실패율"] polyline').count()
-    check(rateLines === 2, `a quiet bucket must split the failure rate line in two, found ${rateLines} polylines`)
-    check((await page.locator('table caption', { hasText: '시간을 가장 많이 쓴 도구' }).count()) === 1, 'the top-by-time table is missing')
-    const rows = await page.locator('table:has(caption:text("시간을 가장 많이 쓴 도구")) tbody tr').count()
-    check(rows === TOOLS.length, `expected ${TOOLS.length} tool rows, found ${rows}`)
-    // The time chart draws the time inside long calls as a second line. No bucket is a gap there:
-    // a quiet hour spent no time in a long call, which is zero.
-    const spent = await page.locator('figure[aria-label="구간별 실행 시간 합계"] figcaption').innerText()
-    check(spent.includes('1분 이상 걸린 시간') && spent.split('관측 23/23 · 미관측 0').length === 3,
-      `the time chart does not hold the long-call line over 23 observed buckets: ${spent.replace(/\s+/g, ' ')}`)
-    const spentLines = await page.locator('figure[aria-label="구간별 실행 시간 합계"] polyline').count()
-    check(spentLines === 2, `the time chart must draw two unbroken lines, found ${spentLines} polylines`)
-    // The long calls of each tool: Execute has some, the others show a dash.
-    const tableOf = 'table:has(caption:text("시간을 가장 많이 쓴 도구"))'
-    const header = await page.locator(`${tableOf} thead th`).allTextContents()
-    check(header[4] === '1분 이상 걸린 호출', `the table has no long-call column, header: ${header.join(' | ')}`)
-    const longCells = await page.locator(`${tableOf} tbody tr`).evaluateAll(trs => trs.map(tr => [
-      tr.querySelector('button')?.textContent, tr.querySelectorAll('td')[4]?.textContent,
-    ]))
-    for (const [name, cell] of longCells) {
-      const expectsLong = TOOLS.find(entry => entry.name === name)?.longShare > 0
-      check(expectsLong ? /^\d[\d,]*회 · /.test(cell ?? '') : cell === '-', `long-call cell of ${name} was ${JSON.stringify(cell)}`)
-    }
+  async function pickSnapshot(label, sinceHours) {
+    const after = requests.length
+    const timeWindow = page.getByRole('group', { name: '시간 창 선택' })
+    await timeWindow.getByRole('button', { name: label, exact: true }).click()
+    await badge.filter({ hasText: `SNAPSHOT (${label})` }).waitFor({ timeout: 20_000 })
+    await waitForMetrics(synthesize(requestFor(sinceHours, 'day'), 'snapshot'))
+    check(sawRequest('snapshot', sinceHours, 'day', after), `${label} chart did not request a daily snapshot in Asia/Seoul`)
+    check(!requests.slice(after).some(request => request.transport === 'stream'), `${label} chart opened a live stream`)
+    await shot(`tool-series-${label}`)
   }
 
-  // The window chips ask the server for their own length and bucket, then draw the answer.
-  async function pickWindow(name, sinceHours, bucket) {
-    const answered = page.waitForResponse(response => {
-      const url = response.url()
-      return url.includes('/api/v1/tool-metrics/series/stream?') && url.includes(`since_hours=${sinceHours}`) && url.includes(`bucket=${bucket}`)
-    })
-    await page.getByRole('tab', { name }).click()
-    await answered
-    await page.locator('[aria-busy="true"]').waitFor({ state: 'detached' })
-    await callChart.waitFor()
-  }
+  await pickSnapshot('7d', 168)
+  await pickSnapshot('30d', 720)
 
-  await pickWindow('7일 · 시간별', 168, 'hour')
-  check(requests.some(request => request.since_hours === '168' && request.bucket === 'hour'), 'the 7-day window never asked for 168 hours')
-  await shot('tool-series-7d')
-
-  // Picking a tool in the table filters every chart to it.
-  await pickWindow('24시간 · 시간별', 24, 'hour')
-  const toolButton = page.getByRole('button', { name: 'tool_execute', exact: true }).first()
-  if (await toolButton.count()) {
-    await toolButton.click()
-    await page.getByText('만 보는 중').waitFor({ timeout: 10_000 })
-    check(requests.some(request => request.tool === 'tool_execute'), 'picking tool_execute never asked for that tool')
-    await shot('tool-series-tool-filter')
-    await page.getByRole('button', { name: '전체 도구 보기' }).click()
-  } else {
-    check(recorded !== null, 'no tool_execute button in the table')
-  }
-
-  // The 30-day window is drawn per day.
-  await pickWindow('30일 · 일별', 720, 'day')
-  check(requests.some(request => request.since_hours === '720' && request.bucket === 'day'), 'the 30-day window never asked for day buckets')
-  await shot('tool-series-30d')
-
-  // The raw values behind a chart are a table a keyboard and a screen reader can read.
-  await page.locator('figure[aria-label="구간별 호출 수"] summary').click()
-  const rawRow = page.locator('figure[aria-label="구간별 호출 수"] details table tbody tr').first()
-  await rawRow.waitFor({ timeout: 5_000 }).catch(() => {})
-  check((await rawRow.count()) > 0, 'the raw values table of the call chart is empty')
-
-  // The light theme draws the same panel at desktop and phone widths.
-  await page.goto(`${appUrl}?theme=light#/lab/tools`)
-  await callChart.waitFor({ timeout: 20_000 })
-  const lightTheme = page.locator('html[data-theme="light"]')
-  await panel.scrollIntoViewIfNeeded()
-  await lightTheme.waitFor({ state: 'attached', timeout: 5_000 })
-  await shot('tool-series-24h-paper')
+  await page.goto(`${appUrl}?theme=light&win=24h${toolsHash}`)
+  await waitForMetrics(liveMetrics)
+  const waitForLightTheme = () => page.waitForFunction(() => {
+    const root = document.documentElement
+    return root.dataset.theme === 'light' && getComputedStyle(root).colorScheme === 'light'
+  }, undefined, { timeout: 5_000 })
+  await waitForLightTheme()
+  await shot('tool-series-24h-light')
   await page.setViewportSize({ width: 390, height: 900 })
-  await panel.scrollIntoViewIfNeeded()
-  await lightTheme.waitFor({ state: 'attached', timeout: 5_000 })
+  await waitForLightTheme()
   await shot('tool-series-24h-phone')
-  const overflow = await panel.evaluate(element => element.scrollWidth - element.clientWidth)
-  check(overflow <= 1, `the panel is ${overflow}px wider than its box at 390px`)
-
+  const overflow = await chart.evaluate(element => element.scrollWidth - element.clientWidth)
+  check(overflow <= 1, `the chart is ${overflow}px wider than its box at 390px`)
   check(pageErrors.length === 0, `page errors: ${pageErrors.join(' | ')}`)
 } catch (error) {
-  // What the panel showed and what it asked for, so a timeout says which step did not happen.
   console.error(`FAIL ${error}`)
   console.error(`requests: ${JSON.stringify(requests)}`)
   if (page) {
-    console.error(`panel: ${(await page.locator('.section', { hasText: '도구 실행 통계' }).last().innerText().catch(() => '(none)')).slice(0, 600)}`)
-    await page.screenshot({ path: `${artifactDir}/tool-series-failure.png` }).catch(() => {})
+    console.error(`dashboard: ${(await page.locator('body').innerText({ timeout: 5_000 }).catch(() => '')).slice(0, 600)}`)
+    await page.screenshot({ path: `${artifactDir}/tool-series-failure.png`, timeout: 5_000 }).catch(() => {})
   }
   failures.push('the run stopped before the last check')
 } finally {
-  await browser.close()
+  await browser?.close()
   streamServer.closeAllConnections()
   await new Promise(resolve => streamServer.close(resolve))
 }
 
 if (failures.length > 0) {
   for (const message of failures) console.error(`FAIL ${message}`)
-  process.exit(1)
+  process.exitCode = 1
 }
-console.log(`tool series panel checks passed (${requests.length} series requests, screenshots in ${artifactDir})`)

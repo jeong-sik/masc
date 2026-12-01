@@ -300,6 +300,24 @@ let test_unreadable_slices () =
     | Error err -> failf "expected a shrunk record, got %s" (Log.error_to_string err))
 ;;
 
+let test_replacement_rejects_an_old_mark () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    let first = text_of [ metadata_record ~version:"1.5"; binding_record ] in
+    write_file path first;
+    let mark = mark_of home in
+    let replacement = path ^ ".replacement" in
+    write_file replacement (first ^ text_of [ prompt_record; completed_record ]);
+    Unix.rename replacement path;
+    (match Log.read_prompt mark with
+     | Error (Log.Record_replaced { path = observed }) -> check string "file path" path observed
+     | Error error -> fail (Log.error_to_string error)
+     | Ok _ -> fail "the old mark was read against a different file");
+    let settled = mark_of home in
+    append_file path (text_of compaction_records);
+    check_compactions "a fresh mark follows the replacement" 2 settled)
+;;
+
 let turn_end_name = function
   | None -> "none"
   | Some Log.Turn_completed -> "completed"
@@ -636,6 +654,7 @@ let () =
             "a compaction counts where it began and where it was applied"
             `Quick
             test_a_compaction_counts_where_it_began
+        ; test_case "another file cannot reuse the old mark" `Quick test_replacement_rejects_an_old_mark
         ; test_case "slices that cannot be read" `Quick test_unreadable_slices
         ; test_case "how the prompt ended" `Quick test_reads_how_the_prompt_ended
         ] )

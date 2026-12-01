@@ -19,6 +19,7 @@ type error =
       { path : string
       ; detail : string
       }
+  | Record_replaced of { path : string }
   | Record_shrank of
       { path : string
       ; marked_at : int
@@ -54,6 +55,7 @@ let error_to_string = function
       session_id
       (String.concat ", " paths)
   | Read_failed { path; detail } -> Printf.sprintf "cannot read %s: %s" path detail
+  | Record_replaced { path } -> Printf.sprintf "%s was replaced after the prompt was marked" path
   | Record_shrank { path; marked_at; size } ->
     Printf.sprintf
       "%s is %d bytes, shorter than the %d bytes it had when the prompt was sent"
@@ -156,12 +158,24 @@ let object_field key = function
   | _ -> None
 ;;
 
-let check_protocol path =
+let with_record path read =
+  let read_opened ic =
+    let stats = Unix.fstat (Unix.descr_of_in_channel ic) in
+    if stats.Unix.st_kind = Unix.S_REG then read ic stats
+    else Error (Read_failed { path; detail = "the record is not a regular file" })
+  in
+  match In_channel.with_open_gen [ Open_rdonly; Open_binary; Open_nonblock ] 0 path read_opened with
+  | result -> result
+  | exception Sys_error detail -> Error (Read_failed { path; detail })
+  | exception Unix.Unix_error (error, _, _) ->
+    Error (Read_failed { path; detail = Unix.error_message error })
+;;
+
+let check_protocol path ic =
   let unsupported found =
     Error (Unsupported_protocol { path; found; supported = supported_protocol_version })
   in
-  match In_channel.with_open_bin path In_channel.input_line with
-  | exception Sys_error detail -> Error (Read_failed { path; detail })
+  match In_channel.input_line ic with
   | None -> unsupported None
   | Some first ->
     (match Yojson.Safe.from_string first with
@@ -176,16 +190,17 @@ let check_protocol path =
 
 type mark =
   { path : string
+  ; device : int
+  ; inode : int
   ; offset : int
   }
 
 let mark root ~session_id =
   let* path = locate root ~session_id in
-  let* () = check_protocol path in
-  match Unix.stat path with
-  | stats -> Ok { path; offset = stats.Unix.st_size }
-  | exception Unix.Unix_error (err, _, _) ->
-    Error (Read_failed { path; detail = Unix.error_message err })
+  with_record path (fun ic _ ->
+    let* () = check_protocol path ic in
+    let stats = Unix.fstat (Unix.descr_of_in_channel ic) in
+    Ok { path; device = stats.Unix.st_dev; inode = stats.Unix.st_ino; offset = stats.Unix.st_size })
 ;;
 
 (* ── What the prompt added ────────────────────────────────────────────────── *)
@@ -193,10 +208,12 @@ let mark root ~session_id =
 (* Returns the file offset of the first byte read and the bytes up to the end
    of the file as it is now. One byte before the mark is read as well: it
    tells whether the mark fell between two records. *)
-let read_slice { path; offset } =
-  let read ic =
-    let size = Int64.to_int (In_channel.length ic) in
-    if size < offset
+let read_slice { path; device; inode; offset } =
+  with_record path (fun ic stats ->
+    let size = stats.Unix.st_size in
+    if stats.Unix.st_dev <> device || stats.Unix.st_ino <> inode
+    then Error (Record_replaced { path })
+    else if size < offset
     then Error (Record_shrank { path; marked_at = offset; size })
     else if size - offset > max_slice_bytes
     then Error (Slice_too_large { bytes = size - offset })
@@ -207,11 +224,7 @@ let read_slice { path; offset } =
       | Some slice -> Ok (start, slice)
       | None ->
         Error
-          (Read_failed { path; detail = "the file ended before the length it had when read" }))
-  in
-  match In_channel.with_open_bin path read with
-  | result -> result
-  | exception Sys_error detail -> Error (Read_failed { path; detail })
+          (Read_failed { path; detail = "the file ended before the length it had when read" })))
 ;;
 
 (* The newline-terminated lines of [slice] that begin at or after [offset],

@@ -16,28 +16,15 @@
     [metadata] record carrying the format's [protocol_version]. Each compaction
     writes [full_compaction.begin] when it starts, [context.apply_compaction]
     when the summary replaces the context, and [full_compaction.complete].
-    A prompt's compactions are the [full_compaction.begin] records the file
-    gained between {!mark}, taken before [session/prompt] is sent, and
-    {!compactions}, taken after it returns. The start is counted, not the
-    apply: with a [compaction_trigger_ratio] below the block ratio the host
-    runs the compaction after a step without waiting for it, so the apply can
-    land after the prompt's response, and the next prompt would already have
-    gone out as a delta to a summary. A compaction that starts and then fails
-    counts too, and costs one extra send of the whole World State. The mark
-    {!compactions} returns lets the next prompt count from there, so a prompt
-    that failed or was cancelled before its count leaves its records to the
-    next one.
+    [read_prompt] counts begin and apply records after the file observation
+    made by {!mark}. The apply record can arrive after a prompt responds,
+    during the next prompt. The reader includes it because that prompt can
+    already have sent input against the old context. The returned mark
+    advances to the end of the last complete line in the same file.
 
     The format is the host's own and has no published schema. This module
     requires the [protocol_version] it was checked against and reports
     anything else as an {!error}. *)
-
-(* WORKAROUND: kimi acp sends no typed signal when it compacts a session and
-   counts the session once per prompt, after the response, so the record of a
-   compaction is read from the host's own file. Root fix: the host sends a
-   usage_update when a compaction completes (or after each model request), as
-   Mistral Vibe does; then the drop in usage_update.used that the other hosts
-   show is enough, and this module and [compaction_record] go. *)
 
 type error =
   | Home_unavailable
@@ -57,6 +44,8 @@ type error =
       { path : string
       ; detail : string
       }
+  | Record_replaced of { path : string }
+      (** The path now opens a different file from the one marked. *)
   | Record_shrank of
       { path : string
       ; marked_at : int
@@ -85,12 +74,12 @@ val root_of_environment : string array -> (root, error) result
 
 val root_directory : root -> string
 
-(** The record's length when a prompt was sent. *)
+(** The opened file's identity and the prompt's starting byte offset. *)
 type mark
 
 (** [mark root ~session_id] finds the session's record, checks its
-    [protocol_version] and records its length. Call it before
-    [session/prompt] is sent. *)
+    [protocol_version] and records its identity and length from the same
+    open file. Call it before [session/prompt] is sent. *)
 val mark : root -> session_id:string -> (mark, error) result
 
 (** How the host ended a prompt, from its [turn.ended] record.
@@ -125,7 +114,8 @@ type prompt_record =
 
 (** [read_prompt mark] reads the records written after [mark] and returns
     what they say about the prompt, with the mark the next read starts from:
-    the end of the last whole record read. Only records ending in a newline
+    the end of the last whole record read. A different opened file returns
+    {!Record_replaced}. Only records ending in a newline
     count: a record the host is still writing is left out and read from the
     next mark. A record that was half written at [mark] belongs to earlier
     activity and is skipped. A [turn.ended] record with a reason other than

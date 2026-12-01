@@ -183,11 +183,13 @@ sources = []
     let reconcile () = R.reconcile_configuration ~config ~directory |> get |> ignore in
     let enabled value = io (fun () -> write source (declaration value));reconcile () in
     (* A second, admitted addon export keeps the deferred listing non-empty,
-       so the denied bundle below still carries the discovery loader. *)
+       so the denied bundle below still carries the discovery loader. Its
+       repository manifest is outside the test workspace too. *)
     let second_package = Lane_addon_manifest.load ~path:"../addons/hitl-auto-judge/lane.toml"
       |> Result.map_error Lane_addon_manifest.error_to_string |> get in
     let second_source = Filename.concat directory "actual-deferred-companion.toml" in
     let second_declaration enabled = Printf.sprintf {|id = "actual-deferred-companion"
+operator_authority = true
 enabled = %b
 run_id = "actual-deferred-companion"
 manifest_path = %S

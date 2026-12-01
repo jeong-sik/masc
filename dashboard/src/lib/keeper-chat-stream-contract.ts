@@ -32,6 +32,7 @@ export const KEEPER_CHAT_CUSTOM_EVENT_NAMES = [
   'masc.KEEPER_TOOL_APPROVAL_REQUESTED',
   'masc.KEEPER_TOOL_APPROVAL_SETTLED',
   'masc.KEEPER_TOOL_CALL_ADMITTED',
+  'masc.KEEPER_TOOL_CALL_ARGS_REPLACED',
   'masc.KEEPER_TOOL_RESULT_READY',
   'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED',
   'masc.KEEPER_NATIVE_TOOL_START',
@@ -266,6 +267,23 @@ type KeeperChatCustomEvent =
     }
   | { type: 'CUSTOM'; name: 'masc.KEEPER_TOOL_CALL_ADMITTED';
       value: KeeperToolStreamOccurrence & { providerToolName: string; toolCallName: string } }
+  // A provider snapshot that rewrites the arguments text TOOL_CALL_ARGS built.
+  // The value names the call as a TOOL_CALL frame's metadata.masc does, plus
+  // the server's toolCallId (RFC-agui-1-0-conformance Q5).
+  | {
+      type: 'CUSTOM'
+      name: 'masc.KEEPER_TOOL_CALL_ARGS_REPLACED'
+      value: {
+        threadId: string
+        runId?: string
+        toolStreamScope: number
+        toolCallBlockIndex: number
+        providerMessageId?: string
+        providerToolCallId?: string
+        toolCallId: string
+        snapshot: string
+      }
+    }
   | {
       type: 'CUSTOM'
       name: 'masc.KEEPER_TOOL_RESULT_READY'
@@ -401,7 +419,7 @@ export type KeeperChatStreamEvent = KeeperChatStreamEventBase & (
   | (KeeperReasoningFields & { type: 'REASONING_MESSAGE_START'; role: 'reasoning' })
   | (KeeperReasoningFields & { type: 'REASONING_MESSAGE_CONTENT'; delta: string })
   | (KeeperToolStreamOccurrence & { type: 'TOOL_CALL_START'; toolCallName?: string })
-  | (KeeperToolStreamOccurrence & { type: 'TOOL_CALL_ARGS'; delta?: string; snapshot?: string })
+  | (KeeperToolStreamOccurrence & { type: 'TOOL_CALL_ARGS'; delta: string })
   | (KeeperToolStreamOccurrence & { type: 'TOOL_CALL_END' })
   | KeeperChatCustomEvent
 )

@@ -614,7 +614,7 @@ function isToolObservation(event: KeeperChatStreamEvent): boolean {
     case 'TOOL_CALL_ARGS':
     case 'TOOL_CALL_END': return true
     case 'CUSTOM':
-      if (event.name === 'masc.KEEPER_TOOL_CALL_ADMITTED' || event.name === 'masc.KEEPER_TOOL_RESULT_READY' || event.name === 'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED') return true
+      if (event.name === 'masc.KEEPER_TOOL_CALL_ADMITTED' || event.name === 'masc.KEEPER_TOOL_CALL_ARGS_REPLACED' || event.name === 'masc.KEEPER_TOOL_RESULT_READY' || event.name === 'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED') return true
       // An occurrence-scoped quarantine is authoritative evidence about one
       // tool occurrence; admitting it for a converged turn lets the
       // protocol-error handler mark that occurrence's trace and row errored
@@ -919,6 +919,94 @@ export function failKeeperStreamOperation(
   persistActiveAssistantDraft(keeperName, assistantEntryId)
 }
 
+type ToolArgumentsChange = { kind: 'append'; delta: string } | { kind: 'replace'; text: string }
+
+interface ToolArgumentsTarget {
+  toolCallId?: string | null
+  toolStreamScope: number
+  toolCallBlockIndex: number
+}
+
+/** One change to the arguments text of the open tool row a frame names:
+ *  TOOL_CALL_ARGS appends, masc.KEEPER_TOOL_CALL_ARGS_REPLACED replaces the
+ *  whole text (RFC-agui-1-0-conformance Q5). A frame that names no open row
+ *  is a protocol error, except a replayed observation of a persisted row. */
+function applyToolArguments(
+  keeperName: string,
+  assistantEntryId: string,
+  source: KeeperStreamEventSource,
+  frameName: string,
+  target: ToolArgumentsTarget,
+  change: ToolArgumentsChange,
+): null {
+  flushPendingThinkingDeltas(keeperName, assistantEntryId)
+  const toolCallId = nonBlankToolCallId(target.toolCallId) ?? undefined
+  const toolOccurrenceId = streamedToolOccurrenceId(
+    keeperName,
+    assistantEntryId,
+    target.toolStreamScope,
+    target.toolCallBlockIndex,
+  )
+  const toolEntry = (keeperThreads.value[keeperName] ?? [])
+    .find(entry => entry.id === toolOccurrenceId)
+  if (!toolEntry) {
+    if (
+      source.kind === 'operation'
+      && source.observationOnly
+      && (
+        isReplayedPersistedToolOccurrence(keeperName, assistantEntryId, toolOccurrenceId)
+        || hasPersistedToolOccurrenceForOperation(keeperName, source.operationId, toolCallId)
+      )
+    ) {
+      return null
+    }
+    recordStreamProtocolError(
+      keeperName,
+      assistantEntryId,
+      `${frameName} names no open server occurrence`,
+      { toolOccurrenceId },
+    )
+    return null
+  }
+  if (toolEntry.toolCallEnded) {
+    // The occurrence already has an authoritative terminal state (normal
+    // END/RESULT or quarantine). Diagnose the late event on the assistant
+    // row without rewriting that terminal tool evidence.
+    recordStreamProtocolError(
+      keeperName,
+      assistantEntryId,
+      `${frameName} names no open server occurrence`,
+    )
+    return null
+  }
+  if (toolCallId && toolEntry.toolCallId && toolEntry.toolCallId !== toolCallId) {
+    recordStreamProtocolError(
+      keeperName,
+      assistantEntryId,
+      `${frameName} provider correlation conflicts with its server occurrence`,
+      { toolOccurrenceId },
+    )
+    return null
+  }
+  if (change.kind === 'replace') {
+    const snapshot = change.text
+    setAssistantToolTraceArgsSnapshot(keeperName, assistantEntryId, toolEntry.id, snapshot)
+    updateThreadEntry(keeperName, toolEntry.id, entry => ({
+      ...entry,
+      text: snapshot,
+      rawText: snapshot,
+    }))
+  } else if (change.delta) {
+    appendAssistantToolTraceArgsDelta(keeperName, assistantEntryId, toolEntry.id, change.delta)
+    updateThreadEntry(keeperName, toolEntry.id, entry => ({
+      ...entry,
+      text: `${entry.text}${change.delta}`,
+      rawText: `${entry.rawText ?? entry.text}${change.delta}`,
+    }))
+  }
+  return null
+}
+
 export function applyKeeperStreamEvent(
   keeperName: string,
   assistantEntryId: string,
@@ -1196,74 +1284,9 @@ export function applyKeeperStreamEvent(
       })
       return null
     }
-    case 'TOOL_CALL_ARGS': {
-      flushPendingThinkingDeltas(keeperName, assistantEntryId)
-      const toolCallId = nonBlankToolCallId(event.toolCallId) ?? undefined
-      const snapshot = event.snapshot
-      const toolOccurrenceId = streamedToolOccurrenceId(
-        keeperName,
-        assistantEntryId,
-        event.toolStreamScope,
-        event.toolCallBlockIndex,
-      )
-      const toolEntry = (keeperThreads.value[keeperName] ?? [])
-        .find(entry => entry.id === toolOccurrenceId)
-      if (!toolEntry) {
-        if (
-          source.kind === 'operation'
-          && source.observationOnly
-          && (
-            isReplayedPersistedToolOccurrence(keeperName, assistantEntryId, toolOccurrenceId)
-            || hasPersistedToolOccurrenceForOperation(keeperName, source.operationId, toolCallId)
-          )
-        ) {
-          return null
-        }
-        recordStreamProtocolError(
-          keeperName,
-          assistantEntryId,
-          'TOOL_CALL_ARGS names no open server occurrence',
-          { toolOccurrenceId },
-        )
-        return null
-      }
-      if (toolEntry.toolCallEnded) {
-        // The occurrence already has an authoritative terminal state (normal
-        // END/RESULT or quarantine). Diagnose the late event on the assistant
-        // row without rewriting that terminal tool evidence.
-        recordStreamProtocolError(
-          keeperName,
-          assistantEntryId,
-          'TOOL_CALL_ARGS names no open server occurrence',
-        )
-        return null
-      }
-      if (toolCallId && toolEntry.toolCallId && toolEntry.toolCallId !== toolCallId) {
-        recordStreamProtocolError(
-          keeperName,
-          assistantEntryId,
-          'TOOL_CALL_ARGS provider correlation conflicts with its server occurrence',
-          { toolOccurrenceId },
-        )
-        return null
-      }
-      if (typeof snapshot === 'string') {
-        setAssistantToolTraceArgsSnapshot(keeperName, assistantEntryId, toolEntry.id, snapshot)
-        updateThreadEntry(keeperName, toolEntry.id, entry => ({
-          ...entry,
-          text: snapshot,
-          rawText: snapshot,
-        }))
-      } else if (typeof event.delta === 'string' && event.delta) {
-        appendAssistantToolTraceArgsDelta(keeperName, assistantEntryId, toolEntry.id, event.delta)
-        updateThreadEntry(keeperName, toolEntry.id, entry => ({
-          ...entry,
-          text: `${entry.text}${event.delta}`,
-          rawText: `${entry.rawText ?? entry.text}${event.delta}`,
-        }))
-      }
-      return null
-    }
+    case 'TOOL_CALL_ARGS':
+      return applyToolArguments(keeperName, assistantEntryId, source, 'TOOL_CALL_ARGS', event,
+        { kind: 'append', delta: event.delta })
     case 'TOOL_CALL_END': {
       flushPendingThinkingDeltas(keeperName, assistantEntryId)
       const toolCallId = nonBlankToolCallId(event.toolCallId) ?? undefined
@@ -1372,6 +1395,12 @@ export function applyKeeperStreamEvent(
         }))
         if (resource) convergeAcknowledgedTool(keeperName, parent, resource, { deliveryKey, executionId, ordinal })
         return null
+      }
+      if (event.name === 'masc.KEEPER_TOOL_CALL_ARGS_REPLACED') {
+        return applyToolArguments(keeperName, assistantEntryId, source,
+          'masc.KEEPER_TOOL_CALL_ARGS_REPLACED',
+          { ...event.value, toolCallId: event.value.providerToolCallId },
+          { kind: 'replace', text: event.value.snapshot })
       }
       if (event.name === 'masc.KEEPER_TOOL_CALL_ADMITTED') {
         const value = event.value

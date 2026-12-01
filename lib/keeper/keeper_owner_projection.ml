@@ -8,8 +8,14 @@ let owners : Keeper_owner.t Owner_map.t Atomic.t = Atomic.make Owner_map.empty
 
 let cells_mu = Stdlib.Mutex.create ()
 
+module Registry_base_path = Keeper_registry_types.Registry_base_path
+
+let key_for_base_path ~base_path ~keeper_name =
+  Registry_base_path.to_string base_path ^ "\000" ^ keeper_name
+;;
+
 let key ~base_path ~keeper_name =
-  Keeper_registry_types.canonical_base_path_exn base_path ^ "\000" ^ keeper_name
+  key_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) ~keeper_name
 ;;
 
 let install ~base_path ~keeper_name owner =
@@ -28,11 +34,15 @@ let remove ~base_path ~keeper_name owner =
     | Some _ | None -> ())
 ;;
 
-let lookup ~base_path ~keeper_name =
-  let key = key ~base_path ~keeper_name in
+let lookup_for_base_path ~base_path ~keeper_name =
+  let key = key_for_base_path ~base_path ~keeper_name in
   match Owner_map.find_opt key (Atomic.get owners) with
   | None -> Owner_absent
   | Some owner -> Owner_projection (Keeper_owner.projection owner)
+;;
+
+let lookup ~base_path ~keeper_name =
+  lookup_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) ~keeper_name
 ;;
 
 (* The projection is read before the flag. A write that ends unsettled between

@@ -26,6 +26,11 @@ val remove
 
 val lookup : base_path:string -> keeper_name:string -> lookup
 
+val lookup_for_base_path
+  :  base_path:Keeper_registry_types.Registry_base_path.t
+  -> keeper_name:string
+  -> lookup
+
 val meta_the_file_holds
   :  base_path:string
   -> keeper_name:string

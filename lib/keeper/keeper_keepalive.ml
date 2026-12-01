@@ -44,8 +44,8 @@ let with_keeper_entry_by_identity ~base_path ~identity ~on_missing f =
 
 let apply_owner_meta (entry : Keeper_registry.registry_entry) command =
   match
-    Keeper_owner_registry.apply_meta
-      ~base_path:entry.base_path
+    Keeper_owner_registry.apply_meta_for_base_path
+      ~base_path:(Keeper_registry.Registry_base_path.of_entry entry)
       ~keeper_name:entry.name
       command
   with
@@ -196,9 +196,7 @@ let set_keeper_paused_state ~base_path ~agent_name paused =
              ~from_phase:entry.phase
              ~to_phase:Keeper_state_machine.Paused
          then
-           Keeper_registry.dispatch_event_unit
-             ~base_path:entry.base_path
-             entry.name
+           Keeper_registry.dispatch_event_exact_unit entry
              Keeper_state_machine.Operator_pause)
        else (
          let previous_failure_reason = entry.last_failure_reason in
@@ -217,10 +215,9 @@ let set_keeper_paused_state ~base_path ~agent_name paused =
          in
          match apply_owner_meta entry command with
          | Error err ->
-           Keeper_registry.set_failure_reason
-             ~base_path:entry.base_path
-             entry.name
-             previous_failure_reason;
+           ignore
+             (Keeper_registry.set_failure_reason_exact entry
+                ~site:"directive_pause_resume_persist" previous_failure_reason : bool);
            Otel_metric_store.inc_counter
              Keeper_metrics.(to_string DirectiveFailures)
              ~labels:
@@ -232,9 +229,7 @@ let set_keeper_paused_state ~base_path ~agent_name paused =
              entry.name
              err
          | Ok _committed_meta ->
-           Keeper_registry.dispatch_event_unit
-             ~base_path:entry.base_path
-             entry.name
+           Keeper_registry.dispatch_event_exact_unit entry
              (if paused
               then Keeper_state_machine.Operator_pause
               else Keeper_state_machine.Operator_resume);
@@ -246,8 +241,8 @@ let set_keeper_paused_state ~base_path ~agent_name paused =
                 The [@@fsm_guard] PPX routes the assertion through
                 [wrap_unit ~stage:"guard"] automatically. *)
              post_wakeup_signal ~wakeup:entry.fiber_wakeup;
-             Keeper_board_attention_worker_wake.request_after_resume
-               ~base_path:entry.base_path
+             Keeper_board_attention_worker_wake.request_after_resume_for_base_path
+               ~base_path:(Keeper_registry.Registry_base_path.of_entry entry)
                ~keeper_name:entry.name)))
 ;;
 
@@ -260,7 +255,7 @@ let wakeup_keeper_by_agent_name ~base_path ~agent_name =
         ~labels:[ "keeper", agent_name; "site", "wakeup_not_in_registry" ]
         ();
       log_directive_agent_not_in_registry ~agent_name ~action:"wakeup")
-    (fun entry -> wakeup_keeper ~base_path:entry.base_path entry.name)
+    (fun entry -> wake_registered_keeper entry)
 ;;
 
 (** Apply one typed runtime directive. Parsing belongs to the transport

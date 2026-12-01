@@ -284,6 +284,9 @@ type registry_entry = {
       (** Canonical workspace identity from
           {!Config_dir_resolver.canonical_base_path}; byte-equal to the
           BasePath segment embedded by {!registry_key}. *)
+  input_base_path : string;
+      (** Workspace input used to admit this entry. String-based boundaries
+          that resolve the workspace themselves read this spelling. *)
   name : string;
   meta : keeper_meta;
   phase : Keeper_state_machine.phase;
@@ -303,6 +306,8 @@ type registry_entry = {
           Layer turn must consult this queue at the start of every
           [emit] tick — see [specs/keeper-state-machine/KeeperEventQueue.tla]
           and the [TurnDequeue] action. *)
+  event_queue_owner : Keeper_event_queue_persistence.owner_identity;
+      (** Durable owner resolved when the registry entry was admitted. *)
   started_at : float;
   egress_proxy_port : int option Atomic.t;
       (** The port this keeper's egress proxy bound, once it has.
@@ -493,16 +498,29 @@ val lane_has_exited : registry_entry -> bool
     [Invalid_argument]; registry APIs require a valid workspace identity. *)
 val canonical_base_path_exn : string -> string
 
+module Registry_base_path : sig
+  (** A resolved workspace identity. Feeding its string back into
+      [of_input_exn] can change the identity. *)
+  type t
+
+  val of_input_exn : string -> t
+  val of_entry : registry_entry -> t
+  val to_string : t -> string
+end
+
 (** Internal: keeper registry key composition
     (canonical_base_path ^ \\x1f ^ name). Exposed via mli so
     keeper_registry.ml's state functions can use it after the intra-library
     split; not intended for external callers. *)
 val registry_key : base_path:string -> string -> string
 
+val registry_key_for_base_path : base_path:Registry_base_path.t -> string -> string
+(** Compose the key from a path that has already been resolved. *)
+
 (** Internal: inverse of [registry_key]. Returns the [base_path] and
     keeper [name] embedded in a registry key, or an error if the key
     contains no unit separator. *)
-val registry_key_parts : string -> (string * string, string) result
+val registry_key_parts : string -> (Registry_base_path.t * string, string) result
 
 (** Classify a live turn_observation into a completed_turn_outcome
     using exhaustive pattern matching on (decision_stage, turn_phase).

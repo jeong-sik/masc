@@ -1,4 +1,5 @@
 module StringMap = Set_util.StringMap
+module Registry_base_path = Keeper_registry_types.Registry_base_path
 
 type purpose = Keeper_registry_types.lifecycle_transaction_purpose =
   | Paused_work_disposition
@@ -12,8 +13,7 @@ type snapshot = Keeper_registry_types.lifecycle_reservation_snapshot =
 
 type token =
   { key : string
-  ; base_path : string
-  ; keeper_name : string
+  ; base_path : Registry_base_path.t
   ; snapshot : snapshot
   }
 
@@ -66,7 +66,7 @@ let release_outcome_to_string = function
 ;;
 
 let canonical_key ~base_path ~keeper_name =
-  Keeper_registry_types.registry_key ~base_path (String.trim keeper_name)
+  Keeper_registry_types.registry_key_for_base_path ~base_path (String.trim keeper_name)
 ;;
 
 let lock_for_key key =
@@ -80,8 +80,7 @@ let lock_for_key key =
       entry)
 ;;
 
-let with_key_lock ~base_path ~keeper_name f =
-  let key = canonical_key ~base_path ~keeper_name in
+let with_lock key f =
   let entry = lock_for_key key in
   (* A use before [f] is not sufficient: [f] can suspend through a major GC.
      Retain the ephemeron key until the mutex has actually been released. *)
@@ -97,16 +96,23 @@ let with_key_lock ~base_path ~keeper_name f =
     Printexc.raise_with_backtrace exn backtrace
 ;;
 
+let with_key_lock_for_base_path ~base_path ~keeper_name f =
+  with_lock (canonical_key ~base_path ~keeper_name) f
+;;
+
+let with_key_lock ~base_path ~keeper_name f =
+  with_key_lock_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) ~keeper_name f
+;;
+
 let acquire ~base_path ~keeper_name ~purpose =
-  let base_path = Keeper_registry_types.canonical_base_path_exn base_path in
-  let keeper_name = String.trim keeper_name in
+  let base_path = Registry_base_path.of_input_exn base_path in
   let key = canonical_key ~base_path ~keeper_name in
   let snapshot =
     { owner_id = Keeper_id.Uid.(generate () |> to_string)
     ; purpose
     }
   in
-  with_key_lock ~base_path ~keeper_name (fun () ->
+  with_lock key (fun () ->
     let rec try_add () =
       let current = Atomic.get reservations in
       match StringMap.find_opt key current with
@@ -114,7 +120,7 @@ let acquire ~base_path ~keeper_name ~purpose =
       | None ->
         let next = StringMap.add key snapshot current in
         if Atomic.compare_and_set reservations current next
-        then Ok { key; base_path; keeper_name; snapshot }
+        then Ok { key; base_path; snapshot }
         else try_add ()
     in
     try_add ())
@@ -125,7 +131,7 @@ let token_owns_current (token : token) current =
   && token.snapshot.purpose = current.purpose
 ;;
 
-let authorize ?token ~base_path ~keeper_name () =
+let authorize_for_base_path ?token ~base_path ~keeper_name () =
   let key = canonical_key ~base_path ~keeper_name in
   match StringMap.find_opt key (Atomic.get reservations) with
   | None -> Ok ()
@@ -137,10 +143,15 @@ let authorize ?token ~base_path ~keeper_name () =
      | Some _ | None -> Error current)
 ;;
 
-let owner_id token = token.snapshot.owner_id
+let authorize ?token ~base_path ~keeper_name () =
+  authorize_for_base_path ?token ~base_path:(Registry_base_path.of_input_exn base_path) ~keeper_name ()
+;;
 
-let release token =
-  with_key_lock ~base_path:token.base_path ~keeper_name:token.keeper_name (fun () ->
+let owner_id token = token.snapshot.owner_id
+let base_path token = token.base_path
+
+let release (token : token) =
+  with_lock token.key (fun () ->
     let rec try_remove () =
       let current = Atomic.get reservations in
       match StringMap.find_opt token.key current with
@@ -157,6 +168,6 @@ let release token =
 
 let current ~base_path ~keeper_name =
   StringMap.find_opt
-    (canonical_key ~base_path ~keeper_name)
+    (canonical_key ~base_path:(Registry_base_path.of_input_exn base_path) ~keeper_name)
     (Atomic.get reservations)
 ;;

@@ -60,7 +60,10 @@ let live_failure_keeper_names ~base_path =
     Hashtbl.fold
       (fun key _failure acc ->
         match Keeper_registry_types.registry_key_parts key with
-        | Ok (stored_base_path, keeper_name) when String.equal stored_base_path base_path ->
+        | Ok (stored_base_path, keeper_name)
+          when String.equal
+                 (Keeper_registry_types.Registry_base_path.to_string stored_base_path)
+                 base_path ->
           keeper_name :: acc
         | Ok _ | Error _ -> acc)
       collection_failures

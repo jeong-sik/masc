@@ -60,8 +60,13 @@ let init ~sw =
 let current_sw () = Stdlib.Mutex.protect registry_mu (fun () -> !executor_sw)
 let initialized () = Option.is_some (current_sw ())
 
+let entry_key_for_base_path ~base_path ~keeper_name =
+  Keeper_registry_types.registry_key_for_base_path ~base_path keeper_name ^ "#" ^ lane_label
+;;
+
 let entry_key ~base_path ~keeper_name =
-  Keeper_registry_types.registry_key ~base_path keeper_name ^ "#" ^ lane_label
+  entry_key_for_base_path
+    ~base_path:(Keeper_registry_types.Registry_base_path.of_input_exn base_path) ~keeper_name
 ;;
 
 let make_entry () =
@@ -73,8 +78,8 @@ let make_entry () =
   }
 ;;
 
-let entry_for ~base_path ~keeper_name =
-  let key = entry_key ~base_path ~keeper_name in
+let entry_for_base_path ~base_path ~keeper_name =
+  let key = entry_key_for_base_path ~base_path ~keeper_name in
   Stdlib.Mutex.protect registry_mu (fun () ->
     match Hashtbl.find_opt entries key with
     | Some e -> e
@@ -82,6 +87,11 @@ let entry_for ~base_path ~keeper_name =
       let e = make_entry () in
       Hashtbl.add entries key e;
       e)
+;;
+
+let entry_for ~base_path ~keeper_name =
+  entry_for_base_path
+    ~base_path:(Keeper_registry_types.Registry_base_path.of_input_exn base_path) ~keeper_name
 ;;
 
 let metric_name m = Keeper_metrics.(to_string m)
@@ -403,10 +413,10 @@ let submit_librarian ~keeper_name entry sw f =
         Dropped)
 ;;
 
-let submit ~base_path ~keeper_name f =
+let submit_for_base_path ~base_path ~keeper_name f =
+  let entry = entry_for_base_path ~base_path ~keeper_name in
   match current_sw () with
   | None ->
-    let entry = entry_for ~base_path ~keeper_name in
     if Stdlib.Mutex.protect entry.state_mu (fun () -> Option.is_some entry.purge_owner)
     then drop_during_purge ~keeper_name
     else (
@@ -423,8 +433,12 @@ let submit ~base_path ~keeper_name f =
     record_counter ~keeper_name MemoryLaneRanInline;
     Ran_inline)
   | Some sw ->
-    let entry = entry_for ~base_path ~keeper_name in
     submit_librarian ~keeper_name entry sw f
+;;
+
+let submit ~base_path ~keeper_name f =
+  submit_for_base_path
+    ~base_path:(Keeper_registry_types.Registry_base_path.of_input_exn base_path) ~keeper_name f
 ;;
 
 type external_effect_error = External_purge_in_progress | External_cancelled_by_purge

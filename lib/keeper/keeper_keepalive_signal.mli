@@ -139,6 +139,9 @@ val wakeup_keeper :
   ?stimulus:Keeper_event_queue.stimulus ->
   string -> unit
 
+val wake_registered_keeper :
+  ?stimulus:Keeper_event_queue.stimulus -> Keeper_registry.registry_entry -> unit
+
 val wakeup_relevant_keeper_for_board_signal :
   ?dispatch_attention:(Keeper_board_attention_candidate.candidate list -> unit) ->
   ?dispatch_discoverable_post:(Board_dispatch.board_signal -> unit) ->

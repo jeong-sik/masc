@@ -80,6 +80,7 @@ type lifecycle_reservation_snapshot =
 
 type registry_entry =
   { base_path : string
+  ; input_base_path : string
   ; name : string
   ; meta : keeper_meta
   ; phase : Keeper_state_machine.phase
@@ -94,6 +95,7 @@ type registry_entry =
         wake consumes it with CAS, so active pre-turn work cannot queue an
         extra paid cycle. *)
   ; event_queue : Keeper_event_queue.t Atomic.t
+  ; event_queue_owner : Keeper_event_queue_persistence.owner_identity
   ; started_at : float
   ; egress_proxy_port : int option Atomic.t
   ; egress_proxy_auth : string option Atomic.t
@@ -200,11 +202,22 @@ let canonical_base_path_exn raw =
          (Config_dir_resolver.canonical_base_path_error_to_string error))
 ;;
 
-let registry_key ~base_path name =
+module Registry_base_path = struct
+  type t = string
+
+  let of_input_exn = canonical_base_path_exn
+  let of_entry (entry : registry_entry) = entry.base_path
+  let to_string path = path
+end
+
+let registry_key_for_base_path ~base_path name =
   if String.contains name '\x1f'
   then invalid_arg (Printf.sprintf "keeper name contains unit separator: %s" name);
-  let base_path = canonical_base_path_exn base_path in
   base_path ^ "\x1f" ^ name
+;;
+
+let registry_key ~base_path name =
+  registry_key_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name
 ;;
 
 let registry_key_parts key =

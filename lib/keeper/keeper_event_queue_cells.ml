@@ -22,8 +22,8 @@ let cells : (string, Keeper_event_queue.t Atomic.t) Hashtbl.t = Hashtbl.create 1
 (* Stdlib mutex: both writers hold the queue owner lock and do not yield here. *)
 let cells_mutex = Stdlib.Mutex.create ()
 
-let set ~base_path name pending =
-  let key = Keeper_registry_types.registry_key ~base_path name in
+let set_for_base_path ~base_path name pending =
+  let key = Keeper_registry_types.registry_key_for_base_path ~base_path name in
   Stdlib.Mutex.protect cells_mutex (fun () ->
     match Hashtbl.find_opt cells key with
     | Some cell ->
@@ -35,10 +35,16 @@ let set ~base_path name pending =
       cell)
 ;;
 
-let publish ~base_path name pending =
-  let key = Keeper_registry_types.registry_key ~base_path name in
+let publish_for_base_path ~base_path name pending =
+  let key = Keeper_registry_types.registry_key_for_base_path ~base_path name in
   Stdlib.Mutex.protect cells_mutex (fun () ->
     match Hashtbl.find_opt cells key with
     | Some cell -> Atomic.set cell pending
     | None -> ())
+;;
+
+let publish ~base_path name pending =
+  publish_for_base_path
+    ~base_path:(Keeper_registry_types.Registry_base_path.of_input_exn base_path)
+    name pending
 ;;

@@ -7,11 +7,15 @@
     to that cell only after commit, under the queue owner lock. No coupling to
     the central registry Atomic state primitive. *)
 
-let notify_pending ~base_path name =
+let notify_waiting_inventory ~base_path name =
   Keeper_waiting_inventory_broadcast.changed
     ~base_path
     ~keeper_name:name
-    ~source:Event_queue;
+    ~source:Event_queue
+;;
+
+let notify_pending ~base_path name =
+  notify_waiting_inventory ~base_path name;
   Keeper_working_context_signal.changed ~base_path ~keeper_name:name
 ;;
 
@@ -217,6 +221,11 @@ let with_durable_intake
        Error (Durable_intake_shutdown_reserved operation_id))
 ;;
 
+let commit_enqueued_stimulus owner ~after_commit stimulus =
+  Keeper_event_queue_persistence.update_checked_for_owner owner ~after_commit
+    (fun current -> Ok (enqueue_if_missing current stimulus))
+;;
+
 let enqueue_unfenced ~base_path name stimulus =
   if Option.is_none (Keeper_registry.get ~base_path name)
   then
@@ -224,22 +233,12 @@ let enqueue_unfenced ~base_path name stimulus =
       "registry: enqueue_event name=%s base_path=%s: keeper not registered; persisting stimulus for replay"
       name
       base_path;
-  let committed_pending = ref None in
-  match
-    Keeper_event_queue_persistence.update_checked_result
-      ~base_path
-      ~keeper_name:name
-      ~after_commit:(fun () ->
-        match !committed_pending with
-        | None -> ()
-        | Some pending -> publish_pending ~base_path name pending)
-      (fun current ->
-         let pending = enqueue_if_missing current stimulus in
-         committed_pending := Some pending;
-         Ok pending)
-  with
-  | Ok () -> Ok ()
-  | Error message -> Error message
+  let open Result.Syntax in
+  let* owner =
+    Keeper_event_queue_persistence.resolve_owner_identity ~base_path ~keeper_name:name
+    |> Result.map_error Keeper_event_queue_persistence.owner_identity_error_to_string
+  in
+  commit_enqueued_stimulus owner ~after_commit:(publish_pending ~base_path name) stimulus
 ;;
 
 let enqueue ?intake_token ~base_path name stimulus =
@@ -265,6 +264,33 @@ let enqueue ?intake_token ~base_path name stimulus =
       base_path
       stimulus.Keeper_event_queue.post_id
       (durable_intake_error_to_string error)
+;;
+
+let enqueue_for_entry (entry : Keeper_registry.registry_entry) stimulus =
+  let base_path = Keeper_registry.Registry_base_path.of_entry entry in
+  let name = entry.name in
+  let result =
+    Keeper_shutdown_intake_fence.run_durable_intake_if_open_for_base_path
+      ~base_path ~keeper_name:name (fun _ ->
+        commit_enqueued_stimulus entry.event_queue_owner
+          ~after_commit:(fun pending ->
+            Keeper_event_queue_cells.publish_for_base_path ~base_path name pending;
+            notify_waiting_inventory ~base_path:entry.base_path name;
+            Keeper_working_context_signal.changed_for_entry entry)
+          stimulus)
+  in
+  let outcome =
+    match result with
+    | Keeper_shutdown_intake_fence.Intake_committed result -> result
+    | Intake_shutdown_reserved operation_id ->
+      Error (durable_intake_error_to_string (Durable_intake_shutdown_reserved operation_id))
+  in
+  match outcome with
+  | Ok () -> ()
+  | Error message ->
+    Log.Keeper.error
+      "registry: durable enqueue failed name=%s base_path=%s post_id=%s: %s"
+      name entry.base_path stimulus.Keeper_event_queue.post_id message
 ;;
 
 let enqueue_durable_result_unfenced ~base_path name stimulus =

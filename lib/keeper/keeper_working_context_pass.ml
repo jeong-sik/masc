@@ -105,42 +105,55 @@ let input ~config ~keeper_id ~(meta : Keeper_meta_contract.keeper_meta)
 
 exception Blank_keeper_name
 
+let with_owner ~(workspace : Keeper_working_context_signal.workspace) ~keeper_name f =
+  match Keeper_owner_projection.lookup_for_base_path ~base_path:workspace.base_path ~keeper_name with
+  | Owner_projection { meta = Some meta; stopping = false } -> f meta
+  | Owner_absent
+  | Owner_projection { meta = None; _ }
+  | Owner_projection { stopping = true; _ } -> ()
+;;
+
+let run_for_workspace ~(workspace : Keeper_working_context_signal.workspace) ~keeper_name ~keeper_id =
+  let state =
+    if Runtime_account_access.is_multi_account ()
+    then Env_config.KeeperMemoryOs.Disabled
+    else Env_config.KeeperMemoryOs.librarian_config_state ()
+  in
+  match state with
+  | Disabled | Invalid -> ()
+  | Enabled ->
+    with_owner ~workspace ~keeper_name (fun meta ->
+      let base_path = workspace.input_base_path in
+      let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+      let working_context =
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name)
+      in
+      if needed ~keepers_dir ~keeper_name working_context
+      then
+        Keeper_librarian_runtime.run_best_effort
+          ~on_context_committed:(remember ~keepers_dir ~keeper_name working_context)
+          ~base_path
+          ~keepers_dir
+          ~keeper_id:keeper_name
+          (input ~config:(Workspace.default_config base_path) ~keeper_id ~meta ~working_context))
+;;
+
 let run ~base_path ~keeper_name ~keeper_id =
-  match
-    ( (if Runtime_account_access.is_multi_account ()
-       then Env_config.KeeperMemoryOs.Disabled
-       else Env_config.KeeperMemoryOs.librarian_config_state ())
-    , Keeper_owner_projection.lookup ~base_path ~keeper_name )
-  with
-  | Enabled, Owner_projection { meta = Some meta; stopping = false } ->
-    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-    let working_context =
-      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name)
-    in
-    if needed ~keepers_dir ~keeper_name working_context
-    then
-      Keeper_librarian_runtime.run_best_effort
-        ~on_context_committed:(remember ~keepers_dir ~keeper_name working_context)
-        ~base_path
-        ~keepers_dir
-        ~keeper_id:keeper_name
-        (input ~config:(Workspace.default_config base_path) ~keeper_id ~meta ~working_context)
-  | (Disabled | Invalid), _
-  | ( Enabled
-    , ( Owner_absent
-      | Owner_projection { meta = None; _ }
-      | Owner_projection { stopping = true; _ } ) ) -> ()
+  run_for_workspace ~workspace:(Keeper_working_context_signal.workspace_of_input base_path)
+    ~keeper_name ~keeper_id
 ;;
 
 module Prompt_gate = struct
   type key =
-    { base_path : string
+    { workspace : Keeper_working_context_signal.workspace
     ; keeper_name : string
     }
 
   let equal_key a b =
-    String.equal a.base_path b.base_path && String.equal a.keeper_name b.keeper_name
+    let module Path = Keeper_registry_types.Registry_base_path in
+    String.equal (Path.to_string a.workspace.base_path) (Path.to_string b.workspace.base_path)
+    && String.equal a.keeper_name b.keeper_name
   ;;
 
   (* [Awaiting_prompts] holds each Keeper signalled before the prompt registry
@@ -160,12 +173,12 @@ module Prompt_gate = struct
 
   let create () = { mu = Stdlib.Mutex.create (); state = Awaiting_prompts [] }
 
-  let admit t ~base_path ~keeper_name =
+  let admit t ~workspace ~keeper_name =
     Stdlib.Mutex.protect t.mu (fun () ->
       match t.state with
       | Prompts_ready -> Dispatch_now
       | Awaiting_prompts pending ->
-        let key = { base_path; keeper_name } in
+        let key = { workspace; keeper_name } in
         if not (List.exists (equal_key key) pending)
         then t.state <- Awaiting_prompts (pending @ [ key ]);
         Deferred_until_prompts_ready)
@@ -184,41 +197,45 @@ module Prompt_gate = struct
   ;;
 end
 
-let dispatch ~base_path ~keeper_name =
+let submit ~(workspace : Keeper_working_context_signal.workspace) ~keeper_name work =
   (* A signal can come from an HTTP or IO domain. Only the short submission
      crosses to the root switch owner; the model call is detached. *)
   Eio_context.run_on_owner_domain (fun () ->
     let (_ : Keeper_memory_lane.outcome) =
-      Keeper_memory_lane.submit ~base_path ~keeper_name (fun () ->
-        match Keeper_identity.Keeper_id.of_string keeper_name with
-        | Some keeper_id -> run ~base_path ~keeper_name ~keeper_id
-        | None -> raise Blank_keeper_name)
+      Keeper_memory_lane.submit_for_base_path ~base_path:workspace.base_path ~keeper_name work
     in
     ())
 ;;
 
-let gated_signal gate ~dispatch ~base_path ~keeper_name =
-  match Prompt_gate.admit gate ~base_path ~keeper_name with
-  | Prompt_gate.Dispatch_now -> dispatch ~base_path ~keeper_name
+let dispatch ~workspace ~keeper_name =
+  submit ~workspace ~keeper_name (fun () ->
+    match Keeper_identity.Keeper_id.of_string keeper_name with
+    | Some keeper_id -> run_for_workspace ~workspace ~keeper_name ~keeper_id
+    | None -> raise Blank_keeper_name)
+;;
+
+let gated_signal gate ~dispatch ~workspace ~keeper_name =
+  match Prompt_gate.admit gate ~workspace ~keeper_name with
+  | Prompt_gate.Dispatch_now -> dispatch ~workspace ~keeper_name
   | Prompt_gate.Deferred_until_prompts_ready -> ()
 ;;
 
 let open_gate gate ~dispatch =
   List.iter
-    (fun ({ base_path; keeper_name } : Prompt_gate.key) -> dispatch ~base_path ~keeper_name)
+    (fun ({ workspace; keeper_name } : Prompt_gate.key) -> dispatch ~workspace ~keeper_name)
     (Prompt_gate.open_ gate)
 ;;
 
 let gate = Prompt_gate.create ()
 
 let install () =
-  Keeper_working_context_signal.install (fun ~base_path ~keeper_name ->
+  Keeper_working_context_signal.install_scoped (fun ~workspace ~keeper_name ->
     if Runtime_account_access.is_multi_account ()
     then ()
     else (
       match Env_config.KeeperMemoryOs.librarian_config_state () with
       | Disabled | Invalid -> ()
-      | Enabled -> gated_signal gate ~dispatch ~base_path ~keeper_name))
+      | Enabled -> gated_signal gate ~dispatch ~workspace ~keeper_name))
 ;;
 
 let prompts_ready ~prompt_markdown_dir =
@@ -232,6 +249,19 @@ module For_testing = struct
   type gate = Prompt_gate.t
 
   let create_gate = Prompt_gate.create
-  let signal = gated_signal
-  let open_gate = open_gate
+
+  let raw_dispatch dispatch ~(workspace : Keeper_working_context_signal.workspace) ~keeper_name =
+    dispatch ~base_path:workspace.input_base_path ~keeper_name
+  ;;
+
+  let signal gate ~dispatch ~base_path ~keeper_name =
+    gated_signal gate ~dispatch:(raw_dispatch dispatch)
+      ~workspace:(Keeper_working_context_signal.workspace_of_input base_path) ~keeper_name
+  ;;
+
+  let open_gate gate ~dispatch = open_gate gate ~dispatch:(raw_dispatch dispatch)
+
+  let dispatch_with_owner ~workspace ~keeper_name on_owner =
+    submit ~workspace ~keeper_name (fun () -> with_owner ~workspace ~keeper_name on_owner)
+  ;;
 end

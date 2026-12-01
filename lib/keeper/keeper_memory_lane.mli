@@ -65,6 +65,13 @@ val submit
     counted rather than escaping. Outcomes and per-keeper state are exported as
     metrics. *)
 
+val submit_for_base_path
+  :  base_path:Keeper_registry_types.Registry_base_path.t
+  -> keeper_name:string
+  -> (unit -> unit)
+  -> outcome
+(** Submit to a workspace whose registry identity has already been resolved. *)
+
 val has_waiting : base_path:string -> keeper_name:string -> bool
 (** Whether a unit waits behind the running one as the latest snapshot. A
     unit that loops between rounds reads this to end itself so the waiting

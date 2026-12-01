@@ -121,7 +121,7 @@ let validate_runtime_fields (runtime : agent_runtime_state) =
 ;;
 
 let validate_registry_entry ~base_path name (entry : registry_entry) =
-  let base_path = canonical_base_path_exn base_path in
+  let base_path = Registry_base_path.to_string base_path in
   let expected_name = String.trim name in
   if not (String.equal entry.base_path base_path)
   then Error (Base_path_mismatch { expected = base_path; actual = entry.base_path })
@@ -204,7 +204,7 @@ let decr_running_count_clamped () =
    would reintroduce that suspension. *)
 let put_entry_key_locked ?lifecycle_token ~base_path name entry =
   match
-    Keeper_lifecycle_reservation.authorize
+    Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
       ~base_path
       ~keeper_name:name
@@ -217,7 +217,7 @@ let put_entry_key_locked ?lifecycle_token ~base_path name entry =
        record_invalid_registry_entry ~operation:"put" ~name err;
        Error err
      | Ok () ->
-       let key = registry_key ~base_path name in
+       let key = registry_key_for_base_path ~base_path name in
        let rec loop () =
          let current = Atomic.get registry in
          if swap_in ~current ~key entry then Ok () else loop ()
@@ -226,7 +226,8 @@ let put_entry_key_locked ?lifecycle_token ~base_path name entry =
 ;;
 
 let put_entry_internal ?lifecycle_token ~base_path name entry =
-  Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
+  let base_path = Registry_base_path.of_input_exn base_path in
+  Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path ~keeper_name:name (fun () ->
     put_entry_key_locked ?lifecycle_token ~base_path name entry)
 ;;
 
@@ -247,24 +248,25 @@ let unsafe_put_entry ~base_path name entry =
     result of [f entry] before installing; on validation error returns the
     health reason, emits [RegistryInvalidEntry] with [operation="update"], and
     leaves the original entry untouched.  Only CAS conflicts retry. *)
-let update_entry_internal ?lifecycle_token ~base_path name f =
+let update_entry_for_base_path ?lifecycle_token ~base_path:resolved_path name f =
+  let base_path = Registry_base_path.to_string resolved_path in
   let failure_reason_changed_after_commit = ref None in
-  let result = Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
+  let result = Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path:resolved_path ~keeper_name:name (fun () ->
   match
-    Keeper_lifecycle_reservation.authorize
+    Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
-      ~base_path
+      ~base_path:resolved_path
       ~keeper_name:name
       ()
   with
   | Error owner -> Error (Lifecycle_transaction_reserved owner)
   | Ok () ->
-  let key = registry_key ~base_path name in
+  let key = registry_key_for_base_path ~base_path:resolved_path name in
   let rec loop () =
     let current = Atomic.get registry in
     match StringMap.find_opt key current with
     | None ->
-      let count, breached = Orphan_drops.record ~base_path name in
+      let count, breached = Orphan_drops.record ~key in
       Otel_metric_store.inc_counter
         Keeper_metrics.(to_string RegistryUpdateDropped)
         ~labels:[ "name", name ]
@@ -293,7 +295,7 @@ let update_entry_internal ?lifecycle_token ~base_path name f =
       Ok ()
     | Some entry ->
       let new_entry = f entry in
-      (match validate_registry_entry ~base_path name new_entry with
+      (match validate_registry_entry ~base_path:resolved_path name new_entry with
        | Error err ->
          record_invalid_registry_entry ~operation:"update" ~name err;
          Error err
@@ -302,7 +304,7 @@ let update_entry_internal ?lifecycle_token ~base_path name f =
          then (
            if failure_reason_changed entry new_entry then
              failure_reason_changed_after_commit := Some entry.base_path;
-           Orphan_drops.clear ~base_path name;
+           Orphan_drops.clear ~key;
            Ok ())
          else loop ())
   in
@@ -313,7 +315,8 @@ let update_entry_internal ?lifecycle_token ~base_path name f =
   result
 ;;
 
-let update_entry ~base_path name f = update_entry_internal ~base_path name f
+let update_entry ~base_path name f =
+  update_entry_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name f
 
 type exact_update_result =
   | Exact_updated
@@ -322,12 +325,12 @@ type exact_update_result =
   | Exact_update_invalid of registry_entry_validation_error
 
 let update_entry_exact_internal ?lifecycle_token (expected : registry_entry) f =
-  let base_path = expected.base_path in
+  let base_path = Registry_base_path.of_entry expected in
   let name = expected.name in
   let failure_reason_changed_after_commit = ref None in
-  let result = Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
+  let result = Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path ~keeper_name:name (fun () ->
   match
-    Keeper_lifecycle_reservation.authorize
+    Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
       ~base_path
       ~keeper_name:name
@@ -335,7 +338,7 @@ let update_entry_exact_internal ?lifecycle_token (expected : registry_entry) f =
   with
   | Error owner -> Exact_update_invalid (Lifecycle_transaction_reserved owner)
   | Ok () ->
-  let key = registry_key ~base_path name in
+  let key = registry_key_for_base_path ~base_path name in
   let expected_lane = Keeper_lane.id expected.lane in
   let rec loop () =
     let current = Atomic.get registry in
@@ -355,7 +358,7 @@ let update_entry_exact_internal ?lifecycle_token (expected : registry_entry) f =
          then (
            if failure_reason_changed entry new_entry then
              failure_reason_changed_after_commit := Some entry.base_path;
-           Orphan_drops.clear ~base_path name;
+           Orphan_drops.clear ~key;
            Exact_updated)
          else loop ())
   in
@@ -384,11 +387,11 @@ let install_entry_if_current_internal
       ~(observed : registry_entry)
       (replacement : registry_entry)
   =
-  let base_path = observed.base_path in
+  let base_path = Registry_base_path.of_entry observed in
   let name = observed.name in
-  Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
+  Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path ~keeper_name:name (fun () ->
   match
-    Keeper_lifecycle_reservation.authorize
+    Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
       ~base_path
       ~keeper_name:name
@@ -402,7 +405,7 @@ let install_entry_if_current_internal
     Entry_install_invalid err
   | Ok () ->
     let current = Atomic.get registry in
-    let key = registry_key ~base_path name in
+    let key = registry_key_for_base_path ~base_path name in
     (match StringMap.find_opt key current with
      | None -> Entry_install_missing
      | Some entry
@@ -424,9 +427,10 @@ let update_entry_unit ~base_path name f =
 ;;
 
 let update_entry_if_registered ~base_path name f =
-  Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
+  let base_path = Registry_base_path.of_input_exn base_path in
+  Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path ~keeper_name:name (fun () ->
   match
-    Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name:name ()
+    Keeper_lifecycle_reservation.authorize_for_base_path ~base_path ~keeper_name:name ()
   with
   | Error owner ->
     Log.Keeper.info
@@ -435,7 +439,7 @@ let update_entry_if_registered ~base_path name f =
       (Keeper_lifecycle_reservation.snapshot_to_string owner);
     false
   | Ok () ->
-  let key = registry_key ~base_path name in
+  let key = registry_key_for_base_path ~base_path name in
   let rec loop () =
     let current = Atomic.get registry in
     match StringMap.find_opt key current with
@@ -452,7 +456,7 @@ let update_entry_if_registered ~base_path name f =
         | Ok () ->
           if swap_in ~current ~key new_entry
           then (
-            Orphan_drops.clear ~base_path name;
+            Orphan_drops.clear ~key;
             true)
           else loop ()
   in
@@ -473,6 +477,20 @@ type registration_error =
       ; detail : string
       }
 
+let read_registration_queue ~input_base_path ~resolved_path name =
+  let open Result.Syntax in
+  let* owner =
+    Keeper_event_queue_persistence.resolve_owner_identity ~base_path:input_base_path
+      ~keeper_name:name
+    |> Result.map_error Keeper_event_queue_persistence.owner_identity_error_to_string
+  in
+  let* pending =
+    Keeper_event_queue_persistence.with_pending_locked_for_owner owner
+      (Keeper_event_queue_cells.set_for_base_path ~base_path:resolved_path name)
+  in
+  Ok (owner, pending)
+;;
+
 let register_with_state_result
       ?lifecycle_token
       ?intake_token
@@ -483,12 +501,14 @@ let register_with_state_result
       ~(phase : Keeper_state_machine.phase)
       ~(conditions : Keeper_state_machine.conditions)
   =
-  let base_path = canonical_base_path_exn base_path in
+  let input_base_path = base_path in
+  let resolved_path = Registry_base_path.of_input_exn input_base_path in
+  let base_path = Registry_base_path.to_string resolved_path in
   let meta = canonicalize_registry_meta ~operation:"register" ~base_path name meta in
   match
-    Keeper_lifecycle_reservation.authorize
+    Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
-      ~base_path
+      ~base_path:resolved_path
       ~keeper_name:name
       ()
   with
@@ -500,18 +520,15 @@ let register_with_state_result
     base_path
     (Keeper_state_machine.phase_to_string phase);
   let done_p, done_r = Eio.Promise.create () in
-  let key = registry_key ~base_path name in
+  let key = registry_key_for_base_path ~base_path:resolved_path name in
   (* The Keeper's queue cell, filled under the queue owner lock: a commit
      after this read publishes to the cell the installed entry holds, so
      none lands between the read and the install unseen (#43494). *)
   match
-    Keeper_event_queue_persistence.with_pending_locked_result
-      ~base_path
-      ~keeper_name:name
-      (Keeper_event_queue_cells.set ~base_path name)
+    read_registration_queue ~input_base_path ~resolved_path name
   with
   | Error detail -> Error (Registration_event_queue_unavailable { keeper_name = name; detail })
-  | Ok event_queue ->
+  | Ok (event_queue_owner, event_queue) ->
   match Turn_failure_streak_store.load ~base_path ~keeper_name:name with
   | Error error ->
     Error
@@ -530,6 +547,7 @@ let register_with_state_result
   in
   let entry =
     { base_path
+    ; input_base_path
     ; name
     ; meta
     ; phase
@@ -538,6 +556,7 @@ let register_with_state_result
     ; fiber_wakeup = Atomic.make false
     ; cadence_sleeping = Atomic.make false
     ; event_queue
+    ; event_queue_owner
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
     ; egress_proxy_auth = Atomic.make None
@@ -577,7 +596,7 @@ let register_with_state_result
        Log.Keeper.warn "registry: overwriting running keeper during register name=%s" name;
        decr_running_count_clamped ()
      | Some _ | None -> ());
-    put_entry_key_locked ?lifecycle_token ~base_path name entry
+    put_entry_key_locked ?lifecycle_token ~base_path:resolved_path name entry
   in
   (* Ordinary registration takes the key lock before the non-yielding
      [commit_registration_if_open] state check. A caller-supplied intake token
@@ -585,14 +604,14 @@ let register_with_state_result
      exact transaction and commits without trying to reacquire the same gate.
      In both paths the registry install remains ordered with shutdown. *)
   let commit_result =
-    Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
+    Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path:resolved_path ~keeper_name:name (fun () ->
       if Option.is_some intake_token
       then (
         match intake_token with
         | Some token
           when Keeper_shutdown_intake_fence.intake_token_matches
                  token
-                 ~base_path
+                 ~base_path:input_base_path
                  ~keeper_name:name ->
           (match commit_key_locked () with
            | Ok () -> Ok ()
@@ -610,7 +629,7 @@ let register_with_state_result
       then (
         match
           Keeper_shutdown_intake_fence.commit_registration_if_open
-            ~base_path
+            ~base_path:input_base_path
             ~keeper_name:name
             commit_key_locked
         with
@@ -786,15 +805,17 @@ type register_restarting_error =
 let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name meta
   : (registry_entry, register_restarting_error) result
   =
-  let base_path = canonical_base_path_exn base_path in
+  let input_base_path = base_path in
+  let resolved_path = Registry_base_path.of_input_exn input_base_path in
+  let base_path = Registry_base_path.to_string resolved_path in
   let meta =
     canonicalize_registry_meta ~operation:"register_restarting" ~base_path name meta
   in
-  let key = registry_key ~base_path name in
+  let key = registry_key_for_base_path ~base_path:resolved_path name in
   match
-    Keeper_lifecycle_reservation.authorize
+    Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
-      ~base_path
+      ~base_path:resolved_path
       ~keeper_name:name
       ()
   with
@@ -815,13 +836,10 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
      after this read publishes to the cell the installed entry holds, so
      none lands between the read and the install unseen (#43494). *)
   match
-    Keeper_event_queue_persistence.with_pending_locked_result
-      ~base_path
-      ~keeper_name:name
-      (Keeper_event_queue_cells.set ~base_path name)
+    read_registration_queue ~input_base_path ~resolved_path name
   with
   | Error detail -> Error (Restart_event_queue_unavailable { keeper_name = name; detail })
-  | Ok event_queue ->
+  | Ok (event_queue_owner, event_queue) ->
   match Turn_failure_streak_store.load ~base_path ~keeper_name:name with
   | Error error ->
     Error
@@ -840,6 +858,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
   in
   let new_entry =
     { base_path
+    ; input_base_path
     ; name
     ; meta
     ; phase
@@ -848,6 +867,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; fiber_wakeup = Atomic.make false
     ; cadence_sleeping = Atomic.make false
     ; event_queue
+    ; event_queue_owner
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
     ; egress_proxy_auth = Atomic.make None
@@ -885,9 +905,9 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
   (* Runs with the lifecycle key lock already held, so it never suspends. *)
   let guarded_loop_key_locked () =
     match
-      Keeper_lifecycle_reservation.authorize
+      Keeper_lifecycle_reservation.authorize_for_base_path
         ?token:lifecycle_token
-        ~base_path
+        ~base_path:resolved_path
         ~keeper_name:name
         ()
     with
@@ -898,19 +918,19 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
      supplies [intake_token]. Validate that exact ownership instead of
      reacquiring/checking the shutdown slot midway through the transaction. *)
   let commit_result =
-    Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
+    Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path:resolved_path ~keeper_name:name (fun () ->
       match intake_token with
       | Some token
         when Keeper_shutdown_intake_fence.intake_token_matches
                token
-               ~base_path
+               ~base_path:input_base_path
                ~keeper_name:name ->
         guarded_loop_key_locked ()
       | Some _ -> Error Restart_intake_token_not_live
       | None ->
         (match
            Keeper_shutdown_intake_fence.commit_registration_if_open
-             ~base_path
+             ~base_path:input_base_path
              ~keeper_name:name
              guarded_loop_key_locked
          with
@@ -961,9 +981,9 @@ let remove_entry
       ~base_path
       name
   =
-  Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
+  Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path ~keeper_name:name (fun () ->
   match
-    Keeper_lifecycle_reservation.authorize
+    Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
       ~base_path
       ~keeper_name:name
@@ -971,7 +991,7 @@ let remove_entry
   with
   | Error owner -> Entry_lifecycle_reserved owner
   | Ok () ->
-  let key = registry_key ~base_path name in
+  let key = registry_key_for_base_path ~base_path name in
   let rec loop () =
     let current = Atomic.get registry in
     match StringMap.find_opt key current with
@@ -1039,7 +1059,7 @@ let finish_unregistration entry =
 
 let unregister ~base_path name =
   Log.Keeper.info "registry: unregistering keeper name=%s base_path=%s" name base_path;
-  match remove_entry ~base_path name with
+  match remove_entry ~base_path:(Registry_base_path.of_input_exn base_path) name with
   | Entry_removed entry when entry.phase = Running ->
     finish_unregistration entry;
     Log.Keeper.debug
@@ -1072,7 +1092,7 @@ let unregister_exact_internal ?lifecycle_token entry =
     remove_entry
       ?lifecycle_token
       ~expected:entry
-      ~base_path:entry.base_path
+      ~base_path:(Registry_base_path.of_entry entry)
       entry.name
   with
   | Entry_removed removed ->
@@ -1100,23 +1120,24 @@ let restore_entry_if_absent_for_lifecycle token (entry : registry_entry) =
      and a released owner keeps nothing. The restored entry measures with a
      new one. *)
   let entry = { entry with message_sizes = Keeper_message_measurement_memo.owner () } in
-  let result = Keeper_lifecycle_reservation.with_key_lock
-    ~base_path:entry.base_path
+  let base_path = Keeper_lifecycle_reservation.base_path token in
+  let result = Keeper_lifecycle_reservation.with_key_lock_for_base_path
+    ~base_path
     ~keeper_name:entry.name
     (fun () ->
   match
-    Keeper_lifecycle_reservation.authorize
+    Keeper_lifecycle_reservation.authorize_for_base_path
       ~token
-      ~base_path:entry.base_path
+      ~base_path
       ~keeper_name:entry.name
       ()
   with
   | Error owner -> Entry_restore_lifecycle_reserved owner
   | Ok () ->
-    (match validate_registry_entry ~base_path:entry.base_path entry.name entry with
+    (match validate_registry_entry ~base_path entry.name entry with
      | Error error -> Entry_restore_invalid error
      | Ok () ->
-       let key = registry_key ~base_path:entry.base_path entry.name in
+       let key = registry_key_for_base_path ~base_path entry.name in
        let rec loop () =
          let current = Atomic.get registry in
          match StringMap.find_opt key current with
@@ -1142,25 +1163,31 @@ let health_of_entry ~base_path name entry =
 ;;
 
 let project_owner_meta ~base_path ~name (entry : registry_entry) =
-  match Keeper_owner_projection.lookup ~base_path ~keeper_name:name with
+  match Keeper_owner_projection.lookup_for_base_path ~base_path ~keeper_name:name with
   | Keeper_owner_projection.Owner_absent -> Some entry
   | Owner_projection { meta = None; _ } -> None
   | Owner_projection { meta = Some meta; _ } -> Some { entry with meta }
 ;;
 
-let get_with_health ~base_path name =
-  match StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry) with
+let get_with_health_for_base_path ~base_path:resolved_path name =
+  let key = registry_key_for_base_path ~base_path:resolved_path name in
+  match StringMap.find_opt key (Atomic.get registry) with
   | None ->
-      Log.Keeper.debug "registry: lookup miss name=%s base_path=%s" name base_path;
+      Log.Keeper.debug "registry: lookup miss name=%s base_path=%s" name
+        (Registry_base_path.to_string resolved_path);
       None
   | Some entry ->
     Option.map
-      (fun entry -> entry, health_of_entry ~base_path name entry)
-      (project_owner_meta ~base_path ~name entry)
+      (fun entry -> entry, health_of_entry ~base_path:resolved_path name entry)
+      (project_owner_meta ~base_path:resolved_path ~name entry)
 ;;
 
-let get ~base_path name =
-  match get_with_health ~base_path name with
+let get_with_health ~base_path name =
+  get_with_health_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name
+;;
+
+let get_for_base_path ~base_path name =
+  match get_with_health_for_base_path ~base_path name with
   | None -> None
   | Some (entry, Healthy) -> Some entry
   | Some
@@ -1172,6 +1199,10 @@ let get ~base_path name =
          | Name_mismatch _ ) as reason) ) ->
       record_invalid_registry_entry ~operation:"get" ~name reason;
       None
+;;
+
+let get ~base_path name =
+  get_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name
 ;;
 
 (* A walk reads its Keeper's sizes owner here, under the key [get] reads.
@@ -1208,7 +1239,7 @@ let all ?base_path () =
            acc
        | Ok (key_base_path, key_name) ->
            (match base_path with
-            | Some expected when not (String.equal expected key_base_path) -> acc
+            | Some expected when not (String.equal expected (Registry_base_path.to_string key_base_path)) -> acc
             | Some _ | None -> (
                 match project_owner_meta ~base_path:key_base_path ~name:key_name v with
                 | None -> acc
@@ -1459,8 +1490,8 @@ type exact_turn_interrupt_result =
 let interrupt_current_turn_exact observed_entry =
   let current_entry =
     StringMap.find_opt
-      (registry_key
-         ~base_path:observed_entry.base_path
+      (registry_key_for_base_path
+         ~base_path:(Registry_base_path.of_entry observed_entry)
          observed_entry.name)
       (Atomic.get registry)
   in

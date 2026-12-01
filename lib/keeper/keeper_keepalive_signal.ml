@@ -447,6 +447,29 @@ let interruptible_sleep
     Event Layer queue ([Keeper_registry_event_queue.enqueue]) before the wakeup
     flag flips. The enqueue is independent of policy: [fiber_wakeup] remains
     the Running-lane hint signal, the queue is the authoritative payload. *)
+let wake_registered_keeper ?stimulus (entry : Keeper_registry.registry_entry) =
+  let name = entry.name in
+  Option.iter (Keeper_registry_event_queue.enqueue_for_entry entry) stimulus;
+  match
+    Keeper_registry.wakeup_running_for_base_path
+      ~intent:Keeper_registry.Reactive_signal
+      ~base_path:(Keeper_registry.Registry_base_path.of_entry entry)
+      name
+  with
+  | Keeper_registry.Signaled -> ()
+  | Keeper_registry.Deferred_unregistered ->
+    Log.Keeper.info ~keeper_name:name
+      "wakeup_keeper: wake deferred after registry removal"
+  | Keeper_registry.Deferred_not_running phase ->
+    Log.Keeper.info ~keeper_name:name
+      "wakeup_keeper: wake deferred by registry phase contract phase=%s"
+      (Keeper_state_machine.phase_to_string phase)
+  | Keeper_registry.Deferred_lifecycle denial ->
+    Log.Keeper.info ~keeper_name:name
+      "wakeup_keeper: wake deferred by lifecycle reason=%s"
+      (Keeper_lifecycle_admission.autonomous_denial_to_wire denial)
+;;
+
 let wakeup_keeper ?base_path ?stimulus name =
   let entries =
     Keeper_registry.all ?base_path ()
@@ -472,34 +495,7 @@ let wakeup_keeper ?base_path ?stimulus name =
         stimulus=%s"
        (Keeper_event_queue.payload_kind_label value.Keeper_event_queue.payload)
    | [], None, _ | _ :: _, _, _ -> ());
-  List.iter
-    (fun (entry : Keeper_registry.registry_entry) ->
-       Option.iter
-         (fun value ->
-            Keeper_registry_event_queue.enqueue
-              ~base_path:entry.base_path
-              name
-              value)
-         stimulus;
-       match
-         Keeper_registry.wakeup_running
-           ~intent:Keeper_registry.Reactive_signal
-           ~base_path:entry.base_path
-           name
-       with
-       | Keeper_registry.Signaled -> ()
-       | Keeper_registry.Deferred_unregistered ->
-         Log.Keeper.info ~keeper_name:name
-           "wakeup_keeper: wake deferred after registry removal"
-       | Keeper_registry.Deferred_not_running phase ->
-         Log.Keeper.info ~keeper_name:name
-           "wakeup_keeper: wake deferred by registry phase contract phase=%s"
-           (Keeper_state_machine.phase_to_string phase)
-       | Keeper_registry.Deferred_lifecycle denial ->
-         Log.Keeper.info ~keeper_name:name
-           "wakeup_keeper: wake deferred by lifecycle reason=%s"
-           (Keeper_lifecycle_admission.autonomous_denial_to_wire denial))
-    entries
+  List.iter (wake_registered_keeper ?stimulus) entries
 ;;
 
 (* The board signal is enqueued as a typed [stimulus_payload].

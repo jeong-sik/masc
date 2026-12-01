@@ -190,6 +190,11 @@ val enqueue :
   ?intake_token:Keeper_shutdown_intake_fence.intake_token ->
   base_path:string -> string -> Keeper_event_queue.stimulus -> unit
 
+val enqueue_for_entry :
+  Keeper_registry.registry_entry -> Keeper_event_queue.stimulus -> unit
+(** Use the selected Keeper's resolved owner for the fence, durable queue
+    and pending cell. The queue remains authoritative through lane replacement. *)
+
 val enqueue_durable_result :
   ?intake_token:Keeper_shutdown_intake_fence.intake_token
   -> base_path:string

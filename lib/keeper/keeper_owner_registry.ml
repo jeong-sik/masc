@@ -699,8 +699,7 @@ type lookup_purpose =
   | Admission
   | Native_call_receipt
 
-let find_pool ~purpose base_path =
-  let base_path = pool_key base_path in
+let find_pool_key ~purpose base_path =
   Stdlib.Mutex.protect pools_mu (fun () ->
     match Hashtbl.find_opt pools base_path with
     | None -> Error (Inventory_not_installed base_path)
@@ -711,17 +710,20 @@ let find_pool ~purpose base_path =
     | Some pool -> Ok pool)
 ;;
 
+let find_pool ~purpose base_path = find_pool_key ~purpose (pool_key base_path)
+
+let find_owner_in_pool pool keeper_name =
+  Eio.Mutex.use_ro pool.owners_mu (fun () ->
+    match Hashtbl.find_opt pool.owners keeper_name with
+    | Some owner -> Ok owner
+    | None ->
+      (match Hashtbl.find_opt pool.unavailable keeper_name with
+       | Some _ -> Error (Owner_unavailable keeper_name)
+       | None -> Error (Owner_not_found keeper_name)))
+;;
+
 let find_owner ~purpose ~base_path ~keeper_name =
-  match find_pool ~purpose base_path with
-  | Error _ as error -> error
-  | Ok pool ->
-    Eio.Mutex.use_ro pool.owners_mu (fun () ->
-      match Hashtbl.find_opt pool.owners keeper_name with
-      | Some owner -> Ok owner
-      | None ->
-        (match Hashtbl.find_opt pool.unavailable keeper_name with
-         | Some _ -> Error (Owner_unavailable keeper_name)
-         | None -> Error (Owner_not_found keeper_name)))
+  Result.bind (find_pool ~purpose base_path) (fun pool -> find_owner_in_pool pool keeper_name)
 ;;
 
 let get ~base_path ~keeper_name = find_owner ~purpose:Admission ~base_path ~keeper_name
@@ -1044,17 +1046,21 @@ let refresh_registry_projection ?lifecycle_token entry meta =
       (Keeper_registry.registry_entry_validation_error_to_string error)
 ;;
 
-let apply_meta ?lifecycle_token ~base_path ~keeper_name command =
+let apply_meta_resolved ?lifecycle_token ~base_path ~keeper_name command =
   let result =
-    Keeper_lifecycle_reservation.with_key_lock
+    Keeper_lifecycle_reservation.with_key_lock_for_base_path
       ~base_path
       ~keeper_name
       (fun () ->
-         match get ~base_path ~keeper_name with
+         let pool =
+           find_pool_key ~purpose:Admission
+             (Keeper_registry_types.Registry_base_path.to_string base_path)
+         in
+         match Result.bind pool (fun pool -> find_owner_in_pool pool keeper_name) with
          | Error error -> Error (Command_lookup_failed error)
          | Ok owner ->
            (match
-              Keeper_lifecycle_reservation.authorize
+              Keeper_lifecycle_reservation.authorize_for_base_path
                 ?token:lifecycle_token
                 ~base_path
                 ~keeper_name
@@ -1062,7 +1068,7 @@ let apply_meta ?lifecycle_token ~base_path ~keeper_name command =
             with
             | Error reservation -> Error (Command_lifecycle_reserved reservation)
             | Ok () ->
-              let observed_entry = Keeper_registry.get ~base_path keeper_name in
+              let observed_entry = Keeper_registry.get_for_base_path ~base_path keeper_name in
               (match Keeper_owner.apply_meta owner command with
                | Error error -> Error (Command_rejected error)
                | Ok meta -> Ok (meta, observed_entry))))
@@ -1075,6 +1081,16 @@ let apply_meta ?lifecycle_token ~base_path ~keeper_name command =
      Ok (Some meta)
    | Ok (None, _) -> Ok None
    | Error _ as error -> error)
+;;
+
+let apply_meta ?lifecycle_token ~base_path ~keeper_name command =
+  apply_meta_resolved ?lifecycle_token
+    ~base_path:(Keeper_registry_types.Registry_base_path.of_input_exn base_path)
+    ~keeper_name command
+;;
+
+let apply_meta_for_base_path ~base_path ~keeper_name command =
+  apply_meta_resolved ~base_path ~keeper_name command
 ;;
 
 (* Admission changes and their exact cancellation capability are serialized by

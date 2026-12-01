@@ -51,9 +51,8 @@ type intake_token =
 let slots : (string, slot) Hashtbl.t = Hashtbl.create 16
 let slots_mu = Stdlib.Mutex.create ()
 
-let slot_for ~base_path ~keeper_name =
-  let base_path = Keeper_registry_types.canonical_base_path_exn base_path in
-  let key = Keeper_registry_types.registry_key ~base_path keeper_name in
+let slot_for_base_path ~base_path ~keeper_name =
+  let key = Keeper_registry_types.registry_key_for_base_path ~base_path keeper_name in
   Stdlib.Mutex.protect slots_mu (fun () ->
     match Hashtbl.find_opt slots key with
     | Some slot -> slot
@@ -68,8 +67,13 @@ let slot_for ~base_path ~keeper_name =
       slot)
 ;;
 
+let slot_for ~base_path ~keeper_name =
+  slot_for_base_path
+    ~base_path:(Keeper_registry_types.Registry_base_path.of_input_exn base_path)
+    ~keeper_name
+;;
+
 let find_slot ~base_path ~keeper_name =
-  let base_path = Keeper_registry_types.canonical_base_path_exn base_path in
   let key = Keeper_registry_types.registry_key ~base_path keeper_name in
   Stdlib.Mutex.protect slots_mu (fun () -> Hashtbl.find_opt slots key)
 ;;
@@ -179,8 +183,8 @@ let commit_registration_if_open ~base_path ~keeper_name commit =
     | None -> Registration_committed (commit ()))
 ;;
 
-let run_durable_intake_if_open ~base_path ~keeper_name intake =
-  let slot = slot_for ~base_path ~keeper_name in
+let run_durable_intake_if_open_for_base_path ~base_path ~keeper_name intake =
+  let slot = slot_for_base_path ~base_path ~keeper_name in
   Eio.Mutex.lock slot.intake_mu;
   let release () = Eio.Mutex.unlock slot.intake_mu in
   match peek_shutdown slot with
@@ -198,6 +202,12 @@ let run_durable_intake_if_open ~base_path ~keeper_name intake =
        token.intake_active <- false;
        release ();
        raise exn)
+;;
+
+let run_durable_intake_if_open ~base_path ~keeper_name intake =
+  run_durable_intake_if_open_for_base_path
+    ~base_path:(Keeper_registry_types.Registry_base_path.of_input_exn base_path)
+    ~keeper_name intake
 ;;
 
 (* Observation, not authority. A reserved slot says a shutdown began, not that

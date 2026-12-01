@@ -70,10 +70,7 @@ let register ~sw ~base_path ~keeper_name =
       Ok registration)
 ;;
 
-let request ~base_path ~keeper_name =
-  match key ~base_path ~keeper_name with
-  | Error _ as error -> error
-  | Ok key ->
+let request_by_key key =
     let result, notify =
       with_registry (fun () ->
         match Hashtbl.find_opt registrations key with
@@ -88,7 +85,11 @@ let request ~base_path ~keeper_name =
               Signaled, Some registration.condition))
     in
     Option.iter Eio.Condition.broadcast notify;
-    Ok result
+    result
+;;
+
+let request ~base_path ~keeper_name =
+  Result.map request_by_key (key ~base_path ~keeper_name)
 ;;
 
 (* The worker skips every wake while its Keeper is paused, so Board work
@@ -96,8 +97,7 @@ let request ~base_path ~keeper_name =
    re-publishes one. [Not_registered] is the same durable deferral as for any
    other request: the worker's startup drain inspects the ledger. A failed
    request never fails the resume that has already committed. *)
-let request_after_resume ~base_path ~keeper_name =
-  match request ~base_path ~keeper_name with
+let log_resume_request ~keeper_name = function
   | Ok (Signaled | Coalesced | Not_registered) -> ()
   | Error detail ->
     Log.Keeper.error
@@ -105,6 +105,19 @@ let request_after_resume ~base_path ~keeper_name =
       "board_attention_worker_resume_wake_failed keeper=%s detail=%s"
       keeper_name
       detail
+;;
+
+let request_after_resume ~base_path ~keeper_name =
+  log_resume_request ~keeper_name (request ~base_path ~keeper_name)
+;;
+
+let request_after_resume_for_base_path ~base_path ~keeper_name =
+  let outcome =
+    match Keeper_registry_types.registry_key_for_base_path ~base_path keeper_name with
+    | key -> Ok (request_by_key key)
+    | exception Invalid_argument detail -> Error detail
+  in
+  log_resume_request ~keeper_name outcome
 ;;
 
 let await registration =

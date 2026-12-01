@@ -15,7 +15,7 @@ open Keeper_meta_contract
     (intra-library file split, 2026-05-16). Re-exported here so existing
     126 callers keep using [Keeper_registry.failure_reason] /
     [Keeper_registry.packed_turn_phase] etc. unchanged. *)
-include module type of Keeper_registry_types
+include module type of struct include Keeper_registry_types end
 
 type state_change =
   | Lifecycle_phase_changed
@@ -146,6 +146,7 @@ val restore_entry_if_absent_for_lifecycle :
 
 (** Look up a keeper by name. *)
 val get : base_path:string -> string -> registry_entry option
+val get_for_base_path : base_path:Registry_base_path.t -> string -> registry_entry option
 
 (** The sizes owner of a registered keeper
     ({!Keeper_message_measurement_memo.owner}), under the key {!get} reads.
@@ -386,12 +387,14 @@ val touch_last_turn_ts : base_path:string -> string -> unit
 
 (** Increment turn consecutive failure counter. *)
 val increment_turn_failures : base_path:string -> string -> unit
+val increment_turn_failures_for_base_path : base_path:Registry_base_path.t -> string -> unit
 
 (** Reset turn consecutive failure counter (on success). *)
 val reset_turn_failures : base_path:string -> string -> unit
 
 (** Get current turn consecutive failure count. *)
 val get_turn_failures : base_path:string -> string -> int
+val get_turn_failures_for_base_path : base_path:Registry_base_path.t -> string -> int
 
 (** Record a crash entry in the crash log (keeps last 5). *)
 val record_crash : base_path:string -> string -> float -> string -> unit
@@ -489,6 +492,9 @@ val wakeup_running :
     or inactive live hint without treating the already-committed payload as a
     delivery failure. *)
 
+val wakeup_running_for_base_path :
+  intent:wakeup_intent -> base_path:Registry_base_path.t -> string -> wakeup_outcome
+
 type exact_wakeup_outcome =
   | Exact_wake_signaled
   | Exact_wake_missing
@@ -550,6 +556,10 @@ val record_tool_use :
   base_path:string -> string -> tool_name:string ->
   disposition:('completed, 'deferred, 'failed) Tool_result.disposition -> unit
 
+val record_tool_use_for_base_path :
+  base_path:Registry_base_path.t -> string -> tool_name:string ->
+  disposition:('completed, 'deferred, 'failed) Tool_result.disposition -> unit
+
 (** Get tool usage sorted by call count descending. *)
 val tool_usage_of : base_path:string -> string ->
   (string * Keeper_types.tool_call_entry) list
@@ -606,12 +616,12 @@ val dispatch_event_with_audit :
   string -> Keeper_state_machine.event ->
   (Keeper_state_machine.transition_result, Keeper_state_machine.transition_error) result
 
-(** [dispatch_event_unit] wraps [dispatch_event_and_log] and logs a warning
-    on [Error] instead of returning the result. Replaces [ignore (...)] call sites
-    that previously swallowed transition errors silently. *)
+(** Dispatch and log a warning on a rejected transition. *)
 val dispatch_event_unit :
   base_path:string ->
   string -> Keeper_state_machine.event -> unit
+
+val dispatch_event_exact_unit : registry_entry -> Keeper_state_machine.event -> unit
 
 (** Get the fine-grained phase of a keeper. *)
 val get_phase : base_path:string -> string -> Keeper_state_machine.phase option

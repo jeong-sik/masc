@@ -4,8 +4,7 @@ let threshold = 5
 let window_sec = 60.0
 let state : (int * float) StringMap.t Atomic.t = Atomic.make StringMap.empty
 
-let record ~base_path name =
-  let key = registry_key ~base_path name in
+let record ~key =
   let now = Time_compat.now () in
   let rec loop () =
     let current = Atomic.get state in
@@ -25,8 +24,7 @@ let record ~base_path name =
   loop ()
 ;;
 
-let clear ~base_path name =
-  let key = registry_key ~base_path name in
+let clear ~key =
   let rec loop () =
     let current = Atomic.get state in
     if StringMap.mem key current

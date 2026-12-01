@@ -283,8 +283,9 @@ let remove text ~id =
   let* edited =
     fold_result
       (fun text (keeper, _) ->
-         E.edit_table_scalar text ~path:"runtime.assignments" ~key:keeper ~value:None
-         |> closed_edit)
+         Runtime_config_text.edit_runtime_assignment_text text
+           ~keeper_name:keeper ~runtime_id:None
+         |> Result.map_error (fun detail -> Unsupported_layout detail))
       edited
       assignments
   in
@@ -303,10 +304,8 @@ let remove text ~id =
     @ List.map (fun (keeper, runtime) -> Assignment { keeper; runtime }) assignments
   in
   let* after = Result.map_error (fun errors -> Rejected errors) (Runtime_toml.parse_string edited) in
-  (* What the text says now has to be the original less exactly [changes]. A
-     key the line editor did not reach -- an assignment written inline, a
-     media override written as a dotted key -- shows up here rather than in a
-     saved file. *)
+  (* The saved configuration must match the original with exactly the
+     changes described by the plan. *)
   let expected_lane (lane : S.lane_decl) =
     { lane with candidate_ids = others lane.candidate_ids }
   in

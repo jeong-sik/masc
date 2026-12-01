@@ -322,6 +322,32 @@ let test_a_lane_named_like_its_runtime_keeps_its_routes () =
   Alcotest.(check (option string)) "and stays" (Some "codex_acct1.gpt-5.6")
     (List.assoc_opt "pinned" (loaded text).keeper_assignments)
 
+let test_account_removal_clears_dotted_and_inline_assignments () =
+  List.iter
+    (fun declaration ->
+      let text =
+        replace
+          ~sub:{|[runtime.assignments]
+tester = "codex_acct1.gpt-5.6"
+other = "codex_subscription.gpt-5.6"
+by_lane = "coding"
+|}
+          ~by:""
+          (replace ~sub:"[runtime]\n" ~by:("[runtime]\n" ^ declaration) fixture)
+      in
+      let { R.text; _ } = removed ~text "codex_acct1" in
+      let assignments = (loaded text).keeper_assignments in
+      Alcotest.(check (list (pair string string))) "only the removed account's route is cleared"
+        [ "by_lane", "coding"; "other", "codex_subscription.gpt-5.6" ]
+        (List.sort compare assignments))
+    [ {|assignments.tester = "codex_acct1.gpt-5.6"
+assignments.other = "codex_subscription.gpt-5.6"
+assignments.by_lane = "coding"
+|}
+    ; {|assignments = { tester = "codex_acct1.gpt-5.6", other = "codex_subscription.gpt-5.6", by_lane = "coding" }
+|} ]
+;;
+
 let test_a_layout_the_line_editor_cannot_reach_is_refused () =
   let cases =
     [ ( "a lane written inline"
@@ -331,17 +357,6 @@ candidates = ["codex_acct1.gpt-5.6", "codex_subscription.gpt-5.6"]|}
           ~by:{|[runtime.lanes]
 coding = { candidates = ["codex_acct1.gpt-5.6", "codex_subscription.gpt-5.6"] }|}
           fixture )
-    ; ( "assignments written as dotted keys"
-      , replace
-          ~sub:{|[runtime.assignments]
-tester = "codex_acct1.gpt-5.6"
-other = "codex_subscription.gpt-5.6"
-by_lane = "coding"
-|}
-          ~by:""
-          (replace ~sub:"[runtime]\n"
-             ~by:"[runtime]\nassignments.tester = \"codex_acct1.gpt-5.6\"\nassignments.by_lane = \"coding\"\n"
-             fixture) )
     ; ( "a provider written inline"
       , replace
           ~sub:{|[providers.codex_acct1]
@@ -396,6 +411,8 @@ let () =
             test_a_lane_named_like_its_runtime_keeps_its_routes
         ; Alcotest.test_case "a layout the line editor cannot reach is refused" `Quick
             test_a_layout_the_line_editor_cannot_reach_is_refused
+        ; Alcotest.test_case "account removal clears dotted and inline assignments" `Quick
+            test_account_removal_clears_dotted_and_inline_assignments
         ; Alcotest.test_case "only an official-client account is removed" `Quick
             test_only_an_official_client_account_is_removed
         ] )

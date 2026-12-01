@@ -1296,6 +1296,22 @@ let test_bool_comment_edit_ignores_multiline_content () =
     check_loads "comment edit beside a multiline string" out)
     ["\"\"\""; "'''"]
 
+let test_a_table_array_member_does_not_own_a_root_edit () =
+  let before = {|[[other]]
+runtime = { assignments.alpha = "other.value" }
+
+[runtime]
+|} in
+  let source = before ^ {|assignments.alpha = "p.m"|} in
+  let edited =
+    match Toml_line_editor.edit_nested_scalar source ~path:[ "runtime"; "assignments" ]
+      ~key:"alpha" ~value:(Some (String "p.n")) with
+    | Ok text -> text
+    | Error error -> Alcotest.fail (Toml_line_editor.nested_edit_error_message error)
+  in
+  Alcotest.(check string) "only the document's assignment changes"
+    (before ^ {|assignments.alpha = "p.n"|}) edited
+
 let test_bool_entry_edit_preserves_inline_comment () =
   let source = "[[voice.stt.endpoints]]\nid = \"local\"\nenabled = true # operator note\n" in
   let out = upsert source ~path:endpoints ~id_key:"id" ~id:"local"
@@ -1622,6 +1638,8 @@ let () =
             test_nested_bool_preserves_binding_layouts
         ; Alcotest.test_case "an inline scalar edit preserves sibling comments" `Quick
             test_inline_assignment_keeps_the_other_members_source
+        ; Alcotest.test_case "an array member cannot shadow a root edit" `Quick
+            test_a_table_array_member_does_not_own_a_root_edit
         ; Alcotest.test_case "scalar edit preserves comments" `Quick
             test_scalar_edit_preserves_comments
         ; Alcotest.test_case "scalar remove" `Quick test_scalar_remove

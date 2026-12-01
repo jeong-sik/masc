@@ -1129,15 +1129,16 @@ let edit_nested_scalar content ~path ~key ~value =
       | [] -> None
       | line :: rest ->
         match header_of_line line with
-        | Some (Table context) -> assignments context (line :: before) rest
-        | Some (Table_array _) -> assignments [] (line :: before) rest
+        | Some (Table context) -> assignments (Some context) (line :: before) rest
+        | Some (Table_array _) -> assignments None (line :: before) rest
         | None ->
           let continuation, tail = split_value ~opening:line rest in
           let block = line :: continuation in
           let next () = assignments context (List.rev_append block before) tail in
           let join replacement =
             join_lines (List.rev_append before (replacement @ tail)) ~trailing_newline in
-          match relative context path, key_path_of_line line, find_assignment_eq line with
+          let remaining = Option.bind context (fun context -> relative context path) in
+          match remaining, key_path_of_line line, find_assignment_eq line with
           | Some remaining, Some source_key, Some equal ->
             let target = remaining @ [key] in
             let rhs = String.sub line (equal + 1) (String.length line - equal - 1) |> String.trim in
@@ -1159,7 +1160,7 @@ let edit_nested_scalar content ~path ~key ~value =
                if confirms candidate then Some (Ok candidate) else next ()
              | Some (_ :: _) | None -> next ())
           | (None, _, _) | (_, None, _) | (_, _, None) -> next () in
-    match assignments [] [] lines, value with
+    match assignments (Some []) [] lines, value with
     | Some candidate, _ -> candidate
     | None, None -> Error Unreachable_table
     | None, Some _ when T.find_opt original Fun.id path = None ->

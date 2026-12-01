@@ -216,11 +216,7 @@ let rec remove_tree path =
 ;;
 
 let with_transcript name run_with =
-  let base_path =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "%s-%d-%d" name (Unix.getpid ()) (Random.bits ()))
-  in
+  let base_path = Filename.temp_dir name "" in
   Fun.protect
     ~finally:(fun () -> remove_tree base_path)
     (fun () -> run_with base_path)

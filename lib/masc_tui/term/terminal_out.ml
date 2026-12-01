@@ -84,23 +84,28 @@ let rec writer () =
      Fun.protect
        ~finally:(fun () -> Atomic.set writing false)
        (fun () ->
+         let write_payload payload =
+           let stall_limit_s =
+             if Atomic.get shutting_down then shutdown_stall_limit_s
+             else frame_stall_limit_s
+           in
+           match
+             write_all_fd ~stall_limit_s
+               ~on_progress:(fun () -> Atomic.incr progress)
+               Unix.stdout payload
+           with
+           | Ok () -> ()
+           | Error _ -> notify_write_lost ()
+         in
          let rec take () =
            Atomic.set writing true;
            match Atomic.exchange queued [] with
            | [] -> Atomic.set writing false
-           | chunks ->
-               let payload = String.concat "" (List.rev chunks) in
-               let stall_limit_s =
-                 if Atomic.get shutting_down then shutdown_stall_limit_s
-                 else frame_stall_limit_s
-               in
-               (match
-                  write_all_fd ~stall_limit_s
-                    ~on_progress:(fun () -> Atomic.incr progress)
-                    Unix.stdout payload
-                with
-                | Ok () -> ()
-                | Error _ -> notify_write_lost ());
+           | [ single ] ->
+               write_payload single;
+               take ()
+           | _ :: _ :: _ as chunks ->
+               write_payload (String.concat "" (List.rev chunks));
                take ()
          in
          take ())
@@ -134,6 +139,13 @@ let write text =
   end
 
 let flush () = if Atomic.get started then Semaphore.Binary.release wake
+
+let write_and_flush text =
+  if String.length text > 0 then begin
+    start ();
+    push text;
+    Semaphore.Binary.release wake
+  end
 let behind () = Atomic.get queued <> [] || Atomic.get writing
 let take_lost () = Atomic.exchange lost false
 

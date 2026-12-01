@@ -1,0 +1,122 @@
+// @vitest-environment happy-dom
+
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { html } from 'htm/preact'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { viewportWidth } from '../../shell/shell-state'
+import { MediaLightbox, stepLightboxZoom } from './media-lightbox'
+
+afterEach(() => {
+  cleanup()
+  viewportWidth.value = 1280
+})
+
+describe('MediaLightbox', () => {
+  it('steps zoom deterministically across bounds', () => {
+    expect(stepLightboxZoom({ kind: 'fit' }, 'in')).toEqual({ kind: 'percent', value: 150 })
+    expect(stepLightboxZoom({ kind: 'fit' }, 'out')).toEqual({ kind: 'percent', value: 75 })
+    expect(stepLightboxZoom({ kind: 'percent', value: 400 }, 'in')).toEqual({ kind: 'percent', value: 400 })
+    expect(stepLightboxZoom({ kind: 'percent', value: 50 }, 'out')).toEqual({ kind: 'percent', value: 50 })
+  })
+
+  it('supports zoom controls, keyboard +/-/0 shortcuts, and interactive image hotspots', async () => {
+    const onClose = vi.fn()
+    viewportWidth.value = 390
+    render(html`
+      <${MediaLightbox}
+        title="architecture.png"
+        subtitle="image/png · 1920×1080"
+        content=${{
+          kind: 'image',
+          src: 'data:image/png;base64,iVBORw0KGgo=',
+          alt: 'Architecture diagram',
+          hotspots: [
+            { id: 'hp-1', xPercent: 25, yPercent: 40, label: 'Gateway', detail: 'Handles auth and SSE fanout' },
+            { id: 'hp-2', xPercent: 75, yPercent: 60, label: 'Worker' },
+          ],
+        }}
+        onClose=${onClose}
+      />
+    `)
+
+    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement
+    expect(dialog).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="lightbox-zoom-level"]')?.textContent?.trim()).toBe('맞춤')
+
+    // Mobile viewport flag propagates onto document.body portal host
+    const portal = document.querySelector('.masc-media-lightbox-portal') as HTMLElement
+    expect(portal).not.toBeNull()
+    expect(portal.getAttribute('data-mobile')).toBe('true')
+
+    // Stage scales layout dimensions instead of CSS transform so hotspots stay aligned
+    const img = dialog.querySelector('img') as HTMLImageElement
+    Object.defineProperty(img, 'naturalWidth', { value: 400, configurable: true })
+    Object.defineProperty(img, 'naturalHeight', { value: 200, configurable: true })
+    fireEvent.load(img)
+
+    fireEvent.click(dialog.querySelector('[data-testid="lightbox-zoom-in"]')!)
+    expect(dialog.querySelector('[data-testid="lightbox-zoom-level"]')?.textContent?.trim()).toBe('150%')
+    await waitFor(() => {
+      const stage = dialog.querySelector('[data-testid="lightbox-stage"]') as HTMLElement
+      expect(stage.getAttribute('style')).toContain('width: 600px')
+    })
+    expect(img.getAttribute('style')).toBeNull()
+
+    fireEvent.keyDown(window, { key: '+' })
+    expect(dialog.querySelector('[data-testid="lightbox-zoom-level"]')?.textContent?.trim()).toBe('200%')
+
+    fireEvent.keyDown(window, { key: '-' })
+    expect(dialog.querySelector('[data-testid="lightbox-zoom-level"]')?.textContent?.trim()).toBe('150%')
+
+    fireEvent.keyDown(window, { key: '0' })
+    expect(dialog.querySelector('[data-testid="lightbox-zoom-level"]')?.textContent?.trim()).toBe('맞춤')
+
+    // Toggle hotspot pin to reveal its detail card
+    const pin = dialog.querySelector('[data-testid="lightbox-hotspot-hp-1"]') as HTMLButtonElement
+    expect(pin).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="lightbox-hotspot-detail"]')).toBeNull()
+    fireEvent.click(pin)
+    const detail = dialog.querySelector('[data-testid="lightbox-hotspot-detail"]')
+    expect(detail?.textContent).toContain('Gateway')
+    expect(detail?.textContent).toContain('Handles auth and SSE fanout')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders loading, error, and video content modes cleanly', () => {
+    const onClose = vi.fn()
+    const loadingView = render(html`
+      <${MediaLightbox}
+        title="clip.mp4"
+        content=${{ kind: 'loading' }}
+        onClose=${onClose}
+      />
+    `)
+    expect(document.querySelector('[data-testid="lightbox-loading"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="lightbox-zoom-in"]')).toBeNull()
+    loadingView.unmount()
+
+    const errorView = render(html`
+      <${MediaLightbox}
+        title="clip.mp4"
+        content=${{ kind: 'error', message: 'HTTP 404' }}
+        onClose=${onClose}
+      />
+    `)
+    expect(document.querySelector('[data-testid="lightbox-error"]')?.textContent).toBe('HTTP 404')
+    errorView.unmount()
+
+    render(html`
+      <${MediaLightbox}
+        title="clip.mp4"
+        content=${{ kind: 'video', src: 'blob:demo-video', poster: 'blob:demo-poster' }}
+        onClose=${onClose}
+      />
+    `)
+    const video = document.querySelector('[data-testid="lightbox-video"]') as HTMLVideoElement
+    expect(video).not.toBeNull()
+    expect(video.getAttribute('src')).toBe('blob:demo-video')
+    expect(video.getAttribute('poster')).toBe('blob:demo-poster')
+  })
+})

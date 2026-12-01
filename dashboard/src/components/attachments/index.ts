@@ -7,7 +7,34 @@ export {
   type AttachmentComposerProps,
   type ComposerAttachmentItem,
 } from './attachment-composer'
+export {
+  AudioAttachmentCard,
+  DocumentAttachmentCard,
+  MidiAttachmentCard,
+  TtsAudioClipCard,
+  VideoAttachmentCard,
+  YoutubeEmbedCard,
+  buildYoutubeEmbedUrl,
+  buildYoutubeWatchUrl,
+  documentFormatBadge,
+  type AudioAttachmentCardProps,
+  type DocumentAttachmentCardProps,
+  type MidiAttachmentCardProps,
+  type TtsAudioClipCardProps,
+  type VideoAttachmentCardProps,
+  type YoutubeEmbedCardProps,
+} from './attachment-cards'
 export { AttachmentGallery, type AttachmentGalleryProps } from './attachment-gallery'
+export {
+  AudioWaveform,
+  WAVEFORM_BAR_COUNT,
+  WAVEFORM_MAX_FILE_BYTES,
+  WAVEFORM_MAX_SECONDS,
+  computeWaveformPeaks,
+  decodeAudioWaveformPeaks,
+  formatAudioTime,
+  type AudioWaveformProps,
+} from './audio-waveform'
 export {
   ALLOWED_AUDIO_TYPES,
   ALLOWED_DOCUMENT_TYPES,

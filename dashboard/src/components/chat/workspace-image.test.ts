@@ -4,10 +4,12 @@ import { cleanup, fireEvent, render } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, expect, it, vi } from 'vitest'
 import { currentSessionEpoch } from '../../core/auth'
+import { clearWorkspaceMediaCache, getWorkspaceMediaCacheStats } from '../../lib/workspace-media-cache'
 import { WorkspaceChatImage } from './workspace-image'
 
 afterEach(() => {
   cleanup()
+  clearWorkspaceMediaCache()
   vi.unstubAllGlobals()
 })
 
@@ -31,16 +33,46 @@ it('retries a retained image in the same workspace after an HTTP 503', async () 
   fireEvent.click(retry)
 
   const image = await view.findByRole('img', { name: '도구 출력' })
-  expect(image.getAttribute('src')).toMatch(/^data:image\/png;base64,/)
+  expect(image.getAttribute('src')).toMatch(/^(blob:|data:image\/png;base64,)/)
   expect(fetch).toHaveBeenCalledTimes(2)
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
     window.location.origin + path,
     window.location.origin + path,
   ])
 
-  // Clicking the loaded image opens the lightbox preview modal and Escape closes it.
+  // Clicking the loaded image opens the unified lightbox preview modal and Escape closes it.
   fireEvent.click(view.getByRole('button', { name: '도구 출력 크게 보기' }))
   expect(document.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull()
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull()
+})
+
+it('reuses the shared LRU cache across remounts and releases leases on unmount', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const path = '/api/v1/media/' + 'b'.repeat(64)
+  const png = Uint8Array.from(atob(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
+  ), byte => byte.charCodeAt(0))
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    new Response(png, { headers: { 'Content-Type': 'image/png' } }),
+  )
+  vi.stubGlobal('fetch', fetch)
+
+  const epoch = currentSessionEpoch()
+  const first = render(html`<${WorkspaceChatImage} path=${path} caption="첫 렌더" workspaceEpoch=${epoch} />`)
+  await first.findByRole('img', { name: '첫 렌더' })
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(1)
+
+  first.unmount()
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
+
+  // Remounting serves synchronously from the hot LRU cache with zero extra fetches.
+  const second = render(html`<${WorkspaceChatImage} path=${path} caption="재마운트" workspaceEpoch=${epoch} />`)
+  const img = second.getByRole('img', { name: '재마운트' })
+  expect(img.getAttribute('src')).toMatch(/^(blob:|data:image\/png;base64,)/)
+  expect(fetch).toHaveBeenCalledTimes(1)
+
+  second.unmount()
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
 })

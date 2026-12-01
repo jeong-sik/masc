@@ -13,14 +13,21 @@ import {
 import { clearStoredToken, setStoredToken } from '../../api/core'
 import { currentSessionEpoch } from '../../core/auth'
 import { ok, err } from '../../lib/result'
+import { clearWorkspaceMediaCache } from '../../lib/workspace-media-cache'
 import { MarkdownContent } from '../common/markdown-renderer'
 import { WorkspaceChatImage } from '../chat/workspace-image'
 import {
   AttachmentComposer,
   AttachmentGallery,
+  AudioAttachmentCard,
+  DocumentAttachmentCard,
+  TtsAudioClipCard,
+  VideoAttachmentCard,
+  YoutubeEmbedCard,
   ATTACHMENT_INPUT_ACCEPT,
   DEFAULT_MAX_ATTACHMENT_BYTES,
   DEFAULT_MAX_VIDEO_BYTES,
+  documentFormatBadge,
   readyAttachmentsOf,
   resolveAttachmentMimeType,
   validateAttachmentFile,
@@ -67,6 +74,7 @@ function makeAttachmentRef(overrides: Partial<AttachmentRef> = {}): AttachmentRe
 
 afterEach(() => {
   cleanup()
+  clearWorkspaceMediaCache()
   vi.unstubAllGlobals()
   clearStoredToken()
 })
@@ -619,5 +627,151 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     expect(idleVideoCard.querySelector('[data-testid="video-idle-placeholder"]')).not.toBeNull()
     expect(idleVideoCard.querySelector('[role="alert"]')).toBeNull()
     expect(idleVideoCard.textContent).not.toContain('비디오를 표시할 수 없습니다.')
+  })
+
+  it('maps 9 Office/HWP/PDF document MIME types and extensions to closed badges and invokes renderPreview hook', () => {
+    expect(documentFormatBadge('application/pdf', 'spec.pdf')).toBe('PDF')
+    expect(documentFormatBadge('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'a.docx')).toBe('DOCX')
+    expect(documentFormatBadge('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'a.xlsx')).toBe('XLSX')
+    expect(documentFormatBadge('application/vnd.openxmlformats-officedocument.presentationml.presentation', 'a.pptx')).toBe('PPTX')
+    expect(documentFormatBadge('application/vnd.hancom.hwp', 'a.hwp')).toBe('HWP')
+    expect(documentFormatBadge('application/vnd.hancom.hwpx', 'a.hwpx')).toBe('HWPX')
+    expect(documentFormatBadge('text/csv', 'a.csv')).toBe('CSV')
+    expect(documentFormatBadge('text/plain', 'notes.txt')).toBe('TXT')
+    expect(documentFormatBadge('application/octet-stream', 'report.hwpx')).toBe('HWPX')
+
+    const docAtt = makeAttachmentRef({
+      kind: 'document',
+      mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      filename: 'design.docx',
+      width: null,
+      height: null,
+    })
+    const view = render(html`
+      <${DocumentAttachmentCard}
+        attachment=${docAtt}
+        renderPreview=${(att: AttachmentRef) => html`<div data-testid="custom-doc-preview">Preview ${att.filename}</div>`}
+      />
+    `)
+    expect(view.getByTestId('attachment-document-card').textContent).toContain('DOCX')
+    expect(view.getByTestId('custom-doc-preview').textContent).toBe('Preview design.docx')
+  })
+
+  it('renders TtsAudioClipCard in both active and expired states', () => {
+    const expiredView = render(html`
+      <${TtsAudioClipCard}
+        audioUrl="blob:tts-expired"
+        mime="audio/mpeg"
+        label="voice.mp3"
+        expired=${true}
+      />
+    `)
+    expect(expiredView.getByTestId('tts-audio-clip-card').textContent).toContain('만료')
+    expect(expiredView.container.querySelector('audio')).toBeNull()
+    expiredView.unmount()
+
+    const activeView = render(html`
+      <${TtsAudioClipCard}
+        audioUrl="blob:tts-clip"
+        mime="audio/mpeg"
+        label="voice.mp3"
+      />
+    `)
+    const audio = activeView.container.querySelector('audio')
+    expect(audio?.getAttribute('src')).toBe('blob:tts-clip')
+    expect(activeView.getByTestId('tts-audio-clip-card').textContent).toContain('voice.mp3')
+  })
+
+  it('renders YoutubeEmbedCard with zero third-party iframes before click and sandboxed youtube-nocookie iframe after click', () => {
+    const invalidView = render(html`<${YoutubeEmbedCard} videoId="bad-id" />`)
+    expect(invalidView.container.innerHTML).toBe('')
+    invalidView.unmount()
+
+    const view = render(html`
+      <${YoutubeEmbedCard} videoId="dQw4w9WgXcQ" startSec=${42} label="데모 영상" />
+    `)
+    const card = view.getByTestId('youtube-embed-card')
+    expect(card.querySelector('iframe')).toBeNull()
+    expect(card.textContent).toContain('데모 영상')
+    expect(card.textContent).toContain('0:42부터')
+
+    fireEvent.click(view.getByTestId('youtube-play-btn'))
+    const iframe = card.querySelector('iframe')
+    expect(iframe).not.toBeNull()
+    expect(iframe?.getAttribute('src')).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&start=42')
+    expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-presentation')
+    expect(iframe?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin')
+  })
+
+  it('cycles VideoAttachmentCard playback rate and renders AudioAttachmentCard waveform when OfflineAudioContext decodes PCM', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.includes(ATT_ID_A)) {
+        return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]), { status: 200, headers: { 'Content-Type': 'audio/wav' } })
+      }
+      if (url.includes('format=png')) {
+        return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } })
+      }
+      return new Response(new Uint8Array([0, 0, 0, 0x18]), { status: 200, headers: { 'Content-Type': 'video/mp4' } })
+    }))
+    let seq = 0
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: vi.fn(() => `blob:rich-${++seq}`),
+      revokeObjectURL: vi.fn(),
+    }))
+    vi.stubGlobal('OfflineAudioContext', class {
+      async decodeAudioData() {
+        return {
+          duration: 12,
+          numberOfChannels: 1,
+          getChannelData: () => new Float32Array([0.1, 0.5, 0.9, 0.3]),
+        }
+      }
+    })
+
+    const audioAtt = makeAttachmentRef({
+      id: ATT_ID_A,
+      attachment_id: ATT_ID_A,
+      url: ATT_URL_A,
+      kind: 'audio',
+      mime_type: 'audio/wav',
+      filename: 'wave.wav',
+      width: null,
+      height: null,
+    })
+    const videoAtt = makeAttachmentRef({
+      id: ATT_ID_B,
+      attachment_id: ATT_ID_B,
+      url: ATT_URL_B,
+      kind: 'video',
+      mime_type: 'video/mp4',
+      filename: 'rate.mp4',
+      width: 640,
+      height: 360,
+    })
+
+    const view = render(html`
+      <div>
+        <${AudioAttachmentCard} attachment=${audioAtt} workspaceEpoch=${currentSessionEpoch()} />
+        <${VideoAttachmentCard} attachment=${videoAtt} workspaceEpoch=${currentSessionEpoch()} />
+      </div>
+    `)
+
+    await waitFor(() => {
+      expect(view.getByTestId('attachment-audio-waveform')).toBeTruthy()
+      expect(view.getByTestId('video-rate-toggle')).toBeTruthy()
+    })
+
+    const rateBtn = view.getByTestId('video-rate-toggle')
+    expect(rateBtn.textContent?.trim()).toBe('1x')
+    fireEvent.click(rateBtn)
+    expect(rateBtn.textContent?.trim()).toBe('1.25x')
+    fireEvent.click(rateBtn)
+    expect(rateBtn.textContent?.trim()).toBe('1.5x')
+    fireEvent.click(rateBtn)
+    expect(rateBtn.textContent?.trim()).toBe('2x')
+    fireEvent.click(rateBtn)
+    expect(rateBtn.textContent?.trim()).toBe('1x')
   })
 })

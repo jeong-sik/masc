@@ -1,0 +1,847 @@
+/**
+ * Reusable rich media attachment & embed cards shared across `<AttachmentGallery>`,
+ * Markdown inline embeds (`markdown-embed-runtime.ts`), Chat, Board, Wiki, and
+ * Published Artifacts.
+ *
+ * - `<AudioAttachmentCard>`: authenticated blob + Web Audio `<AudioWaveform>`
+ *   peak scrubber (with abort, size, and duration guards), duration readout,
+ *   Download, Copy ID, and retry.
+ * - `<TtsAudioClipCard>`: inline playback for TTS voice clips with explicit
+ *   expired-clip state.
+ * - `<VideoAttachmentCard>`: authenticated `<video controls playsInline>` with
+ *   best-effort `?max_px=640&format=png` poster, duration + natural dims,
+ *   playback rate toggle (`1x | 1.25x | 1.5x | 2x`), unified `<MediaLightbox>`,
+ *   Download, Copy ID, and retry.
+ * - `<MidiAttachmentCard>`: authenticated fetch -> `<MidiScorePlayer>` (Web Audio
+ *   + lazy `sonivox.sf2` + optional inline notation), never `<audio controls>`.
+ * - `<DocumentAttachmentCard>`: closed MIME -> badge dispatch ready for
+ *   9-format Office/HWP/PDF previews (`docs-office` optional `renderPreview` hook).
+ * - `<YoutubeEmbedCard>`: click-to-play card with ZERO third-party network
+ *   requests before user click; activates sandboxed `youtube-nocookie.com` iframe.
+ */
+
+import { html } from 'htm/preact'
+import type { ComponentChildren, RefObject } from 'preact'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import {
+  downloadAttachment,
+  fetchAttachmentBlob,
+  type AttachmentRef,
+} from '../../api/attachments'
+import { currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import { MidiScorePlayer, formatPlaybackTime } from '../common/alphatab-score'
+import { copyToClipboard } from '../common/copyable-code'
+import { MediaLightbox } from '../common/media-lightbox'
+import {
+  AudioWaveform,
+  WAVEFORM_MAX_FILE_BYTES,
+  decodeAudioWaveformPeaks,
+} from './audio-waveform'
+import {
+  audioFormatBadge,
+  fileExtensionOf,
+  formatAttachmentBytes,
+  formatAttachmentOrigin,
+  normalizeAttachmentMimeType,
+  videoFormatBadge,
+} from './validation'
+
+const VIDEO_PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const
+const YOUTUBE_SANDBOX = 'allow-scripts allow-same-origin allow-presentation'
+const YOUTUBE_ALLOW = 'autoplay; encrypted-media; picture-in-picture; fullscreen'
+
+export function useInViewOnce<T extends HTMLElement>(rootMargin = '200px'): [RefObject<T>, boolean] {
+  const ref = useRef<T>(null)
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined')
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el || inView) return undefined
+    if (typeof IntersectionObserver === 'undefined') {
+      setInView(true)
+      return undefined
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setInView(true)
+      },
+      { rootMargin },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [inView, rootMargin])
+
+  return [ref, inView]
+}
+
+function revokeUrlSafe(url: string | null): void {
+  if (!url || !url.startsWith('blob:')) return
+  try {
+    URL.revokeObjectURL(url)
+  } catch {
+    // Ignore revoke errors on already-released object URLs.
+  }
+}
+
+function useCopyFeedback<T extends string>(durationMs = 1500): [T | null, (key: T, value: string) => Promise<void>] {
+  const [copiedKey, setCopiedKey] = useState<T | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [])
+
+  const trigger = useCallback(async (key: T, value: string) => {
+    if (!(await copyToClipboard(value)) || !mountedRef.current) return
+    setCopiedKey(key)
+    if (timerRef.current !== null) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
+      if (mountedRef.current) setCopiedKey(null)
+    }, durationMs)
+  }, [durationMs])
+
+  return [copiedKey, trigger]
+}
+
+const DOCUMENT_BADGE_BY_MIME: Readonly<Record<string, string>> = {
+  'application/pdf': 'PDF',
+  'application/msword': 'DOC',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'DOCX',
+  'application/vnd.ms-excel': 'XLS',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'XLSX',
+  'application/vnd.ms-powerpoint': 'PPT',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'PPTX',
+  'application/x-hwp': 'HWP',
+  'application/haansofthwp': 'HWP',
+  'application/vnd.hancom.hwp': 'HWP',
+  'application/hwpx': 'HWPX',
+  'application/vnd.hancom.hwpx': 'HWPX',
+  'text/plain': 'TXT',
+  'text/markdown': 'MD',
+  'text/csv': 'CSV',
+  'application/json': 'JSON',
+}
+
+const DOCUMENT_BADGE_BY_EXT: Readonly<Record<string, string>> = {
+  '.pdf': 'PDF',
+  '.doc': 'DOC',
+  '.docx': 'DOCX',
+  '.xls': 'XLS',
+  '.xlsx': 'XLSX',
+  '.ppt': 'PPT',
+  '.pptx': 'PPTX',
+  '.hwp': 'HWP',
+  '.hwpx': 'HWPX',
+  '.txt': 'TXT',
+  '.md': 'MD',
+  '.csv': 'CSV',
+  '.json': 'JSON',
+}
+
+export function documentFormatBadge(mimeType: string, filename?: string | null): string {
+  const normalized = normalizeAttachmentMimeType(mimeType)
+  const fromMime = DOCUMENT_BADGE_BY_MIME[normalized]
+  if (fromMime) return fromMime
+  if (filename) {
+    const fromExt = DOCUMENT_BADGE_BY_EXT[fileExtensionOf(filename)]
+    if (fromExt) return fromExt
+  }
+  return 'DOC'
+}
+
+export interface MidiAttachmentCardProps {
+  readonly attachment: AttachmentRef
+  readonly workspaceEpoch?: number
+}
+
+export function MidiAttachmentCard({
+  attachment,
+  workspaceEpoch = currentSessionEpoch(),
+}: MidiAttachmentCardProps) {
+  const epoch = sessionEpoch.value
+  const currentWorkspace = workspaceEpoch === epoch
+  const [hostRef, inView] = useInViewOnce<HTMLDivElement>()
+  const [bytes, setBytes] = useState<Uint8Array | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [downloading, setDownloading] = useState(false)
+  const [copiedKey, triggerCopy] = useCopyFeedback<'id'>()
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (!currentWorkspace || !inView) return
+    const ctrl = new AbortController()
+    setLoading(true)
+    setError(null)
+    void fetchAttachmentBlob(attachment.url, { signal: ctrl.signal })
+      .then(async (res) => {
+        if (ctrl.signal.aborted) return
+        if (!res.ok) {
+          setError(res.error.message)
+          return
+        }
+        const buf = await res.value.blob.arrayBuffer()
+        if (ctrl.signal.aborted) return
+        setBytes(new Uint8Array(buf))
+      })
+      .catch((err) => {
+        if (ctrl.signal.aborted) return
+        setError(err instanceof Error ? err.message : 'MIDI 데이터를 불러오지 못했습니다.')
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false)
+      })
+    return () => ctrl.abort()
+  }, [attachment.url, currentWorkspace, inView, attempt])
+
+  if (!currentWorkspace) return null
+
+  const origin = formatAttachmentOrigin(attachment.origin)
+  const meta = [attachment.mime_type, formatAttachmentBytes(attachment.bytes), origin].filter(Boolean).join(' · ')
+  const title = attachment.filename || attachment.caption || attachment.attachment_id
+
+  return html`
+    <div
+      ref=${hostRef}
+      class="att-card att-audio-card att-midi-card"
+      data-testid="attachment-midi-card"
+      data-attachment-id=${attachment.attachment_id}
+    >
+      <div class="att-card-head">
+        <span class="att-audio-badge mono">MIDI</span>
+        <div class="att-card-info">
+          <div class="att-card-title">${title}</div>
+          <div class="att-card-meta mono">${meta}</div>
+        </div>
+        <div class="att-card-actions">
+          ${error && html`
+            <button type="button" class="btn-ghost btn-compact" onClick=${() => setAttempt((n) => n + 1)}>
+              다시 불러오기
+            </button>
+          `}
+          <button
+            type="button"
+            class="btn-ghost btn-compact"
+            disabled=${downloading}
+            onClick=${async () => {
+              setDownloading(true)
+              setError(null)
+              try {
+                const res = await downloadAttachment(attachment)
+                if (!res.ok) setError(res.error.message)
+              } finally {
+                setDownloading(false)
+              }
+            }}
+          >
+            ${downloading ? '다운로드 중…' : '다운로드'}
+          </button>
+          <button
+            type="button"
+            class="btn-ghost btn-compact"
+            onClick=${() => void triggerCopy('id', attachment.attachment_id)}
+          >
+            ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
+          </button>
+        </div>
+      </div>
+      ${error && html`<div class="ap-error" role="alert">${error}</div>`}
+      ${loading && !bytes && html`<div class="rich-code-loading">MIDI 불러오는 중…</div>`}
+      ${bytes && html`<${MidiScorePlayer} bytes=${bytes} title=${title} />`}
+    </div>
+  `
+}
+
+export interface AudioAttachmentCardProps {
+  readonly attachment: AttachmentRef
+  readonly workspaceEpoch?: number
+}
+
+export function AudioAttachmentCard({
+  attachment,
+  workspaceEpoch = currentSessionEpoch(),
+}: AudioAttachmentCardProps) {
+  const epoch = sessionEpoch.value
+  const currentWorkspace = workspaceEpoch === epoch
+  const [hostRef, inView] = useInViewOnce<HTMLDivElement>()
+  const audioRef = useRef<HTMLAudioElement>(null)
+  const [srcUrl, setSrcUrl] = useState<string | null>(null)
+  const [wavePeaks, setWavePeaks] = useState<readonly number[] | null>(null)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [durationSec, setDurationSec] = useState<number | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [downloading, setDownloading] = useState(false)
+  const [copiedKey, triggerCopy] = useCopyFeedback<'id'>()
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    return () => revokeUrlSafe(srcUrl)
+  }, [srcUrl])
+
+  useEffect(() => {
+    if (!currentWorkspace || !inView) return
+    const ctrl = new AbortController()
+    setLoading(true)
+    setError(null)
+    setWavePeaks(null)
+    setCurrentTime(0)
+    setDurationSec(null)
+
+    void fetchAttachmentBlob(attachment.url, { signal: ctrl.signal })
+      .then((res) => {
+        if (ctrl.signal.aborted) return
+        if (!res.ok) {
+          setError(res.error.message)
+          return
+        }
+        const blob = res.value.blob
+        const nextUrl = URL.createObjectURL(blob)
+        setSrcUrl((prev) => {
+          revokeUrlSafe(prev)
+          return nextUrl
+        })
+        if (blob.size > 0 && blob.size <= WAVEFORM_MAX_FILE_BYTES && typeof blob.arrayBuffer === 'function') {
+          void blob.arrayBuffer().then(async (buf) => {
+            if (ctrl.signal.aborted) return
+            const peaks = await decodeAudioWaveformPeaks(buf)
+            if (!ctrl.signal.aborted && peaks) setWavePeaks(peaks)
+          }).catch(() => undefined)
+        }
+      })
+      .catch((err) => {
+        if (ctrl.signal.aborted) return
+        setError(err instanceof Error ? err.message : '오디오를 불러오지 못했습니다.')
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false)
+      })
+    return () => ctrl.abort()
+  }, [attachment.url, currentWorkspace, inView, attempt])
+
+  if (!currentWorkspace) return null
+
+  const badge = audioFormatBadge(attachment.mime_type, attachment.filename)
+  const origin = formatAttachmentOrigin(attachment.origin)
+  const durStr = durationSec !== null ? formatPlaybackTime(Math.round(durationSec * 1000)) : null
+  const meta = [attachment.mime_type, durStr, formatAttachmentBytes(attachment.bytes), origin].filter(Boolean).join(' · ')
+  const title = attachment.filename || attachment.caption || attachment.attachment_id
+
+  const syncAudioTiming = (el: HTMLAudioElement) => {
+    if (Number.isFinite(el.currentTime) && el.currentTime >= 0) {
+      setCurrentTime(el.currentTime)
+    }
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      setDurationSec(el.duration)
+    }
+  }
+
+  return html`
+    <div
+      ref=${hostRef}
+      class="att-card att-audio-card"
+      data-testid="attachment-audio-card"
+      data-attachment-id=${attachment.attachment_id}
+    >
+      <div class="att-card-head">
+        <span class="att-audio-badge mono">${badge}</span>
+        <div class="att-card-info">
+          <div class="att-card-title">${title}</div>
+          <div class="att-card-meta mono">${meta}</div>
+        </div>
+        <div class="att-card-actions">
+          ${!srcUrl && error && html`
+            <button type="button" class="btn-ghost btn-compact" disabled=${loading} onClick=${() => setAttempt((n) => n + 1)}>
+              다시 불러오기
+            </button>
+          `}
+          <button
+            type="button"
+            class="btn-ghost btn-compact"
+            disabled=${downloading}
+            onClick=${async () => {
+              setDownloading(true)
+              setError(null)
+              try {
+                const res = await downloadAttachment(attachment)
+                if (!res.ok) setError(res.error.message)
+              } finally {
+                setDownloading(false)
+              }
+            }}
+          >
+            ${downloading ? '다운로드 중…' : '다운로드'}
+          </button>
+          <button
+            type="button"
+            class="btn-ghost btn-compact"
+            onClick=${() => void triggerCopy('id', attachment.attachment_id)}
+          >
+            ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
+          </button>
+        </div>
+      </div>
+      ${error && html`<div class="ap-error" role="alert">${error}</div>`}
+      ${loading && !srcUrl && html`<div class="rich-code-loading">오디오 불러오는 중…</div>`}
+      ${srcUrl && html`
+        <audio
+          ref=${audioRef}
+          class="att-audio-player"
+          controls
+          src=${srcUrl}
+          preload="metadata"
+          onLoadedMetadata=${(e: Event) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
+          onDurationChange=${(e: Event) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
+          onTimeUpdate=${(e: Event) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
+          onError=${() => {
+            setSrcUrl((prev) => {
+              revokeUrlSafe(prev)
+              return null
+            })
+            setWavePeaks(null)
+            setDurationSec(null)
+            setError('브라우저에서 이 오디오 형식을 디코딩하지 못했습니다. 다운로드하여 확인하세요.')
+          }}
+        />
+      `}
+      ${srcUrl && wavePeaks && html`
+        <${AudioWaveform}
+          audioRef=${audioRef}
+          peaks=${wavePeaks}
+          currentTime=${currentTime}
+          duration=${durationSec ?? 0}
+        />
+      `}
+    </div>
+  `
+}
+
+export interface TtsAudioClipCardProps {
+  readonly audioUrl?: string | null
+  readonly mime?: string
+  readonly label?: string
+  readonly expired?: boolean
+}
+
+export function TtsAudioClipCard({
+  audioUrl,
+  mime = 'audio/mpeg',
+  label = '음성 응답',
+  expired = false,
+}: TtsAudioClipCardProps) {
+  const badge = audioFormatBadge(mime)
+  return html`
+    <div class="att-card att-audio-card att-tts-card" data-testid="tts-audio-clip-card">
+      <div class="att-card-head">
+        <span class="att-audio-badge mono">TTS · ${badge}</span>
+        <div class="att-card-info">
+          <div class="att-card-title">${label}</div>
+          <div class="att-card-meta mono">${expired ? '만료됨' : mime}</div>
+        </div>
+      </div>
+      ${expired || !audioUrl
+        ? html`<div class="att-card-meta" role="status">${expired ? '만료됨' : '오디오 경로가 없습니다.'}</div>`
+        : html`<audio class="att-audio-player" controls preload="none" src=${audioUrl} />`}
+    </div>
+  `
+}
+
+export interface VideoAttachmentCardProps {
+  readonly attachment: AttachmentRef
+  readonly workspaceEpoch?: number
+}
+
+export function VideoAttachmentCard({
+  attachment,
+  workspaceEpoch = currentSessionEpoch(),
+}: VideoAttachmentCardProps) {
+  const epoch = sessionEpoch.value
+  const currentWorkspace = workspaceEpoch === epoch
+  const [hostRef, inView] = useInViewOnce<HTMLDivElement>()
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const [videoUrl, setVideoUrl] = useState<string | null>(null)
+  const [posterUrl, setPosterUrl] = useState<string | null>(null)
+  const [naturalDims, setNaturalDims] = useState<{ readonly w: number; readonly h: number } | null>(
+    attachment.width && attachment.height ? { w: attachment.width, h: attachment.height } : null,
+  )
+  const [durationMs, setDurationMs] = useState<number | null>(null)
+  const [playbackRate, setPlaybackRate] = useState<(typeof VIDEO_PLAYBACK_RATES)[number]>(1)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [downloading, setDownloading] = useState(false)
+  const [copiedKey, triggerCopy] = useCopyFeedback<'id'>()
+  const [zoomOpen, setZoomOpen] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => () => revokeUrlSafe(videoUrl), [videoUrl])
+  useEffect(() => () => revokeUrlSafe(posterUrl), [posterUrl])
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = playbackRate
+  }, [playbackRate, videoUrl])
+
+  useEffect(() => {
+    if (!currentWorkspace || !inView) return
+    const ctrl = new AbortController()
+    setLoading(true)
+    setError(null)
+
+    void fetchAttachmentBlob(attachment.url, { signal: ctrl.signal })
+      .then((res) => {
+        if (ctrl.signal.aborted) return
+        if (!res.ok) {
+          setError(res.error.message)
+          return
+        }
+        const nextUrl = URL.createObjectURL(res.value.blob)
+        setVideoUrl((prev) => {
+          revokeUrlSafe(prev)
+          return nextUrl
+        })
+      })
+      .catch((err) => {
+        if (ctrl.signal.aborted) return
+        setError(err instanceof Error ? err.message : '비디오를 불러오지 못했습니다.')
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false)
+      })
+
+    void fetchAttachmentBlob(attachment.url, {
+      maxPx: 640,
+      format: 'png',
+      requireRasterImage: true,
+      signal: ctrl.signal,
+    })
+      .then((res) => {
+        if (ctrl.signal.aborted || !res.ok) return
+        const nextPoster = URL.createObjectURL(res.value.blob)
+        setPosterUrl((prev) => {
+          revokeUrlSafe(prev)
+          return nextPoster
+        })
+      })
+      .catch(() => undefined)
+
+    return () => ctrl.abort()
+  }, [attachment.url, currentWorkspace, inView, attempt])
+
+  const handleDownload = useCallback(async () => {
+    if (downloading) return
+    setDownloading(true)
+    setError(null)
+    try {
+      const res = await downloadAttachment(attachment)
+      if (!res.ok) setError(res.error.message)
+    } finally {
+      setDownloading(false)
+    }
+  }, [attachment, downloading])
+
+  if (!currentWorkspace) return null
+
+  const badge = videoFormatBadge(attachment.mime_type, attachment.filename)
+  const dims = naturalDims ? `${naturalDims.w}×${naturalDims.h}` : null
+  const durStr = durationMs !== null ? formatPlaybackTime(durationMs) : null
+  const origin = formatAttachmentOrigin(attachment.origin)
+  const meta = [attachment.mime_type, dims, durStr, formatAttachmentBytes(attachment.bytes), origin]
+    .filter(Boolean)
+    .join(' · ')
+  const title = attachment.filename || attachment.caption || attachment.attachment_id
+
+  const cycleRate = () => {
+    const idx = VIDEO_PLAYBACK_RATES.indexOf(playbackRate)
+    const next = VIDEO_PLAYBACK_RATES[(idx + 1) % VIDEO_PLAYBACK_RATES.length] ?? 1
+    setPlaybackRate(next)
+  }
+
+  return html`
+    <div
+      ref=${hostRef}
+      class="att-video-card"
+      data-testid="attachment-video-card"
+      data-attachment-id=${attachment.attachment_id}
+    >
+      ${(videoUrl || loading || (!inView && !error)) && html`
+        <div class="att-video-frame">
+          ${videoUrl
+            ? html`
+                <video
+                  ref=${videoRef}
+                  class="att-video-el"
+                  controls
+                  playsInline
+                  preload="metadata"
+                  src=${videoUrl}
+                  poster=${posterUrl ?? undefined}
+                  onLoadedMetadata=${(e: Event) => {
+                    const el = e.currentTarget as HTMLVideoElement
+                    if (el.videoWidth > 0 && el.videoHeight > 0) {
+                      setNaturalDims({ w: el.videoWidth, h: el.videoHeight })
+                    }
+                    if (Number.isFinite(el.duration) && el.duration > 0) {
+                      setDurationMs(Math.round(el.duration * 1000))
+                    }
+                    el.playbackRate = playbackRate
+                  }}
+                  onError=${() => {
+                    setVideoUrl((prev) => {
+                      revokeUrlSafe(prev)
+                      return null
+                    })
+                    setError('브라우저에서 이 비디오 형식을 디코딩하지 못했습니다. 다운로드하여 확인하세요.')
+                  }}
+                />
+              `
+            : loading
+              ? html`<div class="rich-code-loading">비디오 불러오는 중…</div>`
+              : html`<div class="rich-code-loading" data-testid="video-idle-placeholder">화면에 보이면 비디오를 불러옵니다…</div>`}
+        </div>
+      `}
+
+      <div class="att-video-footer">
+        <div class="att-card-head att-video-head">
+          <span class="att-audio-badge mono">${badge}</span>
+          <div class="att-card-info">
+            <div class="att-card-title">${title}</div>
+            <div class="att-card-meta mono">${meta}</div>
+          </div>
+        </div>
+        <div class="att-card-actions">
+          ${error && html`
+            <button type="button" class="btn-ghost btn-compact" onClick=${() => setAttempt((n) => n + 1)}>
+              다시 불러오기
+            </button>
+          `}
+          ${videoUrl && html`
+            <button
+              type="button"
+              class="btn-ghost btn-compact mono att-video-rate"
+              data-testid="video-rate-toggle"
+              aria-label=${`재생 속도 ${playbackRate}배속`}
+              onClick=${cycleRate}
+            >
+              ${playbackRate}x
+            </button>
+            <button
+              type="button"
+              class="btn-ghost btn-compact"
+              onClick=${() => {
+                videoRef.current?.pause()
+                setZoomOpen(true)
+              }}
+              aria-label=${`${title} 크게 보기`}
+            >
+              확대
+            </button>
+          `}
+          <button
+            type="button"
+            class="btn-ghost btn-compact"
+            disabled=${downloading}
+            onClick=${() => void handleDownload()}
+          >
+            ${downloading ? '다운로드 중…' : '다운로드'}
+          </button>
+          <button
+            type="button"
+            class="btn-ghost btn-compact"
+            onClick=${() => void triggerCopy('id', attachment.attachment_id)}
+          >
+            ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
+          </button>
+        </div>
+      </div>
+
+      ${error && html`<div class="ap-error" role="alert">${error}</div>`}
+
+      ${zoomOpen && videoUrl && html`
+        <${MediaLightbox}
+          title=${title}
+          subtitle=${meta}
+          content=${{ kind: 'video', src: videoUrl, poster: posterUrl }}
+          actions=${html`
+            <button type="button" class="btn-ghost btn-compact" disabled=${downloading} onClick=${() => void handleDownload()}>
+              ${downloading ? '다운로드 중…' : '다운로드'}
+            </button>
+          `}
+          onClose=${() => setZoomOpen(false)}
+        />
+      `}
+    </div>
+  `
+}
+
+export interface DocumentAttachmentCardProps {
+  readonly attachment: AttachmentRef
+  /** Optional rich page preview hook (wired by 9-format document viewers). */
+  readonly renderPreview?: (attachment: AttachmentRef) => ComponentChildren
+}
+
+export function DocumentAttachmentCard({
+  attachment,
+  renderPreview,
+}: DocumentAttachmentCardProps) {
+  const [downloading, setDownloading] = useState(false)
+  const [copiedKey, triggerCopy] = useCopyFeedback<'id' | 'url'>()
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+
+  const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
+  const origin = formatAttachmentOrigin(attachment.origin)
+  const meta = [attachment.mime_type, formatAttachmentBytes(attachment.bytes), origin].filter(Boolean).join(' · ')
+
+  const handleDownload = async () => {
+    if (downloading) return
+    setDownloading(true)
+    setDownloadError(null)
+    try {
+      const res = await downloadAttachment(attachment)
+      if (!res.ok) setDownloadError(res.error.message)
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  const handleCopy = async (kind: 'id' | 'url') => {
+    const val = kind === 'id' ? attachment.attachment_id : resolveWorkspaceUrl(attachment.url)
+    await triggerCopy(kind, val)
+  }
+
+  return html`
+    <div class="att-card att-doc-card" data-testid="attachment-document-card" data-attachment-id=${attachment.attachment_id}>
+      <div class="att-card-head">
+        <span class="att-card-badge mono">${badge}</span>
+        <div class="att-card-info">
+          <div class="att-card-title">${attachment.filename || attachment.caption || attachment.attachment_id}</div>
+          <div class="att-card-meta mono">${meta}</div>
+        </div>
+        <div class="att-card-actions">
+          <button
+            type="button"
+            class="btn-ghost btn-compact"
+            disabled=${downloading}
+            onClick=${() => void handleDownload()}
+          >
+            ${downloading ? '다운로드 중…' : '다운로드'}
+          </button>
+          <button
+            type="button"
+            class="btn-ghost btn-compact"
+            onClick=${() => void handleCopy('id')}
+          >
+            ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
+          </button>
+          <button
+            type="button"
+            class="btn-ghost btn-compact"
+            onClick=${() => void handleCopy('url')}
+          >
+            ${copiedKey === 'url' ? 'URL 복사됨' : 'URL 복사'}
+          </button>
+        </div>
+      </div>
+      ${renderPreview?.(attachment)}
+      ${downloadError && html`<div class="ap-error" role="alert">${downloadError}</div>`}
+    </div>
+  `
+}
+
+export interface YoutubeEmbedCardProps {
+  readonly videoId: string
+  readonly startSec?: number | null
+  readonly label?: string | null
+}
+
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/
+
+export function buildYoutubeEmbedUrl(videoId: string, startSec?: number | null): string | null {
+  if (!YOUTUBE_ID_RE.test(videoId)) return null
+  const params = new URLSearchParams({ autoplay: '1' })
+  if (typeof startSec === 'number' && Number.isInteger(startSec) && startSec > 0) {
+    params.set('start', String(startSec))
+  }
+  return `https://www.youtube-nocookie.com/embed/${videoId}?${params.toString()}`
+}
+
+export function buildYoutubeWatchUrl(videoId: string, startSec?: number | null): string | null {
+  if (!YOUTUBE_ID_RE.test(videoId)) return null
+  const startParam = typeof startSec === 'number' && Number.isInteger(startSec) && startSec > 0
+    ? `&t=${startSec}s`
+    : ''
+  return `https://www.youtube.com/watch?v=${videoId}${startParam}`
+}
+
+export function YoutubeEmbedCard({
+  videoId,
+  startSec = null,
+  label = null,
+}: YoutubeEmbedCardProps) {
+  const [activated, setActivated] = useState(false)
+  const embedUrl = buildYoutubeEmbedUrl(videoId, startSec)
+  const watchUrl = buildYoutubeWatchUrl(videoId, startSec)
+  if (!embedUrl || !watchUrl) return null
+
+  const title = label?.trim() || `YouTube (${videoId})`
+  const startBadge = typeof startSec === 'number' && startSec > 0
+    ? ` · ${formatPlaybackTime(startSec * 1000)}부터`
+    : ''
+
+  return html`
+    <div
+      class="att-card att-youtube-card"
+      data-testid="youtube-embed-card"
+      data-youtube-id=${videoId}
+    >
+      ${activated
+        ? html`
+            <div class="att-youtube-frame">
+              <iframe
+                class="att-youtube-iframe"
+                src=${embedUrl}
+                title=${title}
+                sandbox=${YOUTUBE_SANDBOX}
+                allow=${YOUTUBE_ALLOW}
+                referrerPolicy="strict-origin-when-cross-origin"
+                allowFullScreen
+              />
+            </div>
+          `
+        : html`
+            <div class="att-card-head">
+              <span class="att-audio-badge mono">YOUTUBE</span>
+              <div class="att-card-info">
+                <div class="att-card-title">${title}</div>
+                <div class="att-card-meta mono">youtube-nocookie.com/${videoId}${startBadge}</div>
+              </div>
+              <div class="att-card-actions">
+                <button
+                  type="button"
+                  class="btn-primary btn-compact"
+                  data-testid="youtube-play-btn"
+                  onClick=${() => setActivated(true)}
+                >
+                  YouTube에서 재생
+                </button>
+                <a
+                  class="btn-ghost btn-compact"
+                  href=${watchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  새 탭
+                </a>
+              </div>
+            </div>
+          `}
+    </div>
+  `
+}

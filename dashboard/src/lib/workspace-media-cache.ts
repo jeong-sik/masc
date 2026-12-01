@@ -14,6 +14,7 @@
  *   `hydrateSandboxedHtmlMedia` strictly for `<iframe sandbox="" srcDoc>` HTML artifacts.
  */
 
+import { decodeAttachmentRef, type AttachmentRef } from '../api/attachments'
 import { fetchWithTimeout } from '../api/core'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import {
@@ -29,6 +30,7 @@ import {
   WORKSPACE_MEDIA_MAX_BYTES,
   containsWorkspaceMediaRef,
   hasWorkspaceMediaPrefix,
+  isWorkspaceAttachmentPath,
   isWorkspaceMediaPath,
   parseWorkspaceRasterMime,
   type WorkspaceRasterMime,
@@ -520,6 +522,127 @@ async function createLease(entry: CacheEntry): Promise<WorkspaceMediaObjectUrlLe
     }
   }
   return createLeaseSync(entry, entry.objectUrl)
+}
+
+/**
+ * Synchronously acquires a ref-counted lease when a ready `objectUrl` entry for
+ * `(epoch, path)` is already hot in the LRU cache. Returns `null` on a cache
+ * miss so callers can mount immediately without a post-paint loading flash.
+ */
+export function peekWorkspaceMediaObjectUrl(
+  path: string,
+  epoch: number = currentSessionEpoch(),
+): WorkspaceMediaObjectUrlLease | null {
+  if (!isWorkspaceMediaPath(path) || currentSessionEpoch() !== epoch) return null
+  const entry = cacheEntries.get(cacheKey(epoch, path))
+  if (!entry || entry.evicted || entry.epoch !== epoch || entry.objectUrl === null) {
+    return null
+  }
+  touchEntry(entry)
+  return createLeaseSync(entry, entry.objectUrl)
+}
+
+export function invalidateWorkspaceMediaObjectUrl(
+  path: string,
+  epoch: number = currentSessionEpoch(),
+): void {
+  const entry = cacheEntries.get(cacheKey(epoch, path))
+  if (entry) dropEntryFromMap(entry)
+}
+
+function stripQueryAndFragment(path: string): string {
+  const noFragment = path.split('#', 1)[0] ?? path
+  const qIdx = noFragment.indexOf('?')
+  return qIdx >= 0 ? noFragment.slice(0, qIdx) : noFragment
+}
+
+/**
+ * Fetches authoritative attachment metadata from `GET /api/v1/attachments/<id>/meta`
+ * with same-origin Bearer/cookie auth and session-epoch fencing.
+ */
+export async function fetchWorkspaceAttachmentMeta(
+  path: string,
+  options: AcquireMediaOptions = {},
+): Promise<Result<AttachmentRef, WorkspaceMediaError>> {
+  if (!isWorkspaceAttachmentPath(path)) {
+    return err({ kind: 'invalid_path', path })
+  }
+  const epoch = options.epoch ?? currentSessionEpoch()
+  const actualEpoch = currentSessionEpoch()
+  if (actualEpoch !== epoch) {
+    return err({ kind: 'stale_epoch', expected: epoch, actual: actualEpoch })
+  }
+  if (options.signal?.aborted) {
+    return err({ kind: 'aborted' })
+  }
+
+  const origin = typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'http://localhost'
+  const metaPath = `${stripQueryAndFragment(path)}/meta`
+  const destination = parseUrl(resolveWorkspaceUrl(metaPath), origin)
+  if (!destination || destination.origin !== origin) {
+    return err({ kind: 'cross_origin', path })
+  }
+
+  const token = authSession.peek().kind === 'multi_account_signed_in'
+    ? null
+    : getSingleUserToken()
+
+  try {
+    const response = await fetchWithTimeout(
+      destination.href,
+      {
+        credentials: 'same-origin',
+        mode: 'same-origin',
+        redirect: 'error',
+        cache: 'default',
+        signal: options.signal,
+        headers: {
+          Accept: 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      },
+      DEFAULT_GET_TIMEOUT_MS,
+      async (res): Promise<Result<AttachmentRef, WorkspaceMediaError>> => {
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => undefined)
+          return err({ kind: 'http_error', status: res.status })
+        }
+        let body: unknown = null
+        try {
+          body = await res.json()
+        } catch {
+          return err({ kind: 'empty_body' })
+        }
+        const rec = typeof body === 'object' && body !== null && !Array.isArray(body)
+          ? (body as Record<string, unknown>)
+          : null
+        const candidate = rec && typeof rec.data === 'object' && rec.data !== null && !Array.isArray(rec.data)
+          ? rec.data
+          : body
+        const decoded = decodeAttachmentRef(candidate)
+        if (!decoded) {
+          return err({ kind: 'empty_body' })
+        }
+        return ok(decoded)
+      },
+    )
+    if (options.signal?.aborted) return err({ kind: 'aborted' })
+    const afterEpoch = currentSessionEpoch()
+    if (afterEpoch !== epoch) {
+      return err({ kind: 'stale_epoch', expected: epoch, actual: afterEpoch })
+    }
+    return response
+  } catch (error) {
+    if (options.signal?.aborted || isAbortError(error)) {
+      return err({ kind: 'aborted' })
+    }
+    return err({
+      kind: 'network_error',
+      message: error instanceof Error ? error.message : String(error),
+    })
+  }
 }
 
 /**

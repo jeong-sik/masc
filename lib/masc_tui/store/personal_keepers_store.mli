@@ -1,8 +1,9 @@
 (** Pure immutable TEA sub-store for Multi-Account Personal Keepers
     ([/api/v1/auth/keepers*], [Manage_own_keeper]).
 
-    All state is completely purged on session epoch changes, token swaps/clears,
-    logout, or privilege demotion. HTTP 403 scope denials
+    An epoch change discards pending mutations whose replies can no longer be
+    applied. Token swaps/clears and logout also purge the cached personal data.
+    HTTP 403 scope denials
     ([Pat_scope_lacks_own_keeper]) arm a non-retryable guard so background view
     fetches never loop. *)
 
@@ -28,6 +29,9 @@ type t = {
   turn_in_flight : (string * string) option;
   last_turn_error : (string * string) option;
   delete_armed_conv_id : string option;
+  delete_in_flight : string option;
+  (** [Some cid] while a [DELETE /api/v1/auth/keepers/conversation/<cid>]
+      request is in flight; [None] when no conversation deletion is pending. *)
   last_delete_notice : string option;
   transcript_scroll : int;
 }
@@ -84,4 +88,9 @@ val finish_turn_error : keeper_id:string -> reason:string -> t -> t
 
 val arm_delete : conversation_id:string -> t -> t
 val disarm_delete : t -> t
+(** Release mutation guards when the HTTP reply epoch changes and mark the
+    conversation for reread during the next authorized view fetch. *)
+val detach_epoch_mutations : t -> t
+val start_delete_in_flight : conversation_id:string -> t -> t
+val finish_delete_in_flight : t -> t
 val set_delete_notice : string option -> t -> t

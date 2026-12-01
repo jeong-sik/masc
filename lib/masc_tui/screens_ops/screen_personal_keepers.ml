@@ -447,6 +447,22 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
             ignore (put_clipped grid ~clip ~x:cx ~y:!y ~style:warn_st msg);
             next_line ()
         | Some _ | None -> ());
+        (* Delete in-flight indicator *)
+        (match pk.delete_in_flight with
+        | Some cid when line_ok () ->
+            let msg =
+              Say.resolve lang
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf "대화 삭제 중... %s (최대 70초)"
+                        (scrub_single cid))
+                   ~en:
+                     (Printf.sprintf "Deleting conversation... %s (up to 70s)"
+                        (scrub_single cid)))
+            in
+            ignore (put_clipped grid ~clip ~x:cx ~y:!y ~style:acc_st msg);
+            next_line ()
+        | Some _ | None -> ());
         (* Delete outcome / 503 recovery notice *)
         (match pk.last_delete_notice with
         | Some notice when line_ok () ->

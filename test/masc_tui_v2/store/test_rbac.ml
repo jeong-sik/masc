@@ -4754,13 +4754,527 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
     (bot_scroll > 0 && bot_scroll < 500
      && m_scroll_up_1.personal_keepers.transcript_scroll = bot_scroll - 1);
 
+  (* task-4237 (1): Reply_auth_keeper_conversation_delete Decode_error & Transport reset
+     requested_conversation_id = None BEFORE emitting recovery GET so historical view does
+     not drop the reload at Reply_auth_keeper_conversation. *)
+  let has_conv_reload ~keeper_id cmds =
+    List.exists
+      (function
+        | Cmd.Http_get
+            {
+              req =
+                Cmd.Get_auth_keeper_conversation
+                  { keeper_id = kid; conversation_id = None };
+              _;
+            } ->
+            String.equal kid keeper_id
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  let has_delete_cmd cmds =
+    List.exists
+      (function
+        | Cmd.Http_delete { req = Cmd.Delete_auth_keeper_conversation _; _ } ->
+            true
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  let has_turn_post cmds =
+    List.exists
+      (function
+        | Cmd.Http_post { req = Cmd.Post_auth_keeper_turn _; _ } -> true
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  let is_warning_toast (m : Model.t) =
+    match m.toast with
+    | Some { level = Model.Toast_warning; _ } -> true
+    | Some _ | None -> false
+  in
+  List.iter
+    (fun (label, err) ->
+      let m_arm1, _ = Update.step ~now:t1 m_k2_hist (Msg.Key_event (char_key "d")) in
+      let m_del_sent, cmds_del =
+        Update.step ~now:t1 m_arm1 (Msg.Key_event (char_key "d"))
+      in
+      Alcotest.(check bool)
+        (label ^ ": armed [d]+[d] sets delete_in_flight & emits DELETE")
+        true
+        (m_del_sent.personal_keepers.delete_in_flight = Some "conv-k2-old"
+         && m_del_sent.personal_keepers.requested_conversation_id
+            = Some "conv-k2-old"
+         && has_delete_cmd cmds_del);
+      let m_after_err, cmds_err =
+        Update.step ~now:t1 m_del_sent
+          (Msg.Http_reply
+             {
+               epoch = m_del_sent.epoch;
+               reply =
+                 Msg.Reply_auth_keeper_conversation_delete
+                   {
+                     keeper_id = "k2";
+                     conversation_id = "conv-k2-old";
+                     result = Error err;
+                   };
+             })
+      in
+      Alcotest.(check bool)
+        (label ^ ": clears delete_in_flight, resets requested_conversation_id, emits recovery GET")
+        true
+        (Option.is_none m_after_err.personal_keepers.delete_in_flight
+         && Option.is_none m_after_err.personal_keepers.requested_conversation_id
+         && has_conv_reload ~keeper_id:"k2" cmds_err);
+      let recovered_snap =
+        {
+          k2_snap with
+          conversations =
+            List.filter
+              (fun (c : Wire_personal_keepers.conversation_summary) ->
+                not (String.equal c.conversation_id "conv-k2-old"))
+              k2_snap.conversations;
+        }
+      in
+      let m_recovered, _ =
+        Update.step ~now:t1 m_after_err
+          (Msg.Http_reply
+             {
+               epoch = m_after_err.epoch;
+               reply =
+                 Msg.Reply_auth_keeper_conversation
+                   {
+                     keeper_id = "k2";
+                     conversation_id = None;
+                     result = Ok recovered_snap;
+                   };
+             })
+      in
+      Alcotest.(check bool)
+        (label ^ ": follow-up recovery Reply_auth_keeper_conversation is applied (not dropped)")
+        true
+        (match
+           Personal_keepers_store.conversation_for_selected
+             m_recovered.personal_keepers
+         with
+        | Some s -> List.length s.conversations = 1
+        | None -> false))
+    [
+      ("delete Decode_error", Msg.Decode_error "malformed delete json");
+      ("delete Transport", Msg.Transport Health.Timeout);
+    ];
+
+  (* task-4237 (2): Reply_auth_keeper_turn Transport error reloads conversation with
+     requested_conversation_id reset to None and clears turn_in_flight. *)
+  let m_k2_hist_turn =
+    {
+      m_k2_hist with
+      personal_keepers =
+        Personal_keepers_store.start_turn_in_flight ~keeper_id:"k2"
+          ~preview:"pending msg" m_k2_hist.personal_keepers;
+    }
+  in
+  let m_turn_tr_err, cmds_turn_tr_err =
+    Update.step ~now:t1 m_k2_hist_turn
+      (Msg.Http_reply
+         {
+           epoch = m_k2_hist_turn.epoch;
+           reply =
+             Msg.Reply_auth_keeper_turn
+               {
+                 keeper_id = "k2";
+                 message = "pending msg";
+                 result = Error (Msg.Transport Health.Timeout);
+               };
+         })
+  in
+  Alcotest.(check bool)
+    "POST /turn Transport clears turn_in_flight, resets requested_conversation_id, and reloads conversation"
+    true
+    (Option.is_none m_turn_tr_err.personal_keepers.turn_in_flight
+     && Option.is_some m_turn_tr_err.personal_keepers.last_turn_error
+     && Option.is_none m_turn_tr_err.personal_keepers.requested_conversation_id
+     && has_conv_reload ~keeper_id:"k2" cmds_turn_tr_err);
+
+  (* A pending mutation can finish after the operator selects another Keeper. *)
+  let m_viewing_other_keeper =
+    { m_k2_hist with
+      personal_keepers =
+        m_k2_hist.personal_keepers
+        |> Personal_keepers_store.start_delete_in_flight ~conversation_id:"conv-k1"
+        |> Personal_keepers_store.start_turn_in_flight ~keeper_id:"k1" ~preview:"pending" }
+  in
+  let finish_mutation reply =
+    Update.step ~now:t1 m_viewing_other_keeper
+      (Msg.Http_reply { epoch = m_viewing_other_keeper.epoch; reply })
+  in
+  let m_late_delete, cmds_late_delete =
+    finish_mutation
+      (Msg.Reply_auth_keeper_conversation_delete
+         { keeper_id = "k1"; conversation_id = "conv-k1";
+           result = Error (Msg.Transport Health.Timeout) })
+  in
+  let m_late_turn, cmds_late_turn =
+    finish_mutation
+      (Msg.Reply_auth_keeper_turn
+         { keeper_id = "k1"; message = "pending";
+           result = Error (Msg.Transport Health.Timeout) })
+  in
+  Alcotest.(check bool) "late delete preserves the selected Keeper's history" true
+    (Option.is_none m_late_delete.personal_keepers.delete_in_flight
+     && m_late_delete.personal_keepers.requested_conversation_id = Some "conv-k2-old"
+     && not (has_conv_reload ~keeper_id:"k1" cmds_late_delete));
+  Alcotest.(check bool) "late turn preserves the selected Keeper's history" true
+    (Option.is_none m_late_turn.personal_keepers.turn_in_flight
+     && m_late_turn.personal_keepers.requested_conversation_id = Some "conv-k2-old"
+     && not (has_conv_reload ~keeper_id:"k1" cmds_late_turn));
+
+  (* task-4237 (3): delete_in_flight blocks duplicate [d] presses with warning toast
+     and clears on all Reply_auth_keeper_conversation_delete arms + purge + mark_own_keeper_forbidden. *)
+  let m_del_arm, _ = Update.step ~now:t1 m_k2_loaded (Msg.Key_event (char_key "d")) in
+  let m_del_inflight, cmds_del_1 =
+    Update.step ~now:t1 m_del_arm (Msg.Key_event (char_key "d"))
+  in
+  Alcotest.(check bool) "confirmed [d] sets delete_in_flight = Some conv-k2" true
+    (m_del_inflight.personal_keepers.delete_in_flight = Some "conv-k2"
+     && Option.is_none m_del_inflight.personal_keepers.delete_armed_conv_id
+     && has_delete_cmd cmds_del_1);
+  let m_dup_d1, cmds_dup_d1 =
+    Update.step ~now:t1 m_del_inflight (Msg.Key_event (char_key "d"))
+  in
+  let m_dup_d2, cmds_dup_d2 =
+    Update.step ~now:t1 m_dup_d1 (Msg.Key_event (char_key "d"))
+  in
+  Alcotest.(check bool) "duplicate [d] while delete_in_flight emits 0 DELETEs, warns, keeps delete_in_flight"
+    true
+    (cmds_dup_d1 = [] && cmds_dup_d2 = []
+     && is_warning_toast m_dup_d1 && is_warning_toast m_dup_d2
+     && Option.is_none m_dup_d2.personal_keepers.delete_armed_conv_id
+     && m_dup_d2.personal_keepers.delete_in_flight = Some "conv-k2");
+  (* Clear on Ok *)
+  let m_del_ok, _ =
+    Update.step ~now:t1 m_del_inflight
+      (Msg.Http_reply
+         {
+           epoch = m_del_inflight.epoch;
+           reply =
+             Msg.Reply_auth_keeper_conversation_delete
+               {
+                 keeper_id = "k2";
+                 conversation_id = "conv-k2";
+                 result =
+                   Ok
+                     {
+                       conversation_id = "conv-k2";
+                       vendor_copy = Wire_personal_keepers.Vendor_copy_removed;
+                     };
+               };
+         })
+  in
+  Alcotest.(check (option string)) "delete Ok clears delete_in_flight" None
+    m_del_ok.personal_keepers.delete_in_flight;
+  (* Clear on 503 conversation_not_deleted *)
+  let m_del_503, _ =
+    Update.step ~now:t1 m_del_inflight
+      (Msg.Http_reply
+         {
+           epoch = m_del_inflight.epoch;
+           reply =
+             Msg.Reply_auth_keeper_conversation_delete
+               {
+                 keeper_id = "k2";
+                 conversation_id = "conv-k2";
+                 result =
+                   Error
+                     (Msg.Http_error
+                        {
+                          status = 503;
+                          body = {|{"code":"conversation_not_deleted"}|};
+                          api_error =
+                            Some
+                              {
+                                Wire_common.code =
+                                  Wire_common.Other_code "conversation_not_deleted";
+                                message = "could not delete";
+                                field = None;
+                                expected_instance = None;
+                                observed_instance = None;
+                                observed_workspace_sha256 = None;
+                              };
+                        });
+               };
+         })
+  in
+  Alcotest.(check (option string)) "delete 503 clears delete_in_flight" None
+    m_del_503.personal_keepers.delete_in_flight;
+  (* Clear on 403 deletion_refused (non-forbidden) AND 403 generic (forbidden) *)
+  let m_del_403_refused, cmds_del_403_refused =
+    Update.step ~now:t1 m_del_inflight
+      (Msg.Http_reply
+         {
+           epoch = m_del_inflight.epoch;
+           reply =
+             Msg.Reply_auth_keeper_conversation_delete
+               {
+                 keeper_id = "k2";
+                 conversation_id = "conv-k2";
+                 result =
+                   Error
+                     (Msg.Http_error
+                        {
+                          status = 403;
+                          body = {|{"code":"deletion_refused"}|};
+                          api_error =
+                            Some
+                              {
+                                Wire_common.code =
+                                  Wire_common.Other_code "deletion_refused";
+                                message = "inactive account";
+                                field = None;
+                                expected_instance = None;
+                                observed_instance = None;
+                                observed_workspace_sha256 = None;
+                              };
+                        });
+               };
+         })
+  in
+  Alcotest.(check bool) "delete 403 deletion_refused clears delete_in_flight without own_keeper_forbidden"
+    true
+    (Option.is_none m_del_403_refused.personal_keepers.delete_in_flight
+     && Option.is_none m_del_403_refused.personal_keepers.own_keeper_forbidden
+     && not (has_conv_reload ~keeper_id:"k2" cmds_del_403_refused));
+  let m_del_403_forb, _ =
+    Update.step ~now:t1 m_del_inflight
+      (Msg.Http_reply
+         {
+           epoch = m_del_inflight.epoch;
+           reply =
+             Msg.Reply_auth_keeper_conversation_delete
+               {
+                 keeper_id = "k2";
+                 conversation_id = "conv-k2";
+                 result =
+                   Error
+                     (Msg.Http_error
+                        {
+                          status = 403;
+                          body = {|{"error":"forbidden"}|};
+                          api_error = None;
+                        });
+               };
+         })
+  in
+  Alcotest.(check bool) "delete 403 generic clears delete_in_flight and sets own_keeper_forbidden"
+    true
+    (Option.is_none m_del_403_forb.personal_keepers.delete_in_flight
+     && Option.is_some m_del_403_forb.personal_keepers.own_keeper_forbidden);
+  (* Clear on generic Http_error 400 (no reload) *)
+  let m_del_400, cmds_del_400 =
+    Update.step ~now:t1 m_del_inflight
+      (Msg.Http_reply
+         {
+           epoch = m_del_inflight.epoch;
+           reply =
+             Msg.Reply_auth_keeper_conversation_delete
+               {
+                 keeper_id = "k2";
+                 conversation_id = "conv-k2";
+                 result =
+                   Error
+                     (Msg.Http_error
+                        {
+                          status = 400;
+                          body = {|{"error":"bad request"}|};
+                          api_error = None;
+                        });
+               };
+         })
+  in
+  Alcotest.(check bool) "delete 400 clears delete_in_flight without reloading conversation"
+    true
+    (Option.is_none m_del_400.personal_keepers.delete_in_flight
+     && not (has_conv_reload ~keeper_id:"k2" cmds_del_400));
+  (* Clear on direct mark_own_keeper_forbidden and purge *)
+  let pk_forb_direct =
+    Personal_keepers_store.mark_own_keeper_forbidden ~at:t1 ~reason:"403"
+      m_del_inflight.personal_keepers
+  in
+  let pk_purged_direct = Personal_keepers_store.purge m_del_inflight.personal_keepers in
+  Alcotest.(check bool) "mark_own_keeper_forbidden & purge clear delete_in_flight"
+    true
+    (Option.is_none pk_forb_direct.delete_in_flight
+     && Option.is_none pk_purged_direct.delete_in_flight);
+
+  (* task-4237 (4): Guard [s]/[i]/modal turn submission when turn_in_flight is active
+     so turn_in_flight is never clobbered and duplicate turns are never dispatched. *)
+  let m_turn_active =
+    {
+      m_k2_loaded with
+      personal_keepers =
+        Personal_keepers_store.start_turn_in_flight ~keeper_id:"k2"
+          ~preview:"first prompt" m_k2_loaded.personal_keepers;
+    }
+  in
+  let m_s_blocked, cmds_s_blocked =
+    Update.step ~now:t1 m_turn_active (Msg.Key_event (char_key "s"))
+  in
+  let m_i_blocked, cmds_i_blocked =
+    Update.step ~now:t1 m_turn_active (Msg.Key_event (char_key "i"))
+  in
+  Alcotest.(check bool) "[s] and [i] are blocked with warning toast while turn_in_flight is active"
+    true
+    (Option.is_none m_s_blocked.inline_modal
+     && cmds_s_blocked = [] && is_warning_toast m_s_blocked
+     && Option.is_none m_i_blocked.inline_modal
+     && cmds_i_blocked = [] && is_warning_toast m_i_blocked
+     && m_s_blocked.personal_keepers.turn_in_flight
+        = Some ("k2", "first prompt"));
+  (* Direct modal submission while turn_in_flight is active (e.g. race/reentrancy) *)
+  let m_modal_open, _ = Update.step ~now:t1 m_k2_loaded (Msg.Key_event (char_key "s")) in
+  let m_modal_racing =
+    match m_modal_open.inline_modal with
+    | Some md ->
+        let fields =
+          List.map
+            (fun (f : Model.modal_form_field) ->
+              if String.equal f.key "ma_turn_message" then
+                { f with value = "second overlapping prompt" }
+              else f)
+            md.fields
+        in
+        {
+          m_modal_open with
+          inline_modal = Some { md with fields };
+          personal_keepers =
+            Personal_keepers_store.start_turn_in_flight ~keeper_id:"k2"
+              ~preview:"first prompt" m_modal_open.personal_keepers;
+        }
+    | None -> Alcotest.fail "expected Ma_keeper_turn_form modal"
+  in
+  let m_modal_blocked, cmds_modal_blocked =
+    Update.step ~now:t1 m_modal_racing
+      (Msg.Key_event
+         { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "modal turn submit blocked when turn_in_flight is active (zero POST, no clobber)"
+    true
+    (cmds_modal_blocked = []
+     && not (has_turn_post cmds_modal_blocked)
+     && is_warning_toast m_modal_blocked
+     && m_modal_blocked.personal_keepers.turn_in_flight
+        = Some ("k2", "first prompt")
+     && Option.is_some m_modal_blocked.inline_modal);
+  (* Switching to another keeper k1 while k2 turn is in flight also blocks [s] without clobbering k2 *)
+  let m_k1_while_k2_busy, _ =
+    Update.step ~now:t1 m_turn_active (Msg.Key_event (char_key "k"))
+  in
+  let m_k1_s_blocked, cmds_k1_s_blocked =
+    Update.step ~now:t1 m_k1_while_k2_busy (Msg.Key_event (char_key "s"))
+  in
+  Alcotest.(check bool) "cross-keeper [s] while another keeper turn is in flight warns and does not clobber"
+    true
+    (Personal_keepers_store.selected_keeper_id
+       m_k1_s_blocked.personal_keepers = Some "k1"
+     && Option.is_none m_k1_s_blocked.inline_modal
+     && cmds_k1_s_blocked = []
+     && is_warning_toast m_k1_s_blocked
+     && m_k1_s_blocked.personal_keepers.turn_in_flight
+        = Some ("k2", "first prompt"));
+  (* Stray reply for k1 does not clear k2's turn_in_flight; reply for k2 clears it *)
+  let pk_after_stray_k1 =
+    Personal_keepers_store.finish_turn_error ~keeper_id:"k1" ~reason:"late"
+      m_turn_active.personal_keepers
+  in
+  let pk_after_k2_done =
+    Personal_keepers_store.finish_turn_error ~keeper_id:"k2" ~reason:"done"
+      pk_after_stray_k1
+  in
+  Alcotest.(check bool) "finish_turn_error only clears matching keeper_id turn_in_flight"
+    true
+    (pk_after_stray_k1.turn_in_flight = Some ("k2", "first prompt")
+     && Option.is_none pk_after_k2_done.turn_in_flight);
+
+  let press m key = Update.step ~now:t1 m (Msg.Key_event (char_key key)) in
+  let m_delete_armed, _ = press m_turn_sent "d" in
+  let m_pending, cmds_delete = press m_delete_armed "d" in
+  Alcotest.(check bool) "turn and delete are both awaiting a reply" true
+    (Option.is_some m_pending.personal_keepers.turn_in_flight
+     && Option.is_some m_pending.personal_keepers.delete_in_flight
+     && has_delete_cmd cmds_delete);
+  let m_same_epoch, _ = press m_pending "r" in
+  Alcotest.(check bool) "view refresh keeps mutation guards in the same epoch" true
+    (Epoch.equal m_pending.epoch m_same_epoch.epoch
+     && m_same_epoch.personal_keepers.turn_in_flight
+        = m_pending.personal_keepers.turn_in_flight
+     && m_same_epoch.personal_keepers.delete_in_flight
+        = m_pending.personal_keepers.delete_in_flight);
+  let m_account, _ = Update_nav.open_overlay m_pending Nav.Account in
+  let m_reconnect, _ = press m_account "r" in
+  Alcotest.(check bool) "account re-handshake releases both guards with a warning" true
+    (not (Epoch.equal m_pending.epoch m_reconnect.epoch)
+     && Option.is_none m_reconnect.personal_keepers.turn_in_flight
+     && Option.is_none m_reconnect.personal_keepers.delete_in_flight
+     && is_warning_toast m_reconnect);
+  let m_after_old_replies =
+    List.fold_left
+      (fun model reply ->
+        let next, cmds =
+          Update.step ~now:t1 model (Msg.Http_reply { epoch = m_pending.epoch; reply })
+        in
+        Alcotest.(check bool) "old-epoch mutation reply emits no recovery commands" true
+          (cmds = []);
+        next)
+      m_reconnect
+      [ Msg.Reply_auth_keeper_turn
+          { keeper_id = "k2"; message = ko_msg; result = Error (Msg.Transport Health.Timeout) }
+      ; Msg.Reply_auth_keeper_conversation_delete
+          { keeper_id = "k2"; conversation_id = "conv-k2";
+            result = Error (Msg.Transport Health.Timeout) }
+      ]
+  in
+  let m_healthy, _ =
+    Update.step ~now:t1 m_after_old_replies
+      (Msg.Server_health_result
+         { epoch = m_after_old_replies.epoch;
+           result = Ok (sample_health ~mode:Rbac.Multi_account ()) })
+  in
+  let whoami : Wire_common.auth_whoami =
+    { principal = { kind = Rbac.Human; id = "usr-worker" };
+      role = Rbac.Worker;
+      binding = { kind = Rbac.Pat; id = "pat-2" } }
+  in
+  let m_reauthed, cmds_reauthed =
+    Update.step ~now:t1 m_healthy
+      (Msg.Http_reply { epoch = m_healthy.epoch; reply = Msg.Reply_auth_whoami (Ok whoami) })
+  in
+  Alcotest.(check bool) "same-account handshake rereads the selected Keeper" true
+    (Rbac.is_authenticated m_reauthed.auth_session
+     && has_conv_reload ~keeper_id:"k2" cmds_reauthed);
+  let m_after_account, _ =
+    Update.step ~now:t1 m_reauthed
+      (Msg.Key_event { key = Keymap.Input.Escape; mods = Keymap.Input.no_mods })
+  in
+  let m_can_send, _ = press m_after_account "s" in
+  let m_armed_again, _ = press m_after_account "d" in
+  let _, cmds_can_delete = press m_armed_again "d" in
+  Alcotest.(check bool) "turn and delete are available after reauthentication" true
+    (Option.is_some m_can_send.inline_modal && has_delete_cmd cmds_can_delete);
+
   (* Session epoch purge on token swap / revert / identity change completely empties personal_keepers *)
+  let m_eph_with_del =
+    {
+      m_eph with
+      personal_keepers =
+        Personal_keepers_store.start_delete_in_flight ~conversation_id:"conv-k2"
+          m_eph.personal_keepers;
+    }
+  in
   let m_purged, _ =
-    Update_http.apply_runtime_token_swap ~now:t1 ~token:(Some "new-pat") m_eph
+    Update_http.apply_runtime_token_swap ~now:t1 ~token:(Some "new-pat") m_eph_with_del
   in
   Alcotest.(check bool) "token swap purges personal_keepers completely" true
     (Personal_keepers_store.keepers_list m_purged.personal_keepers = []
      && m_purged.personal_keepers.ephemeral_turns = []
+     && Option.is_none m_purged.personal_keepers.delete_in_flight
      && Option.is_none m_purged.personal_keepers.own_keeper_forbidden)
 
 let () =

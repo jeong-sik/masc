@@ -172,3 +172,30 @@ test('graph format rejects malformed payloads and untrusted markup is escaped', 
   assert.ok(!escaped.svg.includes('<foreignObject>'));
   assert.ok(escaped.svg.includes('&lt;script&gt;'));
 });
+
+test('graph format renders compound category clusters, fact category pills, and edge labels', () => {
+  const clustered = renderDocument({
+    format: 'graph',
+    maxWidth: 1200,
+    colors: { foreground: '#e5e7eb', background: '#0a0c10' },
+    source: JSON.stringify({
+      title: 'Memory Categories & Derivations',
+      clusters: [
+        { id: 'cat:constraint', label: 'constraint', subtitle: '2 facts', tone: 'warn' },
+        { id: 'cat:fact', label: 'fact', subtitle: '1 fact', tone: 'info' },
+      ],
+      nodes: [
+        { id: 'F0', kind: 'fact', cluster: 'cat:fact', category: 'fact', tag: 'F1', memoryId: 'sha256:01', status: 'retained', badge: 'Retained', lines: ['Base observed fact'] },
+        { id: 'F1', kind: 'fact', cluster: 'cat:constraint', category: 'constraint', tag: 'F2', memoryId: 'sha256:02', status: 'retained', badge: 'Derived', lines: ['Derived safety constraint'] },
+      ],
+      edges: [
+        { from: 'F0', to: 'F1', role: 'derives', label: 'rule:wire_compat', dashed: false },
+      ],
+    }),
+  });
+  assert.deepEqual([...clustered.png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.ok(clustered.svg.includes('data-cluster-id="cat:constraint"'));
+  assert.ok(clustered.svg.includes('data-cluster-id="cat:fact"'));
+  assert.ok(clustered.svg.includes('rule:wire_compat'));
+  assert.ok(clustered.svg.includes('Derived safety constraint'));
+});

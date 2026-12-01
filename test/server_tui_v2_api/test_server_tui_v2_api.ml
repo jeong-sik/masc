@@ -3566,6 +3566,44 @@ let test_memory_os_world_mvcc_and_keeper_internals () =
     ignore (json_member_exn "world_mvcc" world_data);
     Alcotest.(check int) "world_json claims has only 1 public fact" 1
       (List.length (json_list_exn "claims" world_data));
+    Alcotest.(check int) "world_json edges excludes public->private edge" 0
+      (List.length (json_list_exn "edges" world_data));
+    Alcotest.(check bool) "world_json scrubs Proposed_by private Keeper source_fact_ids" false
+      (contains_substr ~needle:"sha256:aaa" world_str);
+    (* Add a second public fact + public->public Synthesizes_from edge and verify
+       /api/v1/memory/world serializes it while keeping private edges & Keeper-local IDs hidden. *)
+    let pub_id_2 = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim:"Public synthesized architecture claim" in
+    let private_local_source_id = "sha256:private_keeper_local_source_secret" in
+    (match
+       World_memory_store.upsert_fact ~base_path ~now:(now -. 15.0) ~actor:"beta"
+         ~fact_id:pub_id_2 ~claim:"Public synthesized architecture claim"
+         ~category:Keeper_memory_os_types.Validated_approach
+         ~facets:[ "graph" ] ~scope:"workspace"
+         ~provenance:(Cross_keeper_synthesized { keeper_ids = [ "alpha"; "beta" ]; source_world_fact_ids = [ pub_id; priv_id; private_local_source_id ] })
+         ~lifecycle:Canonical
+     with
+     | Ok _ -> ()
+     | Error e -> Alcotest.fail ("upsert second public world fact: " ^ World_memory_store.error_to_string e));
+    (match
+       World_memory_store.add_edge ~base_path ~now:(now -. 14.0) ~actor:"beta"
+         ~from_fact_id:pub_id_2 ~to_fact_id:pub_id
+         ~kind:World_memory_types.Synthesizes_from ~reason:"Synthesized from base fact"
+     with
+     | Ok _ -> ()
+     | Error e -> Alcotest.fail ("add_edge public->public: " ^ World_memory_store.error_to_string e));
+    let world_resp_edges =
+      Memory_api.world_json ~now ~config () |> ok_or_fail "GET /api/v1/memory/world (public edges)"
+    in
+    let world_edges_str = Yojson.Safe.to_string world_resp_edges in
+    Alcotest.(check bool) "world_json provenance scrubs Proposed_by & non-public/local source IDs" false
+      (contains_substr ~needle:priv_id world_edges_str
+       || contains_substr ~needle:"sha256:aaa" world_edges_str
+       || contains_substr ~needle:private_local_source_id world_edges_str);
+    let world_edges_data = json_member_exn "data" world_resp_edges in
+    let public_edges_out = json_list_exn "edges" world_edges_data in
+    Alcotest.(check int) "world_json exposes 1 public edge" 1 (List.length public_edges_out);
+    Alcotest.(check string) "world_json public edge kind is synthesizes_from" "synthesizes_from"
+      (json_string_exn "kind" (List.hd public_edges_out));
     let world_diff =
       Memory_api.diff_json ~now ~config ~scope:Scope_world
         ~range:(Range_window Window_24h) ()

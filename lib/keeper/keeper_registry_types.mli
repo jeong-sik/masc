@@ -281,6 +281,9 @@ type registry_entry = {
       (** Canonical workspace identity from
           {!Config_dir_resolver.canonical_base_path}; byte-equal to the
           BasePath segment embedded by {!registry_key}. *)
+  input_base_path : string;
+      (** Workspace input used to admit this entry. String-based boundaries
+          that resolve the workspace themselves read this spelling. *)
   name : string;
   meta : keeper_meta;
   phase : Keeper_state_machine.phase;

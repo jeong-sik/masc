@@ -73,6 +73,7 @@ type lifecycle_reservation_snapshot =
 
 type registry_entry =
   { base_path : string
+  ; input_base_path : string
   ; name : string
   ; meta : keeper_meta
   ; phase : Keeper_state_machine.phase

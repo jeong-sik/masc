@@ -867,20 +867,20 @@ let test_nested_keeper_directives_and_event_intake () =
       List.iter (fun dir -> Unix.mkdir dir 0o700) [ child; root_dir; child_input ];
       let name = "nested-directive" in
       let meta = make_meta name in
-      let install_owner base_path =
+      let install_owner ~instructions base_path =
         let config = Masc.Workspace.default_config base_path in
         (* The fixture supplies the same admission spelling as the registry
            calls. Each pool stores its metadata under its own workspace input. *)
         let config = { config with base_path } in
-        (match Masc.Keeper_meta_store.replace_snapshot config meta with
+        (match Masc.Keeper_meta_store.replace_snapshot config { meta with instructions } with
          | Ok () -> ()
          | Error detail -> fail detail);
         match Masc.Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
         | Ok _ -> config
         | Error error -> fail (Masc.Keeper_owner_registry.install_error_to_string error)
       in
-      let parent_config = install_owner workspace in
-      let child_config = install_owner child_input in
+      let parent_config = install_owner ~instructions:"Parent Keeper" workspace in
+      let child_config = install_owner ~instructions:"Child Keeper" child_input in
       let stimulus post_id : Keeper_event_queue.stimulus =
         { post_id; urgency = Normal; arrived_at = 1.0; payload = Bootstrap }
       in
@@ -898,7 +898,28 @@ let test_nested_keeper_directives_and_event_intake () =
         [ "before-registration" ] (post_ids (Atomic.get nested.event_queue));
       Atomic.set parent.fiber_wakeup false;
       Atomic.set nested.fiber_wakeup false;
-      wake ~base_path:child_input "after-registration";
+      let module Signal = Masc.Keeper_working_context_signal in
+      let module Memory_lane = Masc.Keeper_memory_lane in
+      let observed_owner = ref None in
+      Memory_lane.For_testing.reset ();
+      Fun.protect
+        ~finally:(fun () ->
+          Signal.install (fun ~base_path:_ ~keeper_name:_ -> ());
+          Memory_lane.For_testing.reset ())
+        (fun () ->
+          Signal.install_scoped (fun ~workspace ~keeper_name ->
+            Masc.Keeper_working_context_pass.For_testing.dispatch_with_owner
+              ~workspace ~keeper_name (fun meta ->
+                observed_owner := Some (workspace.input_base_path, meta.instructions)));
+          (* A signal sent to the same-name parent lane would be dropped
+             during its purge, even with the executor using inline mode. *)
+          match Memory_lane.with_librarian_purge ~base_path:workspace ~keeper_name:name
+                  (fun () -> wake ~base_path:child_input "after-registration") with
+          | Ok () -> ()
+          | Error detail -> fail (Memory_lane.purge_cancel_error_to_string detail));
+      check (option (pair string string))
+        "the Working Context wake uses the child memory lane, input and owner"
+        (Some (child_input, "Child Keeper")) !observed_owner;
       check bool "only child receives the live wake" true (Atomic.get nested.fiber_wakeup);
       check bool "child wake never signals parent" false (Atomic.get parent.fiber_wakeup);
       let durable ~base_path =

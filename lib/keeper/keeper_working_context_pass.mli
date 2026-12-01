@@ -72,4 +72,12 @@ module For_testing : sig
     -> dispatch:(base_path:string -> keeper_name:string -> unit)
     -> unit
   (** What {!prompts_ready} does to the gate. *)
+
+  val dispatch_with_owner
+    :  workspace:Keeper_working_context_signal.workspace
+    -> keeper_name:string
+    -> (Keeper_meta_contract.keeper_meta -> unit)
+    -> unit
+  (** Submit on the real memory lane and observe the selected owner without a
+      provider call. *)
 end

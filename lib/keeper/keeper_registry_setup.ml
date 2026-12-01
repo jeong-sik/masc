@@ -547,6 +547,7 @@ let register_with_state_result
   in
   let entry =
     { base_path
+    ; input_base_path
     ; name
     ; meta
     ; phase
@@ -857,6 +858,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
   in
   let new_entry =
     { base_path
+    ; input_base_path
     ; name
     ; meta
     ; phase

@@ -49,4 +49,6 @@ val installed_capability_ids
   -> (string list, error) result
 (** Every runtime capability stable id of every installed plugin, in the
     order the host lists them. [cli_path], [cwd] and [env] are the host's, so
-    the commands read the plugin store the host will load. *)
+    the commands read the plugin store the host will load. The preparation
+    is bounded by command output size and execution deadlines. A successful
+    preparation inspects the full list without a separate entry limit. *)

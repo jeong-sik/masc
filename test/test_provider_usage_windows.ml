@@ -57,12 +57,12 @@ let with_temp_file ~suffix content f =
 (* The table is process-wide and has no reset. This binary is the only one
    that records into it, and its provider ids are its own, so the scopes it
    reads start empty. *)
-let with_runtimes f =
+let with_runtimes ?(toml = runtime_toml) f =
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () -> Runtime.For_testing.restore snapshot)
     (fun () ->
-       with_temp_file ~suffix:".toml" runtime_toml (fun path ->
+       with_temp_file ~suffix:".toml" toml (fun path ->
          match Runtime.init_default ~config_path:path with
          | Error msg -> failf "fixture runtime.toml should load: %s" msg
          | Ok () -> f ()))
@@ -100,6 +100,59 @@ let runtime_row json id =
 
 let runtime_scope_label json id =
   Yojson.Safe.Util.(runtime_row json id |> member "quota_scope" |> to_string)
+;;
+
+let test_admission_counts_do_not_change_standing () =
+  let toml = runtime_toml ^ {|
+[providers.usage_admission]
+protocol = "openai-compatible-http"
+kind = "openai_compat"
+endpoint = "https://provider-admission-fixture.invalid/v1"
+[providers.usage_admission.credentials]
+type = "inline"
+value = "admission-fixture-key"
+[models.first_admission]
+api-name = "first-admission"
+max-context = 4096
+[models.second_admission]
+api-name = "second-admission"
+max-context = 4096
+[usage_admission.first_admission]
+max-concurrent = 4
+[usage_admission.second_admission]
+max-concurrent = 4
+|} in
+  with_runtimes ~toml @@ fun () ->
+  let binding = "usage_admission.first_admission" in
+  let runtime_config =
+    match Runtime.get_runtime_by_id binding with
+    | Some {execution = Runtime_execution.Agent_core sealed; _} ->
+      let config = Runtime_account_access.api_declaration sealed in
+      {config with api_key = Llm_provider.Secret.of_string "admission-fixture-key"}
+    | Some _ | None -> fail "HTTP admission fixture missing"
+  in
+  let config = Workspace.default_config (Filename.get_temp_dir_name ()) in
+  let standing () = Server_dashboard_runtime_resolved_json.standing ~now:0. ~config in
+  let before = standing () in
+  let admission_snapshot json runtime_id =
+    let open Yojson.Safe.Util in
+    json |> member "provider_admission" |> to_list
+    |> List.find (fun row -> row |> member "runtime_id" |> to_string = runtime_id)
+    |> member "admission" |> member "snapshot"
+  in
+  let check_active expected json id =
+    let open Yojson.Safe.Util in
+    let snapshot = admission_snapshot json id in
+    check int "active permits" expected (snapshot |> member "active" |> to_int);
+    check int "free permits" (4 - expected) (snapshot |> member "available" |> to_int);
+    check int "observed zero waiters" 0 (snapshot |> member "queue_length" |> to_int)
+  in
+  Llm_provider.Provider_admission.with_admission ~config:runtime_config (fun () ->
+    let active = resolved () in
+    check_active 1 active binding;
+    check_active 1 active "usage_admission.second_admission";
+    check bool "standing unchanged while a permit is held" true (Yojson.Safe.equal before (standing ())));
+  check_active 0 (resolved ()) binding
 ;;
 
 let provider_ids row =
@@ -1956,7 +2009,9 @@ let () =
   run
     "provider_usage_windows"
     [ ( "resolved"
-      , [ test_case "rate-limit lifecycle reaches the TUI" `Quick
+      , [ test_case "admission observations do not change standing" `Quick
+            test_admission_counts_do_not_change_standing
+        ; test_case "rate-limit lifecycle reaches the TUI" `Quick
             test_rate_limit_lifecycle_reaches_the_tui
         ; test_case "failed attempt reaches the TUI" `Quick
             test_failed_attempt_reaches_the_tui

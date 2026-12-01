@@ -124,6 +124,10 @@ val gate_hitl_json : unit -> Yojson.Safe.t
 (** Returns the always-available, nonblocking human-decision handler state
     surfaced inside {!runtime_resolution_json}. *)
 
+val runtime_admission_json : Runtime_instance.t -> Yojson.Safe.t
+(** The process-local endpoint and credential admission observation used by the
+    runtime inventory. Official-client runtimes return [null]. *)
+
 val runtime_inventory_json : unit -> Yojson.Safe.t
 (** HTTP runtime rows expose [provider_admission]: [declared_max] and
     [enforced_for_runtime] describe this runtime's admission policy; [snapshot]

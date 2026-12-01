@@ -666,6 +666,7 @@ let populated_model ~cols ~rows ~lang =
   let runtime_resolved : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-21T02:12:00Z";
+      provider_admission = [];
       config_path = Some ".masc/runtime.toml";
       default_route = Some "sonnet-med-glm";
       lanes =

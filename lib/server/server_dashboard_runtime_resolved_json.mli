@@ -10,7 +10,8 @@
 
 val build_at : now:float -> generated_at_iso:string -> config:Workspace.config -> Yojson.Safe.t
 (** Render every runtime's quota and rate-limit state at the same observation
-    time, including the provider-declared Retry-After boundary. *)
+    time, including the provider-declared Retry-After boundary. Admission
+    observations use the same set of resolved runtimes. *)
 
 val build : generated_at_iso:string -> config:Workspace.config -> Yojson.Safe.t
 (** [build ~generated_at_iso ~config] renders the resolved document from the
@@ -19,8 +20,8 @@ val build : generated_at_iso:string -> config:Workspace.config -> Yojson.Safe.t
     [\[runtime\].default] with no explicit [\[runtime.assignments\]] entry). *)
 
 val standing : now:float -> config:Workspace.config -> Yojson.Safe.t
-(** {!build_at} with an empty [generated_at_iso]: two readings are equal
-    unless a runtime's standing, a usage window or the catalog changed. *)
+(** Project comparable standing, excluding read timestamps and admission
+    counters. *)
 
 val next_standing_change_at : now:float -> float option
 (** The earliest future time a runtime's quota rest (a stated window, or an

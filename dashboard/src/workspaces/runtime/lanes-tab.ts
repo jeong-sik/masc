@@ -359,6 +359,13 @@ export function LanesTab(props: WorkspaceViewProps) {
     || (concurrencyDraft !== null && concurrencyDraft.value !== concurrencyDraft.initialValue)
     || busy === 'api-concurrency' || busy === 'lane-apply'
 
+  const loadResolved = (reason: 'mount' | 'sse' | 'manual') =>
+    resourceCache.fetch<RuntimeResolvedPayload>(
+      'runtime:resolved',
+      loadRuntimeResolved,
+      { ttlMs: 15_000, topics: ['runtime', 'runtime_resolved', 'config'], reason },
+    )
+
   const loadFailover = (forceProbe = false, reason: 'mount' | 'sse' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
     const singleLocal = curSession.kind === 'single_user_local'
@@ -374,13 +381,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       return
     }
     const startEpoch = currentSessionEpoch()
-    const jobs: Promise<unknown>[] = [
-      resourceCache.fetch<RuntimeResolvedPayload>(
-        'runtime:resolved',
-        loadRuntimeResolved,
-        { ttlMs: 15_000, topics: ['runtime', 'runtime_resolved', 'config'], reason },
-      ),
-    ]
+    const jobs: Promise<unknown>[] = [loadResolved(reason)]
     if (singleLocal) {
       jobs.push(
         resourceCache.fetch<RuntimeProbePayload>(
@@ -1286,6 +1287,35 @@ export function LanesTab(props: WorkspaceViewProps) {
               ${resolvedObs.kind === 'failed' && isSingleUser && probeObs.kind === 'failed' ? ' · ' : ''}
               ${isSingleUser && probeObs.kind === 'failed' ? `런타임 프로브 조회 실패: ${probeObs.error.message}` : ''}
             </div>
+          `}
+          ${resolvedData?.provider_admission && resolvedData.provider_admission.length > 0 && html`
+            <section class="wka-card" aria-label="제공자 동시 요청 슬롯">
+              <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                <h2 style=${{ margin: 0 }}>제공자 동시 요청 슬롯</h2>
+                <button type="button" class="btn-ghost" onClick=${() => void loadResolved('manual')}>슬롯 새로 고침</button>
+              </div>
+              <p class="ap-muted">
+                이 서버 프로세스에서 제공자 종류, 엔드포인트, 자격 증명이 같은 런타임은 슬롯을 공유합니다.
+                ${resolvedObs.kind === 'value' && resolvedObs.stale ? '이전 조회 결과입니다.' : ''}
+                ${resolvedData.generated_at_iso && html` <time datetime=${resolvedData.generated_at_iso}>${resolvedData.generated_at_iso}</time>`}
+              </p>
+              <div style=${{ maxHeight: '16rem', overflow: 'auto' }}>
+                <table>
+                  <thead><tr><th>런타임</th><th>설정 한도</th><th>사용</th><th>빈 슬롯</th><th>대기</th></tr></thead>
+                  <tbody>
+                    ${resolvedData.provider_admission.map(({ runtime_id, admission }) => html`
+                      <tr key=${runtime_id}>
+                        <td class="mono">${runtime_id}</td>
+                        <td>${admission.enforced_for_runtime ? admission.declared_max ?? '미관측' : '미적용'}</td>
+                        ${admission.snapshot
+                          ? html`<td>${admission.snapshot.active} / ${admission.snapshot.max_slots}</td><td>${admission.snapshot.available}</td><td>${admission.snapshot.queue_length}</td>`
+                          : html`<td colspan="3">미관측</td>`}
+                      </tr>
+                    `)}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           `}
           <section class="ov-kpis" aria-label="레인 프로브 요약">
             <div class="ov-kpi">

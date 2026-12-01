@@ -411,12 +411,26 @@ type runtime_media_overrides = {
   image_generator : string option;
 }
 
+type provider_admission_snapshot = {
+  max_slots : int;
+  active : int;
+  available : int;
+  queue_length : int;
+}
+
+type provider_admission = {
+  declared_max : int option;
+  enforced_for_runtime : bool;
+  snapshot : provider_admission_snapshot option;
+}
+
 type runtime_resolved_snapshot = {
   generated_at_iso : string;
   config_path : string option;
   default_route : string option;
   lanes : failover_lane list;
   runtimes : runtime_option list;
+  provider_admission : (string * provider_admission) list;
   usage_windows : provider_usage_windows option;
   media : runtime_media_overrides option;
 }

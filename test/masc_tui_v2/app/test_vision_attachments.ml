@@ -1003,6 +1003,7 @@ let test_ui_capability_badges_and_board_attachments () =
   let snap : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-27T00:00:00Z";
+      provider_admission = [];
       config_path = Some ".masc/runtime.toml";
       default_route = Some "primary";
       lanes =

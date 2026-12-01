@@ -3308,6 +3308,14 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
           "declared_reasoning_effort": "high",
           "transport": "http",
           "is_default": true
+        }],
+        "provider_admission": [{
+          "runtime_id": "ollama_cloud.qwen3-high",
+          "admission": {
+            "scope": "process_endpoint_credential", "declared_max": 4,
+            "enforced_for_runtime": true,
+            "snapshot": {"max_slots": 4, "active": 4, "available": 0, "queue_length": 20}
+          }
         }]
       }|}
   in
@@ -3317,6 +3325,10 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   Alcotest.(check string) "provider_id preserved" "ollama_cloud" rt0.provider_id;
   Alcotest.(check (option string)) "declared_reasoning_effort decoded"
     (Some "high") rt0.declared_reasoning_effort;
+  let admission = List.assoc rt0.id res.provider_admission in
+  let counts = Option.get admission.snapshot in
+  Alcotest.(check int) "no available permits is an observed zero" 0 counts.available;
+  Alcotest.(check int) "waiting provider requests" 20 counts.queue_length;
   let slot_lbl = Wire_runtime.human_runtime_slot_label ~runtimes:res.runtimes rt0.id in
   Alcotest.(check bool) "human_runtime_slot_label appends @high" true
     (String.length slot_lbl >= 5

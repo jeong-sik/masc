@@ -15,11 +15,14 @@
 import {
   array,
   boolean,
+  integer,
+  minValue,
   literal,
   nullable,
   number,
   object,
   optional,
+  pipe,
   string,
   union,
   type BaseIssue,
@@ -186,6 +189,23 @@ const ProviderUsageScopeSchema = object({
   windows: array(ProviderUsageWindowSchema),
 })
 
+const providerAdmissionCount = pipe(number(), integer(), minValue(0))
+
+const RuntimeProviderAdmissionSchema = object({
+  runtime_id: string(),
+  admission: object({
+    scope: literal('process_endpoint_credential'),
+    declared_max: nullable(providerAdmissionCount),
+    enforced_for_runtime: boolean(),
+    snapshot: nullable(object({
+      max_slots: providerAdmissionCount,
+      active: providerAdmissionCount,
+      available: providerAdmissionCount,
+      queue_length: providerAdmissionCount,
+    })),
+  }),
+})
+
 const RuntimeResolvedResponseSchema = object({
   generated_at_iso: optional(string()),
   source: optional(string()),
@@ -198,6 +218,7 @@ const RuntimeResolvedResponseSchema = object({
   media: optional(nullable(RuntimeMediaOverridesSchema)),
   provider_usage_windows_since: optional(number()),
   provider_usage_windows: optional(array(ProviderUsageScopeSchema)),
+  provider_admission: optional(array(RuntimeProviderAdmissionSchema)),
 })
 
 export type MaxContextSource = InferOutput<typeof MaxContextSourceSchema>
@@ -211,6 +232,7 @@ export type ResolvedAssignmentTarget = InferOutput<typeof ResolvedAssignmentTarg
 export type RuntimeAssignment = InferOutput<typeof RuntimeAssignmentSchema>
 export type ProviderUsageScope = InferOutput<typeof ProviderUsageScopeSchema>
 export type ProviderUsageWindow = InferOutput<typeof ProviderUsageWindowSchema>
+export type RuntimeProviderAdmission = InferOutput<typeof RuntimeProviderAdmissionSchema>
 export type RuntimeResolvedResponse = InferOutput<typeof RuntimeResolvedResponseSchema>
 
 export class RuntimeResolvedSchemaDriftError extends SchemaDriftError {

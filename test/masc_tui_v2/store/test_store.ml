@@ -4933,6 +4933,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0
          {
            generated_at_iso = "2026-11-22T00:00:00Z";
+           provider_admission = [];
            config_path = None;
            default_route = Some "lane-default";
            lanes = [ { id = "lane-default"; declared = true; runtime_ids = [ "sonnet-4" ] } ];
@@ -20411,6 +20412,7 @@ let test_runtime_lane_crud_requests_and_cas () =
   let snap : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-24T00:00:00Z";
+      provider_admission = [];
       config_path = Some "/tmp/runtime.toml";
       default_route = Some "rt-a";
       lanes =
@@ -28551,6 +28553,7 @@ let () =
                     |> Runtime_store.apply_runtime_resolved ~observed_at:t0
                          {
                            generated_at_iso = "2026-11-24T00:00:00Z";
+                           provider_admission = [];
                            config_path = None;
                            default_route = None;
                            lanes =
@@ -29906,6 +29909,7 @@ let () =
                 |> Runtime_store.apply_runtime_resolved ~observed_at:t0
                      {
                        generated_at_iso = "2026-11-25T00:00:00Z";
+                       provider_admission = [];
                        config_path = None;
                        default_route = Some "lane-a";
                        lanes =

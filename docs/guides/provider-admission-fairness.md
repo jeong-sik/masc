@@ -3,9 +3,14 @@
 In Dashboard, open **Runtime → Lanes → Routing and lane settings** and select
 an API runtime under **API runtime concurrency**. In the TUI, use
 `/lane concurrency <runtime-id> <positive-integer>`. Both controls edit an
-existing cap and update all capped API bindings that share the same admission
-endpoint and credential. The server checks the configuration revision before
-saving and republishes the allowance to the running admission scheduler.
+existing cap and update the enabled, capped API bindings that share the same
+admission endpoint and credential. The server checks the configuration revision
+before saving and republishes the allowance to the running admission scheduler.
+
+Disabled bindings and bindings of disabled providers keep their configured
+values. Before enabling one on a shared account, use the raw `runtime.toml`
+editor to align its `max-concurrent` with the account's current cap. MASC
+rejects conflicting caps when both bindings are enabled.
 
 Provider permits are shared by process, provider kind, endpoint and credential.
 Different models on the same account can therefore wait in the same queue.

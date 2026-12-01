@@ -42,11 +42,17 @@ end
 
 type regular_file_read_error =
   | Not_a_regular_file of Unix.file_kind
+  | Regular_file_unix_error of
+      { error : Unix.error
+      ; function_name : string
+      ; argument : string
+      }
   | Regular_file_unreadable of string
 
 let regular_file_read_error_to_string = function
   | Not_a_regular_file kind ->
     Printf.sprintf "not a regular file (%s)" (Owned_directory_chain.file_kind_to_string kind)
+  | Regular_file_unix_error { error; _ } -> Unix.error_message error
   | Regular_file_unreadable detail -> detail
 ;;
 
@@ -56,13 +62,17 @@ let regular_file_read_error_to_string = function
    open. A link to a regular file is followed. The flag was for the open
    alone: a regular file goes back to blocking mode before its reader sees
    the descriptor, and the caller closes it. *)
+let regular_file_unix_error error function_name argument =
+  Error (Regular_file_unix_error { error; function_name; argument })
+;;
+
 let open_regular_file_unix (path : string)
   : (Unix.file_descr option, regular_file_read_error) result
   =
-  let unreadable error = Error (Regular_file_unreadable (Unix.error_message error)) in
   match Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
-  | exception Unix.Unix_error (error, _, _) -> unreadable error
+  | exception Unix.Unix_error (error, function_name, argument) ->
+    regular_file_unix_error error function_name argument
   | fd ->
     let close_and result =
       (try Unix.close fd with
@@ -70,11 +80,13 @@ let open_regular_file_unix (path : string)
       result
     in
     (match Unix.fstat fd with
-     | exception Unix.Unix_error (error, _, _) -> close_and (unreadable error)
+     | exception Unix.Unix_error (error, function_name, argument) ->
+       close_and (regular_file_unix_error error function_name argument)
      | { Unix.st_kind = Unix.S_REG; _ } ->
        (match Unix.clear_nonblock fd with
         | () -> Ok (Some fd)
-        | exception Unix.Unix_error (error, _, _) -> close_and (unreadable error))
+        | exception Unix.Unix_error (error, function_name, argument) ->
+       close_and (regular_file_unix_error error function_name argument))
      | { Unix.st_kind =
            (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) as
            kind
@@ -102,14 +114,13 @@ let with_regular_file_opt_unix (path : string) (use : Unix.file_descr -> 'a)
 let load_regular_file_opt_unix (path : string)
   : (string option, regular_file_read_error) result
   =
-  let unreadable error = Error (Regular_file_unreadable (Unix.error_message error)) in
   match open_regular_file_unix path with
   | Ok (Some fd) ->
     (match Unix.in_channel_of_descr fd with
-     | exception Unix.Unix_error (error, _, _) ->
+     | exception Unix.Unix_error (error, function_name, argument) ->
        (try Unix.close fd with
         | Unix.Unix_error _ -> ());
-       unreadable error
+       regular_file_unix_error error function_name argument
      | ic ->
        (match read_channel_and_close ~before_read:ignore path ic with
         | content -> Ok (Some content)

@@ -1457,6 +1457,33 @@ let test_summary_surfaces_coverage_gaps () =
       (json_string_field "stale_reason" source_summary)
   | _ -> Alcotest.fail "expected Assoc"
 
+let test_coverage_gap_pressure_requires_errno () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let root = masc_root (tmpdir "telem_gap_errno") in
+  let path = Filename.concat root "tokenfile.jsonl" in
+  let record ~source ~error ?exn () =
+    Telemetry_coverage_gap.record ~masc_root:root ~source
+      ~producer:"telemetry_eio" ~durable_store:path
+      ~dashboard_surface:"/api/v1/dashboard/telemetry"
+      ~stale_reason:"append_failed" ~error ?exn ()
+  in
+  let missing = path ^ ": No such file or directory" in
+  let disk = path ^ ": unable to append telemetry" in
+  record ~source:"text_only" ~error:missing ();
+  record ~source:"typed_errno" ~error:disk
+    ~exn:(Unix.Unix_error (Unix.ENOSPC, "write", path)) ();
+  let rows = Telemetry_coverage_gap.read_recent ~masc_root:root ~n:2 in
+  let check_row source error_class error =
+    let row = List.find (fun row -> json_string_field "source" row = source) rows in
+    Alcotest.(check string) "error_class" error_class
+      (json_string_field "error_class" row);
+    Alcotest.(check string) "raw message unchanged" error
+      (json_string_field "error" row)
+  in
+  check_row "text_only" "other" missing;
+  check_row "typed_errno" "disk_exhaustion" disk
+
 let test_summary_ignores_recovered_coverage_gap () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1866,6 +1893,8 @@ let () =
             test_summary_includes_trajectory_and_execution_receipt_sources;
           Alcotest.test_case "surfaces coverage gaps" `Quick
             test_summary_surfaces_coverage_gaps;
+          Alcotest.test_case "coverage gap pressure requires errno" `Quick
+            test_coverage_gap_pressure_requires_errno;
           Alcotest.test_case "ignores recovered coverage gaps" `Quick
             test_summary_ignores_recovered_coverage_gap;
           Alcotest.test_case "goal_event missing reports not_yet" `Quick

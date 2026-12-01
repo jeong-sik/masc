@@ -555,7 +555,14 @@ end
 type regular_file_read_error =
   | Not_a_regular_file of Unix.file_kind
       (** The opened entry is a directory, a device, a FIFO or a socket. *)
+  | Regular_file_unix_error of
+      { error : Unix.error
+      ; function_name : string
+      ; argument : string
+      }
+      (** A Unix operation failed with its original errno and syscall context. *)
   | Regular_file_unreadable of string
+      (** The channel reported an I/O diagnostic. *)
 
 val regular_file_read_error_to_string : regular_file_read_error -> string
 

@@ -418,6 +418,18 @@ let decoded_mention ~bot_user_id ~channel_id ~message_id =
   | Error detail -> fail detail
 ;;
 
+let row ?trigger ?(unmentioned = Channel_gate_discord_binding.Wake) target =
+  { Channel_gate_discord_binding.target
+  ; keeper_name = "luna"
+  ; stance = { trigger; unmentioned }
+  }
+
+(* The channel bound so that a message that starts no turn wakes the Keeper. *)
+let wake_rows =
+  [ row ~unmentioned:Channel_gate_discord_binding.Wake
+      (Channel_gate_discord_binding.Channel "C123")
+  ]
+
 let with_bound_luna ?thread_id ?rows f =
   with_temp_dir @@ fun base_dir ->
   with_env Env_config_core.base_path_env_key base_dir @@ fun () ->
@@ -503,7 +515,7 @@ let no_turn _delivery ~channel:_ ~channel_user_id:_ ~channel_user_name:_
   fail "an unmentioned message started a turn"
 
 let test_ambient_own_bot_mention_reads_as_the_bound_keeper () =
-  with_bound_luna @@ fun ~base_dir ingress ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
   G.For_testing.submit_ambient_event ingress ~base_dir
     ~dispatch_for_delivery:no_turn
     (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
@@ -526,7 +538,7 @@ let test_thread_and_guild_nickname_survive_ingress () =
   let thread_id = "thread-456" in
   let first_user = "900000000000000001" in
   let second_user = "900000000000000002" in
-  with_bound_luna ~thread_id @@ fun ~base_dir ingress ->
+  with_bound_luna ~thread_id ~rows:wake_rows @@ fun ~base_dir ingress ->
   let event ?webhook_id ?bot ?system ?flags ?(message_type = 0)
             ~message_id ~author_id ~global_name ~nickname () =
     let fields key = function None -> [] | Some value -> [ key, value ] in
@@ -657,12 +669,6 @@ let plain_message ?(guild = true) ?(content = "그냥 말") ~channel_id ~message
   with
   | Ok event -> event
   | Error detail -> fail detail
-
-let row ?trigger ?(unmentioned = Channel_gate_discord_binding.Wake) target =
-  { Channel_gate_discord_binding.target
-  ; keeper_name = "luna"
-  ; stance = { trigger; unmentioned }
-  }
 
 let recorded_message_ids ~base_dir =
   Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna"

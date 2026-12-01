@@ -720,6 +720,7 @@ let load_local_notes_index path =
   in
   let* after = local_notes_snapshot path in
   if same_local_notes_snapshot before after
+     && same_local_notes_snapshot notes.file_snapshot after
   then Ok notes
   else Error ("schedule note log changed during reading: " ^ path)
 ;;

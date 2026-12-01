@@ -90,7 +90,6 @@ type t = {
   late_approval_auth_denied : bool;
   recent_decisions_24h : decision_audit_entry list;
   candle_ledger : Wire_work.candle_ledger Observed.t;
-  candle_fallback_404 : bool;
   selected_index : int;
   scroll_offset : int;
   rule_selected_index : int;
@@ -151,7 +150,6 @@ let empty =
     late_approval_auth_denied = false;
     recent_decisions_24h = [];
     candle_ledger = Observed.unreported;
-    candle_fallback_404 = false;
     selected_index = 0;
     scroll_offset = 0;
     rule_selected_index = 0;
@@ -324,75 +322,7 @@ let apply_candle_ledger ~observed_at candle_ledger t =
     t with
     candle_ledger =
       Observed.settle (Observed.answer ~observed_at candle_ledger) t.candle_ledger;
-    candle_fallback_404 = false;
   }
-
-(* Only a ready Candle carries a supply. An off Candle has no ledger, a
-   disabled one failed to read its configuration, and no summary means the
-   roster has not reported one yet; none of them becomes a 0/0/0 ledger. *)
-let fallback_ledger ~(supply : Wire_fleet.candle_supply) ~balances :
-    Wire_work.candle_ledger =
-  let balance_rows : Wire_work.candle_balance_row list =
-    List.map
-      (fun (keeper, balance_milli) ->
-        {
-          Wire_work.keeper;
-          balance_milli;
-          decayed_milli = "0";
-          last_event_unix = None;
-          owned_items = [];
-        })
-      balances
-    |> List.sort (fun (a : Wire_work.candle_balance_row) b ->
-           let c = Int.compare b.balance_milli a.balance_milli in
-           if c <> 0 then c else String.compare a.keeper b.keeper)
-  in
-  let active_keepers =
-    List.fold_left
-      (fun n (r : Wire_work.candle_balance_row) ->
-        if r.balance_milli > 0 then n + 1 else n)
-      0 balance_rows
-  in
-  {
-    ledger_state = Wire_work.Ledger_present;
-    total_events = 0;
-    balance_error = None;
-    policy_configuration = "fallback";
-    pricing_mode = "fixed";
-    disabled_reason = None;
-    half_life_sec = None;
-    issued_milli = supply.issued_milli;
-    burned_milli = supply.burned_milli;
-    circulating_milli = supply.circulating_milli;
-    total_supply_milli = supply.circulating_milli;
-    active_keepers;
-    diagnostics =
-      {
-        unattributed_count = 0;
-        backlog_fenced_count = 0;
-        zero_linked_tasks_goals = 0;
-        held_windows_count = 0;
-      };
-    balances = balance_rows;
-    recent_events = [];
-  }
-
-let apply_candle_ledger_fallback ~observed_at
-    ~(summary : Wire_fleet.candle_observation option) ~balances t =
-  let candle_ledger =
-    match summary with
-    | Some (Wire_fleet.Candle_ready supply) ->
-        Observed.settle
-          (Observed.answer ~observed_at (fallback_ledger ~supply ~balances))
-          t.candle_ledger
-    | Some Wire_fleet.Candle_off -> Observed.absent
-    | Some (Wire_fleet.Candle_disabled { reason }) ->
-        Observed.failed
-          ~reason:("Candle disabled: " ^ reason)
-          ~retryable:false ~at:observed_at
-    | None -> Observed.unreported
-  in
-  { t with candle_ledger; candle_fallback_404 = true }
 
 let effective_task_counts t =
   match t.backlog_counts with

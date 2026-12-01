@@ -2016,10 +2016,6 @@ let test_v25_candle_peer_cards_zero_nested_boxes_and_violet_ai () =
   Alcotest.(check bool) "omits redundant 반감기 — 감쇠 left prefix" false
     (contains_sub ~needle:"반감기 — 감쇠" txt_ko
      || contains_sub ~needle:"감쇠 · 7d" txt_ko);
-  Alcotest.(check bool) "keeps crisp 현재/최대/평균 stats strip on decay card" true
-    (contains_sub ~needle:"현재" txt_ko
-     && contains_sub ~needle:"최대" txt_ko
-     && contains_sub ~needle:"평균" txt_ko);
   Alcotest.(check bool) "never prints permanently-unreported PR ? 미보고" false
     (contains_sub ~needle:"PR ?" txt_ko
      || contains_sub ~needle:"PR ? 미보고" txt_ko);
@@ -2031,7 +2027,7 @@ let test_v25_candle_peer_cards_zero_nested_boxes_and_violet_ai () =
     let n = ref 0 in
     for y = y0 to y1 do
       for x = x0 to x1 do
-        match (Cell_grid.get grid_ko ~x ~y).glyph with
+        match (Cell_grid.get grid ~x ~y).glyph with
         | Cell_grid.Braille mask when mask <> 0 -> incr n
         | Cell_grid.Braille _
         | Cell_grid.Empty

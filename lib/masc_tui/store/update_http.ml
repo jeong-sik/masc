@@ -800,20 +800,10 @@ let confirm_pending_txs_from_history ~now ~keeper
       else acc)
     drafts (Drafts.pending_txs_for_keeper ~keeper drafts)
 
-let refresh_404_fallbacks ~now (m : Model.t) =
-  let infra =
-    if m.infra.sandboxes_fallback_404 then Model.sandboxes_from_roster ~now m
-    else m.infra
-  in
-  let work =
-    if m.work.candle_fallback_404 then
-      Work_store.apply_candle_ledger_fallback ~observed_at:now
-        ~summary:m.fleet.candle_summary_fallback
-        ~balances:(Fleet_store.String_map.bindings m.fleet.candle_balances_milli)
-        m.work
-    else m.work
-  in
-  { m with infra; work }
+let refresh_sandboxes_fallback ~now (m : Model.t) =
+  if m.infra.sandboxes_fallback_404 then
+    { m with infra = Model.sandboxes_from_roster ~now m }
+  else m
 
 let fusion_detail_matches_active (m : Model.t) run_id =
   match Model.active_inspector m with
@@ -1038,6 +1028,8 @@ let invalidate_reread_work_slot (work : Work_store.t) (cmd : Cmd.t) =
        { work with tool_approvals = Observed.invalidate work.tool_approvals }
    | Cmd.Http_get { req = Cmd.Get_gate_pending; _ } -> Work_store.invalidate_gate work
    | Cmd.Http_get { req = Cmd.Get_planning; _ } -> Work_store.invalidate_planning work
+   | Cmd.Http_get { req = Cmd.Get_candle_ledger _; _ } ->
+       { work with candle_ledger = Observed.invalidate work.candle_ledger }
    | Cmd.Http_get { req = Cmd.Get_verifications _; _ } ->
        { work with verifications = Observed.invalidate work.verifications }
    | _ -> work)
@@ -2191,7 +2183,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let next =
         { m with fleet; runtime; drafts }
         |> Update_nav.sync_config_for_keeper_view
-        |> refresh_404_fallbacks ~now
+        |> refresh_sandboxes_fallback ~now
         |> Model.sync_effective_scorecard ~now
       in
       (* A roster change can mean a finished turn, which leaves the Context
@@ -2215,7 +2207,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_keepers_roster_extras extras ->
       let next =
         { m with fleet = Fleet_store.apply_roster_extras extras m.fleet }
-        |> refresh_404_fallbacks ~now
+        |> refresh_sandboxes_fallback ~now
       in
       (next, [])
   | Msg.Reply_execution_enrichments enrichments ->
@@ -2226,7 +2218,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             Fleet_store.apply_execution_enrichments ~observed_at:now enrichments
               m.fleet;
         }
-        |> refresh_404_fallbacks ~now
+        |> refresh_sandboxes_fallback ~now
         |> Model.sync_effective_scorecard ~now
       in
       (next, [])
@@ -2921,25 +2913,13 @@ let apply_http_reply ~now (m : Model.t) reply =
           work = Work_store.apply_candle_ledger ~observed_at:now ledger m.work;
         }
       , [] )
-  | Msg.Reply_candle_ledger (Error err) -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          let work =
-            Work_store.apply_candle_ledger_fallback ~observed_at:now
-              ~summary:m.fleet.candle_summary_fallback
-              ~balances:
-                (Fleet_store.String_map.bindings m.fleet.candle_balances_milli)
-              m.work
-          in
-          ({ m with work }, [])
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          err_reply
-            ~fail:
-              (on_work (fun (x : Work_store.t) ->
-                   { x with candle_ledger = failed_slot err x.candle_ledger }))
-            ~source:Health.Source_client_http ~ko:"캔들 원장 조회"
-            ~en:"Candle ledger fetch" err)
+  | Msg.Reply_candle_ledger (Error err) ->
+      err_reply
+        ~fail:
+          (on_work (fun (x : Work_store.t) ->
+               { x with candle_ledger = failed_slot err x.candle_ledger }))
+        ~source:Health.Source_client_http ~ko:"캔들 원장 조회"
+        ~en:"Candle ledger fetch" err
   | Msg.Reply_work_mutation
       { label; attention_id; decision_kind; target_id; keeper; result = Ok () } ->
       let attention_query =
@@ -6146,7 +6126,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           runtime =
             Runtime_store.apply_tool_series ~observed_at:now series m.runtime;
         }
-        |> refresh_404_fallbacks ~now
+        |> refresh_sandboxes_fallback ~now
       in
       (next, [])
   | Msg.Reply_tool_series (Error err) ->
@@ -6174,7 +6154,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                 ~observed_at:now summary m.runtime
             else m.runtime
       in
-      let next = { m with runtime } |> refresh_404_fallbacks ~now in
+      let next = { m with runtime } |> refresh_sandboxes_fallback ~now in
       (next, [])
   | Msg.Reply_tool_series_summary { tool; since_hours = _; result = Error err } ->
       err_reply

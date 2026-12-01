@@ -483,10 +483,9 @@ val read_notes_for_schedule_result :
   (Schedule_domain.schedule_note list, notes_read_error) result
 (** Every retained note of one [schedule_id], oldest first. Reads the
     append-only {!schedule_notes_filename} log (cached by file version on
-    [FileSystem] backends) and merges any unmigrated legacy notes still
-    present in [schedules.json] (or its [.last-good] recovery mirror),
-    deduplicating by [note_id]. Notes survive terminal state transitions:
-    they are history, not state. Never writes to disk. *)
+    [FileSystem] backends). The schedule ledger must be readable or recoverable
+    for observation. Notes survive terminal state transitions and reads never
+    write to disk. *)
 
 val read_notes_for_schedule :
   Workspace_utils.config ->

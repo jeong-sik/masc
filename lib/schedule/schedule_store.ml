@@ -8,11 +8,6 @@ type state =
   ; note_last_written_at : (string * float) list
   }
 
-type raw_ledger =
-  { state : state
-  ; legacy_notes : Schedule_domain.schedule_note list
-  }
-
 type attempted_transition =
   | Modify_schedule
   | Cancel_schedule
@@ -122,15 +117,15 @@ type read_source =
    [default_state] is correct. [write_state] commits the primary before its
    mirror, so the mirror can lag an acknowledged write. A parseable mirror
    beside an absent or broken primary yields [Recovered] for observation only;
-   [load_for_mutation_raw] refuses that source and preserves the surviving bytes.
+   [load_for_mutation] refuses that source and preserves the surviving bytes.
 
    [Corrupt] = at least one of the two files exists and no state can be parsed
    from either; callers must NOT collapse this to [default_state] and must NOT
    overwrite the on-disk files, because the bytes may still hold schedule intent
    worth manual recovery. *)
 type load_outcome =
-  | Loaded of raw_ledger
-  | Recovered of raw_ledger * recovery_cause
+  | Loaded of state
+  | Recovered of state * recovery_cause
   | Fresh
   | Corrupt of
       { primary_err : string
@@ -398,23 +393,26 @@ let parse_note_last_written_at fields =
     Error "expected object field: note_last_written_at"
 ;;
 
-let raw_ledger_of_yojson = function
+let state_of_yojson = function
   | `Assoc fields ->
+    let* () =
+      match
+        List.find_opt
+          (fun (field, _) ->
+             match field with
+             | "version" | "updated_at" | "schedules" | "wakes" | "note_last_written_at" ->
+               false
+             | _ -> true)
+          fields
+      with
+      | None -> Ok ()
+      | Some (field, _) -> Error ("unexpected schedule ledger field: " ^ field)
+    in
     let* version = int_field "version" fields in
     let* updated_at = Schedule_domain.float_field "updated_at" fields in
     let* schedules_json = list_field "schedules" fields in
     let* wakes_json = list_field "wakes" fields in
     let* note_last_written_map = parse_note_last_written_at fields in
-    let* legacy_notes_json =
-      (* Back-compat: ledgers written before the schedule_notes.jsonl split may
-         still carry an inline [notes] list; keep decoding and validating it so
-         reads include legacy notes and the next mutation migrates them safely. *)
-      match List.assoc_opt "notes" fields with
-      | None -> Ok []
-      | Some (`List value) -> Ok value
-      | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) ->
-        Error "expected list field: notes"
-    in
     let* schedules =
       collect_results Schedule_domain.schedule_request_of_yojson schedules_json
     in
@@ -435,18 +433,6 @@ let raw_ledger_of_yojson = function
       in
       unique Attempt_id_set.empty wakes
     in
-    let* legacy_notes =
-      collect_results Schedule_domain.schedule_note_of_yojson legacy_notes_json
-    in
-    let note_last_written_map =
-      List.fold_left
-        (fun acc (note : Schedule_domain.schedule_note) ->
-           if Float.is_finite note.created_at
-           then merge_last_written_into acc note.schedule_id note.created_at
-           else acc)
-        note_last_written_map
-        legacy_notes
-    in
     let state =
       { version
       ; updated_at
@@ -455,18 +441,16 @@ let raw_ledger_of_yojson = function
       ; note_last_written_at = Schedule_id_map.bindings note_last_written_map
       }
     in
-    Ok { state; legacy_notes }
+    Ok state
   | json -> Error ("state_of_yojson: " ^ Yojson.Safe.to_string json)
 ;;
-
-let state_of_yojson json = Result.map (fun raw -> raw.state) (raw_ledger_of_yojson json)
 
 (* Probe result for the [.last-good] recovery mirror. An absent mirror and an
    unparseable mirror are kept apart because they lead to opposite outcomes when
    the primary is also absent: no mirror means an uninitialised store ([Fresh]),
    an unparseable mirror means corruption the operator must see ([Corrupt]). *)
 type recovery_outcome =
-  | Recovery_loaded of raw_ledger
+  | Recovery_loaded of state
   | Recovery_absent
   | Recovery_unparseable of string
 
@@ -477,7 +461,7 @@ let load_recovery config : recovery_outcome =
   match Workspace_utils.read_json_doc config (recovery_path config) with
   | Ok None -> Recovery_absent
   | Ok (Some recovery_json) ->
-    (match raw_ledger_of_yojson recovery_json with
+    (match state_of_yojson recovery_json with
      | Ok raw -> Recovery_loaded raw
      | Error parse_err -> Recovery_unparseable parse_err)
   | Error read_err ->
@@ -498,11 +482,11 @@ type primary_failure =
 (* An existing-but-broken primary — unreadable, unparsable, blank, or not a
    state — surfaces as [Primary_unparseable] rather than being silently
    swallowed; only a primary that does not exist is [Primary_absent]. *)
-let decode_primary config path : (raw_ledger, primary_failure) Result.t =
+let decode_primary config path : (state, primary_failure) Result.t =
   match Workspace_utils.read_json_doc config path with
   | Ok None -> Error Primary_absent
   | Ok (Some json) ->
-    (match raw_ledger_of_yojson json with
+    (match state_of_yojson json with
      | Ok raw -> Ok raw
      | Error parse_err -> Error (Primary_unparseable parse_err))
   | Error read_err ->
@@ -517,12 +501,12 @@ let decode_primary config path : (raw_ledger, primary_failure) Result.t =
    decoded. [write_state] keeps the state it wrote, so its own write is not a
    miss. A miss reads, parses and decodes as one job on the domain pool when
    one is installed. *)
-let decoded_primary : raw_ledger File_version_cache.t = File_version_cache.create ()
+let decoded_primary : state File_version_cache.t = File_version_cache.create ()
 
 (* The Memory backend is authoritative over its local mirror. A mirror's
    inode/mtime cannot version backend state, nor distinguish two independent
    backend instances using the same workspace path. *)
-let load_primary config : (raw_ledger, primary_failure) Result.t =
+let load_primary config : (state, primary_failure) Result.t =
   let path = schedules_path config in
   let decode () =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> decode_primary config path) in
@@ -550,13 +534,13 @@ let load config : load_outcome =
   let path = schedules_path config in
   (* A mirror may lag an acknowledged primary write. Keep it available for
      observation, with its provenance, but never authorize mutations from it. *)
-  let recovered_from_mirror ~primary_err ~cause (raw : raw_ledger) =
+  let recovered_from_mirror ~primary_err ~cause (raw : state) =
     Log.Misc.warn
       "schedule_store: %s; loaded %d schedules and %d wakes from recovery \
        mirror %s"
       primary_err
-      (List.length raw.state.schedules)
-      (List.length raw.state.wakes)
+      (List.length raw.schedules)
+      (List.length raw.wakes)
       (recovery_path config);
     Recovered (raw, cause)
   in
@@ -592,8 +576,8 @@ let load config : load_outcome =
    masquerading as "no schedules". Does not write to disk. *)
 let read_state_observed config =
   match load config with
-  | Loaded raw -> Ok (raw.state, Primary_ledger)
-  | Recovered (raw, cause) -> Ok (raw.state, Recovery_mirror cause)
+  | Loaded raw -> Ok (raw, Primary_ledger)
+  | Recovered (raw, cause) -> Ok (raw, Recovery_mirror cause)
   | Fresh -> Ok (default_state (), Uninitialized)
   | Corrupt { primary_err; recovery_err } ->
     Error (Corrupt_read_ledger { primary_err; recovery_err })
@@ -613,11 +597,11 @@ let read_state config =
 (* The primary is the mutation authority. Recovery mirrors can lag successful
    commits, so promoting one would lose accepted work or revive settled wakes.
    [Fresh] means neither file exists and may initialize a new ledger. *)
-let load_for_mutation_raw config : (raw_ledger, store_error) result =
+let load_for_mutation config : (state, store_error) result =
   match load config with
   | Loaded raw -> Ok raw
   | Recovered (_, cause) -> Error (Primary_ledger_unavailable cause)
-  | Fresh -> Ok { state = default_state (); legacy_notes = [] }
+  | Fresh -> Ok (default_state ())
   | Corrupt { primary_err; recovery_err } ->
     Error (Corrupt_ledger { primary_err; recovery_err })
 ;;
@@ -784,43 +768,6 @@ let encode_note_line (note : Schedule_domain.schedule_note)
   Ok ((encoded :> string), repaired_note)
 ;;
 
-(* Pure preparation of any unmigrated legacy inline notes from [schedules.json].
-   Validates and encodes all missing rows before any disk write runs. *)
-let prepare_legacy_notes_batch ~(current_index : notes_index)
-    (legacy_notes : Schedule_domain.schedule_note list)
-  : ((string * Schedule_domain.schedule_note list) option, store_error) result
-  =
-  let missing_rev, _ =
-    List.fold_left
-      (fun (acc, seen) (note : Schedule_domain.schedule_note) ->
-         if Note_id_set.mem note.note_id seen
-         then acc, seen
-         else note :: acc, Note_id_set.add note.note_id seen)
-      ([], current_index.seen_ids)
-      legacy_notes
-  in
-  let missing = List.rev missing_rev in
-  match missing with
-  | [] -> Ok None
-  | _ :: _ ->
-    let* payload, repaired_notes =
-      Domain_pool_ref.submit_cpu_or_inline ~name:"Schedule_store.encode_legacy_notes" (fun () ->
-        let buf = Buffer.create (List.length missing * 256) in
-        let rec loop acc = function
-          | [] -> Ok (Buffer.contents buf, List.rev acc)
-          | note :: rest ->
-            let* line, repaired = encode_note_line note in
-            Buffer.add_string buf line;
-            Buffer.add_char buf '\n';
-            loop (repaired :: acc) rest
-        in
-        loop [] missing)
-      |> Result.map_error (fun msg ->
-        Persistence_failed ("legacy schedule notes encoding failed: " ^ msg))
-    in
-    Ok (Some (payload, repaired_notes))
-;;
-
 (* Precondition: for [FileSystem], caller already holds the lease fence via
    [Workspace_utils.commit_under_held_lease config (schedules_path config)].
    [keep_written] runs inside that fence only when the observed inode and
@@ -913,26 +860,18 @@ let append_encoded_notes_under_fence config ~(current_index : notes_index) ~note
 ;;
 
 let read_notes_for_schedule_result config ~schedule_id =
-  let* legacy_notes =
-    match load config with
-    | Loaded raw -> Ok raw.legacy_notes
-    | Recovered (raw, _) -> Ok raw.legacy_notes
-    | Fresh -> Ok []
-    | Corrupt { primary_err; recovery_err } ->
-      Error (Corrupt_notes_ledger (Corrupt_read_ledger { primary_err; recovery_err }))
+  let* () =
+    read_state_observed config
+    |> Result.map (fun _ -> ())
+    |> Result.map_error (fun error -> Corrupt_notes_ledger error)
   in
   let* notes_idx =
     load_notes_index config
     |> Result.map_error (fun detail -> Corrupt_notes_log detail)
   in
-  let merged =
-    match legacy_notes with
-    | [] -> notes_idx
-    | _ :: _ -> List.fold_left insert_note_into_index notes_idx legacy_notes
-  in
   let rev_notes =
     Option.value
-      (Schedule_id_map.find_opt schedule_id merged.rev_by_schedule_id)
+      (Schedule_id_map.find_opt schedule_id notes_idx.rev_by_schedule_id)
       ~default:[]
   in
   Ok (List.rev rev_notes)
@@ -954,8 +893,8 @@ let encode_state_payload state =
       Workspace_utils.encode_json_compact_with_value raw_json
     in
     let reread =
-      if json == raw_json then Ok { state; legacy_notes = [] }
-      else raw_ledger_of_yojson json
+      if json == raw_json then Ok state
+      else state_of_yojson json
     in
     content, reread)
   |> Result.map_error (fun msg -> Persistence_failed ("ledger encoding failed: " ^ msg))
@@ -1065,33 +1004,11 @@ let with_observed_mutation_core config f =
 
 let with_observed_mutation config f =
   with_observed_mutation_core config (fun ~mark_attempted ->
-    let observed_write ~legacy_notes config state =
-      (* Mark attempted at entry so encoding/publication failures still trigger
-         observer revalidation, while keeping all disk I/O after encoding. *)
+    let observed_write config state =
+      (* Mark attempted before encoding so failures also trigger revalidation. *)
       mark_attempted ();
       let* content, reread = encode_state_payload state in
-      let* legacy_plan =
-        match legacy_notes with
-        | [] -> Ok None
-        | _ :: _ ->
-          let* current_index =
-            load_notes_index config
-            |> Result.map_error (fun msg ->
-              Persistence_failed ("schedule notes load failed: " ^ msg))
-          in
-          let* batch = prepare_legacy_notes_batch ~current_index legacy_notes in
-          Ok (Option.map (fun (payload, notes) -> current_index, payload, notes) batch)
-      in
       publish_under_ledger_lease config (fun () ->
-        let* () =
-          match legacy_plan with
-          | None -> Ok ()
-          | Some (current_index, payload, notes) ->
-            let* _ =
-              append_encoded_notes_under_fence config ~current_index ~notes payload
-            in
-            Ok ()
-        in
         write_encoded_state_under_fence config ~content ~reread)
     in
     f observed_write)
@@ -1412,8 +1329,7 @@ let replace_schedule schedules (updated : schedule_request) =
    of rewriting note history inside [schedules.json]. *)
 let append_note config ~schedule_id ~author_id ~author_kind ~body ~now =
   with_observed_mutation_core config (fun ~mark_attempted ->
-    let* raw = load_for_mutation_raw config in
-    let state = raw.state in
+    let* state = load_for_mutation config in
     match find_schedule state ~schedule_id with
     | None -> Error Schedule_not_found
     | Some _ ->
@@ -1423,19 +1339,7 @@ let append_note config ~schedule_id ~author_id ~author_kind ~body ~now =
           Persistence_failed ("schedule notes load failed: " ^ msg))
       in
       mark_attempted ();
-      let* legacy_batch =
-        prepare_legacy_notes_batch ~current_index:notes_idx raw.legacy_notes
-      in
-      let legacy_max_id =
-        List.fold_left
-          (fun acc (n : Schedule_domain.schedule_note) ->
-             match numeric_note_id_opt n.note_id with
-             | Some id -> max acc id
-             | None -> acc)
-          notes_idx.max_numeric_id
-          raw.legacy_notes
-      in
-      let next_numeric_id = max (state.version + 1) (legacy_max_id + 1) in
+      let next_numeric_id = max (state.version + 1) (notes_idx.max_numeric_id + 1) in
       let note =
         { Schedule_domain.note_id = string_of_int next_numeric_id
         ; schedule_id
@@ -1462,17 +1366,8 @@ let append_note config ~schedule_id ~author_id ~author_kind ~body ~now =
         }
       in
       let* content, reread = encode_state_payload next_state in
-      (* All validation and encoding succeeded. Enter a single lease-fenced
-         publication section: flush missing legacy notes first (if any), commit
-         the slim ledger + recovery mirror, then append the new note line. *)
+      (* The ledger and its note append share the same lease fence. *)
       publish_under_ledger_lease config (fun () ->
-        let* notes_idx =
-          match legacy_batch with
-          | None -> Ok notes_idx
-          | Some (payload, repaired_legacy) ->
-            append_encoded_notes_under_fence config ~current_index:notes_idx
-              ~notes:repaired_legacy payload
-        in
         let* () = write_encoded_state_under_fence config ~content ~reread in
         let* next_idx =
           append_encoded_notes_under_fence config ~current_index:notes_idx
@@ -1612,8 +1507,7 @@ let expiry_reaches_first_due ~runner_tick_sec (request : schedule_request) =
 
 let insert_request config ~runner_tick_sec (request : Schedule_domain.schedule_request) =
   with_observed_mutation config (fun write_state ->
-    let* raw = load_for_mutation_raw config in
-    let state = raw.state in
+    let* state = load_for_mutation config in
     match find_schedule state ~schedule_id:request.schedule_id with
     | Some _ -> Error Schedule_already_exists
     | None ->
@@ -1624,7 +1518,7 @@ let insert_request config ~runner_tick_sec (request : Schedule_domain.schedule_r
       let next_state =
         bump_state state ~schedules ~wakes:state.wakes
       in
-      let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+      let* () = write_state config next_state in
       Ok request)
 ;;
 
@@ -1678,8 +1572,7 @@ let authorize_mutation authority ~(current : schedule_request) ~target =
 let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Replace_timing)
     ?expected_instance_id (request : Schedule_domain.schedule_request) =
   with_observed_mutation config (fun write_state ->
-    let* raw = load_for_mutation_raw config in
-    let state = raw.state in
+    let* state = load_for_mutation config in
     match find_schedule state ~schedule_id:request.schedule_id with
     | None -> Error Schedule_not_found
     | Some current ->
@@ -1726,7 +1619,7 @@ let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Rep
         let* () = expiry_reaches_first_due ~runner_tick_sec request in
         let schedules = replace_schedule state.schedules request in
         let next_state = bump_state state ~schedules ~wakes:state.wakes in
-        let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+        let* () = write_state config next_state in
         Ok request)
       else Error (transition_refused state current ~attempted:Modify_schedule))
 ;;
@@ -1743,8 +1636,7 @@ let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Rep
    queue's own cancellation receipt, and the next occurrence fires as due. *)
 let cancel_request config ~authority ~schedule_id ~cancellation ~withdraw_queued_wakes =
   with_observed_mutation config (fun write_state ->
-    let* raw = load_for_mutation_raw config in
-    let state = raw.state in
+    let* state = load_for_mutation config in
     match find_schedule state ~schedule_id with
     | None -> Error Schedule_not_found
     | Some request ->
@@ -1776,7 +1668,7 @@ let cancel_request config ~authority ~schedule_id ~cancellation ~withdraw_queued
          let next_state =
            bump_state state ~schedules ~wakes
          in
-         let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+         let* () = write_state config next_state in
          Ok updated_request))
 ;;
 
@@ -1861,8 +1753,7 @@ let oldest_last_written state =
 
 let refresh_due config ~now ~retention_days =
   with_observed_mutation config (fun write_state ->
-    let* raw = load_for_mutation_raw config in
-    let state = raw.state in
+    let* state = load_for_mutation config in
     let schedules_rev, changed =
       List.fold_left
         (fun (schedules, changed) request ->
@@ -1905,15 +1796,14 @@ let refresh_due config ~now ~retention_days =
       let next_state =
         bump_state ~note_last_written_at state ~schedules ~wakes
       in
-      let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+      let* () = write_state config next_state in
       Ok (next_state, changed)))
 ;;
 
 let reschedule_due_recurring config ~now ~schedule_ids =
   let target_ids = Schedule_id_set.of_list schedule_ids in
   with_observed_mutation config (fun write_state ->
-    let* raw = load_for_mutation_raw config in
-    let state = raw.state in
+    let* state = load_for_mutation config in
     let schedules_rev, changed =
       List.fold_left
         (fun (schedules, changed) (request : schedule_request) ->
@@ -1934,7 +1824,7 @@ let reschedule_due_recurring config ~now ~schedule_ids =
       let next_state =
         bump_state state ~schedules ~wakes:state.wakes
       in
-      let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+      let* () = write_state config next_state in
       Ok (next_state, changed)))
 ;;
 
@@ -1949,7 +1839,7 @@ let attempt_unavailable schedule_id reason =
   Error (Running_attempt_unavailable { schedule_id; reason })
 ;;
 
-let load_authoritative_raw config ~schedule_id =
+let load_authoritative config ~schedule_id =
   match load_primary config with
   | Ok raw -> Ok raw
   | Error failure ->
@@ -1987,8 +1877,7 @@ let start_due_candidate ?started_at config ~now ~(candidate : schedule_request) 
   let started_at = Option.value started_at ~default:now in
   let schedule_id = candidate.schedule_id in
   with_observed_mutation config (fun write_state ->
-    let* raw = load_authoritative_raw config ~schedule_id in
-    let state = raw.state in
+    let* state = load_authoritative config ~schedule_id in
     match find_schedule state ~schedule_id with
     | None -> Error Schedule_not_found
     | Some request ->
@@ -2002,7 +1891,7 @@ let start_due_candidate ?started_at config ~now ~(candidate : schedule_request) 
         let schedules = replace_schedule state.schedules updated in
         let wakes = wake :: state.wakes in
         let next_state = bump_state state ~schedules ~wakes in
-        let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+        let* () = write_state config next_state in
         Ok { request = updated; attempt = { original = updated; attempt_id; scope } })
 ;;
 
@@ -2065,8 +1954,7 @@ let settle_running config ~now ~finished_at ~(attempt : running_attempt) verdict
     let* scope = attempt_scope config ~schedule_id in
     let* () = if same_scope scope attempt.scope then Ok ()
       else attempt_unavailable schedule_id "workspace or backend changed" in
-    let* raw = load_authoritative_raw config ~schedule_id in
-    let state = raw.state in
+    let* state = load_authoritative config ~schedule_id in
     match find_schedule state ~schedule_id with
     | None -> Error Schedule_not_found
     | Some request ->
@@ -2114,7 +2002,7 @@ let settle_running config ~now ~finished_at ~(attempt : running_attempt) verdict
         let wakes = List.map (fun current -> if is_attempt current
           then settle_wake ~finished_at verdict wake else current) state.wakes in
         let next_state = bump_state state ~schedules ~wakes in
-        let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+        let* () = write_state config next_state in
         Ok updated)
 ;;
 
@@ -2124,8 +2012,7 @@ let accept_running ?finished_at config ~now ~attempt ?detail () =
 
 let cancel_matching ?withdraw_queued_wakes config ~should_cancel =
   with_observed_mutation config (fun write_state ->
-    let* raw = load_for_mutation_raw config in
-    let state = raw.state in
+    let* state = load_for_mutation config in
     let rec cancel schedules changed matched = function
       | [] -> Ok (List.rev schedules, changed, List.rev matched)
       | (request : schedule_request) :: rest when not (should_cancel request) ->
@@ -2179,7 +2066,7 @@ let cancel_matching ?withdraw_queued_wakes config ~should_cancel =
              else wake)
           state.wakes
       in
-      write_state ~legacy_notes:raw.legacy_notes config (bump_state state ~schedules ~wakes)
+      write_state config (bump_state state ~schedules ~wakes)
     else Ok ())
 ;;
 
@@ -2195,8 +2082,7 @@ let retry_running ?finished_at config ~now ~attempt ~reason =
 let recover_running_on_startup config ~now =
   let reason = Interrupted_by_process_restart in
   with_observed_mutation config (fun write_state ->
-    let* raw = load_for_mutation_raw config in
-    let state = raw.state in
+    let* state = load_for_mutation config in
     let rec recover schedules_rev wakes recovered = function
       | [] -> Ok (List.rev schedules_rev, wakes, recovered)
       | (request : schedule_request) :: rest ->
@@ -2227,7 +2113,7 @@ let recover_running_on_startup config ~now =
       Ok (state, 0)
     else
       let next_state = bump_state state ~schedules ~wakes in
-      let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+      let* () = write_state config next_state in
       Ok (next_state, recovered))
 ;;
 
@@ -2237,8 +2123,7 @@ let fail_due_candidate ?attempted_at config ~now ~(candidate : schedule_request)
   let attempted_at = Option.value attempted_at ~default:now in
   let schedule_id = candidate.schedule_id in
   with_observed_mutation config (fun write_state ->
-    let* raw = load_authoritative_raw config ~schedule_id in
-    let state = raw.state in
+    let* state = load_authoritative config ~schedule_id in
     match find_schedule state ~schedule_id with
     | None -> Error Schedule_not_found
     | Some request ->
@@ -2257,14 +2142,13 @@ let fail_due_candidate ?attempted_at config ~now ~(candidate : schedule_request)
         let schedules = replace_schedule state.schedules updated in
         let wakes = wake :: state.wakes in
         let next_state = bump_state state ~schedules ~wakes in
-        let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+        let* () = write_state config next_state in
         Ok updated)
 ;;
 
 let prune_completed config =
   with_observed_mutation config (fun write_state ->
-    let* raw = load_for_mutation_raw config in
-    let state = raw.state in
+    let* state = load_for_mutation config in
     let before_count = List.length state.schedules in
     let schedules =
       List.filter
@@ -2300,7 +2184,7 @@ let prune_completed config =
       Ok (state, 0)
     else
       let next_state = bump_state ~note_last_written_at state ~schedules ~wakes in
-      let* () = write_state ~legacy_notes:raw.legacy_notes config next_state in
+      let* () = write_state config next_state in
       Ok (next_state, pruned_count))
 ;;
 

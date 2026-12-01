@@ -138,10 +138,13 @@ val keeper_speaker : Keeper_identity.Keeper_id.t -> speaker
     [speaker_name] both carry the Keeper id, since a Keeper has exactly one
     name. *)
 
-(** What a persisted row is for. [Passive_row] is conversation a Keeper sits
-    in but was not asked to answer: stored as typed data, it is never read as a
-    turn input, a mention or part of the owner-direct preview. A row with no
-    persisted disposition is [Conversation]. *)
+(** What a persisted row is for. [Passive_row] marks conversation a Keeper
+    sits in but was not asked to answer. This type only records the mark: no
+    reader treats a passive row differently yet. Skipping it for turn input and
+    for the owner-direct preview is planned in RFC
+    discord-server-binding-and-passive-reading, section 2.2, and the writer
+    never gives it a mention. A row with no persisted disposition is
+    [Conversation]. *)
 type disposition =
   | Conversation
   | Passive_row
@@ -235,9 +238,10 @@ type chat_message = {
       (** [Passive_row] only on a row written through the passive-context
           path; [Conversation] on every other row, including rows written
           before this field. A persisted value that is not a known
-          disposition drops the row (reported as a persistence read drop):
-          reading it as [Conversation] would show a passive row as ordinary
-          conversation. *)
+          disposition drops the row on the lenient read (reported as a
+          persistence read drop) and fails the strict read with
+          [Invalid_row_contract]: reading it as [Conversation] would show a
+          passive row as ordinary conversation. *)
 }
 
 

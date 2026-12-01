@@ -14,9 +14,10 @@
     [append_user_message_once] writes the user row of a delivery. Its
     [mention_policy] says whether the mentions are parsed from the content or
     the row is passive context. [disposition] marks the persisted row
-    [Passive_row] for conversation the Keeper was not asked to answer; it is
-    kept apart from [mention_policy] because a workspace message is passive
-    context for mentions yet is read as conversation.
+    [Passive_row] for conversation the Keeper was not asked to answer, and a
+    [Passive_row] never carries a mention, whatever [mention_policy] and
+    [extra_mentions] say. The two are kept apart because a workspace message is
+    passive context for mentions yet is read as conversation.
     [append_assistant_message] and [append_user_message] write one row with no
     delivery key, and count and log a write failure instead of returning it.
     [Keeper_chat_store] includes this module. *)

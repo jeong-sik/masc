@@ -1821,9 +1821,11 @@ let test_request_failure_roundtrip () =
       | messages ->
           Alcotest.failf "expected 2 rows, got %d" (List.length messages))
 
-(* A passive row keeps its disposition across a reload and names no mention,
-   an ordinary row reads as [Conversation], and a persisted disposition that
-   is not known drops the row instead of passing as ordinary conversation. *)
+(* A passive row keeps its disposition across a reload and names no mention
+   even when only the disposition is given, a later append still succeeds
+   beside it, the strict read accepts it, an ordinary row reads as
+   [Conversation], and a persisted disposition that is not known drops the row
+   on the lenient read and fails the strict read with its reason. *)
 let test_passive_row_disposition_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-passive-disposition" in
   Fun.protect
@@ -1836,34 +1838,62 @@ let test_passive_row_disposition_roundtrip () =
         | Error detail -> Alcotest.fail detail in
       let speaker = { K.speaker_id = Some "u1"; speaker_name = Some "ann";
                       speaker_authority = K.External } in
-      let append ?disposition ?mention_policy ~key content =
+      let append ?disposition ~key content =
         match K.append_user_message_once ~base_dir ~keeper_name
             ~delivery_key:(connector_key key) ~content ~speaker
-            ?disposition ?mention_policy () with
-        | Ok _ -> ()
+            ?disposition () with
+        | Ok (K.Appended _) -> ()
+        | Ok (K.Already_present _) -> Alcotest.failf "%s was already present" key
         | Error error -> Alcotest.fail error in
+      let passive_text = "ask @keeper-passive later" in
+      Alcotest.(check bool) "the passive text names a Keeper when parsed" true
+        (Masc.Keeper_lane_mentions.mention_ids_of_content passive_text <> []);
       append ~key:"ordinary" "hello @keeper-passive";
-      append ~key:"overheard" ~disposition:K.Passive_row
-        ~mention_policy:K.Passive_context "ask @keeper-passive later";
-      (match K.load ~base_dir ~keeper_name with
-       | [ordinary; passive] ->
-         Alcotest.(check bool) "an ordinary row reads as Conversation" true
-           (ordinary.K.disposition = K.Conversation);
-         Alcotest.(check bool) "a passive row keeps its disposition" true
-           (passive.K.disposition = K.Passive_row);
-         Alcotest.(check int) "a passive row names no mention" 0
-           (List.length passive.K.mentions)
-       | rows -> Alcotest.failf "expected 2 rows, got %d" (List.length rows));
-      let raw = read_file (chat_path ~base_dir ~keeper_name) in
-      Alcotest.(check bool) "only the passive row persists a disposition" true
+      (* Only the disposition is given: the default [Parse_mentions] policy
+         must not put the literal name into a passive row. *)
+      append ~key:"overheard" ~disposition:K.Passive_row passive_text;
+      append ~key:"after-passive" "a later ordinary row";
+      let check_rows rows =
+        match rows with
+        | [ordinary; passive; later] ->
+          Alcotest.(check bool) "an ordinary row reads as Conversation" true
+            (ordinary.K.disposition = K.Conversation);
+          Alcotest.(check bool) "an ordinary row keeps its parsed mention" true
+            (ordinary.K.mentions <> []);
+          Alcotest.(check bool) "a passive row keeps its disposition" true
+            (passive.K.disposition = K.Passive_row);
+          Alcotest.(check int) "a passive row names no mention" 0
+            (List.length passive.K.mentions);
+          Alcotest.(check bool) "a row after a passive row reads as Conversation" true
+            (later.K.disposition = K.Conversation)
+        | rows -> Alcotest.failf "expected 3 rows, got %d" (List.length rows) in
+      check_rows (K.load ~base_dir ~keeper_name);
+      (match K.load_all_result ~base_dir ~keeper_name with
+       | Ok rows -> check_rows rows
+       | Error error ->
+         Alcotest.failf "strict load rejected a passive row: %s"
+           (K.strict_decode_error_to_string error));
+      let path = chat_path ~base_dir ~keeper_name in
+      let raw = read_file path in
+      Alcotest.(check bool) "the passive row persists its disposition" true
         (String_util.contains_substring raw {|"disposition":"passive"|});
+      Alcotest.(check int) "only the passive row persists a disposition" 1
+        (String.split_on_char '\n' raw
+         |> List.filter (fun line -> String_util.contains_substring line {|"disposition"|})
+         |> List.length);
       let unknown_line =
         {|{"id":"row-unknown","role":"user","content":"x","ts":1.0,"disposition":"shout"}|} in
-      let oc = open_out_gen [ Open_append ] 0o600 (chat_path ~base_dir ~keeper_name) in
+      let oc = open_out_gen [ Open_append ] 0o600 path in
       output_string oc (unknown_line ^ "\n");
       close_out oc;
-      Alcotest.(check int) "an unknown disposition drops its row" 2
-        (List.length (K.load ~base_dir ~keeper_name)))
+      Alcotest.(check int) "an unknown disposition drops its row" 3
+        (List.length (K.load ~base_dir ~keeper_name));
+      match K.load_all_result ~base_dir ~keeper_name with
+      | Ok _ -> Alcotest.fail "strict load accepted an unknown disposition"
+      | Error error ->
+        Alcotest.(check string) "the strict error names the disposition"
+          (Printf.sprintf "%s:4 unknown chat row disposition \"shout\"" path)
+          (K.strict_decode_error_to_string error))
 
 let test_failure_completed_output_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-failure-output" in

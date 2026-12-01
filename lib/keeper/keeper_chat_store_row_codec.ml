@@ -121,7 +121,7 @@ let validate_row_fields fields =
     ; "external_message_id"; "workspace_id"; "speaker_id"; "speaker_name"
     ; "speaker_authority"; "audio"; "blocks"; "turn_ref"; "failure_kind"
     ; "stream_lifecycle"; "approval_lifecycle"; "delivery_key"
-    ; "transcript_slot"; "source" ] in
+    ; "transcript_slot"; "disposition"; "source" ] in
   match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
   | None -> Ok ()
   | Some (key, _) -> Error (Printf.sprintf "unknown chat row field %S" key)

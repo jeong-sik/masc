@@ -332,6 +332,10 @@ let parse_json_decoded ~file_path json : parsed_line =
             (Printf.sprintf "unknown chat row disposition %s"
                (Yojson.Safe.to_string other))
     in
+    let strict_decode_error = match disposition, strict_decode_error with
+      | Error detail, None -> Some (Invalid_row_contract detail)
+      | Error _, Some _ | Ok _, (Some _ | None) -> strict_decode_error
+    in
     let delivery_execution_identity_valid =
       match delivery_provenance with
       | Some provenance ->

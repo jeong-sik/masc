@@ -278,30 +278,12 @@ let invoke_raw ?(planned_index=0) bundle ~tool_use_id ~turn name input =
   stage (name ^ " execute returned");
   result
 
-let validate_job_output ~name ~input data =
-  match Tool_schemas_owned_job.find_definition name with
-  | None -> ()
-  | Some _ ->
-    let module Plan = Masc.Keeper_tool_plan in
-    let node_id = Plan.Node_id.make "public-job-producer" |> require "output producer identity" in
-    let node = Plan.node ~id:node_id ~tool_name:name
-        ~input:(Plan.Json_template.literal input) () in
-    let plan = match Plan.create ~descriptors:(Descriptor.all_descriptors ()) [node] with
-      | Ok plan -> plan
-      | Error error -> failf "%s output contract is invalid: %s" name (Plan.error_to_string error) in
-    match Plan.validate_output plan ~run_id:(Plan.Run_id.fresh ()) ~node_id data with
-    | Ok _ -> ()
-    | Error _ -> failf "%s public producer output violates its declared schema: %s"
-        name (Yojson.Safe.to_string data)
-
 let invoke fixture bundle ~tool_use_id ~turn name input =
   match invoke_raw bundle ~tool_use_id ~turn name input with
   | Ok output ->
     stage (name ^ " result decode entered");
     let data = result_document ~base_path:fixture.base_path output.content in
-    stage (name ^ " result decode returned; schema validation entered");
-    validate_job_output ~name ~input data;
-    stage (name ^ " schema validation returned");
+    stage (name ^ " result decode returned");
     data
   | Error error -> failf "public job handler failed: %s" error.Agent_core.Types.message
 

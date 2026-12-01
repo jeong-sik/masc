@@ -348,6 +348,29 @@ let schema_version_of_doc doc =
       ] )
 ;;
 
+let watchdog_key = "turn.provider_call_deadline_sec"
+let first_event_key = "turn.first_event_timeout_sec"
+let idle_gap_key = "turn.stream_idle_timeout_sec"
+
+let turn_timeout_issue doc =
+  let open Env_config_keeper.KeeperKeepalive in
+  let number key = Option.bind (List.assoc_opt key doc) numeric_value in
+  let watchdog =
+    Option.value ~default:provider_call_deadline_failsafe_floor_sec (number watchdog_key)
+  in
+  match stream_budget_exceeding_watchdog ~first_event:(number first_event_key)
+          ~idle_gap:(number idle_gap_key) ~watchdog with
+  | None -> None
+  | Some (budget, minimum) ->
+    let budget_key = match budget with First_event -> first_event_key | Idle_gap -> idle_gap_key in
+    let detail =
+      Printf.sprintf "%s interrupts %s early. Set %s to at least %s seconds, or lower the stream timeout."
+        watchdog_key budget_key watchdog_key
+        (Keeper_runtime_setting_registry.display_file_float minimum)
+    in
+    Some (validation_issue ~key:budget_key ~kind:Out_of_range ~severity:Error detail)
+;;
+
 let validate_doc doc =
   let schema_version, schema_issues = schema_version_of_doc doc in
   let forward_schema = schema_version > current_schema_version in
@@ -377,13 +400,37 @@ let validate_doc doc =
       schema_issues
       doc
   in
+  let issues =
+    if List.exists (fun issue -> issue.severity = Error) issues then issues
+    else match turn_timeout_issue doc with
+      | None -> issues
+      | Some issue -> issue :: issues
+  in
   { schema_version; forward_schema; issues = List.rev issues }
 ;;
 
 let validate_source_text source_text =
-  match Keeper_toml_loader.parse_toml source_text with
-  | Result.Error message -> Result.Error message
-  | Ok doc -> Ok (validate_doc doc)
+  Result.map validate_doc (Keeper_toml_loader.parse_toml source_text)
+;;
+
+let validate_turn_timeouts source_text =
+  let open Result.Syntax in
+  let* doc = Keeper_toml_loader.parse_toml source_text in
+  let invalid_value =
+    List.find_map
+      (fun key ->
+         let ( let* ) = Option.bind in
+         let* value = List.assoc_opt key doc in
+         let* row = Keeper_runtime_setting_registry.find_by_toml_key key in
+         validate_setting_value key row value)
+      [watchdog_key; first_event_key; idle_gap_key]
+  in
+  match invalid_value with
+  | Some issue -> Result.Error (issue.key ^ ": " ^ issue.detail)
+  | None ->
+    (match turn_timeout_issue doc with
+     | None -> Ok ()
+     | Some issue -> Result.Error issue.detail)
 ;;
 
 let validation_severity_label = function

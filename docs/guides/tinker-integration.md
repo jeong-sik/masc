@@ -51,25 +51,25 @@ max-concurrent = 4
 
 Do not add a `[models.tinker-inkling-2-small.capabilities]` block that copies the row. A runtime `accepted-reasoning-efforts` replaces the catalog ladder, so a copied ladder that lists `none` brings back the value the row leaves out.
 
-The row declares the following. The behaviour was measured on 2026-11-07, and the window again on 2026-11-21.
+The catalog declares the following inference behavior.
 
 | Fact | Row | What a request sees |
 | --- | --- | --- |
-| Window | 1,048,576 tokens, prompt plus `max_tokens` | MASC sends an exact-output request to this row without counting its tokens. The pre-dispatch window check runs only for a row with a `serving_constraint`, and this row has none. The endpoint answers an overflow with HTTP 400 and `{"detail": ...}`, and the exact walk moves to the next slot. The number is the sampling limit: on 2026-11-21 the endpoint's 400 named 1,048,576, and a prompt of 981,955 tokens answered 200. Models & Pricing names this ID `64K/1M train/sample`. 64K is its training limit, and 256K that of the separate ID `thinkingmachines/Inkling-2-Small:peft:262144`, which has no catalog row. |
+| Window | 1,048,576 tokens, prompt plus `max_tokens` | MASC sends an exact-output request to this row without counting its tokens. The pre-dispatch window check runs only for a row with a `serving_constraint`, and this row has none. The endpoint answers an overflow with HTTP 400 and `{"detail": ...}`, and the exact walk moves to the next slot. The provider documents this as the sampling limit for the base model. |
 | Reasoning ladder | `minimal`, `low`, `medium`, `high`, `xhigh` | `none` is refused before dispatch. The endpoint accepts it, but the model still reasoned on long prompts. An omitted effort means 0.9. Reasoning arrives on `reasoning_content` and is billed as completion tokens. |
 | `response_format` | Neither JSON mode nor native schema | The endpoint answers 200 to `json_schema` and `json_object` and applies neither. A provider-schema request is refused before dispatch. |
 | Tool choice | Tool calls, `required`, parallel calls | A named `tool_choice` is refused before dispatch, because it is neither documented nor measured. |
 | Image input | Not declared | An image is replaced by a text block naming what was dropped. The model page lists vision, but the OpenAI-compatible page documents no image input. |
 
-### Step 3: Select the slot and restart MASC
+### Step 3: Save the configuration and select the slot
 
-The example creates the slot ID `tinker.tinker-inkling-2-small`. Select it in the target Keeper or lane configuration; adding the tables does not replace existing selections. The runtime catalog is loaded at process startup, so restart the MASC server after editing `runtime.toml`. A running server does not hot-reload the new provider, model or checkpoint row.
+Save through the server’s runtime configuration editor to publish the provider, model and binding. After a disk-only edit, restart MASC. Select `tinker.tinker-inkling-2-small` in the target Keeper or lane configuration.
 
 ### Using Inkling-2-Small on an exact-output lane
 
 An exact-output slot binds to a catalog provider row, and to the model's catalog row or, for a model the catalog has no row for, the capabilities its binding declares. `tinker.tinker-inkling-2-small` binds to its row. A `tinker://` checkpoint is a slot only when its runtime.toml states the five capabilities an exact slot needs: `max-context`, and `accepted-reasoning-efforts`, `supports-response-format-json`, `supports-structured-output` and `max-output-tokens` in its capabilities block (next section). The provider preset does not stand in for any of these five; the rest of what an exact request reads describes the provider's API and follows the preset unless stated. A checkpoint that leaves one of the five out is left out as `Target_not_in_catalog`, and the boot log names the keys to write. Every exact-output lane MASC ships asks for JSON syntax: the schema travels in the prompt, and MASC parses and validates the reply before accepting it. The missing structured output does not keep the row off these lanes.
 
-Append `"tinker.tinker-inkling-2-small"` to the lane's `slots` list, such as `[runtime.exact_output_lanes.<lane>]` or `[runtime.addon_exact_lanes.<addon>.<output>]`, and restart. An exact lane sends the binding's `reasoning-effort`. In the 2026-11-07 replays at `low`, 17 of 17 librarian replies were valid both with `json_schema` on the request and with the schema carried in the prompt, which is what MASC sends to this row. Reasoning counts against the output budget: the largest of those replies used 3,172 output tokens. A lane without `max_output_tokens` sends no `max_tokens`, so the binding `max-tokens` never reaches an exact request and Tinker applies its own default of 4,096 (seen in a live 400 on 2026-11-08). The 3,172-token reply fits under that default too. Board agreement stayed below its pass line at every effort tried.
+Add `"tinker.tinker-inkling-2-small"` to the lane’s `slots` list and save. Check the save receipt and confirm the slot is present in the published lane. The binding supplies `reasoning-effort`. The lane’s `max_output_tokens` covers both reasoning and the answer. With no lane output budget, the provider chooses its default.
 
 ### Hot-Swapping a Fine-Tuned Checkpoint (`tinker://...`)
 
@@ -77,12 +77,12 @@ When `save_weights_for_sampler` produces a checkpoint URI, bind it as a new mode
 
 The checkpoint is an exact-output slot only when runtime.toml states five keys. `max-context` may sit on the model, the binding or the provider table. A provider's `max-context` is the operator's value too: it counts, answers for every model of that provider, and is read before the model table's. The capabilities block states the other four: `accepted-reasoning-efforts`, `supports-response-format-json`, `supports-structured-output` and `max-output-tokens`. The rest of what an exact request reads describes the provider's API and follows the `openai_chat` preset unless stated. Of those, `thinking-support` on the model table and `thinking-control-format` and `supports-system-prompt` in the block have keys; the schema dialect, document input and the endpoint's behaviour without a reasoning control have none.
 
-The example below states all five. Its effort ladder, JSON mode and native schema copy what the `thinkingmachines/Inkling-2-Small` row declares. That row declares no output ceiling; the example's 32,768 is the `max_tokens` the checkpoint's evaluation requests send. An exact request's `max_tokens` comes from the lane's `max_output_tokens`, and the declared `max-output-tokens` is used only to cut that value down. A lane without `max_output_tokens` sends no `max_tokens`, as above, so the example's Librarian lane states 32,768 as well. The lane's budget goes to every slot it lists, and the window counts it together with the prompt. A checkpoint's own behaviour was not measured, its window included: the row's 1,048,576 was measured on the base ID only. Declare the training limit of the base the run trained on: 65,536 for `thinkingmachines/Inkling-2-Small`, 262,144 for `thinkingmachines/Inkling-2-Small:peft:262144`. Restart MASC to load the row:
+The example uses an explicit output ceiling for the checkpoint. Each exact request takes its output budget from the lane. Measure the checkpoint’s sampling window, including prompt and output, and use that value for `max-context`. The packaged base model samples up to 1,048,576 tokens. A training context limit gives no sampling limit for a specific checkpoint. Use the 400,000-token example only after verifying that the checkpoint serves at least that much.
 
 ```toml
 [models.tinker-inkling-ckpt]
 api-name = "tinker://<run-id>:train:0/sampler_weights/<step>"
-max-context = 65536
+max-context = 400000
 tools-support = true
 thinking-support = true
 streaming = true
@@ -114,7 +114,7 @@ A `tinker://` model still uses `[providers.tinker]`, its credential and an accou
 
 ### Activation requirements and failure symptoms
 
-- Inference requires the complete provider, credential, model and `[tinker.<model>]` tables, a selected slot, a restarted server, network access and a non-empty valid key in the server environment. `[providers.tinker.healthcheck] path = "/models"` is retained for install/setup probes; server startup does **not** call it for admission.
+- Inference requires a published provider, credential, model and `[tinker.<model>]` binding, a selected slot, network access and a valid key in the server environment. `[providers.tinker.healthcheck] path = "/models"` is retained for install/setup probes; server startup does **not** call it for admission.
 - An unset or blank `TINKER_API_KEY` is refused before request dispatch with `Required provider credential is unavailable`. A rejected key or an account without model/checkpoint access fails on the actual inference call, or on an explicitly run `/models` setup probe, with the upstream authentication response (normally HTTP 401 or 403). Do not interpret successful TOML loading or server startup as live authentication proof.
 
 ---
@@ -126,7 +126,7 @@ The scripts in `scripts/tinker/librarian/` train a LoRA of `thinkingmachines/Ink
 - The evaluation is fixed before training. `pass_lines.json` pins the request shape, the E-real records by digest, the audited E-synth requests by sha256, the gates and the bytes of the harness modules. `eval_admission.py` refuses to run when a pinned file changed, and `train_sft.py` refuses to train unless `pass_lines.json` has the sha256 it names.
 - The scripts read the exact-request store in place. No store content is copied into the repository; committed evidence holds numbers, IDs and verdicts.
 - Every script that calls Tinker takes `--budget`. The sampling scripts stop before a call whose worst-case price would pass it, and `train_sft.py` stops before training when its estimate does. `train_sft.py --dry-run` prints the estimate and trains nothing.
-- `train_sft.py` saves the weights with `save_weights_for_sampler`. Bind the returned `tinker://` path as in the checkpoint section of §1, with the 262,144 window of the base the run trained on.
+- `train_sft.py` saves the weights with `save_weights_for_sampler`. Bind the returned `tinker://` path as in the checkpoint section of §1, using the verified sampling window of that checkpoint.
 
 ---
 
@@ -134,23 +134,12 @@ The scripts in `scripts/tinker/librarian/` train a LoRA of `thinkingmachines/Ink
 
 ### Stop inference and training
 
-First move every Keeper and lane selection away from `tinker.tinker-inkling-2-small` and any `tinker://` checkpoint slot. Then comment or remove the Tinker provider/credential/healthcheck tables, all Tinker model tables and the capability tables of `tinker://` profiles, and their `[tinker.<model>]` rows, and restart MASC. Removing only `[providers.tinker]` while leaving a selected model is not a clean disable. Removing the runtime rows does not stop a training or evaluation script already running on the host.
+First move every Keeper and lane selection away from `tinker.tinker-inkling-2-small` and any `tinker://` checkpoint slot. Then comment or remove the Tinker provider/credential/healthcheck tables, all Tinker model tables and the capability tables of `tinker://` profiles, and their `[tinker.<model>]` rows. Save through the server editor, or restart after a disk-only edit. Removing only `[providers.tinker]` while leaving a selected model is not a clean disable. Removing the runtime rows does not stop a training or evaluation script already running on the host.
 
 The scripts in `scripts/tinker/librarian/` are one-shot commands; stop invoking them. Remove `TINKER_API_KEY` from the service environment only when no remaining Tinker consumer needs it. TOML edits do not delete remote training runs or `tinker://` checkpoints; manage those through Tinker separately.
 
 ---
 
-## 4. Pricing & Model Selection Reference
+## 4. Model selection and pricing
 
-Training & sampling prices in USD per million tokens, "as of October 19, 2026" on the [Tinker pricing page](https://thinkingmachines.ai/tinker/pricing/). Context, size and type come from [Models & Pricing](https://tinker-docs.thinkingmachines.ai/tinker/models/models_and_pricing/). Both were checked on 2026-11-07. The Context column is the training limit. On 2026-11-21 the page named the two Inkling 2 Small rows `64K/1M train/sample` and `256K/1M train/sample`: both sample up to 1M tokens. Only `thinkingmachines/Inkling-2-Small` has an AGENT_CORE catalog row.
-
-| Model ID | Total / active params | Type | Context | Prefill (cached) | Sample | Train |
-| --- | --- | --- | --- | --- | --- | --- |
-| `thinkingmachines/Inkling-2-Small` | 594B / 17B MoE | Hybrid + Vision | 64K | $0.30 ($0.03) | $1.00 | $1.50 |
-| `thinkingmachines/Inkling-2-Small:peft:262144` | 594B / 17B MoE | Hybrid + Vision | 256K | $0.30 ($0.03) | $1.00 | $3.00 |
-| `thinkingmachines/Inkling` | 975B / 41B MoE | Hybrid + Audio + Vision | 64K | $1.87 ($0.374) | $4.68 | $5.61 |
-| `Qwen/Qwen3.8-27B` | 27B / 27B dense | Hybrid + Vision | 64K | $0.6975 ($0.1395) | $5.595 | $4.103 |
-| `Qwen/Qwen3.8-27B:peft:262144` | 27B / 27B dense | Hybrid + Vision | 256K | $0.6975 ($0.1395) | $5.595 | $7.46 |
-| `zai-org/GLM-5.3-Flash:peft:262144` | 320B / 18B MoE | Reasoning | 256K | $0.84 ($0.168) | $2.11 | $5.58 |
-
-The Models & Pricing page does not say which models export LoRA weights. Check `save_weights_external` support for a model before relying on it.
+Use the provider’s [Models & Pricing](https://tinker-docs.thinkingmachines.ai/tinker/models/models_and_pricing/) table for current model availability, training limits, sampling limits and prices. Check `save_weights_external` support before selecting a model for portable checkpoints.

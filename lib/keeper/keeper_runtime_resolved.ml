@@ -162,29 +162,26 @@ let freeze_from_current () =
     | Env | Toml -> true
     | Default | Failsafe_floor -> false
   in
-  (* A single correction should cover both declared budgets. A fallback
-     floor is not an operator-declared budget and must not raise the bound. *)
-  let minimum_deadline =
-    List.fold_left
-      (fun maximum field ->
-         if declared field && field.value > maximum then field.value else maximum)
-      provider_call_deadline_sec.value
-      [ first_event_timeout_sec; stream_idle_timeout_sec ]
-  in
-  let refuse_shorter_than ~budget_name (budget : float field) =
-    if declared budget && provider_call_deadline_sec.value < budget.value
-    then
-      raise
-        (Env_config_core.Config_error
-           (Printf.sprintf
-              "%s is shorter than %s: the no-progress threshold would end a silence \
-               that budget still allows; declare turn.provider_call_deadline_sec >= %s"
-              (describe "provider_call_deadline_sec" provider_call_deadline_sec)
-              (describe budget_name budget)
-              (Keeper_runtime_setting_registry.display_file_float minimum_deadline)))
-  in
-  refuse_shorter_than ~budget_name:"first_event_timeout_sec" first_event_timeout_sec;
-  refuse_shorter_than ~budget_name:"stream_idle_timeout_sec" stream_idle_timeout_sec;
+  let explicit field = if declared field then Some field.value else None in
+  (match Env_config_keeper.KeeperKeepalive.stream_budget_exceeding_watchdog
+           ~first_event:(explicit first_event_timeout_sec)
+           ~idle_gap:(explicit stream_idle_timeout_sec)
+           ~watchdog:provider_call_deadline_sec.value with
+   | None -> ()
+   | Some (budget, minimum_deadline) ->
+     let budget_name, budget =
+       match budget with
+       | First_event -> "first_event_timeout_sec", first_event_timeout_sec
+       | Idle_gap -> "stream_idle_timeout_sec", stream_idle_timeout_sec
+     in
+     raise
+       (Env_config_core.Config_error
+          (Printf.sprintf
+             "%s is shorter than %s: the no-progress threshold would end a silence \
+              that budget still allows; declare turn.provider_call_deadline_sec >= %s"
+             (describe "provider_call_deadline_sec" provider_call_deadline_sec)
+             (describe budget_name budget)
+             (Keeper_runtime_setting_registry.display_file_float minimum_deadline))));
   {
     stream_idle_timeout_sec;
     first_event_timeout_sec;

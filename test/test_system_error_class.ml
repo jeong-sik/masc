@@ -1,9 +1,4 @@
-(** Unit tests for the typed System_error_class SSOT.
-
-    Covers (a) errno → variant priority over substring matching,
-    (b) substring vocabulary union of the four pre-existing inline
-    matchers, (c) [Other s] verbatim preservation including original
-    casing, and (d) wire-tag stability for downstream consumers. *)
+(** Named pressure classes require typed errno evidence. *)
 
 open Alcotest
 
@@ -12,64 +7,6 @@ module S = System_error_class
 let tag = testable Fmt.string String.equal
 
 let check_tag label expected actual = check tag label expected (S.to_short_tag actual)
-
-(* ---- classify_string: errno-keyword substrings ---- *)
-
-let test_classify_string_fd_too_many_open_files () =
-  check_tag "too many open files" "fd_exhaustion"
-    (S.classify_string "Sys_error(\"Eio.Io Unix_error (Too many open files in system, ...)\")")
-
-let test_classify_string_fd_errno_substrings () =
-  check_tag "ENFILE" "fd_exhaustion" (S.classify_string "ENFILE: too many");
-  check_tag "EMFILE" "fd_exhaustion" (S.classify_string "EMFILE on open");
-  check_tag "file descriptor" "fd_exhaustion" (S.classify_string "Too many file descriptors");
-  check_tag "os error 24" "fd_exhaustion" (S.classify_string "io error: os error 24")
-
-let test_classify_string_disk_substrings () =
-  check_tag "no space left" "disk_exhaustion"
-    (S.classify_string "No space left on device, \"write\", \"/tmp/x\"");
-  check_tag "ENOSPC" "disk_exhaustion" (S.classify_string "ENOSPC on append");
-  check_tag "disk quota" "disk_exhaustion" (S.classify_string "Disk quota exceeded");
-  check_tag "quota exceeded" "disk_exhaustion" (S.classify_string "Quota exceeded");
-  check_tag "disk full" "disk_exhaustion" (S.classify_string "disk full");
-  check_tag "not enough space" "disk_exhaustion" (S.classify_string "not enough space available")
-
-let test_classify_string_permission_substrings () =
-  check_tag "permission denied" "permission_denied" (S.classify_string "Permission denied");
-  check_tag "EACCES" "permission_denied" (S.classify_string "EACCES on open");
-  check_tag "EPERM" "permission_denied" (S.classify_string "EPERM: cannot bind");
-  check_tag "operation not permitted" "permission_denied"
-    (S.classify_string "Operation not permitted")
-
-let test_classify_string_connection_refused () =
-  check_tag "connection refused" "connection_refused" (S.classify_string "Connection refused");
-  check_tag "ECONNREFUSED" "connection_refused" (S.classify_string "ECONNREFUSED on connect")
-
-let test_classify_string_timeout () =
-  check_tag "ETIMEDOUT" "timeout" (S.classify_string "ETIMEDOUT on read");
-  check_tag "timed out" "timeout" (S.classify_string "connect: timed out");
-  check_tag "operation timed out" "timeout" (S.classify_string "Operation timed out")
-
-(* ---- classify_string: case-insensitive ---- *)
-
-let test_classify_string_case_insensitive () =
-  check_tag "uppercase FD" "fd_exhaustion" (S.classify_string "TOO MANY OPEN FILES");
-  check_tag "mixed case disk" "disk_exhaustion" (S.classify_string "Disk FULL")
-
-(* ---- classify_string: unclassified → Other s verbatim ---- *)
-
-let test_classify_string_other_preserves_input () =
-  let raw = "Unrelated_error(BadCert)" in
-  match S.classify_string raw with
-  | S.Other s ->
-    check string "Other preserves original casing" raw s;
-    check_tag "tag is 'other'" "other" (S.Other s)
-  | _ -> fail "expected Other variant"
-
-let test_classify_string_empty_input () =
-  check_tag "empty string → Other" "other" (S.classify_string "")
-
-(* ---- classify_exn: errno priority over string match ---- *)
 
 let test_classify_exn_errno_emfile () =
   check_tag "EMFILE" "fd_exhaustion"
@@ -98,22 +35,6 @@ let test_classify_exn_errno_econnrefused () =
 let test_classify_exn_errno_etimedout () =
   check_tag "ETIMEDOUT" "timeout"
     (S.classify_exn (Unix.Unix_error (Unix.ETIMEDOUT, "read", "")))
-
-(* Regression: errno priority means an EMFILE Unix_error must classify
-   as fd_exhaustion even though Printexc.to_string would also surface
-   "Too many open files" via the substring path.  Both paths must
-   agree, and the errno path must execute first. *)
-let test_classify_exn_errno_priority_over_string () =
-  check_tag "Unix_error errno path wins" "fd_exhaustion"
-    (S.classify_exn (Unix.Unix_error (Unix.EMFILE, "syscall", "arg")))
-
-(* String payloads ([Sys_error], [Failure]) are the one place the text is read:
-   the payload is a string by construction. *)
-let test_classify_exn_fallback_to_string () =
-  check_tag "Sys_error falls through to string" "disk_exhaustion"
-    (S.classify_exn (Sys_error "No space left on device"));
-  check_tag "Failure falls through to other" "other"
-    (S.classify_exn (Failure "unrelated"))
 
 (* ---- classify_exn: Eio structured paths (#49742) ---- *)
 
@@ -185,9 +106,24 @@ let test_classify_exn_rendered_text_is_not_parsed () =
   check_tag "custom exception with needle text" "other"
     (S.classify_exn (Needle_in_payload "connection refused by upstream"))
 
-let test_classify_exn_string_payloads_keep_boundary_parse () =
-  check_tag "Sys_error payload" "fd_exhaustion" (S.classify_exn (Sys_error "Too many open files"));
-  check_tag "Failure payload" "timeout" (S.classify_exn (Failure "connect: timed out"))
+let test_classify_exn_opaque_diagnostics () =
+  let check_other label raw exn =
+    match S.classify_exn exn with
+    | S.Other message -> check string label raw message
+    | S.Fd_exhaustion | S.Disk_exhaustion | S.Permission_denied
+    | S.Connection_refused | S.Timeout -> fail "expected an unclassified diagnostic"
+  in
+  let tokenfile = "/data/tokenfile.jsonl" in
+  let missing = tokenfile ^ ": No such file or directory" in
+  let denied = "/data/superpermissions.jsonl: Permission denied" in
+  check_other "filename contains ENFILE" missing (Sys_error missing);
+  check_other "filename contains EPERM" denied (Failure denied);
+  check_tag "typed ENOENT at the same filename" "other"
+    (S.classify_exn (Unix.Unix_error (Unix.ENOENT, "open", tokenfile)));
+  check_tag "typed EMFILE at the same filename" "fd_exhaustion"
+    (S.classify_exn (Unix.Unix_error (Unix.EMFILE, "open", tokenfile)));
+  check_tag "typed ENOSPC at the same filename" "disk_exhaustion"
+    (S.classify_exn (Unix.Unix_error (Unix.ENOSPC, "write", tokenfile)))
 
 (* ---- errno_of_unix_error / errno_of_exn ---- *)
 
@@ -248,19 +184,7 @@ let test_to_short_tag_all_variants () =
 
 let () =
   run "system_error_class"
-    [ ( "classify_string"
-      , [ test_case "FD: too many open files" `Quick test_classify_string_fd_too_many_open_files
-        ; test_case "FD: errno substrings" `Quick test_classify_string_fd_errno_substrings
-        ; test_case "Disk: substrings" `Quick test_classify_string_disk_substrings
-        ; test_case "Permission: substrings" `Quick
-            test_classify_string_permission_substrings
-        ; test_case "Connection refused" `Quick test_classify_string_connection_refused
-        ; test_case "Timeout" `Quick test_classify_string_timeout
-        ; test_case "case-insensitive" `Quick test_classify_string_case_insensitive
-        ; test_case "Other preserves input" `Quick test_classify_string_other_preserves_input
-        ; test_case "empty string" `Quick test_classify_string_empty_input
-        ] )
-    ; ( "classify_exn"
+    [ ( "classify_exn"
       , [ test_case "EMFILE" `Quick test_classify_exn_errno_emfile
         ; test_case "ENFILE" `Quick test_classify_exn_errno_enfile
         ; test_case "ENOSPC" `Quick test_classify_exn_errno_enospc
@@ -268,10 +192,6 @@ let () =
         ; test_case "EPERM" `Quick test_classify_exn_errno_eperm
         ; test_case "ECONNREFUSED" `Quick test_classify_exn_errno_econnrefused
         ; test_case "ETIMEDOUT" `Quick test_classify_exn_errno_etimedout
-        ; test_case "errno priority over string match" `Quick
-            test_classify_exn_errno_priority_over_string
-        ; test_case "fallback to classify_string" `Quick
-            test_classify_exn_fallback_to_string
         ; test_case "ENOENT is Other" `Quick test_classify_exn_enoent_is_other
         ; test_case "Eio: bare backend errno" `Quick test_classify_exn_eio_bare_backend
         ; test_case "Eio: Fs vocabulary" `Quick test_classify_exn_eio_fs_vocabulary
@@ -279,8 +199,8 @@ let () =
         ; test_case "Eio: Multiple / Multiple_io" `Quick test_classify_exn_eio_multiple
         ; test_case "rendered text is not parsed" `Quick
             test_classify_exn_rendered_text_is_not_parsed
-        ; test_case "string payloads keep boundary parse" `Quick
-            test_classify_exn_string_payloads_keep_boundary_parse
+        ; test_case "opaque diagnostics stay verbatim" `Quick
+            test_classify_exn_opaque_diagnostics
         ] )
     ; ( "errno"
       , [ test_case "named errnos" `Quick test_errno_of_unix_error_named

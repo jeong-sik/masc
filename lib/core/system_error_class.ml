@@ -1,15 +1,5 @@
-(* SSOT for OS-level / runtime error classification.
-   See system_error_class.mli for the contract.  This module stays total and
-   light on dependencies ([String_util], [Unix] and the Eio exception shapes
-   this library already links) so that [Telemetry_coverage_gap.record] and the
-   pressure reactors can use it without new transitive deps.
-
-   Classifying an exception is structural: the errno is read from
-   [Unix.Unix_error] or from the [Eio_unix.Unix_error] backend payload that
-   Eio nests inside [Eio.Exn.Io].  Only payloads that are strings by
-   construction ([Sys_error], [Failure]) go through [classify_string]; the
-   rendered [Printexc.to_string] of an arbitrary exception is never re-parsed
-   (constitution [closed_sum_over_string] / [parse_at_boundary], #49742). *)
+(* Classify Unix and Eio I/O errors from their typed errno. Diagnostics are
+   retained for display, since paths and exception payloads are arbitrary text. *)
 
 type t =
   | Fd_exhaustion
@@ -18,51 +8,6 @@ type t =
   | Connection_refused
   | Timeout
   | Other of string
-
-(* Vocabulary union of the four pre-existing inline matchers.  Add a new
-   entry here only when paired with a backend reactor + RFC (see .mli
-   docstring). *)
-
-let fd_needles =
-  [ "too many open files"
-  ; "emfile"
-  ; "enfile"
-  ; "file descriptor"
-  ; "os error 24"
-  ; "execve: too many open files"
-  ; "fd leak"
-  ]
-
-let disk_needles =
-  [ "no space left on device"
-  ; "enospc"
-  ; "disk quota exceeded"
-  ; "quota exceeded"
-  ; "disk full"
-  ; "not enough space"
-  ]
-
-let permission_needles =
-  [ "permission denied"
-  ; "eacces"
-  ; "eperm"
-  ; "operation not permitted"
-  ]
-
-let connection_refused_needles = [ "connection refused"; "econnrefused" ]
-
-let timeout_needles = [ "etimedout"; "timed out"; "operation timed out" ]
-
-let any_match s needles = List.exists (String_util.contains_substring_ci s) needles
-
-let classify_string s =
-  if String.length s = 0 then Other s
-  else if any_match s fd_needles then Fd_exhaustion
-  else if any_match s disk_needles then Disk_exhaustion
-  else if any_match s permission_needles then Permission_denied
-  else if any_match s connection_refused_needles then Connection_refused
-  else if any_match s timeout_needles then Timeout
-  else Other s
 
 type errno =
   | Emfile
@@ -161,16 +106,10 @@ let classify_exn exn =
   | Some Econnrefused -> Connection_refused
   | Some Etimedout -> Timeout
   | Some (Enoent | Epipe | Eaddrinuse | Eaddrnotavail | Other_errno _) ->
-    (* The errno is the answer and names no class.  The rendered exception is
-       kept verbatim, never scanned for a needle that its syscall argument
-       (a file name, say) may happen to contain. *)
     Other (Printexc.to_string exn)
   | None ->
     (match exn with
-     | Sys_error message | Failure message ->
-       (* The payload is a string by construction: this is the boundary parse
-          [classify_string] exists for. *)
-       classify_string message
+     | Sys_error message | Failure message -> Other message
      | _ -> Other (Printexc.to_string exn))
 
 let to_short_tag = function

@@ -17,8 +17,7 @@ let string_opt_json = function
 (* Derive (raw_error, error_class) from the optional [exn] /
    [error] inputs.  When both are present, [error] wins for the wire
    value (caller's explicit string is authoritative) while [exn] is
-   still used for the typed errno match.  When only [error] is given,
-   [classify_string] runs over it for the typed tag. *)
+   still used for the typed errno match. A text-only error has class [Other]. *)
 let derive_error_and_class ~error ~exn =
   match exn, error with
   | Some e, Some explicit ->
@@ -27,9 +26,7 @@ let derive_error_and_class ~error ~exn =
   | Some e, None ->
       let cls = System_error_class.classify_exn e in
       (Some (Printexc.to_string e), Some cls)
-  | None, Some s ->
-      let cls = System_error_class.classify_string s in
-      (Some s, Some cls)
+  | None, Some s -> (Some s, Some (System_error_class.Other s))
   | None, None -> (None, None)
 
 let class_json = function

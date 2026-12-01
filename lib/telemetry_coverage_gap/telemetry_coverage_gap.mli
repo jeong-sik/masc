@@ -55,8 +55,8 @@ val record :
     [error_class] (errno match → typed variant) and uses
     [Printexc.to_string exn] as the raw [error] string unless an
     explicit [error] argument is also supplied. When [exn] is absent
-    but [error] is present, [classify_string] runs over [error] for
-    the typed tag. When both are absent, [error_class] is [`Null].
+    but [error] is present, the tag is [other]. When both are absent,
+    [error_class] is [`Null].
 
     The wire row carries an [error_class] field alongside the existing
     [error] field — readers key on the typed tag, not on substrings of

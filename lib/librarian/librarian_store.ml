@@ -51,7 +51,8 @@ let read_snapshot_bytes path : (string, Snapshot_fault.t) result =
   | Ok (Some bytes) -> Ok bytes
   | Error (Fs_compat.Not_a_regular_file (_ : Unix.file_kind)) ->
     Error Snapshot_fault.Not_a_snapshot_file
-  | Error (Fs_compat.Regular_file_unreadable (_ : string)) -> Error Snapshot_fault.Not_read
+  | Error (Fs_compat.Regular_file_unix_error _ | Fs_compat.Regular_file_unreadable _) ->
+    Error Snapshot_fault.Not_read
 ;;
 
 let decode_snapshot bytes =

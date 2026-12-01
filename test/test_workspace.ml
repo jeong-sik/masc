@@ -1177,7 +1177,12 @@ let test_fd_pressure_exn_classification () =
     "other Unix errors are not FD pressure"
     false
     (Workspace.is_fd_pressure_exn
-       (Unix.Unix_error (Unix.ETIMEDOUT, "connect", "api")))
+       (Unix.Unix_error (Unix.ETIMEDOUT, "connect", "api")));
+  Alcotest.(check bool)
+    "a path that contains ENFILE does not trigger pressure"
+    false
+    (Workspace.is_fd_pressure_exn
+       (Sys_error "/data/tokenfile.jsonl: No such file or directory"))
 
 (* ============================================================ *)
 (* Input Validation Tests                                       *)

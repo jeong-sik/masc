@@ -93,14 +93,21 @@ let parse_json_content_result ~context content =
   if trimmed = "" then Ok (`Assoc [])
   else Safe_ops.parse_json_off_fiber ~context trimmed
 
-let read_json_local_result_exn path =
+let read_agent_json_file_opt path =
   try
-    let* () =
-      if Sys.file_exists path then Ok ()
-      else Error (Json_read_error (Printf.sprintf "File not found: %s" path))
-    in
-    parse_json_content_result ~context:path (Fs_compat.load_file path)
-    |> Result.map_error (fun msg -> Json_read_error msg)
+    match Fs_compat.load_regular_file_opt path with
+    | Ok None -> Ok None
+    | Ok (Some content) ->
+        parse_json_content_result ~context:path content
+        |> Result.map Option.some
+        |> Result.map_error (fun msg -> Json_read_error msg)
+    | Error (Fs_compat.Regular_file_unix_error { error; function_name; argument }) ->
+        Error (Json_read_exn (Unix.Unix_error (error, function_name, argument)))
+    | Error (Fs_compat.Regular_file_unreadable detail) ->
+        Error (Json_read_error detail)
+    | Error (Fs_compat.Not_a_regular_file _ as error) ->
+        let detail = Fs_compat.regular_file_read_error_to_string error in
+        Error (Json_read_error (Printf.sprintf "%s: %s" path detail))
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn -> Error (Json_read_exn exn)
@@ -399,15 +406,16 @@ let read_agent_json_result config path =
   | Some key ->
       (match config.backend with
        | FileSystem _ ->
-           let* exists =
-             try Ok (Sys.file_exists path) with
-             | Eio.Cancel.Cancelled _ as e -> raise e
-             | exn -> Error (Json_read_exn exn)
-           in
-           if exists then read_json_local_result_exn path
-           else read_agent_json_from_backend config key
+           let* local = read_agent_json_file_opt path in
+           (match local with
+            | Some json -> Ok json
+            | None -> read_agent_json_from_backend config key)
        | Memory _ -> read_agent_json_from_backend config key)
-  | None -> read_json_local_result_exn path
+  | None ->
+      let* local = read_agent_json_file_opt path in
+      (match local with
+       | Some json -> Ok json
+       | None -> Error (Json_read_error (Printf.sprintf "File not found: %s" path)))
 
 let read_agent_result config path =
   let* json =

@@ -8,28 +8,12 @@
     in [Other s] — parse-don't-validate escape hatch, not a catch-all. *)
 
 type t =
-  | Fd_exhaustion
-      (** [Unix.EMFILE] / [Unix.ENFILE], or substrings
-          ["too many open files"], ["emfile"], ["enfile"],
-          ["file descriptor"], ["os error 24"]. *)
-  | Disk_exhaustion
-      (** [Unix.ENOSPC], or substrings
-          ["no space left on device"], ["enospc"],
-          ["disk quota exceeded"], ["quota exceeded"], ["disk full"],
-          ["not enough space"]. *)
-  | Permission_denied
-      (** [Unix.EACCES] / [Unix.EPERM], or substrings
-          ["permission denied"], ["eacces"], ["eperm"],
-          ["operation not permitted"]. *)
-  | Connection_refused
-      (** [Unix.ECONNREFUSED], or substrings ["connection refused"],
-          ["econnrefused"]. *)
-  | Timeout
-      (** [Unix.ETIMEDOUT], or substrings ["etimedout"], ["timed out"],
-          ["operation timed out"]. *)
-  | Other of string
-      (** Unclassified error.  The string is the verbatim input that
-          [classify_string] received, preserving original casing. *)
+  | Fd_exhaustion  (** [Unix.EMFILE] or [Unix.ENFILE]. *)
+  | Disk_exhaustion  (** [Unix.ENOSPC]. *)
+  | Permission_denied  (** [Unix.EACCES] or [Unix.EPERM]. *)
+  | Connection_refused  (** [Unix.ECONNREFUSED]. *)
+  | Timeout  (** [Unix.ETIMEDOUT]. *)
+  | Other of string  (** Unclassified diagnostic text. *)
 
 (** The errnos MASC acts on, as a closed sum of our own.
 
@@ -64,20 +48,12 @@ val errno_of_exn : exn -> errno option
     payload Eio nests inside [Eio.Exn.Io] — bare as [Eio.Exn.X] or under the
     [Eio.Fs.E] / [Eio.Net.E] vocabularies, including [Eio.Exn.Multiple_io]
     members; and for the first such member of [Eio.Exn.Multiple].  [None] for
-    every other exception.  Text carried by [Sys_error] or [Failure] is not
-    parsed here; use [classify_exn] for that. *)
+    every other exception. *)
 
 val classify_exn : exn -> t
-(** The errno found by [errno_of_exn] decides first.  Without one, only a
-    payload that is a string by construction — [Sys_error], [Failure] — is
-    read by [classify_string]; every other exception, cancellation included,
-    is [Other (Printexc.to_string exn)] verbatim.  The rendered text of an
-    errno-carrying exception is never scanned, so a file name that contains
-    ["disk full"] cannot turn an [ENOENT] into [Disk_exhaustion]. *)
-
-val classify_string : string -> t
-(** Case-insensitive substring match against the unified vocabulary.
-    Returns [Other s] (original casing preserved) when no class matches. *)
+(** A named class is returned only for a matching errno from [errno_of_exn].
+    [Sys_error] and [Failure] diagnostics are retained verbatim in [Other].
+    Other unclassified exceptions retain [Printexc.to_string exn] in [Other]. *)
 
 val to_short_tag : t -> string
 (** Stable wire-format tag.  Returns one of:

@@ -230,7 +230,6 @@ let runtime_context
     ; publication_recovery
     ; ctx_work
     ; source_context
-    ; owned_job_replay = None
     ; execution_scope
     ; turn_sandbox_factory
     ; sw

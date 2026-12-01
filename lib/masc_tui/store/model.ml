@@ -2765,8 +2765,8 @@ let inline_modal_for kind =
           {
             key = "unmentioned";
             label =
-              Say.make ~ko:"안 부른 글 (Discord, wake 또는 ignore)"
-                ~en:"Unmentioned messages (Discord, wake or ignore)";
+              Say.make ~ko:"안 부른 글 (Discord, passive·wake·ignore, 비우면 passive)"
+                ~en:"Unmentioned messages (Discord: passive, wake or ignore; blank is passive)";
             value = "";
             required = false;
             secret = false;

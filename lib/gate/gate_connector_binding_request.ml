@@ -88,11 +88,8 @@ let stance_of_fields fields =
     | None -> Ok Binding.default_stance.unmentioned
     | Some value ->
       (match Binding.unmentioned_of_string value with
-       | Some ((Binding.Ignore | Binding.Wake) as unmentioned) -> Ok unmentioned
-       (* The store reads [Passive], but this route does not take it until the
-          Dashboard and TUI read a passive row (RFC
-          discord-server-binding-and-passive-reading, layer 4). *)
-       | Some Binding.Passive | None -> Error "unmentioned must be ignore or wake")
+       | Some unmentioned -> Ok unmentioned
+       | None -> Error "unmentioned must be ignore, passive or wake")
   in
   Ok { Binding.trigger; unmentioned }
 ;;

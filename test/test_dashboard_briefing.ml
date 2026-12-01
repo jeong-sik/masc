@@ -502,6 +502,7 @@ let make_message ?mention ~seq ~from_agent ~content () : Types.message =
   { request_id = Printf.sprintf "wmsg-test-%d" seq;
     seq;
     from_agent;
+    sender_origin = None;
     msg_type = "broadcast";
     content;
     mention;

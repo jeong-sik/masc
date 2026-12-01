@@ -13,7 +13,9 @@
     ends; a later registration of that name refills it with its own read, so
     nothing of the deleted Keeper is handed out. *)
 
-val set : base_path:string -> string -> Keeper_event_queue.t -> Keeper_event_queue.t Atomic.t
+val set_for_base_path :
+  base_path:Keeper_registry_types.Registry_base_path.t ->
+  string -> Keeper_event_queue.t -> Keeper_event_queue.t Atomic.t
 (** [set ~base_path name pending] puts [pending] in the Keeper's cell, making
     the cell if there is none, and returns it. A registration calls it with
     its read of the durable queue, under the queue owner lock. A registration
@@ -26,3 +28,7 @@ val publish : base_path:string -> string -> Keeper_event_queue.t -> unit
     there is one. Each commit calls it from [after_commit], under the queue
     owner lock. A Keeper that has not registered in this process has no cell;
     its registration reads the durable queue. *)
+
+val publish_for_base_path :
+  base_path:Keeper_registry_types.Registry_base_path.t ->
+  string -> Keeper_event_queue.t -> unit

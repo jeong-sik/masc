@@ -852,6 +852,102 @@ let test_registry_nested_masc_path () =
       | None -> fail "nested registration displaced the parent Keeper")
 ;;
 
+let test_nested_keeper_directives_and_event_intake () =
+  let workspace = temp_dir "registry_nested_directive" in
+  Fun.protect
+    ~finally:(fun () -> KR.For_testing.clear (); cleanup_dir workspace)
+    (fun () ->
+      Eio_main.run @@ fun env ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Eio.Switch.run @@ fun sw ->
+      KR.For_testing.clear ();
+      let child = Filename.concat workspace Common.masc_dirname in
+      let root_dir = Filename.concat child Common.masc_dirname in
+      let child_input = Filename.concat root_dir Common.masc_dirname in
+      List.iter (fun dir -> Unix.mkdir dir 0o700) [ child; root_dir; child_input ];
+      let name = "nested-directive" in
+      let meta = make_meta name in
+      let install_owner base_path =
+        let config = Masc.Workspace.default_config base_path in
+        (* The fixture supplies the same admission spelling as the registry
+           calls. Each pool stores its metadata under its own workspace input. *)
+        let config = { config with base_path } in
+        (match Masc.Keeper_meta_store.replace_snapshot config meta with
+         | Ok () -> ()
+         | Error detail -> fail detail);
+        match Masc.Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+        | Ok _ -> config
+        | Error error -> fail (Masc.Keeper_owner_registry.install_error_to_string error)
+      in
+      let parent_config = install_owner workspace in
+      let child_config = install_owner child_input in
+      let stimulus post_id : Keeper_event_queue.stimulus =
+        { post_id; urgency = Normal; arrived_at = 1.0; payload = Bootstrap }
+      in
+      let wake ~base_path post_id =
+        Masc.Keeper_keepalive.wakeup_keeper ~base_path ~stimulus:(stimulus post_id) name
+      in
+      let post_ids queue =
+        Keeper_event_queue.to_list queue
+        |> List.map (fun (item : Keeper_event_queue.stimulus) -> item.post_id)
+      in
+      wake ~base_path:child_input "before-registration";
+      let parent = KR.For_testing.register ~base_path:workspace name meta in
+      let nested = KR.For_testing.register ~base_path:child_input name meta in
+      check (list string) "nested registration reads the already durable payload"
+        [ "before-registration" ] (post_ids (Atomic.get nested.event_queue));
+      Atomic.set parent.fiber_wakeup false;
+      Atomic.set nested.fiber_wakeup false;
+      wake ~base_path:child_input "after-registration";
+      check bool "only child receives the live wake" true (Atomic.get nested.fiber_wakeup);
+      check bool "child wake never signals parent" false (Atomic.get parent.fiber_wakeup);
+      let durable ~base_path =
+        match Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:name with
+        | Ok queue -> post_ids queue
+        | Error detail -> fail detail
+      in
+      let nested_payloads = [ "before-registration"; "after-registration" ] |> List.sort String.compare in
+      check (list string) "only child holds both durable payloads" nested_payloads
+        (List.sort String.compare (durable ~base_path:child_input));
+      check (list string) "child cell follows its own durable commit" nested_payloads
+        (List.sort String.compare (post_ids (Atomic.get nested.event_queue)));
+      check (list string) "same-name parent queue is unchanged" [] (durable ~base_path:workspace);
+      Masc.Keeper_keepalive.process_directive ~base_path:child_input ~agent_name:name
+        Masc.Keeper_directive.Pause;
+      let observed ~base_path =
+        match KR.get ~base_path name with
+        | Some entry -> entry
+        | None -> fail "directive target disappeared from the registry"
+      in
+      let child_view = observed ~base_path:child_input in
+      let parent_view = observed ~base_path:workspace in
+      check bool "directive commits pause to the child owner and lane" true
+        (child_view.meta.paused && child_view.phase = KSM.Paused);
+      check bool "parent owner and lane stay running" true
+        ((not parent_view.meta.paused) && parent_view.phase = KSM.Running);
+      let persisted_pause config =
+        match Masc.Keeper_meta_store.read_meta config name with
+        | Ok (Some meta) -> meta.paused
+        | Ok None -> fail "owner metadata disappeared after pause"
+        | Error detail -> fail detail
+      in
+      check bool "only the child metadata store commits pause" true
+        (persisted_pause child_config && not (persisted_pause parent_config));
+      let module Fence = Masc.Keeper_shutdown_intake_fence in
+      let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
+      (match Fence.begin_shutdown ~base_path:child_input ~keeper_name:name ~operation_id with
+       | Reserved _ -> ()
+       | Already_reserved _ -> fail "new child fence was already reserved");
+      check bool "child shutdown never reserves the parent slot" true
+        (Option.is_none (Fence.shutdown_operation_id ~base_path:workspace ~keeper_name:name));
+      wake ~base_path:child_input "denied-by-child-shutdown";
+      wake ~base_path:workspace "parent-remains-open";
+      check (list string) "a fenced child receives no additional durable payload" nested_payloads
+        (List.sort String.compare (durable ~base_path:child_input));
+      check (list string) "parent still accepts its own payload" [ "parent-remains-open" ]
+        (durable ~base_path:workspace))
+;;
+
 let test_tool_usage_restore_uses_lifecycle_authority () =
   let dir = temp_dir "registry_tool_usage_restore" in
   Fun.protect
@@ -1385,7 +1481,9 @@ let () =
     "keeper_registry_hardening"
     [ ( "workspace_identity"
       , [ test_case "nested .masc path keeps one registry identity" `Quick
-            test_registry_nested_masc_path ] )
+            test_registry_nested_masc_path
+        ; test_case "nested Keeper owns its wake, directive and shutdown intake" `Quick
+            test_nested_keeper_directives_and_event_intake ] )
     ; ( "put_entry"
       , [ test_case "rejects meta name mismatch" `Quick test_put_entry_rejects_meta_name_mismatch ]
       )

@@ -51,6 +51,10 @@ val owner_identity_hash : owner_identity -> int
 val owner_identity_base_path : owner_identity -> string
 val owner_identity_keeper_name : owner_identity -> string
 
+val with_pending_locked_for_owner :
+  owner_identity -> (Keeper_event_queue.t -> 'a) -> ('a, string) result
+(** Read and publish the pending queue under the lock of a resolved owner. *)
+
 type exact_write_outcome =
   | Fsync_completed
   | Visible_sync_unconfirmed of string
@@ -560,6 +564,13 @@ val update_checked_result :
   keeper_name:string ->
   (Keeper_event_queue.t -> (Keeper_event_queue.t, string) result) ->
   (unit, string) result
+
+val update_checked_for_owner :
+  owner_identity ->
+  after_commit:(Keeper_event_queue.t -> unit) ->
+  (Keeper_event_queue.t -> (Keeper_event_queue.t, string) result) ->
+  (unit, string) result
+(** Commit and publish under the same resolved queue owner. *)
 
 val reprioritize_pending_result :
   ?after_commit:(Keeper_event_queue.t -> unit) ->

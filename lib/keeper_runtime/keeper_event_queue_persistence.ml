@@ -1105,11 +1105,8 @@ let load_with_projection ~projection ~base_path ~keeper_name =
 
 (* Every commit runs its [after_commit] under the owner lock, so [f] sees the
    durable pending queue with no commit between the read and [f]. *)
-let with_pending_locked_result ~base_path ~keeper_name f =
-  match resolve_owner ~base_path ~keeper_name with
-  | Error _ as error -> error
-  | Ok owner ->
-    Owner_lock.with_durable_lock owner (fun () ->
+let with_pending_locked_for_owner owner f =
+  Owner_lock.with_durable_lock owner (fun () ->
       let read =
         try load_state_unlocked owner |> Result.map State.pending with
         | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -1122,6 +1119,11 @@ let with_pending_locked_result ~base_path ~keeper_name f =
                (Printexc.to_string exn))
       in
       Result.map f read)
+;;
+
+let with_pending_locked_result ~base_path ~keeper_name f =
+  Result.bind (resolve_owner ~base_path ~keeper_name) (fun owner ->
+    with_pending_locked_for_owner owner f)
 ;;
 
 let load_result ~base_path ~keeper_name =
@@ -1366,19 +1368,15 @@ let commit_transform_unlocked
                 Ok value))))
 ;;
 
-let commit_transform
+let commit_transform_for_owner
       ?before_snapshot_write
       ?confirm_snapshot
       ?(strict_snapshot_durability = false)
-      ~base_path
-      ~keeper_name
+      owner
       ~after_commit
       transform
   =
-  match resolve_owner ~base_path ~keeper_name with
-  | Error _ as error -> error
-  | Ok owner ->
-    (try
+  try
        Owner_lock.with_durable_lock owner (fun () ->
          commit_transform_unlocked
            ?before_snapshot_write
@@ -1395,20 +1393,29 @@ let commit_transform
             "event queue transaction raised keeper=%s path=%s: %s"
             (keeper_name_of_owner owner)
             (snapshot_path_of_owner owner)
-            (Printexc.to_string exn)))
+            (Printexc.to_string exn))
 ;;
 
-let update_checked_result ?(after_commit = fun () -> ()) ~base_path ~keeper_name f =
-  commit_transform
-    ~base_path
-    ~keeper_name
-    ~after_commit:(fun _pending -> after_commit ())
+let commit_transform ?before_snapshot_write ?confirm_snapshot
+    ?strict_snapshot_durability ~base_path ~keeper_name ~after_commit transform =
+  Result.bind (resolve_owner ~base_path ~keeper_name) (fun owner ->
+    commit_transform_for_owner ?before_snapshot_write ?confirm_snapshot
+      ?strict_snapshot_durability owner ~after_commit transform)
+;;
+
+let update_checked_for_owner owner ~after_commit f =
+  commit_transform_for_owner owner ~after_commit
     (fun state ->
        match f (State.pending state) with
        | Error _ as error -> error
        | Ok pending ->
          State.with_pending_at ~admitted_at:(Unix.gettimeofday ()) pending state
          |> Result.map (fun state -> state, ()))
+;;
+
+let update_checked_result ?(after_commit = fun () -> ()) ~base_path ~keeper_name f =
+  Result.bind (resolve_owner ~base_path ~keeper_name) (fun owner ->
+    update_checked_for_owner owner ~after_commit:(fun _ -> after_commit ()) f)
 ;;
 
 let reprioritize_pending_result

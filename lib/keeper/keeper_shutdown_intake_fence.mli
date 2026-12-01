@@ -102,6 +102,12 @@ val run_durable_intake_if_open
   -> (intake_token -> 'a)
   -> 'a durable_intake_result
 
+val run_durable_intake_if_open_for_base_path
+  :  base_path:Keeper_registry_types.Registry_base_path.t
+  -> keeper_name:string
+  -> (intake_token -> 'a)
+  -> 'a durable_intake_result
+
 val run_durable_intake_observing
   :  base_path:string
   -> keeper_name:string

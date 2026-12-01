@@ -162,6 +162,12 @@ val apply_meta
     from the committed owner projection.  The existing lifecycle reservation
     remains the admission authority through the owner commit. *)
 
+val apply_meta_for_base_path
+  :  base_path:Keeper_registry_types.Registry_base_path.t
+  -> keeper_name:string
+  -> Keeper_owner_reducer.meta_command
+  -> (Keeper_meta_contract.keeper_meta option, command_error) result
+
 val allocate_turn
   :  base_path:string
   -> keeper_name:string

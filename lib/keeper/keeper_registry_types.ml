@@ -87,6 +87,7 @@ type registry_entry =
         wake consumes it with CAS, so active pre-turn work cannot queue an
         extra paid cycle. *)
   ; event_queue : Keeper_event_queue.t Atomic.t
+  ; event_queue_owner : Keeper_event_queue_persistence.owner_identity
   ; started_at : float
   ; egress_proxy_port : int option Atomic.t
   ; egress_proxy_auth : string option Atomic.t

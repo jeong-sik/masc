@@ -248,8 +248,8 @@ let unsafe_put_entry ~base_path name entry =
     result of [f entry] before installing; on validation error returns the
     health reason, emits [RegistryInvalidEntry] with [operation="update"], and
     leaves the original entry untouched.  Only CAS conflicts retry. *)
-let update_entry_internal ?lifecycle_token ~base_path name f =
-  let resolved_path = Registry_base_path.of_input_exn base_path in
+let update_entry_for_base_path ?lifecycle_token ~base_path:resolved_path name f =
+  let base_path = Registry_base_path.to_string resolved_path in
   let failure_reason_changed_after_commit = ref None in
   let result = Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path:resolved_path ~keeper_name:name (fun () ->
   match
@@ -315,7 +315,8 @@ let update_entry_internal ?lifecycle_token ~base_path name f =
   result
 ;;
 
-let update_entry ~base_path name f = update_entry_internal ~base_path name f
+let update_entry ~base_path name f =
+  update_entry_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name f
 
 type exact_update_result =
   | Exact_updated
@@ -476,6 +477,20 @@ type registration_error =
       ; detail : string
       }
 
+let read_registration_queue ~input_base_path ~resolved_path name =
+  let open Result.Syntax in
+  let* owner =
+    Keeper_event_queue_persistence.resolve_owner_identity ~base_path:input_base_path
+      ~keeper_name:name
+    |> Result.map_error Keeper_event_queue_persistence.owner_identity_error_to_string
+  in
+  let* pending =
+    Keeper_event_queue_persistence.with_pending_locked_for_owner owner
+      (Keeper_event_queue_cells.set_for_base_path ~base_path:resolved_path name)
+  in
+  Ok (owner, pending)
+;;
+
 let register_with_state_result
       ?lifecycle_token
       ?intake_token
@@ -510,13 +525,10 @@ let register_with_state_result
      after this read publishes to the cell the installed entry holds, so
      none lands between the read and the install unseen (#43494). *)
   match
-    Keeper_event_queue_persistence.with_pending_locked_result
-      ~base_path:input_base_path
-      ~keeper_name:name
-      (Keeper_event_queue_cells.set ~base_path:input_base_path name)
+    read_registration_queue ~input_base_path ~resolved_path name
   with
   | Error detail -> Error (Registration_event_queue_unavailable { keeper_name = name; detail })
-  | Ok event_queue ->
+  | Ok (event_queue_owner, event_queue) ->
   match Turn_failure_streak_store.load ~base_path ~keeper_name:name with
   | Error error ->
     Error
@@ -543,6 +555,7 @@ let register_with_state_result
     ; fiber_wakeup = Atomic.make false
     ; cadence_sleeping = Atomic.make false
     ; event_queue
+    ; event_queue_owner
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
     ; egress_proxy_auth = Atomic.make None
@@ -822,13 +835,10 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
      after this read publishes to the cell the installed entry holds, so
      none lands between the read and the install unseen (#43494). *)
   match
-    Keeper_event_queue_persistence.with_pending_locked_result
-      ~base_path:input_base_path
-      ~keeper_name:name
-      (Keeper_event_queue_cells.set ~base_path:input_base_path name)
+    read_registration_queue ~input_base_path ~resolved_path name
   with
   | Error detail -> Error (Restart_event_queue_unavailable { keeper_name = name; detail })
-  | Ok event_queue ->
+  | Ok (event_queue_owner, event_queue) ->
   match Turn_failure_streak_store.load ~base_path ~keeper_name:name with
   | Error error ->
     Error
@@ -855,6 +865,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; fiber_wakeup = Atomic.make false
     ; cadence_sleeping = Atomic.make false
     ; event_queue
+    ; event_queue_owner
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
     ; egress_proxy_auth = Atomic.make None
@@ -1156,12 +1167,12 @@ let project_owner_meta ~base_path ~name (entry : registry_entry) =
   | Owner_projection { meta = Some meta; _ } -> Some { entry with meta }
 ;;
 
-let get_with_health ~base_path name =
-  let resolved_path = Registry_base_path.of_input_exn base_path in
+let get_with_health_for_base_path ~base_path:resolved_path name =
   let key = registry_key_for_base_path ~base_path:resolved_path name in
   match StringMap.find_opt key (Atomic.get registry) with
   | None ->
-      Log.Keeper.debug "registry: lookup miss name=%s base_path=%s" name base_path;
+      Log.Keeper.debug "registry: lookup miss name=%s base_path=%s" name
+        (Registry_base_path.to_string resolved_path);
       None
   | Some entry ->
     Option.map
@@ -1169,8 +1180,12 @@ let get_with_health ~base_path name =
       (project_owner_meta ~base_path:resolved_path ~name entry)
 ;;
 
-let get ~base_path name =
-  match get_with_health ~base_path name with
+let get_with_health ~base_path name =
+  get_with_health_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name
+;;
+
+let get_for_base_path ~base_path name =
+  match get_with_health_for_base_path ~base_path name with
   | None -> None
   | Some (entry, Healthy) -> Some entry
   | Some
@@ -1182,6 +1197,10 @@ let get ~base_path name =
          | Name_mismatch _ ) as reason) ) ->
       record_invalid_registry_entry ~operation:"get" ~name reason;
       None
+;;
+
+let get ~base_path name =
+  get_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name
 ;;
 
 (* A walk reads its Keeper's sizes owner here, under the key [get] reads.

@@ -300,6 +300,8 @@ type registry_entry = {
           Layer turn must consult this queue at the start of every
           [emit] tick — see [specs/keeper-state-machine/KeeperEventQueue.tla]
           and the [TurnDequeue] action. *)
+  event_queue_owner : Keeper_event_queue_persistence.owner_identity;
+      (** Durable owner resolved when the registry entry was admitted. *)
   started_at : float;
   egress_proxy_port : int option Atomic.t;
       (** The port this keeper's egress proxy bound, once it has.

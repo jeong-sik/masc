@@ -774,9 +774,10 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
   in
   (match keeper_entry with
    | Some entry ->
-       Keeper_registry.record_tool_use
-         ~base_path:entry.base_path entry.name ~tool_name:name ~disposition:result;
-       Keeper_registry_tool_usage_persistence.mark_dirty ~base_path:entry.base_path entry.name
+       let base_path = Keeper_registry.Registry_base_path.of_entry entry in
+       Keeper_registry.record_tool_use_for_base_path
+         ~base_path entry.name ~tool_name:name ~disposition:result;
+       Keeper_registry_tool_usage_persistence.mark_dirty_for_base_path ~base_path entry.name
    | None -> ());
 
   (* #10358: classify failure mode at the dispatch boundary so

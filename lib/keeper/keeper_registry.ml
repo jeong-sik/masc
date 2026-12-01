@@ -419,10 +419,15 @@ let wakeup_running_entry ~intent (entry : registry_entry) =
        Deferred_not_running entry.phase)
 ;;
 
-let wakeup_running ~intent ~base_path name =
-  match StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry) with
+let wakeup_running_for_base_path ~intent ~base_path name =
+  match StringMap.find_opt (registry_key_for_base_path ~base_path name) (Atomic.get registry) with
   | None -> Deferred_unregistered
   | Some entry -> wakeup_running_entry ~intent entry
+;;
+
+let wakeup_running ~intent ~base_path name =
+  wakeup_running_for_base_path ~intent
+    ~base_path:(Registry_base_path.of_input_exn base_path) name
 ;;
 
 type exact_wakeup_outcome =
@@ -594,9 +599,9 @@ let set_board_cursor ~base_path name ts post_id =
 (* Safe without a mutex: updates go through [update_entry]'s CAS loop, so
    keeper-turn AGENT_CORE callbacks and runtime MCP server callbacks can both
    record usage for the same keeper without clobbering each other. *)
-let record_tool_use ~base_path name ~tool_name ~disposition =
+let record_tool_use_for_base_path ~base_path name ~tool_name ~disposition =
   match
-    update_entry ~base_path name (fun entry ->
+    update_entry_for_base_path ~base_path name (fun entry ->
       let e =
         match StringMap.find_opt tool_name entry.tool_usage with
         | Some e -> e
@@ -629,6 +634,11 @@ let record_tool_use ~base_path name ~tool_name ~disposition =
       name
       tool_name
       (registry_entry_validation_error_to_string err)
+;;
+
+let record_tool_use ~base_path name ~tool_name ~disposition =
+  record_tool_use_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path)
+    name ~tool_name ~disposition
 ;;
 
 let tool_usage_of ~base_path name =
@@ -987,9 +997,8 @@ let dispatch_event ~base_path name event =
   dispatch_event_with_audit ~base_path name event
 ;;
 
-let dispatch_event_and_log ~base_path name event =
-  match dispatch_event ~base_path name event with
-  | Ok tr -> Ok tr
+let dispatch_result_and_log name event = function
+  | Ok _ -> ()
   | Error e ->
     let reason_label =
       match e with
@@ -1001,13 +1010,6 @@ let dispatch_event_and_log ~base_path name event =
       Keeper_metrics.(to_string DispatchEventFailures)
       ~labels:[ "keeper", name; "reason", reason_label ]
       ();
-    Error e
-;;
-
-let dispatch_event_unit ~base_path name event =
-  match dispatch_event_and_log ~base_path name event with
-  | Ok _ -> ()
-  | Error e ->
     let error_str = Keeper_state_machine.transition_error_to_string e in
     Log.Keeper.emit
       Log.Warn
@@ -1018,6 +1020,14 @@ let dispatch_event_unit ~base_path name event =
           ; "error", `String error_str
           ])
       (Printf.sprintf "%s: dispatch_event failed: %s" name error_str)
+;;
+
+let dispatch_event_unit ~base_path name event =
+  dispatch_result_and_log name event (dispatch_event ~base_path name event)
+;;
+
+let dispatch_event_exact_unit (entry : registry_entry) event =
+  dispatch_result_and_log entry.name event (dispatch_event_exact entry event)
 ;;
 
 let prepare_fiber_launch ~base_path name =

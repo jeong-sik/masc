@@ -74,8 +74,7 @@ LESSON_LANE = "lesson/scenes"
 
 @dataclass(frozen=True, slots=True)
 class Lesson:
-    """The lesson output a binding names, and binding.since: where a session
-    that follows it reads from while no earlier session has asked (§3.8)."""
+    """The lesson output and the start time for record sources with no usable cursor."""
     source_id: str
     since: float
 
@@ -349,12 +348,9 @@ class Flow:
             after = self._start_cursor(grant, sessions, session.session_id)
             if after is not None:
                 return {"after": after}
-            # No session has asked yet, so nothing marks where the last one
-            # stopped: read what was made since the quiz began, not the
-            # workspace's whole history (#44537). A session that follows a
-            # lesson reads from the binding's since instead, so the records the
-            # lesson cited, older than the quiz's first session, are read too
-            # (RFC operator-quiz-follows-lesson §3.8).
+            # This source has no usable cursor. Start at the lesson's since
+            # when following a lesson, or at the opening of the quiz's first
+            # session when it runs independently.
             since = session.follows.since if session.follows is not None else sessions[0].opened_at
             return {"after": None, "since": since}
 

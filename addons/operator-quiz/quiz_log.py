@@ -469,11 +469,10 @@ class LessonUnreadable:
 
 @dataclass(frozen=True, slots=True)
 class FollowsLesson:
-    """Written with session_opened when the binding names a lesson source:
-    the session's new questions come only from records a lesson cited. While
-    no earlier session has asked, the session reads from since, the binding's
-    time, and not from the opening of the quiz's first session (RFC
-    operator-quiz-follows-lesson §3.8)."""
+    """Written with session_opened when the binding names a lesson source.
+    New questions draw from records cited by the lesson. For each record
+    source without a usable cursor, the session reads from the binding's
+    since (RFC operator-quiz-follows-lesson §3.8)."""
     session_id: str
     source_id: str
     since: float
@@ -710,7 +709,7 @@ class Session:
     answer: AnswerReceived | None
     grading: tuple[Grading, ...]  # in log order
     history_scope: str | None  # None means no domain context was recorded; never infer it from request wire.
-    follows: FollowsLesson | None  # the lesson this session follows and the time it first reads from
+    follows: FollowsLesson | None  # the lesson and the start time for record sources without a cursor
     scopes: tuple[LessonScopeApplied, ...]  # one per author request of a session that follows a lesson
     taught: frozenset[str]  # question ids whose source a lesson seen before the question had cited
 

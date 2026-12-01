@@ -1,5 +1,5 @@
 id = "operator-quiz"
-revision = "0.6.2"
+revision = "0.6.3"
 title = "Operator quiz"
 ui_category = "memory_judgment"
 contributions = ["derive", "act"]
@@ -96,7 +96,7 @@ binding_schema = '''{
           "additionalProperties": false},
         "description": "The scenes output of one operator-lesson installation. New questions come only from records the quiz read that the lesson cited; both declarations must give those records the same source_id. Records are read through binding.records either way."},
       "since": {"type": "number", "minimum": 0,
-        "description": "Unix time in seconds. Until a session has asked, a session reads records made from then on. Give the lesson declaration's since, so the records the lesson cites are read."},
+        "description": "Unix time in seconds. For each record source, the quiz resumes from the cursor left by an earlier session that asked. If that source has no usable cursor, the quiz reads from this time. Use the lesson declaration's since."},
       "language": {"type": "string", "minLength": 1,
         "description": "The language every question is written in, such as ko"},
       "timezone": {"type": "string", "minLength": 1,

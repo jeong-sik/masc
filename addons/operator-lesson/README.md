@@ -7,8 +7,8 @@ on, and a quote that is not in its record drops the scene.
 
 One `compose {scenes}` action is one lesson:
 
-1. The package reads each granted source from where the last outlined lesson
-   stopped, or from the binding's `since`.
+1. Each granted source resumes from a usable cursor left by an earlier
+   outlined lesson. A source without one starts at the binding's `since`.
 2. The `outline` output names what each scene is about and the records it may
    quote. An entry that names a record the lesson did not read is dropped.
 3. The `scene` output writes one scene per entry, from that entry's records

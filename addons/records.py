@@ -337,11 +337,13 @@ def grants_of_binding(binding: dict) -> tuple[Grant, ...]:
 
 
 def since_of_binding(binding: dict) -> float:
-    """binding.since: the Unix time, in seconds, a first session reads from
-    while no earlier session has moved the cursor. The lesson always reads it;
-    a quiz reads it when it follows a lesson."""
+    """Read the Unix timestamp used when a record source has no usable cursor.
+
+    The lesson requires binding.since. The quiz requires it when following a
+    lesson.
+    """
     since = binding.get("since")
-    problem = InvalidBinding("binding.since must be the Unix time, in seconds, the first session reads from")
+    problem = InvalidBinding("binding.since must be a finite, non-negative Unix timestamp in seconds")
     if isinstance(since, bool) or not isinstance(since, (int, float)):
         raise problem
     try:

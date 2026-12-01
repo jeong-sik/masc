@@ -33,6 +33,8 @@
 
 ### Fixed
 
+- When `masc_keeper_delegate_status`, `masc_keeper_delegate_status_many` or `masc_keeper_delegate_cancel` finds no operation of the caller's under the given `operation_id`, and exactly one operation the caller submitted to that Keeper has an id beginning with it, the refusal carries the whole id in `operation_id`, with `error_kind` `operation_id_begins_one_of_yours`, `given` and `target`. With more than one such operation it says `operation_id_begins_several_of_yours` and names no id. A beginning is still not read or cancelled as an id, and another caller's operation gets the same answer as an id no operation has (#55987).
+
 - Supervisor fork-rejection logs now set the `keeper_name` log field (#55947).
 - The shared Board list no longer cuts `offset` at 5000, so a reader that follows `has_more` reaches every chosen post (#55959).
 - The shared artifact list reads nothing when no artifact is chosen, so an unreadable artifact directory no longer turns an empty choice into 503, and a chosen id with no artifact is logged (#55976).

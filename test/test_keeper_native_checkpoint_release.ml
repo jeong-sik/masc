@@ -222,7 +222,7 @@ let run_call ~scenario root =
        match execution with
        | Owner.Operation_deferred -> ()
        | Owner.Operation_succeeded _ | Owner.Operation_failed _ ->
-         Eio.Promise.resolve resolve_settled execution)} in
+         Eio.Promise.resolve resolve_settled execution); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner)
     workspace |> require "install Owner" |> ignore;
   Keeper_direct_native_continuation.complete_restart_settlements

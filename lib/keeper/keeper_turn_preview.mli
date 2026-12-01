@@ -12,8 +12,9 @@ type response_channel =
   | Prefill of { response_id : string; processed_tokens : int; total_tokens : int }
   | Thinking
   | Text
-(** What the model's open response is emitting. [No_content] until its first
-    content delta. *)
+(** The latest observed phase of the open response. [No_content] is waiting
+    before any progress or content. [Prefill] carries counts from this
+    provider response and does not establish generated content. *)
 
 type tool_stage = Tool_requested | Tool_executing
 (** [Tool_requested]: the model is calling the tool and nothing says it runs.

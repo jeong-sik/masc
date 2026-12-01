@@ -334,7 +334,8 @@ val respond_no_store_json_value :
     headers computed from the request. *)
 
 val auth_error_json : Masc_domain.masc_error -> string
-(** Render an auth error as the standard JSON envelope. *)
+(** Render a public auth error as the standard JSON envelope. Credential store
+    outages have a fixed message and code. *)
 
 val auth_error_headers :
   status:Httpun.Status.t -> cors:(string * string) list -> (string * string) list
@@ -365,7 +366,8 @@ val auth_refusal_response :
   | `Too_many_requests
   | `Unauthorized ]
   * string
-(** Log the refusal and hand back the status and body. Every responder that
+(** Log the refusal and any credential store diagnostic, and return the public
+    status and body. Every responder that
     answers a refusal — the h1 responder, the h2 gateway, and the h2 route
     dispatcher — builds its response from here, so a refusal cannot be answered
     without a line. The status stays row-polymorphic so each protocol narrows
@@ -378,9 +380,8 @@ val respond_auth_error :
     protocols. *)
 
 val log_auth_refusal : protocol:string -> path:string -> status:int -> unit
-(** Log a refused request's endpoint and status. [auth_refusal_response] calls
-    this, and the h2 gateway's own responder goes through it too, so both
-    protocols leave the same line. The raw bearer is never logged. *)
+(** Log a refused request's endpoint and status. The raw bearer is never
+    logged. *)
 
 val auth_refusal_details : protocol:string -> path:string -> status:int -> Yojson.Safe.t
 (** The structured details [log_auth_refusal] emits: the protocol, the refused

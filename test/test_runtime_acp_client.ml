@@ -8413,7 +8413,7 @@ for line in sys.stdin:
         in
         let cfg =
           { (Runtime_acp_client.default_config ~driver:Runtime_acp_client.Muse_code ~cwd:tmp) with
-            cli_path = "python3"
+            cli_path = muse_python_shim ~dir:tmp
           ; args = [ mock_script ]
           }
         in

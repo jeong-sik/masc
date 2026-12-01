@@ -384,7 +384,7 @@ related: []
 | `threadId` | `keeper:<경로의 keeper>` | 400. Keeper 하나에 대화는 하나라 새 thread 를 만들 수 없다. 클라이언트 설정으로 threadId 를 정해야 한다. CopilotKit 기본값은 UUID 라 설정 없이는 이 갈래다. React 는 `CopilotChat` 의 `threadId`, Core 는 agent 의 `threadId` 가 그 설정이다(Q6) |
 | `runId` | 아무 문자열. 이 응답의 `RUN_*` 에 그대로 쓰고 저장하지 않는다 | — |
 | `messages` 의 마지막 user 메시지 | 그 id 로 operation 을 찾거나 만든다(아래). 그 뒤에 assistant·reasoning·tool 메시지가 있어도 같다 | user 메시지가 없으면 턴을 만들지 않는다. `RUN_STARTED` → `MESSAGES_SNAPSHOT` → `RUN_FINISHED` 로 닫는다 |
-| 그 메시지의 content part | text part 를 이어 붙여 입력으로 쓴다 | 다른 part 는 건너뛰고 `masc.KEEPER_INPUT_PART_SKIPPED` 를 보낸다(`run-input.md`: 쓸 수 없는 part 로 run 을 실패시키지 MUST NOT). text 가 하나도 없으면 턴을 만들지 않고 위처럼 닫는다 |
+| 그 메시지의 content part | text part 를 이어 붙여 입력으로 쓴다 | 다른 part 는 건너뛰고 `masc.KEEPER_INPUT_PART_SKIPPED` 를 보낸다(`run-input.md`: 쓸 수 없는 part 로 run 을 실패시키지 MUST NOT). 이은 글이 비었거나 공백뿐이면 턴을 만들지 않고 위처럼 닫는다 |
 | `protocolVersion` | 없음, `1.x`, 해석할 수 없는 값. 그대로 진행하고 응답에는 `"1.0"` 을 쓴다. `1.0` 이 아니면 서버 로그에 경고한다 | 다른 major 만 `RUN_STARTED` 전에 400 이다(`versioning.md`) |
 | `tools` | 무시한다. 첫 버전 Keeper 는 클라이언트 도구를 부르지 않는다 | — |
 | `context` | 첫 버전은 모델에 넘기지 않는다. `run-input.md` 의 SHOULD 를 따르지 않는 곳이다(Q6) | — |
@@ -423,9 +423,9 @@ related: []
     - journal 쓰기는 실패해도 턴을 멈추지 않는다(`keeper_chat_event_log.mli` `append`). 보존 기간이 지나면 지워진다(`server_runtime_startup_maintenance.ml`).
     - continuation 턴 하나의 쓰기가 통째로 빠지면 seq 는 이어지고 마지막 이벤트도 앞 턴의 경계라, journal 만 봐서는 빠진 것을 알 수 없다.
   - 각 요청의 user 행은 그 요청의 operation id로 찾는다. 답·tool 행은 `batch_membership.execution_id`의 delivery key로 찾고, 묶음이 없으면 요청의 operation id를 쓴다(`Server_keeper_operation_transcript.persist`). 미뤄진 runtime 시도(`Runtime_deferred`)는 tool 행만 쓴다(`tools_only`).
-  - 행에도 trace 에도 thinking 글이 없다. trace 의 thinking 줄은 metadata 만 남긴다(`trajectory.mli` `withheld_thinking_entry`: "cannot carry hidden content"). 그래서 이 길은 reasoning 을 보내지 않는다(아래 「reasoning」).
+  - 채팅 기록 행에서 snapshot 을 만든다. 채팅 행과 trace 의 thinking 줄에는 본문이 없고, trace 는 metadata 를 남긴다(`trajectory.mli` `withheld_thinking_entry`). operation journal 의 thinking 보존과 live 제한은 아래 「reasoning」을 따른다.
 - 응답은 live를 먼저 등록하고 operation 을 만들거나 찾은 뒤, 그 결과와 기록 상태로 갈린다.
-- 이 요청이 operation 을 새로 만들었으면(submit 의 `existing = false`) live frame 을 보낸다. live 를 먼저 등록했으므로 이 operation 의 이벤트는 모두 live 로 온다. 저장 사실 없이 submit 결과로 안다. `REASONING_*` 는 빼고 보낸다(아래 「reasoning」).
+- 이 요청이 operation 을 새로 만들었으면(submit 의 `existing = false`) live frame 을 보낸다. live 를 먼저 등록했으므로 이 operation 의 이벤트는 모두 live 로 온다. submit 결과의 `existing` 으로 안다. live 에는 「reasoning」의 송신 규칙을 적용한다.
 - 이미 있던 operation 에 붙으면 첫 claim 사실을 보지 않는다. 그 사실은 저장하지 않는다(정함 2026-12-01 운영자). `Queued` 는 claim 여부와 상관없이 하나로 다룬다.
   - 이 목적으로 저장한 사실은 없다. `claim_next` 는 native call 행을 쓰지 않고, journal 은 fail-open 이고 보존 기간이 지나면 지워진다.
   - 「`Queued` 이고 direct semantic execution 행이 없으면 claim 된 적 없다」는 지금 코드에서 읽어 낼 수 있다. running → queued 는 `requeue_continuation_with_db` 하나뿐이고(`keeper_chat_operation_store.ml:2276`), 그 호출 9곳이 같은 transaction 에서 그 행을 쓰거나 그 행이 있어야 들어간다(#55982 리뷰).
@@ -434,7 +434,7 @@ related: []
 
 | 경우 | 응답 |
 |---|---|
-| 새로 만든 operation | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 U) → live frame(`REASONING_*` 제외) → 기록으로 만든 끝 |
+| 새로 만든 operation | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 U) → live frame(「reasoning」 규칙 적용) → 기록으로 만든 끝 |
 | 이미 있던 `Queued` | `RUN_STARTED` → SSE comment → operation 이 끝나면 `MESSAGES_SNAPSHOT`(끝난 상태의 행) → 끝. live frame 은 보내지 않는다 |
 | 이미 있던 `Running` | 위와 같다 |
 | `Succeeded`·`Failed`·`Cancelled` | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 이 operation 의 행) → 기록으로 만든 끝(D2 「run 의 끝」) |
@@ -448,10 +448,11 @@ related: []
 - snapshot 범위: masc 기록의 마지막 N 행과 이 operation 의 행이다. user 행이 아직 없으면 operation source 의 메시지로 채운다.
   - N 은 단계 3 에서 응답 크기를 재고 정한다. 잘라 보내면 클라이언트 화면에서 그보다 앞 메시지가 지워진다. 다른 connector 에서 온 메시지도 masc 기록이라 들어간다.
 - reasoning: 이 길은 snapshot 에도 live 에도 reasoning 을 넣지 않는다(정함 2026-12-01 운영자, 아래 사실을 알린 뒤 다시 물음). masc 앱·Dashboard 의 live thinking 은 그대로다.
-  - masc 는 thinking 글을 저장하지 않는다. 그래서 snapshot 은 reasoning 글을 다시 줄 수 없다.
+  - 채팅 기록 행과 trace 에 thinking 본문이 없다. operation journal 에는 비밀값을 가린 thinking delta 와 snapshot 이 일정 기간 남을 수 있다(`Keeper_chat_event_log`). journal 은 fail-open 이고 보존 기간 뒤 정리된다. 이 길의 snapshot 은 채팅 행에서만 만들므로 journal 의 thinking 을 복원하지 않는다.
+  - 외부 응답으로 내보낼 projected frame 에서 reasoning 계열 `REASONING_*`, 본문을 담는 `masc.KEEPER_THINKING_SNAPSHOT`, 서명 크기만 담는 `masc.KEEPER_THINKING_SIGNATURE_DELTA` 를 제외한다. frame 종류와 CUSTOM 이름의 타입을 기준으로 구분한다.
   - `@ag-ui/client` 1.0.5 는 snapshot 에 reasoning 이 없으면 클라이언트의 reasoning 을 그 자리에 남기고, 바뀐 메시지는 뒤에 붙인다(`apply/default.ts:1327-1346`). live 로 reasoning 을 받은 클라이언트는 다음 snapshot 에서 그 reasoning 이 자기 질문 위로 올라가고, 턴마다 맨 위에 쌓인다. SDK 를 실제로 돌려 확인했다(두 턴, 결과 `[reasoning(1턴), user 1, assistant 1, user 2, ...]`).
   - 글 없는 reasoning 자리를 snapshot 에 넣으면 순서는 맞지만 live 로 본 글이 다음 턴에 비고, 창 안 어느 턴에도 trace 가 없으면 다시 위로 올라간다.
-  - 보이게 하려면 thinking 글을 저장해야 한다. 지금의 withheld 계약을 바꾸는 일이라 따로 정한다.
+  - 외부 클라이언트에서 reasoning 을 다시 표시하려면 snapshot 이 사용할 지속적인 본문 출처와 보존·노출 계약을 별도로 정한다.
 - 행 → 메시지:
 
 | 행 | 메시지 |
@@ -533,7 +534,7 @@ related: []
 3. **`RunAgentInput` 길**
    - 정함(2026-12-01): 첫 claim 사실은 저장하지 않는다. snapshot id 는 masc 가 정한 것만 쓰고, 이 길은 reasoning 을 보내지 않는다. 고쳐 다시 보낸 masc id 메시지는 conflict 다(「이벤트 순서」「operation 찾기」). CopilotKit 이 보내는 값은 Q6 에서 쟀다.
    - 확인: 새로 만든 operation 의 응답이 끝 전에 live frame 을 받는 시험, 입력 해석 표의 행마다 시험, 중복 전송 표의 행마다 시험(붙은 응답의 최종 글이 한 번인지 포함), `MESSAGES_SNAPSHOT` 을 포함한 응답이 순서 시험을 통과, snapshot frame 이 스키마 사본의 `MessagesSnapshotEvent` 를 통과.
-   - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, active native call 중 재시작해 다시 대기하는 경우, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. 묶음의 실행 head가 아닌 member로 다시 붙었을 때와 같은 operation 에 여러 번 다시 붙었을 때 snapshot 의 메시지 id 가 매번 같은지도 본다. 새로 만든 operation 의 live 에 `REASONING_*` 가 없는지, 고쳐 다시 보낸 masc id 메시지가 `idempotency_conflict` 인지도 본다. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
+   - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, active native call 중 재시작해 다시 대기하는 경우, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. 묶음의 실행 head가 아닌 member로 다시 붙었을 때와 같은 operation 에 여러 번 다시 붙었을 때 snapshot 의 메시지 id 가 매번 같은지도 본다. 새 operation 에 thinking delta·snapshot·signature 이벤트를 보내서 외부 live 응답에 thinking 본문이나 해당 frame 이 없고 assistant 글은 도착하는지 본다. 고쳐 다시 보낸 masc id 메시지가 `idempotency_conflict` 인지도 본다. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
 4. **외부 클라이언트 확인**(D4)
 
 ## 5. 열린 질문

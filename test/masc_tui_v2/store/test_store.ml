@@ -10881,7 +10881,6 @@ let test_feature_wave1_store_and_polish_nits () =
       art_a with
       id = "art-beta";
       title = "Beta Note";
-      body = { sha256 = "sha-beta-222"; bytes = 128; mime = "text/markdown" };
     }
   in
   let m_art =
@@ -10905,7 +10904,7 @@ let test_feature_wave1_store_and_polish_nits () =
              true
          | _ -> false)
        cmds_move);
-  (* Stale detail for art-alpha must be ignored while art-beta is selected *)
+  (* A content digest can be shared by two publications. *)
   let stale_detail : Wire_knowledge.published_artifact_detail =
     {
       artifact = art_a;
@@ -10922,7 +10921,7 @@ let test_feature_wave1_store_and_polish_nits () =
            reply = Msg.Reply_artifact_detail { id = "art-alpha"; result = Ok stale_detail };
          })
   in
-  Alcotest.(check bool) "stale Reply_artifact_detail ignored" true
+  Alcotest.(check bool) "stale detail with the same body digest is ignored" true
     (Option.is_none (Observed.to_option m_art_after_stale.knowledge.active_artifact_detail));
   let _, cmds_e =
     Update.step ~now:t1 m_art (Msg.Key_event (char_key "e"))
@@ -13714,7 +13713,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       summary = "";
       author = "alpha";
       created_at_unix = 1_795_254_000.0;
-      body = { sha256 = "sha-list-001"; bytes = 64; mime = "text/markdown" };
+      body = { sha256 = "same-artifact-bytes"; bytes = 128; mime = "text/html" };
     }
   in
   let art_dive : Wire_knowledge.artifact_entry =
@@ -13725,7 +13724,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       summary = "";
       author = "beta";
       created_at_unix = 1_795_254_100.0;
-      body = { sha256 = "sha-dive-002"; bytes = 128; mime = "text/html" };
+      body = art_list.body;
     }
   in
   let knowledge =
@@ -13847,6 +13846,33 @@ let test_media_viewer_follows_artifact_dive_target () =
              String.equal id art_dive.id
          | _ -> false)
        (Cmd.flatten cmds_share));
+  let other_publication =
+    { dive_detail with artifact = art_list; sharing = Some { shared = true; version = 7 } }
+  in
+  let m_wrong_detail =
+    {
+      m_with_ws with
+      knowledge =
+        Knowledge_store.apply_artifact_detail ~observed_at:t1 other_publication
+          m_with_ws.knowledge;
+    }
+  in
+  let _, cmds_wrong_detail =
+    Update_actions.execute_action ~now:t1 m_wrong_detail Keymap.Toggle_artifact_share
+  in
+  Alcotest.(check bool) "sharing requests the selected publication's detail" true
+    (List.exists
+       (function
+         | Cmd.Http_get { req = Cmd.Get_artifact_detail { id; revision = Some 2 }; _ } ->
+             String.equal id art_dive.id
+         | _ -> false)
+       (Cmd.flatten cmds_wrong_detail));
+  Alcotest.(check bool) "an equal digest cannot share a different publication" false
+    (List.exists
+       (function
+         | Cmd.Http_post { req = Cmd.Post_artifact_share _; _ } -> true
+         | _ -> false)
+       (Cmd.flatten cmds_wrong_detail));
   let withheld_detail = { dive_detail with sharing = None } in
   let m_withheld =
     {

@@ -3929,21 +3929,16 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_artifact_detail { id; result = Ok detail } ->
       (* Guard against stale out-of-order responses after selection changed. *)
       let matches_active =
-        let matches_target t =
-          String.equal t id
-          || String.equal t detail.artifact.id
-          || String.equal t detail.artifact.body.sha256
-        in
         match Knowledge_store.selected_artifact m.knowledge with
-        | Some sel ->
-            matches_target sel.id || matches_target sel.body.sha256
+        | Some sel -> String.equal sel.id id
         | None -> true
       in
       let matches_rev =
         Knowledge_store.matches_pending_artifact_revision
           ~id:detail.artifact.id ~revision:detail.artifact.revision m.knowledge
       in
-      if not (matches_active && matches_rev) then (m, [])
+      if not (String.equal id detail.artifact.id && matches_active && matches_rev)
+      then (m, [])
       else
         ( {
             m with
@@ -3955,8 +3950,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_artifact_detail { id; result = Error err } ->
       let matches_active =
         match Knowledge_store.selected_artifact m.knowledge with
-        | Some sel ->
-            String.equal sel.id id || String.equal sel.body.sha256 id
+        | Some sel -> String.equal sel.id id
         | None -> false
       in
       if not matches_active then (m, [])

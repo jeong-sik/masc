@@ -2222,6 +2222,16 @@ let standard_descriptor_closed descriptor =
 let closed_standard_descriptors () =
   List.filter standard_descriptor_closed [ Standard_input; Standard_output; Standard_error ]
 
+let reserve_missing_standard_descriptors () =
+  closed_standard_descriptors ()
+  |> List.iter (fun descriptor ->
+       let target = file_descr_of_standard descriptor in
+       let null = Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
+       if null <> target then
+         Fun.protect
+           ~finally:(fun () -> Unix.close null)
+           (fun () -> Unix.dup2 ~cloexec:true null target))
+
 (* No message goes with it: stderr may be the descriptor that is closed. *)
 let closed_standard_descriptor_exit_code = 3
 
@@ -2235,6 +2245,9 @@ let main () =
   match Array.to_list Sys.argv with
   | [ _; "--probe" ] -> print_endline (Exec_ssh_protocol.render_probe (probe ()))
   | [ argv0; flag; socket; owner ] when String.equal flag Exec_ssh_protocol.Relay.serve_flag ->
+    (* Reserve these numbers before opening the agent's listener or child
+       pipes. Only the relay supplies the child's standard streams. *)
+    reserve_missing_standard_descriptors ();
     Shim_agent.main ~host_signal_number ~argv0 ~socket ~owner
   | [ _ ] ->
     (match closed_standard_descriptors () with

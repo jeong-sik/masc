@@ -185,12 +185,14 @@ let exit_status =
 
 (* One relay in a forked child against one end of a socketpair; the test is
    the host on the other end. *)
-let start_relay ~program ~env =
+let start_relay_with_descriptors ~closed ~program ~env =
   let host, agent = Unix.socketpair ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
   match Unix.fork () with
   | 0 ->
     Unix.close host;
     (match
+       List.iter Unix.close closed;
+       Exec_shim.reserve_missing_standard_descriptors ();
        Shim_agent.relay ~conn:agent ~program ~env
          ~host_signal_number:Exec_shim.host_signal_number
      with
@@ -200,8 +202,10 @@ let start_relay ~program ~env =
     Unix.close agent;
     host, pid
 
-let relay_to_end ~program ~env request =
-  let host, pid = start_relay ~program ~env in
+let start_relay ~program ~env = start_relay_with_descriptors ~closed:[] ~program ~env
+
+let relay_to_end ?(closed = []) ~program ~env request =
+  let host, pid = start_relay_with_descriptors ~closed ~program ~env in
   send host request;
   let chunks = decode_all (read_until_eof host) in
   Unix.close host;
@@ -315,6 +319,22 @@ exit 9|}
   let outcome = outcome_of rest in
   check string "the probe output" "probe-out" outcome.stdout;
   check (list exit_status) "one exit" [ Relay.Exited 0 ] outcome.exits
+
+let test_relay_reserves_closed_standard_descriptors () =
+  with_temp_dir @@ fun dir ->
+  let program = write_script dir {|IFS= read -r line
+printf '%s' "$line"
+printf 'stderr' >&2
+exit 7|} in
+  List.iter
+    (fun closed ->
+       let _, rest = split_hello
+         (relay_to_end ~closed ~program ~env:base_env (kind_byte Relay.Run ^ "payload\n")) in
+       let outcome = outcome_of rest in
+       check string "forwarded input and output" "payload" outcome.stdout;
+       check string "forwarded error stream" "stderr" outcome.stderr;
+       check (list exit_status) "child exit" [ Relay.Exited 7 ] outcome.exits)
+    [ [ Unix.stdin ]; [ Unix.stdout; Unix.stderr ]; [ Unix.stdin; Unix.stdout; Unix.stderr ] ]
 
 let test_relay_splits_long_output () =
   with_temp_dir @@ fun dir ->
@@ -772,6 +792,8 @@ let () =
         ] )
     ; ( "relay"
       , [ test_case "runs a request" `Quick test_relay_runs_a_request
+        ; test_case "reserves closed standard descriptors" `Quick
+            test_relay_reserves_closed_standard_descriptors
         ; test_case "runs a probe" `Quick test_relay_runs_a_probe
         ; test_case "splits long output" `Quick test_relay_splits_long_output
         ; test_case "reports a signal" `Quick test_relay_reports_a_signal

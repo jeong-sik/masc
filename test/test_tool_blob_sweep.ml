@@ -1151,6 +1151,43 @@ let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
       Alcotest.(check bool) "dead blob still preserved fail-closed" true
         (Sys.file_exists (blob_path store dead_fail_closed)))
 
+(* The previous record and an aged blob make that blob one a deleting sweep
+   would remove. One pass of the server's sweep must leave its file. *)
+let test_server_sweep_keeps_a_deletable_blob () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let dead = put store "server sweep unreferenced output" in
+      set_mtime store dead (long_ago ());
+      forget_marks ();
+      ignore (observe_ok ~base_path);
+      let read_record () =
+        In_channel.with_open_bin (S.record_path ~base_path) In_channel.input_all
+      in
+      let first_record = read_record () in
+      (* Age the marker so that the server's scan is due now. *)
+      Unix.utimes (S.marker_path ~base_path) (long_ago ()) (long_ago ());
+      Eio_main.run (fun env ->
+        let clock = Eio.Stdenv.clock env in
+        let rec await_next_record () =
+          if String.equal (read_record ()) first_record
+          then (
+            Eio.Time.sleep clock 0.01;
+            await_next_record ())
+        in
+        try
+          Eio.Switch.run (fun sw ->
+            (* The sweep must stay in this directory whatever the environment says. *)
+            let config = { (Masc.Workspace.default_config base_path) with base_path } in
+            Server_tool_blob_sweep.start ~sw ~clock ~config;
+            Eio.Time.with_timeout_exn clock 30.0 await_next_record;
+            (* The switch returns after the scan's thread has finished. *)
+            Eio.Switch.fail sw Exit)
+        with Exit -> ());
+      Alcotest.(check bool) "blob file kept" true
+        (Sys.file_exists (blob_path store dead));
+      Alcotest.(check bool) "record names it as deletable" true
+        (List.mem ("d " ^ dead.sha256) (String.split_on_char '\n' (read_record ()))))
+
 let () =
   Alcotest.run "tool_blob_sweep"
     [ ( "sweep"
@@ -1172,6 +1209,8 @@ let () =
             test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed
         ; Alcotest.test_case "reclaim never deletes touched or unclassified blobs" `Quick
             test_reclaim_never_deletes_touched_or_unclassified_blobs
+        ; Alcotest.test_case "server sweep keeps a deletable blob" `Quick
+            test_server_sweep_keeps_a_deletable_blob
         ; Alcotest.test_case "second scan leaves out marked and rewritten blobs" `Quick
             test_second_scan_leaves_out_marked_and_rewritten_blobs
         ; Alcotest.test_case "previous deletable now live is classified" `Quick

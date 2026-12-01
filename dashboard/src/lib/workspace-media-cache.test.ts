@@ -25,8 +25,10 @@ import {
   acquireWorkspaceMediaDataUrl,
   acquireWorkspaceMediaObjectUrl,
   clearWorkspaceMediaCache,
+  fetchWorkspaceAttachmentMeta,
   getWorkspaceMediaCacheStats,
   hydrateSandboxedHtmlMedia,
+  peekWorkspaceMediaObjectUrl,
 } from './workspace-media-cache'
 
 const PNG_1X1 = Uint8Array.from(
@@ -443,5 +445,69 @@ describe('workspace-media-cache', () => {
     expect(hydrated.value.resolvedCount).toBe(SANDBOX_HTML_MAX_MEDIA_ITEMS)
     expect(hydrated.value.skippedCount).toBe(3)
     expect(hydrated.value.html).not.toContain(WORKSPACE_MEDIA_PREFIX)
+  })
+
+  it('peeks hot-cached object URLs synchronously and fences stale epochs', async () => {
+    const fetchMock = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(makePngResponse()))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const p = makePath('7', 1)
+    expect(peekWorkspaceMediaObjectUrl(p)).toBeNull()
+
+    const acquired = await acquireWorkspaceMediaObjectUrl(p)
+    expect(acquired.ok).toBe(true)
+    if (!acquired.ok) return
+    acquired.value.release()
+
+    const peeked = peekWorkspaceMediaObjectUrl(p)
+    expect(peeked).not.toBeNull()
+    expect(peeked?.url).toBe(acquired.value.url)
+    expect(getWorkspaceMediaCacheStats().activeLeases).toBe(1)
+
+    // Wrong epoch refuses to hand out a lease
+    expect(peekWorkspaceMediaObjectUrl(p, currentSessionEpoch() + 99)).toBeNull()
+
+    peeked?.release()
+    expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
+  })
+
+  it('fetches authenticated attachment metadata and rejects invalid paths or HTTP errors', async () => {
+    const sha = makeSha('8', 1)
+    const attPath = `/api/v1/attachments/att_${sha}`
+    const seenHeaders: Array<HeadersInit | undefined> = []
+    const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
+      seenHeaders.push(init?.headers)
+      const url = String(input)
+      if (url.endsWith(`${attPath}/meta`)) {
+        return Promise.resolve(new Response(JSON.stringify({
+          data: {
+            id: `att_${sha}`,
+            attachment_id: `att_${sha}`,
+            sha256: sha,
+            url: attPath,
+            kind: 'audio',
+            mime_type: 'audio/wav',
+            filename: 'clip.wav',
+            bytes: 4096,
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    setSingleUserToken('meta-token')
+    const invalid = await fetchWorkspaceAttachmentMeta('/api/v1/media/' + sha)
+    expect(invalid).toEqual({ ok: false, error: { kind: 'invalid_path', path: '/api/v1/media/' + sha } })
+
+    const okMeta = await fetchWorkspaceAttachmentMeta(`${attPath}?max_px=640`)
+    expect(okMeta.ok).toBe(true)
+    if (!okMeta.ok) return
+    expect(okMeta.value.mime_type).toBe('audio/wav')
+    expect(okMeta.value.filename).toBe('clip.wav')
+    expect(new Headers(seenHeaders[0]).get('Authorization')).toBe('Bearer meta-token')
+
+    const missing = await fetchWorkspaceAttachmentMeta(`/api/v1/attachments/att_${makeSha('8', 2)}`)
+    expect(missing).toEqual({ ok: false, error: { kind: 'http_error', status: 404 } })
   })
 })

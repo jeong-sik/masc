@@ -1,56 +1,31 @@
 import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import {
-  blobToDataUrl,
   downloadAttachment,
-  fetchAttachmentBlob,
   type AttachmentRef,
 } from '../../api/attachments'
-import { fetchWithTimeout } from '../../api/core'
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { authSession, getSingleUserToken, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import { resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import {
   appendAttachmentQuery,
   extractAttachmentIdFromPath,
   isWorkspaceAttachmentPath,
   isWorkspaceMediaPath,
-  isWorkspaceRasterMime,
 } from '../../lib/keeper-media'
-import { parseUrl } from '../../lib/parse-url'
+import {
+  acquireWorkspaceMediaObjectUrl,
+  invalidateWorkspaceMediaObjectUrl,
+  peekWorkspaceMediaObjectUrl,
+  type WorkspaceMediaObjectUrlLease,
+} from '../../lib/workspace-media-cache'
 import { copyToClipboard } from '../common/copyable-code'
-import { ChatPreviewModal } from '../primitives/chat-preview-modal'
+import {
+  MediaLightbox,
+  type ImageHotspot,
+  type MediaLightboxContent,
+} from '../common/media-lightbox'
 import { formatAttachmentBytes, formatAttachmentOrigin } from '../attachments/validation'
 
-// Match the server ceiling of 50 MiB.
-const MAX_IMAGE_BYTES = 50 * 1024 * 1024
 const DEFAULT_THUMBNAIL_MAX_PX = 640
-
-async function readImage(response: Response): Promise<{ readonly blob: Blob; readonly contentType: string } | null> {
-  const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim()
-  if (!response.ok || !isWorkspaceRasterMime(contentType)
-    || Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES
-    || !response.body) {
-    await response.body?.cancel()
-    return null
-  }
-  const reader = response.body.getReader()
-  const chunks: ArrayBuffer[] = []
-  let size = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) return size > 0 ? { blob: new Blob(chunks, { type: contentType }), contentType } : null
-      size += value.byteLength
-      if (size > MAX_IMAGE_BYTES) {
-        await reader.cancel()
-        return null
-      }
-      chunks.push(value.slice().buffer)
-    }
-  } finally {
-    reader.releaseLock()
-  }
-}
 
 export interface WorkspaceChatImageProps {
   readonly path: string
@@ -60,6 +35,7 @@ export interface WorkspaceChatImageProps {
   /** Override `?max_px=N` thumbnail sizing for `/api/v1/attachments/*` URLs. Pass `null` for full-res. */
   readonly thumbnailMaxPx?: number | null
   readonly compact?: boolean
+  readonly hotspots?: readonly ImageHotspot[]
 }
 
 interface LoadedImageState {
@@ -76,20 +52,11 @@ export function WorkspaceChatImage({
   attachment,
   thumbnailMaxPx,
   compact = false,
+  hotspots,
 }: WorkspaceChatImageProps) {
   const ref = useRef<HTMLElement>(null)
-  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
-  const [attempt, setAttempt] = useState(0)
   const epoch = sessionEpoch.value
   const currentWorkspace = workspaceEpoch === epoch
-  const [loaded, setLoaded] = useState<LoadedImageState | null>(null)
-  const [fullLoaded, setFullLoaded] = useState<LoadedImageState | null>(null)
-  const [zoomed, setZoomed] = useState(false)
-  const [actualSize, setActualSize] = useState(false)
-  const [naturalDims, setNaturalDims] = useState<{ readonly width: number; readonly height: number } | null>(null)
-  const [downloading, setDownloading] = useState(false)
-  const [downloadError, setDownloadError] = useState<string | null>(null)
-  const [copiedKey, setCopiedKey] = useState<'id' | 'url' | null>(null)
 
   const isCanonicalAttachment = isWorkspaceAttachmentPath(path)
   const effectiveThumbPx = isCanonicalAttachment
@@ -98,6 +65,49 @@ export function WorkspaceChatImage({
   const thumbPath = effectiveThumbPx !== null && effectiveThumbPx > 0
     ? appendAttachmentQuery(path, { max_px: effectiveThumbPx })
     : path
+
+  const thumbLeaseRef = useRef<WorkspaceMediaObjectUrlLease | null>(null)
+  const fullLeaseRef = useRef<WorkspaceMediaObjectUrlLease | null>(null)
+
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
+  const [attempt, setAttempt] = useState(0)
+  const [loaded, setLoaded] = useState<LoadedImageState | null>(() => {
+    if (!currentWorkspace) return null
+    const hot = peekWorkspaceMediaObjectUrl(thumbPath, epoch)
+    if (!hot) return null
+    thumbLeaseRef.current = hot
+    return { path, epoch, src: hot.url, contentType: hot.mime }
+  })
+  const [fullState, setFullState] = useState<
+    | { readonly kind: 'idle' }
+    | { readonly kind: 'loading' }
+    | { readonly kind: 'ready'; readonly path: string; readonly epoch: number; readonly src: string }
+    | { readonly kind: 'error' }
+  >({ kind: 'idle' })
+  const [zoomed, setZoomed] = useState(false)
+  const [naturalDims, setNaturalDims] = useState<{ readonly width: number; readonly height: number } | null>(null)
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+  const [copiedKey, setCopiedKey] = useState<'id' | 'url' | null>(null)
+
+  const releaseThumbLease = useCallback(() => {
+    const prev = thumbLeaseRef.current
+    thumbLeaseRef.current = null
+    prev?.release()
+  }, [])
+
+  const releaseFullLease = useCallback(() => {
+    const prev = fullLeaseRef.current
+    fullLeaseRef.current = null
+    prev?.release()
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      releaseThumbLease()
+      releaseFullLease()
+    }
+  }, [releaseThumbLease, releaseFullLease])
 
   useEffect(() => {
     const figure = ref.current
@@ -116,61 +126,75 @@ export function WorkspaceChatImage({
 
   useEffect(() => {
     if (!visible || !currentWorkspace || sessionEpoch.peek() !== epoch || !isWorkspaceMediaPath(path)) return
-    const destination = parseUrl(resolveWorkspaceUrl(thumbPath), window.location.origin)
-    if (!destination || destination.origin !== window.location.origin) {
-      setLoaded({ path, epoch, src: null, contentType: null })
+    // Reuse an already-held lease for the exact same thumbPath + epoch when not retrying.
+    if (
+      attempt === 0
+      && thumbLeaseRef.current
+      && thumbLeaseRef.current.path === thumbPath
+      && thumbLeaseRef.current.epoch === epoch
+    ) {
       return
     }
     const controller = new AbortController()
-    const token = authSession.peek().kind === 'multi_account_signed_in' ? null : getSingleUserToken()
-    const store = (result: { readonly src: string | null; readonly contentType: string | null }) => {
-      if (!controller.signal.aborted && sessionEpoch.peek() === epoch) {
-        setLoaded({ path, epoch, src: result.src, contentType: result.contentType })
-      }
-    }
-    void fetchWithTimeout(
-      destination.href,
-      {
-        credentials: 'same-origin',
-        mode: 'same-origin',
-        redirect: 'error',
-        signal: controller.signal,
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      },
-      DEFAULT_GET_TIMEOUT_MS,
-      readImage,
-    ).then(async (image) => {
-      if (!image) return { src: null, contentType: null }
-      const src = await blobToDataUrl(image.blob)
-      return { src, contentType: image.contentType }
-    }).then(store, () => store({ src: null, contentType: null }))
-    return () => controller.abort()
-  }, [attempt, currentWorkspace, epoch, path, thumbPath, visible])
-
-  // Upgrade lightbox image to full resolution when a downscaled thumbnail was loaded.
-  useEffect(() => {
-    if (!zoomed || !currentWorkspace || effectiveThumbPx === null) return
-    if (fullLoaded?.path === path && fullLoaded.epoch === epoch && fullLoaded.src) return
-    const controller = new AbortController()
-    void fetchAttachmentBlob(path, {
-      maxPx: null,
-      requireRasterImage: true,
+    void acquireWorkspaceMediaObjectUrl(thumbPath, {
+      epoch,
       signal: controller.signal,
-    }).then(async (res) => {
-      if (controller.signal.aborted || sessionEpoch.peek() !== epoch) return
-      if (!res.ok) return
-      const src = await blobToDataUrl(res.value.blob)
-      if (!controller.signal.aborted && sessionEpoch.peek() === epoch && src) {
-        setFullLoaded({ path, epoch, src, contentType: res.value.contentType })
+    }).then((res) => {
+      if (controller.signal.aborted || sessionEpoch.peek() !== epoch) {
+        if (res.ok) res.value.release()
+        return
       }
+      if (!res.ok) {
+        if (res.error.kind === 'aborted') return
+        releaseThumbLease()
+        setLoaded({ path, epoch, src: null, contentType: null })
+        return
+      }
+      releaseThumbLease()
+      thumbLeaseRef.current = res.value
+      setLoaded({ path, epoch, src: res.value.url, contentType: res.value.mime })
     })
     return () => controller.abort()
-  }, [zoomed, currentWorkspace, effectiveThumbPx, epoch, path, fullLoaded])
+  }, [attempt, currentWorkspace, epoch, path, releaseThumbLease, thumbPath, visible])
+
+  // Upgrade lightbox image to full resolution via shared LRU cache when a downscaled thumbnail was loaded.
+  useEffect(() => {
+    if (!zoomed || !currentWorkspace || effectiveThumbPx === null) return
+    if (fullLeaseRef.current && fullLeaseRef.current.path === path && fullLeaseRef.current.epoch === epoch) {
+      return
+    }
+    const hotFull = peekWorkspaceMediaObjectUrl(path, epoch)
+    if (hotFull) {
+      releaseFullLease()
+      fullLeaseRef.current = hotFull
+      setFullState({ kind: 'ready', path, epoch, src: hotFull.url })
+      return
+    }
+    const controller = new AbortController()
+    setFullState({ kind: 'loading' })
+    void acquireWorkspaceMediaObjectUrl(path, {
+      epoch,
+      signal: controller.signal,
+    }).then((res) => {
+      if (controller.signal.aborted || sessionEpoch.peek() !== epoch) {
+        if (res.ok) res.value.release()
+        return
+      }
+      if (!res.ok) {
+        if (res.error.kind !== 'aborted') setFullState({ kind: 'error' })
+        return
+      }
+      releaseFullLease()
+      fullLeaseRef.current = res.value
+      setFullState({ kind: 'ready', path, epoch, src: res.value.url })
+    })
+    return () => controller.abort()
+  }, [zoomed, currentWorkspace, effectiveThumbPx, epoch, path, releaseFullLease])
 
   if (!currentWorkspace) return null
   const current = loaded?.path === path && loaded.epoch === epoch ? loaded : null
-  const lightboxSrc = (fullLoaded?.path === path && fullLoaded.epoch === epoch && fullLoaded.src)
-    ? fullLoaded.src
+  const lightboxSrc = fullState.kind === 'ready' && fullState.path === path && fullState.epoch === epoch
+    ? fullState.src
     : current?.src ?? null
 
   const attachmentId = attachment?.attachment_id ?? attachment?.id ?? extractAttachmentIdFromPath(path) ?? path
@@ -209,6 +233,10 @@ export function WorkspaceChatImage({
     }
   }
 
+  const lightboxContent: MediaLightboxContent | null = lightboxSrc
+    ? { kind: 'image', src: lightboxSrc, alt: displayName, hotspots }
+    : null
+
   return html`
     <figure class=${`img-out${compact ? ' img-out--compact' : ''}`} ref=${ref} data-attachment-id=${attachmentId}>
       ${current?.src ? html`
@@ -218,7 +246,6 @@ export function WorkspaceChatImage({
           tabIndex=${0}
           aria-label=${`${displayName} 크게 보기`}
           onClick=${() => {
-            setActualSize(false)
             setDownloadError(null)
             setZoomed(true)
           }}
@@ -226,7 +253,6 @@ export function WorkspaceChatImage({
             if (e.isComposing || e.keyCode === 229) return
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault()
-              setActualSize(false)
               setDownloadError(null)
               setZoomed(true)
             }
@@ -244,6 +270,8 @@ export function WorkspaceChatImage({
             }}
             onError=${() => {
               setZoomed(false)
+              releaseThumbLease()
+              invalidateWorkspaceMediaObjectUrl(thumbPath, epoch)
               setLoaded({ path, epoch, src: null, contentType: null })
             }}
           />
@@ -253,6 +281,8 @@ export function WorkspaceChatImage({
           <span role="status">${current ? '이미지를 불러올 수 없습니다' : displayName}</span>
           ${current && html`
             <button type="button" class="btn-ghost" aria-label="이미지 다시 시도" onClick=${() => {
+              releaseThumbLease()
+              invalidateWorkspaceMediaObjectUrl(thumbPath, epoch)
               setLoaded(null)
               setAttempt(previous => previous + 1)
             }}>다시 시도</button>
@@ -265,19 +295,14 @@ export function WorkspaceChatImage({
           ${metaParts.length > 0 && html`<span class="mono att-meta-inline">${metaParts.join(' · ')}</span>`}
         </figcaption>
       `}
-      ${zoomed && lightboxSrc && html`
-        <${ChatPreviewModal}
+      ${zoomed && lightboxContent && html`
+        <${MediaLightbox}
           title=${displayName}
           subtitle=${metaParts.join(' · ') || undefined}
+          content=${lightboxContent}
+          errorBanner=${downloadError}
           onClose=${() => setZoomed(false)}
           actions=${html`
-            <button
-              type="button"
-              class="btn-ghost btn-compact"
-              onClick=${() => setActualSize((prev) => !prev)}
-            >
-              ${actualSize ? '화면에 맞추기' : '원본 크기 (1:1)'}
-            </button>
             <button
               type="button"
               class="btn-ghost btn-compact"
@@ -307,18 +332,7 @@ export function WorkspaceChatImage({
               ${metaParts.join(' · ') || path}
             </span>
           `}
-        >
-          <img
-            src=${lightboxSrc}
-            alt=${displayName}
-            class=${actualSize
-              ? 'max-w-none rounded-[var(--r-1)]'
-              : 'max-h-[75vh] max-w-full rounded-[var(--r-1)] object-contain'}
-          />
-          ${downloadError && html`
-            <div class="ap-error mt-2" role="alert" data-testid="lightbox-download-error">${downloadError}</div>
-          `}
-        <//>
+        />
       `}
     </figure>
   `

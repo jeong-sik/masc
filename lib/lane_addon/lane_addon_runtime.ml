@@ -1,6 +1,7 @@
 open Lane_addon_types
 module Fleet_ledger = Lane_addon_broadcast_delivery
 module Lifecycle = Lane_addon_lifecycle
+module String_set = Set.Make (String)
 open Result.Syntax
 type operation = Attach | Inspect | Observe | Detach | Retain | Slice | Evidence | Act | Action_status
 type error = Request_rejected of string | Runtime_failed of string
@@ -175,9 +176,14 @@ type host_issue =
   | Ask_record_failed of { request_id : string; detail : string }
   | No_exact_runner
   | No_web_search_runner
-(* A projection of the last cycle; no decision reads it. *)
 type exact_wait = { request_id : string; output : string; reason : Lane_addon_exact.not_final }
-type host_status = { cycles : int; waiting : (string * Yojson.Safe.t) list;
+type host_wait_reason =
+  | Awaiting_operator
+  | Source_unavailable of string
+  | Exact_waiting of exact_wait
+
+(* The last cycle, with terminal operator asks removed as they resolve. *)
+type host_status = { cycles : int; waiting : (string * host_wait_reason) list;
   exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option }
 type entry = {
   instance_id : string; run_id : string; package : package; binding : Yojson.Safe.t;
@@ -209,6 +215,7 @@ type entry = {
   mutable current_action : Lane_addon_action.receipt option;
   mutable host_due : bool;
   mutable host_status : host_status;
+  mutable host_cycle_resolved_asks : String_set.t option;
 }
 let retire_admission e =
   e.stopping <- true;
@@ -1187,31 +1194,41 @@ let host_issue_to_json = function
   | No_exact_runner -> `Assoc ["kind", `String "no_exact_runner"]
   | No_web_search_runner -> `Assoc ["kind", `String "no_web_search_runner"]
 
+let host_wait_reason_json = function
+  | Awaiting_operator -> `Assoc ["reason", `String "awaiting_operator"]
+  | Source_unavailable detail ->
+      `Assoc ["reason", `String "source_unavailable"; "detail", `String detail]
+  | Exact_waiting exact -> Lane_addon_exact.not_final_to_json exact.reason
+
 let host_status_json status =
   `Assoc ["cycles", `Int status.cycles;
     "waiting", `List (List.map (fun (request_id, reason) ->
-      `Assoc ["request_id", `String request_id; "reason", reason]) status.waiting);
+      `Assoc ["request_id", `String request_id; "reason", host_wait_reason_json reason]) status.waiting);
     "issue", Option.fold ~none:`Null ~some:host_issue_to_json status.issue]
 
-(* The frame the worker connection accepts is the package's [max_reply_bytes].
-   What is measured is the arguments object the host sends;
-   the JSON-RPC envelope around it is not counted. *)
+let record_resolved_host_ask e ask_id =
+  e.host_cycle_resolved_asks <-
+    Option.map (String_set.add ask_id) e.host_cycle_resolved_asks;
+  let waiting = List.filter (function
+    | request_id, Awaiting_operator -> not (String.equal request_id ask_id)
+    | _, (Source_unavailable _ | Exact_waiting _) -> true) e.host_status.waiting in
+  e.host_status <- { e.host_status with waiting }
+
 (* One cycle (RFC operator-quiz §4.4): list, deliver what is final or try each
-   request once, list again until a listing delivers nothing. The host keeps
-   no list of pending requests; [host_status] only shows the last cycle. *)
+   request once, list again until a listing delivers nothing. *)
 (* What one try of a request gives: a final result body to deliver, or the
    reason it waits for the next event. *)
 type host_attempt =
   | Deliver of Yojson.Safe.t
   | Restore of Yojson.Safe.t
-  | Wait of { reason : Yojson.Safe.t; exact : exact_wait option }
+  | Wait of host_wait_reason
 
 (* How one request of a listing ended. [run_host_cycle] reads these in the
    order the walk reached the requests, so the status it writes does not
    depend on which exact call ended first. *)
 type request_end =
   | Request_delivered
-  | Request_waiting of { request_id : string; reason : Yojson.Safe.t; exact : exact_wait option }
+  | Request_waiting of { request_id : string; reason : host_wait_reason }
   | Request_failed of host_issue
 
 (* Results of an ended exact attempt that are not an Exact outcome: the
@@ -1225,6 +1242,10 @@ let exact_attempt_raised = "raised"
 let exact_attempt_undeclared_output = "-"
 
 let run_host_cycle m e (port : host_port) =
+  (* A cycle can read an open ask before the operator answers and settle after
+     that answer. Remember terminal asks until this cycle publishes its view. *)
+  e.host_cycle_resolved_asks <- Some String_set.empty;
+  Fun.protect ~finally:(fun () -> e.host_cycle_resolved_asks <- None) @@ fun () ->
   let delivered = Hashtbl.create 8 and tried = Hashtbl.create 8 in
   (* Each ended request with the position the walk reached it at, counted
      across the listings of this cycle. *)
@@ -1246,7 +1267,7 @@ let run_host_cycle m e (port : host_port) =
     | Lane_addon_records.Page body -> Ok (Deliver body)
     | Lane_addon_records.Not_allowed reason -> Ok (not_allowed reason)
     | Lane_addon_records.Unavailable detail ->
-        Ok (Wait {reason=`Assoc ["reason", `String "source_unavailable"; "detail", `String detail]; exact=None}) in
+        Ok (Wait (Source_unavailable detail)) in
   let produce ~running_at_start = function
     | Lane_addon_host_request.Exact_output exact ->
         let attempt = match e.configuration, !exact_runner with
@@ -1312,8 +1333,7 @@ let run_host_cycle m e (port : host_port) =
         Result.map (function
           | Lane_addon_exact.Final final -> Deliver (Lane_addon_exact.final_to_json final)
           | Lane_addon_exact.Not_final reason ->
-              Wait {reason=Lane_addon_exact.not_final_to_json reason;
-                exact=Some {request_id=exact.request_id;output=exact.output;reason}}) attempt
+              Wait (Exact_waiting {request_id=exact.request_id;output=exact.output;reason})) attempt
     | Lane_addon_host_request.Read_records {request_id; source_id; start} ->
         (match Lane_addon_records.grants ~operator_owned:(operator_owned ~configuration:e.configuration
             ~source_access:e.source_access) e.binding with
@@ -1344,7 +1364,7 @@ let run_host_cycle m e (port : host_port) =
                      match List.assoc_opt request_id rows with
                      | None -> Error (failed "the recorded question has no row")
                      | Some (_, Keeper_ask.Open) ->
-                         Ok (Wait {reason=`Assoc ["reason", `String "awaiting_operator"]; exact=None})
+                         Ok (Wait Awaiting_operator)
                      | Some (_, Keeper_ask.Answered_by {answers; responder; answered_at}) ->
                          Ok (Deliver (`Assoc ["status", `String "answered";
                            "answers", `List (List.map Keeper_ask.answer_to_json answers);
@@ -1362,8 +1382,11 @@ let run_host_cycle m e (port : host_port) =
                |> Result.map_error (fun detail -> Ask_record_failed {request_id; detail}) in
              match outcome with
              | Lane_addon_asks.Withdrawn | Lane_addon_asks.Was_withdrawn ->
+                 record_resolved_host_ask e ask_id;
                  Ok (Deliver (`Assoc ["status", `String "withdrawn"]))
-             | Lane_addon_asks.Was_answered -> Ok (Deliver (`Assoc ["status", `String "already_answered"]))
+             | Lane_addon_asks.Was_answered ->
+                 record_resolved_host_ask e ask_id;
+                 Ok (Deliver (`Assoc ["status", `String "already_answered"]))
              | Lane_addon_asks.Not_asked -> Ok (not_allowed ("the package asked no question " ^ ask_id)))
     | Lane_addon_host_request.Read_file {request_id = _; source_id; commit; path} ->
         (match Lane_addon_records.grants ~operator_owned:(operator_owned ~configuration:e.configuration
@@ -1413,6 +1436,8 @@ let run_host_cycle m e (port : host_port) =
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
       | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ -> ());
     Ok () in
+  (* The package's [max_reply_bytes] bounds the arguments object sent to the
+     worker. Its JSON-RPC envelope is outside that bound. *)
   let deliver request result =
     let request_id = Lane_addon_host_request.request_id request in
     let* arguments = offload (fun () -> Lane_addon_host_delivery.arguments ~store:m.store ~owner ~request
@@ -1438,7 +1463,7 @@ let run_host_cycle m e (port : host_port) =
           Result.map (fun () -> Request_delivered) (deliver_arguments request arguments)
       | Deliver result ->
           Result.map (fun () -> Request_delivered) (deliver request result)
-      | Wait {reason; exact} -> Ok (Request_waiting {request_id; reason; exact}) in
+      | Wait reason -> Ok (Request_waiting {request_id; reason}) in
     match attempted with
     | Ok request_end -> settled request_end
     | Error ((Exact_record_failed _ | Ask_record_failed _ | Result_delivery_failed _) as issue) ->
@@ -1497,12 +1522,17 @@ let run_host_cycle m e (port : host_port) =
     | None -> if Hashtbl.length delivered > delivered_before then pass () else Ok () in
   let outcome = try pass () with Host_cycle_stopped -> Ok () in
   let in_order = List.sort (fun (left, _) (right, _) -> Int.compare left right) !ends |> List.map snd in
+  let resolved_asks = Option.value e.host_cycle_resolved_asks ~default:String_set.empty in
   let waiting = List.filter_map (function
-    | Request_waiting {request_id; reason; exact = _} -> Some (request_id, reason)
+    | Request_waiting {request_id; reason} ->
+      (match reason with
+       | Awaiting_operator when String_set.mem request_id resolved_asks -> None
+       | Awaiting_operator | Source_unavailable _ | Exact_waiting _ ->
+         Some (request_id, reason))
     | Request_delivered | Request_failed _ -> None) in_order in
   let exact_waiting = List.filter_map (function
-    | Request_waiting {exact; request_id = _; reason = _} -> exact
-    | Request_delivered | Request_failed _ -> None) in_order in
+    | _, Exact_waiting exact -> Some exact
+    | _, (Awaiting_operator | Source_unavailable _) -> None) waiting in
   let request_issue = List.find_map (function
     | Request_failed issue -> Some issue
     | Request_delivered | Request_waiting _ -> None) in_order in
@@ -3761,6 +3791,7 @@ let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~source_access ~
     running = true; started = false; active_tool_calls = 0; persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
     action_queue = Queue.create (); current_action = None;
     host_due = false; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
+    host_cycle_resolved_asks = None;
     cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration;
     input_installations } in
   let* () = validate_live_connections m e in
@@ -5181,7 +5212,9 @@ let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~r
     (match result with
      | Ok _ ->
          List.iter (fun e -> match e.configuration with
-           | Some owner when String.equal owner.id declaration_id && uses_host_requests e.package -> wake_host e
+           | Some owner when String.equal owner.id declaration_id && uses_host_requests e.package ->
+               record_resolved_host_ask e ask_id;
+               wake_host e
            | Some _ | None -> ()) (entries m)
      | Error _ -> ());
     result)

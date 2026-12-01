@@ -161,7 +161,7 @@ related: []
   - fixture 어긋남 규칙(`apps/fixtures/keeper_chat/dune`)은 네이티브 생성물 규칙처럼 `check` alias 에 둔다.
   - 스키마 검사기는 OCaml 이다(Q4). `test/agui_schema` 의 JSON Schema 2020-12 검사기는 이 스키마가 쓰는 키워드만 받는다. 모르는 키워드가 나오면 스키마 컴파일이 실패한다. `pattern` 은 ECMA-262 문법 가운데 검사기가 아는 부분만 받는다.
   - 검사기는 yojson 과 digestif 만 링크한다. system package 가 필요 없으니 `type-check` job 은 그대로이고, 스키마 시험·fixture 어긋남 규칙·순서 시험이 모두 `check` 에서 돈다.
-  - 스키마 시험은 단계 2-c 까지 `agui_schema` alias 에 둔다. 지금 fixture 는 21개 중 20개가 실패하기 때문이다(§1.1).
+  - 스키마 시험은 단계 2-c 의 첫 PR 부터 `check` alias 에서 돈다. 그 PR 에서 fixture 30개가 모두 1.0 스키마를 지킨다.
   - 검사기 자체 시험은 `runtest` 에서만 돈다. PR 마다 돌지 않는다.
 - `schema-files.md` 는 strict 스키마를 받는 쪽 검사에 쓰지 말고 작성과 시험에 쓰라고 한다. 이 RFC 는 서버 출력 시험에만 쓴다.
 
@@ -283,7 +283,11 @@ related: []
     - Owner 가 settle 때 journal 에 쓴 오류는 재생이 그 seq 에 내는 frame 을 journal 에서 다시 읽어 보낸다. 닫는 `_END` 들과 `RUN_ERROR` 가 live·observer·재생에서 같은 위치를 가진다(`synthesize_wire_terminal_on_settle`).
       - journal 을 다시 읽지 못해 그 seq 의 frame 이 없으면, 다시 붙는 client 가 받는 것과 같은 기록으로 만든 위치 없는 `RUN_ERROR` 를 보낸다(`operation_terminal_after_replay`).
   - 재시도 뒤 item 은 앞과 다른 id 를 쓴다. runtime attempt 재시도는 새 scope 에서 item 을 연다. provider 요청 재시도는 진행이 없으면 새 scope 로 넘어가고, 진행이 있으면 그 scope 를 막는다(위 「겹치지 않는 근거」). 그래서 runtime attempt 를 id 에 넣지 않는다.
-- `snapshot`: Q5 를 정한 뒤 옮긴다.
+- `snapshot`: `TOOL_CALL_ARGS` 는 `delta` 만 싣는다(Q5). projection 이 열린 call 마다 지금까지 보낸 인자 글을 들고, provider 의 snapshot 을 셋으로 나눈다.
+  - 보낸 글과 같다: frame 을 내지 않는다. Gemini 가 같은 값을 다시 보내는 경우다.
+  - 보낸 글로 시작한다(처음 snapshot 은 빈 글로 시작한다): 늘어난 부분만 `delta` 로 보낸다.
+  - 보낸 글과 앞부분이 다르다: 1.0 에 담을 자리가 없다. `masc.KEEPER_TOOL_CALL_ARGS_REPLACED` 가 새 글 전체를 싣는다. 값은 call 을 `TOOL_CALL_*` 의 `metadata.masc` 와 같은 필드(`toolStreamScope`, `toolCallBlockIndex`, `providerMessageId`, `providerToolCallId`)와 서버 `toolCallId` 로 가리킨다. masc 클라이언트는 인자를 바꿔 그리고, 1.0 클라이언트는 CUSTOM 을 넘겨 쌓은 글을 그대로 둔다.
+  - journal 은 provider 가 보낸 snapshot 을 그대로 둔다. 재생은 journal 처음부터 projection 을 다시 돌리므로 보낸 글도 같게 다시 만든다.
 - role: ATD `role` 을 1.0 의 네 값으로 좁힌다. `tool` 이 빠지고 `developer` 가 생긴다. 서버는 이 frame 에 `User`·`Assistant` 만 쓰므로(§1.2) 빠지는 값을 쓰는 곳이 없다.
 - CUSTOM 이름: `masc.` 를 앞에 붙인다. 예: `masc.KEEPER_CONNECTED`.
   - `passthrough.md` 는 prefix 꼴을 정하지 않는다. 예시 `com.example.cart-updated` 처럼 `.` 으로 나눈다. reverse-DNS 이름은 masc 가 가진 domain 이 없어 쓰지 않는다.
@@ -468,6 +472,7 @@ related: []
        - ④b: 큐 취소 직후의 live 끝. `operation_runner` 에 `on_queued_operation_cancelled` 를 더하고, Owner 가 취소 commit 뒤 부른다.
      - `messageId` 가 2-b 인 이유: 응답마다 message 를 열면 이벤트 하나가 frame 둘을 낸다(「frame 위치와 이어 받기」). 그 위치 `(seq, 순번)` 이 2-b 에서 생긴다. `TOOL_CALL_*` 는 이벤트 하나에 frame 하나라 2-a 에서 바꿀 수 있다.
    - 층 2-c: fixture 를 생성자마다 채우고 frame 시험과 순서 시험을 켠다.
+     - 첫 PR: Q5(`TOOL_CALL_ARGS` 는 `delta` 만, 덮어쓰기는 `masc.KEEPER_TOOL_CALL_ARGS_REPLACED`)와 스키마 시험을 `check` 로 옮기기.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**
    - 먼저 정할 것: 첫 claim 사실(「이벤트 순서」)을 어디에 둘지와, 그 사실이 없는 기존 기록을 어떻게 읽을지. 기존 기록에서 첫 claim 전임을 확인할 수 없으면 이미 claim 한 경로를 쓴다는 규칙은 그대로다.
@@ -481,7 +486,7 @@ related: []
 - **Q2. 도구 결과.** `TOOL_CALL_RESULT` 는 `content` 가 필수다. tool-call 저장소에서 결과를 읽어 실을지 정한다. 결과 크기와, 결과에 든 비밀값을 가리는 규칙이 같이 정해져야 한다.
 - **Q3. provider native 도구, 큐 대기와 `ACTIVITY_*`.** `ACTIVITY_*` 는 `messages` 로 되돌아가지 않는 진행 표시다. native 도구의 진행과 큐 대기가 그 뜻에 맞는지 이벤트마다 본다.
 - **Q4. 검사기.** 정함(2026-11-30 운영자): pip 를 쓰지 않는다. 2026-11-28 `opam search` 로 JSON Schema 2020-12 검사기를 찾지 못했고, Python `jsonschema` 를 쓰면 `type-check` job 에 설치가 는다. 그래서 이 스키마가 쓰는 키워드만 OCaml 로 검사한다(D1).
-- **Q5. 인자 `snapshot`.** `snapshot` 이 오는 경우 그 call 에 `delta` 를 보낸 적이 있는지 본다. 없으면 `snapshot` 을 그대로 `delta` 로 보내면 된다. 있으면 1.0 에는 담을 자리가 없다.
+- **Q5. 인자 `snapshot`.** 정함(2026-12-01 운영자): 보낸 글과 같으면 frame 없음, 보낸 글로 시작하면 늘어난 부분만 `delta`, 앞부분이 다르면 `masc.KEEPER_TOOL_CALL_ARGS_REPLACED`(D2 「`snapshot`」). snapshot 은 OpenAI 호환·Ollama 서버가 `arguments` 를 문자열 대신 JSON 객체로 보낼 때와 Gemini 가 같은 값을 다시 보낼 때 온다(agent_sdk `InputJsonSnapshot`).
 - **Q6. CopilotKit 이 기본으로 보내는 값.** 단계 3 전에 실제 요청으로 본다. 볼 것은 `tools`·`context`·`forwardedProps` 의 값, threadId 를 정하는 설정, `protocolVersion` 이다. `context` 를 모델에 넘길지는 이 측정 뒤 정한다.
 - **Q7. 실행 중 다시 붙기의 이어 흘리기.** 첫 버전은 끝날 때 snapshot 으로 보낸다. 실행 중에 이어 흘리려면 그 시점까지의 내용을 journal 에서 만들어야 하고, 아래가 같이 정해져야 한다.
   - journal 이 빠짐없다는 판정. seq 연속만으로는 continuation 턴 하나가 통째로 빠진 경우를 못 잡는다.

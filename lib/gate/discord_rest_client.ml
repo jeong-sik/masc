@@ -1045,7 +1045,21 @@ let rec encode_with_fresh_boundary build =
   | Error Boundary_in_payload -> encode_with_fresh_boundary build
   | Ok encoded -> encoded
 
-let post_multipart ?clock ~timeout_sec ~request_kind (url, headers, body) =
+(* Discord publishes no upload rate. A body gets the budget of an ordinary
+   request plus the time to send it at this rate, so the limit grows with the
+   files; at 128 KiB/s (about 1 Mbit/s) a 10 MiB body is allowed 90 s. *)
+let upload_floor_bytes_per_sec = 131_072
+
+let upload_timeout_sec ~body_bytes =
+  Masc_http_client.default_request_timeout_sec
+  +. (Float.of_int body_bytes /. Float.of_int upload_floor_bytes_per_sec)
+
+let post_multipart ?clock ?timeout_sec ~request_kind (url, headers, body) =
+  let timeout_sec =
+    match timeout_sec with
+    | Some timeout_sec -> timeout_sec
+    | None -> upload_timeout_sec ~body_bytes:(String.length body)
+  in
   match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
   | Error msg -> Error (Network msg)
   | Ok (status, body) ->
@@ -1058,7 +1072,7 @@ let parse_reply_to = function
   | None -> Ok None
   | Some id -> parse_rest_snowflake id |> Result.map Option.some
 
-let send_files ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+let send_files ?clock ?timeout_sec
     ~token ~channel_id ?content ?reply_to_message_id
     ?(allowed_user_mentions = []) ?nonce ~files () =
   let open Result.Syntax in
@@ -1075,7 +1089,7 @@ let send_files ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_s
   encode_with_fresh_boundary (fun boundary ->
     build_upload_request ~token ~channel_id ~boundary ?content
       ?reply_to_message_id ~allowed_user_mentions ?nonce ~files ())
-  |> post_multipart ?clock ~timeout_sec ~request_kind:"upload"
+  |> post_multipart ?clock ?timeout_sec ~request_kind:"upload"
 
 (* ── Voice message ───────────────────────────────────────────────── *)
 
@@ -1148,8 +1162,7 @@ let build_voice_message_request ~token ~channel_id ~boundary
   in
   multipart_message_request ~token ~channel_id ~boundary ~payload [ file ]
 
-let send_voice_message ?clock
-    ?(timeout_sec = Masc_http_client.default_request_timeout_sec) ~token
+let send_voice_message ?clock ?timeout_sec ~token
     ~channel_id ?reply_to_message_id ~clip () =
   let open Result.Syntax in
   let* channel_id = parse_rest_snowflake channel_id in
@@ -1157,4 +1170,4 @@ let send_voice_message ?clock
   encode_with_fresh_boundary (fun boundary ->
     build_voice_message_request ~token ~channel_id ~boundary
       ?reply_to_message_id ~clip ())
-  |> post_multipart ?clock ~timeout_sec ~request_kind:"voice"
+  |> post_multipart ?clock ?timeout_sec ~request_kind:"voice"

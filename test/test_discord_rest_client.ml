@@ -1063,6 +1063,27 @@ let () =
         ; test_case "truncate_to_limit keeps valid UTF-8" `Quick
             test_truncate_to_limit_korean_valid_utf8
         ] )
+    ; ( "upload_timeout"
+      , [ test_case "an empty body gets the ordinary request budget" `Quick
+            (fun () ->
+               check
+                 (float 0.0)
+                 "empty body"
+                 Masc_http_client.default_request_timeout_sec
+                 (Discord_rest_client.upload_timeout_sec ~body_bytes:0))
+        ; test_case "a 10 MiB body is allowed 90 s at 128 KiB/s" `Quick
+            (fun () ->
+               check
+                 (float 0.001)
+                 "10 MiB"
+                 90.0
+                 (Discord_rest_client.upload_timeout_sec
+                    ~body_bytes:(10 * 1024 * 1024)))
+        ; test_case "the limit grows with the body" `Quick (fun () ->
+            check bool "monotonic" true
+              (Discord_rest_client.upload_timeout_sec ~body_bytes:1_000_000
+               < Discord_rest_client.upload_timeout_sec ~body_bytes:2_000_000))
+        ] )
     ; ( "parse_response"
       , [ test_case "2xx with id => Ok id" `Quick
             test_parse_response_2xx_with_id_returns_ok

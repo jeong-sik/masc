@@ -402,9 +402,15 @@ val send_files :
     Discord enforces the per-file size limit, which depends on the server's
     boost tier, and answers an oversized file with a typed {!error}; this
     client does not guess the limit. [timeout_sec] bounds the request only
-    when [clock] is given, as for every call here.
+    when [clock] is given, as for every call here. Without it the limit is
+    {!upload_timeout_sec} of the encoded body, not the 10 s of a text post.
 
     Returns the created message id on [Ok]. *)
+
+val upload_timeout_sec : body_bytes:int -> float
+(** The request limit for an upload body of [body_bytes]: the ordinary request
+    budget plus the time to send the body at 128 KiB/s. Used by {!send_files}
+    and {!send_voice_message} when the caller gives no [timeout_sec]. *)
 
 type voice_clip
 (** One Discord voice message: an Ogg stream, its length and its waveform. *)
@@ -434,8 +440,8 @@ val send_voice_message :
 (** Posts [clip] as a voice message: the [IS_VOICE_MESSAGE] flag and one
     [audio/ogg] file whose attachment entry carries [duration_secs] and the
     base64 [waveform]. A voice message has no content and cannot be edited
-    afterwards; text that goes with it is a separate message. Returns the
-    created message id on [Ok]. *)
+    afterwards; text that goes with it is a separate message. [timeout_sec]
+    defaults as for {!send_files}. Returns the created message id on [Ok]. *)
 
 (** {1 Internal — exposed for unit testing}
 

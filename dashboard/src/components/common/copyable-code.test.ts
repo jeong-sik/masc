@@ -8,7 +8,7 @@ import {
   summarizeCopyableCode,
 } from './copyable-code'
 import { _testResetToasts } from './toast'
-import type { ExecCommandFn, HappyDomDocument } from './happy-dom-helpers'
+import type { ExecCommandFn, HappyDomDocument } from './happy-dom-helpers.test-fixture'
 
 const flushUi = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve()

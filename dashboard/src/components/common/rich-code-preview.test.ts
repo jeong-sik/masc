@@ -87,6 +87,17 @@ describe('AlphaTex score rendering, theme palette, profile switching, diagnostic
     fireEvent.click(view.getByRole('button', { name: '악보 재생' }))
     const errBox = await view.findByTestId('alphatab-synth-error')
     expect(errBox.textContent).toContain('Web Audio')
+
+    // Speed selector cycles 1x -> 1.25x -> 0.5x -> 0.75x -> 1x
+    const speedBtn = view.getByTestId('alphatab-speed-btn')
+    expect(speedBtn.textContent?.trim()).toBe('1x')
+    fireEvent.click(speedBtn)
+    expect(speedBtn.textContent?.trim()).toBe('1.25x')
+    fireEvent.click(speedBtn)
+    expect(speedBtn.textContent?.trim()).toBe('0.5x')
+
+    // Copy source button exists
+    expect(view.getByTestId('alphatex-copy-source')).toBeTruthy()
   })
 
   it('renders explicit inline diagnostic card on malformed AlphaTex instead of removing host', async () => {

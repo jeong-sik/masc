@@ -15,6 +15,8 @@
  *   - Malformed known scheme target -> `invalid` (never silently repaired)
  */
 
+import { parseUrl } from './parse-url'
+
 export const WORKSPACE_ATTACHMENT_PREFIX = '/api/v1/attachments/'
 export const WORKSPACE_MEDIA_PREFIX = '/api/v1/media/'
 
@@ -35,6 +37,95 @@ const ATTACHMENT_ID_RE = /^att_[0-9a-f]{64}$/
 const WIKI_SLUG_RE = /^[a-z0-9-]+$/
 const PUBLISHED_ARTIFACT_ID_RE = /^artifact-[0-9a-f]{32}$/
 const RESERVED_WIKI_SLUGS = new Set(['index', 'log'])
+const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/
+const YOUTUBE_INT_SEC_RE = /^(\d+)s?$/
+const YOUTUBE_MAX_START_SEC = 86_400
+const YOUTUBE_ALLOWED_HOSTS: ReadonlySet<string> = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'youtu.be',
+  'www.youtube-nocookie.com',
+])
+
+export type WorkspaceMediaKind = 'image' | 'audio' | 'midi' | 'video' | 'document'
+
+/**
+ * Closed MIME/extension media classifier shared by Markdown slot hydration and
+ * attachment galleries. Never falls back to `<audio>` for MIDI.
+ */
+export function classifyWorkspaceMediaMime(
+  mimeType: string | null | undefined,
+  filename?: string | null,
+): WorkspaceMediaKind {
+  const bare = (mimeType ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  const ext = filename ? (filename.split('.').pop()?.trim().toLowerCase() ?? '') : ''
+  if (parseWorkspaceRasterMime(bare) !== null) return 'image'
+  if (
+    bare === 'audio/midi'
+    || bare === 'audio/x-midi'
+    || bare === 'audio/mid'
+    || bare === 'application/x-midi'
+    || ext === 'mid'
+    || ext === 'midi'
+  ) {
+    return 'midi'
+  }
+  if (bare.startsWith('audio/')) return 'audio'
+  if (bare.startsWith('video/')) return 'video'
+  return 'document'
+}
+
+export interface YoutubeParsedTarget {
+  readonly videoId: string
+  readonly startSec: number | null
+}
+
+export function isValidYoutubeVideoId(value: unknown): value is string {
+  return typeof value === 'string' && YOUTUBE_VIDEO_ID_RE.test(value)
+}
+
+function parseStrictYoutubeStart(raw: string | null): { readonly ok: true; readonly value: number | null } | { readonly ok: false } {
+  if (raw === null || raw === '') return { ok: true, value: null }
+  const match = YOUTUBE_INT_SEC_RE.exec(raw.trim())
+  if (!match) return { ok: false }
+  const sec = Number.parseInt(match[1]!, 10)
+  if (!Number.isSafeInteger(sec) || sec < 0 || sec > YOUTUBE_MAX_START_SEC) return { ok: false }
+  return { ok: true, value: sec > 0 ? sec : null }
+}
+
+/**
+ * Strict YouTube URL parser (RFC-workspace-chat-media-renders-where-it-is-written §3.1).
+ * Uses `URL` parsing over a closed host allowlist and rejects non-integer timestamps
+ * so invalid links stay ordinary clickable anchors.
+ */
+export function parseYoutubeUrl(rawUrl: string): YoutubeParsedTarget | null {
+  const parsed = parseUrl(rawUrl.trim())
+  if (!parsed) return null
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
+  const host = parsed.hostname.toLowerCase()
+  if (!YOUTUBE_ALLOWED_HOSTS.has(host)) return null
+
+  const segments = parsed.pathname.split('/').filter((seg) => seg.length > 0)
+  let videoId: string | null = null
+  if (host === 'youtu.be') {
+    if (segments.length !== 1) return null
+    videoId = segments[0] ?? null
+  } else if (segments.length === 1 && segments[0] === 'watch') {
+    videoId = parsed.searchParams.get('v')
+  } else if (segments.length === 2 && (segments[0] === 'shorts' || segments[0] === 'embed')) {
+    videoId = segments[1] ?? null
+  } else {
+    return null
+  }
+
+  if (!isValidYoutubeVideoId(videoId)) return null
+
+  const rawStart = parsed.searchParams.get('t') ?? parsed.searchParams.get('start')
+  const start = parseStrictYoutubeStart(rawStart)
+  if (!start.ok) return null
+  return { videoId, startSec: start.value }
+}
 
 export function isWorkspaceAttachmentId(value: unknown): value is string {
   return typeof value === 'string' && ATTACHMENT_ID_RE.test(value)
@@ -200,6 +291,13 @@ export type WorkspaceEmbed =
       readonly raw: string
     }
   | {
+      readonly kind: 'youtube'
+      readonly videoId: string
+      readonly startSec: number | null
+      readonly label: string | null
+      readonly raw: string
+    }
+  | {
       readonly kind: 'invalid'
       readonly rawTarget: string
       readonly label: string | null
@@ -258,6 +356,22 @@ export function parseObsidianEmbed(inner: string, raw = `![[${inner}]]`): Worksp
         return isValidPublishedArtifactId(rest)
           ? { kind: 'artifact', id: rest, label, raw }
           : { kind: 'invalid', rawTarget: target, label, raw }
+      case 'youtube': {
+        const qIdx = rest.indexOf('?')
+        const idPart = qIdx === -1 ? rest : rest.slice(0, qIdx)
+        if (isValidYoutubeVideoId(idPart)) {
+          const qs = qIdx === -1 ? null : new URLSearchParams(rest.slice(qIdx + 1))
+          const start = parseStrictYoutubeStart(qs?.get('t') ?? qs?.get('start') ?? null)
+          if (start.ok) {
+            return { kind: 'youtube', videoId: idPart, startSec: start.value, label, raw }
+          }
+          return { kind: 'invalid', rawTarget: target, label, raw }
+        }
+        const fromUrl = parseYoutubeUrl(rest)
+        return fromUrl
+          ? { kind: 'youtube', videoId: fromUrl.videoId, startSec: fromUrl.startSec, label, raw }
+          : { kind: 'invalid', rawTarget: target, label, raw }
+      }
       default:
         return {
           kind: 'unsupported',

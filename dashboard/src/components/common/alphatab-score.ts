@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { ChatPreviewModal } from '../primitives/chat-preview-modal'
+import { copyToClipboard } from './copyable-code'
 import { sanitizeHtml } from '../../lib/dompurify'
 
 export type AlphaTabModule = typeof AlphaTabNs
@@ -844,12 +845,17 @@ export function formatPlaybackTime(ms: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
+export const SCORE_PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25] as const
+export type ScorePlaybackSpeed = (typeof SCORE_PLAYBACK_SPEEDS)[number]
+
 interface SynthPlayerHookResult {
   readonly status: 'idle' | 'loading' | 'playing' | 'paused' | 'error'
   readonly error: string | null
   readonly currentTimeMs: number
   readonly endTimeMs: number
   readonly tempo: number | null
+  readonly playbackSpeed: ScorePlaybackSpeed
+  readonly setPlaybackSpeed: (speed: ScorePlaybackSpeed) => void
   readonly playPause: () => void
   readonly stop: () => void
   readonly seekToMs: (ms: number) => void
@@ -865,6 +871,9 @@ function useMidiSynthPlayer(
   const [error, setError] = useState<string | null>(null)
   const [currentTimeMs, setCurrentTimeMs] = useState(0)
   const [endTimeMs, setEndTimeMs] = useState(0)
+  const [playbackSpeed, setPlaybackSpeedState] = useState<ScorePlaybackSpeed>(1)
+  const playbackSpeedRef = useRef<ScorePlaybackSpeed>(1)
+  playbackSpeedRef.current = playbackSpeed
   const synthRef = useRef<AlphaTabNs.synth.AlphaSynth | null>(null)
   const mountedRef = useRef(true)
 
@@ -970,6 +979,7 @@ function useMidiSynthPlayer(
       const midi = midiProvider()
       synth.loadSoundFont(soundFontBytes, false)
       synth.loadMidiFile(midi)
+      synth.playbackSpeed = playbackSpeedRef.current
       synth.play()
     } catch (err) {
       destroySynth()
@@ -998,12 +1008,21 @@ function useMidiSynthPlayer(
     setCurrentTimeMs(Math.max(0, ms))
   }, [])
 
+  const setPlaybackSpeed = useCallback((speed: ScorePlaybackSpeed) => {
+    setPlaybackSpeedState(speed)
+    if (synthRef.current) {
+      synthRef.current.playbackSpeed = speed
+    }
+  }, [])
+
   return {
     status,
     error,
     currentTimeMs,
     endTimeMs,
     tempo,
+    playbackSpeed,
+    setPlaybackSpeed,
     playPause,
     stop,
     seekToMs,
@@ -1135,6 +1154,19 @@ function SynthTransportBar({
       <span class="rich-synth-time mono">
         ${formatPlaybackTime(player.currentTimeMs)} / ${formatPlaybackTime(player.endTimeMs)}
       </span>
+      <button
+        type="button"
+        class="rich-code-btn mono"
+        data-testid="alphatab-speed-btn"
+        aria-label=${`재생 속도 ${player.playbackSpeed}배속`}
+        onClick=${() => {
+          const idx = SCORE_PLAYBACK_SPEEDS.indexOf(player.playbackSpeed)
+          const next = SCORE_PLAYBACK_SPEEDS[(idx + 1) % SCORE_PLAYBACK_SPEEDS.length] ?? 1
+          player.setPlaybackSpeed(next)
+        }}
+      >
+        ${player.playbackSpeed}x
+      </button>
       ${player.tempo !== null && html`
         <span class="rich-synth-badge mono">♩=${player.tempo}</span>
       `}
@@ -1168,6 +1200,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
   const [loading, setLoading] = useState(true)
   const [profile, setProfile] = useState<ScoreProfileChoice>('score-tab')
   const [zoomOpen, setZoomOpen] = useState(false)
+  const [copiedSource, setCopiedSource] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -1260,6 +1293,19 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
               </button>
             `)}
           </div>
+          <button
+            type="button"
+            class="rich-code-btn"
+            data-testid="alphatex-copy-source"
+            onClick=${async () => {
+              if (await copyToClipboard(source)) {
+                setCopiedSource(true)
+                setTimeout(() => setCopiedSource(false), 1500)
+              }
+            }}
+          >
+            ${copiedSource ? '복사됨' : '원본 복사'}
+          </button>
           <button
             type="button"
             class="rich-code-btn"

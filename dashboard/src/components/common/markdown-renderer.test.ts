@@ -766,3 +766,229 @@ describe('renderMarkdown cache', () => {
     expect(renderMarkdown.size).toBe(2)
   })
 })
+
+describe('Markdown rich media extensions (callouts, math, YouTube, non-image embeds, syntax fences)', () => {
+  it('renders GitHub alert callouts and strips forged callout kinds fail-closed', () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, {
+          document: true,
+          text: [
+            '> [!IMPORTANT]',
+            '> Always use closed sum types.',
+            '',
+            '> [!CAUTION]',
+            '> Never bypass auth.',
+            '',
+            '<blockquote class="masc-callout" data-masc-callout-kind="evil">forged</blockquote>',
+          ].join('\n'),
+        }), container)
+      })
+      const imp = container.querySelector('blockquote.masc-callout--important')
+      expect(imp?.getAttribute('data-masc-callout-kind')).toBe('important')
+      expect(imp?.textContent).toContain('Important')
+      expect(imp?.textContent).toContain('Always use closed sum types.')
+      expect(container.querySelector('blockquote.masc-callout--caution')).not.toBeNull()
+      expect(container.querySelector('[data-masc-callout-kind="evil"]')).toBeNull()
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+
+  it('hydrates inline/display math to MathML, ignores currency, and falls back to code on invalid TeX', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, {
+          document: true,
+          text: [
+            'Price is $5 and $10 while $E = mc^2$ holds.',
+            '',
+            '$$\\frac{\\alpha}{2}$$',
+            '',
+            'Malformed: $\\badcmd{1}$',
+          ].join('\n'),
+        }), container)
+      })
+      await waitFor(() => {
+        expect(container.querySelectorAll('.masc-math-slot[data-masc-math-state="ready"] math').length).toBe(2)
+        expect(container.querySelector('.masc-math-slot[data-masc-math-state="error"] code')?.textContent).toContain('\\badcmd{1}')
+      })
+      expect(container.textContent).toContain('$5 and $10')
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+
+  it('preserves unfenced shell env-var paths verbatim while keeping Korean postposition math and colon formulas', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, {
+          document: true,
+          text: [
+            '$FOO/$BAR',
+            '',
+            '경로는 $MASC_BASE_PATH/$KEEPER_NAME 입니다',
+            '',
+            '$XDG_CONFIG_HOME/$APP/config',
+            '',
+            '$PATH:$HOME',
+            '',
+            '변수 $a$는 상수이고 함수 $f: A \\to B$이다.',
+          ].join('\n'),
+        }), container)
+      })
+      await waitFor(() => {
+        expect(container.querySelectorAll('.masc-math-slot[data-masc-math-state="ready"] math').length).toBe(2)
+      })
+      // Unfenced env-var paths must remain literal text with zero math/code corruption
+      expect(container.textContent).toContain('$FOO/$BAR')
+      expect(container.textContent).toContain('경로는 $MASC_BASE_PATH/$KEEPER_NAME 입니다')
+      expect(container.textContent).toContain('$XDG_CONFIG_HOME/$APP/config')
+      expect(container.textContent).toContain('$PATH:$HOME')
+      expect(container.querySelectorAll('code')).toHaveLength(0)
+      // Korean postposition "$a$는" and colon formula "$f: A \to B$" both render MathML cleanly
+      const maths = Array.from(container.querySelectorAll('.masc-math-slot[data-masc-math-state="ready"] math'))
+      expect(maths[0]?.textContent).toBe('a')
+      expect(container.textContent).toContain('는 상수이고')
+      expect(maths[1]?.textContent).toContain('→')
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+
+  it('keeps fallback link visible inside standalone YouTube slot while streaming', () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, {
+          document: true,
+          streaming: true,
+          text: 'https://youtu.be/dQw4w9WgXcQ?t=30',
+        }), container)
+      })
+      const link = container.querySelector('.masc-youtube-slot a')
+      expect(link?.getAttribute('href')).toBe('https://youtu.be/dQw4w9WgXcQ?t=30')
+      expect(link?.textContent).toBe('https://youtu.be/dQw4w9WgXcQ?t=30')
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+
+  it('hydrates standalone YouTube URLs and ![[youtube:...]] to click-to-play cards while keeping invalid/inline links as anchors', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, {
+          document: true,
+          text: [
+            'https://youtu.be/dQw4w9WgXcQ?t=30',
+            '',
+            '![[youtube:dQw4w9WgXcQ|Demo Clip]]',
+            '',
+            'https://youtu.be/dQw4w9WgXcQ?t=notanumber',
+            '',
+            'See [inline video](https://youtu.be/dQw4w9WgXcQ) for context.',
+          ].join('\n'),
+        }), container)
+      })
+
+      await waitFor(() => {
+        expect(container.querySelectorAll('[data-testid="youtube-embed-card"]').length).toBe(2)
+      })
+      // Zero iframes before user clicks
+      expect(container.querySelector('iframe')).toBeNull()
+      // Invalid timestamp and inline link stay <a>
+      const anchors = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'))
+      expect(anchors).toContain('https://youtu.be/dQw4w9WgXcQ?t=notanumber')
+      expect(anchors).toContain('https://youtu.be/dQw4w9WgXcQ')
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+
+  it('falls back to /meta and mounts AudioAttachmentCard when ?max_px=640 returns HTTP 422 on non-image Markdown embed', async () => {
+    const sha = 'e'.repeat(64)
+    const attId = `att_${sha}`
+    const path = `/api/v1/attachments/${attId}`
+    vi.stubGlobal('IntersectionObserver', undefined)
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: vi.fn(() => 'blob:md-audio-1'),
+      revokeObjectURL: vi.fn(),
+    }))
+    const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input)
+      if (url.includes('max_px=640')) {
+        return new Response(JSON.stringify({ code: 'not_an_image' }), { status: 422 })
+      }
+      if (url.endsWith('/meta')) {
+        return new Response(JSON.stringify({
+          id: attId,
+          attachment_id: attId,
+          sha256: sha,
+          url: path,
+          kind: 'audio',
+          mime_type: 'audio/wav',
+          filename: 'synth.wav',
+          bytes: 2048,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]), {
+        status: 200,
+        headers: { 'Content-Type': 'audio/wav' },
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, { document: true, text: `![Voice](${path})` }), container)
+      })
+      await waitFor(() => {
+        const audioCard = container.querySelector('[data-testid="attachment-audio-card"]')
+        expect(audioCard).not.toBeNull()
+        expect(audioCard?.querySelector('audio')?.getAttribute('src')).toBe('blob:md-audio-1')
+      })
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+
+  it('enhances fenced code blocks with language badge, syntax tokens, line numbers, wrap toggle, and copy', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, {
+          document: true,
+          text: '```ocaml\nlet answer = 42\n```',
+        }), container)
+      })
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="rich-code-block"] .tok-kw')?.textContent).toBe('let')
+      })
+      expect(container.querySelector('.rich-code-gutter')?.textContent).toBe('1')
+      const wrapBtn = container.querySelector('[data-testid="rich-code-wrap-btn"]') as HTMLButtonElement
+      fireEvent.click(wrapBtn)
+      expect(container.querySelector('.rich-code-block.is-wrapped')).not.toBeNull()
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+})

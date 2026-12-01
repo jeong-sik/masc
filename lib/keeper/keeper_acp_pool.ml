@@ -55,6 +55,24 @@ let evict_keeper t ~keeper_name ~close =
   in
   Option.iter (fun (_, entry) -> close entry) removed
 
+let close_each close entries =
+  let first_failure =
+    List.fold_left (fun first entry ->
+      match close entry with
+      | () -> first
+      | exception exn ->
+        (match first with
+         | Some _ -> first
+         | None -> Some (exn, Printexc.get_raw_backtrace ())))
+      None entries
+  in
+  match first_failure with
+  | None -> ()
+  | Some (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
+
+let close_owned_client ~close_client ~stop_owner =
+  close_each (fun release -> release ()) [close_client; stop_owner]
+
 let evict_all t ~close =
   let removed =
     Mutex.protect t.mutex (fun () ->
@@ -62,7 +80,7 @@ let evict_all t ~close =
       Hashtbl.clear t.by_keeper;
       entries)
   in
-  List.iter close removed
+  close_each close removed
 
 let evict_idle t ~now ~idle_ttl_s ~last_used_at ~is_busy ~close =
   let removed =
@@ -75,4 +93,4 @@ let evict_idle t ~now ~idle_ttl_s ~last_used_at ~is_busy ~close =
       List.iter (fun (name, _) -> Hashtbl.remove t.by_keeper name) stale;
       stale)
   in
-  List.iter (fun (_, entry) -> close entry) removed
+  close_each (fun (_, entry) -> close entry) removed

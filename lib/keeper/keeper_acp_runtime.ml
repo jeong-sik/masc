@@ -772,9 +772,7 @@ type active_turn_binding =
   ; on_tool_finished : call_id:string -> unit
   }
 
-(* The folder a Keeper's host runs in, decided once per turn
-   ({!native_cwd_of_posture}). The pool key carries it, so every spawn site
-   reads the same answer and none has to look at the posture again. *)
+(* The owner's switch keeps the ACP child and its MCP bridge alive between turns. *)
 type pool_entry =
   { client : Acp.t
   ; bridge : Runtime_official_client_mcp_http.t
@@ -797,8 +795,8 @@ let registered_root_switch : Eio.Switch.t option ref = ref None
 
 let close_pool_entry (entry : pool_entry) =
   Eio.Cancel.protect (fun () ->
-    Acp.close entry.client;
-    entry.stop_owner ())
+    Keeper_acp_pool.close_owned_client
+      ~close_client:(fun () -> Acp.close entry.client) ~stop_owner:entry.stop_owner)
 ;;
 
 let with_slot_lock mutex f =

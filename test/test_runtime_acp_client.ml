@@ -2675,6 +2675,55 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
   check int "pool empty after evict_all" 0 (Pool.count pool)
 ;;
 
+let test_pool_drain_finishes_after_client_close_failure () =
+  let module Pool = Keeper_acp_pool in
+  let drain evict =
+    let pool = Pool.create () in
+    let keepers = [ "alice"; "bob"; "carol" ] in
+    List.iter (fun keeper_name ->
+      let key : Pool.key =
+        { keeper_name; runtime_id = "acp"; tool_surface_sha256 = "tools"
+        ; process_config_sha256 = "config"; cwd = Pool.Isolated_per_spawn
+        ; dangerously_skip_permissions = false }
+      in
+      ignore (Pool.install_for_keeper pool ~key ~fresh:keeper_name
+                ~is_alive:(fun _ -> true) ~close:ignore)) keepers;
+    let first_error = Failure "first ACP close" in
+    let origin = Printexc.get_callstack 1 in
+    let attempted = ref [] and owners_stopped = ref [] in
+    let close name =
+      Pool.close_owned_client
+        ~close_client:(fun () ->
+          let first = !attempted = [] in
+          attempted := name :: !attempted;
+          if first then Printexc.raise_with_backtrace first_error origin
+          else failwith "later ACP close")
+        ~stop_owner:(fun () ->
+          owners_stopped := name :: !owners_stopped;
+          failwith "owner stop")
+    in
+    (match evict pool ~close with
+     | () -> fail "pool drain swallowed the client failure"
+     | exception exn ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       check bool "first client error reaches the caller" true (exn == first_error);
+       check bool "first close retains its original stack location" true
+         (Printexc.raw_backtrace_length backtrace > 0
+          && Printexc.get_raw_backtrace_slot backtrace 0 = Printexc.get_raw_backtrace_slot origin 0));
+    check (list string) "each detached client had one close attempt" keepers
+      (List.sort String.compare !attempted);
+    check (list string) "each failing client signalled its owner" !attempted !owners_stopped;
+    check int "drained pool" 0 (Pool.count pool)
+  in
+  let was_recording = Printexc.backtrace_status () in
+  Fun.protect ~finally:(fun () -> Printexc.record_backtrace was_recording) (fun () ->
+    Printexc.record_backtrace true;
+    drain Pool.evict_all;
+    drain (fun pool ~close ->
+      Pool.evict_idle pool ~now:2. ~idle_ttl_s:1. ~last_used_at:(fun _ -> 0.)
+        ~is_busy:(fun _ -> false) ~close))
+;;
+
 let rec rm_rf path =
   match Unix.lstat path with
   | stat ->
@@ -8794,6 +8843,8 @@ let () =
             test_cancelled_turn_evicts_entry_and_recovers
         ; test_case "key switch, evict_idle & evict_all lifecycle" `Quick
             test_pool_key_switch_evicts_superseded_keeper_entry
+        ; test_case "draining attempts every close and signals each ACP owner" `Quick
+            test_pool_drain_finishes_after_client_close_failure
         ; test_case "mock ACP child PGID reap, sessionId perm check & PID-tagged gemini dir" `Quick
             test_mock_acp_child_pgid_reap_session_perm_and_pid_tagged_dir
         ; test_case "a slow session/new is not failed" `Quick

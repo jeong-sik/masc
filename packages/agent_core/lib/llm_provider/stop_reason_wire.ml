@@ -88,9 +88,9 @@ let reconcile (sr : Types.stop_reason) ~has_tool_blocks : Types.stop_reason =
      (OpenAI/GLM finish_reason=stop) is mislabeling a tool-request turn. The
      tool-block presence is authoritative, so upgrade to [StopToolUse] and let
      the driver execute the tools instead of ending the turn with dangling
-     tool_uses (tool_use blocks with no tool_result). Mirrors the same upgrade
-     already applied to [UnmatchedToolCalls] + blocks and [Unknown] + blocks.
-     Deliberately scoped to [EndTurn] only. [MaxTokens] + blocks may be a
+     tool_uses (tool_use blocks with no tool_result). As with
+     [UnmatchedToolCalls], complete tool blocks resolve the mismatch.
+     [MaxTokens] + blocks may be a
      TRUNCATED/incomplete tool call, so auto-executing it is unsafe;
      [Refusal]/[ContentFilter]/[RepetitionTruncation]/[StopSequence]/
      [PauseTurn]/[Compaction]/[ContextWindowExceeded] carry specific terminal

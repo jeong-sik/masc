@@ -54,5 +54,6 @@ val keeper_decisions_json :
   unit ->
   Yojson.Safe.t
 (** Display facade over the same observation. Read failures are logged and
-    retain this facade's original readable-row projection; Current HTTP uses
-    {!keeper_decisions_observation} to require a complete successful feed. *)
+    return readable rows with a [read_errors] field when a tail fails. Current
+    HTTP uses {!keeper_decisions_observation} to distinguish a partial feed
+    from one where every listed log failed. *)

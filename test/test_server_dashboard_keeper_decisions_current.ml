@@ -89,9 +89,9 @@ let get router path =
   | Some (status, body) -> status, Yojson.Safe.from_string body
   | None -> fail "route returned an incomplete HTTP response"
 
-let seed config =
+let seed ?(name = "current-decision-keeper") config =
   let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc [
-      "name", `String "current-decision-keeper"; "trace_id", `String "current-decision-trace"]) with
+      "name", `String name; "trace_id", `String "current-decision-trace"]) with
     | Ok meta -> meta | Error detail -> fail detail in
   (match Keeper_meta_store.replace_snapshot config meta with Ok () -> () | Error detail -> fail detail);
   meta
@@ -213,15 +213,27 @@ let test_tail_io_failure_is_unavailable_and_raw_repair_is_current () =
         Yojson.Safe.Util.(error |> member "read_error_class" |> to_string);
       check bool "failed tail does not fabricate successful empty events" true
         Yojson.Safe.Util.(error |> member "events" = `Null);
+      let peer = seed ~name:"readable-decision-keeper" config in
+      append config peer ~ts:2.0 "readable peer decision";
+      let partial = ok_route router endpoint in
+      check (list string) "the readable Keeper still has a decision" ["readable peer decision"]
+        (choices partial);
+      check bool "partial response names the unreadable Keeper and the error class" true
+        Yojson.Safe.Util.(partial |> member "read_errors" =
+          `List [`Assoc ["keeper_name", `String meta.name; "read_error_class", `String "io_error"]]);
       (* Restore the original bytes, without an append, event or clock wait. *)
       restore ();
+      let recovered = ok_route router endpoint in
       check (list string) "the next same-query request consumes raw repair"
-        ["preserved tail decision"] (choices (ok_route router endpoint));
+        ["readable peer decision"; "preserved tail decision"] (choices recovered);
+      check bool "no read errors remain after repair" true
+        Yojson.Safe.Util.(recovered |> member "read_errors" = `Null);
       let channel = open_out_gen [Open_append; Open_wronly] 0o600 path in
       output_string channel "not JSON\n";
       close_out channel;
       check (list string) "individual malformed rows retain their skip policy"
-        ["preserved tail decision"] (choices (ok_route router endpoint))))
+        ["readable peer decision"; "preserved tail decision"]
+        (choices (ok_route router endpoint))))
 
 let () = run "Current Keeper Decisions HTTP" ["actual route", [
   test_case "append is visible without elapsed-time refresh" `Quick

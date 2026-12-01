@@ -687,19 +687,34 @@ let keeper_decisions_observation
           ])
       top
   in
-  let json = `Assoc
-    [ "dashboard_surface", `String keeper_decisions_dashboard_surface
-    ; "source", `String "keeper_decision_log"
-    ; ( "retention"
-      , keeper_decisions_retention_json ~keeper_count:(List.length keepers) )
-    ; "events", `List items
-    ; "limit", `Int limit
-    (* NDT-OK: K2 feed metadata is an observation timestamp only; sorting and
-       event identity use parsed event timestamps above. *)
-    ; "generated_at", `Float (Unix.gettimeofday ())
-    ; "generated_at_iso", `String (Masc_domain.now_iso ())
-    ] in
-  {json; read_errors = List.rev !read_errors}
+  let read_errors = List.rev !read_errors in
+  let read_error_fields =
+    match read_errors with
+    | [] -> []
+    | _ :: _ ->
+      [ "read_errors",
+        `List (List.map (fun { keeper; cause } ->
+          `Assoc
+            [ "keeper_name", `String keeper
+            ; "read_error_class", `String (Keeper_memory_recall_exn_class.to_label cause)
+            ]) read_errors)
+      ]
+  in
+  let json =
+    `Assoc
+      ([ "dashboard_surface", `String keeper_decisions_dashboard_surface
+       ; "source", `String "keeper_decision_log"
+       ; ( "retention"
+         , keeper_decisions_retention_json ~keeper_count:(List.length keepers) )
+       ; "events", `List items
+       ; "limit", `Int limit
+       (* NDT-OK: K2 feed metadata is an observation timestamp only; sorting and
+          event identity use parsed event timestamps above. *)
+       ; "generated_at", `Float (Unix.gettimeofday ())
+       ; "generated_at_iso", `String (Masc_domain.now_iso ())
+       ] @ read_error_fields)
+  in
+  {json; read_errors}
 ;;
 
 let keeper_decisions_json ~config ~keepers ?limit () =

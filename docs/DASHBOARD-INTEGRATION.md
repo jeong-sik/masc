@@ -31,6 +31,7 @@ status: reference
   - runtime cost/latency view
 - `GET /api/v1/dashboard/keeper-decisions`
   - runtime decision and heuristic feeds; payloads expose `dashboard_surface`, `source`, and `retention` so the Cost/Runtime subviews can distinguish visible read-model state from the backing JSONL logs
+  - A partial response returns HTTP 200 with available events and a `read_errors` list keyed by `keeper_name` and `read_error_class`. The list is omitted when there are no read failures. If every listed log fails, the response is HTTP 503.
 - `GET /api/v1/providers`, `GET /api/v1/runtime/resolved`
   - runtime provider inventory and resolved routing state
 - `GET /api/v1/runtime/config/raw`

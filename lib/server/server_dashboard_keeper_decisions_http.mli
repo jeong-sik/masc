@@ -17,8 +17,9 @@ val read_current :
     decoded is an error; confirmed absence after listing is skipped.
 
     The original decision-log tail/row decoding and limit policy are retained.
-    A returned tail read error is unavailable, not a successful empty feed;
-    its original bounded class and Keeper are preserved from that same read.
+    A feed that has at least one readable tail retains its readable rows and
+    reports the Keeper and original bounded class of each failed tail.
+    If every listed tail fails, the feed is unavailable.
     The executor's entered-work cleanup and cancellation are not replaced by
     a new deadline or inline replay after failure. Exceptions propagate to the
     route; [Eio.Cancel.Cancelled] must remain cancellation. *)

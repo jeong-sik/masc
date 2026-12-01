@@ -1796,17 +1796,21 @@ let test_sse_hub_and_http_client () =
       "observed_workspace_sha256": "sha-new-ws"
     }|}
   in
-  let declined_read =
-    {|{"error_code":"workspace_precondition_failed","error":"workspace precondition failed","code":"workspace_precondition_failed"}|}
+  let check_refused ~status ~body expected =
+    match Http_client.classify_response ep ~status ~body with
+    | Error (Http_client.Http_error { status = actual; api_error = Some api_error; _ })
+      when actual = status && api_error.code = expected -> ()
+    | Error
+        (Http_client.Workspace_mismatch _ | Http_client.Transport _
+        | Http_client.Http_error _ | Http_client.Decode_error _)
+    | Ok _ -> Alcotest.fail "expected a structured refusal of the requesting source"
   in
-  (match Http_client.classify_response ep ~status:409 ~body:declined_read with
-   | Error (Http_client.Http_error
-       { status = 409; api_error = Some api_error; _ })
-     when api_error.code = Wire_common.Workspace_precondition_failed -> ()
-   | Error
-       (Http_client.Workspace_mismatch _ | Http_client.Transport _
-       | Http_client.Http_error _ | Http_client.Decode_error _)
-   | Ok _ -> Alcotest.fail "expected a source-scoped workspace refusal");
+  check_refused ~status:409
+    ~body:{|{"error_code":"workspace_precondition_failed","error":"workspace precondition failed","code":"workspace_precondition_failed"}|}
+    Wire_common.Workspace_precondition_failed;
+  check_refused ~status:503
+    ~body:{|{"error":"server is starting","code":"server_booting"}|}
+    Wire_common.Server_booting;
   match Http_client.classify_response ep ~status:409 ~body:body_409 with
   | Error
       (Http_client.Workspace_mismatch

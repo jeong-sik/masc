@@ -191,7 +191,8 @@ let classify_response ep ~status ~body =
               | Wire_common.Not_found | Wire_common.Sandbox_telemetry_missing
               | Wire_common.Conflict_cas
               | Wire_common.Validation_failed | Wire_common.Sandbox_probe_pending | Wire_common.Store_unavailable
-              | Wire_common.Workspace_precondition_failed | Wire_common.Other_code _ );
+              | Wire_common.Workspace_precondition_failed | Wire_common.Server_booting
+              | Wire_common.Other_code _ );
             _;
           } )
     | _, Some { code = Wire_common.Workspace_mismatch; _ }

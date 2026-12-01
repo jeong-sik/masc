@@ -641,6 +641,7 @@ type api_error_code =
   | Conflict_cas
   | Workspace_mismatch
   | Workspace_precondition_failed
+  | Server_booting
   | Validation_failed
   | Store_unavailable
   | Other_code of string
@@ -663,6 +664,7 @@ let api_error_code_of_string = function
   | "conflict_cas" -> Conflict_cas
   | "workspace_mismatch" | "workspace_changed" -> Workspace_mismatch
   | "workspace_precondition_failed" -> Workspace_precondition_failed
+  | "server_booting" -> Server_booting
   | "validation_failed" -> Validation_failed
   | "store_unavailable" -> Store_unavailable
   | other -> Other_code other
@@ -676,6 +678,7 @@ let api_error_code_to_string = function
   | Conflict_cas -> "conflict_cas"
   | Workspace_mismatch -> "workspace_mismatch"
   | Workspace_precondition_failed -> "workspace_precondition_failed"
+  | Server_booting -> "server_booting"
   | Validation_failed -> "validation_failed"
   | Store_unavailable -> "store_unavailable"
   | Other_code s -> s

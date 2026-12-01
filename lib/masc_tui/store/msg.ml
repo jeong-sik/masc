@@ -133,6 +133,10 @@ let http_error_summary = function
     when api_error.code = Wire_common.Workspace_precondition_failed ->
       Say.make ~ko:"워크스페이스 조건이 달라 서버가 요청을 거절했어요"
         ~en:"Server declined the request because the workspace did not match"
+  | Http_error { status = 503; api_error = Some api_error; _ }
+    when api_error.code = Wire_common.Server_booting ->
+      Say.make ~ko:"서버가 시작 중이라 요청을 처리하지 않았어요"
+        ~en:"The server is starting and did not handle the request"
   | Http_error { status; body; api_error } -> (
       match extract_http_error_reason ~body ~api_error with
       | Some reason ->

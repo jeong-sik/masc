@@ -5864,7 +5864,10 @@ let test_image_update_keeps_distinct_media () =
     in
     check (list (triple string string (option string))) "first observation of each exact pair"
       [ mime, "a\000b", Some "tc-media"; (mime ^ "\000a"), "b", Some "tc-media" ] observed
-  | _ -> fail "expected a tool-call update with two media outputs"
+  | None
+  | Some (Text_delta _ | Media_output _ | Thought_delta _ | Tool_call_started _
+         | Usage_updated _ | Mode_updated _ | Config_options_updated _) ->
+    fail "expected a tool-call update with two media outputs"
 ;;
 
 let test_host_saved_image_path () =

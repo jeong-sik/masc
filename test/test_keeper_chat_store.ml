@@ -1977,10 +1977,10 @@ let with_passive_transcript name run =
              ~disposition:K.Passive_row ())
       in
       let operation op = Keeper_chat_delivery_identity.Operation (request_id op) in
-      let trigger ?message_id ?passive_quote op =
+      let trigger ?(conversation_id = passive_room) ?message_id ?passive_quote op =
         K.append_user_message_once ~base_dir ~keeper_name
           ~delivery_key:(operation op) ~content:("trigger " ^ op) ~speaker
-          ~conversation_id:passive_room ?external_message_id:message_id ?passive_quote ()
+          ~conversation_id ?external_message_id:message_id ?passive_quote ()
       in
       let reply op =
         ignore
@@ -2087,6 +2087,20 @@ let test_passive_quote_preserves_later_message_written_first () =
       succeed "op-first";
       check_selected "the later trigger still quotes the unseen message"
         (Some ([], newer, 0)) ~succeeded ~trigger:"400" (rows ()))
+
+let test_passive_quote_coverage_is_conversation_scoped () =
+  with_passive_transcript "keeper-passive-quote-conversation-scope"
+    (fun ~base_dir:_ ~keeper_name:_ ~passive ~trigger ~reply:_ ~succeed
+         ~succeeded ~rows ->
+      let row = passive "100" "only in this conversation" in
+      let quote = required_quote ~succeeded ~trigger:"200" (rows ()) in
+      ignore
+        (appended_row_id
+           (trigger ~conversation_id:passive_other_room ~message_id:"200"
+              ~passive_quote:quote "op-other-room"));
+      succeed "op-other-room";
+      check_selected "a foreign conversation cannot consume the passive row"
+        (Some ([], row, 0)) ~succeeded ~trigger:"300" (rows ()))
 
 let test_passive_quote_keeps_the_newest_lines () =
   with_passive_transcript "keeper-passive-quote-limit"
@@ -4787,6 +4801,8 @@ let () =
             test_passive_quote_position_never_moves_back;
           test_case "passive quote preserves later message written first" `Quick
             test_passive_quote_preserves_later_message_written_first;
+          test_case "passive quote coverage is conversation scoped" `Quick
+            test_passive_quote_coverage_is_conversation_scoped;
           Alcotest.test_case "a passive quote keeps the newest lines" `Quick
             test_passive_quote_keeps_the_newest_lines;
           Alcotest.test_case "passive quote bounds and errors" `Quick

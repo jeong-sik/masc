@@ -39,17 +39,11 @@ let passive_rows ~conversation_id messages =
 (* The operation whose user row recorded a quote. *)
 let quoting_operation (message : Keeper_chat_store.chat_message) =
   match message.delivery_provenance with
-  | Some { Keeper_chat_delivery_identity.delivery_key; _ } ->
-    (match delivery_key with
-     | Keeper_chat_delivery_identity.Operation operation_id -> Some operation_id
-     | Keeper_chat_delivery_identity.Operation_checkpoint _
-     | Keeper_chat_delivery_identity.Operation_native _
-     | Keeper_chat_delivery_identity.Fusion_run _
-     | Keeper_chat_delivery_identity.Workspace_message _
-     | Keeper_chat_delivery_identity.Connector_message _
-     | Keeper_chat_delivery_identity.Approval_lifecycle _
-     | Keeper_chat_delivery_identity.Autonomous_turn _ -> None)
-  | None -> None
+  | Some
+      { Keeper_chat_delivery_identity.delivery_key = Operation operation_id
+      ; transcript_slot = Accepted_user
+      } -> Some operation_id
+  | Some _ | None -> None
 ;;
 
 type recorded_quote =
@@ -58,7 +52,7 @@ type recorded_quote =
   ; trigger_id : string option
   }
 
-let recorded_quotes ~rows messages =
+let recorded_quotes ~conversation_id ~rows messages =
   let positions = Hashtbl.create (List.length rows) in
   List.iteri
     (fun index (row : Keeper_chat_store.chat_message) ->
@@ -66,12 +60,14 @@ let recorded_quotes ~rows messages =
     rows;
   List.filter_map
     (fun (message : Keeper_chat_store.chat_message) ->
-      match message.passive_quote, quoting_operation message with
-      | Some quote, Some operation_id ->
-        Option.map
-          (fun reached -> { reached; operation_id; trigger_id = message.external_message_id })
-          (Hashtbl.find_opt positions quote.through_row_id)
-      | Some _, None | None, (Some _ | None) -> None)
+      if not (in_conversation ~conversation_id message) then None
+      else
+        match message.passive_quote, quoting_operation message with
+        | Some quote, Some operation_id ->
+          Option.map
+            (fun reached -> { reached; operation_id; trigger_id = message.external_message_id })
+            (Hashtbl.find_opt positions quote.through_row_id)
+        | Some _, None | None, (Some _ | None) -> None)
     messages
   |> List.stable_sort (fun left right -> Int.compare right.reached left.reached)
 ;;
@@ -91,7 +87,7 @@ let older_message ~than message_id =
   | by_length -> by_length < 0
 ;;
 
-let uncovered_before ~succeeded ~trigger_message_id ~rows messages =
+let uncovered_before ~conversation_id ~succeeded ~trigger_message_id ~rows messages =
   let open Result.Syntax in
   let covered ~before message_id =
     Option.fold ~none:false ~some:(fun than -> older_message ~than message_id) before
@@ -131,7 +127,7 @@ let uncovered_before ~succeeded ~trigger_message_id ~rows messages =
          collect (position - 1) before pending eligible rest
        | Some _ | None -> collect (position - 1) before pending eligible rest)
   in
-  collect (List.length rows - 1) None (recorded_quotes ~rows messages) [] (List.rev rows)
+  collect (List.length rows - 1) None (recorded_quotes ~conversation_id ~rows messages) [] (List.rev rows)
 ;;
 
 let make_quote eligible =
@@ -150,7 +146,7 @@ let select ~succeeded ~conversation_id ~trigger_message_id messages =
   if is_message_id trigger_message_id
   then
     let rows = passive_rows ~conversation_id messages in
-    uncovered_before ~succeeded ~trigger_message_id ~rows messages |> Result.map make_quote
+    uncovered_before ~conversation_id ~succeeded ~trigger_message_id ~rows messages |> Result.map make_quote
   else Error (Trigger_id_not_a_message_id { message_id = trigger_message_id })
 ;;
 

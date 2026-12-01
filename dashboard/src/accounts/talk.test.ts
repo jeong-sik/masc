@@ -97,7 +97,6 @@ describe('reading the answers about a conversation', () => {
     ['a current conversation that is not the last listed', { ...body('alpha', ['cv_1', 'cv_2'], []), current_conversation_id: 'cv_1', conversation_id: 'cv_1' }],
     ['the last conversation shown when another is the current one', { ...body('alpha', ['cv_1', 'cv_2'], []), current_conversation_id: 'cv_1' }],
     ['no conversation and a turn', body('alpha', [], [answered])],
-    ['no conversation and one listed', { ...body('alpha', ['cv_1'], []), current_conversation_id: null, conversation_id: null }],
     ['a conversation with an empty id', body('alpha', [''], [])],
     ['a conversation with no account', { ...body('alpha', ['cv_1'], []), conversations: [{ conversation_id: 'cv_1', started_at_ms: 1 }] }],
     ['no list of conversations', { ...body('alpha', ['cv_1'], []), conversations: null }],
@@ -440,6 +439,25 @@ describe('a message and a new conversation of the Keeper', () => {
     const { model, sent, way } = await readFirst([noSession()])
     expect([await model.say('안녕'), way.leave.mock.calls.length, reads(sent)]).toEqual([{ kind: 'leaving' }, 1, 1])
     expect(await model.say('안녕')).toBeNull()
+  })
+
+  it('reads past conversations with no current conversation and can start a new one', async () => {
+    const retained = { ...body('alpha', ['cv_1'], []), current_conversation_id: null, conversation_id: null }
+    const { send, sent } = answering([
+      json(200, retained),
+      json(200, { keeper_id: 'alpha', conversation_id: 'cv_2' }),
+      conversationAnswer('alpha', ['cv_1', 'cv_2'], []),
+    ])
+    const model = createTalk({ send, ...page() })
+    await model.open('alpha')
+    expect(readOf(model)).toEqual({ id: null, turns: [], earlier: 1 })
+
+    await model.start()
+    await settled(model, sent, 2)
+    expect([model.act.value, readOf(model)]).toEqual([
+      { kind: 'started' },
+      { id: 'cv_2', turns: [], earlier: 1 },
+    ])
   })
 
   it('starts a new conversation and reads it, also when the conversation could not be read', async () => {

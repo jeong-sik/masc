@@ -133,8 +133,8 @@ function readTurn(json: unknown): Turn | null {
 
 /** The current conversation in the answer of a read of the Keeper
     `keeperId` that named no conversation. The server then shows the
-    current one, which is the last the Keeper started, and a Keeper with no
-    conversation has no turn. */
+    current one, which is the last the Keeper started. If it was deleted,
+    older conversations can still be listed while there is no current turn. */
 export function readConversation(json: unknown, keeperId: string): Conversation | null {
   if (!isRecord(json) || json.keeper_id !== keeperId || !Array.isArray(json.conversations) || !Array.isArray(json.turns)) return null
   const shown = idOrNull(json.conversation_id)
@@ -150,7 +150,7 @@ export function readConversation(json: unknown, keeperId: string): Conversation 
   if (new Set(listed).size !== listed.length) return null
   const turns = (json.turns as readonly unknown[]).map(readTurn)
   if (!turns.every((one): one is Turn => one !== null)) return null
-  if (shown === null) return turns.length === 0 && listed.length === 0 ? { id: null, turns, earlier: 0 } : null
+  if (shown === null) return turns.length === 0 ? { id: null, turns, earlier: listed.length } : null
   return listed.at(-1) === shown ? { id: shown, turns, earlier: listed.length - 1 } : null
 }
 

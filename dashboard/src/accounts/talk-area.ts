@@ -101,6 +101,7 @@ function statusWords(view: TalkView): string {
     case 'reading': return view.slow ? '대화를 불러오고 있어요…' : ''
     case 'leaving': return sessionEndedWords
     case 'read':
+      if (view.conversation.id === null) return '현재 대화가 없어요.'
       return view.conversation.turns.length === 0 ? '아직 나눈 말이 없어요.' : `주고받은 말 ${view.conversation.turns.length}개를 불러왔어요.`
     case 'failed': return againWords(view.next)
     case 'closed': return ''

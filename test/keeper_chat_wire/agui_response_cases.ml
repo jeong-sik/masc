@@ -7,9 +7,11 @@
    functions put it together (Server_routes_http_keeper_stream.For_testing:
    journal_replay_frames, operation_run_close, serve_accepted_chat).
 
-   The journals are written by hand from Agui_turn_events, in the order the
-   route publishes a turn, into a journal file under a fresh base path, and
-   the route reads them back from there. *)
+   Agui_turn_events supplies the turn rows relevant to frame order. These
+   cases omit silent rows and other route diagnostics, so journal positions
+   are specific to each fixture. The route reads the resulting journal file
+   under a fresh base path. Failed operations use the journal's settlement
+   writer to append their operation-level error after the turn error. *)
 
 module E = Masc.Keeper_chat_events
 module Op = Keeper_chat_operation
@@ -185,18 +187,26 @@ let journal_events ~run_id case =
   |> fst
 
 (* Writes [events] to the operation's journal under [base_path]. *)
-let write_journal ~base_path events =
-  let journal =
-    Masc.Keeper_chat_event_log.open_journal ~base_dir:base_path ~keeper_name
-      ~operation_id:operation_id_text ()
+let write_journal ~base_path (operation : Op.t) events =
+  let module Journal = Masc.Keeper_chat_event_log in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name
+      ~operation_id:operation_id_text () in
+  let* _ =
+    List.fold_left
+      (fun acc event ->
+        let* seq = acc in
+        let* () = Journal.append_result journal ~seq ~ts:(entry_ts seq) event in
+        Ok (seq + 1))
+      (Ok 0) events
   in
-  List.fold_left
-    (fun acc event ->
-      let* seq = acc in
-      let* () = Masc.Keeper_chat_event_log.append_result journal ~seq ~ts:(entry_ts seq) event in
-      Ok (seq + 1))
-    (Ok 0) events
-  |> Result.map ignore
+  match operation.state with
+  | Failed { completed_at; failure } ->
+    let segment =
+      Journal.Operation_settlement { operation_id = operation.operation_id; completed_at } in
+    Journal.record_terminal_error ~segment journal ~ts:completed_at
+      ~message:(Op.public_failure_message failure.kind)
+    |> Result.map ignore
+  | Queued | Running _ | Succeeded _ | Cancelled _ -> Ok ()
 
 (* A fresh directory for one response's journal, removed after [f]. *)
 let with_base_path f =
@@ -247,7 +257,7 @@ let response case : (string, string) result =
   let* ending =
     Eio_main.run (fun _env ->
       with_base_path (fun base_path ->
-        let* () = write_journal ~base_path events in
+        let* () = write_journal ~base_path operation events in
         let queue = Server_sse_pump.Queue.create ~max_queued_events:64 in
         Ok
           (Stream.For_testing.serve_accepted_chat

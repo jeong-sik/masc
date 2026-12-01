@@ -33,5 +33,8 @@ data: {"type":"TOOL_CALL_END","timestamp":1795821563650,"toolCallId":"keeper-too
 id: 8:1
 data: {"type":"CUSTOM","timestamp":1795821563650,"name":"masc.KEEPER_TURN_FAILED","value":{"message":"The Keeper turn failed.","code":"event_error"},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
 
+id: 9:0
+data: {"type":"CUSTOM","timestamp":1795821563750,"name":"masc.KEEPER_TURN_FAILED","value":{"message":"The Keeper turn failed.","code":"event_error"},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
 data: {"type":"RUN_ERROR","timestamp":1795821563750,"message":"The operation could not complete.","code":"Turn_exception"}
 

@@ -102,8 +102,6 @@ let cases : (string * Ag_ui.event) list =
       tool_call_args_replaced ~timestamp ~thread_id:thread call ~snapshot:"{\"cmd\":\"ls\"}" )
   ; ( "tool_call_end",
       tool_call_end ~timestamp ~thread_id:thread call )
-  ; ( "custom with run_id and null value",
-      custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_connected `Null )
   ]
 
 (* JSON values with object keys compared as a set. *)

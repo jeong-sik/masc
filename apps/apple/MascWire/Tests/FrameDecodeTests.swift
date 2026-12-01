@@ -167,7 +167,7 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     }
     #expect(replaced.name == .keeperToolCallArgsReplaced)
 
-    guard case .custom(let connected) = try frame(cases, "custom with run_id and null value") else {
+    guard case .custom(let connected) = try frame(cases, "projected masc.KEEPER_CONNECTED") else {
         Issue.record("not CUSTOM"); return
     }
     #expect(connected.name == .keeperConnected)

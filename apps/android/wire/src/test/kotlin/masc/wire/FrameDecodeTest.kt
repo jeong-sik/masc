@@ -154,7 +154,7 @@ class FrameDecodeTest {
         val replaced = assertIs<Frame.Custom>(cases.frame("custom KEEPER_TOOL_CALL_ARGS_REPLACED")).value
         assertEquals(CustomName.KeeperToolCallArgsReplaced, replaced.name)
 
-        val connected = assertIs<Frame.Custom>(cases.frame("custom with run_id and null value")).value
+        val connected = assertIs<Frame.Custom>(cases.frame("projected masc.KEEPER_CONNECTED")).value
         assertEquals(CustomName.KeeperConnected, connected.name)
         assertEquals(JsonNull, connected.value)
         assertNotNull(connected.metadata.masc.runId)

@@ -1214,6 +1214,82 @@ let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
             else None))
      | Skip | Send _ | Stop -> fail "a run's end is the stream's last write")
 
+(* A restart cut turn 1 inside a text and a tool call and put the operation
+   back in the queue; a client that attached then got those items' starts
+   from the replay. When the operation runs again, its new bus starts each
+   member's live projection from the journal before the turn, so turn 2's
+   Run_started closes turn 1's items live, with the frames and positions a
+   replay gives (RFC-agui-1-0-conformance D2 「끊긴 item」). The fold leaves
+   out what the new turn already appended. *)
+let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
+  with_workspace @@ fun base_path ->
+  let operation_id = "op-rerun-after-cut" in
+  let op_id = Keeper_chat_operation.Operation_id.of_string operation_id |> ok_or_fail in
+  let run_id = "keeper-operation-run-" ^ operation_id in
+  let thread_id = "keeper:" ^ keeper_name in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
+  let occurrence : Events.tool_stream_occurrence =
+    { stream_scope = 1; provider_message_id = Some "msg_1"; block_index = 1 }
+  in
+  List.iteri
+    (fun seq event -> Journal.append journal ~seq ~ts:(1. +. Float.of_int seq) event)
+    [ Events.Run_started { run_id; thread_id }
+    ; Events.Text_delta { text = "Reading"; response = Events.Unobserved_scope (Some 1) }
+    ; Events.Tool_call_start
+        { occurrence; tool_call_id = Some "toolu_cat"; tool_call_name = "shell" }
+    ];
+  let observed = ref [] in
+  let sub_id = "test-rerun-after-cut-observer" in
+  Sse.subscribe_external ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
+  let received, sink = collect_sink () in
+  let unregister =
+    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+  in
+  Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) @@ fun () ->
+  let events =
+    Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
+      ~continuation_channel:(discord_channel ()) ~first_seq:3 ~now:(fun () -> 10.0)
+      ~journals:[ op_id, journal ] ()
+  in
+  Events.reader_gone events;
+  Events.publish events (Events.Run_started { run_id; thread_id });
+  check (list (pair string string)) "live: turn 1's items close before turn 2 starts"
+    [ "3:0", "TEXT_MESSAGE_END"; "3:1", "TOOL_CALL_END"; "3:2", "masc.KEEPER_TURN_STARTED" ]
+    (received_frames received);
+  let wire (position, event) =
+    Chat_frame_position.to_sse_id position ^ " " ^ Yojson.Safe.to_string (Ag_ui.event_to_json event)
+  in
+  check (list string) "live frames are the replay's, byte for byte"
+    (List.map wire
+       (Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
+          ~resume:(Server_keeper_chat_replay.From_seq 3)))
+    (List.rev_map
+       (fun (position, event) ->
+          match position with
+          | Some position -> wire (position, event)
+          | None -> "- " ^ Yojson.Safe.to_string (Ag_ui.event_to_json event))
+       !received);
+  let open Yojson.Safe.Util in
+  check (list string) "observers: the same frames"
+    [ "TEXT_MESSAGE_END"; "TOOL_CALL_END"; "masc.KEEPER_TURN_STARTED" ]
+    (observer_op_events ~keeper_name !observed
+     |> List.map (fun json -> kind_of_json (json |> member "ag_ui_event")));
+  match
+    Journal.read_journal_path_result
+      (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id)
+  with
+  | Error _ -> fail "the journal reads back"
+  | Ok entries ->
+    let turn_two_start =
+      Server_keeper_chat_agui_projection.project ~seq:3 ~timestamp:10.0 ~redact_text:Fun.id
+        (Server_keeper_chat_replay.projection_before ~redact_text:Fun.id ~seq:3 entries)
+        (Events.Run_started { run_id; thread_id })
+      |> snd |> List.map (fun (_, event) -> kind event)
+    in
+    check int "the journal holds turn 2's Run_started" 4 (List.length entries);
+    check (list string) "a fold read after turn 2 began appending gives the same state"
+      [ "TEXT_MESSAGE_END"; "TOOL_CALL_END"; "masc.KEEPER_TURN_STARTED" ] turn_two_start
+
 let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   with_workspace @@ fun base_path ->
   let keeper_name = "connector-live" in
@@ -1548,6 +1624,8 @@ let () =
             test_a_queue_cancel_sends_each_member_its_cancelled_end
         ; test_case "a cancel after a cut turn closes its items first" `Quick
             test_a_cancel_after_a_cut_turn_closes_its_items_first
+        ; test_case "a rerun after a cut turn closes its items live" `Quick
+            test_a_rerun_after_a_cut_turn_closes_its_items_live
         ; test_case "settle sends the record's end when the journal reads no frame" `Quick
             test_settle_sends_the_record_end_when_the_journal_reads_no_frame
         ; test_case "settle persists without audience" `Quick

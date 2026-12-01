@@ -1868,6 +1868,8 @@ let filtered_tool_catalog_entries t =
                   domain;
                   family;
                   doc_refs = [];
+                  visibility = Wire_runtime.Field_not_reported;
+                  required_permission = Wire_runtime.Field_not_reported;
                 })
               xs)
   in

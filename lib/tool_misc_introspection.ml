@@ -86,10 +86,9 @@ let tool_inventory_json _ctx ~include_hidden =
     schemas
     |> List.map (fun (schema : Masc_domain.tool_schema) ->
            let help_entry = Tool_help_registry.entry_of_schema schema in
-           (* [metadata_to_fields] no longer emits a per-actor "surfaces" key
-              (surface type deleted); the local [surface_map] below owns the
-              tool's "surfaces" field. *)
-           let metadata_fields = Tool_catalog.metadata_to_fields schema.name in
+           let metadata_fields =
+             Tool_catalog.inventory_metadata_to_fields schema.name
+           in
            `Assoc
              ([
                 ("name", `String schema.name);
@@ -97,7 +96,6 @@ let tool_inventory_json _ctx ~include_hidden =
                 ("registered_schema", `Bool true);
                 ( "dispatch_registered",
                   `Bool (Option.is_some (Tool_dispatch.lookup_tag schema.name)) );
-                ("direct_call_allowed", `Bool (Tool_catalog.allow_direct_call schema.name));
                 ("doc_refs", `List (List.map (fun value -> `String value) help_entry.doc_refs));
                 ("prompt_hints", `List (List.map (fun value -> `String value) help_entry.prompt_hints));
                 ("surfaces",

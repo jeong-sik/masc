@@ -702,33 +702,42 @@ let visibility_to_string = function
 (* JSON metadata helpers                                            *)
 (* ================================================================ *)
 
-let metadata_to_fields name =
-  let meta = metadata name in
-  (* External MCP discovery is represented by [is_public_mcp]; Keeper model
-     visibility is descriptor-owned and deliberately independent. *)
-  let base =
-    [
-      ("visibility", `String (visibility_to_string meta.visibility));
-      ("lifecycle", `String "active");
-      ("implementationStatus", `String "real");
-      ( "requiredPermission"
-      , `String (Masc_domain.permission_to_string meta.required_permission) );
+let implementation_fields =
+  [ ("lifecycle", `String "active"); ("implementationStatus", `String "real") ]
+
+let access_fields meta =
+  (* Keeper model visibility is descriptor-owned and independent of catalog
+     visibility and external MCP surface membership. *)
+  let fields =
+    [ ("visibility", `String (visibility_to_string meta.visibility))
+    ; ( "requiredPermission"
+      , `String (Masc_domain.permission_to_string meta.required_permission) )
     ]
   in
-  let with_reason =
+  let fields =
     match meta.reason with
-    | Some reason -> ("reason", `String reason) :: base
-    | None -> base
+    | Some reason -> ("reason", `String reason) :: fields
+    | None -> fields
   in
-  let with_mcp_context_required =
-    match meta.mcp_context_required with
-    | Some value -> ("mcpContextRequired", `Bool value) :: with_reason
-    | None -> with_reason
-  in
-  with_mcp_context_required
+  match meta.mcp_context_required with
+  | Some value -> ("mcpContextRequired", `Bool value) :: fields
+  | None -> fields
 
-let allow_direct_call name =
-  let meta = metadata name in
+let metadata_to_fields name = access_fields (metadata name) @ implementation_fields
+
+let direct_call_allowed_of_metadata (meta : metadata) =
   match meta.visibility with
   | Default -> true
   | Hidden -> meta.allow_direct_call_when_hidden
+
+(* The fallback in [metadata] is a fail-closed policy, not a fact about the
+   tool. An inventory row for a name the catalog does not register reports no
+   permission, visibility, reason or direct-call answer. *)
+let inventory_metadata_to_fields name =
+  match registered_metadata name with
+  | Some meta ->
+    ("direct_call_allowed", `Bool (direct_call_allowed_of_metadata meta))
+    :: (access_fields meta @ implementation_fields)
+  | None -> implementation_fields
+
+let allow_direct_call name = direct_call_allowed_of_metadata (metadata name)

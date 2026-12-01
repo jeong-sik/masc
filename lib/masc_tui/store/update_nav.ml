@@ -11069,7 +11069,9 @@ let dive_max_scroll (m : Model.t) active =
             | [] -> br
           in
           let mc = ui_card_inner meta_rect |> ui_pad_content ~bp in
-          let hdr_rows = 1 + if e.doc_refs <> [] then 1 else 0 in
+          (* Surface, Docs when the tool has doc refs, and Access. The
+             Schema and MCP rows the renderer may draw are not counted. *)
+          let hdr_rows = 2 + if e.doc_refs <> [] then 1 else 0 in
           let md_h = max 0 (mc.h - hdr_rows) in
           match e.description with
           | Some desc when md_h > 0 && mc.w > 0 ->

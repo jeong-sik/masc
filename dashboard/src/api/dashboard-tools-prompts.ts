@@ -27,12 +27,14 @@ export interface DashboardToolInventoryItem {
   description: string
   category: string
   category_description?: string | null
-  direct_call_allowed: boolean
+  /** Omitted for names the tool catalog does not register. */
+  direct_call_allowed?: boolean
   required_permission?: string | null
   doc_refs: string[]
   prompt_hints: string[]
   surfaces: string[]
-  visibility: string
+  /** Omitted for names the tool catalog does not register, like required_permission. */
+  visibility?: string
   lifecycle: string
   implementationStatus: string
   tier: string

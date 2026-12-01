@@ -5488,7 +5488,7 @@ let test_wave2_live_wire_codecs () =
               "description": "Publish a board post",
               "surfaces": ["keeper", "mcp"],
               "direct_call_allowed": true,
-              "visibility": "public"
+              "visibility": "default"
             },
             {
               "name": "keeper_memory_search",
@@ -5496,7 +5496,7 @@ let test_wave2_live_wire_codecs () =
               "description": "Search keeper memory",
               "surfaces": ["keeper"],
               "direct_call_allowed": true,
-              "visibility": "public"
+              "visibility": "default"
             }
           ]
         },
@@ -8700,6 +8700,72 @@ let test_r2_pr7_closed_sum_decoders () =
   | Wire_infra.Reader_ready -> ()
   | Wire_infra.Reader_other _ -> Alcotest.fail "expected Reader_ready"
 
+(* GET /api/v1/dashboard/tools reads [visibility] and [requiredPermission] on
+   each inventory row. A missing or null field is not reported. A string the
+   TUI does not know, or another JSON kind, is unreadable on that row only:
+   the catalog still decodes every row. The exact permission each server
+   string reads as is checked against the server in
+   test_server_wire_roundtrip. *)
+let test_tools_dashboard_access_fields () =
+  let dash =
+    expect_ok "decode_tools_dashboard with per-tool access fields"
+      (Wire_runtime.decode_tools_dashboard
+         ~observed_at:(Clock.Mono.of_ns 10_000_000_000L)
+         (parse_json
+            {|{
+              "tool_inventory": {
+                "tools": [
+                  { "name": "listed", "visibility": "default",
+                    "requiredPermission": "CanReadState" },
+                  { "name": "hidden", "visibility": "hidden",
+                    "requiredPermission": "CanAdmin" },
+                  { "name": "silent" },
+                  { "name": "nulls", "visibility": null,
+                    "requiredPermission": null },
+                  { "name": "unknown", "visibility": "public",
+                    "requiredPermission": "canreadstate" },
+                  { "name": "wrong_kind", "visibility": true,
+                    "requiredPermission": 3 }
+                ]
+              }
+            }|}))
+  in
+  Alcotest.(check int) "an unreadable field keeps its row" 6
+    (List.length dash.entries);
+  let row name =
+    match
+      List.find_opt
+        (fun (e : Wire_runtime.tool_catalog_entry) -> String.equal e.name name)
+        dash.entries
+    with
+    | Some e -> e
+    | None -> Alcotest.failf "row %s missing" name
+  in
+  let state = function
+    | Wire_runtime.Field_reported _ -> "reported"
+    | Wire_runtime.Field_not_reported -> "not reported"
+    | Wire_runtime.Field_unreadable _ -> "unreadable"
+  in
+  let check_states name ~visibility ~permission =
+    let e = row name in
+    Alcotest.(check string) (name ^ " visibility") visibility
+      (state e.visibility);
+    Alcotest.(check string) (name ^ " requiredPermission") permission
+      (state e.required_permission)
+  in
+  check_states "listed" ~visibility:"reported" ~permission:"reported";
+  check_states "hidden" ~visibility:"reported" ~permission:"reported";
+  check_states "silent" ~visibility:"not reported" ~permission:"not reported";
+  check_states "nulls" ~visibility:"not reported" ~permission:"not reported";
+  check_states "unknown" ~visibility:"unreadable" ~permission:"unreadable";
+  check_states "wrong_kind" ~visibility:"unreadable" ~permission:"unreadable";
+  Alcotest.(check bool) "default reads as Visibility_default" true
+    ((row "listed").visibility
+    = Wire_runtime.Field_reported Wire_runtime.Visibility_default);
+  Alcotest.(check bool) "hidden reads as Visibility_hidden" true
+    ((row "hidden").visibility
+    = Wire_runtime.Field_reported Wire_runtime.Visibility_hidden)
+
 let test_host_storage_enospc_recency_and_voice_rms () =
   let now = 20_000.0 in
   let recent_json =
@@ -8868,6 +8934,8 @@ let () =
             test_r2_pr7_closed_sum_decoders;
           Alcotest.test_case "Host storage ENOSPC recency & Voice RMS/Linux argv" `Quick
             test_host_storage_enospc_recency_and_voice_rms;
+          Alcotest.test_case "tools dashboard: visibility and requiredPermission per row" `Quick
+            test_tools_dashboard_access_fields;
         ] );
       ( "net"
       , [

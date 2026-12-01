@@ -596,19 +596,6 @@ module Dashboard = struct
     Float.max 0.5
       (get_float ~default:8.0 "MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC")
 
-  (** Maximum wall-clock for a single dashboard render
-      ([Dashboard_execution.json_render]).
-
-      Wraps the entire render pipeline including PG stalls and cold-start
-      projection hydration. Default 60s preserves the pre-extraction
-      literal at [dashboard_execution.ml:204]. Floor 5s ensures even
-      aggressive operator overrides leave workspace for cold-start hydration.
-      Render budget should comfortably exceed the longest inner compute
-      budget (currently [briefing_timeout_sec] = 25s). *)
-  let render_timeout_sec =
-    Float.max 5.0
-      (get_float ~default:60.0 "MASC_DASHBOARD_RENDER_TIMEOUT_SEC")
-
   (** Full-health snapshot proactive refresh timeout (seconds).
 
       Caps a single [/health?full=1] cache refresh attempt in

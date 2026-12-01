@@ -192,7 +192,6 @@ module Dashboard : sig
   val briefing_timeout_sec : float
   val shell_timeout_sec : float
   val shell_light_timeout_sec : float
-  val render_timeout_sec : float
   val full_health_refresh_timeout_sec : float
   val full_health_critical_failure_threshold : int
 end

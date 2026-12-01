@@ -15,16 +15,6 @@ val observe_current :
     The caller owns the existing compute timeout and failure retry policy;
     this function never converts a timeout into a successful JSON envelope. *)
 
-val json :
-  ?actor:string ->
-  ?light:bool ->
-  config:Workspace.config ->
-  sw:Eio.Switch.t ->
-  clock:'a Eio.Time.clock ->
-  proc_mgr:Eio_unix.Process.mgr_ty Eio.Resource.t option ->
-  unit ->
-  Yojson.Safe.t
-
 (** [task_json ~goal_task_index task] serializes a task for the dashboard
     execution payload.  [goal_task_index] maps a task id to the goal ids it is
     linked to; the task's canonical (first) goal is projected as the
@@ -73,18 +63,9 @@ module For_test : sig
     Yojson.Safe.t
   (** Exact production projection for the ["agents"] execution-dashboard field. *)
 
-  val render_under_timeout :
-    clock:_ Eio.Time.clock ->
-    timeout_s:float ->
-    (unit -> Yojson.Safe.t) ->
-    (Yojson.Safe.t, [ `Timeout ]) result
-  (** The window {!json} renders under: the render's result whenever it
-      finished, even in the scheduler pass the window closed; [`Timeout] only
-      when it had not. *)
-
   val enrich_keeper_with_diagnostic :
     config:Workspace.config -> Yojson.Safe.t -> Yojson.Safe.t
-  (** The per-row enrichment {!json} runs on each snapshot keeper row. A
+  (** The per-row enrichment {!observe_current} runs on each snapshot keeper row. A
       declaration row comes back without a diagnostic or trust even when the
       Keeper's metadata exists by now: the row still describes a Keeper that
       had not booted when the snapshot was taken. *)

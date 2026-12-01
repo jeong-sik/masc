@@ -756,7 +756,7 @@ let test_a_keeper_whose_row_raises_is_reported_unread () =
          fail "the briefing says it did not ask for Keepers"
        | Error error -> failf "the briefing keepers_listing does not decode: %s" error);
       let execution =
-        Dashboard_execution.json
+        Dashboard_execution.observe_current
           ~actor:"test-execution-unread-keeper"
           ~light:true
           ~config
@@ -765,7 +765,7 @@ let test_a_keeper_whose_row_raises_is_reported_unread () =
           ~proc_mgr:None
           ()
       in
-      unread_named "the execution render" execution)
+      unread_named "the execution render" execution.json)
 
 (* #38120: a Keeper directory that does not list leaves no row and no unread
    name, so the snapshot's [keepers] section is empty either way. The
@@ -884,8 +884,8 @@ let test_execution_render_with_a_declared_keeper () =
       Dashboard_cache.invalidate_all ();
       Operator_control.invalidate_snapshot_cache ();
       Dashboard_projection_cache.invalidate_snapshot_json ~config;
-      let json =
-        Dashboard_execution.json
+      let observation =
+        Dashboard_execution.observe_current
           ~actor:"test-execution-declared-keeper"
           ~light:true
           ~config
@@ -894,9 +894,8 @@ let test_execution_render_with_a_declared_keeper () =
           ~proc_mgr:None
           ()
       in
+      let json = observation.json in
       let open Yojson.Safe.Util in
-      check bool "the render is not the timeout page" true
-        (json |> member "error" = `Null);
       (match row_named "imp" (json |> member "keepers" |> to_list) with
        | Some row ->
          check bool "the declared keeper stays listed as a declaration" true

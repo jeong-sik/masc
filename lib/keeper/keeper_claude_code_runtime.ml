@@ -1814,6 +1814,7 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
               Option.iter (fun forward -> forward event) on_stream_event)
         in
         let prompt_sent_at = ref None in
+        let terminal_received_at = ref None in
         let client_result =
            Runtime_claude_code.run_turn
              ~mgr:process_mgr
@@ -1832,7 +1833,7 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
                    ~session_id
                    ~updated_at:(Time_compat.now ())))
              ~on_prompt_sent:(fun () ->
-               prompt_sent_at := Some (Eio.Time.now clock);
+               prompt_sent_at := Some (Mtime_clock.now ());
                note_uncertainty_beyond_masc_tools ~built_ins effect_cell;
                report_transmitted_input ())
              ~on_turn_starting:(fun ~session_id ->
@@ -1853,7 +1854,9 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
                    ~turn_id
                    ~turn_count
                    ~updated_at:(Time_compat.now ())))
-             ~on_terminal_received:close_delivery_frontier
+             ~on_terminal_received:(fun () ->
+               terminal_received_at := Some (Mtime_clock.now ());
+               close_delivery_frontier ())
              ?on_stream_event ~on_input_observation
              ~account
              client_config
@@ -1951,9 +1954,11 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
                  ~gate_continuation:(Option.is_some official_client_continuation)
                  error
                |> guard_pre_dispatch_phase ~phase:(!session_state).Session_store.phase;
-           (match !prompt_sent_at, provider_http_failure_status error with
-            | Some sent, Some status ->
-                let latency_ms = Int.of_float (Float.max 0. (Eio.Time.now clock -. sent) *. 1000.) in
+           (match !prompt_sent_at, !terminal_received_at, provider_http_failure_status error with
+            | Some sent, Some received, Some status ->
+                let latency_ms =
+                  Int.of_float (Mtime.Span.to_float_ns (Mtime.span sent received) /. 1e6)
+                in
                 let capture = Runtime_observation.create_attempt_capture ~runtime_id ~keeper_name () in
                 Runtime_observation.record_attempt_terminal capture
                   ~model_id:(Option.value config.model ~default:runtime_id)
@@ -1963,7 +1968,7 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
                   (Runtime_observation.runtime_observation_of_capture ~selected_model:None
                      ~capture ~attempt_details_source:"claude_code_http_error"
                      ~agent_core_internal_runtime_allowed:false ())
-            | None, _ | Some _, None -> ());
+            | None, _, _ | Some _, None, _ | Some _, Some _, None -> ());
            Error (claude_error_to_core_error ~account error)
          | Ok turn ->
            natural_completion := true;

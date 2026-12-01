@@ -3336,13 +3336,13 @@ let api_concurrency_tables source (peers : t list) =
   List.sort_uniq String.compare tables
 ;;
 
-let set_api_concurrency_if_revision ~runtime_id ~max_concurrent
-    ~expected_source_revision =
+let set_api_concurrency_if_revision ?runtime_config_path ~runtime_id ~max_concurrent
+    ~expected_source_revision () =
   let invalid detail = Error (Config_edit_failed detail) in
   let as_edit_error result = Result.map_error (fun detail -> Config_edit_failed detail) result in
   if max_concurrent <= 0 then invalid "max_concurrent must be a positive integer"
   else
-    let* observation = load_config_observation () |> as_edit_error in
+    let* observation = load_config_observation ?runtime_config_path () |> as_edit_error in
     let path = observation.path in
     if not (String.equal expected_source_revision
               (config_source_revision_to_string observation.source_revision))
@@ -3385,7 +3385,7 @@ let set_api_concurrency_if_revision ~runtime_id ~max_concurrent
             parsed.bindings in
         if not (List.for_all reads_as_requested peers)
         then invalid "The selected bindings require explicit TOML tables for editing"
-        else save_config_text_if_current ~expected_source_path:path
+        else save_config_text_if_current ?runtime_config_path ~expected_source_path:path
           ~expected_source_revision text
 ;;
 

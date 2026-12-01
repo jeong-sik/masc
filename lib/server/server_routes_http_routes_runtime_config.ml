@@ -287,7 +287,7 @@ let handle_runtime_routing_post state agent_name req reqd body_str =
   | Ok (Runtime_route_api_concurrency (runtime_id, limit, expected_source_revision)) ->
     let operation = Runtime_config_api_concurrency (runtime_id, limit) in
     (match Runtime.set_api_concurrency_if_revision ~runtime_id
-             ~max_concurrent:limit ~expected_source_revision with
+             ~max_concurrent:limit ~expected_source_revision () with
      | Error (Runtime.Config_edit_failed detail) ->
        audit_runtime_config_write state agent_name ~operation ~text:body_str
          ~outcome:(Audit_log.Failure detail) ();

@@ -7531,8 +7531,8 @@ default = "local.sample"
   let expected_source_revision = Runtime.config_source_revision_to_string
       (Runtime.config_observation ~path content).source_revision in
   let save max_concurrent =
-    Runtime.set_api_concurrency_if_revision ~runtime_id:"local.sample"
-      ~max_concurrent ~expected_source_revision in
+    Runtime.set_api_concurrency_if_revision ~runtime_config_path:path ~runtime_id:"local.sample"
+      ~max_concurrent ~expected_source_revision () in
   (match save 4 with
    | Ok _ -> ()
    | Error (Runtime.Config_edit_failed detail) -> failf "concurrency save: %s" detail

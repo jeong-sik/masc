@@ -954,9 +954,11 @@ val save_config_text_if_current :
     Invalid revisions and read/validation/write failures are [Config_edit_failed]. *)
 
 val set_api_concurrency_if_revision :
+  ?runtime_config_path:string ->
   runtime_id:string ->
   max_concurrent:int ->
   expected_source_revision:string ->
+  unit ->
   (config_commit_receipt, config_edit_error) result
 (** Change the declared allowance for all capped HTTP bindings sharing the
     runtime's admission endpoint. The configuration revision is checked at

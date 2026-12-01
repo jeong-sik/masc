@@ -1485,11 +1485,14 @@ let normalize_preview_inline s =
     (String.map (function '\n' | '\r' | '\t' -> ' ' | c -> c)
        (scrub_secrets_in_text s))
 
-let active_turn_detail_summary (turn : Wire_fleet.active_turn) =
+let active_turn_detail_summary ~open_work_rendered (turn : Wire_fleet.active_turn) =
   let lane_say = turn_lane_label turn.lane in
   let act_say =
     match turn.preview with
-    | Some p -> (
+    | Some p
+      when open_work_rendered && Option.is_none p.preparation
+           && Option.is_some (Fleet_store.open_work_of_preview p) -> None
+    | Some p -> Some (
         match p.preparation with
         | Some { phase; state = Wire_fleet.Prep_active; _ } ->
             let ph = preparation_phase_label phase in
@@ -1547,9 +1550,9 @@ let active_turn_detail_summary (turn : Wire_fleet.active_turn) =
                               ~en:("Attempt failed · last tool: " ^ tool)
                         | None ->
                             Say.make ~ko:"시도 실패" ~en:"Attempt failed")))))
-      | None -> Say.make ~ko:"진행 중" ~en:"Running"
+    | None -> Some (Say.make ~ko:"진행 중" ~en:"Running")
   in
-  Say.concat ~sep:" · " [ lane_say; act_say ]
+  Say.concat ~sep:" · " (lane_say :: Option.to_list act_say)
 
 let active_turn_preview_tail (turn : Wire_fleet.active_turn) =
   match turn.preview with

@@ -1511,7 +1511,9 @@ let build_active_turn_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
     let summary =
       Printf.sprintf "%s · %s"
         (Ops_common.say model ~ko:"현재 작업" ~en:"Active turn")
-        (Say.resolve model.lang (Chat_transcript.active_turn_detail_summary turn))
+        (Say.resolve model.lang
+           (Chat_transcript.active_turn_detail_summary
+              ~open_work_rendered:(not (List.is_empty progress_rows)) turn))
     in
     let hdr_text =
       Grapheme.truncate_to_width ~max_width:(Int.max 12 (width - 24)) summary

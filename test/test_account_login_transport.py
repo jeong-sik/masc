@@ -147,6 +147,23 @@ class LoginTransportTests(unittest.TestCase):
         self.assertEqual(transport.complete()['code'], 0)
         self.assertIn('accepted', transport.output())
 
+    def test_pty_reply_bytes_do_not_acknowledge_operator_input(self):
+        transport = self.transport(
+            "import os,tty\ntty.setraw(0)\nos.write(1, b'query')\n"
+            "def receive(expected):\n"
+            " data = b''\n while len(data) < len(expected):\n"
+            "  data += os.read(0, len(expected) - len(data))\n"
+            " assert data == expected\n"
+            "receive(b'\\x1b[1;5R')\nos.write(1, b'reply received')\n"
+            "receive(b'\\x1b[A')\n", 'pty')
+        transport.until(lambda _: 'query' in transport.output())
+        transport.send(kind='terminal_reply', data='\x1b[1;5R')
+        transport.until(lambda _: 'reply received' in transport.output())
+        self.assertFalse(any(event['event'] == 'input_ready' for event in transport.events))
+        transport.send(kind='key', key='up')
+        self.assertEqual(transport.complete()['code'], 0)
+        self.assertEqual(sum(event['event'] == 'input_ready' for event in transport.events), 1)
+
     def test_large_blocked_native_stdin_cannot_block_cancel(self):
         transport = self.transport("import os,time\nprint(os.getpid(),flush=True)\ntime.sleep(30)\n")
         transport.until(lambda _: '\n' in transport.output())

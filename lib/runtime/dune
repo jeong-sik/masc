@@ -17,6 +17,7 @@
   yojson
   cstruct
   matrix.grid
+  matrix.input
   matrix.vte
   otoml
   masc.toml_line_editor

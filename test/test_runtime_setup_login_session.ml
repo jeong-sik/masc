@@ -101,6 +101,27 @@ let terminal_screen () = run_process (fun env path session ->
   check (option string) "the last screen, as a terminal shows it"
     (Some ("24 80\ndone\nupst\n" ^ String.make 90 'a')) (Option.map plain !screen);
   Ok ())
+let terminal_query_replies () = run_process (fun env path session ->
+  let acknowledgements = ref 0 in
+  let result = S.run session ~env ~child_env:(Unix.environment ()) ~cwd:path
+    ~argv:["python3"; "-c";
+      {|import os, tty
+tty.setraw(0)
+os.write(1, b'hello\x1b[c\x1b[6n')
+expected = b'\x1b[?1;2c\x1b[1;6R'
+received = b''
+while len(received) < len(expected):
+    received += os.read(0, len(expected) - len(received))
+raise SystemExit(0 if received == expected else 3)
+|}]
+    ~terminal:true ~is_closed:(fun () -> false)
+    ~on_ready:(fun () -> ())
+    ~on_input_ready:(fun () -> incr acknowledgements)
+    ~on_output:(fun _ -> ()) in
+  get result;
+  check int "terminal replies do not acknowledge operator input" 0 !acknowledgements;
+  Ok ())
+
 let explicit_cancel () = run_process (fun env path session ->
   let result = S.run session ~env ~child_env:(Unix.environment ()) ~cwd:path
     ~argv:["python3";"-c";"import time; time.sleep(60)"] ~terminal:false ~is_closed:(fun () -> false)
@@ -337,7 +358,9 @@ let () = run "setup-login-session" ["ownership", [test_case "scope and physical 
     test_case "saved login closes input and reaps client" `Quick saved_login_closes_input;
     test_case "browser login finishes without terminal activity" `Quick saved_login_without_terminal_output;
     test_case "failed login observation" `Quick failed_login_observation;
-    test_case "terminal screen" `Quick terminal_screen; test_case "cancel" `Quick explicit_cancel;
+    test_case "terminal screen" `Quick terminal_screen;
+    test_case "terminal replies reach the native login process" `Quick terminal_query_replies;
+    test_case "cancel" `Quick explicit_cancel;
     test_case "disconnect" `Quick disconnect; test_case "pipe EOF" `Quick pipe_eof; test_case "server shutdown" `Quick server_shutdown];
   "auth hints", [
     test_case "ANSI stripping and structured extraction" `Quick auth_hint_extraction;

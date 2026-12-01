@@ -6,6 +6,7 @@ on stdin are NDJSON; stdout contains output chunks and one process-exit record.
 Authentication is observed by the caller, never inferred from terminal text.
 """
 import codecs
+from collections import deque
 import errno
 import fcntl
 import json
@@ -57,7 +58,8 @@ def run(argv, size):
     pending = b''
     queued_input = bytearray()
     input_eof = False
-    pending_acks = 0
+    input_written = 0
+    input_ready_at = deque()
     status = None
 
     def interrupt(_signum, _frame):
@@ -102,7 +104,7 @@ def run(argv, size):
                 break
             if status is not None:
                 queued_input.clear()
-                pending_acks = 0
+                input_ready_at.clear()
             # Transport responsiveness, not an authentication/session deadline.
             writable_input = [input_fd] if input_fd is not None and queued_input else []
             readable, writable, _ = select.select([0, *outputs], writable_input, [], 0.1)
@@ -122,21 +124,28 @@ def run(argv, size):
                             break
                         if status is not None:
                             continue
+                        operator_input = True
                         if set(command) == {'kind', 'text'} and command['kind'] == 'text' and isinstance(command['text'], str):
                             data = command['text'].encode() + (b'\r' if terminal else b'\n')
                         elif set(command) == {'kind', 'key'} and command['kind'] == 'key' and command['key'] in KEYS:
                             if not terminal and command['key'] == 'eof':
                                 input_eof = True
-                                pending_acks += 1
+                                input_ready_at.append(input_written + len(queued_input))
                                 continue
                             data = KEYS[command['key']]
                             if not terminal and command['key'] == 'enter':
                                 data = b'\n'
+                        elif (terminal and set(command) == {'kind', 'data'}
+                              and command['kind'] == 'terminal_reply'
+                              and isinstance(command['data'], str)):
+                            data = command['data'].encode()
+                            operator_input = False
                         else:
                             raise ValueError('invalid input')
                         if input_fd is not None and not input_eof:
                             queued_input.extend(data)
-                            pending_acks += 1
+                            if operator_input:
+                                input_ready_at.append(input_written + len(queued_input))
                 else:
                     name, decoder = outputs[fd]
                     try:
@@ -161,21 +170,22 @@ def run(argv, size):
                         suppress_echo(input_fd)
                     written = os.write(input_fd, queued_input)
                     del queued_input[:written]
+                    input_written += written
                 except BlockingIOError:
                     pass
                 except OSError as error:
                     if error.errno not in (errno.EPIPE, errno.EIO):
                         raise
                     queued_input.clear()
-                    pending_acks = 0
+                    input_ready_at.clear()
                     input_eof = not terminal
             if input_eof and not queued_input and input_fd is not None:
                 child.stdin.close()
                 input_fd = None
-            if not queued_input:
-                for _ in range(pending_acks):
-                    emit('input_ready')
-                pending_acks = 0
+            # Replies share the PTY stream but never acknowledge operator input.
+            while input_ready_at and input_ready_at[0] <= input_written:
+                input_ready_at.popleft()
+                emit('input_ready')
         if interrupted:
             emit('cancelled')
         else:

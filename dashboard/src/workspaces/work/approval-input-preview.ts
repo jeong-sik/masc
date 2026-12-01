@@ -120,6 +120,21 @@ function maskedLiteral(value: string, token: string): string {
   })))
 }
 
+function maskedTruncatedHeader(value: string, token: string): string | undefined {
+  const lastHeader = headerValueSpans(value).at(-1)
+  if (!lastHeader || lastHeader.end !== value.length ||
+    value.slice(lastHeader.start, lastHeader.end) !== REDACTED) return undefined
+  // Tool approval redaction can remove the rest of the serialized JSON after
+  // a header name. Validate the string prefix before using its decoded offsets.
+  const completed = token + '"'
+  try {
+    if (JSON.parse(completed) !== value) return undefined
+  } catch {
+    return undefined
+  }
+  return maskedLiteral(value, completed).slice(0, -1)
+}
+
 /** Mask secret values in place so an approval displays the submitted number
  * tokens, duplicate keys, escaping, and whitespace exactly as received. */
 function maskedApprovalInput(source: string): string {
@@ -131,20 +146,43 @@ function maskedApprovalInput(source: string): string {
   const parts: string[] = []
   let start = 0
   let malformed = false
+  let trailingErrorOffset: number | undefined
+  let recoveredHeader = false
   visit(source, {
     onLiteralValue: (value, offset, length, _line, _column, path) => {
+      if (malformed) return
       const token = source.slice(offset, offset + length)
-      const masked = path().some((key) => typeof key === 'string' && isSecretJsonKey(key))
-        ? JSON.stringify(REDACTED)
-        : (typeof value === 'string' ? maskedLiteral(value, token) : token)
+      const secretKey = path().some((key) => typeof key === 'string' && isSecretJsonKey(key))
+      let masked: string
+      if (offset === trailingErrorOffset && offset + length === source.length) {
+        const recovered = typeof value === 'string' ? maskedTruncatedHeader(value, token) : undefined
+        if (recovered === undefined) {
+          malformed = true
+          return
+        }
+        masked = secretKey ? JSON.stringify(REDACTED).slice(0, -1) : recovered
+        recoveredHeader = true
+      } else {
+        masked = secretKey ? JSON.stringify(REDACTED)
+          : (typeof value === 'string' ? maskedLiteral(value, token) : token)
+      }
       if (masked !== token) {
         parts.push(source.slice(start, offset), masked)
         start = offset + length
       }
     },
-    onError: () => { malformed = true },
+    onError: (_error, offset, length) => {
+      // After the repaired string token, the parser also reports the missing
+      // object or array terminators at EOF. No source bytes remain by then.
+      if (recoveredHeader && offset === source.length && length === 0) return
+      if (trailingErrorOffset === undefined && length > 0 && offset + length === source.length) {
+        trailingErrorOffset = offset
+        return
+      }
+      malformed = true
+    },
   }, { disallowComments: true })
-  if (malformed) return REDACTED
+  if (malformed || (trailingErrorOffset !== undefined && !recoveredHeader)) return REDACTED
   return parts.length ? parts.join('') + source.slice(start) : source
 }
 

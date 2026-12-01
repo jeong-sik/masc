@@ -1044,6 +1044,42 @@ describe('workspaces/work', () => {
     expect(preview('inbox-tool-args')).toBe('preview "Authorization: [REDACTED]')
   })
 
+  it('keeps only the recoverable prefix of a server-truncated tool approval', async () => {
+    // Tool approval redacts the compact serialized JSON through end of line.
+    const truncated = `{"password":"fixture-password","command":"curl -H 'X-API-Key: [REDACTED]`
+    const malformed = '{"command": invalid, "password": "fixture-unparsed'
+    const headerThenTruncated = `{"command":"curl -H 'X-API-Key: [REDACTED]' fixture-unparsed`
+    const cases = [
+      { tool: 'shell-truncated', args: truncated, expected: truncated.replace('fixture-password', '[REDACTED]') },
+      { tool: 'shell-invalid-json', args: malformed, expected: '[REDACTED]' },
+      { tool: 'shell-invalid-tail', args: headerThenTruncated, expected: '[REDACTED]' },
+    ]
+    globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
+      const url = String(request)
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+        return jsonResponse({
+          pending: cases.map(({ tool, args }, i) => ({
+            approval_id: String(i),
+            tool_call_id: String(i),
+            keeper: 'k',
+            tool,
+            args,
+          })),
+        })
+      }
+      return jsonResponse(url.includes('/asks') ? { asks: [] } : { goals: [] })
+    }) as typeof fetch
+    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi()
+    for (const { tool, expected } of cases) {
+      const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+        .find((button) => button.textContent?.includes(tool))!
+      row.click()
+      await flushUi()
+      expect(container.querySelector('[data-testid="inbox-tool-args"] pre')?.textContent).toBe(expected)
+    }
+  })
+
   it('Unified Inbox wraps decisions in TargetLockedAction, drops earlier-epoch evidence, and allows clearing Keeper Ask drafts', async () => {
     const postCalls: { url: string; body: unknown }[] = []
     let waitForNewEpoch = false

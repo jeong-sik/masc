@@ -1577,7 +1577,7 @@ let () =
     [ ( "presets"
       , [ Alcotest.test_case "overlapping restores keep complete settings and the preceding autosave" `Quick
             test_overlapping_restores_preserve_the_full_preceding_state
-        ; test_case "restore preserves a concurrent runtime edit" `Quick
+        ; Alcotest.test_case "restore preserves a concurrent runtime edit" `Quick
             test_restore_preserves_concurrent_runtime_edit
         ; Alcotest.test_case "visible restore retains fsync uncertainty without replay" `Quick
             (test_restore_retains_visible_commit_observation ~sync_fails:true)

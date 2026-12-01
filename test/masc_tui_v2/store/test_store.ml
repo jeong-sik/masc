@@ -13302,6 +13302,36 @@ let test_cut_reply_failure_after_the_first_page () =
     | Observed.Unreported ->
         None
   in
+  let operation_error code =
+    let body = Keeper_chat_operation_read.public_error_json ~code
+        ~message:"read refused" ~incident_id:"test-journal-refusal" ()
+      |> Yojson.Safe.to_string in
+    Error (Msg.Http_error { status = 400; body; api_error = None })
+  in
+  List.iter (fun refusal ->
+    let code = Keeper_chat_operation_read.cursor_refusal_to_wire refusal in
+    let refused, cmds = journal_reply ~operation_id:"op-long" ~from:page2
+        (operation_error code) after_first in
+    Alcotest.(check (option bool)) "the continuation refusal permits a new read"
+      (Some true) (slot_failure refused);
+    Alcotest.(check (list (pair string string))) "failure schedules no immediate GET"
+      [] (journal_gets cmds);
+    Alcotest.(check (list (pair string string))) "the next view read starts at the beginning"
+      [ ("op-long", "start") ] (journal_gets (View_fetches.fetches_for_current_view refused));
+    let landed, _ = journal_reply ~operation_id:"op-long" ~from:Wire_chat_journal.From_start
+        (Ok (journal_page [ unowned "replacement reply" ])) refused in
+    let shown = Fleet_store.cut_replies_by_row ~keeper:"alpha" landed.fleet in
+    Alcotest.(check (option string)) "the new journal replaces the stale prefix"
+      (Some "replacement reply") (Fleet_store.String_map.find_opt "f-long" shown))
+    Keeper_chat_operation_read.all_of_cursor_refusal;
+  let unrelated, _ = journal_reply ~operation_id:"op-long" ~from:page2
+      (operation_error "invalid_input") after_first in
+  Alcotest.(check (option bool)) "another HTTP 400 stays non-retryable"
+    (Some false) (slot_failure unrelated);
+  let first_page_refusal, _ = journal_reply ~operation_id:"op-long"
+      ~from:Wire_chat_journal.From_start (operation_error "cursor_mismatch") m0 in
+  Alcotest.(check (option bool)) "an already initial request is not retried as a cursor"
+    (Some false) (slot_failure first_page_refusal);
   let not_found =
     Error (Msg.Http_error { status = 404; body = "no such page"; api_error = None })
   in

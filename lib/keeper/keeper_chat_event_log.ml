@@ -1393,17 +1393,12 @@ type page =
   ; next_offset : int
   }
 
-type cursor_refusal =
+type cursor_refusal = Keeper_chat_operation_read.cursor_refusal =
   | Offset_past_rows
   | Offset_inside_row
   | Cursor_pair_mismatch
-[@@deriving enumerate]
-
-let cursor_refusal_to_wire = function
-  | Offset_past_rows -> "since_offset_past_rows"
-  | Offset_inside_row -> "since_offset_inside_row"
-  | Cursor_pair_mismatch -> "cursor_mismatch"
-;;
+let all_of_cursor_refusal = Keeper_chat_operation_read.all_of_cursor_refusal
+let cursor_refusal_to_wire = Keeper_chat_operation_read.cursor_refusal_to_wire
 
 type cursor_mismatch =
   | Offset_without_held_seq of int

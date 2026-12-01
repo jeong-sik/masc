@@ -2488,6 +2488,14 @@ let apply_http_reply ~now (m : Model.t) reply =
             | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ -> false
           in
           if answers_slot || about_workspace then
+            let continuation_refused =
+              match from, err with
+              | Wire_chat_journal.After _, Msg.Http_error { status = 400; body; _ } ->
+                Option.is_some (Keeper_chat_operation_read.cursor_refusal_of_body body)
+              | Wire_chat_journal.From_start, _
+              | Wire_chat_journal.After _, (Msg.Http_error _ | Msg.Transport _
+                  | Msg.Workspace_mismatch _ | Msg.Decode_error _) -> false
+            in
             (* The failure replaces the slot, partial read included. A
                failed fetch that kept the partial read stale would ask the
                same page again after every trigger, so a page that fails for
@@ -2497,7 +2505,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               ~fail:
                 (set_slot
                    (Observed.failed ~reason:(Msg.http_error_detail err)
-                      ~retryable:(Msg.http_error_retryable err) ~at:now))
+                      ~retryable:(continuation_refused || Msg.http_error_retryable err) ~at:now))
               ~source:(Health.Source_keeper keeper) ~ko:"끊긴 답장 조회"
               ~en:"Cut reply fetch" err
           else (m, []))

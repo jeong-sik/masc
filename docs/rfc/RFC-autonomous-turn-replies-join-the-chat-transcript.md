@@ -99,7 +99,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 행은 receipt 를 쓴 턴만 쓴다. receipt 를 썼다는 것은 `Keeper_agent_run_receipt.finalize`(`keeper_agent_run.ml:2351`)를 지났다는 뜻이다. TurnRecord(`:2665`)도 그 뒤에 쓰이므로, 행은 "기록에 남은 턴"을 따라간다.
 
-- 이 경계는 "provider 에 요청이 나갔다"와 다르다. `run_named` 안에서 요청 전에 거절된 시도(공식 client 의 pre-turn 인증 확인 실패, guidance 준비 실패, 요청 전 `InvalidConfig`·`Media` 거절, `Keeper_attempt_dispatch.Rejected_before_dispatch`)도 `finalize` 를 지나 receipt 를 남긴다. receipt 는 이때 `No_provider_attempt` 로 적는다(`keeper_agent_run_receipt.ml:25-32`).
+- 이 경계는 "provider 에 요청이 나갔다"와 다르다. `run_named` 안에서 요청 전에 거절된 시도(공식 client 의 pre-turn 인증 확인 실패, guidance 준비 실패, 요청 전 `InvalidConfig`·`Media` 거절, `Keeper_attempt_dispatch.Rejected_before_dispatch`)도 `finalize` 를 지나 receipt 를 남긴다. Agent Core 는 요청 전 거절도 실패 관측으로 남길 수 있다(`keeper_turn_driver_try_provider.ml` 의 `observe_uncaptured_failure`). 공식 client 는 prompt 를 보내기 전 거절에 관측을 만들지 않는다(`keeper_turn_driver.ml` 의 `official_client_observation`). 두 경우 모두 receipt 생성 여부로 행을 결정한다.
 - 이런 턴은 D1 표의 다른 `Error` 갈래와 똑같이 다룬다. rest 나 deferred lane 이 아니면 실패 행을 쓴다. 인증·설정 문제는 운영자가 고칠 실패이므로 대화에 보인다.
 - 같은 원인이 깨어날 때마다 반복되면 실패 행도 턴마다 붙는다. 출처가 `turn_ref` 라서 행 수는 턴 수를 넘지 않는다. 묶거나 줄이는 장치(dedup·cap)는 두지 않는다. 반복은 원인을 고쳐 멈춘다.
 - "요청이 나갔다"를 경계로 삼는 안(시도 단위 `Keeper_attempt_dispatch` 를 settlement 까지 올림)은 고르지 않았다. 새 연결 코드가 들고, 운영자가 고칠 인증·설정 실패가 대화에서 빠진다.
@@ -189,7 +189,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 빼는 자리는 `history_window` 의 `push` 한 곳이다(`keeper_chat_store_history_window.ml`). 행이 100행 한도에 세어지기 전에 빠진다. 그래서 `load` 를 부르는 6곳과 직접 턴 최근 대화(`keeper_world_observation_message_scope.ml:122`)가 모두 새 행을 보지 않는다.
 - `keeper_chat_timeline_source.ml` 은 `load` 를 읽어 agent timeline 을 만든다. 대시보드 agent API(`server_dashboard_http_agent_api.ml:390`)와 MCP 가 이 목록을 보여 준다. 이 목록에는 지금도 자율 턴 답이 없고, 이 RFC 뒤에도 없다. 자율 턴 답은 대화 탭에서 본다.
 
-**4 MiB 창.** 대화 창은 파일 끝 4 MiB 안의 행에서 고른다(`tail_read_bytes`, `keeper_chat_store_history_window.ml:59`). 빠진 답 행도 이 4 MiB 를 차지한다. 바이트 한도는 그대로 둔다.
+**4 MiB 창.** 대화 창은 파일 끝 4 MiB 안의 행에서 고른다(`tail_read_bytes`, `keeper_chat_store_history_window.ml:59`). 모델 입력에서 빠지는 답 행과 실패 행도 이 4 MiB 를 차지한다. 바이트 한도는 그대로 둔다.
 
 - 3장 표 기준으로 최근 대화 100행이 4 MiB 안에 남는 한계를 셌다. "지금 하루 바이트 × 100행 기간"을 4 MiB 에서 뺀 여유를 100행 기간으로 나눴다.
 
@@ -200,14 +200,14 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
   | code-reviewer-brother | 약 3.3 MB |
   | context-reviewer | 약 5.6 MB |
 
-- code-reviewer 의 답 행은 11-30 기준 하루 약 0.93 MB 이하다(3장, 본문과 행 메타데이터를 합친 행 바이트). 답 행은 도구 기록을 저장하지 않으므로(D5) 이 값이 행 바이트의 상한이다. 한계 1.24 MB 까지 약 1.3배 여유다. 다른 세 Keeper 의 자율 답 양은 재지 않았다.
+- code-reviewer 의 답 행은 11-30 기준 하루 약 0.93 MB 이하다(3장, 본문과 행 메타데이터를 합친 행 바이트). 답 행만 비교하면 한계 1.24 MB 까지 약 1.3배 여유다. 실패 행의 빈도와 크기, 다른 세 Keeper 의 자율 답 양은 재지 않았다.
 - 한계를 넘으면 최근 대화 100행 가운데 오래된 쪽이 창 밖으로 밀려 모델 입력에서 빠진다. 지금 도구 행이 창을 차지해 생기는 일과 같은 종류다. 여유가 얇으므로 8장에 열린 질문으로 둔다.
 - 4 MiB 를 넘어 직접 대화 행이 빠지면 `has_more` 가 이미 `true` 다(`from > 0 || evicted`). 지금도 파일이 17~55 MB 라 이 표시는 늘 켜져 있다.
 - 행 수를 셀 때까지 파일을 거슬러 읽는 방식은 고르지 않는다. 턴마다 최대 55 MB 를 읽게 된다.
 
 **`keeper_surface_read`.** 이 도구는 대화 저장소 페이지를 행 수 한도(최대 100, `Keeper_surface_read.max_limit`)로 자른 뒤 lane 으로 거른다(`keeper_surface_read.ml:166`). 답 행은 `surface` 가 비어 있으므로 어느 lane 으로 읽어도 나오지 않는다(`:171`). 일부러 빼는 것이고, 코드는 바꾸지 않는다.
 
-- 대가: 답 행도 도구 행처럼 페이지 자리를 차지한다. code-reviewer 의 끝 4 MiB 는 하루 약 356행이다. 답 행이 하루 최대 572행 붙으면 100행 페이지가 덮는 기간은 약 6.7시간에서 약 2.6시간으로 준다. 모델은 `has_more`·`next_cursor` 로 더 읽는다.
+- 대가: 답 행과 실패 행도 도구 행처럼 페이지 자리를 차지한다. code-reviewer 의 끝 4 MiB 는 하루 약 356행이다. 답 행이 하루 최대 572행 붙으면 100행 페이지가 덮는 기간은 약 6.7시간에서 약 2.6시간으로 준다. 이 계산에는 실패 행이 빠져 있다. 모델은 `has_more`·`next_cursor` 로 더 읽는다.
 - lane 으로 먼저 거른 뒤 한도를 적용하는 변경은 도구 행에도 걸린 지금 동작이라 이 RFC 에 넣지 않는다(6장).
 
 **대기 메시지.** `load_observation` 색인은 말이 있는 assistant 행의 `turn_ref` 와 배달 키를 "답함"으로 센다(`keeper_chat_observation_index.ml:75-122`). 대기 목록은 user 행만 보고, 같은 `turn_ref` 나 같은 배달 키의 user 행이 있을 때만 지워진다. 자율 턴 답 행은 `Autonomous_turn` 키이고 그 `turn_ref` 를 가진 user 행이 없으므로 사람의 대기 메시지를 지우지 않는다. 1층 시험으로 고정한다.
@@ -281,7 +281,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
   - 모델 입력에서 새 행을 빼는 자리 둘(대화 창, Librarian)을 더한다(D4).
   - 답 행도 4 MiB 창과 `keeper_surface_read` 페이지의 자리를 차지한다. 여유와 줄어드는 폭은 D4 에 셌다.
   - 답 본문이 모델 대화 기록과 대화 저장소 두 곳에 있게 된다. 직접 대화의 답도 이미 두 곳에 있다.
-  - 대화 저장소가 커진다. code-reviewer 는 11-30 기준 하루 572행 이하, 약 0.93 MB 이하다.
+  - 대화 저장소가 커진다. code-reviewer 의 답 행 추정치는 11-30 기준 하루 572행, 약 0.93 MB 이하다. 실패 행은 별도로 잰다.
 - #27014(08-05)의 "자율 턴 교환은 대화 저장소에 중복해 쓰지 않는다"는 모델 대화의 연속성에 대한 결정이다. D4 가 모델 입력을 지키므로 그 결정과 부딪히지 않는다.
 
 ## 6. 하지 않는 것
@@ -313,7 +313,7 @@ native stack 다섯 층이다. 층마다 자기 changelog 조각을 둔다.
    - 승인 없이 도구도 안 쓴 `Visible_reply` 턴 하나가 답 행 하나를 쓰고, `keeper_chat_appended` 를 한 번 내고, 페이지에 나온다.
    - D1 표의 갈래마다 행이 표대로 생기거나 생기지 않는다. input_required·rest·deferred lane·lane 없는 실패를 각각 하나씩 시험한다.
    - receipt 전에 끝난 턴(`Before_receipt`)은 행을 쓰지 않는다. 권한 gate 거절과 context 준비 실패를 하나씩 시험한다.
-   - `run_named` 안에서 요청 전에 거절된 턴(예: 요청 전 `InvalidConfig`)은 receipt 가 `No_provider_attempt` 이고, 실패 행 하나를 쓴다. 같은 거절이 이어진 두 턴은 행 둘을 쓴다.
+   - `run_named` 안에서 요청 전에 거절된 턴(예: 요청 전 `InvalidConfig`)은 `Receipted` 로 분류되고 rest 나 deferred lane 이 없으면 실패 행 하나를 쓴다. 같은 거절이 이어진 두 턴은 행 둘을 쓴다.
    - 승인으로 이어진 턴에서 도구 투사가 `Projection_dropped` 여도 답 행이나 상태 행은 생긴다.
    - 도구를 쓴 `Reply` 행과 상태 행의 페이지 응답에 `Trace` 블록이 정확히 하나다.
    - 같은 턴을 두 번 쓰면 `Already_present` 이고 신호는 더 가지 않는다.
@@ -326,7 +326,7 @@ native stack 다섯 층이다. 층마다 자기 changelog 조각을 둔다.
 
 ## 8. 열린 질문
 
-- code-reviewer 의 4 MiB 창 여유는 약 1.3배다(D4). 창을 넓히면 턴마다 읽는 양이 는다. 2층을 배포하고 한 주 뒤 같은 스크립트로 실제 행 바이트를 다시 재고, 여유가 1배 밑이면 창을 넓힐지 다시 묻는다.
+- code-reviewer 의 4 MiB 창 여유는 답 행만으로 계산하면 약 1.3배다(D4). 창을 넓히면 턴마다 읽는 양이 는다. 2층을 배포하고 한 주 뒤 답 행과 실패 행의 개수와 바이트를 각각 재고 합산한다. 여유가 1배 밑이면 창을 넓힐지 다시 묻는다.
 - 5분마다 도는 Keeper 는 첫 페이지 40행이 거의 자율 턴으로 찬다. 운영자 결정(1장)대로 그대로 둔다. 배포 뒤 한 주 동안 화면을 보고 다시 묻는다.
 
 ## 부록 A. 독립 검토 (2026-12-01)

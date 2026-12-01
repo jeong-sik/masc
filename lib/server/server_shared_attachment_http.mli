@@ -10,16 +10,21 @@
     header, takes byte [Range] requests, and no query parameter changes the
     bytes.
 
-    The attachment's metadata is read first, so an id that names no [Durable]
+    With no hearth and no wiki page chosen nothing is read. Otherwise the
+    attachment's metadata is read first, so an id that names no [Durable]
     attachment answers without the Board or the wiki being searched. The Board
-    is searched next and the chosen wiki pages last. *)
+    is searched next and the chosen wiki pages last. When nothing that read
+    points at the attachment but something that did not read could, a Board
+    source that is not complete, a chosen page or the wiki's page list, the
+    answer is 503 and not 404. *)
 
 type response = Server_shared_http.response
 
 val find :
   Share_config.t -> base_path:string -> id:string -> (Shared_attachment.t, response) result
 (** The decision for [id] ([att_<sha256>]), without writing a response. [Error]
-    is the answer: 404, or 503 when the attachment's metadata or, for an
-    attachment the Board does not point at, the wiki cannot be read. *)
+    is the answer: 404, or 503 when the attachment's metadata cannot be read,
+    or when no record that reads points at the attachment and something that
+    did not read could. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

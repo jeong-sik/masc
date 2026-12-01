@@ -51,51 +51,84 @@ let durable_meta ~base_path ~sha256 =
     Error unavailable
 ;;
 
-(* The chosen post or comment that points at the attachment. *)
-let board_record config (meta : Attachment_store.meta) =
-  let shared_post post = Shared_post.of_post config ~reactions:[] post in
-  match
-    Board_dispatch.find_attachment_listing
-      ~reader
-      ~choose:(Shared_post.selected config)
-      ~attachment_id:meta.id
-  with
-  | None -> None
-  | Some (Board_dispatch.On_post post) ->
-    Option.map (fun post -> Shared_attachment.Post post) (shared_post post)
-  | Some (Board_dispatch.On_comment (post, comment)) ->
-    Option.bind (shared_post post) (fun post ->
-      Option.map
-        (fun comment -> Shared_attachment.Comment comment)
-        (Shared_comment.of_comment ~post comment))
+(* Why a search found no record that points at the attachment. *)
+type absence =
+  | Not_listed (* Everything that could point at it was read. *)
+  | Not_all_read (* Something that did not read could point at it. *)
+
+(* The chosen post or comment that points at the attachment. With no hearth
+   chosen no post is, so the Board is not searched. *)
+let board_attachment config (meta : Attachment_store.meta) =
+  match Share_config.board_hearths config with
+  | [] -> Error Not_listed
+  | _ :: _ ->
+    let shared_post post = Shared_post.of_post config ~reactions:[] post in
+    let record_of = function
+      | Board_dispatch.On_post post ->
+        Option.map (fun post -> Shared_attachment.Post post) (shared_post post)
+      | Board_dispatch.On_comment (post, comment) ->
+        Option.bind (shared_post post) (fun post ->
+          Option.map
+            (fun comment -> Shared_attachment.Comment comment)
+            (Shared_comment.of_comment ~post comment))
+    in
+    (match
+       Board_dispatch.find_attachment_listing
+         ~reader
+         ~choose:(Shared_post.selected config)
+         ~attachment_id:meta.id
+     with
+     | Ok listing ->
+       Option.to_result
+         ~none:Not_listed
+         (Option.bind (Option.bind listing record_of) (fun record ->
+            Shared_attachment.of_meta record meta))
+     | Error error ->
+       Log.Server.warn
+         "shared attachments: the Board does not read whole: %s"
+         (Board.show_board_read_error error);
+       Error Not_all_read)
 ;;
 
 (* The first chosen wiki page that embeds the attachment. *)
 let wiki_attachment config ~base_path meta =
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Server_shared_wiki_http.readable_chosen config ~base_path)
+      Server_shared_wiki_http.chosen_pages config ~base_path)
   with
-  | Error _ -> Error unavailable
-  | Ok pages ->
+  | Error _ -> Error Not_all_read
+  | Ok { Server_shared_wiki_http.readable; unread } ->
     Option.to_result
-      ~none:not_found
+      ~none:(if unread then Not_all_read else Not_listed)
       (List.find_map
          (fun page -> Shared_attachment.of_meta (Shared_attachment.Wiki_page page) meta)
-         pages)
+         readable)
+;;
+
+(* With no hearth and no wiki page chosen no record can point at an
+   attachment. *)
+let nothing_chosen config =
+  match Share_config.board_hearths config, Share_config.wiki_pages config with
+  | [], [] -> true
+  | _ :: _, _ | [], _ :: _ -> false
 ;;
 
 let find config ~base_path ~id =
   let* sha256 =
     Result.map_error (fun (_ : string) -> not_found) (Attachment_store.parse_id id)
   in
+  let* () = if nothing_chosen config then Error not_found else Ok () in
   let* meta = durable_meta ~base_path ~sha256 in
-  match
-    Option.bind (board_record config meta) (fun record ->
-      Shared_attachment.of_meta record meta)
-  with
-  | Some shared -> Ok shared
-  | None -> wiki_attachment config ~base_path meta
+  match board_attachment config meta with
+  | Ok shared -> Ok shared
+  | Error board ->
+    (match wiki_attachment config ~base_path meta with
+     | Ok shared -> Ok shared
+     | Error wiki ->
+       (match board, wiki with
+        | Not_listed, Not_listed -> Error not_found
+        | Not_all_read, (Not_listed | Not_all_read) | Not_listed, Not_all_read ->
+          Error unavailable))
 ;;
 
 (* Routes. *)

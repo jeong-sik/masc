@@ -74,12 +74,28 @@ let read_chosen config (slug, path) =
        Broken)
 ;;
 
-let readable_chosen config ~base_path =
+type chosen_pages =
+  { readable : Shared_page.t list
+  ; unread : bool
+  }
+
+let chosen_pages config ~base_path =
   Result.map
-    (List.filter_map (fun file ->
-       match read_chosen config file with
-       | Page page -> Some page
-       | Gone | Broken -> None))
+    (fun files ->
+       let reads = List.map (read_chosen config) files in
+       { readable =
+           List.filter_map
+             (function
+               | Page page -> Some page
+               | Gone | Broken -> None)
+             reads
+       ; unread =
+           List.exists
+             (function
+               | Broken -> true
+               | Page _ | Gone -> false)
+             reads
+       })
     (chosen_files config ~base_path)
 ;;
 
@@ -98,7 +114,7 @@ let carries wanted page =
 ;;
 
 let pages ?now config ~base_path ~tag : response =
-  let* readable = readable_chosen config ~base_path in
+  let* { readable; unread = _ } = chosen_pages config ~base_path in
   let shown =
     (match tag with
      | None -> readable
@@ -124,7 +140,7 @@ let search ?now config ~base_path ~query ~limit : response =
   then Wiki.search_without_words
   else (
     let limit = clamp ~min_v:1 ~max_v:Wiki.max_search_limit limit in
-    let* readable = readable_chosen config ~base_path in
+    let* { readable; unread = _ } = chosen_pages config ~base_path in
     let searchable =
       List.map
         (fun page ->

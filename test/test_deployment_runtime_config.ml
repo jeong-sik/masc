@@ -283,10 +283,6 @@ let test_signalled_command_exit_code exe subcommand () = with_workspace (fun roo
       fail ("the helper itself did not exit after " ^ script ^ ": " ^ output))
     signalled_commands)
 
-let rec waitpid_nointr pid =
-  try snd (Unix.waitpid [] pid) with
-  | Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_nointr pid
-
 (* The real helper A owns the lease while its preparation waits for EOF on
    stdin. Its environment reports A's PID only after acquisition. Both pipes
    are close-on-exec apart from the child's standard streams, so closing our
@@ -315,7 +311,7 @@ let with_lease_holder exe root f =
       ~finally:(fun () ->
         close_out_noerr release;
         close_in_noerr ready;
-        ended := Some (waitpid_nointr pid))
+        ended := Some (snd (Masc_test_deps.waitpid_nointr pid)))
       (fun () ->
         let reported = input_line ready |> int_of_string in
         check int "the acquired lease belongs to helper A" pid reported;

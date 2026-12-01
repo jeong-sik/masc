@@ -20,19 +20,14 @@ let invoke_with_args ?timeout exe root arguments =
     let pid = Unix.create_process exe
       (Array.of_list (exe :: arguments)) Unix.stdin output errors in
     match timeout with
-    | None -> snd (Unix.waitpid [] pid)
+    | None -> snd (Masc_test_deps.waitpid_nointr pid)
     | Some seconds ->
-      let deadline = Unix.gettimeofday () +. seconds in
-      let rec wait () =
-        match Unix.waitpid [Unix.WNOHANG] pid with
-        | 0, _ when Unix.gettimeofday () < deadline ->
-          ignore (Unix.select [] [] [] 0.05); wait ()
-        | 0, _ ->
-          (try Unix.kill pid Sys.sigkill with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
-          ignore (Unix.waitpid [] pid);
-          fail "deployment preflight did not finish while inspecting special files"
-        | _, status -> status in
-      wait ()) in
+      match Masc_test_deps.Fresh_process.reap_within pid ~seconds with
+      | Some status -> status
+      | None ->
+        (try Unix.kill pid Sys.sigkill with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
+        ignore (Masc_test_deps.waitpid_nointr pid);
+        fail "deployment preflight did not finish while inspecting special files") in
   status, read stdout_path ^ read stderr_path
 
 let invoke exe root = invoke_with_args exe root ["validate-stores"; "--base-path"; root]

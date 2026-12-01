@@ -65,9 +65,9 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 ### 2.4 대화 저장소는 모델 입력이기도 하다
 
-- 직접 턴 프롬프트의 "최근 대화"는 대화 창의 assistant 행을 배달 키와 상관없이 담는다(`keeper_world_observation_message_scope.ml:122`).
+- 직접 턴 프롬프트의 "최근 대화"는 #55966 이후 `load_all` 로 파일 전체를 읽는다. `recent_direct_conversation_of_messages` 가 passive 행을 제외한 뒤 본문이 있는 assistant 행을 배달 키와 상관없이 담고 최근 8줄을 고른다. `keeper_turn.ml` 의 `direct_owner_conversation_context` 가 채널 없는 직접 답 턴에 이 결과를 넣는다.
 - 대화 창은 user·assistant·request_failure 100행이다(`keeper_chat_store_history_window.ml:18`). code-reviewer 처럼 하루 572번 답하는 Keeper 의 답 행이 그대로 들어가면 약 4시간 만에 사람과의 대화가 창 밖으로 밀린다.
-- `Keeper_chat_store.load` 를 부르는 제품 코드는 6곳이다. `keeper_world_observation_message_scope.ml`, `keeper_tool_in_process_runtime.ml`(3곳), `keeper_tool_surface_ops.ml`, `keeper_chat_timeline_source.ml` 다. 7번째인 `server_keeper_chat_history_read.ml` 은 D7 에서 지운다.
+- `Keeper_chat_store.load` 의 창은 `keeper_tool_in_process_runtime.ml` 과 `keeper_chat_timeline_source.ml` 에서 읽는다. 위임 답 조회(`keeper_tool_surface_ops.ml`)는 `load_result` 로 창을 먼저 읽고 필요한 경우 `load_all_result` 로 넘어간다. 이 조회의 답 행은 작업의 배달 키로 한정된다. 전체 기록 API 의 읽기 경로는 D7 에서 지운다.
 - Librarian 은 `Autonomous_turn` 키 행을 대화 거울로 보지 않고 모두 받는다(`librarian_unit_content.ml` `is_chat_only_provenance`). 자율 턴 답은 이미 내부 기록 조각으로 Librarian 에 들어간다.
 
 ## 3. 측정 (code-reviewer, 2026-11-30~12-01)
@@ -186,8 +186,10 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 **대화 창.** 대화 창에서 자율 턴 답 행과 실패 행만 뺀다. 사람·다른 Keeper·연결 채널의 행, passive 행, 기존 자율 턴 입력 연결·도구 행은 지금처럼 다룬다.
 
-- 빼는 자리는 `history_window` 의 `push` 한 곳이다(`keeper_chat_store_history_window.ml`). 행이 100행 한도에 세어지기 전에 빠진다. 그래서 `load` 를 부르는 6곳과 직접 턴 최근 대화(`keeper_world_observation_message_scope.ml:122`)가 모두 새 행을 보지 않는다.
+- `history_window` 의 `push` 에서 행을 제외한 뒤 100행 한도를 센다. 판정은 배달 출처 `(Autonomous_turn _, Terminal_result | Settled_failure)` 두 조합에 한정하고, 모델 입력으로 가는 아래 경로도 같은 판정을 쓴다.
 - `keeper_chat_timeline_source.ml` 은 `load` 를 읽어 agent timeline 을 만든다. 대시보드 agent API(`server_dashboard_http_agent_api.ml:390`)와 MCP 가 이 목록을 보여 준다. 이 목록에는 지금도 자율 턴 답이 없고, 이 RFC 뒤에도 없다. 자율 턴 답은 대화 탭에서 본다.
+
+**직접 턴 최근 대화.** `load_all` 의 전체 기록은 페이지 등에도 쓰인다. 직접 턴용 `recent_direct_conversation_of_messages` 에서만 위 판정을 적용해 새 행을 거르고, 그 뒤 기존 passive 제외와 최근 8줄 선택을 한다.
 
 **4 MiB 창.** 대화 창은 파일 끝 4 MiB 안의 행에서 고른다(`tail_read_bytes`, `keeper_chat_store_history_window.ml:59`). 모델 입력에서 빠지는 답 행과 실패 행도 이 4 MiB 를 차지한다. 바이트 한도는 그대로 둔다.
 
@@ -212,9 +214,9 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 **대기 메시지.** `load_observation` 색인은 말이 있는 assistant 행의 `turn_ref` 와 배달 키를 "답함"으로 센다(`keeper_chat_observation_index.ml:75-122`). 대기 목록은 user 행만 보고, 같은 `turn_ref` 나 같은 배달 키의 user 행이 있을 때만 지워진다. 자율 턴 답 행은 `Autonomous_turn` 키이고 그 `turn_ref` 를 가진 user 행이 없으므로 사람의 대기 메시지를 지우지 않는다. 1층 시험으로 고정한다.
 
-**Librarian.** `(Autonomous_turn _, Terminal_result | Settled_failure)` 행을 받지 않는다(`librarian_unit_content.ml` `is_chat_only_provenance`). 같은 답이 내부 기록 조각으로 이미 들어온다.
+**Librarian.** `librarian_unit_content.ml` 의 `keep_chat_row` 에서 같은 판정을 역할 분기 앞에 적용한다. 그래야 assistant 답과 `Request_failure` 가 모두 빠진다. `is_chat_only_provenance` 로 들어오는 기존 자율 도구 행은 계속 읽는다. 같은 답은 내부 기록 조각으로 이미 들어온다.
 
-대화 창·Librarian 의 제외는 답 행을 쓰기 전에 들어가야 한다. 그래서 1층에 둔다.
+대화 창, 직접 턴 최근 대화, Librarian 의 제외는 1층에서 적용한다. 새 행은 2층부터 쓴다.
 
 ### D5. 도구 기록의 출처는 페이지 렌더 하나다
 
@@ -278,7 +280,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
   - 주인 규칙을 지키는 네 곳을 고친다(D3).
   - `turn_settlement` 를 합타입으로 바꾸고 쓰는 곳(lib 9개 파일, 시험 하나)을 고친다(D1).
   - `status_kind` 에 생성자 하나를 더한다(D5).
-  - 모델 입력에서 새 행을 빼는 자리 둘(대화 창, Librarian)을 더한다(D4).
+  - 모델 입력에서 공통 판정을 대화 창, 직접 턴 최근 대화, Librarian 의 세 곳에 적용한다(D4).
   - 답 행도 4 MiB 창과 `keeper_surface_read` 페이지의 자리를 차지한다. 여유와 줄어드는 폭은 D4 에 셌다.
   - 답 본문이 모델 대화 기록과 대화 저장소 두 곳에 있게 된다. 직접 대화의 답도 이미 두 곳에 있다.
   - 대화 저장소가 커진다. code-reviewer 의 답 행 추정치는 11-30 기준 하루 572행, 약 0.93 MB 이하다. 실패 행은 별도로 잰다.
@@ -303,7 +305,8 @@ native stack 다섯 층이다. 층마다 자기 changelog 조각을 둔다.
 1. **규칙과 모델 입력**: D3, D4. 아직 답 행을 쓰지 않으므로 동작은 바뀌지 않는다.
    → 확인:
    - 시험 저장소에 `(Autonomous_turn, Terminal_result)`·`(Autonomous_turn, Settled_failure)` 행을 넣으면 페이지에는 나오고, `load`·직접 턴 최근 대화·Librarian 수집에는 나오지 않는다.
-   - 직접 대화 100행 뒤에 답 행 N개를 붙여도 `load` 가 그 100행을 모두 돌려준다. 답 행이 한도에 세어지지 않는다.
+   - 직접 대화 100행 뒤에 답 행 N개를 붙여도 그 바이트가 4 MiB 안에 있으면 `load` 가 직접 대화 100행을 모두 돌려준다.
+   - 사람의 직접 대화 뒤에 본문이 있는 자율 답 8행 이상을 붙이고, `load_all` 을 사용하는 직접 턴 최근 대화 경로가 사람의 줄을 그대로 보존하는지 확인한다.
    - 답 행이 섞인 페이지를 `keeper_surface_read` 로 읽으면 어느 lane 이든 답 행이 0개이고 `next_cursor` 는 그대로 나온다.
    - `append_line_once` 가 `(Autonomous_turn, Terminal_result)` 를 받고, `(Autonomous_turn, Tool_call _)` 는 지금처럼 거절한다.
    - `Status { kind = No_visible_reply }` 블록을 가진 행이 엄격 디코드를 지난다.

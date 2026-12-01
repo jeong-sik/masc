@@ -1616,7 +1616,8 @@ export interface StreamKeeperChatCallbacks {
   readonly onExternalEffectCompleted?: () => void
   readonly onReplyDetails?: (reply: string, turnRef: string | null, turnOutcome?: string | null) => void
   readonly onFinished?: () => void
-  /** The run ended cancelled: the operation left the queue before a turn ran. */
+  /** The run ended cancelled: the operation was cancelled while queued,
+   *  before its first turn or between a continuation's turns. */
   readonly onCancelled?: () => void
   readonly onError?: (message: string) => void
 }

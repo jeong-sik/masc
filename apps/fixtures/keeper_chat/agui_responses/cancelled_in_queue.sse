@@ -1,0 +1,4 @@
+data: {"type":"RUN_STARTED","timestamp":1795821563250,"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","protocolVersion":"1.0","metadata":{"masc":{"operationId":"op-1","state":"Cancelled","queuedCount":0}}}
+
+data: {"type":"RUN_FINISHED","timestamp":1795821563300,"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","outcome":{"type":"cancelled"}}
+

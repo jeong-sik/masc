@@ -44,11 +44,9 @@ let record_client_turn
   with
   | Ok () -> ()
   | Error detail ->
-    Log.Keeper.warn
-      ~keeper_name:meta.name
-      "official-client turn ledger line not written turn=%d: %s"
-      (Ids.Turn_ref.absolute_turn turn_ref)
-      detail
+    let turn_id = Ids.Turn_ref.absolute_turn turn_ref in
+    Log.Keeper.warn ~keeper_name:meta.name ~turn_id
+      "official-client turn ledger line not written turn=%d: %s" turn_id detail
 ;;
 
 (* An official-client turn that failed never reaches [finalize], yet its input
@@ -72,7 +70,6 @@ let finalize
     ~config
     ~meta
     ~turn_ref
-    ~manifest_keeper_turn_id
     ~session
     ~(append_manifest : Keeper_agent_run_turn_helpers.append_manifest_fn)
     ~model
@@ -98,6 +95,7 @@ let finalize
     ~terminal_effect_receipt
     ~user_message
     ~capture_replay_response =
+  let turn_id = Ids.Turn_ref.absolute_turn turn_ref in
   let completion_contract_result = acc.receipt_completion_contract_result in
   let control_checkpoint =
     Keeper_agent_run_response_text.stop_reason_suppresses_visible_response
@@ -213,7 +211,7 @@ let finalize
                | Ok (Keeper_checkpoint_store.Stale_noop _) -> "stale_noop", "unknown"
                | Error _ -> "error", "unknown"
              in
-             Log.Keeper.info ~keeper_name:meta.name ~turn_id:manifest_keeper_turn_id
+             Log.Keeper.info ~keeper_name:meta.name ~turn_id
                "checkpoint_save trace_id=%s stage=finalize turn_count=%d start_s=%.6f end_s=%.6f duration_ms=%.3f canonical_bytes=%s outcome=%s"
                patched.session_id
                patched.turn_count
@@ -234,7 +232,7 @@ let finalize
          (match save_outcome with
        | Ok (Keeper_checkpoint_store.Saved _) ->
          append_manifest ~site:"checkpoint_saved"
-           ~keeper_turn_id:manifest_keeper_turn_id
+           ~keeper_turn_id:turn_id
            ~agent_core_turn_count:result.turns
            ~checkpoint_path:
              (Keeper_checkpoint_store.agent_core_checkpoint_path
@@ -264,7 +262,7 @@ let finalize
            Keeper_runtime_manifest.Checkpoint_saved;
          Ok stored_checkpoint
        | Ok (Keeper_checkpoint_store.Stale_noop { incoming_turn_count; known_turn_count }) ->
-         Log.Keeper.warn ~keeper_name:meta.name
+         Log.Keeper.warn ~keeper_name:meta.name ~turn_id
            "runtime=%s AGENT_CORE checkpoint stale no-op: incoming turn_count=%d, last saved=%d"
            runtime_id_string
            incoming_turn_count known_turn_count;
@@ -274,7 +272,7 @@ let finalize
            ();
          Ok None
        | Error e ->
-         Log.Keeper.error ~keeper_name:meta.name
+         Log.Keeper.error ~keeper_name:meta.name ~turn_id
            "runtime=%s AGENT_CORE checkpoint save failed: %s"
            runtime_id_string
            e;
@@ -288,7 +286,7 @@ let finalize
               ~detail:("AGENT_CORE checkpoint save failed: " ^ e))))
   in
   let missing_agent_core_checkpoint () =
-      Log.Keeper.error ~keeper_name:meta.name
+      Log.Keeper.error ~keeper_name:meta.name ~turn_id
         "runtime=%s missing AGENT_CORE checkpoint after run"
         runtime_id_string;
       Otel_metric_store.inc_counter
@@ -301,7 +299,7 @@ let finalize
            ~detail:"missing AGENT_CORE checkpoint after run")
   in
   let unexpected_agent_core_checkpoint () =
-    Log.Keeper.error ~keeper_name:meta.name
+    Log.Keeper.error ~keeper_name:meta.name ~turn_id
       "runtime=%s official-client runtime returned an AGENT_CORE checkpoint"
       runtime_id_string;
     Otel_metric_store.inc_counter
@@ -352,9 +350,9 @@ let finalize
          | Ok () -> ()
          | Error err ->
            Log.Keeper.warn
-             ~keeper_name:meta.name
+             ~keeper_name:meta.name ~turn_id
              "canonical turn store ACP replay suppression skipped turn=%d: %s"
-             manifest_keeper_turn_id
+             turn_id
              (Keeper_canonical_turn_store.store_error_to_string err))
      | Some
          { Keeper_official_client_session_store.client_kind =
@@ -415,9 +413,9 @@ let finalize
         | Ok _ -> ()
         | Error err ->
           Log.Keeper.warn
-            ~keeper_name:meta.name
+            ~keeper_name:meta.name ~turn_id
             "canonical turn store commit skipped turn=%d: %s"
-            manifest_keeper_turn_id
+            turn_id
             (Keeper_canonical_turn_store.store_error_to_string err)));
     (match checkpoint_owner with
      | Runtime_execution.Official_client ->
@@ -447,7 +445,7 @@ let finalize
     Keeper_agent_run_post_turn_memory.run
       ~config
       ~meta:acc.meta
-      ~turn:manifest_keeper_turn_id
+      ~turn:turn_id
       ~agent_core_turn_count:result.turns
       ~checkpoint_owner
       ~post_turn_t0

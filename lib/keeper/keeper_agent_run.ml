@@ -2268,7 +2268,6 @@ let run_turn
                          | Ok (turn_outcome, terminal_effect_receipt) ->
                            Keeper_agent_run_finalize_response.finalize
                              ~config ~meta ~turn_ref
-                             ~manifest_keeper_turn_id
                              ~session ~append_manifest
                              ~model:manifest_model_label
                              ~acc

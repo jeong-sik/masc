@@ -70,6 +70,10 @@ let classify ~line ~path ~content =
             | rows -> Peek_diff rows
           else Peek_code None)
 
+let can_wrap_source = function
+  | Peek_media _ -> false
+  | Peek_code _ | Peek_json _ | Peek_diff _ | Peek_markdown | Peek_alphatex -> true
+
 let badge = function
   | Peek_code (Some Code_lexer.Ocaml) -> "OCAML"
   | Peek_code (Some Code_lexer.Bash) -> "BASH"

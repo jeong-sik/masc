@@ -22,6 +22,8 @@ val side_by_side_min_cols : int
 val effective_diff_pane_width :
   ?zoomed:bool ->
   ?viewport_rows:int ->
+  ?sidebar_width:int ->
+  ?left_ratio:float ->
   viewport_cols:int ->
   sidebar_docked:bool ->
   unit ->

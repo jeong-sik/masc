@@ -300,10 +300,10 @@ let preview_tool_output_rows ~(theme : Theme.t) ~(lang : Say.lang)
         if show_expand_hint then
           say_in lang
             ~ko:
-              (Printf.sprintf "%s +%d줄 더 보기 [Ctrl+O]"
+              (Printf.sprintf "%s +%d줄 더 보기 [Ctrl+O] (전체 · [Space] 접기)"
                  (Glyph.to_utf8 Glyph.Ellipsis) hidden)
             ~en:
-              (Printf.sprintf "%s +%d more lines [Ctrl+O]"
+              (Printf.sprintf "%s +%d more lines [Ctrl+O] (full · [Space] fold)"
                  (Glyph.to_utf8 Glyph.Ellipsis) hidden)
         else
           say_in lang

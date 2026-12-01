@@ -1304,21 +1304,8 @@ let render_with_history_rows
     else if is_split then
       (* True 36% / 64% Fleet Tree (clamped 34..46 cols, resizable via split_ratio_delta) + Live Keeper Preview split *)
       let split_gap = Layout.card_gap_x bp in
-      let split_budget = Int.max 0 (rect.w - split_gap) in
       let left_w =
-        let d = Model.clamp_split_ratio_delta model.nav.split_ratio_delta in
-        if Float.equal d 0.0 then
-          Int.max 34
-            (Int.min 46
-               (int_of_float (Float.floor (float_of_int split_budget *. 0.36))))
-        else
-          let ratio =
-            Model.effective_split_ratio ~base:0.36 ~min_ratio:0.24
-              ~max_ratio:0.56 model
-          in
-          Int.max 28
-            (Int.min (Int.max 28 (split_budget - 36))
-               (int_of_float (Float.floor (float_of_int split_budget *. ratio))))
+        Model.keeper_split_left_width ~total_w:rect.w ~gap:split_gap model
       in
       match
         Layout.split_h_bp bp rect [ Layout.Fixed left_w; Layout.Flex 1 ]

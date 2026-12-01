@@ -77,6 +77,7 @@ type action =
   | Context_primary_action
   | Toggle_artifact_share
   | Step_revision of cycle_dir
+  | Reset_pane_sizes
   | Step_context_item of cycle_dir
   | Launch_fusion
   | Toggle_unreported

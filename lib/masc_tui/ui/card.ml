@@ -187,6 +187,7 @@ let glyph_str ~unicode g =
   if unicode then Glyph.to_utf8 g else Glyph.to_ascii_fallback g
 
 let build_geometry ~width (spec : spec) =
+  let sanitize = Masc_tui_core.Text_util.sanitize_single_line in
   (* Reserve corners (2) + minimum 1-cell border dash + space padding on each side (4). *)
   let inner_budget = Int.max 0 (width - 6) in
   let badge_raw =
@@ -198,14 +199,14 @@ let build_geometry ~width (spec : spec) =
           | Some g -> glyph_str ~unicode:spec.unicode_borders g ^ " "
           | None -> ""
         in
-        String.trim (prefix ^ b.text)
+        sanitize (prefix ^ b.text)
   in
   let right_raw =
     match spec.hotkey with
-    | Some h -> String.trim h
+    | Some h -> sanitize h
     | None -> ""
   in
-  let title_clean = String.trim spec.title in
+  let title_clean = sanitize spec.title in
   let title_nat_w = Grapheme.display_width title_clean in
   let title_reserve =
     if title_nat_w = 0 then 0
@@ -257,7 +258,7 @@ let build_geometry ~width (spec : spec) =
   let rem_after_title = Int.max 0 (left_budget - left_title_w) in
   let sub_raw =
     match spec.subtitle with
-    | Some s -> String.trim s
+    | Some s -> sanitize s
     | None -> ""
   in
   let left_subtitle, left_subtitle_w =
@@ -276,7 +277,7 @@ let build_geometry ~width (spec : spec) =
   in
   let footer_raw =
     match spec.footer_hint with
-    | Some f -> String.trim f
+    | Some f -> sanitize f
     | None -> ""
   in
   let footer_text, footer_w =
@@ -519,7 +520,7 @@ let draw_hairline ?(pad_x = 0) ?label ?(focused = true) ?(unicode = true) ?bg
           fill_border_h grid ~clip ~x:x0 ~y ~w ~style:subtle_style ~unicode
             Glyph.Box_h
       | Some raw ->
-          let lbl = String.trim raw in
+          let lbl = Masc_tui_core.Text_util.sanitize_single_line raw in
           if String.length lbl = 0 then
             fill_border_h grid ~clip ~x:x0 ~y ~w ~style:subtle_style ~unicode
               Glyph.Box_h
@@ -610,16 +611,19 @@ let draw_section_band ?(pad_x = 2) grid ~(rect : Rect.t) ~(theme : Theme.t)
     let inner_x = rect.x + px in
     let inner_w = Int.max 0 (rect.w - (2 * px)) in
     if inner_w > 0 then begin
+      let sanitize = Masc_tui_core.Text_util.sanitize_single_line in
       let row0 = Rect.make ~x:inner_x ~y:rect.y ~w:inner_w ~h:1 in
       let right_str =
-        match right_meta with Some s -> String.trim s | None -> ""
+        match right_meta with Some s -> sanitize s | None -> ""
       in
       let right_w = Grapheme.display_width right_str in
       let left_max =
         if right_w > 0 && inner_w > right_w + 4 then inner_w - right_w - 2
         else inner_w
       in
-      let left_fit = Grapheme.truncate_to_width ~max_width:left_max left_title in
+      let left_fit =
+        Grapheme.truncate_to_width ~max_width:left_max (sanitize left_title)
+      in
       let adv =
         Cell_grid.put_text ~clip:row0 grid ~x:inner_x ~y:rect.y
           ~style:(Typography.anchor ~bg theme) left_fit
@@ -635,7 +639,9 @@ let draw_section_band ?(pad_x = 2) grid ~(rect : Rect.t) ~(theme : Theme.t)
       match subtitle with
       | Some sub when band_h >= 2 ->
           let row1 = Rect.make ~x:inner_x ~y:(rect.y + 1) ~w:inner_w ~h:1 in
-          let sub_fit = Grapheme.truncate_to_width ~max_width:inner_w sub in
+          let sub_fit =
+            Grapheme.truncate_to_width ~max_width:inner_w (sanitize sub)
+          in
           ignore
             (Cell_grid.put_text ~clip:row1 grid ~x:inner_x ~y:(rect.y + 1)
                ~style:(Typography.structure ~bg theme) sub_fit)

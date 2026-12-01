@@ -529,14 +529,19 @@ let rewrite_masc_links_for_markdown text =
     loop 0;
     Buffer.contents buf
 
-let split_overlong_word ~max_w word =
+let split_overlong_word ~fit_wide ~max_w word =
   let clusters = Grapheme.split_clusters word in
   let buf = Buffer.create (String.length word) in
   let cur_w = ref 0 in
   let chunks = ref [] in
   List.iter
     (fun (g_text, cell_w) ->
-      let gw = Int.max 1 cell_w in
+      let g_text, gw =
+        if fit_wide && cell_w > max_w then
+          let fitted = Grapheme.truncate_to_width ~max_width:max_w g_text in
+          fitted, Grapheme.display_width fitted
+        else g_text, Int.max 1 cell_w
+      in
       if !cur_w > 0 && !cur_w + gw > max_w then begin
         chunks := Buffer.contents buf :: !chunks;
         Buffer.clear buf;
@@ -550,15 +555,55 @@ let split_overlong_word ~max_w word =
   | [] -> [ "" ]
   | xs -> xs
 
-let wrap_plain_lines ~width text =
-  let max_w = Int.max 12 width in
+(* A line break can replace one space between words. Keep longer runs as
+   literal data so wrapping cannot collapse table alignment or code. *)
+let literal_words line =
+  let length = String.length line in
+  let rec scan start i acc =
+    if i >= length then List.rev (String.sub line start (length - start) :: acc)
+    else if line.[i] = ' ' && i > 0 && i + 1 < length
+            && line.[i - 1] <> ' ' && line.[i + 1] <> ' '
+    then scan (i + 1) (i + 1) (String.sub line start (i - start) :: acc)
+    else scan start (i + 1) acc
+  in
+  scan 0 0 []
+
+let wrap_plain_lines_with ~preserve_indent ~width text =
+  let max_w = Int.max 1 width in
   let raw_lines = String.split_on_char '\n' text in
   List.concat_map
     (fun raw ->
       let clean = String.map (function '\r' | '\t' -> ' ' | c -> c) raw in
       if Grapheme.display_width clean <= max_w then [ clean ]
       else
-        let words = String.split_on_char ' ' clean in
+        let prefix_len =
+          if preserve_indent then
+            let rec count i =
+              if i < String.length clean && Char.equal clean.[i] ' '
+              then count (i + 1) else i
+            in
+            count 0
+          else 0
+        in
+        let prefix_len = if prefix_len = String.length clean then 0 else prefix_len in
+        let body =
+          if prefix_len = 0 then clean
+          else String.sub clean prefix_len (String.length clean - prefix_len)
+        in
+        let indent_width =
+          if prefix_len = 0 || prefix_len < max_w - 1 then prefix_len
+          else
+            let widest = ref 1 in
+            Grapheme.iter_sanitized_clusters body
+              (fun ~start_offset:_ ~end_offset:_ ~cell_width ->
+                widest := Int.max !widest cell_width);
+            Int.min prefix_len (Int.max 0 (max_w - !widest))
+        in
+        let indent = String.make indent_width ' ' in
+        let max_w = max_w - indent_width in
+        let words =
+          if preserve_indent then literal_words body else String.split_on_char ' ' body
+        in
         let rec push_chunks acc = function
           | [] -> ("", acc)
           | [ last ] -> (last, acc)
@@ -574,12 +619,44 @@ let wrap_plain_lines ~width text =
                 if Grapheme.display_width w <= max_w then pack w acc ws
                 else
                   let next_cur, next_acc =
-                    push_chunks acc (split_overlong_word ~max_w w)
+                    push_chunks acc (split_overlong_word ~fit_wide:preserve_indent ~max_w w)
                   in
                   pack next_cur next_acc ws
         in
-        pack "" [] words)
+        let wrapped = pack "" [] words in
+        if indent_width = 0 then wrapped else List.map (fun line -> indent ^ line) wrapped)
     raw_lines
+
+let wrap_plain_lines = wrap_plain_lines_with ~preserve_indent:false
+
+let wrap_prefixed_lines ~width ~prefix text =
+  let width = Int.max 1 width in
+  let clean line = Grapheme.sanitize_controls (Text_util.sanitize_literal_line line) in
+  let prefix = clean prefix in
+  let prefix_width = Grapheme.display_width prefix in
+  let first_prefix, first_body_prefix, continuation, first_width =
+    if prefix_width + 4 > width then "", prefix, "", width
+    else
+      let continuation_width = Int.min prefix_width (width / 3) in
+      ( prefix, "", String.make continuation_width ' ', width - prefix_width )
+  in
+  let continuation_width = width - String.length continuation in
+  let wrap ~width ~prefix ~body_prefix raw =
+    match
+      wrap_plain_lines_with ~preserve_indent:true ~width (body_prefix ^ clean raw)
+    with
+    | [] -> [ prefix ]
+    | head :: tail ->
+        (prefix ^ head) :: List.map (fun line -> continuation ^ line) tail
+  in
+  match String.split_on_char '\n' text with
+  | [] -> []
+  | first :: rest ->
+      wrap ~width:first_width ~prefix:first_prefix ~body_prefix:first_body_prefix
+        first
+      @ List.concat_map
+          (wrap ~width:continuation_width ~prefix:continuation ~body_prefix:"")
+          rest
 
 let tool_call_tree_cache_mu = Stdlib.Mutex.create ()
 let tool_call_tree_cache :
@@ -647,36 +724,90 @@ let tool_output_display_lines_uncached ~(theme : Theme.t) ~tools_mode ~width raw
               | Json_tree.Bool_val b -> if b then "true" else "false"
               | Json_tree.Null_val -> "null"
             in
+            let wrap_hanging ~first_w ~cont_w ~first_ind ~cont_ind text =
+              let first_w = Int.max 1 first_w in
+              let cont_w = Int.max 1 cont_w in
+              let first_ind_w = Grapheme.display_width first_ind in
+              let first_body_w = Int.max 1 (first_w - first_ind_w) in
+              let raw_lines = String.split_on_char '\n' text in
+              let wrap_one ~is_first_raw raw =
+                let clean = String.map (function '\r' | '\t' -> ' ' | c -> c) raw in
+                let init_limit = if is_first_raw then first_body_w else cont_w in
+                if Grapheme.display_width clean <= init_limit then
+                  [ (if is_first_raw then first_ind ^ clean else cont_ind ^ clean) ]
+                else
+                  let words = String.split_on_char ' ' clean in
+                  let out = ref [] in
+                  let is_first_line = ref is_first_raw in
+                  let cur = ref "" in
+                  let cur_limit () = if !is_first_line then first_body_w else cont_w in
+                  let emit_line s =
+                    let rendered =
+                      if !is_first_line then first_ind ^ s else cont_ind ^ s
+                    in
+                    out := rendered :: !out;
+                    is_first_line := false
+                  in
+                  let push_word w =
+                    let limit = cur_limit () in
+                    let cand = if String.length !cur = 0 then w else !cur ^ " " ^ w in
+                    if Grapheme.display_width cand <= limit then cur := cand
+                    else begin
+                      if String.length !cur > 0 then begin
+                        emit_line !cur;
+                        cur := ""
+                      end;
+                      let limit2 = cur_limit () in
+                      if Grapheme.display_width w <= limit2 then cur := w
+                      else begin
+                        (* Single pass over grapheme clusters respecting first_body_w on the
+                           first line and cont_w on every continuation line. *)
+                        let clusters = Grapheme.split_clusters w in
+                        let buf = Buffer.create (String.length w) in
+                        let bw = ref 0 in
+                        List.iter
+                          (fun (g_text, cell_w) ->
+                            let gw = Int.max 1 cell_w in
+                            let lim = cur_limit () in
+                            if !bw > 0 && !bw + gw > lim then begin
+                              emit_line (Buffer.contents buf);
+                              Buffer.clear buf;
+                              bw := 0
+                            end;
+                            Buffer.add_string buf g_text;
+                            bw := !bw + gw)
+                          clusters;
+                        if Buffer.length buf > 0 then cur := Buffer.contents buf
+                      end
+                    end
+                  in
+                  List.iter push_word words;
+                  if String.length !cur > 0 || !out = [] then emit_line !cur;
+                  List.rev !out
+              in
+              List.mapi (fun idx raw -> wrap_one ~is_first_raw:(idx = 0) raw) raw_lines
+              |> List.concat
+            in
             List.concat_map
               (fun (ln : Json_tree.line) ->
-                let ind = String.make (ln.depth * 2) ' ' in
+                let ind_len = Int.min (ln.depth * 2) (Int.max 0 (body_w - 12)) in
+                let ind = String.make ind_len ' ' in
                 let vs = string_of_val ln.value in
                 let text =
                   match ln.key with
-                  | Some k -> Printf.sprintf "%s%s: %s" ind k vs
-                  | None -> ind ^ vs
+                  | Some k -> Printf.sprintf "%s: %s" k vs
+                  | None -> vs
                 in
                 let cont_indent_len =
-                  Int.min ((ln.depth * 2) + 2) (Int.max 0 (body_w - 12))
+                  Int.min (ind_len + 2) (Int.max 0 (body_w - 12))
                 in
                 let cont_ind = String.make cont_indent_len ' ' in
-                let cont_w = Int.max 12 (body_w - cont_indent_len) in
+                let cont_w = Int.max 1 (body_w - cont_indent_len) in
                 let mk_line t : Markdown.rendered_line =
                   { spans = [ { text = t; style; hyperlink = None } ]; image_part = None }
                 in
-                match wrap_plain_lines ~width:body_w text with
-                | [] -> [ mk_line "" ]
-                | [ single ] -> [ mk_line single ]
-                | first :: rest ->
-                    let cont_lines =
-                      List.concat_map
-                        (fun line ->
-                          List.map
-                            (fun wrapped -> mk_line (cont_ind ^ wrapped))
-                            (wrap_plain_lines ~width:cont_w line))
-                        rest
-                    in
-                    mk_line first :: cont_lines)
+                wrap_hanging ~first_w:body_w ~cont_w ~first_ind:ind ~cont_ind text
+                |> List.map mk_line)
               flat)
       | exception Yojson.Json_error _ ->
           (match Tool_output.decode_from_agent_core raw with
@@ -2993,11 +3124,8 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
       (Rect.make ~x:0 ~y:top_h ~w:cols ~h:body_outer_h)
   in
   let body_outer =
-    if
-      Model.sidebar_docked sized_model
-      && full_body.w >= Model.sidebar_width + 20
-    then
-      let sw = Model.sidebar_width in
+    let sw = Model.effective_sidebar_width sized_model in
+    if Model.sidebar_docked sized_model && full_body.w >= sw + 20 then
       let gap = Model.sidebar_gap in
       Rect.make ~x:(full_body.x + sw + gap) ~y:full_body.y
         ~w:(Int.max 0 (full_body.w - sw - gap))
@@ -3009,11 +3137,9 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
       embedded && Model.uses_keeper_split ~width:body_outer.w sized_model
     then
       let split_gap = Layout.card_gap_x breakpoint in
-      let split_budget = Int.max 0 (body_outer.w - split_gap) in
       let left_w =
-        Int.max 34
-          (Int.min 46
-             (int_of_float (Float.floor (float_of_int split_budget *. 0.36))))
+        Model.keeper_split_left_width ~total_w:body_outer.w ~gap:split_gap
+          sized_model
       in
       match
         Layout.split_h_bp breakpoint body_outer

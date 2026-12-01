@@ -64,6 +64,7 @@ type action =
   | Context_primary_action
   | Toggle_artifact_share
   | Step_revision of cycle_dir
+  | Reset_pane_sizes
   | Step_context_item of cycle_dir
   | Launch_fusion
   | Toggle_unreported
@@ -254,6 +255,7 @@ let action_tag = function
   | Keeper_wake_or_online -> 71
   | Keeper_stop_armed -> 72
   | Open_account -> 73
+  | Reset_pane_sizes -> 74
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -308,6 +310,7 @@ let equal_action a b =
     | Cycle_view_mode, Cycle_view_mode
     | Context_primary_action, Context_primary_action
     | Toggle_artifact_share, Toggle_artifact_share
+    | Reset_pane_sizes, Reset_pane_sizes
     | Launch_fusion, Launch_fusion
     | Toggle_unreported, Toggle_unreported
     | Unbind_connector, Unbind_connector
@@ -380,6 +383,7 @@ let equal_action a b =
       | Context_primary_action
       | Toggle_artifact_share
       | Step_revision _
+      | Reset_pane_sizes
       | Step_context_item _
       | Launch_fusion
       | Toggle_unreported
@@ -861,18 +865,25 @@ let bindings : binding list =
         ~footer_priority:0 (bare_char 'P');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_navigation
         ~action:(Step_revision Prev) ~key_display:"{"
-        ~hint_label:(Say.make ~ko:"이전 섹션/리비전" ~en:"Prev Sec/Rev")
+        ~hint_label:(Say.make ~ko:"분할축소/이전" ~en:"Narrow/Prev")
         ~help_desc:
-          (Say.make ~ko:"트레이스 이전 섹션 / 산출물 이전 리비전 / 코드 변경 검토 이전 덩어리"
-             ~en:"Previous Trace section / older artifact revision / previous Code review hunk")
+          (Say.make ~ko:"패널 분할·사이드바 축소 / 트레이스 이전 섹션 / 산출물 이전 리비전 / 코드 검토 이전 덩어리"
+             ~en:"Narrow pane split or sidebar / Prev Trace section / older artifact revision / prev Code review hunk")
         ~footer_priority:0 (bare_char '{');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_navigation
         ~action:(Step_revision Next) ~key_display:"}"
-        ~hint_label:(Say.make ~ko:"다음 섹션/리비전" ~en:"Next Sec/Rev")
+        ~hint_label:(Say.make ~ko:"분할확대/다음" ~en:"Widen/Next")
         ~help_desc:
-          (Say.make ~ko:"트레이스 다음 섹션 / 산출물 다음 리비전 / 코드 변경 검토 다음 덩어리"
-             ~en:"Next Trace section / newer artifact revision / next Code review hunk")
+          (Say.make ~ko:"패널 분할·사이드바 확대 / 트레이스 다음 섹션 / 산출물 다음 리비전 / 코드 검토 다음 덩어리"
+             ~en:"Widen pane split or sidebar / Next Trace section / newer artifact revision / next Code review hunk")
         ~footer_priority:0 (bare_char '}');
+      bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_navigation
+        ~action:Reset_pane_sizes ~key_display:"="
+        ~hint_label:(Say.make ~ko:"분할 초기화" ~en:"Reset Split")
+        ~help_desc:
+          (Say.make ~ko:"패널 분할 비율 및 사이드바 너비 기본값 복원"
+             ~en:"Reset pane split ratio and sidebar width to defaults")
+        ~footer_priority:0 (bare_char '=');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_navigation
         ~action:(Step_context_item Prev) ~key_display:"<"
         ~hint_label:(Say.make ~ko:"이전 항목/이력" ~en:"Prev Item")
@@ -1711,6 +1722,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Context_primary_action
         | Toggle_artifact_share
         | Step_revision _
+        | Reset_pane_sizes
         | Step_context_item _
         | Launch_fusion
         | Toggle_unreported
@@ -1804,6 +1816,7 @@ let palette_commands ~lang =
           | Context_primary_action
           | Toggle_artifact_share
           | Step_revision _
+          | Reset_pane_sizes
           | Step_context_item _
           | Launch_fusion
           | Toggle_unreported

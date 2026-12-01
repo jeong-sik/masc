@@ -46,6 +46,52 @@ let draw_code_rows ~grid ~vis ~theme ~focused ~target_line ~skip ~language conte
       end)
     (Store_scroll.drop skip rows)
 
+let draw_wrapped_rows ~grid ~(vis : Rect.t) ~theme ~focused ~target_line ~skip display_lines =
+  let rail_offset = 2 in
+  let body_x = vis.x + rail_offset in
+  let body_w = Int.max 0 (vis.w - rail_offset) in
+  let lnum_w = Int.min line_number_cells body_w in
+  let last_line_num = ref 0 in
+  List.iter
+    (fun (num_opt, _) ->
+      match num_opt with Some n -> last_line_num := n | None -> ())
+    (H.safe_take skip display_lines);
+  List.iteri
+    (fun i (num_opt, text) ->
+      (match num_opt with Some n -> last_line_num := n | None -> ());
+      let y = vis.y + i in
+      if y < Rect.bottom vis then begin
+        let target = Int.equal !last_line_num target_line in
+        let row_rect = Rect.make ~x:vis.x ~y ~w:vis.w ~h:1 in
+        if target then
+          H.paint_selected_row_bg ~grid ~clip:vis ~row_rect ~theme
+            ~focused ();
+        let row_bg =
+          if target then H.selected_row_bg ~theme ~focused
+          else theme.surface_1
+        in
+        let gutter =
+          match num_opt with
+          | Some number ->
+              Printf.sprintf "%*d " (line_number_cells - 1) number
+          | None -> String.make line_number_cells ' '
+        in
+        ignore
+          (H.put_clipped ~grid ~clip:row_rect ~x:body_x ~y
+             ~max_w:lnum_w
+             ~style:(H.whisper_style ~theme ~bg:row_bg ())
+             gutter);
+        ignore
+          (H.put_clipped ~grid ~clip:row_rect ~x:(body_x + lnum_w) ~y
+             ~max_w:(Int.max 0 (body_w - lnum_w))
+             ~style:
+               (H.row_text_style ~theme ~selected:target ~focused
+                  ~bg:row_bg)
+             text)
+      end)
+    (Store_scroll.drop skip display_lines)
+
+
 let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   if not (Rect.is_empty rect) then begin
     let theme = Theme.of_preset model.theme_preset in
@@ -60,26 +106,39 @@ let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) gr
           ~rect:body ~theme ~model ~title:(Say.literal peek.path) ~reason
     | Rbac.Allowed ->
         let focused = Model.pane_focused model 0 in
+        let file_and_mode =
+          Infra_store.file_peek_content ~keeper:peek.keeper ~path:peek.path model.infra
+          |> Option.map (fun (file : Masc_tui_protocol.Wire_infra.workspace_file_content) ->
+                 let mode = classify_peek ~line:peek.line ~path:peek.path
+                     ~content:file.content in
+                 (file, mode))
+        in
+        let can_wrap = Option.fold ~none:false
+            ~some:(fun (_, mode) -> File_peek_mode.can_wrap_source mode) file_and_mode in
+        let wrapped = can_wrap &&
+            Model.equal_fold_mode model.nav.inspector_fold Model.Fold_expanded in
         let inner =
           Card.draw ~cache grid ~rect:body ~theme
             (H.card_spec ~focused ~subtitle:peek.keeper
                ~hotkey:
                  (Say.resolve lang
-                    (Say.make ~ko:"[Enter] 코드 열기 · [Esc] 닫기"
-                       ~en:"[Enter] Open · [Esc] Close"))
+                    (if wrapped then
+                       Say.make ~ko:"[Space] 원래 보기 · [Enter] 코드 열기 · [Esc] 닫기"
+                         ~en:"[Space] Original view · [Enter] Open · [Esc] Close"
+                     else if can_wrap then
+                       Say.make ~ko:"[Space] 원문 줄바꿈 · [Enter] 코드 열기 · [Esc] 닫기"
+                         ~en:"[Space] Wrap source · [Enter] Open · [Esc] Close"
+                     else Say.make ~ko:"[Enter] 코드 열기 · [Esc] 닫기"
+                            ~en:"[Enter] Open · [Esc] Close"))
                peek.path)
         in
         let content = H.pad_content ~bp inner in
         if not (Rect.is_empty content) then
-          match Infra_store.file_peek_content ~keeper:peek.keeper ~path:peek.path model.infra with
+          match file_and_mode with
           | None ->
               H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang
                 (Infra_store.file_peek_state ~keeper:peek.keeper ~path:peek.path model.infra)
-          | Some file -> (
-              let mode =
-                classify_peek ~line:peek.line ~path:peek.path
-                  ~content:file.content
-              in
+          | Some (file, mode) -> (
               let vis =
                 Rect.make ~x:content.x ~y:(content.y + 1) ~w:content.w
                   ~h:(Int.max 0 (content.h - 1))
@@ -97,7 +156,14 @@ let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) gr
                   (H.put_clipped ~grid ~clip:content ~x:content.x ~y:content.y
                      ~max_w:content.w ~style:(H.whisper_style ~theme ()) text)
               in
-              match mode with
+              if wrapped then begin
+                let rows = Update_nav.file_peek_display_lines ~width:content.w
+                    ~wrapped:true file.content in
+                draw_header (Printf.sprintf "[%s] %d %s" badge (List.length rows) rows_label);
+                if not (Rect.is_empty vis) then
+                  let skip = Int.min skip (Int.max 0 (List.length rows - vis.h)) in
+                  draw_wrapped_rows ~grid ~vis ~theme ~focused ~target_line:peek.line ~skip rows
+              end else match mode with
               | Peek_code language ->
                   let total =
                     List.length (String.split_on_char '\n' file.content)

@@ -1777,9 +1777,13 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_knowledge.artifact_entry
         let right_rect =
           if Model.is_zoomed_active m then body_after_bar
           else
+            let left_ratio =
+              Model.effective_split_ratio_for_width ~total_w:body_after_bar.w
+                ~base:0.44 m
+            in
             snd
               (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                 ~left_ratio:0.44 ~top_ratio:0.48 bp body_after_bar)
+                 ~left_ratio ~top_ratio:0.48 bp body_after_bar)
         in
         let inner_w = max 0 (right_rect.w - 2) in
         let pad_x = Masc_tui_ui.Layout.card_pad_x_for_width bp inner_w in
@@ -1792,12 +1796,7 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_knowledge.artifact_entry
             Masc_tui_ui.Html_doc.search_match_lines ~theme ~width ~lang:m.lang
               ~query:q raw
         | `Document, `Markdown when is_json ->
-            let pretty =
-              match Yojson.Safe.from_string raw with
-              | j -> Yojson.Safe.pretty_to_string j
-              | exception Yojson.Json_error _ -> raw
-            in
-            let lines = String.split_on_char '\n' pretty in
+            let lines = Update_nav.artifact_json_wrapped_lines ~width raw in
             let needle = String.lowercase_ascii q in
             let acc = ref [] in
             List.iteri
@@ -5995,8 +5994,16 @@ and execute_action ~now (m : Model.t) action =
           | Some
               ( Nav.Tool_inspector _
               | Nav.Skill_inspector _
-              | Nav.Exact_run_inspector _ | Nav.File_inspector _ ) ->
-              (m, [])
+              | Nav.Exact_run_inspector _
+              | Nav.File_inspector _ ) ->
+              let inspector_fold =
+                Model.toggle_fold_mode m.nav.inspector_fold
+              in
+              let next =
+                { m with nav = { m.nav with inspector_fold } }
+                |> Update_nav.clamp_for_pane
+              in
+              (next, [])
           | None -> (
               match m.nav.workspace with
               | Nav.Keepers ->
@@ -6124,6 +6131,19 @@ and execute_action ~now (m : Model.t) action =
                           }
                         , [] )
                       else (m, [])
+                  | Nav.Runtime_tools_usage
+                    when Runtime_store.equal_tools_subview
+                           m.runtime.tools_subview
+                           Runtime_store.Tools_prompts_presets
+                         && Model.detail_pane_focused ~detail_index:1 m ->
+                      let detail_payload_fold =
+                        Model.toggle_fold_mode m.nav.detail_payload_fold
+                      in
+                      let next =
+                        { m with nav = { m.nav with detail_payload_fold } }
+                        |> Update_nav.clamp_for_pane
+                      in
+                      (next, [])
                   | Nav.Runtime_quotas_credits
                   | Nav.Runtime_efficiency_spend
                   | Nav.Runtime_fusion
@@ -6198,6 +6218,16 @@ and execute_action ~now (m : Model.t) action =
                       (m, []))
               | Nav.Infra -> (
                   match m.infra.active_tab with
+                  | Nav.Infra_activity_logs
+                    when Model.detail_pane_focused ~detail_index:1 m ->
+                      let detail_payload_fold =
+                        Model.toggle_fold_mode m.nav.detail_payload_fold
+                      in
+                      let next =
+                        { m with nav = { m.nav with detail_payload_fold } }
+                        |> Update_nav.clamp_for_pane
+                      in
+                      (next, [])
                   | Nav.Infra_activity_logs
                     when not (Model.is_zoomed_active m) ->
                       ( {
@@ -8161,8 +8191,34 @@ and execute_action ~now (m : Model.t) action =
                 ] )))
   | Keymap.Step_revision dir -> (
       let delta = match dir with Keymap.Prev -> -1 | Keymap.Next -> 1 in
+      let can_split_resize =
+        Option.is_none m.nav.overlay
+        && not (Model.sidebar_has_focus m)
+        &&
+        match Model.active_inspector m with
+        | Some (Nav.Verification_inspector _) ->
+            m.infra.show_raw_json && Model.inner_body_width m >= 88
+        | Some
+            ( Nav.Tool_inspector _
+            | Nav.Skill_inspector _
+            | Nav.Exact_run_inspector _
+            | Nav.File_inspector _ ) ->
+            false
+        | None ->
+            (not (Model.is_zoomed_active m))
+            || (Nav.equal_workspace m.nav.workspace Nav.Knowledge
+                && Nav.equal_knowledge_tab m.knowledge.active_tab
+                     Nav.Knowledge_wiki)
+            || ((Model.is_work_goal_zoomed m || Model.is_work_task_zoomed m)
+                && m.infra.show_raw_json
+                && Model.inner_body_width m >= 88)
+      in
       if Option.is_none m.nav.overlay && Model.sidebar_has_focus m then
-        (Model.adjust_sidebar_width ~delta:(delta * 2) m, [])
+        let next =
+          Model.adjust_sidebar_width ~delta:(delta * 2) m
+          |> Update_nav.clamp_for_pane
+        in
+        (next, [])
       else if
         Option.is_none m.nav.overlay
         && (not (Model.sidebar_has_focus m))
@@ -8187,9 +8243,15 @@ and execute_action ~now (m : Model.t) action =
         && Nav.equal_workspace m.nav.workspace Nav.Infra
         && Infra_store.code_review_active m.infra
       then
+        let left_ratio =
+          Model.effective_split_ratio_for_width
+            ~total_w:(Model.inner_body_width m) ~base:0.32 m
+        in
         let diff_cols =
           Code_review_layout.effective_diff_pane_width
             ~zoomed:(Model.is_zoomed_active m) ~viewport_rows:m.viewport.rows
+            ~sidebar_width:(Model.effective_sidebar_width m)
+            ~left_ratio
             ~viewport_cols:m.viewport.cols
             ~sidebar_docked:(Model.sidebar_docked m) ()
         in
@@ -8201,14 +8263,38 @@ and execute_action ~now (m : Model.t) action =
         Option.is_none m.nav.overlay
         && (not (Model.sidebar_has_focus m))
         && Option.is_none (Model.active_inspector m)
-        && (not (Model.is_zoomed_active m))
-        && (Nav.equal_workspace m.nav.workspace Nav.Pulse
-            || Nav.equal_workspace m.nav.workspace Nav.Keepers
-            || (Nav.equal_workspace m.nav.workspace Nav.Infra
-                && not (Infra_store.code_review_active m.infra)))
-      then
-        (Model.adjust_split_ratio ~delta:(Float.of_int delta *. 0.04) m, [])
+        && Nav.equal_workspace m.nav.workspace Nav.Knowledge
+        && Nav.equal_knowledge_tab m.knowledge.active_tab
+             Nav.Knowledge_artifacts
+        && Option.is_some
+             (Knowledge_store.artifact_revision_step ~delta m.knowledge)
+      then step_artifact_revision ~now ~delta m
+      else if can_split_resize then
+        let next =
+          Model.adjust_split_ratio ~delta:(Float.of_int delta *. 0.04) m
+          |> Update_nav.clamp_for_pane
+        in
+        (next, [])
       else step_artifact_revision ~now ~delta m)
+  | Keymap.Reset_pane_sizes ->
+      if Option.is_some m.nav.overlay then (m, [])
+      else
+        let changed =
+          m.nav.sidebar_width_delta <> 0
+          || not
+               (Float.equal
+                  (Model.clamp_split_ratio_delta m.nav.split_ratio_delta)
+                  0.0)
+        in
+        if not changed then (m, [])
+        else
+          let next = Model.reset_pane_sizes m |> Update_nav.clamp_for_pane in
+          ( Model.with_toast ~now ~level:Model.Toast_info
+              (Say.make
+                 ~ko:"패널 분할·사이드바 너비를 기본값으로 복원했습니다"
+                 ~en:"Reset pane split and sidebar width to defaults")
+              next
+          , [] )
   | Keymap.Step_context_item dir -> (
       let delta = match dir with Keymap.Prev -> -1 | Keymap.Next -> 1 in
       match active_keeper_for_context m with

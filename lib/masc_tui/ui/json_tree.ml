@@ -172,9 +172,11 @@ let format_value = function
 
 let copy_payload_of_line (line : line) = (line.path, format_value line.value)
 
-let flatten ?(max_depth = 8) ?(collapsed = []) ?(redact_secrets = true) json =
+let flatten ?(max_depth = 8) ?(collapsed = []) ?(expanded = [])
+    ?(redact_secrets = true) json =
   let is_collapsed path depth =
-    depth >= max_depth || List.exists (String.equal path) collapsed
+    List.exists (String.equal path) collapsed
+    || (depth >= max_depth && not (List.exists (String.equal path) expanded))
   in
   let acc = ref [] in
   let push line = acc := line :: !acc in
@@ -365,15 +367,50 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
                     Style.make ~fg:(Color.of_rgb theme.status_attention) ~bg
                       ~attrs:Attr.bold () )
               in
+              let sanitize_inline s =
+                let needs_map =
+                  String.contains s '\n' || String.contains s '\r'
+                  || String.contains s '\t'
+                in
+                if not needs_map then s
+                else
+                  String.map
+                    (function '\n' | '\r' | '\t' -> ' ' | c -> c)
+                    s
+              in
               let cx = ref (if has_selection_gutter then rect.x + 2 else rect.x) in
-              (* Indent guides *)
-              for _ = 1 to line.depth do
-                if !cx + 2 <= limit then begin
-                  Cell_grid.put_glyph ~clip:row_rect grid ~x:!cx ~y:py
-                    ~style:muted_style Glyph.Tree_pipe;
+              (* Indent guides — cap visual depth on narrow panes so deep JSON
+                 trees never push keys and values completely past the right edge. *)
+              let avail_cols = Int.max 0 (limit - !cx) in
+              let max_indent_levels =
+                if avail_cols >= 22 then (avail_cols - 16) / 2
+                else Int.max 0 ((avail_cols - 6) / 2)
+              in
+              if line.depth <= max_indent_levels then begin
+                for _ = 1 to line.depth do
+                  if !cx + 2 <= limit then begin
+                    Cell_grid.put_glyph ~clip:row_rect grid ~x:!cx ~y:py
+                      ~style:muted_style Glyph.Tree_pipe;
+                    cx := !cx + 2
+                  end
+                done
+              end
+              else begin
+                let shown_guides = Int.max 0 (max_indent_levels - 1) in
+                for _ = 1 to shown_guides do
+                  if !cx + 2 <= limit then begin
+                    Cell_grid.put_glyph ~clip:row_rect grid ~x:!cx ~y:py
+                      ~style:muted_style Glyph.Tree_pipe;
+                    cx := !cx + 2
+                  end
+                done;
+                if max_indent_levels >= 1 && !cx + 2 <= limit then begin
+                  ignore
+                    (Cell_grid.put_text ~clip:row_rect grid ~x:!cx ~y:py
+                       ~style:muted_style "…");
                   cx := !cx + 2
                 end
-              done;
+              end;
               (* Expand/collapse indicator *)
               if !cx + 2 <= limit then begin
                 if line.collapsible then
@@ -388,25 +425,42 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
                     ~style:muted_style Glyph.Separator_dot;
                 cx := !cx + 2
               end;
-              (* Optional key *)
+              (* Optional key — truncate cleanly so long keys never swallow ": <value>" *)
               (match line.key with
                | Some k when !cx < limit ->
+                   let k_clean = sanitize_inline k in
+                   let rem = limit - !cx in
+                   let key_cap =
+                     if rem >= 14 then
+                       let val_reserve = Int.min 12 (rem / 3) in
+                       Int.max 1 (rem - val_reserve - 2)
+                     else Int.max 1 (rem - 2)
+                   in
+                   let k_fit =
+                     Grapheme.truncate_to_width ~max_width:key_cap k_clean
+                   in
                    let adv_k =
                      Cell_grid.put_text ~clip:row_rect grid ~x:!cx ~y:py
-                       ~style:key_style k
+                       ~style:key_style k_fit
                    in
                    cx := !cx + adv_k;
-                   let adv_sep =
-                     Cell_grid.put_text ~clip:row_rect grid ~x:!cx ~y:py
-                       ~style:muted_style ": "
-                   in
-                   cx := !cx + adv_sep
+                   if !cx < limit then begin
+                     let sep = if limit - !cx >= 2 then ": " else ":" in
+                     let adv_sep =
+                       Cell_grid.put_text ~clip:row_rect grid ~x:!cx ~y:py
+                         ~style:muted_style sep
+                     in
+                     cx := !cx + adv_sep
+                   end
                | Some _ | None -> ());
               (* Value display *)
               let avail = Int.max 0 (limit - !cx) in
               if avail > 0 then begin
                 let put_val style s =
-                  let fit = Grapheme.truncate_to_width ~max_width:avail s in
+                  let fit =
+                    Grapheme.truncate_to_width ~max_width:avail
+                      (sanitize_inline s)
+                  in
                   ignore
                     (Cell_grid.put_text ~clip:row_rect grid ~x:!cx ~y:py ~style
                        fit)

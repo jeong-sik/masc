@@ -1406,7 +1406,12 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
     else if H.is_wide_split body_rect then
       match
         Layout.split_h_bp bp body_rect
-          [ Layout.Ratio (Model.effective_split_ratio ~base:0.60 model); Layout.Flex 1 ]
+          [
+            Layout.Ratio
+              (Model.effective_split_ratio_for_width ~total_w:body_rect.w
+                 ~base:0.60 model);
+            Layout.Flex 1;
+          ]
       with
       | [ l; r ] -> (l, r)
       | _ -> (body_rect, Rect.empty)
@@ -1809,7 +1814,10 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
   let left_rect, right_rect =
     if zoomed then (Rect.empty, rect)
     else
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.42
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.42 model
+      in
+      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.46 bp rect
   in
   let repos_rect, changes_rect =
@@ -2624,20 +2632,31 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
     if Model.is_zoomed_active model then
       (Rect.empty, body_rect, None)
     else if inf.acting_rail_open && body_rect.w >= 104 then
+      let left_r, mid_r =
+        Model.activity_logs_three_pane_ratios ~total_w:body_rect.w model
+      in
       match
         Layout.split_h_bp bp body_rect
-          [ Layout.Ratio 0.50; Layout.Ratio 0.32; Layout.Flex 1 ]
+          [ Layout.Ratio left_r; Layout.Ratio mid_r; Layout.Flex 1 ]
       with
       | [ a; b; c ] -> (a, b, Some c)
       | _ ->
+          let left_ratio =
+            Model.effective_split_ratio_for_width ~total_w:body_rect.w
+              ~base:0.62 model
+          in
           let l, r =
-            Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.62
+            Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
               ~top_ratio:0.56 bp body_rect
           in
           (l, r, None)
     else
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.62
+          model
+      in
       let l, r =
-        Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.62
+        Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
           ~top_ratio:0.56 bp body_rect
       in
       (l, r, None)
@@ -2838,7 +2857,10 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
     Card.draw ~cache grid ~rect:right_rect ~theme
       (H.card_spec ?subtitle:det_subtitle
          ~focused:(Model.detail_pane_focused ~detail_index:1 model)
-         ~hotkey:(Say.resolve lang (Say.make ~ko:"[y] 복사" ~en:"[y] Copy"))
+         ~hotkey:
+           (Say.resolve lang
+              (Say.make ~ko:"[Space] 속성 접기/펼치기 · [y] 복사"
+                 ~en:"[Space] Fold Attrs · [y] Copy"))
          (Say.resolve lang
             (Say.make ~ko:"구조화 K/V 상세" ~en:"Structured K/V Detail")))
   in
@@ -2890,8 +2912,15 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
           let tree_lines =
             Json_tree.flatten ~max_depth:5 ~redact_secrets:true e.details
           in
+          let vis_tree, hidden_tree =
+            Update_nav.log_detail_visible_tree_lines
+              ~fold:model.nav.detail_payload_fold tree_lines
+          in
+          let tree_rows =
+            List.length vis_tree + if hidden_tree > 0 then 1 else 0
+          in
           let max_scroll =
-            Int.max 0 (msg_n + 2 + List.length tree_lines - Int.max 1 content.h)
+            Int.max 0 (msg_n + 2 + tree_rows - Int.max 1 content.h)
           in
           let eff_scroll =
             Int.min max_scroll (Int.max 0 inf.detail_scroll_offset)
@@ -2915,20 +2944,55 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
           end;
           if eff_scroll <= msg_n && !y < bot then incr y;
           if eff_scroll <= msg_n + 1 && !y < bot then begin
-            H.draw_divider ~grid ~rect:content ~y:!y ~theme
-              ~label:(Say.resolve lang (Say.make ~ko:"속성 트리" ~en:"Attributes"))
-              ();
+            let attr_label =
+              if hidden_tree > 0 then
+                Say.resolve lang
+                  (Say.make
+                     ~ko:
+                       (Printf.sprintf "속성 트리 (%d줄 접힘 · [Space])"
+                          hidden_tree)
+                     ~en:
+                       (Printf.sprintf "Attributes (%d folded · [Space])"
+                          hidden_tree))
+              else if List.length tree_lines > 12 then
+                Say.resolve lang
+                  (Say.make ~ko:"속성 트리 ([Space] 접기)"
+                     ~en:"Attributes ([Space] fold)")
+              else Say.resolve lang (Say.make ~ko:"속성 트리" ~en:"Attributes")
+            in
+            H.draw_divider ~grid ~rect:content ~y:!y ~theme ~label:attr_label ();
             incr y
           end;
           let tree_h = Int.max 0 (bot - !y) in
           if tree_h > 0 then begin
-            let tree_rect =
-              Rect.make ~x:content.x ~y:!y ~w:content.w ~h:tree_h
-            in
             let tree_scroll = Int.max 0 (eff_scroll - (msg_n + 2)) in
-            ignore
-              (Json_tree.draw grid ~rect:tree_rect ~theme
-                 ~scroll:tree_scroll tree_lines)
+            let tree_vis_count =
+              Int.max 0 (List.length vis_tree - tree_scroll)
+            in
+            let draw_h = Int.min tree_h tree_vis_count in
+            if draw_h > 0 then begin
+              let tree_rect =
+                Rect.make ~x:content.x ~y:!y ~w:content.w ~h:draw_h
+              in
+              ignore
+                (Json_tree.draw grid ~rect:tree_rect ~theme ~scroll:tree_scroll
+                   vis_tree);
+              y := !y + draw_h
+            end;
+            if hidden_tree > 0 && !y < bot then begin
+              ignore
+                (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
+                   ~max_w:content.w ~style:(H.accent_style ~theme ())
+                   (Say.resolve lang
+                      (Say.make
+                         ~ko:
+                           (Printf.sprintf "▸ … +%d줄 더 있음 — [Space] 펼치기"
+                              hidden_tree)
+                         ~en:
+                           (Printf.sprintf "▸ … +%d more lines — [Space] expand"
+                              hidden_tree))));
+              incr y
+            end
           end
         end
     | Some (Infra_store.Entry_event ev) ->
@@ -3150,7 +3214,11 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     if Model.is_zoomed_active model then
       (Rect.empty, body_rect)
     else
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.32
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.32
+          model
+      in
+      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.42 bp body_rect
   in
   let reviewing = Infra_store.code_review_active inf in

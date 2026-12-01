@@ -51,6 +51,13 @@ type workspace_return_frame = {
           [Esc] returns to this frame. *)
 }
 
+type fold_mode =
+  | Fold_compact
+  | Fold_expanded
+
+val equal_fold_mode : fold_mode -> fold_mode -> bool
+val toggle_fold_mode : fold_mode -> fold_mode
+
 type nav_state = {
   workspace : Nav.workspace;
   inspector : Nav.inspector option;
@@ -79,6 +86,8 @@ type nav_state = {
   sidebar_width_delta : int;
   split_ratio_delta : float;
   inspector_scroll_offset : int;
+  inspector_fold : fold_mode;
+  detail_payload_fold : fold_mode;
   keeper_detail_scroll_offset : int;
   json_scroll_offset : int;
   help_scroll_offset : int;
@@ -464,6 +473,17 @@ val clamp_split_ratio_delta : float -> float
 val effective_sidebar_width : t -> int
 val effective_split_ratio :
   base:float -> ?min_ratio:float -> ?max_ratio:float -> t -> float
+val effective_split_ratio_for_width :
+  total_w:int ->
+  base:float ->
+  ?min_pane_w:int ->
+  ?min_ratio:float ->
+  ?max_ratio:float ->
+  t ->
+  float
+val activity_logs_three_pane_ratios : total_w:int -> t -> float * float
+val keeper_split_left_width : total_w:int -> gap:int -> t -> int
+val tool_inspector_top_height : body_h:int -> int
 val adjust_sidebar_width : delta:int -> t -> t
 val adjust_split_ratio : delta:float -> t -> t
 val reset_pane_sizes : t -> t

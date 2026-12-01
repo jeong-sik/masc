@@ -808,6 +808,7 @@ let switch_workspace (m : Model.t) ws =
       sidebar_focused = false;
       sidebar_open = close_drawer_if_floating m;
       inspector_scroll_offset = 0;
+      inspector_fold = Model.Fold_compact;
       keeper_detail_scroll_offset = 0;
       json_scroll_offset = 0;
     }
@@ -945,6 +946,7 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
       sidebar_focused = false;
       sidebar_open = close_drawer_if_floating m;
       inspector_scroll_offset = 0;
+      inspector_fold = Model.Fold_compact;
       keeper_detail_scroll_offset = 0;
       json_scroll_offset = 0;
     }
@@ -1073,6 +1075,7 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
       sidebar_focused = false;
       sidebar_open = close_drawer_if_floating m;
       inspector_scroll_offset = 0;
+      inspector_fold = Model.Fold_compact;
       keeper_detail_scroll_offset = 0;
       json_scroll_offset = 0;
     }
@@ -1173,6 +1176,7 @@ let jump_to_knowledge_wiki ?zoomed ?return_from (m : Model.t) (slug : string) =
       sidebar_focused = false;
       sidebar_open = close_drawer_if_floating m;
       inspector_scroll_offset = 0;
+      inspector_fold = Model.Fold_compact;
       keeper_detail_scroll_offset = 0;
       json_scroll_offset = 0;
     }
@@ -1258,6 +1262,7 @@ let jump_to_goal ?zoomed ?return_from (m : Model.t) (goal_id : string) =
       sidebar_focused = false;
       sidebar_open = close_drawer_if_floating m;
       inspector_scroll_offset = 0;
+      inspector_fold = Model.Fold_compact;
       keeper_detail_scroll_offset = 0;
       json_scroll_offset = 0;
     }
@@ -1339,6 +1344,7 @@ let jump_to_task ?zoomed ?return_from (m : Model.t) (task_id : string) =
       sidebar_focused = false;
       sidebar_open = close_drawer_if_floating m;
       inspector_scroll_offset = 0;
+      inspector_fold = Model.Fold_compact;
       keeper_detail_scroll_offset = 0;
       json_scroll_offset = 0;
     }
@@ -1652,6 +1658,7 @@ let open_inspector (m : Model.t) (insp : Nav.inspector) =
       sidebar_focused = false;
       sidebar_open = close_drawer_if_floating m;
       inspector_scroll_offset = 0;
+      inspector_fold = Model.Fold_compact;
       json_scroll_offset = 0;
     }
   in
@@ -4648,10 +4655,16 @@ let enter_plan (m : Model.t) : enter_plan =
                 match m.infra.code.active_file_path with
                 | None -> Enter_noop
                 | Some path ->
+                    let left_ratio =
+                      Model.effective_split_ratio_for_width
+                        ~total_w:(Model.inner_body_width m) ~base:0.32 m
+                    in
                     let diff_cols =
                       Code_review_layout.effective_diff_pane_width
                         ~zoomed:(Model.is_zoomed_active m)
                         ~viewport_rows:m.viewport.rows
+                        ~sidebar_width:(Model.effective_sidebar_width m)
+                        ~left_ratio
                         ~viewport_cols:m.viewport.cols
                         ~sidebar_docked:(Model.sidebar_docked m) ()
                     in
@@ -7665,11 +7678,15 @@ let json_of_verification_store (v : Wire_work.verification_request) :
       ("review_observation", obs_json);
     ]
 
-let split_dive_with_json_store ~bp ~(show_raw_json : bool) (rect : Rect.t) =
+let split_dive_with_json_store ~bp ~(model : Model.t) ~(show_raw_json : bool)
+    (rect : Rect.t) =
   if show_raw_json && rect.w >= 88 then
+    let ratio =
+      Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.58 model
+    in
     match
       Masc_tui_ui.Layout.split_h_bp bp rect
-        [ Masc_tui_ui.Layout.Ratio 0.58; Masc_tui_ui.Layout.Flex 1 ]
+        [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
     with
     | [ l; r ] -> (l, r)
     | _ -> (rect, Rect.empty)
@@ -8133,6 +8150,8 @@ let wiki_preview_max_scroll ~bp ~theme ~lang (frame : Wiki_card_layout.frame)
 let wrap_lines ~width text =
   Chat_transcript.wrap_plain_lines ~width:(max 1 width) text
 
+let wrap_prefixed_lines = Chat_transcript.wrap_prefixed_lines
+
 type line_tone =
   | Line_plain
   | Line_selected
@@ -8150,17 +8169,11 @@ type styled_line = {
 let styled_line ?(tone = Line_plain) text = { tone; text }
 
 let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
-  let w = max 20 width in
+  let w = max 1 width in
   let lines = ref [] in
   let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
   let push_wrapped prefix text =
-    let wrapped = wrap_lines ~width:(max 10 (w - String.length prefix)) text in
-    match wrapped with
-    | [] -> push prefix
-    | first :: rest ->
-        push (prefix ^ first);
-        let indent = String.make (String.length prefix) ' ' in
-        List.iter (fun ln -> push (indent ^ ln)) rest
+    List.iter push (wrap_prefixed_lines ~width:w ~prefix text)
   in
   let detail_opt = Runtime_store.fusion_detail_for ~run_id m.runtime in
   let registry_run =
@@ -8994,7 +9007,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
       List.rev !lines
 
 let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
-  let w = max 20 width in
+  let w = max 1 width in
   let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
   let entries = keeper_identity_entries m ~name in
   let sel = clamp_index (List.length entries) ks.identity_selected_idx in
@@ -9005,13 +9018,19 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
   in
   push ~tone:Line_section ("Keeper Identity: " ^ name);
   if ks.oauth_auth_denied then
-    push ~tone:Line_warn
-      "  [CanAdmin required] OAuth identity endpoints returned 401/403";
+    push_all ~tone:Line_warn
+      (wrap_lines ~width:w
+         "  [CanAdmin required] OAuth identity endpoints returned 401/403");
   (match Observed.to_option m.keeper_context.oauth_providers with
   | Some p ->
-      Option.iter (fun u -> push ("  OAuth callback: " ^ u)) p.callback_url;
       Option.iter
-        (fun pr -> push ~tone:Line_warn ("  Callback problem: " ^ pr))
+        (fun u ->
+          push_all (wrap_prefixed_lines ~width:w ~prefix:"  OAuth callback: " u))
+        p.callback_url;
+      Option.iter
+        (fun pr ->
+          push_all ~tone:Line_warn
+            (wrap_prefixed_lines ~width:w ~prefix:"  Callback problem: " pr))
         p.callback_problem
   | None -> ());
   push ~tone:Line_section "Providers & GitHub";
@@ -9118,14 +9137,20 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
       (Printf.sprintf "GitHub Device Flow (%s)"
          (if ks.github_login.running then "running..." else "finished"));
     Option.iter
-      (fun u -> push ("  Verification URL: " ^ u))
+      (fun u ->
+        push_all
+          (wrap_prefixed_lines ~width:w ~prefix:"  Verification URL: " u))
       ks.github_login.device_url;
     Option.iter
       (fun c ->
-        push ~tone:Line_ok ("  One-time code: " ^ c ^ "  ([y] copy code)"))
+        push_all ~tone:Line_ok
+          (wrap_prefixed_lines ~width:w ~prefix:"  One-time code: "
+             (c ^ "  ([y] copy code)")))
       ks.github_login.device_code;
     Option.iter
-      (fun e -> push ~tone:Line_warn ("  Error: " ^ e))
+      (fun e ->
+        push_all ~tone:Line_warn
+          (wrap_prefixed_lines ~width:w ~prefix:"  Error: " e))
       ks.github_login.error;
     List.iter
       (fun ln -> push_all (wrap_lines ~width:w ("  | " ^ ln)))
@@ -9134,11 +9159,17 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
 
 let verification_dive_tab_lines ~width (m : Model.t)
     (v : Wire_work.verification_request) : styled_line list =
-  let w = max 20 width in
+  let w = max 1 width in
   let lines = ref [] in
   let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
   let push_all ?(tone = Line_plain) xs =
     List.iter (fun s -> push ~tone s) xs
+  in
+  let push_wrap ?(tone = Line_plain) s =
+    push_all ~tone (wrap_lines ~width:w s)
+  in
+  let push_kv ?(tone = Line_plain) ~prefix s =
+    push_all ~tone (wrap_prefixed_lines ~width:w ~prefix s)
   in
   match m.work.verification_dive_tab with
   | Work_store.Verif_tab_evidence -> (
@@ -9148,85 +9179,98 @@ let verification_dive_tab_lines ~width (m : Model.t)
              { task_id = v.task_id; verification_id = v.request_id })
       with
       | Rbac.Denied reason ->
-          push ~tone:Line_warn
-            ("[Access denied] " ^ Say.resolve m.lang (Rbac.deny_reason_say reason));
-          push "Switch tabs with [v] for Summary / Specs / TLC.";
+          push_kv ~tone:Line_warn ~prefix:"[Access denied] "
+            (Say.resolve m.lang (Rbac.deny_reason_say reason));
+          push_wrap "Switch tabs with [v] for Summary / Specs / TLC.";
           List.rev !lines
       | Rbac.Allowed ->
           if m.work.verification_evidence_auth_denied then (
-            push ~tone:Line_warn
+            push_wrap ~tone:Line_warn
               "[CanAdmin required] GET /api/v1/verification/evidence returned 401/403";
-            push
+            push_wrap
               "Configure an admin token or switch tabs with [v] for Summary / Specs / TLC.")
           else (
             match m.work.verification_evidence with
             | Observed.Failed { reason; _ } ->
-                push ~tone:Line_error ("Error loading verification evidence: " ^ reason)
+                push_kv ~tone:Line_error
+                  ~prefix:"Error loading verification evidence: " reason
             | Observed.Absent ->
-                push ~tone:Line_warn "(verification evidence endpoint absent / 404)"
+                push_wrap ~tone:Line_warn
+                  "(verification evidence endpoint absent / 404)"
             | Observed.Unreported ->
-                push "(verification evidence not yet loaded — press [r] to refresh)"
+                push_wrap
+                  "(verification evidence not yet loaded — press [r] to refresh)"
             | Observed.Loading _ ->
-                push "(loading /api/v1/verification/evidence...)"
+                push_wrap "(loading /api/v1/verification/evidence...)"
             | Observed.Value { data = vid, _; _ }
               when not (String.equal vid v.request_id) ->
-                push "(loading /api/v1/verification/evidence...)"
+                push_wrap "(loading /api/v1/verification/evidence...)"
             | Observed.Value { data = _, bundle; _ } ->
-                push
+                push_wrap
                   (Printf.sprintf
                      "Authority: %s (%s) · Producer: %s · Available: %s"
                      bundle.authority_kind bundle.authority_actor
                      (Option.value ~default:"-" bundle.producer)
                      (if bundle.available then "yes" else "no"));
                 Option.iter
-                  (fun r -> push ("Unavailable reason: " ^ r))
+                  (fun r -> push_kv ~prefix:"Unavailable reason: " r)
                   bundle.unavailable_reason;
                 if bundle.items = [] then push "(no evidence items recorded)"
                 else
                   List.iter
                     (function
                       | Wire_work.Verif_ev_note txt -> (
-                          match wrap_lines ~width:w ("[note] " ^ txt) with
+                          match
+                            wrap_prefixed_lines ~width:w ~prefix:"[note] " txt
+                          with
                           | [] -> ()
                           | first :: rest ->
                               push ~tone:Line_accent first;
                               push_all rest)
                       | Wire_work.Verif_ev_artifact { reference; content; bytes } ->
-                          push ~tone:Line_accent
-                            (Printf.sprintf "[artifact] %s (%dB)" reference bytes);
-                          push_all (wrap_lines ~width:w ("  " ^ content))
+                          push_kv ~tone:Line_accent ~prefix:"[artifact] "
+                            (Printf.sprintf "%s (%dB)" reference bytes);
+                          push_all (wrap_prefixed_lines ~width:w ~prefix:"  " content)
                       | Wire_work.Verif_ev_stored_body { reference; bytes; sha256 } ->
-                          push ~tone:Line_accent
-                            (Printf.sprintf "[stored whole] %s (%dB sha=%s)" reference
-                               bytes sha256)
+                          push_kv ~tone:Line_accent ~prefix:"[stored whole] "
+                            (Printf.sprintf "%s (%dB sha=%s)" reference bytes
+                               sha256)
                       | Wire_work.Verif_ev_binary
                           { reference; bytes; sha256; format; body } ->
-                          push ~tone:Line_accent
-                            (Printf.sprintf "[binary:%s] %s (%dB sha=%s)" format
-                               reference bytes sha256);
+                          push_kv ~tone:Line_accent
+                            ~prefix:(Printf.sprintf "[binary:%s] " format)
+                            (Printf.sprintf "%s (%dB sha=%s)" reference bytes
+                               sha256);
                           Option.iter
-                            (fun b -> push_all (wrap_lines ~width:w ("  " ^ b)))
+                            (fun b ->
+                              push_all (wrap_prefixed_lines ~width:w ~prefix:"  " b))
                             body
                       | Wire_work.Verif_ev_collab { reference; content; sha256 } ->
-                          push ~tone:Line_accent
-                            (Printf.sprintf "[collab] %s (sha=%s)" reference sha256);
-                          push_all (wrap_lines ~width:w ("  " ^ content))
+                          push_kv ~tone:Line_accent ~prefix:"[collab] "
+                            (Printf.sprintf "%s (sha=%s)" reference sha256);
+                          push_all (wrap_prefixed_lines ~width:w ~prefix:"  " content)
                       | Wire_work.Verif_ev_unreadable { reference; code; detail } ->
-                          push ~tone:Line_error
-                            (Printf.sprintf "[unreadable:%s] %s%s" code
+                          push_kv ~tone:Line_error
+                            ~prefix:(Printf.sprintf "[unreadable:%s] " code)
+                            (Printf.sprintf "%s%s"
                                (Option.value ~default:"-" reference)
-                               (match detail with Some d -> " · " ^ d | None -> "")))
+                               (match detail with
+                               | Some d -> " · " ^ d
+                               | None -> "")))
                     bundle.items);
           List.rev !lines)
   | Work_store.Verif_tab_summary ->
       (match m.work.verification_summary with
-      | Observed.Loading _ -> push "(loading /api/v1/verification/summary...)"
+      | Observed.Loading _ -> push_wrap "(loading /api/v1/verification/summary...)"
       | Observed.Failed { reason; _ } ->
-          push ~tone:Line_error ("Error loading verification summary: " ^ reason)
+          push_kv ~tone:Line_error
+            ~prefix:"Error loading verification summary: " reason
       | Observed.Absent ->
-          push ~tone:Line_warn "(verification summary endpoint absent / 404)"
+          push_wrap ~tone:Line_warn
+            "(verification summary endpoint absent / 404)"
       | Observed.Unreported ->
-          push "(verification summary not yet reported — press [r] to refresh)"
+          push_wrap
+            "(verification summary not yet reported — press [r] to refresh)"
       | Observed.Value { data = s; _ } ->
           let parts =
             [ "Updated: " ^ s.updated_at; Printf.sprintf "Total=%d" s.total ]
@@ -9241,7 +9285,7 @@ let verification_dive_tab_lines ~width (m : Model.t)
             | Some n -> [ Printf.sprintf "Rejected=%d" n ]
             | None -> []
           in
-          push (String.concat " · " parts);
+          push_wrap (String.concat " · " parts);
           let jlines =
             Masc_tui_ui.Json_tree.flatten ~max_depth:4 ~redact_secrets:true s.raw
           in
@@ -9259,32 +9303,35 @@ let verification_dive_tab_lines ~width (m : Model.t)
           in
           List.iter
             (fun (jl : Masc_tui_ui.Json_tree.line) ->
-              let indent = String.make (min 12 (jl.depth * 2)) ' ' in
+              let indent_w = min (max 0 (w / 3)) (min 12 (jl.depth * 2)) in
+              let indent = String.make indent_w ' ' in
               let k_s =
                 match jl.key with Some k -> k ^ ": " | None -> ""
               in
-              push (indent ^ k_s ^ format_jval jl.value))
+              push_kv ~prefix:(indent ^ k_s) (format_jval jl.value))
             jlines);
       List.rev !lines
   | Work_store.Verif_tab_specs ->
       (match m.work.verification_specs with
-      | Observed.Loading _ -> push "(loading /api/v1/verification/specs...)"
+      | Observed.Loading _ -> push_wrap "(loading /api/v1/verification/specs...)"
       | Observed.Failed { reason; _ } ->
-          push ~tone:Line_error ("Error loading verification specs: " ^ reason)
+          push_kv ~tone:Line_error
+            ~prefix:"Error loading verification specs: " reason
       | Observed.Absent ->
-          push ~tone:Line_warn "(verification specs endpoint absent / 404)"
+          push_wrap ~tone:Line_warn "(verification specs endpoint absent / 404)"
       | Observed.Unreported ->
-          push "(verification specs not yet reported — press [r] to refresh)"
+          push_wrap
+            "(verification specs not yet reported — press [r] to refresh)"
       | Observed.Value { data = sp; _ } ->
-          push
+          push_wrap
             (Printf.sprintf "Updated: %s · Dir: %s · Specs: %d" sp.updated_at
                (Option.value ~default:"-" sp.specs_dir)
                (List.length sp.entries));
           List.iter
             (fun (e : Wire_work.tla_spec_entry) ->
-              push
-                (Printf.sprintf "  [%s] %s (clean=%s buggy=%s) · %s" e.category
-                   e.name
+              push_kv
+                ~prefix:(Printf.sprintf "  [%s] " e.category)
+                (Printf.sprintf "%s (clean=%s buggy=%s) · %s" e.name
                    (if e.has_clean_cfg then "y" else "n")
                    (if e.has_buggy_cfg then "y" else "n")
                    e.path))
@@ -9292,15 +9339,15 @@ let verification_dive_tab_lines ~width (m : Model.t)
       List.rev !lines
   | Work_store.Verif_tab_tlc ->
       (match m.work.verification_tlc_results with
-      | Observed.Loading _ -> push "(loading /api/v1/verification/tlc-results...)"
+      | Observed.Loading _ -> push_wrap "(loading /api/v1/verification/tlc-results...)"
       | Observed.Failed { reason; _ } ->
-          push ~tone:Line_error ("Error loading TLC results: " ^ reason)
+          push_kv ~tone:Line_error ~prefix:"Error loading TLC results: " reason
       | Observed.Absent ->
-          push ~tone:Line_warn "(TLC results endpoint absent / 404)"
+          push_wrap ~tone:Line_warn "(TLC results endpoint absent / 404)"
       | Observed.Unreported ->
-          push "(TLC results not yet reported — press [r] to refresh)"
+          push_wrap "(TLC results not yet reported — press [r] to refresh)"
       | Observed.Value { data = tlc; _ } ->
-          push
+          push_wrap
             (Printf.sprintf "Updated: %s · Dir: %s · Results: %d" tlc.updated_at
                (Option.value ~default:"-" tlc.results_dir)
                (List.length tlc.entries));
@@ -9313,15 +9360,671 @@ let verification_dive_tab_lines ~width (m : Model.t)
                 | Some tot, None -> Printf.sprintf " states=%d" tot
                 | _ -> ""
               in
-              push
-                (Printf.sprintf "  [%s] %s/%s (%s)%s" e.status e.spec_name
-                   e.cfg_name e.category st_s);
+              push_kv
+                ~prefix:(Printf.sprintf "  [%s] " e.status)
+                (Printf.sprintf "%s/%s (%s)%s" e.spec_name e.cfg_name e.category
+                   st_s);
               Option.iter
                 (fun viol ->
-                  push_all (wrap_lines ~width:w ("    violation: " ^ viol)))
+                  push_kv ~tone:Line_warn ~prefix:"    violation: " viol)
                 e.violation)
             tlc.entries);
       List.rev !lines
+
+let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :
+    styled_line list =
+  let w = max 1 width in
+  let rt = m.runtime in
+  let lang = m.lang in
+  let folded = Model.equal_fold_mode m.nav.inspector_fold Model.Fold_compact in
+  let entry_opt =
+    match Observed.to_option rt.tools_dashboard with
+    | Some d ->
+        List.find_opt
+          (fun (e : Wire_runtime.tool_catalog_entry) ->
+            String.equal e.name tool_name)
+          d.entries
+    | None -> None
+  in
+  let schema_opt = Runtime_store.mcp_tool_schema_for ~name:tool_name rt in
+  let lines = ref [] in
+  let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
+  let push_all ?(tone = Line_plain) xs =
+    List.iter (fun s -> push ~tone s) xs
+  in
+  let push_kv ?(tone = Line_plain) ~prefix s =
+    push_all ~tone (wrap_prefixed_lines ~width:w ~prefix s)
+  in
+  let access_unreadable (e : Wire_runtime.tool_catalog_entry) =
+    let unreadable = function
+      | Wire_runtime.Field_unreadable _ -> true
+      | Wire_runtime.Field_reported _ | Wire_runtime.Field_not_reported -> false
+    in
+    unreadable e.required_permission || unreadable e.visibility
+  in
+  let push_access (e : Wire_runtime.tool_catalog_entry) =
+    let field_s to_string = function
+      | Wire_runtime.Field_reported value -> to_string value
+      | Wire_runtime.Field_not_reported -> "—"
+      | Wire_runtime.Field_unreadable message ->
+          "ERR (" ^ Masc_tui_core.Text_util.sanitize_single_line message ^ ")"
+    in
+    let tone = if access_unreadable e then Line_warn else Line_plain in
+    push_kv ~tone ~prefix:"Access: "
+      (Printf.sprintf "Catalog permission=%s · Catalog visibility=%s"
+         (field_s Masc_domain.permission_to_string e.required_permission)
+         (field_s Wire_runtime.tool_visibility_to_wire e.visibility))
+  in
+  (match entry_opt with
+  | None -> push_kv ~prefix:"Tool: " tool_name
+  | Some e ->
+      let direct_s =
+        match e.direct_call_allowed with
+        | Some true -> "yes"
+        | Some false -> "no"
+        | None -> "—"
+      in
+      let surf_s =
+        if e.surfaces = [] then "—" else String.concat ", " e.surfaces
+      in
+      let pub_s =
+        if e.public_names = [] then "—" else String.concat ", " e.public_names
+      in
+      push_kv ~prefix:"Surface: "
+        (Printf.sprintf "%s · Direct=%s · Public: %s" surf_s direct_s pub_s);
+      if e.doc_refs <> [] then
+        push_kv ~prefix:"Docs: " (String.concat ", " e.doc_refs);
+      if access_unreadable e then push_access e);
+  (match schema_opt with
+  | Some s ->
+      let req_s =
+        if s.required_params = [] then "none"
+        else String.concat ", " s.required_params
+      in
+      let all_s =
+        if s.param_names = [] then "{}"
+        else String.concat ", " s.param_names
+      in
+      let full_s = Printf.sprintf "req=[%s] · params=[%s]" req_s all_s in
+      let param_n = List.length s.param_names in
+      let req_n = List.length s.required_params in
+      let is_long_schema =
+        param_n > 6
+        || Masc_tui_term.Grapheme.display_width full_s > max 1 (w - 8)
+      in
+      if folded && is_long_schema then
+        push_all ~tone:Line_accent
+          (wrap_lines ~width:w
+             (Say.resolve lang
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf
+                        "▸ Schema: %d개 파라미터 (필수 %d개) — [Space] 펼치기"
+                        param_n req_n)
+                   ~en:
+                     (Printf.sprintf
+                        "▸ Schema: %d params (req: %d) — [Space] expand"
+                        param_n req_n))))
+      else (
+        if is_long_schema then
+          push ~tone:Line_section
+            (Say.resolve lang
+               (Say.make
+                  ~ko:
+                    (Printf.sprintf "▾ Schema (%d개 파라미터 · [Space] 접기)"
+                       param_n)
+                  ~en:
+                    (Printf.sprintf "▾ Schema (%d params · [Space] fold)"
+                       param_n)));
+        push_kv ~prefix:"Schema: " full_s)
+  | None -> ());
+  (match rt.mcp_call_result with
+  | Observed.Loading _ ->
+      push_kv ~prefix:"MCP Run: "
+        (Say.resolve lang (Say.make ~ko:"실행 중…" ~en:"Executing…"))
+  | Observed.Failed { reason; _ } ->
+      push_kv ~tone:Line_error ~prefix:"MCP Err: "
+        (Chat_transcript.scrub_secrets_in_text reason)
+  | Observed.Value { data = res; _ } when String.equal res.tool_name tool_name ->
+      let out_body =
+        match (res.raw_error, res.content_texts, res.structured_json) with
+        | Some e, _, _ -> "ERR: " ^ Chat_transcript.scrub_secrets_in_text e
+        | None, (_ :: _ as texts), _ ->
+            let prefix = if res.is_error then "ERR: " else "OK: " in
+            prefix
+            ^ Chat_transcript.scrub_secrets_in_text (String.concat "\n" texts)
+        | None, [], Some j ->
+            let prefix = if res.is_error then "ERR: " else "OK: " in
+            prefix
+            ^ Chat_transcript.scrub_secrets_in_text
+                (Yojson.Safe.pretty_to_string j)
+        | None, [], None -> if res.is_error then "ERR" else "OK (empty)"
+      in
+      let wrapped_out =
+        wrap_prefixed_lines ~width:w ~prefix:"MCP Out: " out_body
+      in
+      let total_out = List.length wrapped_out in
+      let out_tone = if res.is_error then Line_error else Line_plain in
+      if folded && total_out > 6 then (
+        push_all ~tone:out_tone (take_n 6 wrapped_out);
+        push_all ~tone:Line_accent
+          (wrap_lines ~width:w
+             (Say.resolve lang
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf
+                        "  ▸ … +%d줄 더 있음 — [Space] 펼치기"
+                        (total_out - 6))
+                   ~en:
+                     (Printf.sprintf
+                        "  ▸ … +%d more lines — [Space] expand"
+                        (total_out - 6))))))
+      else (
+        if total_out > 6 then
+          push ~tone:Line_section
+            (Say.resolve lang
+               (Say.make
+                  ~ko:(Printf.sprintf "▾ MCP Out (%d줄 · [Space] 접기)" total_out)
+                  ~en:
+                    (Printf.sprintf "▾ MCP Out (%d lines · [Space] fold)"
+                       total_out)));
+        push_all ~tone:out_tone wrapped_out)
+  | Observed.Value _ | Observed.Absent | Observed.Unreported -> ());
+  (match entry_opt with
+  | Some e when not (access_unreadable e) -> push_access e
+  | Some _ | None -> ());
+  let desc_opt =
+    match entry_opt with
+    | Some e when Option.is_some e.description -> e.description
+    | Some _ | None -> Option.bind schema_opt (fun s -> s.description)
+  in
+  (match desc_opt with
+  | Some desc when not (String.equal (String.trim desc) "") ->
+      let md_lines = Masc_tui_ui.Markdown.render_lines ~width:w ~theme desc in
+      List.iter
+        (fun (rl : Masc_tui_ui.Markdown.rendered_line) ->
+          let txt =
+            rl.spans
+            |> List.map (fun (sp : Masc_tui_ui.Markdown.styled_span) -> sp.text)
+            |> String.concat ""
+          in
+          push txt)
+        md_lines
+  | Some _ | None -> ());
+  List.rev !lines
+
+let skill_inspector_lines ~width (m : Model.t) ~reference : styled_line list =
+  let w = max 1 width in
+  let rt = m.runtime in
+  let lang = m.lang in
+  let folded = Model.equal_fold_mode m.nav.inspector_fold Model.Fold_compact in
+  match Runtime_store.skill_editor_loaded_for ~reference rt with
+  | None -> []
+  | Some loaded ->
+      let lines = ref [] in
+      let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
+      let push_all ?(tone = Line_plain) xs =
+        List.iter (fun s -> push ~tone s) xs
+      in
+      let sources_s =
+        match Observed.to_option rt.skill_editor_sources with
+        | Some (_ :: _ as xs) -> String.concat ", " xs
+        | Some [] | None -> "—"
+      in
+      let tools_n =
+        match Observed.to_option rt.skill_editor_tools with
+        | Some xs -> List.length xs
+        | None -> 0
+      in
+      let access_s = Wire_runtime.skill_access_to_string loaded.access in
+      if folded then
+        push_all ~tone:Line_accent
+          (wrap_lines ~width:w
+             (Say.resolve lang
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf
+                        "▸ %s · %s · rev=%s · 소스=%s · 도구 %d개 ([Space] 상세)"
+                        loaded.reference access_s loaded.snapshot_revision
+                        sources_s tools_n)
+                   ~en:
+                     (Printf.sprintf
+                        "▸ %s · %s · rev=%s · sources=%s · %d tools ([Space] details)"
+                        loaded.reference access_s loaded.snapshot_revision
+                        sources_s tools_n))))
+      else (
+        push_all
+          (wrap_prefixed_lines ~width:w ~prefix:"Reference: "
+             (Printf.sprintf "%s · Access: %s · Rev: %s" loaded.reference
+                access_s loaded.snapshot_revision));
+        push_all
+          (wrap_prefixed_lines ~width:w ~prefix:"Writable Sources: "
+             (Printf.sprintf "%s · Authoring Tools: %d" sources_s tools_n)));
+      (match Observed.to_option rt.skill_editor_preview with
+      | None -> ()
+      | Some pv ->
+          push ~tone:Line_section "Preview";
+          if pv.diagnostics = [] then
+            push_all (wrap_lines ~width:w "  preview: valid (0 diagnostics)")
+          else
+            let diag_n = List.length pv.diagnostics in
+            let shown_diags =
+              if folded && diag_n > 6 then take_n 4 pv.diagnostics
+              else pv.diagnostics
+            in
+            List.iter
+              (fun d ->
+                push_all ~tone:Line_warn
+                  (wrap_prefixed_lines ~width:w ~prefix:"  [DIAG] "
+                     (Chat_transcript.scrub_secrets_in_text d)))
+              shown_diags;
+            if folded && diag_n > 6 then
+              push_all ~tone:Line_accent
+                (wrap_lines ~width:w
+                   (Say.resolve lang
+                      (Say.make
+                         ~ko:
+                           (Printf.sprintf
+                              "  ▸ … +%d개 진단 더 있음 — [Space] 펼치기"
+                              (diag_n - 4))
+                         ~en:
+                           (Printf.sprintf
+                              "  ▸ … +%d more diagnostics — [Space] expand"
+                              (diag_n - 4))))));
+      push ~tone:Line_section "SKILL.md Source";
+      let clean_src = Chat_transcript.scrub_secrets_in_text loaded.source_text in
+      List.iter
+        (fun raw_ln -> push_all (wrap_lines ~width:w raw_ln))
+        (String.split_on_char '\n' clean_src);
+      List.rev !lines
+
+let exact_run_inspector_lines ~width (m : Model.t) ~run_id : styled_line list =
+  let w = max 1 width in
+  let lang = m.lang in
+  let folded = Model.equal_fold_mode m.nav.inspector_fold Model.Fold_compact in
+  match Runtime_store.exact_run_detail_for ~run_id m.runtime with
+  | None -> []
+  | Some detail ->
+      let lines = ref [] in
+      let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
+      let push_all ?(tone = Line_plain) xs =
+        List.iter (fun s -> push ~tone s) xs
+      in
+      let opt_s = function Some s -> s | None -> "—" in
+      let elapsed_s =
+        match detail.elapsed_s with
+        | Some e -> Printf.sprintf "%.2fs" e
+        | None -> "—"
+      in
+      push_all
+        (wrap_prefixed_lines ~width:w ~prefix:"Run ID: "
+           (Printf.sprintf "%s · Kind: %s · Lane: %s" detail.run_id
+              detail.run_kind detail.lane));
+      push_all
+        (wrap_prefixed_lines ~width:w ~prefix:"Status: "
+           (Printf.sprintf "%s · Elapsed: %s · Slot: %s" detail.status elapsed_s
+              (opt_s detail.selected_slot)));
+      push_all
+        (wrap_prefixed_lines ~width:w ~prefix:"Subject: "
+           (Printf.sprintf "%s · Actor: %s · Skill Evidence: %s"
+              (opt_s detail.subject_id) (opt_s detail.actor)
+              (opt_s detail.skill_evidence_state)));
+      let push_json_section ~always_fold_when_compact heading j_opt =
+        match j_opt with
+        | None -> ()
+        | Some j ->
+            let pretty =
+              Chat_transcript.scrub_secrets_in_text
+                (Yojson.Safe.pretty_to_string j)
+            in
+            let wrapped =
+              String.split_on_char '\n' pretty
+              |> List.concat_map (wrap_lines ~width:w)
+            in
+            let n = List.length wrapped in
+            if always_fold_when_compact && folded then (
+              push ~tone:Line_section heading;
+              push_all ~tone:Line_accent
+                (wrap_lines ~width:w
+                   (Say.resolve lang
+                      (Say.make
+                         ~ko:
+                           (Printf.sprintf
+                              "▸ %s (%d줄 접힘) — [Space] 펼치기" heading n)
+                         ~en:
+                           (Printf.sprintf
+                              "▸ %s (%d lines folded) — [Space] expand" heading
+                              n)))))
+            else if folded && n > 16 then (
+              push ~tone:Line_section heading;
+              push_all (take_n 12 wrapped);
+              push_all ~tone:Line_accent
+                (wrap_lines ~width:w
+                   (Say.resolve lang
+                      (Say.make
+                         ~ko:
+                           (Printf.sprintf
+                              "▸ … +%d줄 더 있음 — [Space] 펼치기" (n - 12))
+                         ~en:
+                           (Printf.sprintf
+                              "▸ … +%d more lines — [Space] expand" (n - 12))))))
+            else (
+              let hdr =
+                if always_fold_when_compact || n > 16 then
+                  Say.resolve lang
+                    (Say.make
+                       ~ko:(Printf.sprintf "▾ %s (%d줄 · [Space] 접기)" heading n)
+                       ~en:
+                         (Printf.sprintf "▾ %s (%d lines · [Space] fold)"
+                            heading n))
+                else heading
+              in
+              push ~tone:Line_section hdr;
+              push_all wrapped)
+      in
+      push_json_section ~always_fold_when_compact:false "Input"
+        detail.input_json;
+      push_json_section ~always_fold_when_compact:false "Output"
+        detail.output_json;
+      push_json_section ~always_fold_when_compact:true "Raw Payload"
+        (Some detail.raw_json);
+      List.rev !lines
+
+let file_peek_display_lines ~width ~wrapped (content : string) :
+    (int option * string) list =
+  let raw_lines = String.split_on_char '\n' content in
+  if not wrapped then List.mapi (fun i ln -> (Some (i + 1), ln)) raw_lines
+  else
+    let body_w = max 0 (width - 2) in
+    let lnum_w = min 6 body_w in
+    let text_w = max 1 (body_w - lnum_w) in
+    let acc = ref [] in
+    List.iteri
+      (fun i ln ->
+        let num = i + 1 in
+        match wrap_lines ~width:text_w ln with
+        | [] -> acc := (Some num, "") :: !acc
+        | first :: rest ->
+            acc := (Some num, first) :: !acc;
+            List.iter (fun r -> acc := (None, r) :: !acc) rest)
+      raw_lines;
+    List.rev !acc
+
+let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
+  let w = max 1 width in
+  let rt = m.runtime in
+  let lang = m.lang in
+  let folded =
+    Model.equal_fold_mode m.nav.detail_payload_fold Model.Fold_compact
+  in
+  let lines = ref [] in
+  let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
+  let push_all ?(tone = Line_plain) xs =
+    List.iter (fun s -> push ~tone s) xs
+  in
+  let push_kv ?(tone = Line_plain) ~prefix s =
+    push_all ~tone (wrap_prefixed_lines ~width:w ~prefix s)
+  in
+  (match rt.pp_section with
+  | Runtime_store.Sec_prompts -> (
+      match Runtime_store.selected_prompt_item rt with
+      | None ->
+          push
+            (Say.resolve lang
+               (Say.make ~ko:"선택된 프롬프트가 없습니다"
+                  ~en:"No prompt selected"))
+      | Some p ->
+          let vars =
+            if p.template_variables = [] then "none"
+            else String.concat ", " p.template_variables
+          in
+          push_kv ~prefix:"Key: "
+            (Printf.sprintf "%s · Source: %s%s" p.key p.source
+               (if p.override_default_moved then " [DEFAULT MOVED]" else ""));
+          push_kv ~prefix:"Category: "
+            (Printf.sprintf "%s · Surface: %s · Vars: %s" p.category
+               p.operator_surface vars);
+          push_kv ~prefix:"Description: "
+            (Chat_transcript.scrub_secrets_in_text p.description);
+          let body_wrapped =
+            String.split_on_char '\n'
+              (Chat_transcript.scrub_secrets_in_text p.effective)
+            |> List.concat_map (wrap_lines ~width:w)
+          in
+          let body_n = List.length body_wrapped in
+          if folded && body_n > 20 then (
+            push ~tone:Line_section "Effective Prompt Body";
+            push_all (take_n 16 body_wrapped);
+            push_all ~tone:Line_accent
+              (wrap_lines ~width:w
+                 (Say.resolve lang
+                    (Say.make
+                       ~ko:
+                         (Printf.sprintf "▸ … +%d줄 더 있음 — [Space] 펼치기"
+                            (body_n - 16))
+                       ~en:
+                         (Printf.sprintf "▸ … +%d more lines — [Space] expand"
+                            (body_n - 16))))))
+          else (
+            push ~tone:Line_section
+              (if body_n > 20 then
+                 Say.resolve lang
+                   (Say.make
+                      ~ko:
+                        (Printf.sprintf "▾ Effective Prompt Body (%d줄 · [Space] 접기)"
+                           body_n)
+                      ~en:
+                        (Printf.sprintf
+                           "▾ Effective Prompt Body (%d lines · [Space] fold)"
+                           body_n))
+               else "Effective Prompt Body");
+            push_all body_wrapped))
+  | Runtime_store.Sec_presets -> (
+      match Runtime_store.selected_preset_manifest rt with
+      | None ->
+          push
+            (Say.resolve lang
+               (Say.make ~ko:"선택된 프리셋이 없습니다 ([n]으로 생성)"
+                  ~en:"No preset selected (press [n] to create)"))
+      | Some pm -> (
+          push_kv ~prefix:"Preset: "
+            (Printf.sprintf "%s (%s)" pm.name pm.created_at);
+          push_kv ~prefix:"Description: "
+            (Chat_transcript.scrub_secrets_in_text pm.description);
+          push_all
+            (wrap_lines ~width:w
+               (Printf.sprintf
+                  "Overrides: %d · Keepers: %d · Assignments: %d · Lanes: %d"
+                  pm.override_count (List.length pm.keepers) pm.assignment_count
+                  pm.lane_count));
+          match Runtime_store.preset_detail_for ~name:pm.name rt with
+          | None -> (
+              push "";
+              match rt.preset_detail with
+              | Observed.Loading _ ->
+                  push
+                    (Say.resolve lang
+                       (Say.make ~ko:"프리셋 상세 불러오는 중…"
+                          ~en:"Loading preset detail…"))
+              | Observed.Failed { reason; _ } ->
+                  push_all ~tone:Line_error
+                    (wrap_lines ~width:w
+                       (Say.resolve lang
+                          (Say.make
+                             ~ko:
+                               ("프리셋 상세 조회 실패: "
+                               ^ Chat_transcript.scrub_secrets_in_text reason)
+                             ~en:
+                               ("Preset detail failed: "
+                               ^ Chat_transcript.scrub_secrets_in_text reason))))
+              | Observed.Value _ | Observed.Absent | Observed.Unreported ->
+                  push
+                    (Say.resolve lang
+                       (Say.make ~ko:"[Enter]를 눌러 상세 diff 로드"
+                          ~en:"Press [Enter] to load full preset diff")))
+          | Some d ->
+              push ~tone:Line_section "Saved Settings & Default Comparison";
+              push_kv ~prefix:"  saved_settings: "
+                (Printf.sprintf "%s%s" d.saved_settings_status
+                   (match d.saved_settings_reason with
+                   | Some r ->
+                       " (" ^ Chat_transcript.scrub_secrets_in_text r ^ ")"
+                   | None -> ""));
+              push_kv ~prefix:"  default_prompts: "
+                (Printf.sprintf "%s (%d changes)" d.default_prompts_status
+                   d.default_prompts_changes_count);
+              push_kv ~prefix:"  directory: " d.directory;
+              push ~tone:Line_section "Prompt Overrides";
+              push_all
+                (wrap_lines ~width:w
+                   (if d.override_keys = [] then "  none"
+                    else "  " ^ String.concat ", " d.override_keys));
+              push ~tone:Line_section "Keeper Instructions";
+              push_all
+                (wrap_lines ~width:w
+                   (if d.keeper_files = [] then "  none"
+                    else "  " ^ String.concat ", " d.keeper_files));
+              push ~tone:Line_section "Exact Lanes";
+              push_all
+                (wrap_lines ~width:w
+                   (if d.lane_ids = [] then "  none"
+                    else "  " ^ String.concat ", " d.lane_ids));
+              List.iter
+                (fun (k, r) ->
+                  push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))
+                (take_n 12 d.assignments)))
+  | Runtime_store.Sec_params -> (
+      match Runtime_store.selected_runtime_param rt with
+      | None ->
+          push
+            (Say.resolve lang
+               (Say.make ~ko:"선택된 파라미터가 없습니다"
+                  ~en:"No runtime parameter selected"))
+      | Some p ->
+          push_kv ~prefix:"Param: "
+            (Printf.sprintf "%s (%s)" p.key
+               (if p.has_override then "overridden" else "default"));
+          push_kv ~prefix:"Current: "
+            (Chat_transcript.scrub_secrets_in_text
+               (Yojson.Safe.to_string p.current));
+          push_kv ~prefix:"Default: "
+            (Chat_transcript.scrub_secrets_in_text
+               (Yojson.Safe.to_string p.default));
+          push_kv ~prefix:"Type: " (Option.value p.value_type ~default:"unknown");
+          push_kv ~prefix:"Choices: "
+            (if p.choices = [] then "free-form"
+             else String.concat ", " p.choices);
+          push_kv ~prefix:"Description: "
+            (Chat_transcript.scrub_secrets_in_text
+               (Option.value p.description ~default:"—")))
+  | Runtime_store.Sec_async_requests -> (
+      (match Observed.to_option rt.async_requests with
+      | Some { state = Wire_runtime.Async_ready c; _ } ->
+          push_all
+            (wrap_lines ~width:w
+               (Printf.sprintf
+                  "Broker: ready · active=%d · runtime_owned=%d · unknown=%d · errors=%d"
+                  c.active c.runtime_owned c.ownership_unknown
+                  c.record_errors_count))
+      | Some
+          {
+            state = Wire_runtime.Async_unavailable { status; error_detail };
+            _;
+          } ->
+          push_all
+            (wrap_lines ~width:w
+               (Printf.sprintf "Broker: %s (counts unavailable)" status));
+          Option.iter
+            (fun e ->
+              push_kv ~tone:Line_error ~prefix:"Error: "
+                (Chat_transcript.scrub_secrets_in_text e))
+            error_detail
+      | None -> ());
+      match Runtime_store.selected_async_request rt with
+      | None -> (
+          match Observed.to_option rt.async_requests with
+          | Some { state = Wire_runtime.Async_unavailable _; _ } ->
+              push_all
+                (wrap_lines ~width:w
+                   (Say.resolve lang
+                      (Say.make
+                         ~ko:"비동기 브로커 미가용 — 활성 요청 수 미보고"
+                         ~en:
+                           "Async broker unavailable — request counts not reported")))
+          | Some { state = Wire_runtime.Async_ready _; _ } | None ->
+              push
+                (Say.resolve lang
+                   (Say.make ~ko:"활성 비동기 요청 없음"
+                      ~en:"No active async requests")))
+      | Some r -> (
+          push ~tone:Line_section "Request Detail";
+          push_kv ~prefix:"Request ID: " r.request_id;
+          push_kv ~prefix:"Keeper: "
+            (Printf.sprintf "@%s · Submitted By: %s" r.keeper_name
+               r.submitted_by);
+          push_kv ~prefix:"Status: "
+            (Printf.sprintf "%s · Ownership: %s" r.status
+               (Option.value r.worker_ownership ~default:"—"));
+          push_kv ~prefix:"Elapsed: "
+            (Printf.sprintf "%s · Ok: %s"
+               (match r.elapsed_sec with
+               | Some s -> Printf.sprintf "%.1fs" s
+               | None -> "—")
+               (match r.ok with
+               | Some true -> "true"
+               | Some false -> "false"
+               | None -> "pending"));
+          match r.result_preview with
+          | None -> ()
+          | Some pv ->
+              let pv_wrapped =
+                String.split_on_char '\n'
+                  (Chat_transcript.scrub_secrets_in_text pv)
+                |> List.concat_map (wrap_lines ~width:w)
+              in
+              let pv_n = List.length pv_wrapped in
+              if folded && pv_n > 16 then (
+                push ~tone:Line_section "Result Preview";
+                push_all (take_n 12 pv_wrapped);
+                push_all ~tone:Line_accent
+                  (wrap_lines ~width:w
+                     (Say.resolve lang
+                        (Say.make
+                           ~ko:
+                             (Printf.sprintf "▸ … +%d줄 더 있음 — [Space] 펼치기"
+                                (pv_n - 12))
+                           ~en:
+                             (Printf.sprintf
+                                "▸ … +%d more lines — [Space] expand" (pv_n - 12))))))
+              else (
+                push ~tone:Line_section
+                  (if pv_n > 16 then
+                     Say.resolve lang
+                       (Say.make
+                          ~ko:
+                            (Printf.sprintf "▾ Result Preview (%d줄 · [Space] 접기)"
+                               pv_n)
+                          ~en:
+                            (Printf.sprintf
+                               "▾ Result Preview (%d lines · [Space] fold)" pv_n))
+                   else "Result Preview");
+                push_all pv_wrapped))));
+  List.rev !lines
+
+let artifact_json_wrapped_lines ~width raw_body : string list =
+  let w = max 1 width in
+  let pretty =
+    match Yojson.Safe.from_string raw_body with
+    | j -> Yojson.Safe.pretty_to_string j
+    | exception Yojson.Json_error _ -> raw_body
+  in
+  String.split_on_char '\n' pretty |> List.concat_map (wrap_lines ~width:w)
+
+let log_detail_visible_tree_lines ~fold (tree_lines : Masc_tui_ui.Json_tree.line list) =
+  let total = List.length tree_lines in
+  if Model.equal_fold_mode fold Model.Fold_compact && total > 12 then
+    (take_n 8 tree_lines, total - 8)
+  else (tree_lines, 0)
 
 let code_right_pane_line_count (m : Model.t) : int =
   let c = m.infra.code in
@@ -9367,9 +10070,15 @@ let code_right_pane_line_count (m : Model.t) : int =
           List.length cs
       | Some _ | None -> 0)
   | Infra_store.Code_review ->
+      let left_ratio =
+        Model.effective_split_ratio_for_width
+          ~total_w:(Model.inner_body_width m) ~base:0.32 m
+      in
       let diff_cols =
         Code_review_layout.effective_diff_pane_width
           ~zoomed:(Model.is_zoomed_active m) ~viewport_rows:m.viewport.rows
+          ~sidebar_width:(Model.effective_sidebar_width m)
+          ~left_ratio
           ~viewport_cols:m.viewport.cols
           ~sidebar_docked:(Model.sidebar_docked m) ()
       in
@@ -9411,8 +10120,8 @@ let memory_right_pane_max_scroll ~bp ~(rect : Rect.t)
 (* The Wiki tab's cards, laid out as [Screen_knowledge.render_wiki] draws
    them. *)
 let wiki_preview_frame (m : Model.t) =
-  Wiki_card_layout.frame ~zoomed:(Model.is_zoomed_active m) (ui_bp m)
-    (ui_body_rect m)
+  Wiki_card_layout.frame ~split_ratio_delta:m.nav.split_ratio_delta
+    ~zoomed:(Model.is_zoomed_active m) (ui_bp m) (ui_body_rect m)
 
 let knowledge_detail_max_scroll (m : Model.t) =
   let bp = ui_bp m in
@@ -9436,9 +10145,13 @@ let knowledge_detail_max_scroll (m : Model.t) =
           let right_rect =
             if zoomed then body_after_bar
             else
+              let left_ratio =
+                Model.effective_split_ratio_for_width ~total_w:body_after_bar.w
+                  ~base:0.48 m
+              in
               snd
                 (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                   ~left_ratio:0.48 ~top_ratio:0.54 bp body_after_bar)
+                   ~left_ratio ~top_ratio:0.54 bp body_after_bar)
           in
           match k.thread_view with
           | Knowledge_store.Thread_comments -> (
@@ -9515,9 +10228,13 @@ let knowledge_detail_max_scroll (m : Model.t) =
           let right_rect =
             if zoomed then body_after_bar
             else
+              let left_ratio =
+                Model.effective_split_ratio_for_width ~total_w:body_after_bar.w
+                  ~base:0.44 m
+              in
               snd
                 (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                   ~left_ratio:0.44 ~top_ratio:0.48 bp body_after_bar)
+                   ~left_ratio ~top_ratio:0.48 bp body_after_bar)
           in
           let inner = ui_card_inner right_rect in
           let band_h = if inner.h >= 7 then 2 else 1 in
@@ -9549,13 +10266,9 @@ let knowledge_detail_max_scroll (m : Model.t) =
               | `Document, `Markdown ->
                   let is_json = Knowledge_store.is_json_artifact a in
                   if is_json then
-                    match Yojson.Safe.from_string raw_body with
-                    | json ->
-                        List.length
-                          (String.split_on_char '\n'
-                             (Yojson.Safe.pretty_to_string json))
-                    | exception Yojson.Json_error _ ->
-                        List.length (String.split_on_char '\n' raw_body)
+                    List.length
+                      (artifact_json_wrapped_lines ~width:(max 1 content.w)
+                         raw_body)
                   else
                     List.length
                       (Masc_tui_ui.Markdown.render_lines ~width:(max 1 content.w)
@@ -9583,9 +10296,13 @@ let knowledge_detail_max_scroll (m : Model.t) =
       let right_rect =
         if zoomed then body_after_bar
         else
+          let left_ratio =
+            Model.effective_split_ratio_for_width ~total_w:body_after_bar.w
+              ~base:0.48 m
+          in
           snd
             (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-               ~left_ratio:0.48 ~top_ratio:0.48 bp body_after_bar)
+               ~left_ratio ~top_ratio:0.48 bp body_after_bar)
       in
       match k.memory_subview with
       | Knowledge_store.Mem_diff_flow ->
@@ -9712,9 +10429,12 @@ let work_detail_max_scroll (m : Model.t) =
           let right_rect =
             if zoomed then br
             else if br.w >= 96 then
+              let ratio =
+                Model.effective_split_ratio_for_width ~total_w:br.w ~base:0.46 m
+              in
               match
                 Masc_tui_ui.Layout.split_h_bp bp br
-                  [ Masc_tui_ui.Layout.Ratio 0.46; Masc_tui_ui.Layout.Flex 1 ]
+                  [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
               with
               | [ _; r ] -> r
               | _ -> Rect.empty
@@ -9889,9 +10609,13 @@ let work_detail_max_scroll (m : Model.t) =
           let right_rect =
             if zoomed then sub_br
             else if sub_br.w >= 96 then
+              let ratio =
+                Model.effective_split_ratio_for_width ~total_w:sub_br.w
+                  ~base:0.56 m
+              in
               match
                 Masc_tui_ui.Layout.split_h_bp bp sub_br
-                  [ Masc_tui_ui.Layout.Ratio 0.56; Masc_tui_ui.Layout.Flex 1 ]
+                  [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
               with
               | [ _; r ] -> r
               | _ -> Rect.empty
@@ -9941,9 +10665,13 @@ let work_detail_max_scroll (m : Model.t) =
             in
             let left_rect =
               if split_rect.w >= 96 then
+                let ratio =
+                  Model.effective_split_ratio_for_width ~total_w:split_rect.w
+                    ~base:0.56 m
+                in
                 match
                   Masc_tui_ui.Layout.split_h_bp bp split_rect
-                    [ Masc_tui_ui.Layout.Ratio 0.58; Masc_tui_ui.Layout.Flex 1 ]
+                    [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
                 with
                 | [ l; _ ] -> l
                 | _ -> split_rect
@@ -9965,9 +10693,12 @@ let work_detail_max_scroll (m : Model.t) =
           let right_rect =
             if zoomed then br
             else if br.w >= 96 then
+              let ratio =
+                Model.effective_split_ratio_for_width ~total_w:br.w ~base:0.42 m
+              in
               match
                 Masc_tui_ui.Layout.split_h_bp bp br
-                  [ Masc_tui_ui.Layout.Ratio 0.42; Masc_tui_ui.Layout.Flex 1 ]
+                  [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
               with
               | [ _; r ] -> r
               | _ -> Rect.empty
@@ -10074,8 +10805,11 @@ let work_detail_max_scroll (m : Model.t) =
       let _, right_rect =
         if zoomed then (Rect.empty, br)
         else
+          let left_ratio =
+            Model.effective_split_ratio_for_width ~total_w:br.w ~base:0.48 m
+          in
           Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-            ~left_ratio:0.48 ~top_ratio:0.48 bp br
+            ~left_ratio ~top_ratio:0.48 bp br
       in
       let content = ui_card_inner right_rect |> ops_pad_content ~bp in
       if Rect.is_empty content then 0
@@ -10102,9 +10836,13 @@ let work_detail_max_scroll (m : Model.t) =
               let detail_rect =
                 if zoomed then body_r
                 else if body_r.w >= 96 then
+                  let ratio =
+                    Model.effective_split_ratio_for_width ~total_w:body_r.w
+                      ~base:0.54 m
+                  in
                   match
                     Masc_tui_ui.Layout.split_h_bp bp body_r
-                      [ Masc_tui_ui.Layout.Ratio 0.54; Masc_tui_ui.Layout.Flex 1 ]
+                      [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
                   with
                   | [ _; r ] -> r
                   | _ -> Rect.empty
@@ -10164,9 +10902,13 @@ let work_detail_max_scroll (m : Model.t) =
               let detail_rect =
                 if zoomed then br
                 else if br.w >= 96 then
+                  let ratio =
+                    Model.effective_split_ratio_for_width ~total_w:br.w
+                      ~base:0.60 m
+                  in
                   match
                     Masc_tui_ui.Layout.split_h_bp bp br
-                      [ Masc_tui_ui.Layout.Ratio 0.60; Masc_tui_ui.Layout.Flex 1 ]
+                      [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
                   with
                   | [ _; r ] -> r
                   | _ -> Rect.empty
@@ -10207,10 +10949,14 @@ let work_detail_max_scroll (m : Model.t) =
               ~h:(max 0 (br.h - kpi_h))
           in
           let left_r =
-            if main_r.w >= 110 then
+            if main_r.w >= 96 then
+              let ratio =
+                Model.effective_split_ratio_for_width ~total_w:main_r.w
+                  ~base:0.56 m
+              in
               match
                 Masc_tui_ui.Layout.split_h_bp bp main_r
-                  [ Masc_tui_ui.Layout.Ratio 0.62; Masc_tui_ui.Layout.Flex 1 ]
+                  [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
               with
               | [ l; _ ] -> l
               | _ -> main_r
@@ -10228,7 +10974,8 @@ let work_detail_max_scroll (m : Model.t) =
           let table_rows = max 1 (e_inner.h - 2) in
           max 0 (List.length ledger.recent_events - table_rows))
 
-let tool_series_buckets_max_scroll ~bp ~(rect : Rect.t) ~buckets_n =
+let tool_series_buckets_max_scroll ~bp ~(model : Model.t) ~(rect : Rect.t)
+    ~buckets_n =
   if buckets_n <= 0 || Rect.is_empty rect then 0
   else
     let main_rect =
@@ -10254,9 +11001,13 @@ let tool_series_buckets_max_scroll ~bp ~(rect : Rect.t) ~buckets_n =
     in
     let tbl_rect =
       if bottom_rect.w >= 86 then
+        let ratio =
+          Model.effective_split_ratio_for_width ~total_w:bottom_rect.w
+            ~base:0.62 model
+        in
         match
           Masc_tui_ui.Layout.split_h_bp bp bottom_rect
-            [ Masc_tui_ui.Layout.Ratio 0.62; Masc_tui_ui.Layout.Flex 1 ]
+            [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
         with
         | [ l; _ ] -> l
         | _ -> bottom_rect
@@ -10278,8 +11029,11 @@ let runtime_tools_keeper_pane0_max_scroll (m : Model.t) =
     | _ -> br
   in
   let left_rect, _ =
+    let left_ratio =
+      Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
+    in
     Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-      ~left_ratio:0.52 ~top_ratio:0.50 bp body_rect
+      ~left_ratio ~top_ratio:0.50 bp body_rect
   in
   let lc = ui_card_inner left_rect |> ui_pad_content ~bp in
   if Rect.is_empty lc then 0
@@ -10326,8 +11080,11 @@ let runtime_tools_quality_pane0_max_scroll (m : Model.t) =
     | _ -> br
   in
   let left_rect, _ =
+    let left_ratio =
+      Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
+    in
     Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-      ~left_ratio:0.52 ~top_ratio:0.50 bp body_rect
+      ~left_ratio ~top_ratio:0.50 bp body_rect
   in
   let lc = ui_card_inner left_rect |> ui_pad_content ~bp in
   if Rect.is_empty lc then 0
@@ -10358,18 +11115,24 @@ let runtime_detail_max_scroll (m : Model.t) =
     | [ _; b ] -> b
     | _ -> br
   in
-  let detail_rect_for ~left_ratio ~top_ratio r =
+  let detail_rect_for ~left_ratio ~top_ratio (r : Rect.t) =
     if zoomed then r
     else
+      let eff_ratio =
+        Model.effective_split_ratio_for_width ~total_w:r.w ~base:left_ratio m
+      in
       snd
-        (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-           ~top_ratio bp r)
+        (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
+           ~left_ratio:eff_ratio ~top_ratio bp r)
   in
   match m.runtime.active_tab with
   | Nav.Runtime_quotas_credits ->
       let left_rect, _ =
+        let left_ratio =
+          Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.46 m
+        in
         Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-          ~left_ratio:0.46 ~top_ratio:0.48 bp body_rect
+          ~left_ratio ~top_ratio:0.48 bp body_rect
       in
       let total = Runtime_store.subscription_window_count m.runtime in
       let top_sub_h =
@@ -10495,49 +11258,12 @@ let runtime_detail_max_scroll (m : Model.t) =
             detail_rect_for ~left_ratio:0.46 ~top_ratio:0.48 body_rect
           in
           let rc = ui_card_inner right_rect |> ui_pad_content ~bp in
-          let total_lines =
-            match m.runtime.pp_section with
-            | Runtime_store.Sec_prompts -> (
-                match Runtime_store.selected_prompt_item m.runtime with
-                | None -> 1
-                | Some p ->
-                    4 + List.length (String.split_on_char '\n' p.effective))
-            | Runtime_store.Sec_presets -> (
-                match Runtime_store.selected_preset_manifest m.runtime with
-                | None -> 1
-                | Some pm -> (
-                    match Runtime_store.preset_detail_for ~name:pm.name m.runtime with
-                    | None -> 5
-                    | Some d -> 10 + Int.min 12 (List.length d.assignments)))
-            | Runtime_store.Sec_params -> (
-                match Runtime_store.selected_runtime_param m.runtime with
-                | None -> 1
-                | Some _ -> 6)
-            | Runtime_store.Sec_async_requests ->
-                let summary_n =
-                  match Observed.to_option m.runtime.async_requests with
-                  | Some { state = Wire_runtime.Async_ready _; _ } -> 1
-                  | Some
-                      {
-                        state = Wire_runtime.Async_unavailable { error_detail; _ };
-                        _;
-                      } ->
-                      1 + if Option.is_some error_detail then 1 else 0
-                  | None -> 0
-                in
-                let sel_n =
-                  match Runtime_store.selected_async_request m.runtime with
-                  | None -> 1
-                  | Some r ->
-                      5
-                      +
-                      (match r.result_preview with
-                      | Some pv -> 1 + List.length (String.split_on_char '\n' pv)
-                      | None -> 0)
-                in
-                summary_n + sel_n
-          in
-          if Rect.is_empty rc then 0 else max 0 (total_lines - rc.h)
+          if Rect.is_empty rc then 0
+          else
+            let total_lines =
+              List.length (runtime_pp_detail_lines ~width:rc.w m)
+            in
+            max 0 (total_lines - rc.h)
       | Runtime_store.Tools_usage_calls ->
           let buckets_n =
             match
@@ -10548,7 +11274,7 @@ let runtime_detail_max_scroll (m : Model.t) =
             | None, Some ts -> List.length ts.buckets
             | None, None -> 0
           in
-          tool_series_buckets_max_scroll ~bp ~rect:body_rect ~buckets_n
+          tool_series_buckets_max_scroll ~bp ~model:m ~rect:body_rect ~buckets_n
       | Runtime_store.Tools_catalog_tree -> 0)
   | Nav.Runtime_fusion -> (
       match Runtime_store.selected_fusion_run m.runtime with
@@ -10611,9 +11337,13 @@ let infra_detail_max_scroll (m : Model.t) =
               in
               if body_rect.w < 100 then Rect.empty
               else
+                let ratio =
+                  Model.effective_split_ratio_for_width ~total_w:body_rect.w
+                    ~base:0.60 m
+                in
                 match
                   Masc_tui_ui.Layout.split_h_bp bp body_rect
-                    [ Masc_tui_ui.Layout.Ratio 0.60; Masc_tui_ui.Layout.Flex 1 ]
+                    [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
                 with
                 | [ _; r ] -> r
                 | _ -> Rect.empty
@@ -10668,8 +11398,12 @@ let infra_detail_max_scroll (m : Model.t) =
               let _, right_rect =
                 if zoomed then (Rect.empty, br)
                 else
+                  let left_ratio =
+                    Model.effective_split_ratio_for_width ~total_w:br.w
+                      ~base:0.42 m
+                  in
                   Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                    ~left_ratio:0.42 ~top_ratio:0.46 bp br
+                    ~left_ratio ~top_ratio:0.46 bp br
               in
               let inner = ui_card_inner right_rect in
               if Rect.is_empty inner then 0
@@ -10757,8 +11491,12 @@ let infra_detail_max_scroll (m : Model.t) =
       let _, right_rect =
         if zoomed then (Rect.empty, body_rect)
         else
+          let left_ratio =
+            Model.effective_split_ratio_for_width ~total_w:body_rect.w
+              ~base:0.32 m
+          in
           Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-            ~left_ratio:0.32 ~top_ratio:0.42 bp body_rect
+            ~left_ratio ~top_ratio:0.42 bp body_rect
       in
       let rc = ui_card_inner right_rect |> ui_pad_content ~bp in
       if Rect.is_empty rc then 0
@@ -10780,21 +11518,32 @@ let infra_detail_max_scroll (m : Model.t) =
           let _, right_rect =
             if zoomed then (Rect.empty, body_rect)
             else if m.infra.acting_rail_open && body_rect.w >= 104 then
+              let left_r, mid_r =
+                Model.activity_logs_three_pane_ratios ~total_w:body_rect.w m
+              in
               match
                 Masc_tui_ui.Layout.split_h_bp bp body_rect
                   [
-                    Masc_tui_ui.Layout.Ratio 0.50;
-                    Masc_tui_ui.Layout.Ratio 0.32;
+                    Masc_tui_ui.Layout.Ratio left_r;
+                    Masc_tui_ui.Layout.Ratio mid_r;
                     Masc_tui_ui.Layout.Flex 1;
                   ]
               with
               | [ l; r; _ ] -> (l, r)
               | _ ->
+                  let left_ratio =
+                    Model.effective_split_ratio_for_width ~total_w:body_rect.w
+                      ~base:0.62 m
+                  in
                   Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                    ~left_ratio:0.62 ~top_ratio:0.56 bp body_rect
+                    ~left_ratio ~top_ratio:0.56 bp body_rect
             else
+              let left_ratio =
+                Model.effective_split_ratio_for_width ~total_w:body_rect.w
+                  ~base:0.62 m
+              in
               Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                ~left_ratio:0.62 ~top_ratio:0.56 bp body_rect
+                ~left_ratio ~top_ratio:0.56 bp body_rect
           in
           let inner = ui_card_inner right_rect in
           if Rect.is_empty inner then 0
@@ -10818,9 +11567,14 @@ let infra_detail_max_scroll (m : Model.t) =
                     Masc_tui_ui.Json_tree.flatten ~max_depth:5
                       ~redact_secrets:true e.details
                   in
-                  let total =
-                    List.length msg_lines + 2 + List.length tree_lines
+                  let vis_tree, hidden_tree =
+                    log_detail_visible_tree_lines ~fold:m.nav.detail_payload_fold
+                      tree_lines
                   in
+                  let tree_rows =
+                    List.length vis_tree + if hidden_tree > 0 then 1 else 0
+                  in
+                  let total = List.length msg_lines + 2 + tree_rows in
                   max 0 (total - max 1 content.h)
               | Infra_store.Entry_event ev ->
                   let detail_lines =
@@ -11049,9 +11803,13 @@ let memory_reading_max_scroll (m : Model.t) =
                 let right_rect =
                   if Model.is_zoomed_active m then body_after_bar
                   else
+                    let left_ratio =
+                      Model.effective_split_ratio_for_width
+                        ~total_w:body_after_bar.w ~base:0.48 m
+                    in
                     snd
                       (Masc_tui_ui.Layout.adaptive_split_2
-                         ~stack_on_compact:true ~left_ratio:0.48 ~top_ratio:0.48
+                         ~stack_on_compact:true ~left_ratio ~top_ratio:0.48
                          bp body_after_bar)
                 in
                 let content =
@@ -11102,78 +11860,51 @@ let dive_max_scroll (m : Model.t) active =
   let br = ui_body_rect m in
   let theme = Theme.of_preset m.theme_preset in
   match active with
-  | Nav.Tool_inspector tool_name -> (
-      let entry_opt =
-        match Observed.to_option m.runtime.tools_dashboard with
-        | Some d ->
-            List.find_opt
-              (fun (e : Wire_runtime.tool_catalog_entry) ->
-                String.equal e.name tool_name)
-              d.entries
-        | None -> None
+  | Nav.Tool_inspector tool_name ->
+      let top_h = Model.tool_inspector_top_height ~body_h:br.h in
+      let meta_rect =
+        match
+          Masc_tui_ui.Layout.split_v_bp bp br
+            [ Masc_tui_ui.Layout.Fixed top_h; Masc_tui_ui.Layout.Flex 1 ]
+        with
+        | a :: _ -> a
+        | [] -> br
       in
-      match entry_opt with
-      | None -> 0
-      | Some e -> (
-          let top_h = if br.h >= 20 then 9 else 6 in
-          let meta_rect =
-            match
-              Masc_tui_ui.Layout.split_v_bp bp br
-                [ Masc_tui_ui.Layout.Fixed top_h; Masc_tui_ui.Layout.Flex 1 ]
-            with
-            | a :: _ -> a
-            | [] -> br
-          in
-          let mc = ui_card_inner meta_rect |> ui_pad_content ~bp in
-          (* Surface, Docs when the tool has doc refs, and Access. The
-             Schema and MCP rows the renderer may draw are not counted. *)
-          let hdr_rows = 2 + if e.doc_refs <> [] then 1 else 0 in
-          let md_h = max 0 (mc.h - hdr_rows) in
-          match e.description with
-          | Some desc when md_h > 0 && mc.w > 0 ->
-              markdown_max_scroll ~theme ~width:mc.w ~height:md_h desc
-          | Some _ | None -> 0))
-  | Nav.Skill_inspector ref_s -> (
+      let mc = ui_card_inner meta_rect |> ui_pad_content ~bp in
+      if Rect.is_empty mc then 0
+      else
+        let lines = tool_inspector_lines ~width:mc.w ~theme m ~tool_name in
+        max 0 (List.length lines - max 1 mc.h)
+  | Nav.Skill_inspector ref_s ->
       let content = ui_card_inner br |> ui_pad_content ~bp in
       if Rect.is_empty content then 0
       else
-        match Runtime_store.skill_editor_loaded_for ~reference:ref_s m.runtime with
-        | Some loaded ->
-            let preview_n =
-              match Observed.to_option m.runtime.skill_editor_preview with
-              | None -> 0
-              | Some pv -> 1 + max 1 (List.length pv.diagnostics)
-            in
-            let lines = List.length (String.split_on_char '\n' loaded.source_text) in
-            max 0 (3 + preview_n + lines - max 1 content.h)
-        | None -> 0)
-  | Nav.Exact_run_inspector run_id -> (
+        let lines = skill_inspector_lines ~width:content.w m ~reference:ref_s in
+        max 0 (List.length lines - max 1 content.h)
+  | Nav.Exact_run_inspector run_id ->
       let content = ui_card_inner br |> ui_pad_content ~bp in
       if Rect.is_empty content then 0
       else
-        match Runtime_store.exact_run_detail_for ~run_id m.runtime with
-        | Some d ->
-            let json_len = function
-              | None -> 0
-              | Some j ->
-                  1
-                  + List.length
-                      (String.split_on_char '\n' (Yojson.Safe.pretty_to_string j))
-            in
-            let total =
-              3 + json_len d.input_json + json_len d.output_json
-              + json_len (Some d.raw_json)
-            in
-            max 0 (total - max 1 content.h)
-        | None -> 0)
+        let lines = exact_run_inspector_lines ~width:content.w m ~run_id in
+        max 0 (List.length lines - max 1 content.h)
   | Nav.File_inspector peek -> (
       let content = ui_card_inner br |> ui_pad_content ~bp in
-      match Infra_store.file_peek_content ~keeper:peek.keeper ~path:peek.path m.infra with
+      match
+        Infra_store.file_peek_content ~keeper:peek.keeper ~path:peek.path m.infra
+      with
       | Some c ->
-          (* One header row above the peek body; measure rendered rows for the active mode. *)
-          Masc_tui_ui.File_peek_mode.max_scroll ~theme ~width:content.w
-            ~height:(max 0 (content.h - 1))
-            ~path:peek.path ~line:peek.line ~content:c.content
+          if Model.equal_fold_mode m.nav.inspector_fold Model.Fold_expanded
+             && Masc_tui_ui.File_peek_mode.can_wrap_source
+                  (Masc_tui_ui.File_peek_mode.classify ~line:peek.line
+                     ~path:peek.path ~content:c.content)
+          then
+            let rows = file_peek_display_lines ~width:content.w ~wrapped:true c.content in
+            max 0 (List.length rows - max 1 (content.h - 1))
+          else
+            (* One header row above the peek body; measure rendered rows for the active mode. *)
+            Masc_tui_ui.File_peek_mode.max_scroll ~theme ~width:content.w
+              ~height:(max 0 (content.h - 1))
+              ~path:peek.path ~line:peek.line ~content:c.content
       (* Nothing to measure until the body arrives. Bounding by the current
          offset keeps the target line [o] chose. *)
       | None -> m.nav.inspector_scroll_offset)
@@ -11187,8 +11918,8 @@ let dive_max_scroll (m : Model.t) active =
       | None -> 0
       | Some v ->
           let main_card_rect, json_card_rect =
-            split_dive_with_json_store ~bp ~show_raw_json:m.infra.show_raw_json
-              br
+            split_dive_with_json_store ~bp ~model:m
+              ~show_raw_json:m.infra.show_raw_json br
           in
           let main_max =
             let inner = ui_card_inner main_card_rect in
@@ -11415,6 +12146,7 @@ let jump_to_workspace ?(pane_index = 0) ?(zoomed = false) ?return_from
       sidebar_focused = false;
       sidebar_open = close_drawer_if_floating m;
       inspector_scroll_offset = 0;
+      inspector_fold = Model.Fold_compact;
       keeper_detail_scroll_offset = 0;
       json_scroll_offset = 0;
     }
@@ -11610,6 +12342,7 @@ let pop_workspace_return (m : Model.t) =
               filter_focused = false;
               sidebar_focused = false;
               inspector_scroll_offset = 0;
+              inspector_fold = Model.Fold_compact;
               keeper_detail_scroll_offset = 0;
               json_scroll_offset = 0;
             };
@@ -11696,6 +12429,7 @@ let close_inspector ?(preserve_overlay = false) (m : Model.t) =
               pane_index = 0;
               zoomed = false;
               inspector_scroll_offset = 0;
+              inspector_fold = Model.Fold_compact;
               json_scroll_offset = 0;
             };
           ask_modal = restored_ask_modal;
@@ -11746,7 +12480,7 @@ let task_dive_scroll_bounds (m : Model.t) (tk : Wire_work.task) : int * int =
   let br = ui_body_rect m in
   let theme = Theme.of_preset m.theme_preset in
   let main_card_rect, _ =
-    split_dive_with_json_store ~bp ~show_raw_json:m.infra.show_raw_json br
+    split_dive_with_json_store ~bp ~model:m ~show_raw_json:m.infra.show_raw_json br
   in
   let inner = ui_card_inner main_card_rect in
   if Rect.is_empty inner then (0, 0)
@@ -11875,7 +12609,8 @@ let goal_dive_measure_max_scroll ~goal_id (m : Model.t) =
       let br = ui_body_rect m in
       let theme = Theme.of_preset m.theme_preset in
       let main_card_rect, _ =
-        split_dive_with_json_store ~bp ~show_raw_json:m.infra.show_raw_json br
+        split_dive_with_json_store ~bp ~model:m
+          ~show_raw_json:m.infra.show_raw_json br
       in
       let inner = ui_card_inner main_card_rect in
       if Rect.is_empty inner then 0
@@ -13352,7 +14087,7 @@ let apply_move (m : Model.t) dir =
                 if m.nav.pane_index = 1 then
                   let bp = ui_bp m in
                   let br = ui_body_rect m in
-                  let top_h = if br.h >= 20 then 9 else 6 in
+                  let top_h = Model.tool_inspector_top_height ~body_h:br.h in
                   let series_rect =
                     match
                       Masc_tui_ui.Layout.split_v_bp bp br
@@ -13371,8 +14106,8 @@ let apply_move (m : Model.t) dir =
                     | Some _ | None -> 0
                   in
                   let max_scroll =
-                    tool_series_buckets_max_scroll ~bp ~rect:series_rect
-                      ~buckets_n
+                    tool_series_buckets_max_scroll ~bp ~model:m
+                      ~rect:series_rect ~buckets_n
                   in
                   let scroll_offset =
                     Store_scroll.clamp_scroll ~max_scroll
@@ -13767,7 +14502,7 @@ let apply_move (m : Model.t) dir =
                               | Some tk ->
                                   let bp = ui_bp m in
                                   let _, jr =
-                                    split_dive_with_json_store ~bp
+                                    split_dive_with_json_store ~bp ~model:m
                                       ~show_raw_json:true (ui_body_rect m)
                                   in
                                   if Rect.is_empty jr then 0
@@ -13820,10 +14555,14 @@ let apply_move (m : Model.t) dir =
                                 let _, body_r = Rect.split_v br ~top_h:1 in
                                 let detail_r =
                                   if body_r.w >= 96 then
+                                    let ratio =
+                                      Model.effective_split_ratio_for_width
+                                        ~total_w:body_r.w ~base:0.54 m
+                                    in
                                     match
                                       Masc_tui_ui.Layout.split_h_bp bp body_r
                                         [
-                                          Masc_tui_ui.Layout.Ratio 0.54;
+                                          Masc_tui_ui.Layout.Ratio ratio;
                                           Masc_tui_ui.Layout.Flex 1;
                                         ]
                                     with
@@ -13900,7 +14639,7 @@ let apply_move (m : Model.t) dir =
                               | Some g ->
                                   let bp = ui_bp m in
                                   let _, jr =
-                                    split_dive_with_json_store ~bp
+                                    split_dive_with_json_store ~bp ~model:m
                                       ~show_raw_json:true (ui_body_rect m)
                                   in
                                   if Rect.is_empty jr then 0
@@ -13944,10 +14683,14 @@ let apply_move (m : Model.t) dir =
                                   let br = ui_body_rect m in
                                   let right_r =
                                     if br.w >= 96 then
+                                      let ratio =
+                                        Model.effective_split_ratio_for_width
+                                          ~total_w:br.w ~base:0.46 m
+                                      in
                                       match
                                         Masc_tui_ui.Layout.split_h_bp bp br
                                           [
-                                            Masc_tui_ui.Layout.Ratio 0.46;
+                                            Masc_tui_ui.Layout.Ratio ratio;
                                             Masc_tui_ui.Layout.Flex 1;
                                           ]
                                       with
@@ -14322,8 +15065,12 @@ let apply_move (m : Model.t) dir =
                             | _ -> br
                           in
                           let left_rect, _ =
+                            let left_ratio =
+                              Model.effective_split_ratio_for_width
+                                ~total_w:body_rect.w ~base:0.56 m
+                            in
                             Masc_tui_ui.Layout.adaptive_split_2
-                              ~stack_on_compact:true ~left_ratio:0.56
+                              ~stack_on_compact:true ~left_ratio
                               ~top_ratio:0.54 bp body_rect
                           in
                           let inner = ui_card_inner left_rect in
@@ -14351,8 +15098,12 @@ let apply_move (m : Model.t) dir =
                             | _ -> br
                           in
                           let left_rect, right_rect =
+                            let left_ratio =
+                              Model.effective_split_ratio_for_width
+                                ~total_w:body_rect.w ~base:0.52 m
+                            in
                             Masc_tui_ui.Layout.adaptive_split_2
-                              ~stack_on_compact:true ~left_ratio:0.52
+                              ~stack_on_compact:true ~left_ratio
                               ~top_ratio:0.50 bp body_rect
                           in
                           let table_data_rows ~(rect : Rect.t)
@@ -14537,10 +15288,14 @@ let apply_move (m : Model.t) dir =
                               in
                               let tbl_rect =
                                 if bottom_rect.w >= 86 then
+                                  let ratio =
+                                    Model.effective_split_ratio_for_width
+                                      ~total_w:bottom_rect.w ~base:0.62 m
+                                  in
                                   match
                                     Masc_tui_ui.Layout.split_h_bp bp bottom_rect
                                       [
-                                        Masc_tui_ui.Layout.Ratio 0.62;
+                                        Masc_tui_ui.Layout.Ratio ratio;
                                         Masc_tui_ui.Layout.Flex 1;
                                       ]
                                   with
@@ -14554,9 +15309,13 @@ let apply_move (m : Model.t) dir =
                               let inner = ui_card_inner body_rect in
                               max 1 (inner.h - 2)
                           | Runtime_store.Tools_keeper_skills ->
+                              let left_ratio =
+                                Model.effective_split_ratio_for_width
+                                  ~total_w:body_rect.w ~base:0.52 m
+                              in
                               let left_rect, right_rect =
                                 Masc_tui_ui.Layout.adaptive_split_2
-                                  ~stack_on_compact:true ~left_ratio:0.52
+                                  ~stack_on_compact:true ~left_ratio
                                   ~top_ratio:0.50 bp body_rect
                               in
                               let target_r =
@@ -14567,9 +15326,13 @@ let apply_move (m : Model.t) dir =
                               in
                               max 1 (c.h - 5)
                           | Runtime_store.Tools_quality_gate ->
+                              let left_ratio =
+                                Model.effective_split_ratio_for_width
+                                  ~total_w:body_rect.w ~base:0.52 m
+                              in
                               let left_rect, right_rect =
                                 Masc_tui_ui.Layout.adaptive_split_2
-                                  ~stack_on_compact:true ~left_ratio:0.52
+                                  ~stack_on_compact:true ~left_ratio
                                   ~top_ratio:0.50 bp body_rect
                               in
                               let target_r =
@@ -14580,9 +15343,13 @@ let apply_move (m : Model.t) dir =
                               in
                               max 1 c.h
                           | Runtime_store.Tools_prompts_presets ->
+                              let left_ratio =
+                                Model.effective_split_ratio_for_width
+                                  ~total_w:body_rect.w ~base:0.46 m
+                              in
                               let left_rect, right_rect =
                                 Masc_tui_ui.Layout.adaptive_split_2
-                                  ~stack_on_compact:true ~left_ratio:0.46
+                                  ~stack_on_compact:true ~left_ratio
                                   ~top_ratio:0.48 bp body_rect
                               in
                               let target_r =

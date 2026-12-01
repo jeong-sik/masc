@@ -60,7 +60,6 @@ import {
   restClockDelayMs,
   someRestIsOver,
   soonestReleaseWords,
-  stripProviderPrefix,
   type QuotaRestCauseFilter,
   type QuotaRestSortKey,
 } from './quota-rest-groups'
@@ -1845,7 +1844,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
                         ${group.runtimes.map((rt) => {
                           const rMeta = quotaRestCauseMeta(rt.quota_rest.cause)
                           const rRel = formatReleaseSummary(rt.quota_rest.until, rt.quota_rest.reset_stated, nowUnix)
-                          const shortId = stripProviderPrefix(rt.id, group.provider)
                           return html`
                             <div
                               key=${rt.id}
@@ -1862,10 +1860,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
                               }}
                             >
                               <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
-                                <span style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${rt.model || shortId}</span>
-                                <span class="mono" title=${rt.id} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                                  ${shortId}
-                                </span>
+                                <span style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${rt.model || rt.id}</span>
+                                ${rt.model && rt.model !== rt.id && html`
+                                  <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                                    ${rt.id}
+                                  </span>
+                                `}
                                 ${rt.is_default && html`
                                   <span style=${{ padding: 'var(--sp-0) var(--sp-1)', borderRadius: 'var(--radius-pill)', background: 'var(--info-soft)', border: '1px solid var(--info-border)', color: 'var(--info-fg)', fontSize: 'var(--fs-11)', fontWeight: 600 }}>
                                     기본

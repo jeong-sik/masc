@@ -411,3 +411,108 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang ~now_unix ~mode
     | _ ->
         ignore
           (Chart.draw grid ~rect ~theme ~caps ~lang ~show_title:true built.spec)
+
+type merge_tick = {
+  rev : int;
+  at_unix : float;
+  consolidated : int;
+  removed_or_invalidated : int;
+}
+
+type merge_velocity_input = {
+  ticks : merge_tick list;
+  from_unix : float option;
+  to_unix : float option;
+  window : window_kind;
+}
+
+let build_merge_velocity ~now_unix (inp : merge_velocity_input) : built =
+  let mapped_revs =
+    List.map
+      (fun (t : merge_tick) : revision_tick ->
+        {
+          rev = t.rev;
+          at_unix = t.at_unix;
+          added = t.consolidated;
+          removed = t.removed_or_invalidated;
+        })
+      inp.ticks
+  in
+  let base =
+    build ~now_unix ~mode:Flow_io
+      ({
+         revisions = mapped_revs;
+         from_unix = inp.from_unix;
+         to_unix = inp.to_unix;
+         total_now = 0;
+         is_world = false;
+         window = inp.window;
+       }
+        : input)
+  in
+  let kind =
+    match base.spec.kind with
+    | Chart.Spec.Dual_inverted { upper; lower; scale; window } ->
+        Chart.Spec.Dual_inverted
+          {
+            upper =
+              {
+                upper with
+                label = Say.make ~ko:"⊕병합·수정" ~en:"Merge/Rev";
+                gradient = Chart.Gradient.Ai_flow;
+              };
+            lower =
+              {
+                lower with
+                label = Say.make ~ko:"-제거·무효" ~en:"Drop/Inv";
+                gradient = Chart.Gradient.Warm_flow;
+              };
+            scale;
+            window;
+          }
+    | (Chart.Spec.Time_series _ | Chart.Spec.Ratio_gauge _ | Chart.Spec.Stacked_bar _) as other ->
+        other
+  in
+  {
+    base with
+    spec =
+      {
+        Chart.Spec.title =
+          Say.make ~ko:"병합·정리 추이 ⊕/▼" ~en:"Merge & Prune Velocity ⊕/▼";
+        kind;
+        hotkey_hint = Some "[M]";
+      };
+  }
+
+let draw_merge_velocity grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang
+    ~now_unix inp =
+  if Rect.is_empty rect then ()
+  else
+    let built = build_merge_velocity ~now_unix inp in
+    let bg = Color.of_rgb theme.surface_1 in
+    match built.observed_count, built.subtitle with
+    | 0, Some notice ->
+        ignore
+          (Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:rect.y
+             ~style:(Typography.structure ~bg ~bold:true theme)
+             (Grapheme.truncate_to_width ~max_width:rect.w
+                (Say.resolve lang built.spec.title)));
+        if rect.h >= 2 then
+          ignore
+            (Cell_grid.put_text ~clip:rect grid ~x:rect.x
+               ~y:(rect.y + Int.max 1 (rect.h / 2))
+               ~style:(Typography.whisper ~bg theme)
+               (Grapheme.truncate_to_width ~max_width:rect.w
+                  (Say.resolve lang notice)))
+    | 1, Some sub when rect.h >= 3 ->
+        let chart_r = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:(rect.h - 1) in
+        ignore
+          (Chart.draw grid ~rect:chart_r ~theme ~caps ~lang ~show_title:true
+             built.spec);
+        ignore
+          (Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:(Rect.bottom rect - 1)
+             ~style:(Typography.whisper ~bg theme)
+             (Grapheme.truncate_to_width ~max_width:rect.w (Say.resolve lang sub)))
+    | _ ->
+        ignore
+          (Chart.draw grid ~rect ~theme ~caps ~lang ~show_title:true built.spec)

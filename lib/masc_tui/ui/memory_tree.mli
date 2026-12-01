@@ -68,3 +68,55 @@ val draw :
   int
 (** Paint the formation tree directly onto [Cell_grid.t] inside [rect] with
     WCAG-verified {!Typography} styles. Returns total rendered line count. *)
+
+val render_category_lines :
+  ?tz_offset_sec:int ->
+  ko:bool ->
+  ?now:float ->
+  max_width:int ->
+  Memory_lineage.category_graph ->
+  line list
+(** Render a multi-cluster category & derivation/revision/merge Formation Tree
+    strictly bounded to [max 1 max_width] cells. *)
+
+val render_merge_lines :
+  ?tz_offset_sec:int ->
+  ko:bool ->
+  ?now:float ->
+  max_width:int ->
+  Memory_lineage.merge_graph ->
+  line list
+(** Render a chronological multi-event Merge & Consolidation Formation Tree
+    covering every event in {!Memory_lineage.merge_graph}. *)
+
+val render_world_lines :
+  ko:bool ->
+  max_width:int ->
+  Memory_lineage.world_graph ->
+  line list
+(** Render a World Memory category cluster, synthesis, and conflict tree. *)
+
+val render_multi_lines :
+  ?tz_offset_sec:int ->
+  ko:bool ->
+  ?now:float ->
+  ?keeper_name:string ->
+  max_width:int ->
+  Memory_lineage.multi_diagram ->
+  line list
+(** Exhaustive semantic Formation Tree renderer across all
+    {!Memory_lineage.multi_diagram} variants. *)
+
+val draw_multi :
+  Cell_grid.t ->
+  rect:Rect.t ->
+  theme:Theme.t ->
+  ?tz_offset_sec:int ->
+  ko:bool ->
+  ?now:float ->
+  ?keeper_name:string ->
+  ?scroll:int ->
+  Memory_lineage.multi_diagram ->
+  int
+(** Paint any {!Memory_lineage.multi_diagram} Formation Tree onto [Cell_grid.t]
+    and return total line count. *)

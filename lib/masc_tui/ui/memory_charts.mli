@@ -102,3 +102,48 @@ val draw_facts_trend :
 (** Paint the Fact-Count Evolution Braille time series using {!Chart.draw}
     ([Chart.Spec.Time_series]) from chronological [(recorded_at_unix, facts)]
     samples, preserving explicit absent vs zero distinction. *)
+
+type category_bucket = {
+  category : string;
+  observed : int;
+  derived : int;
+  pending_molt : bool;
+}
+
+val draw_category_distribution :
+  Cell_grid.t ->
+  rect:Rect.t ->
+  theme:Theme.t ->
+  caps:Presenter.capabilities ->
+  lang:Say.lang ->
+  ?bg:Color.t ->
+  ?title:Say.t ->
+  category_bucket list ->
+  int
+(** Paint a proportional stacked bar and per-category ratio rows showing
+    observed/derived split and pending-molt flags. Returns rows consumed. *)
+
+type merge_activity_counts = {
+  created : int;
+  reobserved : int;
+  revised : int;
+  absorbed : int;
+  retracted : int;
+  removed : int;
+  invalidated : int;
+  unconfirmed : int;
+}
+
+val draw_merge_breakdown :
+  Cell_grid.t ->
+  rect:Rect.t ->
+  theme:Theme.t ->
+  caps:Presenter.capabilities ->
+  lang:Say.lang ->
+  ?bg:Color.t ->
+  ?title:Say.t ->
+  merge_activity_counts ->
+  int
+(** Paint a compact Librarian merge/consolidation breakdown bar
+    ([Created+Reobserved | Absorbed+Revised | Retracted+Removed+Invalidated |
+    Unconfirmed]) with exact counts. Returns rows consumed. *)

@@ -494,3 +494,223 @@ let draw_facts_trend grid ~(rect : Rect.t) ~(theme : Theme.t)
              line)
     | Some _, Some _ | Some _, None | None, (Some _ | None) -> ());
     mode
+
+type category_bucket = {
+  category : string;
+  observed : int;
+  derived : int;
+  pending_molt : bool;
+}
+
+let tone_of_category = function
+  | "blocker" -> Theme.Status_critical
+  | "constraint" -> Theme.Status_attention
+  | "validated_approach" | "goal" -> Theme.Status_ok
+  | "code_change" | "lesson" -> Theme.Status_ai
+  | _ -> Theme.Status_active
+
+let draw_category_distribution grid ~(rect : Rect.t) ~(theme : Theme.t)
+    ~(caps : Presenter.capabilities) ~(lang : Say.lang) ?bg ?title
+    (buckets : category_bucket list) =
+  if Rect.is_empty rect then 0
+  else
+    let bg = Option.value bg ~default:(Color.of_rgb theme.surface_1) in
+    let y = ref rect.y in
+    let bottom = Rect.bottom rect in
+    let title_say =
+      Option.value title
+        ~default:(Say.make ~ko:"카테고리별 기억 분포" ~en:"Category Distribution")
+    in
+    let sorted =
+      buckets
+      |> List.filter (fun (b : category_bucket) -> b.observed + b.derived > 0)
+      |> List.sort (fun (a : category_bucket) (b : category_bucket) ->
+             let c = Int.compare (b.observed + b.derived) (a.observed + a.derived) in
+             if c <> 0 then c else String.compare a.category b.category)
+    in
+    let total =
+      List.fold_left (fun acc (b : category_bucket) -> acc + b.observed + b.derived) 0 sorted
+    in
+    if total <= 0 then begin
+      if !y < bottom then begin
+        ignore
+          (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
+             ~style:(Typography.structure ~bg ~bold:true theme)
+             (Say.resolve lang title_say));
+        incr y
+      end;
+      if !y < bottom then begin
+        let msg =
+          Glyph.to_utf8 Glyph.Missing_absent ^ " "
+          ^ Say.resolve lang
+              (Say.make ~ko:"집계된 카테고리 사실 없음" ~en:"No categorized facts observed")
+        in
+        ignore
+          (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
+             ~style:(Typography.whisper ~bg theme) msg);
+        incr y
+      end;
+      !y - rect.y
+    end
+    else begin
+      let total_drv =
+        List.fold_left (fun acc (b : category_bucket) -> acc + b.derived) 0 sorted
+      in
+      if bottom - !y >= 2 then begin
+        let bar_r = Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:2 in
+        let segments =
+          List.map
+            (fun (b : category_bucket) ->
+              ( Say.literal b.category
+              , float_of_int (b.observed + b.derived)
+              , if b.pending_molt then Theme.Status_attention
+                else tone_of_category b.category ))
+            sorted
+        in
+        let total_lbl =
+          Say.literal
+            (Printf.sprintf "%d (%s %d)" total
+               (Say.resolve lang (Say.make ~ko:"유도" ~en:"drv"))
+               total_drv)
+        in
+        ignore
+          (Chart.draw grid ~rect:bar_r ~theme ~caps ~lang ~show_title:true
+             {
+               Chart.Spec.title = title_say;
+               hotkey_hint = None;
+               kind =
+                 Chart.Spec.Stacked_bar
+                   { segments; total_label = total_lbl; unit = Format_val.Count };
+             });
+        y := !y + 2
+      end;
+      let max_count =
+        List.fold_left
+          (fun acc (b : category_bucket) -> Int.max acc (b.observed + b.derived))
+          1 sorted
+      in
+      let unicode = caps.unicode_blocks in
+      List.iter
+        (fun (b : category_bucket) ->
+          if !y < bottom then begin
+            let count = b.observed + b.derived in
+            let ratio = float_of_int count /. float_of_int max_count in
+            let molt_tag = if b.pending_molt then " !" else "" in
+            let label = Printf.sprintf "%-14s" (Grapheme.truncate_to_width ~max_width:14 b.category) in
+            let count_txt =
+              Printf.sprintf " %3d (%d/%d)%s" count b.observed b.derived molt_tag
+            in
+            let label_w = Grapheme.display_width label in
+            let count_w = Grapheme.display_width count_txt in
+            let bar_w = Int.max 0 (rect.w - label_w - count_w - 2) in
+            let tone =
+              if b.pending_molt then Theme.Status_attention
+              else tone_of_category b.category
+            in
+            let adv =
+              put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:(Int.min rect.w label_w)
+                ~style:(Typography.status ~bg theme tone) label
+            in
+            let cx = ref (rect.x + adv + 1) in
+            if bar_w >= 4 then begin
+              let drawn =
+                Chart.draw_ratio_bar_run ~clip:rect grid ~x:!cx ~y:!y ~width:bar_w
+                  ~theme ~bg ~unicode ~gradient:(Chart.Gradient.Semantic_fixed tone)
+                  ~ratio
+              in
+              cx := !cx + drawn
+            end;
+            ignore
+              (put_clipped ~clip:rect grid ~x:!cx ~y:!y
+                 ~max_w:(Int.max 0 (Rect.right rect - !cx))
+                 ~style:(Typography.whisper ~bg ~italic:false theme)
+                 count_txt);
+            incr y
+          end)
+        sorted;
+      !y - rect.y
+    end
+
+type merge_activity_counts = {
+  created : int;
+  reobserved : int;
+  revised : int;
+  absorbed : int;
+  retracted : int;
+  removed : int;
+  invalidated : int;
+  unconfirmed : int;
+}
+
+let draw_merge_breakdown grid ~(rect : Rect.t) ~(theme : Theme.t)
+    ~(caps : Presenter.capabilities) ~(lang : Say.lang) ?bg ?title
+    (c : merge_activity_counts) =
+  if Rect.is_empty rect then 0
+  else
+    let bg = Option.value bg ~default:(Color.of_rgb theme.surface_1) in
+    let y = ref rect.y in
+    let bottom = Rect.bottom rect in
+    let title_say =
+      Option.value title
+        ~default:(Say.make ~ko:"기억 병합·변천 구성" ~en:"Merge & Evolution Mix")
+    in
+    let added_grp = Int.max 0 c.created + Int.max 0 c.reobserved in
+    let merged_grp = Int.max 0 c.absorbed + Int.max 0 c.revised in
+    let removed_grp =
+      Int.max 0 c.retracted + Int.max 0 c.removed + Int.max 0 c.invalidated
+    in
+    let unconf_grp = Int.max 0 c.unconfirmed in
+    let total = added_grp + merged_grp + removed_grp + unconf_grp in
+    if total <= 0 then begin
+      if !y < bottom then begin
+        ignore
+          (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
+             ~style:(Typography.whisper ~bg theme)
+             (Glyph.to_utf8 Glyph.Missing_absent ^ " "
+              ^ Say.resolve lang
+                  (Say.make ~ko:"관측된 병합 이벤트 없음" ~en:"No merge activity observed")));
+        incr y
+      end;
+      !y - rect.y
+    end
+    else begin
+      if bottom - !y >= 2 then begin
+        let bar_r = Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:2 in
+        let segments =
+          [
+            (Say.make ~ko:"생성" ~en:"New", float_of_int added_grp, Theme.Status_ok);
+            (Say.make ~ko:"병합·수정" ~en:"Merge/Rev", float_of_int merged_grp, Theme.Status_ai);
+            (Say.make ~ko:"제거·무효" ~en:"Drop/Inv", float_of_int removed_grp, Theme.Status_critical);
+            (Say.make ~ko:"미확인" ~en:"N/A", float_of_int unconf_grp, Theme.Status_attention);
+          ]
+          |> List.filter (fun (_, v, _) -> v > 0.0)
+        in
+        ignore
+          (Chart.draw grid ~rect:bar_r ~theme ~caps ~lang ~show_title:true
+             {
+               Chart.Spec.title = title_say;
+               hotkey_hint = None;
+               kind =
+                 Chart.Spec.Stacked_bar
+                   {
+                     segments;
+                     total_label = Say.literal (Printf.sprintf "%d ev" total);
+                     unit = Format_val.Count;
+                   };
+             });
+        y := !y + 2
+      end;
+      if !y < bottom then begin
+        let detail =
+          Printf.sprintf "+%d  ↻%d  ⊕%d  ~%d  -%d  ✕%d  !%d  ?%d"
+            c.created c.reobserved c.absorbed c.revised c.retracted c.removed
+            c.invalidated c.unconfirmed
+        in
+        ignore
+          (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
+             ~style:(Typography.whisper ~bg ~italic:false theme)
+             detail);
+        incr y
+      end;
+      !y - rect.y
+    end

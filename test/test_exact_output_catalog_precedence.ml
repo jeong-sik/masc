@@ -39,8 +39,20 @@ let require_lane_slots label ~lane_id ~expected registry =
          selected_slots)
 ;;
 
+(* Every server-state fixture uses a separate workspace. Release both
+   process-wide Board bindings before the fixture removes that workspace. *)
+let with_server_state_dir prefix f =
+  with_temp_dir prefix (fun dir ->
+    let unbind () =
+      Masc_board_handlers.Board.reset_global_for_test ();
+      Masc_board_handlers.Board_dispatch.reset_for_test ()
+    in
+    unbind ();
+    Fun.protect ~finally:unbind (fun () -> f dir))
+;;
+
 let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
-  with_temp_dir "exact-output-catalog-precedence" @@ fun root ->
+  with_server_state_dir "exact-output-catalog-precedence" @@ fun root ->
   let config_root = Filename.concat root "config" in
   let base_path = Filename.concat root "workspace" in
   mkdir_p config_root;
@@ -868,7 +880,7 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
 ;;
 
 let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs () =
-  with_temp_dir "exact-output-hitl-lane-bootstrap" @@ fun root ->
+  with_server_state_dir "exact-output-hitl-lane-bootstrap" @@ fun root ->
   let config_root = Filename.concat root "config" in
   let base_path = Filename.concat root "workspace" in
   mkdir_p config_root;
@@ -1044,15 +1056,15 @@ require_lane_slots
     ~lane_id:"hitl_auto_judge"
     ~expected:explicit_slots
     (current_registry "explicit HITL lane bootstrap");
-  (* Exercise the first-install writer followed by the actual server admission
-     path, not only the lower-level registry. Neither CLI needs credentials to
-     prove configuration admission; authentication is a separate setup check. *)
+  (* Exercise the first-install writer and actual server admission. Each CLI
+     binding declares a seat so setup can select it for exact-output lanes.
+     Authentication is a separate setup check. *)
   List.iter
     (fun (protocol, command) ->
        write_file runtime_path
          (runtime_toml replacement_target
           ^ Printf.sprintf
-              "\n[providers.first_cli]\nprotocol = %S\ncommand = %S\nis-non-interactive = true\n[models.verifier]\napi-name = \"verifier-fixture\"\nmax-context = 400000\ntools-support = true\n[first_cli.verifier]\n"
+              "\n[providers.first_cli]\nprotocol = %S\ncommand = %S\nis-non-interactive = true\n[models.verifier]\napi-name = \"verifier-fixture\"\nmax-context = 400000\ntools-support = true\n[first_cli.verifier]\nmax-concurrent = 1\n"
               protocol command);
        create_server_state ();
        let runtime_id = "first_cli.verifier" in
@@ -1068,7 +1080,7 @@ require_lane_slots
             | Ok { selected_slots = []; cli_slots } ->
               Alcotest.(check (list string)) (protocol ^ " " ^ lane_id)
                 [ runtime_id ] cli_slots
-            | Ok _ -> Alcotest.fail "CLI bootstrap fabricated an HTTP slot"
+            | Ok _ -> Alcotest.failf "%s %s retained an HTTP slot" protocol lane_id
             | Error error -> Alcotest.failf "CLI bootstrap lane failed: %s"
                 (Registry.lane_resolution_error_to_string error))
          [ "hitl_auto_judge"; "board_attention_exact"; "librarian_exact" ];
@@ -1086,7 +1098,7 @@ require_lane_slots
         | _, Ok { selected_slots = []; cli_slots } ->
           Alcotest.(check (list string)) (protocol ^ " verifier_exact")
             [ runtime_id ] cli_slots
-        | _, Ok _ -> Alcotest.fail "CLI bootstrap fabricated an HTTP slot"
+        | _, Ok _ -> Alcotest.failf "%s verifier_exact retained an HTTP slot" protocol
         | _, Error error -> Alcotest.failf "CLI bootstrap lane failed: %s"
             (Registry.lane_resolution_error_to_string error));
        (match protocol, Runtime.verifier_exact_lane_slots () with

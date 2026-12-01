@@ -2387,7 +2387,7 @@
   test_exact_output_catalog_precedence
   test_exact_output_catalog_precedence_fixture)
  (deps ../config/runtime.toml)
- (libraries alcotest masc_server masc_test_deps eio_main unix))
+ (libraries alcotest masc.board_handlers masc_server masc_test_deps eio_main unix))
 
 ; Warn-log dedup table stays bounded under distinct token-hash-prefix churn.
 

@@ -4395,12 +4395,9 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
     let b_inner = Card.draw ~cache grid ~rect:bot_rect ~theme b_spec in
     if not (Rect.is_empty b_inner) then begin
       match model.work.late_approval_attempts with
-      | Observed.Failed { reason; retryable; at } ->
-          let clean = Ops_common.scrub_secrets_in_text reason in
+      | Observed.Failed _ as failure ->
           Ops_common.draw_observed_empty grid ~rect:b_inner ~theme
-            ~lang:model.lang
-            (Observed.failed ~reason:clean ~retryable ~at)
-            ~empty_msg:(Say.make ~ko:clean ~en:clean)
+            ~lang:model.lang failure ~empty_msg:Say.Common.no_data
       | Observed.Value _ | Observed.Loading _ | Observed.Absent
       | Observed.Unreported ->
           let card_bg = Color.of_rgb theme.surface_1 in

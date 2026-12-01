@@ -271,7 +271,7 @@ let apply_verifications
 let fail_verifications ?coverage ~now ~reason ~retryable t =
   { t with
     verifications =
-      Observed.settle (Observed.answer_failed { reason; retryable; at = now }) t.verifications;
+      Observed.settle (Observed.answer_failed (Observed.failure ~reason ~retryable ~at:now)) t.verifications;
     verification_failure = Some { reason; coverage };
   }
 
@@ -1524,7 +1524,7 @@ let fail_harness_read ~at ~reason ~retryable t =
     harness_health = Observed.invalidate t.harness_health;
     harness_read =
       Observed.settle
-        (Observed.answer_failed { reason; retryable; at })
+        (Observed.answer_failed (Observed.failure ~reason ~retryable ~at))
         (Observed.without_value t.harness_read);
   }
 
@@ -1641,7 +1641,7 @@ let apply_gate_snapshot ~observed_at (snap : Wire_work.gate_snapshot) t =
     | None -> Observed.settle (Observed.answer ~observed_at snap.pending) t.gate_pending
     | Some reason ->
         Observed.settle
-          (Observed.answer_failed { reason; retryable = true; at = observed_at })
+          (Observed.answer_failed (Observed.failure ~reason ~retryable:true ~at:observed_at))
           t.gate_pending
   in
   let base =

@@ -232,22 +232,21 @@ let draw_observed_empty grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang obs
     let px = rect.x + Int.min pad (Int.max 0 (rect.w - 1)) in
     let max_w = Int.max 0 (Rect.right rect - px - pad) in
     match obs with
-    | Observed.Failed { reason; _ } ->
-        let clean_reason = scrub_secrets_in_text reason in
-        Card.draw_left_rail ~bg ~tone:Theme.Status_critical grid ~x:px ~y:py
-          ~h:1 ~theme;
-        let line =
-          Glyph.to_utf8 Glyph.Live_failing ^ " "
-          ^ Say.resolve lang
-              (Say.make
-                 ~ko:("조회 실패: " ^ clean_reason)
-                 ~en:("Fetch failed: " ^ clean_reason))
+    | Observed.Failed failure ->
+        let label, tone =
+          match Observed.refusal_notice failure with
+          | Some notice -> notice, Theme.Status_attention
+          | None ->
+              let reason = scrub_secrets_in_text failure.reason in
+              Say.make ~ko:("조회 실패: " ^ reason) ~en:("Fetch failed: " ^ reason),
+              Theme.Status_critical
         in
+        Card.draw_left_rail ~bg ~tone grid ~x:px ~y:py ~h:1 ~theme;
         ignore
           (put_line ~clip:rect grid ~x:(px + 2) ~y:py
              ~max_w:(Int.max 0 (max_w - 2))
-             ~style:(Typography.status ~bg ~bold:true theme Theme.Status_critical)
-             line)
+             ~style:(Typography.status ~bg ~bold:true theme tone)
+             (Say.resolve lang label))
     | Observed.Loading _ ->
         let line =
           Glyph.to_utf8 Glyph.Transport_reconnecting ^ " "

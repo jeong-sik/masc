@@ -17,6 +17,13 @@ type http_error =
     }
   | Decode_error of string
 
+let scoped_read_refusal ~status (api_error : Wire_common.api_error option) =
+  match status, api_error with
+  | 409, Some err when err.code = Wire_common.Workspace_precondition_failed ->
+      Some Observed.Workspace_precondition
+  | 503, Some err when err.code = Wire_common.Server_booting -> Some Observed.Server_starting
+  | _, (None | Some _) -> None
+
 let transport_error_detail = function
   | Health.Connect_refused -> "connection refused"
   | Health.Timeout -> "request timed out"
@@ -128,25 +135,23 @@ let http_error_summary = function
   | Workspace_mismatch _ ->
       Say.make ~ko:"워크스페이스 불일치 · 재동기화"
         ~en:"Workspace mismatch · resyncing"
-  | Http_error
-      { status = 409; api_error = Some api_error; _ }
-    when api_error.code = Wire_common.Workspace_precondition_failed ->
-      Say.make ~ko:"워크스페이스 조건이 달라 서버가 요청을 거절했어요"
-        ~en:"Server declined the request because the workspace did not match"
-  | Http_error { status = 503; api_error = Some api_error; _ }
-    when api_error.code = Wire_common.Server_booting ->
-      Say.make ~ko:"서버가 시작 중이라 요청을 처리하지 않았어요"
-        ~en:"The server is starting and did not handle the request"
   | Http_error { status; body; api_error } -> (
-      match extract_http_error_reason ~body ~api_error with
-      | Some reason ->
-          Say.make
-            ~ko:(Printf.sprintf "HTTP %d: %s" status reason)
-            ~en:(Printf.sprintf "HTTP %d: %s" status reason)
+      match scoped_read_refusal ~status api_error with
+      | Some Observed.Workspace_precondition ->
+          Say.make ~ko:"워크스페이스 조건이 달라 서버가 요청을 거절했어요"
+            ~en:"Server declined the request because the workspace did not match"
+      | Some Observed.Server_starting ->
+          Say.make ~ko:"서버가 시작 중이라 요청을 처리하지 않았어요"
+            ~en:"The server is starting and did not handle the request"
       | None ->
-          Say.make
-            ~ko:(Printf.sprintf "API 오류 (HTTP %d)" status)
-            ~en:(Printf.sprintf "API error (HTTP %d)" status))
+          match extract_http_error_reason ~body ~api_error with
+          | Some reason ->
+              Say.make
+                ~ko:(Printf.sprintf "HTTP %d: %s" status reason)
+                ~en:(Printf.sprintf "HTTP %d: %s" status reason)
+          | None ->
+              Say.make ~ko:(Printf.sprintf "API 오류 (HTTP %d)" status)
+                ~en:(Printf.sprintf "API error (HTTP %d)" status))
   | Decode_error _ ->
       Say.make ~ko:"응답 디코드 오류" ~en:"Response decode error"
 
@@ -181,6 +186,18 @@ let http_error_retryable = function
   | Transport _ -> true
   | Http_error { status; _ } -> status >= 500 || status = 429
   | Workspace_mismatch _ | Decode_error _ -> false
+
+let read_failure ~request ~at err =
+  let detail = Chat_transcript.scrub_secrets_in_text (http_error_detail err) in
+  let retryable = http_error_retryable err in
+  let refusal =
+    match err with
+    | Http_error { status; api_error; _ } -> scoped_read_refusal ~status api_error
+    | Transport _ | Decode_error _ | Workspace_mismatch _ -> None
+  in
+  match refusal with
+  | Some refusal -> Observed.refused ~request refusal ~detail ~retryable ~at
+  | None -> Observed.failure ~reason:detail ~retryable ~at
 
 type ack_effect =
   | Ack_toast_only

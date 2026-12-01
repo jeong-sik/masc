@@ -3368,7 +3368,7 @@ let mark_chat_history_failed ~at ~keeper ~reason ~retryable t =
         chat_histories =
           String_map.add keeper
             (Observed.settle
-               (Observed.answer_failed { reason; retryable; at })
+               (Observed.answer_failed (Observed.failure ~reason ~retryable ~at))
                (Option.value held ~default:Observed.unreported))
             t.chat_histories;
       }

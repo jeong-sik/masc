@@ -1055,21 +1055,14 @@ let invalidate_reread_work_slot (work : Work_store.t) (cmd : Cmd.t) =
    | _ -> work)
   [@warning "-4"]
 
+type read_settlement = { settle_failed_read : 'a. 'a Observed.t -> 'a Observed.t }
+
 let apply_http_reply ~now (m : Model.t) reply =
-  let failed_slot err slot =
-    let reason =
-      Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
-    in
-    Observed.settle
-      (Observed.answer_failed
-         { reason; retryable = Msg.http_error_retryable err; at = now })
-      slot
-  in
   (* The branches that wrote their failure straight into the slot. The
      failure still replaces a value (see [Observed.without_value]). *)
   let settle_failed ~reason ~retryable slot =
     Observed.settle
-      (Observed.answer_failed { reason; retryable; at = now })
+      (Observed.answer_failed (Observed.failure ~reason ~retryable ~at:now))
       (Observed.without_value slot)
   in
   (* Every read failure lands on the slot its panel renders, so a failed fetch
@@ -1088,6 +1081,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _ -> fail m
     in
     record_http_incident ~now ~source ~context:(Say.make ~ko ~en) err m
+  in
+  let read_err_reply ~source ~ko ~en ~fail err =
+    let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in
+    let settle_failed_read slot = Observed.settle (Observed.answer_failed failure) slot in
+    err_reply ~source ~ko ~en ~fail:(fail { settle_failed_read }) err
   in
   let continue_turn_refresh (next, cmds) =
     if m.fleet.turns_refresh_queued && Epoch.equal next.Model.epoch m.epoch then
@@ -1221,15 +1219,15 @@ let apply_http_reply ~now (m : Model.t) reply =
              ))
         err m
   | Msg.Reply_auth_provider_accounts (Error err) ->
-      err_reply
-        ~fail:(fun m' ->
+      read_err_reply
+        ~fail:(fun { settle_failed_read } m' ->
           {
             m' with
             account =
               {
                 m'.account with
                 provider_accounts =
-                  failed_slot err m'.account.provider_accounts;
+                  settle_failed_read m'.account.provider_accounts;
               };
           })
         ~source:(Health.Source_runtime "provider_accounts")
@@ -1247,14 +1245,14 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~context:(Say.make ~ko:"연동 목록 조회" ~en:"Integrations fetch")
         ~toast:None err m
   | Msg.Reply_auth_integrations (Error err) ->
-      err_reply
-        ~fail:(fun m' ->
+      read_err_reply
+        ~fail:(fun { settle_failed_read } m' ->
           {
             m' with
             account =
               {
                 m'.account with
-                integrations = failed_slot err m'.account.integrations;
+                integrations = settle_failed_read m'.account.integrations;
               };
           })
         ~source:(Health.Source_runtime "integrations")
@@ -1473,14 +1471,14 @@ let apply_http_reply ~now (m : Model.t) reply =
              ))
         err m
   | Msg.Reply_auth_keepers (Error err) ->
-      err_reply
-        ~fail:(fun m' ->
+      read_err_reply
+        ~fail:(fun { settle_failed_read } m' ->
           {
             m' with
             personal_keepers =
               {
                 m'.personal_keepers with
-                keepers = failed_slot err m'.personal_keepers.keepers;
+                keepers = settle_failed_read m'.personal_keepers.keepers;
               };
           })
         ~source:(Health.Source_runtime "personal_keepers")
@@ -1697,8 +1695,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       if not matches_selection then (m, [])
       else
-        err_reply
-          ~fail:(fun m' ->
+        read_err_reply
+          ~fail:(fun { settle_failed_read } m' ->
             (* Another keeper's cached conversation is not this read's
                value, so the failure settles as if the slot held nothing. *)
             let held =
@@ -1707,7 +1705,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   Observed.unreported
               | Some _ | None -> m'.personal_keepers.conversation
             in
-            let conversation = failed_slot err held in
+            let conversation = settle_failed_read held in
             {
               m' with
               personal_keepers = { m'.personal_keepers with conversation };
@@ -2208,10 +2206,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       else (m1, [])
   | Msg.Reply_dashboard_shell (Error err) ->
       let m_failed, inc_cmds =
-        err_reply
+        read_err_reply
           ~fail:
-            (on_fleet (fun (x : Fleet_store.t) ->
-                 { x with shell = failed_slot err x.shell }))
+            (fun { settle_failed_read } ->
+              (on_fleet (fun (x : Fleet_store.t) ->
+                 { x with shell = settle_failed_read x.shell })))
           ~source:Health.Source_client_http ~ko:"대시보드 셸 조회"
           ~en:"Dashboard shell fetch" err
       in
@@ -2268,10 +2267,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, cmds)
   | Msg.Reply_keepers_roster (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_fleet (fun (x : Fleet_store.t) ->
-               { x with keepers = failed_slot err x.keepers }))
+          (fun { settle_failed_read } ->
+            (on_fleet (fun (x : Fleet_store.t) ->
+               { x with keepers = settle_failed_read x.keepers })))
         ~source:Health.Source_client_http ~ko:"키퍼 목록 조회"
         ~en:"Keepers roster fetch" err
   | Msg.Reply_keepers_roster_extras extras ->
@@ -2298,14 +2298,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       continue_turn_refresh
         ({ m with fleet = Fleet_store.apply_turns ~observed_at:now rows m.fleet }, [])
   | Msg.Reply_keeper_turns (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_fleet (fun (x : Fleet_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_fleet (fun (x : Fleet_store.t) ->
                { x with
-                 turns = failed_slot err x.turns;
+                 turns = settle_failed_read x.turns;
                  turns_background_refresh = false;
                  turns_refresh_queued = false;
-               }))
+               })))
         ~source:Health.Source_client_http ~ko:"키퍼 턴 상태 조회"
         ~en:"Keeper turns fetch" err
       |> continue_turn_refresh
@@ -2321,12 +2322,13 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_keeper_turn_records { keeper; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_fleet (fun (x : Fleet_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_fleet (fun (x : Fleet_store.t) ->
                Fleet_store.set_turn_records ~keeper
-                 (failed_slot err (Fleet_store.turn_records_for ~keeper x))
-                 x))
+                 (settle_failed_read (Fleet_store.turn_records_for ~keeper x))
+                 x)))
         ~source:(Health.Source_keeper keeper) ~ko:"턴 기록 조회"
         ~en:"Turn records fetch" err
   | Msg.Reply_chat_queue { keeper; requested_at; operations; running_batch; result } ->
@@ -2371,11 +2373,8 @@ let apply_http_reply ~now (m : Model.t) reply =
              let read =
                Observed.settle
                  (Observed.answer_failed
-                    {
-                      reason = Msg.http_error_detail err;
-                      retryable = Msg.http_error_retryable err;
-                      at = requested_at;
-                    })
+                    (Msg.read_failure ~request:(Say.make ~ko:"채팅 대기열 조회" ~en:"Chat queue fetch")
+                       ~at:requested_at err))
                  (Fleet_store.queue_read_slot prior)
              in
              let operations, running_batch =
@@ -2883,26 +2882,28 @@ let apply_http_reply ~now (m : Model.t) reply =
       let work = Work_store.apply_planning_tasks ~observed_at:now planning m.work in
       ({ m with work } |> Model.sync_effective_scorecard ~now, [])
   | Msg.Reply_planning (Error (Msg.Planning_goals_failed error)) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun work ->
+          (fun { settle_failed_read } ->
+            (on_work (fun work ->
                let planning =
                  match work.planning with
                  | Observed.Loading _ -> Observed.unreported
                  (* The tasks call never goes out: the planning read ends here. *)
-                 | Observed.Value _ as read -> failed_slot error read
+                 | Observed.Value _ as read -> settle_failed_read read
                  | (Observed.Unreported | Observed.Absent | Observed.Failed _) as read ->
                      read
                in
                { work with
                  planning;
-                 planning_goals = failed_slot error (Work_store.goals_read work) }))
+                 planning_goals = settle_failed_read (Work_store.goals_read work) })))
         ~source:Health.Source_client_http ~ko:"목표 조회" ~en:"Goals fetch" error
   | Msg.Reply_planning (Error (Msg.Planning_tasks_failed error)) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun work ->
-               { work with planning = failed_slot error work.planning }))
+          (fun { settle_failed_read } ->
+            (on_work (fun work ->
+               { work with planning = settle_failed_read work.planning })))
         ~source:Health.Source_client_http ~ko:"연결 작업 조회"
         ~en:"Linked tasks fetch" error
   | Msg.Reply_planning_backlog counts ->
@@ -2948,20 +2949,22 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( { m with work = Work_store.apply_schedules ~observed_at:now scheds m.work }
       , [] )
   | Msg.Reply_schedules (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun (x : Work_store.t) ->
-               { x with schedules = failed_slot err x.schedules }))
+          (fun { settle_failed_read } ->
+            (on_work (fun (x : Work_store.t) ->
+               { x with schedules = settle_failed_read x.schedules })))
         ~source:Health.Source_client_http ~ko:"일정 조회"
         ~en:"Schedules fetch" err
   | Msg.Reply_asks (Ok asks) ->
       let work = Work_store.apply_asks ~observed_at:now asks m.work in
       (Model.rebuild_attention { m with work }, [])
   | Msg.Reply_asks (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun (x : Work_store.t) ->
-               { x with asks = failed_slot err x.asks }))
+          (fun { settle_failed_read } ->
+            (on_work (fun (x : Work_store.t) ->
+               { x with asks = settle_failed_read x.asks })))
         ~source:Health.Source_client_http ~ko:"질문 목록 조회"
         ~en:"Asks fetch" err
   | Msg.Reply_tool_approvals (Ok approvals) ->
@@ -2970,10 +2973,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (Model.rebuild_attention { m with work }, [])
   | Msg.Reply_tool_approvals (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun (x : Work_store.t) ->
-               { x with tool_approvals = failed_slot err x.tool_approvals }))
+          (fun { settle_failed_read } ->
+            (on_work (fun (x : Work_store.t) ->
+               { x with tool_approvals = settle_failed_read x.tool_approvals })))
         ~source:Health.Source_client_http ~ko:"도구 승인 대기 조회"
         ~en:"Tool approvals fetch" err
   | Msg.Reply_candle_ledger (Ok ledger) ->
@@ -2983,10 +2987,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_candle_ledger (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun (x : Work_store.t) ->
-               { x with candle_ledger = failed_slot err x.candle_ledger }))
+          (fun { settle_failed_read } ->
+            (on_work (fun (x : Work_store.t) ->
+               { x with candle_ledger = settle_failed_read x.candle_ledger })))
         ~source:Health.Source_client_http ~ko:"캔들 원장 조회"
         ~en:"Candle ledger fetch" err
   | Msg.Reply_work_mutation
@@ -3210,10 +3215,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_board_feed (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_knowledge (fun (x : Knowledge_store.t) ->
-               { x with board = failed_slot err x.board }))
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_store.t) ->
+               { x with board = settle_failed_read x.board })))
         ~source:Health.Source_client_http ~ko:"보드 피드 조회"
         ~en:"Board feed fetch" err
   | Msg.Reply_board_thread { post_id; result = Ok ((tp, _) as thread) } ->
@@ -3291,10 +3297,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with knowledge = { m.knowledge with board_hearths } }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_knowledge (fun (x : Knowledge_store.t) ->
-                   { x with board_hearths = failed_slot err x.board_hearths }))
+              (fun { settle_failed_read } ->
+                (on_knowledge (fun (x : Knowledge_store.t) ->
+                   { x with board_hearths = settle_failed_read x.board_hearths })))
             ~source:Health.Source_client_http ~ko:"서브보드 목록 조회"
             ~en:"Board hearths fetch" err)
   | Msg.Reply_board_comment { post_id; result = Ok () } ->
@@ -3794,10 +3801,11 @@ let apply_http_reply ~now (m : Model.t) reply =
          list could not name one. Ask for the page the index selected. *)
       (next, View_fetches.selected_wiki_page_fetch next)
   | Msg.Reply_wiki_index (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_knowledge (fun (x : Knowledge_store.t) ->
-               { x with wiki_index = failed_slot err x.wiki_index }))
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_store.t) ->
+               { x with wiki_index = settle_failed_read x.wiki_index })))
         ~source:Health.Source_client_http ~ko:"위키 색인 조회"
         ~en:"Wiki index fetch" err
   | Msg.Reply_wiki_page { page; result = Ok detail } ->
@@ -3832,17 +3840,18 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, if landed_selected then View_fetches.selected_wiki_page_fetch next else [])
   | Msg.Reply_wiki_page { page; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_knowledge (fun (x : Knowledge_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_store.t) ->
                let x =
                  Knowledge_store.set_wiki_page ~slug:page
-                   (failed_slot err (Knowledge_store.wiki_page_for ~slug:page x))
+                   (settle_failed_read (Knowledge_store.wiki_page_for ~slug:page x))
                    x
                in
                if Option.equal String.equal x.pending_wiki_edit_slug (Some page)
                then Knowledge_store.clear_pending_wiki_edit x
-               else x))
+               else x)))
         ~source:Health.Source_client_http ~ko:"위키 문서 조회"
         ~en:"Wiki page fetch" err
   | Msg.Reply_wiki_log (Ok log) ->
@@ -3853,10 +3862,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_wiki_log (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_knowledge (fun (x : Knowledge_store.t) ->
-               { x with wiki_log = failed_slot err x.wiki_log }))
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_store.t) ->
+               { x with wiki_log = settle_failed_read x.wiki_log })))
         ~source:Health.Source_client_http ~ko:"위키 변경 이력 조회"
         ~en:"Wiki log fetch" err
   | Msg.Reply_wiki_search (Ok search) ->
@@ -3867,10 +3877,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_wiki_search (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_knowledge (fun (x : Knowledge_store.t) ->
-               { x with wiki_search = failed_slot err x.wiki_search }))
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_store.t) ->
+               { x with wiki_search = settle_failed_read x.wiki_search })))
         ~source:Health.Source_client_http ~ko:"위키 검색"
         ~en:"Wiki search" err
   | Msg.Reply_wiki_lint (Ok lint) ->
@@ -3881,10 +3892,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_wiki_lint (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_knowledge (fun (x : Knowledge_store.t) ->
-               { x with wiki_lint = failed_slot err x.wiki_lint }))
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_store.t) ->
+               { x with wiki_lint = settle_failed_read x.wiki_lint })))
         ~source:Health.Source_client_http ~ko:"위키 린트 조회"
         ~en:"Wiki lint fetch" err
   | Msg.Reply_wiki_put { page; result = Ok saved } ->
@@ -3985,12 +3997,13 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, detail_cmds)
   | Msg.Reply_artifacts { generation; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_knowledge (fun (x : Knowledge_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_store.t) ->
                if generation = x.artifact_list_generation then
-                 { x with artifacts = failed_slot err x.artifacts }
-               else x))
+                 { x with artifacts = settle_failed_read x.artifacts }
+               else x)))
         ~source:Health.Source_client_http ~ko:"산출물 목록 조회"
         ~en:"Artifacts fetch" err
   | Msg.Reply_artifact_detail { id; result = Ok detail } ->
@@ -4052,10 +4065,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with knowledge = { m.knowledge with artifact_checks } }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_knowledge (fun (x : Knowledge_store.t) ->
-                   { x with artifact_checks = failed_slot err x.artifact_checks }))
+              (fun { settle_failed_read } ->
+                (on_knowledge (fun (x : Knowledge_store.t) ->
+                   { x with artifact_checks = settle_failed_read x.artifact_checks })))
             ~source:Health.Source_client_http ~ko:"산출물 확인 체크 조회"
             ~en:"Artifact checks fetch" err)
   | Msg.Reply_artifact_check { id = _; result = Ok chk } ->
@@ -4126,10 +4140,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_world_memory (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_knowledge (fun (x : Knowledge_store.t) ->
-               { x with world_memory = failed_slot err x.world_memory }))
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_store.t) ->
+               { x with world_memory = settle_failed_read x.world_memory })))
         ~source:Health.Source_client_http ~ko:"세계 기억 조회"
         ~en:"World memory fetch" err
   | Msg.Reply_memory_diff { keeper; window; result = Ok diff } ->
@@ -4156,13 +4171,14 @@ let apply_http_reply ~now (m : Model.t) reply =
         , [] )
       else (m, [])
   | Msg.Reply_memory_diff { keeper; window; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_knowledge (fun (x : Knowledge_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_store.t) ->
                Knowledge_store.set_memory_diff ~keeper ~window
-                 (failed_slot err
+                 (settle_failed_read
                     (Knowledge_store.memory_diff_for ~keeper ~window x))
-                 x))
+                 x)))
         ~source:Health.Source_client_http ~ko:"기억 변화 조회"
         ~en:"Memory diff fetch" err
   | Msg.Reply_keeper_memory_os_internals { keeper; result = Ok internals } ->
@@ -4194,13 +4210,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_knowledge (fun (x : Knowledge_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_knowledge (fun (x : Knowledge_store.t) ->
                    Knowledge_store.set_memory_os_internals ~keeper
-                     (failed_slot err
+                     (settle_failed_read
                         (Knowledge_store.memory_os_internals_for ~keeper x))
-                     x))
+                     x)))
             ~source:Health.Source_client_http ~ko:"메모리 OS 내부 상태 조회"
             ~en:"Memory OS internals fetch" err)
   | Msg.Reply_keeper_memory_facts { keeper; result = Ok facts } ->
@@ -4241,13 +4258,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_knowledge (fun (x : Knowledge_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_knowledge (fun (x : Knowledge_store.t) ->
                    Knowledge_store.set_keeper_memory_facts ~keeper
-                     (failed_slot err
+                     (settle_failed_read
                         (Knowledge_store.keeper_memory_facts_for ~keeper x))
-                     x))
+                     x)))
             ~source:(Health.Source_keeper keeper)
             ~ko:("키퍼 기억 사실 조회: " ^ keeper)
             ~en:("Keeper memory facts fetch: " ^ keeper)
@@ -4279,13 +4297,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_knowledge (fun (x : Knowledge_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_knowledge (fun (x : Knowledge_store.t) ->
                    Knowledge_store.set_keeper_memory_activity ~keeper
-                     (failed_slot err
+                     (settle_failed_read
                         (Knowledge_store.keeper_memory_activity_for ~keeper x))
-                     x))
+                     x)))
             ~source:(Health.Source_keeper keeper)
             ~ko:("키퍼 기억 변천 조회: " ^ keeper)
             ~en:("Keeper memory activity fetch: " ^ keeper)
@@ -4445,10 +4464,11 @@ let apply_http_reply ~now (m : Model.t) reply =
             in
             { m with keeper_context = { m.keeper_context with by_keeper } }
           in
-          err_reply
+          read_err_reply
             ~fail:
-              (on_kc (fun s ->
-                   { s with provider_input = failed_slot err s.provider_input }))
+              (fun { settle_failed_read } ->
+                (on_kc (fun s ->
+                   { s with provider_input = settle_failed_read s.provider_input })))
             ~source:(Health.Source_keeper keeper) ~ko:"프로바이더 입력 조회"
             ~en:"Provider input fetch" err)
   | Msg.Reply_keeper_provider_input_part
@@ -4475,12 +4495,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Msg.Http_error { status = 404; _ } -> (m, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
-            ~fail:(fun m ->
+          read_err_reply
+            ~fail:(fun { settle_failed_read } m ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let by_keeper =
                 Keeper_context_store.String_map.add keeper
-                  { st with part_content = failed_slot err st.part_content }
+                  { st with part_content = settle_failed_read st.part_content }
                   m.keeper_context.by_keeper
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
@@ -4507,12 +4527,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
-            ~fail:(fun m ->
+          read_err_reply
+            ~fail:(fun { settle_failed_read } m ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let by_keeper =
                 Keeper_context_store.String_map.add keeper
-                  { st with cache_outcome = failed_slot err st.cache_outcome }
+                  { st with cache_outcome = settle_failed_read st.cache_outcome }
                   m.keeper_context.by_keeper
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
@@ -4538,12 +4558,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
-            ~fail:(fun m ->
+          read_err_reply
+            ~fail:(fun { settle_failed_read } m ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let by_keeper =
                 Keeper_context_store.String_map.add keeper
-                  { st with next_request = failed_slot err st.next_request }
+                  { st with next_request = settle_failed_read st.next_request }
                   m.keeper_context.by_keeper
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
@@ -4576,15 +4596,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
-            ~fail:(fun m ->
+          read_err_reply
+            ~fail:(fun { settle_failed_read } m ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let by_keeper =
                 Keeper_context_store.String_map.add keeper
-                  {
-                    st with
-                    prompt_captures = failed_slot err st.prompt_captures;
-                  }
+                  { st with prompt_captures = settle_failed_read st.prompt_captures }
                   m.keeper_context.by_keeper
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
@@ -4692,12 +4709,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
-            ~fail:(fun m ->
+          read_err_reply
+            ~fail:(fun { settle_failed_read } m ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let by_keeper =
                 Keeper_context_store.String_map.add keeper
-                  { st with turn_transcript = failed_slot err st.turn_transcript }
+                  { st with turn_transcript = settle_failed_read st.turn_transcript }
                   m.keeper_context.by_keeper
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
@@ -4723,12 +4740,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
-            ~fail:(fun m ->
+          read_err_reply
+            ~fail:(fun { settle_failed_read } m ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let by_keeper =
                 Keeper_context_store.String_map.add keeper
-                  { st with tool_stats = failed_slot err st.tool_stats }
+                  { st with tool_stats = settle_failed_read st.tool_stats }
                   m.keeper_context.by_keeper
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
@@ -5520,14 +5537,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with keeper_context }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
-            ~fail:(fun m ->
+          read_err_reply
+            ~fail:(fun { settle_failed_read } m ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let st' =
                 match turn_ref with
                 | Some _ ->
-                    { st with call_evidence = failed_slot err st.call_evidence }
-                | None -> { st with tool_calls = failed_slot err st.tool_calls }
+                    { st with call_evidence = settle_failed_read st.call_evidence }
+                | None -> { st with tool_calls = settle_failed_read st.tool_calls }
               in
               let by_keeper =
                 Keeper_context_store.String_map.add keeper st'
@@ -5597,10 +5614,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_provider_usage (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with usage_windows = failed_slot err x.usage_windows }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with usage_windows = settle_failed_read x.usage_windows })))
         ~source:(Health.Source_runtime "usage") ~ko:"프로바이더 할당 조회"
         ~en:"Provider usage fetch" err
   | Msg.Reply_provider_usage_history (Ok hist) ->
@@ -5611,10 +5629,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_provider_usage_history (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with usage_history = failed_slot err x.usage_history }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with usage_history = settle_failed_read x.usage_history })))
         ~source:(Health.Source_runtime "usage_history")
         ~ko:"프로바이더 사용 이력 조회" ~en:"Provider usage history fetch" err
   | Msg.Reply_keeper_costs (Ok costs) ->
@@ -5626,10 +5645,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         |> Model.sync_effective_scorecard ~now
       , [] )
   | Msg.Reply_keeper_costs (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with keeper_costs = failed_slot err x.keeper_costs }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with keeper_costs = settle_failed_read x.keeper_costs })))
         ~source:(Health.Source_runtime "costs") ~ko:"키퍼 비용 조회"
         ~en:"Keeper costs fetch" err
   | Msg.Reply_efficiency (Ok eff) ->
@@ -5639,10 +5659,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_efficiency (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with efficiency = failed_slot err x.efficiency }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with efficiency = settle_failed_read x.efficiency })))
         ~source:(Health.Source_runtime "efficiency") ~ko:"효율 지표 조회"
         ~en:"Efficiency fetch" err
   | Msg.Reply_models_metrics (Ok mm) ->
@@ -5654,10 +5675,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         |> Model.sync_effective_scorecard ~now
       , [] )
   | Msg.Reply_models_metrics (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with models_metrics = failed_slot err x.models_metrics }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with models_metrics = settle_failed_read x.models_metrics })))
         ~source:(Health.Source_runtime "models_metrics")
         ~ko:"모델 메트릭 조회" ~en:"Model metrics fetch" err
   | Msg.Reply_runtime_metrics (Ok rm) ->
@@ -5682,10 +5704,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with runtime }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with runtime_metrics = failed_slot err x.runtime_metrics }))
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
+                   { x with runtime_metrics = settle_failed_read x.runtime_metrics })))
             ~source:(Health.Source_runtime "runtime_metrics")
             ~ko:"런타임 메트릭 조회" ~en:"Runtime metrics fetch" err)
   | Msg.Reply_runtime_resolved (Ok resolved) ->
@@ -5710,10 +5733,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_runtime_resolved (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with runtime_resolved = failed_slot err x.runtime_resolved }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with runtime_resolved = settle_failed_read x.runtime_resolved })))
         ~source:(Health.Source_runtime "resolved") ~ko:"페일오버 레인 조회"
         ~en:"Runtime lanes fetch" err
   | Msg.Reply_runtime_config_raw (Ok meta) ->
@@ -5738,10 +5762,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with runtime }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with runtime_config_raw = failed_slot err x.runtime_config_raw }))
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
+                   { x with runtime_config_raw = settle_failed_read x.runtime_config_raw })))
             ~source:(Health.Source_runtime "config_raw")
             ~ko:"런타임 설정 원본 조회" ~en:"Runtime raw config fetch" err)
   | Msg.Reply_setup_inventory (Ok inv) ->
@@ -5765,10 +5790,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with runtime }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with setup_inventory = failed_slot err x.setup_inventory }))
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
+                   { x with setup_inventory = settle_failed_read x.setup_inventory })))
             ~source:(Health.Source_runtime "setup_inventory")
             ~ko:"셋업 인벤토리 조회" ~en:"Setup inventory fetch" err)
   | Msg.Reply_setup_login_receipt (Ok receipt) ->
@@ -6221,10 +6247,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_runtime_probe (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with runtime_probe = failed_slot err x.runtime_probe }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with runtime_probe = settle_failed_read x.runtime_probe })))
         ~source:(Health.Source_runtime "probe") ~ko:"런타임 프로브 조회"
         ~en:"Runtime probe fetch" err
   | Msg.Reply_exact_lane_runs (Ok runs) ->
@@ -6235,10 +6262,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_exact_lane_runs (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with exact_lane_runs = failed_slot err x.exact_lane_runs }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with exact_lane_runs = settle_failed_read x.exact_lane_runs })))
         ~source:(Health.Source_runtime "exact") ~ko:"교차 검증 레인 조회"
         ~en:"Exact lanes fetch" err
   | Msg.Reply_fusion_runs (Ok runs) ->
@@ -6249,10 +6277,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_fusion_runs (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with fusion_runs = failed_slot err x.fusion_runs }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with fusion_runs = settle_failed_read x.fusion_runs })))
         ~source:(Health.Source_runtime "fusion") ~ko:"퓨전 실행 조회"
         ~en:"Fusion runs fetch" err
   | Msg.Reply_fusion_launch (Ok ()) ->
@@ -6284,10 +6313,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, [])
   | Msg.Reply_tool_series (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with tool_series = failed_slot err x.tool_series }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with tool_series = settle_failed_read x.tool_series })))
         ~source:(Health.Source_runtime "tools") ~ko:"도구 시계열 조회"
         ~en:"Tool series fetch" err
   | Msg.Reply_tool_series_summary { tool; since_hours; result = Ok summary } ->
@@ -6311,14 +6341,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       let next = { m with runtime } |> refresh_sandboxes_fallback ~now in
       (next, [])
   | Msg.Reply_tool_series_summary { tool; since_hours = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
                match tool with
                | Some _ ->
-                   { x with tool_detail_series = failed_slot err x.tool_detail_series }
+                   { x with tool_detail_series = settle_failed_read x.tool_detail_series }
                | None ->
-                   { x with tool_series_summary = failed_slot err x.tool_series_summary }))
+                   { x with tool_series_summary = settle_failed_read x.tool_series_summary })))
         ~source:(Health.Source_runtime "tools") ~ko:"도구 시계열 요약 조회"
         ~en:"Tool series summary fetch" err
   | Msg.Reply_tools_dashboard { keeper = req_keeper; result = Ok snap } ->
@@ -6375,10 +6406,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_tools_dashboard { keeper = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with tools_dashboard = failed_slot err x.tools_dashboard }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with tools_dashboard = settle_failed_read x.tools_dashboard })))
         ~source:(Health.Source_runtime "tools") ~ko:"도구 대시보드 조회"
         ~en:"Tools dashboard fetch" err
   | Msg.Reply_skills (Ok snap) ->
@@ -6407,10 +6439,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with runtime = { m.runtime with skills } }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with skills = failed_slot err x.skills }))
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
+                   { x with skills = settle_failed_read x.skills })))
             ~source:(Health.Source_runtime "skills") ~ko:"스킬 스냅샷 조회"
             ~en:"Skills snapshot fetch" err)
   | Msg.Reply_connectors (Ok conns) ->
@@ -6444,10 +6477,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, name_cmds)
   | Msg.Reply_connectors (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with connectors = failed_slot err x.connectors }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with connectors = settle_failed_read x.connectors })))
         ~source:(Health.Source_runtime "connectors") ~ko:"커넥터 조회"
         ~en:"Connectors fetch" err
   | Msg.Reply_browser_lane (Ok bl) ->
@@ -6493,10 +6527,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, tab_cmds)
   | Msg.Reply_browser_lane (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with browser_lane = failed_slot err x.browser_lane }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with browser_lane = settle_failed_read x.browser_lane })))
         ~source:(Health.Source_runtime "browser") ~ko:"브라우저 레인 조회"
         ~en:"Browser lane fetch" err
   | Msg.Reply_browser_tabs { client_id; result = Ok resp } ->
@@ -6557,10 +6592,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with runtime }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with lane_addons = failed_slot err x.lane_addons }))
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
+                   { x with lane_addons = settle_failed_read x.lane_addons })))
             ~source:(Health.Source_runtime "lane_addons")
             ~ko:"애드온 레인 조회" ~en:"Lane addons fetch" err)
   | Msg.Reply_lane_addon_asks (Ok asks) ->
@@ -6584,13 +6620,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with runtime }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
                    {
                      x with
-                     lane_addon_asks = failed_slot err x.lane_addon_asks;
-                   }))
+                     lane_addon_asks = settle_failed_read x.lane_addon_asks;
+                   })))
             ~source:(Health.Source_runtime "lane_addon_asks")
             ~ko:"애드온 질문 목록 조회" ~en:"Lane addon asks fetch" err)
   | Msg.Reply_lane_addon_ask_answer { declaration_id; ask_id; result = Ok () }
@@ -6867,10 +6904,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_mcp_clients (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with mcp_clients = failed_slot err x.mcp_clients }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with mcp_clients = settle_failed_read x.mcp_clients })))
         ~source:(Health.Source_runtime "clients") ~ko:"클라이언트 조회"
         ~en:"MCP clients fetch" err
   | Msg.Reply_sandboxes (Ok None) ->
@@ -6884,14 +6922,15 @@ let apply_http_reply ~now (m : Model.t) reply =
           finish_fleet_sandboxes (Model.sandboxes_from_roster ~now m) m
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_infra (fun (x : Infra_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_infra (fun (x : Infra_store.t) ->
                    let retain = sandbox_read_can_retain err in
                    let last = if retain then x.sandboxes else Observed.unreported in
                    { x with
-                     sandboxes = failed_slot err last;
-                     sandboxes_fallback_404 = retain && x.sandboxes_fallback_404 }))
+                     sandboxes = settle_failed_read last;
+                     sandboxes_fallback_404 = retain && x.sandboxes_fallback_404 })))
             ~source:(Health.Source_sandbox "fleet") ~ko:"샌드박스 조회"
             ~en:"Sandboxes fetch" err)
   | Msg.Reply_keeper_sandbox { keeper; result } ->
@@ -6915,12 +6954,13 @@ let apply_http_reply ~now (m : Model.t) reply =
               let infra = Infra_store.set_keeper_sandbox ~keeper Observed.absent m.infra in
               ({ m with infra }, [])
             else
-              err_reply
+              read_err_reply
                 ~fail:
-                  (on_infra (fun x ->
+                  (fun { settle_failed_read } ->
+                    (on_infra (fun x ->
                        Infra_store.set_keeper_sandbox ~keeper
                          ~retain_detail:(sandbox_read_can_retain err)
-                         (failed_slot err Observed.unreported) x))
+                         (settle_failed_read Observed.unreported) x)))
                 ~source:(Health.Source_sandbox keeper) ~ko:"키퍼 샌드박스 조회"
                 ~en:"Keeper sandbox fetch" err
       in
@@ -6944,10 +6984,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, extra_cmds)
   | Msg.Reply_repositories (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
-               { x with repositories = failed_slot err x.repositories }))
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               { x with repositories = settle_failed_read x.repositories })))
         ~source:Health.Source_client_http ~ko:"저장소 목록 조회"
         ~en:"Repositories fetch" err
   | Msg.Reply_repository_pulls (Ok snap) ->
@@ -6957,10 +6998,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_repository_pulls (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
-               { x with repository_pulls = failed_slot err x.repository_pulls }))
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               { x with repository_pulls = settle_failed_read x.repository_pulls })))
         ~source:Health.Source_client_http ~ko:"저장소 PR 조회"
         ~en:"Repository PRs fetch" err
   | Msg.Reply_repository_detail { repo_id; result = Ok obs } ->
@@ -6972,9 +7014,10 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_repository_detail { repo_id; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (Infra_store.fail_repository_detail ~repo_id (failed_slot err)))
+          (fun { settle_failed_read } ->
+            (on_infra (Infra_store.fail_repository_detail ~repo_id (settle_failed_read))))
         ~source:Health.Source_client_http ~ko:"저장소 Git 상태 조회"
         ~en:"Repository git status fetch" err
   | Msg.Reply_repository_activity { repo_id; result = Ok activity } ->
@@ -6986,9 +7029,10 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_repository_activity { repo_id; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (Infra_store.fail_repo_activity ~repo_id (failed_slot err)))
+          (fun { settle_failed_read } ->
+            (on_infra (Infra_store.fail_repo_activity ~repo_id (settle_failed_read))))
         ~source:Health.Source_client_http ~ko:"파일 변경 조회"
         ~en:"File changes fetch" err
   | Msg.Reply_system_logs (Ok entries) ->
@@ -7024,10 +7068,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       ({ m with config; lang; theme_preset; knowledge }, [])
   | Msg.Reply_tui_preferences (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_config (fun (x : Config_store.t) ->
-               { x with preferences = failed_slot err x.preferences }))
+          (fun { settle_failed_read } ->
+            (on_config (fun (x : Config_store.t) ->
+               { x with preferences = settle_failed_read x.preferences })))
         ~source:Health.Source_client_http ~ko:"TUI 설정 조회"
         ~en:"TUI preferences fetch" err
   | Msg.Reply_config_schema_meta { target; meta } ->
@@ -7044,10 +7089,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       , [] )
   | Msg.Reply_config_schema { target; result = Error err } ->
       if Config_store.equal_config_target target m.config.target then
-        err_reply
+        read_err_reply
           ~fail:
-            (on_config (fun (x : Config_store.t) ->
-                 { x with schema = failed_slot err x.schema }))
+            (fun { settle_failed_read } ->
+              (on_config (fun (x : Config_store.t) ->
+                 { x with schema = settle_failed_read x.schema })))
           ~source:Health.Source_client_http ~ko:"설정 스키마 조회"
           ~en:"Config schema fetch" err
       else (m, [])
@@ -7842,10 +7888,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, detail_cmds)
   | Msg.Reply_fusion_runs_snapshot (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with fusion_runs = failed_slot err x.fusion_runs }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with fusion_runs = settle_failed_read x.fusion_runs })))
         ~source:Health.Source_client_http ~ko:"퓨전 실행 목록 조회"
         ~en:"Fusion runs fetch" err
   | Msg.Reply_fusion_run_detail { run_id; result = Ok detail } ->
@@ -7867,10 +7914,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
           if not (fusion_detail_matches_active m run_id) then (m, [])
           else
-            err_reply
+            read_err_reply
               ~fail:
-                (on_runtime (fun (x : Runtime_store.t) ->
-                     { x with fusion_detail = failed_slot err x.fusion_detail }))
+                (fun { settle_failed_read } ->
+                  (on_runtime (fun (x : Runtime_store.t) ->
+                     { x with fusion_detail = settle_failed_read x.fusion_detail })))
               ~source:Health.Source_client_http ~ko:"퓨전 상세 조회"
               ~en:"Fusion detail fetch" err)
   | Msg.Reply_fusion_config (Ok cfg) ->
@@ -7890,10 +7938,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with runtime }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with fusion_config = failed_slot err x.fusion_config }))
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
+                   { x with fusion_config = settle_failed_read x.fusion_config })))
             ~source:Health.Source_client_http ~ko:"퓨전 설정 조회"
             ~en:"Fusion config fetch" err)
   | Msg.Reply_fusion_board_evidence { post_id; result = Ok post } ->
@@ -7908,14 +7957,15 @@ let apply_http_reply ~now (m : Model.t) reply =
           { m with runtime }
       , [] )
   | Msg.Reply_fusion_board_evidence { post_id = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
                {
                  x with
                  fusion_board_evidence =
-                   failed_slot err x.fusion_board_evidence;
-               }))
+                   settle_failed_read x.fusion_board_evidence;
+               })))
         ~source:Health.Source_client_http ~ko:"퓨전 보드 증거 조회"
         ~en:"Fusion board evidence fetch" err
   | Msg.Reply_harness_health_started since_ns ->
@@ -7971,14 +8021,15 @@ let apply_http_reply ~now (m : Model.t) reply =
           if not (verification_evidence_matches_active m verification_id) then
             (m, [])
           else
-            err_reply
+            read_err_reply
               ~fail:
-                (on_work (fun (x : Work_store.t) ->
+                (fun { settle_failed_read } ->
+                  (on_work (fun (x : Work_store.t) ->
                      {
                        x with
                        verification_evidence =
-                         failed_slot err x.verification_evidence;
-                     }))
+                         settle_failed_read x.verification_evidence;
+                     })))
               ~source:Health.Source_client_http ~ko:"검증 증거 조회"
               ~en:"Verification evidence fetch" err)
   | Msg.Reply_verification_summary (Ok summary) ->
@@ -7989,13 +8040,14 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_verification_summary (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun (x : Work_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_work (fun (x : Work_store.t) ->
                {
                  x with
-                 verification_summary = failed_slot err x.verification_summary;
-               }))
+                 verification_summary = settle_failed_read x.verification_summary;
+               })))
         ~source:Health.Source_client_http ~ko:"검증 요약 조회"
         ~en:"Verification summary fetch" err
   | Msg.Reply_verification_specs (Ok specs) ->
@@ -8006,13 +8058,14 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_verification_specs (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun (x : Work_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_work (fun (x : Work_store.t) ->
                {
                  x with
-                 verification_specs = failed_slot err x.verification_specs;
-               }))
+                 verification_specs = settle_failed_read x.verification_specs;
+               })))
         ~source:Health.Source_client_http ~ko:"TLA+ 명세 조회"
         ~en:"Verification specs fetch" err
   | Msg.Reply_verification_tlc_results (Ok tlc) ->
@@ -8023,14 +8076,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_verification_tlc_results (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun (x : Work_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_work (fun (x : Work_store.t) ->
                {
                  x with
                  verification_tlc_results =
-                   failed_slot err x.verification_tlc_results;
-               }))
+                   settle_failed_read x.verification_tlc_results;
+               })))
         ~source:Health.Source_client_http ~ko:"TLC 결과 조회"
         ~en:"TLC results fetch" err
   | Msg.Reply_activity_events (Ok (items, _next_seq)) ->
@@ -8060,10 +8114,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
           if not (runtime_trace_matches_active m keeper) then (m, [])
           else
-            err_reply
+            read_err_reply
               ~fail:
-                (on_infra (fun (x : Infra_store.t) ->
-                     { x with runtime_trace = failed_slot err x.runtime_trace }))
+                (fun { settle_failed_read } ->
+                  (on_infra (fun (x : Infra_store.t) ->
+                     { x with runtime_trace = settle_failed_read x.runtime_trace })))
               ~source:Health.Source_client_http ~ko:"런타임 트레이스 조회"
               ~en:"Runtime trace fetch" err)
   | Msg.Reply_keeper_metrics { keeper; result = Ok snap } ->
@@ -8149,17 +8204,18 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_workspace_files { scope = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
                {
                  x with
                  code =
                    {
                      x.code with
-                     files_catalog = failed_slot err x.code.files_catalog;
+                     files_catalog = settle_failed_read x.code.files_catalog;
                    };
-               }))
+               })))
         ~source:Health.Source_client_http ~ko:"워크스페이스 파일 목록 조회"
         ~en:"Workspace files fetch" err
   | Msg.Reply_workspace_search { scope; result = Ok res } ->
@@ -8177,17 +8233,18 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       ({ m with infra; nav }, [])
   | Msg.Reply_workspace_search { scope = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
                {
                  x with
                  code =
                    {
                      x.code with
-                     search_result = failed_slot err x.code.search_result;
+                     search_result = settle_failed_read x.code.search_result;
                    };
-               }))
+               })))
         ~source:Health.Source_client_http ~ko:"코드 검색" ~en:"Code search" err
   | Msg.Reply_workspace_file { scope; path; result = Ok content } ->
       let infra =
@@ -8206,13 +8263,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       ({ m with infra }, [])
   | Msg.Reply_workspace_file { scope; path; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
                let x =
                  match scope with
                  | Wire_infra.Ws_keeper keeper ->
-                     Infra_store.fail_file_peek ~keeper ~path ~failure:(failed_slot err) x
+                     Infra_store.fail_file_peek ~keeper ~path ~failure:(settle_failed_read) x
                  | Wire_infra.Ws_project | Wire_infra.Ws_repo _ -> x
                in
                if Wire_infra.equal_workspace_scope scope x.code.scope
@@ -8220,9 +8278,9 @@ let apply_http_reply ~now (m : Model.t) reply =
                then
                  { x with
                    code =
-                     { x.code with open_file = failed_slot err x.code.open_file }
+                     { x.code with open_file = settle_failed_read x.code.open_file }
                  }
-               else x))
+               else x)))
         ~source:Health.Source_client_http ~ko:"파일 내용 조회" ~en:"File read"
         err
   | Msg.Reply_git_branches { scope; result = Ok branches } ->
@@ -8234,17 +8292,18 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_git_branches { scope = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
                {
                  x with
                  code =
                    {
                      x.code with
-                     git_branches = failed_slot err x.code.git_branches;
+                     git_branches = settle_failed_read x.code.git_branches;
                    };
-               }))
+               })))
         ~source:Health.Source_client_http ~ko:"Git 브랜치 조회"
         ~en:"Git branches fetch" err
   | Msg.Reply_git_worktrees { scope; result = Ok wts } ->
@@ -8255,17 +8314,18 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_git_worktrees { scope = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
                {
                  x with
                  code =
                    {
                      x.code with
-                     git_worktrees = failed_slot err x.code.git_worktrees;
+                     git_worktrees = settle_failed_read x.code.git_worktrees;
                    };
-               }))
+               })))
         ~source:Health.Source_client_http ~ko:"Git 워크트리 조회"
         ~en:"Git worktrees fetch" err
   | Msg.Reply_git_status { scope; result = Ok snap } ->
@@ -8278,17 +8338,18 @@ let apply_http_reply ~now (m : Model.t) reply =
       then (next, [])
       else (next, View_fetches.fetches_for_current_view next)
   | Msg.Reply_git_status { scope = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
                {
                  x with
                  code =
                    {
                      x.code with
-                     git_status = failed_slot err x.code.git_status;
+                     git_status = settle_failed_read x.code.git_status;
                    };
-               }))
+               })))
         ~source:Health.Source_client_http ~ko:"Git 상태 조회"
         ~en:"Git status fetch" err
   | Msg.Reply_git_blame { scope; path; result = Ok entries } ->
@@ -8300,14 +8361,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_git_blame { scope = _; path = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
                {
                  x with
                  code =
-                   { x.code with git_blame = failed_slot err x.code.git_blame };
-               }))
+                   { x.code with git_blame = settle_failed_read x.code.git_blame };
+               })))
         ~source:Health.Source_client_http ~ko:"Git blame 조회"
         ~en:"Git blame fetch" err
   | Msg.Reply_git_log { scope; path; result = Ok commits } ->
@@ -8319,13 +8381,14 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_git_log { scope = _; path = _; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
                {
                  x with
-                 code = { x.code with git_log = failed_slot err x.code.git_log };
-               }))
+                 code = { x.code with git_log = settle_failed_read x.code.git_log };
+               })))
         ~source:Health.Source_client_http ~ko:"Git 로그 조회"
         ~en:"Git log fetch" err
   | Msg.Reply_git_diff { scope; path; result = Ok diff } ->
@@ -8336,16 +8399,17 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_git_diff { scope; path; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_infra (fun (x : Infra_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
                if not (Infra_store.git_diff_target_matches ~scope ~path x) then x
                else
                  {
                    x with
                    code =
-                     { x.code with git_diff = failed_slot err x.code.git_diff };
-                 }))
+                     { x.code with git_diff = settle_failed_read x.code.git_diff };
+                 })))
         ~source:Health.Source_client_http ~ko:"Git diff 조회"
         ~en:"Git diff fetch" err
   | Msg.Reply_memory_health_keeper { keeper; result = Ok row } ->
@@ -8580,15 +8644,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_oauth_providers (Error err) ->
-      err_reply
-        ~fail:(fun (m : Model.t) ->
+      read_err_reply
+        ~fail:(fun { settle_failed_read } (m : Model.t) ->
           {
             m with
             keeper_context =
               {
                 m.keeper_context with
                 oauth_providers =
-                  failed_slot err m.keeper_context.oauth_providers;
+                  settle_failed_read m.keeper_context.oauth_providers;
               };
           })
         ~source:Health.Source_client_http ~ko:"OAuth 공급자 조회"
@@ -8613,12 +8677,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
-            ~fail:(fun (m : Model.t) ->
+          read_err_reply
+            ~fail:(fun { settle_failed_read } (m : Model.t) ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let by_keeper =
                 Keeper_context_store.String_map.add keeper
-                  { st with oauth_attached = failed_slot err st.oauth_attached }
+                  { st with oauth_attached = settle_failed_read st.oauth_attached }
                   m.keeper_context.by_keeper
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
@@ -8813,12 +8877,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           ({ m with keeper_context }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
-            ~fail:(fun (m : Model.t) ->
+          read_err_reply
+            ~fail:(fun { settle_failed_read } (m : Model.t) ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let by_keeper =
                 Keeper_context_store.String_map.add keeper
-                  { st with github_identity = failed_slot err st.github_identity }
+                  { st with github_identity = settle_failed_read st.github_identity }
                   m.keeper_context.by_keeper
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
@@ -8870,14 +8934,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, preview_cmds)
   | Msg.Reply_addon_package_catalog (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
                {
                  x with
                  addon_package_catalog =
-                   failed_slot err x.addon_package_catalog;
-               }))
+                   settle_failed_read x.addon_package_catalog;
+               })))
         ~source:Health.Source_client_http ~ko:"애드온 패키지 카탈로그 조회"
         ~en:"Addon package catalog fetch" err
   | Msg.Reply_addon_package_preview { manifest_path; result = Ok prev } ->
@@ -8899,14 +8964,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
           if not (addon_preview_matches_active m manifest_path) then (m, [])
           else
-            err_reply
+            read_err_reply
               ~fail:
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (fun { settle_failed_read } ->
+                  (on_runtime (fun (x : Runtime_store.t) ->
                      {
                        x with
                        addon_package_preview =
-                         failed_slot err x.addon_package_preview;
-                     }))
+                         settle_failed_read x.addon_package_preview;
+                     })))
               ~source:Health.Source_client_http ~ko:"애드온 패키지 미리보기 조회"
               ~en:"Addon package preview fetch" err)
   | Msg.Reply_connector_names { connector; result = Ok page } ->
@@ -8926,14 +8992,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       let work = Work_store.apply_gate_snapshot ~observed_at:now snap m.work in
       (Model.rebuild_attention { m with work }, [])
   | Msg.Reply_gate_snapshot (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_work (fun (x : Work_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_work (fun (x : Work_store.t) ->
                {
                  x with
-                 gate_snapshot = failed_slot err x.gate_snapshot;
-                 gate_pending = failed_slot err x.gate_pending;
-               }))
+                 gate_snapshot = settle_failed_read x.gate_snapshot;
+                 gate_pending = settle_failed_read x.gate_pending;
+               })))
         ~source:Health.Source_client_http ~ko:"게이트 스냅샷 조회"
         ~en:"Gate snapshot fetch" err
   | Msg.Reply_tool_approval_modes (Ok modes) ->
@@ -8955,13 +9022,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_work (fun (x : Work_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_work (fun (x : Work_store.t) ->
                    {
                      x with
-                     tool_approval_modes = failed_slot err x.tool_approval_modes;
-                   }))
+                     tool_approval_modes = settle_failed_read x.tool_approval_modes;
+                   })))
             ~source:Health.Source_client_http ~ko:"키퍼 도구 승인 모드 조회"
             ~en:"Tool approval modes fetch" err)
   | Msg.Reply_late_approval_attempts (Ok attempts) ->
@@ -9007,14 +9075,15 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_work (fun (x : Work_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_work (fun (x : Work_store.t) ->
                    {
                      x with
                      late_approval_attempts =
-                       failed_slot err x.late_approval_attempts;
-                   }))
+                       settle_failed_read x.late_approval_attempts;
+                   })))
             ~source:Health.Source_client_http ~ko:"늦은 승인 시도 조회"
             ~en:"Late-approval attempts fetch" err)
   | Msg.Reply_gate_tool_events (Ok ev) ->
@@ -9036,13 +9105,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
                    {
                      x with
-                     gate_tool_events = failed_slot err x.gate_tool_events;
-                   }))
+                     gate_tool_events = settle_failed_read x.gate_tool_events;
+                   })))
             ~source:Health.Source_client_http ~ko:"게이트 도구 거부 지표 조회"
             ~en:"Gate tool events fetch" err)
   | Msg.Reply_tool_quality (Ok tq) ->
@@ -9064,10 +9134,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with tool_quality = failed_slot err x.tool_quality }))
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
+                   { x with tool_quality = settle_failed_read x.tool_quality })))
             ~source:Health.Source_client_http ~ko:"도구 품질 통계 조회"
             ~en:"Tool quality fetch" err)
   | Msg.Reply_keeper_waiting_inventory { keeper; result = Ok inv } ->
@@ -9134,14 +9205,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Msg.Decode_error _ ->
           if not is_expected then (m, [])
           else
-            err_reply
+            read_err_reply
               ~fail:
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (fun { settle_failed_read } ->
+                  (on_runtime (fun (x : Runtime_store.t) ->
                      {
                        x with
                        keeper_waiting_inventory =
-                         failed_slot err x.keeper_waiting_inventory;
-                     }))
+                         settle_failed_read x.keeper_waiting_inventory;
+                     })))
               ~source:(Health.Source_keeper keeper) ~ko:"키퍼 대기 인벤토리 조회"
               ~en:"Keeper waiting inventory fetch" err)
   | Msg.Reply_mcp_tools_list (Ok tools) ->
@@ -9167,13 +9239,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
                    {
                      x with
-                     mcp_tools_list = failed_slot err x.mcp_tools_list;
-                   }))
+                     mcp_tools_list = settle_failed_read x.mcp_tools_list;
+                   })))
             ~source:Health.Source_client_http ~ko:"MCP 도구 스키마 조회"
             ~en:"MCP tools/list fetch" err)
   | Msg.Reply_mcp_tools_call { rpc_id; tool_name; result = Ok res } ->
@@ -9300,14 +9373,15 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
                    {
                      x with
                      skill_editor_sources =
-                       failed_slot err x.skill_editor_sources;
-                   }))
+                       settle_failed_read x.skill_editor_sources;
+                   })))
             ~source:Health.Source_client_http ~ko:"스킬 편집 소스 목록 조회"
             ~en:"Skill editor sources fetch" err)
   | Msg.Reply_skill_editor_tools (Ok tools) ->
@@ -9339,13 +9413,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
                    {
                      x with
-                     skill_editor_tools = failed_slot err x.skill_editor_tools;
-                   }))
+                     skill_editor_tools = settle_failed_read x.skill_editor_tools;
+                   })))
             ~source:Health.Source_client_http ~ko:"스킬 작성 도구 목록 조회"
             ~en:"Skill authoring tools fetch" err)
   | Msg.Reply_skill_editor_loaded { reference; result = Ok loaded } ->
@@ -9398,14 +9473,15 @@ let apply_http_reply ~now (m : Model.t) reply =
             , [] )
         | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
         | Msg.Decode_error _ ->
-            err_reply
+            read_err_reply
               ~fail:
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (fun { settle_failed_read } ->
+                  (on_runtime (fun (x : Runtime_store.t) ->
                      {
                        x with
                        skill_editor_loaded =
-                         failed_slot err x.skill_editor_loaded;
-                     }))
+                         settle_failed_read x.skill_editor_loaded;
+                     })))
               ~source:Health.Source_client_http
               ~ko:("스킬 원문 읽기: " ^ reference)
               ~en:("Skill read: " ^ reference) err)
@@ -9772,10 +9848,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with async_requests = failed_slot err x.async_requests }))
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
+                   { x with async_requests = settle_failed_read x.async_requests })))
             ~source:Health.Source_client_http ~ko:"비동기 요청 관측 조회"
             ~en:"Async requests fetch" err)
   | Msg.Reply_prompts (Ok cat) ->
@@ -9797,13 +9874,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
                    {
                      x with
-                     prompts_catalog = failed_slot err x.prompts_catalog;
-                   }))
+                     prompts_catalog = settle_failed_read x.prompts_catalog;
+                   })))
             ~source:Health.Source_client_http ~ko:"프롬프트 레지스트리 조회"
             ~en:"Prompts catalog fetch" err)
   | Msg.Reply_prompt_override { key; cleared; result = Ok () } ->
@@ -10036,13 +10114,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
                    {
                      x with
-                     presets_listing = failed_slot err x.presets_listing;
-                   }))
+                     presets_listing = settle_failed_read x.presets_listing;
+                   })))
             ~source:Health.Source_client_http ~ko:"프리셋 목록 조회"
             ~en:"Presets listing fetch" err)
   | Msg.Reply_preset_detail { name; result = Ok detail } ->
@@ -10093,10 +10172,11 @@ let apply_http_reply ~now (m : Model.t) reply =
             , [] )
         | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
         | Msg.Decode_error _ ->
-            err_reply
+            read_err_reply
               ~fail:
-                (on_runtime (fun (x : Runtime_store.t) ->
-                     { x with preset_detail = failed_slot err x.preset_detail }))
+                (fun { settle_failed_read } ->
+                  (on_runtime (fun (x : Runtime_store.t) ->
+                     { x with preset_detail = settle_failed_read x.preset_detail })))
               ~source:Health.Source_client_http
               ~ko:("프리셋 상세 조회: " ^ name)
               ~en:("Preset detail fetch: " ^ name) err)
@@ -10317,10 +10397,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with runtime_params = failed_slot err x.runtime_params }))
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
+                   { x with runtime_params = settle_failed_read x.runtime_params })))
             ~source:Health.Source_client_http ~ko:"런타임 파라미터 조회"
             ~en:"Runtime params fetch" err)
   | Msg.Reply_runtime_param_mutation { param_key; cleared; result = Ok () } ->
@@ -10526,13 +10607,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
                    {
                      x with
-                     lanes_inventory = failed_slot err x.lanes_inventory;
-                   }))
+                     lanes_inventory = settle_failed_read x.lanes_inventory;
+                   })))
             ~source:(Health.Source_runtime "lanes") ~ko:"전체 레인 인벤토리 조회"
             ~en:"All lanes inventory fetch" err)
   | Msg.Reply_standalone_lanes (Ok snap) ->
@@ -10565,13 +10647,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          err_reply
+          read_err_reply
             ~fail:
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (fun { settle_failed_read } ->
+                (on_runtime (fun (x : Runtime_store.t) ->
                    {
                      x with
-                     standalone_lanes = failed_slot err x.standalone_lanes;
-                   }))
+                     standalone_lanes = settle_failed_read x.standalone_lanes;
+                   })))
             ~source:(Health.Source_runtime "lanes") ~ko:"스탠드얼론 레인 조회"
             ~en:"Standalone lanes fetch" err)
   | Msg.Reply_exact_lane_run_detail { run_id; result = Ok detail } ->
@@ -10628,13 +10711,14 @@ let apply_http_reply ~now (m : Model.t) reply =
             , [] )
         | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
         | Msg.Decode_error _ ->
-            err_reply
+            read_err_reply
               ~fail:
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (fun { settle_failed_read } ->
+                  (on_runtime (fun (x : Runtime_store.t) ->
                      {
                        x with
-                       exact_run_detail = failed_slot err x.exact_run_detail;
-                     }))
+                       exact_run_detail = settle_failed_read x.exact_run_detail;
+                     })))
               ~source:(Health.Source_runtime "lanes")
               ~ko:("Exact 레인 실행 상세: " ^ run_id)
               ~en:("Exact lane run detail: " ^ run_id) err)
@@ -10646,10 +10730,11 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_verification_runs (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with verification_runs = failed_slot err x.verification_runs }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with verification_runs = settle_failed_read x.verification_runs })))
         ~source:(Health.Source_runtime "verifier") ~ko:"검증 실행 이력 조회"
         ~en:"Verification runs fetch" err
   | Msg.Reply_goal_verification_runs (Ok snap) ->
@@ -10661,14 +10746,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_goal_verification_runs (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
                {
                  x with
                  goal_verification_runs =
-                   failed_slot err x.goal_verification_runs;
-               }))
+                   settle_failed_read x.goal_verification_runs;
+               })))
         ~source:(Health.Source_runtime "verifier") ~ko:"목표 검증 이력 조회"
         ~en:"Goal verification runs fetch" err
   | Msg.Reply_goal_confirmation { goal_id; result } -> (
@@ -10759,14 +10845,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         |> Model.with_toast ~now ~level:Model.Toast_info toast
       , [] )
   | Msg.Reply_keeper_board_attention_quarantines { keeper; result = Error err } ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
                {
                  x with
                  board_attention_quarantines =
-                   failed_slot err x.board_attention_quarantines;
-               }))
+                   settle_failed_read x.board_attention_quarantines;
+               })))
         ~source:(Health.Source_keeper keeper) ~ko:"보드 주목 격리 조회"
         ~en:"Board-attention quarantines fetch" err
   | Msg.Reply_board_attention_quarantine_recovery
@@ -11460,10 +11547,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       ({ m with runtime } |> Model.with_toast ~now ~level:Model.Toast_info toast, [])
   | Msg.Reply_lane_addon_slice (Error err) ->
-      err_reply
+      read_err_reply
         ~fail:
-          (on_runtime (fun (x : Runtime_store.t) ->
-               { x with addon_slice = failed_slot err x.addon_slice }))
+          (fun { settle_failed_read } ->
+            (on_runtime (fun (x : Runtime_store.t) ->
+               { x with addon_slice = settle_failed_read x.addon_slice })))
         ~source:(Health.Source_runtime "addons") ~ko:"애드온 슬라이스 조회"
         ~en:"Addon slice fetch" err
   | Msg.Reply_lane_addon_mutation { label; refresh_addons; result = Ok () } ->
@@ -11555,10 +11643,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       if not matches_selection then (m, [])
       else
-        err_reply
+        read_err_reply
           ~fail:
-            (on_runtime (fun (x : Runtime_store.t) ->
-                 { x with browser_scene = failed_slot err x.browser_scene }))
+            (fun { settle_failed_read } ->
+              (on_runtime (fun (x : Runtime_store.t) ->
+                 { x with browser_scene = settle_failed_read x.browser_scene })))
           ~source:(Health.Source_runtime "browser")
           ~ko:(Printf.sprintf "브라우저 장면 조회 (#%d)" tab_id)
           ~en:(Printf.sprintf "Browser scene fetch (#%d)" tab_id) err
@@ -11598,13 +11687,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       if not matches_selection then (m, [])
       else
-        err_reply
+        read_err_reply
           ~fail:
-            (on_runtime (fun (x : Runtime_store.t) ->
+            (fun { settle_failed_read } ->
+              (on_runtime (fun (x : Runtime_store.t) ->
                  {
                    x with
-                   browser_screenshot = failed_slot err x.browser_screenshot;
-                 }))
+                   browser_screenshot = settle_failed_read x.browser_screenshot;
+                 })))
           ~source:(Health.Source_runtime "browser")
           ~ko:(Printf.sprintf "브라우저 스크린샷 (#%d)" tab_id)
           ~en:(Printf.sprintf "Browser screenshot (#%d)" tab_id) err

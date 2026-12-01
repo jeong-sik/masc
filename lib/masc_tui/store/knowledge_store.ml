@@ -1917,7 +1917,7 @@ let mark_thread_loading ?(force = false) ~post_id ~read t =
    value before still does, through [Observed.without_value]. *)
 let settle_failed ~reason ~retryable ~at slot =
   Observed.settle
-    (Observed.answer_failed { reason; retryable; at })
+    (Observed.answer_failed (Observed.failure ~reason ~retryable ~at))
     (Observed.without_value slot)
 
 (* The slot holds the read of the thread it targets. A failure for another
@@ -2057,7 +2057,7 @@ let fail_keeper_memory_health ~reason ~retryable ~at t =
     t with
     keeper_memory_health =
       Observed.settle
-        (Observed.answer_failed { reason; retryable; at })
+        (Observed.answer_failed (Observed.failure ~reason ~retryable ~at))
         t.keeper_memory_health;
   }
 

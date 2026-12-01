@@ -1107,7 +1107,7 @@ let test_workspace_mismatch_recovery () =
           (Observed.known ~observed_at:t0 prior) infra }
   in
   let e1 = m0.epoch in
-  let check_source_refusal ~status ~code ~retryable =
+  let check_source_refusal ~status ~code ~retryable expected_refusal =
     let refused_json =
       `Assoc [ "error", `String "read not admitted"; "code", `String code ]
     in
@@ -1118,23 +1118,58 @@ let test_workspace_mismatch_recovery () =
           { status; body = Yojson.Safe.to_string refused_json; api_error = Some api_error }
       | Error detail -> Alcotest.fail detail
     in
-    let refused, refused_cmds =
-      Update.step ~now:t0 m0
-        (Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Error refusal) })
-    in
+    let reply = Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Error refusal) } in
+    let refused, refused_cmds = Update.step ~now:t0 m0 reply in
     Alcotest.(check bool) "source refusal preserves the workspace epoch" true
       (Epoch.equal refused.epoch e1);
     Alcotest.(check bool) "source refusal emits no global re-handshake" false
       (has_get_health refused_cmds);
     Alcotest.(check bool) "source refusal retains sibling sandbox observation" true
       (Option.is_some (Observed.to_option refused.infra.sandboxes));
-    Alcotest.(check (option bool)) "source failure keeps the status retry policy" (Some retryable)
-      (match refused.fleet.turns with
-       | Observed.Failed failure -> Some failure.retryable
-       | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported -> None)
+    let check_failure (failure : Observed.failure) =
+      Alcotest.(check bool) "source failure keeps the status retry policy"
+        retryable failure.retryable;
+      match expected_refusal, failure.server_refusal with
+      | Some expected, Some (actual, request) ->
+        Alcotest.(check bool) "keeps the typed reason and the affected read"
+          true
+          (actual = expected
+           && Say.equal request (Say.make ~ko:"키퍼 턴 상태 조회" ~en:"Keeper turns fetch"))
+      | None, None -> ()
+      | Some _, None | None, Some _ ->
+        Alcotest.fail "recognized and ordinary HTTP failures must stay distinct"
+    in
+    (match refused.fleet.turns with
+     | Observed.Failed failure -> check_failure failure
+     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
+       Alcotest.fail "expected the refusal on the affected slot");
+    let existing =
+      { m0 with fleet = { m0.fleet with turns = Observed.known ~observed_at:t0 [] } }
+    in
+    let retained, _ = Update.step ~now:t1 existing reply in
+    (match retained.fleet.turns with
+     | Observed.Value { data; freshness; reading; _ } ->
+       Alcotest.(check bool) "the previous turns stay visible as stale" true
+         (data = [] && freshness = Observed.Stale);
+       (match reading with
+        | Observed.Read_failed failure -> check_failure failure
+        | Observed.Idle | Observed.Reading _ -> Alcotest.fail "expected the retained refusal")
+     | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
+       Alcotest.fail "existing turns and their refusal must both survive");
+    let recovered, _ =
+      Update.step ~now:t1 retained
+        (Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Ok []) })
+    in
+    Alcotest.(check bool) "a successful read replaces the refusal" true
+      (match recovered.fleet.turns with
+       | Observed.Value { reading; _ } -> reading = Observed.Idle
+       | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ -> false)
   in
-  check_source_refusal ~status:409 ~code:"workspace_precondition_failed" ~retryable:false;
-  check_source_refusal ~status:503 ~code:"server_booting" ~retryable:true;
+  check_source_refusal ~status:409 ~code:"workspace_precondition_failed" ~retryable:false
+    (Some Observed.Workspace_precondition);
+  check_source_refusal ~status:503 ~code:"server_booting" ~retryable:true
+    (Some Observed.Server_starting);
+  check_source_refusal ~status:503 ~code:"store_unavailable" ~retryable:true None;
   let mismatch =
     Msg.Workspace_mismatch
       {
@@ -9420,7 +9455,7 @@ let test_failure_is_asked_again_for_a_new_question () =
   (match
      Observed.invalidate
        (Observed.settle
-          (Observed.answer_failed { reason = "board[0]: drift"; retryable = false; at = t0 })
+          (Observed.answer_failed (Observed.failure ~reason:"board[0]: drift" ~retryable:false ~at:t0))
           Observed.unreported)
    with
   | Observed.Failed { retryable; reason; _ } ->
@@ -10418,7 +10453,7 @@ let test_infra_changes_follow_the_selected_repository () =
          masc_answer
     |> Infra_store.fail_repo_activity ~repo_id:"masc"
          (Observed.settle
-            (Observed.answer_failed { reason = "HTTP 503"; retryable = true; at = t1 }))
+            (Observed.answer_failed (Observed.failure ~reason:"HTTP 503" ~retryable:true ~at:t1)))
   in
   Alcotest.(check (list string))
     "a late answer for the previous repository is dropped" [] (paths inf3);

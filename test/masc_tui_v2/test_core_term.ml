@@ -772,7 +772,7 @@ let test_observed_transitions () =
   let next = read 1 8 and page = read 0 7 in
   let value = Observed.known ~observed_at:(s 0) 1 in
   let fail =
-    Observed.settle (Observed.answer_failed { reason = "HTTP 404"; retryable = false; at = s 1 })
+    Observed.settle (Observed.answer_failed (Observed.failure ~reason:"HTTP 404" ~retryable:false ~at:(s 1)))
   in
   let waiting r = Observed.reserve r Observed.unreported in
   let rereading r = Observed.reserve r value in

@@ -1174,7 +1174,7 @@ let mark_browser_tabs_failed ~at ~client_id ~reason ~retryable t =
     t with
     browser_tabs =
       String_map.add client_id
-        (Observed.settle (Observed.answer_failed { reason; retryable; at }) held)
+        (Observed.settle (Observed.answer_failed (Observed.failure ~reason ~retryable ~at)) held)
         t.browser_tabs;
   }
 

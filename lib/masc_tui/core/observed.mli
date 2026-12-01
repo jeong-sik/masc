@@ -29,9 +29,21 @@ type read = private {
 
 val read : epoch:Epoch.t -> since_ns:Clock.Mono.t -> deadline_ns:Clock.Mono.t -> read
 
-type failure = { reason : string; retryable : bool; at : Clock.Mono.t }
+type server_refusal = Workspace_precondition | Server_starting
+
+type failure = {
+  reason : string;
+  retryable : bool;
+  at : Clock.Mono.t;
+  server_refusal : (server_refusal * Say.t) option;
+}
 (** Why a read failed, whether the same read may succeed later, and when it
-    failed. *)
+    failed. [server_refusal] identifies a named read the server declined
+    before its handler. *)
+
+val failure : reason:string -> retryable:bool -> at:Clock.Mono.t -> failure
+val refused : request:Say.t -> server_refusal -> detail:string -> retryable:bool -> at:Clock.Mono.t -> failure
+val refusal_notice : failure -> Say.t option
 
 type reading =
   | Idle

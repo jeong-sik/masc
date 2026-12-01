@@ -484,7 +484,14 @@ let provider_preset ~wire (provider : Model_catalog.provider_entry) =
       | Some preset -> preset | None -> base)
 ;;
 
-let apply_catalog_entry ?base ~provider_entry ~wire
+let project_catalog_control_replay ~supports_initial_system ~bare_model_row capabilities =
+  if bare_model_row && not supports_initial_system
+     && capabilities.reasoning_replay_override = Force_initial_system_latest_user_turn_tool_calls
+  then { capabilities with reasoning_replay_override = Force_latest_user_turn_tool_calls }
+  else capabilities
+;;
+
+let apply_catalog_entry ?base ?(supports_initial_system = true) ~provider_entry ~wire
     (entry : Model_catalog.model_entry) : capabilities =
   let base, provider_entry, wire = match entry.provider_name with
     | None -> None, None, None
@@ -499,8 +506,11 @@ let apply_catalog_entry ?base ~provider_entry ~wire
       let provider_base = Option.bind provider_entry (provider_preset ~wire:None)
         |> Option.map capabilities_of_preset in
       (match provider_base with Some _ -> provider_base | None -> base), None in
-  let capabilities = apply_declarative_capability_overrides ?base
-      { overrides with base_label } in
+  let capabilities =
+    apply_declarative_capability_overrides ?base { overrides with base_label }
+    |> project_catalog_control_replay ~supports_initial_system
+         ~bare_model_row:(Option.is_none entry.provider_name)
+  in
   { capabilities with
     emits_usage_tokens = (match entry.emits_usage_tokens with
       | Some emits -> emits | None -> capabilities.emits_usage_tokens)
@@ -571,18 +581,19 @@ let catalog_answer_from_catalog ~catalog ~wire ~provider ~model_id =
   match row with
   | Some (catalog, entry) ->
     (match entry.Model_catalog.provider_name with
-     | None -> Model_row (apply_catalog_entry ~provider_entry:None ~wire:None entry)
+     | None -> Model_row (apply_catalog_entry ~provider_entry:None ~wire:None entry), true
      | Some _ ->
        let provider_entry = Model_catalog.provider_entry_for_reference catalog provider in
-       Model_row (apply_catalog_entry ~provider_entry ~wire entry))
+       Model_row (apply_catalog_entry ~provider_entry ~wire entry), false)
   | None ->
     (match for_provider_reference_base ~catalog ~wire ~provider with
-     | Some preset -> Provider_preset preset
-     | None -> No_catalog_answer)
+     | Some preset -> Provider_preset preset, false
+     | None -> No_catalog_answer, false)
 ;;
 
 type request_policy =
   { catalog_answer : catalog_answer
+  ; bare_model_row : bool
   ; anthropic_thinking_control : anthropic_thinking_control option
   ; pricing_source : Pricing.source
   ; cache_session_wire : cache_session_wire
@@ -613,6 +624,7 @@ let resolve_request_policy_from_catalog ~catalog ~wire ~provider ~model_id =
   match Model_identifiers.Model_id.of_string model_id with
   | Error _ ->
     { catalog_answer = No_catalog_answer
+    ; bare_model_row = false
     ; anthropic_thinking_control = None
     ; pricing_source
     ; cache_session_wire
@@ -620,8 +632,9 @@ let resolve_request_policy_from_catalog ~catalog ~wire ~provider ~model_id =
     ; supports_provider_routing_filter
     }
   | Ok model_id ->
-  let catalog_answer = catalog_answer_from_catalog
-      ~catalog ~wire:(Some wire) ~provider ~model_id in
+  let catalog_answer, bare_model_row =
+    catalog_answer_from_catalog ~catalog ~wire:(Some wire) ~provider ~model_id
+  in
   let anthropic_thinking_control =
     match wire with
     | Provider_kind.Anthropic ->
@@ -631,6 +644,7 @@ let resolve_request_policy_from_catalog ~catalog ~wire ~provider ~model_id =
     | Provider_kind.Gemini | Provider_kind.Glm -> None
   in
   { catalog_answer
+  ; bare_model_row
   ; anthropic_thinking_control
   ; pricing_source
   ; cache_session_wire
@@ -660,6 +674,7 @@ let resolve_bound_request_policy ~catalog ~wire ~(provider : Model_catalog.provi
       | Some preset -> Provider_preset preset
       | None -> No_catalog_answer in
     { catalog_answer
+    ; bare_model_row = false
     ; anthropic_thinking_control = None
     ; pricing_source
     ; cache_session_wire
@@ -676,6 +691,7 @@ let resolve_bound_request_policy ~catalog ~wire ~(provider : Model_catalog.provi
           row.anthropic_thinking_control
       | Kimi | OpenAI_compat | Ollama | Gemini | Glm -> None in
     { catalog_answer
+    ; bare_model_row = Option.is_none row.provider_name
     ; anthropic_thinking_control
     ; pricing_source
     ; cache_session_wire
@@ -707,7 +723,7 @@ let for_provider_model_id ~wire ~provider ~model_id =
     let catalog = Catalog_snapshot.model_catalog_for_provider
         (Catalog_snapshot.current ()) provider in
     capabilities_of_catalog_answer
-      (catalog_answer_from_catalog ~catalog ~wire ~provider ~model_id))
+      (fst (catalog_answer_from_catalog ~catalog ~wire ~provider ~model_id)))
 ;;
 
 let anthropic_thinking_control_for_provider_model_id ~provider ~model_id =
@@ -718,6 +734,19 @@ let anthropic_thinking_control_for_provider_model_id ~provider ~model_id =
 ;;
 
 let request_policy_catalog_answer policy = policy.catalog_answer
+
+let project_request_control_replay ~supports_initial_system policy =
+  match policy.catalog_answer with
+  | Model_row caps ->
+    let projected =
+      project_catalog_control_replay ~supports_initial_system
+        ~bare_model_row:policy.bare_model_row caps
+    in
+    if projected == caps then policy
+    else { policy with catalog_answer = Model_row projected }
+  | Provider_preset _ | No_catalog_answer -> policy
+;;
+
 let request_policy_capabilities policy = capabilities_of_catalog_answer policy.catalog_answer
 let request_policy_anthropic_thinking_control policy = policy.anthropic_thinking_control
 let request_policy_pricing_source policy = policy.pricing_source

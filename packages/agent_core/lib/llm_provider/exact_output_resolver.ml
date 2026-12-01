@@ -764,6 +764,7 @@ let load_resolver_snapshot
                  | None ->
                    Binding.capabilities_of_catalog_binding
                      ~wire:binding.PC.kind
+                     ~request_path:binding.PC.request_path
                      provider
                      model)
                 catalog_policy)

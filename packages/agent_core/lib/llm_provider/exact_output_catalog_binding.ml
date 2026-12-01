@@ -249,10 +249,14 @@ let catalog_anthropic_thinking_control =
    the same way ([Capabilities.apply_catalog_entry]). A caller without a
    binding passes none and gets the row's own base, as every caller did before
    the argument existed. *)
-let capabilities_of_catalog_binding ?wire provider (model : Model_catalog.model_entry) =
+let capabilities_of_catalog_binding ?wire ?request_path (provider : Model_catalog.provider_entry)
+    (model : Model_catalog.model_entry) =
   let provider_entry = match model.provider_name with
     | None -> None | Some _ -> Some provider in
-  Caps.apply_catalog_entry ~provider_entry ~wire model
+  let kind = Option.value ~default:provider.kind wire in
+  let request_path = Option.value ~default:provider.request_path request_path in
+  let supports_initial_system = PC.http_supports_initial_system ~kind ~request_path in
+  Caps.apply_catalog_entry ~supports_initial_system ~provider_entry ~wire model
 ;;
 
 let%test "exact catalog binding preserves reasoning efforts and thinking control" =

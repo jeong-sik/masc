@@ -44,6 +44,7 @@ let pending_confirm_fixture token =
   { Opc.confirm_token = token
   ; trace_id = "ops_test"
   ; actor = "operator"
+  ; actor_source = Workspace_hooks.Other_actor
   ; action_type = "broadcast"
   ; target_type = Operator_action_constants.workspace_target_type
   ; target_id = None

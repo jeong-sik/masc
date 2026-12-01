@@ -1,26 +1,28 @@
-# Keeper memory size limit
+# Keeper memory compaction threshold
 
-A Keeper's current memory is bounded in bytes, measured on the rendered current
-facts. `MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES` sets the bound; the default is
+Keeper memory growth is measured in rendered bytes.
+`MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES` sets the threshold for requesting a
+Librarian molt. The default is
 524,288 bytes (512 KiB, `facts_max_bytes_default`). An empty value uses the
 default. Any other value that is not a positive integer is a configuration
 error when a commit reads it: a source-bound commit is refused, and a Librarian
-commit is stored first and then its writer stops until it is resumed.
+commit is stored first, then the caller receives an unavailable error and the
+writer stops until it is resumed.
 
 What a commit measures depends on what it writes:
 
 - A Librarian commit, including an explicit `keeper_memory_write` without a
   source path, measures the ordinary current facts alone. When it grows them
-  past the bound, the Librarian molts: it asks its model to reorganize the
-  current memory. The molt needs a declared Librarian lane.
+  past the threshold, the write is committed and requests a molt. The molt
+  needs a declared Librarian lane and may leave the memory the same size.
 - A source-bound memory commit measures ordinary and source-bound facts
-  together. When it grows that total past the bound, it asks the Librarian for
+  together. When it grows that total past the threshold, it asks the Librarian for
   the same molt. While the Librarian's molt receiver is not installed or is
-  stopped, a source-bound commit that grows the total past four times the bound
+  stopped, a source-bound commit that grows the total past four times the threshold
   is refused.
 
 Archived originals and conversation history are outside the current memory and
-do not count toward the bound.
+do not count toward the threshold.
 
 The current memory recall path supplies a discovery notice and on-demand
 retrieval, rather than injecting all stored facts.

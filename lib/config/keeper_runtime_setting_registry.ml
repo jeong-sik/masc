@@ -547,7 +547,7 @@ let all =
       ~default:"524288"
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory commits" ]
       ~category:Memory
-      "Maximum rendered current facts bytes per Keeper"
+      "Rendered current facts size in bytes that triggers a Keeper memory molt"
   ; setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWikiContents.enabled ())))
       ~env_name:Env_config_keeper.KeeperWikiContents.enabled_env_key

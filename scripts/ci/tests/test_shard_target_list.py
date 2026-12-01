@@ -33,6 +33,7 @@ TEST_DUNE = """(test
 SUBDIR_TESTS = "(tests (names test_sub_plural))\n"
 SUBDIR_EOL_TEST = "(test\n"
 SUBDIR_INLINE = "  (inline_tests (deps inline_runner.exe))\n"
+SUBDIR_INLINE_NO_FIELDS = "  (inline_tests)\n"
 
 
 def extract_function(name):
@@ -54,6 +55,7 @@ class ShardTargetList(unittest.TestCase):
             ("packages/agent_core/test/dune", SUBDIR_TESTS),
             ("lib/exec/test/dune", SUBDIR_EOL_TEST),
             ("lib/inline/test/dune", SUBDIR_INLINE),
+            ("lib/inline/no_fields/dune", SUBDIR_INLINE_NO_FIELDS),
         ):
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -93,6 +95,7 @@ class ShardTargetList(unittest.TestCase):
             "@packages/agent_core/test/runtest",
             "@lib/exec/test/runtest",
             "@lib/inline/test/runtest",
+            "@lib/inline/no_fields/runtest",
         ):
             self.assertIn(target, targets)
 

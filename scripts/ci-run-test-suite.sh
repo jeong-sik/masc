@@ -442,7 +442,7 @@ shard_target_list() {
     fi
     printf '@%s/runtest\n' "$dir"
   done < <(
-    grep -rlE 'alias runtest-|^[[:space:]]*\((test|tests|inline_tests)([[:space:]]|\(|$)|alias runtest\)' \
+    grep -rlE 'alias runtest-|^[[:space:]]*\((test|tests|inline_tests)([[:space:]()]|$)|alias runtest\)' \
       --include=dune "$repo_root" 2>/dev/null \
       | grep -v '/_build/' | grep -v '/vendor/'
   )

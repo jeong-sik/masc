@@ -65,9 +65,21 @@ val resume : epoch:Epoch.t -> workspace:Wire_work.expected_workspace -> Wire_dis
 
 val observe : epoch:Epoch.t -> workspace:Wire_work.expected_workspace -> Wire_discord_reply.request -> (Wire_discord_reply.state, [ `Absent | `Unobserved of Say.t | `Rejected of Say.t ]) result -> t -> t option
 
+type discard_outcome =
+  | Refills_form  (** The form takes back the text and files it sent. *)
+  | Empties_form  (** Nothing is kept: the connection changed after the send. *)
+
+val discard_outcome : attempt option -> discard_outcome option
+(** [Some _] only after the server answered that it has no record of the
+    operation and the operation will never be sent again. An operation that can
+    still be resent is not offered: the resend carries the same operation id, so
+    a request that reaches the server late cannot post the reply twice. *)
+
 val can_discard : attempt option -> bool
-(** [true] only after the server answered that it has no record of the
-    operation. *)
+
+val can_resend : attempt option -> bool
+(** [true] when the server has no record of the operation and Enter resends
+    exactly what it sent. *)
 
 val discard : epoch:Epoch.t -> workspace:Wire_work.expected_workspace -> Wire_discord_reply.target -> t -> (t * Wire_discord_reply.body option) option
 (** Drops an operation {!can_discard} allows. The form takes its files back, and
@@ -77,13 +89,19 @@ val target_of_form : Nav.inline_action_kind -> (Wire_discord_reply.target * Wire
 val can_compose : attempt option -> bool
 val status : attempt -> [ `Delivered | `Failed | `Pending ] * Say.t
 
-val rejected_body : attempt option -> Wire_discord_reply.body option
-(** What a reply the server refused at its first send had sent. *)
+val refused_body : attempt option -> Wire_discord_reply.body option
+(** What a reply the server refused had sent: a refused first send, or a receipt
+    that says Discord refused it. Nothing was posted, so the form takes it back. *)
 
 (** {2 The two fields of the reply form} *)
 
-val content_field : string
-val delivery_field : string
+type field = Content | Delivery
+
+val field_key : field -> string
+val field_of_key : string -> field option
 val delivery_value : Wire_discord_reply.delivery -> string
 val delivery_values : string list
 val delivery_of_value : string -> Wire_discord_reply.delivery option
+
+val cycle_delivery : delta:int -> string -> string option
+(** The next way to send. [None] for a value that names none. *)

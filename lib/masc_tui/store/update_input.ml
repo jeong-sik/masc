@@ -2984,20 +2984,36 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             in
                             Some ({ m with inline_modal = Some next_modal }, [])
                         | None -> None)
-                    | Nav.Discord_reply_form _, Some { key; value; _ }
-                      when String.equal key Discord_reply_store.delivery_field -> (
-                        match
-                          cycle_in Discord_reply_store.delivery_values
-                            (String.trim value)
-                        with
-                        | Some next_delivery ->
-                            let next_modal =
-                              Model.modal_update_active_field
-                                (fun _ -> next_delivery)
-                                modal
-                            in
-                            Some ({ m with inline_modal = Some next_modal }, [])
-                        | None -> None)
+                    | Nav.Discord_reply_form _, Some { key; value; _ } -> (
+                        match Discord_reply_store.field_of_key key with
+                        | Some Discord_reply_store.Delivery -> (
+                            match
+                              Discord_reply_store.cycle_delivery ~delta
+                                (String.trim value)
+                            with
+                            | Some next_delivery ->
+                                let next_modal =
+                                  Model.modal_update_active_field
+                                    (fun _ -> next_delivery)
+                                    modal
+                                in
+                                Some
+                                  ({ m with inline_modal = Some next_modal }, [])
+                            | None ->
+                                (* A value typed by hand is not turned into
+                                   another one. It is reported and kept. *)
+                                let error =
+                                  Say.resolve m.lang
+                                    Update_nav.discord_reply_unknown_delivery
+                                in
+                                Some
+                                  ( { m with
+                                      inline_modal =
+                                        Some { modal with error = Some error }
+                                    }
+                                  , [] ))
+                        | Some Discord_reply_store.Content | None -> None)
+                    | Nav.Discord_reply_form _, None -> None
                     | ( Nav.Ma_keeper_assign_form _
                       , Some { key = "ma_runtime_id"; value; _ } ) -> (
                         let runtimes =
@@ -3053,7 +3069,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Keeper_control_confirm _
                         | Nav.Keeper_clear_form _
                         | Nav.Keeper_operator_note_form _
-                        | Nav.Discord_reply_form _
                         | Nav.Tool_execute_form _
                         | Nav.Skill_create_form
                         | Nav.Skill_edit_form _
@@ -4312,7 +4327,18 @@ let apply_paste ~now (m : Model.t) text =
                       ~upload:(fun target ->
                         Cmd.Upload_attachment_file
                           { epoch = m.epoch; target; path })
-                | None -> paste_into_field ()
+                | None -> (
+                    match Wire_attachment.pasted_media_files text with
+                    | [] -> paste_into_field ()
+                    | _ :: _ ->
+                        (* Several files in one paste. The reply text is not
+                           the place for their local paths. *)
+                        ( Model.with_toast ~now ~level:Model.Toast_warning
+                            (Say.make
+                               ~ko:"파일 경로는 한 번에 하나씩 붙여 넣으세요. 글에는 넣지 않았습니다"
+                               ~en:"Paste one file path at a time. Nothing was added to the reply")
+                            m
+                        , [] ))
               else paste_into_field ())
     | Some (Nav.Settings _) when Config_store.is_editing_field m.config ->
         ( {

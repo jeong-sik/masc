@@ -97,17 +97,43 @@ let can_compose = function
   | Some { phase = Awaiting _ | Observed (Reply.Sending | Reply.Outcome_unknown)
                   | Unobserved _ | Absent; _ } -> false
 
-let can_discard = function
-  | Some { phase = Absent; _ } -> true
-  | None | Some { phase = Awaiting _ | Observed _ | Unobserved _ | Rejected _; _ } -> false
+type discard_outcome = Refills_form | Empties_form
+
+(* The server answered that it has no record, but a request it was sent may
+   still be preparing its files, and only the same operation id makes a late
+   admission harmless. So an operation that can still be resent is resent, and
+   only one that never will be again is dropped. *)
+let discard_outcome = function
+  | Some { phase = Absent; sent = Edit_only _; _ } -> Some Refills_form
+  | Some { phase = Absent; sent = Not_kept; _ } -> Some Empties_form
+  | Some { phase = Absent; sent = Replayable _; _ } -> None
+  | None | Some { phase = Awaiting _ | Observed _ | Unobserved _ | Rejected _; _ } -> None
+
+let can_discard attempt = Option.is_some (discard_outcome attempt)
+
+let can_resend = function
+  | Some { phase = Absent; sent = Replayable _; _ } -> true
+  | Some { phase = Absent; sent = Edit_only _ | Not_kept; _ }
+  | None
+  | Some { phase = Awaiting _ | Observed _ | Unobserved _ | Rejected _; _ } -> false
 
 let sent_body = function
   | Replayable body | Edit_only body -> Some body
   | Not_kept -> None
 
-let rejected_body = function
-  | Some { phase = Rejected _; sent; _ } -> sent_body sent
-  | None | Some { phase = Awaiting _ | Observed _ | Unobserved _ | Absent; _ } -> None
+(* A reply the server refused has not been posted, so the form takes back what
+   it sent. That holds for a refused first send and for a refusal receipt. *)
+let refused_body = function
+  | Some { phase = Rejected _ | Observed (Reply.Refused _); sent; _ } -> sent_body sent
+  | None
+  | Some { phase = Awaiting _ | Unobserved _ | Absent
+                  | Observed (Reply.Sending | Reply.Delivered _ | Reply.Outcome_unknown); _ } ->
+      None
+
+(* A body that was sent only refills the form. It is never sent again. *)
+let edit_only = function
+  | Replayable body | Edit_only body -> Edit_only body
+  | Not_kept -> Not_kept
 
 let files ~epoch ~workspace target t =
   match (at epoch t).form with
@@ -131,7 +157,7 @@ let files_of_body = function
         (Reply.body_files body)
 
 let open_form ~epoch ~workspace target t =
-  let restored = files_of_body (rejected_body (find ~epoch ~workspace target t)) in
+  let restored = files_of_body (refused_body (find ~epoch ~workspace target t)) in
   with_files ~epoch ~workspace target restored t
 
 let close_form t = { t with form = None }
@@ -241,18 +267,14 @@ let observe ~epoch ~workspace request result t =
     when String.equal a.operation_id operation_id && pending = request ->
       let phase, sent =
         match result with
-        | Ok state -> Observed state, Not_kept
+        | Ok (Reply.Refused _ as state) -> Observed state, edit_only a.sent
+        | Ok ((Reply.Sending | Reply.Delivered _ | Reply.Outcome_unknown) as state) ->
+            Observed state, Not_kept
         | Error `Absent -> Absent, a.sent
         | Error (`Unobserved reason) -> Unobserved reason, a.sent
         | Error (`Rejected reason) ->
             if first_send then Rejected reason, a.sent
-            else
-              let sent =
-                match a.sent with
-                | Replayable body | Edit_only body -> Edit_only body
-                | Not_kept -> Not_kept
-              in
-              Unobserved reason, sent
+            else Unobserved reason, edit_only a.sent
       in
       Some (set ~epoch { a with phase; sent } t)
   | Some
@@ -260,13 +282,17 @@ let observe ~epoch ~workspace request result t =
   | None -> None
 
 let discard ~epoch ~workspace target t =
-  match find ~epoch ~workspace target t with
-  | Some ({ phase = Absent; _ } as a) ->
-      let t = at epoch t in
-      let body = sent_body a.sent in
-      let t = { t with attempts = without ~workspace target t.attempts } in
-      Some (with_files ~epoch ~workspace target (files_of_body body) t, body)
-  | Some { phase = Awaiting _ | Observed _ | Unobserved _ | Rejected _; _ } | None -> None
+  let found = find ~epoch ~workspace target t in
+  match found with
+  | None -> None
+  | Some a -> (
+      match discard_outcome found with
+      | None -> None
+      | Some Refills_form | Some Empties_form ->
+          let t = at epoch t in
+          let body = sent_body a.sent in
+          let t = { t with attempts = without ~workspace target t.attempts } in
+          Some (with_files ~epoch ~workspace target (files_of_body body) t, body))
 
 let status a =
   match a.phase with
@@ -378,8 +404,13 @@ let target_of_form (kind : Nav.inline_action_kind) =
   | Nav.Browser_interact_form _ ->
       None
 
-let content_field = "discord_content"
-let delivery_field = "discord_send_as"
+type field = Content | Delivery
+
+let field_key = function Content -> "discord_content" | Delivery -> "discord_send_as"
+let fields = [ Content; Delivery ]
+
+let field_of_key key =
+  List.find_opt (fun field -> String.equal (field_key field) key) fields
 
 let delivery_value = function
   | Reply.As_files -> "files"
@@ -390,3 +421,14 @@ let delivery_values = List.map delivery_value deliveries
 
 let delivery_of_value value =
   List.find_opt (fun delivery -> String.equal (delivery_value delivery) value) deliveries
+
+(* A value that names no way to send stays as it is: the caller reports it. *)
+let cycle_delivery ~delta value =
+  let count = List.length deliveries in
+  let step i = ((((i + delta) mod count) + count) mod count) in
+  List.find_mapi
+    (fun i delivery ->
+      if String.equal (delivery_value delivery) value then
+        Option.map delivery_value (List.nth_opt deliveries (step i))
+      else None)
+    deliveries

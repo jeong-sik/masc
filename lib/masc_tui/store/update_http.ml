@@ -1111,7 +1111,10 @@ let apply_http_reply ~now (m : Model.t) reply =
                    let fields =
                      Update_nav.discord_reply_fields attempt (Model.inline_modal_for modal.kind)
                    in
-                   let modal = { modal with fields; submitting = false } in
+                   (* The fields are rebuilt, so the focus goes back to the text. *)
+                   let modal =
+                     { modal with fields; active_field = 0; submitting = false }
+                   in
                    let modal_edit_cursor = String.length (Model.modal_active_field_value modal) in
                    (* A reply refused at its first send gets its files back
                       with its text. *)

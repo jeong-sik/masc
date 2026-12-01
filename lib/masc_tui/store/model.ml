@@ -3338,10 +3338,10 @@ let inline_modal_for kind =
           };
         ]
     | Nav.Discord_reply_form _ ->
-        [ { key = Discord_reply_store.content_field;
+        [ { key = Discord_reply_store.field_key Discord_reply_store.Content;
             label = Say.make ~ko:"Discord 답장" ~en:"Discord reply";
             value = ""; required = false; secret = false };
-          { key = Discord_reply_store.delivery_field;
+          { key = Discord_reply_store.field_key Discord_reply_store.Delivery;
             label = Say.make ~ko:"첨부 보내기 (←→)" ~en:"Send attachments as (←→)";
             value = Discord_reply_store.delivery_value Wire_discord_reply.As_files;
             required = false; secret = false } ]
@@ -3675,15 +3675,13 @@ let modal_field_multiline (field : modal_form_field) =
   | "goal_measure_spec"
   | "ma_turn_message"
   | "addon_action_payload" -> true
-  | key -> String.equal key Discord_reply_store.content_field
+  | key -> (
+      match Discord_reply_store.field_of_key key with
+      | Some Discord_reply_store.Content -> true
+      | Some Discord_reply_store.Delivery | None -> false)
 
 let modal_field_help ~key =
   match key with
-  | key when String.equal key Discord_reply_store.delivery_field ->
-      Some
-        (Say.make
-           ~ko:"files: 파일로 첨부 | voice: 음성 파일 1개를 음성 메시지로(글 없음)"
-           ~en:"files: attach as files | voice: one sound file as a voice message, no text")
   | "memory_act" ->
       Some
         (Say.make
@@ -3900,7 +3898,14 @@ let modal_field_help ~key =
         (Say.make
            ~ko:"마스킹 처리됨 — 화면·로그에 평문 미노출"
            ~en:"Masked input — never echoed in plain text")
-  | _ -> None
+  | key -> (
+      match Discord_reply_store.field_of_key key with
+      | Some Discord_reply_store.Delivery ->
+          Some
+            (Say.make
+               ~ko:"files: 파일로 첨부 | voice: 음성 파일 1개를 음성 메시지로(글 없음)"
+               ~en:"files: attach as files | voice: one sound file as a voice message, no text")
+      | Some Discord_reply_store.Content | None -> None)
 
 let modal_field_value ~key modal = String.trim (modal_field_raw_value ~key modal)
 

@@ -4180,6 +4180,65 @@ let form_of_inline_modal (modal : Model.inline_modal_state) =
   in
   { st with focused; editing = not modal.submitting }
 
+(* One row for the counts, then one per file on the open reply form. *)
+let discord_file_rows (model : Model.t) kind =
+  let say ~ko ~en = Say.resolve model.lang (Say.make ~ko ~en) in
+  match Update_nav.discord_reply_files model kind with
+  | [] ->
+      [ ( `Hint
+        , say ~ko:"첨부: [Ctrl+V] 클립보드 이미지 또는 파일 경로 붙여넣기"
+            ~en:"Attachments: [Ctrl+V] clipboard image or paste file path" )
+      ]
+  | files ->
+      (* The counts head the list, so a short window hides no file's state. *)
+      let count wanted =
+        List.length
+          (List.filter
+             (fun (file : Discord_reply_store.file) -> wanted file.upload)
+             files)
+      in
+      let uploading =
+        count (function
+          | Discord_reply_store.Uploading -> true
+          | Discord_reply_store.Uploaded _
+          | Discord_reply_store.Upload_failed _ -> false)
+      in
+      let failed =
+        count (function
+          | Discord_reply_store.Upload_failed _ -> true
+          | Discord_reply_store.Uploading
+          | Discord_reply_store.Uploaded _ -> false)
+      in
+      let total = List.length files in
+      let limit = Wire_discord_reply.max_files in
+      let header =
+        say
+          ~ko:
+            (Printf.sprintf
+               "첨부 %d/%d · 업로드 중 %d · 실패 %d · [Ctrl+D] 빼기" total
+               limit uploading failed)
+          ~en:
+            (Printf.sprintf
+               "Files %d/%d · uploading %d · failed %d · [Ctrl+D] remove"
+               total limit uploading failed)
+      in
+      let row (file : Discord_reply_store.file) =
+        match file.upload with
+        | Discord_reply_store.Uploading ->
+            ( `Waiting
+            , say ~ko:("업로드 중: " ^ file.name)
+                ~en:("Uploading: " ^ file.name) )
+        | Discord_reply_store.Uploaded attachment ->
+            (`Ready, Wire_attachment.format_chip attachment)
+        | Discord_reply_store.Upload_failed reason ->
+            let reason = Say.resolve model.lang reason in
+            ( `Broken
+            , say
+                ~ko:(Printf.sprintf "실패: %s · %s" file.name reason)
+                ~en:(Printf.sprintf "Failed: %s · %s" file.name reason) )
+      in
+      (`Hint, header) :: List.map row files
+
 (* The rows under the Discord reply form: its files while it takes a reply, and
    the duplicate warning while it offers to drop an unrecorded operation. *)
 let discord_reply_rows (model : Model.t) kind (modal : Model.inline_modal_state) =
@@ -4187,74 +4246,38 @@ let discord_reply_rows (model : Model.t) kind (modal : Model.inline_modal_state)
   if
     Option.is_none (Discord_reply_store.target_of_form kind) || modal.submitting
   then []
-  else if
-    Discord_reply_store.can_discard
-      (Update_nav.discord_reply_attempt model kind)
-  then
-    [ ( `Warning
-      , say ~ko:"버리기 전에 Discord 원본을 확인하세요."
-          ~en:"Check Discord before you drop this reply." )
-    ; ( `Warning
-      , say ~ko:"앞선 요청이 늦게 도착하면 답장이 두 번 올라갈 수 있습니다."
-          ~en:"A late request can post the reply twice." )
-    ]
-  else if List.is_empty modal.fields then []
   else
-    match Update_nav.discord_reply_files model kind with
-    | [] ->
-        [ ( `Hint
-          , say ~ko:"첨부: [Ctrl+V] 클립보드 이미지 또는 파일 경로 붙여넣기"
-              ~en:"Attachments: [Ctrl+V] clipboard image or paste file path" )
-        ]
-    | files ->
-        (* The counts head the list, so a short window hides no file's state. *)
-        let count wanted =
-          List.length
-            (List.filter
-               (fun (file : Discord_reply_store.file) -> wanted file.upload)
-               files)
+    let attempt = Update_nav.discord_reply_attempt model kind in
+    match Discord_reply_store.discard_outcome attempt with
+    | Some outcome ->
+        let warnings =
+          [ ( `Warning
+            , say ~ko:"버리기 전에 Discord 원본을 확인하세요."
+                ~en:"Check Discord before you drop this reply." )
+          ; ( `Warning
+            , say ~ko:"앞선 요청이 늦게 도착하면 답장이 두 번 올라갈 수 있습니다."
+                ~en:"A late request can post the reply twice." )
+          ]
         in
-        let uploading =
-          count (function
-            | Discord_reply_store.Uploading -> true
-            | Discord_reply_store.Uploaded _
-            | Discord_reply_store.Upload_failed _ -> false)
-        in
-        let failed =
-          count (function
-            | Discord_reply_store.Upload_failed _ -> true
-            | Discord_reply_store.Uploading
-            | Discord_reply_store.Uploaded _ -> false)
-        in
-        let total = List.length files in
-        let limit = Wire_discord_reply.max_files in
-        let header =
-          say
-            ~ko:
-              (Printf.sprintf
-                 "첨부 %d/%d · 업로드 중 %d · 실패 %d · [Ctrl+D] 빼기" total
-                 limit uploading failed)
-            ~en:
-              (Printf.sprintf
-                 "Files %d/%d · uploading %d · failed %d · [Ctrl+D] remove"
-                 total limit uploading failed)
-        in
-        let row (file : Discord_reply_store.file) =
-          match file.upload with
-          | Discord_reply_store.Uploading ->
-              ( `Waiting
-              , say ~ko:("업로드 중: " ^ file.name)
-                  ~en:("Uploading: " ^ file.name) )
-          | Discord_reply_store.Uploaded attachment ->
-              (`Ready, Wire_attachment.format_chip attachment)
-          | Discord_reply_store.Upload_failed reason ->
-              let reason = Say.resolve model.lang reason in
-              ( `Broken
-              , say
-                  ~ko:(Printf.sprintf "실패: %s · %s" file.name reason)
-                  ~en:(Printf.sprintf "Failed: %s · %s" file.name reason) )
-        in
-        (`Hint, header) :: List.map row files
+        (match outcome with
+         | Discord_reply_store.Refills_form -> warnings
+         | Discord_reply_store.Empties_form ->
+             warnings
+             @ [ ( `Warning
+                 , say ~ko:"연결이 바뀌어 보냈던 글과 파일은 사라집니다. 버리면 다시 써야 합니다."
+                     ~en:"The connection changed, so the text and files are gone. Dropping means writing again." )
+               ])
+    | None ->
+        if Discord_reply_store.can_resend attempt then
+          [ ( `Warning
+            , say ~ko:"Enter 로 같은 작업을 다시 보내는 것이 안전합니다."
+                ~en:"Resending the same operation with Enter is the safe way." )
+          ; ( `Hint
+            , say ~ko:"서버가 다시 보낸 요청을 거절하면 그때 버리고 새로 쓸 수 있습니다."
+                ~en:"If the server refuses the resend, you can drop it and write again." )
+          ]
+        else if List.is_empty modal.fields then []
+        else discord_file_rows model kind
 
 let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~kind =
@@ -4407,6 +4430,13 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             Say.resolve lang
               (Say.make ~ko:"[Enter] 결과 확인 · [Ctrl+D] 버리고 새 답장 · [Esc] 닫기"
                  ~en:"[Enter] Delivery status · [Ctrl+D] Drop and rewrite · [Esc] Close")
+          else if
+            Discord_reply_store.can_resend
+              (Update_nav.discord_reply_attempt model kind)
+          then
+            Say.resolve lang
+              (Say.make ~ko:"[Enter] 같은 작업 다시 보내기 · [Esc] 닫기"
+                 ~en:"[Enter] Resend the same operation · [Esc] Close")
           else if modal.fields = [] then
             Say.resolve lang (Say.make ~ko:"[Enter] 결과 확인 · [Esc] 닫기" ~en:"[Enter] Delivery status · [Esc] Close")
           else

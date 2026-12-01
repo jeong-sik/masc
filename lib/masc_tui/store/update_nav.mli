@@ -149,6 +149,9 @@ val palette_discord_sources : Model.t -> Model.discord_source list
 val discord_reply_attempt : Model.t -> Nav.inline_action_kind -> Discord_reply_store.attempt option
 val discord_reply_fields : Discord_reply_store.attempt option -> Model.inline_modal_state -> Model.modal_form_field list
 
+val discord_reply_unknown_delivery : Say.t
+(** What the reply form says about a way to send that is not offered. *)
+
 val discord_reply_files :
   Model.t -> Nav.inline_action_kind -> Discord_reply_store.file list
 (** The files on the open reply form of this workspace. *)

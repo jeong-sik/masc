@@ -2275,14 +2275,17 @@ let focus_scope_chain m =
   in
   Keymap.scope_chain_of_focus ~approval_strip_active (active_focus_scope m)
 
-let body_has_focus m =
-  m.terminal_focused
-  && (not (is_too_small_viewport m.viewport))
+(* Where the app routes keys. Whether the terminal window has focus does not
+   move them. *)
+let keys_reach_body m =
+  (not (is_too_small_viewport m.viewport))
   && (not (equal_breakpoint m.breakpoint Micro))
   && Option.is_none m.nav.overlay
   && (not m.nav.filter_focused)
   && (not (sidebar_has_focus m))
   && not (Drafts.is_focused m.drafts)
+
+let body_has_focus m = m.terminal_focused && keys_reach_body m
 
 let pane_focused m idx = body_has_focus m && Int.equal m.nav.pane_index idx
 
@@ -2296,16 +2299,21 @@ let personal_memory_in_front m =
       Some view
   | Some _ | None -> None
 
-let personal_memory_focused m =
+let personal_memory_takes_keys m =
   if
-    body_has_focus m
+    keys_reach_body m
     && Option.is_none (active_inspector m)
     && (m.nav.pane_index >= 1 || is_zoomed_active m)
   then personal_memory_in_front m
   else None
 
+let personal_memory_focused m =
+  if m.terminal_focused then personal_memory_takes_keys m else None
+
+(* A paste can arrive while the terminal window is out of focus, and it
+   belongs to the reason like any other. *)
 let personal_memory_confirming m =
-  match personal_memory_focused m with
+  match personal_memory_takes_keys m with
   | None -> false
   | Some view -> (
       match view.retraction with

@@ -51,16 +51,21 @@ type retracted = {
   support_invalidations : support_invalidation list;
 }
 
+type not_taken =
+  | Keeper_not_registered
+  | No_writer_in_process
+
 type unconfirmed =
   | No_answer of Health.transport_error
   | Unexpected_status of int
   | Unreadable_receipt of string
+  | Unsettled_write of string
 
 type retraction_outcome =
   | Retracted of retracted
   | Not_current
   | Rejected of int
-  | Not_taken of string
+  | Not_taken of not_taken
   | Unconfirmed of unconfirmed
 
 let keeper_path ~keeper suffix =
@@ -290,6 +295,16 @@ let unwritable_of_json ~request json =
   | [] -> text json "unwritable"
   | _ :: _ -> Error "the writer answered a row before the one it stopped at"
 
+(* The server answers these two codes when it has no Memory writer to give the
+   write to. Under every other code, one it does not have yet included, the
+   line may be on disk: a writer that raised, or that could not read back its
+   own append, answers [memory_unwritable] too. So only a whole code named
+   here says nothing was written. *)
+let outcome_of_unwritable_code = function
+  | "keeper_not_registered" -> Not_taken Keeper_not_registered
+  | "no_writer_in_process" -> Not_taken No_writer_in_process
+  | code -> Unconfirmed (Unsettled_write code)
+
 let retraction_of_response request ~status ~body =
   let read decode =
     let* json = parse body in
@@ -303,5 +318,5 @@ let retraction_of_response request ~status ~body =
   | (400 | 401 | 403 | 404 | 409 | 413 | 429) as rejected -> Rejected rejected
   | other -> (
       match read unwritable_of_json with
-      | Ok code -> Not_taken code
+      | Ok code -> outcome_of_unwritable_code code
       | Error _not_an_unwritable_answer -> Unconfirmed (Unexpected_status other))

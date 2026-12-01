@@ -140,17 +140,26 @@ let move ~direction ~page_rows t =
           { view with cursor })
     t
 
+let has_unanswered t = t.unanswered <> []
+
+(* The answer to a retraction reads the list again, which would drop a
+   confirmation under the operator's typing, so none opens while one is out.
+   A view opened after the sending one was closed waits the same way. *)
 let begin_confirmation t =
-  update
-    (fun (view : view) ->
-      match view.retraction with
-      | Confirming _ | Sending _ -> view
-      | Idle | Withdrawn | Answered _ -> (
-          match selected view with
-          | Some fact ->
-              { view with retraction = Confirming { fact; reason_input = "" } }
-          | None -> view))
-    t
+  if has_unanswered t then t
+  else
+    update
+      (fun (view : view) ->
+        match view.retraction with
+        | Confirming _ | Sending _ -> view
+        | Idle | Withdrawn | Answered _ -> (
+            match selected view with
+            | Some fact ->
+                { view with
+                  retraction = Confirming { fact; reason_input = "" }
+                }
+            | None -> view))
+      t
 
 let on_confirmation f t =
   update
@@ -161,6 +170,7 @@ let on_confirmation f t =
     t
 
 let cancel_confirmation t = on_confirmation (fun _ -> Idle) t
+let withdraw_confirmation t = on_confirmation (fun _ -> Withdrawn) t
 
 let edit_reason edit t =
   on_confirmation
@@ -241,5 +251,4 @@ let holds_rows t =
       | Loaded (W.No_snapshot | W.Snapshot _) -> true
       | Reading | Not_sent _ | Failed _ -> false)
 
-let has_unanswered t = t.unanswered <> []
 let forget_unanswered t = { t with unanswered = [] }

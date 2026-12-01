@@ -337,7 +337,7 @@ let test_folded_retraction_on_facts_route () =
 (* The retraction route's handler, given the body the terminal client builds.
    The handler takes the body as read, so the request line carries none. *)
 let post_retraction ~state (request : Tui_wire.retraction_request) =
-  let path = Tui_wire.retraction_path ~keeper:keeper_name in
+  let path = Tui_wire.retraction_path ~keeper:request.keeper in
   let target =
     match Cleanup.route path with
     | Some target -> target
@@ -404,6 +404,39 @@ let test_the_terminal_client_reads_and_retracts () =
   | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
 ;;
 
+(* The client says nothing was written only for the codes it names. This holds
+   one of them to what the route really answers. *)
+let test_the_terminal_client_reads_a_write_no_writer_got () =
+  with_fixture @@ fun ~base_path:_ ~router ~admin ~worker:_ ->
+  let state =
+    match Server_auth.For_testing.snapshot_server_state () with
+    | Some state -> state
+    | None -> fail "the fixture has no server state"
+  in
+  (* The route checks the id's shape, so the request names a real one. *)
+  let memory_id =
+    let status, raw = get ~router ~token:admin (Tui_wire.path ~keeper:keeper_name) in
+    match Tui_wire.read_of_response ~keeper:keeper_name ~status ~body:(body_text raw) with
+    | Ok (Tui_wire.Snapshot { facts = [ fact ]; revision = _ }) -> fact.memory_id
+    | Ok _ | Error _ -> fail "the client did not read the one personal fact"
+  in
+  let reason =
+    match Tui_wire.reason_of_input "wrong account" with
+    | Some reason -> reason
+    | None -> fail "the reason was refused"
+  in
+  let request : Tui_wire.retraction_request =
+    { keeper = "unregistered-keeper"; plan_id = "tui-retract-unregistered"
+    ; memory_id; reason
+    }
+  in
+  match post_retraction ~state request with
+  | Tui_wire.Not_taken Tui_wire.Keeper_not_registered -> ()
+  | Tui_wire.Not_taken Tui_wire.No_writer_in_process
+  | Tui_wire.Retracted _ | Tui_wire.Not_current | Tui_wire.Rejected _
+  | Tui_wire.Unconfirmed _ -> fail "an unregistered Keeper does not read as not taken"
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
@@ -419,6 +452,8 @@ let () =
             test_the_ordinary_read_does_not_carry_it
         ; test_case "the terminal client reads and retracts" `Quick
             test_the_terminal_client_reads_and_retracts
+        ; test_case "the terminal client reads a write no writer got" `Quick
+            test_the_terminal_client_reads_a_write_no_writer_got
         ] )
     ]
 ;;

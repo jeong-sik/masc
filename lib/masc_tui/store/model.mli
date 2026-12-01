@@ -683,9 +683,12 @@ val personal_memory_in_front : t -> Personal_memory_store.view option
     tab of the view's Keeper. Away from it the view is dropped. *)
 val personal_memory_focused : t -> Personal_memory_store.view option
 (** {!personal_memory_in_front} when keys reach that tab: no overlay, inspector,
-    filter, sidebar or composer focus, and the detail pane focused or zoomed. *)
+    filter, sidebar or composer focus, the detail pane focused or zoomed, and
+    the terminal window focused. *)
 val personal_memory_confirming : t -> bool
-(** A retraction's reason is being typed into {!personal_memory_focused}. *)
+(** A retraction's confirmation is open and keys and pastes go to its reason.
+    The terminal window's focus is not part of this: it moves neither. After a
+    step no confirmation is open unless this holds. *)
 val detail_pane_focused : detail_index:int -> t -> bool
 (** [body_has_focus m] when zoomed into the active detail surface, otherwise
     {!pane_focused} [m detail_index]. *)

@@ -8,7 +8,9 @@
 
     A confirmation starts only on a loaded list, and every way out of that
     list withdraws it, so a fact chosen from one list is never sent against
-    another. *)
+    another. It also starts only while no retraction waits for its answer:
+    an answer reads the list again, and one arriving during a confirmation
+    would drop it while the reason is typed. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
@@ -29,7 +31,8 @@ type retraction =
   | Idle
   | Confirming of confirmation
   | Withdrawn
-      (** A confirmation was dropped because the list is being read again. *)
+      (** A confirmation was dropped without being sent: the list was read
+          again, or the keyboard left it. *)
   | Sending of Wire_personal_memory.retraction_request
   | Answered of {
       memory_id : string;
@@ -79,10 +82,15 @@ val move :
     until the operator moves. *)
 
 val begin_confirmation : t -> t
-(** Confirm the selected row. Nothing changes while a retraction is being
-    sent. *)
+(** Confirm the selected row. Nothing changes while {!has_unanswered}. *)
 
 val cancel_confirmation : t -> t
+(** The operator takes the confirmation back. *)
+
+val withdraw_confirmation : t -> t
+(** Something else ends the confirmation. Its reason is dropped and the view
+    says nothing was sent. *)
+
 val append_reason : string -> t -> t
 val backspace_reason : t -> t
 val clear_reason : t -> t
@@ -110,5 +118,9 @@ type read_back =
 val read_back : memory_id:string -> view -> read_back
 
 val holds_rows : t -> bool
+
 val has_unanswered : t -> bool
+(** A retraction was sent and its answer has not arrived, in this view or in
+    one closed since. *)
+
 val forget_unanswered : t -> t

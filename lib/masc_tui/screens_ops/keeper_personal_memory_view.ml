@@ -8,19 +8,30 @@ module S = Personal_memory_store
 
 type row = {
   style : Style.t;
+  indent : int;
+      (** Cells from the left edge. It is a position, not spaces in [text]:
+          [Ops_common.put_line] trims a line's leading spaces. *)
   text : string;
 }
 
-let row style text = { style; text }
+let row ?(indent = 0) style text = { style; indent; text }
+
+(* Every line of a wrapped value after the first starts here. No first line
+   starts this far in. *)
+let continuation_indent = 6
 
 (* One value on as many lines as it needs. Its own line breaks are folded
-   first: text a person, a connector or a model wrote cannot draw a line that
-   reads as one of the screen's. *)
-let wrapped ~width ?(indent = "") style text =
+   first, and its later lines stand apart from any line the screen starts:
+   text a person, a connector or a model wrote cannot draw a line that reads
+   as one of the screen's. *)
+let wrapped ~width ?(indent = 0) style text =
   Memory_lineage.wrap_full_lines
-    ~max_cells:(Int.max 1 (width - String.length indent))
+    ~max_cells:(Int.max 1 (width - continuation_indent))
     (Memory_lineage.sanitize_single_line text)
-  |> List.map (fun line -> row style (indent ^ line))
+  |> List.mapi (fun index line ->
+         row
+           ~indent:(if index = 0 then indent else continuation_indent)
+           style line)
 
 let attention theme = Typography.status theme Theme.Status_attention
 let critical theme = Typography.status theme Theme.Status_critical
@@ -65,14 +76,13 @@ let cut model ~theme ~height rows =
 
 let chosen_rows model ~theme ~width (fact : W.fact) =
   let say = Ops_common.say model in
+  (* The marker takes two of the first line's cells. *)
   let claim =
     wrapped ~width:(width - 2) (Typography.anchor theme) fact.claim
     |> List.mapi (fun index line ->
-           { line with
-             text = (if index = 0 then "› " else "  ") ^ line.text
-           })
+           if index = 0 then { line with text = "› " ^ line.text } else line)
   in
-  let detail = wrapped ~width ~indent:"    " (Typography.structure theme) in
+  let detail = wrapped ~width ~indent:4 (Typography.structure theme) in
   claim
   @ detail ("memory_id " ^ fact.memory_id)
   @ detail (conversation_label model fact)
@@ -96,7 +106,10 @@ let list_rows model ~theme ~width ~cursor (facts : W.fact list) =
     let is_chosen = Option.equal String.equal cursor (Some fact.memory_id) in
     let block =
       if is_chosen then chosen_rows model ~theme ~width fact
-      else [ row (Typography.primary theme) ("  " ^ fact.claim) ]
+      else
+        [ row ~indent:2 (Typography.primary theme)
+            (Memory_lineage.sanitize_single_line fact.claim)
+        ]
     in
     let first = count + List.length heading in
     let stop = first + List.length block in
@@ -226,7 +239,15 @@ let confirmation_rows model ~theme ~width (confirmation : S.confirmation) =
       (say ~ko:"Enter 보내기 · Esc 취소 · Ctrl+U 사유 지우기"
          ~en:"Enter send · Esc cancel · Ctrl+U clear the reason")
   @ line (Typography.structure theme) "claim"
-  @ wrapped ~width ~indent:"  " (Typography.primary theme) fact.claim
+  @ wrapped ~width ~indent:2 (Typography.primary theme) fact.claim
+
+let not_taken_label model : W.not_taken -> string = function
+  | W.Keeper_not_registered ->
+      Ops_common.say model ~ko:"등록된 Keeper 가 아니에요"
+        ~en:"The Keeper is not registered"
+  | W.No_writer_in_process ->
+      Ops_common.say model ~ko:"이 서버 프로세스에는 Memory writer 가 없어요"
+        ~en:"This server process runs no Memory writer"
 
 let unconfirmed_label model : W.unconfirmed -> string = function
   | W.No_answer error ->
@@ -237,6 +258,9 @@ let unconfirmed_label model : W.unconfirmed -> string = function
       Ops_common.say model ~ko:"영수증을 해석하지 못했어요 · "
         ~en:"The receipt could not be decoded · "
       ^ detail
+  | W.Unsettled_write code ->
+      Ops_common.say model ~ko:"Memory writer 답 · " ~en:"The Memory writer said · "
+      ^ code
 
 (* What the list shows says nothing about which request changed it, so these
    report the list and no outcome. *)
@@ -278,11 +302,11 @@ let outcome_rows model ~theme ~width (view : S.view) ~memory_id
           (say ~ko:"서버가 거절했어요. 쓰지 않았어요 · HTTP "
              ~en:"The server refused. Nothing written · HTTP "
           ^ string_of_int status)
-    | W.Not_taken code ->
+    | W.Not_taken why ->
         line (critical theme)
-          (say ~ko:"Memory writer 가 받지 않았어요 · "
-             ~en:"The Memory writer did not take it · "
-          ^ code)
+          (say ~ko:"Memory writer 가 받지 않았어요. 쓰지 않았어요 · "
+             ~en:"No Memory writer took it. Nothing written · "
+          ^ not_taken_label model why)
     | W.Unconfirmed why ->
         line (attention theme)
           (say ~ko:"결과 미확인 · " ~en:"Outcome unknown · "
@@ -292,15 +316,28 @@ let outcome_rows model ~theme ~width (view : S.view) ~memory_id
   in
   answer @ line (Typography.structure theme) ("memory_id " ^ memory_id)
 
+(* A view opened after the sending one was closed shows no retraction of its
+   own, and no confirmation opens until the answer arrives. *)
+let waiting_rows model ~theme ~width (view : S.view) =
+  match view.retraction with
+  | S.Sending _ | S.Confirming _ -> []
+  | S.Idle | S.Withdrawn | S.Answered _ ->
+      if S.has_unanswered model.Model.personal_memory then
+        wrapped ~width (attention theme)
+          (Ops_common.say model
+             ~ko:"앞서 보낸 철회의 답을 기다려요. 답이 올 때까지 새로 철회할 수 없어요"
+             ~en:"An earlier retraction is waiting for its answer. No new one \
+                  can start until it arrives")
+      else []
+
 let retraction_rows model ~theme ~width (view : S.view) =
   let say = Ops_common.say model in
   match view.retraction with
   | S.Idle | S.Confirming _ -> []
   | S.Withdrawn ->
       wrapped ~width (attention theme)
-        (say ~ko:"목록을 다시 읽어서 확인을 거뒀어요. 이 확인은 보내지 않았어요"
-           ~en:"The list was read again, so the confirmation was dropped. \
-                It was not sent")
+        (say ~ko:"확인을 거뒀어요. 이 확인은 보내지 않았어요"
+           ~en:"The confirmation was dropped. It was not sent")
   | S.Sending request ->
       wrapped ~width (attention theme)
         (say ~ko:"철회 요청을 보냈고 답을 기다려요 · "
@@ -326,7 +363,10 @@ let body_rows model ~theme ~width ~height (view : S.view) =
       let heading, list = listing_rows model ~theme ~width view in
       let head =
         cut model ~theme ~height
-          (keys @ retraction_rows model ~theme ~width view @ heading)
+          (keys
+          @ waiting_rows model ~theme ~width view
+          @ retraction_rows model ~theme ~width view
+          @ heading)
       in
       head @ window model ~theme ~height:(height - List.length head) list
 
@@ -345,7 +385,9 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     |> List.take area.h
     |> List.iteri (fun offset line ->
            ignore
-             (Ops_common.put_line ~clip:area grid ~x:area.x
-                ~y:(area.y + offset) ~max_w:area.w ~style:line.style line.text
+             (Ops_common.put_line ~clip:area grid ~x:(area.x + line.indent)
+                ~y:(area.y + offset)
+                ~max_w:(Int.max 0 (area.w - line.indent))
+                ~style:line.style line.text
                : int))
   end

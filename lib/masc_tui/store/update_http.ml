@@ -11252,7 +11252,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           Runtime_store.apply_addon_declaration_doc ~observed_at:now ~source_path
             doc m.runtime
         in
-        if Option.is_some m.nav.overlay then ({ m with runtime }, [])
+        (* A reply does not take the keyboard from an open overlay or from a
+           personal-memory reason being typed. *)
+        if
+          Option.is_some m.nav.overlay || Model.personal_memory_confirming m
+        then ({ m with runtime }, [])
         else
           let modal_kind =
             Nav.Addon_decl_form

@@ -793,10 +793,10 @@ let personal_memory_read ~timeout_sec t ~keeper ~path =
          (fun () -> Wire_personal_memory.read_of_response ~keeper ~status ~body))
   in
   match
-    Http_client.get_raw ~io:t.io ~clock:t.clock ~timeout_sec
+    Http_client.get_response ~io:t.io ~clock:t.clock ~timeout_sec
       (Atomic.get t.endpoint) ~path
   with
-  | Ok body -> read ~status:200 ~body
+  | Ok response -> read ~status:response.status ~body:response.body
   | Error (Http_client.Http_error { status; body; api_error = _ }) ->
       read ~status ~body
   | Error (Http_client.Transport err) ->
@@ -818,29 +818,39 @@ let personal_memory_retraction ~timeout_sec t ~path ~body request =
     Msg.Route_answered
       (Wire_personal_memory.retraction_of_response request ~status ~body)
   in
+  let unanswered err =
+    Msg.Route_answered
+      (Wire_personal_memory.Unconfirmed
+         (Wire_personal_memory.No_answer err))
+  in
   match
-    Http_client.post_raw ~io:t.io ~clock:t.clock ~timeout_sec
-      ~content_type:"application/json" ~body:(Yojson.Safe.to_string body)
-      (Atomic.get t.endpoint) ~path
+    match
+      Http_client.post_response ~io:t.io ~clock:t.clock ~timeout_sec
+        ~content_type:"application/json" ~body:(Yojson.Safe.to_string body)
+        (Atomic.get t.endpoint) ~path
+    with
+    | Ok response -> read ~status:response.status ~body:response.body
+    | Error (Http_client.Http_error { status; body; api_error = _ }) ->
+        read ~status ~body
+    | Error (Http_client.Transport err) -> unanswered err
+    | Error (Http_client.Decode_error _) ->
+        Msg.Route_answered
+          (Wire_personal_memory.Unconfirmed
+             (Wire_personal_memory.Unreadable_receipt
+                "the response could not be read"))
+    | Error
+        (Http_client.Workspace_mismatch
+           { expected_instance; observed_instance; message
+           ; observed_workspace_sha256 = _ }) ->
+        Msg.Refused_other_workspace
+          { expected_instance; observed_instance; message }
   with
-  | Ok body -> read ~status:200 ~body
-  | Error (Http_client.Http_error { status; body; api_error = _ }) ->
-      read ~status ~body
-  | Error (Http_client.Transport err) ->
-      Msg.Route_answered
-        (Wire_personal_memory.Unconfirmed
-           (Wire_personal_memory.No_answer err))
-  | Error (Http_client.Decode_error _) ->
-      Msg.Route_answered
-        (Wire_personal_memory.Unconfirmed
-           (Wire_personal_memory.Unreadable_receipt
-              "the response could not be read"))
-  | Error
-      (Http_client.Workspace_mismatch
-         { expected_instance; observed_instance; message
-         ; observed_workspace_sha256 = _ }) ->
-      Msg.Refused_other_workspace
-        { expected_instance; observed_instance; message }
+  | answer -> answer
+  (* A sent retraction is answered as a retraction whatever happens: until it
+     is, the view opens no new confirmation. *)
+  | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
+  | exception (Io_domain.Closed as ex) -> raise ex
+  | exception ex -> unanswered (Health.Other_io (Printexc.to_string ex))
 
 let fetch_health_with_anon_fallback ~fetch (ep : Http_client.endpoint) =
   match fetch ep with

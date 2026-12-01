@@ -313,6 +313,7 @@ let apply_voice_event ~now (m : Model.t) = function
         && (not m.nav.filter_focused)
         && (not (Model.sidebar_has_focus m))
         && (not (Model.is_keeper_config_active m && Config_store.is_editing_field m.config))
+        && (not (Model.personal_memory_confirming m))
         && (not (Model.is_too_small_viewport m.viewport))
         && not (Model.equal_breakpoint m.breakpoint Model.Micro)
       in
@@ -852,9 +853,12 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
 
 (* Personal rows stay only while the operator looks at them. The view is
    dropped when the epoch or the workspace identity changes, when the session
-   may no longer read the rows it holds, and when the Keepers workspace leaves
-   the view's Keeper Memory tab. A reply of an older epoch never arrives, so a
-   retraction still unanswered then is said out loud. *)
+   may no longer read the rows it holds, when the Keepers workspace leaves
+   the view's Keeper Memory tab, and when a Memory diagram opens: its picture
+   is drawn over the tab's body, so the two never coexist. A confirmation
+   stays only while keys go to it, so none is on screen while they go
+   elsewhere. A reply of an older epoch never arrives, so a retraction still
+   unanswered then is said out loud. *)
 let settle_personal_memory ~now ~(before : Model.t) (after : Model.t) =
   let epoch_left = not (Epoch.equal before.epoch after.epoch) in
   let after =
@@ -891,12 +895,18 @@ let settle_personal_memory ~now ~(before : Model.t) (after : Model.t) =
       in
       if
         identity_left || rows_refused
+        || Option.is_some after.knowledge.memory_diagram
         || Option.is_none (Model.personal_memory_in_front after)
       then
         { after with
           personal_memory = Personal_memory_store.close after.personal_memory
         }
-      else after
+      else if Model.personal_memory_confirming after then after
+      else
+        { after with
+          personal_memory =
+            Personal_memory_store.withdraw_confirmation after.personal_memory
+        }
 
 (* The view planner only returns commands. Reserve its inventory read before the
    next UI event can plan the same generation or submit from the previous read.
@@ -1143,15 +1153,16 @@ let step ~now m msg =
   let unchanged = next0 == m in
   let next0 = if unchanged then next0 else leave_old_epoch ~now ~before:m next0 in
   let next0 =
-    if unchanged then next0 else settle_personal_memory ~now ~before:m next0
-  in
-  let next0 =
     if Option.is_none next0.nav.overlay then
       let max_pane = Int.max 0 (Model.focusable_pane_count next0 - 1) in
       let clamped = Int.max 0 (Int.min max_pane next0.nav.pane_index) in
       if Int.equal clamped next0.nav.pane_index then next0
       else { next0 with nav = { next0.nav with pane_index = clamped } }
     else next0
+  in
+  (* After the clamp: it can move the focus this reads. *)
+  let next0 =
+    if unchanged then next0 else settle_personal_memory ~now ~before:m next0
   in
   let next0 =
     match next0.keeper_stop_armed with

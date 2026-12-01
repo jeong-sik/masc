@@ -61,7 +61,8 @@ let snapshot_json ?(answering = keeper) ?(revision = 7) facts : Yojson.Safe.t =
 
 let fields : Yojson.Safe.t -> (string * Yojson.Safe.t) list = function
   | `Assoc fields -> fields
-  | _ -> Alcotest.fail "fixture is not an object"
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Alcotest.fail "fixture is not an object"
 
 let set name value json : Yojson.Safe.t =
   `Assoc
@@ -108,7 +109,7 @@ let test_a_snapshot_keeps_the_server_order () =
       Alcotest.(check (option string)) "guild" (Some "g-1") second.guild_id;
       Alcotest.(check string) "claim" claim second.claim;
       Alcotest.(check (float 0.)) "integer instant" 2000. second.last_seen
-  | _ -> Alcotest.fail "two facts"
+  | [] | [ _ ] | _ :: _ :: _ :: _ -> Alcotest.fail "two facts"
 
 let test_no_snapshot_and_no_facts_differ () =
   let absent : Yojson.Safe.t =
@@ -244,11 +245,12 @@ let receipt rows : Yojson.Safe.t =
     ; ("retractions", `List rows)
     ]
 
-let unwritable ?(stopped_at = "mem-a") ?(answered = []) () : Yojson.Safe.t =
+let unwritable ?(code = "keeper_not_registered") ?(stopped_at = "mem-a")
+    ?(answered = []) () : Yojson.Safe.t =
   `Assoc
     [ ("ok", `Bool false)
     ; ("code", `String "memory_unwritable")
-    ; ("unwritable", `String "keeper_not_registered")
+    ; ("unwritable", `String code)
     ; ("keeper", `String keeper)
     ; ("plan_id", `String "tui-retract-1")
     ; ("stopped_at_memory_id", `String stopped_at)
@@ -318,8 +320,37 @@ let test_refusals_are_not_success () =
     [ 400; 401; 403; 404; 409; 413; 429 ];
   Alcotest.(check bool) "the writer did not take it" true
     (match answered ~status:503 (unwritable ()) with
-     | W.Not_taken code -> String.equal code "keeper_not_registered"
+     | W.Not_taken W.Keeper_not_registered -> true
+     | W.Not_taken W.No_writer_in_process
      | W.Retracted _ | W.Not_current | W.Rejected _ | W.Unconfirmed _ -> false)
+
+let test_only_a_write_no_writer_got_is_not_taken () =
+  Alcotest.(check bool) "no writer in this process" true
+    (match
+       answered ~status:503 (unwritable ~code:"no_writer_in_process" ())
+     with
+     | W.Not_taken W.No_writer_in_process -> true
+     | W.Not_taken W.Keeper_not_registered
+     | W.Retracted _ | W.Not_current | W.Rejected _ | W.Unconfirmed _ -> false);
+  List.iter
+    (fun (status, code) ->
+      Alcotest.(check bool) code true
+        (match answered ~status (unwritable ~code ()) with
+         | W.Unconfirmed (W.Unsettled_write seen) -> String.equal seen code
+         | W.Unconfirmed
+             (W.No_answer _ | W.Unexpected_status _ | W.Unreadable_receipt _)
+         | W.Retracted _ | W.Not_current | W.Rejected _ | W.Not_taken _ ->
+             false))
+    [ (503, "store_stopped_raised")
+    ; (503, "store_stopped_store_unwritable")
+    ; (503, "store_stopped_log_unreadable")
+    ; (503, "store_stopped_log_diverged")
+    ; (503, "store_stopped_memory_unreadable")
+    ; (500, "answer_of_another_write")
+    ; (500, "not_a_snapshot_revision_not_next")
+    ; (503, "keeper_not_registered_after_append")
+    ; (503, "a_code_this_client_has_never_seen")
+    ]
 
 (* ---------- The store ---------- *)
 
@@ -516,7 +547,7 @@ let test_only_a_refused_write_keeps_the_list () =
     (fun outcome ->
       Alcotest.(check bool) "read again" true (S.rereads_after outcome))
     [ W.Not_current
-    ; W.Not_taken "keeper_not_registered"
+    ; W.Not_taken W.Keeper_not_registered
     ; W.Unconfirmed (W.Unexpected_status 502)
     ; W.Retracted
         { revision = 8
@@ -524,6 +555,31 @@ let test_only_a_refused_write_keeps_the_list () =
         ; support_invalidations = []
         }
     ]
+
+let test_no_confirmation_while_an_answer_is_out () =
+  let t, mine = sent (loaded [ "mem-a" ]) in
+  let t, generation = S.open_reading ~keeper (S.close t) in
+  let t = S.observe ~keeper ~generation (snapshot [ "mem-a" ]) t in
+  Alcotest.(check bool) "a new view waits too" true
+    (is_idle (S.begin_confirmation t));
+  let t = S.answer mine W.Not_current t in
+  Alcotest.(check (option string)) "after the answer" (Some "mem-a")
+    (confirming_id (S.begin_confirmation t))
+
+let test_a_withdrawn_confirmation_sends_nothing () =
+  let t =
+    S.begin_confirmation (loaded [ "mem-a" ])
+    |> S.append_reason "wrong"
+    |> S.withdraw_confirmation
+  in
+  Alcotest.(check bool) "withdrawn" true
+    (match (view t).retraction with
+     | S.Withdrawn -> true
+     | S.Idle | S.Confirming _ | S.Sending _ | S.Answered _ -> false);
+  Alcotest.(check (option string)) "no reason is kept" None (reason_input t);
+  Alcotest.(check bool) "nothing to send" true (Option.is_none (send t));
+  Alcotest.(check bool) "nothing to withdraw leaves the view as it is" true
+    (is_idle (S.withdraw_confirmation (loaded [ "mem-a" ])))
 
 (* ---------- Through Update.step ---------- *)
 
@@ -600,7 +656,7 @@ let opened () =
   | [ (asked, generation) ] ->
       Alcotest.(check string) "asked for the selected Keeper" keeper asked;
       (m, generation)
-  | _ -> Alcotest.fail "opening asks once"
+  | [] | _ :: _ :: _ -> Alcotest.fail "opening asks once"
 
 let rows_reply ~generation result =
   Msg.Reply_personal_memory
@@ -618,7 +674,7 @@ let submitted memory_ids =
   let m, cmds = press (ready_to_send memory_ids) Keymap.Input.Enter in
   match retractions cmds with
   | [ request ] -> (m, request)
-  | _ -> Alcotest.fail "Enter sends once"
+  | [] | _ :: _ :: _ -> Alcotest.fail "Enter sends once"
 
 let outcome_reply request outcome =
   Msg.Reply_personal_memory_retraction
@@ -629,6 +685,23 @@ let test_nothing_is_read_before_the_view_opens () =
   Alcotest.(check int) "no read" 0 (List.length (reads cmds));
   Alcotest.(check bool) "rows arrive in the open view" true
     (S.holds_rows (personal (with_rows [ "mem-a" ])))
+
+(* The tab key plans the Memory tab's own reads. The personal rows are not
+   one of them. *)
+let test_entering_the_tab_reads_no_personal_rows () =
+  let base = memory_tab () in
+  let before =
+    { base with
+      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_trace base.fleet
+    }
+  in
+  let m, cmds = press before (Keymap.Input.Char "]") in
+  Alcotest.(check bool) "on the Memory tab" true
+    (Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory);
+  Alcotest.(check bool) "the tab planned its reads" true
+    (match Cmd.flatten cmds with [] -> false | _ :: _ -> true);
+  Alcotest.(check int) "no personal read" 0 (List.length (reads cmds));
+  Alcotest.(check bool) "no view" false (is_open m)
 
 let test_closing_the_view_drops_the_rows () =
   List.iter
@@ -705,7 +778,7 @@ let test_enter_sends_the_chosen_fact_once () =
        Alcotest.(check string) "exact id" "mem-b" request.memory_id;
        Alcotest.(check string) "trimmed reason" "wrong account"
          (request.reason :> string)
-   | _ -> Alcotest.fail "the second Enter sends once");
+   | [] | _ :: _ :: _ -> Alcotest.fail "the second Enter sends once");
   let _, cmds = press m Keymap.Input.Enter in
   Alcotest.(check int) "not twice" 0 (List.length (retractions cmds))
 
@@ -743,29 +816,41 @@ let test_a_refused_retraction_keeps_the_list () =
   Alcotest.(check int) "no read" 0 (List.length (reads cmds));
   Alcotest.(check bool) "rows stay" true (S.holds_rows (personal m))
 
+(* Every outcome, with a marker in each value that came from outside the
+   client. A toast repeats none of them. *)
 let test_a_toast_carries_no_row_value () =
-  let m, request = submitted [ "mem-a" ] in
-  let m = after m Keymap.Input.Escape in
-  Alcotest.(check bool) "closed while waiting" false (is_open m);
-  let m, cmds =
-    reply m
-      (outcome_reply request
-         (W.Retracted
-            { revision = 8
-            ; removed_memory_ids = [ "mem-a" ]
-            ; support_invalidations = []
-            }))
-  in
-  Alcotest.(check int) "a closed view reads nothing" 0
-    (List.length (reads cmds));
-  match m.toast with
-  | None -> Alcotest.fail "the answer is announced"
-  | Some { message; _ } ->
-      List.iter
-        (fun needle ->
-          Alcotest.(check bool) "not in either language" false
-            (contains ~needle message.ko || contains ~needle message.en))
-        [ claim; account_id; "mem-a" ]
+  let marker = "zz-from-the-server" in
+  List.iter
+    (fun (label, outcome) ->
+      let m, request = submitted [ "mem-a" ] in
+      let m = after m Keymap.Input.Escape in
+      Alcotest.(check bool) (label ^ ": closed while waiting") false
+        (is_open m);
+      let m, cmds = reply m (outcome_reply request outcome) in
+      Alcotest.(check int) (label ^ ": a closed view reads nothing") 0
+        (List.length (reads cmds));
+      match m.toast with
+      | None -> Alcotest.fail (label ^ ": the answer is not announced")
+      | Some { message; _ } ->
+          List.iter
+            (fun needle ->
+              Alcotest.(check bool) (label ^ ": not in either language") false
+                (contains ~needle message.ko || contains ~needle message.en))
+            [ claim; account_id; "mem-a"; marker ])
+    [ ( "retracted"
+      , W.Retracted
+          { revision = 8
+          ; removed_memory_ids = [ "mem-a"; marker ]
+          ; support_invalidations = []
+          } )
+    ; ("not current", W.Not_current)
+    ; ("rejected", W.Rejected 400)
+    ; ("not taken", W.Not_taken W.No_writer_in_process)
+    ; ("unsettled write", W.Unconfirmed (W.Unsettled_write marker))
+    ; ("unreadable receipt", W.Unconfirmed (W.Unreadable_receipt marker))
+    ; ( "no answer"
+      , W.Unconfirmed (W.No_answer (Health.Other_io marker)) )
+    ]
 
 let test_a_failed_read_records_no_incident () =
   let m, generation = opened () in
@@ -795,13 +880,148 @@ let test_a_new_connection_drops_the_rows () =
          })
   in
   Alcotest.(check bool) "no view" false (is_open m);
-  Alcotest.(check bool) "the lost answer was reported once" false
-    (S.has_unanswered (personal m));
-  Alcotest.(check bool) "as a warning" true
-    (match m.toast with
+  Alcotest.(check bool) "the lost answer is forgotten" false
+    (S.has_unanswered (personal m))
+
+(* A new epoch that announces nothing of its own, so a warning here can only be
+   the lost answer's. *)
+let test_a_lost_answer_is_reported () =
+  let new_epoch m =
+    fst (Update.step ~now m (Msg.Server_start_result (Ok ())))
+  in
+  let quiet = with_rows [ "mem-a" ] in
+  Alcotest.(check bool) "no toast before" true (Option.is_none quiet.toast);
+  let quiet = new_epoch quiet in
+  Alcotest.(check bool) "nothing out, nothing said" true
+    (Option.is_none quiet.toast);
+  Alcotest.(check bool) "the view is dropped all the same" false
+    (is_open quiet);
+  let waiting, _ = submitted [ "mem-a" ] in
+  Alcotest.(check bool) "no toast while waiting" true
+    (Option.is_none waiting.toast);
+  let waiting = new_epoch waiting in
+  Alcotest.(check bool) "warned" true
+    (match waiting.toast with
      | Some { level = Model.Toast_warning; _ } -> true
      | Some
          { level = Model.Toast_info | Model.Toast_success | Model.Toast_error
+         ; _
+         }
+     | None -> false);
+  Alcotest.(check bool) "and forgotten" false
+    (S.has_unanswered (personal waiting))
+
+let test_a_late_answer_finds_no_confirmation_to_take () =
+  let m, request = submitted [ "mem-a" ] in
+  let m = after m Keymap.Input.Escape in
+  let m, cmds = press m (Keymap.Input.Char "E") in
+  let m =
+    match reads cmds with
+    | [ (_, generation) ] ->
+        fst
+          (reply m
+             (rows_reply ~generation (snapshot [ "mem-a"; "mem-b" ])))
+    | [] | _ :: _ :: _ -> Alcotest.fail "reopening asks once"
+  in
+  let m = letter (after m Keymap.Input.Down) "c" in
+  Alcotest.(check bool) "no confirmation while the answer is out" true
+    (is_idle (personal m));
+  let m, cmds = reply m (outcome_reply request W.Not_current) in
+  let m =
+    match reads cmds with
+    | [ (_, generation) ] ->
+        fst
+          (reply m
+             (rows_reply ~generation (snapshot [ "mem-a"; "mem-b" ])))
+    | [] | _ :: _ :: _ -> Alcotest.fail "the answer reads the list again once"
+  in
+  Alcotest.(check (option string)) "after the answer" (Some "mem-b")
+    (confirming_id (personal (letter m "c")))
+
+let test_a_confirmation_leaves_with_the_keyboard () =
+  let composer_click (m : Model.t) =
+    match Model.composer_rect m with
+    | Some rect ->
+        (* The mouse counts cells from 1. *)
+        Msg.Mouse_event
+          (Keymap.Input.Left_press { col = rect.x + 2; row = rect.y + 1 })
+    | None -> Alcotest.fail "this layout has no composer"
+  in
+  let micro = Msg.Resize { cols = 70; rows = 20 } in
+  List.iter
+    (fun (label, message) ->
+      let m = ready_to_send [ "mem-a" ] in
+      let m, cmds = Update.step ~now m (message m) in
+      Alcotest.(check bool) (label ^ ": no confirmation is left") true
+        (match S.view (personal m) with
+         | Some { retraction = S.Withdrawn; _ } -> true
+         | Some
+             { retraction =
+                 S.Idle | S.Confirming _ | S.Sending _ | S.Answered _
+             ; _
+             }
+         | None -> false);
+      Alcotest.(check int) (label ^ ": nothing sent") 0
+        (List.length (retractions cmds));
+      let _, cmds = press m Keymap.Input.Enter in
+      Alcotest.(check int) (label ^ ": Enter sends no retraction") 0
+        (List.length (retractions cmds)))
+    [ ("a click on the composer", composer_click)
+    ; ("a viewport too small for the tab", fun _ -> micro)
+    ]
+
+let test_the_window_focus_does_not_move_a_reason () =
+  let before = ready_to_send [ "mem-a" ] in
+  let m = fst (Update.step ~now before (Msg.Terminal_focus false)) in
+  Alcotest.(check (option string)) "still confirming" (Some "mem-a")
+    (confirming_id (personal m));
+  let m = fst (Update.step ~now m (Msg.Paste_text " pasted")) in
+  Alcotest.(check (option string)) "the paste is the reason's"
+    (Some "wrong account pasted")
+    (reason_input (personal m));
+  Alcotest.(check bool) "the composer takes no focus" false
+    (Drafts.is_focused m.drafts);
+  Alcotest.(check string) "the composer draft is untouched"
+    (Drafts.current_draft before.drafts).text
+    (Drafts.current_draft m.drafts).text
+
+let test_a_voice_transcript_takes_no_key_from_a_reason () =
+  let m = ready_to_send [ "mem-a" ] in
+  let m =
+    fst
+      (Update.step ~now m
+         (Msg.Voice_event (Msg.Voice_transcript "spoken words")))
+  in
+  Alcotest.(check bool) "the composer takes no focus" false
+    (Drafts.is_focused m.drafts);
+  Alcotest.(check (option string)) "the next key is still the reason's"
+    (Some "wrong accountx")
+    (reason_input (personal (letter m "x")))
+
+let test_a_retraction_refused_for_another_workspace_is_answered () =
+  let before, request = submitted [ "mem-a" ] in
+  let m, cmds =
+    reply before
+      (Msg.Reply_personal_memory_retraction
+         { request
+         ; answer =
+             Msg.Refused_other_workspace
+               { expected_instance = Some "one"
+               ; observed_instance = Some "two"
+               ; message = "workspace_mismatch"
+               }
+         })
+  in
+  Alcotest.(check bool) "a new epoch" false (Epoch.equal before.epoch m.epoch);
+  Alcotest.(check bool) "no view" false (is_open m);
+  Alcotest.(check bool) "answered, so nothing is left waiting" false
+    (S.has_unanswered (personal m));
+  Alcotest.(check int) "not sent again" 0 (List.length (retractions cmds));
+  Alcotest.(check bool) "not announced as success" false
+    (match m.toast with
+     | Some { level = Model.Toast_success; _ } -> true
+     | Some
+         { level = Model.Toast_info | Model.Toast_warning | Model.Toast_error
          ; _
          }
      | None -> false)
@@ -828,6 +1048,8 @@ let () =
         ; case "a receipt that does not match confirms nothing"
             test_a_receipt_that_does_not_match_confirms_nothing
         ; case "refusals are not success" test_refusals_are_not_success
+        ; case "only a write no writer got is not taken"
+            test_only_a_write_no_writer_got_is_not_taken
         ] )
     ; ( "store"
       , [ case "a late reply changes nothing" test_a_late_reply_changes_nothing
@@ -846,10 +1068,16 @@ let () =
             test_read_back_reports_only_the_list
         ; case "only a refused write keeps the list"
             test_only_a_refused_write_keeps_the_list
+        ; case "no confirmation while an answer is out"
+            test_no_confirmation_while_an_answer_is_out
+        ; case "a withdrawn confirmation sends nothing"
+            test_a_withdrawn_confirmation_sends_nothing
         ] )
     ; ( "update"
       , [ case "nothing is read before the view opens"
             test_nothing_is_read_before_the_view_opens
+        ; case "entering the tab reads no personal rows"
+            test_entering_the_tab_reads_no_personal_rows
         ; case "closing the view drops the rows"
             test_closing_the_view_drops_the_rows
         ; case "leaving the tab or Keeper drops the rows"
@@ -870,5 +1098,16 @@ let () =
             test_a_failed_read_records_no_incident
         ; case "a new connection drops the rows"
             test_a_new_connection_drops_the_rows
+        ; case "a lost answer is reported" test_a_lost_answer_is_reported
+        ; case "a late answer finds no confirmation to take"
+            test_a_late_answer_finds_no_confirmation_to_take
+        ; case "a confirmation leaves with the keyboard"
+            test_a_confirmation_leaves_with_the_keyboard
+        ; case "the window focus does not move a reason"
+            test_the_window_focus_does_not_move_a_reason
+        ; case "a voice transcript takes no key from a reason"
+            test_a_voice_transcript_takes_no_key_from_a_reason
+        ; case "a retraction refused for another workspace is answered"
+            test_a_retraction_refused_for_another_workspace_is_answered
         ] )
     ]

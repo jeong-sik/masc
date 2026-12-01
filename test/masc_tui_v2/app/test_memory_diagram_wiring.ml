@@ -1841,6 +1841,30 @@ let test_dot_without_selected_event_opens_nothing () =
      | Some { source = Knowledge_store.Diagram_source_event "ev-1"; _ } -> true
      | Some _ | None -> false)
 
+(* The picture of a diagram is drawn over the tab's body, whatever the cells
+   under it hold, so the personal-Memory view and a diagram never coexist. *)
+let test_personal_memory_and_a_diagram_never_coexist () =
+  let m =
+    { (model_in_keeper_memory_dive ~keeper:"alpha") with
+      auth_session = Rbac.single_user_local_admin
+    }
+  in
+  let press m c = Update.step ~now:now0 m (Msg.Key_event (key_char c)) in
+  let personal (m : Model.t) =
+    Option.is_some (Personal_memory_store.view m.personal_memory)
+  in
+  let drawn (m : Model.t) = Option.is_some (Memory_diagram.active_diagram m) in
+  let m, _ = press m "." in
+  check bool "a diagram is open" true (drawn m);
+  let m, cmds = press m "E" in
+  check bool "E opens the personal view" true (personal m);
+  check bool "and closes the diagram" true
+    (Option.is_none m.knowledge.memory_diagram);
+  check bool "and cancels its render" true (has_cancel_diagram_cmd cmds);
+  let m, _ = press m "." in
+  check bool "a diagram opens again" true (drawn m);
+  check bool "and drops the personal view" false (personal m)
+
 let () =
   run "masc_tui_v2_memory_diagram_wiring"
     [
@@ -1870,5 +1894,7 @@ let () =
             `Quick test_dot_without_selected_event_opens_nothing;
           test_case "Pele cooperative cancellation kills sleeping helper promptly"
             `Quick test_pele_cooperative_cancellation;
+          test_case "personal Memory and a diagram never coexist" `Quick
+            test_personal_memory_and_a_diagram_never_coexist;
         ] );
     ]

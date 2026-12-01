@@ -86,10 +86,21 @@ type retracted = {
       (** Facts that left Memory because a premise of theirs did. *)
 }
 
+type not_taken =
+  | Keeper_not_registered
+  | No_writer_in_process
+      (** The two [memory_unwritable] codes the server answers when it has no
+          Memory writer to give the write to. *)
+
 type unconfirmed =
   | No_answer of Health.transport_error
   | Unexpected_status of int
   | Unreadable_receipt of string
+  | Unsettled_write of string
+      (** [memory_unwritable] under any other code. A writer that raised, or
+          that could not read back its own append, answers this after the line
+          may be on disk. The string is the server's code. It is shown, never
+          branched on. *)
 
 type retraction_outcome =
   | Retracted of retracted
@@ -97,9 +108,8 @@ type retraction_outcome =
       (** The server answered [not_current]: it held no such fact. *)
   | Rejected of int
       (** A status the server answers before the Memory writer is asked. *)
-  | Not_taken of string
-      (** [memory_unwritable] stopped at this fact; the string is the server's
-          own reason code. It is shown, never branched on. *)
+  | Not_taken of not_taken
+      (** No Memory writer was given the write, so nothing was written. *)
   | Unconfirmed of unconfirmed
       (** The fact may or may not have been retracted. *)
 

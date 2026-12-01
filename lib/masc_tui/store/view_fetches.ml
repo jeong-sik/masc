@@ -31,6 +31,11 @@ let personal_memory_refused ~keeper reason (m : Model.t) =
   , [] )
 
 let open_personal_memory ~keeper (m : Model.t) =
+  (* The view takes the tab's body, and a diagram left open would be drawn
+     over it. *)
+  let m =
+    { m with knowledge = Knowledge_store.close_memory_diagram m.knowledge }
+  in
   match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
   | Rbac.Denied reason -> personal_memory_refused ~keeper reason m
   | Rbac.Allowed ->

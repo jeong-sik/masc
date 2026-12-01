@@ -305,9 +305,9 @@ let with_exec_fixture
       cleanup_dir dir)
     (fun () ->
       Eio_main.run @@ fun env ->
-      (* Eio_context.with_test_env scopes its own registry only. Browser_lane's
-         asynchronous response loop sleeps through Time_compat, which needs the
-         same live clock until this fixture's switch has fully shut down. *)
+      (* [Eio_context.with_test_env] scopes its own registry only. Code that
+         sleeps through [Time_compat] needs the same live clock until this
+         fixture's switch has fully shut down. *)
       if bind_eio_context then Time_compat.set_clock (Eio.Stdenv.clock env);
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Eio.Switch.run @@ fun sw ->

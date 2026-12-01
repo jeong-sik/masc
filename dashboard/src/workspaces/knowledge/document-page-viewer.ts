@@ -1,0 +1,1077 @@
+/**
+ * 9-Format Document Preview Card & Lazy Vertical Page Viewer Modal
+ * (RFC workspace-documents-arrive-as-pages-and-text §3.6).
+ *
+ * Renders server-produced page PNGs (`/api/v1/attachments/<id>/pages/<n>`)
+ * with IntersectionObserver lazy loading, PDF/original download actions,
+ * extracted text drawer (for non-PDF formats), and clear installation guidance
+ * when the document renderer image is missing (`masc document-renderer-setup`).
+ *
+ * Zero browser-side Office/HWP/PDF rendering libraries.
+ */
+
+import { html } from 'htm/preact'
+import type { RefObject } from 'preact'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import './document-page-viewer.css'
+import {
+  DOCUMENT_RENDERER_MISSING_MESSAGE,
+  DOCUMENT_RENDERER_SETUP_COMMAND,
+  downloadAttachment,
+  downloadDocumentRenditionPdf,
+  fetchDocumentPageBlob,
+  fetchDocumentRendition,
+  fetchDocumentText,
+  type AttachmentRef,
+  type DocumentRefusal,
+  type DocumentRendition,
+  type DocumentRenditionOutcome,
+  type DocumentUnavailable,
+} from '../../api/attachments'
+import {
+  documentFormatBadge,
+  formatAttachmentBytes,
+  formatAttachmentOrigin,
+} from '../../components/attachments/validation'
+import { copyToClipboard } from '../../components/common/copyable-code'
+import { resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import {
+  DocumentPageViewerHost,
+  activeDocumentViewer,
+  closeDocumentPageViewer,
+  openDocumentPageViewer,
+} from './document-page-viewer-state'
+
+export {
+  DocumentPageViewerHost,
+  activeDocumentViewer,
+  closeDocumentPageViewer,
+  openDocumentPageViewer,
+}
+
+const CARD_THUMB_MAX_PX = 320
+const PAGE_VIEWER_MAX_PX = 1280
+const MAX_CONCURRENT_PAGE_FETCHES = 2
+const PAGE_CACHE_WINDOW_RADIUS = 6
+
+function useInViewOnce<T extends HTMLElement>(rootMargin = '200px'): [RefObject<T>, boolean] {
+  const ref = useRef<T>(null)
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined')
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el || inView) return undefined
+    if (typeof IntersectionObserver === 'undefined') {
+      setInView(true)
+      return undefined
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true)
+        }
+      },
+      { rootMargin },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [inView, rootMargin])
+
+  return [ref, inView]
+}
+
+interface PageFetchLimiter {
+  acquire(signal: AbortSignal): Promise<() => void>
+}
+
+function createPageFetchLimiter(maxConcurrent: number): PageFetchLimiter {
+  let active = 0
+  const queue: Array<{
+    readonly signal: AbortSignal
+    readonly resolve: (release: () => void) => void
+    readonly reject: (err: Error) => void
+    readonly onAbort: () => void
+  }> = []
+
+  const pump = (): void => {
+    while (active < maxConcurrent && queue.length > 0) {
+      const next = queue.shift()!
+      next.signal.removeEventListener('abort', next.onAbort)
+      if (next.signal.aborted) continue
+      active += 1
+      let released = false
+      const release = (): void => {
+        if (released) return
+        released = true
+        active = Math.max(0, active - 1)
+        pump()
+      }
+      next.resolve(release)
+    }
+  }
+
+  return {
+    acquire(signal: AbortSignal): Promise<() => void> {
+      if (signal.aborted) {
+        return Promise.reject(new Error('Aborted'))
+      }
+      return new Promise((resolve, reject) => {
+        const entry = {
+          signal,
+          resolve,
+          reject,
+          onAbort: () => {
+            const idx = queue.indexOf(entry)
+            if (idx >= 0) queue.splice(idx, 1)
+            reject(new Error('Aborted'))
+          },
+        }
+        signal.addEventListener('abort', entry.onAbort, { once: true })
+        queue.push(entry)
+        pump()
+      })
+    },
+  }
+}
+
+function refusalMessage(refusal: DocumentRefusal): { readonly title: string; readonly detail: string } {
+  switch (refusal.kind) {
+    case 'corrupt':
+      return {
+        title: '문서를 렌더링할 수 없습니다',
+        detail: refusal.evidence.trim() || '파일이 손상되었거나 지원하지 않는 구조입니다.',
+      }
+    case 'empty_document':
+      return {
+        title: '빈 문서입니다',
+        detail: '표시할 페이지가 없습니다.',
+      }
+    case 'output_too_large':
+      return {
+        title: '변환 결과가 허용 크기를 초과했습니다',
+        detail: `렌더링 결과(${formatAttachmentBytes(refusal.bytes)})가 최대 한도를 넘어 표시할 수 없습니다.`,
+      }
+  }
+}
+
+function unavailableMessage(unavailable: DocumentUnavailable): { readonly title: string; readonly detail: string } {
+  switch (unavailable.kind) {
+    case 'image_missing':
+      return {
+        title: DOCUMENT_RENDERER_MISSING_MESSAGE,
+        detail: '호스트에서 아래 명령을 실행한 뒤 다시 시도해 주세요.',
+      }
+    case 'engine_unreachable':
+      return {
+        title: '컨테이너 엔진에 연결할 수 없습니다',
+        detail: unavailable.detail,
+      }
+    case 'spawn_failed':
+      return {
+        title: '문서 변환기를 실행하지 못했습니다',
+        detail: unavailable.detail,
+      }
+    case 'timed_out':
+      return {
+        title: '문서 변환 시간이 초과되었습니다',
+        detail: '잠시 후 다시 시도하거나 원본 파일을 다운로드해 주세요.',
+      }
+    case 'output_invalid':
+      return {
+        title: '문서 변환 출력 검증에 실패했습니다',
+        detail: unavailable.detail,
+      }
+    case 'cancelled':
+      return {
+        title: '문서 변환이 취소되었습니다',
+        detail: '다시 시도할 수 있습니다.',
+      }
+  }
+}
+
+function isPageLandscape(rendition: DocumentRendition, pageNumber: number): boolean {
+  if (rendition.pages.kind === 'from_pdf') {
+    const box = rendition.pages.boxes.find((b) => b.index === pageNumber)
+    return box ? box.width_pt > box.height_pt : false
+  }
+  const img = rendition.pages.images.find((p) => p.index === pageNumber)
+  return img ? img.width_px > img.height_px : false
+}
+
+function safeRevokeObjectUrl(url: string | null | undefined): void {
+  if (!url || !url.startsWith('blob:')) return
+  try {
+    URL.revokeObjectURL(url)
+  } catch {
+    // Ignore revoke failures on already-released URLs.
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+interface SetupCommandBoxProps {
+  readonly command: string
+}
+
+function SetupCommandBox({ command }: SetupCommandBoxProps) {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    },
+    [],
+  )
+
+  const handleCopy = useCallback(() => {
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+    if (!clipboard || typeof clipboard.writeText !== 'function') return
+    void clipboard.writeText(command).then(() => {
+      setCopied(true)
+      if (timerRef.current !== null) clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null
+        setCopied(false)
+      }, 1800)
+    }).catch(() => {})
+  }, [command])
+
+  return html`
+    <div class="dpv-command-row">
+      <code class="dpv-command-code">${command}</code>
+      <button type="button" class="dpv-btn" onClick=${handleCopy}>
+        ${copied ? '복사됨' : '명령 복사'}
+      </button>
+    </div>
+  `
+}
+
+/* -------------------------------------------------------------------------- */
+/* <DocumentPreviewCard>                                                      */
+/* -------------------------------------------------------------------------- */
+
+export interface DocumentPreviewCardProps {
+  readonly attachment: AttachmentRef
+  readonly onOpenViewer?: (attachment: AttachmentRef) => void
+  readonly fetchImpl?: typeof fetch
+}
+
+type CardRenditionState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'outcome'; readonly outcome: DocumentRenditionOutcome }
+  | { readonly kind: 'error'; readonly message: string }
+
+export function DocumentPreviewCard({
+  attachment,
+  onOpenViewer,
+  fetchImpl,
+}: DocumentPreviewCardProps) {
+  const [hostRef, inView] = useInViewOnce<HTMLElement>()
+  const [state, setState] = useState<CardRenditionState>(() => (inView ? { kind: 'loading' } : { kind: 'idle' }))
+  const [thumbUrl, setThumbUrl] = useState<string | null>(null)
+  const [reloadSeq, setReloadSeq] = useState(0)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+  const [downloadingOrig, setDownloadingOrig] = useState(false)
+  const [copiedKey, setCopiedKey] = useState<'id' | 'url' | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [epoch, setEpoch] = useState(() => sessionEpoch.peek())
+
+  useEffect(() => sessionEpoch.subscribe((next) => setEpoch(next)), [])
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!inView) {
+      setState({ kind: 'idle' })
+      setThumbUrl((prev) => {
+        safeRevokeObjectUrl(prev)
+        return null
+      })
+      return undefined
+    }
+    const controller = new AbortController()
+    let activeThumbUrl: string | null = null
+    setState({ kind: 'loading' })
+    setThumbUrl((prev) => {
+      safeRevokeObjectUrl(prev)
+      return null
+    })
+
+    void (async () => {
+      const res = await fetchDocumentRendition(attachment, {
+        signal: controller.signal,
+        fetchImpl,
+      })
+      if (controller.signal.aborted) return
+      if (!res.ok) {
+        if (res.error.kind === 'aborted') return
+        setState({ kind: 'error', message: res.error.message })
+        return
+      }
+      setState({ kind: 'outcome', outcome: res.value })
+
+      if (res.value.status === 'rendered') {
+        const pageRes = await fetchDocumentPageBlob(attachment, 1, {
+          maxPx: CARD_THUMB_MAX_PX,
+          signal: controller.signal,
+          fetchImpl,
+        })
+        if (controller.signal.aborted) return
+        if (pageRes.ok && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          activeThumbUrl = URL.createObjectURL(pageRes.value.blob)
+          setThumbUrl(activeThumbUrl)
+        }
+      }
+    })()
+
+    return () => {
+      controller.abort()
+      safeRevokeObjectUrl(activeThumbUrl)
+    }
+  }, [attachment.attachment_id, attachment.url, inView, epoch, reloadSeq, fetchImpl])
+
+  const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
+  const displayName = attachment.filename?.trim() || attachment.attachment_id
+  const originLabel = formatAttachmentOrigin(attachment.origin)
+
+  const handleOpen = useCallback(() => {
+    if (onOpenViewer) onOpenViewer(attachment)
+    else openDocumentPageViewer(attachment)
+  }, [attachment, onOpenViewer])
+
+  const handleDownloadOriginal = useCallback(() => {
+    setDownloadError(null)
+    setDownloadingOrig(true)
+    void downloadAttachment(attachment, { fetchImpl }).then((res) => {
+      setDownloadingOrig(false)
+      if (!res.ok) setDownloadError(res.error.message)
+    })
+  }, [attachment, fetchImpl])
+
+  const handleCopy = useCallback(
+    async (kind: 'id' | 'url') => {
+      const value = kind === 'id' ? attachment.attachment_id : resolveWorkspaceUrl(attachment.url)
+      if (await copyToClipboard(value)) {
+        setCopiedKey(kind)
+        if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = setTimeout(() => {
+          copyTimerRef.current = null
+          setCopiedKey((cur) => (cur === kind ? null : cur))
+        }, 1500)
+      }
+    },
+    [attachment.attachment_id, attachment.url],
+  )
+
+  const rendered = state.kind === 'outcome' && state.outcome.status === 'rendered'
+    ? state.outcome.rendition
+    : null
+  const refused = state.kind === 'outcome' && state.outcome.status === 'refused'
+    ? state.outcome.refusal
+    : null
+  const unavailable = state.kind === 'outcome' && state.outcome.status === 'unavailable'
+    ? state.outcome.unavailable
+    : null
+  const canOpenViewer = rendered !== null || state.kind === 'idle'
+
+  return html`
+    <article
+      ref=${hostRef}
+      class="dpv-card"
+      data-testid="document-preview-card"
+      data-attachment-id=${attachment.attachment_id}
+    >
+      <div class="dpv-card-main">
+        <button
+          type="button"
+          class="dpv-card-thumb-btn"
+          aria-label=${`${displayName} 페이지 보기`}
+          disabled=${!canOpenViewer}
+          onClick=${handleOpen}
+        >
+          ${thumbUrl
+            ? html`<img class="dpv-card-thumb-img" src=${thumbUrl} alt=${`${displayName} 1쪽 미리보기`} />`
+            : html`<span>${state.kind === 'loading' ? '…' : badge}</span>`}
+        </button>
+
+        <div class="dpv-card-body">
+          <div class="dpv-card-header">
+            <span class="dpv-format-badge">${badge}</span>
+            <span class="dpv-card-filename" title=${displayName}>${displayName}</span>
+          </div>
+
+          <div class="dpv-card-meta">
+            <span>${formatAttachmentBytes(attachment.bytes)}</span>
+            ${originLabel && html`<span>${originLabel}</span>`}
+            ${rendered && html`<span>${rendered.page_count}쪽</span>`}
+            ${state.kind === 'idle' && html`<span>화면에 보이면 미리보기 준비…</span>`}
+            ${state.kind === 'loading' && html`<span>문서 미리보기 준비 중…</span>`}
+          </div>
+
+          <div class="dpv-card-actions">
+            ${canOpenViewer && html`
+              <button type="button" class="dpv-btn dpv-btn--primary" onClick=${handleOpen}>
+                페이지 보기
+              </button>
+            `}
+            <button
+              type="button"
+              class="dpv-btn"
+              disabled=${downloadingOrig}
+              onClick=${handleDownloadOriginal}
+            >
+              ${downloadingOrig ? '다운로드 중…' : '원본 다운로드'}
+            </button>
+            <button
+              type="button"
+              class="dpv-btn"
+              onClick=${() => void handleCopy('id')}
+            >
+              ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
+            </button>
+            <button
+              type="button"
+              class="dpv-btn"
+              onClick=${() => void handleCopy('url')}
+            >
+              ${copiedKey === 'url' ? 'URL 복사됨' : 'URL 복사'}
+            </button>
+            ${(state.kind === 'error' || (unavailable && unavailable.kind !== 'image_missing')) && html`
+              <button
+                type="button"
+                class="dpv-btn"
+                onClick=${() => setReloadSeq((n) => n + 1)}
+              >
+                다시 시도
+              </button>
+            `}
+          </div>
+        </div>
+      </div>
+
+      ${unavailable && unavailable.kind === 'image_missing' && html`
+        <div class="dpv-banner dpv-banner--warn" role="status" data-testid="document-renderer-missing">
+          <div class="dpv-banner-title">${DOCUMENT_RENDERER_MISSING_MESSAGE}</div>
+          <div class="dpv-banner-detail">설치 후 다시 열면 페이지 미리보기와 PDF 변환을 사용할 수 있습니다.</div>
+          <${SetupCommandBox} command=${unavailable.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND} />
+        </div>
+      `}
+
+      ${unavailable && unavailable.kind !== 'image_missing' && html`
+        <div class="dpv-banner dpv-banner--err" role="alert">
+          <div class="dpv-banner-title">${unavailableMessage(unavailable).title}</div>
+          <div class="dpv-banner-detail">${unavailableMessage(unavailable).detail}</div>
+        </div>
+      `}
+
+      ${refused && html`
+        <div class="dpv-banner dpv-banner--err" role="alert" data-testid="document-refused-banner">
+          <div class="dpv-banner-title">${refusalMessage(refused).title}</div>
+          <div class="dpv-banner-detail">${refusalMessage(refused).detail}</div>
+        </div>
+      `}
+
+      ${state.kind === 'error' && html`
+        <div class="dpv-banner dpv-banner--err" role="alert">
+          <div class="dpv-banner-title">문서 변환 상태를 불러오지 못했습니다</div>
+          <div class="dpv-banner-detail">${state.message}</div>
+        </div>
+      `}
+
+      ${downloadError && html`
+        <div class="dpv-banner dpv-banner--err" role="alert">
+          <div class="dpv-banner-detail">${downloadError}</div>
+        </div>
+      `}
+    </article>
+  `
+}
+
+/* -------------------------------------------------------------------------- */
+/* <DocumentPageSlot>: Lazy page image loader inside the modal                */
+/* -------------------------------------------------------------------------- */
+
+interface DocumentPageSlotProps {
+  readonly attachment: AttachmentRef
+  readonly rendition: DocumentRendition
+  readonly pageNumber: number
+  readonly visible: boolean
+  readonly epoch: number
+  readonly limiter: PageFetchLimiter
+  readonly fetchImpl?: typeof fetch
+  readonly slotRef: (el: HTMLElement | null) => void
+}
+
+type PageLoadState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'ready'; readonly url: string }
+  | { readonly kind: 'error'; readonly message: string }
+
+function DocumentPageSlot({
+  attachment,
+  rendition,
+  pageNumber,
+  visible,
+  epoch,
+  limiter,
+  fetchImpl,
+  slotRef,
+}: DocumentPageSlotProps) {
+  const [loadState, setLoadState] = useState<PageLoadState>({ kind: 'idle' })
+  const [retrySeq, setRetrySeq] = useState(0)
+
+  useEffect(() => {
+    if (!visible) {
+      setLoadState({ kind: 'idle' })
+      return undefined
+    }
+    const controller = new AbortController()
+    let activeUrl: string | null = null
+    setLoadState({ kind: 'loading' })
+
+    void (async () => {
+      let release: (() => void) | null = null
+      try {
+        release = await limiter.acquire(controller.signal)
+        if (controller.signal.aborted) return
+        const res = await fetchDocumentPageBlob(attachment, pageNumber, {
+          maxPx: PAGE_VIEWER_MAX_PX,
+          signal: controller.signal,
+          fetchImpl,
+        })
+        if (controller.signal.aborted) return
+        if (!res.ok) {
+          if (res.error.kind === 'aborted') return
+          setLoadState({ kind: 'error', message: res.error.message })
+          return
+        }
+        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          activeUrl = URL.createObjectURL(res.value.blob)
+          setLoadState({ kind: 'ready', url: activeUrl })
+        } else {
+          setLoadState({ kind: 'error', message: '브라우저가 이미지 객체 URL을 지원하지 않습니다.' })
+        }
+      } catch {
+        // Aborted while waiting for a concurrency slot.
+      } finally {
+        release?.()
+      }
+    })()
+
+    return () => {
+      controller.abort()
+      safeRevokeObjectUrl(activeUrl)
+    }
+  }, [attachment.attachment_id, attachment.url, pageNumber, visible, epoch, limiter, retrySeq, fetchImpl])
+
+  const landscape = isPageLandscape(rendition, pageNumber)
+  const frameClass = landscape
+    ? 'dpv-page-frame dpv-page-frame--landscape'
+    : 'dpv-page-frame dpv-page-frame--portrait'
+
+  return html`
+    <section
+      class="dpv-page-slot"
+      data-page=${String(pageNumber)}
+      data-testid=${`document-page-slot-${pageNumber}`}
+      ref=${slotRef}
+    >
+      <div class="dpv-page-label">${pageNumber} / ${rendition.page_count}쪽</div>
+      <div class=${frameClass}>
+        ${loadState.kind === 'ready' && html`
+          <img
+            class="dpv-page-img"
+            src=${loadState.url}
+            alt=${`${attachment.filename ?? '문서'} ${pageNumber}쪽`}
+          />
+        `}
+        ${loadState.kind === 'loading' && html`
+          <div class="dpv-page-placeholder">${pageNumber}쪽 불러오는 중…</div>
+        `}
+        ${loadState.kind === 'idle' && html`
+          <div class="dpv-page-placeholder">${pageNumber}쪽 대기 중</div>
+        `}
+        ${loadState.kind === 'error' && html`
+          <div class="dpv-page-placeholder" role="alert">
+            <span>${pageNumber}쪽을 불러오지 못했습니다: ${loadState.message}</span>
+            <button type="button" class="dpv-btn" onClick=${() => setRetrySeq((n) => n + 1)}>
+              다시 불러오기
+            </button>
+          </div>
+        `}
+      </div>
+    </section>
+  `
+}
+
+/* -------------------------------------------------------------------------- */
+/* <DocumentPageViewerModal>                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface DocumentPageViewerModalProps {
+  readonly attachment: AttachmentRef
+  readonly onClose: () => void
+  readonly fetchImpl?: typeof fetch
+}
+
+type ModalTextState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'ready'; readonly markdown: string }
+  | { readonly kind: 'error'; readonly message: string }
+
+export function DocumentPageViewerModal({
+  attachment,
+  onClose,
+  fetchImpl,
+}: DocumentPageViewerModalProps) {
+  const [state, setState] = useState<CardRenditionState>({ kind: 'loading' })
+  const [reloadSeq, setReloadSeq] = useState(0)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [visiblePages, setVisiblePages] = useState<ReadonlySet<number>>(() => new Set([1]))
+  const [showText, setShowText] = useState(false)
+  const [textState, setTextState] = useState<ModalTextState>({ kind: 'idle' })
+  const [textReloadSeq, setTextReloadSeq] = useState(0)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [downloadingOrig, setDownloadingOrig] = useState(false)
+  const [downloadingPdf, setDownloadingPdf] = useState(false)
+  const [epoch, setEpoch] = useState(() => sessionEpoch.peek())
+
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const slotElementsRef = useRef<Map<number, HTMLElement>>(new Map())
+  const intersectingPagesRef = useRef<Set<number>>(new Set([1]))
+  const textLoadedKeyRef = useRef<string | null>(null)
+  const limiterRef = useRef<PageFetchLimiter | null>(null)
+  if (limiterRef.current === null) {
+    limiterRef.current = createPageFetchLimiter(MAX_CONCURRENT_PAGE_FETCHES)
+  }
+
+  useEffect(() => sessionEpoch.subscribe((next) => setEpoch(next)), [])
+
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialogRef.current?.focus()
+    return () => {
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus()
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setState({ kind: 'loading' })
+    setCurrentPage(1)
+    setVisiblePages(new Set([1]))
+    setShowText(false)
+    textLoadedKeyRef.current = null
+    setTextState({ kind: 'idle' })
+    setActionError(null)
+
+    void fetchDocumentRendition(attachment, {
+      signal: controller.signal,
+      fetchImpl,
+    }).then((res) => {
+      if (controller.signal.aborted) return
+      if (!res.ok) {
+        if (res.error.kind === 'aborted') return
+        setState({ kind: 'error', message: res.error.message })
+        return
+      }
+      setState({ kind: 'outcome', outcome: res.value })
+    })
+
+    return () => controller.abort()
+  }, [attachment.attachment_id, attachment.url, epoch, reloadSeq, fetchImpl])
+
+  const rendered = state.kind === 'outcome' && state.outcome.status === 'rendered'
+    ? state.outcome.rendition
+    : null
+  const refused = state.kind === 'outcome' && state.outcome.status === 'refused'
+    ? state.outcome.refusal
+    : null
+  const unavailable = state.kind === 'outcome' && state.outcome.status === 'unavailable'
+    ? state.outcome.unavailable
+    : null
+
+  // Observe visible pages in the vertical scroll container (lazy page loading).
+  useEffect(() => {
+    if (!rendered) return
+    intersectingPagesRef.current = new Set([1])
+    if (typeof IntersectionObserver === 'undefined') {
+      const initial = new Set<number>()
+      for (let i = 1; i <= rendered.page_count; i += 1) initial.add(i)
+      setVisiblePages(initial)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const newlyVisible: number[] = []
+        for (const entry of entries) {
+          const raw = entry.target.getAttribute('data-page')
+          const num = raw ? Number(raw) : NaN
+          if (!Number.isInteger(num) || num < 1) continue
+          if (entry.isIntersecting) {
+            intersectingPagesRef.current.add(num)
+            newlyVisible.push(num)
+          } else {
+            intersectingPagesRef.current.delete(num)
+          }
+        }
+        let anchorPage: number | null = null
+        if (intersectingPagesRef.current.size > 0) {
+          let smallest = Infinity
+          for (const p of intersectingPagesRef.current) {
+            if (p < smallest) smallest = p
+          }
+          if (Number.isFinite(smallest)) {
+            anchorPage = smallest
+            setCurrentPage(smallest)
+          }
+        }
+        if (newlyVisible.length > 0 || anchorPage !== null) {
+          setVisiblePages((prev) => {
+            const next = new Set<number>()
+            const center = anchorPage ?? newlyVisible[0] ?? 1
+            for (const p of prev) {
+              if (
+                intersectingPagesRef.current.has(p)
+                || Math.abs(p - center) <= PAGE_CACHE_WINDOW_RADIUS
+              ) {
+                next.add(p)
+              }
+            }
+            for (const p of newlyVisible) {
+              next.add(p)
+            }
+            if (next.size === prev.size) {
+              let same = true
+              for (const p of next) {
+                if (!prev.has(p)) {
+                  same = false
+                  break
+                }
+              }
+              if (same) return prev
+            }
+            return next
+          })
+        }
+      },
+      {
+        root: viewportRef.current,
+        rootMargin: '320px 0px',
+        threshold: 0.05,
+      },
+    )
+
+    for (const el of slotElementsRef.current.values()) {
+      observer.observe(el)
+    }
+
+    return () => observer.disconnect()
+  }, [rendered])
+
+  // Load extracted Markdown text lazily when toggled open (non-PDF documents only).
+  useEffect(() => {
+    if (!showText || !rendered || rendered.text.kind !== 'extracted') {
+      return
+    }
+    const loadKey = `${attachment.attachment_id}:${epoch}:${reloadSeq}:${textReloadSeq}`
+    if (textLoadedKeyRef.current === loadKey) {
+      return
+    }
+    const controller = new AbortController()
+    setTextState({ kind: 'loading' })
+    void fetchDocumentText(attachment, { signal: controller.signal, fetchImpl }).then((res) => {
+      if (controller.signal.aborted) return
+      if (!res.ok) {
+        if (res.error.kind === 'aborted') return
+        setTextState({ kind: 'error', message: res.error.message })
+        return
+      }
+      textLoadedKeyRef.current = loadKey
+      setTextState({ kind: 'ready', markdown: res.value })
+    })
+    return () => controller.abort()
+  }, [showText, rendered, attachment.attachment_id, attachment.url, epoch, reloadSeq, textReloadSeq, fetchImpl])
+
+  const jumpToPage = useCallback(
+    (targetPage: number) => {
+      if (!rendered) return
+      const clamped = Math.max(1, Math.min(rendered.page_count, targetPage))
+      const isFarJump = Math.abs(clamped - currentPage) > 1
+      setCurrentPage(clamped)
+      setVisiblePages((prev) => {
+        const next = new Set<number>()
+        for (const p of prev) {
+          if (Math.abs(p - clamped) <= PAGE_CACHE_WINDOW_RADIUS) next.add(p)
+        }
+        next.add(clamped)
+        return next
+      })
+      const el = slotElementsRef.current.get(clamped)
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({
+          behavior: isFarJump || prefersReducedMotion() ? 'auto' : 'smooth',
+          block: 'start',
+        })
+      }
+    },
+    [rendered, currentPage],
+  )
+
+  const handleDownloadOriginal = useCallback(() => {
+    setActionError(null)
+    setDownloadingOrig(true)
+    void downloadAttachment(attachment, { fetchImpl }).then((res) => {
+      setDownloadingOrig(false)
+      if (!res.ok) setActionError(res.error.message)
+    })
+  }, [attachment, fetchImpl])
+
+  const handleDownloadPdf = useCallback(() => {
+    setActionError(null)
+    setDownloadingPdf(true)
+    void downloadDocumentRenditionPdf(attachment, { fetchImpl }).then((res) => {
+      setDownloadingPdf(false)
+      if (!res.ok) setActionError(res.error.message)
+    })
+  }, [attachment, fetchImpl])
+
+  const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
+  const displayName = attachment.filename?.trim() || attachment.attachment_id
+  const hasExtractedText = rendered !== null && rendered.text.kind === 'extracted'
+
+  const pageNumbers = rendered
+    ? Array.from({ length: rendered.page_count }, (_, idx) => idx + 1)
+    : []
+
+  return html`
+    <div
+      class="dpv-overlay"
+      data-testid="document-page-viewer-overlay"
+      onClick=${(event: MouseEvent) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <div
+        class="dpv-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label=${`${displayName} 문서 페이지 보기`}
+        tabIndex=${-1}
+        ref=${dialogRef}
+        data-testid="document-page-viewer-dialog"
+      >
+        <header class="dpv-modal-header">
+          <div class="dpv-modal-title-group">
+            <span class="dpv-format-badge">${badge}</span>
+            <h2 class="dpv-modal-title" title=${displayName}>${displayName}</h2>
+          </div>
+
+          <div class="dpv-modal-controls">
+            ${rendered && html`
+              <div class="dpv-page-nav" aria-label="페이지 이동">
+                <button
+                  type="button"
+                  class="dpv-btn"
+                  disabled=${currentPage <= 1}
+                  onClick=${() => jumpToPage(currentPage - 1)}
+                >
+                  이전
+                </button>
+                <span class="dpv-page-counter" data-testid="dpv-page-counter">
+                  ${currentPage} / ${rendered.page_count}쪽
+                </span>
+                <button
+                  type="button"
+                  class="dpv-btn"
+                  disabled=${currentPage >= rendered.page_count}
+                  onClick=${() => jumpToPage(currentPage + 1)}
+                >
+                  다음
+                </button>
+              </div>
+            `}
+
+            ${hasExtractedText && html`
+              <button
+                type="button"
+                class=${showText ? 'dpv-btn dpv-btn--active' : 'dpv-btn'}
+                aria-pressed=${showText}
+                onClick=${() => setShowText((v) => !v)}
+              >
+                추출 텍스트
+              </button>
+            `}
+
+            ${rendered && html`
+              <button
+                type="button"
+                class="dpv-btn"
+                disabled=${downloadingPdf}
+                onClick=${handleDownloadPdf}
+              >
+                ${downloadingPdf ? 'PDF 준비 중…' : 'PDF 다운로드'}
+              </button>
+            `}
+
+            <button
+              type="button"
+              class="dpv-btn"
+              disabled=${downloadingOrig}
+              onClick=${handleDownloadOriginal}
+            >
+              ${downloadingOrig ? '다운로드 중…' : '원본 다운로드'}
+            </button>
+
+            <button
+              type="button"
+              class="dpv-btn"
+              aria-label="페이지 보기 닫기"
+              onClick=${onClose}
+            >
+              닫기
+            </button>
+          </div>
+        </header>
+
+        ${actionError && html`
+          <div class="dpv-modal-status-bar">
+            <div class="dpv-banner dpv-banner--err" role="alert">
+              <div class="dpv-banner-detail">${actionError}</div>
+            </div>
+          </div>
+        `}
+
+        <div class="dpv-modal-workspace">
+          ${state.kind === 'loading' && html`
+            <div class="dpv-empty-center">
+              <div class="dpv-page-placeholder">문서 페이지를 준비하는 중입니다…</div>
+            </div>
+          `}
+
+          ${unavailable && unavailable.kind === 'image_missing' && html`
+            <div class="dpv-empty-center">
+              <div class="dpv-banner dpv-banner--warn" role="status" data-testid="document-renderer-missing">
+                <div class="dpv-banner-title">${DOCUMENT_RENDERER_MISSING_MESSAGE}</div>
+                <div class="dpv-banner-detail">호스트에서 아래 명령으로 문서 변환기 이미지를 설치해 주세요.</div>
+                <${SetupCommandBox} command=${unavailable.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND} />
+              </div>
+            </div>
+          `}
+
+          ${unavailable && unavailable.kind !== 'image_missing' && html`
+            <div class="dpv-empty-center">
+              <div class="dpv-banner dpv-banner--err" role="alert">
+                <div class="dpv-banner-title">${unavailableMessage(unavailable).title}</div>
+                <div class="dpv-banner-detail">${unavailableMessage(unavailable).detail}</div>
+                <div>
+                  <button type="button" class="dpv-btn" onClick=${() => setReloadSeq((n) => n + 1)}>
+                    다시 시도
+                  </button>
+                </div>
+              </div>
+            </div>
+          `}
+
+          ${refused && html`
+            <div class="dpv-empty-center">
+              <div class="dpv-banner dpv-banner--err" role="alert">
+                <div class="dpv-banner-title">${refusalMessage(refused).title}</div>
+                <div class="dpv-banner-detail">${refusalMessage(refused).detail}</div>
+              </div>
+            </div>
+          `}
+
+          ${state.kind === 'error' && html`
+            <div class="dpv-empty-center">
+              <div class="dpv-banner dpv-banner--err" role="alert">
+                <div class="dpv-banner-title">문서를 열 수 없습니다</div>
+                <div class="dpv-banner-detail">${state.message}</div>
+                <div>
+                  <button type="button" class="dpv-btn" onClick=${() => setReloadSeq((n) => n + 1)}>
+                    다시 시도
+                  </button>
+                </div>
+              </div>
+            </div>
+          `}
+
+          ${rendered && html`
+            <div class="dpv-pages-viewport" ref=${viewportRef}>
+              ${pageNumbers.map(
+                (pageNum) => html`
+                  <${DocumentPageSlot}
+                    key=${`${attachment.attachment_id}:${pageNum}`}
+                    attachment=${attachment}
+                    rendition=${rendered}
+                    pageNumber=${pageNum}
+                    visible=${visiblePages.has(pageNum)}
+                    epoch=${epoch}
+                    limiter=${limiterRef.current!}
+                    fetchImpl=${fetchImpl}
+                    slotRef=${(el: HTMLElement | null) => {
+                      if (el) slotElementsRef.current.set(pageNum, el)
+                      else slotElementsRef.current.delete(pageNum)
+                    }}
+                  />
+                `,
+              )}
+            </div>
+          `}
+
+          ${showText && hasExtractedText && html`
+            <aside class="dpv-text-drawer" aria-label="추출 텍스트" data-testid="dpv-text-drawer">
+              <div class="dpv-text-drawer-header">추출 텍스트 (Markdown)</div>
+              ${textState.kind === 'loading' && html`
+                <div class="dpv-page-placeholder">추출 텍스트 불러오는 중…</div>
+              `}
+              ${textState.kind === 'error' && html`
+                <div class="dpv-page-placeholder" role="alert">
+                  <span>${textState.message}</span>
+                  <button type="button" class="dpv-btn" onClick=${() => setTextReloadSeq((n) => n + 1)}>
+                    다시 불러오기
+                  </button>
+                </div>
+              `}
+              ${textState.kind === 'ready' && html`
+                <pre class="dpv-text-drawer-body">${textState.markdown}</pre>
+              `}
+            </aside>
+          `}
+        </div>
+      </div>
+    </div>
+  `
+}

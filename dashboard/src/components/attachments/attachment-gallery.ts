@@ -2,15 +2,23 @@
  * Shared `<AttachmentGallery>` for rendering user, tool, and model-generated
  * attachments inline across Keeper Chat and Board posts/comments.
  *
- * Delegates individual non-image media cards to `attachment-cards.ts` so
- * Markdown inline embeds and attachment galleries render identically.
+ * Delegates non-image media cards to `attachment-cards.ts` and renders 9-format
+ * documents (PDF, HWP, HWPX, DOC, DOCX, XLS, XLSX, PPT, PPTX) with lazy
+ * `<DocumentPreviewCard>` + app-level `<DocumentPageViewerModal>` (falling back
+ * to `<DocumentAttachmentCard>` for other binaries or custom `renderDocumentPreview`).
  */
 
 import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
-import { dedupeAttachments, type AttachmentRef } from '../../api/attachments'
+import {
+  dedupeAttachments,
+  documentFormatOfFilename,
+  documentFormatOfMime,
+  type AttachmentRef,
+} from '../../api/attachments'
 import { currentSessionEpoch } from '../../core/auth'
 import { isWorkspaceRasterMime } from '../../lib/keeper-media'
+import { DocumentPreviewCard } from '../../workspaces/knowledge/document-page-viewer'
 import { WorkspaceChatImage } from '../chat/workspace-image'
 import {
   AudioAttachmentCard,
@@ -67,6 +75,12 @@ export function AttachmentGallery({
             }
             if (att.kind === 'video' || att.mime_type.toLowerCase().startsWith('video/')) {
               return html`<${VideoAttachmentCard} key=${key} attachment=${att} workspaceEpoch=${workspaceEpoch} />`
+            }
+            if (
+              !renderDocumentPreview
+              && (documentFormatOfMime(att.mime_type) !== null || documentFormatOfFilename(att.filename) !== null)
+            ) {
+              return html`<${DocumentPreviewCard} key=${key} attachment=${att} />`
             }
             return html`
               <${DocumentAttachmentCard}

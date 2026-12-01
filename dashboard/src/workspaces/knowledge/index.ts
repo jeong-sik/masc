@@ -16,6 +16,13 @@ import { createPreloadableLazy } from '../../lib/lazy-component'
 import { registerSubroutePreloader } from '../registry'
 import { BoardTab } from './board-tab'
 import {
+  DocumentPageViewerHost,
+  DocumentPageViewerModal,
+  DocumentPreviewCard,
+  closeDocumentPageViewer,
+  openDocumentPageViewer,
+} from './document-page-viewer'
+import {
   normalizeKnowledgeSubroute,
   type KnowledgeSubroute,
   type WorkspaceInspectPayload,
@@ -45,7 +52,14 @@ registerSubroutePreloader('knowledge', (subroute) => {
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps, KnowledgeSubroute }
 export * from './types'
-export { BoardTab }
+export {
+  BoardTab,
+  DocumentPageViewerHost,
+  DocumentPageViewerModal,
+  DocumentPreviewCard,
+  closeDocumentPageViewer,
+  openDocumentPageViewer,
+}
 
 export function KnowledgeWorkspace(props: WorkspaceViewProps) {
   const activeTab = normalizeKnowledgeSubroute(props.subroute)

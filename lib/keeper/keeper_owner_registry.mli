@@ -208,6 +208,14 @@ val exact_operation
   -> Keeper_chat_operation.Operation_id.t
   -> (Keeper_chat_operation.t option, command_error) result
 
+(** {!Keeper_owner.operations_beginning_with} on the exact Keeper's Owner. *)
+val operations_beginning_with
+  :  base_path:string
+  -> keeper_name:string
+  -> prefix:Keeper_chat_operation.Operation_id.t
+  -> counted:(source:Yojson.Safe.t -> bool)
+  -> (Keeper_chat_operation_store.id_prefix_match, command_error) result
+
 (** Durable cooperative checkpoint continuation, independent of provider retry. *)
 val direct_checkpoint : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> (Keeper_semantic_execution.gate_checkpoint option, command_error) result
 

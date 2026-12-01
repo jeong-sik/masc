@@ -552,6 +552,66 @@ let list_failed store =
         else Error (Store_unavailable (sqlite_error store.db "read durable failed operations" rc)) in
       read [])
 ;;
+
+type id_prefix_match =
+  | No_counted_operation
+  | One_counted_operation of Id.t
+  | Several_counted_operations
+
+(* Ids that begin with [prefix] sit next to each other in key order, starting
+   at the first id not below [prefix]. The read starts there and ends at the
+   first id that does not begin with it, which marks the end of that key
+   range.
+
+   A row whose stored source or id cannot be read is passed over. The caller
+   asked which rows [counted] accepts, not whether the rows in that range are
+   intact, and an [Integrity_error] from here would let any text that begins a
+   damaged row's id fail the read for every caller. [get] reports the integrity
+   of the row it is asked for and [inspect_durable_records] that of every row. *)
+let operations_beginning_with store ~prefix ~counted =
+  let* () = ensure_open store in
+  let operation = "read operations by id beginning" in
+  let prefix = Id.to_string prefix in
+  let counted_id ~stored_id ~stored_source =
+    match json_of_stored "source_json" stored_source with
+    | Error (Integrity_error (_ : string)) -> Ok None
+    | Error
+        (( Invalid_input _ | Unknown_operation _ | Not_queued _ | Not_running _
+         | Idempotency_conflict _ | Store_unavailable _ | Native_call_unsettled ) as
+         error) -> Error error
+    | Ok source ->
+      if not (counted ~source)
+      then Ok None
+      else (
+        match Id.of_string stored_id with
+        | Ok operation_id -> Ok (Some operation_id)
+        | Error (_ : string) -> Ok None)
+  in
+  with_statement store.db ~operation
+    "SELECT operation_id, source_json FROM operations WHERE operation_id >= ? ORDER BY operation_id"
+    (fun stmt ->
+      let* () = bind_text store.db stmt ~operation:"bind operation id beginning" 1 prefix in
+      let rec read found =
+        let rc = Sqlite3.step stmt in
+        if rc = Sqlite3.Rc.DONE then Ok found
+        else if rc = Sqlite3.Rc.ROW then
+          let stored_id = Sqlite3.column_text stmt 0 in
+          if not (String.starts_with ~prefix stored_id) then Ok found
+          else
+            let* counted_id =
+              counted_id ~stored_id ~stored_source:(Sqlite3.column_text stmt 1)
+            in
+            match counted_id with
+            | None -> read found
+            | Some operation_id ->
+              (match found with
+               | No_counted_operation -> read (One_counted_operation operation_id)
+               | One_counted_operation _ | Several_counted_operations ->
+                 Ok Several_counted_operations)
+        else Error (Store_unavailable (sqlite_error store.db operation rc))
+      in
+      read No_counted_operation)
+;;
 let batch_operations store ~operation_id =
   let* () = ensure_open store in
   let* execution_id = batch_execution_with_db store.db operation_id in

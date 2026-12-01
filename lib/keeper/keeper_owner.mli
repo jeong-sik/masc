@@ -430,6 +430,14 @@ val exact_operation
   -> Chat_operation.Operation_id.t
   -> (Chat_operation.t option, error) result
 
+(** {!Keeper_chat_operation_store.operations_beginning_with} on this Owner's
+    store. [counted] must be pure: it runs inside the Owner's store call. *)
+val operations_beginning_with
+  :  t
+  -> prefix:Chat_operation.Operation_id.t
+  -> counted:(source:Yojson.Safe.t -> bool)
+  -> (Keeper_chat_operation_store.id_prefix_match, error) result
+
 (** Durable [Failed] records, including batch members
     and earlier starts. The registry retries their idempotent journal and
     transcript projections; the owner has no transcript of its own. *)

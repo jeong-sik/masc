@@ -1244,6 +1244,11 @@ let exact_operation ~base_path ~keeper_name operation_id =
     Keeper_owner.exact_operation owner operation_id)
 ;;
 
+let operations_beginning_with ~base_path ~keeper_name ~prefix ~counted =
+  with_owner_command ~base_path ~keeper_name (fun owner ->
+    Keeper_owner.operations_beginning_with owner ~prefix ~counted)
+;;
+
 type interactive_target = Observed_turn_token of Keeper_interrupt_token.t | Direct_operation_id of Keeper_owner.Chat_operation.Operation_id.t
 let submit_interactive_operation ~base_path ~keeper_name ~operation_id ~source ~input ~control_token ~target =
   let result =

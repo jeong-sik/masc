@@ -11,7 +11,8 @@ A session reads its grants one request at a time. Each source resumes from
 a usable cursor left by an earlier outlined session, or from the binding's
 since if no cursor is available. After reading, it asks the outline output
 once. A refusal for size leads to a smaller request until nothing is left to
-drop. Each entry that passes gets one scene request with the records it cites. A scene that fails is not asked for again.
+drop. Each entry that passes gets one scene request, written with the entry,
+carrying the records it cites. A scene that fails is not asked for again.
 
 Only a summary of each read stays in memory (records.Pages).
 """

@@ -1522,7 +1522,6 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
     | "browser" :: _ -> "browser", "Browser", None
     | "candle" :: _ -> "candle", "Candle Economy", None
     | "board" :: _ -> "board", "Board", None
-    | "memory" :: _ -> "memory", "Memory & Librarian", None
     | "typesafeai" :: _ -> "typesafeai", "TypeSafeAI", None
     | "web_search" :: _ -> "web_search", "Web Search", None
     | "skills" :: _ -> "skills", "Skills", None

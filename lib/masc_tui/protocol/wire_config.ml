@@ -634,7 +634,6 @@ let non_provider_top_tables =
     "tui";
     "turn";
     "wire_capture";
-    "memory";
     "board";
     "candle";
     "keeper";

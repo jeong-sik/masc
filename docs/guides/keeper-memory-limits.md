@@ -1,16 +1,22 @@
 # Keeper memory size limit
 
-A Keeper's current memory is bounded in bytes. The bound is the rendered size of
-that Keeper's current facts, ordinary and source-bound together.
-`MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES` sets it; the default is 524,288 bytes
-(512 KiB, `facts_max_bytes_default`). An empty value uses the default; any
-other value that is not a positive integer is a configuration error.
+A Keeper's current memory is bounded in bytes, measured on the rendered current
+facts. `MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES` sets the bound; the default is
+524,288 bytes (512 KiB, `facts_max_bytes_default`). An empty value uses the
+default. Any other value that is not a positive integer makes the commit that
+reads it fail with a configuration error.
 
-- When a commit grows the current facts past the bound, the Keeper's Librarian
-  molts: it asks its model to reorganize the current memory.
-- While the Librarian's molt receiver is not installed or is stopped, a
-  source-bound memory commit is refused once the total would pass four times
-  the bound.
+What a commit measures depends on what it writes:
+
+- A Librarian commit, including an explicit `keeper_memory_write`, measures the
+  ordinary current facts alone. When it grows them past the bound, the Librarian
+  molts: it asks its model to reorganize the current memory. The molt needs a
+  declared Librarian lane.
+- A source-bound memory commit measures ordinary and source-bound facts
+  together. When it grows that total past the bound, it asks the Librarian for
+  the same molt. While the Librarian's molt receiver is not installed or is
+  stopped, a source-bound commit that grows the total past four times the bound
+  is refused.
 
 Archived originals and conversation history are outside the current memory and
 do not count toward the bound.

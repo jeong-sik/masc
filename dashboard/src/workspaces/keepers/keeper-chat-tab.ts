@@ -2068,29 +2068,29 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     }))
     const recovered = await recoverCutReplyFromJournal(targetKeeper, operationId)
     if (!stillActive()) return
-    if (opts?.unconfirmedAcceptance) {
-      if (recovered.ok && recovered.value.eventCount > 0) {
-        if (opts.userId) {
-          updateEntryById(opts.userId, (m) => ({
-            ...m,
-            deliveryState: 'Delivered',
-            errorDetail: undefined,
-          }))
-        }
-        updateAssistantEntry(assistantId, (m) => ({
+    if (recovered.ok) {
+      const { state, text, executionId, failureDetail } = recovered.value
+      const observed = acceptedReplyState(state)
+      if (opts?.unconfirmedAcceptance && opts.userId) {
+        updateEntryById(opts.userId, (m) => ({
           ...m,
-          content: recovered.value.text || m.content,
-          replyOperationId: recovered.value.executionId ?? m.replyOperationId,
-          deliveryState: recovered.value.error ? 'Failed' : 'Cut_recovered',
-          cutStream: false,
-          errorDetail: recovered.value.error ?? undefined,
+          deliveryState: state === 'Queued' ? 'Queued' : 'Delivered',
+          errorDetail: undefined,
         }))
-        refreshChatRef.current('history')
-        return
       }
-      if (!recovered.ok && (recovered.error.kind === 'epoch_stale' || recovered.error.kind === 'aborted')) {
-        return
-      }
+      updateAssistantEntry(assistantId, (m) => ({
+        ...m,
+        content: text || m.content,
+        replyOperationId: executionId ?? m.replyOperationId,
+        deliveryState: state === 'Succeeded' ? 'Cut_recovered' : observed.delivery,
+        cutStream: state === 'Queued' || state === 'Running',
+        errorDetail: failureDetail ?? observed.detail ?? undefined,
+      }))
+      refreshChatRef.current('history')
+      return
+    }
+    if (recovered.error.kind === 'epoch_stale' || recovered.error.kind === 'aborted') return
+    if (opts?.unconfirmedAcceptance) {
       const queueRes = await fetchQueuedChatOperations(targetKeeper)
       if (!stillActive()) return
       if (queueRes.ok) {
@@ -2113,7 +2113,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           refreshChatRef.current('queue', 'waiting')
           return
         }
-        if (recovered.ok) {
+        if (recovered.error.kind === 'not_found') {
           const errText = opts.streamError ?? '전송 실패'
           if (opts.userId) {
             updateEntryById(opts.userId, (m) => ({
@@ -2148,24 +2148,11 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       }))
       return
     }
-    if (!recovered.ok) {
-      if (recovered.error.kind === 'epoch_stale' || recovered.error.kind === 'aborted') return
-      updateAssistantEntry(assistantId, (m) => ({
-        ...m,
-        deliveryState: 'Failed',
-        errorDetail: `저널 복구 실패: ${recovered.error.message}`,
-      }))
-      return
-    }
     updateAssistantEntry(assistantId, (m) => ({
       ...m,
-      content: recovered.value.text || m.content,
-      replyOperationId: recovered.value.executionId ?? m.replyOperationId,
-      deliveryState: recovered.value.error ? 'Failed' : 'Cut_recovered',
-      cutStream: false,
-      errorDetail: recovered.value.error ?? undefined,
+      deliveryState: 'Failed',
+      errorDetail: `저널 복구 실패: ${recovered.error.message}`,
     }))
-    refreshChatRef.current('history')
   }
 
   const runBtwQuery = async (promptText: string) => {
@@ -2192,6 +2179,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       mode: { kind: 'btw' },
       signal: btwController.signal,
       callbacks: {
+        onTurnStarted: () => {
+          if (!isStillActive()) return
+          setBtw((cur) => ({ ...cur, reply: '' }))
+        },
         onTextDelta: (delta) => {
           if (!isStillActive()) return
           setBtw((cur) => ({ ...cur, reply: cur.reply + delta }))
@@ -2222,8 +2213,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       } else if (!canUseSingleUserTokenAdmin(authSession.peek())) {
         setBtw((cur) => ({
           ...cur,
-          status: cur.reply ? 'done' : 'error',
-          error: cur.reply ? null : '스트림이 중단되었습니다. 다시 시도하세요.',
+          status: 'error',
+          error: '작업이 끝나기 전에 스트림 연결이 끊어졌어요.',
         }))
       } else {
         const rec = await recoverCutReplyFromJournal(targetKeeper, operationId)
@@ -2231,9 +2222,11 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         if (rec.ok) {
           setBtw((cur) => ({
             ...cur,
-            status: rec.value.error ? 'error' : 'done',
+            status: rec.value.state === 'Succeeded' ? 'done' : 'error',
             reply: rec.value.text || cur.reply,
-            error: rec.value.error,
+            error: rec.value.state === 'Succeeded' ? null
+              : rec.value.failureDetail ?? acceptedReplyState(rec.value.state).detail
+                ?? '작업이 끝나기 전에 스트림 연결이 끊어졌어요.',
           }))
         } else if (rec.error.kind !== 'aborted' && rec.error.kind !== 'epoch_stale') {
           setBtw((cur) => ({
@@ -2376,13 +2369,13 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
               return
             }
-            if (journalRes.ok && journalRes.value.eventCount > 0) {
+            if (journalRes.ok) {
               updateEntryById(userId, (m) => ({
                 ...m,
-                deliveryState: journalRes.value.error ? 'Failed' : 'Delivered',
-                errorDetail: journalRes.value.error ?? undefined,
+                deliveryState: journalRes.value.state === 'Queued' ? 'Queued' : 'Delivered',
+                errorDetail: undefined,
               }))
-            } else if (queueRes.ok && journalRes.ok) {
+            } else if (queueRes.ok && journalRes.error.kind === 'not_found') {
               updateEntryById(userId, (m) => ({
                 ...m,
                 deliveryState: 'Failed',

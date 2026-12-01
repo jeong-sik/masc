@@ -230,6 +230,20 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     })
   })
 
+  it('recovers the last continuation after a checkpoint turn ends', () => {
+    const owner = { kind: 'unobserved_scope' as const, streamScope: null }
+    expect(reconstructJournalReply([
+      { kind: 'run_started' },
+      { kind: 'text_delta', text: 'checkpoint', owner },
+      { kind: 'run_finished' },
+      { kind: 'run_started' },
+      { kind: 'text_delta', text: 'partial continuation', owner },
+      { kind: 'error', detail: 'continuation failed' },
+    ])).toEqual({
+      text: 'partial continuation', finished: false, error: 'continuation failed', executionId: null,
+    })
+  })
+
   it('parses 3-way discriminated memory-facts (present:false / read_error / present:true)', () => {
     expect(parseOrdinaryMemoryBranch({ present: false })).toEqual({ state: 'absent' })
     expect(parseOrdinaryMemoryBranch({ read_error: 'corrupt jsonl' })).toEqual({
@@ -2224,6 +2238,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      const exactOperation = url.match(/\/chat\/operations\/([^/?]+)$/)
+      if (exactOperation) return json({
+        schema: 'masc.keeper_chat_operation.v1',
+        operation_id: decodeURIComponent(exactOperation[1]!),
+        state: 'Succeeded',
+      })
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
         // Cut mid-stream without RUN_FINISHED!
@@ -3905,6 +3925,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      const exactOperation = url.match(/\/chat\/operations\/([^/?]+)$/)
+      if (exactOperation) return json({
+        schema: 'masc.keeper_chat_operation.v1',
+        operation_id: decodeURIComponent(exactOperation[1]!),
+        state: 'Succeeded',
+      })
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
@@ -3941,12 +3967,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     chat.unmount()
   })
 
-  it('marks main turn Failed only after journal and queue confirm an unaccepted operation is absent', async () => {
+  it('marks main turn Failed after the operation record and queue confirm it is absent', async () => {
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations/')) {
+        return new Response('{"code":"unknown_operation"}', {
+          status: 404, headers: { 'Content-Type': 'application/json' },
+        })
+      }
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
         throw new TypeError('offline transport error')

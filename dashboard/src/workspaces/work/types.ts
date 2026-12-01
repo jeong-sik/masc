@@ -1,3 +1,4 @@
+import { parseUniqueJson } from '../../lib/json-unique'
 import { createSseParser } from '../../lib/sse-reader'
 /**
  * Work Workspace (`2 Work`) — Shared Props, Closed-Sum Wire Types, Decoders & Safe Formatters.
@@ -256,29 +257,20 @@ export async function callMcpToolViaCore(
   }
   const replies: Record<string, unknown>[] = []
   function collect(payload: string) {
-    const value: unknown = JSON.parse(payload)
-    if (!isRecord(value) || value.jsonrpc !== '2.0' || value.id !== id) return
-    const hasResult = Object.hasOwn(value, 'result')
-    const hasError = Object.hasOwn(value, 'error')
-    if (Object.hasOwn(value, 'method') || hasResult === hasError
-        || !isRecord(hasResult ? value.result : value.error)) {
-      throw new Error('Invalid JSON-RPC response')
-    }
-    if (replies.length) throw new Error('Multiple responses for the same JSON-RPC request')
+    let value: unknown
+    try { value = parseUniqueJson(payload) } catch { return }
+    if (!isRecord(value) || value.jsonrpc !== '2.0' || value.id !== id || Object.hasOwn(value, 'method')) return
+    if (Object.hasOwn(value, 'result') === Object.hasOwn(value, 'error')) return
     replies.push(value)
   }
-  try {
-    if (media === 'application/json') {
-      collect(text)
-    } else {
-      const parse = createSseParser((_event, data) => { if (data !== '') collect(data) })
-      parse(text)
-    }
-  } catch (cause) {
-    return err({ kind: 'decode', status, code: 'invalid_rpc_response', message: 'MCP 응답 형식을 확인할 수 없습니다.', retryable: false, cause })
+  if (media === 'application/json') {
+    collect(text)
+  } else {
+    const parse = createSseParser((_event, data) => { if (data !== '') collect(data) })
+    parse(text)
   }
   const rpcObj = replies[0]
-  if (!rpcObj) {
+  if (replies.length !== 1 || !rpcObj || (!isRecord(rpcObj.result) && !isRecord(rpcObj.error))) {
     return err({ kind: 'decode', status, code: 'invalid_rpc_response', message: '요청 ID와 일치하는 MCP 응답 한 건이 필요합니다.', retryable: false })
   }
 

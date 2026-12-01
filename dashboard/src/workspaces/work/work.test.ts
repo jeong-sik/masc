@@ -145,6 +145,32 @@ describe('workspaces/work', () => {
     expect(reply).toEqual({ ok: true, value: { rawText: 'done', parsed: 'done' } })
   })
 
+  it('selects the valid reply among malformed frames and same-ID server requests', async () => {
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      const { id } = JSON.parse(String(init?.body))
+      const response = { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'confirmed' }] } }
+      const frames = [
+        '',
+        'bad JSON',
+        JSON.stringify({ jsonrpc: '2.0', id, method: 'ping' }),
+        JSON.stringify({ ...response, id: 'another-request' }),
+        `{"id":"ambiguous",${JSON.stringify(response).slice(1)}`,
+        JSON.stringify(response),
+      ]
+      return new Response(frames.map(data => `data: ${data}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } })
+    })
+    expect(await callMcpToolViaCore('masc_status', {})).toMatchObject({ ok: true, value: { rawText: 'confirmed' } })
+  })
+
+  it.each(['application/json', 'text/event-stream'])('rejects repeated response id fields in %s', async media => {
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      const { id } = JSON.parse(String(init?.body))
+      const payload = `{"jsonrpc":"2.0","id":"another-request","id":${JSON.stringify(id)},"result":{"content":[]}}`
+      return new Response(media === 'application/json' ? payload : `data: ${payload}\n\n`, { headers: { 'Content-Type': media } })
+    })
+    expect(await callMcpToolViaCore('masc_status', {})).toMatchObject({ ok: false, error: { kind: 'decode' } })
+  })
+
   it.each([
     ['text/plain', 'sse'],
     ['application/json', 'sse'],

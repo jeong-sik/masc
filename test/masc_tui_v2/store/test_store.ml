@@ -21498,7 +21498,7 @@ let test_work_and_board_crud_requests_and_guards () =
   let m_tr_cycled, _ =
     Update.step ~now:t0 m_tr_open (Msg.Key_event (key Keymap.Input.Right))
   in
-  let _, tr_cmds =
+  let submitting, tr_cmds =
     Update.step ~now:t0 m_tr_cycled (Msg.Key_event (key Keymap.Input.Enter))
   in
   Alcotest.(check bool) "Task_transition_form emits Post_task_transition(Task_start)" true
@@ -21518,6 +21518,31 @@ let test_work_and_board_crud_requests_and_guards () =
              true
          | _ -> false)
        (Cmd.flatten tr_cmds));
+  let reason = "task is already claimed" in
+  let refuse task_id =
+    let reply = Msg.Reply_mcp_action_refused { modal = Nav.Task_transition_form { task_id }; reason } in
+    fst (Update.step ~now:t0 submitting (Msg.Http_reply { epoch = submitting.epoch; reply }))
+  in
+  let other = refuse "task-other" in
+  Alcotest.(check bool) "refusal for another task preserves the submitting form" true
+    (match other.inline_modal with
+     | Some { kind = Nav.Task_transition_form { task_id = "task-unlinked" }; submitting = true; error = None; _ } -> true
+     | _ -> false);
+  let refused = refuse "task-unlinked" in
+  Alcotest.(check (option string)) "the refused task form stays open and editable with its reason"
+    (Some reason)
+    (match refused.inline_modal with
+     | Some { kind = Nav.Task_transition_form { task_id = "task-unlinked" }; submitting = false; error; _ } -> error
+     | _ -> None);
+  Alcotest.(check bool) "the refusal toast carries the server reason" true
+    (match refused.toast with
+     | Some { level = Model.Toast_error; message; _ } ->
+         Text_util.contains_ci ~needle:reason (Say.resolve Say.Lang_en message)
+     | _ -> false);
+  Alcotest.(check (option string)) "the incident records the refusal" (Some reason)
+    (match refused.incidents.entries with
+     | { source = Health.Source_client_http; detail; _ } :: _ -> Some detail
+     | _ -> None);
   (* [g] on goalless task opens Task_link_goal and emits Post_task_link_goal *)
   let m_link_open, _ = Update.step ~now:t0 m_tasks (Msg.Key_event (char_key "g")) in
   (match m_link_open.nav.overlay with

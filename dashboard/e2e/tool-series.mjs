@@ -195,6 +195,7 @@ function openEventStream(response, headers) {
   const keepalive = setInterval(() => response.write(': keepalive\n\n'), SSE_PING_INTERVAL_MS)
   response.on('close', () => clearInterval(keepalive))
 }
+let metricStream
 const streamServer = createServer((request, response) => {
   const url = new URL(request.url, 'http://stream-server')
   if (url.pathname === '/mcp' && url.searchParams.get('sse_kind') === 'observer') {
@@ -205,6 +206,7 @@ const streamServer = createServer((request, response) => {
       return
     }
     openEventStream(response, {})
+    metricStream = response
     response.write(`data: ${JSON.stringify(answer(url.searchParams, 'stream'))}\n\n`)
   } else {
     response.writeHead(404).end()
@@ -230,6 +232,7 @@ try {
   page = await context.newPage()
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(String(error)))
+  await page.route(url => url.pathname.startsWith('/api/'), route => json(route, {}))
   await page.route(url => url.pathname === '/health', route => json(route, {
     account_mode: 'Single_user',
     auth_methods: { dev_token: true },
@@ -237,7 +240,7 @@ try {
   await page.route('**/api/v1/dashboard/dev-token', route => json(route, {
     token: 'fixture-worker-token', actor: 'dashboard', role: 'worker',
   }))
-  await page.route('**/api/v1/dashboard/shell', route => json(route, {
+  await page.route(url => url.pathname === '/api/v1/dashboard/shell', route => json(route, {
     auth: { enabled: true, require_token: true, token_valid: true, effective_role: 'worker', effective_admin: false },
   }))
   await page.route('**/api/v1/dashboard/tools', route => json(route, { tools: [] }))
@@ -281,6 +284,17 @@ try {
   check(sawRequest('snapshot', 24, 'hour'), '24h chart did not request the hourly snapshot in Asia/Seoul')
   check(sawRequest('stream', 24, 'hour'), '24h chart did not attach its hourly stream to the Observer')
   await shot('tool-series-24h')
+
+  // Deliver a second sample over the same open response. The number must change and the badge stay live without another request or time-window selection.
+  const hourly = requestFor(24, 'hour')
+  const nextSample = ['snapshot', 'stream'].map(kind => synthesize(hourly, kind))
+    .find(sample => sample.total.failure_count !== liveMetrics.total.failure_count)
+  if (!nextSample) throw new Error('the live update fixture needs distinct failure counts')
+  const beforeUpdate = requests.length
+  metricStream.write(`data: ${JSON.stringify(nextSample)}\r\r`)
+  await waitForMetrics(nextSample)
+  check(requests.length === beforeUpdate, 'a second live frame triggered another metrics request')
+  await badge.filter({ hasText: 'LIVE SSE (tool-metrics)' }).waitFor()
 
   async function pickSnapshot(label, sinceHours) {
     const after = requests.length

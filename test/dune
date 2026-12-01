@@ -5148,6 +5148,13 @@
  (modules test_runtime_adapter_credential_requirement)
  (libraries masc_test_deps))
 
+; Burned capability keys of a catalogued model are named for the boot
+; diagnostic; keys never stated stay unnameable (#37435).
+(test
+ (name test_runtime_adapter_dropped_capabilities)
+ (modules test_runtime_adapter_dropped_capabilities)
+ (libraries masc_test_deps))
+
 (include stanzas/test_runtime_construction_snapshot.inc)
 
 (include stanzas/test_runtime_model_catalog_boot.inc)

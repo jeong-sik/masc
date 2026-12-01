@@ -26,6 +26,7 @@ type command_id =
   | Cmd_paste_image
   | Cmd_play
   | Cmd_stop
+  | Cmd_page
   | Cmd_music
   | Cmd_btw
   | Cmd_discord_reply
@@ -207,6 +208,7 @@ type parsed =
   | Paste_image
   | Play of string option
   | Stop
+  | Page of { page : int; target : string option }
   | Btw of string
   | Discord_reply
   | Wake of string option

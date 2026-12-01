@@ -186,6 +186,10 @@ type t = {
   chat_thinking_mode : thinking_display;
   chat_turn_details_expanded : bool;
   chat_scroll_offset : int;
+  document_pages : int String_map.t;
+      (** Active 1-based page index for each rendered chat document attachment,
+          keyed by {!Wire_attachment.canonical_attachment_base_path}. Absent
+          entries default to page [1]. *)
   keeper_dive_tab : Nav.keeper_tab;
 }
 
@@ -508,3 +512,15 @@ val cut_replies_by_row : keeper:string -> t -> string String_map.t
 val mark_chat_history_failed :
   at:Clock.Mono.t -> keeper:string -> reason:string -> retryable:bool -> t -> t
 val mark_chat_history_stale : keeper:string -> t -> t
+
+val document_page_in_map : url:string -> int String_map.t -> int
+(** Active 1-based page for [url] in a [document_pages] map (default [1]). *)
+
+val document_page_for : url:string -> t -> int
+(** Active 1-based page for [url] in [t.document_pages] (default [1]). *)
+
+val set_document_page : url:string -> page:int -> t -> t
+(** Set the active 1-based page for [url] (clamped to at least [1]; page [1]
+    removes the entry so the map stays compact). *)
+
+val equal_document_pages : int String_map.t -> int String_map.t -> bool

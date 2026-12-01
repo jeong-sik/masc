@@ -19,6 +19,7 @@ type command_id =
   | Cmd_paste_image
   | Cmd_play
   | Cmd_stop
+  | Cmd_page
   | Cmd_music
   | Cmd_btw
   | Cmd_discord_reply
@@ -198,6 +199,7 @@ type parsed =
   | Paste_image
   | Play of string option
   | Stop
+  | Page of { page : int; target : string option }
   | Btw of string
   | Discord_reply
   | Wake of string option
@@ -287,6 +289,7 @@ let command_id_rank = function
   | Cmd_play -> 41
   | Cmd_stop -> 42
   | Cmd_music -> 43
+  | Cmd_page -> 44
 
 let equal_command_id a b = Int.equal (command_id_rank a) (command_id_rank b)
 
@@ -654,6 +657,7 @@ let parsed_tag = function
   | Paste_image -> 42
   | Play _ -> 43
   | Stop -> 44
+  | Page _ -> 45
 
 let equal_detach_target a b =
   match a, b with
@@ -671,6 +675,8 @@ let equal_parsed a b =
     | Attach x, Attach y -> String.equal x y
     | Detach x, Detach y -> equal_detach_target x y
     | Play x, Play y -> Option.equal String.equal x y
+    | Page x, Page y ->
+        Int.equal x.page y.page && Option.equal String.equal x.target y.target
     | Btw x, Btw y -> String.equal x y
     | Wake x, Wake y -> Option.equal String.equal x y
     | Up x, Up y -> Option.equal String.equal x y
@@ -732,6 +738,7 @@ let equal_parsed a b =
       | Paste_image
       | Play _
       | Stop
+      | Page _
       | Btw _
       | Discord_reply
       | Wake _
@@ -824,8 +831,8 @@ let all : spec list =
       ~en:"Toggle Voice Push-to-Talk" Slash_interaction;
     mk Cmd_attach "/attach"
       ~arg_hint:(Say.make ~ko:"<경로>" ~en:"<path>")
-      ~ko:"로컬 이미지·PDF·오디오·MIDI·비디오 파일 첨부"
-      ~en:"Attach a local image, PDF, audio, MIDI, or video file"
+      ~ko:"로컬 이미지·문서(PDF·HWP·Office)·오디오·MIDI·비디오 파일 첨부"
+      ~en:"Attach a local image, document (PDF/HWP/Office), audio, MIDI, or video file"
       Slash_interaction;
     mk Cmd_detach "/detach"
       ~arg_hint:(Say.make ~ko:"[번호|all]" ~en:"[index|all]")
@@ -842,6 +849,11 @@ let all : spec list =
     mk Cmd_stop "/stop"
       ~ko:"재생 중인 오디오·MIDI 중지"
       ~en:"Stop active audio/MIDI playback" Slash_interaction;
+    mk Cmd_page "/page"
+      ~arg_hint:(Say.make ~ko:"<쪽> [번호|ID|파일명]" ~en:"<page> [index|att_id|name]")
+      ~ko:"채팅 문서 미리보기 페이지 전환"
+      ~en:"Switch rendered page of a chat document preview"
+      Slash_interaction;
     mk Cmd_music "/music"
       ~arg_hint:(Say.make ~ko:"[midi <경로>]" ~en:"[midi <path>]")
       ~ko:"음악 작업대(시퀀서·편곡기) 열기 또는 MIDI 파일 가져오기"
@@ -2139,6 +2151,49 @@ let parse raw =
     | "/paste-image" | "/paste-img" -> no_arg cmd Paste_image arg
     | "/play" -> Ok (Play arg)
     | "/stop" -> no_arg cmd Stop arg
+    | "/page" -> (
+        let invalid got =
+          Error
+            (Invalid_argument
+               {
+                 command = cmd;
+                 expected =
+                   Say.make ~ko:"<1 이상의 쪽 번호> [번호|ID|파일명]"
+                     ~en:"<page >= 1> [index|att_id|name]";
+                 got;
+               })
+        in
+        match arg with
+        | None -> invalid ""
+        | Some raw -> (
+            let trimmed = String.trim raw in
+            if String.equal trimmed "" then invalid ""
+            else
+              let len = String.length trimmed in
+              let split_at =
+                let rec scan i =
+                  if i >= len then len
+                  else if
+                    Char.equal trimmed.[i] ' ' || Char.equal trimmed.[i] '\t'
+                  then i
+                  else scan (i + 1)
+                in
+                scan 0
+              in
+              let page_tok = String.sub trimmed 0 split_at in
+              let target =
+                if split_at >= len then None
+                else
+                  let rest =
+                    String.trim (String.sub trimmed split_at (len - split_at))
+                  in
+                  if String.equal rest "" then None else Some rest
+              in
+              match int_of_string_opt page_tok with
+              | Some page
+                when page >= 1 && String.equal (Int.to_string page) page_tok ->
+                  Ok (Page { page; target })
+              | Some _ | None -> invalid raw))
     | "/music" -> parse_music ~cmd arg
     | other -> (
         match unlisted_word_of_command other with

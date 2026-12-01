@@ -541,6 +541,17 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                   count;
                 }
               in
+              let doc_page_rows_of (att : Wire_attachment.t) count =
+                {
+                  Cell_grid.source =
+                    Cell_grid.Retained_image
+                      {
+                        path = Wire_attachment.attachment_page_path ~page:1 att.url;
+                        mime_type = Some "image/png";
+                      };
+                  count;
+                }
+              in
               List.concat
                 (List.map
                    (fun (att : Wire_attachment.t) ->
@@ -553,6 +564,16 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                          List.init img_h (fun row_off -> `Img_slot (rows, row_off))
                        in
                        slots @ [ `Img_caption att ]
+                     else if
+                       img_h > 0
+                       && Wire_attachment.is_document_mime att.mime_type
+                       && Wire_attachment.is_attachment_store_path att.url
+                     then
+                       let rows = doc_page_rows_of att img_h in
+                       let slots =
+                         List.init img_h (fun row_off -> `Img_slot (rows, row_off))
+                       in
+                       slots @ [ `Att_chip att ]
                      else [ `Att_chip att ])
                    p.attachments)
           in

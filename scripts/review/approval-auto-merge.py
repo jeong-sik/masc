@@ -31,6 +31,7 @@ def sibling(name):
 REVIEWS = sibling('github-reviews')
 STACKS = sibling('stack-scope')
 GET = sibling('github-get')
+PATHS = sibling('github-changed-paths')
 FREEZE = sibling('release-freeze')
 ISSUES = sibling('linked-issues')
 KEEP = sibling('branch-deletion')  # the sweep keeps the same branches
@@ -89,16 +90,10 @@ UNSETTLED = frozenset({'still_pending', 'observation_unavailable'})
 COMMIT_PAGE = 100  # commits GitHub lists on one page of a comparison
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 SHA = re.compile(r'[0-9a-f]{40}')
-# Only the human merge path lands workflow files (#51452 family 3). This
-# token used to be refused the arming itself, and the refusal names itself at
-# the start of its message. On 2026-11-28 it was not: run 46136403859 armed
-# #55517, which adds .github/workflows/pele-install.yml, at 10:42:21Z and
-# GitHub merged it as github-actions at 10:42:25Z (bad78e9f). The changed
-# files are therefore read before any arming or submission below; the
-# refusal stays as the answer of a token that is refused.
-WORKFLOW_REFUSAL = re.compile(r'refusing to allow .+ to create or update workflow', re.I)
-WORKFLOW_DIRECTORY = '.github/workflows/'
 FILE_PAGE = 100  # files GitHub lists on one page of a pull request
+# The REST files endpoint can stop at this many rows, even across pages.
+# https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
+FILE_LIST_LIMIT = 3000
 
 
 def registered(name, path):
@@ -222,10 +217,20 @@ def disable_reservation(repo, current):
 
 
 def workflow_files(repo, number):
-    """The workflow files pull request `number` changes, every page of them."""
+    """Workflow paths changed by the PR, including names before a rename."""
     changed = pages(f'repos/{repo}/pulls/{number}/files?per_page={FILE_PAGE}')
-    return [row['filename'] for row in changed
-            if (row.get('filename') or '').startswith(WORKFLOW_DIRECTORY)]
+    matched: dict[str, None] = {}
+    for row in changed:
+        paths = PATHS.from_rest(row)
+        if paths is None:
+            raise Hold(f'#{number}: a changed file has no readable path')
+        for path in paths:
+            if PATHS.is_workflow(path):
+                matched[path] = None
+    if not matched and len(changed) >= FILE_LIST_LIMIT:
+        raise Hold(f'#{number}: GitHub lists {FILE_LIST_LIMIT} changed files; '
+                   'workflow changes cannot be ruled out')
+    return list(matched)
 
 
 def reservation_reads(repo, number, seen):
@@ -340,17 +345,7 @@ def auto_merge_default(repo, number, arm=True):
         return {'status': 'merged', 'pr': selected, 'merge_commit_sha': after['merge_commit_sha']}
     if after.get('auto_merge') is None:
         if attempt is not None and attempt.returncode:
-            reason = attempt.stderr.strip() or 'gh could not enable auto-merge'
-            # A token without the workflows permission is refused the arming
-            # of a workflow-file pull request (#51452 family 3). The files are
-            # read before arming, so this is reached only by a change the
-            # listing did not show. The refusal is final for a bot path — the
-            # human merge path owns the scope — so it is a distinct answer,
-            # not an exception the next sweep re-runs.
-            if WORKFLOW_REFUSAL.search(reason):
-                return {'status': 'workflow_merge_needs_human', 'pr': selected,
-                        'head': head, 'reason': reason[:300]}
-            raise ValueError(reason)
+            raise ValueError(attempt.stderr.strip() or 'gh could not enable auto-merge')
         raise ValueError('GitHub has not confirmed auto-merge is enabled')
     return {'status': 'auto_merge_enabled', 'pr': selected, 'head': after['head']['sha'],
             'auto_merge': after['auto_merge']}
@@ -388,7 +383,8 @@ def type_check_hold(repo, head, destination):
                    f'&filter=all&per_page={CHECKS.CHECK_RUN_PAGE}')
     return CHECKS.hold_reason(
         CHECKS.classify(listing, head), head,
-        lambda: read(f'repos/{repo}/compare/{destination}...{head}'), SOURCES.is_source)
+        lambda: read(f'repos/{repo}/compare/{destination}...{head}'),
+        SOURCES.is_source, PATHS.from_rest)
 
 
 def layers_outside(repo, top, lower):

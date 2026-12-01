@@ -126,8 +126,10 @@ runs carry the same name, so read the job log before treating a red one as
 `main` red.
 
 A pull request that changes a file under `.github/workflows/` is never armed
-or submitted by the worker. The sweep's selection leaves it out, the worker
-reads every member's changed files before any mutation and drops a reservation
-made earlier, and an approved scope with such a file ends green with
-`workflow_merge_needs_human` in the run summary. Only the human merge path
-lands it (#51452, #55517).
+or submitted by the worker. For every member, the worker reads all pages of the
+REST file list and checks both names of a renamed file. An unreadable or
+potentially truncated listing cannot prove that a scope has no workflow
+changes. The sweep skips known workflow paths from its single-path GraphQL
+listing. The worker drops existing reservations for workflow changes and
+reports `workflow_merge_needs_human` for an approved scope. Only the human
+merge path lands it (#51452, #55517).

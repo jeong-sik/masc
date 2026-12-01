@@ -116,6 +116,7 @@ def sibling(name):
 
 ISSUES = sibling('linked-issues')
 KEEP = sibling('branch-deletion')  # the worker keeps the same branches
+PATHS = sibling('github-changed-paths')
 # task-4046: the release freeze lives in a repository variable, not in a file
 # on main; only the value '1' freezes. The flag's name, precedence and
 # loud/quiet read rules live in release-freeze.py, shared with the worker.
@@ -469,14 +470,14 @@ def ready(row):
     checks = ((row.get('statusCheckRollup') or {}).get('contexts') or {}).get('nodes') or []
     if any(decisively_failed(check) for check in newest_run_per_name(checks)):
         return False
-    # Workflow-file pull requests cannot be merged by this token at all
-    # (#51452 family 3): GitHub refuses the arming itself, and only the human
-    # merge path owns them. Selecting one again spends a worker run on the
-    # same refusal every 30 minutes. The listing is capped at 100 paths; a
-    # truncated scope falls through and the worker's distinct refusal answer
-    # still records the case.
-    if any((changed.get('path') or '').startswith('.github/workflows/')
-           for changed in (row.get('files', {}).get('nodes') or [])):
+    # Only the human merge path owns workflow changes. The GraphQL listing
+    # has a single path per row and is capped here at 100 entries. Skip known
+    # workflow paths; the worker checks the complete REST list and both names.
+    files = row.get('files')
+    nodes = files.get('nodes') if isinstance(files, dict) else None
+    if isinstance(nodes, list) and any(
+        PATHS.is_workflow(changed.get('path')) for changed in nodes if isinstance(changed, dict)
+    ):
         return False
     return (row['isDraft'] is False and not row['headRefName'].startswith('release/') and
             row['mergeable'] != 'CONFLICTING' and len(approvers) >= REQUIRED_APPROVALS and

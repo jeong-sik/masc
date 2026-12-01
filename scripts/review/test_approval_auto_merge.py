@@ -120,7 +120,8 @@ class FakeGitHub:
                      if isinstance(runs, list) else runs)
         elif path.startswith(PREFIX + '/compare/main...'):
             head = path.removeprefix(PREFIX + '/compare/main...')
-            value = {'files': [{'filename': name} if isinstance(name, str) else name
+            value = {'files': [{'filename': name, 'status': 'modified'}
+                               if isinstance(name, str) else name
                                for name in self.compared[head]]}
         elif path.startswith(PREFIX + '/compare/'):
             # Two layer heads. Every layer was built on the one below it, so
@@ -139,7 +140,7 @@ class FakeGitHub:
             query = dict(part.split('=') for part in paging.split('&'))
             assert query['per_page'] == '100', path
             page = int(query.get('page', '1'))
-            files = [{'filename': name} if isinstance(name, str) else name
+            files = [{'filename': name, 'status': 'modified'} if isinstance(name, str) else name
                      for name in self.files.get(int(number), [])]
             start = (page - 1) * self.file_page_size
             value = files[start:start + self.file_page_size]
@@ -361,7 +362,7 @@ class SkippedTypeCheck(unittest.TestCase):
             'source file': ['dashboard/a.ts', 'lib/a.ml'],
             'build file': ['test/dune'],
             'moved away from a source path': [
-                {'filename': 'docs/old.ml', 'previous_filename': 'lib/old.ml'}],
+                {'filename': 'docs/old.ml', 'previous_filename': 'lib/old.ml', 'status': 'renamed'}],
         }
         for label, files in scopes.items():
             with self.subTest(label), FakeGitHub() as github, redirect_stdout(io.StringIO()):
@@ -832,7 +833,7 @@ class DefaultAutoMergeReservation(unittest.TestCase):
                     MERGE.auto_merge_default(REPO, 101)
                 self.assertEqual(github.mutations, [])
 
-    def test_a_workflow_file_refusal_is_a_distinct_answer_not_an_exception(self):
+    def test_an_unexpected_reservation_refusal_preserves_githubs_diagnostic(self):
         class WorkflowRefusalGitHub(FakeGitHub):
             def run(self, command, **kwargs):
                 if command[:3] == ['gh', 'pr', 'merge'] and '--auto' in command:
@@ -844,11 +845,9 @@ class DefaultAutoMergeReservation(unittest.TestCase):
 
         with WorkflowRefusalGitHub() as github, redirect_stdout(io.StringIO()):
             github.reviews[101] = []
-            result = MERGE.auto_merge_default(REPO, 101)
-        assert result is not None
-        self.assertEqual(result['status'], 'workflow_merge_needs_human')
-        self.assertIn('create or update workflow', result['reason'])
-        self.assertEqual(result['pr'], 101)
+            with self.assertRaisesRegex(ValueError, 'create or update workflow'):
+                MERGE.auto_merge_default(REPO, 101)
+        self.assertIsNone(github.pulls[101]['auto_merge'])
 
     def test_a_workflow_file_pull_request_is_never_armed(self):
         # #55517 adds .github/workflows/pele-install.yml and run 46136403859
@@ -860,10 +859,14 @@ class DefaultAutoMergeReservation(unittest.TestCase):
         self.assertEqual(github.mutations, [])
         self.assertEqual(github.counts[f'{PREFIX}/pulls/101/files?per_page=100'], 1)
 
-    def test_a_workflow_file_pull_request_drops_its_existing_reservation(self):
+    def test_renaming_a_workflow_drops_the_existing_reservation(self):
         with FakeGitHub() as github, redirect_stdout(io.StringIO()):
             github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
-            github.files[101] = ['.github/workflows/pele-install.yml']
+            github.files[101] = [{
+                'status': 'renamed',
+                'previous_filename': '.github/workflows/pele-install.yml',
+                'filename': 'docs/pele-install.yml',
+            }]
             self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
             self.assertIsNone(github.pulls[101]['auto_merge'])
         self.assertEqual(github.mutations, [
@@ -883,13 +886,35 @@ class WorkflowFileScopes(unittest.TestCase):
         self.assertEqual(caught.exception.files, ['.github/workflows/pele-install.yml'])
         self.assertEqual(github.mutations, [])
 
-    def test_a_lower_layer_workflow_file_holds_the_whole_native_stack(self):
+    def test_a_lower_layer_workflow_rename_holds_the_whole_native_stack(self):
         with FakeGitHub(['open', 'open']) as github:
-            github.files[101] = ['.github/workflows/ci.yml']
+            github.files[101] = [{
+                'status': 'renamed',
+                'previous_filename': '.github/workflows/ci.yml',
+                'filename': 'docs/ci.yml',
+            }]
             with self.assertRaises(MERGE.WorkflowFiles) as caught:
                 MERGE.prepare(REPO, 101)
-        # The scope top is named together with the member that carries the file.
+        # The scope top names the member and its changed workflow path.
         self.assertEqual((caught.exception.pr, caught.exception.number), (102, 101))
+        self.assertEqual(caught.exception.files, ['.github/workflows/ci.yml'])
+        self.assertEqual(github.mutations, [])
+
+    def test_an_unreadable_changed_file_cannot_clear_admission(self):
+        for fields in ({}, {'status': 'unknown'}, {'status': 'renamed'}):
+            with self.subTest(fields=fields), FakeGitHub() as github:
+                github.files[101] = [dict(fields, filename='docs/ci.yml')]
+                with self.assertRaisesRegex(MERGE.Hold, 'no readable path'):
+                    MERGE.prepare(REPO, 101)
+                self.assertEqual(github.mutations, [])
+
+    def test_a_file_list_at_the_github_limit_cannot_clear_admission(self):
+        with FakeGitHub() as github:
+            github.files[101] = [f'docs/{n}.md' for n in range(MERGE.FILE_LIST_LIMIT)]
+            with self.assertRaisesRegex(MERGE.Hold, 'workflow changes cannot be ruled out'):
+                MERGE.prepare(REPO, 101)
+            github.files[101].pop()
+            MERGE.prepare(REPO, 101)
         self.assertEqual(github.mutations, [])
 
     def test_every_page_of_a_long_file_list_is_read(self):

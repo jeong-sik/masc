@@ -169,7 +169,9 @@ class Selection(unittest.TestCase):
 
     def test_a_truncated_workflow_listing_falls_through_to_the_worker(self):
         truncated = row(18, files={'totalCount': 300, 'nodes': []})
-        self.assertEqual(SWEEP.select([truncated], never), [18])
+        unavailable = row(19, files=None)
+        partial = row(20, files={'totalCount': 2, 'nodes': [None, {'path': 'lib/a.ml'}]})
+        self.assertEqual(SWEEP.select([truncated, unavailable, partial], never), [18, 19, 20])
 
     def test_a_reserved_pull_request_is_left_to_github(self):
         self.assertEqual(SWEEP.select([row(1, autoMergeRequest={'enabledAt': 't'})], never), [])

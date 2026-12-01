@@ -1211,6 +1211,7 @@ let test_current_snapshot_retains_inventory_failure_and_confirmation_deadline ()
     let expires_at = Masc_domain.iso8601_of_unix_seconds (now +. 60.0) in
     let confirmation : Operator_pending_confirm.pending_confirm = {
       confirm_token = "snapshot-read-confirmation"; trace_id = "snapshot-read-trace";
+      actor_source = Workspace_hooks.Other_actor;
       actor = "another-operator"; action_type = "keeper_message"; target_type = "keeper";
       target_id = Some meta.name; payload = `Assoc []; delegated_tool = "masc_keeper_delegate";
       created_at = Masc_domain.iso8601_of_unix_seconds now; expires_at = Some expires_at} in

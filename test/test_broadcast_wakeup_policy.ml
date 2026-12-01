@@ -794,7 +794,7 @@ let test_fleet_projection_from_an_unregistered_author_is_external () =
     (speaker.speaker_authority = Keeper_chat_store.External)
 ;;
 
-let test_external_sender_with_keeper_name_stays_external () =
+let test_sender_origin_with_keeper_name ~origin ~authority () =
   with_workspace @@ fun config ->
   List.iter (persist_meta config) [ "beta"; "alpha" ];
   let from_agent = "beta" in
@@ -803,7 +803,7 @@ let test_external_sender_with_keeper_name_stays_external () =
     match
       Workspace.broadcast config ~from_agent ~content
         ~audience:Workspace_broadcast.Fleet_conversation
-        ~sender_origin:Masc_domain.External_request
+        ~sender_origin:origin
     with
     | Ok receipt -> receipt
     | Error error -> fail (Workspace.broadcast_error_to_string error)
@@ -816,7 +816,7 @@ let test_external_sender_with_keeper_name_stays_external () =
     | Error error -> fail (Workspace.broadcast_error_to_string error)
   in
   check bool "source authorization survives the durable row" true
-    (reloaded.sender_origin = Some Masc_domain.External_request);
+    (reloaded.sender_origin = Some origin);
   Broadcast_wakeup.project_workspace_message_to_fleet
     ~base_path:config.base_path
     ~registered_keepers:(fun () -> [ "beta", "beta"; "alpha", "alpha" ])
@@ -825,7 +825,7 @@ let test_external_sender_with_keeper_name_stays_external () =
     let speaker = speaker_of_row ~base_path:config.base_path ~keeper_name ~request_id in
     check (option string) "credential name retained" (Some from_agent) speaker.speaker_id;
     check bool "name collision does not manufacture Keeper speech" true
-      (speaker.speaker_authority = Keeper_chat_store.External)) [ "beta"; "alpha" ];
+      (speaker.speaker_authority = authority)) [ "beta"; "alpha" ];
   let mention_request = "wmsg-00fleet0000000109" in
   ignore
     (Broadcast_wakeup.deliver_broadcast_mention
@@ -838,7 +838,7 @@ let test_external_sender_with_keeper_name_stays_external () =
     speaker_of_row ~base_path:config.base_path ~keeper_name:"alpha" ~request_id:mention_request
   in
   check bool "mention transcript also uses committed origin" true
-    (speaker.speaker_authority = Keeper_chat_store.External)
+    (speaker.speaker_authority = authority)
 ;;
 
 let post_http_broadcast ~router ~token content =
@@ -1223,7 +1223,11 @@ let () =
         ; test_case "an unregistered author stays external" `Quick
             test_fleet_projection_from_an_unregistered_author_is_external
         ; test_case "external credential with a Keeper name stays external" `Quick
-            test_external_sender_with_keeper_name_stays_external
+            (test_sender_origin_with_keeper_name ~origin:Masc_domain.External_request
+               ~authority:Keeper_chat_store.External)
+        ; test_case "authenticated operator sharing a Keeper name stays an operator" `Quick
+            (test_sender_origin_with_keeper_name ~origin:Masc_domain.Authenticated_operator
+               ~authority:Keeper_chat_store.Owner)
         ; test_case "authenticated HTTP broadcast records external speech" `Quick
             test_http_broadcast_records_external_sender
         ; test_case "a Keeper's mention is Keeper speech" `Quick

@@ -191,8 +191,8 @@ let resolve_broadcast_mention_target ~config target =
          config
          ~mention_target:name)
 
-(* New broadcasts record which producer observed the sender. Existing
-   stored rows have only the sender name and keep their registry lookup. *)
+(* Producers with authority record how they observed the sender. Rows
+   without an origin keep their registry lookup. *)
 let workspace_message_speaker ~is_registered_keeper ~from_agent ~sender_origin
   : Keeper_chat_store.speaker
   =
@@ -202,15 +202,17 @@ let workspace_message_speaker ~is_registered_keeper ~from_agent ~sender_origin
     ; speaker_authority = Keeper_chat_store.External
     }
   in
-  let keeper_runtime =
-    match sender_origin with
-    | Some Masc_domain.Keeper_runtime -> true
-    | Some Masc_domain.External_request -> false
-    | None -> is_registered_keeper from_agent
-  in
-  match Keeper_identity.Keeper_id.of_string from_agent with
-  | Some keeper_id when keeper_runtime -> Keeper_chat_store.keeper_speaker keeper_id
-  | Some _ | None -> external_author
+  match sender_origin with
+  | Some Masc_domain.Authenticated_operator ->
+    { external_author with speaker_authority = Keeper_chat_store.Owner }
+  | Some Masc_domain.External_request -> external_author
+  | Some Masc_domain.Keeper_runtime | None ->
+    let keeper_runtime =
+      Option.is_some sender_origin || is_registered_keeper from_agent
+    in
+    match Keeper_identity.Keeper_id.of_string from_agent with
+    | Some keeper_id when keeper_runtime -> Keeper_chat_store.keeper_speaker keeper_id
+    | Some _ | None -> external_author
 ;;
 
 let deliver_broadcast_mention
@@ -517,7 +519,7 @@ let project_workspace_message_to_fleet
           (String.lowercase_ascii (String.trim delivery.from_agent))
       in
       match delivery.sender_origin with
-      | Some Masc_domain.External_request -> false
+      | Some (Masc_domain.External_request | Masc_domain.Authenticated_operator) -> false
       | Some Masc_domain.Keeper_runtime | None -> same keeper_name || same agent_name
     in
     (* Fanout width is not otherwise observable: the registry keeps an entry

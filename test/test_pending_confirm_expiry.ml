@@ -7,6 +7,7 @@ module Server_keeper_waiting_inventory = Masc.Server_keeper_waiting_inventory
 
 let fixture ~token ~expires_at : Store.pending_confirm =
   { confirm_token = token
+  ; actor_source = Workspace_hooks.Other_actor
   ; trace_id = "trace-" ^ token
   ; actor = "operator"
   ; action_type = "broadcast"

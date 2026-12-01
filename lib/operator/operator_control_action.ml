@@ -150,12 +150,21 @@ let generate_confirm_token ~(clock : _ Eio.Time.clock) config =
 
 (* The actor is the caller's identity, never an [actor] field in its body: a
    confirm compares it with the actor that staged the action, and a body
-   field would let any caller name the stager. HTTP passes the token-bound
-   actor as [actor_hint]. On MCP [ctx.agent_name] is the session's name,
-   which a per-agent credential binds; confirming also takes CanAdmin
-   (Tool_catalog), the permission staging took. *)
-let resolved_actor ?actor_hint (ctx : 'a context) =
-  normalized_actor ~context_actor:ctx.agent_name actor_hint
+   field would let any caller name the stager. The account dashboard can
+   additionally attest that a human administrator has a browser session.
+   Other requests use the authorized actor name for confirmation. *)
+type actor =
+  | Actor_name of string
+  | Browser_operator of string
+
+let resolved_actor ?actor (ctx : 'a context) =
+  let actor_hint, source =
+    match actor with
+    | Some (Browser_operator name) -> Some name, Workspace_hooks.Browser_admin
+    | Some (Actor_name name) -> Some name, Workspace_hooks.Other_actor
+    | None -> None, Workspace_hooks.Other_actor
+  in
+  normalized_actor ~context_actor:ctx.agent_name actor_hint, source
 
 let parse_action_type raw =
   let normalized = String.trim raw |> String.lowercase_ascii in
@@ -181,13 +190,13 @@ let check_request_target_type action raw =
            (Operator_action_catalog.to_string action)
            (Operator_action_catalog.target_type_string action))
 
-let action_request_of_args ?actor_hint (ctx : 'a context) args :
+let action_request_of_args ~actor args :
     (action_request, string) result =
   let* action = parse_action_type (get_string args "action_type" "") in
   let* () = check_request_target_type action (get_string args "target_type" "") in
   Ok
     {
-      actor = resolved_actor ?actor_hint ctx;
+      actor;
       action;
       target_id = get_string_opt args "target_id";
       payload = get_payload args;

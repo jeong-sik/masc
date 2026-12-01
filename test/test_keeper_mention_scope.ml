@@ -210,6 +210,25 @@ let test_projected_broadcast_reaches_the_layer () =
     (fleet_contents (fleet ~limit:10 messages))
 ;;
 
+let test_browser_operator_broadcast_is_ambient_until_mentioned () =
+  let surface = Some Masc.Surface_ref.Broadcast in
+  let ambient =
+    msg ~role:Store.Role.User ~id:"operator-status" ~surface ~speaker:owner
+      "the workspace will restart tonight"
+  in
+  let addressed =
+    msg ~role:Store.Role.User ~id:"operator-request" ~surface ~speaker:owner
+      "@alice please check the restart"
+  in
+  let messages = [ ambient; addressed ] in
+  check (list string) "operator broadcasts are not direct messages"
+    [] (contents (pending_scope messages));
+  check (list string) "the unaddressed broadcast remains in fleet context"
+    [ ambient.content ] (fleet_contents (fleet ~limit:10 messages));
+  check (list string) "the addressed broadcast still enters the mention lane"
+    [ addressed.content ] (contents (pending_mentions messages))
+;;
+
 let test_addressed_row_is_not_fleet () =
   let messages =
     [ msg ~role:Store.Role.User ~ts:10.0 ~surface:agent_surface
@@ -684,6 +703,8 @@ let () =
             test_projected_broadcast_reaches_the_layer
         ; test_case "addressed_row_not_fleet" `Quick test_addressed_row_is_not_fleet
         ; test_case "owner_row_not_fleet" `Quick test_owner_row_is_not_fleet
+        ; test_case "browser operator broadcast remains in its existing delivery lane" `Quick
+            test_browser_operator_broadcast_is_ambient_until_mentioned
         ; test_case "keeper_direct_row_scope_not_fleet" `Quick
             test_keeper_direct_row_is_scope_not_fleet
         ; test_case "keeper_broadcast_row_fleet_not_scope" `Quick

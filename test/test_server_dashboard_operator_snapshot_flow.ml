@@ -94,6 +94,7 @@ let write_confirmation config ~now =
   let expires_at = Masc_domain.iso8601_of_unix_seconds (now +. 60.0) in
   let entry : Operator_pending_confirm.pending_confirm = {
     confirm_token = "snapshot-flow-confirmation"; trace_id = "snapshot-flow-trace";
+    actor_source = Workspace_hooks.Other_actor;
     actor = "other-operator"; action_type = "keeper_message"; target_type = "keeper";
     target_id = Some "declared-only"; payload = `Assoc []; delegated_tool = "masc_keeper_delegate";
     created_at = Masc_domain.iso8601_of_unix_seconds now; expires_at = Some expires_at} in

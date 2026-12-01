@@ -1402,7 +1402,6 @@ let handle_exact_lane_run_detail ~login ~engine_state req reqd =
 let handle_operator_mutation ~run ~sw ~clock ~login ~engine_state req reqd =
   with_engine ~login ~engine_state ~tier:Admin_only req reqd (fun state auth ->
     Server_login_http.with_body ~max_bytes:max_dashboard_mutation_bytes reqd (fun body_str ->
-      let actor = actor_of_principal auth.caller.Auth_gate.principal in
       match Yojson.Safe.from_string body_str with
       | exception Yojson.Json_error msg ->
         Http.Response.json_value
@@ -1411,7 +1410,7 @@ let handle_operator_mutation ~run ~sw ~clock ~login ~engine_state req reqd =
           (Server_dashboard_http.operator_error_json (Printf.sprintf "invalid json: %s" msg))
           reqd
       | args ->
-        (match run ~state ~sw ~clock ~actor ~args with
+        (match run ~state ~sw ~clock ~caller:auth.caller ~args with
          | Ok json -> Http.Response.json_value ~request:req json reqd
          | Error message ->
            Http.Response.json_value
@@ -1712,7 +1711,7 @@ let add_routes ~shared_source ~sw ~clock ~login ~engine_state router =
        dashboard_access
        "/api/v1/operator/action"
        (handle_operator_mutation
-          ~run:Server_dashboard_http.operator_action_for_actor_http_json
+          ~run:Server_dashboard_http.operator_action_for_caller_http_json
           ~sw
           ~clock
           ~login
@@ -1721,7 +1720,7 @@ let add_routes ~shared_source ~sw ~clock ~login ~engine_state router =
        dashboard_access
        "/api/v1/operator/confirm"
        (handle_operator_mutation
-          ~run:Server_dashboard_http.operator_confirm_for_actor_http_json
+          ~run:Server_dashboard_http.operator_confirm_for_caller_http_json
           ~sw
           ~clock
           ~login

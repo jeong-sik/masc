@@ -862,42 +862,59 @@ let operator_control_context ~state ~sw ~clock ~config ~agent_name
   }
 ;;
 
-let operator_action_for_actor_http_json ~state ~sw ~clock ~actor ~args =
-  let workspace_scope = Mcp_server.workspace_scope state in
-  let ctx =
-    operator_control_context
-      ~state
-      ~sw
-      ~clock
-      ~config:workspace_scope.config
-      ~agent_name:actor
+let operator_control_for_actor ~state ~sw ~clock ~actor =
+  let agent_name =
+    match actor with
+    | Operator_control.Actor_name name | Operator_control.Browser_operator name -> name
   in
-  Operator_control.action_json ~actor_hint:actor ctx args
+  let workspace_scope = Mcp_server.workspace_scope state in
+  operator_control_context ~state ~sw ~clock ~config:workspace_scope.config ~agent_name
+;;
+
+let operator_actor_of_caller (caller : Auth_gate.authenticated) =
+  match caller.principal with
+  | Authz_types.Principal.Human id ->
+    let name = Authz_types.User_id.to_string id in
+    (match caller.binding with
+     | Auth_gate.Session _ ->
+       (match caller.role with
+        | Masc_domain.Admin -> Operator_control.Browser_operator name
+        | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader ->
+          Operator_control.Actor_name name)
+     | Auth_gate.Pat _ | Auth_gate.Service_credential _ ->
+       Operator_control.Actor_name name)
+  | Authz_types.Principal.Service id ->
+    Operator_control.Actor_name (Authz_types.Service_id.to_string id)
+;;
+
+let operator_action_for_caller_http_json ~state ~sw ~clock ~caller ~args =
+  let actor = operator_actor_of_caller caller in
+  let ctx = operator_control_for_actor ~state ~sw ~clock ~actor in
+  Operator_control.action_json ~actor ctx args
 ;;
 
 let operator_action_http_json ~state ~sw ~clock ~authorized_actor request ~args =
   match explicit_operator_actor ~authorized_actor request with
   | Error _ as error -> error
-  | Ok actor -> operator_action_for_actor_http_json ~state ~sw ~clock ~actor ~args
+  | Ok name ->
+    let actor = Operator_control.Actor_name name in
+    let ctx = operator_control_for_actor ~state ~sw ~clock ~actor in
+    Operator_control.action_json ~actor ctx args
 ;;
 
-let operator_confirm_for_actor_http_json ~state ~sw ~clock ~actor ~args =
-  let workspace_scope = Mcp_server.workspace_scope state in
-  let ctx =
-    operator_control_context
-      ~state
-      ~sw
-      ~clock
-      ~config:workspace_scope.config
-      ~agent_name:actor
-  in
-  Operator_control.confirm_json ~actor_hint:actor ctx args
+let operator_confirm_for_caller_http_json ~state ~sw ~clock ~caller ~args =
+  let actor = operator_actor_of_caller caller in
+  let ctx = operator_control_for_actor ~state ~sw ~clock ~actor in
+  Operator_control.confirm_json ~actor ctx args
 ;;
 
 let operator_confirm_http_json ~state ~sw ~clock ~authorized_actor request ~args =
   match explicit_operator_actor ~authorized_actor request with
   | Error _ as error -> error
-  | Ok actor -> operator_confirm_for_actor_http_json ~state ~sw ~clock ~actor ~args
+  | Ok name ->
+    let actor = Operator_control.Actor_name name in
+    let ctx = operator_control_for_actor ~state ~sw ~clock ~actor in
+    Operator_control.confirm_json ~actor ctx args
 ;;
 
 let operator_error_json message =

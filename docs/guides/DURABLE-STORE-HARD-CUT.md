@@ -107,6 +107,20 @@ refusal, use the same procedure to recover:
    has `notes`, check the mirror write error and finish the rewrite in the
    transitional build before upgrading.
 
+Older split ledgers may still have a `note_last_written_at` key. The current
+reader ignores that derived value and the next schedule ledger write drops it.
+The Schedule runner uses the current instance's last finished wake and the
+schedule's latest committed note for its retention pass. The window is
+`schedule.terminal_retention_days`, which defaults to seven days. The runner
+skips deletion on a tick when it cannot read the note log and still marks due
+work. A local log must be a uniquely linked regular file.
+
+Server maintenance attempts a separate prune every 24 hours. That prune
+removes terminal schedule rows and wakes for schedule IDs that no longer
+have a row, regardless of note log readability or the runner's retention
+window. Both passes leave notes in `schedule_notes.jsonl`. Appending a note
+writes only to that log.
+
 ### Keeper chat operation journals
 
 The journal is

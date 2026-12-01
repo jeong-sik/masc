@@ -8,10 +8,6 @@ type state =
   ; updated_at : float
   ; schedules : Schedule_domain.schedule_request list
   ; wakes : Schedule_domain.wake_record list
-  ; note_last_written_at : (string * float) list
-        (** Newest note timestamp per [schedule_id], sorted by [schedule_id].
-            Retained in the hot ledger so {!refresh_due} judges retention
-            without reading the append-only note log. *)
   }
 
 module Schedule_id_map : Map.S with type key = string
@@ -311,12 +307,14 @@ val refresh_due :
 (** Marks stored [Scheduled] requests as [Due] when [due_at <= now]. The
     integer is the number of requests changed.
 
-    The same pass forgets finished schedules whose wake finished more than
-    [retention_days] ago and about which nothing has been written since, with
-    the wakes of those schedules; their notes stay. A schedule that never ran
-    records no finishing time and is left to {!prune_completed}. At most a
-    bounded number are forgotten per pass, they are not counted in the returned
-    integer, and the count is logged.
+    The same pass forgets terminal schedules and their wakes when both the
+    current instance's last finished wake and any committed note for the
+    schedule are older than [retention_days]. Notes stay in the log. If the
+    note log cannot be read, the pass reports the failure and retains the
+    terminal schedules while still marking due work. A schedule that never
+    ran has no finishing time and is left to {!prune_completed}. At most a
+    bounded number are forgotten per pass. The count is logged separately
+    from the returned due count.
 
     [retention_days] has no default here: how long to keep a finished schedule
     is the caller's policy, and a window this pass silently invented would be
@@ -463,7 +461,8 @@ val append_note :
   (Schedule_domain.schedule_note * int, store_error) result
 (** Appends a note to one schedule's note history and returns it with the new
     note count for that schedule_id. The ledger load, note identity/count
-    derivation and publication run under the schedule-file lock. A readable
+    derivation and publication run under the schedule-file lock. Publication
+    commits the note log alone. A readable
     mirror without primary authority returns [Primary_ledger_unavailable];
     unreadable ledger and mirror return [Corrupt_ledger]. An absent schedule
     returns [Schedule_not_found].

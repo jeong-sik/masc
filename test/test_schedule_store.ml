@@ -1189,9 +1189,7 @@ let write_attempt_fixture config (state : Schedule_store.state) =
   let json = `Assoc
     [ "version", `Int state.version; "updated_at", `Float state.updated_at
     ; "schedules", `List (List.map schedule_request_to_yojson state.schedules)
-    ; "wakes", `List (List.map wake_record_to_yojson state.wakes)
-    ; ( "note_last_written_at"
-      , `Assoc (List.map (fun (id, ts) -> id, `Float ts) state.note_last_written_at) ) ] in
+    ; "wakes", `List (List.map wake_record_to_yojson state.wakes) ] in
   Workspace_core.write_text config (schedules_path config) (Yojson.Safe.to_string json)
 ;;
 
@@ -2523,9 +2521,10 @@ let test_a_finished_schedule_leaves_the_ledger_a_week_after_its_wake () =
    | Error err -> fail ("cancel: " ^ store_error_to_string err));
   let live = make_request ~schedule_id:"still-scheduled" () in
   ignore (insert_ok config live);
-  let now = 204.0 +. (retention_s *. 2.0) in
+  let now = (read_state config).updated_at +. (retention_s *. 2.0) in
   note_on config ~schedule_id:"ran-long-ago" ~now:205.0;
   note_on config ~schedule_id:"ran-but-written-about" ~now:(now -. 3600.0);
+  note_on config ~schedule_id:"ran-but-written-about" ~now:206.0;
   ignore (store_ok "retention refresh" (refresh_due config ~now));
   let state = read_state config in
   check (list string) "only the one whose wake is old and quiet is forgotten"
@@ -2543,6 +2542,76 @@ let test_a_finished_schedule_leaves_the_ledger_a_week_after_its_wake () =
   ignore (store_ok "quiet refresh" (refresh_due config ~now));
   check string "a tick with nothing to do leaves the ledger alone" before
     (Workspace_core.read_text config (schedules_path config))
+;;
+
+let test_retention_ignores_retired_note_timestamps () =
+  with_workspace @@ fun config ->
+  let schedule_id = "uncommitted-note" in
+  ignore (insert_ok config (make_request ~schedule_id ()));
+  run_to_completion config ~schedule_id ~finished_at:203.0;
+  let now = (read_state config).updated_at +. retention_s in
+  let primary = schedules_path config in
+  let with_retired_timestamp =
+    match Workspace_core.read_json config primary with
+    | `Assoc fields ->
+      `Assoc (("note_last_written_at", `Assoc [ schedule_id, `Float now ]) :: fields)
+    | _ -> fail "expected the schedule ledger object"
+  in
+  Workspace_core.write_text config primary (Yojson.Safe.to_string with_retired_timestamp);
+  let state, _ = store_ok "retention refresh" (refresh_due config ~now) in
+  check (list string) "without a committed note the old schedule is forgotten" []
+    (schedule_ids state);
+  (match Workspace_core.read_json config primary with
+   | `Assoc fields ->
+     check bool "next schedule write drops the old metadata" true
+       (List.assoc_opt "note_last_written_at" fields = None)
+   | _ -> fail "expected the schedule ledger object")
+;;
+
+let test_corrupt_note_log_keeps_terminal_schedules_and_marks_due_work () =
+  with_workspace @@ fun config ->
+  let terminal = "terminal-with-unreadable-history" in
+  ignore (insert_ok config (make_request ~schedule_id:terminal ()));
+  run_to_completion config ~schedule_id:terminal ~finished_at:203.0;
+  let live = insert_ok config (make_request ~schedule_id:"new-due-work" ()) in
+  let notes_path = schedule_notes_path config in
+  let corrupt = "not a JSON note\n" in
+  Workspace_core.write_text config notes_path corrupt;
+  let now = (read_state config).updated_at +. retention_s in
+  let state, changed = store_ok "refresh with corrupt notes" (refresh_due config ~now) in
+  check int "due work still advances" 1 changed;
+  (match find_schedule state ~schedule_id:live.schedule_id with
+   | Some request -> check_status "new work is due" Due request.status
+   | None -> fail "due work disappeared");
+  check bool "terminal schedule stays until its notes can be read" true
+    (Option.is_some (find_schedule state ~schedule_id:terminal));
+  check string "the original note log is preserved" corrupt (Fs_compat.load_file notes_path);
+  Unix.unlink notes_path;
+  Unix.symlink (notes_path ^ ".missing") notes_path;
+  let state, _ = store_ok "refresh with a refused note log binding" (refresh_due config ~now) in
+  check bool "an unreadable binding cannot supply an empty history" true
+    (Option.is_some (find_schedule state ~schedule_id:terminal))
+;;
+
+let test_retention_ignores_a_completed_wake_from_an_old_instance () =
+  with_workspace @@ fun config ->
+  let schedule_id = "reused-schedule-id" in
+  let original = insert_ok config (make_request ~schedule_id ()) in
+  run_to_completion config ~schedule_id ~finished_at:203.0;
+  let state = read_state config in
+  let replacement = make_request ~schedule_id () in
+  check bool "fixture replaces the schedule definition" false
+    (String.equal original.schedule_instance_id replacement.schedule_instance_id);
+  write_attempt_fixture config { state with schedules = [ replacement ] };
+  ignore (store_ok "cancel replacement" (cancel_request config ~schedule_id));
+  let now = (read_state config).updated_at +. retention_s in
+  let state, _ = store_ok "retention refresh" (refresh_due config ~now) in
+  match find_schedule state ~schedule_id with
+  | Some request ->
+    check string "the current instance stays" replacement.schedule_instance_id
+      request.schedule_instance_id;
+    check_status "the replacement never ran" Cancelled request.status
+  | None -> fail "a previous instance's wake erased a schedule that never ran"
 ;;
 
 (* A clock behind the ledger's own last write judges no ages. *)
@@ -2744,7 +2813,7 @@ let test_concurrent_notes_keep_both_accepted_appends () =
     (String.equal first_note.note_id second_note.note_id);
   check (list int) "counts describe successive committed appends" [ 2; 3 ]
     (List.sort Int.compare [ first_count; second_count ]);
-  check int "both accepted appends advance the ledger" (before.version + 2) after.version
+  check int "note appends leave the ledger revision alone" before.version after.version
 ;;
 
 let test_note_read_failure_is_not_schedule_absence () =
@@ -2768,6 +2837,10 @@ let test_note_read_failure_is_not_schedule_absence () =
 let test_notes_live_in_separate_append_only_jsonl_not_schedules_json () =
   with_workspace @@ fun config ->
   let request = insert_ok config (make_request ~schedule_id:"split-notes" ()) in
+  let primary = schedules_path config in
+  let mirror = schedules_recovery_path config in
+  let primary_before = Fs_compat.load_file primary in
+  let mirror_before = Fs_compat.load_file mirror in
   ignore
     (store_ok "note 1"
        (append_note config ~schedule_id:request.schedule_id ~author_id:"operator"
@@ -2780,14 +2853,14 @@ let test_notes_live_in_separate_append_only_jsonl_not_schedules_json () =
     match Workspace_core.read_json config path with
     | `Assoc fields ->
       check bool (label ^ " omits inline notes") true (List.assoc_opt "notes" fields = None);
-      check bool (label ^ " tracks note_last_written_at") true
-        (match List.assoc_opt "note_last_written_at" fields with
-         | Some (`Assoc entries) -> List.assoc_opt request.schedule_id entries = Some (`Float 102.0)
-         | _ -> false)
+      check bool (label ^ " omits the note timestamps") true
+        (List.assoc_opt "note_last_written_at" fields = None)
     | _ -> fail (label ^ " is not a JSON object")
   in
-  check_no_inline_notes "primary schedules.json" (schedules_path config);
-  check_no_inline_notes "recovery mirror" (schedules_recovery_path config);
+  check_no_inline_notes "primary schedules.json" primary;
+  check_no_inline_notes "recovery mirror" mirror;
+  check string "appends leave the primary alone" primary_before (Fs_compat.load_file primary);
+  check string "appends leave the mirror alone" mirror_before (Fs_compat.load_file mirror);
   let notes_file = schedule_notes_path config in
   check bool "schedule_notes.jsonl created" true (Sys.file_exists notes_file);
   let lines =
@@ -2799,6 +2872,33 @@ let test_notes_live_in_separate_append_only_jsonl_not_schedules_json () =
   check (list string) "notes read back oldest first" [ "first"; "second" ]
     (List.map (fun (n : schedule_note) -> n.body)
        (read_notes_for_schedule config ~schedule_id:request.schedule_id))
+;;
+
+let test_note_append_failure_leaves_both_ledgers_alone () =
+  with_workspace @@ fun config ->
+  let request = insert_ok config (make_request ~schedule_id:"note-append-refusal" ()) in
+  note_on config ~schedule_id:request.schedule_id ~now:101.0;
+  let primary = schedules_path config in
+  let mirror = schedules_recovery_path config in
+  let notes = schedule_notes_path config in
+  let primary_before = Fs_compat.load_file primary in
+  let mirror_before = Fs_compat.load_file mirror in
+  let notes_before = Fs_compat.load_file notes in
+  (* Warm the index before changing the binding. The old write path could
+     change the ledgers before it detected that the note log cannot be written. *)
+  check int "existing notes are readable" 1
+    (List.length (read_notes_for_schedule config ~schedule_id:request.schedule_id));
+  Unix.link notes (notes ^ ".alias");
+  (match append_note config ~schedule_id:request.schedule_id ~author_id:"operator"
+           ~author_kind:Human_operator ~body:"not committed" ~now:102.0 with
+   | Error (Persistence_failed _) -> ()
+   | Error error -> fail (store_error_to_string error)
+   | Ok _ -> fail "append accepted a shared note file");
+  check string "a failed note leaves the primary alone" primary_before
+    (Fs_compat.load_file primary);
+  check string "a failed note leaves the mirror alone" mirror_before
+    (Fs_compat.load_file mirror);
+  check string "a failed note leaves the log alone" notes_before (Fs_compat.load_file notes)
 ;;
 
 let test_invalid_ledger_fields_block_mutation () =
@@ -2813,9 +2913,8 @@ let test_invalid_ledger_fields_block_mutation () =
   let invalid_ledgers =
     [ "inline notes", ("notes", `List []) :: fields
     ; "duplicate version", ("version", `Int 0) :: fields
-    ; ( "duplicate note timestamp"
-      , ("note_last_written_at", `Assoc [ request.schedule_id, `Int 1; request.schedule_id, `Int 2 ])
-        :: List.remove_assoc "note_last_written_at" fields )
+    ; ( "duplicate retired metadata key"
+      , ("note_last_written_at", `Assoc []) :: ("note_last_written_at", `Assoc []) :: fields )
     ]
   in
   List.iter
@@ -2850,7 +2949,7 @@ let test_inline_notes_in_both_ledgers_are_corrupt () =
   let notes_before = Fs_compat.load_file note_log in
   let fields =
     match Workspace_core.read_json config primary with
-    | `Assoc fields -> List.remove_assoc "note_last_written_at" fields
+    | `Assoc fields -> fields
     | _ -> fail "expected a schedule ledger object"
   in
   let assert_refusal notes =
@@ -3014,6 +3113,12 @@ let () =
             test_a_finished_schedule_leaves_the_ledger_a_week_after_its_wake;
           test_case "the retention window is the caller's to set" `Quick
             test_the_retention_window_is_the_callers_to_set;
+          test_case "retention ignores retired note timestamps" `Quick
+            test_retention_ignores_retired_note_timestamps;
+          test_case "corrupt note history suspends retention while due work advances" `Quick
+            test_corrupt_note_log_keeps_terminal_schedules_and_marks_due_work;
+          test_case "retention requires a finished wake of the current instance" `Quick
+            test_retention_ignores_a_completed_wake_from_an_old_instance;
           test_case "a clock behind the ledger forgets nothing" `Quick
             test_a_clock_behind_the_ledger_forgets_nothing;
           test_case "a quiet tick forgets only what is past the retention" `Quick
@@ -3147,6 +3252,8 @@ let () =
             test_contract_vocabularies_own_strings_and_errors;
           test_case "notes live in separate append-only jsonl not schedules.json" `Quick
             test_notes_live_in_separate_append_only_jsonl_not_schedules_json;
+          test_case "failed note publication leaves both ledgers alone" `Quick
+            test_note_append_failure_leaves_both_ledgers_alone;
           test_case "invalid schedule ledger fields block writes" `Quick
             test_invalid_ledger_fields_block_mutation;
           test_case "inline notes in both ledgers are corrupt" `Quick

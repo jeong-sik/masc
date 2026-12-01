@@ -1562,8 +1562,10 @@ export function reconstructJournalReply(events: readonly ChatJournalEvent[]): {
   return { text: pieces.join(''), finished, error, executionId }
 }
 
+export type RecoveredChatOperationState = 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled'
+
 type RecoveredChatOperation = {
-  readonly state: 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled'
+  readonly state: RecoveredChatOperationState
   readonly failureDetail: string | null
 }
 
@@ -1586,7 +1588,7 @@ function decodeRecoveredChatOperation(raw: unknown, operationId: string): Recove
 export async function recoverCutReplyFromJournal(
   keeper: string,
   operationId: string,
-  options?: { readonly signal: AbortSignal; readonly skipOpenJournal: boolean },
+  options?: { readonly signal: AbortSignal; readonly statusFirst: boolean },
 ): Promise<Result<ReturnType<typeof reconstructJournalReply> & RecoveredChatOperation, ApiError>> {
   const curSession = authSession.peek()
   if (!canUseSingleUserTokenAdmin(curSession)) {
@@ -1608,11 +1610,12 @@ export async function recoverCutReplyFromJournal(
     { signal: options?.signal, decode: (raw) => decodeRecoveredChatOperation(raw, operationId) },
   )
   if (!operation.ok) return operation
-  if (options?.skipOpenJournal && (operation.value.state === 'Queued' || operation.value.state === 'Running')) {
+  if (options?.statusFirst && (operation.value.state === 'Queued' || operation.value.state === 'Running')) {
     return ok({ ...reconstructJournalReply([]), ...operation.value })
   }
   const allEvents: ChatJournalEvent[] = []
   let cursor: ChatJournalCursor | null = null
+  let journalComplete = true
 
   while (true) {
     const params = new URLSearchParams({
@@ -1629,13 +1632,20 @@ export async function recoverCutReplyFromJournal(
     )
     if (!res.ok) {
       if (res.error.kind === 'epoch_stale' || res.error.kind === 'aborted') return res
-      if (operation.value.state === 'Failed' || operation.value.state === 'Cancelled') break
+      if (options?.statusFirst || operation.value.state === 'Failed' || operation.value.state === 'Cancelled') {
+        journalComplete = false
+        break
+      }
       return res
     }
     allEvents.push(...res.value.events)
     const next = res.value.next
     if (!next) break
     if (cursor && (next.lastSeq <= cursor.lastSeq || next.nextOffset <= cursor.nextOffset)) {
+      if (options?.statusFirst) {
+        journalComplete = false
+        break
+      }
       return err({
         kind: 'decode', status: null, code: 'chat_journal_cursor_stalled',
         message: 'Keeper chat journal did not advance', retryable: false,
@@ -1644,8 +1654,10 @@ export async function recoverCutReplyFromJournal(
     cursor = next
   }
 
+  const reply = reconstructJournalReply(allEvents)
   return ok({
-    ...reconstructJournalReply(allEvents),
+    ...reply,
+    finished: journalComplete && reply.finished,
     ...operation.value,
   })
 }

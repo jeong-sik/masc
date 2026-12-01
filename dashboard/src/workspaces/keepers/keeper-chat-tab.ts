@@ -69,6 +69,7 @@ import {
   transcribeVoiceAudio,
   type ChatStreamFrameDispatcher,
   type KeeperObserverChatSignal,
+  type RecoveredChatOperationState,
   type StreamKeeperChatCallbacks,
   type readKeeperRosterSources,
 } from './keepers-api'
@@ -215,7 +216,7 @@ type PendingStreamSubmission = {
   readonly keeperName: string
   readonly user: ChatTranscriptEntry
   readonly assistant: ChatTranscriptEntry
-  readonly state?: 'Queued' | 'Running'
+  readonly state?: RecoveredChatOperationState
 }
 
 // Keep ownership when the Keeper tab unmounts. These entries belong to the
@@ -228,7 +229,10 @@ function projectPendingSubmission(
   operationId: string,
   pending: PendingStreamSubmission,
 ): readonly ChatTranscriptEntry[] {
-  if (hasSettledOperation(messages, operationId)) return messages
+  if (hasSettledOperation(messages, operationId)
+    || (pending.assistant.replyOperationId && hasSettledOperation(messages, pending.assistant.replyOperationId))) {
+    return messages
+  }
   const alreadyAccepted = messages.some((entry) =>
     entry.deliveryProvenance?.delivery_key.kind === 'operation'
     && entry.deliveryProvenance.delivery_key.operation_id === operationId
@@ -1628,7 +1632,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               hasLoadedEarlierRef.current = false
             }
             for (const [id, candidate] of pendingStreamSubmissions) {
-              if (candidate.keeperName === keeper.name && hasSettledOperation(result.value.messages, id)) {
+              const executionId = candidate.assistant.replyOperationId
+              if (candidate.keeperName === keeper.name
+                && (hasSettledOperation(result.value.messages, id)
+                  || (executionId && hasSettledOperation(result.value.messages, executionId)))) {
                 pendingStreamSubmissions.delete(id)
               }
             }
@@ -1692,7 +1699,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             candidate.keeperName === keeper.name && sendingOperationRef.current?.operationId !== id)
           await Promise.all(submissions.map(async ([operationId, candidate]) => {
             const recovered = await recoverCutReplyFromJournal(keeper.name, operationId, {
-              signal, skipOpenJournal: true,
+              signal, statusFirst: true,
             })
             if (!current() || pendingStreamSubmissions.get(operationId) !== candidate) return
             if (!recovered.ok && (recovered.error.kind === 'epoch_stale' || recovered.error.kind === 'aborted')) {
@@ -1701,9 +1708,11 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             const queue = recovered.ok ? null : await fetchQueuedChatOperations(keeper.name, signal)
             if (!current() || pendingStreamSubmissions.get(operationId) !== candidate) return
             const queued = queue?.ok ? queue.value.find((entry) => entry.operationId === operationId) : undefined
-            const state = recovered.ok ? recovered.value.state : queued ? 'Queued' : candidate.state
+            const state = recovered.ok ? recovered.value.state : candidate.state ?? (queued ? 'Queued' : undefined)
             const observation = state === undefined ? null : acceptedReplyState(state)
             const terminal = state !== undefined && state !== 'Queued' && state !== 'Running'
+            const replyRecovered = candidate.assistant.deliveryState === 'Cut_recovered'
+              || (recovered.ok && recovered.value.finished)
             const uncertain = '수락 여부 확인 중 — 같은 요청의 상태를 다시 확인합니다.'
             const user: ChatTranscriptEntry = {
               ...candidate.user,
@@ -1713,19 +1722,16 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             const assistant: ChatTranscriptEntry = {
               ...candidate.assistant,
               content: (recovered.ok ? recovered.value.text : '') || candidate.assistant.content,
-              replyOperationId: recovered.ok ? recovered.value.executionId ?? undefined : candidate.assistant.replyOperationId,
-              deliveryState: state === 'Succeeded' ? 'Cut_recovered' : observation?.delivery ?? 'Confirming_delivery',
-              cutStream: !terminal,
+              replyOperationId: (recovered.ok ? recovered.value.executionId : null) ?? candidate.assistant.replyOperationId,
+              deliveryState: state === 'Succeeded' && replyRecovered
+                ? 'Cut_recovered' : observation?.delivery ?? 'Confirming_delivery',
+              cutStream: !terminal || (state === 'Succeeded' && !replyRecovered),
               errorDetail: (recovered.ok ? recovered.value.failureDetail : null) ?? observation?.detail
                 ?? (observation ? undefined : uncertain),
             }
-            const projected = { keeperName: keeper.name, user, assistant }
-            if (terminal) {
-              pendingStreamSubmissions.delete(operationId)
-              refresh('history', 'queue', 'waiting')
-            } else {
-              pendingStreamSubmissions.set(operationId, { ...projected, state })
-            }
+            const projected = { keeperName: keeper.name, user, assistant, state }
+            pendingStreamSubmissions.set(operationId, projected)
+            if (terminal) refresh('history', 'queue', 'waiting')
             setMessagesState((previous) => {
               if (previous.keeperName !== keeper.name) return previous
               const entries = previous.entries.map((entry) => entry.id === user.id

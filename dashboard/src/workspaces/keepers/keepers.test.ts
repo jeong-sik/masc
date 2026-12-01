@@ -4196,7 +4196,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   it('reopens an ACK-less original by exact request ID before any history row exists', async () => {
     let submittedOpId: string | undefined
     let postCount = 0
-    let available = false
+    let observedState: 'Queued' | 'Succeeded' | undefined
     const requestedIds: string[] = []
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -4207,8 +4207,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const exact = url.match(/\/chat\/operations\/([^/?]+)$/)
       if (exact) {
         requestedIds.push(decodeURIComponent(exact[1]!))
-        return available
-          ? json({ schema: 'masc.keeper_chat_operation.v1', operation_id: submittedOpId, state: 'Queued' })
+        return observedState
+          ? json({ schema: 'masc.keeper_chat_operation.v1', operation_id: submittedOpId, state: observedState })
           : json({ code: 'unknown_operation' }, 404)
       }
       if (url.includes('/chat/operations')) return json(queuedOperations())
@@ -4236,7 +4236,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(first.container.textContent).not.toContain('Failed')
     first.unmount()
 
-    available = true
+    observedState = 'Queued'
     const reopened = mount()
     await waitFor(() => {
       expect(requestedIds).toEqual([submittedOpId, submittedOpId])
@@ -4246,6 +4246,23 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(postCount).toBe(1)
     expect(mockFetch.mock.calls.some(([url]) => String(url).includes('/chat/events'))).toBe(false)
     reopened.unmount()
+
+    observedState = 'Succeeded'
+    const finished = mount()
+    await waitFor(() => {
+      expect(requestedIds).toEqual([submittedOpId, submittedOpId, submittedOpId])
+      expect(finished.container.textContent).toContain('Delivered')
+      expect(finished.container.textContent).not.toContain('Queued')
+    })
+    expect(finished.container.textContent).not.toContain('Cut_recovered')
+    finished.unmount()
+
+    const beforeHistory = mount()
+    expect(beforeHistory.getByText('Original request after ACK loss')).toBeTruthy()
+    expect(beforeHistory.container.textContent).toContain('Delivered')
+    expect(postCount).toBe(1)
+    beforeHistory.unmount()
+    bumpSessionEpoch()
   })
 
   it('reconciles truncated follow-up enqueue via /chat/operations and distinguishes confirmed HTTP rejection', async () => {

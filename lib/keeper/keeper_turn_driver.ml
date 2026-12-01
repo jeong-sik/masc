@@ -1922,13 +1922,6 @@ let attempt_inference_policy
   in
   { attempt_enable_thinking; attempt_preserve_thinking = runtime_seed.preserve_thinking }
 
-(* Whether an official client's attempt error says the binding sent nothing.
-   [Attempt_rejected] is itself that witness: the binding refused the
-   prepared request before sending it ([Retry.invalid_request_reason]). An
-   official client returns it from its own pre-turn admission, such as a
-   Claude Code auth probe that failed (#47787). Every other error keeps the
-   conservative [Dispatched]. Constructors are listed so a new one has to be
-   judged here. *)
 (* Whether any request of this attempt reached a provider. The pre-dispatch
    serialization observer fires just before a request leaves, after the
    pipeline's own checks, so when it never fired no provider saw the attempt.

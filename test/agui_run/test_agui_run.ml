@@ -232,7 +232,9 @@ let loopback_request_authority () =
   | Error `Malformed -> fail "failed to construct loopback request authority"
 ;;
 
-let with_server f =
+(* The Owner never claims unless the test gives an [execute]: then it is
+   ready and runs that executor instead of a model turn. *)
+let with_server ?execute f =
   let base_path = Filename.temp_dir "agui-run-http" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect
@@ -257,7 +259,10 @@ let with_server f =
       require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta);
       let clock = (Eio_mock.Clock.make () :> float Eio.Time.clock_ty Eio.Resource.t) in
       let operation_runner =
-        { (Stream.operation_runner ~state ~clock) with ready = (fun ~keeper_name:_ -> false) }
+        let runner = Stream.operation_runner ~state ~clock in
+        match execute with
+        | None -> { runner with ready = (fun ~keeper_name:_ -> false) }
+        | Some execute -> { runner with ready = (fun ~keeper_name:_ -> true); execute }
       in
       ignore
         (require_ok Keeper_owner_registry.install_error_to_string
@@ -513,6 +518,295 @@ let test_live_thinking_stays_out_and_text_arrives () =
     check_run "live" (frames wire))
 ;;
 
+let user_row server ~delivery_key content =
+  match
+    Keeper_chat_store.append_user_message_once ~base_dir:server.base_path ~keeper_name
+      ~delivery_key ~content ()
+  with
+  | Ok (Appended { row_id } | Already_present { row_id }) -> row_id
+  | Error detail -> fail detail
+;;
+
+let request_id name =
+  match Keeper_chat_delivery_identity.Request_id.of_string name with
+  | Ok id -> id
+  | Error detail -> fail detail
+;;
+
+(* RFC D3 「operation 찾기」 2: a message re-sent under the id a snapshot
+   gave attaches to that operation, and with other text it is refused. *)
+let test_a_snapshot_id_attaches_to_its_operation () =
+  with_server (fun server ->
+    let first = post server (run_input ~run_id:"run-1" [ user ~id:"u1" (`String "hello") ]) in
+    await server first "the first head" (fun () -> List.length (frames first) >= 2);
+    let operation_id = operation_id_of_head first in
+    let resend ~run_id ~id text = post server (run_input ~run_id [ user ~id (`String text) ]) in
+    let attached what wire =
+      await server wire (what ^ ": the head") (fun () -> List.length (frames wire) >= 1);
+      check string (what ^ ": the same operation") operation_id (operation_id_of_head wire)
+    in
+    let conflicted what wire =
+      await server wire (what ^ ": the end") (fun () -> wire.ended);
+      check_types (what ^ ": one RUN_ERROR") [ "RUN_ERROR" ] wire;
+      check string (what ^ ": idempotency_conflict") "idempotency_conflict"
+        (member "code" (nth wire 0) |> to_string);
+      check_run what (frames wire)
+    in
+    (* The operation id the first snapshot gave the message. *)
+    let by_operation = resend ~run_id:"run-2" ~id:operation_id "hello" in
+    attached "the operation id" by_operation;
+    conflicted "the operation id, edited" (resend ~run_id:"run-3" ~id:operation_id "edited");
+    (* The row id a snapshot gives once the turn wrote the user row. *)
+    let row_id = user_row server ~delivery_key:(Operation (request_id operation_id)) "hello" in
+    let by_row = resend ~run_id:"run-4" ~id:row_id "hello" in
+    attached "the row id" by_row;
+    conflicted "the row id, edited" (resend ~run_id:"run-5" ~id:row_id "edited");
+    cancel server operation_id;
+    List.iter
+      (fun (what, wire) ->
+        await server wire (what ^ ": the end") (fun () -> wire.ended);
+        check_types (what ^ ": head, rows, end")
+          [ "RUN_STARTED"; "MESSAGES_SNAPSHOT"; "RUN_FINISHED" ] wire;
+        check_run what (frames wire))
+      [ "the operation id", by_operation; "the row id", by_row ];
+    (* Settled, the operation keeps no input: its user row's text decides. *)
+    let settled = resend ~run_id:"run-6" ~id:operation_id "hello" in
+    attached "settled, the operation id" settled;
+    await server settled "settled: the end" (fun () -> settled.ended);
+    check_types "settled: head, rows, end at once"
+      [ "RUN_STARTED"; "MESSAGES_SNAPSHOT"; "RUN_FINISHED" ] settled;
+    conflicted "settled, edited" (resend ~run_id:"run-7" ~id:operation_id "edited"))
+;;
+
+let page_row server row_id =
+  match
+    Keeper_chat_store.load_history_page_result ~base_dir:server.base_path ~keeper_name
+      ~max_total:400 ()
+  with
+  | Error error -> fail (Keeper_chat_history_page.error_to_string error)
+  | Ok { history_messages; _ } ->
+    (match
+       List.find_opt
+         (fun (row : Keeper_chat_store.chat_message) -> String.equal row.id row_id)
+         history_messages
+     with
+     | Some row -> row
+     | None -> fail ("no row " ^ row_id))
+;;
+
+(* An ambient connector message: a user row written with no provenance. *)
+let ambient_row server content =
+  Keeper_chat_store.append_user_message ~base_dir:server.base_path ~keeper_name ~content ();
+  match
+    Keeper_chat_store.load_history_page_result ~base_dir:server.base_path ~keeper_name
+      ~max_total:400 ()
+  with
+  | Error error -> fail (Keeper_chat_history_page.error_to_string error)
+  | Ok { history_messages; _ } ->
+    (match
+       List.find_opt
+         (fun (row : Keeper_chat_store.chat_message) -> String.equal row.content content)
+         history_messages
+     with
+     | Some row -> row.id
+     | None -> fail "the ambient row is not in the page")
+;;
+
+(* A user row no delivery wrote, or another kind of delivery wrote, has no
+   operation to attach to: the run closes with the conversation and starts
+   no turn. *)
+let test_a_row_of_another_delivery_starts_no_turn () =
+  with_server (fun server ->
+    let connector =
+      user_row server ~delivery_key:(Connector_message (request_id "connector-1"))
+        "from a connector"
+    in
+    let ambient = ambient_row server "an ambient message" in
+    List.iteri
+      (fun index (what, row_id, text) ->
+        let wire =
+          post server
+            (run_input ~run_id:(Printf.sprintf "run-%d" index) [ user ~id:row_id (`String text) ])
+        in
+        await server wire (what ^ ": the close") (fun () -> wire.ended);
+        check_types (what ^ ": no turn") [ "RUN_STARTED"; "MESSAGES_SNAPSHOT"; "RUN_FINISHED" ] wire;
+        check bool (what ^ ": no operation in the head") true
+          (member "metadata" (nth wire 0) = `Null);
+        check_run what (frames wire))
+      [ "a connector row", connector, "from a connector"
+      ; "an ambient row", ambient, "an ambient message"
+      ])
+;;
+
+let transcript_line server row_id =
+  let path = Keeper_chat_store.chat_path ~base_dir:server.base_path ~keeper_name in
+  let id_of line =
+    match Yojson.Safe.from_string line with
+    | `Assoc fields -> List.assoc_opt "id" fields
+    | (_ : Yojson.Safe.t) -> None
+  in
+  let lines = String.split_on_char '\n' (In_channel.with_open_bin path In_channel.input_all) in
+  match List.find_opt (fun line -> line <> "" && id_of line = Some (`String row_id)) lines with
+  | Some line -> path, line
+  | None -> fail ("no line for " ^ row_id)
+;;
+
+(* A user row holds its text redacted, and a settled operation keeps no
+   input. A re-send of the same text, a secret in it, is compared with the
+   row in that form and attaches, under the operation id with the text the
+   client sent and under the row id with the text the snapshot gave. *)
+let test_a_redacted_message_attaches_after_it_settles () =
+  with_server (fun server ->
+    let text = "deploy with sk-proj-abcdefghijklmnopqrstuvwxyz now" in
+    let first = post server (run_input ~run_id:"run-1" [ user ~id:"u1" (`String text) ]) in
+    await server first "the head" (fun () -> List.length (frames first) >= 2);
+    let operation_id = operation_id_of_head first in
+    let row_id = user_row server ~delivery_key:(Operation (request_id operation_id)) text in
+    let written =
+      match Yojson.Safe.from_string (snd (transcript_line server row_id)) with
+      | `Assoc fields -> List.assoc_opt "content" fields
+      | (_ : Yojson.Safe.t) -> None
+    in
+    (match written with
+     | Some (`String content) ->
+       check bool "the store wrote the row redacted" false
+         (contains ~sub:"abcdefghijklmnopqrstuvwxyz" content)
+     | Some (_ : Yojson.Safe.t) | None -> fail "the written row has no text");
+    let stored = (page_row server row_id).content in
+    cancel server operation_id;
+    await server first "the first run's end" (fun () -> first.ended);
+    List.iter
+      (fun (what, id, sent) ->
+        let wire = post server (run_input ~run_id:("run-" ^ what) [ user ~id (`String sent) ]) in
+        await server wire (what ^ ": the end") (fun () -> wire.ended);
+        check string (what ^ ": the same operation") operation_id (operation_id_of_head wire);
+        check_types (what ^ ": head, rows, end")
+          [ "RUN_STARTED"; "MESSAGES_SNAPSHOT"; "RUN_FINISHED" ] wire;
+        check_run what (frames wire))
+      [ "operation-id", operation_id, text; "row-id", row_id, stored ])
+;;
+
+(* A row written before a secret was configured keeps the text as it was
+   then. A re-send of the same text, redacted now, differs from it: masc
+   refuses it as edited and runs no second turn (RFC D3, a change of the
+   redaction settings). *)
+let test_a_secret_added_after_the_row_refuses_a_resend () =
+  with_server (fun server ->
+    let secret = "agui-private-cobalt-river-value" in
+    let text = "deploy with " ^ secret ^ " now" in
+    let first = post server (run_input ~run_id:"run-1" [ user ~id:"u1" (`String text) ]) in
+    await server first "the head" (fun () -> List.length (frames first) >= 2);
+    let operation_id = operation_id_of_head first in
+    let row_id = user_row server ~delivery_key:(Operation (request_id operation_id)) text in
+    let written =
+      match Yojson.Safe.from_string (snd (transcript_line server row_id)) with
+      | `Assoc fields -> List.assoc_opt "content" fields
+      | (_ : Yojson.Safe.t) -> None
+    in
+    check bool "the row keeps the value no secret named yet" true (written = Some (`String text));
+    cancel server operation_id;
+    await server first "the first run's end" (fun () -> first.ended);
+    let token_file =
+      Keeper_secret_redaction.ssh_remote_token_file ~base_path:server.base_path ~keeper_name
+    in
+    Fs_compat.mkdir_p (Filename.dirname token_file);
+    Out_channel.with_open_bin token_file (fun channel -> Out_channel.output_string channel secret);
+    let wire = post server (run_input ~run_id:"run-2" [ user ~id:operation_id (`String text) ]) in
+    await server wire "the refusal" (fun () -> wire.ended);
+    check_types "one RUN_ERROR" [ "RUN_ERROR" ] wire;
+    check string "idempotency_conflict" "idempotency_conflict"
+      (member "code" (nth wire 0) |> to_string);
+    check_run "refused" (frames wire))
+;;
+
+(* The transcript index refuses the row while the route decides: the row id
+   is on two user rows. The run gets one RUN_ERROR, store_unreadable, and no
+   turn starts. *)
+let test_an_unreadable_row_refuses_the_run () =
+  with_server (fun server ->
+    let ambient = ambient_row server "an ambient message" in
+    let path, line = transcript_line server ambient in
+    Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 path (fun channel ->
+      Out_channel.output_string channel (line ^ "\n"));
+    let wire =
+      post server (run_input ~run_id:"run-1" [ user ~id:ambient (`String "an ambient message") ])
+    in
+    await server wire "the refusal" (fun () -> wire.ended);
+    check_types "one RUN_ERROR" [ "RUN_ERROR" ] wire;
+    check string "store_unreadable" "store_unreadable" (member "code" (nth wire 0) |> to_string);
+    check_run "refused" (frames wire))
+;;
+
+let await_promise server what promise =
+  match Eio.Time.with_timeout server.real_clock 10.0 (fun () -> Ok (Eio.Promise.await promise)) with
+  | Ok () -> ()
+  | Error `Timeout -> failf "%s did not happen" what
+;;
+
+let exact server operation_id =
+  let id = require_ok Fun.id (Keeper_owner.Chat_operation.Operation_id.of_string operation_id) in
+  match
+    require_ok Keeper_owner_registry.command_error_to_string
+      (Keeper_owner_registry.exact_operation ~base_path:server.base_path ~keeper_name id)
+  with
+  | Some operation -> operation
+  | None -> fail ("no operation " ^ operation_id)
+;;
+
+(* RFC D3 「operation 찾기」 for a batch member: two queued messages are
+   claimed as one execution. A re-send under the second message's operation
+   id attaches to that member, not to the execution, and ends when the
+   batch settles. *)
+let test_a_batch_member_attaches_and_ends_with_its_batch () =
+  let before_claim, signal_before_claim = Eio.Promise.create () in
+  let claim_ready, release_claim = Eio.Promise.create () in
+  let claimed, signal_claimed = Eio.Promise.create () in
+  let finish, release_finish = Eio.Promise.create () in
+  let executions = ref 0 in
+  let failed kind detail = Keeper_owner.Operation_failed { kind; detail; outcome_ref = None } in
+  let execute ~sw:_ ~keeper_name:_ ~claim =
+    incr executions;
+    ignore (Eio.Promise.try_resolve signal_before_claim () : bool);
+    Eio.Promise.await claim_ready;
+    match claim () with
+    | Ok (Some (_ : Keeper_chat_operation.t)) ->
+      ignore (Eio.Promise.try_resolve signal_claimed () : bool);
+      Eio.Promise.await finish;
+      failed Keeper_chat_operation.Turn_exception "the batch ends"
+    | Ok None -> failed Keeper_chat_operation.No_queued_operation "nothing to claim"
+    | Error error -> failed Keeper_chat_operation.Store_unavailable (Keeper_owner.error_to_string error)
+  in
+  with_server ~execute (fun server ->
+    let first = post server (run_input ~run_id:"run-1" [ user ~id:"u1" (`String "first") ]) in
+    await_promise server "the executor" before_claim;
+    let second = post server (run_input ~run_id:"run-2" [ user ~id:"u2" (`String "second") ]) in
+    await server first "the first head" (fun () -> List.length (frames first) >= 2);
+    await server second "the second head" (fun () -> List.length (frames second) >= 2);
+    let first_id = operation_id_of_head first and member_id = operation_id_of_head second in
+    Eio.Promise.resolve release_claim ();
+    await_promise server "the claim" claimed;
+    let execution_of operation_id =
+      match (exact server operation_id).batch_membership with
+      | Some { execution_id; _ } -> Keeper_chat_operation.Operation_id.to_string execution_id
+      | None -> fail (operation_id ^ " is not a batch member")
+    in
+    check string "the two messages run as one execution" (execution_of first_id)
+      (execution_of member_id);
+    let again = post server (run_input ~run_id:"run-3" [ user ~id:member_id (`String "second") ]) in
+    await server again "the attached head" (fun () -> List.length (frames again) >= 1);
+    check string "the member, not the execution" member_id (operation_id_of_head again);
+    Eio.Promise.resolve release_finish ();
+    await server again "the attached end" (fun () -> again.ended);
+    check_types "attached: head, rows, end" [ "RUN_STARTED"; "MESSAGES_SNAPSHOT"; "RUN_ERROR" ] again;
+    check_run "attached" (frames again);
+    List.iter
+      (fun (what, wire) ->
+        await server wire (what ^ ": the end") (fun () -> wire.ended);
+        check_run what (frames wire))
+      [ "the first message", first; "the second message", second ];
+    check int "one execution ran the batch" 1 !executions)
+;;
+
 let test_no_turn_closes_with_the_conversation () =
   with_server (fun server ->
     let none = post server (run_input ~run_id:"run-1" []) in
@@ -550,6 +844,17 @@ let () =
             test_a_new_operation_runs_from_snapshot_to_its_end
         ; test_case "the same message attaches; an edit conflicts" `Quick
             test_the_same_message_attaches_and_an_edit_conflicts
+        ; test_case "a snapshot id attaches to its operation" `Quick
+            test_a_snapshot_id_attaches_to_its_operation
+        ; test_case "a row of another delivery starts no turn" `Quick
+            test_a_row_of_another_delivery_starts_no_turn
+        ; test_case "a redacted message attaches after it settles" `Quick
+            test_a_redacted_message_attaches_after_it_settles
+        ; test_case "an unreadable row refuses the run" `Quick test_an_unreadable_row_refuses_the_run
+        ; test_case "a secret added after the row refuses a re-send" `Quick
+            test_a_secret_added_after_the_row_refuses_a_resend
+        ; test_case "a batch member attaches and ends with its batch" `Quick
+            test_a_batch_member_attaches_and_ends_with_its_batch
         ; test_case "live thinking stays out; the text arrives" `Quick
             test_live_thinking_stays_out_and_text_arrives
         ; test_case "no turn closes with the conversation" `Quick test_no_turn_closes_with_the_conversation

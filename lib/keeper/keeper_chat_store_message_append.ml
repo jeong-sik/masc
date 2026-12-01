@@ -313,6 +313,59 @@ let accepted_user_row_id ~base_dir ~keeper_name ~delivery_key =
   | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
 ;;
 
+(* One read of the append-once index, under the transcript lock. *)
+let read_index ~base_dir ~keeper_name find =
+  try
+    ensure_dir_once ~base_dir;
+    let path = chat_path ~base_dir ~keeper_name in
+    match update_indexed_transcript path (fun index -> None, Result.bind index find) with
+    | Private_file_succeeded result -> result
+    | Private_file_succeeded_with_cleanup_failure { cleanup_failure; _ } ->
+      Error (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
+    | Private_file_failed error
+    | Private_file_failed_with_cleanup_failure { error; _ } ->
+      Error (Fs_compat.durable_append_error_to_string error)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | Sys_error detail -> Error detail
+  | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+;;
+
+let user_row ~base_dir ~keeper_name ~row_id =
+  read_index ~base_dir ~keeper_name (fun index -> find_indexed_user_row index ~row_id)
+;;
+
+let delivery_name delivery_key =
+  Yojson.Safe.to_string (Keeper_chat_delivery_identity.delivery_key_to_yojson delivery_key)
+;;
+
+let accepted_user_row ~base_dir ~keeper_name ~delivery_key =
+  let provenance =
+    { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Accepted_user }
+  in
+  read_index ~base_dir ~keeper_name (fun index ->
+    match find_indexed_provenance index ~provenance with
+    | Error detail -> Error detail
+    | Ok None -> Ok None
+    | Ok (Some row_id) ->
+      (match find_indexed_user_row index ~row_id with
+       | Error detail -> Error detail
+       | Ok (Some ({ delivery = Accepted_for key; _ } as row))
+         when Keeper_chat_delivery_identity.delivery_key_equal key delivery_key -> Ok (Some row)
+       | Ok (Some { delivery = Accepted_for _ | No_accepted_delivery; _ }) ->
+         Error
+           (Printf.sprintf "user row %s is not the accepted user row of %s" row_id
+              (delivery_name delivery_key))
+       | Ok None ->
+         Error
+           (Printf.sprintf "the index names user row %s for %s and holds no such row" row_id
+              (delivery_name delivery_key))))
+;;
+
+let user_text_sha256 ~base_dir ~keeper_name text =
+  content_sha256 (Keeper_secret_redaction.redact_text (redaction_for ~base_dir ~keeper_name) text)
+;;
+
 let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
   let provenance =
     { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Accepted_user }

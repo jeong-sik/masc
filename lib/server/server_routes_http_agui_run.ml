@@ -275,6 +275,160 @@ let submit ~state ~base_path ~keeper_name ~thread_id ~submitted_by ~operation_id
   |> Result.map_error (fun error -> `Owner error)
 ;;
 
+(* {1 Finding the operation} (RFC D3 「operation 찾기와 중복 전송」) *)
+
+(* What masc holds for an operation's user message, to compare a re-send
+   with. The input is the text as the operator sent it. A user row holds the
+   text as the store wrote it, with secrets redacted, so a re-send is
+   compared with it in that form, by the sha256 the transcript index keeps:
+   no history page is read. *)
+type recorded =
+  | Recorded_input of string
+  | Recorded_row of string (** The row content's sha256. *)
+  | Nothing_recorded
+  (** The input is dropped when the operation settles, and an operation
+      cancelled before its turn has no row. *)
+
+let recorded ~base_path ~keeper_name (operation : Keeper_chat_operation.t) =
+  let open Result.Syntax in
+  match operation.input with
+  | Some input ->
+    let* decoded = Keeper_chat_operation_payload.input_of_json input in
+    Ok (Recorded_input decoded.message)
+  | None ->
+    let id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
+    let* request_id = Keeper_chat_delivery_identity.Request_id.of_string id in
+    let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
+    let* row = Keeper_chat_store.accepted_user_row ~base_dir:base_path ~keeper_name ~delivery_key in
+    (match row with
+     | None -> Ok Nothing_recorded
+     | Some { content_sha256; _ } -> Ok (Recorded_row content_sha256))
+;;
+
+(* What the last user message names. *)
+type target =
+  | Submit
+  (** No masc id: the operation of the message's client id, which the store
+      returns, refuses as edited, or creates (steps 1 and 3). *)
+  | Attach of
+      { operation_id : Keeper_chat_operation.Operation_id.t
+      ; text : string
+      }
+  (** A masc id a snapshot gave, naming this operation, with the text the
+      turn holds (step 2). *)
+  | Edited of Keeper_chat_operation.Operation_id.t
+  (** A masc id whose text differs from masc's: [idempotency_conflict]. *)
+  | No_turn
+  (** The id of a user row with no operation to attach to: no delivery or
+      another kind of delivery wrote it, or its operation is no longer held. *)
+
+(* [row_sha256] is the re-sent text in the form a user row holds it. *)
+let attach_or_edited ~text ~row_sha256 (operation : Keeper_chat_operation.t) recorded =
+  let attach text = Attach { operation_id = operation.operation_id; text } in
+  match recorded with
+  | Nothing_recorded -> attach text
+  | Recorded_input input ->
+    if String.equal input text then attach input else Edited operation.operation_id
+  | Recorded_row sha256 ->
+    if String.equal sha256 (row_sha256 ()) then attach text else Edited operation.operation_id
+;;
+
+(* [client_operation_id] is the operation of the message's client id. When
+   the Keeper has none, the message id is read as a masc id: an operation of
+   this Keeper, then a user row. The id's spelling decides nothing; each
+   reading looks the value up. *)
+let resolve ~base_path ~keeper_name ~client_operation_id ~message_id ~text =
+  let open Result.Syntax in
+  let exact operation_id =
+    Keeper_owner_registry.exact_operation ~base_path ~keeper_name operation_id
+    |> Result.map_error (fun error -> `Owner error)
+  in
+  let store result = Result.map_error (fun detail -> `Store detail) result in
+  let row_sha256 () = Keeper_chat_store.user_text_sha256 ~base_dir:base_path ~keeper_name text in
+  let* client_operation = exact client_operation_id in
+  match client_operation with
+  | Some (_ : Keeper_chat_operation.t) -> Ok Submit
+  | None ->
+    let* named =
+      match Keeper_chat_operation.Operation_id.of_string message_id with
+      | Error (_ : string) -> Ok None
+      | Ok operation_id -> exact operation_id
+    in
+    (match named with
+     | Some operation ->
+       let* recorded = store (recorded ~base_path ~keeper_name operation) in
+       Ok (attach_or_edited ~text ~row_sha256 operation recorded)
+     | None ->
+       let* row =
+         store (Keeper_chat_store.user_row ~base_dir:base_path ~keeper_name ~row_id:message_id)
+       in
+       (match row with
+        | None -> Ok Submit
+        | Some { delivery = No_accepted_delivery; _ } -> Ok No_turn
+        | Some { delivery = Accepted_for (Operation request_id); content_sha256 } ->
+          let* operation_id =
+            store
+              (Keeper_chat_operation.Operation_id.of_string
+                 (Keeper_chat_delivery_identity.Request_id.to_string request_id))
+          in
+          let* operation = exact operation_id in
+          (match operation with
+           | None -> Ok No_turn
+           | Some operation ->
+             Ok (attach_or_edited ~text ~row_sha256 operation (Recorded_row content_sha256)))
+        | Some
+            { delivery =
+                Accepted_for
+                  ( Operation_checkpoint _ | Operation_native _ | Fusion_run _ | Workspace_message _
+                  | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ )
+            ; _
+            } -> Ok No_turn))
+;;
+
+type joining =
+  | Submitting
+  | Attaching
+
+(* An operation the message names, read again once the live sink is
+   registered, so its end reaches the response whenever it settles. *)
+let attach ~base_path ~keeper_name operation_id =
+  let open Result.Syntax in
+  let* operation =
+    Keeper_owner_registry.exact_operation ~base_path ~keeper_name operation_id
+    |> Result.map_error (fun error -> `Owner error)
+  in
+  let* projection =
+    Keeper_owner_registry.operation_projection ~base_path ~keeper_name
+    |> Result.map_error (fun error -> `Owner (Keeper_owner_registry.Command_lookup_failed error))
+  in
+  match operation with
+  | None -> Error `Gone
+  | Some operation ->
+    Ok { Keeper_owner.operation; existing = true; queued_count = projection.queued_count }
+;;
+
+let public_error_frame ~keeper_name ~incident_id kind ~detail =
+  let public = Server_keeper_chat_public_error.make ~incident_id kind in
+  Log.Keeper.warn ~keeper_name "agui_run incident_id=%s code=%s detail=%s" public.incident_id
+    public.code detail;
+  Ag_ui.chat_event_to_sse (Ag_ui.run_error ~message:public.message ~code:public.code ())
+;;
+
+let refusal_frame ~keeper_name ~operation_id = function
+  | (`Input _ | `Owner _ | `Not_started) as refusal ->
+    Stream.submit_refusal_frame ~keeper_name ~operation_id refusal
+  | `Gone ->
+    public_error_frame ~keeper_name ~incident_id:operation_id Unknown_operation
+      ~detail:"the operation the message names is no longer held"
+;;
+
+(* A run whose one frame is a RUN_ERROR. *)
+let refuse ~sw ~clock ~keeper_name ~run_id frame request reqd =
+  let response = respond_sse ~sw ~clock request reqd in
+  fork_response ~sw ~keeper_name ~run_id response (fun (_ : Eio.Switch.t) ->
+    ignore (Server_sse_response.send response frame : Server_sse_response.outcome))
+;;
+
 type turn =
   { run_id : string
   ; message_id : string
@@ -336,7 +490,7 @@ let serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn
      | None -> if opened head then pump (Settled_rows rows))
 ;;
 
-let stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name turn request reqd =
+let stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name ~joining turn request reqd =
   let base_path = (Mcp_server.workspace_config state).base_path in
   let thread_id = Ag_ui.keeper_thread_id keeper_name in
   let operation_key = Keeper_chat_operation.Operation_id.to_string turn.operation_id in
@@ -361,14 +515,18 @@ let stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name turn request reqd =
         (fun ~position:_ event -> Server_sse_pump.Queue.push queue (Live event))
     in
     Eio.Switch.on_release stream_sw unregister;
-    match
-      submit ~state ~base_path ~keeper_name ~thread_id ~submitted_by
-        ~operation_id:turn.operation_id ~text:turn.text
-    with
+    let accepted =
+      match joining with
+      | Submitting ->
+        submit ~state ~base_path ~keeper_name ~thread_id ~submitted_by
+          ~operation_id:turn.operation_id ~text:turn.text
+      | Attaching -> attach ~base_path ~keeper_name turn.operation_id
+    in
+    match accepted with
     | Error refusal ->
       ignore
         (Server_sse_response.send response
-           (Stream.submit_refusal_frame ~keeper_name ~operation_id:operation_key refusal)
+           (refusal_frame ~keeper_name ~operation_id:operation_key refusal)
          : Server_sse_response.outcome)
     | Ok acceptance ->
       serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn acceptance)
@@ -400,10 +558,38 @@ let handle ~sw ~clock ~submitted_by state request reqd =
             | Error detail ->
               Server_auth.respond_json_value_with_cors ~status:`Bad_request request reqd
                 (error_json detail)
-            | Ok operation_id ->
-              stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name
-                { run_id; message_id; text; skipped; operation_id }
-                request reqd)))
+            | Ok client_operation_id ->
+              let base_path = (Mcp_server.workspace_config state).base_path in
+              let client_key = Keeper_chat_operation.Operation_id.to_string client_operation_id in
+              let turn ~operation_id ~text = { run_id; message_id; text; skipped; operation_id } in
+              let refuse frame = refuse ~sw ~clock ~keeper_name ~run_id frame request reqd in
+              (match resolve ~base_path ~keeper_name ~client_operation_id ~message_id ~text with
+               | Error (`Owner error) ->
+                 refuse
+                   (Stream.submit_refusal_frame ~keeper_name ~operation_id:client_key
+                      (`Owner error))
+               | Error (`Store detail) ->
+                 refuse
+                   (public_error_frame ~keeper_name ~incident_id:client_key Store_unreadable
+                      ~detail)
+               | Ok Submit ->
+                 stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name ~joining:Submitting
+                   (turn ~operation_id:client_operation_id ~text)
+                   request reqd
+               | Ok (Attach { operation_id; text = recorded }) ->
+                 stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name ~joining:Attaching
+                   (turn ~operation_id ~text:recorded)
+                   request reqd
+               | Ok (Edited operation_id) ->
+                 refuse
+                   (public_error_frame ~keeper_name
+                      ~incident_id:(Keeper_chat_operation.Operation_id.to_string operation_id)
+                      Idempotency_conflict
+                      ~detail:"a re-sent message's text differs from the text masc holds for it")
+               | Ok No_turn ->
+                 close_without_turn ~sw ~clock ~state ~keeper_name ~run_id
+                   ~notice:(fun ~thread_id -> skipped_notice ~thread_id ~run_id ~message_id skipped)
+                   request reqd))))
 ;;
 
 module For_testing = struct

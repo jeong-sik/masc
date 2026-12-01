@@ -2020,6 +2020,44 @@ let test_dashboard_runtime_probe_auth_header_follows_provider_kind () =
   check int "model count" 1
     Yojson.Safe.Util.(member "model_count" provider |> to_int)
 
+let test_dashboard_runtime_probe_uses_messages_model_list () =
+  let fixture = kimi_runtime_config_or_fail () in
+  let provider = List.hd fixture.providers in
+  let binding = List.hd fixture.bindings in
+  List.iter
+    (fun endpoint ->
+      let provider = { provider with transport = Runtime_schema.Http endpoint } in
+      let cfg = { fixture with providers = [ provider ] } in
+      let runtime =
+        match Runtime_instance.of_binding cfg binding with
+        | Ok runtime -> runtime
+        | Error reason ->
+          failf "expected a Messages runtime: %s"
+            (Runtime_config_error.string_of_drop_reason reason)
+      in
+      let json =
+        with_dashboard_probe_http_get
+          (fun ~url ~headers ~timeout_sec:_ ->
+            check string "provider prefix and Messages version"
+              "https://example.invalid/kimi/v1/models" url;
+            check (option string) "Messages credential header" (Some "test-kimi-key")
+              (normalized_header_value "x-api-key" headers);
+            check (option string) "Messages API version"
+              (Some Llm_provider.Api_common.api_version)
+              (normalized_header_value "anthropic-version" headers);
+            Ok (200, [], {|{"data":[{"id":"kimi-for-coding"}]}|}))
+          (fun () ->
+            Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+              ~default_id:"kimi.kimi-for-coding" [ runtime ])
+      in
+      let open Yojson.Safe.Util in
+      check string "model list probe status" "reachable"
+        (first_provider_probe json |> member "status" |> to_string))
+    [ "https://example.invalid/kimi"
+    ; "https://example.invalid/kimi/v1/"
+    ; "https://example.invalid/kimi/v1/models"
+    ]
+
 (* Vertex authenticates with Application Default Credentials the probe cannot
    mint. It used to fall into the only unprobed arm, which answered
    invalid_execution_transport with the codex-app-server message; a correctly
@@ -4807,6 +4845,10 @@ let () =
             "dashboard runtime probe auth header follows the provider kind"
             `Quick
             test_dashboard_runtime_probe_auth_header_follows_provider_kind
+        ; test_case
+            "dashboard uses the Messages model list path"
+            `Quick
+            test_dashboard_runtime_probe_uses_messages_model_list
         ; test_case
             "dashboard runtime probe reports Vertex as a stated skip"
             `Quick

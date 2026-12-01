@@ -504,7 +504,16 @@ let test_a_queue_failure_records_no_answer () =
   Fs_compat.mkdir_p (Filename.dirname queue_path);
   Fs_compat.save_file queue_path "invalid queue snapshot";
   (match answer_as_the_route ~base_path ~keeper_name:"alpha" ~ask_id:ask.ask_id ~now:200. with
-   | Error (Wake.Answer_refused (Keeper_ask_store.Admission_failed _)) -> ()
+   | Error (Wake.Answer_refused (Keeper_ask_store.Admission_failed _) as failure) ->
+     let status, body =
+       Server_routes_http_keeper_asks.ask_answer_refusal_response ~ask_id:ask.ask_id failure
+     in
+     check bool "admission failure remains a server error" true (status = `Internal_server_error);
+     let open Yojson.Safe.Util in
+     check string "the refusal identifies this Ask" ask.ask_id (body |> member "ask_id" |> to_string);
+     check bool "admission did not record the answer" false (body |> member "recorded" |> to_bool);
+     check string "the admission reason is preserved" (refusal_text failure)
+       (body |> member "error" |> to_string)
    | Error failure -> fail (refusal_text failure)
    | Ok _ -> fail "an answer was recorded without its pointer");
   check int "the question stays open" 1 (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha");

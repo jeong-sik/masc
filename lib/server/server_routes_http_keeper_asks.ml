@@ -29,6 +29,11 @@ let ask_already_answered_response ~ask_id ~answers ~answered_at =
      ; "answered_question_ids", `List (List.map
          (fun (answer : Keeper_ask.answer) -> `String answer.question_id) answers) ])
 
+let ask_answer_not_recorded_json ~ask_id detail =
+  `Assoc [ "error", `String detail
+         ; "ask_id", `String ask_id
+         ; "recorded", `Bool false ]
+
 let ask_answer_failure_json ~ask_id failure =
   let detail = Keeper_ask_store.answer_failure_to_string failure in
   match failure with
@@ -45,10 +50,11 @@ let ask_answer_failure_json ~ask_id failure =
              ; "ask_id", `String ask_id
              ; "recorded", `Bool false
              ; "withdrawn_at", `Float withdrawn_at ]
+  | Keeper_ask_store.Admission_failed _ ->
+      ask_answer_not_recorded_json ~ask_id detail
   | Keeper_ask_store.Ask_not_found _
   | Keeper_ask_store.Rejected _
-  | Keeper_ask_store.Store_failed _
-  | Keeper_ask_store.Admission_failed _ ->
+  | Keeper_ask_store.Store_failed _ ->
       `Assoc [ ("error", `String detail) ]
 
 let ask_answer_refusal_response ~ask_id = function
@@ -64,10 +70,8 @@ let ask_answer_refusal_response ~ask_id = function
          ; "recorded", `Bool false ])
   | Keeper_ask_answer_wake.Keeper_queue_unavailable detail ->
       (`Internal_server_error,
-       `Assoc
-         [ "error", `String ("the Keeper's queue is unavailable; the answer was not recorded: " ^ detail)
-         ; "ask_id", `String ask_id
-         ; "recorded", `Bool false ])
+       ask_answer_not_recorded_json ~ask_id
+         ("the Keeper's queue is unavailable; the answer was not recorded: " ^ detail))
 
 (* The answer and the Keeper's pointer to it are committed together, so a
    recorded answer always has its pointer in the Keeper's queue. The pointer

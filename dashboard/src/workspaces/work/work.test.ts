@@ -910,6 +910,13 @@ describe('workspaces/work', () => {
       message: 'Ask 답변 제출 실패: queue unavailable', terminal: false, noReload: true,
     },
     {
+      status: 500,
+      receipt: { ask_id: 'ask-receipt', recorded: false, error: 'answer admission failed; nothing recorded: invalid queue snapshot' },
+      message: 'Ask 답변 제출 실패: answer admission failed; nothing recorded: invalid queue snapshot',
+      terminal: false,
+      noReload: true,
+    },
+    {
       status: 200, receipt: '{"ask_id":',
       message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
     },

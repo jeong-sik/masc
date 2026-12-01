@@ -1,0 +1,50 @@
+{
+  "threadId": "6f1c2a9e-0000-4000-8000-000000000001",
+  "runId": "6f1c2a9e-0000-4000-8000-000000000002",
+  "protocolVersion": "1.0",
+  "state": {},
+  "messages": [
+    {
+      "id": "6f1c2a9e-0000-4000-8000-000000000003",
+      "role": "user",
+      "content": "first"
+    },
+    {
+      "id": "msg-2",
+      "role": "assistant",
+      "content": "ok"
+    },
+    {
+      "id": "6f1c2a9e-0000-4000-8000-000000000004",
+      "role": "user",
+      "content": "second"
+    }
+  ],
+  "tools": [
+    {
+      "name": "showAlert",
+      "description": "Show an alert",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      }
+    }
+  ],
+  "context": [
+    {
+      "description": "current page",
+      "value": "settings"
+    }
+  ],
+  "forwardedProps": {
+    "userId": "u-1",
+    "__copilotkitRequestId": "6f1c2a9e-0000-4000-8000-000000000005"
+  }
+}

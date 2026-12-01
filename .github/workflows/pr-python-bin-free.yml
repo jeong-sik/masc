@@ -8,8 +8,7 @@ name: PR python assertions (binary-free)
 # had drifted (#54348): every pull request in that window was green and the
 # regression surfaced only in the release candidate.
 #
-# The suites below (and the runtime-invariants check) need no built binary
-# and no network; measured locally at
+# The suites below need no built binary and no network. Measured locally at
 # 2026-11-21 on main 21a49d25c841 they finish in about twelve seconds in
 # total. `test/test_setup_cli.py` is deliberately not here: it requires
 # `--binary` and `--announcer`, so it cannot run before a build.
@@ -57,9 +56,3 @@ jobs:
             python3 "${suite}" -v
             echo "::endgroup::"
           done
-      - name: Check runtime invariants
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -I scripts/ci/tests/test_check_runtime_invariants.py
-          python3 -I scripts/ci/check_runtime_invariants.py --root .

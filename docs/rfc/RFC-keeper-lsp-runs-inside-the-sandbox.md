@@ -101,7 +101,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
 | 무엇 | 지금 | 근거 |
 |---|---|---|
-| 권한 | `CanBroadcast`. Worker 역할이 이 권한을 가진다 | `server_ide_lsp_proxy.ml:1186-1187`, `lib/types/types_auth.ml:489-490` |
+| 권한 | `CanBroadcast`. Worker 역할이 이 권한을 가진다 | `server_ide_lsp_proxy.ml:1186-1187`, `lib/types/types_auth.ml:532-533` |
 | 토큰 | 브라우저 WebSocket 이 헤더를 못 붙여서 `?token=` 을 받는다. 그 브라우저 클라이언트는 #54560 이 지웠다 | `lib/server/server_auth.ml:139-170` |
 | 프로세스 | 서버 호스트에서 띄운다 | `server_ide_lsp_proxy.ml:1205-1214`, `:792-797` |
 | 트리 | `repo_id`(호스트 checkout), `keeper`(호스트 playground), project 중 하나 | `server_ide_lsp_proxy.ml:222-254` |

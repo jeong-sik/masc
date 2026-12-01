@@ -290,22 +290,39 @@ let test_folded_retraction_on_facts_route () =
     { last with seq = last.seq + i; revision = last.revision + i; added; removed }
   in
   let retract = Librarian_effects.Retracted { by = Keeper; reason = "correct fact" } in
-  let tail = change 1 [] [fact, retract] :: change 2 [fact] []
-    :: List.init Librarian_archive.max_detailed_rows (fun i -> change (3 + i) [] []) in
-  require_ok Fun.id (Librarian_archive.write_history ~archive_path
-    { history with changes = history.changes @ tail });
-  let status, raw = get ~router ~token:admin facts_path in
-  check int "reads folded history" 200 status;
-  let open Yojson.Safe.Util in
-  let body = json_body raw in
-  let row = body |> member "ordinary" |> member "facts" |> to_list
-    |> List.find (fun row -> row |> member "claim" |> to_string = ordinary_claim) in
-  check int "re-added fact keeps its folded retraction" 1
-    (row |> member "events" |> member "retracted_count" |> to_int);
-  check bool "count has complete coverage" true (body |> member "events_read_error" = `Null);
-  let folded = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
-  require_ok Fun.id (Librarian_archive.write_history ~archive_path { folded with id_counts = None });
+  let read () = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
+  let write h = require_ok Fun.id (Librarian_archive.write_history ~archive_path h) in
+  let check_receipt label expected =
+    let status, raw = get ~router ~token:admin facts_path in
+    check int label 200 status;
+    let open Yojson.Safe.Util in
+    let body = json_body raw in
+    let row = body |> member "ordinary" |> member "facts" |> to_list
+      |> List.find (fun row -> row |> member "claim" |> to_string = ordinary_claim) in
+    let receipt = Keeper_memory_id_history.of_history ~memory_id:(Types.memory_id fact) (read ()) in
+    check int (label ^ " receipt") expected receipt.retracted;
+    check int (label ^ " HTTP") receipt.retracted (row |> member "events" |> member "retracted_count" |> to_int);
+    check bool (label ^ " exact") true (body |> member "events_read_error" = `Null)
+  in
+  let width = Librarian_archive.max_detailed_rows in
+  let filler first = List.init width (fun i -> change (first + i) [] []) in
+  let readd first = [change first [] [fact, retract]; change (first + 1) [fact] []] in
+  let append changes =
+    let h = read () in
+    write { h with changes = h.changes @ changes }
+  in
+  append (readd 1);
+  check_receipt "before fold" 1;
+  append (filler 3);
+  check_receipt "folded re-add" 1;
+  append (readd (width + 3));
+  check_receipt "second retraction" 2;
+  append (filler (width + 5));
+  check_receipt "second fold" 2;
+  let folded = read () in
+  write { folded with id_counts = None };
   let _, raw = get ~router ~token:admin facts_path in
+  let open Yojson.Safe.Util in
   check bool "missing counters are reported" true
     (Option.is_some (json_body raw |> member "events_read_error" |> to_string_option))
 ;;

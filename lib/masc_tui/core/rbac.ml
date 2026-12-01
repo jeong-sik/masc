@@ -77,6 +77,8 @@ type auth_session =
       reason : string;
     }
 
+type published_artifact_read = Catalog | Detail
+
 type route_access =
   | Always_public
   | Single_user_shell_probe
@@ -87,6 +89,7 @@ type route_access =
   | Single_user_write
   | Su_read_ma_admin
   | Bridged_token_admin
+  | Published_artifact_read of published_artifact_read
   | Single_user_role_admin
   | Single_user_token_admin_only
   | Own_provider_manage
@@ -103,7 +106,7 @@ type deny_reason =
   | Requires_admin
   | Pat_cannot_admin
   | Token_auth_not_enabled
-  | Service_cannot_manage_own_provider
+  | Human_credential_required
   | Requires_worker_or_admin
   | Single_user_only_in_multi_account
   | Multi_account_only_in_single_user
@@ -375,6 +378,7 @@ let decide_single_user ~auth_enabled ~require_token ~token_valid ~role
       Denied Multi_account_only_in_single_user
   | Workspace_read
   | Single_user_read
+  | Published_artifact_read Detail
   | Single_user_write
   | Su_read_ma_admin
   | Keepers_workspace_access
@@ -392,7 +396,8 @@ let decide_single_user ~auth_enabled ~require_token ~token_valid ~role
       match role with
       | Admin -> if effective_admin then Allowed else Denied Requires_admin
       | Worker | Player -> Denied Requires_admin)
-  | Bridged_token_admin | Single_user_token_admin_only | Own_provider_manage ->
+  | Bridged_token_admin | Single_user_token_admin_only | Own_provider_manage
+  | Published_artifact_read Catalog ->
       if has_token_admin then Allowed
       else if (not auth_enabled) || not require_token then
         Denied Token_auth_not_enabled
@@ -410,10 +415,10 @@ let decide_multi_account ~(principal : principal) ~role
       if has_worker_or_admin then Allowed else Denied Requires_worker_or_admin
   | Memory_diff_read { keeper_scoped = false } ->
       if has_worker_or_admin then Allowed else Denied Requires_worker_or_admin
-  | Memory_diff_read { keeper_scoped = true } -> (
+  | Published_artifact_read _ | Memory_diff_read { keeper_scoped = true } -> (
       match (principal.kind, has_worker_or_admin) with
       | Human, true -> Allowed
-      | Service, true -> Denied Service_cannot_manage_own_provider
+      | Service, true -> Denied Human_credential_required
       | (Human | Service), false -> Denied Requires_worker_or_admin)
   | Su_read_ma_admin | Bridged_token_admin -> (
       match (role, binding.kind) with
@@ -428,7 +433,7 @@ let decide_multi_account ~(principal : principal) ~role
   | Keepers_workspace_access -> (
       match (principal.kind, has_worker_or_admin) with
       | Human, true -> Allowed
-      | Service, (true | false) -> Denied Service_cannot_manage_own_provider
+      | Service, (true | false) -> Denied Human_credential_required
       | Human, false -> Denied Requires_worker_or_admin)
   | Single_user_read
   | Single_user_token_read
@@ -450,6 +455,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_write
       | Su_read_ma_admin
       | Bridged_token_admin
+      | Published_artifact_read _
       | Single_user_role_admin
       | Single_user_token_admin_only
       | Own_provider_manage
@@ -473,6 +479,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_write
       | Su_read_ma_admin
       | Bridged_token_admin
+      | Published_artifact_read _
       | Single_user_role_admin
       | Single_user_token_admin_only
       | Own_provider_manage
@@ -490,6 +497,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_write
       | Su_read_ma_admin
       | Bridged_token_admin
+      | Published_artifact_read _
       | Single_user_role_admin
       | Single_user_token_admin_only
       | Own_provider_manage
@@ -514,6 +522,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_write
       | Su_read_ma_admin
       | Bridged_token_admin
+      | Published_artifact_read _
       | Single_user_role_admin
       | Single_user_token_admin_only
       | Own_provider_manage
@@ -531,6 +540,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_write
       | Su_read_ma_admin
       | Bridged_token_admin
+      | Published_artifact_read _
       | Single_user_role_admin
       | Single_user_token_admin_only
       | Own_provider_manage
@@ -550,6 +560,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_write
       | Su_read_ma_admin
       | Bridged_token_admin
+      | Published_artifact_read _
       | Single_user_role_admin
       | Single_user_token_admin_only
       | Own_provider_manage
@@ -570,6 +581,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_write
       | Su_read_ma_admin
       | Bridged_token_admin
+      | Published_artifact_read _
       | Single_user_role_admin
       | Single_user_token_admin_only
       | Own_provider_manage
@@ -590,6 +602,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_write
       | Su_read_ma_admin
       | Bridged_token_admin
+      | Published_artifact_read _
       | Single_user_role_admin
       | Single_user_token_admin_only
       | Own_provider_manage
@@ -617,6 +630,8 @@ let tracked_capabilities =
     Single_user_write;
     Su_read_ma_admin;
     Bridged_token_admin;
+    Published_artifact_read Catalog;
+    Published_artifact_read Detail;
     Single_user_role_admin;
     Single_user_token_admin_only;
     Own_provider_manage;
@@ -793,87 +808,71 @@ let equal_auth_session a b =
       | Multi_account_signed_in _ ) ) ->
       false
 
-let route_access_rank = function
-  | Always_public -> 0
-  | Single_user_shell_probe -> 1
-  | Multi_account_whoami_probe -> 2
-  | Workspace_read -> 3
-  | Single_user_read -> 4
-  | Single_user_token_read -> 5
-  | Single_user_write -> 6
-  | Su_read_ma_admin -> 7
-  | Bridged_token_admin -> 8
-  | Single_user_role_admin -> 9
-  | Single_user_token_admin_only -> 10
-  | Own_provider_manage -> 11
-  | Multi_account_own_provider -> 12
-  | Multi_account_own_keeper -> 13
-  | Keepers_workspace_access -> 14
-  | Own_keeper_sandbox_read -> 15
-  | Memory_diff_read _ -> 16
-  | Machine_play -> 17
-
 let equal_route_access a b =
-  if not (Int.equal (route_access_rank a) (route_access_rank b)) then false
-  else
-    match (a, b) with
-    | Always_public, Always_public
-    | Single_user_shell_probe, Single_user_shell_probe
-    | Multi_account_whoami_probe, Multi_account_whoami_probe
-    | Workspace_read, Workspace_read
-    | Single_user_read, Single_user_read
-    | Single_user_token_read, Single_user_token_read
-    | Single_user_write, Single_user_write
-    | Su_read_ma_admin, Su_read_ma_admin
-    | Bridged_token_admin, Bridged_token_admin
-    | Single_user_role_admin, Single_user_role_admin
-    | Single_user_token_admin_only, Single_user_token_admin_only
-    | Own_provider_manage, Own_provider_manage
-    | Multi_account_own_provider, Multi_account_own_provider
-    | Multi_account_own_keeper, Multi_account_own_keeper
-    | Keepers_workspace_access, Keepers_workspace_access
-    | Own_keeper_sandbox_read, Own_keeper_sandbox_read
-    | Machine_play, Machine_play ->
-        true
-    | Memory_diff_read x, Memory_diff_read y ->
-        Bool.equal x.keeper_scoped y.keeper_scoped
-    | ( ( Always_public
-        | Single_user_shell_probe
-        | Multi_account_whoami_probe
-        | Workspace_read
-        | Single_user_read
-        | Single_user_token_read
-        | Single_user_write
-        | Su_read_ma_admin
-        | Bridged_token_admin
-        | Single_user_role_admin
-        | Single_user_token_admin_only
-        | Own_provider_manage
-        | Multi_account_own_provider
-        | Multi_account_own_keeper
-        | Keepers_workspace_access
-        | Own_keeper_sandbox_read
-        | Memory_diff_read _
-        | Machine_play )
-      , ( Always_public
-        | Single_user_shell_probe
-        | Multi_account_whoami_probe
-        | Workspace_read
-        | Single_user_read
-        | Single_user_token_read
-        | Single_user_write
-        | Su_read_ma_admin
-        | Bridged_token_admin
-        | Single_user_role_admin
-        | Single_user_token_admin_only
-        | Own_provider_manage
-        | Multi_account_own_provider
-        | Multi_account_own_keeper
-        | Keepers_workspace_access
-        | Own_keeper_sandbox_read
-        | Memory_diff_read _
-        | Machine_play ) ) ->
-        false
+  match (a, b) with
+  | Always_public, Always_public
+  | Single_user_shell_probe, Single_user_shell_probe
+  | Multi_account_whoami_probe, Multi_account_whoami_probe
+  | Workspace_read, Workspace_read
+  | Single_user_read, Single_user_read
+  | Single_user_token_read, Single_user_token_read
+  | Single_user_write, Single_user_write
+  | Su_read_ma_admin, Su_read_ma_admin
+  | Bridged_token_admin, Bridged_token_admin
+  | Single_user_role_admin, Single_user_role_admin
+  | Single_user_token_admin_only, Single_user_token_admin_only
+  | Own_provider_manage, Own_provider_manage
+  | Multi_account_own_provider, Multi_account_own_provider
+  | Multi_account_own_keeper, Multi_account_own_keeper
+  | Keepers_workspace_access, Keepers_workspace_access
+  | Own_keeper_sandbox_read, Own_keeper_sandbox_read
+  | Machine_play, Machine_play ->
+      true
+  | Published_artifact_read left, Published_artifact_read right -> (
+      match (left, right) with
+      | Catalog, Catalog | Detail, Detail -> true
+      | Catalog, Detail | Detail, Catalog -> false)
+  | Memory_diff_read x, Memory_diff_read y ->
+      Bool.equal x.keeper_scoped y.keeper_scoped
+  | ( ( Always_public
+      | Single_user_shell_probe
+      | Multi_account_whoami_probe
+      | Workspace_read
+      | Single_user_read
+      | Single_user_token_read
+      | Single_user_write
+      | Su_read_ma_admin
+      | Bridged_token_admin
+      | Published_artifact_read _
+      | Single_user_role_admin
+      | Single_user_token_admin_only
+      | Own_provider_manage
+      | Multi_account_own_provider
+      | Multi_account_own_keeper
+      | Keepers_workspace_access
+      | Own_keeper_sandbox_read
+      | Memory_diff_read _
+      | Machine_play )
+    , ( Always_public
+      | Single_user_shell_probe
+      | Multi_account_whoami_probe
+      | Workspace_read
+      | Single_user_read
+      | Single_user_token_read
+      | Single_user_write
+      | Su_read_ma_admin
+      | Bridged_token_admin
+      | Published_artifact_read _
+      | Single_user_role_admin
+      | Single_user_token_admin_only
+      | Own_provider_manage
+      | Multi_account_own_provider
+      | Multi_account_own_keeper
+      | Keepers_workspace_access
+      | Own_keeper_sandbox_read
+      | Memory_diff_read _
+      | Machine_play ) ) ->
+      false
 
 let equal_deny_reason a b =
   match (a, b) with
@@ -881,7 +880,7 @@ let equal_deny_reason a b =
   | Requires_admin, Requires_admin
   | Pat_cannot_admin, Pat_cannot_admin
   | Token_auth_not_enabled, Token_auth_not_enabled
-  | Service_cannot_manage_own_provider, Service_cannot_manage_own_provider
+  | Human_credential_required, Human_credential_required
   | Requires_worker_or_admin, Requires_worker_or_admin
   | Single_user_only_in_multi_account, Single_user_only_in_multi_account
   | Multi_account_only_in_single_user, Multi_account_only_in_single_user ->
@@ -892,7 +891,7 @@ let equal_deny_reason a b =
       | Requires_admin
       | Pat_cannot_admin
       | Token_auth_not_enabled
-      | Service_cannot_manage_own_provider
+      | Human_credential_required
       | Requires_worker_or_admin
       | Single_user_only_in_multi_account
       | Multi_account_only_in_single_user ) )
@@ -901,7 +900,7 @@ let equal_deny_reason a b =
       | Requires_admin
       | Pat_cannot_admin
       | Token_auth_not_enabled
-      | Service_cannot_manage_own_provider
+      | Human_credential_required
       | Requires_worker_or_admin
       | Single_user_only_in_multi_account
       | Multi_account_only_in_single_user ) )
@@ -910,7 +909,7 @@ let equal_deny_reason a b =
       | Auth_required _
       | Pat_cannot_admin
       | Token_auth_not_enabled
-      | Service_cannot_manage_own_provider
+      | Human_credential_required
       | Requires_worker_or_admin
       | Single_user_only_in_multi_account
       | Multi_account_only_in_single_user ) )
@@ -919,7 +918,7 @@ let equal_deny_reason a b =
       | Auth_required _
       | Requires_admin
       | Token_auth_not_enabled
-      | Service_cannot_manage_own_provider
+      | Human_credential_required
       | Requires_worker_or_admin
       | Single_user_only_in_multi_account
       | Multi_account_only_in_single_user ) )
@@ -928,11 +927,11 @@ let equal_deny_reason a b =
       | Auth_required _
       | Requires_admin
       | Pat_cannot_admin
-      | Service_cannot_manage_own_provider
+      | Human_credential_required
       | Requires_worker_or_admin
       | Single_user_only_in_multi_account
       | Multi_account_only_in_single_user ) )
-  | ( Service_cannot_manage_own_provider
+  | ( Human_credential_required
     , ( Probing_auth
       | Auth_required _
       | Requires_admin
@@ -947,7 +946,7 @@ let equal_deny_reason a b =
       | Requires_admin
       | Pat_cannot_admin
       | Token_auth_not_enabled
-      | Service_cannot_manage_own_provider
+      | Human_credential_required
       | Single_user_only_in_multi_account
       | Multi_account_only_in_single_user ) )
   | ( Single_user_only_in_multi_account
@@ -956,7 +955,7 @@ let equal_deny_reason a b =
       | Requires_admin
       | Pat_cannot_admin
       | Token_auth_not_enabled
-      | Service_cannot_manage_own_provider
+      | Human_credential_required
       | Requires_worker_or_admin
       | Multi_account_only_in_single_user ) )
   | ( Multi_account_only_in_single_user
@@ -965,7 +964,7 @@ let equal_deny_reason a b =
       | Requires_admin
       | Pat_cannot_admin
       | Token_auth_not_enabled
-      | Service_cannot_manage_own_provider
+      | Human_credential_required
       | Requires_worker_or_admin
       | Single_user_only_in_multi_account ) ) ->
       false
@@ -1101,10 +1100,10 @@ let deny_reason_say = function
       Say.make
         ~ko:"워크스페이스 토큰 인증(auth.enabled + require_token)과 유효한 토큰이 필요합니다"
         ~en:"Requires workspace token auth enabled (auth.enabled + require_token) with a valid token"
-  | Service_cannot_manage_own_provider ->
+  | Human_credential_required ->
       Say.make
-        ~ko:"서비스 자격 증명으로는 개인 프로바이더 또는 개인 키퍼를 관리할 수 없습니다"
-        ~en:"Service credentials cannot manage personal providers or personal keepers"
+        ~ko:"이 기능은 사용자 자격 증명이 필요합니다"
+        ~en:"This feature requires a human credential"
   | Requires_worker_or_admin ->
       Say.make
         ~ko:"현재 역할(Player)에서는 워크스페이스 조회/작업이 제한됩니다"
@@ -1329,7 +1328,7 @@ let short_deny_reason_say = function
   | Requires_admin -> Say.make ~ko:"관리자 필요" ~en:"admin required"
   | Pat_cannot_admin -> Say.make ~ko:"PAT 관리자 불가" ~en:"PAT cannot admin"
   | Token_auth_not_enabled -> Say.make ~ko:"토큰 인증 꺼짐" ~en:"token auth off"
-  | Service_cannot_manage_own_provider ->
+  | Human_credential_required ->
       Say.make ~ko:"서비스 계정 불가" ~en:"service denied"
   | Requires_worker_or_admin ->
       Say.make ~ko:"Worker/Admin 필요" ~en:"worker/admin required"

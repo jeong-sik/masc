@@ -276,6 +276,8 @@ let all_route_accesses : (string * Rbac.route_access) list =
     ("Single_user_write", Rbac.Single_user_write);
     ("Su_read_ma_admin", Rbac.Su_read_ma_admin);
     ("Bridged_token_admin", Rbac.Bridged_token_admin);
+    ("Published_artifact_read(Catalog)", Rbac.Published_artifact_read Rbac.Catalog);
+    ("Published_artifact_read(Detail)", Rbac.Published_artifact_read Rbac.Detail);
     ("Single_user_role_admin", Rbac.Single_user_role_admin);
     ("Single_user_token_admin_only", Rbac.Single_user_token_admin_only);
     ("Own_provider_manage", Rbac.Own_provider_manage);
@@ -449,6 +451,7 @@ let test_exhaustive_decision_matrix () =
         | Rbac.Single_user_write
         | Rbac.Su_read_ma_admin
         | Rbac.Bridged_token_admin
+        | Rbac.Published_artifact_read _
         | Rbac.Single_user_role_admin
         | Rbac.Single_user_token_admin_only
         | Rbac.Own_provider_manage
@@ -479,6 +482,7 @@ let test_exhaustive_decision_matrix () =
         | Rbac.Single_user_write
         | Rbac.Su_read_ma_admin
         | Rbac.Bridged_token_admin
+        | Rbac.Published_artifact_read _
         | Rbac.Single_user_role_admin
         | Rbac.Single_user_token_admin_only
         | Rbac.Own_provider_manage
@@ -509,6 +513,7 @@ let test_exhaustive_decision_matrix () =
         | Rbac.Single_user_write
         | Rbac.Su_read_ma_admin
         | Rbac.Bridged_token_admin
+        | Rbac.Published_artifact_read _
         | Rbac.Single_user_role_admin
         | Rbac.Single_user_token_admin_only
         | Rbac.Own_provider_manage
@@ -539,6 +544,7 @@ let test_exhaustive_decision_matrix () =
             | Rbac.Single_user_write
             | Rbac.Su_read_ma_admin
             | Rbac.Bridged_token_admin
+            | Rbac.Published_artifact_read _
             | Rbac.Single_user_role_admin
             | Rbac.Single_user_token_admin_only
             | Rbac.Own_provider_manage
@@ -614,11 +620,11 @@ let test_exhaustive_decision_matrix () =
   Alcotest.(check bool) "MA Service Worker denied Own_provider_manage" true
     (Rbac.equal_access_verdict
        (Rbac.decide ma_service_worker Rbac.Own_provider_manage)
-       (Rbac.Denied Rbac.Service_cannot_manage_own_provider));
+       (Rbac.Denied Rbac.Human_credential_required));
   Alcotest.(check bool) "MA Service Worker denied Multi_account_own_keeper" true
     (Rbac.equal_access_verdict
        (Rbac.decide ma_service_worker Rbac.Multi_account_own_keeper)
-       (Rbac.Denied Rbac.Service_cannot_manage_own_provider));
+       (Rbac.Denied Rbac.Human_credential_required));
   Alcotest.(check bool) "MA Service Worker denied Keepers_workspace_access" false
     (Rbac.is_allowed ma_service_worker Rbac.Keepers_workspace_access);
   Alcotest.(check bool) "MA Human Admin/Worker PAT allowed Multi_account_own_keeper & Keepers_workspace_access"
@@ -1039,6 +1045,40 @@ let test_poller_loader_and_sse_suppression () =
       ("Get_artifacts", Cmd.Get_artifacts { generation = 0 });
       ("Get_artifact_checks", Cmd.Get_artifact_checks);
     ];
+  let artifact_detail = Cmd.Get_artifact_detail { id = "artifact"; revision = None } in
+  let artifact_check =
+    Cmd.Post_artifact_check
+      {
+        expected_workspace = None;
+        id = "artifact";
+        revision = 1;
+        body_sha256 = String.make 64 'a';
+        checked = true;
+        expected_change_id = None;
+      }
+  in
+  List.iter
+    (fun (credential, session, allowed) ->
+      Alcotest.(check bool) (credential ^ " can read the artifact catalog") allowed
+        (Rbac_policy.can_fetch_get session (Cmd.Get_artifacts { generation = 0 }));
+      Alcotest.(check bool) (credential ^ " can enter the Artifacts tab") allowed
+        (Rbac.equal_access_verdict
+           (Rbac_policy.decide_knowledge_tab session Nav.Knowledge_artifacts)
+           Rbac.Allowed);
+      Alcotest.(check bool) (credential ^ " can read a published artifact") allowed
+        (Rbac_policy.can_fetch_get session artifact_detail);
+      Alcotest.(check bool) (credential ^ " cannot read artifact checks") false
+        (Rbac_policy.can_fetch_get session Cmd.Get_artifact_checks);
+      Alcotest.(check bool) (credential ^ " cannot update an artifact check") false
+        (Rbac_policy.can_post session artifact_check))
+    [
+      ("Member PAT", ma_human_worker_pat, true);
+      ("Admin session", ma_human_admin_session, true);
+      ("Service credential", ma_service_worker, false);
+      ("Signed out", ma_signed_out, false);
+    ];
+  Alcotest.(check bool) "SU Worker retains the artifact detail request policy" true
+    (Rbac_policy.can_fetch_get Rbac.single_user_local_worker artifact_detail);
   Alcotest.(check bool) "SU Worker denied Post_tui_preference" false
     (Rbac_policy.can_post Rbac.single_user_local_worker
        (Cmd.Post_tui_preference (Wire_config.Pref_theme (Some "dark"))));

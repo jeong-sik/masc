@@ -9904,6 +9904,44 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
   let landed, cmds = page_lands on_wiki_tab with_artifact in
   Alcotest.(check bool) "a page that embeds an artifact asks for the artifact list"
     true (asks_for_artifacts cmds);
+  let member : Rbac.auth_session =
+    Rbac.Multi_account_signed_in
+      {
+        principal = { kind = Rbac.Human; id = "usr-wiki-reader" };
+        role = Rbac.Worker;
+        binding = { kind = Rbac.Pat; id = "pat-wiki" };
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  let member_landed, member_cmds =
+    page_lands { on_wiki_tab with auth_session = member } with_artifact
+  in
+  let generation =
+    match
+      List.filter_map
+        (function
+          | Cmd.Http_get { req = Cmd.Get_artifacts { generation }; _ } ->
+              Some generation
+          | _ -> None)
+        (Cmd.flatten member_cmds)
+    with
+    | [ generation ] -> generation
+    | _ -> Alcotest.fail "the selected Wiki page must request the member catalog once"
+  in
+  let member_listed, _ =
+    Update.step ~now:t1 member_landed
+      (Msg.Http_reply
+         {
+           epoch = member_landed.epoch;
+           reply = Msg.Reply_artifacts { generation; result = Ok [ entry ] };
+         })
+  in
+  Alcotest.(check (option (list (pair string string))))
+    "the Wiki lookup stores the member catalog entry"
+    (Some [ (entry.id, entry.title) ])
+    (Observed.to_option member_listed.knowledge.artifacts
+     |> Option.map
+          (List.map (fun (item : Wire_knowledge.artifact_entry) -> (item.id, item.title))));
   let _, cmds_other = page_lands ~slug:"other" on_wiki_tab with_artifact in
   Alcotest.(check bool)
     "another page landing asks for neither the selected page nor the list" false

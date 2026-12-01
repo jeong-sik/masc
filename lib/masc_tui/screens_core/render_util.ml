@@ -440,7 +440,7 @@ let draw_locked_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  ~en:"Connect with an admin token or switch to an allowed workspace ([1-5]).")
         | Rbac.Probing_auth
         | Rbac.Auth_required _
-        | Rbac.Service_cannot_manage_own_provider
+        | Rbac.Human_credential_required
         | Rbac.Requires_worker_or_admin
         | Rbac.Multi_account_only_in_single_user ->
             Say.resolve lang

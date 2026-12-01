@@ -92,6 +92,8 @@ type auth_session =
 
 (** Server capability requirement matching [lib/route_access.mli],
     [lib/auth_gate.ml], and [lib/server/server_account_dashboard_bridge.ml]. *)
+type published_artifact_read = Catalog | Detail
+
 type route_access =
   | Always_public
       (** Open in every mode and session state ([GET /health]). *)
@@ -126,6 +128,11 @@ type route_access =
           requires [Token_permission CanAdmin] in single-user
           ([auth_enabled && require_token && token_valid && effective_admin])
           and [Admin_only] browser session in multi-account (PAT returns 403). *)
+  | Published_artifact_read of published_artifact_read
+      (** Published artifact routes. In multi-account mode both use
+          [Member_read] for human credentials with read access. The
+          single-user catalog requires a token with [CanAdmin]. A detail
+          request follows the single-user read gate. *)
   | Single_user_role_admin
       (** Single-user [Tool] / [Tool_actor] [admin_tool] route: allows
           [Single_user_local] whenever [role = Admin && effective_admin]
@@ -173,7 +180,7 @@ type deny_reason =
   | Requires_admin
   | Pat_cannot_admin
   | Token_auth_not_enabled
-  | Service_cannot_manage_own_provider
+  | Human_credential_required
   | Requires_worker_or_admin
   | Single_user_only_in_multi_account
   | Multi_account_only_in_single_user

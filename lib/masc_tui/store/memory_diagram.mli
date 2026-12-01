@@ -36,13 +36,6 @@ val chart_of_activity :
     {!Memory_lineage.chart}. Returns [None] when [activity.keeper <> keeper] or
     [selected.identity] is absent from [activity.events]. *)
 
-val snapshot_of_ordinary_fact :
-  revision:int ->
-  activity:Wire_knowledge.keeper_memory_activity option ->
-  Wire_knowledge.keeper_ordinary_fact ->
-  Memory_lineage.snapshot
-(** Observe the selected ordinary fact and the available activity count. *)
-
 val category_graph_of_facts :
   keeper:string ->
   facts:Wire_knowledge.keeper_memory_facts ->
@@ -122,11 +115,12 @@ val mermaid_source :
   ko:bool ->
   ?now:float ->
   kind:Knowledge_store.memory_diagram_kind ->
-  Memory_lineage.diagram ->
+  Memory_lineage.multi_diagram ->
   string
-(** Generate Mermaid source for [kind]: {!Memory_lineage.transition_mermaid}
-    for [Diagram_pele_card] or {!Memory_lineage.mermaid} for
-    [Diagram_formation_tree]. *)
+(** Generate Mermaid source for [chart] and [kind]:
+    {!Memory_lineage.transition_mermaid} for [Single_lineage] with
+    [Diagram_pele_card], {!Memory_lineage.mermaid} for [Single_lineage] tree
+    views, or {!Memory_lineage.multi_mermaid} for multi-node graphs and charts. *)
 
 val render_mermaid_fallback :
   ?tz_offset_sec:int ->
@@ -134,13 +128,11 @@ val render_mermaid_fallback :
   ?now:float ->
   max_width:int ->
   kind:Knowledge_store.memory_diagram_kind ->
-  Memory_lineage.diagram ->
+  Memory_lineage.multi_diagram ->
   string list * string option
 (** Render [chart] via {!Mermaid.render_adaptive} bounded to [max_width]
     (automatically retrying horizontal [LR]/[RL] flowcharts as [TD] on
-    [Too_wide]). If Mermaid cannot render a current snapshot, show its fact and
-    metadata at the available width. For a lineage diagram, return its wrapped
-    Mermaid source and diagnostic. *)
+    [Too_wide]), returning wrapped Mermaid source and diagnostic on failure. *)
 
 val render_tree_lines :
   ?tz_offset_sec:int ->
@@ -148,10 +140,10 @@ val render_tree_lines :
   ?now:float ->
   ?keeper_name:string ->
   max_width:int ->
-  Memory_lineage.diagram ->
+  Memory_lineage.multi_diagram ->
   Memory_tree.line list
 (** Render [chart] into semantic {!Memory_tree.line} rows bounded by
-    [max_width]. *)
+    [max_width] via {!Memory_tree.render_multi_lines}. *)
 
 val copy_source_of_chart :
   ?tz_offset_sec:int ->
@@ -161,7 +153,7 @@ val copy_source_of_chart :
   max_width:int ->
   kind:Knowledge_store.memory_diagram_kind ->
   mode:Knowledge_store.memory_diagram_mode ->
-  Memory_lineage.diagram ->
+  Memory_lineage.multi_diagram ->
   string
 (** Build the plain-text clipboard payload ([y]) for the active diagram
     (Mermaid source or rendered formation tree text). *)

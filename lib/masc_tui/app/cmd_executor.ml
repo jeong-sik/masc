@@ -4684,123 +4684,128 @@ let render_memory_diagram_payload ?run_pele ?(theme_preset = Theme.Midnight)
         | Some p -> p
         | None -> Palette.of_theme (Theme.of_preset theme_preset)
       in
-      let source format label render_lineage =
-        match chart with
-        | Masc_tui_ui.Memory_lineage.Lineage lineage ->
-            (format, label, render_lineage lineage)
-        | Masc_tui_ui.Memory_lineage.Current_snapshot snapshot ->
-            (Pele.Mermaid, "Pele Mermaid",
-             Masc_tui_ui.Memory_lineage.snapshot_mermaid ~tz_offset_sec ~ko
-               ~now:now_unix snapshot)
-      in
       let run_scene scene =
         match run_pele with
         | Some f -> f scene
         | None -> Error "Pele runner unavailable"
       in
-      match kind with
-      | Knowledge_store.Diagram_pele_card -> (
-          let fallback_lines, mermaid_note = render_mermaid () in
-          if not graphics_supported then
-            let reason =
-              if ko then "그래픽 미지원 터미널 · Mermaid 텍스트 폴백"
-              else "Terminal graphics unsupported · Mermaid fallback"
-            in
-            Knowledge_store.Diagram_text
-              {
-                lines = fallback_lines;
-                note = Some (combine_fallback_note reason mermaid_note);
-              }
-          else
-            let format, format_label, input =
-              source Pele.Svg "Pele SVG"
-                (Masc_tui_ui.Memory_lineage.transition_svg ~tz_offset_sec ~ko
-                   ~now:now_unix ~palette:effective_palette)
-            in
-            let colors = Some (Pele.colors_of_palette effective_palette) in
-            let scene =
-              Pele.scene ~format ~max_width:1240 ~font_size:15 ~now_ms
-                ~colors input
-            in
-            match run_scene scene with
-            | Ok png -> (
-                match Memory_diagram.parse_png_dimensions png with
-                | Some _ as pixel_size ->
-                    Knowledge_store.Diagram_pele_png
-                      {
-                        png;
-                        pixel_size;
-                        format_label;
-                        fallback_lines;
-                      }
-                | None ->
-                    let reason =
-                      if ko then "Pele PNG 헤더 손상 · Mermaid 텍스트 폴백"
-                      else "Invalid Pele PNG header · Mermaid fallback"
-                    in
-                    Knowledge_store.Diagram_text
-                      {
-                        lines = fallback_lines;
-                        note = Some (combine_fallback_note reason mermaid_note);
-                      })
-            | Error err ->
-                let reason =
-                  if ko then Printf.sprintf "Pele 불가 (%s) · Mermaid 폴백" err
-                  else Printf.sprintf "Pele unavailable (%s) · Mermaid fallback" err
-                in
-                Knowledge_store.Diagram_text
-                  {
-                    lines = fallback_lines;
-                    note = Some (combine_fallback_note reason mermaid_note);
-                  })
-      | Knowledge_store.Diagram_formation_tree ->
+      let render_pele_scene ~format ~format_label ~scene_width ~font_size ~input
+          ~fallback_lines ~fallback_note ~fallback_ko ~fallback_en =
+        if not graphics_supported then
+          let reason =
+            if ko then Printf.sprintf "그래픽 미지원 터미널 · %s" fallback_ko
+            else Printf.sprintf "Terminal graphics unsupported · %s" fallback_en
+          in
+          Knowledge_store.Diagram_text
+            {
+              lines = fallback_lines;
+              note = Some (combine_fallback_note reason fallback_note);
+            }
+        else
+          let colors = Some (Pele.colors_of_palette effective_palette) in
+          let scene =
+            Pele.scene ~format ~max_width:scene_width ~font_size ~now_ms ~colors
+              input
+          in
+          match run_scene scene with
+          | Ok png -> (
+              match Memory_diagram.parse_png_dimensions png with
+              | Some _ as pixel_size ->
+                  Knowledge_store.Diagram_pele_png
+                    { png; pixel_size; format_label; fallback_lines }
+              | None ->
+                  let reason =
+                    if ko then
+                      Printf.sprintf "Pele PNG 헤더 손상 · %s" fallback_ko
+                    else
+                      Printf.sprintf "Invalid Pele PNG header · %s" fallback_en
+                  in
+                  Knowledge_store.Diagram_text
+                    {
+                      lines = fallback_lines;
+                      note = Some (combine_fallback_note reason fallback_note);
+                    })
+          | Error err ->
+              let reason =
+                if ko then
+                  Printf.sprintf "Pele 불가 (%s) · %s" err fallback_ko
+                else
+                  Printf.sprintf "Pele unavailable (%s) · %s" err fallback_en
+              in
+              Knowledge_store.Diagram_text
+                {
+                  lines = fallback_lines;
+                  note = Some (combine_fallback_note reason fallback_note);
+                }
+      in
+      match chart with
+      | Masc_tui_ui.Memory_lineage.Single_lineage lineage -> (
+          match kind with
+          | Knowledge_store.Diagram_pele_card ->
+              let fallback_lines, mermaid_note = render_mermaid () in
+              let input =
+                Masc_tui_ui.Memory_lineage.transition_svg ~tz_offset_sec ~ko
+                  ~now:now_unix ~palette:effective_palette lineage
+              in
+              render_pele_scene ~format:Pele.Svg ~format_label:"Pele SVG"
+                ~scene_width:1240 ~font_size:15 ~input ~fallback_lines
+                ~fallback_note:mermaid_note ~fallback_ko:"Mermaid 텍스트 폴백"
+                ~fallback_en:"Mermaid fallback"
+          | Knowledge_store.Diagram_formation_tree
+          | Knowledge_store.Diagram_category_graph
+          | Knowledge_store.Diagram_merge_pipeline
+          | Knowledge_store.Diagram_merge_metrics
+          | Knowledge_store.Diagram_world_graph ->
+              let tree_lines = render_tree () in
+              let input =
+                Masc_tui_ui.Memory_lineage.formation_graph_json ~tz_offset_sec
+                  ~ko ~now:now_unix ~palette:effective_palette
+                  ~keeper_name:keeper lineage
+              in
+              render_pele_scene ~format:Pele.Graph ~format_label:"Pele Graph"
+                ~scene_width:1400 ~font_size:14 ~input
+                ~fallback_lines:tree_lines ~fallback_note:None
+                ~fallback_ko:"형성 트리 텍스트 폴백"
+                ~fallback_en:"Formation tree fallback")
+      | Masc_tui_ui.Memory_lineage.Category_graph cg ->
           let tree_lines = render_tree () in
-          if not graphics_supported then
-            let reason =
-              if ko then "그래픽 미지원 터미널 · 형성 트리 텍스트 폴백"
-              else "Terminal graphics unsupported · Formation tree fallback"
-            in
-            Knowledge_store.Diagram_text { lines = tree_lines; note = Some reason }
-          else
-            let format, format_label, input =
-              source Pele.Graph "Pele Graph"
-                (Masc_tui_ui.Memory_lineage.formation_graph_json ~tz_offset_sec ~ko
-                   ~now:now_unix ~palette:effective_palette ~keeper_name:keeper)
-            in
-            let colors = Some (Pele.colors_of_palette effective_palette) in
-            let scene =
-              Pele.scene ~format ~max_width:1400 ~font_size:14
-                ~now_ms ~colors input
-            in
-            match run_scene scene with
-            | Ok png -> (
-                match Memory_diagram.parse_png_dimensions png with
-                | Some _ as pixel_size ->
-                    Knowledge_store.Diagram_pele_png
-                      {
-                        png;
-                        pixel_size;
-                        format_label;
-                        fallback_lines = tree_lines;
-                      }
-                | None ->
-                    let reason =
-                      if ko then
-                        "Pele PNG 헤더 손상 · 형성 트리 텍스트 폴백"
-                      else "Invalid Pele PNG header · Formation tree fallback"
-                    in
-                    Knowledge_store.Diagram_text
-                      { lines = tree_lines; note = Some reason })
-            | Error err ->
-                let reason =
-                  if ko then
-                    Printf.sprintf "Pele 불가 (%s) · 형성 트리 폴백" err
-                  else
-                    Printf.sprintf "Pele unavailable (%s) · Formation tree fallback"
-                      err
-                in
-                Knowledge_store.Diagram_text
-                  { lines = tree_lines; note = Some reason })
+          let input =
+            Masc_tui_ui.Memory_lineage.category_graph_json ~tz_offset_sec ~ko
+              ~now:now_unix ~palette:effective_palette cg
+          in
+          render_pele_scene ~format:Pele.Graph ~format_label:"Pele Graph"
+            ~scene_width:1400 ~font_size:14 ~input ~fallback_lines:tree_lines
+            ~fallback_note:None ~fallback_ko:"카테고리 트리 텍스트 폴백"
+            ~fallback_en:"Category tree fallback"
+      | Masc_tui_ui.Memory_lineage.Merge_pipeline mg ->
+          let tree_lines = render_tree () in
+          let input =
+            Masc_tui_ui.Memory_lineage.merge_pipeline_json ~tz_offset_sec ~ko
+              ~now:now_unix ~palette:effective_palette mg
+          in
+          render_pele_scene ~format:Pele.Graph ~format_label:"Pele Graph"
+            ~scene_width:1400 ~font_size:14 ~input ~fallback_lines:tree_lines
+            ~fallback_note:None ~fallback_ko:"병합 트리 텍스트 폴백"
+            ~fallback_en:"Merge tree fallback"
+      | Masc_tui_ui.Memory_lineage.Merge_metrics_chart mc ->
+          let tree_lines = render_tree () in
+          let input =
+            Masc_tui_ui.Memory_lineage.merge_metrics_chart_json ~ko mc
+          in
+          render_pele_scene ~format:Pele.Chart ~format_label:"Pele Chart"
+            ~scene_width:1280 ~font_size:14 ~input ~fallback_lines:tree_lines
+            ~fallback_note:None ~fallback_ko:"지표 요약 텍스트 폴백"
+            ~fallback_en:"Metrics text fallback"
+      | Masc_tui_ui.Memory_lineage.World_graph wg ->
+          let tree_lines = render_tree () in
+          let input =
+            Masc_tui_ui.Memory_lineage.world_graph_json ~ko
+              ~palette:effective_palette wg
+          in
+          render_pele_scene ~format:Pele.Graph ~format_label:"Pele Graph"
+            ~scene_width:1400 ~font_size:14 ~input ~fallback_lines:tree_lines
+            ~fallback_note:None ~fallback_ko:"월드 트리 텍스트 폴백"
+            ~fallback_en:"World tree fallback")
 
 let cancel_active_memory_diagram t =
   match Atomic.exchange t.active_memory_diagram_cancel None with

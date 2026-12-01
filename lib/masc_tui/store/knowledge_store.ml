@@ -94,6 +94,10 @@ type memory_reading_entry =
 type memory_diagram_kind =
   | Diagram_pele_card
   | Diagram_formation_tree
+  | Diagram_category_graph
+  | Diagram_merge_pipeline
+  | Diagram_merge_metrics
+  | Diagram_world_graph
 
 type memory_diagram_mode =
   | Diagram_mode_auto
@@ -120,7 +124,12 @@ type memory_diagram_render =
 
 type memory_diagram_source =
   | Diagram_source_event of string
-  | Diagram_source_fact_snapshot of string
+  | Diagram_source_category_graph of string option
+  | Diagram_source_merge_pipeline of string option
+  | Diagram_source_merge_metrics of Masc_tui_ui.Memory_lineage.merge_chart_kind
+  | Diagram_source_world_graph
+
+let world_diagram_scope_key = "__world__"
 
 type memory_diagram_state = {
   request_id : int;
@@ -447,6 +456,10 @@ let equal_memory_facts_sort a b =
 let memory_diagram_kind_rank = function
   | Diagram_pele_card -> 0
   | Diagram_formation_tree -> 1
+  | Diagram_category_graph -> 2
+  | Diagram_merge_pipeline -> 3
+  | Diagram_merge_metrics -> 4
+  | Diagram_world_graph -> 5
 
 let equal_memory_diagram_kind a b =
   Int.equal (memory_diagram_kind_rank a) (memory_diagram_kind_rank b)
@@ -1337,7 +1350,21 @@ let open_memory_diagram (state : memory_diagram_state) t =
 let close_memory_diagram t = { t with memory_diagram = None }
 
 let memory_diagram_matches_scope ~keeper_opt (d : memory_diagram_state) =
-  Option.equal String.equal keeper_opt (Some d.keeper)
+  match d.source, keeper_opt with
+  | Diagram_source_world_graph, None -> true
+  | Diagram_source_world_graph, Some _ -> false
+  | ( ( Diagram_source_event _
+      | Diagram_source_category_graph _
+      | Diagram_source_merge_pipeline _
+      | Diagram_source_merge_metrics _ )
+    , Some k ) ->
+      String.equal k d.keeper
+  | ( ( Diagram_source_event _
+      | Diagram_source_category_graph _
+      | Diagram_source_merge_pipeline _
+      | Diagram_source_merge_metrics _ )
+    , None ) ->
+      false
 
 let scroll_memory_diagram ~max_scroll ~delta t =
   match t.memory_diagram with

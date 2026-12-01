@@ -13842,10 +13842,29 @@ let test_media_viewer_follows_artifact_dive_target () =
     true
     (List.exists
        (function
-         | Cmd.Http_post { req = Cmd.Post_artifact_share { id; _ }; _ } ->
+         | Cmd.Http_post
+             { req = Cmd.Post_artifact_share { id; expected_version = 1; _ }; _ } ->
              String.equal id art_dive.id
          | _ -> false)
        (Cmd.flatten cmds_share));
+  let withheld_detail = { dive_detail with sharing = None } in
+  let m_withheld =
+    {
+      m_with_ws with
+      knowledge =
+        Knowledge_store.apply_artifact_detail ~observed_at:t1 withheld_detail
+          m_with_ws.knowledge;
+    }
+  in
+  let _, cmds_withheld =
+    Update_actions.execute_action ~now:t1 m_withheld Keymap.Toggle_artifact_share
+  in
+  Alcotest.(check bool) "a withheld share version cannot authorize an update" false
+    (List.exists
+       (function
+         | Cmd.Http_post { req = Cmd.Post_artifact_share _; _ } -> true
+         | _ -> false)
+       (Cmd.flatten cmds_withheld));
   (* Historical revision detail takes precedence over latest list metadata for [H] and [e]. *)
   let art_hist : Wire_knowledge.artifact_entry =
     {

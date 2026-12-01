@@ -10137,6 +10137,225 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
   Alcotest.(check int) "Pop_back zoom exit restores pre_zoom_pane_index" 1
     m_unzoomed.nav.pane_index
 
+let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
+  (* 1. Zero collisions across all scopes and RBAC allows doc-tab actions *)
+  Alcotest.(check int) "Keymap.collisions () = 0 with doc-tab bindings" 0
+    (List.length (Keymap.collisions ()));
+  Alcotest.(check bool) "RBAC allows Cycle_doc_tab Prev" true
+    (Rbac_policy.can_run_keymap_action Rbac.single_user_local_admin
+       (Keymap.Cycle_doc_tab Keymap.Prev));
+  Alcotest.(check bool) "RBAC allows Cycle_doc_tab Next" true
+    (Rbac_policy.can_run_keymap_action Rbac.single_user_local_admin
+       (Keymap.Cycle_doc_tab Keymap.Next));
+  Alcotest.(check bool) "RBAC allows Close_doc_tab" true
+    (Rbac_policy.can_run_keymap_action Rbac.single_user_local_admin
+       Keymap.Close_doc_tab);
+  (* 2. Wiki doc tabs: ( / ) cycle & fetch Get_wiki_page; w / Ctrl+W close *)
+  let m0 =
+    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  let wiki_idx : Wire_knowledge.wiki_index =
+    {
+      pages_total = 3;
+      pages_readable = 3;
+      pages_unreadable = 0;
+      pages =
+        [
+          mk_wiki_summary ~slug:"alpha-doc" ~title:"Alpha Doc";
+          mk_wiki_summary ~slug:"beta-doc" ~title:"Beta Doc";
+          mk_wiki_summary ~slug:"gamma-doc" ~title:"Gamma Doc";
+        ];
+      unreadable_pages = [];
+      lint = empty_wiki_lint;
+    }
+  in
+  let mk_art id title rev : Wire_knowledge.artifact_entry =
+    {
+      id;
+      revision = rev;
+      title;
+      summary = "Summary " ^ id;
+      author = "alpha";
+      created_at_unix = 1700000000.0;
+      body = { sha256 = "sha-" ^ id; bytes = 64; mime = "text/markdown" };
+    }
+  in
+  let k_wiki =
+    Knowledge_store.empty
+    |> Knowledge_store.set_tab Nav.Knowledge_wiki
+    |> Knowledge_store.apply_wiki_index ~observed_at:t0 wiki_idx
+    |> Knowledge_store.select_wiki_slug ~slug:"alpha-doc"
+    |> Knowledge_store.select_wiki_slug ~slug:"beta-doc"
+  in
+  let m_wiki =
+    {
+      m0 with
+      nav =
+        {
+          m0.nav with
+          workspace = Nav.Knowledge;
+          pane_index = 0;
+          zoomed = false;
+          overlay = None;
+          inspector = None;
+        };
+      knowledge = k_wiki;
+    }
+  in
+  let m_prev, cmds_prev = step m_wiki (char_key "(") in
+  Alcotest.(check (option string)) "'(' cycles active Wiki tab to alpha-doc"
+    (Some "alpha-doc")
+    (Option.map Knowledge_store.doc_tab_id
+       (Knowledge_store.active_doc_tab_for Nav.Knowledge_wiki m_prev.knowledge));
+  Alcotest.(check bool) "'(' emits Get_wiki_page for alpha-doc" true
+    (has_cmd
+       (function
+         | Cmd.Http_get { req = Cmd.Get_wiki_page { page = "alpha-doc" }; _ } ->
+             true
+         | _ -> false)
+       cmds_prev);
+  let m_next, cmds_next = step m_prev (char_key ")") in
+  Alcotest.(check (option string)) "')' cycles active Wiki tab back to beta-doc"
+    (Some "beta-doc")
+    (Option.map Knowledge_store.doc_tab_id
+       (Knowledge_store.active_doc_tab_for Nav.Knowledge_wiki m_next.knowledge));
+  Alcotest.(check bool) "')' emits Get_wiki_page for beta-doc" true
+    (has_cmd
+       (function
+         | Cmd.Http_get { req = Cmd.Get_wiki_page { page = "beta-doc" }; _ } ->
+             true
+         | _ -> false)
+       cmds_next);
+  let m_close_w, cmds_close_w = step m_next (char_key "w") in
+  Alcotest.(check (list string)) "'w' closes active Wiki tab beta-doc"
+    [ "alpha-doc" ]
+    (List.map Knowledge_store.doc_tab_id
+       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+          m_close_w.knowledge));
+  Alcotest.(check bool) "'w' fallback emits Get_wiki_page for alpha-doc" true
+    (has_cmd
+       (function
+         | Cmd.Http_get { req = Cmd.Get_wiki_page { page = "alpha-doc" }; _ } ->
+             true
+         | _ -> false)
+       cmds_close_w);
+  let m_close_ctrl_w, cmds_close_last =
+    step m_close_w (char_key ~ctrl:true "w")
+  in
+  Alcotest.(check int) "'Ctrl+W' closes final Wiki tab" 0
+    (List.length
+       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+          m_close_ctrl_w.knowledge));
+  Alcotest.(check int) "closing final Wiki tab emits 0 fetch cmds" 0
+    (List.length (Cmd.flatten cmds_close_last));
+  (* 3. Artifacts doc tabs: ( / Ctrl+W cycle, close, and emit Get_artifact_detail *)
+  let k_art =
+    Knowledge_store.empty
+    |> Knowledge_store.set_tab Nav.Knowledge_artifacts
+    |> Knowledge_store.apply_artifacts ~observed_at:t0
+         [ mk_art "art-1" "First Report" 1; mk_art "art-2" "Second Report" 2 ]
+    |> Knowledge_store.select_artifact_by_id ~id_or_sha:"art-1"
+    |> Knowledge_store.select_artifact_by_id ~id_or_sha:"art-2"
+  in
+  let m_art = { m_wiki with knowledge = k_art } in
+  let m_art_prev, cmds_art_prev = step m_art (char_key "(") in
+  Alcotest.(check (option string)) "'(' cycles Artifacts tab to art-1"
+    (Some "art-1")
+    (Option.map Knowledge_store.doc_tab_id
+       (Knowledge_store.active_doc_tab_for Nav.Knowledge_artifacts
+          m_art_prev.knowledge));
+  Alcotest.(check bool) "'(' emits Get_artifact_detail for art-1 rev 1" true
+    (has_cmd
+       (function
+         | Cmd.Http_get
+             {
+               req = Cmd.Get_artifact_detail { id = "art-1"; revision = Some 1 };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_art_prev);
+  let m_art_closed, cmds_art_closed =
+    step m_art_prev (char_key ~ctrl:true "w")
+  in
+  Alcotest.(check (list string)) "'Ctrl+W' closes art-1 and activates art-2"
+    [ "art-2" ]
+    (List.map Knowledge_store.doc_tab_id
+       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_artifacts
+          m_art_closed.knowledge));
+  Alcotest.(check bool) "'Ctrl+W' fallback emits Get_artifact_detail for art-2"
+    true
+    (has_cmd
+       (function
+         | Cmd.Http_get
+             {
+               req = Cmd.Get_artifact_detail { id = "art-2"; revision = Some 2 };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_art_closed);
+  (* 4. Scope isolation: Memory 'w' still cycles memory_diff_window *)
+  let m_mem =
+    {
+      m_wiki with
+      knowledge = Knowledge_store.set_tab Nav.Knowledge_memory m_wiki.knowledge;
+    }
+  in
+  let m_mem_w, _ = step m_mem (char_key "w") in
+  Alcotest.(check bool) "'w' on Knowledge_memory cycles memory_diff_window" true
+    (Knowledge_store.equal_memory_diff_window
+       m_mem_w.knowledge.memory_diff_window Knowledge_store.Window_7d);
+  Alcotest.(check int) "'w' on Knowledge_memory preserves open Wiki tabs" 2
+    (List.length
+       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki m_mem_w.knowledge));
+  (* 5. Scope isolation: Composer-focused Ctrl+W kills word, never closes Wiki tab *)
+  let m_comp =
+    {
+      m_wiki with
+      drafts =
+        m_wiki.drafts
+        |> Drafts.set_focus true
+        |> Drafts.set_current_text "hello world";
+    }
+  in
+  let m_comp_w, _ = step m_comp (char_key ~ctrl:true "w") in
+  Alcotest.(check int) "Composer Ctrl+W preserves Wiki doc tabs" 2
+    (List.length
+       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+          m_comp_w.knowledge));
+  Alcotest.(check string) "Composer Ctrl+W kills last word" "hello "
+    (Drafts.current_draft m_comp_w.drafts).text;
+  (* 6. Scope isolation: filter, sidebar, overlay, and inspector block doc-tab keys *)
+  let m_filter =
+    { m_wiki with nav = { m_wiki.nav with filter_focused = true } }
+  in
+  let m_filter_w, _ = step m_filter (char_key ~ctrl:true "w") in
+  Alcotest.(check int) "Filter focus blocks Ctrl+W tab close" 2
+    (List.length
+       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+          m_filter_w.knowledge));
+  let m_sidebar = Update_nav.enter_sidebar_focus m_wiki in
+  let m_sidebar_w, _ = step m_sidebar (char_key "w") in
+  Alcotest.(check int) "Sidebar focus blocks 'w' tab close" 2
+    (List.length
+       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+          m_sidebar_w.knowledge));
+  let m_ov, _ = Update_nav.open_overlay m_wiki Nav.Help in
+  let m_ov_w, _ = step m_ov (char_key "w") in
+  Alcotest.(check int) "Overlay open blocks 'w' tab close" 2
+    (List.length
+       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki m_ov_w.knowledge));
+  let m_insp, _ =
+    Update_nav.open_inspector m_wiki (Nav.Tool_inspector "masc_status")
+  in
+  let m_insp_w, _ = step m_insp (char_key "w") in
+  Alcotest.(check int) "Inspector open blocks 'w' tab close" 2
+    (List.length
+       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+          m_insp_w.knowledge))
+
 let () =
   Alcotest.run "masc_tui_keymap_matrix"
     [
@@ -10214,5 +10433,8 @@ let () =
           Alcotest.test_case
             "R2-PR6: typed styled_line anti-spoof, is_zoomed_active, Keeper_config J/d & Keeper_trace pane guard"
             `Quick test_r2_pr6_styled_lines_zoom_and_dispatch;
+          Alcotest.test_case
+            "Knowledge multi-doc tabs: 0 collisions, ( / ) / w / Ctrl+W dispatch, fetches, and scope isolation"
+            `Quick test_knowledge_multi_doc_tabs_keymap_and_isolation;
         ] );
     ]

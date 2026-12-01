@@ -347,14 +347,18 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     let k2 =
       if Rbac.is_allowed session (Rbac.Published_artifact_read Rbac.Catalog)
       then k1
-      else { k1 with artifacts = Observed.unreported }
+      else
+        {
+          (Knowledge_store.clear_artifact_doc_tabs k1) with
+          artifacts = Observed.unreported;
+        }
     in
     let k3 =
       if Rbac.is_allowed session (Rbac.Published_artifact_read Rbac.Detail)
       then k2
       else
         {
-          k2 with
+          (Knowledge_store.clear_artifact_doc_tabs k2) with
           active_artifact_detail = Observed.unreported;
           active_artifact_detail_target = None;
           pending_artifact_revision = None;

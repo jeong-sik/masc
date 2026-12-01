@@ -184,6 +184,19 @@ type keeper_memory_subview =
   | Kmem_facts_tree
   | Kmem_journal
 
+type doc_tab_key =
+  | Tab_wiki of string
+  | Tab_artifact of string
+(** Closed identity for an open Knowledge document tab (Wiki page slug or
+    published Artifact id). *)
+
+type doc_tabs = {
+  open_tabs : doc_tab_key list;
+  active : doc_tab_key option;
+      (** Currently focused open tab, or [None] when [open_tabs] is empty or
+          the current filtered list selection is not an open tab. *)
+}
+
 type t = {
   active_tab : Nav.knowledge_tab;
   board_recovery : Board_recovery.t;
@@ -228,6 +241,8 @@ type t = {
   artifact_checks : Wire_knowledge.artifact_check list Observed.t;
   artifact_search_query : string;
   artifact_search_match_idx : int;
+  wiki_doc_tabs : doc_tabs;
+  artifact_doc_tabs : doc_tabs;
   world_memory : Wire_knowledge.world_memory Observed.t;
   memory_diffs : Wire_knowledge.memory_diff Observed.t Memory_diff_map.t;
   memory_os_internals :
@@ -338,6 +353,49 @@ val equal_vote_target : vote_target -> vote_target -> bool
 
 val set_tab : Nav.knowledge_tab -> t -> t
 val cycle_tab : Keymap.cycle_dir -> t -> t
+
+val max_open_doc_tabs : int
+(** Maximum number of simultaneously open document tabs per Knowledge surface
+    (Wiki or Artifacts). Opening past this bound evicts the oldest tab FIFO. *)
+
+val equal_doc_tab_key : doc_tab_key -> doc_tab_key -> bool
+val doc_tab_id : doc_tab_key -> string
+val open_doc_tabs_for : Nav.knowledge_tab -> t -> doc_tab_key list
+val active_doc_tab_for : Nav.knowledge_tab -> t -> doc_tab_key option
+val has_open_doc_tabs_for : Nav.knowledge_tab -> t -> bool
+val doc_tab_label : t -> doc_tab_key -> string
+(** Display title for [key] resolved from the loaded Wiki index or Artifacts
+    list, falling back to its canonical slug or id when unloaded. *)
+
+val open_doc_tab : doc_tab_key -> t -> t
+(** Open [key] in its domain tab strip (deduplicating if already open and
+    evicting the oldest tab FIFO when exceeding {!max_open_doc_tabs}). Ignores
+    blank identifiers and documents absent from an already-loaded backing list.
+    Synchronizes selection when [t.active_tab] matches. *)
+
+val activate_doc_tab : doc_tab_key -> t -> t
+(** Focus [key] if currently open in its domain tab strip; no-op otherwise.
+    Drops vanished tabs without clearing [filter_query]; synchronizes list
+    selection when [t.active_tab] matches and [key] exists. *)
+
+val cycle_doc_tab : Keymap.cycle_dir -> t -> t
+(** Prune vanished tabs and cycle to the previous or next open document tab
+    (wrapping around) on [Knowledge_wiki] or [Knowledge_artifacts]. No-op on
+    other tabs or when no tabs remain. *)
+
+val close_doc_tab : doc_tab_key -> t -> t
+(** Close [key] from its domain tab strip, pruning vanished neighbors. Closing
+    an inactive tab preserves the active tab; closing the active tab falls back
+    deterministically to the nearest surviving right neighbor, then left
+    neighbor, then [None]. *)
+
+val close_active_doc_tab : t -> t
+(** Close the currently active document tab on [Knowledge_wiki] or
+    [Knowledge_artifacts]. No-op on other tabs or when no tab is active. *)
+
+val clear_artifact_doc_tabs : t -> t
+(** Clear all open artifact document tabs (used on auth demotion when artifact
+    catalog or detail read access is revoked). *)
 
 val toggle_signal_only : t -> t
 val set_board_sort : Wire_knowledge.board_sort -> t -> t

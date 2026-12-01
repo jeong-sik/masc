@@ -8,8 +8,15 @@
 module Rect = Masc_tui_core.Rect
 module Layout = Masc_tui_ui.Layout
 
+val doc_tab_strip_min_h : int
+(** Minimum body height required to reserve a one-row open-document tab strip
+    above the Wiki or Artifacts cards. *)
+
 type frame = {
   bar : Rect.t;  (** The one-row pill bar above the cards. *)
+  tab_strip : Rect.t;
+      (** The optional one-row open-document tabs strip below [bar]; empty when
+          no document tabs are open or [rect.h < doc_tab_strip_min_h]. *)
   preview : Rect.t;  (** The wiki page card. *)
   aside : Rect.t;
       (** The links lint card when zoomed; the topic tree card otherwise. *)
@@ -17,10 +24,16 @@ type frame = {
       (** Whether the page card may show its TOC and backlinks rail. *)
 }
 
-val frame : ?split_ratio_delta:float -> zoomed:bool -> Layout.breakpoint -> Rect.t -> frame
-(** Split the Wiki tab area [rect] into the bar and the two cards. Optional
-    [split_ratio_delta] shifts the horizontal split ratio while clamping both
-    panes to readable minimum widths. *)
+val frame :
+  ?split_ratio_delta:float ->
+  ?show_tab_strip:bool ->
+  zoomed:bool ->
+  Layout.breakpoint ->
+  Rect.t ->
+  frame
+(** Split the Wiki tab area [rect] into the bar, optional open-document tab
+    strip, and the two cards. Optional [split_ratio_delta] shifts the horizontal
+    split ratio while clamping both panes to readable minimum widths. *)
 
 type page_body =
   | Rail of { prose : Rect.t; rule : Rect.t; rail : Rect.t }

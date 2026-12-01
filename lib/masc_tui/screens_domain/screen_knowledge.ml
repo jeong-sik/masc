@@ -1749,6 +1749,71 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_store.t) ~cache
               page_obs)
   end
 
+let draw_doc_tab_strip ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
+    ~(tab : Nav.knowledge_tab) (k : Knowledge_store.t) =
+  if Rect.is_empty rect then ()
+  else
+    let open_tabs = Knowledge_store.open_doc_tabs_for tab k in
+    match open_tabs with
+    | [] -> ()
+    | _ :: _ ->
+        let total = List.length open_tabs in
+        let active_tab = Knowledge_store.active_doc_tab_for tab k in
+        let active_idx =
+          let rec find i = function
+            | [] -> 0
+            | key :: rest ->
+                if Option.equal Knowledge_store.equal_doc_tab_key active_tab (Some key)
+                then i
+                else find (i + 1) rest
+          in
+          find 0 open_tabs
+        in
+        let hint_budget = if rect.w >= 36 then (rect.w / 3) + 4 else 2 in
+        let pill_budget = Int.max 12 (rect.w - hint_budget) in
+        let max_label_w =
+          let per_tab = Int.max 4 ((pill_budget / Int.max 1 total) - 6) in
+          Int.min 20 per_tab
+        in
+        let slot_w = max_label_w + 6 in
+        let visible_cap = Int.max 1 (pill_budget / Int.max 1 slot_w) in
+        let start_idx =
+          if total <= visible_cap then 0
+          else
+            Int.max 0
+              (Int.min (total - visible_cap) (active_idx - visible_cap + 1))
+        in
+        let pills =
+          open_tabs
+          |> List.mapi (fun idx key -> (idx, key))
+          |> List.filter (fun (idx, _) -> idx >= start_idx)
+          |> List.map (fun (idx, key) ->
+                 let is_active =
+                   Option.equal Knowledge_store.equal_doc_tab_key active_tab
+                     (Some key)
+                 in
+                 let raw_label = Knowledge_store.doc_tab_label k key in
+                 let fitted =
+                   Grapheme.truncate_to_width ~max_width:max_label_w
+                     (H.sanitize_single_line raw_label)
+                 in
+                 let label = Printf.sprintf "%d:%s" (idx + 1) fitted in
+                 let tone =
+                   match key with
+                   | Knowledge_store.Tab_wiki _ ->
+                       if is_active then Some Theme.Status_active else None
+                   | Knowledge_store.Tab_artifact _ ->
+                       if is_active then Some Theme.Status_ok else None
+                 in
+                 { H.label; active = is_active; tone; glyph = None })
+        in
+        let right_hint =
+          Printf.sprintf "%d/%d · %s" total Knowledge_store.max_open_doc_tabs
+            (Say.resolve lang
+               (Say.make ~ko:"( / ) 탭 · w 닫기" ~en:"( / ) Tab · w Close"))
+        in
+        ignore (H.draw_pills ~grid ~rect ~theme ~right_hint pills)
+
 let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     grid =
   let lang = model.lang in
@@ -1811,6 +1876,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
   let frame =
     Wiki_card_layout.frame
       ~split_ratio_delta:model.nav.split_ratio_delta
+      ~show_tab_strip:(Knowledge_store.has_open_doc_tabs_for Nav.Knowledge_wiki k)
       ~zoomed:(Model.is_zoomed_active model) bp rect
   in
   let bar_rect = frame.bar in
@@ -1859,6 +1925,8 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
   ignore
     (H.draw_pills ~grid ~rect:bar_rect ~theme ~right_hint:lint_hint_str
        mode_pills);
+  draw_doc_tab_strip ~grid ~rect:frame.tab_strip ~theme ~lang
+    ~tab:Nav.Knowledge_wiki k;
   if Model.is_zoomed_active model then begin
     let main_rect = frame.preview and side_rect = frame.aside in
     draw_wiki_preview ~show_inline_rail:frame.inline_rail ~zoomed:true
@@ -2489,10 +2557,20 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
   let art_n =
     match Observed.to_option k.artifacts with Some xs -> List.length xs | None -> 0
   in
-  let bar_rect, body_rect =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ a; b ] -> (a, b)
-    | _ -> (Rect.empty, rect)
+  let show_doc_tabs =
+    Knowledge_store.has_open_doc_tabs_for Nav.Knowledge_artifacts k
+  in
+  let bar_rect, tab_strip_rect, body_rect =
+    if show_doc_tabs && rect.h >= Wiki_card_layout.doc_tab_strip_min_h then
+      match
+        Layout.split_v rect [ Layout.Fixed 1; Layout.Fixed 1; Layout.Flex 1 ]
+      with
+      | [ a; b; c ] -> (a, b, c)
+      | _ -> (Rect.empty, Rect.empty, rect)
+    else
+      match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
+      | [ a; b ] -> (a, Rect.empty, b)
+      | _ -> (Rect.empty, Rect.empty, rect)
   in
   let mode_lbl =
     match k.artifact_view_mode with
@@ -2526,6 +2604,8 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
             (Say.make ~ko:"< / > 리비전 · [c] 확인 · [P] 공유 · [Y] URL"
                ~en:"< / > Rev · [c] Check · [P] Share · [Y] URL"))
        pills);
+  draw_doc_tab_strip ~grid ~rect:tab_strip_rect ~theme ~lang
+    ~tab:Nav.Knowledge_artifacts k;
   let sel_art = Knowledge_store.selected_artifact k in
   if zoomed then
     draw_rich_artifact_pane ~grid ~cache ~rect:body_rect ~theme ~bp ~lang ~k

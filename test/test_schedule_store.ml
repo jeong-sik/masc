@@ -2801,26 +2801,39 @@ let test_notes_live_in_separate_append_only_jsonl_not_schedules_json () =
        (read_notes_for_schedule config ~schedule_id:request.schedule_id))
 ;;
 
-let test_unknown_ledger_field_blocks_mutation () =
+let test_invalid_ledger_fields_block_mutation () =
   with_workspace @@ fun config ->
   let request = insert_ok config (make_request ~schedule_id:"schedule-a" ()) in
   let primary = schedules_path config in
-  let with_unknown =
+  let fields =
     match Workspace_core.read_json config primary with
-    | `Assoc fields ->
-      Yojson.Safe.to_string (`Assoc (("unknown", `List []) :: fields))
+    | `Assoc fields -> fields
     | _ -> fail "expected a schedule ledger object"
   in
-  Workspace_core.write_text config primary with_unknown;
-  (match
-     append_note config ~schedule_id:request.schedule_id ~author_id:"operator"
-       ~author_kind:Human_operator ~body:"must not append" ~now:130.0
-   with
-   | Error (Primary_ledger_unavailable Primary_unusable) -> ()
-   | Error error -> fail (store_error_to_string error)
-   | Ok _ -> fail "unknown ledger fields allowed an authoritative write");
-  check string "the primary is untouched" with_unknown (Fs_compat.load_file primary);
-  check bool "the notes log is untouched" false (Sys.file_exists (schedule_notes_path config))
+  let invalid_ledgers =
+    [ "inline notes", ("notes", `List []) :: fields
+    ; "duplicate version", ("version", `Int 0) :: fields
+    ; ( "duplicate note timestamp"
+      , ("note_last_written_at", `Assoc [ request.schedule_id, `Int 1; request.schedule_id, `Int 2 ])
+        :: List.remove_assoc "note_last_written_at" fields )
+    ]
+  in
+  List.iter
+    (fun (label, invalid) ->
+      let content = Yojson.Safe.to_string (`Assoc invalid) in
+      Workspace_core.write_text config primary content;
+      (match
+         append_note config ~schedule_id:request.schedule_id ~author_id:"operator"
+           ~author_kind:Human_operator ~body:"must not append" ~now:130.0
+       with
+       | Error (Primary_ledger_unavailable Primary_unusable) -> ()
+       | Error error -> fail (label ^ ": " ^ store_error_to_string error)
+       | Ok _ -> fail (label ^ " allowed an authoritative write"));
+      check string (label ^ " leaves the primary untouched") content
+        (Fs_compat.load_file primary);
+      check bool (label ^ " leaves the note log untouched") false
+        (Sys.file_exists (schedule_notes_path config)))
+    invalid_ledgers
 ;;
 
 let test_corrupt_notes_log_fails_closed_and_torn_tail_recovers () =
@@ -3083,8 +3096,8 @@ let () =
             test_contract_vocabularies_own_strings_and_errors;
           test_case "notes live in separate append-only jsonl not schedules.json" `Quick
             test_notes_live_in_separate_append_only_jsonl_not_schedules_json;
-          test_case "unknown schedule ledger fields block writes" `Quick
-            test_unknown_ledger_field_blocks_mutation;
+          test_case "invalid schedule ledger fields block writes" `Quick
+            test_invalid_ledger_fields_block_mutation;
           test_case "corrupt notes log fails closed and torn tail recovers" `Quick
             test_corrupt_notes_log_fails_closed_and_torn_tail_recovers;
           test_case "notes split works on memory backend" `Quick

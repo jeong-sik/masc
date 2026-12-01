@@ -386,7 +386,9 @@ let parse_note_last_written_at fields =
           | `Float _ | `Bool _ | `Intlit _ | `String _ | `Null | `Assoc _ | `List _ ->
             Error ("note_last_written_at." ^ schedule_id ^ ": expected finite float")
         in
-        loop (merge_last_written_into acc schedule_id ts) rest
+        if Schedule_id_map.mem schedule_id acc
+        then Error ("duplicate note_last_written_at entry: " ^ schedule_id)
+        else loop (Schedule_id_map.add schedule_id ts acc) rest
     in
     loop Schedule_id_map.empty entries
   | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
@@ -395,19 +397,17 @@ let parse_note_last_written_at fields =
 
 let state_of_yojson = function
   | `Assoc fields ->
-    let* () =
-      match
-        List.find_opt
-          (fun (field, _) ->
-             match field with
-             | "version" | "updated_at" | "schedules" | "wakes" | "note_last_written_at" ->
-               false
-             | _ -> true)
-          fields
-      with
-      | None -> Ok ()
-      | Some (field, _) -> Error ("unexpected schedule ledger field: " ^ field)
+    let rec validate_fields seen = function
+      | [] -> Ok ()
+      | (field, _) :: rest ->
+        (match field with
+         | "version" | "updated_at" | "schedules" | "wakes" | "note_last_written_at" ->
+           if List.mem field seen
+           then Error ("duplicate schedule ledger field: " ^ field)
+           else validate_fields (field :: seen) rest
+         | _ -> Error ("unexpected schedule ledger field: " ^ field))
     in
+    let* () = validate_fields [] fields in
     let* version = int_field "version" fields in
     let* updated_at = Schedule_domain.float_field "updated_at" fields in
     let* schedules_json = list_field "schedules" fields in

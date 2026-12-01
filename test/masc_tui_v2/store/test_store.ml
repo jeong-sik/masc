@@ -10394,79 +10394,78 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
           { reason = Wire_fleet.Context_cumulative_usage; estimated_ratio = None })
     = Fleet_store.Context_unavailable Wire_fleet.Context_cumulative_usage)
 
-let test_candle_fallback_never_makes_a_zero_ledger () =
-  let w0 = (Model.initial ~auth_session:Rbac.single_user_local_admin ()).work in
-  let ledger summary =
-    (Work_store.apply_candle_ledger_fallback ~observed_at:t0 ~summary
-       ~balances:[ ("alpha", 5000) ] w0)
-      .candle_ledger
-  in
-  Alcotest.(check (option string)) "a ready Candle yields its supply"
-    (Some "7500")
-    (Option.map
-       (fun (l : Wire_work.candle_ledger) -> l.circulating_milli)
-       (Observed.to_option
-          (ledger
-             (Some
-                (Wire_fleet.Candle_ready
-                   {
-                     issued_milli = "10000";
-                     burned_milli = "2500";
-                     circulating_milli = "7500";
-                   })))));
-  Alcotest.(check bool) "an off Candle has no ledger" true
-    (match ledger (Some Wire_fleet.Candle_off) with
-    | Observed.Absent -> true
-    | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Failed _ ->
-        false);
-  Alcotest.(check bool) "a disabled Candle is a failed read with its reason" true
-    (match ledger (Some (Wire_fleet.Candle_disabled { reason = "candle.toml unreadable" })) with
-    | Observed.Failed { reason; retryable = false; _ } ->
-        String.equal reason "Candle disabled: candle.toml unreadable"
-    | Observed.Failed { retryable = true; _ }
-    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
-        false);
-  Alcotest.(check bool) "no summary yet is unreported" true
-    (match ledger None with
-    | Observed.Unreported -> true
-    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
-        false);
-  (* A token that gets no Candle summary stays Unreported after the 404, and
-     the Candle tab does not ask the route that answered 404 again. *)
+let test_candle_ledger_failures_preserve_only_observed_data () =
   let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let roster_summary =
+    Wire_fleet.Candle_ready
+      { issued_milli = "10000"; burned_milli = "2500"; circulating_milli = "7500" }
+  in
   let on_candle =
     {
       m0 with
       nav = { m0.nav with workspace = Nav.Work };
+      fleet = { m0.fleet with candle_summary_fallback = Some roster_summary };
       work = Work_store.set_tab Nav.Work_candle_scorecard m0.work;
     }
   in
-  let ledger_gets cmds =
-    List.length
-      (List.filter
-         (function
-           | Cmd.Http_get { req = Cmd.Get_candle_ledger _; _ } -> true
-           | _ -> false)
-         cmds)
+  let reads ?(force = false) model =
+    View_fetches.fetches_for_current_view ~force model
+    |> List.exists (function
+         | Cmd.Http_get { req = Cmd.Get_candle_ledger _; _ } -> true
+         | _ -> false)
   in
-  Alcotest.(check int) "the Candle tab asks for the ledger" 1
-    (ledger_gets (View_fetches.fetches_for_current_view on_candle));
-  let after_404, _ =
-    Update.step ~now:t1 on_candle
-      (Msg.Http_reply
-         {
-           epoch = on_candle.epoch;
-           reply =
-             Msg.Reply_candle_ledger
-               (Error
-                  (Msg.Http_error
-                     { status = 404; body = "not found"; api_error = None }));
-         })
+  let reply ~now (model : Model.t) result =
+    Update.step ~now model
+      (Msg.Http_reply { epoch = model.epoch; reply = Msg.Reply_candle_ledger result })
+    |> fst
   in
-  Alcotest.(check int) "a ledger route that answered 404 is not asked again" 0
-    (ledger_gets (View_fetches.fetches_for_current_view after_404));
-  Alcotest.(check int) "an explicit refresh asks it again" 1
-    (ledger_gets (View_fetches.fetches_for_current_view ~force:true after_404))
+  let unavailable =
+    Error (Msg.Http_error { status = 404; body = "not found"; api_error = None })
+  in
+  Alcotest.(check bool) "the Candle tab asks for the ledger" true (reads on_candle);
+  let first_failure = reply ~now:t0 on_candle unavailable in
+  Alcotest.(check bool) "the roster summary never becomes a successful ledger" true
+    (match first_failure.work.candle_ledger with
+     | Observed.Failed { retryable = false; _ } -> true
+     | _ -> false);
+  let ledger : Wire_work.candle_ledger =
+    {
+      ledger_state = Wire_work.Ledger_present;
+      total_events = 12;
+      balance_error = None;
+      policy_configuration = "default";
+      pricing_mode = "fixed";
+      disabled_reason = None;
+      half_life_sec = None;
+      issued_milli = "10000";
+      burned_milli = "2500";
+      circulating_milli = "7500";
+      total_supply_milli = "7500";
+      active_keepers = 1;
+      diagnostics =
+        { unattributed_count = 1; backlog_fenced_count = 0;
+          zero_linked_tasks_goals = 0; held_windows_count = 0 };
+      balances = [];
+      recent_events = [];
+    }
+  in
+  let loaded = reply ~now:t1 first_failure (Ok ledger) in
+  let after_failure = reply ~now:t2 loaded unavailable in
+  Alcotest.(check bool) "a 404 keeps the original ledger, marked stale" true
+    (match after_failure.work.candle_ledger with
+     | Observed.Value
+         { data; observed_at; freshness = Observed.Stale;
+           reading = Observed.Read_failed { retryable = false; _ } } ->
+         data = ledger && Clock.Mono.equal observed_at t1
+     | _ -> false);
+  List.iter
+    (fun model ->
+      Alcotest.(check bool) "404 stops automatic reads" false (reads model);
+      Alcotest.(check bool) "explicit refresh retries the ledger" true
+        (reads ~force:true model))
+    [ first_failure; after_failure ];
+  let retry = reply ~now:t2 loaded (Error (Msg.Transport (Health.Other_io "connection lost"))) in
+  Alcotest.(check bool) "transport failure permits retry" true (reads retry)
 
 (* "대화는 자꾸 끊기고": a plain Enter on a busy Keeper used to steer, and the
    steer named the turn row's interrupt token, so it cut whichever turn held
@@ -26700,8 +26699,8 @@ let () =
             `Quick test_keepers_view_reads_keeper_costs;
           Alcotest.test_case "Context display keeps estimates and reasons apart"
             `Quick test_context_display_keeps_estimates_and_reasons_apart;
-          Alcotest.test_case "The Candle fallback never makes a 0/0/0 ledger"
-            `Quick test_candle_fallback_never_makes_a_zero_ledger;
+          Alcotest.test_case "Candle ledger failures preserve only observed data"
+            `Quick test_candle_ledger_failures_preserve_only_observed_data;
         ] );
       ( "chat_submit"
       , [

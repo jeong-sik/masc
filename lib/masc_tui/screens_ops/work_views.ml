@@ -5075,19 +5075,22 @@ let candle_event_summary ~lang = function
   | Wire_work.Candle_payout_failed { goal_id; due_date } ->
       ("failed", Theme.Status_critical, Printf.sprintf "%s (due %s)" goal_id due_date)
 
+let candle_decay_parameters (ledger : Wire_work.candle_ledger) =
+  match
+    ( ledger.balance_error
+    , float_of_string_opt ledger.circulating_milli
+    , ledger.half_life_sec )
+  with
+  | None, Some milli, Some half_life_sec
+    when Float.is_finite milli && milli >= 0.0
+         && Float.is_finite half_life_sec && half_life_sec > 0.0 ->
+      Some (milli /. 1000.0, half_life_sec)
+  | _ -> None
+
 let build_decay_curve_samples ~circulating_c ~half_life_sec =
-  if (not (Float.is_finite circulating_c)) || circulating_c <= 0.0 then
-    Array.make 28 Chart.Series.Zero
-  else
-    let hl_days =
-      match half_life_sec with
-      | Some s when Float.is_finite s && s > 0.0 -> s /. 86400.0
-      | Some _ | None -> 7.0
-    in
-    Array.init 28 (fun i ->
-        let day = Float.of_int i *. 0.25 in
-        let v = circulating_c *. Float.pow 0.5 (day /. hl_days) in
-        Chart.Series.Value v)
+  Array.init 28 (fun i ->
+      let seconds = Float.of_int i *. 21600.0 in
+      circulating_c *. Float.pow 0.5 (seconds /. half_life_sec))
 
 let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~cache ~ledger_opt ~unlinked_n ~unattrib_n ~fenced_n =
@@ -5308,38 +5311,26 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               ~empty_msg:
                 (Say.make ~ko:"캔들 원장 데이터 없음" ~en:"No candle ledger data")
         | Some ledger ->
-            let circ_c =
-              match float_of_string_opt (String.trim ledger.circulating_milli) with
-              | Some v when Float.is_finite v -> v /. 1000.0
-              | Some _ | None -> 0.0
-            in
+            let decay = candle_decay_parameters ledger in
             let chart_h =
-              if content.h >= 10 then 6
-              else if content.h >= 6 then 4
-              else if content.h >= 3 then 2
-              else 0
+              match decay with
+              | None -> 0
+              | Some _ ->
+                  if content.h >= 10 then 6
+                  else if content.h >= 6 then 4
+                  else if content.h >= 3 then 2
+                  else 0
             in
             let chart_r, rest_r = Rect.split_v content ~top_h:chart_h in
-            if chart_h > 0 then begin
-              let samples =
-                build_decay_curve_samples ~circulating_c:circ_c
-                  ~half_life_sec:ledger.half_life_sec
-              in
-              let safe_circ = Float.max 0.0 circ_c in
+            (match decay with
+            | Some (circulating_c, half_life_sec) when chart_h > 0 ->
+              let decay_samples = build_decay_curve_samples ~circulating_c ~half_life_sec in
+              let sample_count = Float.of_int (Array.length decay_samples) in
               let decay_avg =
-                let sum, cnt =
-                  Array.fold_left
-                    (fun (s, c) sample ->
-                      match sample with
-                      | Chart.Series.Value v when Float.is_finite v -> (s +. v, c + 1)
-                      | Chart.Series.Zero -> (s, c + 1)
-                      | Chart.Series.Value _ | Chart.Series.Unread
-                      | Chart.Series.Absent ->
-                          (s, c))
-                    (0.0, 0) samples
-                in
-                if cnt > 0 then sum /. float_of_int cnt else safe_circ
+                Array.fold_left (fun sum value -> sum +. (value /. sample_count))
+                  0.0 decay_samples
               in
+              let samples = Array.map (fun value -> Chart.Series.Value value) decay_samples in
               let spec : Chart.Spec.t =
                 {
                   title =
@@ -5357,10 +5348,10 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                             samples;
                             current =
                               Observed.known ~observed_at:Clock.Mono.zero
-                                safe_circ;
+                                circulating_c;
                             peak =
                               Observed.known ~observed_at:Clock.Mono.zero
-                                safe_circ;
+                                circulating_c;
                             avg =
                               Observed.known ~observed_at:Clock.Mono.zero
                                 decay_avg;
@@ -5377,7 +5368,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 (Chart.draw grid ~rect:chart_r ~theme
                    ~caps:Ops_common.default_caps ~lang:model.lang
                    ~show_title:false spec)
-            end;
+            | None | Some _ -> ());
             if not (Rect.is_empty rest_r) then begin
               let tbl_y =
                 if rest_r.h >= 3 then begin

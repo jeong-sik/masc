@@ -146,15 +146,14 @@ let needs_keeper_turn ~force ~keeper (m : Model.t) =
                   String.equal row.keeper_name keeper) rows))
        (Observed.to_option m.fleet.turns)
 
-(* Once the ledger route has answered 404, the Candle panels read the
-   roster's Candle summary, which each roster reply refreshes. Only an
-   explicit refresh asks the route again. *)
 let candle_ledger_reqs ~force (m : Model.t) acc =
-  add_if
-    ((force || not m.work.candle_fallback_404)
-    && needs_fetch ~force m.work.candle_ledger)
-    (Cmd.Get_candle_ledger { limit = Some 50 })
-    acc
+  let due =
+    match m.work.candle_ledger with
+    | Observed.Value { reading = Observed.Read_failed { retryable = false; _ }; _ } ->
+        force
+    | slot -> needs_fetch ~force slot
+  in
+  add_if due (Cmd.Get_candle_ledger { limit = Some 50 }) acc
 
 (* The keeper-costs window every view asks for: the server's default and
    maximum (Dashboard_http_keeper_feeds.keeper_costs_max_window_minutes), so

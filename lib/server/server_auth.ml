@@ -870,19 +870,31 @@ let respond_no_store_json_value ?cors ?(status = `OK) request reqd value =
   Http_server_eio.Response.json_value ~status
     ~extra_headers:(("cache-control", "private, no-store") :: cors) value reqd
 
-(* The 401/403 body carries the typed [auth_error_code] alongside the
-   human-readable [error] string. Clients (dashboard keeper stream retry
-   gate) dispatch on the typed code instead of substring-matching the
-   message. The code is the same SSOT mapping the dashboard shell
-   summary uses ([Masc_domain.dashboard_auth_error_code]). *)
-let auth_error_json err =
-  let base = [ ("error", `String (Masc_domain.masc_error_to_string err)) ] in
+(* Storage diagnostics may include local file names and operating system
+   errors. Only the refusal log receives those details. Credential refusals
+   use the same typed code as the dashboard shell summary. *)
+let project_auth_error err =
+  let message, code, diagnostic =
+    match err with
+    | Masc_domain.System
+        (Masc_domain.System_error.IoError _ | Masc_domain.System_error.LockContention _) ->
+        ( "Credential store is temporarily unavailable."
+        , Some "credential_store_unavailable"
+        , Some (Masc_domain.masc_error_to_string err) )
+    | Masc_domain.Auth _ | Masc_domain.Task _ | Masc_domain.Agent _
+    | Masc_domain.System
+        (Masc_domain.System_error.NotInitialized | Masc_domain.System_error.ValidationError _) ->
+        (Masc_domain.masc_error_to_string err, Masc_domain.dashboard_auth_error_code err, None)
+  in
+  let base = [ "error", `String message ] in
   let fields =
-    match Masc_domain.dashboard_auth_error_code err with
+    match code with
     | Some code -> base @ [ ("auth_error_code", `String code) ]
     | None -> base
   in
-  Yojson.Safe.to_string (`Assoc fields)
+  Yojson.Safe.to_string (`Assoc fields), diagnostic
+
+let auth_error_json err = fst (project_auth_error err)
 
 let auth_error_headers ~(status : Httpun.Status.t) ~cors =
   match status with
@@ -909,21 +921,33 @@ let auth_error_cors_headers request = admitted_cors_headers request
    and hands back the response parts, so every responder that answers a
    refusal goes through one logging call and none can answer without a line.
    The raw bearer is never logged — only the endpoint and the status. *)
+let auth_refusal_fields ~protocol ~path ~status =
+  [ "protocol", `String protocol; "path", `String path; "status", `Int status ]
+;;
+
 let auth_refusal_details ~protocol ~path ~status =
-  `Assoc [ "protocol", `String protocol; "path", `String path; "status", `Int status ]
+  `Assoc (auth_refusal_fields ~protocol ~path ~status)
 ;;
 
 let auth_refusal_message ~protocol ~path ~status =
   Printf.sprintf "HTTP auth rejected: %s %s -> %d" protocol path status
 ;;
 
-let log_auth_refusal ~protocol ~path ~status =
+let emit_auth_refusal ~protocol ~path ~status diagnostic =
+  let fields = auth_refusal_fields ~protocol ~path ~status in
+  let fields =
+    match diagnostic with
+    | Some detail -> ("diagnostic", `String detail) :: fields
+    | None -> fields
+  in
   Log.Auth.emit
     Log.Warn
-    ~details:(auth_refusal_details ~protocol ~path ~status)
+    ~details:(`Assoc fields)
     ~category:Log.Routine
     (auth_refusal_message ~protocol ~path ~status)
 ;;
+
+let log_auth_refusal ~protocol ~path ~status = emit_auth_refusal ~protocol ~path ~status None
 
 (* Log the refusal and hand back the status and body. Every responder that
    answers a refusal builds its response from here, so a refusal cannot be
@@ -931,9 +955,10 @@ let log_auth_refusal ~protocol ~path ~status =
    response handle. *)
 let auth_refusal_response ~protocol ~path err =
   let status = http_status_of_auth_error err in
-  log_auth_refusal ~protocol ~path
-    ~status:(Httpun.Status.to_code (status :> Httpun.Status.t));
-  (status, auth_error_json err)
+  let body, diagnostic = project_auth_error err in
+  emit_auth_refusal ~protocol ~path
+    ~status:(Httpun.Status.to_code (status :> Httpun.Status.t)) diagnostic;
+  status, body
 ;;
 
 let respond_auth_error request reqd err =

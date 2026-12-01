@@ -107,6 +107,39 @@ let test_a_read_failure_is_unavailable () =
           (Masc_domain.System_error.LockContention { key = "credential"; attempts = 3 }))
      = `Service_unavailable)
 
+let test_store_diagnostic_is_logged_only () =
+  let check_refusal system_error =
+    let error = Masc_domain.System system_error in
+    let baseline = baseline_seq () in
+    let status, body =
+      Server_auth.auth_refusal_response ~protocol:"h1" ~path:"/api/v1/keeper/chat" error
+    in
+    check int "store outage status" 503 (Httpun.Status.to_code status);
+    let expected =
+      `Assoc
+        [ "error", `String "Credential store is temporarily unavailable."
+        ; "auth_error_code", `String "credential_store_unavailable"
+        ]
+    in
+    check string "only the public message and code appear in the response"
+      (Yojson.Safe.to_string expected) body;
+    let lines =
+      auth_lines_since baseline
+      |> List.filter (fun (entry : Log.Ring.entry) ->
+        String.equal entry.message "HTTP auth rejected: h1 /api/v1/keeper/chat -> 503")
+    in
+    match lines with
+    | [ entry ] ->
+        let open Yojson.Safe.Util in
+        check string "the refusal log retains the store diagnostic"
+          (Masc_domain.masc_error_to_string error)
+          (entry.Log.Ring.details |> member "diagnostic" |> to_string)
+    | _ -> fail "expected one log entry for the refused request"
+  in
+  check_refusal (Masc_domain.System_error.IoError "failed to read /synthetic/credentials");
+  check_refusal
+    (Masc_domain.System_error.LockContention { key = "fixture-store"; attempts = 3 })
+
 let () =
   run "server_auth_refusal_log"
     [ ( "status"
@@ -122,4 +155,6 @@ let () =
             test_log_auth_refusal_emits_line
         ; test_case "respond_auth_error reaches the log ring" `Quick
             test_respond_auth_error_emits_line
+        ; test_case "store outages keep private diagnostics in the refusal log" `Quick
+            test_store_diagnostic_is_logged_only
         ] ) ]

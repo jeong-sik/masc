@@ -2768,6 +2768,7 @@ let test_acp_session_owns_its_context () =
   in
   check bool "count before the stop would miss the compaction" false (fell old);
   Session.stopped old (Some 70944);
+  check (option int) "stopped prompt retains the reported count" (Some 70944) (prior old);
   check bool "the stopped prompt supplies the comparison count" true (fell old);
   List.iter (fun (outcome, expected) ->
     check bool "settlement clears uncertain or compacted context" expected (clears old outcome))

@@ -1,8 +1,8 @@
 ;; Keeper chat responses recorded for the AG-UI 1.0 order test
-;; (RFC-agui-1-0-conformance D1 「순서 시험」). Each file is what the route
-;; writes to a client that attaches after the operation settled: the head,
-;; the journal's replay, then the run's end from the record. The emitter
-;; stops when the targets and its case list differ.
+;; (RFC-agui-1-0-conformance D1 「순서 시험」). Each file comes from the route's
+;; settled-operation response path: the head, replay of the fixture's
+;; journal, and the run's end from the record. The emitter stops when the
+;; targets and its case list differ.
 ;;
 ;; The check alias diffs every file against a fresh write and runs the order
 ;; checker over the committed files.

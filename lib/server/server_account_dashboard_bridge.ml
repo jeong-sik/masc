@@ -395,9 +395,9 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                 Login_routes.Bad_request_400
                 (Server_mcp_transport_http_headers.last_event_id_error_to_string err))
          | Ok last_event_id_opt ->
-           let observer_instance_id =
-             Server_observer_scope.instance_id (Mcp_server.workspace_scope state)
-           in
+           let owner = Server_observer_scope.capture_stream ~state in
+           let observer_instance_id = Server_observer_scope.stream_instance owner in
+           let is_current () = Server_observer_scope.stream_is_current owner in
            let headers =
              Httpun.Headers.of_list
                [ "content-type", "text/event-stream"
@@ -409,18 +409,20 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                ]
            in
            let active_auth () =
-             match Authz_zone.read login.Login_routes.zone with
-             | Error (_ : Authz_zone.uncertain) -> None
-             | Ok trusted ->
-               (match
-                  authorize
-                    trusted
-                    ~now_ms:(Server_login_http.now_ms login)
-                    Browser_observer_sse
-                    gate_req
-                with
-                | Ok auth -> Some auth
-                | Error (_ : Login_routes.answer) -> None)
+             if not (is_current ()) then None
+             else
+               match Authz_zone.read login.Login_routes.zone with
+               | Error (_ : Authz_zone.uncertain) -> None
+               | Ok trusted ->
+                 (match
+                    authorize
+                      trusted
+                      ~now_ms:(Server_login_http.now_ms login)
+                      Browser_observer_sse
+                      gate_req
+                  with
+                  | Ok auth -> Some auth
+                  | Error (_ : Login_routes.answer) -> None)
            in
            (* A quiet stream asks again whether its reader may still read: a
               keepalive while it may, the end once it may not. *)
@@ -467,8 +469,12 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                    Hashtbl.replace seen_replay_ids delivery.Sse.event_id ())
                  replay.Sse.deliveries)
              replay_opt;
+           let send frame =
+             if is_current () then Server_sse_response.send response frame
+             else Server_sse_response.Closed
+           in
            let send_frame frame =
-             match Server_sse_response.send response frame with
+             match send frame with
              | Server_sse_response.Written -> true
              | Server_sse_response.Closed | Server_sse_response.Stalled -> false
            in
@@ -505,7 +511,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                  in
                  flush deliveries
            in
-           Server_sse_response.serve ~sw ~release:unsubscribe response (fun () ->
+           let produce () =
              if send_frame (Server_mcp_transport_http_headers.sse_prime_event ()) && send_replay ()
              then (
                let (_ : Server_sse_pump.ending) =
@@ -531,9 +537,13 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                           | Some projected_frame -> Server_sse_pump.Send projected_frame
                           | None -> Server_sse_pump.Skip)))
                    ~closed:(fun () -> Server_sse_response.await_closed response)
-                   ~send:(Server_sse_response.send response)
+                   ~send
                in
-               ()))))
+               ())
+           in
+           Server_sse_response.serve ~sw ~release:unsubscribe response (fun () ->
+             Eio.Fiber.first (fun () -> Server_observer_scope.await_stream_replaced owner)
+               produce)))
 ;;
 
 (* ---- Workspace Read handlers (Worker + Admin) ---- *)

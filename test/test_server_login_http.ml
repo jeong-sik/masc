@@ -171,7 +171,7 @@ let parse raw =
        { status; headers = List.map header lines; body })
 ;;
 
-let exchange_with_authority ~authority router ~meth ~path ~headers ~body =
+let open_exchange ~authority router ~meth ~path ~headers ~body =
   Server_request_authority.with_current authority (fun () ->
     let output = Buffer.create 1024 in
     let connection =
@@ -202,10 +202,16 @@ let exchange_with_authority ~authority router ~meth ~path ~headers ~body =
         in
         Httpun.Server_connection.report_write_result connection (`Ok written);
         drain ()
-      | `Yield | `Close (_ : int) -> ()
+      | `Yield -> false
+      | `Close (_ : int) -> true
     in
-    drain ();
-    parse (Buffer.contents output))
+    output, drain)
+;;
+
+let exchange_with_authority ~authority router ~meth ~path ~headers ~body =
+  let output, drain = open_exchange ~authority router ~meth ~path ~headers ~body in
+  ignore (drain () : bool);
+  parse (Buffer.contents output)
 ;;
 
 let exchange router ~meth ~path ~headers ~body =
@@ -247,13 +253,15 @@ let keep browser reply =
     (all "set-cookie" reply)
 ;;
 
+let cookie_headers browser =
+  match browser.cookies with
+  | [] -> []
+  | cookies -> [ "Cookie", String.concat "; " (List.map (fun (name, value) -> name ^ "=" ^ value) cookies) ]
+;;
+
 let send ?(headers = []) ?(body = "") browser router ~meth ~path =
-  let cookie =
-    match browser.cookies with
-    | [] -> []
-    | cookies -> [ "Cookie", String.concat "; " (List.map (fun (name, value) -> name ^ "=" ^ value) cookies) ]
-  in
-  let reply = exchange router ~meth ~path ~headers:(cookie @ headers) ~body in
+  let headers = cookie_headers browser @ headers in
+  let reply = exchange router ~meth ~path ~headers ~body in
   keep browser reply;
   reply
 ;;
@@ -3039,6 +3047,50 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            code = 401 || code = 403)))
 ;;
 
+let account_observer_retires_with_workspace () =
+  with_installation (fun t ->
+    Eio.Switch.run (fun sw ->
+      let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
+      let clock = Eio.Stdenv.clock t.env in
+      let router =
+        Server_account_dashboard_bridge.add_routes
+          ~shared_source:None ~sw ~clock ~login:t.routes
+          ~engine_state:(fun () -> Some state) t.router
+      in
+      let admin = fresh_browser () in
+      Alcotest.(check int) "Admin signs in" 200
+        (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:501).status;
+      let open_observer () =
+        let headers = ("Origin", same_origin) :: cookie_headers admin in
+        let output, drain =
+          open_exchange ~authority router ~meth:"GET" ~path:"/api/v1/auth/events"
+            ~headers ~body:""
+        in
+        Alcotest.(check bool) "observer stays open at admission" false (drain ());
+        Alcotest.(check int) "signed-in observer is admitted" 200
+          (parse (Buffer.contents output)).status;
+        drain
+      in
+      let replace_workspace () =
+        match Masc.Mcp_server.set_workspace_config state (Masc.Mcp_server.workspace_config state) with
+        | Ok () -> ()
+        | Error _ -> Alcotest.fail "same-path workspace replacement failed"
+      in
+      let await_close drain =
+        Eio.Time.with_timeout_exn clock 2. (fun () ->
+          let rec wait () =
+            if not (drain ()) then (Eio.Fiber.yield (); wait ())
+          in
+          wait ())
+      in
+      let old = open_observer () in
+      replace_workspace ();
+      await_close old;
+      let fresh = open_observer () in
+      replace_workspace ();
+      await_close fresh))
+;;
+
 let dashboard_bridge_live_engine_regressions () =
   with_installation (fun t ->
     Eio.Switch.run (fun sw ->
@@ -3974,6 +4026,8 @@ let () =
             "dashboard bridge live engine regressions"
             `Quick
             dashboard_bridge_live_engine_regressions
+        ; Alcotest.test_case "account observer closes on same-path replacement" `Quick
+            account_observer_retires_with_workspace
         ; Alcotest.test_case
             "a member reads what the workspace shares"
             `Quick

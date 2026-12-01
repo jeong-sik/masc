@@ -532,11 +532,22 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     })
     expect(toolResultCalls.filter((u) => u.includes('execution_id=exec-live-open-1'))).toHaveLength(1)
 
-    // Now a 2nd tool call starts in the SAME turn -> switches from 1 tool to 2-tool subgroup;
-    // tool 0 must STAY OPEN even across the 1 -> 2 wrapper transition and after RUN_FINISHED!
-    pushFrame({ type: 'TOOL_CALL_START', toolCallName: 'Grep', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 1 } } })
-    pushFrame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Finished check.' })
-    pushFrame({ type: 'RUN_FINISHED' })
+    // A single chunk can start and settle the second tool before rendering.
+    // The group and the first tool card must still stay open after the turn.
+    streamController!.enqueue(encoder.encode([
+      {
+        type: 'TOOL_CALL_START',
+        toolCallName: 'Grep',
+        metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 1 } },
+      },
+      {
+        type: 'CUSTOM',
+        name: 'masc.KEEPER_TOOL_RESULT_READY',
+        value: { toolStreamScope: 0, toolCallBlockIndex: 1, executionId: 'exec-live-open-2' },
+      },
+      { type: 'TEXT_MESSAGE_CONTENT', delta: 'Finished check.' },
+      { type: 'RUN_FINISHED' },
+    ].map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('')))
     streamController!.close()
 
     await waitFor(() => {

@@ -1,3 +1,4 @@
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,7 +24,7 @@ vi.mock('uplot', () => {
 })
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
-import { resetObserverStateForTests } from '../../core/observer'
+import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import {
@@ -782,6 +783,71 @@ describe('workspaces/work', () => {
     loadMoreBtn!.click()
     await flushUi()
     expect(container.textContent).toContain('409 task_history_source_changed')
+  })
+
+  it('skips observer reads for a rejected Inbox source until an explicit read succeeds', async () => {
+    let rejectApprovals = true
+    let approvalReads = 0
+    let askReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+        approvalReads += 1
+        return rejectApprovals ? jsonResponse({}, 401) : jsonResponse({ pending: [] })
+      }
+      if (url.startsWith('/api/v1/keepers/asks')) {
+        askReads += 1
+        return jsonResponse({ asks: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/gate')) {
+        return jsonResponse({ approval_queue: [], recent_resolved: [] })
+      }
+      return jsonResponse({ goals: [] })
+    })
+
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
+    const observer = startObserverStream({
+      autoReconnect: false,
+      fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+    })
+    try {
+      await flushUi()
+      expect(observerConnected.value).toBe(true)
+      render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await flushUi()
+      expect(approvalReads).toBe(1)
+      expect(askReads).toBe(1)
+      expect(container.textContent).toContain('도구 승인 조회 불가')
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const notify = async () => {
+        events.enqueue(new TextEncoder().encode('event: keeper_waiting_inventory_changed\ndata: {}\n\n'))
+        await vi.advanceTimersByTimeAsync(450)
+      }
+      await notify()
+      await notify()
+      expect(approvalReads).toBe(1)
+      expect(askReads).toBe(3)
+      vi.useRealTimers()
+
+      rejectApprovals = false
+      const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((element) => element.textContent?.trim() === '새로고침')!
+      refresh.click()
+      await flushUi()
+      expect(approvalReads).toBe(2)
+      expect(container.textContent).not.toContain('도구 승인 조회 불가')
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await notify()
+      expect(approvalReads).toBe(3)
+      expect(askReads).toBe(5)
+    } finally {
+      vi.useRealTimers()
+      events.close()
+      await observer
+    }
   })
 
   it('Inbox shows ready sources during a slow Gate read and preserves audit availability independently', async () => {

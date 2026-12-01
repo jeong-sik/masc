@@ -4,6 +4,13 @@ type command_flag =
 
 type 'arg words = ('arg * command_flag) list
 
+type shell =
+  | Sh
+  | Bash
+  | Zsh
+  | Dash
+  | Ksh
+
 type 'arg text =
   | Command_string of string
   | Command_line of
@@ -12,14 +19,10 @@ type 'arg text =
       }
   | Command_string_among of 'arg words
   | Command_string_among_or_line of
-      { args : 'arg words
+      { shell : shell
+      ; args : 'arg words
       ; operand : string
       ; behind : 'arg words
-      }
-  | Command_line_or_string_among of
-      { operand : string
-      ; behind : 'arg words
-      ; args : 'arg words
       }
   | No_text
 
@@ -30,13 +33,6 @@ type 'arg reading =
       ; script : string
       }
   | Shell of 'arg text
-
-type shell =
-  | Sh
-  | Bash
-  | Zsh
-  | Dash
-  | Ksh
 
 let every_shell = [ Sh; Bash; Zsh; Dash; Ksh ]
 
@@ -242,9 +238,11 @@ let may_be_command_flag ~text arg =
    An option outside the table stands in front of an argument that may be
    [-c]: a shell of the four may run any one argument as its command string,
    and ksh runs what [ksh93] finds. When that is a line with words behind
-   its operand, neither reading holds the other, and both are given, the one
-   the program is named after first. Every other answer of [ksh93] is a text
-   among the arguments, which [Command_string_among] already holds. *)
+   its operand, neither reading holds the other, and both are given, with the
+   name the program is called by, so that a caller that takes one name for one
+   shell can follow one reading alone under a name it has already taken.
+   Every other answer of [ksh93] is a text among the arguments, which
+   [Command_string_among] already holds. *)
 let as_ksh93_reads ~args = function
   | Ksh_command_string script -> Command_string script
   | Ksh_line { operand; behind } -> Command_line { operand; behind }
@@ -298,14 +296,12 @@ let read ~program ~text ~handed written =
         | [] | (_, No_command_flag_from_here) :: _ ->
           Shell (as_ksh93_reads ~args (ksh93 ~text args))
         | (_, A_command_flag_from_here) :: _ ->
-          match ksh93 ~text args, shell with
-         | Ksh_line { operand; behind = _ :: _ as behind }, (Sh | Bash | Zsh | Dash) ->
-           Shell (Command_string_among_or_line { args; operand; behind })
-         | Ksh_line { operand; behind = _ :: _ as behind }, Ksh ->
-           Shell (Command_line_or_string_among { operand; behind; args })
-         | ( Ksh_line { operand = _; behind = [] }
-           | Ksh_command_string _ | Ksh_unplaced | Ksh_no_text )
-           , (Sh | Bash | Zsh | Dash | Ksh) -> Shell (Command_string_among args)))
+          (match ksh93 ~text args with
+           | Ksh_line { operand; behind = _ :: _ as behind } ->
+             Shell (Command_string_among_or_line { shell; args; operand; behind })
+           | Ksh_line { operand = _; behind = [] }
+           | Ksh_command_string _ | Ksh_unplaced | Ksh_no_text ->
+             Shell (Command_string_among args))))
 ;;
 
 let of_argv = function

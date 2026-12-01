@@ -33,6 +33,15 @@ val arguments : 'arg words -> 'arg list
 val first : 'arg words -> ('arg * 'arg words) option
 (** The first argument and the ones behind it. *)
 
+type shell =
+  | Sh
+  | Bash
+  | Zsh
+  | Dash
+  | Ksh
+(** The five names a shell is called by, as the base name of the program. A
+    name does not say which shell the file is. *)
+
 type 'arg text =
   | Command_string of string  (** The shell runs this argument as its script. *)
   | Command_line of
@@ -51,27 +60,21 @@ type 'arg text =
           given to {!read}. No argument is run with the arguments behind
           it. *)
   | Command_string_among_or_line of
-      { args : 'arg words
+      { shell : shell
+      ; args : 'arg words
       ; operand : string
       ; behind : 'arg words
       }
-      (** A program named [sh], [bash], [zsh] or [dash], with an option
-          outside the table in front of an argument that may be [-c]. A shell
-          of that name runs one of [args] as a command string, as for
-          {!Command_string_among}. If the file is ksh it runs
-          [operand "$@"] instead, as for {!Command_line}, and [behind] is not
-          empty. [args] is the list given to {!read}; [operand] is one of
-          them and [behind] is the tail behind it. *)
-  | Command_line_or_string_among of
-      { operand : string
-      ; behind : 'arg words
-      ; args : 'arg words
-      }
-      (** The same two readings for a program named [ksh]: ksh runs
-          [operand "$@"], and a file of that name that is one of the other
-          four shells runs one of [args] as a command string. In both
-          constructors the reading written first is the one the shell the
-          program is named after runs. *)
+      (** An option outside the table in front of an argument that may be
+          [-c], under any of the five names. If the file is sh, bash, zsh or
+          dash it runs one of [args] as a command string, as for
+          {!Command_string_among}. If the file is ksh it runs [operand "$@"]
+          instead, as for {!Command_line}, and [behind] is not empty. [args]
+          is the list given to {!read}; [operand] is one of them and [behind]
+          is the tail behind it. [shell] is the name the program is called
+          by. A caller that takes one name for one shell can hold the name
+          to the reading it follows; that misses two different shells called
+          by the same name. *)
   | No_text
       (** The shell runs no argument as text: it reads standard input under
           [-s], or has no operand to run. *)
@@ -90,8 +93,11 @@ type 'arg reading =
           options select ([$BASH_ENV], [$ENV], zsh's [.zshenv], a login
           shell's profile). The Gate classifies the call by [script]. *)
   | Shell of 'arg text
-      (** Any other call of a shell, bare or behind a directory. The Gate
-          sends it to the judge. The path judgment looks inside the text. *)
+      (** Any other call of a shell, bare or behind a directory. The Gate's
+          read-only table leaves it unproven: under Auto Judge the Gate runs
+          it in the observation box first, and asks the judge when the call
+          requests effects or the box gives no result. The path judgment
+          looks inside the text. *)
 
 val shells : string list
 (** [sh], [bash], [zsh], [dash], [ksh]. The one list: a caller that has to name
@@ -139,7 +145,7 @@ val read
     An option outside the table in front of an argument that may be [-c]
     gives, under any of the five names, {!Command_string_among}, and with
     it the line ksh would run when that line has words behind its operand:
-    {!Command_string_among_or_line} or {!Command_line_or_string_among}. *)
+    {!Command_string_among_or_line}. *)
 
 val of_argv : string list -> string reading
 (** [of_argv (program :: args)] is

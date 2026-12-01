@@ -94,18 +94,18 @@ let reading_name = function
     Printf.sprintf "a shell, command line %S with %d behind" operand (List.length (Invocation.arguments behind))
   | Invocation.Shell (Invocation.Command_string_among args) ->
     Printf.sprintf "a shell, command string among %d" (List.length (Invocation.arguments args))
-  | Invocation.Shell (Invocation.Command_string_among_or_line { args; operand; behind }) ->
+  | Invocation.Shell (Invocation.Command_string_among_or_line { shell; args; operand; behind }) ->
     Printf.sprintf
-      "a shell, command string among %d, or command line %S with %d behind"
+      "a shell called %s, command string among %d, or command line %S with %d behind"
+      (match shell with
+       | Invocation.Sh -> "sh"
+       | Invocation.Bash -> "bash"
+       | Invocation.Zsh -> "zsh"
+       | Invocation.Dash -> "dash"
+       | Invocation.Ksh -> "ksh")
       (List.length (Invocation.arguments args))
       operand
       (List.length (Invocation.arguments behind))
-  | Invocation.Shell (Invocation.Command_line_or_string_among { operand; behind; args }) ->
-    Printf.sprintf
-      "a shell, command line %S with %d behind, or command string among %d"
-      operand
-      (List.length (Invocation.arguments behind))
-      (List.length (Invocation.arguments args))
   | Invocation.Shell Invocation.No_text -> "a shell, no text"
 ;;
 
@@ -139,19 +139,19 @@ let test_reading_of_a_shell_that_is_no_script () =
     (Invocation.of_argv [ "sh"; "+c"; "echo hi" ]);
   reads
     "+c and two arguments: a command string to sh, a line to ksh"
-    {|a shell, command string among 3, or command line "rm -rf" with 1 behind|}
+    {|a shell called sh, command string among 3, or command line "rm -rf" with 1 behind|}
     (Invocation.of_argv [ "sh"; "+c"; "rm -rf"; "/etc/x" ]);
   reads
     "the same behind a directory"
-    {|a shell, command string among 3, or command line "rm -rf" with 1 behind|}
+    {|a shell called sh, command string among 3, or command line "rm -rf" with 1 behind|}
     (Invocation.of_argv [ "/bin/sh"; "+c"; "rm -rf"; "/etc/x" ]);
   reads
     "the candidate may stand behind the operand"
-    {|a shell, command string among 4, or command line "rm -rf" with 2 behind|}
+    {|a shell called bash, command string among 4, or command line "rm -rf" with 2 behind|}
     (Invocation.of_argv [ "./bash"; "-k"; "rm -rf"; "/etc/x"; "-cx" ]);
   reads
     "an option of one shell that takes a value: ksh takes the value as the operand"
-    {|a shell, command string among 4, or command line "extglob" with 2 behind|}
+    {|a shell called bash, command string among 4, or command line "extglob" with 2 behind|}
     (Invocation.of_argv [ "bash"; "-O"; "extglob"; "-c"; "echo hi" ]);
   reads
     "no argument that may be -c: the line alone"
@@ -180,7 +180,7 @@ let test_reading_of_ksh () =
   (* An option outside the table and an argument that may be -c: the file
      may be one of the other four, which run one argument as a command
      string. *)
-  let line_or_among = {|a shell, command line "rm -rf" with 1 behind, or command string among 3|} in
+  let line_or_among = {|a shell called ksh, command string among 3, or command line "rm -rf" with 1 behind|} in
   ksh "-o takes the rest of its cluster" line_or_among [ "-oxtrace"; "rm -rf"; "/etc/x" ];
   ksh "o in the middle takes the rest of the cluster" line_or_among [ "-oc"; "rm -rf"; "/etc/x" ];
   ksh "-T takes the next argument" line [ "-T"; "0"; "rm -rf"; "/etc/x" ];
@@ -190,7 +190,7 @@ let test_reading_of_ksh () =
   ksh "behind --" line [ "--"; "rm -rf"; "/etc/x" ];
   ksh
     "a lone + ends the options"
-    {|a shell, command line "-c" with 1 behind, or command string among 3|}
+    {|a shell called ksh, command string among 3, or command line "-c" with 1 behind|}
     [ "+"; "-c"; "echo hi" ];
   (* Where ksh itself runs a command string, it is one of the arguments. *)
   ksh "-c behind a letter outside the table" "a shell, command string among 4" [ "-k"; "-c"; "echo hi"; "x" ];
@@ -208,7 +208,7 @@ let test_reading_of_ksh () =
     (Invocation.read ~program:"ksh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-x"; None; Some "rm -rf /etc/x" ]);
   reads
     "the value of -o need not be known, and may be -c to another shell"
-    {|a shell, command line "rm -rf" with 1 behind, or command string among 4|}
+    {|a shell called ksh, command string among 4, or command line "rm -rf" with 1 behind|}
     (Invocation.read ~program:"ksh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-o"; None; Some "rm -rf"; Some "/etc/x" ]);
   reads
     "ksh behind a directory is read the same way"
@@ -228,7 +228,7 @@ let test_reading_of_handed_arguments () =
   let sh_z handed = Invocation.read ~program:"sh" ~text:Option.some ~handed [ "-Z" ] in
   reads
     "a handed argument that may be -c, behind a written option outside the table"
-    {|a shell, command string among 4, or command line "a" with 2 behind|}
+    {|a shell called sh, command string among 4, or command line "a" with 2 behind|}
     (sh_z (handed [ "a"; "mkdir x"; "-cx" ]));
   reads
     "no handed argument may be -c"
@@ -236,7 +236,7 @@ let test_reading_of_handed_arguments () =
     (sh_z (handed [ "a"; "mkdir x" ]));
   reads
     "the candidate is the handed operand's neighbour in front"
-    {|a shell, command string among 4, or command line "a" with 1 behind|}
+    {|a shell called sh, command string among 4, or command line "a" with 1 behind|}
     (sh_z (handed [ "+c"; "a"; "b" ]));
   let texts_asked words =
     let handed = handed words in

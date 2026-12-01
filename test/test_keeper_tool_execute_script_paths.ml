@@ -534,10 +534,9 @@ let test_an_option_outside_the_table_is_read_both_ways () =
     ]
 ;;
 
-(* Shells that hand their words down. Both readings are judged where the
-   words are written and at the first such shell they are handed to; a shell
-   further down the chain is judged by the reading its name stands for. The
-   lists are everything the judge is asked. *)
+(* Shells that hand their words down. A name is read both ways where a call
+   under it is first met, and each reading holds the name to the shell it
+   took it for. The lists are everything the judge is asked. *)
 let test_both_readings_along_handed_words () =
   let paths = Alcotest.(check (list string)) in
   paths
@@ -552,25 +551,55 @@ let test_both_readings_along_handed_words () =
     "handed words are judged as command strings from the directory the line reached"
     [ "/tmp/w"; "/tmp/w/x" ]
     (judged_argv "ksh" [ "cd /tmp/w; sh"; "+c"; "a"; "mkdir x" ]);
-  (* [mkdir x] is judged as a command string from where it is written, from
-     /tmp/a and from /tmp/a/b. The third sh is read as sh: its line, which
-     would reach /tmp/a/b/c/x, is not followed. *)
+  (* If sh runs an argument as a command string, the first sh runs one of
+     the four from where they are written: b, c, x. If sh runs a line, every
+     sh on the chain does, and the last line runs from /tmp/a/b/c. A reading
+     where the first sh runs a line and a later sh runs an argument, which
+     would name /tmp/a/x, takes one name for two shells and is not
+     followed. *)
   paths
     "sh below sh below sh"
-    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/x"; "/tmp/a/c"; "/tmp/a/x"; "b"; "c"; "x" ]
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/x"; "b"; "c"; "x" ]
     (judged_argv "sh" [ "+c"; "cd /tmp/a; sh +c"; "cd b; sh +c"; "cd c; sh +c"; "mkdir x" ]);
-  (* The third is named ksh and is read as ksh: its line is followed, and the
-     arguments are not judged as command strings from /tmp/a/b. *)
   paths
     "ksh below ksh below ksh"
-    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/x"; "/tmp/a/c"; "/tmp/a/x"; "b"; "c"; "x" ]
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/x"; "b"; "c"; "x" ]
     (judged_argv "ksh" [ "+c"; "cd /tmp/a; ksh +c"; "cd b; ksh +c"; "cd c; ksh +c"; "mkdir x" ]);
-  (* A shell in between that is read one way hands on what it was handed:
-     the last sh is still read as sh, so /tmp/a/b/c/y is not judged. *)
   paths
-    "a shell read one way in between"
-    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/x"; "/tmp/a/c"; "/tmp/a/x"; "b"; "c"; "x" ]
-    (judged_argv "sh" [ "+c"; "cd /tmp/a; sh +c"; "cd b; ksh"; "cd c; sh +c"; "mkdir x"; "y" ]);
+    "the same name five deep: the last line runs from the last directory"
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/d"; "/tmp/a/b/c/d/x"; "b"; "c"; "d"; "x" ]
+    (judged_argv
+       "bash"
+       [ "+c"; "cd /tmp/a; bash +c"; "cd b; bash +c"; "cd c; bash +c"; "cd d; bash +c"; "mkdir x" ]);
+  (* A shell in between that has one reading hands on what it was handed,
+     and what the names were taken for: the last sh is the sh that ran a line
+     above, so it runs [cd d; true 'mkdir x'], and [mkdir x] is not run from
+     /tmp/a/b/c. *)
+  paths
+    "a shell with one reading in between"
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/d"; "b"; "c"; "d"; "x" ]
+    (judged_argv
+       "sh"
+       [ "+c"; "cd /tmp/a; sh +c"; "cd b; ksh"; "cd c; sh +c"; "cd d; true"; "mkdir x" ]);
+  (* zsh is first met at the third shell and is read both ways there, from
+     /tmp/a/b. Where it is met again it has been taken for a shell that runs
+     a line. *)
+  paths
+    "a name first met further down is read both ways there"
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/d"; "/tmp/a/b/c/d/x"; "/tmp/a/b/d"; "/tmp/a/b/x"
+    ; "b"; "c"; "d"; "x" ]
+    (judged_argv
+       "sh"
+       [ "+c"; "cd /tmp/a; sh +c"; "cd b; zsh +c"; "cd c; sh +c"; "cd d; zsh +c"; "mkdir x" ]);
+  paths
+    "a second name is not the first: ksh below sh is read both ways"
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/x"; "b"; "x" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/a; ksh +c"; "cd b; true"; "mkdir x" ]);
+  (* The name is the base name: a second directory is the same name. *)
+  paths
+    "one base name in two directories is one name"
+    [ "/tmp/a"; "/tmp/a/b"; "b"; "x" ]
+    (judged_argv "/bin/sh" [ "+c"; "cd /tmp/a; /opt/x/sh +c"; "cd b; true"; "mkdir x" ]);
   (* [-cx] is handed to [sh -Z a], whose own words hold no candidate. *)
   paths
     "a handed argument that may be -c, behind written words that are not"
@@ -580,10 +609,72 @@ let test_both_readings_along_handed_words () =
      the shell it lands in is the first one below. *)
   paths
     "one word behind the operand at every level"
-    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/x"; "/tmp/a/x"; "x" ]
+    [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "x" ]
     (judged_argv
        "sh"
        [ "+c"; {|cd /tmp/a; sh +c 'cd b; sh +c "cd c; sh +c" w' v|}; "mkdir x" ])
+;;
+
+(* What a reading took a name for holds inside every text that reading opens:
+   an argument read as a command string, the script of [-c], a substitution.
+   In each case the first sh is read as a shell that runs an argument, and
+   that reading alone opens the text; the sh inside is the same sh, so its
+   line, which would name /tmp/a/x, is not followed. *)
+let test_a_name_is_held_inside_the_texts_a_reading_opens () =
+  let paths = Alcotest.(check (list string)) in
+  paths
+    "inside an argument read as a command string"
+    [ "/tmp/a"; "/tmp/p" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/p; true"; "sh +c 'cd /tmp/a; mkdir' x" ]);
+  paths
+    "another name inside is read both ways"
+    [ "/tmp/a"; "/tmp/a/x"; "/tmp/p" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/p; true"; "bash +c 'cd /tmp/a; mkdir' x" ]);
+  paths
+    "inside the script of -c"
+    [ "/tmp/a"; "/tmp/p" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/p; true"; {|sh -c 'sh +c "cd /tmp/a; mkdir" x'|} ]);
+  paths
+    "inside a substitution"
+    [ "/tmp/a"; "/tmp/p" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/p; true"; "echo $(sh +c 'cd /tmp/a; mkdir' x)" ]);
+  paths
+    "in a list, not last"
+    [ "/tmp/a"; "/tmp/p" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/p; true"; "sh +c 'cd /tmp/a; mkdir' x; true" ]);
+  paths
+    "last in a list"
+    [ "/tmp/a"; "/tmp/p" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/p; true"; "true; sh +c 'cd /tmp/a; mkdir' x" ]);
+  paths
+    "in a pipeline, not last"
+    [ "/tmp/a"; "/tmp/p" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/p; true"; "sh +c 'cd /tmp/a; mkdir' x | cat" ]);
+  paths
+    "last in a pipeline"
+    [ "/tmp/a"; "/tmp/p" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/p; true"; "cat f | sh +c 'cd /tmp/a; mkdir' x" ]);
+  (* The second sh runs a line the parser does not read, so its words are
+     judged as texts of their own from /tmp/p. The sh in the last word is
+     the sh that ran a line: it does not run [mkdir x] from /tmp/p. *)
+  paths
+    "behind a line the parser does not read"
+    [ "/tmp/a"; "/tmp/p"; "x" ]
+    (judged_argv "sh" [ "+c"; "cd /tmp/p; sh +c"; "eval x"; "sh +c 'cd /tmp/a; true' 'mkdir x'" ]);
+  (* The same for the operand of such a line: a word whose text is not
+     known cannot follow [;], so the operand is judged as a text of its
+     own. Each reading of the first sh asks for /tmp/p and /tmp/a; only the
+     one that runs an argument asks for x. *)
+  paths
+    "the operand of a line the parser does not read"
+    [ "/tmp/a"; "/tmp/a"; "/tmp/p"; "/tmp/p"; "x" ]
+    (judged_by {|sh +c 'cd /tmp/p; sh +c' "sh +c 'cd /tmp/a; true' 'mkdir x';" $(true)|});
+  (* Both readings of the first sh open the script here, each with its own
+     reading of the sh inside. *)
+  paths
+    "a script both readings open is read under each"
+    [ "/tmp/p"; "/tmp/p/q"; "/tmp/p/q/x" ]
+    (judged_argv "sh" [ "+c"; {|cd /tmp/p; sh -c 'sh +c "cd q; mkdir" x'|}; "w" ])
 ;;
 
 (* The first word behind the operand goes to the parser as the text says it:
@@ -644,6 +735,8 @@ let shells_suite =
       test_an_option_outside_the_table_is_read_both_ways
   ; Alcotest.test_case "both readings along handed words" `Quick
       test_both_readings_along_handed_words
+  ; Alcotest.test_case "a name is held inside the texts a reading opens" `Quick
+      test_a_name_is_held_inside_the_texts_a_reading_opens
   ; Alcotest.test_case "the first word behind an operand" `Quick
       test_the_first_word_behind_an_operand
   ; Alcotest.test_case "long argument lists" `Quick test_long_argument_lists

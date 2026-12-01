@@ -94,7 +94,9 @@ flowchart LR
 
 고르지 않은 id 와 slug 는 404 다. 첨부의 `/meta` 와 Ephemeral 첨부는 없다.
 
-첨부는 저장한 bytes 를 그대로 준다. byte `Range` 는 받고, query 로 크기·형식·poster 를 바꾸지 않는다. 밖의 구성원이 원본에서 이미지·영상 변환을 돌리지 않게 하려는 것이다. 원본은 첨부의 metadata 를 먼저 읽고, 그 id 의 Durable 첨부가 없으면 Board 를 찾지 않고 404 다. 있으면 Board 를 먼저 찾고, 없으면 고른 wiki 쪽을 읽는다.
+첨부는 저장한 bytes 를 그대로 준다. byte `Range` 는 받고, query 로 크기·형식·poster 를 바꾸지 않는다. 밖의 구성원이 원본에서 이미지·영상 변환을 돌리지 않게 하려는 것이다. 고른 hearth 도 wiki 쪽도 없으면 아무것도 읽지 않고 404 다. 있으면 원본은 첨부의 metadata 를 먼저 읽고, 그 id 의 Durable 첨부가 없으면 Board 를 찾지 않고 404 다. 첨부가 있으면 Board 를 먼저 찾고, 없으면 고른 wiki 쪽을 읽는다.
+
+가리키는 기록을 찾지 못했는데 읽지 못한 것이 있으면 404 가 아니라 503 이다. Board 의 글이나 댓글 원본이 온전히 읽히지 않았거나, 고른 wiki 쪽 하나나 wiki 목록을 읽지 못한 때다. 읽지 못한 것이 그 첨부를 가리킬 수 있어서다. 온전하지 않은 원본이라도 읽힌 행이 가리키면 준다.
 
 ### 3.3 거르기와 싣는 칸
 
@@ -179,7 +181,7 @@ artifacts = []       # artifact id
 - 고른 글이 고르지 않은 것을 옮겨 적었거나 이름을 적었으면 그 글자는 보인다.
 - 글 작성자로 Keeper 이름이 보인다.
 - artifact 안에서만 가리키는 첨부는 열리지 않는다. 그 그림은 비어 보인다.
-- Board 는 글과 댓글의 `attachment_ids` 를 검증하지 않는다. 고른 hearth 에 글이나 댓글을 쓰는 이는 digest 를 아는 Durable 첨부를 달아 보이게 할 수 있다.
+- Board 는 글과 댓글의 `attachment_ids` 를 검증하지 않는다. 고른 hearth 에 글이나 댓글을 쓰는 이는 digest 를 아는 Durable 첨부를 달아 보이게 할 수 있다. 고른 wiki 쪽을 고칠 수 있는 이도 digest 를 적은 `![[media:<sha256>]]` 로 같은 일을 할 수 있다.
 - wiki 쪽의 media 가운데 첨부 저장소에 없는 것(옛 media 저장소)은 열리지 않는다.
 - 원본이 꺼지면 구성원 화면의 공유 기록이 보이지 않는다.
 - `shared_source` 가 있으면 지금 service 자격도 읽는 `/api/v1/dashboard/board`·wiki 가 `Member_read` 로 올라간다. service 는 403 이므로 기존에 service 자격으로 이 경로를 읽던 소비자는 끊긴다. 의도된 변화다.
@@ -195,6 +197,7 @@ artifacts = []       # artifact id
 | 정한 칸 밖의 값이 없다 | 응답의 칸 이름이 §3.3 표와 같다 |
 | `Direct` 는 고른 hearth 에서도 안 보인다 | 같은 fixture |
 | 가리키지 않는 첨부, `/meta`, Ephemeral 은 404 다 | 같은 fixture |
+| 찾지 못했는데 읽지 못한 것이 있으면 503 이고, 고른 것이 없으면 첨부를 읽지 않는다 | Board 원본과 고른 쪽을 각각 깨뜨리고, 깨진 metadata 를 빈 설정으로 묻는다 |
 | `[share]` 가 없으면 빈 결과다 | 같은 fixture |
 | revoke 한 자격은 다음 요청부터 401 이다 | 서버를 띄운 채 revoke 한다 |
 | 원본의 기존 응답은 그대로다 | 기존 경로를 바꾸지 않는다. diff 가 증명이다 |
@@ -230,3 +233,4 @@ artifacts = []       # artifact id
 - 2026-12-01: wiki 목록·검색의 칸을 적고, `wiki_pages` 항목이 쪽 이름 규칙에 맞아야 한다고 했다. 원본 wiki 경로는 고른 쪽의 파일만 읽고, 검색 순서와 점수도 그 쪽들만으로 계산한다.
 - 2026-12-01: artifact 칸을 적었다. `url` 은 dashboard 안의 상대 경로이고, 문서의 `?revision` 은 지금 revision 만 받는다. 원본 artifact 경로의 목록은 고른 id 의 metadata 만 읽는다.
 - 2026-12-01: 계정 서버의 wiki relay 를 구현하며 3.5 에 wiki 질문의 query 이름과 검색어·slug 판정을 적었다.
+- 2026-12-01: 원본 첨부 route 의 답을 정리했다. 가리키는 기록을 다 찾아보지 못했으면 404 대신 503 이고, 고른 hearth 와 wiki 쪽이 없으면 첨부를 읽지 않는다. wiki 쪽을 고칠 수 있는 이의 digest 위험을 5 에 더했다.

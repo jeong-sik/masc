@@ -198,16 +198,46 @@ let status config ~base_path id =
   | Error (status, _) -> Httpun.Status.to_code status, None
 ;;
 
-let served what config fixture (meta : Attachment_store.meta) =
-  check
-    (pair int (option string))
-    what
-    (200, Some meta.id)
-    (status config ~base_path:fixture.base_path meta.id)
+let found what config ~base_path (meta : Attachment_store.meta) =
+  check (pair int (option string)) what (200, Some meta.id) (status config ~base_path meta.id)
+;;
+
+let served what config fixture meta =
+  found what config ~base_path:fixture.base_path meta
 ;;
 
 let refused what config ~base_path id =
   check (pair int (option string)) what (404, None) (status config ~base_path id)
+;;
+
+let unreadable what config ~base_path id =
+  check (pair int (option string)) what (503, None) (status config ~base_path id)
+;;
+
+(* A row that does not decode leaves the comments source incomplete once it is
+   read again; the rows that did decode stay in memory. *)
+let break_comments_source () =
+  let store = Board.global () in
+  Out_channel.with_open_gen
+    [ Open_wronly; Open_append; Open_binary ]
+    0o600
+    (Board.comments_path store)
+    (fun channel -> Out_channel.output_string channel "{not json\n");
+  check
+    bool
+    "the comments source is refused"
+    true
+    (Result.is_error (Masc_board_handlers.Board_votes_json.load_persisted_comments store))
+;;
+
+let corrupt_metadata ~base_path (meta : Attachment_store.meta) =
+  let path =
+    Filename.concat
+      (Attachment_store.root_dir (Attachment_store.create ~base_path))
+      (Printf.sprintf "meta/%s/%s.json" (String.sub meta.sha256 0 2) meta.sha256)
+  in
+  check bool "the metadata file is there" true (Sys.file_exists path);
+  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel "{")
 ;;
 
 let test_what_a_chosen_record_points_at_is_served fixture =
@@ -261,6 +291,52 @@ let test_a_wiki_that_cannot_be_listed_matters_only_without_a_board_reference bas
     (status chosen ~base_path unlisted.id)
 ;;
 
+let test_a_board_that_does_not_read_whole base_path =
+  let durable marker = put ~base_path ~retention:Attachment_store.Durable marker in
+  let on_post = durable "post" in
+  let on_comment = durable "comment" in
+  let unlisted = durable "unlisted" in
+  let chosen_post =
+    post ~hearth:"open" ~visibility:Board.Public ~attachment_ids:[ on_post.id ] "Open post"
+  in
+  comment ~on:chosen_post ~attachment_ids:[ on_comment.id ] "a reply";
+  refused "while the Board reads whole" chosen ~base_path unlisted.id;
+  break_comments_source ();
+  found "a post that lists it" chosen ~base_path on_post;
+  found "a comment row that did load" chosen ~base_path on_comment;
+  unreadable "nothing that loaded lists it" chosen ~base_path unlisted.id;
+  refused
+    "with no hearth chosen the Board is not searched"
+    (config_of "[share]\nwiki_pages = [\"chosen-page\"]\n")
+    ~base_path
+    unlisted.id
+;;
+
+let test_a_chosen_page_that_does_not_read base_path =
+  let durable marker = put ~base_path ~retention:Attachment_store.Durable marker in
+  let on_page = durable "page" in
+  let on_post = durable "post" in
+  let unlisted = durable "unlisted" in
+  ignore
+    (post ~hearth:"open" ~visibility:Board.Public ~attachment_ids:[ on_post.id ] "Open post"
+     : Board.post);
+  write_wiki_page ~base_path "chosen-page" ~media:on_page;
+  found "the page embeds it" chosen ~base_path on_page;
+  refused "every chosen page reads" chosen ~base_path unlisted.id;
+  Out_channel.with_open_bin (Tool_wiki.page_path ~base_path "chosen-page") (fun channel ->
+    Out_channel.output_string channel "no header at all\n");
+  unreadable "only the page that does not read embeds it" chosen ~base_path on_page.id;
+  unreadable "that page could embed it" chosen ~base_path unlisted.id;
+  found "a post lists it" chosen ~base_path on_post
+;;
+
+let test_with_nothing_chosen_nothing_is_read base_path =
+  let meta = put ~base_path ~retention:Attachment_store.Durable "broken-metadata" in
+  corrupt_metadata ~base_path meta;
+  refused "nothing is chosen" Share_config.empty ~base_path meta.id;
+  unreadable "the metadata is read" chosen ~base_path meta.id
+;;
+
 let () =
   let case name f = test_case name `Quick (with_fixture f) in
   run
@@ -282,6 +358,18 @@ let () =
             `Quick
             (with_base
                test_a_wiki_that_cannot_be_listed_matters_only_without_a_board_reference)
+        ; test_case
+            "a Board that does not read whole answers 503 for what nothing lists"
+            `Quick
+            (with_base test_a_board_that_does_not_read_whole)
+        ; test_case
+            "a chosen page that does not read answers 503 for what nothing else points at"
+            `Quick
+            (with_base test_a_chosen_page_that_does_not_read)
+        ; test_case
+            "with nothing chosen nothing is read"
+            `Quick
+            (with_base test_with_nothing_chosen_nothing_is_read)
         ] )
     ]
 ;;

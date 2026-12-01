@@ -1228,26 +1228,48 @@ type attachment_listing =
 let find_attachment_listing ~reader ~choose ~attachment_id =
   let store = backend () in
   Board_core_persist.maybe_sweep store;
-  Board.with_lock store (fun () ->
-    let lists ids = List.exists (String.equal attachment_id) ids in
-    let shown (post : Board.post) = Board_access.can_read ~reader post && choose post in
-    let on_post =
-      Hashtbl.to_seq_values store.Board.posts
-      |> Seq.find (fun (post : Board.post) -> lists post.attachment_ids && shown post)
+  (* The persistence lock keeps the source states unchanged from the search to
+     the completeness check, in the persistence -> state lock order of the
+     other source-gated reads. *)
+  Board.with_persist_lock store (fun () ->
+    let found =
+      Board.with_lock store (fun () ->
+        let lists ids = List.exists (String.equal attachment_id) ids in
+        let shown (post : Board.post) =
+          Board_access.can_read ~reader post && choose post
+        in
+        let on_post =
+          Hashtbl.to_seq_values store.Board.posts
+          |> Seq.find (fun (post : Board.post) ->
+            lists post.attachment_ids && shown post)
+        in
+        match on_post with
+        | Some post -> Some (On_post post)
+        | None ->
+          Hashtbl.to_seq_values store.Board.comments
+          |> Seq.find_map (fun (comment : Board.comment) ->
+            if not (lists comment.attachment_ids)
+            then None
+            else (
+              match
+                Hashtbl.find_opt
+                  store.Board.posts
+                  (Board.Post_id.to_string comment.post_id)
+              with
+              | Some post when shown post -> Some (On_comment (post, comment))
+              | Some _ | None -> None)))
     in
-    match on_post with
-    | Some post -> Some (On_post post)
+    match found with
+    | Some _ -> Ok found
     | None ->
-      Hashtbl.to_seq_values store.Board.comments
-      |> Seq.find_map (fun (comment : Board.comment) ->
-        if not (lists comment.attachment_ids)
-        then None
-        else (
-          match
-            Hashtbl.find_opt store.Board.posts (Board.Post_id.to_string comment.post_id)
-          with
-          | Some post when shown post -> Some (On_comment (post, comment))
-          | Some _ | None -> None)))
+      (* A row that did not load could list it, so only complete sources can
+         say that nothing does. *)
+      (match
+         Result.bind (Board.require_posts_source_readable store) (fun () ->
+           Board.require_comments_source_readable store)
+       with
+       | Ok () -> Ok None
+       | Error error -> Error (Board.Read_source_unavailable error)))
 
 let list_hearths ~reader ?(exclude_system = false) ?(exclude_automation = false) () =
   let store = backend () in

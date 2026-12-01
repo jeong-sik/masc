@@ -37,10 +37,16 @@ val search :
 val page : ?now:float -> Share_config.t -> base_path:string -> slug:string -> response
 (** [GET /api/v1/shared/wiki/<slug>]. *)
 
-val readable_chosen :
-  Share_config.t -> base_path:string -> (Shared_page.t list, response) result
-(** The chosen pages that read. A chosen page that does not read is left out
-    and the log names it. [Error] when the wiki cannot be listed. With no page
+type chosen_pages =
+  { readable : Shared_page.t list  (** The chosen pages that read. *)
+  ; unread : bool
+    (** A chosen page that is there did not read, so it is not in [readable];
+        the log names it. *)
+  }
+
+val chosen_pages :
+  Share_config.t -> base_path:string -> (chosen_pages, response) result
+(** The chosen pages. [Error] when the wiki cannot be listed. With no page
     chosen the wiki is not read. It reads files and blocks. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

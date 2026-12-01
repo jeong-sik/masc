@@ -469,12 +469,16 @@ val find_attachment_listing :
   reader:Board_access.reader ->
   choose:(Board.post -> bool) ->
   attachment_id:string ->
-  attachment_listing option
+  (attachment_listing option, Board.board_read_error) Result.t
 (** A post that [reader] can read, that [choose] accepts and that lists
     [attachment_id] in its [attachment_ids], or else a comment on such a post
-    that lists it. The Board lock is taken once and the search stops at the
-    first one found; nothing is sorted. [choose] runs under the lock and must
-    not call the Board. *)
+    that lists it. A listing that is found is returned, also from a source that
+    did not load whole. [Ok None] only when the posts and comments sources are
+    both complete: with nothing found and one of them incomplete the answer is
+    [Error (Read_source_unavailable _)], since a row that did not load could
+    list it. The persistence lock and then the state lock are taken once each,
+    and the search stops at the first listing found; nothing is sorted.
+    [choose] runs under both locks and must not call the Board. *)
 
 (** {1 Votes} *)
 

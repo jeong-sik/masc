@@ -2993,9 +2993,9 @@ let test_quota_enters_typed_recovery () =
           | Error error -> fail (Agent_core.Error.to_string error)
           | Ok _ -> fail "quota rejection completed the Keeper turn");
          (match !observations with
-          | [ (observed : Masc.Runtime_observation.runtime_observation) ] ->
+          | [ (observed : Runtime_observation.runtime_observation) ] ->
               check bool "terminal HTTP 429 produces one captured execution" true
-                (observed.execution_evidence = Masc.Runtime_observation.Captured_execution);
+                (observed.execution_evidence = Runtime_observation.Captured_execution);
               check string "execution source" "claude_code_http_error" observed.attempt_details_source;
               check (option string) "no reported model invented" None observed.selected_model;
               (match observed.attempts with
@@ -3007,8 +3007,8 @@ let test_quota_enters_typed_recovery () =
                | _ -> fail "expected one observed Claude Code terminal");
               check bool "host still rejects the failed turn" true
                 (match observed.host_acceptance with
-                 | Some (Masc.Runtime_observation.Rejected _) -> true
-                 | Some Masc.Runtime_observation.Accepted | None -> false)
+                 | Some (Runtime_observation.Rejected _) -> true
+                 | Some Runtime_observation.Accepted | None -> false)
           | _ -> fail "expected one observation for the failed turn");
          let state = load_state base_path in
          match state.phase with

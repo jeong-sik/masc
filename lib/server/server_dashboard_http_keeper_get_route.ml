@@ -25,6 +25,9 @@ type keeper_route =
   | Operator_note
   | Next_request
   | Last_prompt
+  | Prompt_captures
+  | Prompt_capture
+  | Prompt_diff
   | Provider_input_part
   | Provider_input
   | Cache_outcome
@@ -70,6 +73,9 @@ let suffix = function
   | Operator_note -> Types.keeper_suffix_operator_note
   | Next_request -> "/next-request"
   | Last_prompt -> "/last-prompt"
+  | Prompt_captures -> Types.keeper_suffix_prompt_captures
+  | Prompt_capture -> Types.keeper_suffix_prompt_capture
+  | Prompt_diff -> Types.keeper_suffix_prompt_diff
   | Provider_input_part -> Types.keeper_suffix_provider_input_part
   | Provider_input -> Types.keeper_suffix_provider_input
   | Cache_outcome -> Types.keeper_suffix_cache_outcome
@@ -138,6 +144,9 @@ let permission ?(include_thinking = false) =
      | Provider_input
      | Provider_input_part
      | Last_prompt
+     | Prompt_captures
+     | Prompt_capture
+     | Prompt_diff
      | Next_request
      | Memory_journal
      (* The fact rows are the journal's committed content, read back as the

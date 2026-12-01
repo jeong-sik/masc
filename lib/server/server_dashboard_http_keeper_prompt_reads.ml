@@ -2,6 +2,7 @@
 
 module Http = Http_server_eio
 module Types = Server_dashboard_http_keeper_api_types
+module Limits = Server_dashboard_http_keeper_read_limits
 
 (* Bounded process-local cache for expensive per-turn reads whose persisted
    result for one [(masc_dir, keeper, turn_ref)] is validated against the
@@ -139,6 +140,18 @@ let provider_input_manifest_cache =
   Bounded_turn_cache.create ~max_entries:64 ~ttl_s:60.0
 ;;
 
+let prompt_captures_index_cache =
+  Bounded_turn_cache.create ~max_entries:64 ~ttl_s:30.0
+;;
+
+let prompt_capture_cache =
+  Bounded_turn_cache.create ~max_entries:64 ~ttl_s:60.0
+;;
+
+let prompt_diff_cache =
+  Bounded_turn_cache.create ~max_entries:64 ~ttl_s:60.0
+;;
+
 let cache_outcome_cache =
   Bounded_turn_cache.create ~max_entries:64 ~ttl_s:15.0
 ;;
@@ -253,6 +266,12 @@ let prompt_capture_error_status = function
   | Keeper_prompt_capture.Artifact_length_mismatch _ -> `Service_unavailable
 ;;
 
+let with_dashboard_surface surface = function
+  | `Assoc fields -> `Assoc (("dashboard_surface", `String surface) :: fields)
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as json ->
+    json
+;;
+
 let handle_last_prompt_get state req reqd name =
   let config = Mcp_server.workspace_config state in
   match
@@ -274,6 +293,164 @@ let handle_last_prompt_get state req reqd name =
       ~status:(prompt_capture_error_status error)
       (`Assoc [ "error", `String (Keeper_prompt_capture.read_error_to_string error) ])
       reqd
+;;
+
+let handle_prompt_captures_get state req reqd name =
+  let bad_request detail =
+    Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
+  in
+  if not (Keeper_config.validate_name name)
+  then bad_request (Printf.sprintf "invalid keeper name: %s" name)
+  else (
+    let limit_result =
+      match Server_utils.query_param req "limit" with
+      | None -> Ok 50
+      | Some raw ->
+        (match int_of_string_opt raw with
+         | Some n when n >= 1 -> Ok (Int.min n Limits.trajectory_max_limit)
+         | Some _ | None -> Error (Printf.sprintf "invalid limit: %s" raw))
+    in
+    match limit_result with
+    | Error detail -> bad_request detail
+    | Ok limit ->
+      let config = Mcp_server.workspace_config state in
+      let surface = "/api/v1/keepers/:name" ^ Types.keeper_suffix_prompt_captures in
+      let computed =
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+          let store = Keeper_types_support.keeper_prompt_capture_store config name in
+          let key =
+            String.concat "\000" [ Workspace.masc_dir config; name; Int.to_string limit ]
+          in
+          let stamp_opt = latest_store_file_stamp store in
+          match
+            Option.bind stamp_opt (fun stamp ->
+              Bounded_turn_cache.get prompt_captures_index_cache ~key ~stamp)
+          with
+          | Some json -> Ok json
+          | None ->
+            (match Keeper_prompt_capture.list_recent ~config ~keeper:name ~limit with
+             | Ok page ->
+               let json =
+                 with_dashboard_surface surface (Keeper_prompt_capture.index_page_to_json page)
+               in
+               (match stamp_opt, latest_store_file_stamp store with
+                | Some before, Some after when String.equal before after ->
+                  Bounded_turn_cache.set
+                    prompt_captures_index_cache
+                    ~key
+                    ~stamp:before
+                    json
+                | Some _, Some _ | Some _, None | None, _ -> ());
+               Ok json
+             | Error _ as err -> err))
+      in
+      (match computed with
+       | Ok json -> Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
+       | Error error ->
+         Http.Response.json_value
+           ~status:(prompt_capture_error_status error)
+           (`Assoc
+              [ "error", `String (Keeper_prompt_capture.read_error_to_string error) ])
+           reqd))
+;;
+
+let handle_prompt_capture_get state req reqd name =
+  handle_turn_get
+    state
+    req
+    reqd
+    ~name
+    ~surface:("/api/v1/keepers/:name" ^ Types.keeper_suffix_prompt_capture)
+    ~error_status:prompt_capture_error_status
+    ~error_to_string:Keeper_prompt_capture.read_error_to_string
+    ~read:(fun ~config ~keeper ~turn_ref ->
+      Ok
+        (fun () ->
+          let key = turn_cache_key ~config ~keeper ~turn_ref in
+          let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
+          let stamp_opt = latest_store_file_stamp store in
+          match
+            Option.bind stamp_opt (fun stamp ->
+              Bounded_turn_cache.get prompt_capture_cache ~key ~stamp)
+          with
+          | Some json -> Ok json
+          | None ->
+            (match Keeper_prompt_capture.read_turn ~config ~keeper ~turn_ref with
+             | Ok capture ->
+               let json =
+                 Keeper_prompt_capture.capture_response_to_json ~keeper capture
+               in
+               (match stamp_opt, latest_store_file_stamp store with
+                | Some before, Some after when String.equal before after ->
+                  Bounded_turn_cache.set prompt_capture_cache ~key ~stamp:before json
+                | Some _, Some _ | Some _, None | None, _ -> ());
+               Ok json
+             | Error _ as err -> err)))
+;;
+
+let handle_prompt_diff_get state req reqd name =
+  let bad_request detail =
+    Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
+  in
+  let parse_turn_ref param_name =
+    match Server_utils.query_param req param_name with
+    | None -> Error (param_name ^ " query parameter is required")
+    | Some raw ->
+      (match Ids.Turn_ref.of_string raw with
+       | Some turn_ref -> Ok turn_ref
+       | None -> Error (Printf.sprintf "invalid %s turn_ref: %s" param_name raw))
+  in
+  if not (Keeper_config.validate_name name)
+  then bad_request (Printf.sprintf "invalid keeper name: %s" name)
+  else (
+    match parse_turn_ref "from", parse_turn_ref "to" with
+    | Error detail, (Ok _ | Error _) | Ok _, Error detail -> bad_request detail
+    | Ok from_ref, Ok to_ref ->
+      let config = Mcp_server.workspace_config state in
+      let surface = "/api/v1/keepers/:name" ^ Types.keeper_suffix_prompt_diff in
+      let computed =
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+          let store = Keeper_types_support.keeper_prompt_capture_store config name in
+          let key =
+            String.concat
+              "\000"
+              [ Workspace.masc_dir config
+              ; name
+              ; Ids.Turn_ref.to_string from_ref
+              ; Ids.Turn_ref.to_string to_ref
+              ]
+          in
+          let stamp_opt = latest_store_file_stamp store in
+          match
+            Option.bind stamp_opt (fun stamp ->
+              Bounded_turn_cache.get prompt_diff_cache ~key ~stamp)
+          with
+          | Some json -> Ok json
+          | None ->
+            (match
+               Keeper_prompt_capture.diff_turns ~config ~keeper:name ~from_ref ~to_ref
+             with
+             | Ok diff ->
+               let json =
+                 with_dashboard_surface
+                   surface
+                   (Keeper_prompt_capture.prompt_diff_to_json diff)
+               in
+               (match stamp_opt, latest_store_file_stamp store with
+                | Some before, Some after when String.equal before after ->
+                  Bounded_turn_cache.set prompt_diff_cache ~key ~stamp:before json
+                | Some _, Some _ | Some _, None | None, _ -> ());
+               Ok json
+             | Error _ as err -> err))
+      in
+      (match computed with
+       | Ok json -> Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
+       | Error error ->
+         Http.Response.json_value
+           ~status:(prompt_capture_error_status error)
+           (`Assoc
+              [ "error", `String (Keeper_prompt_capture.read_error_to_string error) ])
+           reqd))
 ;;
 
 let handle_provider_input_part_get state req reqd name =

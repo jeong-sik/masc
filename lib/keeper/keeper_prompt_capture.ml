@@ -26,6 +26,12 @@ let block_destination_to_string = function
   | Extra_context -> "extra_context"
 ;;
 
+let equal_block_destination a b =
+  match a, b with
+  | System_prompt, System_prompt | Extra_context, Extra_context -> true
+  | System_prompt, Extra_context | Extra_context, System_prompt -> false
+;;
+
 type index_block =
   { ib_id : Prompt_block_id.t
   ; ib_bytes : int
@@ -50,6 +56,109 @@ type index_page =
   { ip_keeper : string
   ; ip_entries : index_entry list
   ; ip_skipped_rows : int
+  }
+
+type diff_line =
+  | Diff_context of
+      { old_line : int
+      ; new_line : int
+      ; text : string
+      }
+  | Diff_removed of
+      { old_line : int
+      ; text : string
+      }
+  | Diff_added of
+      { new_line : int
+      ; text : string
+      }
+
+type diff_hunk =
+  { dh_old_start : int
+  ; dh_old_count : int
+  ; dh_new_start : int
+  ; dh_new_count : int
+  ; dh_lines : diff_line list
+  }
+
+type block_diff =
+  | Block_added of
+      { id : Prompt_block_id.t
+      ; to_bytes : int
+      ; to_sha256 : string
+      ; to_destination : block_destination
+      ; added_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Block_removed of
+      { id : Prompt_block_id.t
+      ; from_bytes : int
+      ; from_sha256 : string
+      ; from_destination : block_destination
+      ; removed_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Block_changed of
+      { id : Prompt_block_id.t
+      ; from_bytes : int
+      ; to_bytes : int
+      ; delta_bytes : int
+      ; from_sha256 : string
+      ; to_sha256 : string
+      ; from_destination : block_destination
+      ; to_destination : block_destination
+      ; added_lines : int
+      ; removed_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Block_unchanged of
+      { id : Prompt_block_id.t
+      ; bytes : int
+      ; sha256 : string
+      ; destination : block_destination
+      }
+
+type carrier_diff =
+  | Carrier_both_absent
+  | Carrier_same of
+      { bytes : int
+      ; sha256 : string
+      }
+  | Carrier_added of
+      { to_bytes : int
+      ; to_sha256 : string
+      ; added_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Carrier_removed of
+      { from_bytes : int
+      ; from_sha256 : string
+      ; removed_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Carrier_changed of
+      { from_bytes : int
+      ; to_bytes : int
+      ; delta_bytes : int
+      ; from_sha256 : string
+      ; to_sha256 : string
+      ; added_lines : int
+      ; removed_lines : int
+      ; hunks : diff_hunk list
+      }
+
+type prompt_diff =
+  { pd_keeper : string
+  ; pd_from_turn_ref : Ids.Turn_ref.t
+  ; pd_to_turn_ref : Ids.Turn_ref.t
+  ; pd_from_captured_at : float
+  ; pd_to_captured_at : float
+  ; pd_from_total_bytes : int
+  ; pd_to_total_bytes : int
+  ; pd_delta_bytes : int
+  ; pd_blocks : block_diff list
+  ; pd_system_prompt : carrier_diff
+  ; pd_assembled : carrier_diff
   }
 
 type read_error =
@@ -89,6 +198,7 @@ let read_error_to_string = function
 let row_schema = "masc.prompt-capture-row.v1"
 let index_schema = "masc.prompt-capture-index.v1"
 let capture_schema = "masc.prompt-capture.v1"
+let diff_schema = "masc.prompt-diff.v1"
 let text_mime = "text/plain;charset=utf-8"
 
 (* Internal persisted row representation: every text body lives in
@@ -754,6 +864,441 @@ let list_recent ~config ~keeper ~limit =
         })
 ;;
 
+(* --- Pure Linear-Space Line Diff (Hirschberg LCS + Unified Hunks) --- *)
+
+let unified_context_lines = 3
+
+let split_lines_single text =
+  if String.length text = 0
+  then [||]
+  else
+    let parts = String.split_on_char '\n' text in
+    let trimmed =
+      match List.rev parts with
+      | "" :: rest when List.length parts > 1 -> List.rev rest
+      | [] | _ :: _ -> parts
+    in
+    Array.of_list trimmed
+;;
+
+let split_lines_pair ~before ~after =
+  if String.length before = 0
+  then [||], split_lines_single after
+  else if String.length after = 0
+  then split_lines_single before, [||]
+  else if String.ends_with ~suffix:"\n" before && String.ends_with ~suffix:"\n" after
+  then split_lines_single before, split_lines_single after
+  else
+    ( Array.of_list (String.split_on_char '\n' before)
+    , Array.of_list (String.split_on_char '\n' after) )
+;;
+
+let lcs_row ~reverse a a0 a_len b b0 b_len =
+  let prev = Array.make (b_len + 1) 0 in
+  let curr = Array.make (b_len + 1) 0 in
+  for i = 0 to a_len - 1 do
+    let ai = if reverse then a.(a0 + a_len - 1 - i) else a.(a0 + i) in
+    curr.(0) <- 0;
+    for j = 0 to b_len - 1 do
+      let bj = if reverse then b.(b0 + b_len - 1 - j) else b.(b0 + j) in
+      curr.(j + 1)
+      <- (if String.equal ai bj
+          then prev.(j) + 1
+          else Int.max prev.(j + 1) curr.(j))
+    done;
+    Array.blit curr 0 prev 0 (b_len + 1)
+  done;
+  prev
+;;
+
+let rec hirschberg a a0 a_len b b0 b_len acc =
+  let p = ref 0 in
+  while !p < a_len && !p < b_len && String.equal a.(a0 + !p) b.(b0 + !p) do
+    incr p
+  done;
+  let acc = ref acc in
+  for k = 0 to !p - 1 do
+    acc :=
+      Diff_context { old_line = a0 + k + 1; new_line = b0 + k + 1; text = a.(a0 + k) }
+      :: !acc
+  done;
+  let a0' = a0 + !p in
+  let a_len' = a_len - !p in
+  let b0' = b0 + !p in
+  let b_len' = b_len - !p in
+  let s = ref 0 in
+  while
+    !s < a_len'
+    && !s < b_len'
+    && String.equal a.(a0' + a_len' - 1 - !s) b.(b0' + b_len' - 1 - !s)
+  do
+    incr s
+  done;
+  let a_mid = a_len' - !s in
+  let b_mid = b_len' - !s in
+  let mid_acc =
+    if a_mid = 0
+    then (
+      let cur = ref !acc in
+      for j = 0 to b_mid - 1 do
+        cur := Diff_added { new_line = b0' + j + 1; text = b.(b0' + j) } :: !cur
+      done;
+      !cur)
+    else if b_mid = 0
+    then (
+      let cur = ref !acc in
+      for i = 0 to a_mid - 1 do
+        cur := Diff_removed { old_line = a0' + i + 1; text = a.(a0' + i) } :: !cur
+      done;
+      !cur)
+    else if a_mid = 1
+    then (
+      let target = a.(a0') in
+      let found = ref (-1) in
+      let j = ref 0 in
+      while !j < b_mid && !found < 0 do
+        if String.equal target b.(b0' + !j) then found := !j;
+        incr j
+      done;
+      let cur = ref !acc in
+      if !found >= 0
+      then (
+        for k = 0 to !found - 1 do
+          cur := Diff_added { new_line = b0' + k + 1; text = b.(b0' + k) } :: !cur
+        done;
+        cur :=
+          Diff_context { old_line = a0' + 1; new_line = b0' + !found + 1; text = target }
+          :: !cur;
+        for k = !found + 1 to b_mid - 1 do
+          cur := Diff_added { new_line = b0' + k + 1; text = b.(b0' + k) } :: !cur
+        done;
+        !cur)
+      else (
+        cur := Diff_removed { old_line = a0' + 1; text = target } :: !cur;
+        for k = 0 to b_mid - 1 do
+          cur := Diff_added { new_line = b0' + k + 1; text = b.(b0' + k) } :: !cur
+        done;
+        !cur))
+    else (
+      let mid = a_mid / 2 in
+      let fwd = lcs_row ~reverse:false a a0' mid b b0' b_mid in
+      let bwd = lcs_row ~reverse:true a (a0' + mid) (a_mid - mid) b b0' b_mid in
+      let best_k = ref 0 in
+      let best_score = ref (-1) in
+      for k = 0 to b_mid do
+        let score = fwd.(k) + bwd.(b_mid - k) in
+        if score > !best_score
+        then (
+          best_score := score;
+          best_k := k)
+      done;
+      let left_acc = hirschberg a a0' mid b b0' !best_k !acc in
+      hirschberg
+        a
+        (a0' + mid)
+        (a_mid - mid)
+        b
+        (b0' + !best_k)
+        (b_mid - !best_k)
+        left_acc)
+  in
+  let out = ref mid_acc in
+  for k = 0 to !s - 1 do
+    out :=
+      Diff_context
+        { old_line = a0' + a_mid + k + 1
+        ; new_line = b0' + b_mid + k + 1
+        ; text = a.(a0' + a_mid + k)
+        }
+      :: !out
+  done;
+  !out
+;;
+
+let group_hunks (lines : diff_line list) =
+  let arr = Array.of_list lines in
+  let len = Array.length arr in
+  if len = 0
+  then [], 0, 0
+  else (
+    let old_before = Array.make (len + 1) 0 in
+    let new_before = Array.make (len + 1) 0 in
+    let removed_total = ref 0 in
+    let added_total = ref 0 in
+    let ranges_rev = ref [] in
+    for i = 0 to len - 1 do
+      let ob = old_before.(i) in
+      let nb = new_before.(i) in
+      match arr.(i) with
+      | Diff_context _ ->
+        old_before.(i + 1) <- ob + 1;
+        new_before.(i + 1) <- nb + 1
+      | Diff_removed _ ->
+        old_before.(i + 1) <- ob + 1;
+        new_before.(i + 1) <- nb;
+        incr removed_total;
+        let lo = Int.max 0 (i - unified_context_lines) in
+        let hi = Int.min (len - 1) (i + unified_context_lines) in
+        ranges_rev :=
+          (match !ranges_rev with
+           | (prev_lo, prev_hi) :: rest when lo <= prev_hi + 1 ->
+             (prev_lo, Int.max prev_hi hi) :: rest
+           | ([] | _ :: _) as current -> (lo, hi) :: current)
+      | Diff_added _ ->
+        old_before.(i + 1) <- ob;
+        new_before.(i + 1) <- nb + 1;
+        incr added_total;
+        let lo = Int.max 0 (i - unified_context_lines) in
+        let hi = Int.min (len - 1) (i + unified_context_lines) in
+        ranges_rev :=
+          (match !ranges_rev with
+           | (prev_lo, prev_hi) :: rest when lo <= prev_hi + 1 ->
+             (prev_lo, Int.max prev_hi hi) :: rest
+           | ([] | _ :: _) as current -> (lo, hi) :: current)
+    done;
+    let hunks =
+      List.rev !ranges_rev
+      |> List.map (fun (lo, hi) ->
+        let dh_lines =
+          List.init (hi - lo + 1) (fun offset -> arr.(lo + offset))
+        in
+        let dh_old_count = old_before.(hi + 1) - old_before.(lo) in
+        let dh_new_count = new_before.(hi + 1) - new_before.(lo) in
+        let dh_old_start =
+          old_before.(lo) + if dh_old_count = 0 then 0 else 1
+        in
+        let dh_new_start =
+          new_before.(lo) + if dh_new_count = 0 then 0 else 1
+        in
+        { dh_old_start; dh_old_count; dh_new_start; dh_new_count; dh_lines })
+    in
+    hunks, !added_total, !removed_total)
+;;
+
+let diff_texts ~before ~after =
+  let a, b = split_lines_pair ~before ~after in
+  let flat =
+    hirschberg a 0 (Array.length a) b 0 (Array.length b) [] |> List.rev
+  in
+  group_hunks flat
+;;
+
+let all_added_hunks text =
+  let lines = split_lines_single text in
+  let count = Array.length lines in
+  if count = 0
+  then [], 0
+  else
+    ( [ { dh_old_start = 0
+        ; dh_old_count = 0
+        ; dh_new_start = 1
+        ; dh_new_count = count
+        ; dh_lines =
+            List.init count (fun idx ->
+              Diff_added { new_line = idx + 1; text = lines.(idx) })
+        }
+      ]
+    , count )
+;;
+
+let all_removed_hunks text =
+  let lines = split_lines_single text in
+  let count = Array.length lines in
+  if count = 0
+  then [], 0
+  else
+    ( [ { dh_old_start = 1
+        ; dh_old_count = count
+        ; dh_new_start = 0
+        ; dh_new_count = 0
+        ; dh_lines =
+            List.init count (fun idx ->
+              Diff_removed { old_line = idx + 1; text = lines.(idx) })
+        }
+      ]
+    , count )
+;;
+
+(* --- Diff Turns --- *)
+
+let diff_carrier blob_store from_opt to_opt =
+  match from_opt, to_opt with
+  | None, None -> Ok Carrier_both_absent
+  | None, Some to_art ->
+    let* to_sha256, to_text = fetch_artifact blob_store to_art in
+    let hunks, added_lines = all_added_hunks to_text in
+    Ok
+      (Carrier_added
+         { to_bytes = to_art.art_bytes; to_sha256; added_lines; hunks })
+  | Some from_art, None ->
+    let* from_sha256, from_text = fetch_artifact blob_store from_art in
+    let hunks, removed_lines = all_removed_hunks from_text in
+    Ok
+      (Carrier_removed
+         { from_bytes = from_art.art_bytes; from_sha256; removed_lines; hunks })
+  | Some from_art, Some to_art ->
+    let* from_ref = artifact_reference from_art in
+    let* to_ref = artifact_reference to_art in
+    if
+      String.equal from_ref.sha256 to_ref.sha256
+      && from_art.art_bytes = to_art.art_bytes
+    then Ok (Carrier_same { bytes = to_art.art_bytes; sha256 = to_ref.sha256 })
+    else (
+      let* from_sha256, from_text = fetch_artifact blob_store from_art in
+      let* to_sha256, to_text = fetch_artifact blob_store to_art in
+      let hunks, added_lines, removed_lines =
+        diff_texts ~before:from_text ~after:to_text
+      in
+      Ok
+        (Carrier_changed
+           { from_bytes = from_art.art_bytes
+           ; to_bytes = to_art.art_bytes
+           ; delta_bytes = to_art.art_bytes - from_art.art_bytes
+           ; from_sha256
+           ; to_sha256
+           ; added_lines
+           ; removed_lines
+           ; hunks
+           }))
+;;
+
+let diff_turns ~config ~keeper ~from_ref ~to_ref =
+  let* from_row = find_row ~config ~keeper ~turn_ref:from_ref in
+  let* to_row = find_row ~config ~keeper ~turn_ref:to_ref in
+  let blob_store = Tool_blob_store.create ~base_path:config.Workspace.base_path in
+  let from_sys = system_prompt_block_ids from_row.row_system_prompt_partition in
+  let to_sys = system_prompt_block_ids to_row.row_system_prompt_partition in
+  let find_in blocks id =
+    List.find_opt (fun sb -> Prompt_block_id.equal sb.sb_id id) blocks
+  in
+  let rec diff_to_blocks acc = function
+    | [] -> Ok (List.rev acc)
+    | to_sb :: rest ->
+      let to_destination = destination_of_block ~system_blocks:to_sys to_sb.sb_id in
+      let* item =
+        match find_in from_row.row_blocks to_sb.sb_id with
+        | None ->
+          let* to_sha256, to_text = fetch_artifact blob_store to_sb.sb_artifact in
+          let hunks, added_lines = all_added_hunks to_text in
+          Ok
+            (Block_added
+               { id = to_sb.sb_id
+               ; to_bytes = to_sb.sb_artifact.art_bytes
+               ; to_sha256
+               ; to_destination
+               ; added_lines
+               ; hunks
+               })
+        | Some from_sb ->
+          let from_destination =
+            destination_of_block ~system_blocks:from_sys from_sb.sb_id
+          in
+          let* from_ref_art = artifact_reference from_sb.sb_artifact in
+          let* to_ref_art = artifact_reference to_sb.sb_artifact in
+          let same_content =
+            String.equal from_ref_art.sha256 to_ref_art.sha256
+            && from_sb.sb_artifact.art_bytes = to_sb.sb_artifact.art_bytes
+          in
+          if same_content && equal_block_destination from_destination to_destination
+          then
+            Ok
+              (Block_unchanged
+                 { id = to_sb.sb_id
+                 ; bytes = to_sb.sb_artifact.art_bytes
+                 ; sha256 = to_ref_art.sha256
+                 ; destination = to_destination
+                 })
+          else if same_content
+          then
+            Ok
+              (Block_changed
+                 { id = to_sb.sb_id
+                 ; from_bytes = from_sb.sb_artifact.art_bytes
+                 ; to_bytes = to_sb.sb_artifact.art_bytes
+                 ; delta_bytes = 0
+                 ; from_sha256 = from_ref_art.sha256
+                 ; to_sha256 = to_ref_art.sha256
+                 ; from_destination
+                 ; to_destination
+                 ; added_lines = 0
+                 ; removed_lines = 0
+                 ; hunks = []
+                 })
+          else (
+            let* from_sha256, from_text = fetch_artifact blob_store from_sb.sb_artifact in
+            let* to_sha256, to_text = fetch_artifact blob_store to_sb.sb_artifact in
+            let hunks, added_lines, removed_lines =
+              diff_texts ~before:from_text ~after:to_text
+            in
+            Ok
+              (Block_changed
+                 { id = to_sb.sb_id
+                 ; from_bytes = from_sb.sb_artifact.art_bytes
+                 ; to_bytes = to_sb.sb_artifact.art_bytes
+                 ; delta_bytes =
+                     to_sb.sb_artifact.art_bytes - from_sb.sb_artifact.art_bytes
+                 ; from_sha256
+                 ; to_sha256
+                 ; from_destination
+                 ; to_destination
+                 ; added_lines
+                 ; removed_lines
+                 ; hunks
+                 }))
+      in
+      diff_to_blocks (item :: acc) rest
+  in
+  let rec diff_removed_blocks acc = function
+    | [] -> Ok (List.rev acc)
+    | from_sb :: rest ->
+      (match find_in to_row.row_blocks from_sb.sb_id with
+       | Some _ -> diff_removed_blocks acc rest
+       | None ->
+         let from_destination =
+           destination_of_block ~system_blocks:from_sys from_sb.sb_id
+         in
+         let* from_sha256, from_text = fetch_artifact blob_store from_sb.sb_artifact in
+         let hunks, removed_lines = all_removed_hunks from_text in
+         let item =
+           Block_removed
+             { id = from_sb.sb_id
+             ; from_bytes = from_sb.sb_artifact.art_bytes
+             ; from_sha256
+             ; from_destination
+             ; removed_lines
+             ; hunks
+             }
+         in
+         diff_removed_blocks (item :: acc) rest)
+  in
+  let* to_diffs = diff_to_blocks [] to_row.row_blocks in
+  let* removed_diffs = diff_removed_blocks [] from_row.row_blocks in
+  let* pd_system_prompt =
+    diff_carrier blob_store from_row.row_system_prompt to_row.row_system_prompt
+  in
+  let* pd_assembled =
+    diff_carrier blob_store from_row.row_assembled to_row.row_assembled
+  in
+  let sum_bytes blocks =
+    List.fold_left (fun acc sb -> acc + sb.sb_artifact.art_bytes) 0 blocks
+  in
+  let pd_from_total_bytes = sum_bytes from_row.row_blocks in
+  let pd_to_total_bytes = sum_bytes to_row.row_blocks in
+  Ok
+    { pd_keeper = keeper
+    ; pd_from_turn_ref = from_row.row_turn_ref
+    ; pd_to_turn_ref = to_row.row_turn_ref
+    ; pd_from_captured_at = from_row.row_captured_at
+    ; pd_to_captured_at = to_row.row_captured_at
+    ; pd_from_total_bytes
+    ; pd_to_total_bytes
+    ; pd_delta_bytes = pd_to_total_bytes - pd_from_total_bytes
+    ; pd_blocks = to_diffs @ removed_diffs
+    ; pd_system_prompt
+    ; pd_assembled
+    }
+;;
+
 (* --- Public JSON Projections --- *)
 
 let block_to_json (block : block) =
@@ -856,5 +1401,177 @@ let index_page_to_json page =
     ; "count", `Int (List.length page.ip_entries)
     ; "skipped_rows", `Int page.ip_skipped_rows
     ; "entries", `List (List.map index_entry_to_json page.ip_entries)
+    ]
+;;
+
+let diff_line_to_json = function
+  | Diff_context { old_line; new_line; text } ->
+    `Assoc
+      [ "kind", `String "context"
+      ; "old_line", `Int old_line
+      ; "new_line", `Int new_line
+      ; "text", `String text
+      ]
+  | Diff_removed { old_line; text } ->
+    `Assoc
+      [ "kind", `String "removed"
+      ; "old_line", `Int old_line
+      ; "text", `String text
+      ]
+  | Diff_added { new_line; text } ->
+    `Assoc
+      [ "kind", `String "added"
+      ; "new_line", `Int new_line
+      ; "text", `String text
+      ]
+;;
+
+let diff_hunk_to_json hunk =
+  `Assoc
+    [ "old_start", `Int hunk.dh_old_start
+    ; "old_count", `Int hunk.dh_old_count
+    ; "new_start", `Int hunk.dh_new_start
+    ; "new_count", `Int hunk.dh_new_count
+    ; "lines", `List (List.map diff_line_to_json hunk.dh_lines)
+    ]
+;;
+
+let block_diff_to_json = function
+  | Block_added { id; to_bytes; to_sha256; to_destination; added_lines; hunks } ->
+    `Assoc
+      [ "status", `String "added"
+      ; "id", `String (Prompt_block_id.to_string id)
+      ; "to_bytes", `Int to_bytes
+      ; "to_sha256", `String to_sha256
+      ; "to_destination", `String (block_destination_to_string to_destination)
+      ; "added_lines", `Int added_lines
+      ; "hunks", `List (List.map diff_hunk_to_json hunks)
+      ]
+  | Block_removed { id; from_bytes; from_sha256; from_destination; removed_lines; hunks }
+    ->
+    `Assoc
+      [ "status", `String "removed"
+      ; "id", `String (Prompt_block_id.to_string id)
+      ; "from_bytes", `Int from_bytes
+      ; "from_sha256", `String from_sha256
+      ; "from_destination", `String (block_destination_to_string from_destination)
+      ; "removed_lines", `Int removed_lines
+      ; "hunks", `List (List.map diff_hunk_to_json hunks)
+      ]
+  | Block_changed
+      { id
+      ; from_bytes
+      ; to_bytes
+      ; delta_bytes
+      ; from_sha256
+      ; to_sha256
+      ; from_destination
+      ; to_destination
+      ; added_lines
+      ; removed_lines
+      ; hunks
+      } ->
+    `Assoc
+      [ "status", `String "changed"
+      ; "id", `String (Prompt_block_id.to_string id)
+      ; "from_bytes", `Int from_bytes
+      ; "to_bytes", `Int to_bytes
+      ; "delta_bytes", `Int delta_bytes
+      ; "from_sha256", `String from_sha256
+      ; "to_sha256", `String to_sha256
+      ; "from_destination", `String (block_destination_to_string from_destination)
+      ; "to_destination", `String (block_destination_to_string to_destination)
+      ; "added_lines", `Int added_lines
+      ; "removed_lines", `Int removed_lines
+      ; "hunks", `List (List.map diff_hunk_to_json hunks)
+      ]
+  | Block_unchanged { id; bytes; sha256; destination } ->
+    `Assoc
+      [ "status", `String "unchanged"
+      ; "id", `String (Prompt_block_id.to_string id)
+      ; "bytes", `Int bytes
+      ; "sha256", `String sha256
+      ; "destination", `String (block_destination_to_string destination)
+      ]
+;;
+
+let carrier_diff_to_json = function
+  | Carrier_both_absent -> `Assoc [ "status", `String "both_absent" ]
+  | Carrier_same { bytes; sha256 } ->
+    `Assoc
+      [ "status", `String "same"
+      ; "bytes", `Int bytes
+      ; "sha256", `String sha256
+      ]
+  | Carrier_added { to_bytes; to_sha256; added_lines; hunks } ->
+    `Assoc
+      [ "status", `String "added"
+      ; "to_bytes", `Int to_bytes
+      ; "to_sha256", `String to_sha256
+      ; "added_lines", `Int added_lines
+      ; "hunks", `List (List.map diff_hunk_to_json hunks)
+      ]
+  | Carrier_removed { from_bytes; from_sha256; removed_lines; hunks } ->
+    `Assoc
+      [ "status", `String "removed"
+      ; "from_bytes", `Int from_bytes
+      ; "from_sha256", `String from_sha256
+      ; "removed_lines", `Int removed_lines
+      ; "hunks", `List (List.map diff_hunk_to_json hunks)
+      ]
+  | Carrier_changed
+      { from_bytes
+      ; to_bytes
+      ; delta_bytes
+      ; from_sha256
+      ; to_sha256
+      ; added_lines
+      ; removed_lines
+      ; hunks
+      } ->
+    `Assoc
+      [ "status", `String "changed"
+      ; "from_bytes", `Int from_bytes
+      ; "to_bytes", `Int to_bytes
+      ; "delta_bytes", `Int delta_bytes
+      ; "from_sha256", `String from_sha256
+      ; "to_sha256", `String to_sha256
+      ; "added_lines", `Int added_lines
+      ; "removed_lines", `Int removed_lines
+      ; "hunks", `List (List.map diff_hunk_to_json hunks)
+      ]
+;;
+
+let prompt_diff_to_json diff =
+  let blocks_added, blocks_removed, blocks_changed, blocks_unchanged =
+    List.fold_left
+      (fun (a, r, c, u) -> function
+         | Block_added _ -> a + 1, r, c, u
+         | Block_removed _ -> a, r + 1, c, u
+         | Block_changed _ -> a, r, c + 1, u
+         | Block_unchanged _ -> a, r, c, u + 1)
+      (0, 0, 0, 0)
+      diff.pd_blocks
+  in
+  `Assoc
+    [ "schema", `String diff_schema
+    ; "keeper", `String diff.pd_keeper
+    ; "from_turn_ref", Ids.Turn_ref.to_yojson diff.pd_from_turn_ref
+    ; "to_turn_ref", Ids.Turn_ref.to_yojson diff.pd_to_turn_ref
+    ; "from_captured_at", `Float diff.pd_from_captured_at
+    ; "to_captured_at", `Float diff.pd_to_captured_at
+    ; ( "summary"
+      , `Assoc
+          [ "from_total_bytes", `Int diff.pd_from_total_bytes
+          ; "to_total_bytes", `Int diff.pd_to_total_bytes
+          ; "delta_bytes", `Int diff.pd_delta_bytes
+          ; "blocks_added", `Int blocks_added
+          ; "blocks_removed", `Int blocks_removed
+          ; "blocks_changed", `Int blocks_changed
+          ; "blocks_unchanged", `Int blocks_unchanged
+          ] )
+    ; "blocks", `List (List.map block_diff_to_json diff.pd_blocks)
+    ; "system_prompt", carrier_diff_to_json diff.pd_system_prompt
+    ; "assembled", carrier_diff_to_json diff.pd_assembled
     ]
 ;;

@@ -89,6 +89,113 @@ type index_page =
         (** Malformed JSONL rows refused by the decoder, never repaired. *)
   }
 
+(** One line in a unified diff hunk. *)
+type diff_line =
+  | Diff_context of
+      { old_line : int
+      ; new_line : int
+      ; text : string
+      }
+  | Diff_removed of
+      { old_line : int
+      ; text : string
+      }
+  | Diff_added of
+      { new_line : int
+      ; text : string
+      }
+
+(** One contiguous diff hunk with standard unified coordinates. *)
+type diff_hunk =
+  { dh_old_start : int
+  ; dh_old_count : int
+  ; dh_new_start : int
+  ; dh_new_count : int
+  ; dh_lines : diff_line list
+  }
+
+(** Per-block structural and content diff between two captured turns. *)
+type block_diff =
+  | Block_added of
+      { id : Prompt_block_id.t
+      ; to_bytes : int
+      ; to_sha256 : string
+      ; to_destination : block_destination
+      ; added_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Block_removed of
+      { id : Prompt_block_id.t
+      ; from_bytes : int
+      ; from_sha256 : string
+      ; from_destination : block_destination
+      ; removed_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Block_changed of
+      { id : Prompt_block_id.t
+      ; from_bytes : int
+      ; to_bytes : int
+      ; delta_bytes : int
+      ; from_sha256 : string
+      ; to_sha256 : string
+      ; from_destination : block_destination
+      ; to_destination : block_destination
+      ; added_lines : int
+      ; removed_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Block_unchanged of
+      { id : Prompt_block_id.t
+      ; bytes : int
+      ; sha256 : string
+      ; destination : block_destination
+      }
+
+(** Diff of a single whole-carrier text ([system_prompt] or [assembled]). *)
+type carrier_diff =
+  | Carrier_both_absent
+  | Carrier_same of
+      { bytes : int
+      ; sha256 : string
+      }
+  | Carrier_added of
+      { to_bytes : int
+      ; to_sha256 : string
+      ; added_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Carrier_removed of
+      { from_bytes : int
+      ; from_sha256 : string
+      ; removed_lines : int
+      ; hunks : diff_hunk list
+      }
+  | Carrier_changed of
+      { from_bytes : int
+      ; to_bytes : int
+      ; delta_bytes : int
+      ; from_sha256 : string
+      ; to_sha256 : string
+      ; added_lines : int
+      ; removed_lines : int
+      ; hunks : diff_hunk list
+      }
+
+type prompt_diff =
+  { pd_keeper : string
+  ; pd_from_turn_ref : Ids.Turn_ref.t
+  ; pd_to_turn_ref : Ids.Turn_ref.t
+  ; pd_from_captured_at : float
+  ; pd_to_captured_at : float
+  ; pd_from_total_bytes : int
+  ; pd_to_total_bytes : int
+  ; pd_delta_bytes : int
+  ; pd_blocks : block_diff list
+  ; pd_system_prompt : carrier_diff
+  ; pd_assembled : carrier_diff
+  }
+
 type read_error =
   | Unknown_keeper of string
   | Not_captured
@@ -140,10 +247,21 @@ val list_recent :
   -> limit:int
   -> (index_page, read_error) result
 
+(** Compute the structural and line-level diff between [from_ref] and [to_ref].
+    Blocks whose SHA-256 and destination match are classified [Block_unchanged]
+    without reading their blobs. *)
+val diff_turns :
+  config:Workspace.config
+  -> keeper:string
+  -> from_ref:Ids.Turn_ref.t
+  -> to_ref:Ids.Turn_ref.t
+  -> (prompt_diff, read_error) result
+
 (** Wire schema identifiers. *)
 val row_schema : string
 val index_schema : string
 val capture_schema : string
+val diff_schema : string
 
 (** Existing capture JSON projection (used by [/last-prompt] during Wave 1). *)
 val to_json : capture -> Yojson.Safe.t
@@ -154,3 +272,6 @@ val capture_response_to_json : keeper:string -> capture -> Yojson.Safe.t
 
 (** Versioned index response JSON ([masc.prompt-capture-index.v1]). *)
 val index_page_to_json : index_page -> Yojson.Safe.t
+
+(** Versioned diff response JSON ([masc.prompt-diff.v1]). *)
+val prompt_diff_to_json : prompt_diff -> Yojson.Safe.t

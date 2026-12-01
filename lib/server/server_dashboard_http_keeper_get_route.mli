@@ -28,6 +28,9 @@ type keeper_route =
   | Operator_note
   | Next_request
   | Last_prompt
+  | Prompt_captures
+  | Prompt_capture
+  | Prompt_diff
   | Provider_input_part
   | Provider_input
   | Cache_outcome

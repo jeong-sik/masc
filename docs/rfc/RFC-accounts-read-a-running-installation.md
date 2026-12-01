@@ -151,6 +151,7 @@ artifacts = []       # artifact id
 - 이 경로는 모두 `Member_read` 로 판정한다. 지금 service 도 읽는 `/api/v1/dashboard/board` 와 wiki 도 사람의 세션과 읽기 PAT 만 부른다.
 - 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 목록에 hearth, sort_by, limit, offset, q 를, 글 상세에 comment_offset 과 comment_limit 을 넘기고 그 밖의 것은 넘기지 않는다. 이름은 원본의 기존 Board 경로와 같다.
 - wiki 목록에는 tag 를, wiki 검색에는 q 와 limit 을 넘긴다. 검색어는 q 이고, q 가 없으면 계정 서버의 자기 검색처럼 query 를 읽어 q 로 넘긴다. 검색어가 비면 원본에 묻지 않고 400 `invalid_param` 이다. slug 는 wiki 쪽 이름 규칙에 맞고 `search` 가 아닐 때만 원본에 묻고, 그 밖에는 404 `not_found` 다.
+- artifact 문서에는 revision 만 넘긴다. 양의 정수가 아닌 revision 은 원본에 묻지 않고 계정 서버의 자기 artifact 읽기와 같은 400 `invalid_artifact_request` 다. artifact id 모양이 아닌 id 는 원본에 묻지 않고 404 `not_found` 다.
 - 구성원의 cookie 와 token 은 원본에 보내지 않는다. 응답의 보안 header 는 계정 서버의 것을 쓴다.
 - 원본이 redirect 로 답해도 따라가지 않는다. bearer 는 설정한 origin 에만 간다.
 - 글, sub-board, wiki, artifact, 첨부처럼 하나를 묻는 경로에 원본이 404 로 답하면 404 `not_found` 다. 목록의 404 는 원본에 그 경로가 없다는 뜻이라(원본이 아직 옛 빌드다) `502 shared_source_unavailable` 이다.
@@ -234,3 +235,4 @@ artifacts = []       # artifact id
 - 2026-12-01: artifact 칸을 적었다. `url` 은 dashboard 안의 상대 경로이고, 문서의 `?revision` 은 지금 revision 만 받는다. 원본 artifact 경로의 목록은 고른 id 의 metadata 만 읽는다.
 - 2026-12-01: 계정 서버의 wiki relay 를 구현하며 3.5 에 wiki 질문의 query 이름과 검색어·slug 판정을 적었다.
 - 2026-12-01: 원본 첨부 route 의 답을 정리했다. 가리키는 기록을 다 찾아보지 못했으면 404 대신 503 이고, 고른 hearth 와 wiki 쪽이 없으면 첨부를 읽지 않는다. wiki 쪽을 고칠 수 있는 이의 digest 위험을 5 에 더했다.
+- 2026-12-01: 계정 서버의 artifact relay 를 구현하며 3.5 에 revision 과 id 판정을 적었다.

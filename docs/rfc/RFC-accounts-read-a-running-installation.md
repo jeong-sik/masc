@@ -76,6 +76,7 @@ flowchart LR
 - shared 경로는 기존 `Token_permission CanReadShared` 로 등록한다. 새 경로 종류를 만들지 않는다. 이 종류는 auth 가 켜져 있고 token 이 필수일 때만, 자격에 묶인 bearer 로 연다(`Server_auth.authorize_token_bound_permission_request`). 자격 없음과 auth 를 끈 설치는 strict 여부와 상관없이 거절한다. 그래서 이 경로는 원본이 이미 auth 가 켜진 설치에서만 열린다. `require_token` 이 켜진 원본은 token 없는 요청을 `Token_required` 로 거절한다.
 - 응답은 부르는 자격으로 달라지지 않는다. `Admin` token 을 넣어도 고른 것만 나간다.
 - 발급은 새 명령이 한다. 이름은 `shared-reader` 로 고정하고, 만료 없는 token 을 권한 0600 인 token file 에 쓴다. 같은 이름의 다른 역할 자격이 있으면 거절한다. 다시 부르면 token 을 바꾼다.
+- 반대쪽도 막는다. `shared-reader` 의 token file 에는 `Reader` 의 token 만 쓴다. 계정 서버는 이 file 을 요청마다 읽는다. 다른 역할의 token 이 들어가면 계정 서버가 그 역할을 원본에서 쓰게 된다. `masc login --agent shared-reader` 와 `mcp-config` 는 auth 설정을 바꾸기 전에 거절한다. token file 을 쓰는 다른 길(Keeper 자격, 시작 Admin 자격, rotation)도 publish 함수가 거절한다. 이름은 file 이름으로 견줘서 `Shared-Reader` 도 같다. `shared-reader` 를 revoke 한 뒤의 안내는 `masc token shared-reader` 를 권한다.
 - `masc login` 은 쓰지 않는다. 기본 역할이 `Admin`, 기본 이름이 `local-admin` 이라 운영자 자격을 덮어쓰고, 기본 만료가 24시간이다(`bin/main_eio.ml`, `lib/types/types_auth.ml`).
 
 ### 3.2 shared 경로
@@ -190,7 +191,7 @@ artifacts = []       # artifact id
 ## 5. 남는 위험
 
 - 계정 서버와 원본은 같은 OS 사용자로 돈다. 계정 서버 프로세스가 뚫리면 원본의 파일을 직접 읽는다. `Reader` 는 정상 경로의 범위를 좁힐 뿐 격리 경계가 아니다.
-- `token_file` 에 `Admin` token 을 넣어도 응답은 같다. 다만 계정 서버가 쓸데없이 큰 자격을 쥔다. 발급 명령은 `Reader` 로만 만든다.
+- `token_file` 이 `Admin` token 을 담은 다른 file 을 가리켜도 응답은 같다. 다만 계정 서버가 쓸데없이 큰 자격을 쥔다. 발급 명령은 `Reader` 로만 만들고, 그 token file 에는 `Reader` 의 token 만 쓴다(3.1).
 - 고른 글이 고르지 않은 것을 옮겨 적었거나 이름을 적었으면 그 글자는 보인다.
 - 글 작성자로 Keeper 이름이 보인다.
 - artifact 안에서만 가리키는 첨부는 열리지 않는다. 그 그림은 비어 보인다.
@@ -205,6 +206,7 @@ artifacts = []       # artifact id
 |---|---|
 | `Worker`, `Player`, 자격 없음, auth 를 끈 설치는 shared 경로에서 거절된다 | 각 자격으로 부른다 |
 | `Admin` 과 `Reader` 는 같은 응답을 받는다 | 같은 요청을 두 자격으로 보내 견준다 |
+| `shared-reader` 의 token file 에는 `Reader` 의 token 만 쓴다 | `Reader` 발급 앞뒤로 다른 역할의 login 과 token file 쓰기를 한다. 거절한 login 은 auth 를 켜지 않는다 |
 | `CanReadShared` 가 아닌 권한을 요구하는 기존 경로는 모두 `Reader` 를 거절한다 | 등록 경로를 모두 돈다 |
 | 고르지 않은 hearth, sub-board, wiki, artifact 의 내용이 응답에 없다 | 고른 것과 안 고른 것을 함께 둔 fixture 에서 shared 응답 전체를 본다. 고른 본문이 직접 적은 이름은 빼고 센다 |
 | 정한 칸 밖의 값이 없다 | 응답의 칸 이름이 §3.3 표와 같다 |
@@ -257,3 +259,4 @@ artifacts = []       # artifact id
 - 2026-12-01: 계정 서버의 첨부·media relay 를 구현하며 3.5 에 보내는 값, 묻지 않고 답하는 경우, 옮기는 header 와 bytes 상한을 적었다.
 - 2026-12-01: dashboard 가 Board 에 보내는 `exclude_system`·`exclude_automation` 을 원본 글 목록도 읽고 계정 서버가 넘긴다. 계정 서버의 `/auth/session` 은 `reads_shared_source` 로 원본을 읽는지 알린다. 화면이 이 값으로 읽기 전용 상태를 고른다.
 - 2026-12-01: dashboard 층을 구현하며 3.6 의 감추는 목록에 출처 필터와 정렬을 더했다. 원본이 싣지 않는 칸은 그리지 않고, 목록의 쪽을 가리키는 `<slug>.md` 링크는 화면 안에서 연다.
+- 2026-12-01: 임시 설치에서 확인하다 `masc login --agent shared-reader` 가 같은 token file 에 `Admin` token 을 쓰는 것을 찾았다. revoke 안내 문구가 이 명령을 권했다. 이 file 에는 `Reader` token 만 쓰게 하고 안내 문구를 고쳤다(3.1).

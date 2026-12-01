@@ -163,7 +163,8 @@ val mint :
     or without trailing slash, with [~] expansion). *)
 
 val shared_reader_name : string
-(** The one name a [Reader] credential is issued under. *)
+(** {!Auth.shared_reader_name}: the one name a [Reader] credential is issued
+    under, and one no other role is published under. *)
 
 val mint_shared_reader : base_path:string -> (string, Masc_error.t) result
 (** Issue the {!shared_reader_name} credential, or replace its token when it

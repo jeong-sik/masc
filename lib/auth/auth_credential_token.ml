@@ -581,7 +581,12 @@ let reader_replaces_no_other_role ~agent_name ~(role : agent_role)
   | Reader, Some { role = Admin | Worker | Player; _ } ->
     Error (Auth (Auth_error.Forbidden
       { agent = agent_name
-      ; action = "issue a reader credential over a credential of another role" }))
+      ; action =
+          Printf.sprintf
+            "issue a reader credential over a credential of another role; run `masc token \
+             revoke %s` first"
+            agent_name
+      }))
   | Reader, (Some { role = Reader; _ } | None)
   | (Admin | Worker | Player), (Some _ | None) -> Ok ()
 ;;
@@ -606,6 +611,9 @@ let create_file_backed_login_token config ~agent_name ~role ~lifetime =
   | Admin | Worker | Reader ->
     with_credential_transaction config (fun transaction ->
       let ( let* ) = Result.bind in
+      (* Asked before [prepare_login_auth], so a refused login changes no
+         config. *)
+      let* () = shared_reader_file_admits ~agent_name ~role in
       let* current = current_credential_in_transaction transaction agent_name in
       let* () = reader_replaces_no_other_role ~agent_name ~role current in
       let* () = reader_never_expires ~agent_name ~role lifetime in

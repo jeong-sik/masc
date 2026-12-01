@@ -296,19 +296,88 @@ let test_shared_reader_is_refused_while_auth_is_off () =
     (Auth_login.read_persisted_token ~base_path ~agent_name:shared_reader)
 
 (* One credential file per name: a Reader issued over another role's credential
-   would replace it. *)
+   would replace it. No login puts another role under this name, so the
+   fixture stores one without a token file. *)
 let test_shared_reader_never_replaces_another_role () =
   with_temp_dir "auth-login-shared-reader-over-admin" @@ fun base_path ->
-  log_in_operator ~base_path ~name:shared_reader;
-  let admin_token = persisted_shared_reader_token base_path in
+  log_in_operator ~base_path ~name:"operator";
+  (match
+     Auth.create_token base_path ~agent_name:shared_reader ~role:Masc_domain.Admin
+   with
+   | Ok _ -> ()
+   | Error err ->
+       failf "the fixture Admin was not stored: %s"
+         (Masc_domain.masc_error_to_string err));
   check_forbidden ~what:"over an Admin" (Auth_login.mint_shared_reader ~base_path);
-  check string "the Admin token file is untouched" admin_token
-    (persisted_shared_reader_token base_path);
+  check (option string) "no token was written" None
+    (Auth_login.read_persisted_token ~base_path ~agent_name:shared_reader);
   match Auth.load_credential base_path shared_reader with
   | Some cred ->
       check bool "the credential is still Admin" true
         (cred.role = Masc_domain.Admin)
   | None -> fail "the Admin credential is gone"
+
+(* The account server reads the shared reader's token file at each request, so
+   no other role is published to that file, under any name that writes it. *)
+let test_no_other_role_takes_the_shared_reader_file () =
+  with_temp_dir "auth-login-shared-reader-file" @@ fun base_path ->
+  log_in_operator ~base_path ~name:"operator";
+  let refused ~what ~name ~role =
+    match
+      Auth_login.mint ~base_path ~host:"127.0.0.1" ~port:8935 ~agent_name:name
+        ~role ~token_env_var:"MASC_TOKEN"
+        ~token_lifetime:Auth_login.Long_lived ()
+    with
+    | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden { agent; _ })) ->
+        check string (what ^ ": the refusal names the login") name agent
+    | Error err ->
+        failf "%s: unexpected error: %s" what
+          (Masc_domain.masc_error_to_string err)
+    | Ok _ -> failf "%s: the credential was issued" what
+  in
+  refused ~what:"an Admin before any Reader" ~name:shared_reader
+    ~role:Masc_domain.Admin;
+  refused ~what:"another case before any Reader" ~name:"Shared-Reader"
+    ~role:Masc_domain.Admin;
+  check (option string) "no token was written" None
+    (Auth_login.read_persisted_token ~base_path ~agent_name:shared_reader);
+  (match Auth_login.mint_shared_reader ~base_path with
+   | Ok _ -> ()
+   | Error err ->
+       failf "shared-reader issue failed: %s"
+         (Masc_domain.masc_error_to_string err));
+  let reader_token = persisted_shared_reader_token base_path in
+  refused ~what:"an Admin over the Reader" ~name:shared_reader
+    ~role:Masc_domain.Admin;
+  refused ~what:"a Worker over the Reader" ~name:shared_reader
+    ~role:Masc_domain.Worker;
+  (* The other writers of a token file refuse it too, not only a login. *)
+  (match
+     Auth.save_file_backed_raw_token_credential base_path
+       ~agent_name:shared_reader ~role:Masc_domain.Admin
+       ~raw_token:(Auth.generate_token ())
+   with
+   | Error _ -> ()
+   | Ok _ -> fail "a token file writer published an Admin");
+  check string "the Reader token file is untouched" reader_token
+    (persisted_shared_reader_token base_path);
+  match Auth.find_credential_by_token base_path ~token:reader_token with
+  | Ok cred ->
+      check bool "it still verifies as a Reader" true
+        (cred.role = Masc_domain.Reader)
+  | Error err ->
+      failf "the Reader token stopped verifying: %s"
+        (Masc_domain.masc_error_to_string err)
+
+(* Refused before the login would turn bearer auth on. *)
+let test_a_refused_shared_reader_login_leaves_auth_off () =
+  with_temp_dir "auth-login-shared-reader-name-auth-off" @@ fun base_path ->
+  Auth.disable_auth base_path;
+  check_forbidden ~what:"an Admin while auth is off"
+    (Auth_login.mint ~base_path ~host:"127.0.0.1" ~port:8935
+       ~agent_name:shared_reader ~role:Masc_domain.Admin
+       ~token_env_var:"MASC_TOKEN" ~token_lifetime:Auth_login.Long_lived ());
+  check bool "auth stays off" false (Auth.is_auth_enabled base_path)
 
 (* A Reader that expired would turn the shared view into a 502 a day later, so
    the core refuses every lifetime but none. *)
@@ -710,6 +779,10 @@ let () =
             test_shared_reader_is_refused_while_auth_is_off;
           test_case "shared-reader never replaces another role's credential" `Quick
             test_shared_reader_never_replaces_another_role;
+          test_case "no other role takes the shared reader's token file" `Quick
+            test_no_other_role_takes_the_shared_reader_file;
+          test_case "a refused shared-reader login leaves auth off" `Quick
+            test_a_refused_shared_reader_login_leaves_auth_off;
           test_case "a Reader never expires" `Quick
             test_a_reader_never_expires;
           test_case "shared-reader again replaces the token" `Quick

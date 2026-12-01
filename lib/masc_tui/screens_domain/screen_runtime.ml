@@ -327,7 +327,11 @@ let format_cooldown_duration ~now_unix resets_at_unix =
       Some (Printf.sprintf "%dm %02ds" mins secs)
     else Some (Printf.sprintf "%ds" rem)
 
+let quota_unreported_label ~lang =
+  Say.resolve lang (Say.make ~ko:"한도 미보고" ~en:"Quota unreported")
+
 type provider_quota_state =
+  | Quota_unreported
   | Quota_ok
   | Quota_cooldown of string
   | Quota_exhausted
@@ -335,7 +339,7 @@ type provider_quota_state =
 let provider_quota_status ~now_unix ~provider
     (uw_opt : Wire_runtime.provider_usage_windows option) : provider_quota_state =
   match uw_opt with
-  | None -> Quota_ok
+  | None -> Quota_unreported
   | Some uw ->
       let want = String.lowercase_ascii provider in
       let matching =
@@ -371,7 +375,20 @@ let provider_quota_status ~now_unix ~provider
             matching
         in
         match exhausted_windows with
-        | [] -> Quota_ok
+        | [] ->
+            (* A reachable provider and a recorded zero are different
+               observations. Missing or retracted windows supply no quota. *)
+            if
+              matching = []
+              || List.exists
+                   (fun (a : Wire_runtime.account_usage) ->
+                     match a.cost_state with
+                     | Format_val.Unreported -> true
+                     | Format_val.Amount _ | Format_val.Subscription_zero
+                     | Format_val.Exhausted_zero -> false)
+                   matching
+            then Quota_unreported
+            else Quota_ok
         | ws -> (
             let max_reset =
               List.fold_left
@@ -395,7 +412,7 @@ let probe_quota_status ~now_unix ~runtimes_tbl ~usage_windows
   match Hashtbl.find_opt runtimes_tbl p.runtime_id with
   | Some (r : Wire_runtime.runtime_option) ->
       provider_quota_status ~now_unix ~provider:r.provider_id usage_windows
-  | None -> Quota_ok
+  | None -> Quota_unreported
 
 let standing_restricts_readiness ~now_unix ~(rt : Runtime_store.t) rid =
   match Runtime_store.standing_for ~runtime_id:rid rt with
@@ -644,7 +661,7 @@ let is_probe_effectively_ok ~now_unix ~rt ~runtimes_tbl ~usage_windows
     match p.reachable with
     | Some true -> (
         match probe_quota_status ~now_unix ~runtimes_tbl ~usage_windows p with
-        | Quota_ok -> true
+        | Quota_ok | Quota_unreported -> true
         | Quota_cooldown _ | Quota_exhausted -> false)
     | Some false | None -> false
 
@@ -656,7 +673,7 @@ let is_probe_effectively_failed ~now_unix ~rt ~runtimes_tbl ~usage_windows
     | Some false -> true
     | Some true -> (
         match probe_quota_status ~now_unix ~runtimes_tbl ~usage_windows p with
-        | Quota_ok -> false
+        | Quota_ok | Quota_unreported -> false
         | Quota_cooldown _ | Quota_exhausted -> true)
     | None -> false
 
@@ -669,6 +686,7 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
   let cooldown_only_n = buckets.cooldown in
   let healthy_n = buckets.healthy in
   let unreported_n = buckets.unreported in
+  let quota_unreported = unreported_n > 0 || buckets.total = 0 in
   let active_probes, _ = Runtime_store.active_and_outside_probes rt in
   let runtimes = Runtime_store.runtime_options rt in
   let runtimes_tbl : (string, Wire_runtime.runtime_option) Hashtbl.t =
@@ -773,6 +791,10 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
       Some
         (H.make_badge ~glyph:Glyph.Transport_stale ~tone:Theme.Status_attention
            (Say.resolve lang (Say.make ~ko:"갱신 지연" ~en:"Stale")))
+    else if quota_unreported then
+      Some
+        (H.make_badge ~glyph:Glyph.Missing_unreported ~tone:Theme.Status_historical
+           (quota_unreported_label ~lang))
     else
       Some
         (H.make_badge ~glyph:Glyph.Live_healthy ~tone:Theme.Status_ok
@@ -897,6 +919,10 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
             , Say.resolve lang
                 (Say.make ~ko:"프로바이더 헬스 갱신 지연"
                    ~en:"Provider health data stale") )
+          else if quota_unreported then
+            ( Theme.Status_historical
+            , Glyph.Missing_unreported
+            , quota_unreported_label ~lang )
           else
             ( Theme.Status_ok
             , Glyph.Live_healthy
@@ -1365,6 +1391,10 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               (Say.make
                  ~ko:(Printf.sprintf "%d 한도 소진" sat_sub_n)
                  ~en:(Printf.sprintf "%d Limit Full" sat_sub_n))))
+    else if reported_n = 0 then
+      Some
+        (H.make_badge ~glyph:Glyph.Missing_unreported ~tone:Theme.Status_historical
+           (quota_unreported_label ~lang))
     else
       Some
         (H.make_badge ~glyph:Glyph.Live_healthy ~tone:Theme.Status_ok
@@ -3280,7 +3310,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   | Some pid ->
                       provider_quota_status ~now_unix ~provider:pid
                         (Observed.to_option rt.usage_windows)
-                  | None -> Quota_ok
+                  | None -> Quota_unreported
                 in
                 let standing_override =
                   standing_override_for ~now_unix ~lang ~rt rid
@@ -3292,8 +3322,8 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       , Theme.Status_critical
                       , Format_val.format_cost Format_val.Exhausted_zero ~lang
                       , "" )
-                  | (Quota_ok | Quota_cooldown _), Some s -> s
-                  | (Quota_ok | Quota_cooldown _), None ->
+                  | (Quota_ok | Quota_unreported | Quota_cooldown _), Some s -> s
+                  | (Quota_ok | Quota_unreported | Quota_cooldown _), None ->
                   match (Hashtbl.find_opt probe_tbl rid, quota_st) with
                   | _, Quota_exhausted ->
                       ( Glyph.Live_failing
@@ -3312,7 +3342,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                           , Theme.Status_critical
                           , format_failover_reason pr
                           , "" ))
-                  | Some pr, Quota_ok when pr.reachable = Some false -> (
+                  | Some pr, (Quota_ok | Quota_unreported) when pr.reachable = Some false -> (
                       match pr.http_status with
                       | Some 429 ->
                           ( Glyph.Live_paused
@@ -3329,7 +3359,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       , Theme.Status_attention
                       , "Cooldown " ^ dur
                       , "" )
-                  | Some pr, Quota_ok -> (
+                  | Some pr, (Quota_ok | Quota_unreported) -> (
                       match pr.reachable with
                       | Some true ->
                           let lat =
@@ -3350,7 +3380,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                           , Theme.Status_active
                           , (if is_primary then "Active" else "Ready")
                           , "" ))
-                  | None, Quota_ok ->
+                  | None, (Quota_ok | Quota_unreported) ->
                       ( (if is_primary then Glyph.Live_healthy
                          else Glyph.Live_idle)
                       , (if is_primary then Theme.Status_ok
@@ -3526,7 +3556,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
           | Some r ->
               provider_quota_status ~now_unix ~provider:r.provider_id
                 (Observed.to_option rt.usage_windows)
-          | None -> Quota_ok
+          | None -> Quota_unreported
         in
         let slot_n = List.length lane.runtime_ids in
         let reach_n =
@@ -3536,7 +3566,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
               else
                 match slot_quota_st rid with
                 | Quota_cooldown _ | Quota_exhausted -> acc
-                | Quota_ok -> (
+                | Quota_ok | Quota_unreported -> (
                     match Hashtbl.find_opt probe_tbl rid with
                     | Some { reachable = Some true; _ } -> acc + 1
                     | Some { reachable = Some false | None; _ } | None -> acc))
@@ -3646,13 +3676,13 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ( Glyph.Live_failing
                       , Theme.Status_critical
                       , Format_val.format_cost Format_val.Exhausted_zero ~lang )
-                  | (Quota_ok | Quota_cooldown _), Some (g, tone, txt, _) ->
+                  | (Quota_ok | Quota_unreported | Quota_cooldown _), Some (g, tone, txt, _) ->
                       (g, tone, txt)
                   | Quota_cooldown dur, None ->
                       ( Glyph.Live_paused
                       , Theme.Status_attention
                       , "Cooldown " ^ dur )
-                  | Quota_ok, None -> (
+                  | (Quota_ok | Quota_unreported), None -> (
                       match Hashtbl.find_opt probe_tbl rid with
                       | Some pr -> (
                           match pr.reachable with

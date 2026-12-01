@@ -716,6 +716,11 @@ let dispatch_stream
       ~next_stage:"stream"
   in
   let send position (request : Agent_turn.turn_request) =
+    (match position with
+     | First -> ()
+     | Narrower _ ->
+       Llm_provider.Complete_stream.emit_stream_event on_event
+         (Llm_provider.Types.PromptProgress Prompt_progress_superseded));
     Agent_types.set_request_tools agent request.tools;
     let tools = Option.value request.Agent_turn.tools_json ~default:[] in
     (* A narrower request that fails before it is sent is no request. The

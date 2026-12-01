@@ -868,7 +868,8 @@ let test_reasoning_and_answer_are_two_channels_of_one_response () =
   Alcotest.(check bool) "the message start does not open a second response" true
     ((current ()).open_activities = response Preview.No_content 2.);
   let prefill processed_tokens =
-    Agent_core.Types.PromptProgress { response_id = "msg_1"; processed_tokens; total_tokens = 26 }
+    Agent_core.Types.PromptProgress
+      (Processing_prompt { response_id = "msg_1"; processed_tokens; total_tokens = 26 })
   in
   Preview.note_stream ~writer ~now:2.6 (prefill 0);
   Preview.note_stream ~writer ~now:2.7 (prefill 16);
@@ -899,7 +900,12 @@ let test_reasoning_and_answer_are_two_channels_of_one_response () =
   Preview.note_stream ~writer ~now:7.2 Agent_core.Types.Connected;
   Alcotest.(check bool) "another physical response clears prior prefill" true
     ((current ()).open_activities =
-     [ Preview.Response_open { channel = Preview.No_content; started_at = 7.2; since = 7.2 } ])
+     [ Preview.Response_open { channel = Preview.No_content; started_at = 7.2; since = 7.2 } ]);
+  Preview.note_stream ~writer ~now:8. (prefill 16);
+  Preview.note_stream ~writer ~now:9. (PromptProgress Prompt_progress_superseded);
+  Alcotest.(check bool) "a narrower candidate clears prior prefill before it connects" true
+    ((current ()).open_activities =
+     [ Preview.Response_open { channel = Preview.No_content; started_at = 9.; since = 9. } ])
 ;;
 
 let test_parallel_tools_stay_open_one_by_one () =

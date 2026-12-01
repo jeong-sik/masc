@@ -732,7 +732,7 @@ let responses_sse_to_events (state : openai_stream_state) event_type data_str
             when Option.equal String.equal state.responses_response_id (Some response_id)
                  && processed_tokens >= 0 && processed_tokens <= total_tokens
                  && total_tokens > 0 ->
-            emit (PromptProgress { response_id; processed_tokens; total_tokens })
+            emit (PromptProgress (Processing_prompt { response_id; processed_tokens; total_tokens }))
           | _ -> ())
        | "response.generation_progress"
        | "response.in_progress"

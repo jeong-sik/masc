@@ -304,7 +304,8 @@ let block_stopped ~tool_use_id ~tool_name before =
 let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
   let work = preview.open_activities in
   match event with
-  | Agent_core.Types.Connected ->
+  | Agent_core.Types.Connected
+  | Agent_core.Types.PromptProgress Prompt_progress_superseded ->
       (match work with
        | Response_open { channel = Prefill _; _ } :: rest ->
            Response_open (open_response ~channel:No_content ~now) :: rest
@@ -315,7 +316,7 @@ let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
        | Response_open _ :: _ -> work
        | Tool_open _ :: _ | [] ->
            Response_open (open_response ~channel:No_content ~now) :: work)
-  | Agent_core.Types.PromptProgress { response_id; processed_tokens; total_tokens } ->
+  | Agent_core.Types.PromptProgress (Processing_prompt { response_id; processed_tokens; total_tokens }) ->
       let channel = Prefill { response_id; processed_tokens; total_tokens } in
       (match work with
        | Response_open { channel = Thinking | Text; _ } :: _ -> work

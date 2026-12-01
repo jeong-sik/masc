@@ -1461,7 +1461,9 @@ let test_responses_prompt_progress () =
       response_id processed_tokens total_tokens
     |> decode "response.prompt_progress"
   in
-  let expected = PromptProgress { response_id = "resp-local"; processed_tokens = 16; total_tokens = 26 } in
+  let expected =
+    PromptProgress (Processing_prompt { response_id = "resp-local"; processed_tokens = 16; total_tokens = 26 })
+  in
   Alcotest.(check bool) "provider counts with matching response" true
     (progress "resp-local" 16 26 = [ expected ]);
   Alcotest.(check bool) "progress is not generated content" false

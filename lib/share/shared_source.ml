@@ -147,6 +147,42 @@ let board_sub_board ~sub_board_id =
       }
 ;;
 
+let wiki_path = "/api/v1/shared/wiki"
+
+(* The names that the wiki routes of the installation read
+   ([Server_shared_wiki_http]). The search words are asked as [q] and are
+   not in this list: they are chosen by [wiki_search]. *)
+let wiki_list_query_names = [ "tag" ]
+let wiki_search_query_names = [ "limit" ]
+
+let wiki_pages ~query =
+  { shape = Listing; path = wiki_path; query = asked ~query wiki_list_query_names }
+;;
+
+let wiki_search ~query =
+  let words =
+    match query "q" with
+    | Some (_ : string) as words -> words
+    | None -> query "query"
+  in
+  match words with
+  | Some words when not (String.equal (String.trim words) "") ->
+    Some
+      { shape = Listing
+      ; path = Printf.sprintf "%s/%s" wiki_path Share_config.reserved_wiki_page
+      ; query = ("q", [ words ]) :: asked ~query wiki_search_query_names
+      }
+  | Some (_ : string) | None -> None
+;;
+
+(* [search] is a page name of the wiki, and the path of the shared search. *)
+let wiki_page ~slug =
+  match Wiki_page_name.validate_page_name slug with
+  | Ok name when not (String.equal name Share_config.reserved_wiki_page) ->
+    Some { shape = Record; path = Printf.sprintf "%s/%s" wiki_path name; query = [] }
+  | Ok (_ : string) | Error (_ : Wiki_page_name.page_name_error) -> None
+;;
+
 let uri_of_request t request =
   Uri.with_query (Uri.with_path t.origin request.path) request.query
 ;;

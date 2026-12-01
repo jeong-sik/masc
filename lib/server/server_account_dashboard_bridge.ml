@@ -1600,7 +1600,9 @@ let add_routes ~shared_source ~sw ~clock ~login ~engine_state router =
   |> Server_route.get
        dashboard_access
        "/api/v1/wiki"
-       (own_or_closed ~own:(handle_wiki_list ~login ~engine_state))
+       (relayed_or_own
+          ~own:(handle_wiki_list ~login ~engine_state)
+          ~relayed:Server_account_shared_relay.wiki_pages)
   |> Server_route.get
        dashboard_access
        "/api/v1/wiki/log"
@@ -1608,7 +1610,9 @@ let add_routes ~shared_source ~sw ~clock ~login ~engine_state router =
   |> Server_route.get
        dashboard_access
        "/api/v1/wiki/search"
-       (own_or_closed ~own:(handle_wiki_search ~login ~engine_state))
+       (relayed_or_own
+          ~own:(handle_wiki_search ~login ~engine_state)
+          ~relayed:Server_account_shared_relay.wiki_search)
   |> Server_route.get
        dashboard_access
        "/api/v1/wiki/lint"
@@ -1616,7 +1620,9 @@ let add_routes ~shared_source ~sw ~clock ~login ~engine_state router =
   |> Server_route.prefix_get
        dashboard_access
        wiki_slug_prefix
-       (own_or_closed ~own:(handle_wiki_get_page ~login ~engine_state))
+       (relayed_or_own
+          ~own:(handle_wiki_get_page ~login ~engine_state)
+          ~relayed:(Server_account_shared_relay.wiki_page ~prefix:wiki_slug_prefix))
   |> Server_route.get
        dashboard_access
        "/api/v1/memory/world"

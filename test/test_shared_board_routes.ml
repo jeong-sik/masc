@@ -756,6 +756,19 @@ let test_the_account_server_reads_this_installation () =
     | Some request -> request
     | None -> fail "a sub-board id was refused"
   in
+  let the_wiki_page =
+    match Shared_source.wiki_page ~slug:chosen_page with
+    | Some request -> request
+    | None -> fail "the chosen page name was refused"
+  in
+  let a_wiki_search =
+    match
+      Shared_source.wiki_search ~query:(fun name ->
+        if String.equal name "q" then Some "release" else None)
+    with
+    | Some request -> request
+    | None -> fail "a search with a word was refused"
+  in
   List.iter
     (fun request ->
        let target = Shared_source.target_of_request request in
@@ -769,6 +782,9 @@ let test_the_account_server_reads_this_installation () =
     ; Shared_source.board_hearths
     ; Shared_source.board_sub_boards
     ; a_sub_board
+    ; Shared_source.wiki_pages ~query:no_query
+    ; the_wiki_page
+    ; a_wiki_search
     ];
   check
     int
@@ -840,6 +856,13 @@ let test_the_account_server_reads_this_installation () =
     [ chosen_hearth ]
     (hearth_names_of (answer "the hearths" Shared_source.board_hearths));
   ignore (answer "the sub-boards" Shared_source.board_sub_boards : string);
+  List.iter
+    (fun (label, request) ->
+       check bool label true (contains (answer label request) chosen_page))
+    [ "the chosen page is listed", Shared_source.wiki_pages ~query:no_query
+    ; "the chosen page", the_wiki_page
+    ; "a search finds the chosen page", a_wiki_search
+    ];
   let before_the_rotation = copy_of_the_token "shared-reader.before-rotation" in
   (match Auth_login.mint_shared_reader ~base_path:installation.base_path with
    | Ok token_file ->

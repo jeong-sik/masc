@@ -3611,10 +3611,11 @@ let cookie_diagnostic_uses_browser_origin () =
     ~bind_host:"127.0.0.1" ~base_url:(Some "https://masc.example") "https_secure_cookies"
 ;;
 
-(* With a shared source the Board of a member is the one of the installation:
-   the bridge asks it with the token of the source and only its own query
-   names, and the routes that would read this server's own base path are
-   closed. No route of either kind asks for the engine of this server. *)
+(* With a shared source the Board and wiki of a member are those of the
+   installation: the bridge asks it with the token of the source and only its
+   own query names, and the other routes that would read this server's own base
+   path are closed. No route of either kind asks for the engine of this
+   server. *)
 let a_member_reads_what_the_installation_shares () =
   with_installation (fun t ->
     Eio.Switch.run (fun sw ->
@@ -3673,6 +3674,12 @@ let a_member_reads_what_the_installation_shares () =
           ; "/api/v1/board/hearths", "/api/v1/shared/board/hearths"
           ; "/api/v1/board/sub-boards", "/api/v1/shared/board/sub-boards"
           ; "/api/v1/board/sub-boards/sb-1", "/api/v1/shared/board/sub-boards/sb-1"
+          ; ( "/api/v1/wiki?tag=ops&source=research&sort=updated&agent=someone"
+            , "/api/v1/shared/wiki?tag=ops" )
+          ; ( "/api/v1/wiki/search?q=x&limit=3&me=someone"
+            , "/api/v1/shared/wiki/search?q=x&limit=3" )
+          ; "/api/v1/wiki/search?query=y", "/api/v1/shared/wiki/search?q=y"
+          ; "/api/v1/wiki/a-page?agent=someone", "/api/v1/shared/wiki/a-page"
           ]
         in
         List.iter
@@ -3714,9 +3721,20 @@ let a_member_reads_what_the_installation_shares () =
                  (List.assoc_opt "cookie" seen.Shared_origin_stub.headers)
              | received -> Alcotest.failf "%s: %d requests" path (List.length received))
           relayed;
-        let not_an_id = send a_member router ~meth:"GET" ~path:"/api/v1/board/p%2F1" in
-        Alcotest.(check int) ("not an id: " ^ not_an_id.body) 404 not_an_id.status;
+        List.iter
+          (fun path ->
+             let reply = send a_member router ~meth:"GET" ~path in
+             Alcotest.(check int) ("not an id: " ^ path ^ " " ^ reply.body) 404 reply.status)
+          [ "/api/v1/board/p%2F1"; "/api/v1/wiki/a%2Fb"; "/api/v1/wiki/A-page" ];
         Alcotest.(check int) "an id that is not one is not asked" 0 (asked_of_the_installation ());
+        (* A search with no words is answered here, as the server's own search
+           answers it. *)
+        List.iter
+          (fun path ->
+             let reply = send a_member router ~meth:"GET" ~path in
+             Alcotest.(check int) ("no words: " ^ path ^ " " ^ reply.body) 400 reply.status)
+          [ "/api/v1/wiki/search"; "/api/v1/wiki/search?q=" ];
+        Alcotest.(check int) "a search with no words is not asked" 0 (asked_of_the_installation ());
         (* What this server would read from its own base path. *)
         let not_shared label (reply : reply) =
           Alcotest.(check int) (label ^ ": " ^ reply.body) 404 reply.status;
@@ -3729,11 +3747,8 @@ let a_member_reads_what_the_installation_shares () =
                401
                (send (fresh_browser ()) router ~meth:"GET" ~path).status;
              not_shared path (send a_member router ~meth:"GET" ~path))
-          [ "/api/v1/wiki"
-          ; "/api/v1/wiki/search?q=x"
-          ; "/api/v1/wiki/log"
+          [ "/api/v1/wiki/log"
           ; "/api/v1/wiki/lint"
-          ; "/api/v1/wiki/a-page"
           ; "/api/v1/published-artifacts"
           ; "/api/v1/published-artifacts/artifact-1"
           ; Attachment_store.url_prefix ^ String.make 64 'a'
@@ -3768,6 +3783,8 @@ let a_member_reads_what_the_installation_shares () =
           ; "a broken installation", "/api/v1/board/hearths", 500, 502, "shared_source_unavailable"
           ; "no such route", "/api/v1/board/hearths", 404, 502, "shared_source_unavailable"
           ; "a post that is not shown", "/api/v1/board/p-1", 404, 404, "not_found"
+          ; "a page that is not shown", "/api/v1/wiki/a-page", 404, 404, "not_found"
+          ; "no wiki route", "/api/v1/wiki", 404, 502, "shared_source_unavailable"
           ])))
 ;;
 

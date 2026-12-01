@@ -153,12 +153,13 @@ val strip_single_user_auth_headers : Httpun.Request.t -> Httpun.Request.t
     [engine_state]; an authorized request while [engine_state ()] is [None]
     answers 503 [{"error":"engine_starting"}].
 
-    With [Some] [shared_source] the Board routes of a member ask that
-    installation ({!Server_account_shared_relay}), and the routes that would read
-    a wiki page, a published artifact or an attachment of this server's own base
-    path, or write a wiki page there, answer 404. None of them reads the base
-    path of this server. With [None] every route reads it. The argument is
-    required, so a server cannot drop the installation it was given. *)
+    With [Some] [shared_source] the Board and wiki reads of a member ask that
+    installation ({!Server_account_shared_relay}) and are judged as
+    {!Member_read}. The wiki log, lint and writes, and the routes that would
+    read a published artifact or an attachment of this server's own base path,
+    answer 404. None of them reads the base path of this server. With [None]
+    every route reads it. The argument is required, so a server cannot drop the
+    installation it was given. *)
 val add_routes
   :  shared_source:Shared_source.t option
   -> sw:Eio.Switch.t

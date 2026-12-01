@@ -157,6 +157,6 @@ let handle_broadcast ~tool_name ~start_time (ctx : context) : tool_result option
 (** masc_messages — retrieve recent messages *)
 let handle_messages ~tool_name ~start_time (ctx : context) : tool_result option =
   let config = ctx.config in
-  let since_seq = arg_get_int ctx "since_seq" 0 in
+  let since_seq = Safe_ops.json_int_opt "since_seq" ctx.arguments in
   let limit = arg_get_int ctx "limit" 10 in
   Some (Tool_result.ok ~tool_name ~start_time (Workspace.get_messages config ~since_seq ~limit))

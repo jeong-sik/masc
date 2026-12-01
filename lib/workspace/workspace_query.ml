@@ -974,8 +974,8 @@ let get_messages_matching config ~since_seq ~limit ~keep =
       ~scan:(Matching keep)
       ~warn_label:"message"
 
-let get_all_messages_raw config ~since_seq =
-  if not (is_initialized config) then []
+let get_messages_after config ~since_seq ~limit =
+  if limit <= 0 || not (is_initialized config) then []
   else
     let msgs_path = messages_dir config in
     let entries =
@@ -991,25 +991,28 @@ let get_all_messages_raw config ~since_seq =
       let use_cache = is_filesystem_backend config in
       let now = if use_cache then Time_compat.now () else 0.0 in
       let yield_meter = Eio_guard.create_yield_meter ~interval:16 () in
-      let rec loop idx acc =
-        if idx < 0 then List.rev acc
+      let rec loop idx remaining acc =
+        if idx < 0 || remaining = 0 then List.rev acc
         else begin
           Eio_guard.yield_step yield_meter;
           let _, name = Array.unsafe_get entries idx in
           let path = Filename.concat msgs_path name in
           match read_cached_message config ~use_cache ~now path with
-          | Ok msg when msg.seq > since_seq -> loop (idx - 1) (msg :: acc)
-          | Ok _ | Error _ -> loop (idx - 1) acc
+          | Ok msg when msg.seq > since_seq -> loop (idx - 1) (remaining - 1) (msg :: acc)
+          | Ok _ | Error _ -> loop (idx - 1) remaining acc
           | exception (Eio.Cancel.Cancelled _ as e) -> raise e
           | exception e ->
             Log.legacy_traceln ~level:Log.Warn ~module_name:"Workspace"
               (Printf.sprintf
                  "[WARN] Failed to read workspace message %s: %s"
                  name (Printexc.to_string e));
-            loop (idx - 1) acc
+            loop (idx - 1) remaining acc
         end
       in
-      loop (count - 1) []
+      loop (count - 1) limit []
+
+let get_all_messages_raw config ~since_seq =
+  get_messages_after config ~since_seq ~limit:max_int
 
 (** List tasks *)
 let list_tasks ?(include_done = false) ?(include_cancelled = false) ?status config =
@@ -1088,7 +1091,10 @@ let get_messages config ~since_seq ~limit =
   let buf = Buffer.create 256 in
   Buffer.add_string buf "Recent Messages\n";
   Buffer.add_string buf "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n";
-  let messages = get_messages_raw config ~since_seq ~limit in
+  let messages = match since_seq with
+    | None -> get_messages_raw config ~since_seq:0 ~limit
+    | Some since_seq -> get_messages_after config ~since_seq ~limit
+  in
   List.iter
     (fun msg ->
       let time_part =
@@ -1096,10 +1102,10 @@ let get_messages config ~since_seq ~limit =
       in
       let time_str = String.map (function 'T' -> ' ' | c -> c) time_part in
       Buffer.add_string buf
-        (Printf.sprintf "[%s] %s: %s\n" time_str msg.from_agent msg.content))
+        (Printf.sprintf "[seq=%d] [%s] %s: %s\n" msg.seq time_str msg.from_agent msg.content))
     messages;
 
-  if Buffer.length buf = 73 then (* Only header *)
+  if messages = [] then
     Buffer.add_string buf "(no new messages)\n";
 
   Buffer.contents buf

@@ -1493,7 +1493,10 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) state id params =
               let statuses = Session.get_agent_statuses registry in
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string (`List statuses))))
           | Messages_markdown ->
-              let since_seq = max 0 (Mcp_server.int_query_param uri "since_seq" ~default:0) in
+              let since_seq =
+                Option.bind (Uri.get_query_param uri "since_seq") int_of_string_opt
+                |> Option.map (max 0)
+              in
               let limit =
                 clamp_resource_limit ~max_limit:max_messages_resource_limit
                   (Mcp_server.int_query_param uri "limit" ~default:10)

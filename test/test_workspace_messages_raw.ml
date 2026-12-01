@@ -2,7 +2,7 @@ module Types = Masc_domain
 
 open Masc
 
-let with_test_env f =
+let with_test_env ?(agent_name = Some "claude") f =
   let tmp_dir = Filename.concat (Filename.get_temp_dir_name ())
     (Printf.sprintf "masc_messages_%d_%d" (Unix.getpid ())
        (int_of_float (Unix.gettimeofday () *. 1000.))) in
@@ -10,7 +10,7 @@ let with_test_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = Workspace.default_config tmp_dir in
-  let _ = Workspace.init config ~agent_name:(Some "claude") in
+  let _ = Workspace.init config ~agent_name in
   try
     f config;
     let _ = Workspace.reset config in
@@ -92,6 +92,45 @@ let test_get_messages_raw_large_history_keeps_newest_window () =
     Alcotest.(check (list string)) "large history keeps newest 3"
       [ "Message 20"; "Message 19"; "Message 18" ] contents
   )
+
+let test_formatted_messages_cursor_pages () =
+  with_test_env ~agent_name:None (fun config ->
+    let rows since_seq =
+      Workspace.get_messages config ~since_seq ~limit:2
+      |> String.split_on_char '\n'
+      |> List.drop 2
+      |> List.filter (fun line -> line <> "")
+    in
+    let check_empty label since_seq =
+      Alcotest.(check (list string)) label ["(no new messages)"] (rows since_seq)
+    in
+    check_empty "empty workspace" None;
+    let send content =
+      Workspace.broadcast ~audience:Workspace_broadcast.System_record config
+        ~from_agent:"claude" ~content
+      |> Result.get_ok
+    in
+    let first = send "first" in
+    let second = send "second" in
+    let third = send "third" in
+    let fourth = send "fourth" in
+    let check_page label since_seq expected =
+      let lines = rows since_seq in
+      Alcotest.(check int) label (List.length expected) (List.length lines);
+      List.iter2
+        (fun (seq, content) line ->
+          Alcotest.(check bool) ("rendered sequence and content: " ^ content) true
+            (String.starts_with ~prefix:(Printf.sprintf "[seq=%d] " seq) line
+             && String.ends_with ~suffix:("claude: " ^ content) line))
+        expected lines
+    in
+    check_page "without cursor, newest messages first" None
+      [fourth.seq, "fourth"; third.seq, "third"];
+    check_page "explicit zero starts with the first unseen sequence" (Some 0)
+      [first.seq, "first"; second.seq, "second"];
+    check_page "second page picks up after the prior final sequence" (Some second.seq)
+      [third.seq, "third"; fourth.seq, "fourth"];
+    check_empty "caught up to latest sequence" (Some fourth.seq))
 
 let test_repeated_mention_delivers_each_canonical_event () =
   with_test_env (fun config ->
@@ -890,6 +929,8 @@ let () =
         test_get_messages_raw_since_seq_stops_early;
       Alcotest.test_case "large history keeps newest window" `Quick
         test_get_messages_raw_large_history_keeps_newest_window;
+      Alcotest.test_case "formatted output carries a resumable sequence" `Quick
+        test_formatted_messages_cursor_pages;
       Alcotest.test_case "identical mentions each deliver" `Quick
         test_repeated_mention_delivers_each_canonical_event;
       Alcotest.test_case "failed write suppresses fanout" `Quick

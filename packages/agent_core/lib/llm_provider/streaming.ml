@@ -151,5 +151,3 @@ let gemini_chunk_to_events = Gemini_stream.gemini_chunk_to_events
     {!Ollama_stream} converts it to {!sse_event} list. *)
 
 let ollama_chunk_to_events = Ollama_stream.ollama_chunk_to_events
-
-[@@@coverage off]

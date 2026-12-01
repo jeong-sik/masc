@@ -412,8 +412,8 @@ let test_acp_cwd_by_posture () =
     | Error error -> fail (Agent_core.Error.to_string error)
   in
   (match cwd Runtime_native_tools.Native_none with
-   | Keeper_acp_runtime.For_testing.Isolated_per_spawn -> ()
-   | Keeper_acp_runtime.For_testing.Keeper_folder dir ->
+   | Keeper_acp_pool.Isolated_per_spawn -> ()
+   | Keeper_acp_pool.Keeper_folder dir ->
      fail ("none ran in a Keeper folder: " ^ dir));
   (match
      Eio_main.run (fun _ ->
@@ -428,8 +428,8 @@ let test_acp_cwd_by_posture () =
      check bool "the none folder does not hold the auth folder" false holds_auth
    | Error error -> fail (Runtime_acp_client.error_to_string error));
   match cwd Runtime_native_tools.Native_read with
-  | Keeper_acp_runtime.For_testing.Isolated_per_spawn -> fail "read ran in a new empty folder"
-  | Keeper_acp_runtime.For_testing.Keeper_folder dir ->
+  | Keeper_acp_pool.Isolated_per_spawn -> fail "read ran in a new empty folder"
+  | Keeper_acp_pool.Keeper_folder dir ->
     check bool "the read folder lies under the runtime root" true
       (within ~root:canary.runtime_root dir);
     check bool "the read folder does not hold the auth folder" false

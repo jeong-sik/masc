@@ -775,157 +775,6 @@ type active_turn_binding =
 (* The folder a Keeper's host runs in, decided once per turn
    ({!native_cwd_of_posture}). The pool key carries it, so every spawn site
    reads the same answer and none has to look at the posture again. *)
-type host_cwd =
-  | Isolated_per_spawn
-  (* [Native_none]: the host gets a new empty folder each time it spawns. *)
-  | Keeper_folder of string
-  (* [Native_read] and [Native_full]: the Keeper's own folder
-     ({!Keeper_native_cwd.resolve}). *)
-
-let equal_host_cwd a b =
-  match a, b with
-  | Isolated_per_spawn, Isolated_per_spawn -> true
-  | Keeper_folder a, Keeper_folder b -> String.equal a b
-  | Isolated_per_spawn, Keeper_folder _ | Keeper_folder _, Isolated_per_spawn -> false
-;;
-
-module Pool_key = struct
-  type t =
-    { keeper_name : string
-    ; runtime_id : string
-    ; tool_surface_sha256 : string
-    ; process_config_sha256 : string
-    ; cwd : host_cwd
-    ; dangerously_skip_permissions : bool
-    }
-
-  let equal a b =
-    String.equal a.keeper_name b.keeper_name
-    && String.equal a.runtime_id b.runtime_id
-    && String.equal a.tool_surface_sha256 b.tool_surface_sha256
-    && String.equal a.process_config_sha256 b.process_config_sha256
-    && equal_host_cwd a.cwd b.cwd
-    && Bool.equal a.dangerously_skip_permissions b.dangerously_skip_permissions
-  ;;
-
-  let hash k =
-    Hashtbl.hash
-      ( k.keeper_name
-      , k.runtime_id
-      , k.tool_surface_sha256
-      , k.process_config_sha256
-      , k.cwd
-      , k.dangerously_skip_permissions )
-  ;;
-end
-
-module Pool_tbl = Hashtbl.Make (Pool_key)
-
-module Keeper_pool = struct
-  type 'a t =
-    { table : 'a Pool_tbl.t
-    ; mutex : Stdlib.Mutex.t
-    }
-
-  let create () = { table = Pool_tbl.create 16; mutex = Stdlib.Mutex.create () }
-
-  let with_lock t f =
-    Stdlib.Mutex.lock t.mutex;
-    match f () with
-    | v ->
-      Stdlib.Mutex.unlock t.mutex;
-      v
-    | exception exn ->
-      Stdlib.Mutex.unlock t.mutex;
-      raise exn
-  ;;
-
-  let count t = with_lock t (fun () -> Pool_tbl.length t.table)
-  let find_opt t key = with_lock t (fun () -> Pool_tbl.find_opt t.table key)
-
-  let install_for_keeper t ~(key : Pool_key.t) ~fresh ~is_alive ~close =
-    let winner, to_close =
-      with_lock t (fun () ->
-        match Pool_tbl.find_opt t.table key with
-        | Some current when is_alive current -> current, [ fresh ]
-        | Some _ | None ->
-          (* Enforce at most one live persistent ACP entry per Keeper: any
-             superseded key (runtime_id, cwd, tool_surface_sha256, or posture
-             switch) and any dead entry at [key] is atomically evicted here. *)
-          let stale =
-            Pool_tbl.fold
-              (fun (k : Pool_key.t) entry acc ->
-                 if String.equal k.keeper_name key.keeper_name
-                 then (k, entry) :: acc
-                 else acc)
-              t.table
-              []
-          in
-          List.iter (fun (k, _) -> Pool_tbl.remove t.table k) stale;
-          Pool_tbl.replace t.table key fresh;
-          fresh, List.map snd stale)
-    in
-    List.iter close to_close;
-    winner
-  ;;
-
-  let evict_if_same t ~key ~target ~close =
-    let removed =
-      with_lock t (fun () ->
-        match Pool_tbl.find_opt t.table key with
-        | Some current when current == target ->
-          Pool_tbl.remove t.table key;
-          Some current
-        | Some _ | None -> None)
-    in
-    Option.iter close removed
-  ;;
-
-  let evict_keeper t ~keeper_name ~close =
-    let matching =
-      with_lock t (fun () ->
-        let entries =
-          Pool_tbl.fold
-            (fun (key : Pool_key.t) entry acc ->
-               if String.equal key.keeper_name keeper_name then (key, entry) :: acc else acc)
-            t.table
-            []
-        in
-        List.iter (fun (key, _) -> Pool_tbl.remove t.table key) entries;
-        List.map snd entries)
-    in
-    List.iter close matching
-  ;;
-
-  let evict_all t ~close =
-    let entries =
-      with_lock t (fun () ->
-        let all = Pool_tbl.fold (fun _ entry acc -> entry :: acc) t.table [] in
-        Pool_tbl.clear t.table;
-        all)
-    in
-    List.iter close entries
-  ;;
-
-  let evict_idle t ~now ~idle_ttl_s ~last_used_at ~is_busy ~close =
-    let stale =
-      with_lock t (fun () ->
-        let entries =
-          Pool_tbl.fold
-            (fun key entry acc ->
-               if (not (is_busy entry)) && now -. last_used_at entry >= idle_ttl_s
-               then (key, entry) :: acc
-               else acc)
-            t.table
-            []
-        in
-        List.iter (fun (key, _) -> Pool_tbl.remove t.table key) entries;
-        List.map snd entries)
-    in
-    List.iter close stale
-  ;;
-end
-
 type pool_entry =
   { client : Acp.t
   ; bridge : Runtime_official_client_mcp_http.t
@@ -942,7 +791,7 @@ type pool_entry =
   ; stop_owner : unit -> unit
   }
 
-let pool : pool_entry Keeper_pool.t = Keeper_pool.create ()
+let pool : pool_entry Keeper_acp_pool.t = Keeper_acp_pool.create ()
 let root_switch_mu = Stdlib.Mutex.create ()
 let registered_root_switch : Eio.Switch.t option ref = ref None
 
@@ -964,11 +813,11 @@ let with_slot_lock mutex f =
 ;;
 
 let evict_entry_if_same key (target : pool_entry) =
-  Keeper_pool.evict_if_same pool ~key ~target ~close:close_pool_entry
+  Keeper_acp_pool.evict_if_same pool ~key ~target ~close:close_pool_entry
 ;;
 
 let evict_keeper ~keeper_name =
-  Keeper_pool.evict_keeper pool ~keeper_name ~close:close_pool_entry
+  Keeper_acp_pool.evict_keeper pool ~keeper_name ~close:close_pool_entry
 ;;
 
 let evict_keeper_for_workspace ~base_path ~keeper_name =
@@ -977,7 +826,7 @@ let evict_keeper_for_workspace ~base_path ~keeper_name =
 ;;
 
 let evict_all () =
-  Keeper_pool.evict_all pool ~close:close_pool_entry
+  Keeper_acp_pool.evict_all pool ~close:close_pool_entry
 ;;
 
 let ensure_root_switch_cleanup root_sw =
@@ -1035,7 +884,7 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
        stream projection read the name back from the started bridge, never
        from the driver. *)
     ~server_name:(Acp.bridge_server_name driver ~owner:keeper_name)
-    (* Pool_key pins tool_surface_sha256, so returning the pinned tool schemas
+    (* The pool key pins tool_surface_sha256, so returning the pinned tool schemas
        unconditionally ensures tools/list serves the full MASC tool catalog
        during Acp.start and session/new before any turn_slot is bound. *)
     ~tool_specs:(fun () -> pinned_tool_specs)
@@ -1115,7 +964,7 @@ let spawn_persistent_entry
       ~env
       ~proc_mgr
       ~clock
-      ~(key : Pool_key.t)
+      ~(key : Keeper_acp_pool.key)
       ~native_posture
       ~skills_dirs
       ~pinned_tool_specs
@@ -1141,9 +990,9 @@ let spawn_persistent_entry
          else (
            let acp_cwd_res =
              match key.cwd with
-             | Isolated_per_spawn ->
+             | Keeper_acp_pool.Isolated_per_spawn ->
                Acp.create_isolated_workspace ~sw:keeper_sw ~prefix:("keeper-" ^ key.keeper_name) ()
-             | Keeper_folder dir -> Ok dir
+             | Keeper_acp_pool.Keeper_folder dir -> Ok dir
            in
            match acp_cwd_res with
            | Error err -> Eio.Promise.resolve resolve_ready (Error err)
@@ -1209,7 +1058,7 @@ let spawn_persistent_entry
                    }
                  in
                  Eio.Switch.on_release keeper_sw (fun () ->
-                   Keeper_pool.evict_if_same pool ~key ~target:entry ~close:ignore);
+                   Keeper_acp_pool.evict_if_same pool ~key ~target:entry ~close:ignore);
                  Eio.Promise.resolve resolve_ready (Ok entry);
                  Eio.Promise.await shutdown_promise)))
      with
@@ -1241,7 +1090,7 @@ let acquire_persistent_entry
       ~env
       ~proc_mgr
       ~clock
-      ~(key : Pool_key.t)
+      ~(key : Keeper_acp_pool.key)
       ~native_posture
       ~skills_dirs
       ~pinned_tool_specs
@@ -1251,18 +1100,17 @@ let acquire_persistent_entry
   : (pool_entry, Acp.error) result
   =
   ensure_root_switch_cleanup root_sw;
-  Keeper_pool.evict_idle
+  Keeper_acp_pool.evict_idle
     pool
     ~now:(Time_compat.now ())
     ~idle_ttl_s
     ~last_used_at:(fun entry -> entry.last_used_at)
     ~is_busy:(fun entry -> Atomic.get entry.in_flight)
     ~close:close_pool_entry;
-  let existing = Keeper_pool.find_opt pool key in
-  match existing with
+  match Keeper_acp_pool.find_opt pool key with
   | Some entry when Acp.is_alive entry.client -> Ok entry
-  | Some dead ->
-    evict_entry_if_same key dead;
+  | previous ->
+    Option.iter (evict_entry_if_same key) previous;
     let* fresh =
       spawn_persistent_entry
         ~root_sw
@@ -1278,31 +1126,7 @@ let acquire_persistent_entry
         ~config
     in
     let winner =
-      Keeper_pool.install_for_keeper
-        pool
-        ~key
-        ~fresh
-        ~is_alive:(fun entry -> Acp.is_alive entry.client)
-        ~close:close_pool_entry
-    in
-    Ok winner
-  | None ->
-    let* fresh =
-      spawn_persistent_entry
-        ~root_sw
-        ~env
-        ~proc_mgr
-        ~clock
-        ~key
-        ~native_posture
-        ~skills_dirs
-        ~pinned_tool_specs
-        ~agent_compaction
-        ~git_author_environment
-        ~config
-    in
-    let winner =
-      Keeper_pool.install_for_keeper
+      Keeper_acp_pool.install_for_keeper
         pool
         ~key
         ~fresh
@@ -2671,7 +2495,7 @@ let seed_past_max_context
    sandbox from, as on the Codex path. *)
 let native_cwd_of_posture ~base_path ~keeper_name ~required_native_posture native_posture =
   match (native_posture : Runtime_native_tools.posture) with
-  | Native_none -> Ok Isolated_per_spawn
+  | Native_none -> Ok Keeper_acp_pool.Isolated_per_spawn
   | Native_read | Native_full ->
     let* sandbox_profile =
       match (required_native_posture : Runtime_native_tools.posture option) with
@@ -2687,7 +2511,7 @@ let native_cwd_of_posture ~base_path ~keeper_name ~required_native_posture nativ
         Ok defaults.sandbox_profile
     in
     Keeper_native_cwd.resolve ~base_path ~keeper_name ~sandbox_profile Keeper_native_cwd.Acp
-    |> Result.map (fun dir -> Keeper_folder dir)
+    |> Result.map (fun dir -> Keeper_acp_pool.Keeper_folder dir)
     |> Result.map_error (config_error ~field:"acp.native_workspace")
 ;;
 
@@ -3256,7 +3080,7 @@ let run_without_lifecycle
          { Acp.limit_tokens = Llm_provider.Input_budget.to_int input_limit; threshold })
       (Runtime.agent_compaction_threshold_of_runtime_id runtime_id)
   in
-  let key : Pool_key.t =
+  let key : Keeper_acp_pool.key =
     { keeper_name
     ; runtime_id
     ; tool_surface_sha256
@@ -3924,9 +3748,9 @@ let run_without_lifecycle
       Eio.Switch.run (fun sw ->
         let* acp_cwd =
           (match key.cwd with
-           | Isolated_per_spawn ->
+           | Keeper_acp_pool.Isolated_per_spawn ->
              Acp.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
-           | Keeper_folder dir -> Ok dir)
+           | Keeper_acp_pool.Keeper_folder dir -> Ok dir)
           |> Result.map_error (fun err ->
             recovery_failure := recovery_failure_of_acp_error err;
             acp_error_to_core_error err)
@@ -4790,20 +4614,6 @@ module For_testing = struct
     start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot ~turn_slot_mutex
   ;;
 
-  type nonrec host_cwd = host_cwd =
-    | Isolated_per_spawn
-    | Keeper_folder of string
-
-  type pool_key = Pool_key.t =
-    { keeper_name : string
-    ; runtime_id : string
-    ; tool_surface_sha256 : string
-    ; process_config_sha256 : string
-    ; cwd : host_cwd
-    ; dangerously_skip_permissions : bool
-    }
-
   let run_serialized_turn = run_serialized_turn
 
-  module Pool = Keeper_pool
 end

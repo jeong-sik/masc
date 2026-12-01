@@ -1206,9 +1206,6 @@ let host_status_json status =
       `Assoc ["request_id", `String request_id; "reason", host_wait_reason_json reason]) status.waiting);
     "issue", Option.fold ~none:`Null ~some:host_issue_to_json status.issue]
 
-(* The frame the worker connection accepts is the package's [max_reply_bytes].
-   What is measured is the arguments object the host sends;
-   the JSON-RPC envelope around it is not counted. *)
 let record_resolved_host_ask e ask_id =
   e.host_cycle_resolved_asks <-
     Option.map (String_set.add ask_id) e.host_cycle_resolved_asks;
@@ -1439,6 +1436,8 @@ let run_host_cycle m e (port : host_port) =
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
       | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ -> ());
     Ok () in
+  (* The package's [max_reply_bytes] bounds the arguments object sent to the
+     worker. Its JSON-RPC envelope is outside that bound. *)
   let deliver request result =
     let request_id = Lane_addon_host_request.request_id request in
     let* arguments = offload (fun () -> Lane_addon_host_delivery.arguments ~store:m.store ~owner ~request

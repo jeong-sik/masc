@@ -6,6 +6,7 @@ type part_kind =
   | Audio
   | Video
   | Document
+  | Unknown_part of string
 
 type skipped_part = {
   index : int;
@@ -46,13 +47,30 @@ type rejection =
   | Resume_present
 
 let ( let* ) = Result.bind
+let refuse fmt = Printf.ksprintf (fun detail -> Error (Not_run_agent_input detail)) fmt
 
-(* atdgen's readers report a malformed or mistyped body with these two. *)
-let parse read text =
-  match read text with
-  | value -> Ok value
+(* One JSON value and nothing after it: Yojson.Safe.from_string refuses
+   trailing text, which atdgen's string readers do not check. *)
+let parse_json body =
+  match Yojson.Safe.from_string body with
+  | `Assoc fields -> Ok fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    refuse "the body is not a JSON object"
+  | exception Yojson.Json_error message -> Error (Not_run_agent_input message)
+;;
+
+(* The 1.0 shape, from a body parse_json already accepted. *)
+let parse_shape body =
+  match Wire_j.run_agent_input_of_string body with
+  | input -> Ok input
   | exception Yojson.Json_error message -> Error (Not_run_agent_input message)
   | exception Atdgen_runtime.Oj_run.Error message -> Error (Not_run_agent_input message)
+;;
+
+(* A key's last value, as JSON.parse and atdgen's record readers keep it. *)
+let field name fields =
+  List.fold_left (fun found (key, value) -> if String.equal key name then Some value else found)
+    None fields
 ;;
 
 let is_digit = function
@@ -60,18 +78,44 @@ let is_digit = function
   | _ -> false
 ;;
 
-(* versioning.md: only the major number decides. A major that is not all
-   digits is unreadable, so "0x1" or "+1" never reads as 1. *)
+let major_of version =
+  match String.index_opt version '.' with
+  | Some dot -> String.sub version 0 dot
+  | None -> version
+;;
+
+(* "007" -> "7"; "0" stays "0". Compared as text, a major of any length
+   cannot overflow an int. *)
+let without_leading_zeros digits =
+  let length = String.length digits in
+  let rec first_nonzero i = if i < length - 1 && digits.[i] = '0' then first_nonzero (i + 1) else i in
+  String.sub digits (first_nonzero 0) (length - first_nonzero 0)
+;;
+
+(* The major version this path speaks: that of the version RUN_STARTED
+   declares. *)
+let supported_major = without_leading_zeros (major_of Ag_ui.protocol_version)
+
+(* versioning.md: only the major number decides. *)
 let protocol_of = function
-  | None -> Ok Unstated
-  | Some raw when String.equal raw Ag_ui.protocol_version -> Ok Exact
-  | Some raw ->
-    let major = List.hd (String.split_on_char '.' raw) in
+  | None | Some `Null -> Ok Unstated
+  | Some (`String raw) when String.equal raw Ag_ui.protocol_version -> Ok Exact
+  | Some (`String raw) ->
+    let major = major_of raw in
     if String.length major = 0 || not (String.for_all is_digit major)
     then Ok (Unreadable raw)
-    else if int_of_string major = 1
+    else if String.equal (without_leading_zeros major) supported_major
     then Ok (Other_minor raw)
     else Error (Other_major raw)
+  | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+    refuse "protocolVersion is not a string"
+;;
+
+let check_resume = function
+  | None | Some `Null | Some (`List []) -> Ok ()
+  | Some (`List (_ :: _)) -> Error Resume_present
+  | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) ->
+    refuse "resume is not a list"
 ;;
 
 let last_user_message messages =
@@ -84,24 +128,36 @@ let last_user_message messages =
     messages
 ;;
 
-let part_of_json index json =
-  parse Wire_j.content_part_of_string (Yojson.Safe.to_string json)
-  |> Result.map (fun (part : Wire.content_part) ->
-    match part with
-    | Text { text } -> `Text text
-    | Image _ -> `Skipped { index; kind = Image }
-    | Audio _ -> `Skipped { index; kind = Audio }
-    | Video _ -> `Skipped { index; kind = Video }
-    | Document _ -> `Skipped { index; kind = Document })
+let part_kind_of_type = function
+  | "image" -> Image
+  | "audio" -> Audio
+  | "video" -> Video
+  | "document" -> Document
+  | other -> Unknown_part other
 ;;
 
-(* A user message's content is plain text or an ordered list of parts
-   (UserMessage.content). *)
+(* A part is an object tagged by "type" (UserMessage.content). Only a text
+   part must have its own shape; any other is skipped by its type. *)
+let part_of_json index = function
+  | `Assoc fields ->
+    (match field "type" fields with
+     | Some (`String "text") ->
+       (match field "text" fields with
+        | Some (`String text) -> Ok (`Text text)
+        | Some _ | None -> refuse "content part %d is a text part without string text" index)
+     | Some (`String part_type) -> Ok (`Skipped { index; kind = part_kind_of_type part_type })
+     | Some _ | None -> refuse "content part %d has no string type" index)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    refuse "content part %d is not an object" index
+;;
+
+(* A user message's content is plain text or an ordered list of parts. *)
 let request_of_user (message : Wire.message) =
   let turn texts skipped =
-    match texts with
-    | [] -> No_text { message_id = message.id; skipped }
-    | _ :: _ -> Turn { message_id = message.id; text = String.concat "" texts; skipped }
+    let text = String.concat "" texts in
+    if String.equal (String.trim text) ""
+    then No_text { message_id = message.id; skipped }
+    else Turn { message_id = message.id; text; skipped }
   in
   match message.content with
   | Some (`String text) -> Ok (turn [ text ] [])
@@ -119,26 +175,21 @@ let request_of_user (message : Wire.message) =
     let texts = List.filter_map (function `Text text -> Some text | `Skipped _ -> None) parts in
     let skipped = List.filter_map (function `Skipped part -> Some part | `Text _ -> None) parts in
     Ok (turn texts skipped)
-  | Some _ | None ->
-    Error
-      (Not_run_agent_input
-         (Printf.sprintf "user message %s has no text or part-list content" message.id))
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _) | None ->
+    refuse "user message %s has no text or part-list content" message.id
 ;;
 
 let interpret ~keeper_name body =
-  let* (input : Wire.run_agent_input) = parse Wire_j.run_agent_input_of_string body in
+  let* fields = parse_json body in
+  let* protocol = protocol_of (field "protocolVersion" fields) in
+  let* (input : Wire.run_agent_input) = parse_shape body in
   let expected = Ag_ui.keeper_thread_id keeper_name in
   let* () =
     if String.equal input.thread_id expected
     then Ok ()
     else Error (Thread_mismatch { expected; received = input.thread_id })
   in
-  let* () =
-    match input.resume with
-    | None | Some [] -> Ok ()
-    | Some (_ :: _) -> Error Resume_present
-  in
-  let* protocol = protocol_of input.protocol_version in
+  let* () = check_resume (field "resume" fields) in
   let* request =
     match last_user_message input.messages with
     | None -> Ok No_user_message

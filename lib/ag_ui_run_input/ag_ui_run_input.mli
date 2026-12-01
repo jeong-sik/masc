@@ -7,12 +7,14 @@
     either checked here or ignored by design. *)
 
 (** A content part the turn cannot use. 1.0 forbids failing a run over one
-    ([run-input.md]), so the path skips it and says so. *)
+    ([run-input.md]), so the path skips it and says so. A part type 1.0 does
+    not name is skipped the same way: a later 1.x may add one. *)
 type part_kind =
   | Image
   | Audio
   | Video
   | Document
+  | Unknown_part of string  (** The part's [type]. *)
 
 type skipped_part = {
   index : int;  (** Position in the message's content list, from 0. *)
@@ -26,7 +28,7 @@ type protocol =
   | Exact  (** ["1.0"]. *)
   | Unstated
   | Other_minor of string  (** Major 1, not ["1.0"]. *)
-  | Unreadable of string  (** No integer major. *)
+  | Unreadable of string  (** The text before the first dot is not all digits. *)
 
 type request =
   | Turn of {
@@ -40,7 +42,8 @@ type request =
       message_id : string;
       skipped : skipped_part list;
     }
-      (** The last user message has no text part: no turn either. *)
+      (** The last user message's text is empty or blank: no turn either.
+          The chat stream path treats a blank message the same way. *)
 
 type t = {
   run_id : string;  (** Echoed on this response's [RUN_*] and not stored. *)
@@ -61,8 +64,13 @@ type rejection =
       (** masc never interrupts a run, so there is nothing to resume. *)
 
 val interpret : keeper_name:string -> string -> (t, rejection) result
-(** [interpret ~keeper_name body] reads the request body. The thread must be
-    {!Ag_ui.keeper_thread_id} of [keeper_name]. *)
+(** [interpret ~keeper_name body] reads the request body. The body must be
+    one JSON object. [protocolVersion] is judged first, then the 1.0 shape;
+    the thread must be {!Ag_ui.keeper_thread_id} of [keeper_name].
+
+    A [null] [protocolVersion] or [resume] reads as absent, as
+    [@ag-ui/client] reads a [null] it receives. A key given twice keeps its
+    last value, as [JSON.parse] does. *)
 
 val rejection_message : rejection -> string
 (** The body of the 400 response. *)

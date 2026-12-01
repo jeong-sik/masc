@@ -1331,7 +1331,7 @@ let decode_keeper_turns json =
   decode_list "keepers" decode_keeper_turn_row rows
 
 
-let decode_turn_slot slot =
+let with_validated_turn_slot slot ~on_ok =
   let* starts_at = required_int_field slot "starts_at" in
   let count = required_nonnegative_int_field slot in
   let* ok = count "ok" in
@@ -1343,11 +1343,38 @@ let decode_turn_slot slot =
   let* own = count "own" in
   let* unknown = count "unknown" in
   if starts_at mod turn_slot_seconds <> 0 then
-    Error (Printf.sprintf "recent_turns slot %d is not on a half-hour boundary" starts_at)
+    Error
+      (Printf.sprintf "recent_turns slot %d is not on a half-hour boundary"
+         starts_at)
   else if scheduled + reacted + chat + own + unknown <> ok + rested + failed then
     Error
-      (Printf.sprintf "recent_turns slot %d: causes do not add up to its outcomes" starts_at)
-  else Ok { starts_at; ok; rested; failed; scheduled; reacted; chat; own; unknown }
+      (Printf.sprintf
+         "recent_turns slot %d: causes do not add up to its outcomes" starts_at)
+  else
+    on_ok ~starts_at ~ok ~rested ~failed ~scheduled ~reacted ~chat ~own ~unknown
+
+let decode_turn_slot slot =
+  with_validated_turn_slot slot
+    ~on_ok:(fun ~starts_at ~ok ~rested ~failed ~scheduled ~reacted ~chat ~own
+                ~unknown ->
+      Ok
+        {
+          starts_at;
+          ok;
+          rested;
+          failed;
+          scheduled;
+          reacted;
+          chat;
+          own;
+          unknown;
+        })
+
+let validate_turn_slot_starts_at slot =
+  with_validated_turn_slot slot
+    ~on_ok:(fun ~starts_at ~ok:_ ~rested:_ ~failed:_ ~scheduled:_ ~reacted:_
+                ~chat:_ ~own:_ ~unknown:_ ->
+      Ok starts_at)
 
 let rec turn_slots_strictly_ascending prev = function
   | [] -> true
@@ -1387,33 +1414,11 @@ let validate_turn_pulse json =
   | Ok (Some rt) ->
       let* _known_since = required_nonnegative_float rt "known_since" in
       let* raw_slots = optional_list_field rt "slots" in
-      let validate_slot slot =
-        let* starts_at = required_int_field slot "starts_at" in
-        let count = required_nonnegative_int_field slot in
-        let* ok = count "ok" in
-        let* rested = count "rested" in
-        let* failed = count "failed" in
-        let* scheduled = count "scheduled" in
-        let* reacted = count "reacted" in
-        let* chat = count "chat" in
-        let* own = count "own" in
-        let* unknown = count "unknown" in
-        if starts_at mod turn_slot_seconds <> 0 then
-          Error
-            (Printf.sprintf "recent_turns slot %d is not on a half-hour boundary"
-               starts_at)
-        else if scheduled + reacted + chat + own + unknown <> ok + rested + failed then
-          Error
-            (Printf.sprintf
-               "recent_turns slot %d: causes do not add up to its outcomes"
-               starts_at)
-        else Ok starts_at
-      in
       let seen : (int, unit) Hashtbl.t option ref = ref None in
       let rec check prev idx = function
         | [] -> Ok ()
         | slot :: rest -> (
-            match validate_slot slot with
+            match validate_turn_slot_starts_at slot with
             | Error msg ->
                 Error (Printf.sprintf "recent_turns.slots[%d]: %s" idx msg)
             | Ok starts_at -> (

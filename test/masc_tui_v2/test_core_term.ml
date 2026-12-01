@@ -125,6 +125,44 @@ let test_grapheme_sanitize_and_glyphs () =
       Alcotest.(check int) ("ascii glyph width 1: " ^ a) 1 (Grapheme.display_width a))
     Glyph.all
 
+let test_put_text_fast_general_parity () =
+  let st =
+    Style.make ~fg:(Color.of_rgb Theme.default.text_primary)
+      ~bg:(Color.of_rgb Theme.default.surface_0) ~attrs:Attr.bold ()
+  in
+  let cases =
+    [
+      ("mixed ascii latin1 e2 hangul fit", 20, 0, Rect.make ~x:0 ~y:0 ~w:20 ~h:1, "ab©·─가나漢字z");
+      ("odd boundary wide ellipsis", 10, 0, Rect.make ~x:0 ~y:0 ~w:7 ~h:1, "ab·가나");
+      ("even boundary wide exact fit", 10, 0, Rect.make ~x:0 ~y:0 ~w:8 ~h:1, "ab·가나");
+      ("ascii prefix clip before non-ascii", 10, 0, Rect.make ~x:0 ~y:0 ~w:3 ~h:1, "abcdef한");
+      ("offset x inside clip", 14, 2, Rect.make ~x:1 ~y:0 ~w:8 ~h:1, "é─가나A");
+      ("space and wide only", 10, 1, Rect.make ~x:0 ~y:0 ~w:6 ~h:1, " 가나 ");
+    ]
+  in
+  List.iter
+    (fun (label, cols, x, clip, text) ->
+      let g_fast = Cell_grid.create ~cols ~rows:1 in
+      let g_gen = Cell_grid.create ~cols ~rows:1 in
+      ignore (Cell_grid.put_text g_gen ~x:0 ~y:0 ~style:Style.default "한" : int);
+      Cell_grid.put_ascii g_gen ~x:0 ~y:0 ~style:Style.default ' ';
+      Alcotest.(check bool) (label ^ ": fast grid starts without wide") false
+        (Cell_grid.Raw.row_has_wide g_fast).(0);
+      Alcotest.(check bool) (label ^ ": general grid starts with wide flag") true
+        (Cell_grid.Raw.row_has_wide g_gen).(0);
+      let adv_fast = Cell_grid.put_text ~clip g_fast ~x ~y:0 ~style:st text in
+      let adv_gen = Cell_grid.put_text ~clip g_gen ~x ~y:0 ~style:st text in
+      Alcotest.(check int) (label ^ ": advance matches") adv_gen adv_fast;
+      for col = 0 to cols - 1 do
+        Alcotest.(check bool)
+          (Printf.sprintf "%s: col %d cell matches" label col)
+          true
+          (Cell_grid.cell_equal
+             (Cell_grid.get g_fast ~x:col ~y:0)
+             (Cell_grid.get g_gen ~x:col ~y:0))
+      done)
+    cases
+
 (* ---- (b) 256-entry Braille LUT UTF-8 validity ---- *)
 let test_braille_lut () =
   Alcotest.(check int) "256 entries" 256 (Array.length Cell_grid.braille_lut);
@@ -1062,6 +1100,7 @@ let () =
         [
           Alcotest.test_case "wide CJK overwrite partner cleanup" `Quick test_wide_cjk_overwrite;
           Alcotest.test_case "control stripping & glyph width-1" `Quick test_grapheme_sanitize_and_glyphs;
+          Alcotest.test_case "put_text fast vs general loop parity" `Quick test_put_text_fast_general_parity;
           Alcotest.test_case "256-entry Braille LUT UTF-8 validity" `Quick test_braille_lut;
         ] );
       ( "presenter",

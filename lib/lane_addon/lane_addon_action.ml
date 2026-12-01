@@ -142,7 +142,22 @@ let check_arguments ~include_input ~schema ~name ~args =
     match include_input, rejection.violation with
     | false, Field_errors errors ->
         String.concat ", " (List.map describe_field_constraint errors)
-    | _, _ -> rejection.message)
+    | false, Argument_out_of_range { path; keyword; declared } ->
+        Printf.sprintf "%s must satisfy %s %s" path
+          (Tool_input_contract.bound_keyword_json_name keyword)
+          (Yojson.Safe.to_string declared)
+    | true, _
+    | false, (Schema_not_registered
+             | Schema_declares_required_without_properties
+             | Schema_unusable _
+             | Schema_bound_malformed _
+             | Arguments_for_fieldless_schema
+             | Retired_transition_alias _
+             | Arguments_did_not_arrive
+             | Unsupported_fields _
+             | No_one_of_branch_matches
+             | Several_one_of_branches_match
+             | Validation_raised _) -> rejection.message)
 
 let alternative_label index schema =
   let member key = Json_util.assoc_member_opt key schema in

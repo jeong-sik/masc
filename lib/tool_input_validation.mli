@@ -61,6 +61,7 @@ type violation = Tool_input_contract.violation =
   | Argument_out_of_range of
       { path : string
       ; keyword : bound_keyword
+      ; declared : Yojson.Safe.t
       }
   | Validation_raised of { exception_text : string }
 

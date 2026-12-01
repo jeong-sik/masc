@@ -52,6 +52,7 @@ type violation =
   | Argument_out_of_range of
       { path : string
       ; keyword : bound_keyword
+      ; declared : Yojson.Safe.t
       }
   | Validation_raised of { exception_text : string }
 
@@ -427,6 +428,7 @@ type constraint_failure =
   | Out_of_range of
       { path : string
       ; keyword : bound_keyword
+      ; declared : Yojson.Safe.t
       ; message : string
       }
   | Malformed_bound of
@@ -535,7 +537,7 @@ let numeric_constraint_failure ~path ~keyword ~declared value =
   | None -> Some (malformed_bound ~path ~keyword:(Numeric_bound keyword) ~declared)
   | Some bound ->
     let out_of_range message =
-      Out_of_range { path; keyword = Numeric_bound keyword; message }
+      Out_of_range { path; keyword = Numeric_bound keyword; declared; message }
     in
     (match numeric_of_json value with
      | None ->
@@ -619,6 +621,7 @@ let count_constraint_failure ~path ~keyword ~declared value =
            (Out_of_range
               { path
               ; keyword = Count_bound keyword
+              ; declared
               ; message =
               (match keyword with
                | Min_length ->
@@ -1064,9 +1067,9 @@ let check_arguments ~contract ~(schema : Yojson.Safe.t option) ~name ~args =
                         errors)
                  | Agent_core.Tool_input_validation.Valid _ ->
                    (match schema_constraint_failure schema prepared_args with
-                    | Some (Out_of_range { path; keyword; message }) ->
+                    | Some (Out_of_range { path; keyword; declared; message }) ->
                       reject
-                        (Argument_out_of_range { path; keyword })
+                        (Argument_out_of_range { path; keyword; declared })
                         (Printf.sprintf "Tool '%s' %s" name message)
                     | Some (Malformed_bound { path; keyword; message }) ->
                       reject

@@ -27,6 +27,9 @@ type bound_keyword =
   | Numeric_bound of numeric_keyword
   | Count_bound of count_keyword
 
+val bound_keyword_json_name : bound_keyword -> string
+(** The JSON Schema keyword for the declared bound. *)
+
 (** The rule an argument object broke. Constructors for schema defects
     ([Schema_*]) are masc's fault, not the caller's.
 
@@ -53,6 +56,7 @@ type violation =
   | Argument_out_of_range of
       { path : string
       ; keyword : bound_keyword
+      ; declared : Yojson.Safe.t
       }
   | Validation_raised of { exception_text : string }
 

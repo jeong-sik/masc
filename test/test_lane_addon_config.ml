@@ -1171,6 +1171,14 @@ let judge_source_schema_is_enforced () =
     (`String "x") "(2 matched)";
   check_union_error "unnamed alternatives identify their position and expected type" [branch]
     (`Int 1) "Alternative 1: /value requires string";
+  let minimum = `Assoc ["type", `String "number"; "minimum", `Int 0] in
+  let number_union = `Assoc ["type", `String "number"; "oneOf", `List [minimum]] in
+  (match Lane_addon_action.validate_value ~schema:number_union ~name:"value" (`Int (-123456)) with
+   | Ok _ -> fail "value below minimum was accepted"
+   | Error message ->
+       check bool "numeric errors name the field and schema bound" true
+         (contains message "Alternative 1: value must satisfy minimum 0");
+       check bool "numeric errors omit the submitted value" false (contains message "-123456"));
   let unconstrained = `Assoc ["type",`String "object";"properties",`Assoc [];
     "additionalProperties",`Bool false] in
   check bool "pure union cannot silently ignore object constraints" true

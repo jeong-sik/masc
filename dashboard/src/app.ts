@@ -60,6 +60,8 @@ import {
   toggleRail,
 } from './shell/shell-state'
 
+import { DocumentPageViewerHost } from './workspaces/knowledge/document-page-viewer-state'
+
 const LazyFastApprovalStrip = lazy(async () => ({
   default: (await import('./shell/fast-approval-strip')).FastApprovalStrip,
 }))
@@ -656,6 +658,7 @@ export function App(): VNode {
 
       ${mobile && html`<${MobileNav} />`}
       <${ShellToastHost} />
+      <${DocumentPageViewerHost} />
 
       ${paletteMounted && html`
         <${Suspense} fallback=${null}>

@@ -4,7 +4,15 @@
  * Shared by `<AttachmentComposer>` (Keeper Chat + Board) and `<AttachmentGallery>`.
  */
 
-import type { AttachmentKind } from '../../api/attachments'
+import {
+  DOCUMENT_FORMATS,
+  DOCUMENT_FORMAT_EXTENSIONS,
+  DOCUMENT_FORMAT_LABELS,
+  DOCUMENT_FORMAT_WIRE_MIME,
+  documentFormatOfFilename,
+  documentFormatOfMime,
+  type AttachmentKind,
+} from '../../api/attachments'
 
 export const ALLOWED_IMAGE_TYPES: readonly string[] = [
   'image/png',
@@ -13,9 +21,13 @@ export const ALLOWED_IMAGE_TYPES: readonly string[] = [
   'image/gif',
 ]
 
-export const ALLOWED_DOCUMENT_TYPES: readonly string[] = [
-  'application/pdf',
-]
+export const ALLOWED_DOCUMENT_TYPES: readonly string[] = DOCUMENT_FORMATS.map(
+  (fmt) => DOCUMENT_FORMAT_WIRE_MIME[fmt],
+)
+
+export const ALLOWED_DOCUMENT_EXTENSIONS: readonly string[] = DOCUMENT_FORMATS.map(
+  (fmt) => DOCUMENT_FORMAT_EXTENSIONS[fmt],
+)
 
 export const ALLOWED_AUDIO_TYPES: readonly string[] = [
   'audio/mpeg',
@@ -39,7 +51,15 @@ export const ALLOWED_ATTACHMENT_TYPES: readonly string[] = [
   ...ALLOWED_VIDEO_TYPES,
 ]
 
-export const ATTACHMENT_INPUT_ACCEPT = 'image/*,application/pdf,audio/*,video/mp4,video/webm,video/quicktime'
+export const ATTACHMENT_INPUT_ACCEPT = [
+  'image/*',
+  ...ALLOWED_DOCUMENT_EXTENSIONS,
+  ...ALLOWED_DOCUMENT_TYPES,
+  'audio/*',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+].join(',')
 
 /** Default per-file limit for images/documents/audio: 20 MiB. */
 export const DEFAULT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
@@ -59,6 +79,11 @@ const MIME_ALIAS_MAP: Readonly<Record<string, string>> = {
   'audio/mp3': 'audio/mpeg',
   'video/x-m4v': 'video/mp4',
   'image/jpg': 'image/jpeg',
+  'application/vnd.haansoft-hwp': DOCUMENT_FORMAT_WIRE_MIME.hwp,
+  'application/x-hwp-v5': DOCUMENT_FORMAT_WIRE_MIME.hwp,
+  'application/x-hwpx': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+  'application/vnd.hancom.hwpx': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+  'application/x-hwp+zip': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
 }
 
 const EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
@@ -67,7 +92,15 @@ const EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
-  '.pdf': 'application/pdf',
+  '.pdf': DOCUMENT_FORMAT_WIRE_MIME.pdf,
+  '.hwp': DOCUMENT_FORMAT_WIRE_MIME.hwp,
+  '.hwpx': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+  '.doc': DOCUMENT_FORMAT_WIRE_MIME.doc,
+  '.docx': DOCUMENT_FORMAT_WIRE_MIME.docx,
+  '.xls': DOCUMENT_FORMAT_WIRE_MIME.xls,
+  '.xlsx': DOCUMENT_FORMAT_WIRE_MIME.xlsx,
+  '.ppt': DOCUMENT_FORMAT_WIRE_MIME.ppt,
+  '.pptx': DOCUMENT_FORMAT_WIRE_MIME.pptx,
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.wave': 'audio/wav',
@@ -111,16 +144,23 @@ export function normalizeAttachmentMimeType(rawMime: string): string {
   return MIME_ALIAS_MAP[base] ?? base
 }
 
+const ZIP_CONTAINER_MIMES = new Set(['application/zip', 'application/x-zip-compressed'])
+const ZIP_DOCUMENT_EXTENSIONS = new Set(['.hwpx', '.docx', '.xlsx', '.pptx'])
+
 /**
  * Resolve the effective MIME type for a browser `File`, normalizing aliases
  * (`audio/x-midi` -> `audio/midi`, `audio/x-wav` -> `audio/wav`, `video/x-m4v` -> `video/mp4`)
- * and falling back to filename extension when the browser supplies empty or
- * `application/octet-stream` MIME types.
+ * and falling back to filename extension when the browser supplies empty,
+ * `application/octet-stream`, or generic ZIP MIME types for OOXML/HWPX packages.
  */
 export function resolveAttachmentMimeType(file: Pick<File, 'name' | 'type'>): string {
   const raw = normalizeAttachmentMimeType(file.type)
-  if (raw && raw !== 'application/octet-stream') return raw
   const ext = fileExtensionOf(file.name)
+  const genericContainer =
+    !raw
+    || raw === 'application/octet-stream'
+    || (ZIP_CONTAINER_MIMES.has(raw) && ZIP_DOCUMENT_EXTENSIONS.has(ext))
+  if (!genericContainer) return raw
   if (ext && EXTENSION_MIME_MAP[ext]) return EXTENSION_MIME_MAP[ext]
   return raw || 'application/octet-stream'
 }
@@ -180,6 +220,14 @@ export function videoFormatBadge(mimeType: string, filename?: string | null): st
   }
 }
 
+export function documentFormatBadge(mimeType: string, filename?: string | null): string {
+  const fromMime = documentFormatOfMime(mimeType)
+  if (fromMime !== null) return DOCUMENT_FORMAT_LABELS[fromMime]
+  const fromName = documentFormatOfFilename(filename)
+  if (fromName !== null) return DOCUMENT_FORMAT_LABELS[fromName]
+  return 'DOC'
+}
+
 export function maxBytesForAttachmentMime(mimeType: string, explicitMaxBytes?: number): number {
   if (typeof explicitMaxBytes === 'number' && Number.isFinite(explicitMaxBytes) && explicitMaxBytes > 0) {
     return explicitMaxBytes
@@ -205,7 +253,7 @@ export function validateAttachmentFile(
   }
 
   if (!ALLOWED_ATTACHMENT_TYPES.includes(mime)) {
-    return `${file.name || '파일'}: 지원하지 않는 형식입니다 (${mime}). PNG, JPEG, WebP, GIF, PDF, MP3/WAV/OGG/MIDI/M4A/WebM 오디오, MP4/WebM/MOV 비디오만 가능합니다.`
+    return `${file.name || '파일'}: 지원하지 않는 형식입니다 (${mime}). PNG/JPEG/WebP/GIF, PDF·HWP·HWPX·DOC·DOCX·XLS·XLSX·PPT·PPTX 문서, MP3/WAV/OGG/MIDI/M4A/WebM 오디오, MP4/WebM/MOV 비디오만 가능합니다.`
   }
 
   if (file.size <= 0) {

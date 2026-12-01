@@ -328,11 +328,24 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     })
   })
 
-  it('auto-loads WAV audio player card and renders document download card in <AttachmentGallery>', async () => {
+  it('auto-loads WAV audio player card, renders 9-format <DocumentPreviewCard> for PDF, and keeps download fallback for non-document binaries in <AttachmentGallery>', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
-    const fetchMock = vi.fn<typeof fetch>(async () =>
-      new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'Content-Type': 'audio/wav' } }),
-    )
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/rendition')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              status: 'unavailable',
+              unavailable: { kind: 'image_missing', setup_command: 'masc document-renderer-setup' },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'Content-Type': 'audio/wav' } })
+    })
     vi.stubGlobal('fetch', fetchMock)
     const createObjectURL = vi.fn(() => 'blob:mock-audio')
     const revokeObjectURL = vi.fn()
@@ -360,16 +373,29 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
       width: null,
       height: null,
     })
+    const fallbackAtt = makeAttachmentRef({
+      id: `att_${'c'.repeat(64)}`,
+      attachment_id: `att_${'c'.repeat(64)}`,
+      url: `/api/v1/attachments/att_${'c'.repeat(64)}`,
+      kind: 'document',
+      mime_type: 'application/octet-stream',
+      filename: 'archive.bin',
+      bytes: 2048,
+      width: null,
+      height: null,
+    })
 
     const view = render(html`
-      <${AttachmentGallery} attachments=${[audioAtt, docAtt]} workspaceEpoch=${currentSessionEpoch()} />
+      <${AttachmentGallery} attachments=${[audioAtt, docAtt, fallbackAtt]} workspaceEpoch=${currentSessionEpoch()} />
     `)
 
     const audioCard = view.getByTestId('attachment-audio-card')
     expect(audioCard).toBeTruthy()
     expect(audioCard.textContent).toContain('WAV')
-    expect(view.getByTestId('attachment-document-card')).toBeTruthy()
+    expect(view.getByTestId('document-preview-card')).toBeTruthy()
     expect(view.getByText('spec.pdf')).toBeTruthy()
+    expect(view.getByTestId('attachment-document-card')).toBeTruthy()
+    expect(view.getByText('archive.bin')).toBeTruthy()
 
     // Auto-loads immediately without needing an extra click
     await waitFor(() => {

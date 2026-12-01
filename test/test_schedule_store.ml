@@ -2848,30 +2848,43 @@ let test_inline_notes_in_both_ledgers_are_corrupt () =
   let mirror = schedules_recovery_path config in
   let note_log = schedule_notes_path config in
   let notes_before = Fs_compat.load_file note_log in
-  let old_ledger =
+  let fields =
     match Workspace_core.read_json config primary with
-    | `Assoc fields ->
-      let fields = List.remove_assoc "note_last_written_at" fields in
-      Yojson.Safe.to_string (`Assoc (("notes", `List []) :: fields))
+    | `Assoc fields -> List.remove_assoc "note_last_written_at" fields
     | _ -> fail "expected a schedule ledger object"
   in
-  Workspace_core.write_text config primary old_ledger;
-  Workspace_core.write_text config mirror old_ledger;
-  (match read_state_observed config with
-   | Error (Corrupt_read_ledger { primary_err = _; recovery_err = Some _ }) -> ()
-   | Error error -> fail (read_error_to_string error)
-   | Ok _ -> fail "an older mirror was accepted for observation");
-  (match read_notes_for_schedule_result config ~schedule_id:request.schedule_id with
-   | Error (Corrupt_notes_ledger _) -> ()
-   | Error _ -> fail "expected a corrupt notes ledger error"
-   | Ok _ -> fail "notes escaped ledger validation");
-  (match append "must not append" 102.0 with
-   | Error (Corrupt_ledger { primary_err = _; recovery_err = Some _ }) -> ()
-   | Error error -> fail (store_error_to_string error)
-   | Ok _ -> fail "two older ledgers allowed an authoritative write");
-  check string "primary preserved" old_ledger (Fs_compat.load_file primary);
-  check string "mirror preserved" old_ledger (Fs_compat.load_file mirror);
-  check string "notes log preserved" notes_before (Fs_compat.load_file note_log)
+  let assert_refusal notes =
+    let old_ledger = Yojson.Safe.to_string (`Assoc (("notes", `List notes) :: fields)) in
+    Workspace_core.write_text config primary old_ledger;
+    Workspace_core.write_text config mirror old_ledger;
+    (match read_state_observed config with
+     | Error (Corrupt_read_ledger { primary_err = _; recovery_err = Some _ }) -> ()
+     | Error error -> fail (read_error_to_string error)
+     | Ok _ -> fail "an older mirror was accepted for observation");
+    (match read_notes_for_schedule_result config ~schedule_id:request.schedule_id with
+     | Error (Corrupt_notes_ledger _) -> ()
+     | Error _ -> fail "expected a corrupt notes ledger error"
+     | Ok _ -> fail "notes escaped ledger validation");
+    (match append "must not append" 102.0 with
+     | Error (Corrupt_ledger { primary_err = _; recovery_err = Some _ }) -> ()
+     | Error error -> fail (store_error_to_string error)
+     | Ok _ -> fail "two older ledgers allowed an authoritative write");
+    check string "primary preserved" old_ledger (Fs_compat.load_file primary);
+    check string "mirror preserved" old_ledger (Fs_compat.load_file mirror);
+    check string "notes log preserved" notes_before (Fs_compat.load_file note_log)
+  in
+  let inline_note =
+    Schedule_domain.schedule_note_to_yojson
+      { note_id = "1"
+      ; schedule_id = request.schedule_id
+      ; author_id = "operator"
+      ; author_kind = Human_operator
+      ; created_at = 100.0
+      ; body = "only in the legacy ledger"
+      }
+  in
+  assert_refusal [];
+  assert_refusal [ inline_note ]
 ;;
 
 let test_corrupt_notes_log_fails_closed_and_torn_tail_recovers () =

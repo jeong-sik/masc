@@ -301,23 +301,32 @@ else
   # command" is expected noise, but a helper that dies at start is not a
   # missing workspace: every main build exited at start on an undecodable tool
   # TOML (#44049), and this branch reported only that the workspace was not
-  # resolved. The file exists only while the helper runs: the trap removes it
-  # when a signal ends the script in that window, and the text moves into
-  # resolve_errors afterwards. A signal that lands after mktemp created the
-  # file and before the assignment below, or SIGKILL, still leaves it.
-  resolve_stderr=""
-  # A signal trap replaces the default "terminate" action, so each signal
-  # trap must exit itself (128+n); that exit then runs the EXIT trap.
-  trap 'rm -f "$resolve_stderr"' EXIT HUP INT TERM
+  # resolved. A tracked child and wait keep the public installer shell
+  # interruptible while the helper resolves the workspace.
+  resolve_capture=""
+  resolve_pid=""
+  cleanup_workspace_resolution() {
+    trap '' HUP INT TERM
+    if [ -n "$resolve_pid" ]; then
+      kill -TERM "$resolve_pid" 2>/dev/null || true
+      wait "$resolve_pid" 2>/dev/null || true
+    fi
+    if [ -n "$resolve_capture" ]; then rm -rf "$resolve_capture"; fi
+  }
+  trap cleanup_workspace_resolution EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  resolve_stderr=$(mktemp "${TMPDIR:-/tmp}/masc-resolve-workspace.XXXXXX")
+  resolve_capture=$(mktemp -d "${TMPDIR:-/tmp}/masc-resolve-workspace.XXXXXX")
+  "$preflight_helper" "${resolve_args[@]}" >"$resolve_capture/output" 2>"$resolve_capture/errors" &
+  resolve_pid=$!
   resolve_status=0
-  resolution=$("$preflight_helper" "${resolve_args[@]}" 2>"$resolve_stderr") || resolve_status=$?
-  resolve_errors=$(cat "$resolve_stderr")
-  rm -f "$resolve_stderr"
-  trap - EXIT HUP INT TERM HUP INT TERM
+  wait "$resolve_pid" || resolve_status=$?
+  resolve_pid=""
+  resolution=$(cat "$resolve_capture/output")
+  resolve_errors=$(cat "$resolve_capture/errors")
+  cleanup_workspace_resolution
+  trap - EXIT HUP INT TERM
   if [ "$resolve_status" -eq 0 ]; then
     :
   elif "$preflight_helper" build-commit >/dev/null 2>&1 \

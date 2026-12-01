@@ -209,7 +209,11 @@
   masc.otel_genai
   masc.otel_dispatch_hook
   masc.otel_spans
-  masc.pool_metrics)
+  masc.pool_metrics
+  masc.candle_exchange
+  masc.candle_exchange_mcp
+  masc.rbac_projection
+  masc.world_pack)
  (preprocess
   (pps
    ppx_enumerate))

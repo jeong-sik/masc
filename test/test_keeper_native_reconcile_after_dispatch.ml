@@ -123,7 +123,7 @@ let run_case ~how root =
   in
   let runner : Keeper_owner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true); execute;
-     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())} in
+     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner)
     workspace |> require "install Owner" |> ignore;
   Keeper_direct_native_continuation.complete_restart_settlements
@@ -323,7 +323,7 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
     {ready=(fun ~keeper_name:_ -> true);
      execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
        Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected boot dispatch";outcome_ref=None});
-     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())} in
+     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(if with_runner then Some runner else None)
     workspace |> require "install before runtime" |> ignore;
   let owner = Registry.get ~base_path:root ~keeper_name |> require "installed original Owner" in
@@ -392,7 +392,7 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
     {ready=(fun ~keeper_name:_ -> true);
      execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
        Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected late boot dispatch";outcome_ref=None});
-     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())} in
+     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   check int "the first inventory has no metadata Owners" 0
     (Registry.install_from_store ~sw ~operation_runner:(if before_ready then Some runner else None)
        workspace |> require "empty inventory before runtime");

@@ -409,6 +409,22 @@ let start_fixture_agent ~root row =
 
 (* A guest that ends cleanly takes its agent with it, and the runtime
    removes the published socket file. *)
+let create_fake_volume_image ~root name =
+  let bytes = Bytes.make 2048 '\000' in
+  Bytes.set_uint16_le bytes (1024 + 0x38) 0xEF53;
+  Bytes.set_int32_le bytes (1024 + 0x100)
+    (if Sys.file_exists (Filename.concat root "discard-absent") then 0l else 0x0400l);
+  write (Filename.concat root (name ^ ".img")) (Bytes.to_string bytes)
+
+(* Tests that intend the legacy volume resolution must model a pre-existing
+   legacy volume image before boot (the creation path never writes one, so
+   the fake's inspect would otherwise lie about the volume). *)
+let seed_legacy_volumes root =
+  let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  let build = value (Microvm.build_volume_name ~keeper_name:keeper) in
+  create_fake_volume_image ~root work;
+  create_fake_volume_image ~root build
+
 let retire_fixture_agent ~root row =
   List.iter (fun path ->
     match Unix.unlink path with
@@ -451,16 +467,11 @@ let rec provider_command root args =
     if Sys.file_exists (file "image-inspect-override") then print_string (read (file "image-inspect-override"))
     else answer (image_inspect root reference)
   | "volume" :: "inspect" :: name :: _ ->
-    (* A test that wants the legacy resolution writes the [legacy-volumes]
-       marker before boot; its volume inspect answers present for the
-       legacy names, as the fake's create handler would have built them.
-       All other boots resolve to [Workspace_scoped]. *)
-    if Sys.file_exists (file "legacy-volumes")
-       && (name = value (Microvm.work_volume_name ~keeper_name:keeper)
-           || name = value (Microvm.build_volume_name ~keeper_name:keeper))
-    then answer (`List [`Assoc ["configuration", `Assoc ["name", `String name;
-        "format", `String "ext4"; "source", `String (file (name ^ ".img"))]]])
-    else if Sys.file_exists (file (name ^ ".img")) then
+    (* A test that wants [Legacy] resolution seeds the legacy volume images
+       before boot (see [seed_legacy_volumes]); the real file is what the
+       fake's create handler would have built, so inspect and volume list
+       agree. Every other boot resolves to [Workspace_scoped]. *)
+    if Sys.file_exists (file (name ^ ".img")) then
       answer (`List [`Assoc ["configuration", `Assoc ["name", `String name;
         "format", `String "ext4"; "source", `String (file (name ^ ".img"))]]])
     else exit 1
@@ -487,11 +498,7 @@ let rec provider_command root args =
       Fs_compat.remove_tree (fixture_build_root root)
   | "volume" :: "create" :: rest ->
     let name = List.hd (List.rev rest) in
-    let bytes = Bytes.make 2048 '\000' in
-    Bytes.set_uint16_le bytes (1024 + 0x38) 0xEF53;
-    Bytes.set_int32_le bytes (1024 + 0x100)
-      (if Sys.file_exists (file "discard-absent") then 0l else 0x0400l);
-    write (file (name ^ ".img")) (Bytes.to_string bytes);
+    create_fake_volume_image ~root name;
     (let build_names =
        [ value (Microvm.build_volume_name ~keeper_name:keeper)
        ; value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper) ]
@@ -515,14 +522,14 @@ let rec provider_command root args =
         | _script :: "-c" :: "-eu" :: image :: _ -> image
         | _ -> fail "claims helper did not carry its command" in
       let legacy_name = value (Microvm.work_volume_name ~keeper_name:keeper) in
-      let scoped_name = value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper) in
-      let expected_for volume_name =
-        Microvm.apple_volume_claim_add_argv ~keeper_name:keeper ~volume_name ~image ~claimant
+      let expected =
+        Microvm.apple_volume_claim_add_argv ~keeper_name:keeper ~volume_name:legacy_name
+          ~image ~claimant
       in
-      (* Both legacy and scoped volume names are accepted, because newer code
-         mounts scoped workspace volumes since #54406. *)
-      (match expected_for legacy_name, expected_for scoped_name with
-       | "container" :: e1, "container" :: e2 when args = e1 || args = e2 -> ()
+      (* Production claims only in the [Legacy] resolution, so only the
+         legacy volume name is expected here. *)
+      (match expected with
+       | "container" :: e when args = e -> ()
        | _ -> fail "unexpected non-guest helper");
       let marker = file "work-volume-claims.json" in
       let claims = if Sys.file_exists marker then match json marker with
@@ -1987,7 +1994,7 @@ let adoption_read = function
   | _ -> false
 
 let test_absent_discard_boots_only_the_guest_and_the_claims_helper () = with_fixture @@ fun root ->
-  write (Filename.concat root "legacy-volumes") "";
+  seed_legacy_volumes root;
   write (Filename.concat root "discard-absent") "";
   boot root;
   let operations = calls root in
@@ -2007,7 +2014,7 @@ let test_absent_discard_boots_only_the_guest_and_the_claims_helper () = with_fix
     [Keeper_sandbox_runtime_setup.normalize_base_path_for_hash root] (fixture_claimants root)
 
 let test_unconfirmed_claim_blocks_guest_and_retains_evidence () = with_fixture @@ fun root ->
-  write (Filename.concat root "legacy-volumes") "";
+  seed_legacy_volumes root;
   let failure = Filename.concat root "claim-report-failure" in
   write failure "";
   let status, stderr = step_captured root "turn" in
@@ -2109,6 +2116,7 @@ let assert_modeled_build_link root checkout =
 let test_work_resource_alias_does_not_cleanup_later_output () =
   List.iter (fun operation -> with_fixture (fun root ->
     initialize_build_filesystem root;
+    seed_legacy_volumes root;
     let status, stderr = step_captured root operation in
     (match status with Unix.WEXITED 0 -> ()
      | _ -> failf "%s: resource alias handoff failed: %s" operation stderr);
@@ -2201,6 +2209,7 @@ let test_temporary_target_failure_recovers_without_invalidation () =
 let test_unknown_symlink_effect_survives_resource_aliases () =
   List.iter (fun operation -> with_fixture (fun root ->
     initialize_build_filesystem root;
+    seed_legacy_volumes root;
     write (Filename.concat root "build-effect-status-2-link") "";
     write (Filename.concat root "apply-before-build-failure") "";
     let status, stderr = step_captured root operation in
@@ -2769,8 +2778,14 @@ let test_foreign_apple_guest_is_preserved () =
     save_json guest_path (foreign_guest (json guest_path) ~state);
     let original = read guest_path in
     let snapshot_inode = (Unix.lstat (snapshot_path root)).Unix.st_ino in
-    let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
-    let build = value (Microvm.build_volume_name ~keeper_name:keeper) in
+    (* The boot above is unmarked, so production resolves to the
+       workspace-scoped names and creates their images. *)
+    let work =
+      value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper)
+    in
+    let build =
+      value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper)
+    in
     let images = List.map (fun name ->
       let path = Filename.concat root (name ^ ".img") in path, read path) [work; build] in
     let before = List.length (calls root) in
@@ -2894,6 +2909,7 @@ let test_checkout_observation_cannot_late_forget_handoff () = with_fixture @@ fu
   check int "race does not delete a guest" 0 (count "delete" root)
 
 let test_captured_authority_rechecks_sequential_replacement () = with_fixture @@ fun root ->
+  seed_legacy_volumes root;
   let status, stderr = step_captured root "authority-collision" in
   (match status with Unix.WEXITED 0 -> () | _ -> failf "captured authority fixture failed: %s" stderr);
   check int "both owners boot their own guest" 2 (count_guest_runs root);
@@ -3035,6 +3051,59 @@ let test_unverified_work_mount_blocks_handoff () =
     ["work-mount-absent", "microvm_work_volume_not_mounted:"
     ; "work-mount-unverified", "microvm_work_volume_probe_unverified:"]
 
+(* With no pre-existing volume, a fresh Apple boot resolves to the
+   workspace-scoped names and mounts only those. This pins the fresh-host
+   default; the mount-probe fixture accepts either naming form, so without
+   this a legacy-mounting regression would slip through. *)
+let test_plain_boot_mounts_only_the_scoped_workspace_volumes () =
+  with_fixture @@ fun root ->
+  boot root;
+  let scoped_work =
+    value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper)
+  in
+  let scoped_build =
+    value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper)
+  in
+  let legacy_work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  let legacy_build = value (Microvm.build_volume_name ~keeper_name:keeper) in
+  let guest = json (Filename.concat root "guest.json") in
+  let mounts =
+    match field "configuration" guest |> field "mounts" with
+    | `List mounts -> mounts
+    | _ -> fail "fixture guest mounts are not an array"
+  in
+  let mount_name destination =
+    let rec find = function
+      | [] -> None
+      | mount :: rest ->
+        (match field "destination" mount with
+         | `String name when name = destination ->
+           (match field "type" mount with
+            | `Assoc ["volume", `Assoc volume] ->
+              (match List.assoc_opt "name" volume with
+               | Some (`String name) -> Some name
+               | Some _ | None -> None)
+            | _ -> None)
+         | _ -> find rest)
+    in
+    find mounts
+  in
+  check (option string) "the work mount uses the workspace-scoped name"
+    (Some scoped_work) (mount_name (Microvm.work_volume_guest_root));
+  check (option string) "the build mount uses the workspace-scoped name"
+    (Some scoped_build) (mount_name (Microvm.build_volume_guest_root));
+  let created =
+    List.filter_map (function
+      | "volume" :: "create" :: rest -> Some (List.hd (List.rev rest))
+      | _ -> None) (calls root)
+  in
+  check bool "only scoped volumes are created" true
+    (List.for_all (fun name -> name = scoped_work || name = scoped_build) created);
+  check bool "the legacy work volume is never created" false
+    (List.mem legacy_work created);
+  check bool "the legacy build volume is never created" false
+    (List.mem legacy_build created)
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--provider" :: root :: arguments -> provider root arguments
@@ -3082,6 +3151,7 @@ let () =
         test_case "differently targeted build link is preserved without effects" `Quick test_differently_targeted_build_link_is_preserved_without_effects;
         test_case "real build warnings reach the actual scan path" `Quick test_real_build_warning_on_the_actual_scan_path;
         test_case "invalid or oversized scan dispatches no link effects" `Quick test_invalid_or_oversized_scan_never_dispatches_link_effects;
+        test_case "plain boot mounts only the scoped workspace volumes" `Quick test_plain_boot_mounts_only_the_scoped_workspace_volumes;
         test_case "forgotten guest rejects old scan completion" `Quick test_forgotten_guest_rejects_old_scan_completion;
         test_case "helper uncertainty preserves guest on adopt and replace" `Quick test_helper_uncertainty_preserves_guest_on_adopt_and_replace;
         test_case "wrapped image adopts without relabelling or boot effects" `Quick test_wrapped_image_adopts_without_relabelling_or_boot_effects;

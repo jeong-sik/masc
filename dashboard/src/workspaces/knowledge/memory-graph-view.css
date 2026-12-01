@@ -1,0 +1,725 @@
+/*
+ * Memory Graph View — 100% OKLCH Role/Semantic Tokens (SPEC.md SSOT)
+ * Covers: Interactive SVG Category/Merge/World Graph, Minimap, Pele/Mermaid,
+ * Formation Tree, UPlot chart-brushing pills, and Before->After Diff cards.
+ */
+
+.mg-shell {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 0.75rem;
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-md, 10px);
+  padding: 0.9rem 1rem;
+  min-width: 0;
+}
+
+.kp-scroll-pane > .uplot-host,
+.kp-scroll-pane > .mg-shell,
+.kn-scroll-body > .uplot-host,
+.kn-scroll-body > .mg-shell {
+  flex-shrink: 0;
+}
+
+.mg-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.mg-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.mg-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.mg-subtitle {
+  font-size: 0.78rem;
+  color: var(--fg-3);
+}
+
+/* Segmented control pattern */
+.mg-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-sm, 8px);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+}
+
+.mg-seg-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-3);
+  font-size: 0.78rem;
+  font-weight: 500;
+  padding: 0.34rem 0.68rem;
+  border-radius: calc(var(--r-sm, 8px) - 2px);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.mg-seg-btn:hover {
+  color: var(--fg-1);
+  background: var(--bg-3);
+}
+
+.mg-seg-btn[aria-selected='true'] {
+  background: var(--bg-3);
+  color: var(--fg-1);
+  border-color: var(--line-2);
+  box-shadow: inset 0 -1px 0 var(--brass-1);
+}
+
+.mg-seg-count {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--fg-3);
+}
+
+/* Filter chips & active brush strip */
+.mg-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mg-cat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.mg-cat-chip {
+  appearance: none;
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-size: 0.75rem;
+  padding: 0.24rem 0.56rem;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.mg-cat-chip:hover {
+  border-color: var(--line-2);
+  color: var(--fg-1);
+}
+
+.mg-cat-chip[aria-pressed='true'] {
+  background: color-mix(in oklch, var(--brass-1) 18%, var(--bg-2));
+  border-color: var(--brass-1);
+  color: var(--fg-1);
+}
+
+.mg-cat-chip--molt {
+  border-color: var(--warn-line, var(--warn-fg));
+}
+
+.mg-zoom-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.mg-zoom-btn {
+  appearance: none;
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  padding: 0.24rem 0.48rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.mg-zoom-btn:hover {
+  border-color: var(--line-2);
+  color: var(--fg-1);
+}
+
+.mg-brush-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.42rem 0.7rem;
+  border-radius: var(--r-sm, 8px);
+  background: color-mix(in oklch, var(--info-fg) 12%, var(--bg-1));
+  border: 1px solid var(--info-line, var(--line-2));
+  font-size: 0.78rem;
+  color: var(--fg-1);
+}
+
+.mg-note-banner {
+  padding: 0.42rem 0.7rem;
+  border-radius: var(--r-sm, 8px);
+  background: color-mix(in oklch, var(--warn-fg) 11%, var(--bg-1));
+  border: 1px solid var(--warn-line, var(--warn-fg));
+  font-size: 0.78rem;
+  color: var(--warn-fg);
+}
+
+/* Interactive SVG Stage */
+.mg-stage-wrap {
+  position: relative;
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-sm, 8px);
+  background:
+    radial-gradient(circle at 1px 1px, color-mix(in oklch, var(--line-1) 55%, transparent) 1px, transparent 0) 0 0 / 20px 20px,
+    var(--bg-1);
+  overflow: hidden;
+  min-height: 360px;
+  height: 460px;
+  user-select: none;
+  touch-action: none;
+}
+
+.mg-stage-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.mg-stage-svg.is-panning {
+  cursor: grabbing;
+}
+
+/* SVG semantic tokens */
+.mg-cluster-box {
+  fill: color-mix(in oklch, var(--bg-2) 86%, transparent);
+  stroke: var(--line-2);
+  stroke-width: 1.25;
+}
+
+.mg-cluster-box--ok { stroke: color-mix(in oklch, var(--ok-fg) 48%, var(--line-2)); }
+.mg-cluster-box--warn { stroke: color-mix(in oklch, var(--warn-fg) 62%, var(--line-2)); }
+.mg-cluster-box--err { stroke: color-mix(in oklch, var(--err-fg) 60%, var(--line-2)); }
+.mg-cluster-box--info { stroke: color-mix(in oklch, var(--info-fg) 52%, var(--line-2)); }
+.mg-cluster-box--brass { stroke: color-mix(in oklch, var(--brass-1) 58%, var(--line-2)); }
+.mg-cluster-box--stalled { stroke: color-mix(in oklch, var(--stalled-fg) 55%, var(--line-2)); }
+
+.mg-cluster-title {
+  fill: var(--fg-1);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mg-cluster-sub {
+  fill: var(--fg-3);
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+}
+
+.mg-node {
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.mg-node.is-dimmed {
+  opacity: 0.28;
+}
+
+.mg-node-rect {
+  fill: var(--bg-2);
+  stroke: var(--line-2);
+  stroke-width: 1.25;
+  transition: stroke 120ms ease, stroke-width 120ms ease;
+}
+
+.mg-node:hover .mg-node-rect {
+  stroke: var(--fg-2);
+  stroke-width: 1.75;
+}
+
+.mg-node.is-selected .mg-node-rect {
+  stroke: var(--brass-1);
+  stroke-width: 2.4;
+  fill: var(--bg-3);
+}
+
+.mg-node-accent--ok { fill: var(--ok-fg); }
+.mg-node-accent--info { fill: var(--info-fg); }
+.mg-node-accent--warn { fill: var(--warn-fg); }
+.mg-node-accent--err { fill: var(--err-fg); }
+.mg-node-accent--brass { fill: var(--brass-1); }
+.mg-node-accent--stalled { fill: var(--stalled-fg); }
+
+.mg-node-tag {
+  fill: var(--fg-3);
+  font-size: 10px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.mg-node-badge {
+  fill: var(--fg-2);
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+
+.mg-node-title {
+  fill: var(--fg-1);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.mg-node-sub {
+  fill: var(--fg-3);
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+
+.mg-edge-path {
+  fill: none;
+  stroke-width: 1.6;
+  transition: opacity 140ms ease, stroke-width 140ms ease;
+}
+
+.mg-edge-path.is-dimmed {
+  opacity: 0.16;
+}
+
+.mg-edge-path.is-active {
+  stroke-width: 2.5;
+}
+
+.mg-edge--ok { stroke: var(--ok-fg); color: var(--ok-fg); }
+.mg-edge--info { stroke: var(--info-fg); color: var(--info-fg); }
+.mg-edge--warn { stroke: var(--warn-fg); color: var(--warn-fg); }
+.mg-edge--err { stroke: var(--err-fg); color: var(--err-fg); }
+.mg-edge--brass { stroke: var(--brass-1); color: var(--brass-1); }
+.mg-edge--stalled { stroke: var(--stalled-fg); color: var(--stalled-fg); }
+
+.mg-edge-pill-bg {
+  fill: var(--bg-1);
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+
+.mg-edge-pill-text {
+  fill: var(--fg-2);
+  font-size: 9.5px;
+  font-family: var(--font-mono);
+}
+
+/* Minimap overlay (ui-pattern-atlas minimap) */
+.mg-minimap {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 176px;
+  height: 112px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: color-mix(in oklch, var(--bg-0) 88%, transparent);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+.mg-minimap-cluster {
+  fill: color-mix(in oklch, var(--bg-3) 80%, transparent);
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+
+.mg-minimap-node {
+  fill: var(--fg-3);
+}
+
+.mg-minimap-node--selected {
+  fill: var(--brass-1);
+}
+
+.mg-minimap-viewport {
+  fill: color-mix(in oklch, var(--brass-1) 14%, transparent);
+  stroke: var(--brass-1);
+  stroke-width: 1.5;
+}
+
+/* Legend strip */
+.mg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8rem;
+  font-size: 0.74rem;
+  color: var(--fg-3);
+}
+
+.mg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.mg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.mg-dot--ok { background: var(--ok-fg); }
+.mg-dot--info { background: var(--info-fg); }
+.mg-dot--brass { background: var(--brass-1); }
+.mg-dot--warn { background: var(--warn-fg); }
+.mg-dot--err { background: var(--err-fg); }
+
+/* Node Detail Inspector */
+.mg-inspector {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm, 8px);
+  background: var(--bg-1);
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.mg-inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mg-inspector-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.76rem;
+  color: var(--fg-3);
+}
+
+.mg-inspector-claim {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--fg-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mg-inspector-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.mg-link-btn {
+  appearance: none;
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: 0.74rem;
+  padding: 0.22rem 0.5rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.mg-link-btn:hover {
+  border-color: var(--brass-1);
+  color: var(--fg-1);
+}
+
+/* Pele / Mermaid panel */
+.mg-mermaid-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.mg-mermaid-stage {
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-sm, 8px);
+  background: var(--bg-1);
+  padding: 0.85rem;
+  overflow: auto;
+  max-height: 460px;
+}
+
+.mg-mermaid-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.mg-mermaid-src {
+  margin: 0;
+  padding: 0.65rem;
+  border-radius: 6px;
+  background: var(--bg-0);
+  border: 1px solid var(--line-1);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--fg-2);
+  overflow-x: auto;
+}
+
+/* Formation Tree panel with scroll-shadows */
+.mg-tree-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  max-height: 460px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+  background:
+    linear-gradient(var(--bg-2) 30%, transparent),
+    linear-gradient(transparent, var(--bg-2) 70%) 0 100%,
+    radial-gradient(farthest-side at 50% 0, color-mix(in oklch, var(--bg-0) 45%, transparent), transparent),
+    radial-gradient(farthest-side at 50% 100%, color-mix(in oklch, var(--bg-0) 45%, transparent), transparent) 0 100%;
+  background-repeat: no-repeat;
+  background-size: 100% 24px, 100% 24px, 100% 10px, 100% 10px;
+  background-attachment: local, local, scroll, scroll;
+}
+
+.mg-tree-cluster {
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-sm, 8px);
+  background: var(--bg-1);
+  padding: 0.5rem 0.75rem;
+}
+
+.mg-tree-summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--fg-1);
+  list-style: none;
+}
+
+.mg-tree-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0 0 0 0.7rem;
+  border-left: 1px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.mg-tree-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+  padding: 0.42rem 0.55rem;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+}
+
+.mg-tree-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+}
+
+.mg-tree-edge {
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  color: var(--fg-3);
+  padding-left: 0.5rem;
+}
+
+.mg-tree-edge--err {
+  color: var(--err-fg);
+}
+
+.mg-empty {
+  padding: 1.4rem;
+  text-align: center;
+  color: var(--fg-3);
+  font-size: 0.82rem;
+  border: 1px dashed var(--line-1);
+  border-radius: var(--r-sm, 8px);
+}
+
+/* UPlot chart-brushing controls */
+.uplot-header-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.uplot-brush-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  color: var(--info-fg);
+  background: color-mix(in oklch, var(--info-fg) 14%, var(--bg-1));
+  border: 1px solid var(--info-line, var(--info-fg));
+}
+
+.uplot-brush-hint {
+  font-size: 0.73rem;
+  color: var(--fg-3);
+}
+
+.uplot-brush-clear {
+  padding: 0.1rem 0.42rem;
+  font-size: 0.72rem;
+}
+
+/* Structured Before -> After Diff cards */
+.mg-diff-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.mg-diff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  font-size: 0.76rem;
+  color: var(--fg-3);
+}
+
+.mg-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.55rem;
+}
+
+.mg-diff-pane {
+  padding: 0.55rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.mg-diff-pane--before {
+  border-left: 3px solid var(--err-fg);
+}
+
+.mg-diff-pane--after {
+  border-left: 3px solid var(--ok-fg);
+}
+
+.mg-diff-label {
+  font-size: 0.7rem;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  color: var(--fg-3);
+}
+
+.mg-diff-text {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--fg-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mg-diff-raw {
+  margin-top: 0.2rem;
+}
+
+/* Category distribution bar strip (Keeper Memory Tab) */
+.mg-cat-dist {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mg-cat-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+}
+
+.mg-cat-bar-seg {
+  height: 100%;
+  min-width: 6px;
+}
+
+.mg-cat-bar-seg--ok { background: var(--ok-fg); }
+.mg-cat-bar-seg--info { background: var(--info-fg); }
+.mg-cat-bar-seg--warn { background: var(--warn-fg); }
+.mg-cat-bar-seg--err { background: var(--err-fg); }
+.mg-cat-bar-seg--brass { background: var(--brass-1); }
+.mg-cat-bar-seg--stalled { background: var(--stalled-fg); }
+
+@media (pointer: coarse), (max-width: 720px) {
+  .mg-seg-btn,
+  .mg-cat-chip,
+  .mg-zoom-btn,
+  .mg-link-btn,
+  .uplot-brush-clear {
+    min-height: var(--mobile-touch-target-min, 44px);
+    padding-inline: 0.75rem;
+  }
+
+  .mg-stage-wrap {
+    height: 360px;
+  }
+
+  .mg-minimap {
+    width: 132px;
+    height: 86px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mg-seg-btn,
+  .mg-cat-chip,
+  .mg-node,
+  .mg-node-rect,
+  .mg-edge-path {
+    transition: none;
+  }
+}

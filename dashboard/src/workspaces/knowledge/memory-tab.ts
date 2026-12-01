@@ -31,12 +31,15 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { UPlotChart, formatBrushRangeLabel, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
 import {
+  buildWorldSynthesisGraphLayout,
   computeWorldFlowBucketSizeSec,
   decodeWorldMemoryEdges,
   matchesWorldFlowBrushRange,
+  normalizeCategory,
   parseStructuredDiffEntry,
   type WorldMemoryEdge,
 } from './memory-graph-model'
+import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import {
   buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
@@ -135,11 +138,14 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const worldLate = useLateRead(worldObs)
   const diffLate = useLateRead(diffObs)
   const world = worldObs.kind === 'value' ? worldObs.data.world : null
+  const worldEdges = worldObs.kind === 'value' ? worldObs.data.edges : []
   const diffData = diffObs.kind === 'value' ? diffObs.data : null
   const [section, setSection] = useState<MemorySection>('claims')
   const visibleSection = world === null ? 'diff' : section
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
+  const [graphCategoryFilter, setGraphCategoryFilter] = useState<string | null>(null)
+  const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
 
   // Librarian Recovery Act panel state
   const [actKeeper, setActKeeper] = useState<string | null>(null)
@@ -225,6 +231,28 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     return [s.timestamps, s.added, s.retracted, s.netTotal]
   }, [diffData])
 
+  const worldCategories = useMemo(() => {
+    if (!world) return []
+    const counts = new Map<string, number>()
+    for (const c of world.claims) {
+      const cat = normalizeCategory(c.category ?? 'fact')
+      counts.set(cat, (counts.get(cat) ?? 0) + 1)
+    }
+    return [...counts.entries()]
+      .map(([category, count]) => ({ category, count }))
+      .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
+  }, [world])
+
+  const worldGraphLayout = useMemo(() => {
+    if (!world) return null
+    return buildWorldSynthesisGraphLayout({
+      claims: world.claims,
+      edges: worldEdges,
+      activeConflicts: world.activeConflicts,
+      categoryFilter: graphCategoryFilter,
+    })
+  }, [world, worldEdges, graphCategoryFilter])
+
   const claimColumns = useMemo<readonly DataTableColumn<WorldClaimRow>[]>(() => [
     {
       id: 'claim',
@@ -234,9 +262,22 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       cell: (r) => html`
         <div class="kn-stack-1">
           <span>${r.claim}</span>
-          <span class="mono kn-sub-id">
-            ${r.claimId}${r.category ? ` · ${r.category}` : ''}${r.scope ? ` · ${r.scope}` : ''}
-          </span>
+          <div class="kn-chips">
+            <span class="mono kn-sub-id">
+              ${r.claimId}${r.category ? ` · ${r.category}` : ''}${r.scope ? ` · ${r.scope}` : ''}
+            </span>
+            <button
+              type="button"
+              class="btn-ghost kn-btn-compact"
+              onClick=${() => {
+                const claimCat = normalizeCategory(r.category ?? 'fact')
+                setGraphCategoryFilter((cur) => (cur && normalizeCategory(cur) !== claimCat ? null : cur))
+                setFocusClaimReq((prev) => ({ rawId: r.claimId, seq: (prev?.seq ?? 0) + 1 }))
+              }}
+            >
+              그래프 보기
+            </button>
+          </div>
         </div>
       `,
     },
@@ -487,6 +528,17 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           brushHint="드래그하여 Diff 시간 범위 필터"
           emptyLabel="선택한 기간 내 메모리 변동 틱이 없습니다."
       />`}
+
+      ${worldGraphLayout && html`
+        <${MemoryGraphView}
+          primaryLayout=${worldGraphLayout}
+          availableCategories=${worldCategories}
+          activeCategoryFilter=${graphCategoryFilter}
+          onCategoryFilterChange=${setGraphCategoryFilter}
+          focusRequest=${focusClaimReq}
+          testIdPrefix="world-mg"
+        />
+      `}
 
       ${world && html`
         <section class="kn-section" aria-label="World Briefing">

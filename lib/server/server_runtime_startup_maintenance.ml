@@ -90,7 +90,7 @@ let prune_shared_jsonl_stores ~days ~masc_root =
     let flat_other_removed =
       if days <= 0 then 0
       else
-        Retention_directory.descend held [ "logs" ] (prune_flat_jsonl_in ~days)
+        Retention_directory.descend held [ Common.logs_dirname ] (prune_flat_jsonl_in ~days)
         + prune_children [ "trajectories" ]
         + prune_children [ Keeper_chat_event_log.events_dirname ]
         + prune_children [ Keeper_chat_event_log.turn_events_dirname ]

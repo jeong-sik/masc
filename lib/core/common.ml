@@ -38,6 +38,7 @@ let protect ~module_name ~finally_label ~finally f =
       Printexc.raise_with_backtrace ex bt
 
 let masc_dirname = ".masc"
+let logs_dirname = "logs"
 let owner_lease_dirname = ".masc-owner"
 let searxng_dirname = "searxng"
 let dos_dirname = "dos"

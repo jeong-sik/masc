@@ -11,7 +11,7 @@
 
 let store_path ~masc_root =
   Filename.concat
-    (Filename.concat masc_root "logs")
+    (Filename.concat masc_root Common.logs_dirname)
     (Printf.sprintf
        "system_log_%s.jsonl"
        (Log.format_utc_date_of (Unix.gettimeofday ())))

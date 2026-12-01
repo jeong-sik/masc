@@ -154,7 +154,7 @@ let require_compatible_workspace base_path =
     let paths = String.concat ", " (List.map (fun issue -> issue.path) issues) in
     fail (Printf.sprintf
       "Workspace state needs attention: %s. No workspace files were changed and no server was started. Choose an unused directory with masc setup --base-path NEW_WORKSPACE, or return without changes and review these files before retrying. Existing logs: %s"
-      paths (Filename.concat (Filename.concat base_path Common.masc_dirname) "logs"))
+      paths (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.logs_dirname))
 
 (* Setup prepares imp for the server of a single user: it initializes the
    workspace, calls the model as the operator of the host, and starts a server

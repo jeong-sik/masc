@@ -1,12 +1,5 @@
-(** Read surface for the runtime-observable store cells written by
-    [Otel_runtime_observables]. masc#29023 decoupled sampling from OTLP
-    export so the cells are populated with or without a collector; this
-    module is the in-process consumer that makes them operator-visible.
-    Served at [/api/v1/dashboard/runtime-observables]. *)
-
-(* Every family below reads one detached [Otel_metric_store.snapshot]
-   pass; labeled families are re-grouped into typed JSON blocks instead of
-   a raw series dump so the frontend decodes a stable shape. *)
+(** Runtime counters and store observations at
+    [/api/v1/dashboard/runtime-observables]. *)
 
 let served_metric_names =
   [ Otel_metric_store.metric_console_sink_dropped
@@ -16,8 +9,6 @@ let served_metric_names =
   ; Otel_metric_store.metric_fd_limit
   ; Otel_metric_store.metric_fd_active_operations
   ; Otel_metric_store.metric_fd_resource_errors
-  ; Otel_metric_store.metric_store_bytes
-  ; Otel_metric_store.metric_store_files
   ; Otel_metric_store.metric_bus_subscribers
   ; Otel_metric_store.metric_bus_subscriber_depth
   ; Otel_metric_store.metric_bus_subscriber_dropped
@@ -128,25 +119,34 @@ let fd_json metrics =
     ]
 ;;
 
-let stores_json metrics =
-  let files_for store =
-    rows metrics Otel_metric_store.metric_store_files
-    |> List.find_map (fun (m : Otel_metric_store.metric) ->
-      if label m "store" = Some store then Some m.value else None)
+let stores_json observations =
+  let open Otel_runtime_observables in
+  let bytes_json bytes =
+    if Z.fits_int bytes then `Int (Z.to_int bytes) else `Intlit (Z.to_string bytes)
   in
-  rows metrics Otel_metric_store.metric_store_bytes
-  |> List.filter_map (fun (m : Otel_metric_store.metric) ->
-    match label m "store" with
-    | Some store -> Some (store, m.value)
-    | None -> None)
-  |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-  |> List.map (fun (store, bytes) ->
+  let row { store; observed_at; read } =
+    let fields =
+      match read with
+      | Complete { bytes; files } ->
+        [ "bytes", bytes_json bytes; "files", `Int files ]
+      | Partial ({ bytes; files }, reasons) ->
+        [ "observed_bytes", bytes_json bytes
+        ; "observed_files", `Int files
+        ; "reasons", `List (List.map (fun r -> `String (partial_reason_name r)) reasons)
+        ]
+      | Missing -> []
+      | Unavailable reason -> [ "reason", `String (unavailable_reason_name reason) ]
+    in
     `Assoc
-      [ "store", `String store
-      ; "bytes", `Int (int_of_float bytes)
-      ; "files", opt_int (files_for store)
-      ])
-  |> fun entries -> `List entries
+      ([ "store", `String store
+       ; "observed_at", `Float observed_at
+       ; "status", `String (store_status read)
+       ] @ fields)
+  in
+  `List
+    (observations
+     |> List.sort (fun a b -> String.compare a.store b.store)
+     |> List.map row)
 ;;
 
 let event_bus_json metrics =
@@ -220,7 +220,7 @@ let pool_json metrics =
     ]
 ;;
 
-let runtime_observables_http_json () =
+let runtime_observables_json ~observations =
   let metrics = index_metrics (Otel_metric_store.snapshot ()) in
   let last_write =
     unlabeled_value
@@ -241,14 +241,19 @@ let runtime_observables_http_json () =
     ; "console_sink", console_sink_json metrics
     ; "transition_audit", transition_audit_json metrics
     ; "fd", fd_json metrics
-    ; "stores", stores_json metrics
+    ; "stores", stores_json observations
     ; "event_bus", event_bus_json metrics
     ; "pool", pool_json metrics
     ]
 ;;
 
+let runtime_observables_http_json () =
+  runtime_observables_json ~observations:(Otel_runtime_observables.store_observations ())
+;;
+
 type cached_observables_http =
   { last_write : float option
+  ; observations : Otel_runtime_observables.store_observation list
   ; built_at : float
   ; prepared : Server_cached_read_http.prepared_http
   }
@@ -258,6 +263,7 @@ let observables_http_cache : cached_observables_http option ref = ref None
 let observables_http_cache_ttl_s = 1.0
 
 let runtime_observables_http_prepared () =
+  let observations = Otel_runtime_observables.store_observations () in
   let last_write =
     Otel_metric_store.get_metric_value
       Otel_metric_store.metric_runtime_observables_last_write_unixtime
@@ -269,7 +275,8 @@ let runtime_observables_http_prepared () =
     Stdlib.Mutex.protect observables_http_cache_mu (fun () ->
       match !observables_http_cache with
       | Some cached
-        when Option.equal Float.equal cached.last_write last_write
+        when cached.observations == observations
+             && Option.equal Float.equal cached.last_write last_write
              && now -. cached.built_at >= 0.0
              && now -. cached.built_at < observables_http_cache_ttl_s ->
         Some cached.prepared
@@ -278,16 +285,10 @@ let runtime_observables_http_prepared () =
   match hit with
   | Some prepared -> prepared
   | None ->
-    let json = runtime_observables_http_json () in
+    let json = runtime_observables_json ~observations in
     let prepared = Server_cached_read_http.prepare_json json in
-    let built_last_write =
-      Otel_metric_store.get_metric_value
-        Otel_metric_store.metric_runtime_observables_last_write_unixtime
-        ~labels:[]
-        ()
-    in
     Stdlib.Mutex.protect observables_http_cache_mu (fun () ->
       observables_http_cache :=
-        Some { last_write = built_last_write; built_at = now; prepared });
+        Some { last_write; observations; built_at = now; prepared });
     prepared
 ;;

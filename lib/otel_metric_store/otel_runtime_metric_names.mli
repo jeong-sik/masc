@@ -87,10 +87,17 @@ val metric_fd_active_operations : string
 (** Cumulative fd/resource failures. Labels: [kind], [error]. *)
 val metric_fd_resource_errors : string
 
-(** On-disk telemetry store totals. Labels: [store] (directory name). *)
+(** Logical bytes and file count for complete store observations.
+    Label: [store]. Exported directly from the store snapshot. *)
 val metric_store_bytes : string
 
 val metric_store_files : string
+
+val metric_store_observation_status : string
+(** One 0/1 gauge for each supported [status] per [store]. *)
+
+val metric_store_observed_at_unixtime : string
+(** Time of the last filesystem observation, with label [store]. *)
 
 (** Event-bus subscriber health. [metric_bus_subscribers] carries only a
     [bus] label; the depth and dropped series add [purpose], [capacity],

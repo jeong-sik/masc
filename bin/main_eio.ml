@@ -600,7 +600,7 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
   (* Persist logs inside .masc/logs/ — colocated with state, not a sibling.
      Previous code wrote to base_path/logs/ which diverged from .masc/ when
      base_path differed from the repo checkout directory. *)
-  let log_dir = Filename.concat masc_dir "logs" in
+  let log_dir = Filename.concat masc_dir Common.logs_dirname in
   (* No Eio loop runs here, so [Fs_compat.mkdir_p] takes its [Unix] path and
      a refused mkdir is a [Unix_error]. Both failures end the boot like the
      refusals around them: one [FATAL] sentence and exit 1. Left to escape,

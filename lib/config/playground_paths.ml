@@ -11,13 +11,15 @@
     ([Keeper_alerting_path.playground_*]) delegate here so the literal
     [".masc/playground"] and sanitization rules exist in one place. *)
 
+let dirname = "playground"
+
 (** Shared prefix for all keeper playgrounds, relative to the
     server's [base_path].  Built from {!Common.masc_dirname} so the
     literal ["".masc""] lives in a single place
     ([Common.masc_dirname]); this module remains the SSOT for the
     [<.masc>/playground] sub-tree. *)
 let all_playgrounds_prefix : string =
-  Filename.concat Common.masc_dirname "playground"
+  Filename.concat Common.masc_dirname dirname
 
 (** The [repos] segment inside a keeper's bundle, spelled once. The repo
     tree has a second, unrelated [repos]: the server-side registration

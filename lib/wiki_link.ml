@@ -257,7 +257,7 @@ let scan_embeds_line ~line_no text found =
                    raw_url
                    attachment_prefix_len
                    (String.length raw_url - attachment_prefix_len)
-                 |> Media_ref_scan.strip_url_query
+                 |> Media_ref_scan.strip_url_suffix
                in
                Some (classify_media_embed Media_ref_scan.parse_attachment_reference payload))
              else if String.starts_with ~prefix:media_prefix raw_url
@@ -267,7 +267,7 @@ let scan_embeds_line ~line_no text found =
                    raw_url
                    media_prefix_len
                    (String.length raw_url - media_prefix_len)
-                 |> Media_ref_scan.strip_url_query
+                 |> Media_ref_scan.strip_url_suffix
                in
                Some (classify_media_embed Media_ref_scan.parse_media_reference payload))
              else None

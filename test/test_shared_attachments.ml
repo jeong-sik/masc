@@ -37,7 +37,7 @@ let every_name_declared =
 (* A GIF whose bytes, and so its digest, differ by [marker]. *)
 let gif marker = "GIF89a\001\000\001\000\000\000\000;" ^ marker
 
-let put ~base_path ~retention marker =
+let put_bytes ~base_path ~retention bytes =
   let store = Attachment_store.create ~base_path in
   match
     Attachment_store.put
@@ -45,11 +45,13 @@ let put ~base_path ~retention marker =
       ~created_by:"alice"
       ~retention
       store
-      ~bytes:(gif marker)
+      ~bytes
   with
   | Ok meta -> meta
   | Error error -> fail (Attachment_store.put_error_to_string error)
 ;;
+
+let put ~base_path ~retention marker = put_bytes ~base_path ~retention (gif marker)
 
 let post ?hearth ~visibility ~attachment_ids title =
   match
@@ -81,16 +83,21 @@ let comment ~(on : Board.post) ~attachment_ids text =
   | Error error -> fail (Board.show_board_error error)
 ;;
 
-let write_wiki_page ~base_path slug ~(media : Attachment_store.meta) =
+let write_wiki_page ?fragment ~base_path slug ~(media : Attachment_store.meta) =
   let line text = Result.get_ok (Wiki_page.Line.of_string text) in
   let path = Tool_wiki.page_path ~base_path slug in
+  let body =
+    match fragment with
+    | None -> Printf.sprintf "The picture: ![[media:%s]]" media.sha256
+    | Some fragment -> Printf.sprintf "[PDF](%s#%s)" (Attachment_store.url_of_id media.id) fragment
+  in
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun channel ->
     Out_channel.output_string
       channel
       (Wiki_page.render_page
          { Wiki_page.title = line slug
-         ; summary = line "A page with one picture"
+         ; summary = line "A page with one attachment"
          ; source = Wiki_page.Direct_experience
          ; author = line "alice"
          ; created = line "2026-12-01"
@@ -98,7 +105,7 @@ let write_wiki_page ~base_path slug ~(media : Attachment_store.meta) =
          ; tags = []
          }
          ~updated:(line "2026-12-01")
-         ~body:(Printf.sprintf "The picture: ![[media:%s]]" media.sha256)))
+         ~body))
 ;;
 
 let config_of text =
@@ -123,7 +130,10 @@ let make_fixture base_path =
   let durable marker = put ~base_path ~retention:Attachment_store.Durable marker in
   let on_chosen_post = durable "chosen-post" in
   let on_chosen_comment = durable "chosen-comment" in
-  let on_chosen_page = durable "chosen-page" in
+  let on_chosen_page =
+    put_bytes ~base_path ~retention:Attachment_store.Durable
+      "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+  in
   let on_unchosen_post = durable "unchosen-post" in
   let on_unchosen_comment = durable "unchosen-comment" in
   let on_direct_post = durable "direct-post" in
@@ -158,7 +168,7 @@ let make_fixture base_path =
        ~attachment_ids:[ on_direct_post.id ]
        "Direct post"
      : Board.post);
-  write_wiki_page ~base_path "chosen-page" ~media:on_chosen_page;
+  write_wiki_page ~fragment:"page=3" ~base_path "chosen-page" ~media:on_chosen_page;
   write_wiki_page ~base_path "secret-page" ~media:on_unchosen_page;
   { base_path
   ; on_chosen_post

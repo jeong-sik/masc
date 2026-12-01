@@ -27,8 +27,8 @@ val parse_attachment_reference : string -> reference option
 val parse_media_reference : string -> reference option
 (** Parse an explicit attachment ID or a bare [<64-hex>] media token. *)
 
-val strip_url_query : string -> string
-(** Return the substring before the first ['?'], or the full string if absent. *)
+val strip_url_suffix : string -> string
+(** Return the path before the first query or fragment delimiter. *)
 
 val blank_code_spans : string -> string
 (** Replace backtick-delimited inline code spans on a single line with spaces

@@ -26,10 +26,18 @@ let parse_media_reference raw =
   | None -> None
 ;;
 
-let strip_url_query url =
-  match String.index_opt url '?' with
-  | Some idx -> String.sub url 0 idx
-  | None -> url
+let is_url_suffix_delimiter = function
+  | '?' | '#' -> true
+  | _ -> false
+;;
+
+let strip_url_suffix url =
+  let rec path_end index =
+    if index = String.length url then url
+    else if is_url_suffix_delimiter url.[index] then String.sub url 0 index
+    else path_end (index + 1)
+  in
+  path_end 0
 ;;
 
 let backtick_run_end text from =
@@ -166,8 +174,8 @@ let is_url_start_boundary = function
 ;;
 
 let is_url_end_boundary = function
-  | '?' | ')' | '>' | '"' | '\'' | ']' | '|' | ' ' | '\t' | '\n' | '\r' | ',' | ';' -> true
-  | _ -> false
+  | ')' | '>' | '"' | '\'' | ']' | '|' | ' ' | '\t' | '\n' | '\r' | ',' | ';' -> true
+  | next -> is_url_suffix_delimiter next
 ;;
 
 let scan_prefixed_url_refs ~prefix ~parse_token ~token_lengths text acc =

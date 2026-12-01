@@ -148,8 +148,8 @@ let test_extract_embeds_and_media_refs () =
       [ Printf.sprintf "![[media:%s|Hero diagram]]" sample_sha_b
       ; "![[wiki:design-notes|Design Notes]] and ![[overview]]"
       ; Printf.sprintf "![[artifact:%s|Q4 Report]]" sample_artifact
-      ; Printf.sprintf "![Chart](/api/v1/attachments/att_%s?max_px=640 \"title\")" sample_sha_a
-      ; Printf.sprintf "![Dup](</api/v1/media/%s>)" sample_sha_b
+      ; Printf.sprintf "![Chart](/api/v1/attachments/att_%s?max_px=640#preview \"title\")" sample_sha_a
+      ; Printf.sprintf "![Dup](</api/v1/media/%s#preview>)" sample_sha_b
       ; "![Bad](/api/v1/attachments/not-an-att-id)"
       ; "![[other:thing|lbl]]"
       ]

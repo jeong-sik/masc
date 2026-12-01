@@ -1519,11 +1519,8 @@ let serve_page _request reqd =
   let nonce = Csp_nonce.draw () in
   Http.Response.html
     ~headers:
-      [ ("content-security-policy", csp_header nonce)
-      ; ("referrer-policy", "no-referrer")
-      ; ("x-content-type-options", "nosniff")
-      ; ("cache-control", "no-store")
-      ]
+      ([ ("referrer-policy", "no-referrer"); ("x-content-type-options", "nosniff") ]
+      @ Csp_nonce.html_headers ~policy:(csp_header nonce))
     (page ~nonce) reqd
 
 (* Seat state comes from the same attached worker that accepts player input.

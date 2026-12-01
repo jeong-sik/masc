@@ -537,9 +537,7 @@ let server_state_error_json message =
    it comes from the CSPRNG draw every server page uses ({!Csp_nonce}). *)
 let handle_get_graphql _request reqd =
   let nonce = Csp_nonce.draw () in
-  let headers = [
-    ("content-security-policy", graphql_csp_header nonce);
-  ] in
+  let headers = Csp_nonce.html_headers ~policy:(graphql_csp_header nonce) in
   let body = graphql_playground_html ~nonce in
   Http.Response.html ~headers body reqd
 

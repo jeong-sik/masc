@@ -6,3 +6,8 @@ let random_bytes = 32
 let draw () = Random_id.hex ~bytes:random_bytes
 let source nonce = Printf.sprintf "'nonce-%s'" nonce
 let attribute nonce = Printf.sprintf "nonce=\"%s\"" nonce
+
+let html_headers ~policy =
+  [ "content-security-policy", policy
+  ; "cache-control", "no-store, no-transform"
+  ]

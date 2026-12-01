@@ -132,6 +132,14 @@ MASC_HTTP_BASE_URL=https://<host> masc auth bootstrap --base-path <base> --exter
   (invitations) panel of the console issues invitations with no stop of the
   server (step 5).
 
+When using Cloudflare, the sign-in and invitation pages send
+`Cache-Control: no-store, no-transform` to keep the HTML and its Content
+Security Policy together. If the public invitation page still has a
+rewritten script, check whether a rule overrides that header. Disable Rocket
+Loader for the sign-in and invitation paths if they are still affected.
+[Cloudflare response body inspection](https://developers.cloudflare.com/rules/configuration-rules/response-body-inspection/)
+and [Rocket Loader page exclusion](https://developers.cloudflare.com/speed/optimization/content/rocket-loader/ignore-javascripts/).
+
 ## 3. Start the account server
 
 Add the address of the workspace to the `[transport]` table of

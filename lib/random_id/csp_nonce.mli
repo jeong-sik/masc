@@ -18,3 +18,8 @@ val source : t -> string
 
 (** [nonce="<value>"]: the attribute of a [<script>] or [<style>] element. *)
 val attribute : t -> string
+
+(** Send the policy with cache directives that preserve the response as one
+    unit. The page and its policy share a fresh nonce; an intermediary must
+    neither store it nor rewrite its HTML. *)
+val html_headers : policy:string -> (string * string) list

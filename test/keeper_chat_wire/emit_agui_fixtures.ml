@@ -5,8 +5,9 @@
    unchanged.
 
    The cases are Agui_frame_cases' option combinations, then one projected
-   frame per CUSTOM name (Custom_name_cases). The names and frame types come
-   from the wire ATD, read as atd-native-gen reads it: a name with no source
+   frame per CUSTOM name and an attachment before any run
+   (Custom_name_cases). The names and frame types come from the wire ATD,
+   read as atd-native-gen reads it: a name with no source
    fails Custom_name_cases' match, and a frame type no case writes stops this
    program, so the fixtures hold one or more of each (RFC-agui-1-0-conformance
    D1).
@@ -64,15 +65,20 @@ let frame_type event =
 let cases atd_path =
   let* custom_names, frame_types = wire_names atd_path in
   let* projected =
-    List.fold_left
-      (fun acc json_name ->
-        let* cases = acc in
-        let* name = custom_name_of_json json_name in
-        let* case = Custom_name_cases.case ~json_name name in
-        Ok (case :: cases))
-      (Ok []) custom_names
+    Custom_name_cases.with_base_path (fun base_path ->
+      let* projected =
+        List.fold_left
+          (fun acc json_name ->
+            let* cases = acc in
+            let* name = custom_name_of_json json_name in
+            let* case = Custom_name_cases.case ~base_path ~json_name name in
+            Ok (case :: cases))
+          (Ok []) custom_names
+      in
+      let* outside = Custom_name_cases.before_run_started ~base_path in
+      Ok (List.rev (outside :: projected)))
   in
-  let cases = Agui_frame_cases.cases @ List.rev projected in
+  let cases = Agui_frame_cases.cases @ projected in
   let written = List.filter_map (fun (_, event) -> frame_type event) cases in
   match List.filter (fun kind -> not (List.mem kind written)) frame_types with
   | [] -> Ok cases

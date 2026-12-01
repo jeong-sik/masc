@@ -4,6 +4,27 @@ type os_family =
   | Os_macos
   | Os_linux
 
+type media_kind =
+  | Kind_audio
+  | Kind_midi
+  | Kind_video
+  | Kind_youtube
+
+let equal_media_kind a b =
+  match (a, b) with
+  | Kind_audio, Kind_audio
+  | Kind_midi, Kind_midi
+  | Kind_video, Kind_video
+  | Kind_youtube, Kind_youtube ->
+      true
+  | (Kind_audio | Kind_midi | Kind_video | Kind_youtube), _ -> false
+
+type playback_status = {
+  label : string;
+  kind : media_kind;
+  started_at_unix : float;
+}
+
 type playback_plan =
   | Audio_spawn of { executable : string; args : string list }
   | Midi_fluidsynth of { executable : string; args : string list }
@@ -23,6 +44,8 @@ type reap_state = {
 type active_process = {
   pid : int;
   label : string;
+  kind : media_kind;
+  started_at_unix : float;
   reap_state : reap_state;
   reaper : Thread.t;
 }
@@ -194,6 +217,40 @@ let take_active t =
       t.active <- None;
       cur)
 
+let is_valid_youtube_id id =
+  String.length id = 11
+  && String.for_all
+       (fun c ->
+         (c >= 'a' && c <= 'z')
+         || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9')
+         || Char.equal c '_' || Char.equal c '-')
+       id
+
+let plan_youtube_open ?(os = detect_os ())
+    ?(resolve = fun name -> Executable_path.absolute_on_path name) ~video_id
+    ?start_s () =
+  if not (is_valid_youtube_id video_id) then
+    Error (Printf.sprintf "invalid YouTube video id: %s" video_id)
+  else
+    let start_ok =
+      match start_s with
+      | None -> Ok ""
+      | Some s when s = 0 -> Ok ""
+      | Some s when s > 0 && s <= 86_400 -> Ok (Printf.sprintf "&t=%ds" s)
+      | Some s -> Error (Printf.sprintf "invalid YouTube start offset: %d" s)
+    in
+    match start_ok with
+    | Error msg -> Error msg
+    | Ok suffix -> (
+        let url = "https://www.youtube.com/watch?v=" ^ video_id ^ suffix in
+        let candidates =
+          match os with Os_macos -> [ "open" ] | Os_linux -> [ "xdg-open" ]
+        in
+        match first_available ~resolve candidates with
+        | Some (_, exe) -> Ok (Video_open { executable = exe; args = [ url ] })
+        | None -> Error "no browser opener found (need open or xdg-open)")
+
 let stop t =
   match take_active t with
   | None -> None
@@ -201,8 +258,16 @@ let stop t =
       reap_active_proc proc;
       Some proc.label
 
-let is_playing t =
-  Stdlib.Mutex.protect t.mu (fun () -> Option.is_some t.active)
+let active_playback t =
+  Stdlib.Mutex.protect t.mu (fun () ->
+      Option.map
+        (fun (proc : active_process) ->
+          {
+            label = proc.label;
+            kind = proc.kind;
+            started_at_unix = proc.started_at_unix;
+          })
+        t.active)
 
 let record_retained_temp t path =
   let evicted =
@@ -267,6 +332,39 @@ let start_reaper t ~pid ~temp_path ~reap_state =
       Option.iter remove_quietly temp_path)
     ()
 
+let spawn_active_player t ~temp_cleanup ~path ~label ~kind ~executable ~args =
+  Option.iter reap_active_proc (take_active t);
+  let temp_path = if temp_cleanup then Some path else None in
+  let spawned, displaced =
+    Stdlib.Mutex.protect t.mu (fun () ->
+        let prev = t.active in
+        t.active <- None;
+        match spawn_quiet ~executable ~args with
+        | Error msg -> (Error msg, prev)
+        | Ok pid ->
+            let reap_state =
+              { reap_mu = Stdlib.Mutex.create (); reaped = false }
+            in
+            let reaper = start_reaper t ~pid ~temp_path ~reap_state in
+            t.active <-
+              Some
+                {
+                  pid;
+                  label;
+                  kind;
+                  started_at_unix = Unix.gettimeofday ();
+                  reap_state;
+                  reaper;
+                };
+            (Ok (), prev))
+  in
+  Option.iter reap_active_proc displaced;
+  match spawned with
+  | Error msg ->
+      if temp_cleanup then remove_quietly path;
+      Error msg
+  | Ok () -> Ok (Playing label)
+
 let play_file t ?base_path ?resolve ?(temp_cleanup = false) ~mime_type ~label ~path () =
   let soundfont = find_soundfont ?base_path () in
   match plan_playback ?resolve ?soundfont ~mime_type ~path () with
@@ -297,26 +395,9 @@ let play_file t ?base_path ?resolve ?(temp_cleanup = false) ~mime_type ~label ~p
                ()
               : Thread.t);
           Ok (Opened_external label))
-  | Ok (Audio_spawn { executable; args } | Midi_fluidsynth { executable; args }) -> (
-      Option.iter reap_active_proc (take_active t);
-      let temp_path = if temp_cleanup then Some path else None in
-      let spawned, displaced =
-        Stdlib.Mutex.protect t.mu (fun () ->
-            let prev = t.active in
-            t.active <- None;
-            match spawn_quiet ~executable ~args with
-            | Error msg -> (Error msg, prev)
-            | Ok pid ->
-                let reap_state =
-                  { reap_mu = Stdlib.Mutex.create (); reaped = false }
-                in
-                let reaper = start_reaper t ~pid ~temp_path ~reap_state in
-                t.active <- Some { pid; label; reap_state; reaper };
-                (Ok (), prev))
-      in
-      Option.iter reap_active_proc displaced;
-      match spawned with
-      | Error msg ->
-          if temp_cleanup then remove_quietly path;
-          Error msg
-      | Ok () -> Ok (Playing label))
+  | Ok (Audio_spawn { executable; args }) ->
+      spawn_active_player t ~temp_cleanup ~path ~label ~kind:Kind_audio
+        ~executable ~args
+  | Ok (Midi_fluidsynth { executable; args }) ->
+      spawn_active_player t ~temp_cleanup ~path ~label ~kind:Kind_midi
+        ~executable ~args

@@ -633,6 +633,43 @@ let test_document_graphics_all_protocols () =
   in
   check bool "Kitty emits APC f=100 sequence" true
     (contains_sub ~needle:"\x1b_Gf=100" ~haystack:kitty_out);
+  (* Kitty scroll moves placement with d=i + a=p without re-transmitting PNG f=100 bytes *)
+  let g_kitty_scrolled = Cell_grid.create ~cols:20 ~rows:4 in
+  let scrolled_rows =
+    {
+      Cell_grid.source =
+        Cell_grid.Retained_image
+          { path = jpg_path; mime_type = Some "image/jpeg" };
+      count = 2;
+    }
+  in
+  for i = 0 to 1 do
+    Cell_grid.register_document_image_part g_kitty_scrolled
+      ~rect:(Rect.make ~x:0 ~y:(i + 1) ~w:20 ~h:1)
+      { Cell_grid.rows = scrolled_rows; index = i; left_inset = 0 }
+  done;
+  let kitty_scrolled_pl =
+    (Document_graphics.prepare kitty_doc ~sw ~now:t0 ~base_path:"" ~endpoint
+       ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
+       ~on_ready:(fun () -> ())
+       ~probe:kitty_probe ~theme:Theme.default g_kitty_scrolled)
+      .placements
+  in
+  let kitty_move_pre =
+    Document_graphics.before_present kitty_doc ~in_tmux:false kitty_scrolled_pl
+  in
+  check bool "Kitty scroll deletes old placement only (d=i)" true
+    (contains_sub ~needle:"\x1b_Ga=d,d=i," ~haystack:kitty_move_pre.escape_bytes);
+  check bool "Kitty scroll does not free image pixels (no d=I)" false
+    (contains_sub ~needle:"\x1b_Ga=d,d=I," ~haystack:kitty_move_pre.escape_bytes);
+  let kitty_move_post =
+    Document_graphics.after_present kitty_doc ~in_tmux:false ~full_repaint:false
+      kitty_scrolled_pl
+  in
+  check bool "Kitty scroll re-places with a=p" true
+    (contains_sub ~needle:"\x1b_Ga=p," ~haystack:kitty_move_post);
+  check bool "Kitty scroll avoids re-transmitting PNG bytes (no f=100)" false
+    (contains_sub ~needle:"f=100" ~haystack:kitty_move_post);
   (* Kitty removal emits APC delete without unnecessary full screen invalidate *)
   let kitty_rm =
     Document_graphics.before_present kitty_doc ~in_tmux:false []
@@ -2095,7 +2132,30 @@ let test_rich_media_pele_alphatex_and_playback () =
         (Sys.file_exists tmp_video);
       Media_player.shutdown player;
       check bool "external video temp file is removed on Media_player.shutdown"
-        false (Sys.file_exists tmp_video))
+        false (Sys.file_exists tmp_video));
+  (* 14f. Media_player.active_playback idle & plan_youtube_open strict validation *)
+  check bool "idle player reports active_playback = None" true
+    (Option.is_none (Media_player.active_playback player));
+  (match
+     Media_player.plan_youtube_open ~os:Media_player.Os_macos ~resolve:resolve_macos
+       ~video_id:"dQw4w9WgXcQ" ~start_s:90 ()
+   with
+  | Ok
+      (Media_player.Video_open
+        {
+          executable = "/usr/bin/open";
+          args = [ "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s" ];
+        }) ->
+      ()
+  | _ -> fail "expected Video_open for valid YouTube id + start_s");
+  check bool "plan_youtube_open rejects invalid video id" true
+    (Result.is_error
+       (Media_player.plan_youtube_open ~os:Media_player.Os_macos
+          ~resolve:resolve_macos ~video_id:"bad" ()));
+  check bool "plan_youtube_open rejects negative start_s" true
+    (Result.is_error
+       (Media_player.plan_youtube_open ~os:Media_player.Os_macos
+          ~resolve:resolve_macos ~video_id:"dQw4w9WgXcQ" ~start_s:(-5) ()))
 
 let () =
   run "masc_tui_v2_vision_attachments"

@@ -2836,6 +2836,61 @@ let test_density_and_say_common_invariants () =
     (String.length (Form.masked_display_localized ~lang:Say.Lang_ko "") > 0
      && String.length (Form.masked_display_localized ~lang:Say.Lang_en "") > 0)
 
+let test_rich_media_callouts_code_blocks_and_json_copy () =
+  let check_callout label expected raw =
+    Alcotest.(check bool) label true
+      (Option.equal Markdown.equal_callout_kind expected
+         (Markdown.parse_callout_marker raw))
+  in
+  check_callout "NOTE marker" (Some Markdown.Callout_note) "[!NOTE]";
+  check_callout "tip lowercase" (Some Markdown.Callout_tip) "  [!tip]  ";
+  check_callout "IMPORTANT marker" (Some Markdown.Callout_important) "[!IMPORTANT]";
+  check_callout "WARNING marker" (Some Markdown.Callout_warning) "[!WARNING]";
+  check_callout "CAUTION marker" (Some Markdown.Callout_caution) "[!CAUTION]";
+  check_callout "reject unknown marker" None "[!UNKNOWN]";
+  check_callout "reject plain text" None "normal quote";
+  let md =
+    "Intro\n\n```ocaml\nlet x = 1\n```\n\n```json\n{\"ok\":true}\n```\n\n    indented\n"
+  in
+  let blocks = Markdown.code_blocks md in
+  Alcotest.(check (list (pair string string)))
+    "code_blocks extracts closed fenced blocks in reading order"
+    [ ("ocaml", "let x = 1"); ("json", "{\"ok\":true}") ]
+    blocks;
+  (* Verify YouTube embed emits watch hyperlink *)
+  let yt_embed : Markdown.embed =
+    {
+      raw = "![[youtube:dQw4w9WgXcQ]]";
+      shown =
+        Markdown.Embed_youtube
+          { video_id = "dQw4w9WgXcQ"; start_s = Some 42; label = Some "Demo" };
+    }
+  in
+  let yt_lines =
+    Markdown.render_lines ~theme:Theme.default ~width:80 ~embeds:[ yt_embed ]
+      "Watch ![[youtube:dQw4w9WgXcQ]]"
+  in
+  let yt_links = Markdown.link_first_lines yt_lines in
+  Alcotest.(check (list (pair string int)))
+    "Embed_youtube attaches canonical watch URL with start offset"
+    [ ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s", 0) ]
+    yt_links;
+  (* Json_tree.copy_payload_of_line preserves path & masks secrets *)
+  let json = `Assoc [ ("count", `Int 7); ("api_key", `String "sk-secret1234567890") ] in
+  let lines = Json_tree.flatten json in
+  let count_line =
+    List.find (fun (l : Json_tree.line) -> String.equal l.path "$.count") lines
+  in
+  let secret_line =
+    List.find (fun (l : Json_tree.line) -> String.equal l.path "$.api_key") lines
+  in
+  Alcotest.(check (pair string string))
+    "copy_payload_of_line formats int value" ("$.count", "7")
+    (Json_tree.copy_payload_of_line count_line);
+  Alcotest.(check (pair string string))
+    "copy_payload_of_line keeps redacted secrets masked" ("$.api_key", "[REDACTED]")
+    (Json_tree.copy_payload_of_line secret_line)
+
 let () =
   Alcotest.run "masc_tui_keymap_ui"
     [
@@ -2903,6 +2958,8 @@ let () =
             `Quick test_markdown_link_first_lines_and_selected_link;
           Alcotest.test_case "Markdown headings are the heading blocks" `Quick
             test_markdown_headings;
+          Alcotest.test_case "Markdown callouts, code_blocks, YouTube embeds & Json_tree copy payload"
+            `Quick test_rich_media_callouts_code_blocks_and_json_copy;
           Alcotest.test_case "Wave 2: Html_doc strips script/style/hidden, aligns tables & search highlights"
             `Quick test_wave2_html_doc_renderer;
         ] );

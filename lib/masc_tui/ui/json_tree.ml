@@ -160,6 +160,18 @@ let toggle_path path ~collapsed =
     List.filter (fun p -> not (String.equal p path)) collapsed
   else path :: collapsed
 
+let format_value = function
+  | Object_node { count } -> Printf.sprintf "{%d keys}" count
+  | Array_node { count } -> Printf.sprintf "[%d items]" count
+  | String_val s -> s
+  | Redacted_secret -> "[REDACTED]"
+  | Int_val n -> Int.to_string n
+  | Float_val f -> Printf.sprintf "%g" f
+  | Bool_val b -> if b then "true" else "false"
+  | Null_val -> "null"
+
+let copy_payload_of_line (line : line) = (line.path, format_value line.value)
+
 let flatten ?(max_depth = 8) ?(collapsed = []) ?(redact_secrets = true) json =
   let is_collapsed path depth =
     depth >= max_depth || List.exists (String.equal path) collapsed

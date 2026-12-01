@@ -1,5 +1,41 @@
 ## [Unreleased]
 
+## [0.83.20] - 2026-12-01
+
+### Fresh state required
+
+- The user row of a turn that quoted passive rows carries a new `passive_quote` field. A binary older than this change does not read that row, and its append-once writes to the same Keeper transcript fail (#55966).
+
+### Added
+
+- An account server whose `config.json` has `"shared_source": {"url", "token_file"}` shows its members the Board of that installation: the five dashboard Board routes ask its `/api/v1/shared/board/` routes with the bearer in `token_file`, which is read for each request. `url` must be an `http` origin on loopback that names a port from 1 to 65535, and `token_file` an absolute path, or the boot stops. A redirect from that installation is not followed (#55958).
+- A Discord binding row can hold `unmentioned: "passive"`. A message that does not start a turn on such a row is stored as a passive chat row under the Discord message's own identity, with the external-attention row as evidence: nothing is queued, nothing wakes the Keeper, and a redelivery handled as passive again writes no second chat row. The pending mention and scope lanes leave passive rows out. The recent direct conversation preview reads the whole transcript instead of its newest-100-row window and drops passive rows before it applies its line limit, so passive rows cannot push a direct line out of it. `keeper_surface_read` returns them like any other row. The ambient outcome counter gains `recorded_passive` and `record_failed` (#55960).
+- The bind request still accepts only `ignore` and `wake`, and the default stance is unchanged, so a `passive` row exists only when it is written into the binding store file. The Dashboard connector status schema and the TUI connector list do not read that value yet and report a read error for it; a binary older than this change cannot read it either (#55960).
+- `GET /api/v1/shared/wiki`, `/api/v1/shared/wiki/search` and `/api/v1/shared/wiki/<slug>` show the pages listed in `[share] wiki_pages` to a `CanReadShared` bearer. A page carries its slug, file SHA-256, body, title, revision, tags and referenced media; list and search rows carry slug, title, summary, revision and tags. Tag counts and search ranking are computed from the listed pages only (#55965).
+- A Discord turn quotes the passive rows of its own conversation that no earlier turn has read: the newest eight, 600 bytes a line, each marked as another person's words and led by the author's account id, with a count of the older ones left out. Only messages older than the triggering message are eligible. The turn records what it quoted on its user row, and a retry or resumed turn quotes the recorded rows. A quote counts as read once the Keeper chat operation ledger holds its operation as succeeded, including a turn that answered with `keeper_surface_post`; a failed or cancelled operation reads nothing. When the transcript file or the ledger cannot be read, nothing is quoted and the prompt says so; a row that does not decode is left out, as in other conversation reads (#55966).
+- `GET /api/v1/shared/artifacts` and `/api/v1/shared/artifacts/<id>` show the artifacts listed in `[share] artifacts` to a `CanReadShared` bearer. A row carries the id, dashboard path, latest revision number, title, summary, format, author, creation time and the SHA-256 and size of the content; a document adds the latest content. Earlier revisions, task and goal links, the share state and the body preview are not shown (#55971).
+- An account server with `shared_source` now relays `GET /api/v1/wiki`, `/api/v1/wiki/search` and `/api/v1/wiki/<slug>` to the shared wiki of that installation instead of answering `not_shared`. Only `tag`, `q` (or `query`) and `limit` go with the request; a search with no words answers 400 without asking. The wiki log, lint and writes stay closed (#55975).
+- `GET /api/v1/shared/attachments/<id>` serves a durable attachment that a chosen post, a comment on a chosen post or a chosen wiki page points at to a `CanReadShared` bearer. The stored bytes are served with byte ranges, `private, no-store` and no CORS header; query parameters do not transform them. Anything else answers 404 (#55976).
+- With `shared_source` set, a member's `GET /api/v1/published-artifacts` and `/<id>` on the account server read the artifacts the source installation chose (#55979). Only the path and the document's `revision` are sent. A `revision` that is not a positive integer is refused with the account server's own 400, and an id that is not an artifact id answers 404; neither is sent to the source installation.
+
+### Changed
+
+- With `shared_source`, the wiki, published-artifact and attachment routes of the account server, the wiki `PUT` included, answer 404 `not_shared`, and the Board, wiki, artifact and attachment routes admit a person's session or read PAT but no service credential (#55958).
+- Every `[share] wiki_pages` entry must be a valid wiki page name other than `search`, whose path the shared search route has. Another entry makes the `[share]` table invalid, and every shared route answers 503 until it is corrected (#55965).
+- A triggered Discord turn writes the passive rows the gateway still holds before it reads the transcript. A passive row is still written by a job on the Keeper's ingress lane, so a reply being sent on that lane could otherwise leave an earlier message out of the turn's quote with nothing saying so. The gateway lists the write before it takes its next event and does not write on its own loop, which every Keeper shares. The list is held in memory, like the lane queue. A row a turn writes before the lane has looked a new channel's name up records the channel by its id (#55966).
+
+### Fixed
+
+- Supervisor fork-rejection logs now set the `keeper_name` log field (#55947).
+- The shared Board list no longer cuts `offset` at 5000, so a reader that follows `has_more` reaches every chosen post (#55959).
+- The shared artifact list reads nothing when no artifact is chosen, so an unreadable artifact directory no longer turns an empty choice into 503, and a chosen id with no artifact is logged (#55976).
+- `GET /api/v1/shared/attachments/<id>` answers 503 instead of 404 when no record that reads points at the attachment but something that did not read could: a Board posts or comments source that did not load whole, a chosen wiki page, or the wiki's page list. With no hearth and no wiki page chosen it answers 404 without reading the attachment store (#55978).
+
+### Internal
+
+- The Muse permission test in `test_runtime_acp_client` starts its stand-in host through `muse_python_shim`, as the other Muse host tests do. Since #55128 a Muse start first lists plugins with `<cli> plugins list --json`, which the test's `python3 <mock>` start could not answer, so the case failed on main. No behavior change (#55956)
+- The last step after #55934: `Keeper_owned_job_runtime.handle` no longer takes `owned_job_replay`, and the branches that took a value are gone, with the code only they called (`Keeper_owned_job_invocation.replay`, `replay_source` and `reserve_existing`, and `Keeper_owned_job_store.source_absent` and `load_any`). `Fs_compat.update_private_file_durable_locked_result` loses its `?create` argument, which only `reserve_existing` passed. Without it the call creates the file, as every remaining caller already did. No behavior change (#55968)
+
 ## [0.83.19] - 2026-12-01
 
 ### Added

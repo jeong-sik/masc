@@ -1114,6 +1114,18 @@ let append_btw_delta ?(owner = Wire_chat_journal.Unobserved_scope None)
     ->
       t
 
+let set_btw_reply ~request_id ~reply t =
+  if String.equal (String.trim reply) "" then t
+  else
+    match t.btw with
+    | Btw_sending s when String.equal s.request_id request_id ->
+        { t with btw = Btw_streaming
+            { request_id; keeper = s.keeper; prompt = s.prompt; buffer = reply
+            ; ownership = Cut_reply.fresh_ownership; last_position = s.last_position } }
+    | Btw_streaming s when String.equal s.request_id request_id ->
+        { t with btw = Btw_streaming { s with buffer = reply } }
+    | Btw_sending _ | Btw_streaming _ | Btw_idle | Btw_answered _ | Btw_failed _ -> t
+
 let finish_btw ~request_id ~reply t =
   match t.btw with
   | Btw_sending s when String.equal s.request_id request_id ->
@@ -1135,7 +1147,7 @@ let finish_btw ~request_id ~reply t =
     ->
       t
 
-let finalize_btw_eof ~request_id t =
+let finish_btw_buffered ~request_id t =
   match t.btw with
   | Btw_streaming s when String.equal s.request_id request_id ->
       if not (String.equal (String.trim s.buffer) "") then
@@ -1153,7 +1165,7 @@ let finalize_btw_eof ~request_id t =
               {
                 keeper = s.keeper;
                 prompt = s.prompt;
-                reason = "Stream closed with empty response";
+                reason = "Operation finished with an empty response";
               };
         }
   | Btw_sending s when String.equal s.request_id request_id ->
@@ -1164,7 +1176,7 @@ let finalize_btw_eof ~request_id t =
             {
               keeper = s.keeper;
               prompt = s.prompt;
-              reason = "Stream closed before any response";
+              reason = "Operation finished before any response";
             };
       }
   | Btw_sending _ | Btw_streaming _ | Btw_idle | Btw_answered _ | Btw_failed _

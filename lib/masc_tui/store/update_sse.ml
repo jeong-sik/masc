@@ -1485,12 +1485,11 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
       | Wire_fleet.Chunk_text_delta { delta; owner; _ } ->
           Drafts.append_btw_delta ~owner ~request_id ~delta m.drafts
       | Wire_fleet.Chunk_reply_details { reply; _ } ->
-          if String.equal (String.trim reply) "" then m.drafts
-          else Drafts.finish_btw ~request_id ~reply m.drafts
+          Drafts.set_btw_reply ~request_id ~reply m.drafts
       | Wire_fleet.Chunk_turn_done { reply = Some reply; _ } ->
           Drafts.finish_btw ~request_id ~reply m.drafts
       | Wire_fleet.Chunk_turn_done { reply = None; _ } ->
-          Drafts.finalize_btw_eof ~request_id m.drafts
+          Drafts.finish_btw_buffered ~request_id m.drafts
       | Wire_fleet.Chunk_run_cancelled _ ->
           Drafts.fail_btw ~request_id ~reason:btw_cancelled_reason m.drafts
       | Wire_fleet.Chunk_error { message; _ } ->
@@ -1695,7 +1694,11 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
   if is_btw then
     match result with
     | Ok () ->
-        ({ m with drafts = Drafts.finalize_btw_eof ~request_id m.drafts }, [])
+        let drafts =
+          Drafts.fail_btw ~request_id ~reason:"Stream closed before the operation ended"
+            m.drafts
+        in
+        ({ m with drafts }, [])
     | Error err ->
         let drafts =
           Drafts.fail_btw ~request_id ~reason:(Msg.http_error_detail err) m.drafts

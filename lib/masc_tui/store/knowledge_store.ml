@@ -1913,6 +1913,15 @@ let mark_thread_loading ?(force = false) ~post_id ~read t =
       armed_vote = None;
     }
 
+(* A read's failure settles the slot it answers. A failure that replaced the
+   value before still does, through [Observed.without_value]. *)
+let settle_failed ~reason ~retryable ~at slot =
+  Observed.settle
+    (Observed.answer_failed { reason; retryable; at })
+    (Observed.without_value slot)
+
+(* The slot holds the read of the thread it targets. A failure for another
+   thread starts from no answer. *)
 let mark_thread_failed ?target ~at ~reason ~retryable t =
   let thread_selected_comment =
     match target with
@@ -1922,7 +1931,10 @@ let mark_thread_failed ?target ~at ~reason ~retryable t =
   in
   {
     t with
-    active_thread = Observed.failed ~reason ~retryable ~at;
+    active_thread =
+      settle_failed ~reason ~retryable ~at
+        (if Option.equal String.equal t.active_thread_target target then t.active_thread
+         else Observed.unreported);
     active_thread_target = target;
     board_thread_meta = None;
     thread_selected_comment;
@@ -2030,17 +2042,15 @@ let apply_keeper_memory_health ~observed_at
       Observed.settle (Observed.answer ~observed_at fleet) t.keeper_memory_health;
   }
 
+(* A value keeps its data and turns stale, as before. *)
 let fail_keeper_memory_health ~reason ~retryable ~at t =
-  let keeper_memory_health =
-    match t.keeper_memory_health with
-    | Observed.Value _ -> Observed.invalidate t.keeper_memory_health
-    | Observed.Loading _
-    | Observed.Absent
-    | Observed.Unreported
-    | Observed.Failed _ ->
-        Observed.failed ~reason ~retryable ~at
-  in
-  { t with keeper_memory_health }
+  {
+    t with
+    keeper_memory_health =
+      Observed.settle
+        (Observed.answer_failed { reason; retryable; at })
+        t.keeper_memory_health;
+  }
 
 let record_memory_act_answer ~keeper ans t =
   { t with last_memory_act_answer = Some (keeper, ans) }
@@ -2443,7 +2453,11 @@ let apply_artifact_detail ~observed_at detail t =
 let mark_artifact_detail_failed ?target ~at ~reason ~retryable t =
   {
     t with
-    active_artifact_detail = Observed.failed ~reason ~retryable ~at;
+    active_artifact_detail =
+      settle_failed ~reason ~retryable ~at
+        (if Option.equal String.equal t.active_artifact_detail_target target then
+           t.active_artifact_detail
+         else Observed.unreported);
     active_artifact_detail_target = target;
     pending_artifact_revision = None;
   }
@@ -3239,7 +3253,10 @@ let mark_memory_health_keeper_failed ~at ?active_keeper ~keeper ~reason
   if not (keeper_matches_slot ~active_keeper ~keeper t.memory_health_keeper t)
   then t
   else
-    { t with memory_health_keeper = Observed.failed ~reason ~retryable ~at }
+    {
+      t with
+      memory_health_keeper = settle_failed ~reason ~retryable ~at t.memory_health_keeper;
+    }
 
 let apply_workspace_memory_ledger ~observed_at ledger t =
   {
@@ -3252,7 +3269,9 @@ let apply_workspace_memory_ledger ~observed_at ledger t =
 let mark_workspace_memory_ledger_failed ~at ~reason ~retryable ~auth_denied t =
   {
     t with
-    workspace_memory_ledger = Observed.failed ~reason ~retryable ~at;
+    workspace_memory_ledger =
+      (if auth_denied then Observed.failed ~reason ~retryable ~at
+       else settle_failed ~reason ~retryable ~at t.workspace_memory_ledger);
     workspace_memory_ledger_auth_denied =
       t.workspace_memory_ledger_auth_denied || auth_denied;
   }
@@ -3268,7 +3287,9 @@ let apply_workspace_memory_context ~observed_at ctx t =
 let mark_workspace_memory_context_failed ~at ~reason ~retryable ~auth_denied t =
   {
     t with
-    workspace_memory_context = Observed.failed ~reason ~retryable ~at;
+    workspace_memory_context =
+      (if auth_denied then Observed.failed ~reason ~retryable ~at
+       else settle_failed ~reason ~retryable ~at t.workspace_memory_context);
     workspace_memory_context_auth_denied =
       t.workspace_memory_context_auth_denied || auth_denied;
   }
@@ -3283,7 +3304,12 @@ let mark_keeper_memory_facts_failed ~at ?active_keeper ~keeper ~reason
   {
     t with
     keeper_memory_facts =
-      String_map.add keeper (Observed.failed ~reason ~retryable ~at)
+      String_map.add keeper
+        (if auth_denied then Observed.failed ~reason ~retryable ~at
+         else
+           settle_failed ~reason ~retryable ~at
+             (Option.value ~default:Observed.unreported
+                (String_map.find_opt keeper t.keeper_memory_facts)))
         t.keeper_memory_facts;
     keeper_memory_facts_auth_denied;
   }
@@ -3311,7 +3337,9 @@ let mark_keeper_memory_journal_failed ~at ?active_keeper ~keeper ~reason
   else
     {
       t with
-      keeper_memory_journal = Observed.failed ~reason ~retryable ~at;
+      keeper_memory_journal =
+        (if auth_denied then Observed.failed ~reason ~retryable ~at
+         else settle_failed ~reason ~retryable ~at t.keeper_memory_journal);
       keeper_memory_journal_auth_denied;
     }
 

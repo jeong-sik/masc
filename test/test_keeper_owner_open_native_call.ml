@@ -198,6 +198,7 @@ let runner ~ready execute =
     { ready = (fun ~keeper_name:_ -> !ready)
     ; execute
     ; on_execution_settled = (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())
+    ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
     }
 ;;
 

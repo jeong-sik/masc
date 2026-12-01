@@ -421,7 +421,7 @@ let test_core_checkpoint_survives_codex_guidance_failure () =
                     | Operation_succeeded _ -> "unexpected operation success" in
                   Eio.Promise.resolve
                     (if attempt < 3 then publish_blocked else publish_finished)
-                    (Error (Printf.sprintf "Codex checkpoint attempt %d failed: %s" attempt detail)))}) |> require in
+                    (Error (Printf.sprintf "Codex checkpoint attempt %d failed: %s" attempt detail))); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())}) |> require in
         Eio.Promise.resolve publish_owner owner;
         Owner.submit_operation owner ~operation_id:id ~source:(`Assoc ["surface",`String "test"])
           ~input |> require |> ignore;

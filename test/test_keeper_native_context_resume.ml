@@ -153,7 +153,7 @@ let run_phase ~child root =
   let runner : Owner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true); execute;
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
-       Eio.Promise.resolve resolve_settled execution)} in
+       Eio.Promise.resolve resolve_settled execution); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner)
     workspace |> require "install Owner" |> ignore;
   Keeper_direct_native_continuation.complete_restart_settlements
@@ -311,7 +311,7 @@ let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain
   let runner : Owner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true);execute;
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
-       Eio.Promise.resolve resolve_settled execution)} in
+       Eio.Promise.resolve resolve_settled execution); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner)
     workspace |> require "install Owner" |> ignore;
   Keeper_direct_native_continuation.complete_restart_settlements
@@ -435,7 +435,7 @@ let test_retired_input_history_cut () =
     Owner.Operation_succeeded {outcome_ref="retired-input-cut-verified"} in
   let runner:Owner.operation_runner={ready=(fun ~keeper_name:_ -> true);execute;
     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
-      Eio.Promise.resolve resolve_settled execution)} in
+      Eio.Promise.resolve resolve_settled execution); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner) workspace
     |> require "install Owner" |> ignore;
   Keeper_direct_native_continuation.complete_restart_settlements

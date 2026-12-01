@@ -177,6 +177,7 @@ let start_waiting_task ?hold_resume ~sw ~clock (config : Workspace.config) ~requ
                when Chat_operation.Operation_id.equal current id && !attempts = 2 ->
                Eio.Promise.resolve finished_resolver ()
              | Some _ | None -> ())
+      ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
       }
   in
   ignore

@@ -428,7 +428,7 @@ is-default = true
         | Owner.Operation_failed _ | Owner.Operation_deferred | Owner.Operation_succeeded _ ->
           if not (resume && lose_retained) ||
              Option.exists (Keeper_chat_operation.Operation_id.equal peer_id) claimed_operation_id
-          then Eio.Promise.resolve resolve_settled (Ok ()))} in
+          then Eio.Promise.resolve resolve_settled (Ok ())); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
     Registry.install_from_store ~sw:owner_sw ~operation_runner:(Some runner)
       config |> require "install owner" |> ignore;
     Keeper_direct_native_continuation.complete_restart_settlements
@@ -728,7 +728,7 @@ is-default = true
         | Owner.Operation_failed {detail; _} when Some execution <> !expected_failure ->
           Eio.Promise.resolve resolve_settled (Error detail)
         | Owner.Operation_failed _ | Owner.Operation_deferred | Owner.Operation_succeeded _ ->
-          Eio.Promise.resolve resolve_settled (Ok ()))} in
+          Eio.Promise.resolve resolve_settled (Ok ())); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
     Registry.install_from_store ~sw:owner_sw ~operation_runner:(Some runner)
       config |> require "install owner" |> ignore;
     Keeper_direct_native_continuation.complete_restart_settlements

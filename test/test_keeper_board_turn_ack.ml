@@ -177,6 +177,7 @@ data: [DONE]
           Keeper_owner.Operation_succeeded { outcome_ref = "chat-after-board" })
     ; on_execution_settled =
         (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())
+    ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
     } in
   ignore (Keeper_owner_registry.install_from_store ~sw
     ~operation_runner:(Some operation_runner)

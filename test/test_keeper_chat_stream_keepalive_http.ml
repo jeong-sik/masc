@@ -4,11 +4,13 @@
     slot. During that silence the stream's keepalive comment is the only
     thing that keeps the TUI's per-stream idle bound from ending a healthy
     queue. This suite posts [/api/v1/keepers/chat/stream] through the
-    dashboard router over an httpun connection, with an Owner that has no
-    operation runner so the operation stays [Queued], and moves a mock clock.
+    dashboard router over an httpun connection, with an Owner whose runner
+    never claims so the operation stays [Queued], and moves a mock clock.
     It reads the bytes the client gets: a keepalive before the TUI would give
     up, without an [id] the client would resume from, and the run's end from
-    the record once the operation settles with no turn to end it live. *)
+    the record once the operation settles with no turn to end it live. With
+    the server's own runner, made unready so it never claims, the queue
+    cancel's hook ends the stream at once instead. *)
 
 open Alcotest
 open Masc
@@ -159,7 +161,15 @@ let loopback_request_authority () =
   | Error `Malformed -> fail "failed to construct loopback request authority"
 ;;
 
-let with_server f =
+(* How the Owner runs its queue. Neither runner ever claims, so the
+   operation stays queued until it is cancelled. [Unready_server_runner] is
+   the runner the server installs, made unready: it carries the server's
+   queue-cancel hook. *)
+type queue_runner =
+  | No_runner
+  | Unready_server_runner
+
+let with_server ?(queue_runner = No_runner) f =
   let base_path = Filename.temp_dir "keeper-chat-keepalive-http" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect
@@ -176,16 +186,6 @@ let with_server f =
       let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
         (`Assoc [ "name", `String keeper_name; "trace_id", `String "keepalive-http-trace" ])) in
       require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta);
-      (* No operation runner: the Owner accepts the operation and nothing
-         ever claims it, so it stays queued until it is cancelled. *)
-      ignore (require_ok Keeper_owner_registry.install_error_to_string
-        (Keeper_owner_registry.install_from_store ~sw ~operation_runner:None
-          config));
-      Server_auth.For_testing.restore_server_state (Some state);
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled = true; require_token = true };
-      let token = fst (require_ok Masc_domain.masc_error_to_string
-        (Auth.create_token base_path ~agent_name:"keepalive-operator" ~role:Masc_domain.Admin)) in
       let clock =
         { Counted_clock.mock = Eio_mock.Clock.make (); sleeps = 0
         ; changed = Eio.Condition.create () }
@@ -193,6 +193,21 @@ let with_server f =
       let stream_clock : float Eio.Time.clock_ty Eio.Resource.t =
         Eio.Resource.T (clock, Eio.Time.Pi.clock (module Counted_clock))
       in
+      let operation_runner =
+        match queue_runner with
+        | No_runner -> None
+        | Unready_server_runner ->
+          Some
+            { (Server_routes_http_keeper_stream.operation_runner ~state ~clock:stream_clock) with
+              ready = (fun ~keeper_name:_ -> false) }
+      in
+      ignore (require_ok Keeper_owner_registry.install_error_to_string
+        (Keeper_owner_registry.install_from_store ~sw ~operation_runner config));
+      Server_auth.For_testing.restore_server_state (Some state);
+      Auth.save_auth_config base_path
+        { Masc_domain.default_auth_config with enabled = true; require_token = true };
+      let token = fst (require_ok Masc_domain.masc_error_to_string
+        (Auth.create_token base_path ~agent_name:"keepalive-operator" ~role:Masc_domain.Admin)) in
       let router =
         Server_routes_http_routes_dashboard.add_routes ~sw ~clock:stream_clock
           (Http.Router.create ())
@@ -200,54 +215,92 @@ let with_server f =
       f ~real_clock:(Eio.Stdenv.clock env) ~sw ~base_path ~clock ~router ~token)
 ;;
 
+(* Waits in wall time until [ready], woken by each write, close and sleep. *)
+let await_on ~real_clock clock what ready =
+  match
+    Eio.Time.with_timeout real_clock failure_guard_s (fun () ->
+      let rec loop () =
+        if ready () then Ok () else (Eio.Condition.await_no_mutex clock.Counted_clock.changed; loop ())
+      in
+      loop ())
+  with
+  | Ok () -> ()
+  | Error `Timeout -> failf "%s did not happen" what
+;;
+
+(* Posts the chat request on a fresh connection and waits for the response
+   head, which must accept the operation queued. *)
+let open_queued_stream ~real_clock ~sw ~clock ~router ~token =
+  let wire = { bytes = Buffer.create 1024; ended = false; sleeps_at_last_write = 0 } in
+  let connection =
+    Httpun.Server_connection.create (fun reqd ->
+      Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
+  in
+  Eio.Fiber.fork ~sw (fun () -> read_writes clock connection wire);
+  let body =
+    Yojson.Safe.to_string
+      (`Assoc [ "request_id", `String request_id; "name", `String keeper_name
+              ; "message", `String "hello" ])
+  in
+  let raw_request =
+    Printf.sprintf
+      "POST /api/v1/keepers/chat/stream HTTP/1.1\r\n\
+       Host: 127.0.0.1:8935\r\n\
+       Authorization: Bearer %s\r\n\
+       Accept: text/event-stream\r\n\
+       Content-Type: application/json\r\n\
+       Content-Length: %d\r\n\
+       \r\n\
+       %s"
+      token (String.length body) body
+  in
+  let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
+  Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
+    ignore (Httpun.Server_connection.read connection input ~off:0 ~len:(Bigstringaf.length input)
+            : int));
+  let accepted () = List.find_map accepted_state (frames wire) in
+  await_on ~real_clock clock "the acceptance" (fun () -> Option.is_some (accepted ()));
+  check (option string) "the operation is accepted queued" (Some "Queued") (accepted ());
+  wire
+;;
+
+(* The request's operation, cancelled while queued. *)
+let cancel_queued ~base_path =
+  let operation_id =
+    require_ok Fun.id (Keeper_owner.Chat_operation.Operation_id.of_string request_id)
+  in
+  let cancelled =
+    require_ok Keeper_owner_registry.command_error_to_string
+      (Keeper_owner_registry.cancel_queued_operation ~base_path ~keeper_name operation_id)
+  in
+  check bool "the operation settled" true
+    (Keeper_owner.Chat_operation.is_terminal cancelled.Keeper_chat_operation.state)
+;;
+
+(* The frame a cancelled operation's response ends with: the record's
+   RUN_FINISHED with the cancelled outcome, and no id, since the record
+   holds no seq. *)
+let check_cancelled_run_end run_end =
+  check (list string) "the run's end has no id: the record holds no seq" [ "data" ]
+    (field_names run_end);
+  let open Yojson.Safe.Util in
+  match data_json run_end with
+  | Some json ->
+    check string "the run's end is RUN_FINISHED" "RUN_FINISHED" (json |> member "type" |> to_string);
+    check string "with the cancelled outcome" "cancelled"
+      (json |> member "outcome" |> member "type" |> to_string)
+  | None -> fail "the run's end has no data"
+;;
+
 let test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles () =
   with_server (fun ~real_clock ~sw ~base_path ~clock ~router ~token ->
-    let await what ready =
-      match
-        Eio.Time.with_timeout real_clock failure_guard_s (fun () ->
-          let rec loop () =
-            if ready () then Ok () else (Eio.Condition.await_no_mutex clock.changed; loop ())
-          in
-          loop ())
-      with
-      | Ok () -> ()
-      | Error `Timeout -> failf "%s did not happen" what
-    in
-    let wire = { bytes = Buffer.create 1024; ended = false; sleeps_at_last_write = 0 } in
+    let await = await_on ~real_clock clock in
+    let wire = open_queued_stream ~real_clock ~sw ~clock ~router ~token in
     (* Waits until the keepalive, after the last frame went out, waits again. *)
     let await_stream_waiting () =
       let written = wire.sleeps_at_last_write in
       await "the stream's next wait" (fun () -> clock.sleeps > written)
     in
-    let connection =
-      Httpun.Server_connection.create (fun reqd ->
-        Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
-    in
-    Eio.Fiber.fork ~sw (fun () -> read_writes clock connection wire);
-    let body =
-      Yojson.Safe.to_string
-        (`Assoc [ "request_id", `String request_id; "name", `String keeper_name
-                ; "message", `String "hello" ])
-    in
-    let raw_request =
-      Printf.sprintf
-        "POST /api/v1/keepers/chat/stream HTTP/1.1\r\n\
-         Host: 127.0.0.1:8935\r\n\
-         Authorization: Bearer %s\r\n\
-         Accept: text/event-stream\r\n\
-         Content-Type: application/json\r\n\
-         Content-Length: %d\r\n\
-         \r\n\
-         %s"
-        token (String.length body) body
-    in
-    let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
-    Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
-      ignore (Httpun.Server_connection.read connection input ~off:0 ~len:(Bigstringaf.length input)
-              : int));
-    let accepted () = List.find_map accepted_state (frames wire) in
-    await "the acceptance" (fun () -> Option.is_some (accepted ()));
-    check (option string) "the operation is accepted queued" (Some "Queued") (accepted ());
     let before_keepalive = List.length (frames wire) in
     (* A keeper chat stream that stays silent for [keeper_chat_idle_timeout_sec]
        (180 s, matching the client stream idle bound) must have written a
@@ -305,20 +358,12 @@ let test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles () =
     check (list string) "the keepalive carries no field, so no id" [] (field_names keepalive);
     check bool "the stream is still open" false wire.ended;
     await_stream_waiting ();
-    let operation_id =
-      require_ok Fun.id (Keeper_owner.Chat_operation.Operation_id.of_string request_id)
-    in
-    let cancelled =
-      require_ok Keeper_owner_registry.command_error_to_string
-        (Keeper_owner_registry.cancel_queued_operation ~base_path ~keeper_name operation_id)
-    in
-    check bool "the operation settled" true
-      (Keeper_owner.Chat_operation.is_terminal cancelled.Keeper_chat_operation.state);
+    cancel_queued ~base_path;
     let before_close = List.length (frames wire) in
-    (* A queue cancel runs no turn, so nothing live ends the run. The stream
-       reads the settled record at its next quiet interval, writes the run's
-       end the record builds and ends, so the TUI settles the request before
-       its own idle bound would. *)
+    (* This Owner has no runner, so no cancel hook sends the run's end live.
+       The stream reads the settled record at its next quiet interval, writes
+       the run's end the record builds and ends, so the TUI settles the
+       request before its own idle bound would. *)
     Eio_mock.Clock.set_time clock.mock
       (Eio.Time.now clock.mock +. Float.pred keeper_chat_idle_timeout_sec);
     await "the end of the response" (fun () -> wire.ended);
@@ -327,15 +372,23 @@ let test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles () =
       | [ run_end ] -> run_end
       | written -> failf "one frame after the operation settled, got %d" (List.length written)
     in
-    check (list string) "the run's end has no id: the record holds no seq" [ "data" ]
-      (field_names run_end);
-    let open Yojson.Safe.Util in
-    match data_json run_end with
-    | Some json ->
-      check string "the run's end is RUN_FINISHED" "RUN_FINISHED" (json |> member "type" |> to_string);
-      check string "with the cancelled outcome" "cancelled"
-        (json |> member "outcome" |> member "type" |> to_string)
-    | None -> fail "the run's end has no data")
+    check_cancelled_run_end run_end)
+;;
+
+(* With the server's runner, the Owner's cancel hook sends the run's end to
+   the open response as the cancel commits. The stream ends with it before
+   any quiet interval comes due: the mock clock never moves. *)
+let test_a_queue_cancel_ends_the_open_stream_at_once () =
+  with_server ~queue_runner:Unready_server_runner
+    (fun ~real_clock ~sw ~base_path ~clock ~router ~token ->
+       let wire = open_queued_stream ~real_clock ~sw ~clock ~router ~token in
+       let before_cancel = List.length (frames wire) in
+       cancel_queued ~base_path;
+       await_on ~real_clock clock "the end of the response" (fun () -> wire.ended);
+       check (float 0.) "no quiet interval came due" 0. (Eio.Time.now clock.mock);
+       match List.filteri (fun index _ -> index >= before_cancel) (frames wire) with
+       | [ run_end ] -> check_cancelled_run_end run_end
+       | written -> failf "one frame after the cancel, got %d" (List.length written))
 ;;
 
 let () =
@@ -343,6 +396,8 @@ let () =
     [ ( "actual router"
       , [ test_case "a queued stream keeps alive and ends when the operation settles" `Quick
             test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles
+        ; test_case "a queue cancel ends the open stream at once" `Quick
+            test_a_queue_cancel_ends_the_open_stream_at_once
         ] )
     ]
 ;;

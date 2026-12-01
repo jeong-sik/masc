@@ -3440,6 +3440,15 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
       operations
 ;;
 
+(* A queue cancel ran no turn, so it journaled nothing and has no failure to
+   project. Each cancelled member's response and observers get only the run's
+   end its record builds (RUN_FINISHED, outcome cancelled). *)
+let on_queued_operation_cancelled ~base_path ~keeper_name ~operations =
+  List.iter
+    (publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq:None)
+    operations
+;;
+
 let operation_runner ~state ~clock : Keeper_owner.operation_runner =
   let base_path = (Mcp_server.workspace_config state).base_path in
   { ready =
@@ -3453,6 +3462,7 @@ let operation_runner ~state ~clock : Keeper_owner.operation_runner =
          | Some (_, Keeper_registry_types.Name_mismatch _) -> false)
   ; execute = operation_executor ~state ~clock
   ; on_execution_settled = on_operation_execution_settled ~base_path
+  ; on_queued_operation_cancelled = on_queued_operation_cancelled ~base_path
   }
 ;;
 
@@ -3882,6 +3892,7 @@ module For_testing = struct
     operation_wire_projection_mode_of_channel
   let create_operation_event_bus = create_operation_event_bus
   let on_operation_execution_settled = on_operation_execution_settled
+  let on_queued_operation_cancelled = on_queued_operation_cancelled
   let register_operation_live_sink = register_operation_live_sink
   let publish_stream_events = publish_stream_events
   let canonical_user_attachment_ids = canonical_user_attachment_ids

@@ -442,7 +442,7 @@ is-default = true
   in
   let runner : Owner.operation_runner = {ready=(fun ~keeper_name:_ -> true);execute;
     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
-      Eio.Promise.resolve resolve_completed execution)} in
+      Eio.Promise.resolve resolve_completed execution); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner) config
     |> require "install real Owner" |> ignore;
   Keeper_direct_native_continuation.complete_restart_settlements

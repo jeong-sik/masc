@@ -161,7 +161,7 @@ let rec extraction_error_to_string = function
   | Slots_held { until; after } ->
     let held_detail =
       "API slots waiting for their provider until "
-      ^ Masc_domain.iso8601_of_unix_seconds until
+      ^ Runtime_candidate_standing.provider_hold_until_text until
       ^ " were not called"
     in
     (match after with

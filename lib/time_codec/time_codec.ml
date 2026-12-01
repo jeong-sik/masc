@@ -1,5 +1,7 @@
 type parse_error = Invalid_rfc3339
 
+type format_error = Outside_rfc3339_range
+
 (* Kept on [Unix.gmtime] rather than [Ptime.to_rfc3339] so that collapsing
    the eight copies changes no output. Ptime cannot represent the whole
    float range, so a Ptime-backed writer would have to return an option and
@@ -92,6 +94,12 @@ let rfc3339_of_unix seconds =
       tm.Unix.tm_hour
       tm.Unix.tm_min
       tm.Unix.tm_sec
+;;
+
+let rfc3339_of_unix_checked seconds =
+  match Ptime.of_float_s seconds with
+  | None -> Error Outside_rfc3339_range
+  | Some timestamp -> Ok (Ptime.to_rfc3339 ~frac_s:0 ~tz_offset_s:0 timestamp)
 ;;
 
 let parse_ptime ?(strict = true) value =

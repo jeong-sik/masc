@@ -70,7 +70,7 @@ let note_slots_held (entry : pending_approval) ~slot_id ~until =
      (earliest %s until %s); settled without a call"
     entry.id
     slot_id
-    (Masc_domain.iso8601_of_unix_seconds until)
+    (Runtime_candidate_standing.provider_hold_until_text until)
 ;;
 
 let settle_held_slot ~queue_ops (prepared : prepared_flow) ~slot_id ~until =

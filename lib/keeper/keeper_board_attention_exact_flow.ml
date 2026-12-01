@@ -933,7 +933,7 @@ let execute_current
                   { attempts = []
                   ; detail =
                       "every catalog slot waits for the time its provider stated, until "
-                      ^ Masc_domain.iso8601_of_unix_seconds until
+                      ^ Runtime_candidate_standing.provider_hold_until_text until
                   ; binding_standing = Exact_output.Every_binding_resting
                   }))
         | Http_flow (attempt, resolved) ->

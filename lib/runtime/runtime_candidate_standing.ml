@@ -101,6 +101,13 @@ let is_available
   | Not_demoted -> true
   | Failed_without_rest | Told_to_rest -> false
 
+let provider_hold_until_text until =
+  match Time_codec.rfc3339_of_unix_checked until with
+  | Ok text -> text
+  | Error Time_codec.Outside_rfc3339_range ->
+    Printf.sprintf "Unix time %.17g s (outside the RFC 3339 range)" until
+;;
+
 type 'a exact_order =
   { walk : 'a list
   ; held : ('a * float) list

@@ -191,7 +191,7 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path
     (fun ({ slot_id; until } : Runtime_exact_lane_backpressure.held_slot) ->
        note slot_id Failure.Transient
          ("not called: its provider stated it waits until "
-          ^ Masc_domain.iso8601_of_unix_seconds until))
+          ^ Runtime_candidate_standing.provider_hold_until_text until))
     ordered.held_http;
   let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Exact.Json_syntax in
   let messages =

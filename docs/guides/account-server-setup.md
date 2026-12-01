@@ -383,7 +383,8 @@ On the source:
   only. Its role, `Reader`, has one permission, to read the shared routes.
   The token does not expire. Running the command again replaces it, and
   `masc token revoke shared-reader --base-path <source base>` closes it from
-  the next request.
+  the next request. No other role's token is written to that file, so
+  `masc login --agent shared-reader` is refused.
 
 On the account server:
 

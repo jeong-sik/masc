@@ -151,6 +151,11 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
   const state = decodeWaitingState(raw.state)
   const count = raw.waiting_count
   if (state === null || typeof count !== 'number' || !Number.isInteger(count) || count < 0) return null
+  const stateHoldingCount = raw.state_holding_count
+  if (stateHoldingCount !== undefined && (
+    typeof stateHoldingCount !== 'number' || !Number.isInteger(stateHoldingCount)
+    || stateHoldingCount < 0 || stateHoldingCount > count
+  )) return null
   const heads: KeeperWaitingHead[] = []
   for (const entry of raw.waiting_heads) {
     const head = decodeWaitingHead(entry)
@@ -160,6 +165,7 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
   return {
     state,
     count,
+    ...(stateHoldingCount === undefined ? {} : { state_holding_count: stateHoldingCount }),
     primary_reason: heads[0]?.what ?? null,
     due_at: unixToIso(raw.due_at),
     heads,

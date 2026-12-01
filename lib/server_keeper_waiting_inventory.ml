@@ -1616,6 +1616,7 @@ let keeper_turns_json keeper_name ~busy rows =
     [ "keeper_name", `String keeper_name
     ; "state", `String (keeper_state_to_string (keeper_state ~busy rows))
     ; "waiting_count", `Int (List.length rows)
+    ; "state_holding_count", `Int (List.length (List.filter holds_state rows))
     ; "sources", `Assoc (source_counts rows)
     ; "since", Json_util.float_opt_to_json (earliest (fun row -> row.since) rows)
     ; "due_at", Json_util.float_opt_to_json (earliest (fun row -> row.due_at) rows)

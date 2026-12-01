@@ -188,6 +188,8 @@ export interface KeeperWaitingHead {
 export interface KeeperWaitingSummary {
   readonly state: 'idle' | 'busy' | 'waiting' | 'deferred'
   readonly count: number
+  /** Rows that hold Keeper state, excluding scheduled rows that are listed for reference. */
+  readonly state_holding_count?: number
   /** The first head's `what`. */
   readonly primary_reason: string | null
   /** The earliest due time over all rows, never an action name. */

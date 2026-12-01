@@ -10,6 +10,7 @@ import {
   type ConfigPatchResult,
   type ConfigSchemaData,
 } from '../../api/config-schema'
+import { err, ok, type Result } from '../../lib/result'
 
 export interface CreateKeeperModalProps {
   readonly onClose: () => void
@@ -83,25 +84,36 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     return schema.categories
       .flatMap((c) => c.fields)
       .filter((f) => f.writable && !f.secret)
-      .slice(0, 12)
   }, [schema])
 
-  const buildChanges = (): ConfigPatchChange[] => {
+  const updateField = (key: string, value: string) => {
+    setDraftValues((current) => ({ ...current, [key]: value }))
+    setPreview(null)
+    setError(null)
+  }
+
+  const buildChanges = (): Result<ConfigPatchChange[], string> => {
     const changes: ConfigPatchChange[] = []
     for (const field of editableFields) {
-      const raw = draftValues[field.full_key]
-      if (raw === undefined || raw.trim() === '') continue
-      const change = patchOpForField(field, raw.trim(), false, ',')
-      if (change) changes.push(change)
+      const raw = draftValues[field.full_key]?.trim()
+      if (!raw) continue
+      const change = patchOpForField(field, raw, false, ',')
+      if (!change) return err(`${field.full_key} (${field.type})에 유효한 값을 입력하세요.`)
+      changes.push(change)
     }
-    return changes
+    return ok(changes)
   }
 
   const runPatch = async (dryRun: boolean) => {
-    if (busyRef.current) return
+    if (busyRef.current || !schema) return
     const trimmed = keeperName.trim()
     if (!trimmed) {
       setError('Keeper 이름(소문자/숫자/하이픈)을 입력하세요.')
+      return
+    }
+    const changes = buildChanges()
+    if (!changes.ok) {
+      setError(changes.error)
       return
     }
     busyRef.current = true
@@ -112,7 +124,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         target: 'keeper_create',
         keeperName: trimmed,
         dryRun,
-        changes: buildChanges(),
+        changes: changes.value,
       })
       if (!mountedRef.current) return
       if (!res.ok) {
@@ -160,7 +172,12 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
             class="kp-input"
             placeholder="e.g. code-reviewer-alpha"
             value=${keeperName}
-            onInput=${(e: Event) => setKeeperName((e.currentTarget as HTMLInputElement).value)}
+            disabled=${busy}
+            onInput=${(e: Event) => {
+              setKeeperName((e.currentTarget as HTMLInputElement).value)
+              setPreview(null)
+              if (schema) setError(null)
+            }}
           />
         </label>
 
@@ -180,11 +197,10 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                       ? html`
                           <select
                             class="kp-input"
+                            aria-label=${field.label ?? field.full_key}
+                            disabled=${busy}
                             value=${draftValues[field.full_key] ?? ''}
-                            onChange=${(e: Event) => setDraftValues({
-                              ...draftValues,
-                              [field.full_key]: (e.currentTarget as HTMLSelectElement).value,
-                            })}
+                            onChange=${(e: Event) => updateField(field.full_key, (e.currentTarget as HTMLSelectElement).value)}
                           >
                             <option value="">(기본값: ${String(field.default_value ?? '없음')})</option>
                             ${field.enum_values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
@@ -194,12 +210,11 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                           <input
                             type="text"
                             class="kp-input"
+                            aria-label=${field.label ?? field.full_key}
                             placeholder=${String(field.default_value ?? '')}
+                            disabled=${busy}
                             value=${draftValues[field.full_key] ?? ''}
-                            onInput=${(e: Event) => setDraftValues({
-                              ...draftValues,
-                              [field.full_key]: (e.currentTarget as HTMLInputElement).value,
-                            })}
+                            onInput=${(e: Event) => updateField(field.full_key, (e.currentTarget as HTMLInputElement).value)}
                           />
                         `}
                   </div>
@@ -220,10 +235,10 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         `}
 
         <div class="kp-lifecycle-bar">
-          <button type="button" class="btn-ghost" disabled=${busy} onClick=${() => void runPatch(true)}>
+          <button type="button" class="btn-ghost" disabled=${busy || !schema} onClick=${() => void runPatch(true)}>
             Dry-Run Diff 미리보기
           </button>
-          <button type="button" class="btn-primary" disabled=${busy} onClick=${() => void runPatch(false)}>
+          <button type="button" class="btn-primary" disabled=${busy || !schema} onClick=${() => void runPatch(false)}>
             Keeper 생성 적용
           </button>
         </div>

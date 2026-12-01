@@ -37,6 +37,8 @@ let to_json = function
   | Client_report report ->
     `Assoc
       [ "kind", `String "client_report"
+      ; ( "client_kind"
+        , `String (Keeper_semantic_execution.official_client_kind_to_string report.client_kind) )
       ; "official_turn", `Int report.official_turn
       ; "response_id", `String report.response_id
       ; "model", `String report.model
@@ -101,6 +103,12 @@ let of_json = function
        let* usage = sample_opt_of_json usage_json in
        Ok (Agent_core_response { response_id; ordinal; model; usage })
      | "client_report" ->
+       let* client_kind_text = string_of "client_kind" fields in
+       let* client_kind =
+         match Keeper_semantic_execution.official_client_kind_of_string client_kind_text with
+         | Some client_kind -> Ok client_kind
+         | None -> Error (Printf.sprintf "unknown official client kind %S" client_kind_text)
+       in
        let* official_turn = int_of "official_turn" fields in
        let* response_id = string_of "response_id" fields in
        let* model = string_of "model" fields in
@@ -124,7 +132,8 @@ let of_json = function
        in
        Ok
          (Client_report
-            { official_turn
+            { client_kind
+            ; official_turn
             ; response_id
             ; model
             ; conversation_id

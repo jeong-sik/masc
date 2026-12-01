@@ -116,7 +116,11 @@ let observe_conversation_count attempt (report : Keeper_client_usage_report.t) =
   let conversation_id = report.conversation_id in
   let basis position =
     Keeper_usage_resolution.Conversation_counter
-      { runtime_id = attempt.runtime_id; conversation_id; position }
+      { client_kind = report.client_kind
+      ; runtime_id = attempt.runtime_id
+      ; conversation_id
+      ; position
+      }
   in
   match conversation_reading attempt ~conversation_id, report.count with
   | ( None
@@ -187,29 +191,33 @@ let zero_count : Keeper_usage_resolution.sample =
   }
 ;;
 
-let cursor_after (reading : reading) cursor =
+let cursors_after (reading : reading) cursors =
   match reading.count_after, reading.basis with
-  | Count_restarts_from_zero, Keeper_usage_resolution.Conversation_counter { runtime_id; conversation_id; _ } ->
-    Some { Keeper_usage_resolution.runtime_id; conversation_id; cumulative = zero_count }
+  | ( Count_restarts_from_zero
+    , Keeper_usage_resolution.Conversation_counter
+        { client_kind; runtime_id; conversation_id; _ } ) ->
+    Keeper_usage_resolution.with_cursor
+      cursors
+      { Keeper_usage_resolution.client_kind; runtime_id; conversation_id; cumulative = zero_count }
   | ( Count_restarts_from_zero
     , ( Keeper_usage_resolution.Per_request
       | Keeper_usage_resolution.Turn_total
       | Keeper_usage_resolution.Unavailable ) )
-  | Count_continues, _ -> cursor
+  | Count_continues, _ -> cursors
 ;;
 
-(* Resolved per attempt, in order: each reading against the cursor the one
+(* Resolved per attempt, in order: each reading against the cursors the one
    before it left, across attempts too. *)
-let resolve_by_attempt ~cursor ~observed_at attempts =
-  let by_attempt_rev, cursor =
+let resolve_by_attempt ~cursors ~observed_at attempts =
+  let by_attempt_rev, cursors =
     List.fold_left
-      (fun (by_attempt_rev, cursor) (attempt : attempt) ->
-         let resolved_rev, cursor =
+      (fun (by_attempt_rev, cursors) (attempt : attempt) ->
+         let resolved_rev, cursors =
            List.fold_left
-             (fun (resolved_rev, cursor) (reading : reading) ->
-                let resolution, cursor =
+             (fun (resolved_rev, cursors) (reading : reading) ->
+                let resolution, cursors =
                   Keeper_usage_resolution.resolve
-                    ~cursor
+                    ~cursors
                     ~basis:reading.basis
                     ~observation:reading.observation
                     ~observed_at
@@ -222,41 +230,41 @@ let resolve_by_attempt ~cursor ~observed_at attempts =
                   ; resolution
                   }
                 in
-                resolved :: resolved_rev, cursor_after reading cursor)
-             ([], cursor)
+                resolved :: resolved_rev, cursors_after reading cursors)
+             ([], cursors)
              attempt.readings
          in
-         resolved_rev :: by_attempt_rev, cursor)
-      ([], cursor)
+         resolved_rev :: by_attempt_rev, cursors)
+      ([], cursors)
       attempts
   in
-  by_attempt_rev, cursor
+  by_attempt_rev, cursors
 ;;
 
-let resolve ~cursor ~observed_at attempts =
-  let by_attempt_rev, cursor = resolve_by_attempt ~cursor ~observed_at attempts in
-  List.concat_map List.rev (List.rev by_attempt_rev), cursor
+let resolve ~cursors ~observed_at attempts =
+  let by_attempt_rev, cursors = resolve_by_attempt ~cursors ~observed_at attempts in
+  List.concat_map List.rev (List.rev by_attempt_rev), cursors
 ;;
 
 type turn_resolution =
   { turn_reading : resolved option
   ; other_readings : resolved list
-  ; cursor : Keeper_usage_resolution.cursor option
+  ; cursors : Keeper_usage_resolution.cursors
   }
 
-let resolve_turn ~cursor ~observed_at attempts =
-  let by_attempt_rev, cursor = resolve_by_attempt ~cursor ~observed_at attempts in
+let resolve_turn ~cursors ~observed_at attempts =
+  let by_attempt_rev, cursors = resolve_by_attempt ~cursors ~observed_at attempts in
   let in_order readings_rev = List.concat_map List.rev (List.rev readings_rev) in
   match by_attempt_rev with
   | (turn_reading :: last_attempt_earlier_rev) :: earlier_attempts_rev ->
     { turn_reading = Some turn_reading
     ; other_readings =
         in_order earlier_attempts_rev @ List.rev last_attempt_earlier_rev
-    ; cursor
+    ; cursors
     }
   | [] :: earlier_attempts_rev ->
-    { turn_reading = None; other_readings = in_order earlier_attempts_rev; cursor }
-  | [] -> { turn_reading = None; other_readings = []; cursor }
+    { turn_reading = None; other_readings = in_order earlier_attempts_rev; cursors }
+  | [] -> { turn_reading = None; other_readings = []; cursors }
 ;;
 let cost_coverage ~(resolved : resolved list) attempts =
   let module Cost = Keeper_cost_coverage in

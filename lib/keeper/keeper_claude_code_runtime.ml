@@ -286,7 +286,8 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
     Option.iter
       (fun report ->
          report
-           { Keeper_client_usage_report.official_turn = turn_count
+           { Keeper_client_usage_report.client_kind = Keeper_semantic_execution.Claude_code
+           ; official_turn = turn_count
            ; response_id = turn_id
            ; model
            ; conversation_id = session_id

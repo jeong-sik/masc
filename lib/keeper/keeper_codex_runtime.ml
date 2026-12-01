@@ -479,7 +479,8 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
     Option.iter
       (fun report ->
          report
-           { Keeper_client_usage_report.official_turn = turn_count
+           { Keeper_client_usage_report.client_kind = Keeper_semantic_execution.Codex
+           ; official_turn = turn_count
            ; response_id = turn_id
            ; model
            ; conversation_id = thread_id

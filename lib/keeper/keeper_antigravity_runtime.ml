@@ -682,7 +682,8 @@ let stream_projection ?on_native_tool_completion ~keeper_name ~raw_trace_run ~tu
             Option.iter
               (fun report ->
                  report
-                   { Keeper_client_usage_report.official_turn = num_turns
+                   { Keeper_client_usage_report.client_kind = Keeper_semantic_execution.Antigravity
+                   ; official_turn = num_turns
                    ; response_id = provider_turn_identity ~conversation_id ~num_turns
                    ; model
                    ; conversation_id

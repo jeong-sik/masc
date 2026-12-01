@@ -33,7 +33,10 @@ type count =
           after it starts again from zero. *)
 
 type t =
-  { official_turn : int
+  { client_kind : Keeper_semantic_execution.official_client_kind
+        (** The client that sent the report. With the runtime it names the
+            session a conversation's count belongs to. *)
+  ; official_turn : int
         (** The client turn the report belongs to, as the completion hook
             numbers it. *)
   ; response_id : string

@@ -1781,7 +1781,8 @@ let make_stream_projection
          if usage_is_nonzero usage
          then
            report
-             { Keeper_client_usage_report.official_turn
+             { Keeper_client_usage_report.client_kind = Keeper_semantic_execution.Acp
+             ; official_turn
              ; response_id = turn_id
              ; model
              ; conversation_id = session_id
@@ -4115,7 +4116,8 @@ let run_without_lifecycle
         (match on_usage_report with
          | Some report when nonzero_usage ->
            report
-             { Keeper_client_usage_report.official_turn = hook_turn_count
+             { Keeper_client_usage_report.client_kind = Keeper_semantic_execution.Acp
+             ; official_turn = hook_turn_count
              ; response_id = turn_id
              ; model = effective_model
              ; conversation_id = session_id

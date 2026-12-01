@@ -4,7 +4,8 @@ type basis =
   | Per_request
   | Turn_total
   | Conversation_counter of
-      { runtime_id : string
+      { client_kind : Keeper_semantic_execution.official_client_kind
+      ; runtime_id : string
       ; conversation_id : string
       ; position : cumulative_position
       }
@@ -28,10 +29,48 @@ let spend_usage (sample : sample) : Agent_core.Types.api_usage =
 ;;
 
 type cursor =
-  { runtime_id : string
+  { client_kind : Keeper_semantic_execution.official_client_kind
+  ; runtime_id : string
   ; conversation_id : string
   ; cumulative : sample
   }
+
+(* Strictly increasing by [compare_pair]: one cursor per client and runtime. *)
+type cursors = cursor list
+
+let no_cursors = []
+
+let compare_pair (a : cursor) (b : cursor) =
+  match
+    String.compare
+      (Keeper_semantic_execution.official_client_kind_to_string a.client_kind)
+      (Keeper_semantic_execution.official_client_kind_to_string b.client_kind)
+  with
+  | 0 -> String.compare a.runtime_id b.runtime_id
+  | order -> order
+;;
+
+let same_pair ~client_kind ~runtime_id (cursor : cursor) =
+  cursor.client_kind = client_kind && String.equal cursor.runtime_id runtime_id
+;;
+
+let find_cursor cursors ~client_kind ~runtime_id =
+  List.find_opt (same_pair ~client_kind ~runtime_id) cursors
+;;
+
+let with_cursor cursors (cursor : cursor) =
+  let others =
+    List.filter
+      (fun existing ->
+         not
+           (same_pair
+              ~client_kind:cursor.client_kind
+              ~runtime_id:cursor.runtime_id
+              existing))
+      cursors
+  in
+  List.sort compare_pair (cursor :: others)
+;;
 
 type status =
   | Exact
@@ -176,13 +215,22 @@ let basis_to_json = function
   | Per_request -> `Assoc [ "kind", `String "per_request" ]
   | Turn_total -> `Assoc [ "kind", `String "turn_total" ]
   | Unavailable -> `Assoc [ "kind", `String "unavailable" ]
-  | Conversation_counter { runtime_id; conversation_id; position } ->
+  | Conversation_counter { client_kind; runtime_id; conversation_id; position } ->
     `Assoc
       [ "kind", `String "conversation_counter"
+      ; ( "client_kind"
+        , `String (Keeper_semantic_execution.official_client_kind_to_string client_kind) )
       ; "runtime_id", `String runtime_id
       ; "conversation_id", `String conversation_id
       ; "position", `String (position_to_string position)
       ]
+;;
+
+let client_kind_field fields =
+  let* raw = string_field "client_kind" fields in
+  match Keeper_semantic_execution.official_client_kind_of_string raw with
+  | Some client_kind -> Ok client_kind
+  | None -> Error (Printf.sprintf "unknown official client kind %S" raw)
 ;;
 
 let basis_of_json = function
@@ -190,29 +238,36 @@ let basis_of_json = function
   | `Assoc [ "kind", `String "turn_total" ] -> Ok Turn_total
   | `Assoc [ "kind", `String "unavailable" ] -> Ok Unavailable
   | `Assoc fields
-    when exact_fields [ "kind"; "runtime_id"; "conversation_id"; "position" ] fields ->
+    when exact_fields
+           [ "kind"; "client_kind"; "runtime_id"; "conversation_id"; "position" ]
+           fields ->
     let* kind = string_field "kind" fields in
     if not (String.equal kind "conversation_counter")
     then Error (Printf.sprintf "unknown usage basis %S" kind)
     else
+      let* client_kind = client_kind_field fields in
       let* runtime_id = string_field "runtime_id" fields in
       let* conversation_id = string_field "conversation_id" fields in
       let* position_raw = string_field "position" fields in
       let* position = position_of_string position_raw in
-      Ok (Conversation_counter { runtime_id; conversation_id; position })
+      Ok (Conversation_counter { client_kind; runtime_id; conversation_id; position })
   | _ -> Error "usage basis fields are not exact"
 ;;
 
 let cursor_to_json cursor =
   `Assoc
-    [ "runtime_id", `String cursor.runtime_id
+    [ ( "client_kind"
+      , `String (Keeper_semantic_execution.official_client_kind_to_string cursor.client_kind) )
+    ; "runtime_id", `String cursor.runtime_id
     ; "conversation_id", `String cursor.conversation_id
     ; "cumulative", sample_to_json cursor.cumulative
     ]
 ;;
 
 let cursor_of_json = function
-  | `Assoc fields when exact_fields [ "runtime_id"; "conversation_id"; "cumulative" ] fields ->
+  | `Assoc fields
+    when exact_fields [ "client_kind"; "runtime_id"; "conversation_id"; "cumulative" ] fields ->
+    let* client_kind = client_kind_field fields in
     let* runtime_id = string_field "runtime_id" fields in
     let* conversation_id = string_field "conversation_id" fields in
     let* cumulative_json =
@@ -223,8 +278,33 @@ let cursor_of_json = function
     let* cumulative = sample_of_json cumulative_json in
     if not (sample_is_valid cumulative)
     then Error "usage cursor cumulative sample must be non-negative and finite"
-    else Ok { runtime_id; conversation_id; cumulative }
+    else Ok { client_kind; runtime_id; conversation_id; cumulative }
   | _ -> Error "usage cursor fields are not exact"
+;;
+
+let cursors_to_json cursors = `List (List.map cursor_to_json cursors)
+
+let cursors_of_json = function
+  | `List items ->
+    let* cursors_rev =
+      List.fold_left
+        (fun decoded item ->
+           let* decoded = decoded in
+           let* cursor = cursor_of_json item in
+           Ok (cursor :: decoded))
+        (Ok [])
+        items
+    in
+    let cursors = List.rev cursors_rev in
+    let rec strictly_ordered = function
+      | first :: (second :: _ as rest) ->
+        compare_pair first second < 0 && strictly_ordered rest
+      | [ _ ] | [] -> true
+    in
+    if strictly_ordered cursors
+    then Ok cursors
+    else Error "usage cursors must name each client and runtime once, in order"
+  | _ -> Error "usage cursors must be an array"
 ;;
 
 let status_of_string value =
@@ -397,13 +477,13 @@ let exact_status sample =
   match sample.cost_usd with Some _ -> Exact | None -> Exact_cost_unavailable
 ;;
 
-let resolve ~cursor ~basis ~observation ~observed_at =
+let resolve ~cursors ~basis ~observation ~observed_at =
   match observation, basis with
   | None, _ ->
-    { observation; basis; delta = None; status = Usage_missing; observed_at }, cursor
+    { observation; basis; delta = None; status = Usage_missing; observed_at }, cursors
   | Some sample, _ when not (sample_is_valid sample) ->
     ( { observation; basis; delta = None; status = Invalid_observation; observed_at }
-    , cursor )
+    , cursors )
   | Some sample, (Per_request | Turn_total) ->
     ( { observation
       ; basis
@@ -411,29 +491,34 @@ let resolve ~cursor ~basis ~observation ~observed_at =
       ; status = exact_status sample
       ; observed_at
       }
-    , cursor )
+    , cursors )
   | Some _, Unavailable ->
-    { observation; basis; delta = None; status = Scope_unavailable; observed_at }, cursor
+    { observation; basis; delta = None; status = Scope_unavailable; observed_at }, cursors
   | Some sample,
-    Conversation_counter { runtime_id; conversation_id; position = Fresh } ->
-    let cursor = Some { runtime_id; conversation_id; cumulative = sample } in
+    Conversation_counter { client_kind; runtime_id; conversation_id; position = Fresh } ->
+    let cursors =
+      with_cursor cursors { client_kind; runtime_id; conversation_id; cumulative = sample }
+    in
     ( { observation
       ; basis
       ; delta = Some sample
       ; status = exact_status sample
       ; observed_at
       }
-    , cursor )
+    , cursors )
   | Some sample,
-    Conversation_counter { runtime_id; conversation_id; position = Resumed } ->
-    let next_cursor = Some { runtime_id; conversation_id; cumulative = sample } in
-    (match cursor with
-     | Some previous
-       when String.equal previous.runtime_id runtime_id
-            && String.equal previous.conversation_id conversation_id ->
+    Conversation_counter { client_kind; runtime_id; conversation_id; position = Resumed } ->
+    let next_cursors =
+      with_cursor cursors { client_kind; runtime_id; conversation_id; cumulative = sample }
+    in
+    (* Another client or runtime may have run in between: its conversation
+       has its own cursor, so this pair's cursor still holds the count this
+       conversation reached when it last settled. *)
+    (match find_cursor cursors ~client_kind ~runtime_id with
+     | Some previous when String.equal previous.conversation_id conversation_id ->
        (match subtract sample previous.cumulative with
         | Some (delta, status) ->
-          { observation; basis; delta = Some delta; status; observed_at }, next_cursor
+          { observation; basis; delta = Some delta; status; observed_at }, next_cursors
         | None ->
           (* The counter went backwards inside the same conversation. The
              delta is still not guessed -- this turn is reported as
@@ -449,8 +534,8 @@ let resolve ~cursor ~basis ~observation ~observed_at =
              next turn over-counts by at most (old peak - observed), once;
              keeping the old peak instead under-counted without bound. *)
           ( { observation; basis; delta = None; status = Counter_regressed; observed_at }
-          , next_cursor ))
+          , next_cursors ))
      | Some _ | None ->
        ( { observation; basis; delta = None; status = Baseline_missing; observed_at }
-       , next_cursor ))
+       , next_cursors ))
 ;;

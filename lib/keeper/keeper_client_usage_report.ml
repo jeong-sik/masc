@@ -21,7 +21,8 @@ type count =
   | Count_replaced
 
 type t =
-  { official_turn : int
+  { client_kind : Keeper_semantic_execution.official_client_kind
+  ; official_turn : int
   ; response_id : string
   ; model : string
   ; conversation_id : string

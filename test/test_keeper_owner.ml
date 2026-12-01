@@ -5340,14 +5340,16 @@ let test_queue_cancel_hands_the_committed_batch_to_the_runner () =
 ;;
 
 let test_queue_cancel_waits_for_the_publishing_child () =
-  Eio_main.run @@ fun _env ->
+  Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
+  let clock = Eio.Stdenv.clock env in
   let owner_p, resolve_owner = Eio.Promise.create () in
   let deferred, resolve_deferred = Eio.Promise.create () in
   let release, resolve_release = Eio.Promise.create () in
-  let cancel_done, resolve_cancel_done = Eio.Promise.create () in
+  let cancel_context, resolve_cancel_context = Eio.Promise.create () in
+  let caller_left, resolve_caller_left = Eio.Promise.create () in
+  let projected, resolve_projected = Eio.Promise.create () in
   let last_frame_published = ref false in
-  let projected = ref false in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "cancel-deferred-child" |> Result.get_ok)
       ~turn_count:1
@@ -5365,9 +5367,9 @@ let test_queue_cancel_waits_for_the_publishing_child () =
     last_frame_published := true;
     Owner.Operation_deferred
   in
-  let on_queued_operation_cancelled ~keeper_name:_ ~operations:_ =
+  let on_queued_operation_cancelled ~keeper_name:_ ~operations =
     check bool "child publishes before the run end" true !last_frame_published;
-    projected := true
+    Eio.Promise.resolve resolve_projected operations
   in
   let keeper_name = "queue-cancel-deferred-child" in
   let owner = start_owner_with_executor_ready ~operation_ready:(fun ~keeper_name:_ -> true)
@@ -5381,14 +5383,38 @@ let test_queue_cancel_waits_for_the_publishing_child () =
     ~input:(operation_input "defer once") |> owner_ok |> ignore;
   Eio.Promise.await deferred;
   Eio.Fiber.fork ~sw (fun () ->
-    Eio.Promise.resolve resolve_cancel_done (Owner.cancel_queued_operation owner id));
+    let cancelled =
+      match Eio.Cancel.sub (fun context ->
+        Eio.Promise.resolve resolve_cancel_context context;
+        Owner.cancel_queued_operation owner id)
+      with
+      | Ok _ | Error _ -> false
+      | exception Eio.Cancel.Cancelled _ -> true
+    in
+    Eio.Promise.resolve resolve_caller_left cancelled);
+  let context = Eio.Promise.await cancel_context in
   let still_queued = Owner.exact_operation owner id |> owner_ok |> Option.get in
   check string "no terminal record while the child still publishes" "Queued"
     (Chat_operation.state_to_string still_queued.state);
+  Eio.Cancel.cancel context (Failure "cancel while waiting for the publishing child");
+  let left = Eio.Time.with_timeout clock turn_unwind_budget_s (fun () ->
+    Ok (Eio.Promise.await caller_left))
+  in
   Eio.Promise.resolve resolve_release ();
-  let cancelled = Eio.Promise.await cancel_done |> owner_ok in
-  check string "the cancellation committed" "Cancelled" (Chat_operation.state_to_string cancelled.state);
-  check bool "projection precedes cancellation acknowledgment" true !projected
+  (match left with
+   | Ok true -> ()
+   | Ok false -> fail "cancellation was answered before the child finished"
+   | Error `Timeout -> fail "the cancelled caller could not leave before the child finished");
+  (match Eio.Time.with_timeout clock turn_unwind_budget_s (fun () ->
+     Ok (Eio.Promise.await projected)) with
+   | Ok [ (operation : Chat_operation.t) ] ->
+     check string "the committed cancellation was projected" "Cancelled"
+       (Chat_operation.state_to_string operation.state)
+   | Ok operations -> failf "expected one projected operation, got %d" (List.length operations)
+   | Error `Timeout -> fail "the Owner did not finish the command after the caller left");
+  let cancelled = Owner.exact_operation owner id |> owner_ok |> Option.get in
+  check string "the cancellation stayed committed" "Cancelled"
+    (Chat_operation.state_to_string cancelled.state)
 ;;
 
 let test_owner_shutdown_linearizes_and_awaits_child () =

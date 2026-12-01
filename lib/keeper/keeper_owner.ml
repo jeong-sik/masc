@@ -728,7 +728,8 @@ let enqueue_unless_closed mailbox command ~closed =
    step waits on a child.
 
    [Possibly_when_the_child_finishes]: the step may park the resolver until the
-   running child finishes. [Await_idle_after_shutdown] and [Begin_stopping] wait
+   running child finishes. [Cancel_queued_operation] waits when that child can
+   still publish events for the operation. [Await_idle_after_shutdown] and [Begin_stopping] wait
    for an active child; [Run_maintenance_if_idle] answers with the turn it
    admitted, when that turn ends; [Offer_autonomous_turn] can also wait for the
    turn that holds the slot to end before its own turn starts. *)
@@ -773,7 +774,7 @@ let answer : type response. response command -> answer = function
   | List_queued_operations _ -> In_its_drain_step
   | Edit_queued_operation _ -> In_its_drain_step
   | Move_queued_operation_to_end _ -> In_its_drain_step
-  | Cancel_queued_operation _ -> In_its_drain_step
+  | Cancel_queued_operation _ -> Possibly_when_the_child_finishes
   | Batch_operations _ -> In_its_drain_step
   | Claim_next_operation -> In_its_drain_step
   | Succeed_running_operation _ -> In_its_drain_step
@@ -1816,7 +1817,10 @@ let start_impl
        that same execution can still write: replay and the heartbeat both
        derive the run's end from the committed operation. *)
     let publishing_chat_operation = ref None in
-    let cancels_after_child = ref [] in
+    let cancels_after_child
+      : (Operation_id.t * (Chat_operation.t, error) result Eio.Promise.u) list ref
+      = ref []
+    in
     let cancel_queued operation_id =
       let response =
         run_operation_command t ~label:"cancel queued Keeper chat operation" (fun () ->

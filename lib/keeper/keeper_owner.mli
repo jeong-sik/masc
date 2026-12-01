@@ -677,6 +677,9 @@ val cancel_queued_operation
   :  t
   -> Chat_operation.Operation_id.t
   -> (Chat_operation.t, error) result
+(** If the operation's execution can still publish chat events, the Owner waits
+    for that child to finish before committing cancellation. A caller can stop
+    waiting after sending the command; the Owner still runs it. *)
 
 val batch_operations : t -> Chat_operation.Operation_id.t -> (Chat_operation.t list, error) result
 val claim_next_operation : t -> (Chat_operation.t option, error) result

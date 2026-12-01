@@ -36,6 +36,7 @@ let make_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock =
   |> Server_routes_http_routes_attachments.add_routes
   |> Server_routes_http_routes_published_artifacts.add_routes
   |> Server_shared_board_http.add_routes
+  |> Server_shared_wiki_http.add_routes
   |> Server_routes_http_routes_voice.add_routes
   |> Server_routes_http_routes_play_screen.add_routes
   |> Server_routes_http_routes_channel_gate.add_routes ~sw ~clock

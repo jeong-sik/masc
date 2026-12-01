@@ -5658,6 +5658,8 @@
 
 (include stanzas/test_shared_board.inc)
 
+(include stanzas/test_shared_wiki.inc)
+
 (include stanzas/test_shared_board_routes.inc)
 
 (include stanzas/test_shared_source.inc)

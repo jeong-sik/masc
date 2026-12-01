@@ -12,6 +12,7 @@ type key =
   | Artifacts
 
 let table_name = Runtime_toml_namespace.(key Share)
+let reserved_wiki_page = "search"
 
 let key_name = function
   | Board_hearths -> "board_hearths"
@@ -29,7 +30,9 @@ let artifacts t = t.artifacts
    [Board_dispatch.list_posts] compares after the same normalisation. *)
 let normalize_hearth name = String.lowercase_ascii (String.trim name)
 let mem_hearth t name = List.mem (normalize_hearth name) t.board_hearths
-let mem_wiki_page t slug = List.mem (String.trim slug) t.wiki_pages
+(* A slug is matched against a file name as it is: a file whose name only trims
+   to a chosen slug is another file. *)
+let mem_wiki_page t slug = List.mem slug t.wiki_pages
 let mem_artifact t id = List.mem id t.artifacts
 
 let distinct values =
@@ -61,6 +64,7 @@ let entries_of_key share key ~normalize ~valid =
 ;;
 
 let not_blank entry = not (String.equal entry "")
+let page_name entry = Result.is_ok (Wiki_page_name.validate_page_name entry)
 
 let of_share_table share =
   let* entries =
@@ -83,7 +87,18 @@ let of_share_table share =
       entries_of_key share Board_hearths ~normalize:normalize_hearth ~valid:not_blank
     in
     let* wiki_pages =
-      entries_of_key share Wiki_pages ~normalize:String.trim ~valid:not_blank
+      entries_of_key share Wiki_pages ~normalize:String.trim ~valid:page_name
+    in
+    let* () =
+      if List.mem reserved_wiki_page wiki_pages
+      then
+        Error
+          (Printf.sprintf
+             "[%s] %s cannot name %S: the shared search route has that path"
+             table_name
+             (key_name Wiki_pages)
+             reserved_wiki_page)
+      else Ok ()
     in
     let* artifacts =
       entries_of_key share Artifacts ~normalize:String.trim ~valid:Published_artifact.valid_id

@@ -248,23 +248,17 @@ let sub_board config ~sub_board_id : response =
 
 (* Routes. *)
 
-let permission = Server_route.Token_permission Masc_domain.CanReadShared
+let permission = Server_shared_http.permission
 let posts_prefix = "/api/v1/shared/board/posts/"
 let sub_boards_prefix = "/api/v1/shared/board/sub-boards/"
 
-let respond request reqd ((status, json) : response) =
-  Server_auth.respond_no_store_json_value ~cors:[] ~status request reqd json
-;;
-
-(* The settings are read once for each base path. When they cannot be read
-   nothing is shown, and the cause goes to the log rather than the caller. *)
 let answer state request reqd handle =
-  let base_path = (Mcp_server.workspace_config state).base_path in
-  match Share_config.cached ~base_path with
-  | Ok config -> respond request reqd (handle config)
-  | Error message ->
-    Log.Server.warn "shared board routes: %s" message;
-    respond request reqd share_config_invalid
+  Server_shared_http.answer
+    state
+    request
+    reqd
+    ~unreadable_settings:share_config_invalid
+    handle
 ;;
 
 let id_after ~prefix request = extract_path_param ~prefix (Http.Request.path request)

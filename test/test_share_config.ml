@@ -44,13 +44,13 @@ let test_the_chosen_lists_are_normalised () =
       (Printf.sprintf
          "[share]\n\
           board_hearths = [\" Ops \", \"design\", \"OPS\"]\n\
-          wiki_pages = [\"runbooks/deploy\", \" runbooks/deploy \"]\n\
+          wiki_pages = [\"deploy-runbook\", \" deploy-runbook \"]\n\
           artifacts = [\"%s\", \"%s\"]\n"
          artifact_id artifact_id)
   in
   check (list string) "hearths are trimmed, lowercased and distinct"
     [ "ops"; "design" ] (Share_config.board_hearths config);
-  check (list string) "wiki slugs are trimmed and distinct" [ "runbooks/deploy" ]
+  check (list string) "wiki slugs are trimmed and distinct" [ "deploy-runbook" ]
     (Share_config.wiki_pages config);
   check (list string) "artifact ids are distinct" [ artifact_id ]
     (Share_config.artifacts config);
@@ -58,9 +58,11 @@ let test_the_chosen_lists_are_normalised () =
     (Share_config.mem_hearth config "OPS");
   check bool "an unlisted hearth is not" false (Share_config.mem_hearth config "random");
   check bool "a listed wiki page is a member" true
-    (Share_config.mem_wiki_page config "runbooks/deploy");
+    (Share_config.mem_wiki_page config "deploy-runbook");
   check bool "an unlisted wiki page is not" false
-    (Share_config.mem_wiki_page config "runbooks");
+    (Share_config.mem_wiki_page config "deploy");
+  check bool "a name with blanks around it is another name" false
+    (Share_config.mem_wiki_page config " deploy-runbook");
   check bool "a listed artifact is a member" true
     (Share_config.mem_artifact config artifact_id);
   check bool "an unlisted artifact is not" false
@@ -74,6 +76,10 @@ let test_a_mistake_is_an_error_not_a_smaller_selection () =
     ; "a number in a list", "[share]\nboard_hearths = [1]\n"
     ; "an empty hearth", "[share]\nboard_hearths = [\"ops\", \" \"]\n"
     ; "an empty wiki slug", "[share]\nwiki_pages = [\"\"]\n"
+    ; "a wiki slug with a slash", "[share]\nwiki_pages = [\"runbooks/deploy\"]\n"
+    ; "an uppercase wiki slug", "[share]\nwiki_pages = [\"Deploy\"]\n"
+    ; "a wiki slug of the wiki's own file", "[share]\nwiki_pages = [\"index\"]\n"
+    ; "a wiki slug of the search route", "[share]\nwiki_pages = [\"search\"]\n"
     ; "an artifact id of the wrong shape", "[share]\nartifacts = [\"artifact-1\"]\n"
     ; "an uppercase artifact id"
     , "[share]\nartifacts = [\"artifact-0123456789ABCDEF0123456789ABCDEF\"]\n"

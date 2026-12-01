@@ -357,13 +357,6 @@ let embed_to_json ~graph ~media_exists ~artifact_exists (embed : Wiki_link.embed
      @ extra)
 ;;
 
-let wiki_media_refs ~embeds body =
-  List.sort_uniq
-    String.compare
-    (Wiki_link.media_refs_of_embeds embeds
-     @ Published_artifact.extract_media_refs Published_artifact.Markdown body)
-;;
-
 let backlinks_for ~pages target_slug =
   pages
   |> List.filter_map (function
@@ -716,12 +709,56 @@ let extract_snippets ~query body =
   collect 1 [] lines
 ;;
 
-let search_json ?now ?(limit = 30) ~base_path ~query () =
+type match_tier =
+  | Whole_query
+  | Every_term
+
+let match_tier_label = function
+  | Whole_query -> "whole_query"
+  | Every_term -> "every_term"
+;;
+
+let search_text ~title ~summary ~tags ~body =
+  String.concat "\n" [ title; summary; String.concat " " tags; body ]
+;;
+
+let rank_matches ~query searchable =
+  let scores = Wiki_rank.scores ~query (List.map snd searchable) in
+  let hits =
+    List.combine searchable scores
+    |> List.filter_map (fun ((page, text), score) ->
+         let tier =
+           if String_util.contains_query_term_ci text query
+           then Some Whole_query
+           else if String_util.contains_all_query_terms_ci text query
+           then Some Every_term
+           else None
+         in
+         Option.map (fun tier -> page, tier, score) tier)
+  in
+  let whole, every_term =
+    List.partition
+      (fun (_, tier, _) ->
+         match tier with
+         | Whole_query -> true
+         | Every_term -> false)
+      hits
+  in
+  let by_score_desc =
+    List.stable_sort (fun (_, _, left) (_, _, right) -> Float.compare right left)
+  in
+  by_score_desc whole @ by_score_desc every_term
+;;
+
+let default_search_limit = 30
+let max_search_limit = 100
+
+let search_json ?now ?(limit = default_search_limit) ~base_path ~query () =
   let query = String.trim query in
   if String.equal query ""
   then error_result ~field:"q" Env.Invalid_param "query parameter q is required"
   else (
-    let limit = Server_utils.clamp ~min_v:1 ~max_v:100 limit in
+    let limit = Server_utils.clamp ~min_v:1 ~max_v:max_search_limit limit in
     match load_pages ~base_path with
     | Error msg -> error_result Env.Store_unavailable msg
     | Ok pages ->
@@ -731,43 +768,20 @@ let search_json ?now ?(limit = 30) ~base_path ~query () =
              let text =
                match page with
                | Loaded_readable p ->
-                 String.concat
-                   "\n"
-                   [ (p.fm.title :> string)
-                   ; (p.fm.summary :> string)
-                   ; String.concat
-                       " "
-                       (List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) p.fm.tags)
-                   ; p.body
-                   ]
+                 search_text
+                   ~title:(p.fm.title :> string)
+                   ~summary:(p.fm.summary :> string)
+                   ~tags:(List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) p.fm.tags)
+                   ~body:p.body
                | Loaded_unreadable u -> u.file
              in
              page, text)
           pages
       in
-      let scores = Wiki_rank.scores ~query (List.map snd searchable) in
-      let hits =
-        List.combine searchable scores
-        |> List.filter_map (fun ((page, text), score) ->
-             let tier =
-               if String_util.contains_query_term_ci text query
-               then Some (`Whole_query, "whole_query")
-               else if String_util.contains_all_query_terms_ci text query
-               then Some (`Every_term, "every_term")
-               else None
-             in
-             Option.map (fun (t, t_label) -> t, t_label, score, page) tier)
-      in
-      let whole, terms =
-        List.partition (fun (t, _, _, _) -> t = `Whole_query) hits
-      in
-      let sort_desc =
-        List.stable_sort (fun (_, _, sa, _) (_, _, sb, _) -> Float.compare sb sa)
-      in
-      let ordered = (sort_desc whole @ sort_desc terms) |> Server_utils.take limit in
+      let ordered = rank_matches ~query searchable |> Server_utils.take limit in
       let results_json =
         List.filter_map
-          (fun (_, tier_label, score, page) ->
+          (fun (page, tier, score) ->
              match page with
              | Loaded_unreadable _ -> None
              | Loaded_readable p ->
@@ -785,7 +799,7 @@ let search_json ?now ?(limit = 30) ~base_path ~query () =
                             (fun (t : Wiki_page.Tag.t) -> `String (t :> string))
                             p.fm.tags) )
                    ; "score", `Float score
-                   ; "match_tier", `String tier_label
+                   ; "match_tier", `String (match_tier_label tier)
                    ; "snippets", `List (extract_snippets ~query p.body)
                    ]))
           ordered
@@ -914,7 +928,7 @@ let get_page_json ?now ~base_path ~slug () =
                     String.equal (Wiki_lint.subject f) valid_slug)
              in
              let backlinks = backlinks_for ~pages valid_slug in
-             let media_refs = wiki_media_refs ~embeds:p.embeds p.body in
+             let media_refs = Wiki_link.page_media_refs p.body in
              let data =
                `Assoc
                  [ "page", `String valid_slug
@@ -1220,11 +1234,7 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
                                     ; "revision", `Int next_rev
                                     ]
                                   ();
-                                let media_refs =
-                                  wiki_media_refs
-                                    ~embeds:(Wiki_link.extract_embeds body)
-                                    body
-                                in
+                                let media_refs = Wiki_link.page_media_refs body in
                                 let missing_media_refs =
                                   Workspace_media.known_missing ~base_path media_refs
                                 in
@@ -1350,11 +1360,7 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
                               ~dataset:"wiki"
                               ~extra:[ "slug", `String valid_slug; "revision", `Int 1 ]
                               ();
-                            let media_refs =
-                              wiki_media_refs
-                                ~embeds:(Wiki_link.extract_embeds body)
-                                body
-                            in
+                            let media_refs = Wiki_link.page_media_refs body in
                             let missing_media_refs =
                               Workspace_media.known_missing ~base_path media_refs
                             in
@@ -1515,7 +1521,9 @@ let add_routes router =
             | None ->
               Option.value ~default:"" (Server_utils.query_param req "query")
           in
-          let limit = Server_utils.int_query_param req "limit" ~default:30 in
+          let limit =
+            Server_utils.int_query_param req "limit" ~default:default_search_limit
+          in
           let result =
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
               search_json ~limit ~base_path ~query ())

@@ -1,4 +1,4 @@
-(* The shared Board routes over the server's HTTP/1 router (RFC
+(* The shared Board and wiki routes over the server's HTTP/1 router (RFC
    accounts-read-a-running-installation 3.1, 3.2 and 6): which credentials are
    let in, that an Admin and a Reader get one answer, that the answer is not
    cached and carries no CORS header, that no other route of the table asks for
@@ -20,6 +20,9 @@ let shared_paths =
   ; "/api/v1/shared/board/hearths"
   ; "/api/v1/shared/board/sub-boards"
   ; "/api/v1/shared/board/sub-boards/"
+  ; "/api/v1/shared/wiki"
+  ; "/api/v1/shared/wiki/search"
+  ; "/api/v1/shared/wiki/"
   ]
 ;;
 
@@ -42,7 +45,7 @@ let asks_for_can_read_shared (route : Router.route) =
   | _ -> false
 ;;
 
-let test_only_the_shared_board_routes_ask_for_can_read_shared () =
+let test_only_the_shared_routes_ask_for_can_read_shared () =
   with_full_route_table
   @@ fun routes ->
   let asking = List.filter asks_for_can_read_shared (Router.routes routes) in
@@ -277,12 +280,39 @@ type installation =
 let chosen_hearth = "open"
 let chosen_marker = "CHOSEN-HEARTH-MARKER"
 let other_marker = "OTHER-HEARTH-MARKER"
-let chosen_share = Printf.sprintf "[share]\nboard_hearths = [\"%s\"]\n" chosen_hearth
+let chosen_page = "chosen-page"
+
+let chosen_share =
+  Printf.sprintf
+    "[share]\nboard_hearths = [\"%s\"]\nwiki_pages = [\"%s\"]\n"
+    chosen_hearth
+    chosen_page
+;;
 
 let write_runtime_toml ~base_path text =
   let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel text)
+;;
+
+let write_wiki_page ~base_path slug =
+  let line text = Result.get_ok (Wiki_page.Line.of_string text) in
+  let path = Tool_wiki.page_path ~base_path slug in
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun channel ->
+    Out_channel.output_string
+      channel
+      (Wiki_page.render_page
+         { Wiki_page.title = line "Release runbook"
+         ; summary = line "How a release goes out"
+         ; source = Wiki_page.Research
+         ; author = line "alice"
+         ; created = line "2026-12-01"
+         ; revision = 1
+         ; tags = []
+         }
+         ~updated:(line "2026-12-01")
+         ~body:"Release one build at a time.\n"))
 ;;
 
 let create_post ~hearth ~title =
@@ -358,6 +388,7 @@ let with_installation_sharing ~share ~strict f =
             | None -> fail "no shared-reader token was persisted")
        in
        Option.iter (write_runtime_toml ~base_path) share;
+       write_wiki_page ~base_path chosen_page;
        Board.reset_global_for_test ();
        Board_dispatch.reset_for_test ();
        Result.get_ok
@@ -373,7 +404,10 @@ let with_installation_sharing ~share ~strict f =
          ; env
          ; sw
          ; clock = Eio.Stdenv.clock env
-         ; router = Server_shared_board_http.add_routes (Router.create ())
+         ; router =
+             Router.create ()
+             |> Server_shared_board_http.add_routes
+             |> Server_shared_wiki_http.add_routes
          ; worker = token ~agent_name:"route-worker" ~role:Masc_domain.Worker
          ; player = token ~agent_name:"route-player" ~role:Masc_domain.Player
          ; admin = token ~agent_name:"route-admin" ~role:Masc_domain.Admin
@@ -417,7 +451,19 @@ let paths_of installation =
   ; "/api/v1/shared/board/posts/" ^ installation.chosen_post_id
   ; "/api/v1/shared/board/hearths"
   ; "/api/v1/shared/board/sub-boards"
+  ; "/api/v1/shared/wiki"
+  ; "/api/v1/shared/wiki/search?q=release"
+  ; "/api/v1/shared/wiki/" ^ chosen_page
   ]
+;;
+
+(* The wiki answers carry the time they were made; everything else of two
+   answers is compared. *)
+let without_the_time body =
+  match Yojson.Safe.from_string body with
+  | `Assoc fields ->
+    Yojson.Safe.to_string (`Assoc (List.remove_assoc "generated_at_unix" fields))
+  | json -> Yojson.Safe.to_string json
 ;;
 
 let test_who_is_let_in ~strict () =
@@ -434,7 +480,11 @@ let test_who_is_let_in ~strict () =
        let reader = dispatch ~token:installation.reader installation.router path in
        check int (path ^ ": an Admin") 200 admin.status;
        check int (path ^ ": a Reader") 200 reader.status;
-       check string (path ^ ": an Admin and a Reader get one answer") admin.body reader.body;
+       check
+         string
+         (path ^ ": an Admin and a Reader get one answer")
+         (without_the_time admin.body)
+         (without_the_time reader.body);
        check
          bool
          (path ^ ": not cached")
@@ -776,9 +826,9 @@ let () =
     "shared-board-routes"
     [ ( "route table"
       , [ test_case
-            "only the shared Board routes ask for CanReadShared"
+            "only the shared routes ask for CanReadShared"
             `Quick
-            test_only_the_shared_board_routes_ask_for_can_read_shared
+            test_only_the_shared_routes_ask_for_can_read_shared
         ; test_case "no other route admits a Reader" `Quick test_no_other_route_admits_a_reader
         ] )
     ; ( "credentials"

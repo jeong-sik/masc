@@ -446,6 +446,8 @@ type page =
    the sheet and that script carry, and the limits that every page has. The
    sheet is not empty; what it says is not read here. *)
 let page_nonce label page (answer : R.answer) =
+  Alcotest.(check (list string)) (label ^ " preserves nonce-protected HTML")
+    [ "no-store, no-transform" ] (headers "cache-control" answer);
   match headers "content-security-policy" answer with
   | [ policy ] ->
     let nonce =

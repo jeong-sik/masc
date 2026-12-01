@@ -749,6 +749,12 @@ let the_preview_follows_a_login () =
     Alcotest.(check string) "the form posts with its origin" "same-origin" (one "referrer-policy" home);
     let invitation = send admin router ~meth:"GET" ~path:"/accounts/invite" in
     Alcotest.(check int) "the invitation page" 200 invitation.status;
+    List.iter
+      (fun (path, answer) ->
+        Alcotest.(check (list string))
+          (path ^ " preserves nonce-protected HTML end to end")
+          [ "no-store, no-transform" ] (all "cache-control" answer))
+      [ "/", home; "/accounts/invite", invitation ];
     (* On each page a person can press the one submit button of the form that
        posts to the start route. *)
     Alcotest.check

@@ -34,10 +34,7 @@ let render_page ~nonce ?completion ~title ~heading ~detail () =
         (Csp_nonce.source nonce)
   in
   let headers =
-    [ "cache-control", "no-store"
-    ; "referrer-policy", "no-referrer"
-    ; "content-security-policy", csp
-    ]
+    ("referrer-policy", "no-referrer") :: Csp_nonce.html_headers ~policy:csp
   in
   let main_attrs, script_tag =
     match completion with

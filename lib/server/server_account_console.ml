@@ -43,14 +43,12 @@ let unavailable ~nonce reqd =
   Http.Response.html
     ~status:`Service_unavailable
     ~headers:
-      [ no_store
-      ; referrer_policy
-      ; ( "content-security-policy"
-        , Printf.sprintf
-            "default-src 'none'; %s; %s"
-            (Account_page.style_source ~nonce)
-            Account_page.formless_limits )
-      ]
+      (referrer_policy
+      :: Csp_nonce.html_headers
+           ~policy:(Printf.sprintf
+             "default-src 'none'; %s; %s"
+             (Account_page.style_source ~nonce)
+             Account_page.formless_limits))
     (Account_page.document
        ~nonce
        ~title:"MASC 대시보드"

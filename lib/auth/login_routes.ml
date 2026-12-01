@@ -136,15 +136,12 @@ let card parts =
 let refused_page ~nonce failure =
   { status = failure_status failure
   ; headers =
-      [ html_type
-      ; no_store
-      ; no_referrer
-      ; ( "content-security-policy"
-        , Printf.sprintf
+      [ html_type; no_referrer ]
+      @ Csp_nonce.html_headers
+          ~policy:(Printf.sprintf
             "default-src 'none'; %s; %s"
             (Account_page.style_source ~nonce)
-            Account_page.formless_limits )
-      ]
+            Account_page.formless_limits)
   ; body =
       Account_page.document
         ~nonce
@@ -166,17 +163,13 @@ let refused_page ~nonce failure =
 let completion_page ~nonce ~return_to ~cookie =
   { status = Ok_200
   ; headers =
-      [ html_type
-      ; no_store
-      ; no_referrer
-      ; ( "content-security-policy"
-        , Printf.sprintf
+      [ html_type; no_referrer; set_cookie (Q.set_session_cookie cookie) ]
+      @ Csp_nonce.html_headers
+          ~policy:(Printf.sprintf
             "default-src 'none'; script-src %s; %s; %s"
             (Csp_nonce.source nonce)
             (Account_page.style_source ~nonce)
-            Account_page.formless_limits )
-      ; set_cookie (Q.set_session_cookie cookie)
-      ]
+            Account_page.formless_limits)
   ; body =
       Account_page.document
         ~nonce

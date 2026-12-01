@@ -31,11 +31,8 @@ let referrer_policy = "referrer-policy", "same-origin"
 let page ?(google = false) ~nonce ~title ~body ~script () =
   { R.status = R.Ok_200
   ; headers =
-      [ "content-type", "text/html; charset=utf-8"
-      ; "cache-control", "no-store"
-      ; referrer_policy
-      ; "content-security-policy", policy ~google ~nonce ()
-      ]
+      [ "content-type", "text/html; charset=utf-8"; referrer_policy ]
+      @ Csp_nonce.html_headers ~policy:(policy ~google ~nonce ())
   ; body =
       Account_page.document
         ~nonce

@@ -353,7 +353,7 @@ let test_callback_completion_page_signals_opener_under_csp () =
       ~detail:"3 tools discovered."
       ()
   in
-  check (Alcotest.option Alcotest.string) "no-store header" (Some "no-store")
+  check (Alcotest.option Alcotest.string) "nonce page cache policy" (Some "no-store, no-transform")
     (List.assoc_opt "cache-control" headers);
   check (Alcotest.option Alcotest.string) "no-referrer header" (Some "no-referrer")
     (List.assoc_opt "referrer-policy" headers);

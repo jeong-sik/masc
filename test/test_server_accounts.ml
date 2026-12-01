@@ -1518,8 +1518,8 @@ let test_serves_its_table_alone () =
              ])
           (Option.map directives (header "content-security-policy" headers));
         Alcotest.(check (option string))
-          "nothing between the server and the browser keeps the page that stands in"
-          (Some "no-store")
+          "the fallback page is neither stored nor transformed"
+          (Some "no-store, no-transform")
           (header "cache-control" headers);
         let redir_status, redir_headers, (_ : string) =
           exchange ~net ~port ~meth:"GET" Server_account_console.page_path

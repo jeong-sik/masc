@@ -1,0 +1,15 @@
+(include_subdirs no)
+
+(library
+ (name masc_draft_block)
+ (public_name masc.draft_block)
+ (wrapped false)
+ (modules draft_block draft_block_markdown draft_block_diff3)
+ (flags
+  (:standard -w +4 -w +32 -w +33 -w +37 -w +69))
+ (libraries
+  cmarkit
+  masc.attachment_store
+  masc.keeper_registry
+  masc.masc_random_id
+  yojson))

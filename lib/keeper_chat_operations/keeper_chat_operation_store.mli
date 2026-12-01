@@ -222,6 +222,35 @@ val submit
   -> (admission, error) result
 
 val get : t -> Operation.Operation_id.t -> (Operation.t option, error) result
+
+(** How many operations whose id begins with a given id a caller-chosen test
+    counts. Only the one-operation case carries the id. *)
+type id_prefix_match =
+  | No_counted_operation
+  | One_counted_operation of Operation.Operation_id.t
+  | Several_counted_operations
+
+(** The operations whose id begins with [prefix], an id equal to [prefix]
+    included, in any state, that [counted] accepts. [counted] is given each
+    row's stored source and must be pure: it runs inside the store call, as a
+    {!batch_selector} does. The read stops at the second counted row. It is a
+    lookup of the id index, not a way to name an operation: {!get} still takes
+    the whole id.
+
+    A row whose stored source or id cannot be read is passed over, neither
+    counted nor reported: this read never returns [Integrity_error]. {!get}
+    reports the integrity of the row it is asked for, and
+    {!inspect_durable_records} that of every row.
+
+    Every row in that key range is read until the second counted one, so the
+    time this takes grows with the number of ids that begin with [prefix],
+    counted or not. *)
+val operations_beginning_with
+  :  t
+  -> prefix:Operation.Operation_id.t
+  -> counted:(source:Yojson.Safe.t -> bool)
+  -> (id_prefix_match, error) result
+
 val list_failed : t -> (Operation.t list, error) result
 (** Every durable [Failed] record, including settled
     batch members. Re-reading after startup permits interrupted projection

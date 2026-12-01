@@ -6235,6 +6235,233 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        end)
 ;;
 
+(* An id padded to the length of the ids the delegate tool issues: "kmsg-" and
+   32 hex digits. *)
+let delegate_length_id head = head ^ String.make (37 - String.length head) '0'
+
+(* The operations are submitted to the Owner with chosen ids and submitters, so
+   which of them begin alike is part of the fixture. *)
+let test_delegate_refusal_names_only_the_callers_own_operation () =
+  init_runtime_default_for_tests ();
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  let previous_config_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
+  Fun.protect
+    ~finally:(fun () ->
+      restore_env "MASC_CONFIG_DIR" previous_config_dir;
+      Config_dir_resolver.reset ();
+      Keeper_registry.For_testing.clear ();
+      remove_tree base_path)
+    (fun () ->
+       Eio.Switch.run @@ fun sw ->
+       let config = Workspace.default_config base_path in
+       ignore (Workspace.init config ~agent_name:(Some "owner-tool-test"));
+       let config_dir = Filename.concat base_path ".masc/config" in
+       mkdir_p (Filename.concat config_dir "keepers");
+       Unix.putenv "MASC_CONFIG_DIR" config_dir;
+       Config_dir_resolver.reset ();
+       let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+       write_file
+         (Filename.concat keepers_dir "delegate-lookup-target.toml")
+         "[keeper]\nname = \"delegate-lookup-target\"\ninstructions = \"test keeper\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
+       let meta = make_meta "delegate-lookup-target" in
+       Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
+       ignore (Keeper_registry.For_testing.register ~base_path meta.name meta);
+       Owner_registry.install_from_store ~sw ~operation_runner:None config
+       |> Result.get_ok
+       |> ignore;
+       let submit id source =
+         match
+           Owner_registry.submit_operation
+             ~base_path
+             ~keeper_name:meta.name
+             ~operation_id:(operation_id id)
+             ~source
+             ~input:
+               (Keeper_chat_operation_payload.input_to_json
+                  ~message:"inspect owner state" ~user_blocks:[]
+                  ~turn_instructions:None ~surface_context:None ~attachments:[])
+         with
+         | Ok _ -> ()
+         | Error error -> fail (Owner_registry.command_error_to_string error)
+       in
+       let submitted_by actor =
+         let thread_id = "keeper:delegate-lookup-target" in
+         let continuation_channel =
+           match Keeper_continuation_channel.dashboard ~thread_id with
+           | Ok channel -> channel
+           | Error detail -> fail detail
+         in
+         match
+           Keeper_chat_operation_payload.source_to_json ~submitted_by:actor ~thread_id
+             ~continuation_channel ~surface:Surface_ref.Agent ~channel:""
+             ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
+             ~conversation_id:None ~external_message_id:None ~workspace_id:None
+             ~extra_mentions:[] ~sender_keeper:None
+             ~user_row_origin:Keeper_chat_store.Needs_append
+         with
+         | Ok source -> source
+         | Error detail -> fail detail
+       in
+       let a_one = delegate_length_id "kmsg-0a1b2c3d" in
+       let a_long = delegate_length_id "kmsg-77" in
+       let a_two1 = delegate_length_id "kmsg-9999aaaa" in
+       let a_two2 = delegate_length_id "kmsg-9999bbbb" in
+       (* The same first twelve characters as [a_one]. *)
+       let b_near = delegate_length_id "kmsg-0a1b2c3e" in
+       (* Another caller's whole id that [a_long] begins with. *)
+       let b_short = "kmsg-77" in
+       (* A row whose source cannot be read, beginning like [a_one]. *)
+       let x_raw = delegate_length_id "kmsg-0a1b2c3f" in
+       let a_one_head = String.sub a_one 0 13 in
+       let a_two1_head = String.sub a_two1 0 13 in
+       let reference given =
+         `Assoc [ "target", `String meta.name; "operation_id", `String given ]
+       in
+       let status ~caller given =
+         Keeper_tool_surface_ops.keeper_delegate_status_body
+           ~config ~caller (reference given)
+       in
+       let cancel ~caller given =
+         Keeper_tool_surface_ops.keeper_delegate_cancel_body
+           ~config ~caller (reference given)
+       in
+       let field_names result =
+         match Tool_result.data result with
+         | `Assoc fields -> List.map fst fields |> List.sort String.compare
+         | other -> fail ("not an object: " ^ Yojson.Safe.to_string other)
+       in
+       let string_field name result =
+         Yojson.Safe.Util.(Tool_result.data result |> member name |> to_string)
+       in
+       let optional_field name result =
+         Yojson.Safe.Util.(Tool_result.data result |> member name |> to_string_option)
+       in
+       let one_of_yours = Some "operation_id_begins_one_of_yours" in
+       let several_of_yours = Some "operation_id_begins_several_of_yours" in
+       (* Another caller's operations do not change any answer: the same
+          questions are asked before and after they exist. *)
+       List.iter (fun id -> submit id (submitted_by "caller-a"))
+         [ a_one; a_long; a_two1; a_two2 ];
+       let questions =
+         [ b_near, (None, None)
+         ; String.sub b_near 0 13, (None, None)
+         ; "kmsg-0a1b2c3", (one_of_yours, Some a_one)
+         ; b_short, (one_of_yours, Some a_long)
+         ; "kmsg-", (several_of_yours, None)
+         ]
+       in
+       let ask () =
+         List.map (fun (given, _) -> status ~caller:"caller-a" given) questions
+       in
+       let before = ask () in
+       List.iter2
+         (fun (given, expected) answer ->
+            check (pair (option string) (option string))
+              ("answer for " ^ given)
+              expected
+              (optional_field "error_kind" answer, optional_field "operation_id" answer))
+         questions before;
+       submit b_near (submitted_by "caller-b");
+       submit b_short (submitted_by "caller-b");
+       submit x_raw operation_source;
+       List.iter2
+         (fun (given, _) (before, after) ->
+            check json ("another caller leaves the answer for " ^ given)
+              (Tool_result.data before) (Tool_result.data after);
+            check bool ("refused as a workflow rejection: " ^ given) true
+              (Tool_result.failure_class before = Some Tool_result.Workflow_rejection
+               && Tool_result.failure_class after = Some Tool_result.Workflow_rejection))
+         questions
+         (List.combine before (ask ()));
+       (* The typed answer. *)
+       let describe = function
+         | Ok (Keeper_delegate_own_operation.Own operation) ->
+           "own " ^ Chat_operation.Operation_id.to_string operation.operation_id
+         | Ok (Keeper_delegate_own_operation.Not_own No_counted_operation) ->
+           "not own, none"
+         | Ok (Keeper_delegate_own_operation.Not_own (One_counted_operation id)) ->
+           "not own, one " ^ Chat_operation.Operation_id.to_string id
+         | Ok (Keeper_delegate_own_operation.Not_own Several_counted_operations) ->
+           "not own, several"
+         | Error (Keeper_delegate_own_operation.Owner_command_failed error) ->
+           "owner command failed: " ^ Owner_registry.command_error_to_string error
+         | Error (Keeper_delegate_own_operation.Source_unreadable _) ->
+           "source unreadable"
+       in
+       let check_found ~caller given expected =
+         check string (caller ^ " names " ^ given) expected
+           (describe
+              (Keeper_delegate_own_operation.find
+                 ~base_path ~caller ~keeper_name:meta.name (operation_id given)))
+       in
+       check_found ~caller:"caller-a" a_one ("own " ^ a_one);
+       check_found ~caller:"caller-a" a_one_head ("not own, one " ^ a_one);
+       check_found ~caller:"caller-a" "kmsg-0a1b2c3" ("not own, one " ^ a_one);
+       check_found ~caller:"caller-a" b_near "not own, none";
+       check_found ~caller:"caller-a" b_short ("not own, one " ^ a_long);
+       check_found ~caller:"caller-a" "kmsg-9999" "not own, several";
+       check_found ~caller:"caller-a" "kmsg-ffff" "not own, none";
+       check_found ~caller:"caller-a" x_raw "source unreadable";
+       check_found ~caller:"caller-b" a_one_head "not own, none";
+       (* The refusal's fields. *)
+       let refused = status ~caller:"caller-a" a_one_head in
+       check bool "a beginning is not read as an id" false
+         (Tool_result.is_success refused);
+       check bool "the refusal is a workflow rejection" true
+         (Tool_result.failure_class refused = Some Tool_result.Workflow_rejection);
+       check string "the public error is unchanged" "unknown_operation"
+         (string_field "error" refused);
+       check (option string) "one of the caller's begins with it" one_of_yours
+         (optional_field "error_kind" refused);
+       check string "the given text" a_one_head (string_field "given" refused);
+       check string "the whole id" a_one (string_field "operation_id" refused);
+       check string "the target" meta.name (string_field "target" refused);
+       let read = status ~caller:"caller-a" (string_field "operation_id" refused) in
+       check bool "the named id is readable" true (Tool_result.is_success read);
+       check string "the named operation is queued" "Queued" (string_field "state" read);
+       let several = status ~caller:"caller-a" "kmsg-9999" in
+       check (option string) "several of the caller's begin with it" several_of_yours
+         (optional_field "error_kind" several);
+       check bool "several name no id" false
+         (List.mem "operation_id" (field_names several));
+       check (list string) "nothing of the caller's begins with it"
+         [ "error"; "message" ]
+         (field_names (status ~caller:"caller-a" "kmsg-ffff"));
+       check (list string) "another caller is told nothing"
+         [ "error"; "message" ]
+         (field_names (status ~caller:"caller-b" a_one_head));
+       (* Cancel acts on a whole id only. *)
+       let cancel_refused = cancel ~caller:"caller-a" a_one_head in
+       check bool "a beginning cancels nothing" false
+         (Tool_result.is_success cancel_refused);
+       check json "cancel and status refuse alike"
+         (Tool_result.data refused) (Tool_result.data cancel_refused);
+       check string "the operation is still queued" "Queued"
+         (string_field "state" (status ~caller:"caller-a" a_one));
+       let cancelled = cancel ~caller:"caller-a" a_one in
+       check bool "the whole id cancels" true (Tool_result.is_success cancelled);
+       check string "cancelled" "Cancelled" (string_field "state" cancelled);
+       check string "a finished operation is still named" a_one
+         (string_field "operation_id" (status ~caller:"caller-a" a_one_head));
+       (* Several lookups in one call. *)
+       let many =
+         Keeper_tool_surface_ops.keeper_delegate_status_many_body
+           ~config
+           ~caller:"caller-a"
+           (`Assoc [ "operations", `List [ reference a_long; reference a_two1_head ] ])
+       in
+       match Tool_result.data many with
+       | `Assoc [ ("results", `List [ first; second ]) ] ->
+         check bool "the whole id is read" true
+           (Yojson.Safe.Util.member "data" first <> `Null);
+         check json "an entry refuses as the one-operation tool does"
+           (Tool_result.data (status ~caller:"caller-a" a_two1_head))
+           (Yojson.Safe.Util.member "error" second)
+       | other -> fail ("unexpected results: " ^ Yojson.Safe.to_string other))
+;;
+
 let test_connector_submit_uses_owner_operation_idempotency () =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -8688,6 +8915,8 @@ let () =
               test_agent_delegate_submits_owner_operation_without_waiting ~completed_reply:true ~media_only:true ~with_reply_pool:true ())
         ; test_case "peer artifacts reach the recipient Owner queue" `Quick
             (test_agent_delegate_submits_owner_operation_without_waiting ~with_artifact:true)
+        ; test_case "delegate refusal names only the caller's own operation" `Quick
+            test_delegate_refusal_names_only_the_callers_own_operation
         ; test_case
             "connector submit is owner-idempotent"
             `Quick

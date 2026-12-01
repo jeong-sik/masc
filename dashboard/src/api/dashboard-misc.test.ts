@@ -459,6 +459,28 @@ describe('fetchKeeperMemoryHealth', () => {
     expect(response.alert_summary.source_snapshot_read_error_keepers).toBe(1)
   })
 
+  it('preserves a commit-log skip warning on a readable Keeper row', async () => {
+    const payload = keeperMemoryHealthPayload()
+    const keeper = payload.keepers[0]!
+    keeper.alerts.push({
+      code: 'commit_log_rows_skipped',
+      severity: 'warn',
+      target: 'commit_log_rows_skipped',
+      label: 'Memory commit log',
+      message: 'skipped 2 unreadable rows (first at byte 450, invalid JSON)',
+    })
+    payload.alert_summary.total_alerts = 2
+    payload.alert_summary.warn_alerts = 2
+    payload.alert_summary.keepers_with_alerts = 2
+    getMock.mockResolvedValue(payload)
+
+    const response = await fetchKeeperMemoryHealth()
+
+    expect(response.keepers[0]?.read_error).toBeNull()
+    expect(response.keepers[0]?.alerts).toEqual(keeper.alerts)
+    expect(response.alert_summary.snapshot_read_error_keepers).toBe(1)
+  })
+
   it('decodes exact Vision ingest reasons instead of a count with no cause', async () => {
     const payload = keeperMemoryHealthPayload()
     const keeper = payload.keepers[0]!

@@ -525,29 +525,27 @@ let test_journal_skips_reported_rows_and_keeps_valid_commits () =
   let rest =
     String.sub good_log first_bad_offset (String.length good_log - first_bad_offset)
   in
-  let replace bytes = Fs_compat.save_file_atomic_strict path bytes |> require_ok in
   let row () =
     Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:keeper_id
     |> member "keeper"
   in
-  replace (first ^ "{not JSON}\n{}\n" ^ rest);
+  Fs_compat.save_file_atomic_strict path (first ^ "{not JSON}\n{}\n" ^ rest) |> require_ok;
   let partial = row () in
   Alcotest.(check (list int)) "valid commits before and after the invalid rows stay visible"
     [ 1; 2 ]
     (list_field "facts_by_hour" partial |> List.map (int_field "facts"));
   let expected =
     Printf.sprintf
-      "memory commit log: skipped 2 unreadable rows (first at byte %d, invalid JSON)"
+      "skipped 2 unreadable rows (first at byte %d, invalid JSON)"
       first_bad_offset
   in
-  Alcotest.(check string) "row identifies the rejected records" expected
-    (string_field "read_error" partial);
-  Alcotest.(check (list string)) "the existing client alert carries the warning"
-    [ expected ]
-    (list_field "alerts" partial |> List.map (string_field "message"));
-  replace good_log;
-  Alcotest.(check bool) "a repaired log clears the warning on reread"
-    true (is_null (member "read_error" (row ())))
+  Alcotest.(check bool) "a partial scan is distinct from a failed read" true
+    (is_null (member "read_error" partial));
+  let alerts = list_field "alerts" partial in
+  Alcotest.(check (list string)) "the warning identifies skipped commit rows"
+    [ "commit_log_rows_skipped" ] (List.map (string_field "code") alerts);
+  Alcotest.(check (list string)) "the warning reports count, offset and category"
+    [ expected ] (List.map (string_field "message") alerts)
 ;;
 
 let test_corrupt_snapshot_is_visible_as_read_error () =

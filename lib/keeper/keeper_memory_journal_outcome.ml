@@ -9,13 +9,22 @@ let seconds_per_hour = 3600.
 (* The clock hour a time falls in, counted from the epoch. *)
 let hour time = Float.to_int (Float.floor (time /. seconds_per_hour))
 
+type skipped_rows =
+  { count : int
+  ; first_offset : int
+  ; first_reason : Librarian_log_store.undecodable
+  }
+
 type t =
   { last_success_at : float option
   ; facts_by_hour : facts_at_hour list
   ; read_error : string option
+  ; skipped_rows : skipped_rows option
   }
 
-let empty = { last_success_at = None; facts_by_hour = []; read_error = None }
+let empty =
+  { last_success_at = None; facts_by_hour = []; read_error = None; skipped_rows = None }
+;;
 
 let kept : (string, t) Hashtbl.t = Hashtbl.create 16
 let kept_mu = Stdlib.Mutex.create ()
@@ -52,12 +61,6 @@ let is_librarian_cause = function
   | Librarian_log.Checkpoint _ -> false
 ;;
 
-type skipped_rows =
-  { count : int
-  ; first_offset : int
-  ; first_reason : Librarian_log_store.undecodable
-  }
-
 let note_skipped_row skipped ~at ~reason =
   match skipped with
   | None -> Some { count = 1; first_offset = at; first_reason = reason }
@@ -90,7 +93,10 @@ let read ~keepers_dir ~keeper_id =
       empty
     | exception Unix.Unix_error (err, _, _) ->
       let prior = Option.value ~default:empty (previous ()) in
-      { prior with read_error = Some (Printf.sprintf "%s: %s" log_path (Unix.error_message err)) }
+      { prior with
+        read_error = Some (Printf.sprintf "%s: %s" log_path (Unix.error_message err))
+      ; skipped_rows = None
+      }
     | _ ->
       (match
          Librarian_log_store.fold log_path ~init:([], None, None)
@@ -113,13 +119,15 @@ let read ~keepers_dir ~keeper_id =
        with
        | Error err ->
          let prior = Option.value ~default:empty (previous ()) in
-         { prior with read_error = Some (Private_jsonl_scan.error_to_string err) }
-       | Ok ([], last_success_at, skipped) ->
-         let read_error = Option.map skipped_rows_message skipped in
-         let outcome = { empty with last_success_at; read_error } in
+         { prior with
+           read_error = Some (Private_jsonl_scan.error_to_string err)
+         ; skipped_rows = None
+         }
+       | Ok ([], last_success_at, skipped_rows) ->
+         let outcome = { empty with last_success_at; skipped_rows } in
          store outcome;
          outcome
-       | Ok (commits_rev, last_success_at, skipped) ->
+       | Ok (commits_rev, last_success_at, skipped_rows) ->
          let points_in_order =
            match Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id with
            | Ok (Some snap) ->
@@ -148,8 +156,7 @@ let read ~keepers_dir ~keeper_id =
              []
              points_in_order
          in
-         let read_error = Option.map skipped_rows_message skipped in
-         let outcome = { last_success_at; facts_by_hour; read_error } in
+         let outcome = { last_success_at; facts_by_hour; read_error = None; skipped_rows } in
          store outcome;
          outcome))
 ;;

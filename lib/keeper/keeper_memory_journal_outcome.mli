@@ -10,6 +10,12 @@ type facts_at_hour =
 val trend_hours : int
 (** 168, a week of clock hours. *)
 
+type skipped_rows
+(** Undecodable complete commit log rows encountered in one scan. *)
+
+val skipped_rows_message : skipped_rows -> string
+(** Count, first byte offset and error category, without any log contents. *)
+
 type t =
   { last_success_at : float option
   ; facts_by_hour : facts_at_hour list
@@ -17,9 +23,10 @@ type t =
           any cause, over the {!trend_hours} hours that end with the newest
           such hour. *)
   ; read_error : string option
-      (** A failed inspection or read, or a summary of undecodable complete
-          rows skipped during the read. Readable commits still contribute to
-          the trend when rows were skipped. *)
+      (** A failed inspection or read of the commit log. *)
+  ; skipped_rows : skipped_rows option
+      (** [None] when the latest inspection did not skip complete rows.
+          Readable commits after a skipped row still contribute to the trend. *)
   }
 
 val read : keepers_dir:string -> keeper_id:string -> t

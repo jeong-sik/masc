@@ -21,6 +21,7 @@ type keeper_health =
   ; vision_ingest_errors : int
   ; vision_ingest_error_reasons : (string * int) list
   ; read_error : string option
+  ; journal_skipped_rows : Keeper_memory_journal_outcome.skipped_rows option
   ; source_revision : int
   ; source_facts : int
   ; source_invalidations : int
@@ -177,6 +178,7 @@ let keeper_health ~config:(_ : Workspace.config) ~keepers_dir keeper_id =
     ; snapshot_present = false
     ; first_seen = None
     ; facts_by_hour = journal.facts_by_hour
+    ; journal_skipped_rows = journal.skipped_rows
     ; librarian_failures = librarian_failures_for_keeper keeper_id
     ; vision_ingest_errors =
         vision_ingest_error_count_for_keeper keeper_id
@@ -216,6 +218,7 @@ let keeper_health ~config:(_ : Workspace.config) ~keepers_dir keeper_id =
              (fun (f : Keeper_memory_os_types.fact) -> f.first_seen)
              snapshot.facts)
     ; facts_by_hour = journal.facts_by_hour
+    ; journal_skipped_rows = journal.skipped_rows
     ; librarian_failures = librarian_failures_for_keeper keeper_id
     ; vision_ingest_errors =
         vision_ingest_error_count_for_keeper keeper_id
@@ -242,6 +245,7 @@ let keeper_health ~config:(_ : Workspace.config) ~keepers_dir keeper_id =
     ; snapshot_present = false
     ; first_seen = None
     ; facts_by_hour = journal.facts_by_hour
+    ; journal_skipped_rows = journal.skipped_rows
     ; librarian_failures = librarian_failures_for_keeper keeper_id
     ; vision_ingest_errors =
         vision_ingest_error_count_for_keeper keeper_id
@@ -395,6 +399,18 @@ let alerts (h : keeper_health) =
           ~message
       ]
   in
+  let journal_skip_alert =
+    match h.journal_skipped_rows with
+    | None -> []
+    | Some skipped ->
+      [ alert
+          ~code:"commit_log_rows_skipped"
+          ~severity:Keeper_memory_health_totals.Alert_warn
+          ~target:"commit_log_rows_skipped"
+          ~label:"Memory commit log"
+          ~message:(Keeper_memory_journal_outcome.skipped_rows_message skipped)
+      ]
+  in
   let source_read_error_alert =
     match h.source_read_error with
     | None -> []
@@ -454,7 +470,7 @@ let alerts (h : keeper_health) =
                      h.vision_ingest_error_reasons)))
       ]
   in
-  read_error_alert @ source_read_error_alert @ failure_alert @ vision_ingest_alert
+  read_error_alert @ journal_skip_alert @ source_read_error_alert @ failure_alert @ vision_ingest_alert
 ;;
 
 

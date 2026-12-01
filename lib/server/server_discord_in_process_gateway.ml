@@ -1021,10 +1021,12 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
 
 (* A bound message that does not start a turn, on a [Passive] row, is
    conversation the Keeper sits in and was not asked to answer. It is kept as a
-   passive chat row under the Discord message's own identity, so a redelivered
-   message writes nothing new, with the attention row as evidence. Nothing is
-   queued and nothing wakes. The chat row is what later reads select, so it is
-   written even when the evidence row could not be. *)
+   passive chat row under the Discord message's own identity, with the
+   attention row as evidence, so a redelivery handled as passive again finds
+   the chat row instead of writing a second one. The other paths key their rows
+   differently, so a redelivery that one of them handles writes its own row.
+   Nothing is queued and nothing wakes. The chat row is what later reads select,
+   so it is written even when the evidence row could not be. *)
 let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(channel_id : string) ~(guild_id : string option) ~(message_id : string)
       ~(author_id : string) ~(author_name : string option)

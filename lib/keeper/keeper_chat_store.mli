@@ -640,8 +640,9 @@ val load_result :
     or exact-snapshot claim is made for this transcript projection. *)
 
 (** [load_all ~base_dir ~keeper_name] returns every valid persisted row in
-    source order. It is intentionally uncapped and is reserved for durable
-    acknowledgement scans whose correctness cannot tolerate a tail window. *)
+    source order. It is intentionally uncapped and is reserved for readers
+    whose correctness cannot tolerate a tail window: durable acknowledgement
+    scans, and a preview that leaves rows out before applying its own limit. *)
 val load_all :
   base_dir:string -> keeper_name:string -> chat_message list
 

@@ -723,14 +723,16 @@ let test_row_stance_decides_an_unmentioned_message () =
 (* What one unmentioned message that names the Keeper leaves behind on a row
    with the given stance: the chat rows, how many entries the Keeper's queue
    holds, how many lines it owes, and its recent direct lines. *)
-let stored_after_unmentioned_message ~unmentioned =
+let stored_after_unmentioned_message ?(deliveries = 1) ~unmentioned () =
   let rows = ref [] and queued = ref (-1) in
   let channel = Channel_gate_discord_binding.Channel "C123" in
   with_bound_luna ~rows:[ row ~unmentioned channel ] (fun ~base_dir ingress ->
-    G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
-      ~dispatch_for_delivery:no_turn
-      (plain_message ~content:"@luna 이건 지나가는 말" ~channel_id:"C123"
-         ~message_id:"9300" ());
+    for _ = 1 to deliveries do
+      G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
+        ~dispatch_for_delivery:no_turn
+        (plain_message ~content:"@luna 이건 지나가는 말" ~channel_id:"C123"
+           ~message_id:"9300" ())
+    done;
     fun () ->
       rows := Keeper_chat_store.load ~base_dir ~keeper_name:"luna";
       queued :=
@@ -754,13 +756,13 @@ let test_passive_row_records_and_queues_nothing () =
      recent there, so the zeros below are the stance's doing. *)
   let _, wake_queued, wake_owed, wake_recent =
     stored_after_unmentioned_message
-      ~unmentioned:Channel_gate_discord_binding.Wake
+      ~unmentioned:Channel_gate_discord_binding.Wake ()
   in
   check (triple int int int) "wake: queued, owed, recent" (1, 1, 1)
     (wake_queued, wake_owed, wake_recent);
   let rows, queued, owed, recent =
     stored_after_unmentioned_message
-      ~unmentioned:Channel_gate_discord_binding.Passive
+      ~unmentioned:Channel_gate_discord_binding.Passive ()
   in
   check (triple int int int) "passive: queued, owed, recent" (0, 0, 0)
     (queued, owed, recent);
@@ -771,7 +773,13 @@ let test_passive_row_records_and_queues_nothing () =
     check int "the literal name is not a mention" 0
       (List.length stored.Keeper_chat_store.mentions);
     check (option string) "the row carries the Discord message id"
-      (Some "9300") stored.Keeper_chat_store.external_message_id
+      (Some "9300") stored.Keeper_chat_store.external_message_id;
+    let redelivered, _, _, _ =
+      stored_after_unmentioned_message ~deliveries:2
+        ~unmentioned:Channel_gate_discord_binding.Passive ()
+    in
+    check int "the same message delivered twice is one row" 1
+      (List.length redelivered)
   | other -> failf "expected one chat row, got %d" (List.length other)
 
 module Gw = Discord_gateway_state

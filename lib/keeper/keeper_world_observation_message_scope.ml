@@ -172,7 +172,10 @@ let collect_recent_direct_conversation
       ()
   : recent_direct_line list
   =
-  Keeper_chat_store.load ~base_dir:config.base_path ~keeper_name:meta.name
+  (* The whole transcript, not [load]'s window: that window counts passive rows
+     before they are left out here, so enough of them would push every direct
+     line out of it. *)
+  Keeper_chat_store.load_all ~base_dir:config.base_path ~keeper_name:meta.name
   |> recent_direct_conversation_of_messages ?limit
 ;;
 

@@ -290,6 +290,42 @@ let admitted_target snapshot selector =
   | Ok admitted -> admitted
 ;;
 
+let test_direct_grok_4_7_admits_provider_schema () =
+  let target_ref = "xai.xai-grok-4-7" in
+  let api_key = "test-key" in
+  let target : EO.declared_target =
+    { target_ref
+    ; binding =
+        Provider_config.make
+          ~kind:OpenAI_compat
+          ~provider_id:"xai"
+          ~model_id:"grok-4.7"
+          ~base_url:"https://api.x.ai/v1"
+          ~request_path:"/chat/completions"
+          ~api_key
+          ~reasoning_effort:Reasoning_effort.Low
+          ()
+    ; credential = EO.Credential_resolved (Secret.of_string api_key)
+    ; body_timeout_s = Some fixture_body_timeout_s
+    ; model_declaration = EO.No_model_declaration
+    }
+  in
+  let snapshot =
+    match EO.load_resolver_snapshot ~catalog:(EO.Embedded_with_targets [ target ]) () with
+    | Ok snapshot -> snapshot
+    | Error _ -> fail "direct Grok 4.7 should bind to the embedded catalog"
+  in
+  let selected =
+    match EO.resolve_target (admitted_target snapshot target_ref) with
+    | Ok selected -> selected
+    | Error _ -> fail "direct Grok 4.7 should resolve"
+  in
+  let requirement = EO.make_output_requirement ~schema ~minimum_guarantee:EO.Provider_schema in
+  match EO.admit ~target:selected ~messages:[ msg "Report the name." ] requirement with
+  | Ok _ -> ()
+  | Error error -> failf "direct Grok 4.7 should admit a native schema: %s" (EO.admission_error_reason error)
+;;
+
 let flow_candidate_as snapshot ~id ~target_ref =
   match
     EO.make_flow_candidate ~id ~admitted_target:(admitted_target snapshot target_ref)
@@ -6642,6 +6678,10 @@ let () =
             "walk dispatch counts a candidate that advanced"
             `Quick
             test_walk_dispatch_counts_a_candidate_that_advanced
+        ; test_case
+            "direct Grok 4.7 admits a native schema from the embedded catalog"
+            `Quick
+            test_direct_grok_4_7_admits_provider_schema
         ; test_case
             "provider schema still requires native capability"
             `Quick

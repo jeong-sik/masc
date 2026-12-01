@@ -64,7 +64,7 @@ describe('Operator broadcast in Fleet Pulse', () => {
     const confirm = await screen.findByRole('button', { name: '방송 보내기' })
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(fetch.mock.calls[0]?.[0]).toBe('/api/v1/operator/action')
-    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
       action_type: 'broadcast',
       target_type: 'workspace',
       payload: { message: 'Fleet update' },
@@ -112,6 +112,25 @@ describe('Operator broadcast in Fleet Pulse', () => {
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
       confirm_token: 'opc_test', decision: 'deny',
     })
+  })
+
+  it('can dismiss an expired preview after the server refuses the deny', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(previewResponse('draft retained'))
+      .mockResolvedValueOnce(Response.json({ status: 'error', error: 'pending confirmation expired' }, { status: 400 }))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast('draft retained')
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    await screen.findByRole('button', { name: '방송 보내기' })
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('미리보기 취소 결과를 확인하지 못했습니다')
+    expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
+    expect(screen.getByRole('textbox', { name: '메시지' })).toHaveValue('draft retained')
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('keeps the preview visible after a lost confirmation receipt without resending', async () => {

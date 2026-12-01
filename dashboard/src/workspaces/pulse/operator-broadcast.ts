@@ -71,7 +71,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
           if (response.status !== 'ok') throw new Error('broadcast cancellation missing')
           setPreview(null)
           setOpen(false)
-        } else if (response.status === 'ok' || response.status === 'deferred') {
+        } else {
           setResult({
             kind: 'recorded',
             text: response.status === 'deferred'
@@ -79,8 +79,6 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
               : '방송이 저장됐습니다. 수신 Keeper의 대화에서 확인할 수 있습니다.',
           })
           setDraft('')
-        } else {
-          throw new Error('broadcast outcome missing')
         }
       }
     } catch {
@@ -92,10 +90,13 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
           kind: 'unknown',
           text: '전송 결과를 확인하지 못했습니다. 다시 보내기 전에 수신 Keeper의 대화를 확인하세요.',
         })
+      } else if (intent === 'deny') {
+        setResult({
+          kind: 'unknown',
+          text: '미리보기 취소 결과를 확인하지 못했습니다. 창을 닫을 수 있습니다.',
+        })
       } else {
-        setError(intent === 'preview'
-          ? '방송 미리보기를 불러오지 못했습니다. 내용을 확인한 뒤 다시 시도하세요.'
-          : '미리보기를 취소하지 못했습니다. 다시 시도하세요.')
+        setError('방송 미리보기를 불러오지 못했습니다. 내용을 확인한 뒤 다시 시도하세요.')
       }
     } finally {
       active.current = null

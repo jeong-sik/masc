@@ -417,6 +417,39 @@ let test_count_cache_tracks_the_file_read () =
   check_replacement ~before:3 ~after:1 "123456\n"
 ;;
 
+let test_two_rotations_keep_count_available () =
+  Dated_jsonl.reset_count_cache_for_testing ();
+  let location = temp_store "count_cache_two_rotations" in
+  let path = today_day_path (Dated_jsonl.Store.dir location) in
+  let store = Dated_jsonl.open_store location in
+  let multi_chunk row =
+    String.concat "" (List.init 1100 (fun _ -> String.make 1024 row ^ "\n"))
+  in
+  replace_via_rename path (multi_chunk '1');
+  let replacements = ref [ multi_chunk '2'; "1\n22\n" ] in
+  let scan ~path ~from =
+    let ran = ref false in
+    Fs_compat.fold_appended_lines_observed ~path ~from ~init:0
+      ~f:(fun count _ ->
+        if not !ran then (
+          ran := true;
+          match !replacements with
+          | [] -> fail "unexpected third chunked scan"
+          | next :: remaining ->
+            replacements := remaining;
+            replace_via_rename path next);
+        count + 1)
+  in
+  check int "counts the single-descriptor snapshot after both rotations" 2
+    (Dated_jsonl.For_testing.count_entries_with_scan store ~scan);
+  check (list string) "both rotations happened" [] !replacements;
+  let rescanned = ref false in
+  check int "ordinary scan counts the settled file" 2
+    (Dated_jsonl.For_testing.count_entries_after_read store
+       ~after_read:(fun () -> rescanned := true));
+  check bool "unstable read did not publish cache state" true !rescanned
+;;
+
 let test_restored_cache_rescans_replaced_file_identity () =
   Dated_jsonl.reset_count_cache_for_testing ();
   let location = temp_store "count_cache_restored_identity" in
@@ -516,6 +549,8 @@ let () =
             test_restored_cache_rescans_replaced_file_identity
         ; test_case "count cache tracks the file read" `Quick
             test_count_cache_tracks_the_file_read
+        ; test_case "two rotations keep count available" `Quick
+            test_two_rotations_keep_count_available
         ; test_case "unversioned cache rows are ignored" `Quick
             test_unversioned_cache_rows_are_ignored
         ; test_case "prepare_for_directory_removal evicts older day files" `Quick

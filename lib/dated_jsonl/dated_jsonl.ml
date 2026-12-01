@@ -1983,7 +1983,16 @@ let count_entry_matches entry stats =
   entry.fc_dev = stats.Unix.st_dev && entry.fc_ino = stats.Unix.st_ino
 ;;
 
-let count_non_empty_lines_cached_with ~after_read path =
+let scan_complete_lines ~path ~from =
+  Fs_compat.fold_appended_lines_observed ~path ~from ~init:0
+    ~f:(fun count _line -> count + 1)
+;;
+
+let count_non_empty_lines_cached_with
+      ~after_read
+      ~(scan : path:string -> from:int -> int Fs_compat.appended_read)
+      path
+  =
   match stat_for_count path with
   | None -> count_non_empty_lines path
   | Some observed ->
@@ -2012,10 +2021,6 @@ let count_non_empty_lines_cached_with ~after_read path =
           0, 0
         | None -> 0, 0
       in
-      let fold from =
-        Fs_compat.fold_appended_lines_observed ~path ~from ~init:0
-          ~f:(fun count _line -> count + 1)
-      in
       let publish stats boundary count =
         after_read ();
         let still_current =
@@ -2041,22 +2046,27 @@ let count_non_empty_lines_cached_with ~after_read path =
                 });
         count
       in
-      let finish stats start boundary count =
+      let record_scanned_bytes bytes =
         Otel_metric_store_core.inc_counter
           Otel_builtin_metric_names.metric_telemetry_scanned_bytes ~labels
-          ~delta:(Float.of_int (boundary - start)) ();
+          ~delta:(Float.of_int bytes) ()
+      in
+      let finish stats start boundary count =
+        record_scanned_bytes (boundary - start);
         publish stats boundary count
       in
       let recount () =
         mark_rescan ();
-        match fold 0 with
+        match scan ~path ~from:0 with
         | Append_missing -> 0
         | Append_changed ->
-          raise (Sys_error (path ^ ": JSONL file changed during the count"))
+          let count, boundary = Fs_compat.count_complete_lines_snapshot path in
+          record_scanned_bytes boundary;
+          count
         | Append_read { stats; from; boundary; value } ->
           finish stats from boundary value
       in
-      match fold from with
+      match scan ~path ~from with
       | Append_missing -> 0
       | Append_changed -> recount ()
       | Append_read { stats; from = 0; boundary; value } ->
@@ -2069,7 +2079,7 @@ let count_non_empty_lines_cached_with ~after_read path =
 ;;
 
 let count_non_empty_lines_cached =
-  count_non_empty_lines_cached_with ~after_read:ignore
+  count_non_empty_lines_cached_with ~after_read:ignore ~scan:scan_complete_lines
 ;;
 
 let fold_day_file_counts t ~counter =
@@ -2976,7 +2986,11 @@ module For_testing = struct
     File_system_named.has_entry registry (Store.absolute_dir location)
 
   let count_entries_after_read t ~after_read =
-    fold_day_file_counts t ~counter:(count_non_empty_lines_cached_with ~after_read)
+    fold_day_file_counts t
+      ~counter:(count_non_empty_lines_cached_with ~after_read ~scan:scan_complete_lines)
+
+  let count_entries_with_scan t ~scan =
+    fold_day_file_counts t ~counter:(count_non_empty_lines_cached_with ~after_read:ignore ~scan)
 
   let strict_dir_cache_hits () = Atomic.get dir_cache_strict_hits
 

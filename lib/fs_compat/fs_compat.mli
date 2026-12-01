@@ -1453,6 +1453,12 @@ val fold_appended_lines_observed
   -> f:('acc -> string -> 'acc)
   -> 'acc appended_read
 
+(** Count non-blank, newline-terminated lines up to the size of one opened
+    descriptor. Used when a bounded scan is invalidated by file replacement.
+    Returns the count and last complete line's byte boundary. Holds the
+    append mutex for the scan. A missing file returns [(0, 0)]. *)
+val count_complete_lines_snapshot : string -> int * int
+
 module Private_jsonl_slice : sig
   type t =
     { bytes : string

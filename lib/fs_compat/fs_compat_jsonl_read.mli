@@ -37,6 +37,8 @@ val fold_appended_lines_observed
   -> f:('acc -> string -> 'acc)
   -> 'acc appended_read
 
+val count_complete_lines_snapshot : string -> int * int
+
 val fold_jsonl_lines :
   init:'a -> f:('a -> line_no:int -> Yojson.Safe.t -> 'a) -> string -> 'a
 

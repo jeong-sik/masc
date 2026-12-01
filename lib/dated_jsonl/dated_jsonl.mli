@@ -723,6 +723,10 @@ module For_testing : sig
   (** Count through the normal cache path with a callback after each successful
       file scan and before its cache publication. *)
 
+  val count_entries_with_scan :
+    t -> scan:(path:string -> from:int -> int Fs_compat.appended_read) -> int
+  (** Count with a supplied observer in place of the chunked scan. *)
+
   val cross_context_mutex : t -> Cross_context_mutex.t
   (** The mutex a write through the handle would take now. *)
 

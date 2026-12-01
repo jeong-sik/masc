@@ -819,11 +819,11 @@ val pulse_hero_metrics_with :
 
 val pulse_hero_metrics : t -> pulse_hero_metrics
 (** Single authoritative selector for the Pulse 4-KPI Hero Band & 24h Daily
-    Scorecard across both live [8935] and [feat/tui-v2] servers. *)
+    Scorecard. *)
 
 val sync_effective_scorecard : now:Clock.Mono.t -> t -> t
 (** Project {!effective_scorecard} back onto [fleet.shell.scorecard_24h] when
-    shell is loaded so legacy and v2.5 Pulse views read consistent metrics. *)
+    shell is loaded so Pulse views read consistent metrics. *)
 
 val active_view_ssot_mode : t -> view_ssot_mode
 (** Honest per-view SSOT telemetry provenance derived purely from [(m.nav,

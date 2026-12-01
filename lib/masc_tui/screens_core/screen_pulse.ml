@@ -2655,8 +2655,8 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   Printf.sprintf "%s %s"
                     (Glyph.to_utf8 Glyph.Missing_unreported)
                     (Say.resolve lang
-                       (Say.make ~ko:"월드 기억 미보고 (Legacy API)"
-                          ~en:"World Memory unreported (Legacy API)"))
+                       (Say.make ~ko:"월드 기억 미보고"
+                          ~en:"World Memory unreported"))
               | Observed.Absent | Observed.Loading _ | Observed.Failed _
               | Observed.Value _ ->
                   Printf.sprintf "%s %s"

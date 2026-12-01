@@ -2936,10 +2936,6 @@ let test_p1_5_infra_sandboxes_404_fallback_honesty () =
         true
         (contains_sub ~needle:expected_shim ~haystack:txt);
       Alcotest.(check bool)
-        ("mentions Legacy API on 404 fallback (" ^ Say.lang_code lang ^ ")")
-        true
-        (contains_sub ~needle:"Legacy API" ~haystack:txt);
-      Alcotest.(check bool)
         ("NEVER renders false-green shim match (" ^ Say.lang_code lang ^ ")")
         false
         (contains_sub ~needle:forbidden_green_shim ~haystack:txt);

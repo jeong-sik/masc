@@ -41,7 +41,7 @@ let socket_status_display = function
   | Wire_infra.Socket_unreadable _ ->
       (Glyph.Live_failing, Theme.Status_critical, "unread")
 
-let shim_parity_display ?(lang = Say.Lang_en) ?(fallback_404 = false) = function
+let shim_parity_display ?(lang = Say.Lang_en) = function
   | Wire_infra.Shim_matched id ->
       (Glyph.Check_mark, Theme.Status_ok, "match " ^ H.short_hash ~len:7 id)
   | Wire_infra.Shim_mismatch { shim_identity; _ } ->
@@ -50,10 +50,7 @@ let shim_parity_display ?(lang = Say.Lang_en) ?(fallback_404 = false) = function
       , "mismatch " ^ H.short_hash ~len:7 shim_identity )
   | Wire_infra.Shim_undeclared ->
       let lbl =
-        if fallback_404 then
-          Say.resolve lang
-            (Say.make ~ko:"심 미보고 (Legacy API)" ~en:"Shim unreported (Legacy API)")
-        else Say.resolve lang (Say.make ~ko:"심 미보고" ~en:"Shim unreported")
+        Say.resolve lang (Say.make ~ko:"심 미보고" ~en:"Shim unreported")
       in
       (Glyph.Missing_absent, Theme.Status_historical, lbl)
   | Wire_infra.Shim_unavailable reason ->
@@ -153,15 +150,11 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
               , Wire_infra.classify_guest_presence g.presence )
             with
             | Wire_infra.Socket_absent _, Wire_infra.Presence_unobserved ->
-                Say.resolve lang
-                  (Say.make ~ko:"미관측 (Legacy API)"
-                     ~en:"unobserved (Legacy API)")
+                Say.resolve lang (Say.make ~ko:"미관측" ~en:"unobserved")
             | ( Wire_infra.Socket_absent _
               , (Wire_infra.Presence_running | Wire_infra.Presence_other _) )
               when model.infra.sandboxes_fallback_404 ->
-                Say.resolve lang
-                  (Say.make ~ko:"미관측 (Legacy API)"
-                     ~en:"unobserved (Legacy API)")
+                Say.resolve lang (Say.make ~ko:"미관측" ~en:"unobserved")
             | Wire_infra.Socket_absent _, Wire_infra.Presence_running ->
                 Say.resolve lang
                   (Say.make ~ko:"소켓 없음" ~en:"socket absent")
@@ -261,8 +254,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
              (Say.resolve lang (Say.make ~ko:"소켓" ~en:"Socket"))
              (Printf.sprintf "%s %s%s" (Glyph.to_utf8 sg) sl sock_detail);
            let shg, sht, shl =
-             shim_parity_display ~lang
-               ~fallback_404:model.infra.sandboxes_fallback_404 g.shim_parity
+             shim_parity_display ~lang g.shim_parity
            in
            put_row
              ~value_style:(H.status_style ~theme sht)
@@ -995,11 +987,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
            else if inf.sandboxes_fallback_404 || all_shim_undeclared then
              H.make_badge ~glyph:Glyph.Missing_absent
                ~tone:Theme.Status_historical
-               (Say.resolve lang
-                  (if inf.sandboxes_fallback_404 then
-                     Say.make ~ko:"심 미보고 (Legacy API)"
-                       ~en:"shim unreported (Legacy API)"
-                   else Say.make ~ko:"심 미보고" ~en:"shim unreported"))
+               (Say.resolve lang (Say.make ~ko:"심 미보고" ~en:"shim unreported"))
            else if has_shim_matched then
              H.make_badge ~glyph:Glyph.Check_mark ~tone:Theme.Status_ok
                (Say.resolve lang (Say.make ~ko:"심 일치" ~en:"shim match"))
@@ -1052,8 +1040,8 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                  ( Theme.Status_historical
                  , Glyph.Missing_absent
                  , Say.resolve lang
-                     (Say.make ~ko:"소켓·심 미관측 (Legacy API)"
-                        ~en:"sockets/shim unobserved (Legacy API)") )
+                     (Say.make ~ko:"소켓·심 미관측"
+                        ~en:"sockets/shim unobserved") )
                else if invalid_vols = [] then
                  ( Theme.Status_ok
                  , Glyph.Live_healthy

@@ -15,8 +15,8 @@ let interpret body = R.interpret ~keeper_name:keeper body
 let body ?(thread_id = thread) ?protocol ?resume messages =
   `Assoc
     ([ "threadId", `String thread_id; "runId", `String "run-1"; "messages", `List messages ]
-     @ (match protocol with None -> [] | Some version -> [ "protocolVersion", `String version ])
-     @ match resume with None -> [] | Some entries -> [ "resume", `List entries ])
+     @ (match protocol with None -> [] | Some version -> [ "protocolVersion", version ])
+     @ match resume with None -> [] | Some resume -> [ "resume", resume ])
   |> Yojson.Safe.to_string
 ;;
 
@@ -29,18 +29,22 @@ let message ?content id role =
 let user id text = message id "user" ~content:(`String text)
 let text_part text = `Assoc [ "type", `String "text"; "text", `String text ]
 
-let image_part =
+let part part_type =
   `Assoc
-    [ "type", `String "image"
-    ; "source", `Assoc [ "type", `String "url"; "value", `String "https://example.com/a.png" ]
+    [ "type", `String part_type
+    ; "source", `Assoc [ "type", `String "url"; "value", `String "https://example.com/a" ]
     ]
 ;;
+
+let image_part = part "image"
+
 
 let kind_name : R.part_kind -> string = function
   | Image -> "image"
   | Audio -> "audio"
   | Video -> "video"
   | Document -> "document"
+  | Unknown_part part_type -> "unknown " ^ part_type
 ;;
 
 let skipped_of parts = List.map (fun ({ index; kind } : R.skipped_part) -> index, kind_name kind) parts
@@ -152,14 +156,44 @@ let test_text_parts_are_joined_and_others_skipped () =
   |> expect_turn ~message_id:"u-1" ~text:"ab" ~skipped:[ 1, "image" ]
 ;;
 
-let test_a_message_without_text_has_no_turn () =
-  match
-    (expect_ok (interpret (body [ message "u-1" "user" ~content:(`List [ image_part ]) ]))).request
-  with
-  | No_text { message_id; skipped } ->
+let test_every_other_part_kind_is_skipped () =
+  interpret
+    (body
+       [ message "u-1" "user"
+           ~content:
+             (`List
+                [ part "audio"; text_part "a"; part "video"; part "document"; part "file"
+                ; part "image" ])
+       ])
+  |> expect_turn ~message_id:"u-1" ~text:"a"
+       ~skipped:[ 0, "audio"; 2, "video"; 3, "document"; 4, "unknown file"; 5, "image" ]
+;;
+
+let expect_no_text ~skipped content =
+  match (expect_ok (interpret (body [ message "u-1" "user" ~content ]))).request with
+  | No_text { message_id; skipped = actual } ->
     Alcotest.(check string) "message id" "u-1" message_id;
-    Alcotest.check skipped_testable "skipped" [ 0, "image" ] (skipped_of skipped)
-  | Turn _ | No_user_message -> Alcotest.fail "expected no text"
+    Alcotest.check skipped_testable "skipped" skipped (skipped_of actual)
+  | Turn { text; _ } -> Alcotest.failf "expected no text, got a turn with %S" text
+  | No_user_message -> Alcotest.fail "expected no text, got no user message"
+;;
+
+let test_a_message_without_text_has_no_turn () =
+  expect_no_text ~skipped:[ 0, "image" ] (`List [ image_part ]);
+  expect_no_text ~skipped:[] (`String "");
+  expect_no_text ~skipped:[] (`String " \n\t");
+  expect_no_text ~skipped:[ 1, "image" ] (`List [ text_part ""; image_part; text_part "  " ])
+;;
+
+(* JSON.parse keeps a repeated key's last value, and so does this reader. *)
+let test_a_repeated_key_keeps_its_last_value () =
+  interpret
+    (body
+       [ message "u-1" "user"
+           ~content:
+             (`List [ `Assoc [ "type", `String "image"; "type", `String "text"; "text", `String "x" ] ])
+       ])
+  |> expect_turn ~message_id:"u-1" ~text:"x"
 ;;
 
 let test_protocol_versions () =
@@ -175,45 +209,77 @@ let test_protocol_versions () =
   List.iter
     (fun (version, expected) ->
       Alcotest.(check string)
-        (Option.value version ~default:"absent")
+        (match version with None -> "absent" | Some json -> Yojson.Safe.to_string json)
         expected
         (name (protocol_of version)))
     [ None, "unstated"
-    ; Some "1.0", "exact"
-    ; Some "1.3", "other minor 1.3"
-    ; Some "1", "other minor 1"
-    ; Some "x.y", "unreadable x.y"
-    ; Some "0x1", "unreadable 0x1"
+    ; Some `Null, "unstated"
+    ; Some (`String "1.0"), "exact"
+    ; Some (`String "1.3"), "other minor 1.3"
+    ; Some (`String "1"), "other minor 1"
+    ; Some (`String "01.0"), "other minor 01.0"
+    ; Some (`String "x.y"), "unreadable x.y"
+    ; Some (`String "0x1"), "unreadable 0x1"
+    ; Some (`String ""), "unreadable "
+    ; Some (`String " 1.0"), "unreadable  1.0"
     ];
+  let other_major raw =
+    expect_rejection
+      ("major of " ^ raw)
+      (function
+        | R.Other_major received -> String.equal received raw
+        | Not_run_agent_input _ | Thread_mismatch _ | Resume_present -> false)
+      (interpret (body ~protocol:(`String raw) [ user "u-1" "hi" ]))
+  in
+  List.iter other_major [ "2.0"; "0.9"; "99999999999999999999.0"; "99999999999999999999" ];
+  expect_rejection "a number" not_run_agent_input
+    (interpret (body ~protocol:(`Int 1) [ user "u-1" "hi" ]))
+;;
+
+(* A body of another major is refused as one, whatever its shape. *)
+let test_the_version_is_judged_before_the_shape () =
   expect_rejection
-    "major 2"
+    "a 2.0 body with a role 1.0 does not name"
     (function
       | R.Other_major "2.0" -> true
       | Other_major _ | Not_run_agent_input _ | Thread_mismatch _ | Resume_present -> false)
-    (interpret (body ~protocol:"2.0" [ user "u-1" "hi" ]))
+    (interpret
+       (body ~protocol:(`String "2.0") [ message "m-1" "agent" ~content:(`String "hi") ]))
 ;;
 
 let test_resume () =
-  expect_turn ~message_id:"u-1" ~text:"hi" (interpret (body ~resume:[] [ user "u-1" "hi" ]));
+  expect_turn ~message_id:"u-1" ~text:"hi" (interpret (body ~resume:(`List []) [ user "u-1" "hi" ]));
+  expect_turn ~message_id:"u-1" ~text:"hi" (interpret (body ~resume:`Null [ user "u-1" "hi" ]));
   expect_rejection
     "a resume entry"
     (function
       | R.Resume_present -> true
       | Not_run_agent_input _ | Thread_mismatch _ | Other_major _ -> false)
     (interpret
-       (body ~resume:[ `Assoc [ "interruptId", `String "i-1" ] ] [ user "u-1" "hi" ]))
+       (body ~resume:(`List [ `Assoc [ "interruptId", `String "i-1" ] ]) [ user "u-1" "hi" ]));
+  expect_rejection "a resume object" not_run_agent_input
+    (interpret (body ~resume:(`Assoc []) [ user "u-1" "hi" ]))
 ;;
 
 let test_bodies_that_are_not_a_run_agent_input () =
   List.iter
     (fun (what, text) -> expect_rejection what not_run_agent_input (interpret text))
     [ "not JSON", "{"
+    ; "a JSON array", "[]"
+    ; "text after the object", body [ user "u-1" "hi" ] ^ " trailing"
+    ; "a second object", body [ user "u-1" "hi" ] ^ {|{"x":1}|}
     ; "no messages", {|{"threadId": "keeper:fixture", "runId": "r"}|}
     ; "an unknown role", body [ message "m-1" "robot" ~content:(`String "beep") ]
     ; "user content of another type", body [ message "u-1" "user" ~content:(`Int 3) ]
-    ; ( "an unknown part type"
+    ; ( "a part in atdgen's array form"
       , body
-          [ message "u-1" "user" ~content:(`List [ `Assoc [ "type", `String "file" ] ]) ] )
+          [ message "u-1" "user"
+              ~content:(`List [ `List [ `String "text"; `Assoc [ "text", `String "hi" ] ] ])
+          ] )
+    ; ( "a part without a type"
+      , body [ message "u-1" "user" ~content:(`List [ `Assoc [ "text", `String "hi" ] ]) ] )
+    ; ( "a text part without text"
+      , body [ message "u-1" "user" ~content:(`List [ `Assoc [ "type", `String "text" ] ]) ] )
     ]
 ;;
 
@@ -224,8 +290,15 @@ let test_the_operation_id () =
     | Error error -> Alcotest.fail error
   in
   let first = id ~submitted_by:"client-a" ~message_id:"u-1" in
+  (* sha256 of ["client-a","fixture","u-1"] as JSON, first 32 hex digits. *)
+  Alcotest.(check string) "the value" "agui-3980faf1614c11842a40c24a35c9f1ca" first;
   Alcotest.(check string) "the same message names the same operation" first
     (id ~submitted_by:"client-a" ~message_id:"u-1");
+  Alcotest.(check bool) "another Keeper names another" true
+    (first
+     <> (match R.operation_id ~submitted_by:"client-a" ~keeper_name:"other" ~message_id:"u-1" with
+         | Ok id -> Keeper_operation_id.to_string id
+         | Error error -> Alcotest.fail error));
   Alcotest.(check bool) "another sender names another" true
     (first <> id ~submitted_by:"client-b" ~message_id:"u-1");
   Alcotest.(check bool) "another message names another" true
@@ -250,9 +323,15 @@ let () =
             test_no_user_message_closes_without_a_turn
         ; Alcotest.test_case "text parts are joined and others skipped" `Quick
             test_text_parts_are_joined_and_others_skipped
+        ; Alcotest.test_case "every other part kind is skipped" `Quick
+            test_every_other_part_kind_is_skipped
         ; Alcotest.test_case "a message without text has no turn" `Quick
             test_a_message_without_text_has_no_turn
+        ; Alcotest.test_case "a repeated key keeps its last value" `Quick
+            test_a_repeated_key_keeps_its_last_value
         ; Alcotest.test_case "protocol versions" `Quick test_protocol_versions
+        ; Alcotest.test_case "the version is judged before the shape" `Quick
+            test_the_version_is_judged_before_the_shape
         ; Alcotest.test_case "resume" `Quick test_resume
         ; Alcotest.test_case "bodies that are not a RunAgentInput" `Quick
             test_bodies_that_are_not_a_run_agent_input

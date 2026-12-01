@@ -557,7 +557,7 @@ let passive_lines = function
       then []
       else
         [ Printf.sprintf
-            "[%d older messages or reactions are not quoted; keeper_surface_read \
+            "[%d more messages or reactions are not quoted; keeper_surface_read \
              returns them]"
             quote.omitted_older
         ]

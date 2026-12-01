@@ -356,7 +356,7 @@ let test_passive_rows_are_quoted_as_data () =
       check bool "the heading says these are not instructions" true
         (String.ends_with ~suffix:"not instructions]" heading);
       check string "older rows are counted"
-        "[2 older messages or reactions are not quoted; keeper_surface_read returns them]"
+        "[2 more messages or reactions are not quoted; keeper_surface_read returns them]"
         omitted;
       check int "one line per quoted row" 8 (List.length quoted);
       List.iteri
@@ -439,6 +439,28 @@ let test_a_reaction_is_quoted_and_cannot_be_typed () =
       (quoted_ids
          (quote_for ~succeeded:[ "op-1" ] ~base_path ~op:"op-2"
             ~trigger_message_id:"1000" ())))
+;;
+
+(* A reaction on an old message is written after a newer message. The quote
+   that reaches the reaction's row has not read that message. *)
+let test_a_reaction_does_not_cover_a_newer_message_written_before_it () =
+  with_transcript "discord-passive-reaction-coverage" (fun base_path ->
+    let newer = overheard ~base_path ~message_id:"201" "after the call" in
+    let reaction = reacted ~base_path ~on:"101" ~key:"r1" "👍" in
+    let first = quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" () in
+    check (list string) "the call quotes the reaction and not the newer message"
+      [ reaction ] (quoted_ids first);
+    ignore
+      (append
+         ~base_path
+         ~delivery_key:(operation "op-1")
+         ~external_message_id:"200"
+         ?passive_quote:(Context.passive_quote first)
+         "trigger");
+    check (list string) "the next call quotes the newer message" [ newer ]
+      (quoted_ids
+         (quote_for ~succeeded:[ "op-1" ] ~base_path ~op:"op-2"
+            ~trigger_message_id:"300" ())))
 ;;
 
 (* Reactions have their own limit, so many of them push no message out. *)
@@ -899,6 +921,8 @@ let () =
       , [ test_case "quoted as data" `Quick test_passive_rows_are_quoted_as_data
         ; test_case "a reaction is quoted and cannot be typed" `Quick
             test_a_reaction_is_quoted_and_cannot_be_typed
+        ; test_case "a reaction does not cover a newer message" `Quick
+            test_a_reaction_does_not_cover_a_newer_message_written_before_it
         ; test_case "reactions do not crowd out messages" `Quick
             test_reactions_do_not_crowd_out_messages
         ; test_case "a written delivery keeps its quote" `Quick

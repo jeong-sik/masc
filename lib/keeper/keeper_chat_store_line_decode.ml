@@ -328,11 +328,15 @@ let parse_json_decoded ~file_path json : parsed_line =
       | None -> Ok Conversation
       | Some (`String "passive") -> Ok Passive_row
       | Some (`Assoc _ as reaction) ->
-        (* A reaction row is not the message it was put on, so it may not
-           carry a message id of its own. *)
-        (match external_message_id with
-         | None -> Result.map (fun reaction -> Reaction_row reaction) (reaction_of_json reaction)
-         | Some _ -> Error "a reaction row has no message id of its own")
+        (* A reaction row is a user row. It is not the message the reaction was
+           put on, so it may not carry a message id of its own. *)
+        (match Role.of_label role_label, external_message_id with
+         | Some Role.User, None ->
+           Result.map (fun reaction -> Reaction_row reaction) (reaction_of_json reaction)
+         | Some Role.User, Some _ -> Error "a reaction row has no message id of its own"
+         | ( ( Some (Role.Assistant | Role.System | Role.Tool | Role.Request_failure)
+             | None )
+           , (Some _ | None) ) -> Error "a reaction row is a user row")
       | Some other ->
           Error
             (Printf.sprintf "unknown chat row disposition %s"

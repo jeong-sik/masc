@@ -901,10 +901,9 @@ let with_trigger_policy t trigger_policy =
 
 (* ── Trigger policy filters ────────────────────────────────────────
 
-   Two functions, one per event type. Each exhaustively matches over
-   [trigger_policy]; adding a new policy variant breaks both bodies
-   at compile time. Reactions in [Mention_only] are deliberately
-   suppressed (the "quiet, mention-triggered bot" default). *)
+   [message_starts_turn] matches every [trigger_policy], so a new variant
+   breaks it at compile time. A reaction starts no turn under any policy, so
+   no filter here reads one. *)
 
 (* Self-skip guard: an inbound event whose actor is the bot itself
    is always suppressed, regardless of trigger policy. [Mention_only]

@@ -106,7 +106,7 @@ val run :
     [sw] is closed.
 
     [on_ambient] receives [Message_create] events that fail
-    [trigger_policy] but are not the bot's own echo:
+    [trigger_policy], and every [Reaction_add], except the bot's own:
     record-only delivery — the handler persists the line to the bound
     keeper's lane history and must not start a turn.
 

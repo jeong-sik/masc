@@ -2372,6 +2372,39 @@ let test_reaction_row_contract () =
             valid
         ])
 
+(* A window of four rows keeps one conversation row. Reaction rows take none of
+   that room. *)
+let test_a_reaction_takes_no_conversation_room () =
+  let base_dir = temp_base_path "keeper-chat-store-reaction-window" in
+  Fun.protect
+    ~finally:(fun () -> remove_tree base_dir)
+    (fun () ->
+      let keeper_name = "keeper-reaction-window" in
+      let append ?disposition key content =
+        K.append_user_message_once ~base_dir ~keeper_name
+          ~delivery_key:
+            (Keeper_chat_delivery_identity.Connector_message (request_id key))
+          ~content
+          ~speaker:
+            { K.speaker_id = Some "u1"; speaker_name = Some "ann";
+              speaker_authority = K.External }
+          ?disposition
+          ()
+        |> appended_row_id
+      in
+      let react key =
+        append
+          ~disposition:(K.Reaction_row { emoji = "👍"; reacted_message_id = "101" })
+          key "reacted 👍 to message_id 101"
+      in
+      let message = append "window-message" "hello" in
+      let first = react "window-reaction-1" in
+      let second = react "window-reaction-2" in
+      let page : K.page = K.load_page ~base_dir ~keeper_name ~max_total:4 () in
+      Alcotest.(check (list string)) "the message stays beside the reactions"
+        [ message; first; second ]
+        (List.map (fun (row : K.chat_message) -> row.id) page.messages))
+
 let test_failure_completed_output_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-failure-output" in
   Fun.protect
@@ -4925,6 +4958,8 @@ let () =
             test_passive_quote_row_contract;
           Alcotest.test_case "reaction row contract" `Quick
             test_reaction_row_contract;
+          Alcotest.test_case "a reaction takes no conversation room" `Quick
+            test_a_reaction_takes_no_conversation_room;
           Alcotest.test_case "completed output survives failure reload" `Quick
             test_failure_completed_output_roundtrip;
           Alcotest.test_case "failure after reply preserves terminal authority" `Quick

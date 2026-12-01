@@ -4,7 +4,8 @@
     file order and [finish] returns the window with a flag that says whether a
     row was evicted. A window keeps at most [max_history] user, assistant and
     failed-request rows and at most the rest of [max_total_lines] in other
-    rows, and the oldest row of a kind leaves first. [finish] also drops the
+    rows, and the oldest row of a kind leaves first. A reaction row is one of
+    the other rows, although it is written as a user row. [finish] also drops the
     tool rows at the start of the window whose owning user row was cut off
     ([drop_leading_orphan_tool_messages]).
     [load_page] reads at most [tail_read_bytes] before the cut and keeps the

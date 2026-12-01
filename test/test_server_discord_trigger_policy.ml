@@ -905,8 +905,9 @@ let test_passive_row_records_and_queues_nothing () =
   | other -> failf "expected one chat row, got %d" (List.length other)
 
 (* One reaction by the account [plain_message] writes as. *)
-let reaction_event ?(guild = true) ?(emoji = "👍") ?message_author_id ~channel_id
-    ~message_id () =
+let reaction_event ?(guild = true) ?(emoji = "👍")
+    ?(user_id = "900000000000000007") ?message_author_id ~channel_id ~message_id
+    () =
   let guild_fields =
     if guild
     then
@@ -928,7 +929,7 @@ let reaction_event ?(guild = true) ?(emoji = "👍") ?message_author_id ~channel
     `Assoc
       ([ "channel_id", `String channel_id
        ; "message_id", `String message_id
-       ; "user_id", `String "900000000000000007"
+       ; "user_id", `String user_id
        ; "emoji", `Assoc [ "name", `String emoji ]
        ]
        @ guild_fields @ author_fields)
@@ -1008,15 +1009,24 @@ let test_a_reaction_is_recorded_and_wakes_nobody () =
 
 (* One row per account, emoji and message: a redelivery adds none. *)
 let test_a_redelivered_reaction_is_one_row () =
-  let react ?emoji () =
-    reaction_event ?emoji ~channel_id:"C123" ~message_id:"9401" ()
+  let react ?emoji ?user_id ?(message_id = "9401") () =
+    reaction_event ?emoji ?user_id ~channel_id:"C123" ~message_id ()
   in
   let rows, _, _ =
     stored_after_reactions ~unmentioned:Channel_gate_discord_binding.Passive
-      [ react (); react (); react ~emoji:"🔥" () ]
+      [ react ()
+      ; react ()
+      ; react ~emoji:"🔥" ()
+      ; react ~user_id:"900000000000000008" ()
+      ; react ~message_id:"9402" ()
+      ]
   in
-  check (list string) "one row for each emoji"
-    [ "reacted 👍 to message_id 9401"; "reacted 🔥 to message_id 9401" ]
+  check (list string) "one row for each person, message and emoji"
+    [ "reacted 👍 to message_id 9401"
+    ; "reacted 🔥 to message_id 9401"
+    ; "reacted 👍 to message_id 9401"
+    ; "reacted 👍 to message_id 9402"
+    ]
     (List.map (fun (stored : Keeper_chat_store.chat_message) -> stored.content) rows)
 
 (* What the executor of a turn the gateway admitted would decode: the delivery's

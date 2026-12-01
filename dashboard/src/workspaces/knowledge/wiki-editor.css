@@ -174,3 +174,533 @@
   text-align: center;
   border-top: 1px dashed var(--line-1);
 }
+
+/* ── Unified Multi-Document Tabs (overflow-tabs) ───────────────────────── */
+.kn-detail-with-tabs {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.kn-doc-tabs-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-2);
+  min-width: 0;
+}
+
+.kn-doc-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.kn-doc-tabs-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.kn-doc-tab-wrap {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  max-width: 220px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.kn-doc-tab-wrap--active {
+  background: var(--bg-0);
+  border-color: var(--line-3);
+}
+
+.kn-doc-tab-wrap--drop {
+  border-color: var(--focus);
+  box-shadow: var(--focus-ring);
+}
+
+.kn-doc-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: none;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.kn-doc-tab-wrap--active .kn-doc-tab-btn {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kn-doc-tab-btn:focus-visible,
+.kn-doc-tab-close:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.kn-doc-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.kn-doc-tab-dirty {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-fg);
+  flex: none;
+}
+
+.kn-doc-tab-badge {
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  flex: none;
+}
+
+.kn-doc-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--fg-3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  flex: none;
+}
+
+.kn-doc-tab-close:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.kn-doc-tabs-overflow {
+  margin-left: auto;
+  flex: none;
+}
+
+.kn-doc-tab-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+/* ── Formatting Toolbar, Slash Menu & Upload Queue ─────────────────────── */
+.kn-format-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.kn-slash-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  max-height: 260px;
+  overflow-y: auto;
+  z-index: 4;
+}
+
+.kn-slash-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--fg-3);
+  padding-bottom: var(--sp-1);
+  border-bottom: 1px solid var(--line-1);
+}
+
+.kn-slash-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kn-slash-item:hover,
+.kn-slash-item--active {
+  background: var(--bg-3);
+  border-color: var(--line-2);
+}
+
+.kn-slash-item:focus-visible,
+.kn-check-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.kn-slash-label {
+  font-weight: 600;
+}
+
+.kn-slash-hint {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.kn-slash-empty {
+  padding: var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--fg-3);
+}
+
+.kn-upload-queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+}
+
+.kn-upload-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.kn-upload-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.kn-upload-queue-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  font-size: var(--fs-12);
+}
+
+.kn-upload-queue-name {
+  font-weight: 500;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kn-upload-queue-err {
+  font-size: var(--fs-11);
+  color: var(--err-fg);
+  width: 100%;
+}
+
+/* ── Collaborative Block Draft Editor & Comment Rail ───────────────────── */
+.kn-draft-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.kn-draft-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--sp-3);
+  align-items: start;
+  min-width: 0;
+}
+
+.kn-draft-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kn-draft-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.kn-draft-block--nested {
+  margin-left: var(--sp-4);
+  border-left: 2px solid var(--info-border);
+}
+
+.kn-draft-block--dirty {
+  border-color: var(--warn-border);
+}
+
+.kn-draft-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.kn-draft-block-input {
+  min-height: 68px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+.kn-draft-hr {
+  border: none;
+  border-top: 1px solid var(--line-2);
+  margin: var(--sp-2) 0;
+}
+
+.kn-draft-add-root {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: var(--sp-1);
+}
+
+.kn-draft-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+}
+
+.kn-draft-conflict-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+}
+
+.kn-diff-hunk {
+  margin: 0;
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+.kn-diff-hunk--same {
+  background: var(--bg-2);
+  color: var(--fg-3);
+  white-space: pre-wrap;
+}
+
+.kn-diff-hunk--changed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  border: 1px solid var(--warn-border);
+  background: var(--bg-0);
+}
+
+.kn-diff-3way-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.kn-diff-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kn-diff-pre {
+  margin: 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.kn-draft-comments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  min-width: 0;
+}
+
+.kn-draft-comment-form,
+.kn-draft-thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kn-draft-thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+}
+
+.kn-draft-quote {
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border-left: 2px solid var(--info-border);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.kn-draft-comment-text {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--fg-1);
+  white-space: pre-wrap;
+}
+
+.kn-draft-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--ok-border);
+  border-radius: var(--radius-sm);
+  background: var(--ok-soft);
+}
+
+.kn-draft-reply {
+  padding-left: var(--sp-2);
+  border-left: 2px solid var(--line-2);
+}
+
+.kn-mention-receipt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.kn-row-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+}
+
+.kn-check-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kn-check-btn--checked {
+  border: 1px solid var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+}
+
+.ap-shell[data-mobile="true"] .kn-doc-tab-btn,
+.ap-shell[data-mobile="true"] .kn-doc-tab-close,
+.ap-shell[data-mobile="true"] .kn-check-btn,
+.ap-shell[data-mobile="true"] .kn-slash-item,
+.ap-shell[data-mobile="true"] .kn-format-bar button,
+.ap-shell[data-mobile="true"] .kn-draft-shell button {
+  min-height: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] .kn-doc-tab-close {
+  min-width: var(--mobile-touch-target-min, 44px);
+}
+
+@media (max-width: 1080px) {
+  .kn-draft-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .kn-doc-tab-btn,
+  .kn-doc-tab-close,
+  .kn-check-btn,
+  .kn-slash-item,
+  .kn-format-bar button,
+  .kn-draft-shell button {
+    min-height: var(--mobile-touch-target-min, 44px);
+    touch-action: manipulation;
+  }
+
+  .kn-doc-tab-close {
+    min-width: var(--mobile-touch-target-min, 44px);
+  }
+
+  .kn-diff-3way-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

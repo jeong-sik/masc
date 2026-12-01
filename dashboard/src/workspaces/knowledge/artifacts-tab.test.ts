@@ -242,3 +242,221 @@ describe('ArtifactsTab sandboxed HTML media hydration', () => {
     view.unmount()
   })
 })
+
+describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint', () => {
+  it('renders ✓ check toggle wired to /api/v1/published-artifact-checks and shows Draft edit button only on Markdown', async () => {
+    const mdId = `artifact-${'4'.repeat(32)}`
+    const sha = 'a'.repeat(64)
+    let checked = false
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/published-artifacts')) {
+        return Promise.resolve(jsonResponse({
+          artifacts: [makeArtifactSummary(mdId, 'Markdown Spec', 'markdown')],
+          diagnostics: [],
+        }))
+      }
+      if (url.endsWith(`/api/v1/published-artifacts/${mdId}`)) {
+        return Promise.resolve(jsonResponse({
+          artifact: makeArtifactSummary(mdId, 'Markdown Spec', 'markdown'),
+          content: '# Markdown Spec\n\nBody text\n',
+          revisions: [],
+        }))
+      }
+      if (url.endsWith('/api/v1/published-artifact-checks') && (!init?.method || init.method === 'GET')) {
+        return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+      }
+      if (url.endsWith('/api/v1/published-artifact-checks') && init?.method === 'POST') {
+        checked = true
+        return Promise.resolve(jsonResponse({
+          check: {
+            id: mdId,
+            revision: 1,
+            body_sha256: sha,
+            checked: true,
+            change_id: `check-${'1'.repeat(32)}`,
+            changed_by: 'operator',
+            changed_at: '2026-12-01T00:00:00Z',
+          },
+        }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const view = render(html`
+      <${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-check-toggle')).not.toBeNull()
+      expect(view.queryByTestId('artifact-open-draft-btn')).not.toBeNull()
+      expect(view.queryByTestId('document-tabs')).not.toBeNull()
+    })
+
+    const toggle = view.getByTestId('artifact-check-toggle')
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    toggle.click()
+
+    await waitFor(() => {
+      expect(checked).toBe(true)
+      expect(view.getByTestId('artifact-check-toggle').getAttribute('aria-pressed')).toBe('true')
+      expect(view.queryByTestId(`artifact-row-checked-${mdId}`)).not.toBeNull()
+    })
+  })
+
+  it('opens draft editor without render loop and preserves unsaved edits across tab switches', async () => {
+    const artA = 'artifact-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    const artB = 'artifact-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    const blockA = '01950000-0000-7000-8000-0000000000a1'
+    const genA = '01950000-0000-7000-8000-0000000000f1'
+    let openDraftCalls = 0
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/published-artifacts')) {
+        return Promise.resolve(jsonResponse({
+          artifacts: [
+            {
+              id: artA,
+              revision: 1,
+              title: 'Artifact A',
+              summary: 'First doc',
+              format: 'markdown',
+              author: 'architect',
+              created_at: '2026-12-01T00:00:00Z',
+              bytes: 32,
+              sha256: 'a'.repeat(64),
+            },
+            {
+              id: artB,
+              revision: 1,
+              title: 'Artifact B',
+              summary: 'Second doc',
+              format: 'markdown',
+              author: 'architect',
+              created_at: '2026-12-01T00:00:00Z',
+              bytes: 32,
+              sha256: 'b'.repeat(64),
+            },
+          ],
+          diagnostics: [],
+        }))
+      }
+      if (url.endsWith('/api/v1/published-artifacts/checks')) {
+        return Promise.resolve(jsonResponse({ ok: true, count: 0, checks: [] }))
+      }
+      if (url.includes(`/api/v1/published-artifacts/${artA}`)) {
+        return Promise.resolve(jsonResponse({
+          artifact: {
+            id: artA,
+            revision: 1,
+            title: 'Artifact A',
+            summary: 'First doc',
+            format: 'markdown',
+            author: 'architect',
+            created_at: '2026-12-01T00:00:00Z',
+            bytes: 32,
+            sha256: 'a'.repeat(64),
+          },
+          content: 'server text A',
+          revisions: [{ revision: 1, title: 'Artifact A', created_at: '2026-12-01T00:00:00Z', sha256: 'a'.repeat(64) }],
+        }))
+      }
+      if (url.includes(`/api/v1/published-artifacts/${artB}`)) {
+        return Promise.resolve(jsonResponse({
+          artifact: {
+            id: artB,
+            revision: 1,
+            title: 'Artifact B',
+            summary: 'Second doc',
+            format: 'markdown',
+            author: 'architect',
+            created_at: '2026-12-01T00:00:00Z',
+            bytes: 32,
+            sha256: 'b'.repeat(64),
+          },
+          content: 'server text B',
+          revisions: [{ revision: 1, title: 'Artifact B', created_at: '2026-12-01T00:00:00Z', sha256: 'b'.repeat(64) }],
+        }))
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+        openDraftCalls += 1
+        return Promise.resolve(jsonResponse({
+          mode: 'full',
+          target: { artifact_id: artA, generation: genA },
+          base_publication: 1,
+          base_sha256: 'a'.repeat(64),
+          rev: 0,
+          blocks: [
+            {
+              id: blockA,
+              parent: null,
+              body: { kind: 'paragraph', text: [{ kind: 'text', text: 'server text A' }] },
+              rev: 0,
+              edited_by: 'architect',
+              edited_at: '2026-12-01T00:00:00Z',
+            },
+          ],
+          content: 'server text A',
+          threads: [],
+          next_request_id: '01950000-0000-7000-8000-0000000000e1',
+        }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const view = render(html`
+      <${ArtifactsTab} subroute="artifacts" entityId=${artA} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-open-draft-btn')).not.toBeNull()
+    })
+
+    // Open draft editor from ArtifactsTab (regression for P0-1 infinite render loop)
+    view.getByTestId('artifact-open-draft-btn').click()
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${blockA}`)).not.toBeNull()
+    })
+    // Allow microtasks/effects to settle and ensure no runaway re-renders
+    await new Promise((r) => setTimeout(r, 30))
+    expect(openDraftCalls).toBe(1)
+
+    // Type unsaved text in Artifact A
+    const textareaA = view.getByTestId(`draft-block-input-${blockA}`) as HTMLTextAreaElement
+    textareaA.value = 'unsaved edit in A'
+    textareaA.dispatchEvent(new Event('input', { bubbles: true }))
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`doc-tab-dirty-${artA}`)).not.toBeNull()
+    })
+
+    // Switch to Artifact B via master list (regression for P1-3 silent loss on tab switch)
+    const rowB = Array.from(view.container.querySelectorAll('.kn-row-btn'))
+      .find((el) => el.textContent?.includes('Artifact B')) as HTMLButtonElement | undefined
+    expect(rowB).toBeDefined()
+    rowB!.click()
+
+    await waitFor(() => {
+      expect(view.container.textContent).toContain('server text B')
+    })
+    // Artifact A tab retains its dirty dot while viewing B
+    expect(view.queryByTestId(`doc-tab-dirty-${artA}`)).not.toBeNull()
+
+    // Switch back to Artifact A via DocumentTabs
+    view.getByTestId(`doc-tab-${artA}`).click()
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${blockA}`)).not.toBeNull()
+    })
+    expect((view.getByTestId(`draft-block-input-${blockA}`) as HTMLTextAreaElement).value).toBe(
+      'unsaved edit in A',
+    )
+    expect(view.queryByTestId(`doc-tab-dirty-${artA}`)).not.toBeNull()
+  })
+})

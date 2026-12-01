@@ -47,6 +47,14 @@ import {
 import { isAdminLockedForSession, navigate, resolveRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
+import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
+import {
+  EditorFormatBar,
+  SlashCommandMenu,
+  UploadQueuePanel,
+  filterSlashCommands,
+  type SlashCommandOption,
+} from './unified-doc-editor'
 import { wikiLintCountLabel, wikiLintKindLabel } from './wiki-lint-kind'
 import {
   WIKI_LINK_KINDS,
@@ -294,6 +302,51 @@ interface CasConflictState {
   readonly message: string
 }
 
+const NEW_WIKI_TAB_ID = '__new__'
+
+interface WikiDraftState {
+  readonly slug: string
+  readonly title: string
+  readonly summary: string
+  readonly source: WikiSource
+  readonly tags: string
+  readonly body: string
+  readonly note: string
+  readonly expectedSha: string | null
+  readonly expectedRev: number | null
+  readonly casConflict: CasConflictState | null
+}
+
+function createDraftFromPage(page: WikiPageData, summary: string, source: WikiSource): WikiDraftState {
+  return {
+    slug: page.slug,
+    title: page.frontmatter.title,
+    summary,
+    source,
+    tags: page.frontmatter.tags.join(', '),
+    body: page.body_markdown,
+    note: '',
+    expectedSha: page.sha256,
+    expectedRev: page.frontmatter.revision,
+    casConflict: null,
+  }
+}
+
+function createEmptyNewPageDraft(): WikiDraftState {
+  return {
+    slug: '',
+    title: '',
+    summary: '',
+    source: 'observation',
+    tags: '',
+    body: '',
+    note: 'create page',
+    expectedSha: null,
+    expectedRev: null,
+    casConflict: null,
+  }
+}
+
 export function WikiTab(props: WorkspaceViewProps) {
   const adminLocked = isAdminLockedForSession('admin', authSession.value)
   const readsShared = isReadingSharedSource(authSession.value)
@@ -316,26 +369,21 @@ export function WikiTab(props: WorkspaceViewProps) {
   const [searchResult, setSearchResult] = useState<WikiSearchData | null>(null)
   const [searching, setSearching] = useState(false)
 
-  // Active Page & Editor / CAS Recovery
+  // Active Page & Per-Tab Editor Drafts / CAS Recovery
   const [selectedSlug, setSelectedSlug] = useState<string | null>(props.entityId ?? null)
+  const [openSlugs, setOpenSlugs] = useState<readonly string[]>(() => (props.entityId ? [props.entityId] : []))
   const [pageDetail, setPageDetail] = useState<WikiPageData | null>(null)
   const [pageError, setPageError] = useState<string | null>(null)
   const pageAbortRef = useRef<AbortController | null>(null)
 
-  const [editing, setEditing] = useState(false)
   const [creatingNew, setCreatingNew] = useState(false)
-  const [editSlug, setEditSlug] = useState('')
-  const [editTitle, setEditTitle] = useState('')
-  const [editSummary, setEditSummary] = useState('')
-  const [editSource, setEditSource] = useState<WikiSource>('observation')
-  const [editTags, setEditTags] = useState('')
-  const [editBody, setEditBody] = useState('')
-  const [editNote, setEditNote] = useState('')
-  const [expectedSha, setExpectedSha] = useState<string | null>(null)
-  const [expectedRev, setExpectedRev] = useState<number | null>(null)
+  const [draftsBySlug, setDraftsBySlug] = useState<ReadonlyMap<string, WikiDraftState>>(() => new Map())
+  const [newPageDraft, setNewPageDraft] = useState<WikiDraftState | null>(null)
+  const [slashMenuOpen, setSlashMenuOpen] = useState(false)
+  const [slashQuery, setSlashQuery] = useState('')
+  const [slashActiveIdx, setSlashActiveIdx] = useState(0)
   const [saving, setSaving] = useState(false)
   const [saveFeedback, setSaveFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
-  const [casConflict, setCasConflict] = useState<CasConflictState | null>(null)
   const [editorViewMode, setEditorViewMode] = useState<WikiEditorViewMode>('split')
   const [previewBody, setPreviewBody] = useState('')
   const submitSaveRef = useRef<() => Promise<void>>(async () => {})
@@ -346,13 +394,57 @@ export function WikiTab(props: WorkspaceViewProps) {
   const searchAbortRef = useRef<AbortController | null>(null)
   const preserveFeedbackSlugRef = useRef<string | null>(null)
 
+  const selectedSlugRef = useRef(selectedSlug)
+  selectedSlugRef.current = selectedSlug
+  const creatingNewRef = useRef(creatingNew)
+  creatingNewRef.current = creatingNew
+  const draftsBySlugRef = useRef(draftsBySlug)
+  draftsBySlugRef.current = draftsBySlug
+  const newPageDraftRef = useRef(newPageDraft)
+  newPageDraftRef.current = newPageDraft
+
+  const activeDraft: WikiDraftState | null = creatingNew
+    ? newPageDraft
+    : (selectedSlug ? draftsBySlug.get(selectedSlug) ?? null : null)
+  const editing = activeDraft !== null
+  const editSlug = activeDraft?.slug ?? ''
+  const editTitle = activeDraft?.title ?? ''
+  const editSummary = activeDraft?.summary ?? ''
+  const editSource: WikiSource = activeDraft?.source ?? 'observation'
+  const editTags = activeDraft?.tags ?? ''
+  const editBody = activeDraft?.body ?? ''
+  const editNote = activeDraft?.note ?? ''
+  const expectedSha = activeDraft?.expectedSha ?? null
+  const expectedRev = activeDraft?.expectedRev ?? null
+  const casConflict = activeDraft?.casConflict ?? null
+
+  const updateActiveDraft = useCallback((patch: Partial<WikiDraftState>) => {
+    if (creatingNewRef.current) {
+      setNewPageDraft((prev) => (prev ? { ...prev, ...patch } : prev))
+      return
+    }
+    const slug = selectedSlugRef.current
+    if (!slug) return
+    setDraftsBySlug((prev) => {
+      const cur = prev.get(slug)
+      if (!cur) return prev
+      const next = new Map(prev)
+      next.set(slug, { ...cur, ...patch })
+      return next
+    })
+  }, [])
+
+  const handleEditBodyChange = useCallback((nextBody: string) => {
+    updateActiveDraft({ body: nextBody })
+  }, [updateActiveDraft])
+
   const editorDraftKey = editing
     ? (creatingNew ? 'wiki:new' : `wiki:edit:${editSlug}`)
     : 'wiki:idle'
 
   const mediaComposer = useWorkspaceMediaComposer({
     value: editBody,
-    onChange: setEditBody,
+    onChange: handleEditBodyChange,
     draftKey: editorDraftKey,
     disabled: editLocked || saving,
   })
@@ -368,13 +460,23 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [])
 
   useEffect(() => {
-    if (editLocked && editing) {
+    if (editLocked && (editing || draftsBySlug.size > 0 || newPageDraft !== null)) {
       resetUploadUi()
-      setEditing(false)
+      setDraftsBySlug(new Map())
+      setNewPageDraft(null)
       setCreatingNew(false)
-      setCasConflict(null)
     }
-  }, [editLocked, editing, resetUploadUi])
+  }, [editLocked, editing, draftsBySlug, newPageDraft, resetUploadUi])
+
+  const slashTriggerRef = useRef<{ readonly start: number; readonly end: number } | null>(null)
+
+  useEffect(() => {
+    slashTriggerRef.current = null
+    setSlashMenuOpen(false)
+    setSlashQuery('')
+    setSlashActiveIdx(0)
+    setPreviewBody(editBody)
+  }, [editorDraftKey])
 
   useEffect(() => {
     if (!editing || editorViewMode === 'write') return
@@ -491,8 +593,98 @@ export function WikiTab(props: WorkspaceViewProps) {
 
   // The address names a page: that page is selected, once for each address.
   useLayoutEffect(() => {
-    if (props.entityId) setSelectedSlug(props.entityId)
+    if (props.entityId) {
+      setCreatingNew(false)
+      setSelectedSlug(props.entityId)
+    }
   }, [props.entityId])
+
+  useEffect(() => {
+    if (!selectedSlug) return
+    setOpenSlugs((prev) => (prev.includes(selectedSlug) ? prev : [...prev, selectedSlug]))
+  }, [selectedSlug])
+
+  const wikiTabItems = useMemo<readonly DocumentTabItem[]>(() => {
+    const bySlug = new Map((wikiIndex?.pages ?? []).map((p) => [p.slug, p]))
+    const items: DocumentTabItem[] = openSlugs.map((slug) => {
+      const found = bySlug.get(slug)
+      const title =
+        (pageDetail?.slug === slug ? pageDetail.frontmatter.title : null)
+        ?? found?.title
+        ?? slug
+      const isDirty = draftsBySlug.has(slug)
+      return {
+        id: slug,
+        kind: 'wiki' as const,
+        title,
+        dirty: isDirty,
+        badge: found ? `r${found.revision}` : undefined,
+      }
+    })
+    if (newPageDraft !== null) {
+      items.push({
+        id: NEW_WIKI_TAB_ID,
+        kind: 'wiki',
+        title: newPageDraft.title.trim() || newPageDraft.slug.trim() || '새 페이지',
+        dirty: true,
+        badge: 'NEW',
+      })
+    }
+    return items
+  }, [openSlugs, wikiIndex, pageDetail, draftsBySlug, newPageDraft])
+
+  const selectWikiTab = useCallback((id: string) => {
+    if (id === NEW_WIKI_TAB_ID) {
+      if (newPageDraftRef.current !== null) {
+        setCreatingNew(true)
+      }
+      return
+    }
+    setCreatingNew(false)
+    setSelectedSlug(id)
+  }, [])
+
+  const closeWikiTab = useCallback((slug: string) => {
+    if (slug === NEW_WIKI_TAB_ID) {
+      if (creatingNewRef.current) resetUploadUi()
+      setNewPageDraft(null)
+      setCreatingNew(false)
+      setSaveFeedback(null)
+      return
+    }
+    if (draftsBySlugRef.current.has(slug)) {
+      if (!creatingNewRef.current && selectedSlugRef.current === slug) {
+        resetUploadUi()
+        setSaveFeedback(null)
+      }
+      setDraftsBySlug((prev) => {
+        if (!prev.has(slug)) return prev
+        const next = new Map(prev)
+        next.delete(slug)
+        return next
+      })
+    }
+    setOpenSlugs((prev) => {
+      const next = prev.filter((s) => s !== slug)
+      if (selectedSlugRef.current === slug) {
+        setSelectedSlug(next[next.length - 1] ?? null)
+      }
+      return next
+    })
+  }, [resetUploadUi])
+
+  const applySlashCommand = useCallback((cmd: SlashCommandOption) => {
+    const trigger = slashTriggerRef.current
+    slashTriggerRef.current = null
+    setSlashMenuOpen(false)
+    setSlashQuery('')
+    setSlashActiveIdx(0)
+    if (trigger) {
+      mediaComposer.replaceRange(trigger.start, trigger.end, cmd.snippet)
+    } else {
+      mediaComposer.insertSnippet(cmd.snippet)
+    }
+  }, [mediaComposer])
 
   const loadPage = useCallback(async (slug: string, signal?: AbortSignal) => {
     const startEpoch = currentSessionEpoch()
@@ -515,9 +707,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     pageAbortRef.current?.abort()
     if (!selectedSlug || creatingNew) return
     resetUploadUi()
-    setEditing(false)
     setPageDetail(null)
-    setCasConflict(null)
     if (preserveFeedbackSlugRef.current === selectedSlug) {
       preserveFeedbackSlugRef.current = null
     } else {
@@ -554,50 +744,65 @@ export function WikiTab(props: WorkspaceViewProps) {
       setSaveFeedback({ kind: 'err', message: '이 응답에는 summary 와 source 가 없어 편집할 수 없습니다.' })
       return
     }
+    const draft = createDraftFromPage(page, summary, source)
     resetUploadUi()
-    setCreatingNew(false)
-    setEditing(true)
-    setCasConflict(null)
     setSaveFeedback(null)
-    setEditSlug(page.slug)
-    setEditTitle(page.frontmatter.title)
-    setEditSummary(summary)
-    setEditSource(source)
-    setEditTags(page.frontmatter.tags.join(', '))
-    setEditBody(page.body_markdown)
-    setPreviewBody(page.body_markdown)
-    setEditNote('')
-    setExpectedSha(page.sha256)
-    setExpectedRev(page.frontmatter.revision)
+    setDraftsBySlug((prev) => {
+      const next = new Map(prev)
+      next.set(page.slug, draft)
+      return next
+    })
+    setCreatingNew(false)
+    setSelectedSlug(page.slug)
+    setPreviewBody(draft.body)
   }
 
   const startNewPage = () => {
     if (editLocked) return
     resetUploadUi()
-    setCreatingNew(true)
-    setEditing(true)
-    setCasConflict(null)
     setSaveFeedback(null)
-    setEditSlug('')
-    setEditTitle('')
-    setEditSummary('')
-    setEditSource('observation')
-    setEditTags('')
-    setEditBody('')
-    setPreviewBody('')
-    setEditNote('create page')
-    setExpectedSha(null)
-    setExpectedRev(null)
+    if (newPageDraftRef.current === null) {
+      const fresh = createEmptyNewPageDraft()
+      setNewPageDraft(fresh)
+      setPreviewBody('')
+    } else {
+      setPreviewBody(newPageDraftRef.current.body)
+    }
+    setCreatingNew(true)
+  }
+
+  const cancelActiveEdit = () => {
+    resetUploadUi()
+    setSaveFeedback(null)
+    if (creatingNewRef.current) {
+      setNewPageDraft(null)
+      setCreatingNew(false)
+      return
+    }
+    const slug = selectedSlugRef.current
+    if (!slug) return
+    setDraftsBySlug((prev) => {
+      if (!prev.has(slug)) return prev
+      const next = new Map(prev)
+      next.delete(slug)
+      return next
+    })
   }
 
   const submitSave = async (overrideCas?: { sha256: string; revision: number }) => {
     if (editLocked || savingRef.current) return
+    const wasCreatingNew = creatingNewRef.current
+    const draftSlugKey = wasCreatingNew ? null : selectedSlugRef.current
+    const draft = wasCreatingNew
+      ? newPageDraftRef.current
+      : (draftSlugKey ? draftsBySlugRef.current.get(draftSlugKey) ?? null : null)
+    if (!draft) return
     if (mediaComposer.uploading) {
       setSaveFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 저장할 수 있습니다.' })
       return
     }
-    const targetSlug = editSlug.trim()
-    if (!targetSlug || !editTitle.trim()) {
+    const targetSlug = draft.slug.trim()
+    if (!targetSlug || !draft.title.trim()) {
       setSaveFeedback({ kind: 'err', message: 'Slug와 페이지 제목을 모두 입력하세요.' })
       return
     }
@@ -608,21 +813,21 @@ export function WikiTab(props: WorkspaceViewProps) {
     savingRef.current = true
     setSaving(true)
     setSaveFeedback(null)
-    const tags = editTags
+    const tags = draft.tags
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean)
     const body: Record<string, unknown> = {
-      title: editTitle.trim(),
-      summary: editSummary.trim(),
-      source: editSource,
+      title: draft.title.trim(),
+      summary: draft.summary.trim(),
+      source: draft.source,
       tags,
-      body: editBody,
-      note: editNote.trim() || 'dashboard edit',
+      body: draft.body,
+      note: draft.note.trim() || 'dashboard edit',
     }
-    const useSha = overrideCas?.sha256 ?? expectedSha
-    const useRev = overrideCas?.revision ?? expectedRev
-    if (!creatingNew) {
+    const useSha = overrideCas?.sha256 ?? draft.expectedSha
+    const useRev = overrideCas?.revision ?? draft.expectedRev
+    if (!wasCreatingNew) {
       if (useSha) body.expected_sha256 = useSha
       if (useRev !== null) body.expected_revision = useRev
     }
@@ -645,13 +850,24 @@ export function WikiTab(props: WorkspaceViewProps) {
           })
           if (!mountedRef.current || !isEpochCurrent(startEpoch) || saveCtrl.signal.aborted) return
           if (latestRes.ok) {
-            setCasConflict({
+            const conflict: CasConflictState = {
               serverPage: latestRes.value,
-              localBody: editBody,
-              localTitle: editTitle,
-              localSummary: editSummary,
+              localBody: draft.body,
+              localTitle: draft.title,
+              localSummary: draft.summary,
               message: res.error.message || '409 conflict_cas: 다른 작성자가 페이지를 먼저 수정했습니다.',
-            })
+            }
+            if (wasCreatingNew) {
+              setNewPageDraft((prev) => (prev ? { ...prev, casConflict: conflict } : prev))
+            } else if (draftSlugKey) {
+              setDraftsBySlug((prev) => {
+                const cur = prev.get(draftSlugKey)
+                if (!cur) return prev
+                const next = new Map(prev)
+                next.set(draftSlugKey, { ...cur, casConflict: conflict })
+                return next
+              })
+            }
           } else {
             setSaveFeedback({
               kind: 'err',
@@ -664,13 +880,33 @@ export function WikiTab(props: WorkspaceViewProps) {
         return
       }
 
-      preserveFeedbackSlugRef.current = res.value.slug
-      resetUploadUi()
-      setCasConflict(null)
-      setCreatingNew(false)
-      setEditing(false)
-      setSelectedSlug(res.value.slug)
-      setSaveFeedback(null)
+      const stillOnThisDraft = wasCreatingNew
+        ? creatingNewRef.current
+        : (!creatingNewRef.current && selectedSlugRef.current === draftSlugKey)
+      if (stillOnThisDraft) {
+        preserveFeedbackSlugRef.current = res.value.slug
+        resetUploadUi()
+        setSaveFeedback(null)
+      }
+      if (wasCreatingNew) {
+        setNewPageDraft(null)
+        if (creatingNewRef.current) {
+          setCreatingNew(false)
+          setSelectedSlug(res.value.slug)
+        } else {
+          setOpenSlugs((prev) => (prev.includes(res.value.slug) ? prev : [...prev, res.value.slug]))
+        }
+      } else if (draftSlugKey) {
+        setDraftsBySlug((prev) => {
+          if (!prev.has(draftSlugKey)) return prev
+          const next = new Map(prev)
+          next.delete(draftSlugKey)
+          return next
+        })
+        if (stillOnThisDraft) {
+          setSelectedSlug(res.value.slug)
+        }
+      }
       pushShellToast(
         `${res.value.slug} (rev ${res.value.revision}) ${res.value.action === 'created' ? '생성' : '저장'} 완료`,
         'success',
@@ -678,10 +914,12 @@ export function WikiTab(props: WorkspaceViewProps) {
       resourceCache.invalidateTopic('wiki')
       await loadIndex('manual')
       if (!mountedRef.current || !isEpochCurrent(startEpoch) || saveCtrl.signal.aborted) return
-      pageAbortRef.current?.abort()
-      const ctrl = new AbortController()
-      pageAbortRef.current = ctrl
-      await loadPage(res.value.slug, ctrl.signal)
+      if (stillOnThisDraft || (wasCreatingNew && selectedSlugRef.current === res.value.slug)) {
+        pageAbortRef.current?.abort()
+        const ctrl = new AbortController()
+        pageAbortRef.current = ctrl
+        await loadPage(res.value.slug, ctrl.signal)
+      }
     } finally {
       if (saveAbortRef.current === saveCtrl) {
         savingRef.current = false
@@ -830,10 +1068,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                     class="kn-row-btn"
                     data-selected=${selectedSlug === r.slug ? 'true' : 'false'}
                     data-opens-detail
-                    onClick=${() => {
-                      setCreatingNew(false)
-                      setSelectedSlug(r.slug)
-                    }}
+                    onClick=${() => selectWikiTab(r.slug)}
                   >
                     <div class="kn-row-top">
                       <span class="kn-row-title">${r.title}</span>
@@ -869,10 +1104,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                       type="button"
                       class="kn-row-btn"
                       data-selected=${!creatingNew && selectedSlug === p.slug ? 'true' : 'false'}
-                      onClick=${() => {
-                        setCreatingNew(false)
-                        setSelectedSlug(p.slug)
-                      }}
+                      onClick=${() => selectWikiTab(p.slug)}
                     >
                       <div class="kn-row-top">
                         <span class="kn-row-title">${p.title}</span>
@@ -923,10 +1155,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                         data-opens-detail=${(f.page ?? f.subject) ? true : undefined}
                         onClick=${() => {
                           const target = f.page ?? f.subject
-                          if (target) {
-                            setCreatingNew(false)
-                            setSelectedSlug(target)
-                          }
+                          if (target) selectWikiTab(target)
                         }}
                       >
                         <div class="kn-row-top">
@@ -960,10 +1189,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                     type="button"
                     class="kn-row-btn kn-card-row"
                     data-opens-detail
-                    onClick=${() => {
-                      setCreatingNew(false)
-                      setSelectedSlug(entry.page)
-                    }}
+                    onClick=${() => selectWikiTab(entry.page)}
                   >
                     <div class="kn-row-top">
                       <span class="mono">${entry.page}</span>
@@ -1055,7 +1281,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 type="button"
                 class="btn-ghost"
                 data-opens-master=${creatingNew ? true : undefined}
-                onClick=${() => { resetUploadUi(); setEditing(false); setCreatingNew(false); setCasConflict(null) }}
+                onClick=${cancelActiveEdit}
               >
                 취소
               </button>
@@ -1100,8 +1326,10 @@ export function WikiTab(props: WorkspaceViewProps) {
                   class="kn-btn-warn"
                   disabled=${saving || mediaComposer.uploading}
                   onClick=${() => {
-                    setExpectedSha(casConflict.serverPage.sha256)
-                    setExpectedRev(casConflict.serverPage.frontmatter.revision)
+                    updateActiveDraft({
+                      expectedSha: casConflict.serverPage.sha256,
+                      expectedRev: casConflict.serverPage.frontmatter.revision,
+                    })
                     void submitSave({
                       sha256: casConflict.serverPage.sha256,
                       revision: casConflict.serverPage.frontmatter.revision,
@@ -1122,7 +1350,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 class="kn-input mono"
                 disabled=${!creatingNew}
                 value=${editSlug}
-                onInput=${(e: Event) => setEditSlug((e.target as HTMLInputElement).value)}
+                onInput=${(e: Event) => updateActiveDraft({ slug: (e.target as HTMLInputElement).value })}
                 placeholder="예: architecture-notes"
               />
             </div>
@@ -1132,7 +1360,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 id="wiki-title"
                 class="kn-input"
                 value=${editTitle}
-                onInput=${(e: Event) => setEditTitle((e.target as HTMLInputElement).value)}
+                onInput=${(e: Event) => updateActiveDraft({ title: (e.target as HTMLInputElement).value })}
               />
             </div>
             <div class="kn-field">
@@ -1141,7 +1369,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 id="wiki-source"
                 class="kn-select"
                 value=${editSource}
-                onChange=${(e: Event) => setEditSource((e.target as HTMLSelectElement).value as WikiSource)}
+                onChange=${(e: Event) => updateActiveDraft({ source: (e.target as HTMLSelectElement).value as WikiSource })}
               >
                 ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
               </select>
@@ -1153,7 +1381,7 @@ export function WikiTab(props: WorkspaceViewProps) {
             class="kn-input"
             placeholder="요약 (summary)"
             value=${editSummary}
-            onInput=${(e: Event) => setEditSummary((e.target as HTMLInputElement).value)}
+            onInput=${(e: Event) => updateActiveDraft({ summary: (e.target as HTMLInputElement).value })}
             aria-label="페이지 요약"
           />
           <div class="kn-grid-2">
@@ -1162,7 +1390,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               class="kn-input"
               placeholder="태그 (쉼표 구분)"
               value=${editTags}
-              onInput=${(e: Event) => setEditTags((e.target as HTMLInputElement).value)}
+              onInput=${(e: Event) => updateActiveDraft({ tags: (e.target as HTMLInputElement).value })}
               aria-label="태그"
             />
             <input
@@ -1170,7 +1398,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               class="kn-input"
               placeholder="변경 메모 (commit note)"
               value=${editNote}
-              onInput=${(e: Event) => setEditNote((e.target as HTMLInputElement).value)}
+              onInput=${(e: Event) => updateActiveDraft({ note: (e.target as HTMLInputElement).value })}
               aria-label="변경 메모"
             />
           </div>
@@ -1245,6 +1473,25 @@ export function WikiTab(props: WorkspaceViewProps) {
             </div>
           </div>
 
+          <${EditorFormatBar}
+            disabled=${saving}
+            onInsertSnippet=${mediaComposer.insertSnippet}
+            onToggleSlashMenu=${() => {
+              slashTriggerRef.current = null
+              setSlashQuery('')
+              setSlashActiveIdx(0)
+              setSlashMenuOpen((prev) => !prev)
+            }}
+          />
+
+          <${UploadQueuePanel}
+            items=${mediaComposer.uploadQueue}
+            uploading=${mediaComposer.uploading}
+            onCancel=${mediaComposer.cancelUpload}
+            onRetryFailed=${() => void mediaComposer.retryFailedUploads()}
+            onClear=${mediaComposer.clearUploadQueue}
+          />
+
           ${mediaComposer.uploadProgress && html`
             <div class="kn-notice kn-notice--info kn-section-head" role="status" aria-live="polite" data-testid="wiki-editor-upload-status">
               <span>이미지 업로드 중… (${mediaComposer.uploadProgress.current}/${mediaComposer.uploadProgress.total})</span>
@@ -1286,7 +1533,21 @@ export function WikiTab(props: WorkspaceViewProps) {
                   onInput=${(e: Event) => {
                     const target = e.target as HTMLTextAreaElement
                     mediaComposer.syncSelection()
-                    setEditBody(target.value)
+                    updateActiveDraft({ body: target.value })
+                    const pos = target.selectionStart ?? target.value.length
+                    const before = target.value.slice(0, pos)
+                    const slashMatch = /(?:^|\s)(\/[a-z0-9-]*)$/i.exec(before)
+                    if (slashMatch) {
+                      const token = slashMatch[1]!
+                      slashTriggerRef.current = { start: pos - token.length, end: pos }
+                      setSlashMenuOpen(true)
+                      setSlashQuery(token.slice(1))
+                      setSlashActiveIdx(0)
+                    } else if (slashMenuOpen) {
+                      slashTriggerRef.current = null
+                      setSlashMenuOpen(false)
+                      setSlashQuery('')
+                    }
                   }}
                   onpaste=${mediaComposer.handlePaste}
                   onSelect=${mediaComposer.syncSelection}
@@ -1294,6 +1555,31 @@ export function WikiTab(props: WorkspaceViewProps) {
                   onClick=${mediaComposer.syncSelection}
                   onKeyDown=${(e: KeyboardEvent) => {
                     if (e.isComposing || e.keyCode === 229) return
+                    if (slashMenuOpen) {
+                      const matches = filterSlashCommands(slashQuery)
+                      if (e.key === 'Escape') {
+                        e.preventDefault()
+                        slashTriggerRef.current = null
+                        setSlashMenuOpen(false)
+                        setSlashQuery('')
+                        return
+                      }
+                      if (e.key === 'ArrowDown' && matches.length > 0) {
+                        e.preventDefault()
+                        setSlashActiveIdx((prev) => (prev + 1) % matches.length)
+                        return
+                      }
+                      if (e.key === 'ArrowUp' && matches.length > 0) {
+                        e.preventDefault()
+                        setSlashActiveIdx((prev) => (prev - 1 + matches.length) % matches.length)
+                        return
+                      }
+                      if (e.key === 'Enter' && matches[slashActiveIdx]) {
+                        e.preventDefault()
+                        applySlashCommand(matches[slashActiveIdx]!)
+                        return
+                      }
+                    }
                     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !saving) {
                       e.preventDefault()
                       void submitSave()
@@ -1301,6 +1587,18 @@ export function WikiTab(props: WorkspaceViewProps) {
                   }}
                   aria-label="Markdown 본문 편집기"
                 />
+                ${slashMenuOpen && html`
+                  <${SlashCommandMenu}
+                    query=${slashQuery}
+                    activeIndex=${slashActiveIdx}
+                    onSelect=${applySlashCommand}
+                    onClose=${() => {
+                      slashTriggerRef.current = null
+                      setSlashMenuOpen(false)
+                      setSlashQuery('')
+                    }}
+                  />
+                `}
                 ${mediaComposer.dragActive && html`
                   <div class="kn-editor-drop-overlay" data-testid="wiki-editor-drop-overlay">
                     이미지를 놓아 업로드 (PNG, JPEG, GIF, WebP)
@@ -1403,7 +1701,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                         : html`
                             <div class="kn-chips">
                               ${(pageDetail.backlinks ?? []).map((slug) => html`
-                                <button key=${slug} type="button" class="kn-chip mono" onClick=${() => setSelectedSlug(slug)}>
+                                <button key=${slug} type="button" class="kn-chip mono" onClick=${() => selectWikiTab(slug)}>
                                   ${slug}
                                 </button>
                               `)}
@@ -1422,7 +1720,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                                   type="button"
                                   class="kn-chip"
                                   onClick=${() => {
-                                    if (link.kind === 'page' && link.exists) setSelectedSlug(link.target)
+                                    if (link.kind === 'page' && link.exists) selectWikiTab(link.target)
                                   }}
                                 >
                                   ${link.text || link.target}
@@ -1449,12 +1747,32 @@ export function WikiTab(props: WorkspaceViewProps) {
             `
           : null
 
+  const detailWithTabs = detailPane
+    ? html`
+        <div class="kn-detail-with-tabs">
+          <${DocumentTabs}
+            tabs=${wikiTabItems}
+            activeId=${creatingNew ? NEW_WIKI_TAB_ID : selectedSlug}
+            ariaLabel="열린 Wiki 문서 탭"
+            onSelect=${selectWikiTab}
+            onClose=${closeWikiTab}
+            onReorder=${(fromIdx: number, toIdx: number) => {
+              if (fromIdx < openSlugs.length && toIdx < openSlugs.length) {
+                setOpenSlugs((prev) => reorderDocumentTabs(prev, fromIdx, toIdx))
+              }
+            }}
+          />
+          ${detailPane}
+        </div>
+      `
+    : null
+
   return html`
     <${MasterDetail}
       master=${masterPane}
-      detail=${detailPane}
+      detail=${detailWithTabs}
       hasSelection=${editing || pageDetail !== null || pageLoading || pageError !== null}
-      selectionKey=${creatingNew ? '__new__' : selectedSlug}
+      selectionKey=${creatingNew ? NEW_WIKI_TAB_ID : selectedSlug}
       linkedKey=${props.entityId ?? null}
       masterLabel="Wiki 인덱스"
       detailLabel="Wiki 본문"

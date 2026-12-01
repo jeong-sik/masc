@@ -1,0 +1,1970 @@
+// @vitest-environment jsdom
+
+import { html } from 'htm/preact'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { generateUuidV7 } from '../../api/artifact-drafts'
+import { authSession, setSingleUserToken } from '../../core/auth'
+import type { ObserverFrame } from '../../core/observer'
+import { ArtifactDraftEditor, SlashCommandMenu } from './unified-doc-editor'
+
+const observerListeners = new Set<(frame: ObserverFrame) => void>()
+
+vi.mock('../../core/observer', async () => {
+  const actual = await vi.importActual<typeof import('../../core/observer')>('../../core/observer')
+  return {
+    ...actual,
+    subscribeObserverFrames: (listener: (frame: ObserverFrame) => void) => {
+      observerListeners.add(listener)
+      return () => {
+        observerListeners.delete(listener)
+      }
+    },
+  }
+})
+
+function emitTestObserverFrame(frame: ObserverFrame): void {
+  for (const listener of observerListeners) {
+    listener(frame)
+  }
+}
+
+const ART_ID = `artifact-${'9'.repeat(32)}`
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  setSingleUserToken('editor-token')
+  authSession.value = {
+    kind: 'single_user_local',
+    mode: 'single_user',
+    tokenPresent: true,
+    role: 'admin',
+    canTokenAdmin: true,
+    canTokenRead: true,
+    authMethods: { google: false, github: false, dev_token: false },
+    workspaceId: 'default',
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  setSingleUserToken(null)
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
+  it('filters and selects slash command blocks', () => {
+    const onSelect = vi.fn()
+    const view = render(html`
+      <${SlashCommandMenu} query="table" activeIndex=${0} onSelect=${onSelect} onClose=${vi.fn()} />
+    `)
+    fireEvent.click(view.getByTestId('slash-cmd-table'))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0]![0].id).toBe('table')
+  })
+
+  it('handles 3-way partial conflict preserving server merged blocks, comment rail anchor gating, and base_uncertain publish retry', async () => {
+    const gen = generateUuidV7()
+    const b1 = generateUuidV7()
+    const b2 = generateUuidV7()
+    const tAnchored = generateUuidV7()
+    const tLost = generateUuidV7()
+
+    const initialDraft = {
+      mode: 'full',
+      target: { artifact_id: ART_ID, generation: gen },
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: 1,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Alpha block' }] },
+          rev: 1,
+          edited_by: 'keeper-a',
+          edited_at: '2026-12-01T00:00:00Z',
+        },
+        {
+          id: b2,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Beta block' }] },
+          rev: 1,
+          edited_by: 'keeper-b',
+          edited_at: '2026-12-01T00:00:00Z',
+        },
+      ],
+      content: 'Alpha block\n\nBeta block',
+      threads: [
+        {
+          id: tAnchored,
+          anchor: { block: b1, quote: 'Alpha', prefix: '', suffix: ' block' },
+          anchor_state: { state: 'anchored', start: 0, stop: 5 },
+          author: 'operator',
+          created_at: '2026-12-01T00:00:00Z',
+          body: [{ kind: 'text', text: 'Check @keeper-b' }],
+          body_text: 'Check @keeper-b',
+          mentions: [
+            { keeper: 'keeper-b', request_id: 'req-1', delivery: { kind: 'accepted' } },
+            { keeper: 'keeper-c', request_id: 'req-2', delivery: { kind: 'not_recorded', reason: 'no delivery record found' } },
+          ],
+          proposal: 'Executive',
+          proposal_status: 'pending',
+          applied_revision: null,
+          status: 'open',
+          replies: [],
+          answers: [],
+        },
+        {
+          id: tLost,
+          anchor: { block: b2, quote: 'DeletedQuote', prefix: '', suffix: '' },
+          anchor_state: { state: 'anchor_lost' },
+          author: 'operator',
+          created_at: '2026-12-01T00:00:00Z',
+          body: [{ kind: 'text', text: 'Stale proposal' }],
+          body_text: 'Stale proposal',
+          mentions: [],
+          proposal: 'Replacement',
+          proposal_status: 'pending',
+          applied_revision: null,
+          status: 'open',
+          replies: [],
+          answers: [],
+        },
+      ],
+      next_request_id: generateUuidV7(),
+    }
+
+    let saveCalls = 0
+    let publishCalls = 0
+    const savedPayloads: Record<string, unknown>[] = []
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/artifact-drafts') && init?.method === 'POST') {
+        return Promise.resolve(jsonResponse(initialDraft))
+      }
+      if (url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+        saveCalls += 1
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        savedPayloads.push(body)
+        if (saveCalls === 1) {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                status: 'conflict',
+                current_rev: 2,
+                conflicts: [
+                  {
+                    block: b2,
+                    reason: {
+                      kind: 'overlap',
+                      hunks: [
+                        { kind: 'changed', base: ['Beta block'], ours: ['Beta ours'], theirs: ['Beta theirs'] },
+                      ],
+                    },
+                  },
+                ],
+                merged: [
+                  {
+                    id: b1,
+                    parent: null,
+                    body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Alpha auto-merged' }] },
+                    rev: 2,
+                    edited_by: 'operator',
+                    edited_at: '2026-12-01T00:01:00Z',
+                  },
+                ],
+              },
+              409,
+            ),
+          )
+        }
+        return Promise.resolve(
+          jsonResponse({
+            status: 'saved',
+            rev: 3,
+            blocks: initialDraft.blocks,
+            merged: [],
+            next_request_id: generateUuidV7(),
+          }),
+        )
+      }
+      if (url.includes(`/api/v1/artifact-drafts/${ART_ID}/publications`)) {
+        publishCalls += 1
+        if (publishCalls === 1) {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                status: 'base_uncertain',
+                publication: 2,
+                error: 'publication revision 2 succeeded, but draft base update did not complete',
+              },
+              503,
+            ),
+          )
+        }
+        return Promise.resolve(
+          jsonResponse({
+            status: 'published',
+            already_current: false,
+            target: initialDraft.target,
+            base_publication: 2,
+            base_sha256: 'b'.repeat(64),
+            rev: 3,
+            next_request_id: generateUuidV7(),
+          }),
+        )
+      }
+      if (url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+        return Promise.resolve(jsonResponse({ ...initialDraft, rev: saveCalls >= 2 ? 3 : 2 }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const onPublished = vi.fn()
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Collaborative Spec"
+        artifactRevision=${1}
+        onPublished=${onPublished}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-draft-editor')).not.toBeNull()
+    })
+
+    // Verify comment rail anchor gating & honest mention delivery badges
+    const acceptAnchored = view.getByTestId(`thread-accept-${tAnchored}`) as HTMLButtonElement
+    const acceptLost = view.getByTestId(`thread-accept-${tLost}`) as HTMLButtonElement
+    expect(acceptAnchored.disabled).toBe(false)
+    expect(acceptLost.disabled).toBe(true)
+    const mentionsText = view.getByTestId(`thread-mentions-${tAnchored}`).textContent ?? ''
+    expect(mentionsText).toContain('전달 수락됨')
+    expect(mentionsText).toContain('전달 기록 없음')
+
+    // Edit b2 and save -> triggers 409 partial Conflict with auto-merged b1
+    fireEvent.input(view.getByTestId(`draft-block-input-${b2}`), { target: { value: 'Beta ours' } })
+    fireEvent.click(view.getByTestId('artifact-draft-save-btn'))
+
+    await waitFor(() => {
+      expect(view.queryByTestId('edit-conflict')).not.toBeNull()
+      expect(view.getByTestId('conflict-merged-count').textContent).toContain('1개 블록')
+    })
+
+    // Select 'theirs' for hunk 0 and retry -> verifies expected=2 AND merged b1 carried over!
+    fireEvent.click(view.getByTestId('hunk-0-theirs'))
+    fireEvent.click(view.getByTestId('conflict-resolve-retry-btn'))
+
+    await waitFor(() => {
+      expect(saveCalls).toBe(2)
+      expect(view.queryByTestId('edit-conflict')).toBeNull()
+    })
+    expect(savedPayloads[1]!.expected).toBe(2)
+    const retryOps = savedPayloads[1]!.ops as { id: string; body: { text: string } }[]
+    expect(retryOps.find((o) => o.id === b1)?.body.text).toBe('Alpha auto-merged')
+    expect(retryOps.find((o) => o.id === b2)?.body.text).toBe('Beta theirs')
+
+    // Publish -> base_uncertain -> idempotent retry button succeeds!
+    fireEvent.click(view.getByTestId('artifact-draft-publish-btn'))
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-draft-publish-retry')).not.toBeNull()
+    })
+    fireEvent.click(view.getByTestId('artifact-draft-publish-retry'))
+    await waitFor(() => {
+      expect(onPublished).toHaveBeenCalledWith(2)
+    })
+  })
+
+  it('preserves pre-SSE block baseRev when saving after a remote SSE delta advances draft.rev', async () => {
+    const b1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    const initialDraft = {
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: 0,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'code', language: 'txt', text: 'line1\nline2\nline3' },
+          rev: 0,
+          edited_by: 'operator',
+          edited_at: '2026-12-01T10:00:00Z',
+        },
+      ],
+      content: '```txt\nline1\nline2\nline3\n```',
+      threads: [],
+      next_request_id: generateUuidV7(),
+    }
+
+    const savePayloads: Record<string, unknown>[] = []
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+        return Promise.resolve(jsonResponse(initialDraft))
+      }
+      if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`) && url.includes('since=0')) {
+        return Promise.resolve(
+          jsonResponse({
+            mode: 'delta',
+            target,
+            base_publication: 1,
+            base_sha256: 'a'.repeat(64),
+            from_rev: 0,
+            rev: 1,
+            changed_blocks: [
+              {
+                id: b1,
+                parent: null,
+                body: { kind: 'code', language: 'txt', text: 'REMOTE1\nline2\nline3' },
+                rev: 1,
+                edited_by: 'keeper-a',
+                edited_at: '2026-12-01T10:01:00Z',
+              },
+            ],
+            deleted_blocks: [],
+            block_order: [b1],
+            threads: [],
+            next_request_id: generateUuidV7(),
+          }),
+        )
+      }
+      if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        savePayloads.push(parsed)
+        return Promise.resolve(
+          jsonResponse({
+            status: 'saved',
+            rev: 2,
+            blocks: [
+              {
+                id: b1,
+                parent: null,
+                body: { kind: 'code', language: 'txt', text: 'REMOTE1\nline2\nLOCAL3' },
+                rev: 2,
+                edited_by: 'operator',
+                edited_at: '2026-12-01T10:02:00Z',
+              },
+            ],
+            merged: [b1],
+            next_request_id: generateUuidV7(),
+          }),
+        )
+      }
+      if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+        return Promise.resolve(jsonResponse({ ...initialDraft, rev: 2 }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Concurrent SSE Test"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-draft-editor')).not.toBeNull()
+    })
+
+    // User starts editing b1 at rev 0
+    fireEvent.input(view.getByTestId(`draft-block-input-${b1}`), {
+      target: { value: '```txt\nline1\nline2\nLOCAL3\n```' },
+    })
+
+    // Remote SSE delta advances draft.rev from 0 to 1 while b1 is dirty
+    emitTestObserverFrame({
+      event: 'invalidation',
+      id: 'evt-1',
+      data: { topic: 'artifact_draft', scope: ['artifact', ART_ID] },
+      raw: '',
+    })
+
+    await waitFor(() => {
+      expect(view.getByTestId('artifact-draft-rev').textContent).toContain('draft rev 1')
+      expect(view.queryByTestId(`remote-edit-banner-${b1}`)).not.toBeNull()
+    })
+
+    // Saving MUST send expected=0 (pre-SSE baseRev) so server executes 3-way diff3!
+    fireEvent.click(view.getByTestId('artifact-draft-save-btn'))
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(1)
+    })
+    expect(savePayloads[0]!.expected).toBe(0)
+  })
+
+  it('uploads multiple files sequentially into draft blocks without aborting file 2 while file 1 saves', async () => {
+    const b1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let currentRev = 0
+    const blocks = [
+      {
+        id: b1,
+        parent: null,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Intro' }] },
+        rev: 0,
+        edited_by: 'operator',
+        edited_at: '2026-12-01T10:00:00Z',
+      },
+    ]
+
+    let uploadCount = 0
+    const savePayloads: Record<string, unknown>[] = []
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+        return Promise.resolve(
+          jsonResponse({
+            mode: 'full',
+            target,
+            base_publication: 1,
+            base_sha256: 'a'.repeat(64),
+            rev: currentRev,
+            blocks,
+            content: 'Intro',
+            threads: [],
+            next_request_id: generateUuidV7(),
+          }),
+        )
+      }
+      if (method === 'POST' && url.includes('/api/v1/attachments')) {
+        uploadCount += 1
+        const hex = String(uploadCount).repeat(64).slice(0, 64)
+        const attId = `att_${hex}`
+        return Promise.resolve(
+          jsonResponse(
+            {
+              ok: true,
+              data: {
+                id: attId,
+                attachment_id: attId,
+                sha256: hex,
+                url: `/api/v1/attachments/${attId}`,
+                mime_type: 'image/png',
+                kind: 'image',
+                bytes: 16,
+                width: 1,
+                height: 1,
+                filename: `shot-${uploadCount}.png`,
+                origin: 'user_upload',
+                retention: 'durable',
+              },
+            },
+            201,
+          ),
+        )
+      }
+      if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        savePayloads.push(parsed)
+        currentRev += 1
+        return Promise.resolve(
+          jsonResponse({
+            status: 'saved',
+            rev: currentRev,
+            blocks,
+            merged: [],
+            next_request_id: generateUuidV7(),
+          }),
+        )
+      }
+      if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+        return Promise.resolve(
+          jsonResponse({
+            mode: 'full',
+            target,
+            base_publication: 1,
+            base_sha256: 'a'.repeat(64),
+            rev: currentRev,
+            blocks,
+            content: 'Intro',
+            threads: [],
+            next_request_id: generateUuidV7(),
+          }),
+        )
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Multi Upload Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-draft-editor')).not.toBeNull()
+    })
+
+    const f1 = new File([new Uint8Array([1, 2, 3, 4])], 'first.png', { type: 'image/png' })
+    const f2 = new File([new Uint8Array([5, 6, 7, 8])], 'second.png', { type: 'image/png' })
+    const inputEl = view.getByTestId('artifact-draft-file-input') as HTMLInputElement
+    Object.defineProperty(inputEl, 'files', { value: [f1, f2], configurable: true })
+    inputEl.dispatchEvent(new Event('change', { bubbles: true }))
+
+    await waitFor(() => {
+      expect(uploadCount).toBe(2)
+      expect(savePayloads.length).toBe(2)
+    })
+    expect(savePayloads[0]!.expected).toBe(0)
+    expect(savePayloads[1]!.expected).toBe(1)
+  })
+
+  it('preserves keystrokes typed while a save is in flight and advances baseRev on completion', async () => {
+    const b1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let currentRev = 0
+    let serverText = 'initial text'
+    let resolveFirstSave: ((res: Response) => void) | null = null
+    const savePayloads: Record<string, unknown>[] = []
+
+    const makeFull = () => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: currentRev,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: serverText }] },
+          rev: currentRev,
+          edited_by: 'operator',
+          edited_at: '2026-12-01T10:00:00Z',
+        },
+      ],
+      content: serverText,
+      threads: [],
+      next_request_id: generateUuidV7(),
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          savePayloads.push(parsed)
+          const opBody = ((parsed.ops as Record<string, unknown>[])[0]!.body as Record<string, unknown>).text as string
+          serverText = opBody
+          currentRev += 1
+          const resp = jsonResponse({
+            status: 'saved',
+            rev: currentRev,
+            blocks: makeFull().blocks,
+            merged: [],
+            next_request_id: generateUuidV7(),
+          })
+          if (savePayloads.length === 1) {
+            return new Promise<Response>((resolve) => {
+              resolveFirstSave = resolve
+            })
+          }
+          return Promise.resolve(resp)
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="In-Flight Typing Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${b1}`)).not.toBeNull()
+    })
+
+    const textarea = view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement
+    fireEvent.input(textarea, { target: { value: 'first edit' } })
+    view.getByTestId('artifact-draft-save-btn').click()
+
+    await waitFor(() => {
+      expect(resolveFirstSave).not.toBeNull()
+    })
+
+    // Type additional text while the first save is still in flight
+    fireEvent.input(textarea, { target: { value: 'first edit AND MORE TYPED DURING SAVE' } })
+
+    // Complete first save
+    resolveFirstSave!(
+      jsonResponse({
+        status: 'saved',
+        rev: 1,
+        blocks: makeFull().blocks,
+        merged: [],
+        next_request_id: generateUuidV7(),
+      }),
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('artifact-draft-rev').textContent).toContain('draft rev 1')
+    })
+
+    // Newer text MUST still be in the textarea and save button enabled
+    expect((view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement).value).toBe(
+      'first edit AND MORE TYPED DURING SAVE',
+    )
+    expect((view.getByTestId('artifact-draft-save-btn') as HTMLButtonElement).disabled).toBe(false)
+
+    // Saving again must send the newer text with expected=1 (not stale 0!)
+    view.getByTestId('artifact-draft-save-btn').click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(2)
+    })
+    expect(savePayloads[1]!.expected).toBe(1)
+    expect(((savePayloads[1]!.ops as Record<string, unknown>[])[0]!.body as Record<string, unknown>).text).toBe(
+      'first edit AND MORE TYPED DURING SAVE',
+    )
+  })
+
+  it('surfaces remotely deleted dirty blocks with re-insert and discard actions unblocking publish', async () => {
+    const b1 = generateUuidV7()
+    const b2 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let currentRev = 0
+    let serverBlocks = [
+      {
+        id: b1,
+        parent: null,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Keep me' }] },
+        rev: 0,
+        edited_by: 'operator',
+        edited_at: '2026-12-01T10:00:00Z',
+      },
+      {
+        id: b2,
+        parent: null,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'To be deleted remotely' }] },
+        rev: 0,
+        edited_by: 'operator',
+        edited_at: '2026-12-01T10:00:00Z',
+      },
+    ]
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(
+            jsonResponse({
+              mode: 'full',
+              target,
+              base_publication: 1,
+              base_sha256: 'a'.repeat(64),
+              rev: currentRev,
+              blocks: serverBlocks,
+              content: 'Keep me\n\nTo be deleted remotely',
+              threads: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes(`since=0`)) {
+          currentRev = 1
+          serverBlocks = [serverBlocks[0]!]
+          return Promise.resolve(
+            jsonResponse({
+              mode: 'delta',
+              target,
+              base_publication: 1,
+              base_sha256: 'a'.repeat(64),
+              from_rev: 0,
+              rev: 1,
+              changed_blocks: [],
+              deleted_blocks: [b2],
+              block_order: [b1],
+              threads: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Orphaned Dirty Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${b2}`)).not.toBeNull()
+    })
+
+    // User edits b2 locally
+    fireEvent.input(view.getByTestId(`draft-block-input-${b2}`), {
+      target: { value: 'precious unsaved text on b2' },
+    })
+
+    // Remote SSE delta deletes b2
+    emitTestObserverFrame({
+      id: 'evt-del-1',
+      event: 'dashboard_observation_changed',
+      data: { topic: 'artifact_draft', scope: ['artifact', ART_ID] },
+      raw: '{}',
+    })
+
+    await waitFor(() => {
+      expect(view.queryByTestId('orphaned-dirty-blocks')).not.toBeNull()
+      expect(view.getByTestId(`orphaned-dirty-text-${b2}`).textContent).toBe('precious unsaved text on b2')
+    })
+    expect((view.getByTestId('artifact-draft-publish-btn') as HTMLButtonElement).disabled).toBe(true)
+
+    // Discarding the orphaned dirty edit clears dirty state and unblocks publish
+    view.getByTestId(`orphaned-discard-btn-${b2}`).click()
+    await waitFor(() => {
+      expect(view.queryByTestId('orphaned-dirty-blocks')).toBeNull()
+      expect((view.getByTestId('artifact-draft-publish-btn') as HTMLButtonElement).disabled).toBe(false)
+    })
+  })
+
+  it('preserves manual textarea edits typed while the overlap conflict panel is open', async () => {
+    const b1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let saveAttempt = 0
+    const savePayloads: Record<string, unknown>[] = []
+
+    const makeFull = (rev: number, text: string) => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text }] },
+          rev,
+          edited_by: 'keeper-a',
+          edited_at: '2026-12-01T10:00:00Z',
+        },
+      ],
+      content: text,
+      threads: [],
+      next_request_id: generateUuidV7(),
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull(0, 'base')))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          savePayloads.push(parsed)
+          saveAttempt += 1
+          if (saveAttempt === 1) {
+            return Promise.resolve(
+              jsonResponse(
+                {
+                  status: 'conflict',
+                  current_rev: 1,
+                  conflicts: [
+                    {
+                      block: b1,
+                      reason: {
+                        kind: 'overlap',
+                        hunks: [{ kind: 'changed', base: ['base'], ours: ['ours'], theirs: ['theirs'] }],
+                      },
+                    },
+                  ],
+                  merged: [],
+                },
+                409,
+              ),
+            )
+          }
+          return Promise.resolve(
+            jsonResponse({
+              status: 'saved',
+              rev: 2,
+              blocks: makeFull(2, 'custom manual merge in textarea').blocks,
+              merged: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(
+            jsonResponse(makeFull(saveAttempt >= 2 ? 2 : 1, saveAttempt >= 2 ? 'custom manual merge in textarea' : 'theirs')),
+          )
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Conflict Manual Edit Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${b1}`)).not.toBeNull()
+    })
+
+    const textarea = view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement
+    fireEvent.input(textarea, { target: { value: 'ours' } })
+    view.getByTestId('artifact-draft-save-btn').click()
+
+    await waitFor(() => {
+      expect(view.queryByTestId('edit-conflict')).not.toBeNull()
+    })
+
+    // User manually refines the textarea while the conflict panel is open
+    fireEvent.input(textarea, { target: { value: 'custom manual merge in textarea' } })
+    await waitFor(() => {
+      expect(view.queryByTestId(`conflict-manual-edit-notice-${b1}`)).not.toBeNull()
+    })
+
+    view.getByTestId('conflict-resolve-retry-btn').click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(2)
+    })
+    expect(((savePayloads[1]!.ops as Record<string, unknown>[])[0]!.body as Record<string, unknown>).text).toBe(
+      'custom manual merge in textarea',
+    )
+  })
+
+  it('preserves pre-move dirty edits and keystrokes typed while Move is in flight', async () => {
+    const b1 = generateUuidV7()
+    const b2 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let currentRev = 0
+    let serverBlocks = [
+      {
+        id: b1,
+        parent: null,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'First block' }] },
+        rev: 0,
+        edited_by: 'operator',
+        edited_at: '2026-12-01T10:00:00Z',
+      },
+      {
+        id: b2,
+        parent: null,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Second block' }] },
+        rev: 0,
+        edited_by: 'operator',
+        edited_at: '2026-12-01T10:00:00Z',
+      },
+    ]
+    let resolveMove: ((res: Response) => void) | null = null
+    const savePayloads: Record<string, unknown>[] = []
+
+    const makeFull = () => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: currentRev,
+      blocks: serverBlocks,
+      content: serverBlocks.map((b) => b.body.text[0]!.text).join('\n\n'),
+      threads: [],
+      next_request_id: generateUuidV7(),
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          savePayloads.push(parsed)
+          const firstOp = (parsed.ops as Record<string, unknown>[])[0]!
+          currentRev += 1
+          if (firstOp.op === 'move') {
+            serverBlocks = [
+              { ...serverBlocks[1]!, rev: currentRev },
+              serverBlocks[0]!,
+            ]
+            const resp = jsonResponse({
+              status: 'saved',
+              rev: currentRev,
+              blocks: [serverBlocks[0]!],
+              merged: [],
+              next_request_id: generateUuidV7(),
+            })
+            if (savePayloads.length === 1) {
+              return new Promise<Response>((resolve) => {
+                resolveMove = resolve
+              })
+            }
+            return Promise.resolve(resp)
+          }
+          // Update save after moves
+          return Promise.resolve(
+            jsonResponse({
+              status: 'saved',
+              rev: currentRev,
+              blocks: serverBlocks,
+              merged: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Move Dirty Preservation Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${b2}`)).not.toBeNull()
+    })
+
+    // 1. Edit b2 before moving it up
+    const inputB2 = view.getByTestId(`draft-block-input-${b2}`) as HTMLTextAreaElement
+    fireEvent.input(inputB2, { target: { value: 'edited before move' } })
+
+    // 2. Click Move Up on b2 (held in flight via deferred promise)
+    const blockB2El = view.getByTestId(`draft-block-${b2}`)
+    const moveUpBtn = blockB2El.querySelector('button[aria-label="위로 이동"]') as HTMLButtonElement
+    moveUpBtn.click()
+
+    await waitFor(() => {
+      expect(resolveMove).not.toBeNull()
+    })
+
+    // 3. Keep typing into b2 while Move is still in flight
+    fireEvent.input(inputB2, { target: { value: 'edited before move + typed during move' } })
+
+    // 4. Resolve Move save
+    resolveMove!(
+      jsonResponse({
+        status: 'saved',
+        rev: 1,
+        blocks: [serverBlocks[0]!],
+        merged: [],
+        next_request_id: generateUuidV7(),
+      }),
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('artifact-draft-rev').textContent).toContain('draft rev 1')
+    })
+
+    // Dirty body text MUST survive Move intact (never wiped to server text!)
+    expect((view.getByTestId(`draft-block-input-${b2}`) as HTMLTextAreaElement).value).toBe(
+      'edited before move + typed during move',
+    )
+    expect((view.getByTestId('artifact-draft-save-btn') as HTMLButtonElement).disabled).toBe(false)
+
+    // 5. Move b2 back down with pre-move dirty text (no typing during second move)
+    const moveDownBtn = view
+      .getByTestId(`draft-block-${b2}`)
+      .querySelector('button[aria-label="아래로 이동"]') as HTMLButtonElement
+    moveDownBtn.click()
+
+    await waitFor(() => {
+      expect(view.getByTestId('artifact-draft-rev').textContent).toContain('draft rev 2')
+    })
+    expect((view.getByTestId(`draft-block-input-${b2}`) as HTMLTextAreaElement).value).toBe(
+      'edited before move + typed during move',
+    )
+
+    // 6. Clicking Save persists the dirty text with expected=2 (advanced cleanly across moves)
+    view.getByTestId('artifact-draft-save-btn').click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(3)
+    })
+    expect(savePayloads[2]!.expected).toBe(2)
+    expect(((savePayloads[2]!.ops as Record<string, unknown>[])[0]!.body as Record<string, unknown>).text).toBe(
+      'edited before move + typed during move',
+    )
+  })
+
+  it('P1-A: keeps pre-peer baseRev when server returns Saved with merged=[b1] and user typed further during save', async () => {
+    const b1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let currentRev = 0
+    let serverText = 'line one\nline two'
+    let resolveFirstSave: ((res: Response) => void) | null = null
+    const savePayloads: Record<string, unknown>[] = []
+
+    const makeFull = () => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: currentRev,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'code', language: 'txt', text: serverText },
+          rev: currentRev,
+          edited_by: 'peer',
+          edited_at: '2026-12-01T10:00:00Z',
+        },
+      ],
+      content: `\`\`\`txt\n${serverText}\n\`\`\``,
+      threads: [],
+      next_request_id: generateUuidV7(),
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          savePayloads.push(parsed)
+          if (savePayloads.length === 1) {
+            currentRev = 3
+            serverText = 'MINE one\nTHEIRS two'
+            return new Promise<Response>((resolve) => {
+              resolveFirstSave = resolve
+            })
+          }
+          currentRev = 4
+          return Promise.resolve(
+            jsonResponse({
+              status: 'saved',
+              rev: currentRev,
+              blocks: makeFull().blocks,
+              merged: [b1],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Merged Save In-Flight Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${b1}`)).not.toBeNull()
+    })
+
+    const textarea = view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement
+    fireEvent.input(textarea, { target: { value: '```txt\nMINE one\nline two\n```' } })
+    view.getByTestId('artifact-draft-save-btn').click()
+
+    await waitFor(() => {
+      expect(resolveFirstSave).not.toBeNull()
+    })
+
+    // Type further while first save (which peer-merged on server) is in flight
+    fireEvent.input(textarea, { target: { value: '```txt\nMINE one more\nline two\n```' } })
+
+    resolveFirstSave!(
+      jsonResponse({
+        status: 'saved',
+        rev: 3,
+        blocks: makeFull().blocks,
+        merged: [b1],
+        next_request_id: generateUuidV7(),
+      }),
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('artifact-draft-rev').textContent).toContain('draft rev 3')
+      expect(view.queryByTestId(`remote-edit-banner-${b1}`)).not.toBeNull()
+    })
+
+    // Second save MUST keep expected=0 (pre-peer baseRev, NOT 3!) so server runs diff3
+    view.getByTestId('artifact-draft-save-btn').click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(2)
+    })
+    expect(savePayloads[1]!.expected).toBe(0)
+    expect(((savePayloads[1]!.ops as Record<string, unknown>[])[0]!.body as Record<string, unknown>).text).toBe(
+      'MINE one more\nline two',
+    )
+  })
+
+  it('P1-B: excludes in-flight-edited auto-merged block from conflict current_rev resend and keeps its original baseRev', async () => {
+    const b1 = generateUuidV7()
+    const b2 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let currentRev = 0
+    let resolveFirstSave: ((res: Response) => void) | null = null
+    const savePayloads: Record<string, unknown>[] = []
+
+    const makeFull = (rev: number) => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'code', language: 'txt', text: rev === 0 ? 'line one\nline two' : 'line one\nTHEIRS two' },
+          rev,
+          edited_by: 'peer',
+          edited_at: '2026-12-01T10:00:00Z',
+        },
+        {
+          id: b2,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: rev === 0 ? 'base' : 'theirs' }] },
+          rev,
+          edited_by: 'peer',
+          edited_at: '2026-12-01T10:00:00Z',
+        },
+      ],
+      content: 'doc',
+      threads: [],
+      next_request_id: generateUuidV7(),
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull(0)))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          savePayloads.push(parsed)
+          if (savePayloads.length === 1) {
+            currentRev = 2
+            return new Promise<Response>((resolve) => {
+              resolveFirstSave = resolve
+            })
+          }
+          currentRev += 1
+          return Promise.resolve(
+            jsonResponse({
+              status: 'saved',
+              rev: currentRev,
+              blocks: makeFull(currentRev).blocks,
+              merged: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(jsonResponse(makeFull(currentRev)))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Conflict Merged In-Flight Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${b1}`)).not.toBeNull()
+      expect(view.queryByTestId(`draft-block-input-${b2}`)).not.toBeNull()
+    })
+
+    const inputB1 = view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement
+    const inputB2 = view.getByTestId(`draft-block-input-${b2}`) as HTMLTextAreaElement
+    fireEvent.input(inputB1, { target: { value: '```txt\nMINE one\nline two\n```' } })
+    fireEvent.input(inputB2, { target: { value: 'ours' } })
+    view.getByTestId('artifact-draft-save-btn').click()
+
+    await waitFor(() => {
+      expect(resolveFirstSave).not.toBeNull()
+    })
+
+    // User types further into b1 while save is in flight
+    fireEvent.input(inputB1, { target: { value: '```txt\nMINE one more\nline two\n```' } })
+
+    resolveFirstSave!(
+      jsonResponse(
+        {
+          status: 'conflict',
+          current_rev: 2,
+          conflicts: [
+            {
+              block: b2,
+              reason: {
+                kind: 'overlap',
+                hunks: [{ kind: 'changed', base: ['base'], ours: ['ours'], theirs: ['theirs'] }],
+              },
+            },
+          ],
+          merged: [
+            {
+              id: b1,
+              parent: null,
+              body: { kind: 'code', language: 'txt', text: 'MINE one\nTHEIRS two' },
+              rev: 2,
+              edited_by: 'peer',
+              edited_at: '2026-12-01T10:00:00Z',
+            },
+          ],
+        },
+        409,
+      ),
+    )
+
+    await waitFor(() => {
+      expect(view.queryByTestId('edit-conflict')).not.toBeNull()
+      expect(view.queryByTestId(`remote-edit-banner-${b1}`)).not.toBeNull()
+    })
+
+    // Conflict resend MUST send ONLY b2 at expected=2 — NEVER overwrite b1 at expected=2!
+    view.getByTestId('conflict-resolve-retry-btn').click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(2)
+    })
+    expect(savePayloads[1]!.expected).toBe(2)
+    const retryOps = savePayloads[1]!.ops as Record<string, unknown>[]
+    expect(retryOps.map((o) => o.id)).toEqual([b2])
+
+    // b1 remains dirty with its pre-peer text and expected=0 on next normal save
+    await waitFor(() => {
+      expect(view.queryByTestId('edit-conflict')).toBeNull()
+    })
+    expect((view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement).value).toBe(
+      '```txt\nMINE one more\nline two\n```',
+    )
+    view.getByTestId('artifact-draft-save-btn').click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(3)
+    })
+    expect(savePayloads[2]!.expected).toBe(0)
+    expect((savePayloads[2]!.ops as Record<string, unknown>[]).map((o) => o.id)).toEqual([b1])
+  })
+
+  it('P1-C: detects keystrokes typed during a conflicting save as manual edits and preserves them on resend', async () => {
+    const b1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let resolveFirstSave: ((res: Response) => void) | null = null
+    const savePayloads: Record<string, unknown>[] = []
+
+    const makeFull = (rev: number, text: string) => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text }] },
+          rev,
+          edited_by: 'peer',
+          edited_at: '2026-12-01T10:00:00Z',
+        },
+      ],
+      content: text,
+      threads: [],
+      next_request_id: generateUuidV7(),
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull(0, 'base')))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          savePayloads.push(parsed)
+          if (savePayloads.length === 1) {
+            return new Promise<Response>((resolve) => {
+              resolveFirstSave = resolve
+            })
+          }
+          return Promise.resolve(
+            jsonResponse({
+              status: 'saved',
+              rev: 3,
+              blocks: makeFull(3, 'ours AND TYPED DURING SAVE').blocks,
+              merged: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(
+            jsonResponse(
+              makeFull(
+                savePayloads.length >= 2 ? 3 : 2,
+                savePayloads.length >= 2 ? 'ours AND TYPED DURING SAVE' : 'theirs',
+              ),
+            ),
+          )
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Conflict In-Flight Typing Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${b1}`)).not.toBeNull()
+    })
+
+    const textarea = view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement
+    fireEvent.input(textarea, { target: { value: 'ours' } })
+    view.getByTestId('artifact-draft-save-btn').click()
+
+    await waitFor(() => {
+      expect(resolveFirstSave).not.toBeNull()
+    })
+
+    // Type additional text BEFORE the overlap conflict response arrives
+    fireEvent.input(textarea, { target: { value: 'ours AND TYPED DURING SAVE' } })
+
+    resolveFirstSave!(
+      jsonResponse(
+        {
+          status: 'conflict',
+          current_rev: 2,
+          conflicts: [
+            {
+              block: b1,
+              reason: {
+                kind: 'overlap',
+                hunks: [{ kind: 'changed', base: ['base'], ours: ['ours'], theirs: ['theirs'] }],
+              },
+            },
+          ],
+          merged: [],
+        },
+        409,
+      ),
+    )
+
+    // Manual-edit notice MUST appear immediately on conflict arrival
+    await waitFor(() => {
+      expect(view.queryByTestId('edit-conflict')).not.toBeNull()
+      expect(view.queryByTestId(`conflict-manual-edit-notice-${b1}`)).not.toBeNull()
+    })
+
+    // Resending sends the in-flight typed text, NOT stale 'ours'
+    view.getByTestId('conflict-resolve-retry-btn').click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(2)
+    })
+    expect(savePayloads[1]!.expected).toBe(2)
+    expect(((savePayloads[1]!.ops as Record<string, unknown>[])[0]!.body as Record<string, unknown>).text).toBe(
+      'ours AND TYPED DURING SAVE',
+    )
+  })
+
+  it('P1-D: Move changed_meanwhile retries only Move without overwriting peer edits and keeps dirty baseRev for diff3', async () => {
+    const b1 = generateUuidV7()
+    const b2 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let currentRev = 1
+    let serverBlocks = [
+      {
+        id: b1,
+        parent: null,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'First' }] },
+        rev: 1,
+        edited_by: 'operator',
+        edited_at: '2026-12-01T10:00:00Z',
+      },
+      {
+        id: b2,
+        parent: null,
+        body: { kind: 'code', language: 'txt', text: 'line one\nline two' },
+        rev: 1,
+        edited_by: 'operator',
+        edited_at: '2026-12-01T10:00:00Z',
+      },
+    ]
+    const savePayloads: Record<string, unknown>[] = []
+
+    const makeFull = () => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: currentRev,
+      blocks: serverBlocks,
+      content: 'doc',
+      threads: [],
+      next_request_id: generateUuidV7(),
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          savePayloads.push(parsed)
+          if (savePayloads.length === 1) {
+            // Peer edited b2 at rev 2 -> Move at expected=1 conflicts with changed_meanwhile
+            currentRev = 2
+            serverBlocks = [
+              serverBlocks[0]!,
+              { ...serverBlocks[1]!, body: { kind: 'code', language: 'txt', text: 'line one\nTHEIRS two' }, rev: 2 },
+            ]
+            return Promise.resolve(
+              jsonResponse(
+                {
+                  status: 'conflict',
+                  current_rev: 2,
+                  conflicts: [{ block: b2, reason: { kind: 'changed_meanwhile' } }],
+                  merged: [],
+                },
+                409,
+              ),
+            )
+          }
+          currentRev += 1
+          return Promise.resolve(
+            jsonResponse({
+              status: 'saved',
+              rev: currentRev,
+              blocks: serverBlocks,
+              merged: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Move Conflict Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${b2}`)).not.toBeNull()
+    })
+
+    // 1. Edit b2 locally (baseRev = 1)
+    fireEvent.input(view.getByTestId(`draft-block-input-${b2}`), {
+      target: { value: '```txt\nMINE one\nline two\n```' },
+    })
+
+    // 2. Click Move Up on b2 -> server returns changed_meanwhile (current_rev = 2)
+    const moveUpBtn = view
+      .getByTestId(`draft-block-${b2}`)
+      .querySelector('button[aria-label="위로 이동"]') as HTMLButtonElement
+    moveUpBtn.click()
+
+    await waitFor(() => {
+      expect(view.queryByTestId('edit-conflict')).not.toBeNull()
+    })
+
+    // 3. Click retry in conflict panel -> MUST retry ONLY Move at expected=2 (ZERO update op!)
+    view.getByTestId('conflict-resolve-retry-btn').click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(2)
+    })
+    expect(savePayloads[1]!.expected).toBe(2)
+    const retryOps = savePayloads[1]!.ops as Record<string, unknown>[]
+    expect(retryOps.length).toBe(1)
+    expect(retryOps[0]!.op).toBe('move')
+    expect(retryOps[0]!.id).toBe(b2)
+
+    // 4. Dirty body text survives at original baseRev=1 -> normal Save sends expected=1 for diff3!
+    await waitFor(() => {
+      expect(view.queryByTestId('edit-conflict')).toBeNull()
+    })
+    expect((view.getByTestId(`draft-block-input-${b2}`) as HTMLTextAreaElement).value).toBe(
+      '```txt\nMINE one\nline two\n```',
+    )
+    view.getByTestId('artifact-draft-save-btn').click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(3)
+    })
+    expect(savePayloads[2]!.expected).toBe(1)
+    expect((savePayloads[2]!.ops as Record<string, unknown>[])[0]!.op).toBe('update')
+  })
+
+  it('P3: preserves original code block kind when re-inserting a remotely deleted dirty block', async () => {
+    const b1 = generateUuidV7()
+    const b2 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let currentRev = 0
+    let serverBlocks = [
+      {
+        id: b1,
+        parent: null,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Keep' }] },
+        rev: 0,
+        edited_by: 'operator',
+        edited_at: '2026-12-01T10:00:00Z',
+      },
+      {
+        id: b2,
+        parent: null,
+        body: { kind: 'code', language: 'ocaml', text: 'let x = 1' },
+        rev: 0,
+        edited_by: 'operator',
+        edited_at: '2026-12-01T10:00:00Z',
+      },
+    ]
+    const savePayloads: Record<string, unknown>[] = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(
+            jsonResponse({
+              mode: 'full',
+              target,
+              base_publication: 1,
+              base_sha256: 'a'.repeat(64),
+              rev: currentRev,
+              blocks: serverBlocks,
+              content: 'doc',
+              threads: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes('since=0')) {
+          currentRev = 1
+          serverBlocks = [serverBlocks[0]!]
+          return Promise.resolve(
+            jsonResponse({
+              mode: 'delta',
+              target,
+              base_publication: 1,
+              base_sha256: 'a'.repeat(64),
+              from_rev: 0,
+              rev: 1,
+              changed_blocks: [],
+              deleted_blocks: [b2],
+              block_order: [b1],
+              threads: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          savePayloads.push(parsed)
+          currentRev = 2
+          return Promise.resolve(
+            jsonResponse({
+              status: 'saved',
+              rev: 2,
+              blocks: serverBlocks,
+              merged: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(
+            jsonResponse({
+              mode: 'full',
+              target,
+              base_publication: 1,
+              base_sha256: 'a'.repeat(64),
+              rev: currentRev,
+              blocks: serverBlocks,
+              content: 'doc',
+              threads: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Orphaned Code Kind Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`draft-block-input-${b2}`)).not.toBeNull()
+    })
+
+    fireEvent.input(view.getByTestId(`draft-block-input-${b2}`), {
+      target: { value: '```ocaml\nlet x = 42\n```' },
+    })
+
+    emitTestObserverFrame({
+      id: 'evt-del-code',
+      event: 'dashboard_observation_changed',
+      data: { topic: 'artifact_draft', scope: ['artifact', ART_ID] },
+      raw: '{}',
+    })
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`orphaned-reinsert-btn-${b2}`)).not.toBeNull()
+    })
+
+    view.getByTestId(`orphaned-reinsert-btn-${b2}`).click()
+    await waitFor(() => {
+      expect(savePayloads.length).toBe(1)
+    })
+    const insertOp = (savePayloads[0]!.ops as Record<string, unknown>[])[0]!
+    expect(insertOp.op).toBe('insert')
+    expect(insertOp.body).toEqual({ kind: 'code', language: 'ocaml', text: 'let x = 42' })
+  })
+
+  it('preserves new comment form fields on 409 discussion error and preserves in-flight typing on success', async () => {
+    const b1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let discussCalls = 0
+    let resolveSecondDiscuss: ((res: Response) => void) | null = null
+
+    const makeFull = () => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: 0,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Original paragraph text' }] },
+          rev: 0,
+          edited_by: 'operator',
+          edited_at: '2026-12-01T10:00:00Z',
+        },
+      ],
+      content: 'Original paragraph text',
+      threads: [],
+      next_request_id: generateUuidV7(),
+      mention_deliveries: [],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/discussion`)) {
+          discussCalls += 1
+          if (discussCalls === 1) {
+            return Promise.resolve(
+              jsonResponse({ error: 'draft_anchor_unavailable', message: 'anchor quote not found' }, 409),
+            )
+          }
+          if (discussCalls === 2) {
+            return new Promise<Response>((resolve) => {
+              resolveSecondDiscuss = resolve
+            })
+          }
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Comment Failure Preservation Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`block-comment-btn-${b1}`)).not.toBeNull()
+    })
+
+    fireEvent.click(view.getByTestId(`block-comment-btn-${b1}`))
+    await waitFor(() => {
+      expect(view.queryByTestId('new-comment-form')).not.toBeNull()
+    })
+
+    fireEvent.input(view.getByTestId('new-comment-quote'), { target: { value: 'missing quote' } })
+    fireEvent.input(view.getByTestId('new-comment-body'), { target: { value: 'Check this carefully' } })
+    fireEvent.input(view.getByTestId('new-comment-proposal'), { target: { value: 'Proposed replacement' } })
+
+    // 1. Server rejects with 409 draft_anchor_unavailable -> form stays open and all fields intact
+    fireEvent.click(view.getByTestId('new-comment-submit'))
+    await waitFor(() => {
+      expect(discussCalls).toBe(1)
+      expect((view.getByTestId('new-comment-submit') as HTMLButtonElement).disabled).toBe(false)
+    })
+    expect(view.queryByTestId('new-comment-form')).not.toBeNull()
+    expect((view.getByTestId('new-comment-quote') as HTMLInputElement).value).toBe('missing quote')
+    expect((view.getByTestId('new-comment-body') as HTMLTextAreaElement).value).toBe('Check this carefully')
+    expect((view.getByTestId('new-comment-proposal') as HTMLInputElement).value).toBe('Proposed replacement')
+
+    // 2. Fix quote and submit, then keep typing while request is in flight -> success must NOT wipe newer input
+    fireEvent.input(view.getByTestId('new-comment-quote'), { target: { value: 'Original paragraph' } })
+    fireEvent.click(view.getByTestId('new-comment-submit'))
+    await waitFor(() => {
+      expect(resolveSecondDiscuss).not.toBeNull()
+    })
+    fireEvent.input(view.getByTestId('new-comment-body'), {
+      target: { value: 'Check this carefully + typed during flight' },
+    })
+    resolveSecondDiscuss!(jsonResponse(makeFull()))
+    await waitFor(() => {
+      expect((view.getByTestId('new-comment-submit') as HTMLButtonElement).disabled).toBe(false)
+    })
+    expect(view.queryByTestId('new-comment-form')).not.toBeNull()
+    expect((view.getByTestId('new-comment-body') as HTMLTextAreaElement).value).toBe(
+      'Check this carefully + typed during flight',
+    )
+
+    // 3. Submit without in-flight edits -> success clears and closes form cleanly
+    fireEvent.click(view.getByTestId('new-comment-submit'))
+    await waitFor(() => {
+      expect(view.queryByTestId('new-comment-form')).toBeNull()
+    })
+  })
+
+  it('preserves reply input on 409 discussion error and preserves in-flight reply typing on success', async () => {
+    const b1 = generateUuidV7()
+    const t1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    let discussCalls = 0
+    let resolveSecondDiscuss: ((res: Response) => void) | null = null
+
+    const makeFull = () => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: 0,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Alpha block' }] },
+          rev: 0,
+          edited_by: 'operator',
+          edited_at: '2026-12-01T10:00:00Z',
+        },
+      ],
+      content: 'Alpha block',
+      threads: [
+        {
+          id: t1,
+          anchor: { block: b1, quote: 'Alpha', prefix: '', suffix: ' block' },
+          anchor_state: { state: 'anchored', start: 0, stop: 5 },
+          author: 'operator',
+          created_at: '2026-12-01T10:00:00Z',
+          body: [{ kind: 'text', text: 'Initial thread' }],
+          body_text: 'Initial thread',
+          mentions: [],
+          proposal: null,
+          proposal_status: 'none',
+          applied_revision: null,
+          status: 'open',
+          replies: [],
+          answers: [],
+        },
+      ],
+      next_request_id: generateUuidV7(),
+      mention_deliveries: [],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/discussion`)) {
+          discussCalls += 1
+          if (discussCalls === 1) {
+            return Promise.resolve(
+              jsonResponse({ error: 'draft_generation_changed', message: 'generation changed' }, 409),
+            )
+          }
+          if (discussCalls === 2) {
+            return new Promise<Response>((resolve) => {
+              resolveSecondDiscuss = resolve
+            })
+          }
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Reply Failure Preservation Draft"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId(`thread-reply-input-${t1}`)).not.toBeNull()
+    })
+
+    const replyInput = view.getByTestId(`thread-reply-input-${t1}`) as HTMLInputElement
+    const replySubmit = view.getByTestId(`thread-reply-submit-${t1}`) as HTMLButtonElement
+
+    // 1. Server returns 409 -> reply text must NOT be cleared
+    fireEvent.input(replyInput, { target: { value: 'Important reply text' } })
+    fireEvent.click(replySubmit)
+    await waitFor(() => {
+      expect(discussCalls).toBe(1)
+      expect(replySubmit.disabled).toBe(false)
+    })
+    expect((view.getByTestId(`thread-reply-input-${t1}`) as HTMLInputElement).value).toBe('Important reply text')
+
+    // 2. Retry reply and type further while request is in flight -> success must NOT wipe newer input
+    fireEvent.click(replySubmit)
+    await waitFor(() => {
+      expect(resolveSecondDiscuss).not.toBeNull()
+    })
+    fireEvent.input(replyInput, { target: { value: 'Important reply text + typed during flight' } })
+    resolveSecondDiscuss!(jsonResponse(makeFull()))
+    await waitFor(() => {
+      expect(replySubmit.disabled).toBe(false)
+    })
+    expect((view.getByTestId(`thread-reply-input-${t1}`) as HTMLInputElement).value).toBe(
+      'Important reply text + typed during flight',
+    )
+
+    // 3. Submit without in-flight edits -> success clears input cleanly
+    fireEvent.click(replySubmit)
+    await waitFor(() => {
+      expect((view.getByTestId(`thread-reply-input-${t1}`) as HTMLInputElement).value).toBe('')
+    })
+  })
+})

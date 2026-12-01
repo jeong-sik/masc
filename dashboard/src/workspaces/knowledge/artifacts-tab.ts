@@ -1,16 +1,27 @@
 /**
- * `3 Knowledge > Lean Artifacts` Tab (`artifacts-tab.ts`)
+ * `3 Knowledge > Artifacts` Tab (`artifacts-tab.ts`)
  *
  * - `MasterDetail` + `VirtualList`: Published HTML / Markdown artifact list (`GET /api/v1/published-artifacts`).
+ * - Multi-document `DocumentTabs` bar with dirty indicator dot & tab reorder/close guard.
+ * - Artifact Check (`✓ 확인됨` / `확인`) badge & toggle wired to `published-artifact-checks.ts`.
+ * - Collaborative block-based Markdown editing (`ArtifactDraftEditor`) for Markdown artifacts.
  * - Safe sandboxed HTML iframe preview (`sandbox=""`) with authenticated `/api/v1/media/<sha256>`
- *   data-URI hydration (bounded & aborted cleanly) OR DOMPurify-sanitized Markdown render.
- * - Copy content, Copy SHA-256, Download `.html`/`.md`, revision switching — ZERO Office/HWP/PDF/Yjs bloat!
+ *   data-URI hydration for read-only HTML artifacts — ZERO Office/HWP/PDF/Yjs bloat!
  */
 
 import { html } from 'htm/preact'
+import './wiki-editor.css'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import {
+  fetchArtifactChecks,
+  resolveArtifactCheck,
+  setArtifactCheck,
+  type ArtifactCheckList,
+  type ArtifactCheckState,
+} from '../../api/published-artifact-checks'
+import type { PublishedArtifact } from '../../api/published-artifacts'
 import { authSession, canReadPublishedArtifacts, currentSessionEpoch, isEpochCurrent, isReadingSharedSource, sessionEpoch } from '../../core/auth'
 import { markViewSnapshot } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
@@ -29,6 +40,8 @@ import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
+import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
+import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
   asNonEmptyString,
   asSafeInt,
@@ -82,9 +95,37 @@ export async function fetchPublishedArtifactsList(signal: AbortSignal) {
   return ok<ArtifactListBundle>({ artifacts, diagnostics })
 }
 
+function toPublishedArtifactWire(item: PublishedArtifactItem): PublishedArtifact {
+  return {
+    id: item.id,
+    revision: item.revision,
+    title: item.title,
+    summary: item.summary,
+    format: item.format,
+    author: item.author,
+    created_at: item.createdAt,
+    task_id: item.taskId,
+    goal_id: item.goalId,
+    url: `/dashboard/#/knowledge/artifacts/${item.id}`,
+    body: { _blob: { sha256: item.sha256 } },
+  }
+}
+
 type HtmlHydrationState =
   | { readonly key: string; readonly kind: 'ready'; readonly result: SandboxedHtmlMediaHydrationResult }
   | { readonly key: string; readonly kind: 'error'; readonly message: string }
+
+function dirtyBlockMapsEqual(a: DraftDirtyBlockMap | undefined, b: DraftDirtyBlockMap): boolean {
+  const aKeys = a ? Object.keys(a) : []
+  const bKeys = Object.keys(b)
+  if (aKeys.length !== bKeys.length) return false
+  for (const k of bKeys) {
+    const av = a?.[k]
+    const bv = b[k]!
+    if (!av || av.text !== bv.text || av.baseRev !== bv.baseRev) return false
+  }
+  return true
+}
 
 export function ArtifactsTab(props: WorkspaceViewProps) {
   const session = authSession.value
@@ -99,6 +140,15 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const [selectedId, setSelectedId] = useState<string | null>(props.entityId ?? null)
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null)
+  const [openTabIds, setOpenTabIds] = useState<readonly string[]>(() => (props.entityId ? [props.entityId] : []))
+  const [editingDraftIds, setEditingDraftIds] = useState<Readonly<Record<string, boolean>>>({})
+  const [dirtyBlocksByArtifactId, setDirtyBlocksByArtifactId] = useState<
+    Readonly<Record<string, DraftDirtyBlockMap>>
+  >({})
+
+  const [checksList, setChecksList] = useState<ArtifactCheckList | null>(null)
+  const [togglingCheckId, setTogglingCheckId] = useState<string | null>(null)
+
   const [doc, setDoc] = useState<ArtifactDocumentData | null>(null)
   const [docError, setDocError] = useState<string | null>(null)
   const [htmlHydration, setHtmlHydration] = useState<HtmlHydrationState | null>(null)
@@ -109,6 +159,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const linkedArtifactAbsent = !loading && loadError === null && selectedId !== null
     && selectedId === (props.entityId ?? null) && !bundle.artifacts.some((a) => a.id === selectedId)
   const docAbortRef = useRef<AbortController | null>(null)
+  const checksAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -116,17 +167,45 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     return () => {
       mountedRef.current = false
       docAbortRef.current?.abort()
+      checksAbortRef.current?.abort()
     }
+  }, [])
+
+  const openArtifactTab = useCallback((id: string) => {
+    setSelectedId(id)
+    setSelectedRevision(null)
+    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
   }, [])
 
   // The address names an artifact: that one is selected, once for each address.
   useLayoutEffect(() => {
-    if (props.entityId) setSelectedId(props.entityId)
+    if (props.entityId) {
+      setSelectedId(props.entityId)
+      setOpenTabIds((prev) => (prev.includes(props.entityId!) ? prev : [...prev, props.entityId!]))
+    }
   }, [props.entityId])
 
   useEffect(() => {
     setSelectedRevision(null)
   }, [props.entityId])
+
+  const loadChecks = useCallback(async () => {
+    checksAbortRef.current?.abort()
+    const curSession = authSession.peek()
+    if (!canReadPublishedArtifacts(curSession)) {
+      setChecksList(null)
+      return
+    }
+    const ctrl = new AbortController()
+    checksAbortRef.current = ctrl
+    try {
+      const listing = await fetchArtifactChecks(ctrl.signal)
+      if (!mountedRef.current || ctrl.signal.aborted) return
+      setChecksList(listing)
+    } catch {
+      // Checks listing is optional in read-only or degraded test environments; never block artifact viewing.
+    }
+  }, [])
 
   const loadList = useCallback(async (reason: 'mount' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
@@ -143,6 +222,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     setLoading(true)
     setLoadError(null)
+    void loadChecks()
     const obs = await readPublishedArtifactsList(reason)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setLoading(false)
@@ -153,13 +233,18 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         // A read keeps what is selected: the artifact the reader picked, or
         // the one a link names, in the list or not. The document is read by
         // its id, so one the list does not hold is shown or says why not.
-        if (prev && (prev === props.entityId || obs.data.artifacts.some((a) => a.id === prev))) return prev
-        return obs.data.artifacts[0]?.id ?? null
+        const nextId = (prev && (prev === props.entityId || obs.data.artifacts.some((a) => a.id === prev)))
+          ? prev
+          : (obs.data.artifacts[0]?.id ?? null)
+        if (nextId) {
+          setOpenTabIds((tabs) => (tabs.includes(nextId) ? tabs : [...tabs, nextId]))
+        }
+        return nextId
       })
     } else if (obs.kind === 'failed') {
       setLoadError(obs.error.message)
     }
-  }, [props.entityId])
+  }, [props.entityId, loadChecks])
 
   useEffect(() => {
     void loadList('mount')
@@ -262,6 +347,37 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
   }, [doc, epoch, htmlDocKey, needsHtmlMediaHydration])
 
+  const resolveCheckState = useCallback((item: PublishedArtifactItem): ArtifactCheckState | null => {
+    if (!checksList || !item.sha256) return null
+    return resolveArtifactCheck(toPublishedArtifactWire(item), checksList)
+  }, [checksList])
+
+  const toggleCheck = useCallback(async (item: PublishedArtifactItem) => {
+    if (!checksList || !item.sha256) return
+    const state = resolveArtifactCheck(toPublishedArtifactWire(item), checksList)
+    if (state.kind !== 'known') {
+      pushShellToast(state.message, 'warning')
+      return
+    }
+    const nextChecked = !(state.check?.checked ?? false)
+    setTogglingCheckId(item.id)
+    try {
+      const updated = await setArtifactCheck(toPublishedArtifactWire(item), state.check, nextChecked)
+      if (!mountedRef.current) return
+      setChecksList((prev) => {
+        if (!prev) return prev
+        const rest = prev.checks.filter((c) => !(c.id === updated.id && c.revision === updated.revision))
+        return { ...prev, checks: [...rest, updated] }
+      })
+      pushShellToast(updated.checked ? '문서를 확인 완료로 표시했습니다.' : '문서 확인 표시를 해제했습니다.', 'success')
+    } catch (e) {
+      if (!mountedRef.current) return
+      pushShellToast(e instanceof Error ? e.message : '확인 상태를 변경하지 못했습니다.', 'error')
+    } finally {
+      if (mountedRef.current) setTogglingCheckId(null)
+    }
+  }, [checksList])
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return bundle.artifacts.filter((a) => {
@@ -272,6 +388,44 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       return true
     })
   }, [bundle.artifacts, formatFilter, query])
+
+  const tabItems = useMemo<readonly DocumentTabItem[]>(() => {
+    const byId = new Map(bundle.artifacts.map((a) => [a.id, a]))
+    return openTabIds.map((id) => {
+      const found = byId.get(id) ?? (doc?.artifact.id === id ? doc.artifact : null)
+      const dirtyCount = Object.keys(dirtyBlocksByArtifactId[id] ?? {}).length
+      return {
+        id,
+        kind: 'artifact' as const,
+        title: found?.title ?? id.slice(0, 16),
+        dirty: dirtyCount > 0,
+        badge: found ? found.format.toUpperCase() : undefined,
+      }
+    })
+  }, [openTabIds, bundle.artifacts, doc, dirtyBlocksByArtifactId])
+
+  const closeArtifactTab = useCallback((id: string) => {
+    setDirtyBlocksByArtifactId((prev) => {
+      if (prev[id] === undefined) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    setEditingDraftIds((prev) => {
+      if (!prev[id]) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    setOpenTabIds((prev) => {
+      const next = prev.filter((t) => t !== id)
+      if (selectedId === id) {
+        setSelectedId(next[next.length - 1] ?? null)
+        setSelectedRevision(null)
+      }
+      return next
+    })
+  }, [selectedId])
 
   const copyText = async (text: string, label: string) => {
     const copied = await copyToClipboard(text)
@@ -386,137 +540,257 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               ariaLabel="발행된 아티팩트 목록"
               getItemKey=${(a: PublishedArtifactItem) => a.id}
               empty=${html`<div class="kn-detail-pad"><span class="dtable-absent">발행된 HTML/Markdown 아티팩트가 없습니다.</span></div>`}
-              renderItem=${(a: PublishedArtifactItem) => html`
-                <button
-                  type="button"
-                  class="kn-row-btn"
-                  data-selected=${selectedId === a.id ? 'true' : 'false'}
-                  onClick=${() => {
-                    setSelectedId(a.id)
-                    setSelectedRevision(null)
-                  }}
-                >
-                  <div class="kn-row-top">
-                    <span class="kn-row-title">${a.title}</span>
-                    <span class=${`kn-badge ${a.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
-                      ${a.format.toUpperCase()}
-                    </span>
-                  </div>
-                  <div class="kn-row-meta">
-                    <${KeeperBadge} id=${a.author} size="sm" />
-                    <span class="mono tnum">r${a.revision}</span>
-                    <span class="tnum">${formatBytes(a.bytes)}</span>
-                    <span>${formatRelativeTime(a.createdAt)}</span>
-                  </div>
-                </button>
-              `}
+              renderItem=${(a: PublishedArtifactItem) => {
+                const checkState = resolveCheckState(a)
+                const isChecked = checkState?.kind === 'known' && checkState.check?.checked === true
+                return html`
+                  <button
+                    type="button"
+                    class="kn-row-btn"
+                    data-selected=${selectedId === a.id ? 'true' : 'false'}
+                    onClick=${() => openArtifactTab(a.id)}
+                  >
+                    <div class="kn-row-top">
+                      <span class="kn-row-title">${a.title}</span>
+                      <div class="kn-row-badges">
+                        ${isChecked && html`
+                          <span class="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>
+                        `}
+                        <span class=${`kn-badge ${a.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
+                          ${a.format.toUpperCase()}
+                        </span>
+                      </div>
+                    </div>
+                    <div class="kn-row-meta">
+                      <${KeeperBadge} id=${a.author} size="sm" />
+                      <span class="mono tnum">r${a.revision}</span>
+                      <span class="tnum">${formatBytes(a.bytes)}</span>
+                      <span>${formatRelativeTime(a.createdAt)}</span>
+                    </div>
+                  </button>
+                `
+              }}
             />
           `}
     </div>
   `
 
-  const detailPane = doc
+  const activeCheckState = doc ? resolveCheckState(doc.artifact) : null
+  const activeArtifact = doc?.artifact
+    ?? (selectedId ? bundle.artifacts.find((a) => a.id === selectedId) ?? null : null)
+  const activeEditorId =
+    activeArtifact !== null
+    && Boolean(editingDraftIds[activeArtifact.id])
+    && activeArtifact.format === 'markdown'
+      ? activeArtifact.id
+      : null
+
+  const handleEditorDirtyBlocksChange = useCallback((nextMap: DraftDirtyBlockMap, id: string) => {
+    setDirtyBlocksByArtifactId((prev) =>
+      dirtyBlockMapsEqual(prev[id], nextMap)
+        ? prev
+        : { ...prev, [id]: nextMap },
+    )
+  }, [])
+
+  const handleEditorPublished = useCallback((newRev: number) => {
+    if (!activeEditorId) return
+    setSelectedRevision(newRev)
+    void loadList('manual')
+    void loadDocument(activeEditorId, newRev)
+  }, [activeEditorId, loadList, loadDocument])
+
+  const handleEditorClose = useCallback(() => {
+    if (!activeEditorId) return
+    const hasUnsaved = Object.keys(dirtyBlocksByArtifactId[activeEditorId] ?? {}).length > 0
+    if (
+      hasUnsaved
+      && typeof window !== 'undefined'
+      && typeof window.confirm === 'function'
+      && !window.confirm('저장되지 않은 초안 편집이 있습니다. 편집을 버리고 읽기 보기로 돌아가시겠습니까?')
+    ) {
+      return
+    }
+    setEditingDraftIds((prev) => {
+      if (!prev[activeEditorId]) return prev
+      const next = { ...prev }
+      delete next[activeEditorId]
+      return next
+    })
+    setDirtyBlocksByArtifactId((prev) => {
+      if (prev[activeEditorId] === undefined) return prev
+      const next = { ...prev }
+      delete next[activeEditorId]
+      return next
+    })
+  }, [activeEditorId, dirtyBlocksByArtifactId])
+
+  const detailContent = activeEditorId && activeArtifact
     ? html`
         <div class="kn-detail-pad">
-          ${docError && html`<div class="kn-notice kn-notice--err" role="alert">${docError}</div>`}
-          <div class="kn-section-head">
-            <div class="kn-min-w-0">
-              <div class="kn-row-meta">
-                <span class="mono">${doc.artifact.id}</span>
-                <span class=${`kn-badge ${doc.artifact.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
-                  ${doc.artifact.format.toUpperCase()}
-                </span>
-                <span class="mono tnum">rev ${doc.artifact.revision}</span>
-                <span class="tnum">${formatBytes(doc.artifact.bytes)}</span>
-              </div>
-              <h2 class="kn-heading">${doc.artifact.title}</h2>
-              ${doc.artifact.summary && html`
-                <${MarkdownContent} class="kn-subcopy" text=${doc.artifact.summary} onNavigate=${props.onNavigate} />
-              `}
-            </div>
-            <div class="kn-actions">
-              <button type="button" class="btn-ghost" onClick=${() => void copyText(doc.content, '본문')}>본문 복사</button>
-              <button type="button" class="btn-primary" onClick=${() => downloadArtifact(doc)}>다운로드</button>
-              <${PopoverMenu}
-                align="right"
-                triggerLabel="⋯"
-                triggerClassName="btn-ghost"
-                triggerTestId="artifact-detail-actions"
-                popoverTestId="artifact-detail-actions-menu"
-                ariaLabel="아티팩트 추가 작업"
-                items=${[
-                  {
-                    id: 'copy-sha',
-                    testId: 'artifact-action-copy-sha',
-                    label: 'SHA-256 복사',
-                    description: doc.artifact.sha256 ? `${doc.artifact.sha256.slice(0, 12)}…` : '없음',
-                    disabled: !doc.artifact.sha256,
-                    onSelect: () => void copyText(doc.artifact.sha256, 'SHA-256'),
-                  },
-                  {
-                    id: 'metadata',
-                    testId: 'artifact-action-metadata',
-                    label: '메타데이터',
-                    onSelect: () => props.onInspect({
-                      title: `Artifact: ${doc.artifact.title}`,
-                      subtitle: `${doc.artifact.id} · r${doc.artifact.revision}`,
-                      kind: 'artifact',
-                      data: doc.artifact,
-                    }),
-                  },
-                ]}
-              />
-            </div>
-          </div>
-
-          <div class="kn-row-meta">
-            <${KeeperBadge} id=${doc.artifact.author} size="sm" />
-            <span class="mono kn-sha256" data-testid="artifact-sha256" title=${doc.artifact.sha256 || undefined}>
-              SHA-256: ${doc.artifact.sha256 || '없음'}
-            </span>
-            ${doc.artifact.goalId && html`
-              <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(`/work/goals/${encodeURIComponent(doc.artifact.goalId!)}`)}>
-                Goal: ${doc.artifact.goalId} →
-              </button>
-            `}
-            ${doc.artifact.taskId && html`
-              <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(`/work/tasks/${encodeURIComponent(doc.artifact.taskId!)}`)}>
-                Task: ${doc.artifact.taskId} →
-              </button>
-            `}
-            ${doc.revisions.length > 1 && html`
-              <select
-                class="kn-select"
-                value=${String(doc.artifact.revision)}
-                onChange=${(e: Event) => setSelectedRevision(Number((e.target as HTMLSelectElement).value))}
-                aria-label="리비전 선택"
-              >
-                ${doc.revisions.map((r) => html`
-                  <option key=${r.revision} value=${String(r.revision)}>rev ${r.revision} (${r.sha256.slice(0, 8)})</option>
-                `)}
-              </select>
-            `}
-          </div>
-
-          ${doc.artifact.format === 'html'
-            ? renderHtmlPreview(doc)
-            : html`
-                <article class="kn-md-panel">
-                  <${MarkdownContent} text=${doc.content} document onNavigate=${props.onNavigate} />
-                </article>
-              `}
+          <${ArtifactDraftEditor}
+            key=${activeArtifact.id}
+            artifactId=${activeArtifact.id}
+            artifactTitle=${activeArtifact.title}
+            artifactRevision=${activeArtifact.revision}
+            initialDirtyBlocks=${dirtyBlocksByArtifactId[activeArtifact.id]}
+            onDirtyBlocksChange=${handleEditorDirtyBlocksChange}
+            onPublished=${handleEditorPublished}
+            onClose=${handleEditorClose}
+            onNavigate=${props.onNavigate}
+          />
         </div>
       `
-    : docLoading
-      ? html`<div class="kn-detail-pad"><span class="dtable-absent">아티팩트 본문 불러오는 중…</span></div>`
-      : docError
-        ? html`
-            <div class="kn-detail-pad">
-              ${linkedArtifactAbsent && html`<${LinkedItemAbsent} kind="아티팩트" id=${selectedId} class="kn-notice kn-notice--warn" />`}
-              <div class="kn-notice kn-notice--err" role="alert">${docError}</div>
+    : doc
+      ? html`
+          <div class="kn-detail-pad">
+            ${docError && html`<div class="kn-notice kn-notice--err" role="alert">${docError}</div>`}
+            <div class="kn-section-head">
+              <div class="kn-min-w-0">
+                <div class="kn-row-meta">
+                  <span class="mono">${doc.artifact.id}</span>
+                  <span class=${`kn-badge ${doc.artifact.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
+                    ${doc.artifact.format.toUpperCase()}
+                  </span>
+                  <span class="mono tnum">rev ${doc.artifact.revision}</span>
+                  <span class="tnum">${formatBytes(doc.artifact.bytes)}</span>
+                </div>
+                <h2 class="kn-heading">${doc.artifact.title}</h2>
+                ${doc.artifact.summary && html`
+                  <${MarkdownContent} class="kn-subcopy" text=${doc.artifact.summary} onNavigate=${props.onNavigate} />
+                `}
+              </div>
+              <div class="kn-actions">
+                ${activeCheckState && activeCheckState.kind === 'known' && html`
+                  <button
+                    type="button"
+                    class=${`kn-check-btn ${activeCheckState.check?.checked ? 'kn-check-btn--checked' : 'btn-ghost'}`}
+                    aria-pressed=${activeCheckState.check?.checked ? 'true' : 'false'}
+                    disabled=${togglingCheckId === doc.artifact.id}
+                    data-testid="artifact-check-toggle"
+                    onClick=${() => void toggleCheck(doc.artifact)}
+                  >
+                    ${activeCheckState.check?.checked ? '✓ 확인됨' : '✓ 확인'}
+                  </button>
+                `}
+                ${activeCheckState && activeCheckState.kind === 'unknown' && html`
+                  <span class="kn-badge kn-badge--warn" data-testid="artifact-check-unknown" title=${activeCheckState.message}>
+                    확인 상태 불명
+                  </span>
+                `}
+                ${doc.artifact.format === 'markdown' && canListArtifacts && html`
+                  <button
+                    type="button"
+                    class="btn-primary"
+                    data-testid="artifact-open-draft-btn"
+                    onClick=${() => setEditingDraftIds((prev) => (prev[doc.artifact.id] ? prev : { ...prev, [doc.artifact.id]: true }))}
+                  >
+                    공동 편집 (Draft)
+                  </button>
+                `}
+                <button type="button" class="btn-ghost" onClick=${() => void copyText(doc.content, '본문')}>본문 복사</button>
+                <button type="button" class="btn-primary" onClick=${() => downloadArtifact(doc)}>다운로드</button>
+                <${PopoverMenu}
+                  align="right"
+                  triggerLabel="⋯"
+                  triggerClassName="btn-ghost"
+                  triggerTestId="artifact-detail-actions"
+                  popoverTestId="artifact-detail-actions-menu"
+                  ariaLabel="아티팩트 추가 작업"
+                  items=${[
+                    {
+                      id: 'copy-sha',
+                      testId: 'artifact-action-copy-sha',
+                      label: 'SHA-256 복사',
+                      description: doc.artifact.sha256 ? `${doc.artifact.sha256.slice(0, 12)}…` : '없음',
+                      disabled: !doc.artifact.sha256,
+                      onSelect: () => void copyText(doc.artifact.sha256, 'SHA-256'),
+                    },
+                    {
+                      id: 'metadata',
+                      testId: 'artifact-action-metadata',
+                      label: '메타데이터',
+                      onSelect: () => props.onInspect({
+                        title: `Artifact: ${doc.artifact.title}`,
+                        subtitle: `${doc.artifact.id} · r${doc.artifact.revision}`,
+                        kind: 'artifact',
+                        data: doc.artifact,
+                      }),
+                    },
+                  ]}
+                />
+              </div>
             </div>
-          `
-        : null
+
+            <div class="kn-row-meta">
+              <${KeeperBadge} id=${doc.artifact.author} size="sm" />
+              <span class="mono kn-sha256" data-testid="artifact-sha256" title=${doc.artifact.sha256 || undefined}>
+                SHA-256: ${doc.artifact.sha256 || '없음'}
+              </span>
+              ${doc.artifact.goalId && html`
+                <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(`/work/goals/${encodeURIComponent(doc.artifact.goalId!)}`)}>
+                  Goal: ${doc.artifact.goalId} →
+                </button>
+              `}
+              ${doc.artifact.taskId && html`
+                <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(`/work/tasks/${encodeURIComponent(doc.artifact.taskId!)}`)}>
+                  Task: ${doc.artifact.taskId} →
+                </button>
+              `}
+              ${doc.revisions.length > 1 && html`
+                <select
+                  class="kn-select"
+                  value=${String(doc.artifact.revision)}
+                  onChange=${(e: Event) => setSelectedRevision(Number((e.target as HTMLSelectElement).value))}
+                  aria-label="리비전 선택"
+                >
+                  ${doc.revisions.map((r) => html`
+                    <option key=${r.revision} value=${String(r.revision)}>rev ${r.revision} (${r.sha256.slice(0, 8)})</option>
+                  `)}
+                </select>
+              `}
+            </div>
+
+            ${doc.artifact.format === 'html'
+              ? renderHtmlPreview(doc)
+              : html`
+                  <article class="kn-md-panel">
+                    <${MarkdownContent} text=${doc.content} document onNavigate=${props.onNavigate} />
+                  </article>
+                `}
+          </div>
+        `
+      : docLoading
+        ? html`<div class="kn-detail-pad"><span class="dtable-absent">아티팩트 본문 불러오는 중…</span></div>`
+        : docError
+          ? html`
+              <div class="kn-detail-pad">
+                ${linkedArtifactAbsent && html`<${LinkedItemAbsent} kind="아티팩트" id=${selectedId} class="kn-notice kn-notice--warn" />`}
+                <div class="kn-notice kn-notice--err" role="alert">${docError}</div>
+              </div>
+            `
+          : null
+
+  const detailPane = detailContent
+    ? html`
+        <div class="kn-detail-with-tabs">
+          <${DocumentTabs}
+            tabs=${tabItems}
+            activeId=${selectedId}
+            ariaLabel="열린 아티팩트 문서 탭"
+            onSelect=${(id: string) => {
+              setSelectedId(id)
+              setSelectedRevision(null)
+            }}
+            onClose=${closeArtifactTab}
+            onReorder=${(fromIdx: number, toIdx: number) => {
+              setOpenTabIds((prev) => reorderDocumentTabs(prev, fromIdx, toIdx))
+            }}
+          />
+          ${detailContent}
+        </div>
+      `
+    : null
 
   return html`
     <${MasterDetail}

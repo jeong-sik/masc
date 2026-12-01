@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+
+import { html } from 'htm/preact'
+import { cleanup, fireEvent, render } from '@testing-library/preact'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('DocumentTabs (overflow-tabs)', () => {
+  const sampleTabs: readonly DocumentTabItem[] = [
+    { id: 'doc-1', kind: 'wiki', title: 'Architecture', dirty: false },
+    { id: 'doc-2', kind: 'wiki', title: 'Roadmap', dirty: true },
+    { id: 'doc-3', kind: 'wiki', title: 'Runbook', dirty: false },
+  ]
+
+  it('shows dirty dot and requires inline confirmation before closing a dirty tab', () => {
+    const onSelect = vi.fn()
+    const onClose = vi.fn()
+    const view = render(html`
+      <${DocumentTabs}
+        tabs=${sampleTabs}
+        activeId="doc-2"
+        onSelect=${onSelect}
+        onClose=${onClose}
+      />
+    `)
+
+    expect(view.queryByTestId('doc-tab-dirty-doc-2')).not.toBeNull()
+    expect(view.queryByTestId('doc-tab-dirty-doc-1')).toBeNull()
+
+    // Closing clean tab closes immediately
+    fireEvent.click(view.getByTestId('doc-tab-close-doc-1'))
+    expect(onClose).toHaveBeenCalledWith('doc-1')
+    expect(view.queryByTestId('doc-tab-close-confirm')).toBeNull()
+
+    // Closing dirty tab opens accessible inline alertdialog instead of closing immediately
+    fireEvent.click(view.getByTestId('doc-tab-close-doc-2'))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(view.queryByTestId('doc-tab-close-confirm')).not.toBeNull()
+
+    // Confirming closes the dirty tab
+    fireEvent.click(view.getByTestId('doc-tab-close-confirm-btn'))
+    expect(onClose).toHaveBeenCalledWith('doc-2')
+  })
+
+  it('supports ARIA keyboard navigation, Alt+Arrow reorder, and overflow menu', () => {
+    const onSelect = vi.fn()
+    const onClose = vi.fn()
+    const onReorder = vi.fn()
+    const view = render(html`
+      <${DocumentTabs}
+        tabs=${sampleTabs}
+        activeId="doc-1"
+        maxVisible=${2}
+        onSelect=${onSelect}
+        onClose=${onClose}
+        onReorder=${onReorder}
+      />
+    `)
+
+    expect(view.queryByTestId('doc-tabs-overflow-trigger')).not.toBeNull()
+    const firstTab = view.getByTestId('doc-tab-doc-1')
+    fireEvent.keyDown(firstTab, { key: 'ArrowRight' })
+    expect(onSelect).toHaveBeenCalledWith('doc-2')
+
+    fireEvent.keyDown(firstTab, { key: 'ArrowRight', altKey: true })
+    expect(onReorder).toHaveBeenCalledWith(0, 1)
+    expect(reorderDocumentTabs(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a'])
+  })
+})

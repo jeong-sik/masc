@@ -20,8 +20,10 @@ let includes resume seq =
   | From_seq from -> seq >= from
 ;;
 
-let replay ?base_path ~redact_text ~resume entries =
-  let _, rev_frames =
+(* The projection after every entry, and the frames of the entries from
+   [resume] on. *)
+let fold ?base_path ~redact_text ~resume entries =
+  let projection, rev_frames =
     List.fold_left
       (fun (projection, acc) (entry : Keeper_chat_event_log.journaled_event) ->
          let projection, frames =
@@ -38,5 +40,14 @@ let replay ?base_path ~redact_text ~resume entries =
       (Projection.initial, [])
       entries
   in
-  List.rev rev_frames
+  projection, List.rev rev_frames
+;;
+
+let replay ?base_path ~redact_text ~resume entries =
+  snd (fold ?base_path ~redact_text ~resume entries)
+;;
+
+let open_item_ends ?base_path ~redact_text ~timestamp entries =
+  let projection, _ = fold ?base_path ~redact_text ~resume:Whole_turn entries in
+  snd (Projection.close_open_items ~timestamp projection)
 ;;

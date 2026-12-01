@@ -69,8 +69,9 @@ val interpret : keeper_name:string -> string -> (t, rejection) result
     the thread must be {!Ag_ui.keeper_thread_id} of [keeper_name].
 
     A [null] [protocolVersion] or [resume] reads as absent, as
-    [@ag-ui/client] reads a [null] it receives. A key given twice keeps its
-    last value, as [JSON.parse] does. *)
+    [@ag-ui/client] reads a [null] it receives. The last [protocolVersion]
+    and [resume] values are used. The generated reader checks each
+    [messages] field for the required shape, including earlier duplicates. *)
 
 val rejection_message : rejection -> string
 (** The body of the 400 response. *)

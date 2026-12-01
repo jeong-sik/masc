@@ -67,7 +67,7 @@ let parse_shape body =
   | exception Atdgen_runtime.Oj_run.Error message -> Error (Not_run_agent_input message)
 ;;
 
-(* A key's last value, as JSON.parse and atdgen's record readers keep it. *)
+(* Pick the last value for keys read directly from a parsed object. *)
 let field name fields =
   List.fold_left (fun found (key, value) -> if String.equal key name then Some value else found)
     None fields

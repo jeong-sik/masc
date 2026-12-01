@@ -150,7 +150,7 @@ related: []
 - 사본 규칙: 사람만 바꾼다. 바꾸는 PR 은 따르는 upstream 판을 본문에 적는다. 리뷰어는 `curl -sL https://ag-ui.com/spec/1.0/schema.json | shasum -a 256` 로 값을 다시 잰다. masc 가 따를 1.x 새 판이 나오면 다시 받는다.
 - 사본 확인: 시험이 사본의 sha256 을 `SOURCE` 값과 비교한다. 이 비교는 실수로 고친 사본을 잡는다. 사본과 값을 같이 고친 변경은 잡지 못하고, 위 리뷰 규칙이 막는다.
 - fixture: frame 생성자마다, CUSTOM 이름마다 하나 이상 둔다. fixture 표는 생성자를 받아 fixture 를 돌려주는 빠짐없는 `match` 로 만든다. 생성자를 더하고 fixture 를 더하지 않으면 컴파일이 실패한다.
-  - CUSTOM 이름: `test/keeper_chat_wire/custom_name_sources.ml` 의 `source` 가 이름마다 journal 이벤트를 돌려준다. fixture 는 그 이벤트를 서버 projection(`Server_keeper_chat_agui_projection.project`)에 넣어 나온 frame 이다(`custom_name_cases.ml`). 값을 손으로 옮겨 적지 않으므로 서버와 어긋나지 않는다. `masc.MASC_EVENT` 는 journal 이 아니라 event bus 의 delivery 로 `/ag-ui/events` 의 frame 함수(`Server_mcp_transport_http_agui.For_testing.masc_event_of_delivery`)가 만든다.
+  - CUSTOM 이름: `test/keeper_chat_wire/custom_name_sources.ml` 의 `source` 가 이름마다 journal 이벤트를 돌려준다. fixture 는 그 이벤트를 서버 projection(`Server_keeper_chat_agui_projection.project`)에 넣어 나온 frame 이다(`custom_name_cases.ml`). fixture 는 이 입력이 만드는 frame 을 확인한다. `masc.MASC_EVENT` 는 event bus 의 delivery 로 `/ag-ui/events` 의 frame 함수(`Server_mcp_transport_http_agui.For_testing.masc_event_of_delivery`)가 만든다.
     - projection 은 live·재생 길처럼 임시 base path 의 첨부 store 에서 meta 를 읽는다. `masc.KEEPER_ATTACHMENT` 는 고정 PNG 를 store 에 넣고(`Attachment_store.put ~now`) 그 id 를 쓴다. frame 에 store meta(`sha256`)가 없으면 생성기가 멈춘다. store 에 meta 가 없을 때 projection 이 만드는 모양은 fixture 에 두지 않는다.
     - 턴 밖의 첨부(run 없음, `runId` 없음)도 projection 의 frame 으로 둔다(`projected masc.KEEPER_ATTACHMENT before RUN_STARTED (no run_id)`).
     - 손으로 쓴 case 는 option 조합(`runId` 없음, null 값 등)만 남긴다. projection 이 같은 frame 을 만드는 손 case 는 두지 않는다.

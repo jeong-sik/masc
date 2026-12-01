@@ -7,7 +7,7 @@ import { html } from 'htm/preact'
 import { useRef } from 'preact/hooks'
 import type { VNode } from 'preact'
 import { Callout, ProblemNote, sessionEndedWords } from './notes'
-import type { Act, Step, TalkModel, TalkView } from './talk'
+import { requestInFlight, type Act, type Step, type TalkModel, type TalkView } from './talk'
 import { messageLimitBytes } from './talk-wire'
 import type { TalkRefusal, TalkShown, Unsendable } from './talk-wire'
 
@@ -99,6 +99,7 @@ function actWords(act: Act): string {
   switch (act.kind) {
     case 'sending': return 'Keeper에게 보내고 답을 기다리고 있어요…'
     case 'starting': return '새 대화를 시작하고 있어요…'
+    case 'refreshing_answer': return 'Keeper가 답했어요. 대화 기록을 다시 불러오고 있어요…'
     case 'answered':
       return act.answer.recorded ? 'Keeper가 답했어요.' : 'Keeper가 답했어요. 이 답은 대화 기록에 남지 않아서 여기에만 보여요.'
     case 'started': return '새 대화를 시작했어요.'
@@ -155,7 +156,11 @@ export function SayPart({ talk, view, card }: {
 }): VNode {
   const act = talk.act.value
   const field = useRef<HTMLTextAreaElement>(null)
-  const busy = act.kind === 'sending' || act.kind === 'starting' || act.kind === 'leaving' || view.kind === 'leaving'
+  const busy = requestInFlight(act) || act.kind === 'leaving' || view.kind === 'leaving'
+  const answer = act.kind === 'refreshing_answer' || act.kind === 'answered' ? act.answer : null
+  const recorded = answer?.recorded ?? null
+  const inHistory = recorded !== null && view.kind === 'read' && view.conversation.id === recorded.conversationId
+    && view.conversation.turns.some((turn) => turn.id === recorded.turnId && turn.outcome.kind === 'answered')
   const canSay = view.kind === 'read' && !busy
   const canStart = (view.kind === 'read' || view.kind === 'failed') && !busy
   // The field is emptied only once the Keeper answered; a message refused,
@@ -185,11 +190,11 @@ export function SayPart({ talk, view, card }: {
           </div>
         `
       : null}
-    ${act.kind === 'answered' && !act.answer.recorded
+    ${answer !== null && !inHistory
       ? html`
           <div class="turn-part">
-            <p class="turn-head">Keeper의 답 · <span class="mono">${act.answer.model}</span></p>
-            <p class="turn-text">${act.answer.text}</p>
+            <p class="turn-head">Keeper의 답 · <span class="mono">${answer.model}</span></p>
+            <p class="turn-text">${answer.text}</p>
           </div>
         `
       : null}

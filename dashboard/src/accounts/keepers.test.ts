@@ -508,7 +508,7 @@ describe('the Keepers panel', () => {
     ['with a model the server did not find', { assigning: [['alpha', { kind: 'refused', runtimeId: 'rt_sonnet', problem: { kind: 'refused', status: 404, reason: null }, attempts: 1 }]] }],
     ['with an assignment whose answer could not be read', { assigning: [['alpha', { kind: 'unknown', runtimeId: 'rt_sonnet', problem: { kind: 'unreadable' }, attempts: 3 }]] }],
     ['while the browser leaves', { making: { kind: 'leaving' }, assigning: [['alpha', { kind: 'leaving' }]] }],
-    ['with a conversation open', { talk: { kind: 'read', keeperId: 'alpha', conversation: { id: 'cv_1', earlier: 0, turns: [{ message: '안녕', askedAtMs: 1, outcome: { kind: 'answered', text: '네', model: 'claude-sonnet-5', atMs: 2 } }] } } }],
+    ['with a conversation open', { talk: { kind: 'read', keeperId: 'alpha', conversation: { id: 'cv_1', earlier: 0, turns: [{ id: 'turn_1', message: '안녕', askedAtMs: 1, outcome: { kind: 'answered', text: '네', model: 'claude-sonnet-5', atMs: 2 } }] } } }],
     ['with a conversation that could not be read', { talk: { kind: 'failed', keeperId: 'alpha', failure: { problem: { kind: 'unreachable' }, attempts: 1 }, next: 'idle' } }],
   ]
   const count = (selector: string) => steps.map(([name, shows]) => {

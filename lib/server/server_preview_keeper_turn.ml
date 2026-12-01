@@ -253,12 +253,16 @@ let native_error posture =
     Error (E.Internal unexpected_refusal)
 ;;
 
+type recording =
+  { conversation_id : Conversation.Conversation_id.t
+  ; turn_id : Conversation.Turn_id.t
+  ; continued : bool
+  }
+
 type answered =
   { model : string
   ; text : string
-  ; conversation : (Conversation.Conversation_id.t * bool) option
-      (** The conversation of the turn, and whether the turn resumed the
-          vendor session of it. A Codex turn has none. *)
+  ; recording : recording option  (** A Codex turn has none. *)
   }
 
 (* The turn of a conversation (plan S1b-3). The conversation of the Keeper is
@@ -352,7 +356,12 @@ let call_claude
        Ok
          { model = answer.model
          ; text = answer.text
-         ; conversation = Some (conversation.Conversation.conversation_id, answer.resumed)
+         ; recording =
+             Some
+               { conversation_id = conversation.Conversation.conversation_id
+               ; turn_id = Conversation.asked_turn_id asked
+               ; continued = answer.resumed
+               }
          }
      | Error failure ->
        logged ~keeper_id (Conversation.error_to_string failure);
@@ -401,7 +410,7 @@ let call_codex
       ~prompt:message
       ~images:[]
     |> Result.map (fun (turn : Runtime_codex_app_server.turn_result) ->
-      { model = turn.model; text = turn.text; conversation = None })
+      { model = turn.model; text = turn.text; recording = None })
     |> Result.map_error (fun failure ->
       logged ~keeper_id (Runtime_codex_app_server.error_to_string failure);
       E.of_failure (codex_failure failure) ~silent_after_s:turn_timeout_s ~in_conversation:false))
@@ -430,7 +439,7 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
        the account: its key is read there, and the removal of an account
        takes the same call before it removes the key (RFC
        a-persons-api-key-is-their-own-provider-account 3.6). *)
-    let* prepared_runtime_id, { model; text; conversation } =
+    let* prepared_runtime_id, { model; text; recording } =
       Runtime_account_call.one_call_of
         provider_account_id
         ~busy:(E.Account_call_running E.Runtime_account)
@@ -481,10 +490,11 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
           ; "text", `String text
           ]
           @
-          match conversation with
-          | Some (conversation_id, continued) ->
+          match recording with
+          | Some { conversation_id; turn_id; continued } ->
             [ ( "conversation_id"
               , `String (Conversation.Conversation_id.to_string conversation_id) )
+            ; "turn_id", `String (Conversation.Turn_id.to_string turn_id)
             ; "continued", `Bool continued
             ]
           | None -> []))

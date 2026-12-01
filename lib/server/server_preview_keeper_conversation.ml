@@ -66,7 +66,10 @@ let read_request_of query =
 
 let turn_json (turn : Conversation.recorded) =
   `Assoc
-    ([ "message", `String turn.message; "asked_at_ms", `Int turn.asked_at_ms ]
+    ([ "turn_id", `String (Conversation.Turn_id.to_string turn.turn_id)
+      ; "message", `String turn.message
+      ; "asked_at_ms", `Int turn.asked_at_ms
+      ]
      @
      match turn.outcome with
      | Conversation.Answered { text; model; at_ms; session_id = (_ : string) } ->

@@ -49,6 +49,7 @@ export type Act =
   | { readonly kind: 'not_sent'; readonly why: Unsendable; readonly attempts: number }
   | { readonly kind: 'sending'; readonly message: string }
   | { readonly kind: 'starting' }
+  | { readonly kind: 'refreshing_answer'; readonly answer: Answered }
   | { readonly kind: 'answered'; readonly answer: Answered }
   | { readonly kind: 'started' }
   | { readonly kind: 'refused'; readonly step: Step; readonly problem: TalkRefused; readonly attempts: number }
@@ -105,6 +106,7 @@ function failedBefore(before: Act, step: Step): number {
     case 'idle':
     case 'sending':
     case 'starting':
+    case 'refreshing_answer':
     case 'answered':
     case 'started':
     case 'leaving':
@@ -130,7 +132,8 @@ function outcomeOf<T>(step: Step, answer: TalkAnswer<T>, done: (value: T) => Act
 }
 
 /** Whether a request runs, so another is not sent. */
-const running = (now: Act): boolean => now.kind === 'sending' || now.kind === 'starting'
+export const requestInFlight = (now: Act): boolean =>
+  now.kind === 'sending' || now.kind === 'starting' || now.kind === 'refreshing_answer'
 
 export function createTalk({ send, leave, left, token }: TalkDeps): TalkModel {
   const view = signal<TalkView>({ kind: 'closed' })
@@ -205,9 +208,9 @@ export function createTalk({ send, leave, left, token }: TalkDeps): TalkModel {
       could not be read: a new conversation is the way past a record that
       cannot be read, and a message asks for one read first (`sayTo`). Then the
       conversation is read again, for the record holds the turn whatever the
-      page heard of it, and only after that reading is what the request came
-      to shown: its words speak of the conversation on the page. Until then
-      the request runs, so nothing else is sent. */
+      page heard of it. Show an acknowledged answer while reading the
+      record. Other outcomes settle after the read. Until then the request
+      runs, so nothing else is sent. */
   const ask = async <T>(
     step: Step,
     during: Act,
@@ -217,7 +220,7 @@ export function createTalk({ send, leave, left, token }: TalkDeps): TalkModel {
     const now = view.peek()
     const csrfToken = token()
     const keeperId = now.kind === 'read' || now.kind === 'failed' ? now.keeperId : null
-    if (left() || keeperId === null || running(act.peek()) || csrfToken === null) return null
+    if (left() || keeperId === null || requestInFlight(act.peek()) || csrfToken === null) return null
     const mine = opened
     const attempts = failedBefore(act.peek(), step) + 1
     act.value = during
@@ -231,6 +234,7 @@ export function createTalk({ send, leave, left, token }: TalkDeps): TalkModel {
     }
     // A reading that failed before counts on, so the same failure again is announced again.
     const before = view.peek()
+    if (outcome.kind === 'answered') act.value = { kind: 'refreshing_answer', answer: outcome.answer }
     await read(keeperId, before.kind === 'failed' ? before.failure.attempts : 0)
     if (mine !== opened) return null
     // A reading that found the session ended says so in the line of the conversation.
@@ -240,7 +244,7 @@ export function createTalk({ send, leave, left, token }: TalkDeps): TalkModel {
 
   const sayTo = (message: string): Promise<Act | null> => {
     const selected = view.peek()
-    if (left() || selected.kind !== 'read' || running(act.peek())) return Promise.resolve(null)
+    if (left() || selected.kind !== 'read' || requestInFlight(act.peek())) return Promise.resolve(null)
     const why = unsendable(message)
     if (why !== null) {
       act.value = { kind: 'not_sent', why, attempts: failedBefore(act.peek(), 'say') + 1 }

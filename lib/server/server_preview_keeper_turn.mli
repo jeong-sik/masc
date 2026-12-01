@@ -63,8 +63,10 @@ val max_message_bytes : int
 (** [POST {!Auth_preview_keeper.turn_path}] for [person]. The body is
     [{"keeper_id": <name>, "message": <text>}], and the answer is a 200 JSON
     [{"keeper_id":...,"runtime_id":...,"model":...,"text":...,
-    "conversation_id":...,"continued":...}]. [continued] is whether the client
-    resumed the session of an earlier turn of the conversation.
+    "conversation_id":...,"turn_id":...,"continued":...}]. [turn_id] is the
+    identity in the conversation record. [continued] is whether the client
+    resumed the session of an earlier turn of the conversation. A Codex turn
+    omits all three recording fields.
 
     The optional [expected_conversation_id] is a conversation id or [null]
     for a view with no current conversation. When supplied to a Claude Code

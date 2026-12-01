@@ -56,6 +56,7 @@
 (** The type that a purge record of the authorization log names a
     conversation by (plan S1b-3c). *)
 module Conversation_id = Authz_types.Conversation_id
+module Turn_id : Authz_id.S
 
 (** The directory of the conversations of one person. *)
 type root
@@ -208,7 +209,8 @@ type outcome =
           turn, or the row of its end was not written. *)
 
 type recorded =
-  { message : string
+  { turn_id : Turn_id.t
+  ; message : string
   ; asked_at_ms : int
   ; outcome : outcome
   }
@@ -278,6 +280,9 @@ val session_id : turn -> string option
 
 (** A turn whose [asked] row is written. *)
 type asked
+
+(** The identity written in the conversation's turn record. *)
+val asked_turn_id : asked -> Turn_id.t
 
 (** Append the [asked] row of the turn. An error means the row was not
     written, and the caller starts no client. *)

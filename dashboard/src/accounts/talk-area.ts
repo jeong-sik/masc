@@ -156,7 +156,7 @@ function Read({ conversation, said }: { readonly conversation: Conversation; rea
     ${conversation.earlier > 0 ? html`<p class="hint">이전 대화 ${conversation.earlier}개는 아직 여기서 볼 수 없어요.</p>` : null}
     ${conversation.turns.length === 0
       ? null
-      : html`<ol class="turns" aria-labelledby=${said}>${conversation.turns.map((turn, at) => html`<${TurnItem} key=${at} turn=${turn} />`)}</ol>`}
+      : html`<ol class="turns" aria-labelledby=${said}>${conversation.turns.map((turn) => html`<${TurnItem} key=${turn.id} turn=${turn} />`)}</ol>`}
   `
 }
 

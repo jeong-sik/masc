@@ -65,8 +65,8 @@ val start
       deletion failed has ["deletion": "failed"] after these fields.
     - [conversation_id]: the conversation whose turns follow. It is the one
       [query] names, or the current one, or [null] with no turn.
-    - [turns]: the turns in order. Each has [message], [asked_at_ms] and
-      [outcome]:
+    - [turns]: the turns in order. Each has [turn_id], [message],
+      [asked_at_ms] and [outcome]:
       - ["answered"], with [text], [model] and [answered_at_ms]
       - ["failed"], with [failure] (the kind, as the record spells it),
         [failed_at_ms], and [model_may_have_read]

@@ -236,7 +236,8 @@ type outcome =
   | Unrecorded
 
 type recorded =
-  { message : string
+  { turn_id : Turn_id.t
+  ; message : string
   ; asked_at_ms : int
   ; outcome : outcome
   }
@@ -248,12 +249,12 @@ type recorded =
    record. [row] counts from 1, as the rows of the file do. *)
 let turns_of rows =
   let closed turns = function
-    | Some ((_ : Turn_id.t), turn) -> turn :: turns
+    | Some turn -> turn :: turns
     | None -> turns
   in
   let closes asked turn_id =
     match asked with
-    | Some (asked_id, turn) when Turn_id.equal asked_id turn_id -> Some turn
+    | Some (turn : recorded) when Turn_id.equal turn.turn_id turn_id -> Some turn
     | Some _ | None -> None
   in
   let rec turns row read asked = function
@@ -262,7 +263,7 @@ let turns_of rows =
       turns
         (row + 1)
         (closed read asked)
-        (Some (turn_id, { message; asked_at_ms = at_ms; outcome = Unrecorded }))
+        (Some { turn_id; message; asked_at_ms = at_ms; outcome = Unrecorded })
         rest
     | Answered_row { turn_id; text; model; session_id; at_ms } :: rest ->
       (match closes asked turn_id with
@@ -632,6 +633,8 @@ type asked =
   { turns : string
   ; turn_id : Turn_id.t
   }
+
+let asked_turn_id (asked : asked) = asked.turn_id
 
 let ask (turn : turn) ~message ~draw ~now_ms =
   let* turn_id = Turn_id.of_string (draw ()) |> Result.map_error (fun error -> Id_not_drawn error) in

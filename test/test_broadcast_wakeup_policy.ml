@@ -841,6 +841,77 @@ let test_external_sender_with_keeper_name_stays_external () =
     (speaker.speaker_authority = Keeper_chat_store.External)
 ;;
 
+let post_http_broadcast ~router ~token content =
+  let body = Yojson.Safe.to_string (`Assoc ["message", `String content]) in
+  let request =
+    Printf.sprintf
+      "POST /api/v1/broadcast HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      token (String.length body) body
+  in
+  let connection = Httpun.Server_connection.create (fun reqd ->
+    Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+  let input = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
+  ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+  let response = Buffer.create 512 in
+  let rec drain () =
+    match Httpun.Server_connection.next_write_operation connection with
+    | `Write iovecs ->
+      let written = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+        Buffer.add_string response (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+        total + iov.len) 0 iovecs in
+      Httpun.Server_connection.report_write_result connection (`Ok written);
+      drain ()
+    | `Yield | `Close _ -> ()
+  in
+  drain ();
+  match Astring.String.cut ~sep:"\r\n\r\n" (Buffer.contents response) with
+  | Some (head, body) when String.starts_with ~prefix:"HTTP/1.1 200 " head ->
+    Yojson.Safe.from_string body
+  | Some (head, _) -> failf "unexpected broadcast response: %s" head
+  | None -> fail "the broadcast produced no HTTP receipt"
+;;
+
+let test_http_broadcast_records_external_sender () =
+  with_workspace_env @@ fun env config ->
+  Eio.Switch.run @@ fun sw ->
+  Mirage_crypto_rng_unix.use_default ();
+  List.iter (persist_meta config) ["beta"; "alpha"];
+  let from_agent = "beta" in
+  let content = "status sent over HTTP" in
+  Auth.save_auth_config config.base_path
+    { Masc_domain.default_auth_config with enabled = true; require_token = true };
+  let token = match Auth.create_token config.base_path ~agent_name:from_agent ~role:Masc_domain.Worker with
+    | Ok (token, _) -> token
+    | Error error -> fail (Masc_domain.masc_error_to_string error)
+  in
+  let state = Mcp_server.For_testing.create_state ~base_path:config.base_path in
+  let previous_state = Server_auth.For_testing.snapshot_server_state () in
+  Eio.Switch.on_release sw (fun () -> Server_auth.For_testing.restore_server_state previous_state);
+  Server_auth.publish_server_state state;
+  let router = Server_routes_http_routes_dashboard.add_routes
+    ~sw ~clock:(Eio.Stdenv.clock env) (Http_server_eio.Router.create ()) in
+  let receipt = post_http_broadcast ~router ~token content in
+  let open Yojson.Safe.Util in
+  check bool "the real route admitted this broadcast" true (receipt |> member "ok" |> to_bool);
+  check string "the authenticated sender is retained" from_agent
+    (receipt |> member "from_agent" |> to_string);
+  let request_id = receipt |> member "request_id" |> to_string in
+  let stored =
+    match Workspace_broadcast.find_broadcast ~request_id config ~from_agent ~content with
+    | Ok (Some delivery) -> delivery
+    | Ok None -> fail "the HTTP broadcast was not committed"
+    | Error error -> fail (Workspace.broadcast_error_to_string error)
+  in
+  check bool "the durable origin describes the authenticated HTTP request" true
+    (stored.sender_origin = Some Masc_domain.External_request);
+  Broadcast_wakeup.project_workspace_message_to_fleet
+    ~base_path:config.base_path ~registered_keepers:(fun () -> ["beta", "beta"; "alpha", "alpha"])
+    stored;
+  let speaker = speaker_of_row ~base_path:config.base_path ~keeper_name:from_agent ~request_id in
+  check bool "the matching Keeper receives the message as external speech" true
+    (speaker.speaker_authority = Keeper_chat_store.External)
+;;
+
 (* The mention path records the same sender the same way. *)
 let test_mention_from_a_keeper_is_keeper_speech () =
   with_workspace @@ fun config ->
@@ -1153,6 +1224,8 @@ let () =
             test_fleet_projection_from_an_unregistered_author_is_external
         ; test_case "external credential with a Keeper name stays external" `Quick
             test_external_sender_with_keeper_name_stays_external
+        ; test_case "authenticated HTTP broadcast records external speech" `Quick
+            test_http_broadcast_records_external_sender
         ; test_case "a Keeper's mention is Keeper speech" `Quick
             test_mention_from_a_keeper_is_keeper_speech
         ; test_case "a system record is not projected" `Quick

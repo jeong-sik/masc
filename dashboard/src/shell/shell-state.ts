@@ -776,7 +776,7 @@ async function loadHitlParsersSafe(): Promise<HitlParsersLoadResult> {
 
 export async function refreshPendingHitl(
   fetchImpl?: typeof fetch,
-  opts?: { readonly timeoutMs?: number },
+  opts?: { readonly timeoutMs?: number; readonly sources?: readonly HitlSourceKey[] },
 ): Promise<void> {
   hitlAbortCtrl?.abort()
   const seq = ++hitlRefreshSeq
@@ -795,6 +795,8 @@ export async function refreshPendingHitl(
     return
   }
   const sessionKind = session.kind
+  const requestedSources = opts?.sources && opts.sources.length > 0 ? new Set(opts.sources) : null
+  const wantsSource = (key: HitlSourceKey): boolean => requestedSources === null || requestedSources.has(key)
   const ctrl = new AbortController()
   hitlAbortCtrl = ctrl
   const startEpoch = currentSessionEpoch()
@@ -889,7 +891,7 @@ export async function refreshPendingHitl(
 
     // Apply each HITL source independently as soon as it settles so one slow
     // or hung endpoint never blocks the other 4 sources from updating.
-    const approvalsJob = apiGet<unknown>('/api/v1/keepers/tool-approvals', reqOpts).then(async (approvalsRes) => {
+    const approvalsJob = !wantsSource('approvals') ? Promise.resolve() : apiGet<unknown>('/api/v1/keepers/tool-approvals', reqOpts).then(async (approvalsRes) => {
       if (!isCurrent()) return
       const parsersRes = approvalsRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -932,7 +934,7 @@ export async function refreshPendingHitl(
       })
     })
 
-    const asksJob = apiGet<unknown>('/api/v1/keepers/asks?include_resolved=false', reqOpts).then(async (asksRes) => {
+    const asksJob = !wantsSource('asks') ? Promise.resolve() : apiGet<unknown>('/api/v1/keepers/asks?include_resolved=false', reqOpts).then(async (asksRes) => {
       if (!isCurrent()) return
       const parsersRes = asksRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -974,7 +976,7 @@ export async function refreshPendingHitl(
       })
     })
 
-    const gateJob = apiGet<unknown>('/api/v1/dashboard/gate', reqOpts).then(async (gateRes) => {
+    const gateJob = !wantsSource('gate') ? Promise.resolve() : apiGet<unknown>('/api/v1/dashboard/gate', reqOpts).then(async (gateRes) => {
       if (!isCurrent()) return
       const parsersRes = gateRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -1022,7 +1024,7 @@ export async function refreshPendingHitl(
       })
     })
 
-    const planningJob = apiGet<unknown>('/api/v1/dashboard/planning', reqOpts).then(async (planRes) => {
+    const planningJob = !wantsSource('planning') ? Promise.resolve() : apiGet<unknown>('/api/v1/dashboard/planning', reqOpts).then(async (planRes) => {
       if (!isCurrent()) return
       const parsersRes = planRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -1061,7 +1063,7 @@ export async function refreshPendingHitl(
       })
     })
 
-    const verificationJob = apiGet<unknown>('/api/v1/verification/requests?view=awaiting', reqOpts).then(async (verifRes) => {
+    const verificationJob = !wantsSource('verification') ? Promise.resolve() : apiGet<unknown>('/api/v1/verification/requests?view=awaiting', reqOpts).then(async (verifRes) => {
       if (!isCurrent()) return
       const parsersRes = verifRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -1301,35 +1303,48 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     })
   })
 
-  const hitlTopics = new Set([
-    'approval',
-    'approvals',
-    'approval:pending',
-    'tool_approval',
-    'tool_approvals',
-    'ask',
-    'asks',
-    'keeper_ask',
-    'keeper_asks',
-    'gate',
-    'gate_approval',
-    'goal',
-    'goals',
-    'goal_projection_changed',
-    'planning',
-    'verification',
-    'verification_requests',
-    'pending_confirms_changed',
-  ])
+  const hitlTopicSources: Readonly<Record<string, readonly HitlSourceKey[]>> = {
+    approval: ['approvals', 'gate'],
+    approvals: ['approvals', 'gate'],
+    'approval:pending': ['approvals', 'gate'],
+    tool_approval: ['approvals'],
+    tool_approvals: ['approvals'],
+    ask: ['asks'],
+    asks: ['asks'],
+    keeper_ask: ['asks'],
+    keeper_asks: ['asks'],
+    gate: ['gate'],
+    gate_approval: ['gate'],
+    goal: ['planning'],
+    goals: ['planning'],
+    goal_projection_changed: ['planning'],
+    planning: ['planning'],
+    verification: ['verification'],
+    verification_requests: ['verification'],
+    pending_confirms_changed: ['approvals', 'planning'],
+  }
   let hitlDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  const pendingHitlSources = new Set<HitlSourceKey>()
 
   const unsubFrames = subscribeObserverFrames((frame) => {
     const topics = extractObserverTopics(frame)
-    if (!topics.some((t) => hitlTopics.has(t))) return
+    let matched = false
+    for (let i = 0; i < topics.length; i++) {
+      const mapped = hitlTopicSources[topics[i]!]
+      if (mapped) {
+        matched = true
+        for (let j = 0; j < mapped.length; j++) {
+          pendingHitlSources.add(mapped[j]!)
+        }
+      }
+    }
+    if (!matched) return
     if (hitlDebounceTimer) return
     hitlDebounceTimer = setTimeout(() => {
       hitlDebounceTimer = null
-      void refreshPendingHitl(fetchImpl)
+      const sources = Array.from(pendingHitlSources)
+      pendingHitlSources.clear()
+      void refreshPendingHitl(fetchImpl, { sources })
     }, 350)
   })
 

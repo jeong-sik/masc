@@ -860,10 +860,16 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     const ownerKeeper = keeper.name
     setMessagesState((prev) => {
       if (prev.keeperName !== ownerKeeper) return prev
-      if (!prev.entries.some((m) => m.id === entryId)) return prev
+      const idx = prev.entries.findIndex((m) => m.id === entryId)
+      if (idx < 0) return prev
+      const cur = prev.entries[idx]!
+      const next = updater(cur)
+      if (next === cur) return prev
+      const nextEntries = prev.entries.slice()
+      nextEntries[idx] = next
       return {
         keeperName: prev.keeperName,
-        entries: prev.entries.map((m) => (m.id === entryId ? updater(m) : m)),
+        entries: nextEntries,
       }
     })
   }, [keeper.name])
@@ -917,13 +923,49 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   }): StreamKeeperChatCallbacks => {
     const { assistantId, userId, updateAssistant, updateExistingAssistant } = opts
     let acceptedByServer = opts.initialAcceptedByServer
+    let userMarkedDelivered = false
     const thinkingByBlock = new Map<string, string>()
     let liveTools: readonly ChatToolBlock[] = []
+    let pendingTextDelta = ''
+    let pendingThinkingDirty = false
+    let deltaRafId: number | null = null
     const promoteStreaming = (cur: ChatDeliveryState | undefined): ChatDeliveryState =>
       cur === 'Failed' || cur === 'Delivered' ? cur : 'Streaming'
+    const flushPendingDeltas = () => {
+      if (deltaRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(deltaRafId)
+      }
+      deltaRafId = null
+      if (pendingTextDelta === '' && !pendingThinkingDirty) return
+      const textChunk = pendingTextDelta
+      const thinkingDirty = pendingThinkingDirty
+      pendingTextDelta = ''
+      pendingThinkingDirty = false
+      const combinedThinking = thinkingDirty ? joinThinkingMap(thinkingByBlock) : undefined
+      updateAssistant((m) => ({
+        ...m,
+        content: textChunk ? m.content + textChunk : m.content,
+        providerRetry: textChunk ? undefined : m.providerRetry,
+        thinking: thinkingDirty ? combinedThinking : m.thinking,
+        deliveryState: textChunk ? 'Streaming' : promoteStreaming(m.deliveryState),
+      }), 'Streaming')
+    }
+    const scheduleDeltaFlush = () => {
+      if (typeof requestAnimationFrame !== 'function') {
+        flushPendingDeltas()
+        return
+      }
+      if (deltaRafId !== null) return
+      deltaRafId = requestAnimationFrame(() => {
+        deltaRafId = null
+        flushPendingDeltas()
+      })
+    }
     const markUserDelivered = () => {
       acceptedByServer = true
       opts.onServerAccepted?.()
+      if (userMarkedDelivered) return
+      userMarkedDelivered = true
       updateEntryById(userId, (m) =>
         m.deliveryState === 'Delivered' ? m : { ...m, deliveryState: 'Delivered' },
       )
@@ -933,6 +975,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       onBatchBound: opts.onBatchBound,
       onAccepted: (info) => {
         acceptedByServer = true
+        userMarkedDelivered = info.state !== 'Queued'
         opts.onServerAccepted?.()
         if (info.controlToken) setControlToken(info.controlToken)
         const accepted = acceptedReplyState(info.state)
@@ -956,6 +999,12 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       },
       onAttemptStarted: (attempt) => {
         markUserDelivered()
+        if (deltaRafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(deltaRafId)
+        }
+        deltaRafId = null
+        pendingTextDelta = ''
+        pendingThinkingDirty = false
         thinkingByBlock.clear()
         liveTools = []
         updateAssistant((m) => ({
@@ -1007,22 +1056,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       },
       onTextDelta: (delta) => {
         markUserDelivered()
-        updateAssistant((m) => ({
-          ...m,
-          content: m.content + delta,
-          providerRetry: undefined,
-          deliveryState: 'Streaming',
-        }), 'Streaming')
+        pendingTextDelta += delta
+        scheduleDeltaFlush()
       },
       onThinkingDelta: (delta, blockKey = '0:0:0') => {
         markUserDelivered()
         thinkingByBlock.set(blockKey, (thinkingByBlock.get(blockKey) ?? '') + delta)
-        const combined = joinThinkingMap(thinkingByBlock)
-        updateAssistant((m) => ({
-          ...m,
-          thinking: combined,
-          deliveryState: promoteStreaming(m.deliveryState),
-        }), 'Streaming')
+        pendingThinkingDirty = true
+        scheduleDeltaFlush()
       },
       onAttachment: (event) => {
         markUserDelivered()
@@ -1062,6 +1103,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       onThinkingSnapshot: (snapshot, blockKey = '0:0:0') => {
         markUserDelivered()
         thinkingByBlock.set(blockKey, snapshot)
+        pendingThinkingDirty = false
+        flushPendingDeltas()
         const combined = joinThinkingMap(thinkingByBlock)
         updateAssistant((m) => ({
           ...m,
@@ -1087,6 +1130,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             status: 'running',
           }),
         )
+        if (liveTools.length > 1) {
+          autoOpenedGroupsRef.current.add(`turn-tools:${assistantId}`)
+        }
         const snapshotTools = liveTools
         updateAssistant((m) => ({
           ...m,
@@ -1352,6 +1398,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       },
       onReplyDetails: (reply, turnRef, turnOutcome) => {
         markUserDelivered()
+        flushPendingDeltas()
         // Terminal_effect_settled (wire label "external_effect_completed") and
         // No_visible_reply ("no_visible_reply") never persist an assistant text
         // row; do not copy discarded diagnostic prose into the live bubble.
@@ -1364,6 +1411,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         }), 'Streaming')
       },
       onError: (msg) => {
+        flushPendingDeltas()
         const settleOnError = (tc: ChatToolBlock): ChatToolBlock =>
           tc.status === 'running' || tc.status === 'awaiting_result' || tc.status === 'awaiting_approval'
             ? { ...tc, status: 'error' }
@@ -1383,6 +1431,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       },
       onFinished: () => {
         markUserDelivered()
+        flushPendingDeltas()
         const settleOnFinish = (tc: ChatToolBlock): ChatToolBlock =>
           tc.status === 'running' || tc.status === 'awaiting_result' || tc.status === 'awaiting_approval'
             ? { ...tc, status: tc.executionId || tc.result !== undefined ? 'completed' : 'interrupted' }
@@ -2855,7 +2904,13 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 
   const renderToolCard = (tb: ChatToolBlock, idx: number, keyPrefix: string) => {
     const cachedRes = tb.executionId ? toolResultCache[tb.executionId] : undefined
-    const displayArgs = tb.args ? prettyFormatPayload(tb.args) : undefined
+    const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
+    const isExpanded =
+      expandedCardKeys[cardKey]
+      ?? (tb.executionId ? expandedCardKeys[`exec:${tb.executionId}`] : undefined)
+      ?? (blockPrefs.tools === 'full')
+    renderedOpenRef.current.set(cardKey, isExpanded)
+    const displayArgs = tb.args ? (isExpanded ? prettyFormatPayload(tb.args) : tb.args) : undefined
     const displayResult = tb.result ?? (cachedRes?.status === 'loaded' ? cachedRes.displayContent : undefined)
     const effectiveStatus =
       cachedRes?.status === 'loaded'
@@ -2864,15 +2919,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     const statusMeta = toolStatusMeta(effectiveStatus)
     const delegateInfo = extractDelegateCardInfo({
       ...tb,
-      args: displayArgs ?? tb.args,
+      args: tb.args,
       result: displayResult ?? tb.result,
     })
-    const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
-    const isExpanded =
-      expandedCardKeys[cardKey]
-      ?? (tb.executionId ? expandedCardKeys[`exec:${tb.executionId}`] : undefined)
-      ?? (blockPrefs.tools === 'full')
-    renderedOpenRef.current.set(cardKey, isExpanded)
 
     const handleToggle = (e: Event) => {
       const el = e.currentTarget as HTMLDetailsElement

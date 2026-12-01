@@ -11,14 +11,11 @@ type tool_result = Keeper_types_profile.tool_result
 
 (** What an admitted chat turn answers with: the tool result its caller
     carries, and — when the turn failed — the typed cause beside it.
-    [Turn_deferred] records a committed continuation, which can still carry
-    a completed tool result when the user sees an input question.
     The cause crosses this boundary as the value it is; the
     tool result's [data] is dropped downstream, so encoding it there and
     decoding it back would be a JSON round trip inside one process. *)
 type dispatch =
   | Turn_settled of tool_result
-  | Turn_deferred of tool_result
   | Turn_failed of
       { result : tool_result
       ; failure : Keeper_request_failure.t

@@ -618,8 +618,6 @@ let dispatch_keeper_msg_stream_admitted
     (match dispatch with
      | Keeper_turn.Turn_settled result ->
        Keeper_turn.Turn_settled (tool_result_with_tool_name ~tool_name:name result)
-     | Keeper_turn.Turn_deferred result ->
-       Keeper_turn.Turn_deferred (tool_result_with_tool_name ~tool_name:name result)
      | Keeper_turn.Turn_failed { result; failure; turn_ref } ->
        Keeper_turn.Turn_failed
          { result = tool_result_with_tool_name ~tool_name:name result

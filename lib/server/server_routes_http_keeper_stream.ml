@@ -951,7 +951,7 @@ let execute_keeper_stream_tool_streaming
           ~input_speaker
       in
       match dispatched with
-      | Some (Keeper_turn.Turn_settled result | Keeper_turn.Turn_deferred result) ->
+      | Some (Keeper_turn.Turn_settled result) ->
           let body = Tool_result.message result in
           body, keeper_stream_disposition_of_result result, None
       | Some (Keeper_turn.Turn_failed { result; failure; turn_ref }) ->

@@ -27,15 +27,18 @@ let await_stream_replaced owner =
   Eio.Promise.await (Mcp_server.workspace_scope_replaced owner.scope)
 ;;
 
-let admit_stream ~state (request : Httpun.Request.t) =
+let capture_stream ~state =
   let scope = Mcp_server.workspace_scope state in
-  let instance = instance_id scope in
+  { state; scope; instance = instance_id scope }
+;;
+
+let admit_stream ~state (request : Httpun.Request.t) =
+  let owner = capture_stream ~state in
   match Httpun.Headers.get_multi request.headers Sse_wire.instance_header with
   | [] -> Error Instance_required
   | _ :: _ :: _ -> Error Instance_ambiguous
   | [expected] ->
-      let owner = { state; scope; instance } in
-      if String.equal expected instance && stream_is_current owner
+      if String.equal expected (stream_instance owner) && stream_is_current owner
       then Ok owner else Error Instance_changed
 ;;
 

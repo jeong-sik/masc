@@ -10,6 +10,9 @@ type stream_admission_error =
   | Instance_ambiguous
   | Instance_changed
 
+val capture_stream : state:Mcp_server.server_state -> stream_owner
+(** Capture the current workspace for a bootstrap observer connection. *)
+
 val admit_stream :
   state:Mcp_server.server_state -> Httpun.Request.t ->
   (stream_owner, stream_admission_error) result

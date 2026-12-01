@@ -40,7 +40,7 @@ describe('presets at the wire boundary', () => {
     const committed = decodePresetRestored(restored('default', committedRuntime)).report.runtime
     if (committed.status !== 'committed') throw new Error(`expected committed, got ${committed.status}`)
     expect(committed.commit).toEqual(committedRuntime.commit)
-    expect(committed.commit.warnings).toEqual([{ code: 'lock_release_unconfirmed', detail: 'flock release returned EIO' }])
+    expect(committed.commit.warnings).toEqual([{ code: 'runtime_config_lock_release_unconfirmed', detail: 'flock release returned EIO' }])
     expect(committed.exact_output_registry.status).toBe('unpublished')
   })
 

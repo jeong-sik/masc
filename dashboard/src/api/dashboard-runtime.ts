@@ -1914,12 +1914,20 @@ function normalizeRuntimeTomlConfig(raw: unknown): RuntimeTomlConfig {
   }
 }
 
+// OCaml String.trim treats only these ASCII characters as whitespace.
+function isCommitDetail(value: unknown): value is string {
+  return typeof value === 'string' && /[^ \t\n\r\f]/.test(value)
+}
+
 export function decodeRuntimeConfigCommit(raw: unknown): RuntimeConfigCommit | undefined {
   if (!hasExactKeys(raw, ['source_revision', 'order', 'durability', 'durability_detail', 'warnings',
     'ignored_legacy_keys'])) return undefined
-  const sourceRevision = asString(raw.source_revision)
-  const order = asString(raw.order)
-  if (!sourceRevision || !order || !Array.isArray(raw.warnings)) return undefined
+  const sourceRevision = raw.source_revision
+  const order = raw.order
+  if (typeof sourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(sourceRevision)) return undefined
+  if (typeof order !== 'string' || !/^[1-9][0-9]{0,18}$/.test(order)
+    || BigInt(order) > 9223372036854775807n) return undefined
+  if (!Array.isArray(raw.warnings)) return undefined
   if (!Array.isArray(raw.ignored_legacy_keys)) return undefined
   const ignoredLegacyKeys: string[] = []
   for (const key of raw.ignored_legacy_keys) {
@@ -1929,17 +1937,15 @@ export function decodeRuntimeConfigCommit(raw: unknown): RuntimeConfigCommit | u
   const warnings: RuntimeConfigCommit['warnings'] = []
   for (const warning of raw.warnings) {
     if (!hasExactKeys(warning, ['code', 'detail'])) return undefined
-    const code = asString(warning.code)
-    const detail = asString(warning.detail)
-    if (!code?.trim() || !detail?.trim()) return undefined
+    const { code, detail } = warning
+    if (code !== 'runtime_config_lock_release_unconfirmed' || !isCommitDetail(detail)) return undefined
     warnings.push({ code, detail })
   }
   const identity = { source_revision: sourceRevision, order, warnings, ignored_legacy_keys: ignoredLegacyKeys }
   if (raw.durability === 'durable' && raw.durability_detail === null) {
     return { ...identity, durability: 'durable', durability_detail: null }
   }
-  if (raw.durability === 'unconfirmed' && typeof raw.durability_detail === 'string'
-    && raw.durability_detail.trim() !== '') {
+  if (raw.durability === 'unconfirmed' && isCommitDetail(raw.durability_detail)) {
     return { ...identity, durability: 'unconfirmed', durability_detail: raw.durability_detail }
   }
   return undefined

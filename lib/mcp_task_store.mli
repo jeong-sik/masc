@@ -14,6 +14,10 @@
     reconnects, or polls a restarted server sharing the same [base_path],
     reads the same record by the same id.
 
+    Writers sharing a workspace serialize creation and read-modify-write
+    under the same process lock, including during atomic file replacement.
+    A reader opens either the previous or the committed record.
+
     No wall-clock death: nothing in this module moves a task to a terminal
     status because time passed. The wire [ttl] is [null] (unlimited) and
     there is no reaper. Only {!transition} and {!cancel} change a status.
@@ -103,7 +107,8 @@ val transition :
   status ->
   (record, error) result
 (** Move a non-terminal task to [status] and persist it. Leaving a terminal
-    status is refused with [Already_terminal]; nothing is written. The
+    status is refused with [Already_terminal], including when a different
+    process already settled the task. The
     executor that owns the work calls this; it takes no [owner] because the
     work, not the polling client, reports progress. *)
 

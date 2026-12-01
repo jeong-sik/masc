@@ -190,14 +190,35 @@ let record_of_json ~task_id json =
 
 (* --- disk ---------------------------------------------------------------- *)
 
-(* One process-wide lock serialises read-modify-write of records, so a
-   cancel and an executor transition on the same task cannot both read the
-   old status. Writers in other processes are not covered. *)
-let lock = Eio.Mutex.create ()
+let filesystem_error err fn arg =
+  Storage_failed (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message err))
+
+let prepare_store ~base_path =
+  match Fs_compat.mkdir_p (store_dir ~base_path) with
+  | () -> Ok ()
+  | exception Sys_error reason -> Error (Storage_failed reason)
+  | exception Unix.Unix_error (err, fn, arg) -> Error (filesystem_error err fn arg)
+
+let with_store_lock ?missing_task ~base_path run =
+  (* A sidecar keeps the lock on the same inode across record replacement. *)
+  let lock_path = Filename.concat (store_dir ~base_path) ".records.lock" in
+  match File_lock_eio.with_durable_lock_observed ~lock_path run with
+  | Lock_not_acquired error ->
+    (match missing_task with
+     | Some task_id
+       when error.phase = Open_lock_file && error.cause.error = Unix.ENOENT ->
+       Error (Not_found task_id)
+     | Some _ | None -> Error (Storage_failed (File_lock_eio.durable_lock_error_to_string error)))
+  | Body_completed { value; release_error } ->
+    Option.iter
+      (fun error ->
+        Log.Mcp.warn "MCP task store lock release failed: %s"
+          (File_lock_eio.durable_lock_error_to_string error))
+      release_error;
+    value
 
 let write_record ~base_path r =
   match
-    Fs_compat.mkdir_p (store_dir ~base_path);
     Fs_compat.save_file_atomic_strict
       (record_path ~base_path r.task_id)
       (Yojson.Safe.to_string (record_to_json r))
@@ -205,9 +226,7 @@ let write_record ~base_path r =
   | Ok () -> Ok r
   | Error reason -> Error (Storage_failed reason)
   | exception Sys_error reason -> Error (Storage_failed reason)
-  | exception Unix.Unix_error (err, fn, arg) ->
-    Error
-      (Storage_failed (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message err)))
+  | exception Unix.Unix_error (err, fn, arg) -> Error (filesystem_error err fn arg)
 
 let read_record ~base_path task_id =
   match Fs_compat.load_file_opt (record_path ~base_path task_id) with
@@ -219,10 +238,14 @@ let read_record ~base_path task_id =
        Error (Corrupt_record { task_id; reason }))
   | exception Sys_error reason -> Error (Storage_failed reason)
 
+let authorize_owner ~owner (r : record) =
+  if owner_equal r.owner owner then Ok () else Error (Not_found r.task_id)
+
 let read_owned ~base_path ~owner task_id =
   let* task_id = validate_task_id task_id in
   let* r = read_record ~base_path task_id in
-  if owner_equal r.owner owner then Ok r else Error (Not_found task_id)
+  let* () = authorize_owner ~owner r in
+  Ok r
 
 (* --- operations ---------------------------------------------------------- *)
 
@@ -238,7 +261,13 @@ let create ~base_path ~owner ~tool_name ~now =
     ; poll_interval_ms = default_poll_interval_ms
     }
   in
-  Eio.Mutex.use_rw ~protect:true lock (fun () -> write_record ~base_path r)
+  let* () = prepare_store ~base_path in
+  with_store_lock ~base_path (fun () ->
+    match read_record ~base_path r.task_id with
+    | Error (Not_found _) -> write_record ~base_path r
+    | Ok _ -> Error (Storage_failed "MCP task id already exists")
+    | Error (Invalid_task_id _ | Already_terminal _ | Storage_failed _ | Corrupt_record _)
+      as failure -> failure)
 
 let get ~base_path ~owner task_id = read_owned ~base_path ~owner task_id
 
@@ -274,9 +303,11 @@ let list ~base_path ~owner =
             | c -> c)
          records)
 
-let update ~base_path ~read ~now ?status_message status =
-  Eio.Mutex.use_rw ~protect:true lock (fun () ->
-    let* r = read () in
+let update ~base_path ~task_id ~authorize ~now ?status_message status =
+  let* task_id = validate_task_id task_id in
+  with_store_lock ~base_path ~missing_task:task_id (fun () ->
+    let* r = read_record ~base_path task_id in
+    let* () = authorize r in
     if is_terminal r.status then
       Error (Already_terminal { task_id = r.task_id; status = r.status })
     else
@@ -284,16 +315,11 @@ let update ~base_path ~read ~now ?status_message status =
         { r with status; status_message; updated_at = now })
 
 let transition ~base_path ~task_id ?status_message ~now status =
-  let read () =
-    let* task_id = validate_task_id task_id in
-    read_record ~base_path task_id
-  in
-  update ~base_path ~read ~now ?status_message status
+  update ~base_path ~task_id ~authorize:(fun _ -> Ok ()) ~now ?status_message status
 
 let cancel ~base_path ~owner ~task_id ~now =
-  update ~base_path
-    ~read:(fun () -> read_owned ~base_path ~owner task_id)
-    ~now ~status_message:"cancelled by the client" Cancelled
+  update ~base_path ~task_id ~authorize:(authorize_owner ~owner) ~now
+    ~status_message:"cancelled by the client" Cancelled
 
 type result_view =
   | Result_ready of Yojson.Safe.t

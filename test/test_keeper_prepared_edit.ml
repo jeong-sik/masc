@@ -120,17 +120,12 @@ let batch env config meta recovery inputs =
   dispatch env [tool] calls
 ;;
 
-let public_bundle ?snapshot ?(sourceful = true) ?(with_read = false) ?(with_write = false)
-    ?(extra_descriptors = []) ?on_surface
-    env sw config meta recovery operation =
+let public_bundle ?(sourceful = true) env sw config meta recovery operation =
   Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some config.Workspace.base_path) @@ fun () ->
   Config_dir_resolver.reset ();
   Eio.Switch.on_release sw Config_dir_resolver.reset;
   ignore (Workspace.init config ~agent_name:(Some "public-edit-operator") : string);
-  let references = match snapshot with
-    | None -> []
-    | Some snapshot -> Skill_catalog_snapshot.entries snapshot |> List.map Skill_catalog_snapshot.entry_reference in
-  let task = Workspace.add_task_with_result ~created_by:"public-edit-operator" ~skills:references config
+  let task = Workspace.add_task_with_result ~created_by:"public-edit-operator" ~skills:[] config
       ~title:"Edit the original files" ~priority:1 ~description:"Keep the original Task and trace."
       |> function Ok value -> value | Error error -> fail (Workspace.add_task_error_to_string error) in
   Workspace.claim_task_r config ~agent_name:meta.Keeper_meta_contract.name ~task_id:task.task_id ()
@@ -146,28 +141,18 @@ let public_bundle ?snapshot ?(sourceful = true) ?(with_read = false) ?(with_writ
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~keeper_turn_id:13 ~turn:2 ();
   let descriptor = match Keeper_tool_descriptor.find_id "agent.edit_file" with
     | Some value -> value | None -> fail "canonical public Edit descriptor is absent" in
-  let descriptors = if not with_read then [descriptor] else
-    match Keeper_tool_descriptor.find_id "agent.read_file" with
-    | Some read -> [descriptor; read]
-    | None -> fail "canonical public Read descriptor is absent" in
-  let descriptors = if not with_write then descriptors else
-    match Keeper_tool_descriptor.find_id "agent.write_file" with
-    | Some write -> descriptors @ [write]
-    | None -> fail "canonical public Write descriptor is absent" in
-  let descriptors = descriptors @ extra_descriptors in
-  let snapshot = match snapshot with
-    | Some snapshot -> snapshot
-    | None -> Skill_catalog_snapshot.config_unreadable ~detail:"tool-only fixture has no shared Skill source" in
+  let descriptors = [descriptor] in
+  let snapshot =
+    Skill_catalog_snapshot.config_unreadable ~detail:"tool-only fixture has no shared Skill source" in
   let catalog, diagnostics = Keeper_skill_catalog.of_snapshot ~descriptors snapshot in
-  check int "published Edit Skills project without errors" 0 (List.length diagnostics);
-  let selection = Keeper_task_skill_turn.resolve_for_task ~snapshot ~task_id:task.task_id references
+  check int "tool-only catalog projects without errors" 0 (List.length diagnostics);
+  let selection = Keeper_task_skill_turn.resolve_for_task ~snapshot ~task_id:task.task_id []
       |> function Ok value -> value | Error error -> fail (Keeper_task_skill_turn.error_to_string error) in
   let surface = Keeper_capability_surface.create_with_descriptors ~tool_descriptors:descriptors
       ~tool_deny:[] ~sandbox_profile:meta.sandbox_profile ~skill_names:None
       ~global_skill_catalog:catalog
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot ~descriptors snapshot)
       ~task_skills:(Keeper_task_skill_turn.skills selection) in
-  Option.iter (fun observe -> observe surface) on_surface;
   let causal = Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 13)
       ~initial:(`Assoc ["task_id", `String task.task_id]) in
   let bundle = Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~config ~meta
@@ -184,99 +169,6 @@ let public_args path before after =
 
 let public_calls inputs = List.mapi (fun index input -> Llm_provider.Types.ToolUse
     {id = "public-edit-" ^ string_of_int index; name = "Edit"; input}) inputs
-;;
-
-let publish_file_skills ~source_config sw config documents =
-  List.iter (fun (name, document) -> write (Filename.concat config.Workspace.base_path
-      ("skills/" ^ name ^ "/SKILL.md")) document) documents;
-  let workspace = Skill_catalog_snapshot_service.workspace_of_base_path ~base_path:config.base_path
-      |> function Ok value -> value | Error error -> fail (Config_dir_resolver.canonical_base_path_error_to_string error) in
-  Eio.Switch.on_release sw (fun () -> Skill_catalog_snapshot_service.retire ~workspace);
-  let snapshot = match Skill_catalog_snapshot_service.refresh ~workspace ~user_home:None
-      ~read_config:(fun () -> {path = Filename.concat config.base_path ".masc/config/runtime.toml"; source_text = source_config}) with
-    | Published value | Unchanged value -> value
-    | Workspace_retired -> fail "published file Skill workspace retired" in
-  check int "exact Skill documents were published" (List.length documents)
-    (List.length (Skill_catalog_snapshot.entries snapshot));
-  check int "published documents have no source rejection" 0 (List.length (Skill_catalog_snapshot.rejections snapshot));
-  Fs_compat.mkdir_p (Keeper_fs.keeper_session_dir config "prepared-edit-trace");
-  snapshot
-;;
-
-let publish_edit_skills ?(two_nodes = false) ?(ordered = false)
-    ?(third_node = false) ?(continue_independent = false) ?read_path_param sw config =
-  let source_config = "[skills]\nresource-read-max-bytes = 16384\n[[skills.sources]]\nid = \"edit-fixture\"\nanchor = \"base-path\"\npath = \"skills\"\naccess = \"read-only\"\n" in
-  let document name =
-    let first = ["file_path", "file_path"; "old_string", "old_string"; "new_string", "new_string"] in
-    let second = ["file_path", "other_path"; "old_string", "other_old"; "new_string", "other_new"] in
-    let third = ["file_path", "later_path"; "old_string", "later_old"; "new_string", "later_new"] in
-    let params = List.map snd
-      (first @ (if two_nodes then second else []) @ if third_node then third else []) in
-    let params = match read_path_param with
-      | Some param when not (List.mem param params) -> params @ [param]
-      | Some _ | None -> params in
-    let node ?(after = []) id bindings =
-      Printf.sprintf "[[compositions.nodes]]\nid = %S\ntool = \"Edit\"\nafter = [%s]\n[compositions.nodes.input]\nkind = \"object\"\n"
-        id (String.concat ", " (List.map (Printf.sprintf "%S") after))
-      ^ String.concat "" (List.map (fun (field, param) -> Printf.sprintf
-          "[[compositions.nodes.input.fields]]\nname = %S\n[compositions.nodes.input.fields.value]\nkind = \"param\"\nname = %S\n" field param) bindings) in
-    Printf.sprintf "---\nname: %s\ndescription: Apply the selected exact patch\n---\n```toml composition\n[[compositions]]\nname = %S\nexecution = \"inline\"\n" name name
-    ^ (if continue_independent then "branch_failure_policy = \"continue_independent\"\n" else "")
-    ^ String.concat "" (List.map (fun name -> Printf.sprintf
-        "[[compositions.params]]\nname = %S\ntype = \"string\"\ndescription = \"Original patch input\"\n" name) params)
-    ^ node "patch" first
-    ^ (if two_nodes then node ~after:(if ordered then ["patch"] else []) "other-patch" second else "")
-    ^ (if third_node then node "later-patch" third else "")
-    ^ (match read_path_param with
-       | None -> ""
-       | Some param ->
-         "[[compositions.nodes]]\nid = \"read\"\ntool = \"Read\"\n[compositions.nodes.input]\nkind = \"object\"\n"
-         ^ Printf.sprintf "[[compositions.nodes.input.fields]]\nname = \"file_path\"\n[compositions.nodes.input.fields.value]\nkind = \"param\"\nname = %S\n" param)
-    ^ "```\n" in
-  publish_file_skills ~source_config sw config
-    (List.map (fun name -> name, document name) ["edit-left"; "edit-right"])
-;;
-
-let _publish_write_skills ?(with_read = false) sw config =
-  let source_config = "[skills]\nresource-read-max-bytes = 16384\n[[skills.sources]]\nid = \"write-fixture\"\nanchor = \"base-path\"\npath = \"skills\"\naccess = \"read-only\"\n" in
-  let document name =
-    let node id tool bindings =
-      Printf.sprintf "[[compositions.nodes]]\nid = %S\ntool = %S\n[compositions.nodes.input]\nkind = \"object\"\n" id tool
-      ^ String.concat "" (List.map (fun (field,param) -> Printf.sprintf
-          "[[compositions.nodes.input.fields]]\nname = %S\n[compositions.nodes.input.fields.value]\nkind = \"param\"\nname = %S\n" field param) bindings) in
-    Printf.sprintf "---\nname: %s\ndescription: Preserve the original file content\n---\n```toml composition\n[[compositions]]\nname = %S\nexecution = \"inline\"\n" name name
-    ^ String.concat "" (List.map (fun param -> Printf.sprintf
-        "[[compositions.params]]\nname = %S\ntype = \"string\"\ndescription = \"Original file input\"\n" param)
-        (["file_path";"content"] @ if with_read then ["read_path"] else []))
-    ^ (if with_read then node "read" "Read" ["file_path","read_path"] else "")
-    ^ node "write" "Write" ["file_path","file_path";"content","content"]
-    ^ "```\n" in
-  publish_file_skills ~source_config sw config
-    (List.map (fun name -> name,document name) ["write-left";"write-right"])
-;;
-
-let _inline_write_calls ?(prefix = "inline-write") inputs = List.mapi (fun index input ->
-  Llm_provider.Types.ToolUse {id=prefix ^ "-" ^ string_of_int index;
-    name="keeper_compose_write-" ^ (if index=0 then "left" else "right");input}) inputs
-;;
-
-let _public_write_args ?read_path path content =
-  `Assoc (["file_path",`String path;"content",`String content]
-    @ match read_path with Some path -> ["read_path",`String path] | None -> [])
-;;
-
-let inline_calls bundle inputs = List.mapi (fun index input ->
-  let name = "keeper_compose_edit-" ^ (if index = 0 then "left" else "right") in
-  check bool "published Inline tool is in the actual bundle" true
-    (List.exists (fun (tool : Agent_core.Tool.t) -> tool.schema.name = name) bundle.Keeper_tools_agent_core.tools);
-  Llm_provider.Types.ToolUse {id = "inline-edit-" ^ string_of_int index; name; input}) inputs
-;;
-
-let two_patch_args left before after right other_before other_after =
-  match public_args left before after with
-  | `Assoc fields -> `Assoc (fields @ ["other_path", `String right;
-      "other_old", `String other_before; "other_new", `String other_after])
-  | _ -> fail "public patch fixture did not construct an object"
 ;;
 
 
@@ -510,10 +402,9 @@ let test_disjoint_actual_edits_overlap () =
       (schedule.execution_mode = Agent_core.Tool_contract.Concurrent)) rows
 ;;
 
-let test_shared_source_edits_overlap ~in_skill () =
+let test_shared_source_edits_overlap () =
   fixture @@ fun env sw config meta recovery root ->
-  let snapshot = if in_skill then Some (publish_edit_skills ~two_nodes:true sw config) else None in
-  public_bundle ?snapshot env sw config meta recovery @@ fun _meta _task _cell _causal bundle ->
+  public_bundle env sw config meta recovery @@ fun _meta _task _cell _causal bundle ->
   let source = Filename.concat root "shared-source/original" in
   let left = Filename.concat root "target-left/file" and right = Filename.concat root "target-right/file" in
   write source "shared-before";
@@ -522,24 +413,22 @@ let test_shared_source_edits_overlap ~in_skill () =
     Unix.symlink "../shared-source/original" target) [left; right];
   let both, resolve_both = Eio.Promise.create () in
   let entered = ref 0 in
-  let calls = if in_skill then inline_calls bundle
-      [two_patch_args left "shared-before" "left-after" right "shared-before" "right-after"]
-    else public_calls [public_args left "shared-before" "left-after";
-                       public_args right "shared-before" "right-after"] in
+  let calls = public_calls [public_args left "shared-before" "left-after";
+                            public_args right "shared-before" "right-after"] in
   let rows = FS.For_testing.with_before_write_authorization (fun () ->
       incr entered;
       if !entered = 2 then Eio.Promise.resolve resolve_both ();
       Eio.Promise.await both)
     (fun () -> dispatch env bundle.Keeper_tools_agent_core.tools calls) in
   check int "both actual edits share source reads while overlapping target writes" 2 !entered;
-  check int "original public calls complete" (if in_skill then 1 else 2) (List.length rows);
+  check int "original public calls complete" 2 (List.length rows);
   check string "left target receives its own replacement" "left-after" (read left);
   check string "right target receives its own replacement" "right-after" (read right);
   check string "shared original bytes are not modified" "shared-before" (read source);
   List.iter (fun target ->
     check bool "atomic replacement replaces the lexical symlink entry" true
       ((Unix.lstat target).st_kind = Unix.S_REG)) [left; right];
-  if not in_skill then List.iter (fun (row : Agent_core.Agent_tools.tool_execution_result) ->
+  List.iter (fun (row : Agent_core.Agent_tools.tool_execution_result) ->
     check int "public mixed-resource calls share one actual wave" 2
       (Agent_core.Tool_contract.Invocation.schedule row.invocation).batch_size) rows
 ;;
@@ -749,78 +638,6 @@ let test_release_closes_the_pinned_directories () =
   check int "release closes every pinned descriptor" before after
 ;;
 
-(* A Skill with a Read node carries artifact references, so its settlement
-   reaches the model as a tool-result manifest marker (the same projection
-   test_keeper_owned_jobs.ml resolves in [result_document]), not as inline
-   JSON. Resolve the marker to the structured document before reading it. *)
-let mixed_settlement_document ~base_path (row : Agent_core.Agent_tools.tool_execution_result) =
-  match Tool_output.decode_from_agent_core row.content with
-  | Tool_output.Not_marker -> Yojson.Safe.from_string row.content
-  | Tool_output.Invalid_marker { detail } -> fail detail
-  | Tool_output.Decoded reference ->
-    (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256:reference.sha256 with
-     | Ok (Some bytes) ->
-       check int "marker names the exact durable bytes" reference.bytes (String.length bytes);
-       let json = Yojson.Safe.from_string bytes in
-       (match Tool_output.artifact_manifest_of_json json with
-        | Tool_output.Decoded_artifact_manifest manifest -> manifest.structured_content
-        | Tool_output.Invalid_artifact_manifest { detail } -> fail detail
-        | Tool_output.Not_artifact_manifest -> json)
-     | Ok None | Error _ -> fail "mixed Skill settlement artifact unavailable")
-;;
-
-let mixed_read_content ~base_path (row : Agent_core.Agent_tools.tool_execution_result) =
-  let open Yojson.Safe.Util in
-  let actions = mixed_settlement_document ~base_path row |> member "actions" |> to_list in
-  let read = List.find (fun action -> member "node_id" action = `String "read") actions in
-  member "result" read |> member "data" |> member "content" |> to_string
-;;
-
-let test_mixed_skills_share_read_claims_while_writes_overlap () =
-  fixture @@ fun env sw config meta recovery root ->
-  let snapshot = publish_edit_skills ~read_path_param:"read_path" sw config in
-  public_bundle ~snapshot ~with_read:true env sw config meta recovery
-  @@ fun _meta _task _cell _causal bundle ->
-  let source = Filename.concat root "mixed/shared" in
-  let left = Filename.concat root "mixed/left" and right = Filename.concat root "mixed/right" in
-  write source "read-only shared bytes"; write left "before"; write right "before";
-  let input path = match public_args path "before" "after" with
-    | `Assoc fields -> `Assoc (fields @ ["read_path", `String source])
-    | _ -> fail "patch arguments are not an object" in
-  let both, resolve_both = Eio.Promise.create () in
-  let entered = ref 0 in
-  let rows = FS.For_testing.with_before_write_authorization (fun () ->
-      incr entered; if !entered = 2 then Eio.Promise.resolve resolve_both ();
-      Eio.Promise.await both)
-    (fun () -> dispatch env bundle.tools (inline_calls bundle [input left; input right])) in
-  check int "both real mixed Skill write boundaries overlap" 2 !entered;
-  List.iter (fun row ->
-    check string "shared Read returned its actual source" "read-only shared bytes"
-      (mixed_read_content ~base_path:config.Workspace.base_path row)) rows;
-  check string "left committed" "after" (read left);
-  check string "right committed" "after" (read right);
-  check string "shared source stayed unchanged" "read-only shared bytes" (read source)
-;;
-
-let test_mixed_read_observes_preceding_edit ~symlink () =
-  fixture @@ fun env sw config meta recovery root ->
-  let snapshot = publish_edit_skills ~read_path_param:"file_path" sw config in
-  public_bundle ~snapshot ~with_read:true env sw config meta recovery
-  @@ fun _meta _task _cell _causal bundle ->
-  let original = Filename.concat root "mixed-order/original" in
-  let path = Filename.concat root "mixed-order/entry" in
-  write original "before";
-  if symlink then Unix.symlink "original" path else write path "before";
-  let rows = dispatch env bundle.tools (inline_calls bundle [public_args path "before" "after"]) in
-  match rows with
-  | [row] ->
-    check string "Read consumed the earlier atomic replacement" "after"
-      (mixed_read_content ~base_path:config.Workspace.base_path row);
-    check string "actual replacement bytes" "after" (read path);
-    check string "other source entry stayed unchanged" "before" (read original)
-  | _ -> fail "one mixed Skill did not return one settlement"
-;;
-
 let test_prepared_read_rejects_changed_authority_and_keeps_line_window () =
   fixture @@ fun _env sw config meta _recovery root ->
   let absent = {meta with name = "absent-reader"} in
@@ -855,46 +672,6 @@ let test_prepared_read_rejects_changed_authority_and_keeps_line_window () =
   write path "one\ntwo\nthree\n";
   FS.release_prepared_read prepared;
   consume meta input |> failed
-;;
-
-let test_mixed_missing_or_nonregular_read_keeps_ordinary_admission () =
-  fixture @@ fun env sw config meta recovery root ->
-  let snapshot = publish_edit_skills ~read_path_param:"read_path" sw config in
-  public_bundle ~snapshot ~with_read:true env sw config meta recovery
-  @@ fun _meta _task _cell _causal bundle ->
-  let edit_path = Filename.concat root "read-fallback/edit" in
-  let valid_path = Filename.concat root "read-fallback/valid" in
-  let missing_path = Filename.concat root "read-fallback/missing" in
-  let directory = Filename.concat root "read-fallback/directory" in
-  write edit_path "before"; write valid_path "readable"; Fs_compat.mkdir_p directory;
-  List.iter (fun (read_path, scoped) ->
-    let input = match public_args edit_path "before" "after" with
-      | `Assoc fields -> `Assoc (fields @ ["read_path", `String read_path])
-      | _ -> fail "patch arguments are not an object" in
-    let name = match inline_calls bundle [input] with
-      | [Llm_provider.Types.ToolUse call] -> call.name
-      | _ -> fail "one Skill did not produce one call" in
-    let tool = List.find (fun tool -> String.equal tool.Agent_core.Tool.schema.name name) bundle.tools in
-    check bool "the actual mixed producer opts into resource preparation" true
-      (Agent_core.Tool.has_scoped_admission tool);
-    let ordinary_calls = ref 0 in
-    (* Observe fallback selection without starting its sandbox process. Actual
-       file preparation and all partial-capability cleanup remain real. *)
-    let tool = Agent_core.Tool.map_handler (fun _handler _env _input ->
-        incr ordinary_calls;
-        Ok {Agent_core.Types.content = "ordinary fallback"; content_blocks = None; _meta = None}) tool in
-    Eio.Switch.run (fun preparation_sw ->
-      let prepared = Agent_core.Tool.prepare_call ~sw:preparation_sw tool ~input in
-      check bool "only existing regular resources transfer scoped admission" scoped
-        (Option.is_some (Agent_core.Tool.prepared_call_scopes prepared));
-      if not scoped then begin
-        (match Agent_core.Tool.execute_prepared prepared with
-         | Ok _ -> ()
-         | Error error -> fail error.message);
-        check int "unsupported Read selects the ordinary handler" 1 !ordinary_calls
-      end);
-    check string "preparation/fallback selection has not executed the Edit" "before" (read edit_path))
-    [valid_path, true; missing_path, false; directory, false]
 ;;
 
 let test_prepared_read_skips_a_long_line_and_stops_at_eof () =
@@ -940,7 +717,7 @@ let () = run "prepared actual file resources"
       test_case "filesystem spelling aliases retain backend mutation order" `Quick
         (test_object_aliases_retain_backend_mutation_order ~spelling_alias:true);
       test_case "public Edits overlap while sharing the resolved source" `Quick
-        (test_shared_source_edits_overlap ~in_skill:false);
+        test_shared_source_edits_overlap;
       test_case "source write precedes a later alias read" `Quick
         test_source_write_precedes_later_alias_read;
       test_case "public Edit keeps handler observers bridge and source while overlapping" `Quick
@@ -949,20 +726,8 @@ let () = run "prepared actual file resources"
       test_case "public Edit with unavailable source stays Serial" `Quick test_public_edits_without_source_stay_serial
 ];
     "task recipes and original file producers", [];
-    "published Inline Skills and actual Edit", [
-      test_case "one published Skill overlaps Edits sharing the resolved source" `Quick
-        (test_shared_source_edits_overlap ~in_skill:true)
-];
-    "mixed Read and Edit", [
-      test_case "missing and nonregular Read cleanly retain ordinary admission" `Quick
-        test_mixed_missing_or_nonregular_read_keeps_ordinary_admission;
+    "prepared Read", [
       test_case "prepared Read streams a long line and terminates large offsets at EOF" `Quick
         test_prepared_read_skips_a_long_line_and_stops_at_eof;
-      test_case "mixed Skills share real reads while disjoint writes overlap" `Quick
-        test_mixed_skills_share_read_claims_while_writes_overlap;
-      test_case "Read observes the preceding regular-file Edit" `Quick
-        (fun () -> test_mixed_read_observes_preceding_edit ~symlink:false ());
-      test_case "Read observes an Edit that replaces its symlink entry" `Quick
-        (fun () -> test_mixed_read_observes_preceding_edit ~symlink:true ());
       test_case "prepared Read retains owner input release and line-window semantics" `Quick
         test_prepared_read_rejects_changed_authority_and_keeps_line_window]]

@@ -91,9 +91,11 @@ model; precisely it means "did not pass this binding's trigger".
 
 A reply that pings the bot calls it as a typed mention does, under
 `mention_only` and `mention_or_thread`: a `REPLY` message whose replied-to
-author is the bot and whose `mentions` name the bot. A reply with the ping off
-does not, and a bot or webhook author starts no turn by either. Discord
-documents the message type and `referenced_message`; that `mentions` carries
+author is the bot account and whose `mentions` name it. Keepers share that
+account, so the replied-to message need not be the answering Keeper's; the
+channel's binding picks the Keeper, as it does for a mention. A reply with the
+ping off and no typed mention does not call the bot, and a bot or webhook author
+starts no turn by either. Discord documents the message type and `referenced_message`; that `mentions` carries
 the reply ping is not in its documentation and has not been checked against a
 live guild.
 

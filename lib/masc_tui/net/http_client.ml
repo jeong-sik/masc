@@ -150,10 +150,9 @@ let build_headers ?(extra = []) ?content_type ep =
   !acc
 
 let default_max_body_bytes = 16 * 1024 * 1024
-let max_error_json_parse_bytes = 65_536
 
 let parse_api_error_opt body =
-  if String.length body > max_error_json_parse_bytes then None
+  if String.length body > Wire_common.max_error_json_parse_bytes then None
   else
     match Yojson.Safe.from_string body with
     | json -> (

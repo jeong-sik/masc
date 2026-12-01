@@ -284,7 +284,7 @@ type page =
 
 (** Why a cursor could not be placed in the journal's rows. The wire spelling
     is the [error] code of the 400 the events endpoint answers with. *)
-type cursor_refusal =
+type cursor_refusal = Keeper_chat_operation_read.cursor_refusal =
   | Offset_past_rows
   | Offset_inside_row
   | Cursor_pair_mismatch

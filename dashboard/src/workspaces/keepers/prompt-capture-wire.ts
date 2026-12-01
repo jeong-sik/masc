@@ -1,8 +1,7 @@
 /**
  * Per-turn assembled prompt captures, lightweight multi-turn capture index,
  * and structural/line-level prompt diffs as the server keeps them
- * (`Keeper_prompt_capture`: `/prompt-captures`, `/prompt-capture`, `/prompt-diff`,
- * and Wave-1 `/last-prompt`).
+ * (`Keeper_prompt_capture`: `/prompt-captures`, `/prompt-capture`, `/prompt-diff`).
  *
  * Every block id, destination, diff line kind, block diff status, and carrier
  * diff status is a closed sum type matching the server. Unknown values fail
@@ -66,14 +65,14 @@ const PromptBlockSchema = Schema.Struct({
   id: PromptBlockIdSchema,
   bytes: Schema.Int,
   text: Schema.String,
-  sha256: Schema.optional(Schema.String),
-  destination: Schema.optional(BlockDestinationSchema),
+  sha256: Schema.String,
+  destination: BlockDestinationSchema,
 })
 
 const PromptCaptureSchema = Schema.Struct({
-  schema: Schema.optional(Schema.Literal(PROMPT_CAPTURE_SCHEMA)),
+  schema: Schema.Literal(PROMPT_CAPTURE_SCHEMA),
   keeper: Schema.String,
-  turn_ref: Schema.optional(Schema.String),
+  turn_ref: Schema.String,
   captured_at: Schema.Number,
   trace_id: Schema.String,
   absolute_turn: Schema.Int,
@@ -273,7 +272,7 @@ export function decodePromptDiff(input: unknown): PromptDiff {
 }
 
 export function turnRefOfCapture(capture: PromptCapture): string {
-  return capture.turn_ref ?? `${capture.trace_id}#${capture.absolute_turn}`
+  return capture.turn_ref
 }
 
 /**

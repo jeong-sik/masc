@@ -467,9 +467,21 @@ seed_case_source_memory() {
 capture_last_prompt() {
   local case_dir="$1" keeper_name="$2" run_dir="$3"
   local declaration="${case_dir}/memory.json"
+  local index_path="${run_dir}/prompt-captures.json"
   local capture_path="${run_dir}/last-prompt.json"
   if ! curl -fsS -m 20 \
-    "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/last-prompt" \
+    "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-captures?limit=1" \
+    -H "Authorization: Bearer ${MCP_TOKEN}" > "${index_path}"; then
+    return 1
+  fi
+  local latest_turn_ref
+  latest_turn_ref="$(jq -r '.entries[0].turn_ref // empty' "${index_path}")"
+  if [[ -z "${latest_turn_ref}" ]]; then
+    return 1
+  fi
+  if ! curl -fsS -m 20 --get \
+    --data-urlencode "turn_ref=${latest_turn_ref}" \
+    "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-capture" \
     -H "Authorization: Bearer ${MCP_TOKEN}" > "${capture_path}"; then
     return 1
   fi

@@ -24,7 +24,6 @@ type keeper_route =
   | Memory_os_internals
   | Operator_note
   | Next_request
-  | Last_prompt
   | Prompt_captures
   | Prompt_capture
   | Prompt_diff
@@ -72,7 +71,6 @@ let suffix = function
   | Memory_os_internals -> "/memory-os-internals"
   | Operator_note -> Types.keeper_suffix_operator_note
   | Next_request -> "/next-request"
-  | Last_prompt -> "/last-prompt"
   | Prompt_captures -> Types.keeper_suffix_prompt_captures
   | Prompt_capture -> Types.keeper_suffix_prompt_capture
   | Prompt_diff -> Types.keeper_suffix_prompt_diff
@@ -139,11 +137,11 @@ let permission ?(include_thinking = false) =
      | Github_identity
      | Raw_traces
      | Raw_trace
-     (* A part is an item of the request the list door describes; last-prompt
-        and next-request expose assembled prompt and memory context. *)
+     (* A part is an item of the request the list door describes; prompt-captures,
+        prompt-capture, prompt-diff, and next-request expose assembled prompt
+        and memory context. *)
      | Provider_input
      | Provider_input_part
-     | Last_prompt
      | Prompt_captures
      | Prompt_capture
      | Prompt_diff

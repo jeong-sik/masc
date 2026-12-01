@@ -74,6 +74,7 @@ let test_not_a_route () =
   check routed "no prefix" None (R.of_path "/k/metrics");
   check routed "empty" None (R.of_path "");
   check routed "unknown suffix" None (R.of_path (prefix ^ "k/unknown"));
+  check routed "retired last-prompt suffix" None (R.of_path (prefix ^ "k/last-prompt"));
   check routed "the prefix alone" None (R.of_path prefix)
 ;;
 
@@ -85,7 +86,6 @@ let test_sensitive_routes_require_admin () =
       (R.permission ~include_thinking:false (R.Keeper (route, "k")) = admin_gate)
   in
   check_admin "trajectory without include_thinking still requires CanAdmin" R.Trajectory;
-  check_admin "last-prompt requires CanAdmin" R.Last_prompt;
   check_admin "prompt-captures requires CanAdmin" R.Prompt_captures;
   check_admin "prompt-capture requires CanAdmin" R.Prompt_capture;
   check_admin "prompt-diff requires CanAdmin" R.Prompt_diff;

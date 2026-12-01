@@ -531,8 +531,6 @@ let handle_keeper_get_subroutes state req request reqd =
        Http.Response.json_value ~status:`Not_found
          (`Assoc [ "error", `String detail ])
          reqd))
-  | Some Route.(Keeper (Last_prompt, name)) ->
-    Prompt_reads.handle_last_prompt_get state req reqd name
   | Some Route.(Keeper (Prompt_captures, name)) ->
     Prompt_reads.handle_prompt_captures_get state req reqd name
   | Some Route.(Keeper (Prompt_capture, name)) ->

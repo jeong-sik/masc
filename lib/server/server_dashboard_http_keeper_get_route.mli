@@ -27,7 +27,6 @@ type keeper_route =
   | Memory_os_internals
   | Operator_note
   | Next_request
-  | Last_prompt
   | Prompt_captures
   | Prompt_capture
   | Prompt_diff

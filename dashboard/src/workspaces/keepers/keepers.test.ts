@@ -14,6 +14,7 @@ import { setStoredToken } from '../../lib/dashboard-bearer'
 import { canFetchPortraitForSession, resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
 import {
   buildChatStreamRequestBody,
   buildPortraitPreviewUrl,
@@ -26,7 +27,6 @@ import {
   enqueueKeeperChat,
   fetchKeeperChatHistoryPageApi,
   fetchKeeperSandboxApi,
-  fetchKeeperLastPromptApi,
   fetchKeeperProviderInputApi,
   fetchKeeperTurnRecordsApi,
   filterAndSortRoster,
@@ -2285,13 +2285,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     if (!drift.ok) expect(drift.error).toMatchObject({ kind: 'decode', code: 'schema_drift' })
   })
 
-  it('reads the debug companion last prompt and provider input as the server writes them', async () => {
-    // `handle_last_prompt_get` and `manifest_to_json`: the manifest's wire is
+  it('reads the debug companion turn prompt capture and provider input as the server writes them', async () => {
+    // `handle_prompt_capture_get` and `manifest_to_json`: the manifest's wire is
     // written field by field, so its phase is the constructor name as a string.
-    const lastPrompt = {
-      keeper: 'albini', dashboard_surface: '/api/v1/keepers/:name/last-prompt',
-      captured_at: 1795000000.25, trace_id: 'tr1', absolute_turn: 2,
-      blocks: [{ id: 'dynamic_context', bytes: 5, text: 'now.\n' }],
+    const promptCapture = {
+      schema: 'masc.prompt-capture.v1',
+      keeper: 'albini', dashboard_surface: '/api/v1/keepers/:name/prompt-capture',
+      turn_ref: 'tr1#2', captured_at: 1795000000.25, trace_id: 'tr1', absolute_turn: 2,
+      blocks: [{
+        id: 'dynamic_context', bytes: 5,
+        sha256: '18505bf38d38c7f14a82945bdef1b5ba570e7cc275a41dd4844745943d23d547',
+        destination: 'extra_context', text: 'now.\n',
+      }],
       assembled: 'now.\n', assembled_bytes: 5, system_prompt: null, system_prompt_partition: null,
     }
     const manifest = {
@@ -2306,11 +2311,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      const body = url.includes('/last-prompt') ? lastPrompt : url.includes('/provider-input') ? manifest : {}
+      const body = url.includes('/prompt-capture?') ? promptCapture : url.includes('/provider-input') ? manifest : {}
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }))
 
-    const prompt = await fetchKeeperLastPromptApi('albini')
+    const prompt = await fetchKeeperPromptCaptureApi('albini', 'tr1#2')
     expect(prompt.ok && prompt.value.blocks.map(b => b.id)).toEqual(['dynamic_context'])
     const input = await fetchKeeperProviderInputApi('albini', 'tr1#2')
     expect(input.ok && [input.value.wire.provider, input.value.wire.model, input.value.wire.bodyBytes, input.value.parts.length])
@@ -4516,7 +4521,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(runNextRes.ok).toBe(false)
     expect(seenUrls).toEqual([])
 
-    // 3. KeeperDebugCompanion Context tab under SU Worker: skips CanAdmin /last-prompt, /checkpoints, /provider-input
+    // 3. KeeperDebugCompanion Context tab under SU Worker: skips CanAdmin /prompt-captures, /prompt-capture, /checkpoints, /provider-input
     seenUrls.length = 0
     authSession.value = {
       kind: 'single_user_local',
@@ -4535,6 +4540,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     expect(workerCmp.getByTestId('companion-last-prompt-admin-locked')).toBeTruthy()
     expect(workerCmp.getByTestId('companion-checkpoints-admin-locked')).toBeTruthy()
+    expect(seenUrls.some((u) => u.includes('/prompt-capture'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/last-prompt'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/checkpoints'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/provider-input'))).toBe(false)

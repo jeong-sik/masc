@@ -374,34 +374,7 @@ let handle_profile ~reader ~tool_name ~start_time args : Tool_result.result =
       ~start_time
       "agent required"
   else (
-    let all_posts : Board.post list = Board_dispatch.list_posts ~reader ~limit:1000 () in
-    let norm s = String.lowercase_ascii (String.trim s) in
-    let agent_norm = norm agent in
-    let agent_posts =
-      List.filter
-        (fun (p : Board.post) ->
-           String.equal (norm (Board.Agent_id.to_string p.author)) agent_norm)
-        all_posts
-    in
-    let post_votes =
-      List.fold_left
-        (fun acc (p : Board.post) -> acc + p.votes_up - p.votes_down)
-        0
-        agent_posts
-    in
-    let all_comments : Board.comment list = Board_dispatch.list_comments ~reader () in
-    let agent_comments =
-      List.filter
-        (fun (c : Board.comment) ->
-           String.equal (norm (Board.Agent_id.to_string c.author)) agent_norm)
-        all_comments
-    in
-    let comment_votes =
-      List.fold_left
-        (fun acc (c : Board.comment) -> acc + c.votes_up - c.votes_down)
-        0
-        agent_comments
-    in
+    let totals = Board_dispatch.author_profile_totals ~reader ~author:agent in
     Tool_result.make_ok
       ~tool_name
       ~start_time
@@ -410,11 +383,11 @@ let handle_profile ~reader ~tool_name ~start_time args : Tool_result.result =
            (Printf.sprintf
               "**%s** 프로필\n게시물: %d개 (%+d점)\n코멘트: %d개 (%+d점)\n총: %+d점"
               agent
-              (List.length agent_posts)
-              post_votes
-              (List.length agent_comments)
-              comment_votes
-              (post_votes + comment_votes)))
+              totals.post_count
+              totals.post_score
+              totals.comment_count
+              totals.comment_score
+              (totals.post_score + totals.comment_score)))
       ())
 ;;
 

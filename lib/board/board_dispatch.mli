@@ -575,6 +575,18 @@ val list_hearths
 (** Aggregates hearth counts over the same typed post-kind filter axis used by
     [list_posts]. Omitted filters preserve the complete Board aggregate. *)
 
+type author_profile_totals =
+  { post_count : int
+  ; post_score : int
+  ; comment_count : int
+  ; comment_score : int
+  }
+
+val author_profile_totals : reader:Board_access.reader -> author:string -> author_profile_totals
+(** Aggregate current stored posts and comments for the exact normalized
+    author in one snapshot. Only include posts visible to the reader and
+    comments whose parent post is visible. *)
+
 val stats : reader:Board_access.reader -> unit -> Yojson.Safe.t
 (** Board snapshot ([post_count] / [comment_count] / per-author /
     per-hearth aggregates) projected to JSON. *)

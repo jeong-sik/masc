@@ -4528,6 +4528,50 @@ let test_profile_with_posts () =
     (try ignore (Str.search_forward (Str.regexp_string "profiler") body 0); true
      with Not_found -> false)
 
+let test_profile_counts_beyond_feed_windows () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let operator = Masc_board_handlers.Board_access.Operator in
+  let post_id = create_post_with_comments ~count:0 in
+  let post = Result.get_ok (Board_dispatch.read_post_unchecked ~post_id) in
+  let comment = Result.get_ok (Board_dispatch.add_comment ~reader:operator ~post_id
+    ~author:"profiler" ~content:"older comment" ()) in
+  let profiler = Result.get_ok (Board.Agent_id.parse "profiler") in
+  let other = Result.get_ok (Board.Agent_id.parse "another-author") in
+  let private_id = Result.get_ok (Board.Post_id.of_string "private-profile-fixture") in
+  let store = Board_dispatch.backend () in
+  Board.with_lock store (fun () ->
+    let put_post = Masc_board_handlers.Board_core_persist.put_post store in
+    let put_comment (comment : Board.comment) =
+      Hashtbl.replace store.Board.comments (Board.Comment_id.to_string comment.id) comment
+    in
+    put_post { post with author = profiler; votes_up = 2; votes_down = 1 };
+    put_comment { comment with votes_up = 4; votes_down = 2 };
+    put_post { post with id = private_id; author = profiler; visibility = Board.Direct;
+                         audience = None; votes_up = 7; votes_down = 0 };
+    put_comment { comment with id = Board.Comment_id.generate (); post_id = private_id;
+                               votes_up = 8; votes_down = 0 };
+    for index = 1 to 1000 do
+      let id = Result.get_ok (Board.Post_id.of_string (Printf.sprintf "hot-post-%04d" index)) in
+      put_post { post with id; author = other; votes_up = 3; votes_down = 0 };
+      put_comment { comment with id = Board.Comment_id.generate (); author = other;
+                                 created_at = comment.created_at +. 1.0 }
+    done);
+  let check_profile reader post_line comment_line total_line =
+    let result = Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
+        "masc_board_profile" (make_args ["agent", `String " PROFiLER "])
+    in
+    Alcotest.(check bool) "profile succeeds" true (Tool_result.is_success result);
+    let data = Yojson.Safe.Util.to_string (Tool_result.data result) in
+    List.iter (fun line -> Alcotest.(check bool) line true (contains data line))
+      [post_line; comment_line; total_line]
+  in
+  check_profile (Masc_board_handlers.Board_access.named "stranger")
+    "게시물: 1개 (+1점)" "코멘트: 1개 (+2점)" "총: +3점";
+  check_profile operator "게시물: 2개 (+8점)" "코멘트: 2개 (+10점)" "총: +18점"
+;;
+
 let test_hearth_list_empty () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4962,6 +5006,8 @@ let () =
           Alcotest.test_case "stats" `Quick test_stats;
           Alcotest.test_case "profile empty agent" `Quick test_profile_empty_agent;
           Alcotest.test_case "profile with posts" `Quick test_profile_with_posts;
+          Alcotest.test_case "profile counts beyond feed windows" `Quick
+            test_profile_counts_beyond_feed_windows;
           Alcotest.test_case "hearth list empty" `Quick test_hearth_list_empty;
         ] );
       ( "dispatch",

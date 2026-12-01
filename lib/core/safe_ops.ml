@@ -21,6 +21,10 @@ let handle f handler =
     Printexc.raise_with_backtrace e bt
   | exn -> handler exn
 
+let rec waitpid_nointr pid =
+  try Unix.waitpid [] pid with
+  | Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_nointr pid
+
 type utf8_repair_stats =
   { repaired_reads : int
   ; repaired_bytes : int

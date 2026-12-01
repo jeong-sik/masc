@@ -52,12 +52,11 @@ let reaped_pid () =
   match Unix.fork () with
   | 0 -> Unix._exit 0
   | pid ->
-    ignore (Unix.waitpid [] pid : int * Unix.process_status);
+    ignore (Masc_test_deps.waitpid_nointr pid : int * Unix.process_status);
     pid
 
-let rec waitpid_nointr pid =
-  try Some (Unix.waitpid [] pid) with
-  | Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_nointr pid
+let waitpid_nointr pid =
+  try Some (Masc_test_deps.waitpid_nointr pid) with
   | Unix.Unix_error (Unix.ECHILD, _, _) -> None
 
 let stop_process pid =
@@ -162,7 +161,7 @@ let test_base_path_lock_reports_a_recorded_owner_that_is_gone () =
                 (Server_startup_takeover.base_path_lock_rejection_to_string
                    rejection));
            ignore (Unix.write_substring release_write "1" 0 1 : int);
-           ignore (Unix.waitpid [] child_pid : int * Unix.process_status)))
+           ignore (Masc_test_deps.waitpid_nointr child_pid : int * Unix.process_status)))
 
 (* An owner child that takes the lease, says so on [ready], and exits on its
    own once it reads a byte from [release]. *)

@@ -229,11 +229,6 @@ let temp_dir prefix =
    use this identity for tools that require an authenticated actor. *)
 let tool_matrix_agent_name = "tool-matrix"
 
-let rec waitpid_nointr pid =
-  try Unix.waitpid [] pid with
-  | Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_nointr pid
-;;
-
 let seed_keeper_config base_path agent_name =
   let keepers_dir =
     Filename.concat
@@ -260,7 +255,7 @@ let run_cmd_exn argv =
               Unix.create_process_env prog (Array.of_list argv)
                 (Unix.environment ()) Unix.stdin dev_null dev_null
             in
-            match snd (waitpid_nointr pid) with
+            match snd (Masc_test_deps.waitpid_nointr pid) with
             | Unix.WEXITED code -> code
             | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> 255)
   in

@@ -978,9 +978,7 @@ let checkpoint_head_with_version path version =
     not a failed wait; without the retry the same tree passes or fails by
     signal-delivery timing, and inside a [Fun.protect] ~finally the
     interruption surfaces as [Fun.Finally_raised] over the test outcome. *)
-let rec waitpid_nointr pid =
-  try Unix.waitpid [] pid with
-  | Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_nointr pid
+let waitpid_nointr = Safe_ops.waitpid_nointr
 
 (** One test case run in a newly executed copy of the test executable.
 

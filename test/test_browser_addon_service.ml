@@ -382,15 +382,20 @@ let scenario () =
             let entered,notify_entered=Eio.Promise.create () in
             let released,release=Eio.Promise.create () in
             let write_error,notify_error=Eio.Promise.create () in
+            let cancelled,notify_cancelled=Eio.Promise.create () in
             Eio.Fiber.first
               (fun () -> Service.For_testing.serve_with_dispatch ~net ~socket_path:failing
-                ~on_error:(fun error -> ignore (Eio.Promise.try_resolve notify_error error))
+                ~on_error:(function
+                  | Eio.Cancel.Cancelled _ -> Eio.Promise.resolve notify_cancelled ()
+                  | error -> ignore (Eio.Promise.try_resolve notify_error error))
                 ~before_write:(fun () -> if !effects=2 then
                   (Eio.Promise.resolve notify_entered (); Eio.Promise.await released))
                 ~max_message_bytes:4096 ~dispatch:(fun _ ->
                   incr effects;
-                  if !effects=1 then raise Exit
-                  else W.Receipt))
+                  match !effects with
+                  | 1 -> raise Exit
+                  | 3 -> raise (Eio.Cancel.Cancelled Exit)
+                  | _ -> W.Receipt))
               (fun () ->
                 ready failing;
                 let first=connect failing in
@@ -415,14 +420,20 @@ let scenario () =
                 let third=connect failing in
                 Eio.Flow.copy_string (Yojson.Safe.to_string
                   (W.to_json {W.incarnation;command=W.Snapshot}) ^ "\n") third;
-                let response=Eio.Buf_read.line (Eio.Buf_read.of_flow third ~max_size:4096) in
+                Eio.Promise.await cancelled;
+                let response=Eio.Buf_read.take_all (Eio.Buf_read.of_flow third ~max_size:4096) in
+                check string "cancelled connection sends no response" "" response;
+                let fourth=connect failing in
+                Eio.Flow.copy_string (Yojson.Safe.to_string
+                  (W.to_json {W.incarnation;command=W.Snapshot}) ^ "\n") fourth;
+                let response=Eio.Buf_read.line (Eio.Buf_read.of_flow fourth ~max_size:4096) in
                 check bool "same listener accepts the next request" true
                   (match ok (W.reply_of_json (Yojson.Safe.from_string response)) with
                    | W.Receipt -> true
                    | W.Snapshot_result _
                    | W.Download_reply _ | W.Poll_result _ | W.Issue_result _
                    | W.Service_refusal _ -> false);
-                check int "all connections reached dispatch" 3 !effects);
+                check int "all connections reached dispatch" 4 !effects);
             let exact_calls=ref 0 in
             Eio.Fiber.first
               (fun () -> Service.For_testing.serve_with_dispatch ~net ~socket_path:exact

@@ -231,6 +231,47 @@ let is_403 status =
   String.length status >= 12 && String.equal (String.sub status 0 12) "HTTP/1.1 403"
 ;;
 
+let test_cancelled_connection_keeps_listener () =
+  let events = ref [] in
+  Eio_main.run (fun env ->
+    let net = Eio.Stdenv.net env in
+    let clock = Eio.Stdenv.clock env in
+    Eio.Time.with_timeout_exn clock 5.0 (fun () ->
+      Eio.Switch.run (fun sw ->
+        let socket =
+          Eio.Net.listen net ~sw ~backlog:4 (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+        in
+        let request () =
+          let flow =
+            Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port_of socket))
+          in
+          Eio.Flow.copy_string "CONNECT example.test:443 HTTP/1.1\r\n\r\n" flow;
+          Eio.Buf_read.of_flow flow ~max_size:4096
+        in
+        let cancel_next = ref true in
+        Eio.Fiber.first
+          (fun () ->
+            Eio.Switch.run (fun listener_sw ->
+              Egress_proxy_net.serve ~proxy_auth:None ~sw:listener_sw ~net ~clock
+                ~keeper_name:"cancelled-connection" ~socket ~read_timeout_s:5.0
+                ~rules:(fun () ->
+                  if !cancel_next then (
+                    cancel_next := false;
+                    raise (Eio.Cancel.Cancelled Exit));
+                  fresh [])
+                ~on_event:(fun event -> events := event :: !events)))
+          (fun () ->
+            check string "cancelled connection sends no response" ""
+              (Eio.Buf_read.take_all (request ()));
+            check bool "the next connection is answered by the same listener" true
+              (is_403 (Eio.Buf_read.line (request ())))))));
+  match List.rev !events with
+  | [ { Egress_proxy_net.outcome = Unreadable _; rules_in_force = None; _ }
+    ; { Egress_proxy_net.outcome = Refused _; rules_in_force = Some _; _ }
+    ] -> ()
+  | observed -> failf "expected one outcome per connection, got %d" (List.length observed)
+;;
+
 let single_refusal = function
   | [ { Egress_proxy_net.outcome = Egress_proxy_net.Refused _; _ } ] -> true
   | _ -> false
@@ -719,6 +760,8 @@ let () =
     ; ( "reload"
       , [ test_case "a changed allowlist applies to the next request" `Quick
             test_a_changed_allowlist_applies_to_the_next_request
+        ; test_case "a cancelled connection keeps the listener" `Quick
+            test_cancelled_connection_keeps_listener
         ] )
     ; ( "tunnel"
       , [ test_case "an admitted request tunnels both ways" `Quick

@@ -89,23 +89,32 @@ let serve_with_dispatch ~net ~dispatch ~on_error ~before_write ~socket_path ~max
   check_path socket_path;
   Eio.Switch.check sw;
   let socket = Eio.Net.listen ~sw ~backlog:(Int32.to_int Int32.max_int) net (`Unix socket_path) in
-  while true do
-    Eio.Switch.check sw;
-    Eio.Net.accept_fork ~sw socket ~on_error (fun flow _address ->
-      (* The payload limit excludes the terminator; CRLF needs two bytes. *)
-      let reader = Eio.Buf_read.of_flow flow ~initial_size:(min 4096 (max_message_bytes+2))
-        ~max_size:(max_message_bytes+2) in
-      let reply = read_request ~dispatch:(handle_dispatch ~dispatch) ~reader ~max_message_bytes in
-      match reply with
-      | None -> Printf.eprintf "browser addon caller left or violated framing; request cancelled\n%!"
-      | Some reply ->
+  let handle flow =
+    (* The payload limit excludes the terminator; CRLF needs two bytes. *)
+    let reader = Eio.Buf_read.of_flow flow ~initial_size:(min 4096 (max_message_bytes+2))
+      ~max_size:(max_message_bytes+2) in
+    let reply = read_request ~dispatch:(handle_dispatch ~dispatch) ~reader ~max_message_bytes in
+    match reply with
+    | None -> Printf.eprintf "browser addon caller left or violated framing; request cancelled\n%!"
+    | Some reply ->
       before_write ();
       let text = Yojson.Safe.to_string (W.reply_to_json reply) in
       let text = if String.length text <= max_message_bytes then text else
         Yojson.Safe.to_string (W.reply_to_json (refusal W.Outcome_unknown
           "browser reply exceeds installation transport bound; outcome unknown")) in
       if String.length text <= max_message_bytes then
-        Eio.Flow.copy_string (text ^ "\n") flow)
+        Eio.Flow.copy_string (text ^ "\n") flow
+  in
+  while true do
+    Eio.Switch.check sw;
+    Eio.Net.accept_fork ~sw socket ~on_error (fun flow _address ->
+      match handle flow with
+      | () -> ()
+      | exception (Eio.Cancel.Cancelled _ as cancelled) ->
+        (* A carried cancellation belongs to the connection unless the
+           listener's context is also cancelled. *)
+        Eio.Fiber.check ();
+        on_error cancelled)
   done)
 let serve ~net ~owner ~socket_path ~max_message_bytes =
   serve_with_dispatch ~net ~dispatch:(Owner.dispatch owner)

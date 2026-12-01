@@ -253,7 +253,9 @@ let handle_connection
      second time: rules are asked per request, so a second read could answer
      a different allowlist than the one that decided. *)
   let judged_by = ref None in
+  let recorded = ref false in
   let emit outcome =
+    recorded := true;
     on_event
       { keeper_name
       ; at = Unix.gettimeofday ()
@@ -295,6 +297,17 @@ let handle_connection
          let headers = consume_headers ~bytes:initial_bytes ~count:0 [] in
          Ok (request_line, headers, reader))
   in
+  let run_connection handle =
+    match handle () with
+    | () -> ()
+    | exception Eio.Cancel.Cancelled _ ->
+      (* Keep an isolated cancellation from failing the listener's switch.
+         The current scope still owns shutdown, and an existing outcome
+         already accounts for this connection. *)
+      Eio.Fiber.check ();
+      if not !recorded then emit (Unreadable { detail = "connection cancelled" })
+  in
+  run_connection @@ fun () ->
   match read_request_head () with
   | Error `Timeout ->
     emit (Unreadable { detail = "no request line before the read timeout" })

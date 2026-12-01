@@ -115,17 +115,12 @@ module For_testing : sig
   val acp_error_to_core_error : Runtime_acp_client.error -> Agent_core.Error.t
   val should_evict_persistent_child_on_error : Runtime_acp_client.error -> bool
 
-  (** The folder a Keeper's host runs in, as its pool key holds it. *)
-  type host_cwd =
-    | Isolated_per_spawn  (** A new empty folder each time the host spawns. *)
-    | Keeper_folder of string  (** The Keeper's own folder. *)
-
   val native_cwd_of_posture
     :  base_path:string
     -> keeper_name:string
     -> required_native_posture:Runtime_native_tools.posture option
     -> Runtime_native_tools.posture
-    -> (host_cwd, Agent_core.Error.t) result
+    -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
   (** [Native_none] is [Isolated_per_spawn]. [Native_read] and [Native_full]
       are the [Keeper_folder] {!Keeper_native_cwd.resolve} gives for [Acp]. *)
 
@@ -409,47 +404,9 @@ module For_testing : sig
     -> pinned_tool_specs:Yojson.Safe.t list
     -> Runtime_official_client_mcp_http.t
 
-  type pool_key =
-    { keeper_name : string
-    ; runtime_id : string
-    ; tool_surface_sha256 : string
-    ; process_config_sha256 : string
-    ; cwd : host_cwd
-    ; dangerously_skip_permissions : bool
-    }
-
   val run_serialized_turn
     :  mutex:Eio.Mutex.t
     -> on_holder_exception:(unit -> unit)
     -> (unit -> ('a, Agent_core.Error.t) result)
     -> ('a, Agent_core.Error.t) result
-
-  module Pool : sig
-    type 'a t
-
-    val create : unit -> 'a t
-    val count : 'a t -> int
-    val find_opt : 'a t -> pool_key -> 'a option
-
-    val install_for_keeper
-      :  'a t
-      -> key:pool_key
-      -> fresh:'a
-      -> is_alive:('a -> bool)
-      -> close:('a -> unit)
-      -> 'a
-
-    val evict_if_same : 'a t -> key:pool_key -> target:'a -> close:('a -> unit) -> unit
-    val evict_keeper : 'a t -> keeper_name:string -> close:('a -> unit) -> unit
-    val evict_all : 'a t -> close:('a -> unit) -> unit
-
-    val evict_idle
-      :  'a t
-      -> now:float
-      -> idle_ttl_s:float
-      -> last_used_at:('a -> float)
-      -> is_busy:('a -> bool)
-      -> close:('a -> unit)
-      -> unit
-  end
 end

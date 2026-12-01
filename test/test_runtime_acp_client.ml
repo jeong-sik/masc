@@ -1120,8 +1120,8 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
   let host_cwd =
     testable
       (fun fmt -> function
-         | Acp.Isolated_per_spawn -> Format.pp_print_string fmt "Isolated_per_spawn"
-         | Acp.Keeper_folder dir -> Format.fprintf fmt "Keeper_folder %S" dir)
+         | Keeper_acp_pool.Isolated_per_spawn -> Format.pp_print_string fmt "Isolated_per_spawn"
+         | Keeper_acp_pool.Keeper_folder dir -> Format.fprintf fmt "Keeper_folder %S" dir)
       ( = )
   in
   let base_path = Filename.temp_dir "acp-native-cwd-" "" in
@@ -1141,13 +1141,13 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
         [ "official-clients"; "acp-workspaces"
         ; Agent_core_sha256.(to_hex (digest_string keeper_name)) ]
     in
-    check host_cwd "read runs in the Keeper's private folder" (Acp.Keeper_folder private_folder)
+    check host_cwd "read runs in the Keeper's private folder" (Keeper_acp_pool.Keeper_folder private_folder)
       (cwd Runtime_native_tools.Native_read);
-    check host_cwd "full runs in the same folder" (Acp.Keeper_folder private_folder)
+    check host_cwd "full runs in the same folder" (Keeper_acp_pool.Keeper_folder private_folder)
       (cwd Runtime_native_tools.Native_full);
     check int "the folder is the current user's alone" 0o700
       ((Unix.lstat private_folder).Unix.st_perm land 0o777);
-    check host_cwd "none spawns in a new empty folder each time" Acp.Isolated_per_spawn
+    check host_cwd "none spawns in a new empty folder each time" Keeper_acp_pool.Isolated_per_spawn
       (cwd Runtime_native_tools.Native_none))
 ;;
 
@@ -2280,7 +2280,7 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
       (fun _ -> fail "the listing fixture must never call a tool") in
   let declared = [tool] in
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
-  let pool = Acp.Pool.create () in
+  let pool = Keeper_acp_pool.create () in
   let turn previous ~choice ~names ~reuse =
     let previous_settlement, turn_count, required_tool_surface_sha256 =
       match previous with
@@ -2301,10 +2301,10 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
       check bool "a current Gate accepts exactly the matching prepared catalog" reuse
         (Result.is_ok (Acp.reconcile_prepared_tools ~continuation ~driver:Runtime_acp_client.Muse_code
           ~native_posture:Runtime_native_tools.Native_none ~claim_plan prepared))) previous;
-    let key : Acp.pool_key =
+    let key : Keeper_acp_pool.key =
       { keeper_name = "surface"; runtime_id = "muse.fixture"; tool_surface_sha256 = digest;
-        process_config_sha256 = "fixed"; cwd = Acp.Keeper_folder "fixed"; dangerously_skip_permissions = false } in
-    let cached = Acp.Pool.find_opt pool key in
+        process_config_sha256 = "fixed"; cwd = Keeper_acp_pool.Keeper_folder "fixed"; dangerously_skip_permissions = false } in
+    let cached = Keeper_acp_pool.find_opt pool key in
     check bool "reuses the child with the same pinned catalog" reuse (Option.is_some cached);
     let bridge = match cached with
       | Some bridge -> bridge
@@ -2317,7 +2317,7 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
             Acp.start_mcp_bridge_for_specs
               ~driver:Runtime_acp_client.Muse_code ~keeper_name:key.keeper_name ~sw ~env
               ~pinned_tool_specs in
-          Acp.Pool.install_for_keeper pool ~key ~fresh ~is_alive:(fun _ -> true) ~close:ignore in
+          Keeper_acp_pool.install_for_keeper pool ~key ~fresh ~is_alive:(fun _ -> true) ~close:ignore in
     check (list string) "HTTP tools/list from the selected child" names (listed_tools ~sw ~env bridge);
     Some (digest, plan.turn_count)
   in
@@ -2400,13 +2400,13 @@ let close_fake_entry (e : fake_pool_entry) =
    entry and succeeds, while a waiter blocked on the poisoned mutex gets a
    typed error and cancelling a waiter leaves an active holder untouched. *)
 let test_cancelled_turn_evicts_entry_and_recovers () =
-  let module Pool = Keeper_acp_runtime.For_testing.Pool in
-  let key : Keeper_acp_runtime.For_testing.pool_key =
+  let module Pool = Keeper_acp_pool in
+  let key : Keeper_acp_pool.key =
     { keeper_name = "alice"
     ; runtime_id = "antigravity_acp.gemini_4_neon_high"
     ; tool_surface_sha256 = "sha-v1"
     ; process_config_sha256 = "cfg-v1"
-    ; cwd = Keeper_acp_runtime.For_testing.Keeper_folder "/tmp/alice"
+    ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice"
     ; dangerously_skip_permissions = false
     }
   in
@@ -2540,23 +2540,23 @@ let test_cancelled_turn_evicts_entry_and_recovers () =
    dangerously_skip_permissions for a Keeper must evict and close its prior
    pooled entry while keeping other Keepers' entries untouched. *)
 let test_pool_key_switch_evicts_superseded_keeper_entry () =
-  let module Pool = Keeper_acp_runtime.For_testing.Pool in
+  let module Pool = Keeper_acp_pool in
   let pool = Pool.create () in
-  let alice_base : Keeper_acp_runtime.For_testing.pool_key =
+  let alice_base : Keeper_acp_pool.key =
     { keeper_name = "alice"
     ; runtime_id = "antigravity_acp.gemini_4_neon_high"
     ; tool_surface_sha256 = "sha-1"
     ; process_config_sha256 = "cfg-1"
-    ; cwd = Keeper_acp_runtime.For_testing.Keeper_folder "/tmp/alice-a"
+    ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-a"
     ; dangerously_skip_permissions = false
     }
   in
-  let bob_key : Keeper_acp_runtime.For_testing.pool_key =
+  let bob_key : Keeper_acp_pool.key =
     { keeper_name = "bob"
     ; runtime_id = "kimi_acp.k3_1_pro"
     ; tool_surface_sha256 = "sha-bob"
     ; process_config_sha256 = "cfg-bob"
-    ; cwd = Keeper_acp_runtime.For_testing.Keeper_folder "/tmp/bob"
+    ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/bob"
     ; dangerously_skip_permissions = false
     }
   in
@@ -2587,14 +2587,14 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
       , { alice_base with
           runtime_id = "kimi_acp.k3_1_pro"
         ; tool_surface_sha256 = "sha-2"
-        ; cwd = Keeper_acp_runtime.For_testing.Keeper_folder "/tmp/alice-b"
+        ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-b"
         }
       , make_fake_entry 4 )
     ; ( "dangerously_skip_permissions"
       , { alice_base with
           runtime_id = "kimi_acp.k3_1_pro"
         ; tool_surface_sha256 = "sha-2"
-        ; cwd = Keeper_acp_runtime.For_testing.Keeper_folder "/tmp/alice-b"
+        ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-b"
         ; dangerously_skip_permissions = true
         }
       , make_fake_entry 5 )
@@ -2603,7 +2603,7 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
           runtime_id = "kimi_acp.k3_1_pro"
         ; tool_surface_sha256 = "sha-2"
         ; process_config_sha256 = "cfg-2"
-        ; cwd = Keeper_acp_runtime.For_testing.Keeper_folder "/tmp/alice-b"
+        ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-b"
         ; dangerously_skip_permissions = true
         }
       , make_fake_entry 6 )
@@ -2683,6 +2683,55 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
   Pool.evict_all pool ~close:close_fake_entry;
   check bool "evict_all closed carol" true carol_1.closed;
   check int "pool empty after evict_all" 0 (Pool.count pool)
+;;
+
+let test_pool_drain_finishes_after_client_close_failure () =
+  let module Pool = Keeper_acp_pool in
+  let drain evict =
+    let pool = Pool.create () in
+    let keepers = [ "alice"; "bob"; "carol" ] in
+    List.iter (fun keeper_name ->
+      let key : Pool.key =
+        { keeper_name; runtime_id = "acp"; tool_surface_sha256 = "tools"
+        ; process_config_sha256 = "config"; cwd = Pool.Isolated_per_spawn
+        ; dangerously_skip_permissions = false }
+      in
+      ignore (Pool.install_for_keeper pool ~key ~fresh:keeper_name
+                ~is_alive:(fun _ -> true) ~close:ignore)) keepers;
+    let first_error = Failure "first ACP close" in
+    let origin = Printexc.get_callstack 1 in
+    let attempted = ref [] and owners_stopped = ref [] in
+    let close name =
+      Pool.close_owned_client
+        ~close_client:(fun () ->
+          let first = !attempted = [] in
+          attempted := name :: !attempted;
+          if first then Printexc.raise_with_backtrace first_error origin
+          else failwith "later ACP close")
+        ~stop_owner:(fun () ->
+          owners_stopped := name :: !owners_stopped;
+          failwith "owner stop")
+    in
+    (match evict pool ~close with
+     | () -> fail "pool drain swallowed the client failure"
+     | exception exn ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       check bool "first client error reaches the caller" true (exn == first_error);
+       check bool "first close retains its original stack location" true
+         (Printexc.raw_backtrace_length backtrace > 0
+          && Printexc.get_raw_backtrace_slot backtrace 0 = Printexc.get_raw_backtrace_slot origin 0));
+    check (list string) "each detached client had one close attempt" keepers
+      (List.sort String.compare !attempted);
+    check (list string) "each failing client signalled its owner" !attempted !owners_stopped;
+    check int "drained pool" 0 (Pool.count pool)
+  in
+  let was_recording = Printexc.backtrace_status () in
+  Fun.protect ~finally:(fun () -> Printexc.record_backtrace was_recording) (fun () ->
+    Printexc.record_backtrace true;
+    drain Pool.evict_all;
+    drain (fun pool ~close ->
+      Pool.evict_idle pool ~now:2. ~idle_ttl_s:1. ~last_used_at:(fun _ -> 0.)
+        ~is_busy:(fun _ -> false) ~close))
 ;;
 
 let rec rm_rf path =
@@ -8804,6 +8853,8 @@ let () =
             test_cancelled_turn_evicts_entry_and_recovers
         ; test_case "key switch, evict_idle & evict_all lifecycle" `Quick
             test_pool_key_switch_evicts_superseded_keeper_entry
+        ; test_case "draining attempts every close and signals each ACP owner" `Quick
+            test_pool_drain_finishes_after_client_close_failure
         ; test_case "mock ACP child PGID reap, sessionId perm check & PID-tagged gemini dir" `Quick
             test_mock_acp_child_pgid_reap_session_perm_and_pid_tagged_dir
         ; test_case "a slow session/new is not failed" `Quick

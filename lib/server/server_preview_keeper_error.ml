@@ -26,6 +26,7 @@ type t =
   | Unknown_account of string
   | Keeper_has_no_runtime
   | Account_call_running of busy_account
+  | Conversation_changed
   | Conversation_on_other_subscription
   | Runtime_reassigned of string
   | Not_signed_in
@@ -114,6 +115,9 @@ let parts = function
     ( R.Conflict_409
     , "account_call_running"
     , "A call of the account this conversation began on is running." ^ try_again )
+  | Conversation_changed ->
+    R.Conflict_409, "conversation_changed",
+    "The current conversation changed. Review it before sending your message."
   | Conversation_on_other_subscription ->
     ( R.Conflict_409
     , "conversation_on_other_subscription"

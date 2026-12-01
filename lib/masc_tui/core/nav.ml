@@ -185,7 +185,10 @@ type inline_action_kind =
     }
   | Ma_keeper_create_form
   | Ma_keeper_assign_form of { keeper_id : string }
-  | Ma_keeper_turn_form of { keeper_id : string }
+  | Ma_keeper_turn_form of {
+      keeper_id : string;
+      expected_conversation_id : string option;
+    }
 
 type system_gate_kind =
   | Micro_viewport
@@ -744,6 +747,7 @@ let equal_inline_action_kind a b =
         String.equal x.keeper_id y.keeper_id
     | Ma_keeper_turn_form x, Ma_keeper_turn_form y ->
         String.equal x.keeper_id y.keeper_id
+        && Option.equal String.equal x.expected_conversation_id y.expected_conversation_id
     | ( Btw_query
       | Gate_reject _
       | Verification_reject _

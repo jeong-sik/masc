@@ -56,6 +56,7 @@ function refusalWords(code: TalkRefusal): string | null {
     case 'unknown_account':
     case 'keeper_has_no_runtime':
     case 'account_call_running':
+    case 'conversation_changed':
     case 'conversation_on_other_subscription':
     case 'runtime_reassigned':
     case 'not_signed_in':

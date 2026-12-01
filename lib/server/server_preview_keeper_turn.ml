@@ -10,23 +10,32 @@ let ( let* ) = Result.bind
 let max_message_bytes = 4096
 let turn_timeout_s = 120.0
 let ms_per_second = 1000.
-let shape = {|The body is {"keeper_id": "<name>", "message": "<text>"}.|}
+let shape =
+  {|Send "keeper_id" and "message" as strings. "expected_conversation_id" may be an id or null.|}
 let unexpected_refusal = "The turn was refused for a reason this preview does not expect."
 
 let request_of body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error (_ : string) -> Error (E.Invalid_request shape)
-  | `Assoc ([ _; _ ] as fields) ->
-    (* Exactly these two named fields: duplicates cannot replace a missing
-       field, and additional fields are refused before starting a turn. *)
-    (match List.assoc_opt "keeper_id" fields, List.assoc_opt "message" fields with
-     | Some (`String name), Some (`String message) ->
-       if String.length message > max_message_bytes
-       then Error (E.Message_too_long { max_bytes = max_message_bytes })
-       else if String.equal (String.trim message) ""
-       then Error E.Message_blank
-       else Ok (name, message)
-     | _ -> Error (E.Invalid_request shape))
+  | `Assoc fields ->
+    let invalid = Error (E.Invalid_request shape) in
+    let* name, message, expected =
+      match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+      | [ "keeper_id", `String name; "message", `String message ] ->
+        Ok (name, message, Conversation.Any_current)
+      | [ "expected_conversation_id", `Null; "keeper_id", `String name; "message", `String message ] ->
+        Ok (name, message, Conversation.Expected_current None)
+      | [ "expected_conversation_id", `String id; "keeper_id", `String name; "message", `String message ] ->
+        (match Conversation.Conversation_id.of_string id with
+         | Ok id -> Ok (name, message, Conversation.Expected_current (Some id))
+         | Error (_ : Authz_id.error) -> invalid)
+      | _ -> invalid
+    in
+    if String.length message > max_message_bytes
+    then Error (E.Message_too_long { max_bytes = max_message_bytes })
+    else if String.equal (String.trim message) ""
+    then Error E.Message_blank
+    else Ok (name, message, expected)
   | _ -> Error (E.Invalid_request shape)
 ;;
 
@@ -272,6 +281,7 @@ let call_claude
       ~records
       ~deleted
       ~provider_account_id
+      ~expected
       ~message
   =
   let clock = Eio.Stdenv.clock env in
@@ -285,8 +295,10 @@ let call_claude
     |> Result.map_error (fun detail -> E.Account_runtime_invalid detail)
   in
   let* conversation =
-    Conversation.current_or_start records keeper_id provider_account_id ~deleted ~draw ~now_ms
-    |> recorded
+    Conversation.current_or_start records keeper_id provider_account_id ~expected ~deleted ~draw ~now_ms
+    |> Result.map_error (function
+      | Conversation.Current_changed -> E.Conversation_changed
+      | Conversation.Current_record_failed error -> record_error ~keeper_id error)
   in
   let* () =
     if
@@ -397,7 +409,7 @@ let call_codex
 
 let run ~env ~(person : Login.person) ~pat ~base_path ~body =
   let answer =
-    let* name, message = request_of body in
+    let* name, message, expected = request_of body in
     let* keeper_id = keeper_id_of name in
     let* runtime_id, provider_account_id = assigned person keeper_id in
     let request =
@@ -449,6 +461,7 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
                  ~records:(Conversation.root ~base_path ~namespace:person.namespace)
                  ~deleted:(Server_keeper_conversation_purge.deletion_began person)
                  ~provider_account_id
+                 ~expected
                  ~message
              | Runtime_execution.Codex_app_server execution ->
                let* account = authorize execution.account_home in

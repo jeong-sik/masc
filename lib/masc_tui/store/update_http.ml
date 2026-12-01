@@ -1807,9 +1807,23 @@ let apply_http_reply ~now (m : Model.t) reply =
                  ~en:("Personal keeper turn: " ^ keeper_id))
             ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
             err m1)
-  | Msg.Reply_auth_keeper_turn { keeper_id; message = _; result = Error err } ->
+  | Msg.Reply_auth_keeper_turn { keeper_id; message; result = Error err } ->
+      let conversation_changed =
+        match err with
+        | Msg.Http_error { status = 409; _ } ->
+            Option.equal String.equal (api_error_other_code err)
+              (Some "conversation_changed")
+        | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _
+        | Msg.Workspace_mismatch _ -> false
+      in
+      let conflict_notice =
+        Say.make
+          ~ko:"현재 대화가 바뀌어 초안을 저장했어요. 대화를 확인한 뒤 [s]로 초안을 여세요."
+          ~en:"The current conversation changed. Review it, then press [s] to reopen your saved draft."
+      in
       let detail =
-        Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+        if conversation_changed then Say.resolve m.lang conflict_notice
+        else Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
       in
       let should_reload_conv =
         Option.equal String.equal
@@ -1826,8 +1840,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let personal_keepers =
         let pk0 =
-          Personal_keepers_store.finish_turn_error ~keeper_id ~reason:detail
-            m.personal_keepers
+          if conversation_changed then
+            Personal_keepers_store.finish_turn_conflict ~keeper_id ~message
+              ~reason:detail m.personal_keepers
+          else
+            Personal_keepers_store.finish_turn_error ~keeper_id ~reason:detail
+              m.personal_keepers
         in
         if should_reload_conv then
           Personal_keepers_store.set_requested_conversation None pk0
@@ -1855,8 +1873,10 @@ let apply_http_reply ~now (m : Model.t) reply =
           ]
         else []
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
+      ( (if conversation_changed then
+           Model.with_toast ~now ~level:Model.Toast_warning conflict_notice next
+         else Model.with_toast ~now ~level:Model.Toast_error
+             (Msg.http_error_summary err) next)
       , cmds @ refresh_cmds )
   | Msg.Reply_auth_keeper_conversation_delete
       { keeper_id; conversation_id = _; result = Ok del } ->

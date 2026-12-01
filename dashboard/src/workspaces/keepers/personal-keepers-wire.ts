@@ -846,15 +846,17 @@ export function startPersonalConversationApi(
 export function sendPersonalKeeperTurnApi(
   keeperId: string,
   message: string,
-  signal?: AbortSignal,
+  options: { readonly expectedConversationId?: string | null; readonly signal?: AbortSignal } = {},
 ): Promise<Result<PersonalTurnAnswer, ApiError>> {
   const guard = requireMultiAccountSession()
   if (!guard.ok) return Promise.resolve(guard)
-  // Exact 2-key wire contract (`server_preview_keeper_turn.ml:19-28`), synchronous up to 120s.
+  const { expectedConversationId, signal } = options
   return apiMutate<PersonalTurnAnswer>(
     'POST',
     PERSONAL_KEEPERS_TURN_PATH,
-    { keeper_id: keeperId, message },
+    expectedConversationId === undefined
+      ? { keeper_id: keeperId, message }
+      : { keeper_id: keeperId, message, expected_conversation_id: expectedConversationId },
     { signal, decode: (raw) => decodePersonalTurnAnswer(raw, keeperId) },
   )
 }
@@ -933,6 +935,8 @@ export function formatPersonalKeeperError(
       return '이 Keeper에 연결된 런타임이 없습니다. 먼저 개인 런타임을 연결하세요.'
     case 'account_call_running':
       return '이 런타임 계정에서 다른 호출이 진행 중입니다. 완료된 뒤 다시 시도하세요.'
+    case 'conversation_changed':
+      return '대화가 바뀌었어요. 현재 대화를 확인한 뒤 다시 보내 주세요.'
     case 'conversation_on_other_subscription':
       return '현재 대화가 다른 공급자 계정에서 시작되었습니다. 새 대화를 시작해 이어가세요.'
     case 'runtime_reassigned':

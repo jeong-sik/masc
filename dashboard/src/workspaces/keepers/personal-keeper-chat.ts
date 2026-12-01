@@ -168,6 +168,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   const isViewingHistorical =
     selectedConversationId !== null
     && (conversation === null || selectedConversationId !== conversation.current_conversation_id)
+  const canTargetCurrentConversation = !loading && conversation !== null && !isViewingHistorical
 
   const handleSelectConversation = (conv: PersonalConversationSummary) => {
     if (busy || conv.deletion === 'failed') return
@@ -301,7 +302,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   }
 
   const handleSendTurn = async () => {
-    if (mutInFlightRef.current || busy || isViewingHistorical || authSession.peek().kind !== 'multi_account_signed_in') return
+    if (mutInFlightRef.current || busy || !canTargetCurrentConversation || authSession.peek().kind !== 'multi_account_signed_in') return
     if (keeper.runtime_id === null) {
       setActionError('먼저 상단에서 개인 런타임을 연결하세요.')
       return
@@ -327,7 +328,10 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
     setConfirmDeleteId(null)
 
     try {
-      const res = await sendPersonalKeeperTurnApi(targetKeeper, messageToSend, ctrl.signal)
+      const res = await sendPersonalKeeperTurnApi(targetKeeper, messageToSend, {
+        expectedConversationId: conversation.current_conversation_id,
+        signal: ctrl.signal,
+      })
       if (
         !mountedRef.current
         || activeKeeperRef.current !== targetKeeper
@@ -342,6 +346,10 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
         setActionError(formatPersonalKeeperError(res.error, 'turn'))
+        if (res.error.code === 'conversation_changed') {
+          selectedConversationIdRef.current = null
+          setSelectedConversationId(null)
+        }
         if (res.error.kind !== 'unauthorized' && res.error.kind !== 'csrf_rejected') {
           await loadConversation(null)
         }
@@ -734,7 +742,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               type="button"
               class="btn-primary"
               data-testid="ma-send-turn-btn"
-              disabled=${busy || keeper.runtime_id === null || isViewingHistorical || overByteLimit}
+              disabled=${busy || keeper.runtime_id === null || !canTargetCurrentConversation || overByteLimit}
               onClick=${() => void handleSendTurn()}
             >
               ${sendingMessage !== null ? html`<${InlineSpinner} size="xs" /> 대기 중…` : '메시지 보내기'}

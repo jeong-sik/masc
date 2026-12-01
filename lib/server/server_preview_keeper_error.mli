@@ -64,6 +64,7 @@ type t =
   | Account_call_running of busy_account
       (** 409 [account_call_running]: a call of the account runs. The sentence
           asks the person to try again when it ends. *)
+  | Conversation_changed
   | Conversation_on_other_subscription
       (** 409 [conversation_on_other_subscription]: the conversation of the
           Keeper began on another account of the person. A new conversation is

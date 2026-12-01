@@ -66,8 +66,11 @@ val max_message_bytes : int
     "conversation_id":...,"continued":...}]. [continued] is whether the client
     resumed the session of an earlier turn of the conversation.
 
-    Field order does not matter. Each request field must occur once and hold
-    a string; missing, duplicate and additional fields are refused with 400.
+    The optional [expected_conversation_id] is a conversation id or [null]
+    for a view with no current conversation. When supplied to a Claude Code
+    turn, a changed selection gives 409 before recording or sending a message.
+    Field order does not matter. Missing required, duplicate and unrecognized
+    fields are refused with 400.
 
     The other answers are a JSON [{"error": ..., "code": ...}]
     ({!Server_preview_keeper_error}):

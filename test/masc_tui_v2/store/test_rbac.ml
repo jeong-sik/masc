@@ -4639,10 +4639,11 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
     m_del_mouse.personal_keepers.delete_armed_conv_id;
 
   (* P2-4: UTF-8 multi-byte Korean turn preview does not split codepoints mid-sequence *)
-  let m_turn_modal, _ = Update.step ~now:t1 m_k2_loaded (Msg.Key_event (char_key "s")) in
+  let open_turn model = Update.step ~now:t1 model (Msg.Key_event (char_key "s")) in
+  let m_turn_modal, _ = open_turn m_k2_loaded in
   let ko_msg = String.concat "" (List.init 35 (fun _ -> "가")) in
-  let m_turn_filled =
-    match m_turn_modal.inline_modal with
+  let fill_turn_modal (model : Model.t) =
+    match model.inline_modal with
     | Some md ->
         let fields =
           List.map
@@ -4651,13 +4652,99 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
               else f)
             md.fields
         in
-        { m_turn_modal with inline_modal = Some { md with fields } }
+        { model with inline_modal = Some { md with fields } }
     | None -> Alcotest.fail "expected Ma_keeper_turn_form modal"
   in
-  let m_turn_sent, _ =
-    Update.step ~now:t1 m_turn_filled
+  let refreshed_snap =
+    { k2_snap with current_conversation_id = Some "conv-k2-old";
+                   conversation_id = Some "conv-k2-old" }
+  in
+  let receive_conversation (model : Model.t) snap =
+    fst
+      (Update.step ~now:t1 model
+         (Msg.Http_reply
+            { epoch = model.epoch;
+              reply = Msg.Reply_auth_keeper_conversation
+                { keeper_id = "k2"; conversation_id = None; result = Ok snap } }))
+  in
+  let enter (model : Model.t) =
+    Update.step ~now:t1 model
       (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
   in
+  let turn_json cmds =
+    List.find_map
+      (function
+        | Cmd.Http_post { req = (Cmd.Post_auth_keeper_turn _ as req); _ } ->
+            Some (Cmd.post_request_body req)
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let expected_field = function
+    | Some (`Assoc fields) -> List.assoc_opt "expected_conversation_id" fields
+    | _ -> None
+  in
+  let reads_current cmds =
+    List.exists
+      (function
+        | Cmd.Http_get
+            { req = Cmd.Get_auth_keeper_conversation { keeper_id = "k2"; conversation_id = None }; _ } -> true
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  let m_waiting, waiting_cmds = open_turn m_on_k2 in
+  Alcotest.(check bool) "An unread conversation requests a read before opening a draft"
+    true (Option.is_none m_waiting.inline_modal && reads_current waiting_cmds
+          && Option.is_none (turn_json waiting_cmds));
+  let no_current =
+    { k2_snap with current_conversation_id = None; conversation_id = None;
+                   conversations = [] }
+  in
+  let empty_modal, _ = open_turn (receive_conversation m_waiting no_current) in
+  let _, empty_cmds = enter (fill_turn_modal empty_modal) in
+  Alcotest.(check bool) "An observed empty conversation binds the first send to null"
+    true (expected_field (turn_json empty_cmds) = Some `Null);
+  let m_turn_sent, first_cmds =
+    enter (receive_conversation (fill_turn_modal m_turn_modal) refreshed_snap)
+  in
+  Alcotest.(check bool) "The open draft keeps its original current conversation after refresh"
+    true (expected_field (turn_json first_cmds) = Some (`String "conv-k2"));
+  List.iter
+    (fun (expected_conversation_id, field) ->
+      let req = Cmd.Post_auth_keeper_turn
+          { keeper_id = "k2"; message = "draft"; expected_conversation_id } in
+      Alcotest.(check bool) "Unread and observed-empty have different turn bodies" true
+        (expected_field (Some (Cmd.post_request_body req)) = field))
+    [ (None, None); (Some None, Some `Null) ];
+  let conflict = Msg.Http_error
+      { status = 409; body = "";
+        api_error = Some
+          { Wire_common.code = Wire_common.Other_code "conversation_changed";
+            message = "The current conversation changed";
+            field = None; expected_instance = None; observed_instance = None;
+            observed_workspace_sha256 = None } }
+  in
+  let m_conflict, refresh_cmds =
+    Update.step ~now:t1 m_turn_sent
+      (Msg.Http_reply
+         { epoch = m_turn_sent.epoch;
+           reply = Msg.Reply_auth_keeper_turn
+             { keeper_id = "k2"; message = ko_msg; result = Error conflict } })
+  in
+  Alcotest.(check bool) "Typed conflict saves the exact draft and only reads the current conversation"
+    true
+    (Personal_keepers_store.turn_retry_draft ~keeper_id:"k2" m_conflict.personal_keepers = Some ko_msg
+     && Option.is_none m_conflict.personal_keepers.turn_in_flight
+     && Option.is_none (turn_json refresh_cmds)
+     && reads_current refresh_cmds);
+  let still_waiting, _ = open_turn m_conflict in
+  Alcotest.(check bool) "The draft waits for a new conversation observation" true
+    (Option.is_none still_waiting.inline_modal);
+  let reopened, _ = open_turn (receive_conversation m_conflict refreshed_snap) in
+  Alcotest.(check (option string)) "The reopened draft preserves the typed message" (Some ko_msg)
+    (Option.map (Model.modal_field_raw_value ~key:"ma_turn_message") reopened.inline_modal);
+  let _, retry_cmds = enter reopened in
+  Alcotest.(check bool) "An explicit retry is pinned to the refreshed conversation" true
+    (expected_field (turn_json retry_cmds) = Some (`String "conv-k2-old"));
   Alcotest.(check bool) "Korean >60-byte turn preview is valid UTF-8 and truncated cleanly"
     true
     (match m_turn_sent.personal_keepers.turn_in_flight with
@@ -5253,11 +5340,18 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
     Update.step ~now:t1 m_reauthed
       (Msg.Key_event { key = Keymap.Input.Escape; mods = Keymap.Input.no_mods })
   in
-  let m_can_send, _ = press m_after_account "s" in
-  let m_armed_again, _ = press m_after_account "d" in
+  let m_wait_for_current, before_current_cmds = press m_after_account "s" in
+  Alcotest.(check bool) "reauthenticated turn waits for a current conversation read" true
+    (Option.is_none m_wait_for_current.inline_modal
+     && Option.is_none (turn_json before_current_cmds));
+  let m_reloaded = receive_conversation m_wait_for_current k2_snap in
+  let m_can_send, _ = press m_reloaded "s" in
+  let _, cmds_can_send = enter (fill_turn_modal m_can_send) in
+  let m_armed_again, _ = press m_reloaded "d" in
   let _, cmds_can_delete = press m_armed_again "d" in
-  Alcotest.(check bool) "turn and delete are available after reauthentication" true
-    (Option.is_some m_can_send.inline_modal && has_delete_cmd cmds_can_delete);
+  Alcotest.(check bool) "turn and delete use the reread conversation after reauthentication" true
+    (expected_field (turn_json cmds_can_send) = Some (`String "conv-k2")
+     && has_delete_cmd cmds_can_delete);
 
   (* Session epoch purge on token swap / revert / identity change completely empties personal_keepers *)
   let m_eph_with_del =

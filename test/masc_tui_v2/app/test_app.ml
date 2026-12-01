@@ -1226,7 +1226,8 @@ let test_ma_personal_keepers_loopback_http () =
   let module Wpk = Masc_tui_protocol.Wire_personal_keepers in
   Alcotest.(check bool) "Post_auth_keeper_turn timeout budget > 120s" true
     (Cmd.timeout_sec_for_post
-       (Cmd.Post_auth_keeper_turn { keeper_id = "alpha"; message = "hi" })
+       (Cmd.Post_auth_keeper_turn
+          { keeper_id = "alpha"; message = "hi"; expected_conversation_id = None })
      > 120.0);
   let tmp = make_temp_dir () in
   Fun.protect
@@ -1236,6 +1237,7 @@ let test_ma_personal_keepers_loopback_http () =
       Eio.Time.with_timeout_exn env#clock 5. @@ fun () ->
       Eio.Switch.run @@ fun sw ->
       let seen_assign_body = ref None in
+      let seen_turn_body = ref None in
       let seen_requests = ref [] in
       let listener =
         Eio.Net.listen ~sw ~backlog:8 env#net
@@ -1312,6 +1314,7 @@ let test_ma_personal_keepers_loopback_http () =
                       , "OK"
                       , {|{"keeper_id":"alpha","conversation_id":"conv-2"}|} )
                   | "POST", "/api/v1/auth/keepers/turn" ->
+                      seen_turn_body := Some req_body;
                       ( 200
                       , "OK"
                       , {|{"keeper_id":"alpha","runtime_id":"rt-1","model":"claude-sonnet-4-6","text":"pong","conversation_id":"conv-2","continued":false}|}
@@ -1448,7 +1451,8 @@ let test_ma_personal_keepers_loopback_http () =
                  epoch = ep;
                  req =
                    Cmd.Post_auth_keeper_turn
-                     { keeper_id = "alpha"; message = "ping" };
+                     { keeper_id = "alpha"; message = "ping";
+                       expected_conversation_id = Some (Some "conv-2") };
                });
           Alcotest.(check bool) "POST /api/v1/auth/keepers/turn ok" true
             (match await_reply () with
@@ -1467,6 +1471,9 @@ let test_ma_personal_keepers_loopback_http () =
                 } ->
                 true
             | _ -> false);
+          Alcotest.(check (option string)) "turn carries the displayed conversation over HTTP"
+            (Some {|{"keeper_id":"alpha","message":"ping","expected_conversation_id":"conv-2"}|})
+            !seen_turn_body;
           Cmd_executor.execute exec
             (Cmd.Http_delete
                {

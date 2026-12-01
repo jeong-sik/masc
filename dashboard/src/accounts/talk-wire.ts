@@ -35,7 +35,7 @@ export const bytesOf = (message: string): number => new TextEncoder().encode(mes
 const refusalCodes = [
   'invalid_request', 'message_too_long', 'message_blank', 'runtime_not_supported', 'account_runtime_invalid',
   'turn_refused', 'native_tools_refused', 'unknown_keeper', 'unknown_conversation', 'unknown_account',
-  'keeper_has_no_runtime', 'account_call_running', 'conversation_on_other_subscription', 'runtime_reassigned',
+  'keeper_has_no_runtime', 'account_call_running', 'conversation_changed', 'conversation_on_other_subscription', 'runtime_reassigned',
   'not_signed_in', 'key_missing', 'key_unreadable', 'key_refused',
   'no_quota', 'silent', 'not_started', 'configuration_refused', 'no_answer', 'answer_unrecorded',
   'conversation_row_not_understood', 'conversation_row_half_written', 'conversation_record_unavailable',
@@ -211,8 +211,8 @@ async function post<T>(to: Send, path: string, csrfToken: string, body: unknown,
     page sets no deadline: the server stops a turn only once its client has
     said nothing for a while, so a turn that goes on has no end the page
     could know of (lib/runtime/runtime_claude_code.mli, `timeout_s`). */
-export const say = (to: Send, csrfToken: string, keeperId: string, message: string): Promise<TalkAnswer<Answered>> =>
-  post(to, turnPath, csrfToken, { keeper_id: keeperId, message }, (json) => readAnswered(json, keeperId))
+export const say = (to: Send, csrfToken: string, keeperId: string, conversationId: string | null, message: string): Promise<TalkAnswer<Answered>> =>
+  post(to, turnPath, csrfToken, { keeper_id: keeperId, message, expected_conversation_id: conversationId }, (json) => readAnswered(json, keeperId))
 
 /** Starts a new conversation of the Keeper `keeperId`; its next turn goes on in it. */
 export const start = (to: Send, csrfToken: string, keeperId: string): Promise<TalkAnswer<string>> =>

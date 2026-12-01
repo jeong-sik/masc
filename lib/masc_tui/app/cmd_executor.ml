@@ -2891,7 +2891,7 @@ let execute_post t ~epoch req =
             in
             Some
               (Msg.Reply_auth_keeper_conversation_start { keeper_id; result })
-        | Cmd.Post_auth_keeper_turn { keeper_id; message } ->
+        | Cmd.Post_auth_keeper_turn { keeper_id; message; _ } ->
             let result =
               post_and_decode t ~path ~body
                 ~decode:

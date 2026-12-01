@@ -147,7 +147,13 @@ val start
         -> (conversation, start_error) result)
   -> (conversation, start_error) result
 
-(** The current conversation of the Keeper ({!current}). A Keeper that has
+type current_expectation = Any_current | Expected_current of Conversation_id.t option
+
+type current_error = Current_changed | Current_record_failed of error
+
+(** The current conversation of the Keeper ({!current}). The selected id,
+    including [None] for no current conversation, is compared under the index
+    lock before any new conversation is started. A Keeper that has
     none starts one on the account, as {!start} does. The conversation of a
     Keeper that has one is answered whatever account it began on: the caller
     compares it. *)
@@ -155,10 +161,11 @@ val current_or_start
   :  root
   -> Authz_types.Keeper_id.t
   -> Authz_types.Provider_account_id.t
+  -> expected:current_expectation
   -> deleted:(Conversation_id.t -> bool)
   -> draw:(unit -> string)
   -> now_ms:(unit -> int)
-  -> (conversation, error) result
+  -> (conversation, current_error) result
 
 type listed =
   { conversation : conversation

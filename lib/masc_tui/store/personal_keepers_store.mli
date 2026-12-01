@@ -28,6 +28,7 @@ type t = {
   ephemeral_turns : ephemeral_turn list;
   turn_in_flight : (string * string) option;
   last_turn_error : (string * string) option;
+  turn_retry_drafts : (string * string) list;
   delete_armed_conv_id : string option;
   delete_in_flight : string option;
   (** [Some cid] while a [DELETE /api/v1/auth/keepers/conversation/<cid>]
@@ -44,6 +45,10 @@ val keepers_list : t -> Wire_personal_keepers.personal_keeper list
 val selected_keeper : t -> Wire_personal_keepers.personal_keeper option
 val selected_keeper_id : t -> string option
 val conversation_for_selected : t -> Wire_personal_keepers.conversation_snapshot option
+val fresh_current_conversation_for_selected : t -> Wire_personal_keepers.conversation_snapshot option
+(** A fresh response displaying the selected Keeper's current conversation,
+    including a successful read with no current conversation. *)
+val turn_retry_draft : keeper_id:string -> t -> string option
 val selected_conversation_summary : t -> Wire_personal_keepers.conversation_summary option
 val delete_target_conversation_id : t -> string option
 val ephemeral_turns_for : keeper_id:string -> t -> ephemeral_turn list
@@ -85,6 +90,8 @@ val finish_turn_ok :
   t ->
   t
 val finish_turn_error : keeper_id:string -> reason:string -> t -> t
+
+val finish_turn_conflict : keeper_id:string -> message:string -> reason:string -> t -> t
 
 val arm_delete : conversation_id:string -> t -> t
 val disarm_delete : t -> t

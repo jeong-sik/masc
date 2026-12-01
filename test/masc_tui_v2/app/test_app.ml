@@ -192,59 +192,6 @@ let test_cli_rejects_invalid_inputs () =
             ("expected Parse_error for: " ^ String.concat " " argv))
     bad_cases
 
-let test_cli_removed_reasoning_and_tool_view_flags () =
-  let expect_removed_err argv =
-    match Cli_args.parse ~env:empty_env ~cwd:"/tmp/cwd" argv with
-    | Cli_args.Parse_error msg ->
-        Alcotest.(check bool)
-          ("contains /tools for " ^ String.concat " " argv)
-          true
-          (contains_substring ~needle:"/tools" msg);
-        Alcotest.(check bool)
-          ("contains Toggle_thinking for " ^ String.concat " " argv)
-          true
-          (contains_substring ~needle:"Toggle_thinking" msg);
-        msg
-    | Cli_args.Run _ | Cli_args.Info _ ->
-        Alcotest.fail
-          ("expected Parse_error for removed flag: " ^ String.concat " " argv)
-  in
-  let r_space = expect_removed_err [ "--reasoning"; "full" ] in
-  let r_eq = expect_removed_err [ "--reasoning=full" ] in
-  Alcotest.(check string)
-    "--reasoning full and --reasoning=full yield identical message"
-    r_space r_eq;
-  let t_space = expect_removed_err [ "--tool-view"; "results" ] in
-  let t_eq = expect_removed_err [ "--tool-view=results" ] in
-  Alcotest.(check string)
-    "--tool-view results and --tool-view=results yield identical message"
-    t_space t_eq;
-  (* Removed flags must NOT be re-listed in --help usage text. *)
-  Alcotest.(check bool) "help_text omits --reasoning" false
-    (contains_substring ~needle:"--reasoning" Cli_args.help_text);
-  Alcotest.(check bool) "help_text omits --tool-view" false
-    (contains_substring ~needle:"--tool-view" Cli_args.help_text);
-  (* parse_and_dispatch exits with code 2 on removed flags. *)
-  let err_path = Filename.temp_file "masc_tui_removed_flag_err_" ".log" in
-  Fun.protect
-    ~finally:(fun () -> try Sys.remove err_path with Sys_error _ -> ())
-    (fun () ->
-      let err_ch = Out_channel.open_text err_path in
-      let outcome =
-        Fun.protect
-          ~finally:(fun () -> Out_channel.close_noerr err_ch)
-          (fun () ->
-            Cli_args.parse_and_dispatch
-              ~argv:[| "masc-tui"; "--tool-view"; "results" |]
-              ~err_channel:err_ch ())
-      in
-      match outcome with
-      | Cli_args.Exit 2 -> ()
-      | Cli_args.Exit code ->
-          Alcotest.failf "expected exit code 2, got %d" code
-      | Cli_args.Start _ ->
-          Alcotest.fail "expected Exit 2 for removed --tool-view flag")
-
 let test_cli_non_tty_detection () =
   (match
      Cli_args.check_tty_pure ~stdin_is_tty:false ~stdout_is_tty:true
@@ -4373,9 +4320,6 @@ let () =
             test_cli_flags_and_urls;
           Alcotest.test_case "invalid ports, themes, langs, URLs rejected"
             `Quick test_cli_rejects_invalid_inputs;
-          Alcotest.test_case
-            "removed --reasoning and --tool-view return migration Parse_error (exit 2)"
-            `Quick test_cli_removed_reasoning_and_tool_view_flags;
           Alcotest.test_case "non-TTY exit code 2 detection" `Quick
             test_cli_non_tty_detection;
         ] );

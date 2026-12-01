@@ -1028,9 +1028,7 @@ export interface KeeperConversationStreamContract {
 }
 
 // Mirrors the closed variant vocabulary in lib/keeper/surface_ref.ml —
-// same seven kinds, no open string escape. keeper-state.ts owns the one
-// closed parse (normalizeSurfaceRef); an unknown wire kind drops the
-// surface, never the row, matching keeper_chat_store.load's policy.
+// same seven kinds, no open string escape.
 export type SurfaceRefKind =
   | 'dashboard'
   | 'discord'

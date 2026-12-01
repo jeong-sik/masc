@@ -131,6 +131,14 @@ type disposition =
   | Conversation
   | Passive_row
 
+(* The passive rows a triggered turn quoted, recorded on its user row. The
+   newest one is separate, so an empty quote cannot be written. *)
+type passive_quote =
+  { earlier_row_ids : string list
+  ; through_row_id : string
+  ; omitted_older : int
+  }
+
 type chat_message = {
   id : string;
       (* R3: producer-assigned stable message id.  Minted once at append
@@ -189,4 +197,6 @@ type chat_message = {
       (* [Passive_row] only on a row written through the passive-context path;
          [Conversation] on every other row, including rows written before this
          field. *)
+  passive_quote : passive_quote option;
+      (* Present only on the user row of a delivery that quoted passive rows. *)
 }

@@ -330,9 +330,13 @@ let append_user_message_once
       ?speaker
       ?(mention_policy = Parse_mentions)
       ?(disposition = Conversation)
+      ?passive_quote
       ?(extra_mentions = [])
       ()
   =
+  match disposition, passive_quote with
+  | Passive_row, Some _ -> Error "a passive row cannot carry a passive quote"
+  | Passive_row, None | Conversation, (Some _ | None) ->
   try
     ensure_dir_once ~base_dir;
     let redaction = redaction_for ~base_dir ~keeper_name in
@@ -365,6 +369,7 @@ let append_user_message_once
           | Conversation, Parse_mentions -> user_line_mentions ~extra_mentions content)
         ~provenance
         ~disposition
+        ?passive_quote
         ()
     in
     append_line_once path ~provenance ~row_id line

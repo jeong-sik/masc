@@ -121,17 +121,58 @@ let validate_row_fields fields =
     ; "external_message_id"; "workspace_id"; "speaker_id"; "speaker_name"
     ; "speaker_authority"; "audio"; "blocks"; "turn_ref"; "failure_kind"
     ; "stream_lifecycle"; "approval_lifecycle"; "delivery_key"
-    ; "transcript_slot"; "disposition"; "source" ] in
+    ; "transcript_slot"; "disposition"; "passive_quote"; "source" ] in
   match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
   | None -> Ok ()
   | Some (key, _) -> Error (Printf.sprintf "unknown chat row field %S" key)
+;;
+
+let passive_quote_to_json (quote : passive_quote) : Yojson.Safe.t =
+  `Assoc
+    [ "through_row_id", `String quote.through_row_id
+    ; "earlier_row_ids", `List (List.map (fun id -> `String id) quote.earlier_row_ids)
+    ; "omitted_older", `Int quote.omitted_older
+    ]
+;;
+
+let passive_quote_of_json (json : Yojson.Safe.t) : (passive_quote, string) result =
+  let invalid = Error "passive_quote is not a valid quote of passive rows" in
+  let row_id = function
+    | `String id when String.trim id <> "" -> Some id
+    | _ -> None
+  in
+  match json with
+  | `Assoc fields ->
+    (match
+       ( List.sort String.compare (List.map fst fields)
+       , List.assoc_opt "through_row_id" fields
+       , List.assoc_opt "earlier_row_ids" fields
+       , List.assoc_opt "omitted_older" fields )
+     with
+     | ( [ "earlier_row_ids"; "omitted_older"; "through_row_id" ]
+       , Some through
+       , Some (`List earlier)
+       , Some (`Int omitted_older) )
+       when omitted_older >= 0 ->
+       let earlier_ids = List.filter_map row_id earlier in
+       (match row_id through with
+        | Some through_row_id
+          when List.length earlier_ids = List.length earlier
+               && List.length
+                    (List.sort_uniq String.compare (through_row_id :: earlier_ids))
+                  = 1 + List.length earlier_ids ->
+          Ok { earlier_row_ids = earlier_ids; through_row_id; omitted_older }
+        | Some _ | None -> invalid)
+     | _ -> invalid)
+  | _ -> invalid
 ;;
 
 let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_call_id
     ?execution_id ?tool_call_name ?surface ?conversation_id ?external_message_id ?workspace_id
     ?speaker
     ?audio ?blocks ?mentions ?turn_ref ?failure_kind
-    ?stream_lifecycle ?approval_lifecycle ?provenance ?(disposition = Conversation) ()
+    ?stream_lifecycle ?approval_lifecycle ?provenance ?(disposition = Conversation)
+    ?passive_quote ()
     : string =
   let surface_field =
     match surface with
@@ -219,6 +260,9 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
     @ (match disposition with
        | Conversation -> []
        | Passive_row -> [ ("disposition", `String "passive") ])
+    @ (match passive_quote with
+       | None -> []
+       | Some quote -> [ ("passive_quote", passive_quote_to_json quote) ])
     @ (match provenance with
        | None -> []
        | Some value ->

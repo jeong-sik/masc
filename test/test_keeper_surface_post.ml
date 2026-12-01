@@ -766,6 +766,7 @@ let roster_message ~surface ~speaker_id : Store.chat_message =
   ; stream_lifecycle = None
   ; approval_lifecycle = None
   ; delivery_provenance = None
+  ; passive_quote = None
   ; disposition = Store.Conversation
   }
 

@@ -400,7 +400,12 @@ related: []
      - 이 Keeper 의 operation id 면 그 operation 이다. 행이 아직 없는 user 메시지는 snapshot 에서 operation id 를 받는다(「이벤트 순서」).
      - user 행 id 면 그 행의 delivery key `Operation <id>` 가 가리키는 operation 이다. 다른 key 의 행(connector 입력 등)이면 턴을 만들지 않고 `RUN_STARTED` → `MESSAGES_SNAPSHOT` → `RUN_FINISHED` 로 닫는다.
      - id 의 문자열 모양으로 가르지 않는다. `Keeper_operation_id.of_string` 으로 읽은 값으로 operation 을 찾고, 없으면 행을 찾는다.
-     - 붙기 전에 U 의 글을 snapshot 이 그 id 로 보낸 글과 비교한다. operation id 면 operation 입력의 글, user 행 id 면 그 행의 content 다. 다르면 붙지 않고 `RUN_ERROR` 하나로 끝낸다. code 는 `idempotency_conflict` 다(정함 2026-12-01 운영자, 아래 표 「고쳐 보냄」). 클라이언트가 snapshot 으로 받은 메시지를 고쳐 다시 보낸 경우다.
+     - 붙기 전에 U 의 글을 snapshot 이 그 id 로 보낸 글과 비교한다. operation id 면 operation 입력의 글, user 행 id 면 그 행의 글이다. 다르면 붙지 않고 `RUN_ERROR` 하나로 끝낸다. code 는 `idempotency_conflict` 다(정함 2026-12-01 운영자, 아래 표 「고쳐 보냄」). 클라이언트가 snapshot 으로 받은 메시지를 고쳐 다시 보낸 경우다.
+     - 행은 글을 가려서 저장한다(`Keeper_secret_redaction`). 그래서 행과 비교할 때는 U 의 글을 지금 설정으로 가린 뒤 sha256 끼리 비교한다. sha256 은 append-once 색인이 user 행마다 가진다. 행 id 는 `Keeper_chat_store.user_row`, operation id 는 `accepted_user_row` 로 읽고, 비교할 값은 `user_text_sha256` 로 만든다. 비교하려고 history page 를 읽지 않는다.
+     - 행을 쓴 뒤 가리기 설정이 바뀌면(비밀값을 더하거나 바꿈) 같은 글도 다르게 가려진다. 그 글이 바뀐 값을 담고 있으면 다시 보낸 글은 「고쳐 보냄」으로 거절된다. 붙지 않는 쪽으로 틀리므로 턴이 두 번 돌지는 않는다.
+     - 행 id 로 보낸 글은 operation 이 입력을 아직 가져도 행과 비교한다. 행 id 를 가진 클라이언트는 snapshot 이 준 가린 글을 들고 있기 때문이다. 그래서 가린 뒤 행과 같아지는 글은 붙는다. 모양으로 찾는 비밀값(`sk-proj-…` 등)은 어떤 값이든 `[REDACTED]` 가 되므로, 그 자리만 다른 값으로 바꾼 글도 붙는다. 등록된 값으로 찾는 비밀값은 그 값 그대로일 때만 같아진다.
+     - 끝난 operation 은 입력을 지우므로(`keeper_chat_operation_reducer.ml`) 그 user 행과 비교한다. 첫 턴 전에 취소되어 둘 다 없으면 비교할 글이 없어 붙는다.
+     - user 행 id 도 같은 색인으로 찾는다. 색인은 provenance 가 없는 행(connector 의 ambient 메시지 등)까지 모든 user 행을 안다. `Operation` key 의 accepted user 행이 아니거나, 행이 가리키는 operation 이 더는 없으면 턴 없이 닫는다. 같은 id 의 user 행이 둘이거나, 행이 key 를 오염시켰거나, 그 key 가 격리돼 있으면 `store_unreadable` 이다.
   3. 둘 다 아니면 U 로 새 operation 을 만든다.
 - operation 저장소는 같은 id 를 다시 받으면 있는 operation 을 돌려준다. 같은 id 에 다른 입력이면 `Idempotency_conflict` 를 낸다(`lib/keeper_chat_operations/keeper_chat_operation_store.mli:14`). 판정은 Keeper 의 Owner 안에서 하므로, 동시에 온 요청 둘이 operation 둘을 만들지 않는다.
 

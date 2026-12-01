@@ -656,11 +656,19 @@ let blank_opt = function
   | None -> true
   | Some raw -> String.trim raw = ""
 
+type due_date_update = Keep_due_date | Clear_due_date | Set_due_date of string
+
+let apply_due_date update current =
+  match update with
+  | Keep_due_date -> current
+  | Clear_due_date -> None
+  | Set_due_date raw -> Some raw
+
 (* A due date is refused where it is written, so an unreadable one never
    reaches the store. Reading it back is {!Goal_due}'s job. *)
 let due_date_refusal = function
-  | None -> None
-  | Some raw ->
+  | Keep_due_date | Clear_due_date -> None
+  | Set_due_date raw ->
     (match Goal_due.read (Some raw) with
      | Goal_due.Unreadable_due_date _ ->
        Some
@@ -833,14 +841,14 @@ let append_audit_event_after_pending_locked config json =
   let* () = flush_pending_events_locked config in
   append_audit_event config json
 
-let goal_with_fields ~now ?title ?measure ?procedure ?due_date ?priority
+let goal_with_fields ~now ?title ?measure ?procedure ~due_date ?priority
     (existing : goal) =
   let updated =
     { existing with
       title = Option.value title ~default:existing.title;
       measure = Option.value measure ~default:existing.measure;
       procedure = Option.value procedure ~default:existing.procedure;
-      due_date = (match due_date with Some _ -> due_date | None -> existing.due_date);
+      due_date = apply_due_date due_date existing.due_date;
       priority = clamp_priority (Option.value priority ~default:existing.priority);
       updated_at = now;
     }
@@ -894,7 +902,8 @@ let resolve_goal_id = function
 
 type upsert_precondition = Unconditional | Require_absent
 
-let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure ?due_date
+let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
+    ?(due_date = Keep_due_date)
     ?priority ?(precondition = Unconditional) () =
   let is_new_goal = id = None in
   if is_new_goal && blank_opt title then
@@ -919,7 +928,7 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure ?due_da
             match existing_goal with
             | Some existing ->
                 let updated, criterion_changed =
-                  goal_with_fields ~now ?title ?measure ?procedure ?due_date
+                  goal_with_fields ~now ?title ?measure ?procedure ~due_date
                     ?priority existing in
                 let* () =
                   if criterion_changed then validate_changed_criterion updated
@@ -946,7 +955,8 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure ?due_da
                 | Some measure, Some procedure when String.trim procedure <> "" ->
                   let criterion_revision = Random_id.hex ~bytes:16 in
                   let goal = new_goal ~now ~id:resolved_id ~criterion_revision
-                      ~title ~measure ~procedure ~due_date ~priority in
+                      ~title ~measure ~procedure
+                      ~due_date:(apply_due_date due_date None) ~priority in
                   Ok (goal, `created)
                 | None, _ | Some _, (None | Some _) ->
                   Error (Rejected

@@ -804,7 +804,30 @@ let test_goal_due_date_and_priority_edits_are_recorded () =
   check_event_recordings "repeated metadata records no invented exact edit"
     [ "goal_updated", "recorded" ] repeated;
   ignore (upsert [ "id", `String goal_id; "title", `String "Renamed" ]);
-  check int "an edit that changes neither field records nothing" 3 (List.length (edits ()))
+  check int "an edit that changes neither field records nothing" 3 (List.length (edits ()));
+  let name = "masc_goal_upsert" in
+  let schema = (Tool_definition_embedded.schema name).input_schema in
+  let with_due_date value = [ "id", `String goal_id; "due_date", value ] in
+  let dispatch args = Tool_workspace.dispatch (workspace_ctx config) ~name ~args:(`Assoc args) in
+  List.iter (fun malformed ->
+    let refused = dispatch (with_due_date malformed) |> expect_error in
+    check string "bad date is refused" "validation_error" (get_string_field refused "error_code"))
+    [ `String ""; `String "  "; `Bool false ];
+  check int "refused dates record no edit" 3 (List.length (edits ()));
+  let args = `Assoc (with_due_date `Null) in
+  (match Tool_input_validation.validate_args ~schema ~name ~args () with
+   | Error rejected -> fail (Tool_result.message rejected)
+   | Ok prepared -> check json "tool validation retains the explicit null" args prepared);
+  let cleared = upsert (with_due_date `Null) in
+  check_event_recordings "clearing records the snapshot and the exact edit"
+    [ "goal_updated", "recorded"; "goal_edited", "recorded" ] cleared;
+  check json_pair "due date cleared" (`String "2026-11-01", `Null)
+    (change (newest_edit ~already:3) "due_date");
+  match Goal_store.find_goal config ~goal_id with
+  | Goal_store.Goal_found stored ->
+    check (option string) "cleared date is persisted" None stored.due_date
+  | Goal_store.Goal_absent | Goal_store.Store_unavailable _ ->
+    fail "expected stored Goal after clearing the due date"
 ;;
 
 (* The edit is stored before its row is appended. A row that cannot be appended

@@ -42,6 +42,8 @@ How the measure is read: what to open and what to count or compare. From a Keepe
 [[params]]
 name = "due_date"
 type = "string"
+nullable = true
+description = "UTC calendar day in YYYY-MM-DD form. Omit to keep the stored due date or pass null to clear it."
 
 [[params]]
 name = "priority"

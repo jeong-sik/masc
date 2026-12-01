@@ -226,11 +226,12 @@ let test_tools_catalog_roundtrip () =
             | Observed.Failed _ ->
                 false))
 
-(* GET /api/v1/dashboard/tools: each inventory row carries the server's own
-   [Tool_catalog.metadata_to_fields]. Every catalog tool, and a name the
-   catalog does not classify, reads back as the server's visibility and
-   required permission. Every permission the server can spell reads back as
-   itself, whether or not some tool requires it. *)
+(* GET /api/v1/dashboard/tools: the route's inventory rows come from
+   [Tool_misc_introspection.tool_inventory_json ~include_hidden:true], which
+   appends [Tool_catalog.metadata_to_fields]. Every row, and a name the
+   catalog does not classify (served Hidden), reads back as the server's
+   visibility and required permission. Every permission the server can spell
+   reads back as itself, whether or not some tool requires it. *)
 let test_tools_access_fields_roundtrip () =
   let tui_visibility : Tool_catalog.visibility -> Wire_runtime.tool_visibility =
     function
@@ -245,13 +246,30 @@ let test_tools_access_fields_roundtrip () =
     | Ok (snap : Wire_runtime.tools_dashboard_snapshot) -> snap.entries
     | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
   in
-  let catalog_row name =
-    `Assoc (("name", `String name) :: Tool_catalog.metadata_to_fields name)
+  let served_rows =
+    Masc.Tool_misc_introspection.tool_inventory_json () ~include_hidden:true
+    |> Yojson.Safe.Util.member "tools"
+    |> Yojson.Safe.Util.to_list
   in
-  let names = "not_a_catalog_tool" :: Tool_catalog.known_names () in
-  let entries = decode (List.map catalog_row names) in
-  Alcotest.(check int) "every catalog row decodes" (List.length names)
+  let unclassified_row =
+    `Assoc
+      (("name", `String "not_a_catalog_tool")
+      :: Tool_catalog.metadata_to_fields "not_a_catalog_tool")
+  in
+  let rows = unclassified_row :: served_rows in
+  let entries = decode rows in
+  Alcotest.(check int) "every inventory row decodes" (List.length rows)
     (List.length entries);
+  let decodes_as visibility =
+    List.exists
+      (fun (e : Wire_runtime.tool_catalog_entry) ->
+        e.visibility = Wire_runtime.Field_reported visibility)
+      entries
+  in
+  Alcotest.(check bool) "a default row is among them" true
+    (decodes_as Wire_runtime.Visibility_default);
+  Alcotest.(check bool) "a hidden row is among them" true
+    (decodes_as Wire_runtime.Visibility_hidden);
   List.iter
     (fun (e : Wire_runtime.tool_catalog_entry) ->
       let meta = Tool_catalog.metadata e.name in

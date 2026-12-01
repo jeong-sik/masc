@@ -7809,23 +7809,6 @@ let render_inspector
                       pub_s);
                  incr y
                end;
-               (* An unreadable field shows the decoder's message here; the
-                  catalog row shows only ERR. *)
-               let field_s to_string = function
-                 | Wire_runtime.Field_reported value -> to_string value
-                 | Wire_runtime.Field_not_reported -> "—"
-                 | Wire_runtime.Field_unreadable message ->
-                     "ERR (" ^ H.sanitize_single_line message ^ ")"
-               in
-               if !y < bot then begin
-                 H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-                   ~key_w:10 ~key:"Access"
-                   (Printf.sprintf "Permission=%s · Visibility=%s"
-                      (field_s Masc_domain.permission_to_string
-                         e.required_permission)
-                      (field_s Wire_runtime.tool_visibility_to_wire e.visibility));
-                 incr y
-               end;
                if e.doc_refs <> [] && !y < bot then begin
                  H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
                    ~key_w:10 ~key:"Docs" (String.concat ", " e.doc_refs);
@@ -7895,6 +7878,26 @@ let render_inspector
                      rest
                | [] -> ())
            | Observed.Loading _ | Observed.Failed _ | Observed.Value _ | Observed.Absent | Observed.Unreported -> ());
+          (* Access comes after the rows above so it never pushes them out of
+             a short panel; it takes a row from the description, which
+             [Update_nav.dive_max_scroll] counts. An unreadable field shows
+             the decoder's message here; the catalog row shows only ERR. *)
+          (match entry_opt with
+           | Some e when !y < bot ->
+               let field_s to_string = function
+                 | Wire_runtime.Field_reported value -> to_string value
+                 | Wire_runtime.Field_not_reported -> "—"
+                 | Wire_runtime.Field_unreadable message ->
+                     "ERR (" ^ H.sanitize_single_line message ^ ")"
+               in
+               H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
+                 ~key_w:10 ~key:"Access"
+                 (Printf.sprintf "Permission=%s · Visibility=%s"
+                    (field_s Masc_domain.permission_to_string
+                       e.required_permission)
+                    (field_s Wire_runtime.tool_visibility_to_wire e.visibility));
+               incr y
+           | Some _ | None -> ());
           (let desc_opt =
              match entry_opt with
              | Some e when Option.is_some e.description -> e.description

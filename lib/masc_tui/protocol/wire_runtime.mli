@@ -697,9 +697,6 @@ type tool_visibility = Visibility_default | Visibility_hidden
 val tool_visibility_to_wire : tool_visibility -> string
 (** ["default"] / ["hidden"], the server's [Tool_catalog.visibility_to_string]. *)
 
-val tool_visibility_of_wire : string -> tool_visibility option
-(** Inverse of {!tool_visibility_to_wire}; [None] for any other string. *)
-
 type tool_catalog_entry = {
   name : string;
   description : string option;

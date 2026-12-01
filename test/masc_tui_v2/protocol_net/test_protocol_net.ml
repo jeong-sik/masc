@@ -5488,7 +5488,7 @@ let test_wave2_live_wire_codecs () =
               "description": "Publish a board post",
               "surfaces": ["keeper", "mcp"],
               "direct_call_allowed": true,
-              "visibility": "public"
+              "visibility": "default"
             },
             {
               "name": "keeper_memory_search",
@@ -5496,7 +5496,7 @@ let test_wave2_live_wire_codecs () =
               "description": "Search keeper memory",
               "surfaces": ["keeper"],
               "direct_call_allowed": true,
-              "visibility": "public"
+              "visibility": "default"
             }
           ]
         },

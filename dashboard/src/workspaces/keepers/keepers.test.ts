@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { runFinished, runStarted, turnStarted } from '../../test-support/keeper-run-frames'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { html } from 'htm/preact'
@@ -242,6 +243,20 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       finished: false,
       error: 'provider_timeout',
       executionId: 'op-batch-leader',
+    })
+  })
+
+  it('recovers the last continuation after a checkpoint turn ends', () => {
+    const owner = { kind: 'unobserved_scope' as const, streamScope: null }
+    expect(reconstructJournalReply([
+      { kind: 'run_started' },
+      { kind: 'text_delta', text: 'checkpoint', owner },
+      { kind: 'run_finished' },
+      { kind: 'run_started' },
+      { kind: 'text_delta', text: 'partial continuation', owner },
+      { kind: 'error', detail: 'continuation failed' },
+    ])).toEqual({
+      text: 'partial continuation', finished: false, error: 'continuation failed', executionId: null,
     })
   })
 
@@ -698,7 +713,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       { type: 'TOOL_CALL_RESULT', toolCallId: 'log', content: log },
       { type: 'TOOL_CALL_RESULT', toolCallId: 'report', content: marker },
       { type: 'TOOL_CALL_RESULT', toolCallId: 'json', result: { ok: true } },
-      { type: 'RUN_FINISHED' },
+      runFinished(),
     ]
     const onToolResult = vi.fn()
     const live = await streamKeeperChat({
@@ -748,7 +763,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       media(1, before),
       { type: 'CUSTOM', name: 'masc.KEEPER_STREAM_MESSAGE_START', value: { content_generation: 3, stream_scope: 2 } },
       media(2, before),
-      { type: 'RUN_FINISHED' },
+      runFinished(),
     ]
     const onRetainedImages = vi.fn()
     await streamKeeperChat({
@@ -1296,7 +1311,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(replies.indexOf('Shared batch reply')).toBeLessThan(replies.indexOf('New external reply during batch'))
     })
 
-    browserSend!.enqueue(frame({ type: 'RUN_FINISHED' }))
+    browserSend!.enqueue(frame(runFinished()))
     browserSend!.close()
     await waitFor(() => {
       expect(getActiveViewStreamKey()).toBeNull()
@@ -1731,7 +1746,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/api/v1/keepers/chat/stream')) {
         const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
         streamBodies.push(parsed)
-        const sse = `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Ack!' })}\n\ndata: ${JSON.stringify({ type: 'RUN_FINISHED' })}\n\n`
+        const sse = `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Ack!' })}\n\ndata: ${JSON.stringify(runFinished())}\n\n`
         return new Response(sse, {
           status: 200,
           headers: { 'Content-Type': 'text/event-stream' },
@@ -1821,7 +1836,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
           )
         }
-        const sse = `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Steered!' })}\n\ndata: ${JSON.stringify({ type: 'RUN_FINISHED' })}\n\n`
+        const sse = `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Steered!' })}\n\ndata: ${JSON.stringify(runFinished())}\n\n`
         return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
       return json({ entries: [], turns: [] })
@@ -2394,6 +2409,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      const exactOperation = url.match(/\/chat\/operations\/([^/?]+)$/)
+      if (exactOperation) return json({
+        schema: 'masc.keeper_chat_operation.v1',
+        operation_id: decodeURIComponent(exactOperation[1]!),
+        state: 'Succeeded',
+      })
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
         // Cut mid-stream without RUN_FINISHED!
@@ -2749,7 +2770,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/api/v1/keepers/chat/stream')) {
         const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
         streamCalls.push(parsed)
-        const sse = `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Fresh reply' })}\n\ndata: ${JSON.stringify({ type: 'RUN_FINISHED' })}\n\n`
+        const sse = `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Fresh reply' })}\n\ndata: ${JSON.stringify(runFinished())}\n\n`
         return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
       return json({ entries: [], turns: [] })
@@ -3208,18 +3229,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                 `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'First partial' })}\n\n`,
               ))
               releaseFirstStream = () => {
-                controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'RUN_FINISHED' })}\n\n`))
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify(runFinished())}\n\n`))
                 controller.close()
               }
             },
           })
           return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
         }
-        const acceptSse = `data: ${JSON.stringify({
-          type: 'CUSTOM',
-          name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED',
-          value: { operation_id: parsed.request_id, state: 'Queued', queued_count: 2 },
-        })}\n\n`
+        const acceptSse = `data: ${JSON.stringify(
+          runStarted({ operationId: String(parsed.request_id), state: 'Queued', queuedCount: 2 }),
+        )}\n\n`
         return new Response(acceptSse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
       return new Response(JSON.stringify({ entries: [], turns: [] }), {
@@ -3560,7 +3579,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     try {
       // 1. Lone RUN_FINISHED for unknown operation refreshes history without spawning an empty ghost bubble
       const beforeLoneFinishReads = historyReads
-      observer.enqueue(opEvent(keeper.name, 'op-lone-finish', { type: 'RUN_FINISHED' }, 9))
+      observer.enqueue(opEvent(keeper.name, 'op-lone-finish', runFinished(), 9))
       await waitFor(() => expect(historyReads).toBeGreaterThan(beforeLoneFinishReads))
       expect(view.container.querySelectorAll('article.kp-msg[data-role="assistant"]')).toHaveLength(1)
 
@@ -3573,7 +3592,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           preview: { status_text: 'External running', activity: 'streaming', text_tail: 'partial', updated_at_unix: 10, revision: 1 },
         },
       }))
-      observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'RUN_STARTED' }, 0))
+      observer.enqueue(opEvent(keeper.name, 'op-ext-1', turnStarted(), 0))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', {
         type: 'REASONING_MESSAGE_CONTENT',
         messageId: 'keeper-reasoning-keeper-operation-run-op-ext-1-0-0-0',
@@ -3631,7 +3650,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         delivery_key: { kind: 'operation', operation_id: 'op-ext-1' },
         transcript_slot: { kind: 'terminal_result' },
       })
-      observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'RUN_FINISHED' }, 7))
+      observer.enqueue(opEvent(keeper.name, 'op-ext-1', runFinished(), 7))
       await waitFor(() => {
         expect(view.queryAllByText('Hello from TUI!')).toHaveLength(1)
         const badges = Array.from(view.container.querySelectorAll('.kp-msg .kp-pill'), (p) => p.textContent?.trim())
@@ -3690,7 +3709,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           transcript_slot: { kind: 'terminal_result' },
         },
       )
-      directStreamCtrl!.enqueue(frame({ type: 'RUN_FINISHED' }))
+      directStreamCtrl!.enqueue(frame(runFinished()))
       directStreamCtrl!.close()
       await waitFor(() => expect(getActiveViewStreamKey()).toBeNull())
       // Even a late buffered observer frame for directOpId after direct stream closed must NOT duplicate
@@ -3701,7 +3720,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
       // 5. RUN_ERROR on an active observer stream marks the entry Failed with errorDetail and refreshes history
       const beforeErrReads = historyReads
-      observer.enqueue(opEvent(keeper.name, 'op-ext-err', { type: 'RUN_STARTED' }, 0))
+      observer.enqueue(opEvent(keeper.name, 'op-ext-err', turnStarted(), 0))
       observer.enqueue(opEvent(keeper.name, 'op-ext-err', { type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial before failure' }, 1))
       await waitFor(() => expect(view.queryByText('Partial before failure')).toBeTruthy())
       observer.enqueue(opEvent(keeper.name, 'op-ext-err', { type: 'RUN_ERROR', message: 'Provider overloaded' }, 2))
@@ -3819,7 +3838,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
 
     try {
-      observer.enqueue(opEvent('op-discord-tool-only', { type: 'RUN_STARTED', runId: 'r-1' }, 0))
+      observer.enqueue(opEvent('op-discord-tool-only', turnStarted(), 0))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'TOOL_CALL_START',
         toolCallId: 'tc-surf',
@@ -3871,7 +3890,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           ts: 102,
         },
       ]
-      observer.enqueue(opEvent('op-discord-tool-only', { type: 'RUN_FINISHED', runId: 'r-1' }, 5))
+      observer.enqueue(opEvent('op-discord-tool-only', runFinished(), 5))
 
       await waitFor(() => {
         expect(view.queryByText('Later follow-up message')).toBeTruthy()
@@ -3888,7 +3907,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
-  it('drains replayed frames after terminal ACCEPTED, drops stale-attempt deltas, rejects truncated enqueue, avoids /btw slot preemption, and classifies tool outcomes', async () => {
+  it('drains replayed frames after a settled head, drops stale-attempt deltas, rejects truncated enqueue, avoids /btw slot preemption, and classifies tool outcomes', async () => {
     const enc = new TextEncoder()
     const sse = (frames: unknown[]) =>
       new Response(
@@ -3901,7 +3920,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
       )
 
-    // 1. Terminal ACCEPTED(Succeeded) must still drain replayed text/reply/RUN_FINISHED frames
+    // 1. A response that opens on a Succeeded operation drains the replay and
+    //    ends on the RUN_FINISHED built from the record.
     const deltas: string[] = []
     let finishedCount = 0
     const replayOutcome = await streamKeeperChat({
@@ -3911,9 +3931,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       mode: { kind: 'queue' },
       fetchImpl: vi.fn(async () =>
         sse([
-          { type: 'CUSTOM', name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', value: { operation_id: 'op-replay-ok', state: 'Succeeded' } },
+          runStarted({ operationId: 'op-replay-ok', state: 'Succeeded', queuedCount: 0 }),
           { type: 'TEXT_MESSAGE_CONTENT', delta: 'replayed reply' },
-          { type: 'RUN_FINISHED' },
+          runFinished(),
         ]),
       ),
       callbacks: {
@@ -3925,7 +3945,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(deltas).toEqual(['replayed reply'])
     expect(finishedCount).toBe(1)
 
-    // 2. Terminal ACCEPTED(Failed) with EOF (no RUN_ERROR) invokes onError rather than onFinished
+    // 2. A Failed operation's response ends on the record's RUN_ERROR. The
+    //    head alone does not end it: a stream that closes after the head was
+    //    cut, and the caller reads the journal.
     const errors: string[] = []
     let failedFinished = 0
     const failedOutcome = await streamKeeperChat({
@@ -3935,7 +3957,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       mode: { kind: 'btw' },
       fetchImpl: vi.fn(async () =>
         sse([
-          { type: 'CUSTOM', name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', value: { operation_id: 'op-replay-fail', state: 'Failed' } },
+          runStarted({ operationId: 'op-replay-fail', state: 'Failed', queuedCount: 0 }),
+          { type: 'RUN_ERROR', timestamp: 1, message: 'The operation could not complete.', code: 'Turn_exception' },
         ]),
       ),
       callbacks: {
@@ -3944,8 +3967,20 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       },
     })
     expect(failedOutcome.terminal).toBe(true)
-    expect(errors.length).toBe(1)
+    expect(errors).toEqual(['The operation could not complete.'])
     expect(failedFinished).toBe(0)
+
+    const cutErrors: string[] = []
+    const cutOutcome = await streamKeeperChat({
+      keeper: 'alpha',
+      message: 'hi',
+      operationId: 'op-replay-cut',
+      mode: { kind: 'btw' },
+      fetchImpl: vi.fn(async () => sse([runStarted({ operationId: 'op-replay-cut', state: 'Failed', queuedCount: 0 })])),
+      callbacks: { onError: (m) => cutErrors.push(m) },
+    })
+    expect(cutOutcome).toEqual({ terminal: false, error: null })
+    expect(cutErrors).toEqual([])
 
     // 3. Dispatcher rejects stale-attempt text/thinking deltas after attempt reset
     const seenText: string[] = []
@@ -4024,7 +4059,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             start(c) {
               c.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'live' })}\n\n`))
               releaseMain = () => {
-                c.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'RUN_FINISHED' })}\n\n`))
+                c.enqueue(enc.encode(`data: ${JSON.stringify(runFinished())}\n\n`))
                 c.close()
               }
             },
@@ -4040,7 +4075,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       message: 'side question',
       operationId: 'op-btw-live',
       mode: { kind: 'btw' },
-      fetchImpl: vi.fn(async () => sse([{ type: 'TEXT_MESSAGE_CONTENT', delta: 'side' }, { type: 'RUN_FINISHED' }])),
+      fetchImpl: vi.fn(async () => sse([{ type: 'TEXT_MESSAGE_CONTENT', delta: 'side' }, runFinished()])),
       callbacks: {},
     })
     expect(btwRes.terminal).toBe(true)
@@ -4062,6 +4097,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      const exactOperation = url.match(/\/chat\/operations\/([^/?]+)$/)
+      if (exactOperation) return json({
+        schema: 'masc.keeper_chat_operation.v1',
+        operation_id: decodeURIComponent(exactOperation[1]!),
+        state: 'Succeeded',
+      })
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
@@ -4098,12 +4139,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     chat.unmount()
   })
 
-  it('marks main turn Failed only after journal and queue confirm an unaccepted operation is absent', async () => {
+  it('marks main turn Failed after the operation record and queue confirm it is absent', async () => {
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations/')) {
+        return new Response('{"code":"unknown_operation"}', {
+          status: 404, headers: { 'Content-Type': 'application/json' },
+        })
+      }
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
         throw new TypeError('offline transport error')
@@ -4175,7 +4221,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
               start(c) {
                 c.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Working...' })}\n\n`))
                 releaseMain = () => {
-                  c.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'RUN_FINISHED' })}\n\n`))
+                  c.enqueue(enc.encode(`data: ${JSON.stringify(runFinished())}\n\n`))
                   c.close()
                 }
               },
@@ -4704,18 +4750,25 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
 
     const encoder = new TextEncoder()
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      const exactOperation = url.match(/\/chat\/operations\/([^/?]+)$/)
+      if (exactOperation) return json({
+        schema: 'masc.keeper_chat_operation.v1',
+        operation_id: decodeURIComponent(exactOperation[1]!),
+        state: 'Succeeded',
+      })
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
-        // Emit accepted + a text delta (which schedules a deferred rAF), then EOF without RUN_FINISHED.
+        const { request_id } = JSON.parse(String(init?.body)) as { request_id: string }
+        // Emit acceptance and text, then EOF with a scheduled rAF and no run end.
         const sse = [
-          `data: ${JSON.stringify({ type: 'CUSTOM', name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', value: { state: 'Running' } })}\n\n`,
-          `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial tail', response: { content_generation: 0, stream_scope: 0 } })}\n\n`,
-        ].join('')
+          runStarted({ operationId: request_id, state: 'Running', queuedCount: 0 }),
+          { type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial tail', response: { content_generation: 0, stream_scope: 0 } },
+        ].map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('')
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(encoder.encode(sse))

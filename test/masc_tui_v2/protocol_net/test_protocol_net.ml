@@ -1627,7 +1627,8 @@ let test_wire_observer_keeper_chat_operation_event () =
       ()
   | _ -> Alcotest.fail "expected TOOL_CALL_START to decode into Chunk_tool_start");
   (match
-     (decode_op ~seq:4 {|{"type":"RUN_FINISHED","runId":"keeper-operation-run-op-1"}|})
+     (decode_op ~seq:4
+        {|{"type":"RUN_FINISHED","runId":"keeper-operation-run-op-1","outcome":{"type":"success"}}|})
        .decoded
    with
   | Wire_observer.Event
@@ -3436,31 +3437,29 @@ let test_chat_queue_pages () =
 
 let test_agui_chat_stream_and_history_provenance () =
   (* BUG-1: Real server AG-UI SSE frames *)
+  (* The response head: RUN_STARTED carries the acceptance in metadata.masc
+     (RFC-agui-1-0-conformance D2 「응답 머리」). *)
   let accepted_running =
-    expect_ok "CUSTOM KEEPER_CHAT_OPERATION_ACCEPTED (Running + interactive)"
+    expect_ok "RUN_STARTED with a running interactive acceptance"
       (Wire_fleet.decode_chat_stream_chunk
          (parse_json
             {|{
-              "type": "CUSTOM",
-              "timestamp": 1795252000.0,
-              "name": "masc.KEEPER_CHAT_OPERATION_ACCEPTED",
-              "value": {
-                "operation_id": "tui-99-1",
-                "state": "Running",
-                "queued_count": 0,
-                "interactive": {
-                  "outcome": "applied",
-                  "chat_control_token": "ctrl-tok-77",
-                  "signalled": true,
-                  "resumed": false,
-                  "interrupt_error": null,
-                  "interrupt_error_code": null,
-                  "interrupt_incident_id": null
-                }
-              },
+              "type": "RUN_STARTED",
+              "timestamp": 1795252000000,
+              "threadId": "keeper:alpha-leader",
+              "runId": "keeper-operation-run-tui-99-1",
+              "protocolVersion": "1.0",
               "metadata": {
                 "masc": {
-                  "threadId": "default"
+                  "operationId": "tui-99-1",
+                  "state": "Running",
+                  "queuedCount": 0,
+                  "interactive": {
+                    "outcome": "applied",
+                    "chatControlToken": "ctrl-tok-77",
+                    "signalled": true,
+                    "resumed": false
+                  }
                 }
               }
             }|}))
@@ -3477,21 +3476,20 @@ let test_agui_chat_stream_and_history_provenance () =
       ()
   | _ -> Alcotest.fail "unexpected Chunk_accepted decode");
   let accepted_queued =
-    expect_ok "CUSTOM KEEPER_CHAT_OPERATION_ACCEPTED (Queued)"
+    expect_ok "RUN_STARTED with a queued acceptance"
       (Wire_fleet.decode_chat_stream_chunk
          (parse_json
             {|{
-              "type": "CUSTOM",
-              "timestamp": 1795252000.5,
-              "name": "masc.KEEPER_CHAT_OPERATION_ACCEPTED",
-              "value": {
-                "operation_id": "tui-99-2",
-                "state": "Queued",
-                "queued_count": 1
-              },
+              "type": "RUN_STARTED",
+              "timestamp": 1795252000500,
+              "threadId": "keeper:alpha-leader",
+              "runId": "keeper-operation-run-tui-99-2",
+              "protocolVersion": "1.0",
               "metadata": {
                 "masc": {
-                  "threadId": "default"
+                  "operationId": "tui-99-2",
+                  "state": "Queued",
+                  "queuedCount": 1
                 }
               }
             }|}))
@@ -3507,35 +3505,68 @@ let test_agui_chat_stream_and_history_provenance () =
       } ->
       ()
   | _ -> Alcotest.fail "unexpected queued Chunk_accepted decode");
-  let run_started =
-    expect_ok "RUN_STARTED strips keeper-operation-run- prefix"
+  (* A chat stream's head always carries the acceptance. RUN_STARTED without
+     it is the /ag-ui/events prime, which is not a chat chunk. *)
+  Alcotest.(check bool) "RUN_STARTED without the acceptance is refused" true
+    (Result.is_error
+       (Wire_fleet.decode_chat_stream_chunk
+          (parse_json
+             {|{"type":"RUN_STARTED","timestamp":1,"threadId":"default","runId":"session-1","protocolVersion":"1.0"}|})));
+  let turn_started =
+    expect_ok "KEEPER_TURN_STARTED strips keeper-operation-run- prefix"
       (Wire_fleet.decode_chat_stream_chunk
          (parse_json
             {|{
-              "type": "RUN_STARTED",
-              "threadId": "keeper:alpha-leader",
-              "timestamp": 1795252001.0,
-              "runId": "keeper-operation-run-tui-99-1"
+              "type": "CUSTOM",
+              "timestamp": 1795252001000,
+              "name": "masc.KEEPER_TURN_STARTED",
+              "value": {},
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "runId": "keeper-operation-run-tui-99-1"
+                }
+              }
             }|}))
   in
-  (match run_started with
+  (match turn_started with
   | Wire_fleet.Chunk_run_started { operation_id = Some "tui-99-1" } -> ()
   | _ -> Alcotest.fail "expected Chunk_run_started with stripped operation_id");
   (* Finding #5: unprefixed arbitrary runId must NOT be treated as operation_id *)
-  let run_started_unprefixed =
-    expect_ok "RUN_STARTED with unprefixed runId yields operation_id=None"
+  let turn_started_unprefixed =
+    expect_ok "KEEPER_TURN_STARTED with unprefixed runId yields operation_id=None"
       (Wire_fleet.decode_chat_stream_chunk
          (parse_json
             {|{
-              "type": "RUN_STARTED",
-              "threadId": "keeper:alpha-leader",
-              "timestamp": 1795252001.0,
-              "runId": "arbitrary-run-42"
+              "type": "CUSTOM",
+              "timestamp": 1795252001000,
+              "name": "masc.KEEPER_TURN_STARTED",
+              "value": {},
+              "metadata": {
+                "masc": {
+                  "threadId": "keeper:alpha-leader",
+                  "runId": "arbitrary-run-42"
+                }
+              }
             }|}))
   in
-  (match run_started_unprefixed with
+  (match turn_started_unprefixed with
   | Wire_fleet.Chunk_run_started { operation_id = None } -> ()
   | _ -> Alcotest.fail "expected operation_id=None for unprefixed runId");
+  (* A turn's end is not the run's: the run ends with RUN_FINISHED or
+     RUN_ERROR from the operation record. *)
+  List.iter
+    (fun name ->
+      match
+        Wire_fleet.decode_chat_stream_chunk
+          (parse_json
+             (Printf.sprintf
+                {|{"type":"CUSTOM","timestamp":1,"name":%S,"value":{},"metadata":{"masc":{"threadId":"keeper:alpha-leader","runId":"keeper-operation-run-tui-99-1"}}}|}
+                name))
+      with
+      | Ok Wire_fleet.Chunk_ignored -> ()
+      | Ok _ | Error _ -> Alcotest.failf "%s is not ignored" name)
+    [ "masc.KEEPER_TURN_FINISHED"; "masc.KEEPER_TURN_FAILED" ];
   let text_delta =
     expect_ok "TEXT_MESSAGE_CONTENT without operation_id"
       (Wire_fleet.decode_chat_stream_chunk
@@ -4004,22 +4035,34 @@ let test_agui_chat_stream_and_history_provenance () =
       } ->
       ()
   | _ -> Alcotest.fail "expected Chunk_reply_details");
-  let run_fin =
-    expect_ok "RUN_FINISHED without operation_id/turn_ref/reply"
-      (Wire_fleet.decode_chat_stream_chunk
-         (parse_json
+  let run_finished outcome =
+    Wire_fleet.decode_chat_stream_chunk
+      (parse_json
+         (Printf.sprintf
             {|{
               "type": "RUN_FINISHED",
               "threadId": "keeper:alpha-leader",
-              "timestamp": 1795252003.0,
-              "runId": "keeper-operation-run-tui-99-1"
-            }|}))
+              "timestamp": 1795252003000,
+              "runId": "keeper-operation-run-tui-99-1",
+              "outcome": {"type": %S}
+            }|}
+            outcome))
   in
-  (match run_fin with
+  (match expect_ok "RUN_FINISHED success" (run_finished "success") with
   | Wire_fleet.Chunk_turn_done
       { operation_id = Some "tui-99-1"; turn_ref = None; reply = None } ->
       ()
-  | _ -> Alcotest.fail "expected Chunk_turn_done from RUN_FINISHED");
+  | _ -> Alcotest.fail "expected Chunk_turn_done from RUN_FINISHED success");
+  (match expect_ok "RUN_FINISHED cancelled" (run_finished "cancelled") with
+  | Wire_fleet.Chunk_run_cancelled { operation_id = Some "tui-99-1" } -> ()
+  | _ -> Alcotest.fail "expected Chunk_run_cancelled from RUN_FINISHED cancelled");
+  Alcotest.(check bool) "an unknown run outcome is refused" true
+    (Result.is_error (run_finished "interrupted"));
+  Alcotest.(check bool) "RUN_FINISHED without an outcome is refused" true
+    (Result.is_error
+       (Wire_fleet.decode_chat_stream_chunk
+          (parse_json
+             {|{"type":"RUN_FINISHED","threadId":"t","timestamp":1,"runId":"keeper-operation-run-tui-99-1"}|})));
   let run_err =
     expect_ok "RUN_ERROR"
       (Wire_fleet.decode_chat_stream_chunk

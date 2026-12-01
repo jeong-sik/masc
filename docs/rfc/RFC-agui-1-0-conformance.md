@@ -177,6 +177,7 @@ related: []
 
 - 응답은 `RUN_STARTED` 로 시작한다. route 가 응답마다 operation 기록으로 만들고, journal 에는 쓰지 않는다. SSE `retry:` frame 처럼 응답의 머리다.
   - runId: `chat/stream` 은 지금의 operation run id 다. D3 길은 클라이언트가 보낸 runId 다.
+  - threadId: `keeper:<Keeper 이름>` 이다.
   - `protocolVersion` 은 `"1.0"` 이다.
   - 수락 frame `KEEPER_CHAT_OPERATION_ACCEPTED` 의 값은 `metadata.masc` 로 옮긴다. 그 CUSTOM 은 지운다.
 - 큐에서 기다리는 동안 run 은 열려 있고, 서버는 지금처럼 SSE comment 를 보낸다. 1.0 클라이언트는 comment 를 받아 넘겨야 한다(`http-sse.md`: "MUST tolerate SSE comment lines").
@@ -189,6 +190,7 @@ related: []
 - settle 이 쓰는 `Event_error`(`record_terminal_error`, `synthesize_wire_terminal_on_settle`)도 journal 에서는 같은 이벤트라 `masc.KEEPER_TURN_FAILED` 가 된다. run 의 실패 끝은 기록에서 따로 만든다(「run 의 끝」).
 - `next_sequence` 의 경계 조건, settle 보정, `content_generation` 의 원천은 바뀌지 않는다.
 - masc 클라이언트는 「대기」를 `RUN_STARTED` 로, 「실행 시작」을 `masc.KEEPER_TURN_STARTED` 로 구분한다. Dashboard 의 `started` 와 TUI 의 `Chunk_run_started` 처리를 턴 CUSTOM 으로 옮긴다.
+- masc 클라이언트는 `masc.KEEPER_TURN_FINISHED`·`_FAILED` 로 run 을 닫지 않고, `_FAILED` 를 오류로 그리지 않는다. run 의 실패는 기록으로 만든 `RUN_ERROR` 하나로 그린다. 턴이 `Event_error` 를 낸 뒤 settle 이 `Event_error` 를 또 쓰면 `_FAILED` 가 두 번 오기 때문이다.
 - 묶인 턴(`masc.KEEPER_CHAT_BATCH_BOUND`)은 지금처럼 member operation 마다 run 이다.
 
 #### run 의 끝
@@ -203,12 +205,12 @@ related: []
 
 - 세 끝 모두 seq 없이 기록으로 만든다. timestamp 는 기록의 `completed_at` 이다. 지금 `Failed` 보충(`operation_terminal_after_replay`)과 같은 꼴이다.
 - 끝을 보내는 길은 셋이다. 셋 다 operation 기록을 읽는다.
-  - live: settle hook(`on_operation_execution_settled`)이 `Succeeded`·`Failed` 끝을, 큐 취소 길이 `Cancelled` 끝을 보낸다. 받는 곳은 `chat/stream` 응답의 live sink(`publish_operation_live_event`)와 observer 길(`Keeper_chat_broadcast.operation_event`) 둘이다. 지금 settle 이 `Failed` 의 `Event_error` 를 두 곳에 보내는 길을 쓴다. 큐 취소는 HTTP cancel 길과 도구 길 모두 `cancel_queued` 가 성공한 뒤다. 묶음 실행은 `cancel_queued` 가 member 까지 정산하므로 member operation 마다 보낸다.
+  - live: settle hook(`on_operation_execution_settled`)이 `Succeeded`·`Failed` 끝을, 큐 취소 길이 `Cancelled` 끝을 보낸다. 큐 취소 길은 층 2-b④b 에서 더한다. 그 전까지 큐 취소의 끝은 heartbeat 와 재생 뒤 보충이 보낸다. 받는 곳은 `chat/stream` 응답의 live sink(`publish_operation_live_event`)와 observer 길(`Keeper_chat_broadcast.operation_event`) 둘이다. 지금 settle 이 `Failed` 의 `Event_error` 를 두 곳에 보내는 길을 쓴다. 큐 취소는 HTTP cancel 길과 도구 길 모두 `cancel_queued` 가 성공한 뒤다. 묶음 실행은 `cancel_queued` 가 member 까지 정산하므로 member operation 마다 보낸다.
     - settle hook 은 기록이 commit 된 뒤 불린다. 그래서 failure projection(`Keeper_chat_failure_projection.persist`)이나 journal 쓰기가 `Error` 여도 기록의 끝을 보낸다. 지금은 `on_operation_execution_settled` 가 두 `Error` 에서 `drop_wire` 만 하고, `synthesize_wire_terminal_on_settle` 은 journal `Error` 면 방송을 건너뛴다(#41687). 건너뛴 이유는 seq 없는 끝이 live 와 재생을 어긋나게 해서였다. 이제 끝은 늘 seq 없이 기록에서 나오고, 재생 뒤 보충도 같은 끝을 만든다.
     - settle 이 journal 에 새로 쓴 `Event_error`(`Recorded_terminal_error`)는 그 seq 로 `masc.KEEPER_TURN_FAILED` 를 live·observer 에 보낸 뒤 끝을 보낸다. settle hook 이 끝을 먼저 보낸 응답에서는 재생에 있는 이 frame 이 live 에도 있다.
       - 기록 commit 뒤 settle hook 보다 heartbeat 가 먼저 끝을 보내 응답을 닫으면, 그 응답의 live 에는 이 frame 이 없고 재생에만 있다. 끝은 같다.
     - `Existing_terminal_error` 는 턴이 그 seq 로 이미 publish 했으므로 다시 보내지 않는다. 다시 보내도 소비자가 위치로 버린다.
-  - heartbeat: 기록이 끝 상태면 그 끝을 live queue 에 넣고, pump 가 보내고 닫는다. 지금은 frame 없이 닫는다. heartbeat 는 pump 와 다른 fiber 라서 직접 쓰면 queue 에 남은 frame 보다 끝이 앞설 수 있다. 그래서 `Server_sse_response.idle` 에 frame 을 queue 로 넘기는 갈래를 더한다.
+  - heartbeat: 기록이 끝 상태면 그 끝을 live queue 에 넣고, pump 가 보내고 닫는다. 지금은 frame 없이 닫는다. heartbeat 는 pump 와 다른 fiber 라서 직접 쓰면 queue 에 남은 frame 보다 끝이 앞설 수 있다. 그래서 heartbeat 는 끝을 route 의 live queue 에 넣고 `Quiet` 를 돌려준다. `Server_sse_response` 는 바꾸지 않는다.
   - 재생 뒤 보충: `operation_terminal_after_replay` 를 `Succeeded`·`Cancelled` 로 넓힌다.
     - journal 의 `Event_error` 를 재생했으면 보충하지 않던 억제(`already_sent`, `:3595`)를 없앤다. 그 행은 이제 `masc.KEEPER_TURN_FAILED` 라 run 끝이 아니다. 억제가 남으면 journal 이 온전한 보통의 `Failed` 에 다시 붙은 응답이 `RUN_ERROR` 없이 닫힌다.
     - 한 응답에 끝이 둘 가지 않는 것은 pump 의 `Send_last` 가 맡는다.
@@ -229,6 +231,7 @@ related: []
   - 단점: 끝에는 seq 가 없다. `since_seq` 로 다시 붙은 클라이언트는 재생 뒤 보충으로 끝을 받는다. 순서 시험은 journal 녹화에 operation 기록의 끝 상태를 더해서 돌린다.
 - seq 없는 끝의 중복: 소비자는 위치로 거르지 않고 run 상태로 거른다. 이미 끝난 run 에 온 끝은 버린다. observer 의 seq 중복 제거(`keeper-chat-tab.ts` `recordObserverSeq`)는 지금도 seq 없는 frame 을 거르지 않는다.
 - 업그레이드 전 journal 도 같은 길로 끝을 받는다. 옛 journal 을 위한 reader 는 더하지 않는다.
+- masc 클라이언트는 outcome `cancelled` 를 실패와 따로 받는다(TUI `Chunk_run_cancelled`, Dashboard `onCancelled`). 응답 머리의 끝 상태로는 run 을 닫지 않는다. 끝난 operation 에 붙은 응답도 재생 뒤에 끝이 오므로, 끝 frame 없이 닫힌 stream 은 끊긴 것으로 보고 journal 을 읽는다.
 
 #### frame 모양
 
@@ -274,7 +277,6 @@ related: []
   - 도구 출력은 `execution_id` 로 짝짓는다(`dashboard/src/tool-call-output-store.ts` 머리말). provider id 와 `toolCallId` 는 출력을 고르지 않는다.
 - 끊긴 item: projection 은 응답마다 열린 message·tool call·reasoning 을 들고 있다가 닫는다.
   - 닫는 때: 턴 끝(`masc.KEEPER_TURN_FINISHED`·`_FAILED` 앞), provider 재시도(`masc.KEEPER_PROVIDER_RETRY` 앞), run 끝 앞.
-    - 2-b③ 은 `RUN_FINISHED`·`RUN_ERROR` 앞과 `masc.KEEPER_PROVIDER_RETRY` 앞에서 닫는다. 턴 CUSTOM 앞으로 옮기는 일은 2-b④ 다.
     - 끝이 journal 에 남지 않은 턴의 item 은 다음 `RUN_STARTED` 앞에서 닫는다. 그 item 은 앞 턴의 것이라 새 턴 안에서 닫지 않는다.
     - 다른 응답의 글이나 thinking 이 오면 열린 message·reasoning 을 먼저 닫는다. block 의 `masc.KEEPER_CONTENT_BLOCK_STOP` 은 그 block 의 reasoning 을 닫는다. journal 의 `Text_message_end` 는 열린 message 를 닫는다.
     - 닫는 순서는 reasoning, message, tool call(시작한 순서)이다.
@@ -462,7 +464,8 @@ related: []
        - ①: CUSTOM 이름의 `masc.` 와 생성기의 `.`.
        - ②: frame 위치 `(seq, 순번)`, SSE `id:`, 소비자 중복 제거, `since_seq` 포함 재생. frame 내용은 그대로라 순번은 늘 0 이다.
        - ③: 응답마다 `messageId`, `REASONING_*`, 열린 item 닫기.
-       - ④: 응답 머리, 턴 CUSTOM, 기록으로 만드는 끝과 그 세 길, smoke 순서.
+       - ④a: 응답 머리, 턴 CUSTOM, 기록으로 만드는 끝(settle hook, heartbeat, 재생 뒤 보충), smoke 순서.
+       - ④b: 큐 취소 직후의 live 끝. 큐 취소 길에 hook 하나를 더한다.
      - `messageId` 가 2-b 인 이유: 응답마다 message 를 열면 이벤트 하나가 frame 둘을 낸다(「frame 위치와 이어 받기」). 그 위치 `(seq, 순번)` 이 2-b 에서 생긴다. `TOOL_CALL_*` 는 이벤트 하나에 frame 하나라 2-a 에서 바꿀 수 있다.
    - 층 2-c: fixture 를 생성자마다 채우고 frame 시험과 순서 시험을 켠다.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.

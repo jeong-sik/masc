@@ -2712,6 +2712,7 @@ type chat_stream_chunk =
       turn_ref : string option;
       reply : string option;
     }
+  | Chunk_run_cancelled of { operation_id : string option }
   | Chunk_error of {
       operation_id : string option;
       code : string option;
@@ -3456,6 +3457,27 @@ let masc_metadata json =
   let* metadata = required_object_field json "metadata" in
   required_object_field metadata "masc"
 
+(* A Keeper chat response's RUN_STARTED carries the acceptance in
+   metadata.masc; the /ag-ui/events prime has no metadata and no
+   acceptance, and its frames are not chat chunks. *)
+let decode_run_started_acceptance json =
+  let* masc = masc_metadata json in
+  let* operation_id = required_nonblank_string masc "operationId" in
+  let* queued_count = required_nonnegative_int_field masc "queuedCount" in
+  let* state = operation_state masc in
+  let* interactive_opt = optional_object_field masc "interactive" in
+  let* interactive_outcome, control_token =
+    match interactive_opt with
+    | None -> Ok (None, None)
+    | Some inter ->
+        let* outcome =
+          decode_optional_enum ~field:"outcome" interactive_outcome_of_string inter
+        in
+        let* token = optional_nonblank_string inter "chatControlToken" in
+        Ok (outcome, token)
+  in
+  Ok (Chunk_accepted { operation_id; queued_count; state; interactive_outcome; control_token })
+
 let scoped_tool_use_id scope block = Printf.sprintf "scope-%d-block-%d" scope block
 
 (* [provider_id] is the provider's tool call id and [direct_id] a chunk's
@@ -3607,34 +3629,11 @@ let decode_custom_chat_chunk json =
   let* masc = masc_metadata json in
   let* outer_op_id = chunk_operation_id masc in
   match name with
-  | "masc.KEEPER_CHAT_OPERATION_ACCEPTED" ->
-      let* value = required_object_field json "value" in
-      let* operation_id = required_nonblank_string value "operation_id" in
-      let* queued_count = required_nonnegative_int_field value "queued_count" in
-      let* state = operation_state value in
-      let* interactive_opt = optional_object_field value "interactive" in
-      let* interactive_outcome, control_token =
-        match interactive_opt with
-        | None -> Ok (None, None)
-        | Some inter ->
-            let* outcome =
-              decode_optional_enum ~field:"outcome"
-                interactive_outcome_of_string inter
-            in
-            let* token =
-              optional_nonblank_string inter "chat_control_token"
-            in
-            Ok (outcome, token)
-      in
-      Ok
-        (Chunk_accepted
-           {
-             operation_id;
-             queued_count;
-             state;
-             interactive_outcome;
-             control_token;
-           })
+  (* A turn of the run. Its start resets what the previous turn streamed;
+     its end is not the run's: the run ends with RUN_FINISHED or RUN_ERROR,
+     which the operation record builds (RFC-agui-1-0-conformance D2). *)
+  | "masc.KEEPER_TURN_STARTED" -> Ok (Chunk_run_started { operation_id = outer_op_id })
+  | "masc.KEEPER_TURN_FINISHED" | "masc.KEEPER_TURN_FAILED" -> Ok Chunk_ignored
   | "masc.KEEPER_THINKING_SNAPSHOT" ->
       let* value = required_object_field json "value" in
       let* snapshot = required_string_field value "snapshot" in
@@ -4031,9 +4030,7 @@ let decode_chat_stream_chunk json =
              interactive_outcome = None;
              control_token = None;
            })
-  | "RUN_STARTED" ->
-      let* operation_id = chunk_operation_id json in
-      Ok (Chunk_run_started { operation_id })
+  | "RUN_STARTED" -> decode_run_started_acceptance json
   | "TEXT_MESSAGE_START" | "TEXT_MESSAGE_END" -> Ok Chunk_ignored
   (* One provider thinking block is one reasoning; its content carries the
      response in metadata.masc.reasoningResponse (RFC-agui-1-0-conformance
@@ -4122,11 +4119,19 @@ let decode_chat_stream_chunk json =
       Ok
         (Chunk_tool_end
            { operation_id; tool_use_id; tool_name; execution_id; ok; output_preview })
-  | "turn_done" | "RUN_FINISHED" ->
+  | "turn_done" ->
       let* operation_id = chunk_operation_id json in
       let* turn_ref = optional_nonblank_string json "turn_ref" in
       let* reply = optional_string_field json "reply" in
       Ok (Chunk_turn_done { operation_id; turn_ref; reply })
+  | "RUN_FINISHED" -> (
+      let* operation_id = chunk_operation_id json in
+      let* outcome = required_object_field json "outcome" in
+      let* kind = required_nonblank_string outcome "type" in
+      match kind with
+      | "success" -> Ok (Chunk_turn_done { operation_id; turn_ref = None; reply = None })
+      | "cancelled" -> Ok (Chunk_run_cancelled { operation_id })
+      | other -> Error (Printf.sprintf "unknown RUN_FINISHED outcome %S" other))
   | "error" ->
       let* operation_id = chunk_operation_id json in
       let* code = optional_nonblank_string json "code" in

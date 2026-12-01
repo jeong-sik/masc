@@ -232,6 +232,9 @@ let attachment_event_json
 let project_event ?base_path ~seq ~timestamp ~redact_text state event =
   let open Keeper_chat_events in
   match public_content ~redact_text event with
+  (* The journal's Run_started, Run_finished and Event_error bound a turn.
+     The run is the operation: its head and end come from the operation
+     record, not from here (RFC-agui-1-0-conformance D2 「턴 경계」). *)
   | Run_started { run_id; thread_id } ->
       (* A turn whose end missed the journal leaves its items open. They
          belong to that turn, so they close before the next one starts
@@ -242,7 +245,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
         ; open_turn = Some { turn_run_id = run_id; turn = seq } }
       in
       ( state
-      , closed @ [ Ag_ui.run_started ~timestamp ~thread_id ~run_id () ] )
+      , closed @ [ custom ~timestamp state Keeper_chat_wire_t.Keeper_turn_started (`Assoc []) ] )
   | Text_message_start _ ->
       (* The route opens one message per turn in the journal. On the wire a
          message is one provider response, opened by its first text. *)
@@ -547,13 +550,14 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
   | Tool_context_block _ -> state, []
   | Event_error { message } ->
       let state, closed = close_open_items ~timestamp state in
+      let value = `Assoc [ "message", `String message; "code", `String public_error_code ] in
       ( { state with open_turn = None }
-      , closed @ [ Ag_ui.run_error ~timestamp ~message ~code:public_error_code () ] )
+      , closed @ [ custom ~timestamp state Keeper_chat_wire_t.Keeper_turn_failed value ] )
   | Run_finished { run_id } ->
       let state, closed = close_open_items ~timestamp state in
       let state = { state with run_id = Some run_id; open_turn = None } in
       ( state
-      , closed @ [ Ag_ui.run_finished ~timestamp ~thread_id:state.thread_id ~run_id () ] )
+      , closed @ [ custom ~timestamp state Keeper_chat_wire_t.Keeper_turn_finished (`Assoc []) ] )
 
 let project ?base_path ~seq ~timestamp ~redact_text state event =
   let state, frames = project_event ?base_path ~seq ~timestamp ~redact_text state event in

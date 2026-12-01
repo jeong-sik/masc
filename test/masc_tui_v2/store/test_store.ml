@@ -1545,6 +1545,100 @@ let test_knowledge_and_config_store () =
 (* 8. Verifier regressions: P1-3 asks scope, P1-4 tx guards & /btw EOF,
       P1-5 routes & goal confirmation dive, P1-6 overlay keys & blocking gates,
       P2-1 config target isolation & bool toggle, P2-2 mixed-tab selection *)
+(* RUN_FINISHED with outcome cancelled: the queued operation never ran. The
+   stream ends with no reply and no error, the history read settles the
+   request, and a /btw waiting on it fails with the cancel reason. *)
+let test_cancelled_run_settles_without_an_error () =
+  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m_hist, _ =
+    Update.step ~now:t0 m0
+      (Msg.Http_reply
+         {
+           epoch = m0.epoch;
+           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+         })
+  in
+  let m_hist, _ =
+    Update.step ~now:t0 m_hist
+      (Msg.Http_reply
+         {
+           epoch = m_hist.epoch;
+           reply =
+             Msg.Reply_chat_history
+               {
+                 keeper = "alpha";
+                 result = Ok { messages = []; has_more = false; next_cursor = None };
+               };
+         })
+  in
+  let m_sent =
+    { m_hist with drafts = Drafts.insert_text "later" m_hist.drafts }
+  in
+  let m_sent, _ = Update.execute_action ~now:t0 m_sent Keymap.Submit_followup in
+  let request_id =
+    match Drafts.active_tx_for_keeper ~keeper:"alpha" m_sent.drafts with
+    | Some tx -> tx.request_id
+    | None -> Alcotest.fail "missing tx"
+  in
+  let chunk m ~request_id ~is_btw chunk =
+    Update.step ~now:t1 m
+      (Msg.Chat_stream_chunk
+         { epoch = m.Model.epoch; keeper = "alpha"; request_id; is_btw; position = None; chunk })
+  in
+  let m_queued, _ =
+    chunk m_sent ~request_id ~is_btw:false
+      (Wire_fleet.Chunk_accepted
+         {
+           operation_id = "op-q";
+           queued_count = 1;
+           state = Keeper_chat_operation.State_name.Queued;
+           interactive_outcome = None;
+           control_token = None;
+         })
+  in
+  let m_cancelled, cmds =
+    chunk m_queued ~request_id ~is_btw:false
+      (Wire_fleet.Chunk_run_cancelled { operation_id = Some "op-q" })
+  in
+  let buf = Fleet_store.String_map.find "alpha" m_cancelled.fleet.chat_streams in
+  Alcotest.(check bool) "the stream ended" true (buf.ended && not buf.active);
+  Alcotest.(check (option string)) "a cancel is not an error" None buf.last_error;
+  Alcotest.(check string) "no reply text" "" buf.text;
+  Alcotest.(check bool) "the history read settles the request" true
+    (List.exists
+       (function
+         | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = "alpha"; _ }; _ } -> true
+         | _ -> false)
+       (Cmd.flatten cmds));
+  Alcotest.(check bool) "the request waits for the history" true
+    (List.exists
+       (fun (tx : Drafts.pending_message) ->
+         String.equal tx.request_id request_id
+         && Drafts.equal_tx_state tx.state Drafts.Confirming_delivery)
+       m_cancelled.drafts.pending_txs);
+  let m_btw, _ = Update.execute_slash ~now:t0 m_hist (Slash.Btw "ping") in
+  let btw_id =
+    match m_btw.drafts.btw with
+    | Drafts.Btw_sending { request_id; _ } -> request_id
+    | Drafts.Btw_idle
+    | Drafts.Btw_streaming _
+    | Drafts.Btw_answered _
+    | Drafts.Btw_failed _ ->
+        Alcotest.fail "expected Btw_sending"
+  in
+  let m_btw_cancelled, _ =
+    chunk m_btw ~request_id:btw_id ~is_btw:true
+      (Wire_fleet.Chunk_run_cancelled { operation_id = Some "op-b" })
+  in
+  match m_btw_cancelled.drafts.btw with
+  | Drafts.Btw_failed { reason; _ } ->
+      Alcotest.(check string) "/btw names the cancel" "Cancelled before it ran" reason
+  | Drafts.Btw_idle
+  | Drafts.Btw_sending _
+  | Drafts.Btw_streaming _
+  | Drafts.Btw_answered _ ->
+      Alcotest.fail "expected a cancelled /btw to fail"
+
 let test_verifier_regressions () =
   (* P1-3: Keeper_asks_changed and Agent_input_required emit single global Get_asks *)
   let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
@@ -26633,6 +26727,8 @@ let () =
       , [
           Alcotest.test_case "verifier P1-1..P1-6 & P2-1..P2-2" `Quick
             test_verifier_regressions;
+          Alcotest.test_case "a cancelled run settles without an error" `Quick
+            test_cancelled_run_settles_without_an_error;
           Alcotest.test_case "round1 Settings tabs/target reset & I->Esc->Ctrl+K/?"
             `Quick test_round1_settings_and_overlay_transitions;
           Alcotest.test_case "round2 Settings tab reset, wall_unix init & Keepers chat autofetch"

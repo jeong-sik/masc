@@ -1,12 +1,16 @@
-(* Wire-terminal synthesis for keeper chat operations (#28811).
+(* The end of a Keeper chat run on the wire (RFC-agui-1-0-conformance D2,
+   「run 의 끝」). #28811 started this file: a cancelled turn's projection
+   fiber dies inside the child switch before it can end the stream.
 
-   A cancelled turn kills the AG-UI projection fiber inside the child switch
-   before it can emit RUN_ERROR, so the SSE stream used to close with no
-   terminal receipt. The server tracks per-operation wire audience — open
-   from sink registration, dropped when the last sink leaves — and the Owner
-   settle hook records the missing terminal before projecting the execution
-   verdict. These tests cover registry transitions, disconnected cancellation
-   replay, failed persistence, and the production glue the runner wires. *)
+   The operation record, committed before the Owner's settle hook runs,
+   holds how the run ended. The hook sends a failure it wrote to the journal
+   as the frames replay gives that seq (the ends of the items the turn left
+   open and masc.KEEPER_TURN_FAILED), then the run's end the record builds,
+   with no position, to every live sink of that Keeper and operation. These
+   tests cover that order, the Keeper and runtime-root isolation of the
+   sinks, the journal and projection failures that must not hide the end,
+   the journals a reconnect replays after a restart or a continuation, and
+   the production glue the runner wires. *)
 
 open Alcotest
 open Masc
@@ -41,15 +45,16 @@ let run_error_of (event : Ag_ui.event) : Keeper_chat_wire.Keeper_chat_wire_t.run
   | Reasoning_message_content _ | Reasoning_message_end _ | Reasoning_end _
   | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
 
-let is_run_error event = Option.is_some (run_error_of event)
+(* What a client dispatches on: the frame's type, or a CUSTOM's name. *)
+let kind_of_json json =
+  let open Yojson.Safe.Util in
+  match json |> member "type" |> to_string, json |> member "name" with
+  | "CUSTOM", `String name -> name
+  | kind, _ -> kind
 
-(* A non-terminal frame. MASC_EVENT is a name no Keeper chat path selects on,
-   so the frame stands for "any CUSTOM" and nothing else. *)
-let custom_event () =
-  Ag_ui.of_custom ~name:Masc_event (`Assoc [ ("ok", `Bool true) ])
+let kind event = kind_of_json (Ag_ui.event_to_json event)
 
-let run_error_event () =
-  Ag_ui.run_error ~message:"boom" ()
+let turn_failed = "masc.KEEPER_TURN_FAILED"
 
 let failed_execution detail =
   Keeper_owner.Operation_failed
@@ -69,39 +74,135 @@ let operation_source keeper_name =
     ~extra_mentions:[] ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
   |> Result.get_ok
 
-let failed_operation keeper_name operation_id : Keeper_chat_operation.t =
+let operation_record keeper_name operation_id state : Keeper_chat_operation.t =
   let source=operation_source keeper_name in
   let input=`Assoc ["message",`String "unanswered request"] in
   {operation_id; batch_membership=None;
    admission_digest=Keeper_chat_operation.admission_digest ~source ~input |> Result.get_ok;
    execution_digest=Keeper_chat_operation.execution_digest input |> Result.get_ok;
-   sequence=0L; source; input=None; created_at=1.;
-   state=Failed {completed_at=42.; failure={kind=Turn_cancelled;detail="cancelled";outcome_ref=None}}}
+   sequence=0L; source; input=None; created_at=1.; state}
 
-let test_note_marks_started_then_terminal () =
-  with_workspace @@ fun base_path ->
-  let operation_id = "op-wire-note" in
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name ~operation_id (custom_event ());
-  (match Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id with
-   | Some Stream.Wire_started -> ()
-   | Some Stream.Wire_terminal_sent -> fail "custom event marked terminal"
-   | None -> fail "custom event did not open a wire stream");
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name ~operation_id (custom_event ());
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name ~operation_id (run_error_event ());
-  (match Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id with
-   | Some Stream.Wire_terminal_sent -> ()
-   | Some Stream.Wire_started -> fail "terminal event left the stream open"
-   | None -> fail "terminal event dropped the stream record");
-  check bool "take consumes the record" true
-    (Option.is_none (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id))
+let failed_operation ?(kind = Keeper_chat_operation.Turn_cancelled) keeper_name operation_id =
+  operation_record keeper_name operation_id
+    (Failed {completed_at=42.; failure={kind;detail="cancelled";outcome_ref=None}})
+
+let op_id value = Keeper_chat_operation.Operation_id.of_string value |> Result.get_ok
+
+(* The Owner's settle hook for one claimed, committed operation. *)
+let settle ?(execution = failed_execution "settled") ~base_path ~keeper_name
+    (operation : Keeper_chat_operation.t) =
+  Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
+    ~claimed_operation_id:(Some operation.operation_id) ~operations:[ operation ] ~execution
 
 let frame_positions frames =
   List.map (fun (position, _) -> Chat_frame_position.to_sse_id position) frames
 
+(* A live sink that keeps each frame with its position, newest first. *)
 let collect_sink () =
-  let events = ref [] in
-  let sink ~position:_ event = events := event :: !events in
-  (events, sink)
+  let received = ref [] in
+  let sink ~position event = received := (position, event) :: !received in
+  (received, sink)
+
+(* What a sink received, oldest first: each frame's position ("-" for none)
+   and kind. *)
+let received_frames received =
+  List.rev_map
+    (fun (position, event) ->
+       Option.fold ~none:"-" ~some:Chat_frame_position.to_sse_id position, kind event)
+    !received
+
+(* A failed record the settle hook journals: the turn's failure at seq 0 of a
+   fresh journal, then the record's RUN_ERROR. *)
+let settled_failure = [ "0:0", turn_failed; "-", "RUN_ERROR" ]
+
+let test_the_record_builds_the_run_end_once_settled () =
+  let id = op_id "op-run-end" in
+  let run_end state =
+    Stream.For_testing.operation_run_end ~keeper_name (operation_record keeper_name id state)
+    |> Option.map Ag_ui.event_to_json
+  in
+  check bool "queued has no end" true (Option.is_none (run_end Queued));
+  check bool "running has no end" true (Option.is_none (run_end (Running { started_at = 2. })));
+  let open Yojson.Safe.Util in
+  let field name json = json |> member name in
+  let finished label state expected_outcome completed_at =
+    match run_end state with
+    | None -> failf "%s has no end" label
+    | Some json ->
+      check string (label ^ " is RUN_FINISHED") "RUN_FINISHED" (json |> field "type" |> to_string);
+      check string (label ^ " outcome") expected_outcome
+        (json |> field "outcome" |> field "type" |> to_string);
+      check string (label ^ " names the Keeper's thread") ("keeper:" ^ keeper_name)
+        (json |> field "threadId" |> to_string);
+      check string (label ^ " names the operation's run") "keeper-operation-run-op-run-end"
+        (json |> field "runId" |> to_string);
+      check int (label ^ " is stamped at completion") (Ag_ui.timestamp_ms completed_at)
+        (json |> field "timestamp" |> to_int)
+  in
+  finished "succeeded" (Succeeded { completed_at = 43.; outcome_ref = "ref" }) "success" 43.;
+  finished "cancelled" (Cancelled { completed_at = 44. }) "cancelled" 44.;
+  match run_end (Failed { completed_at = 45.
+                        ; failure = { kind = Turn_exception; detail = "secret detail"; outcome_ref = None } }) with
+  | None -> fail "failed has no end"
+  | Some json ->
+    check string "failed is RUN_ERROR" "RUN_ERROR" (json |> field "type" |> to_string);
+    check string "the public message" (Keeper_chat_operation.public_failure_message Turn_exception)
+      (json |> field "message" |> to_string);
+    check string "the failure kind as code" "Turn_exception" (json |> field "code" |> to_string);
+    check bool "the private detail stays out" false
+      (Astring.String.is_infix ~affix:"secret detail" (Yojson.Safe.to_string json))
+
+let test_settle_sends_the_journaled_failure_then_the_record_end () =
+  with_workspace @@ fun base_path ->
+  let operation_id = "op-wire-cancelled" in
+  let received, collect = collect_sink () in
+  let sink ~position event =
+    let persisted = read_journal ~base_path ~keeper_name ~operation_id in
+    check int "the failure is durable before live delivery" 1 (List.length (error_entries persisted));
+    collect ~position event in
+  let unregister =
+    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+  in
+  Fun.protect ~finally:unregister @@ fun () ->
+  let operation = failed_operation keeper_name (op_id operation_id) in
+  settle ~base_path ~keeper_name operation;
+  check (list (pair string string))
+    "the turn's failure at its replay position, then the run's end without one"
+    settled_failure (received_frames received);
+  (match !received with
+   | (_, run_end) :: _ ->
+     check (option string) "the run's end is the one the record builds"
+       (Option.map Ag_ui.event_to_sse (Stream.For_testing.operation_run_end ~keeper_name operation))
+       (Some (Ag_ui.event_to_sse run_end));
+     check (option string) "RUN_ERROR carries the failure kind"
+       (Some "Turn_cancelled")
+       (Option.bind (run_error_of run_end) (fun (error : Keeper_chat_wire.Keeper_chat_wire_t.run_error) -> error.code))
+   | [] -> fail "the sink heard nothing");
+  (* The same record settled again finds its failure in the journal: the turn
+     frames went out already, and only the run's end follows. *)
+  settle ~base_path ~keeper_name operation;
+  check (list (pair string string)) "a second settlement sends only the run's end"
+    (settled_failure @ [ "-", "RUN_ERROR" ]) (received_frames received);
+  check int "the journal keeps one failure" 1
+    (List.length (error_entries (read_journal ~base_path ~keeper_name ~operation_id)))
+
+(* A succeeded run writes nothing to the journal at settlement. Its end goes
+   out from the record alone. *)
+let test_a_succeeded_settlement_sends_run_finished () =
+  with_workspace @@ fun base_path ->
+  let operation_id = "op-wire-succeeded" in
+  let received, sink = collect_sink () in
+  let unregister =
+    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+  in
+  Fun.protect ~finally:unregister @@ fun () ->
+  settle ~execution:(Keeper_owner.Operation_succeeded { outcome_ref = "ref" }) ~base_path ~keeper_name
+    (operation_record keeper_name (op_id operation_id)
+       (Succeeded { completed_at = 43.; outcome_ref = "ref" }));
+  check (list (pair string string)) "only RUN_FINISHED, without a position"
+    [ "-", "RUN_FINISHED" ] (received_frames received);
+  check bool "no journal is written" false
+    (Sys.file_exists (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id))
 
 let test_same_request_id_keeps_keeper_wire_audiences_separate () =
   with_workspace @@ fun base_path ->
@@ -113,59 +214,38 @@ let test_same_request_id_keeps_keeper_wire_audiences_separate () =
   let unregister_beta = Stream.For_testing.register_operation_live_sink ~base_path
       ~keeper_name:"wire-beta" ~operation_id beta_sink in
   Fun.protect ~finally:(fun () -> unregister_alpha (); unregister_beta ()) @@ fun () ->
-  let settle keeper_name =
-    Stream.For_testing.synthesize_wire_terminal_on_settle ~base_path ~keeper_name
-      ~operation_id ~execution:(failed_execution (keeper_name ^ " stopped")) in
-  settle "wire-alpha";
-  check int "alpha receives its terminal" 1 (List.length !alpha);
-  check int "beta never receives alpha's terminal" 0 (List.length !beta);
-  settle "wire-beta";
-  check int "beta settlement cannot write to alpha" 1 (List.length !alpha);
-  check int "beta independently receives its terminal" 1 (List.length !beta);
-  List.iter (fun (keeper_name, observed) ->
-    match !observed, error_entries (read_journal ~base_path ~keeper_name ~operation_id) with
-    | [event], [{ Journal.seq = 0; event = Events.Event_error { message }; _ }] ->
-      check string "each Keeper journal carries a safe terminal" Events.public_error_message message;
-      (match run_error_of event with
-       | Some actual ->
-         (* RUN_ERROR names no thread; each Keeper's stream is told apart by
-            the counts above. *)
-         let expected = Ag_ui.run_error ~timestamp:(Float.of_int actual.timestamp /. 1000.)
-           ~message ~code:Events.public_error_code () in
-         check string "wire carries only the public terminal"
-           (Ag_ui.event_to_sse expected) (Ag_ui.event_to_sse event)
-       | None -> fail "the terminal is not RUN_ERROR")
-    | _ -> fail "each Keeper must own one independent terminal and seq-zero journal")
-    ["wire-alpha", alpha; "wire-beta", beta]
+  let settle_keeper keeper_name =
+    settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id)) in
+  settle_keeper "wire-alpha";
+  check (list (pair string string)) "alpha hears its settlement" settled_failure (received_frames alpha);
+  check int "beta never hears alpha's settlement" 0 (List.length !beta);
+  settle_keeper "wire-beta";
+  check int "beta's settlement cannot write to alpha" 2 (List.length !alpha);
+  check (list (pair string string)) "beta hears its own settlement" settled_failure (received_frames beta);
+  List.iter (fun keeper_name ->
+    match error_entries (read_journal ~base_path ~keeper_name ~operation_id) with
+    | [{ Journal.seq = 0; event = Events.Event_error { message }; _ }] ->
+      check string "each Keeper journal carries the public failure"
+        (Keeper_chat_operation.public_failure_message Turn_cancelled) message
+    | _ -> fail "each Keeper must own one independent seq-zero failure")
+    ["wire-alpha"; "wire-beta"]
 
-let test_same_request_id_keeps_terminal_accounting_and_unsubscribe_separate () =
+let test_unregistering_one_keeper_keeps_the_others_sink () =
   with_workspace @@ fun base_path ->
-  let operation_id = "op-shared-wire-accounting" in
-  let _, sink = collect_sink () in
+  let operation_id = "op-shared-unsubscribe" in
+  let alpha, alpha_sink = collect_sink () in
+  let beta, beta_sink = collect_sink () in
   let unregister_alpha = Stream.For_testing.register_operation_live_sink ~base_path
-      ~keeper_name:"wire-alpha" ~operation_id sink in
+      ~keeper_name:"wire-alpha" ~operation_id alpha_sink in
   let unregister_beta = Stream.For_testing.register_operation_live_sink ~base_path
-      ~keeper_name:"wire-beta" ~operation_id sink in
+      ~keeper_name:"wire-beta" ~operation_id beta_sink in
   Fun.protect ~finally:(fun () -> unregister_alpha (); unregister_beta ()) @@ fun () ->
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name:"wire-alpha"
-    ~operation_id (run_error_event ());
-  check bool "alpha terminal cannot mark beta terminal" true
-    (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name:"wire-beta"
-       ~operation_id = Some Stream.Wire_started);
-  check bool "taking beta cannot consume alpha's terminal" true
-    (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name:"wire-alpha"
-       ~operation_id = Some Stream.Wire_terminal_sent);
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name:"wire-alpha"
-    ~operation_id (custom_event ());
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name:"wire-beta"
-    ~operation_id (custom_event ());
   unregister_alpha ();
-  check bool "alpha's last subscriber removes its record" true
-    (Option.is_none (Stream.For_testing.take_operation_wire_stream ~base_path
-       ~keeper_name:"wire-alpha" ~operation_id));
-  check bool "alpha unsubscribe retains beta's open record" true
-    (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name:"wire-beta"
-       ~operation_id = Some Stream.Wire_started)
+  List.iter (fun keeper_name ->
+    settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id)))
+    ["wire-alpha"; "wire-beta"];
+  check int "alpha's sink left and hears nothing" 0 (List.length !alpha);
+  check (list (pair string string)) "beta's sink stays registered" settled_failure (received_frames beta)
 
 let test_same_keeper_and_request_id_keep_runtime_roots_separate () =
   with_workspace @@ fun parent ->
@@ -186,124 +266,28 @@ let test_same_keeper_and_request_id_keep_runtime_roots_separate () =
   let unregister_beta = Stream.For_testing.register_operation_live_sink
       ~base_path:root_beta ~keeper_name ~operation_id beta_sink in
   Fun.protect ~finally:(fun () -> unregister_alpha (); unregister_beta ()) @@ fun () ->
-  let settle base_path detail = Stream.For_testing.synthesize_wire_terminal_on_settle
-      ~base_path ~keeper_name ~operation_id ~execution:(failed_execution detail) in
-  settle root_alpha "alpha root stopped";
-  check int "canonical root reaches its registered alias" 1 (List.length !alpha);
+  let settle_root base_path =
+    settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id)) in
+  settle_root root_alpha;
+  check (list (pair string string)) "canonical root reaches its registered alias"
+    settled_failure (received_frames alpha);
   check int "same Keeper and request in beta root stay isolated" 0 (List.length !beta);
   unregister_alpha ();
-  check bool "alpha release drops only alpha's terminal accounting" true
-    (Option.is_none (Stream.For_testing.take_operation_wire_stream
-       ~base_path:root_alpha ~keeper_name ~operation_id));
-  settle root_beta "beta root stopped";
-  check int "alpha release cannot unregister beta's audience" 1 (List.length !beta);
-  check int "beta's terminal cannot affect alpha's audience" 1 (List.length !alpha);
-  List.iter (fun (base_path, observed) ->
-    (match !observed with
-     | [event] -> check (option string) "wire belongs to this runtime root"
-         (Some Events.public_error_message)
-         (Option.map (fun (error : Keeper_chat_wire.Keeper_chat_wire_t.run_error) -> error.message)
-            (run_error_of event))
-     | _ -> fail "each runtime root must receive one terminal");
+  settle_root root_beta;
+  check (list (pair string string)) "alpha release cannot unregister beta's sink"
+    settled_failure (received_frames beta);
+  check int "beta's settlement cannot reach alpha's sink" 2 (List.length !alpha);
+  List.iter (fun base_path ->
     match error_entries (read_journal ~base_path ~keeper_name ~operation_id) with
-    | [{Journal.seq=0; event=Events.Event_error {message=actual}; _}] ->
-        check string "each root has its own safe seq-zero terminal" Events.public_error_message actual
+    | [{Journal.seq=0; event=Events.Event_error _; _}] -> ()
     | _ -> fail "runtime roots shared a journal or cursor")
-    [root_alpha, alpha; root_beta, beta]
+    [root_alpha; root_beta]
 
-let test_settle_synthesizes_run_error_for_open_stream () =
-  with_workspace @@ fun base_path ->
-  let operation_id = "op-wire-cancelled" in
-  let events, collect = collect_sink () in
-  let sink ~position event =
-    let persisted = read_journal ~base_path ~keeper_name:"wire-test" ~operation_id in
-    check int "terminal is durable before live delivery" 1 (List.length (error_entries persisted));
-    check (option string) "live position names the persisted event" (Some "0:0")
-      (Option.map Chat_frame_position.to_sse_id position);
-    collect ~position event in
-  let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
-  in
-  Fun.protect ~finally:unregister @@ fun () ->
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name ~operation_id (custom_event ());
-  Stream.For_testing.synthesize_wire_terminal_on_settle
-    ~base_path
-    ~keeper_name:"wire-test"
-    ~operation_id
-    ~execution:(failed_execution "Keeper owner stopped the active turn");
-  (match !events with
-   | [ event ] ->
-     (if not (is_run_error event) then fail "synthesized event is not RUN_ERROR");
-     let sse = Ag_ui.event_to_sse event in
-     check bool "fixed safe message travels on the wire" true
-       (Astring.String.is_infix
-          ~affix:Events.public_error_message sse);
-     check bool "stable public event code travels on the wire" true
-       (Astring.String.is_infix ~affix:Events.public_error_code sse)
-   | events ->
-     fail
-       (Printf.sprintf "expected exactly one synthesized event, got %d"
-          (List.length events)));
-  (* Settle consumed the record: a second settle stays silent. *)
-  Stream.For_testing.synthesize_wire_terminal_on_settle
-    ~base_path
-    ~keeper_name:"wire-test"
-    ~operation_id
-    ~execution:(failed_execution "second settle");
-  check int "second settle synthesizes nothing" 1 (List.length !events)
-
-let test_settle_is_silent_when_terminal_already_sent () =
-  with_workspace @@ fun base_path ->
-  let operation_id = "op-wire-terminal-sent" in
-  let events, sink = collect_sink () in
-  let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
-  in
-  Fun.protect ~finally:unregister @@ fun () ->
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name ~operation_id (custom_event ());
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name ~operation_id (run_error_event ());
-  let journal = Journal.open_journal ~base_dir:base_path
-    ~keeper_name:"wire-test" ~operation_id () in
-  Journal.append journal ~seq:0 ~ts:42. (Events.Event_error { message = "already terminal" });
-  Stream.For_testing.synthesize_wire_terminal_on_settle
-    ~base_path
-    ~keeper_name:"wire-test"
-    ~operation_id
-    ~execution:(failed_execution "already terminal");
-  check int "no duplicate terminal" 0 (List.length !events);
-  check int "no duplicate durable failure" 1
-    (List.length (error_entries (read_journal ~base_path ~keeper_name:"wire-test" ~operation_id)))
-
-let test_settle_synthesizes_for_attached_client_with_no_events () =
-  with_workspace @@ fun base_path ->
-  (* A turn that fails after claim but before the projection ever runs
-     (missing input, payload parse failure) projects no events. The attached
-     client still needs a terminal: sink registration alone opens the wire
-     stream (#28849 review). *)
-  let operation_id = "op-wire-claimed-no-projection" in
-  let events, sink = collect_sink () in
-  let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
-  in
-  Fun.protect ~finally:unregister @@ fun () ->
-  Stream.For_testing.synthesize_wire_terminal_on_settle
-    ~base_path
-    ~keeper_name:"wire-test"
-    ~operation_id
-    ~execution:(failed_execution "operation input missing");
-  match !events with
-  | [ event ] ->
-    (if not (is_run_error event) then fail "synthesized event is not RUN_ERROR")
-  | events ->
-    fail
-      (Printf.sprintf "expected one synthesized event, got %d"
-         (List.length events))
-
-(* Settle sends the frames replay gives the journaled error's seq. A journal
-   that records the error but cannot be read back gives none; the attached
-   client then gets the RUN_ERROR the record builds, with no position, as a
-   reconnecting client does. *)
-let test_settle_sends_the_record_terminal_when_the_journal_reads_no_frame () =
+(* Settle sends the frames replay gives the journaled failure's seq. A
+   journal that cannot be read back gives none; the attached client then gets
+   the run's end the record builds, with no position, as a reconnecting
+   client does. *)
+let test_settle_sends_the_record_end_when_the_journal_reads_no_frame () =
   with_workspace @@ fun base_path ->
   let operation_id = "op-wire-unreadable-journal" in
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
@@ -314,60 +298,39 @@ let test_settle_sends_the_record_terminal_when_the_journal_reads_no_frame () =
     (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id)
     (fun oc -> output_string oc "not a journal line\n");
   Journal.append journal ~seq:2 ~ts:2. (Events.Event_error { message = Events.public_error_message });
-  let received = ref [] in
+  let received, sink = collect_sink () in
   let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id
-      (fun ~position event -> received := (position, event) :: !received)
+    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
   check (list string) "the journal does not replay"
     [] (frame_positions (Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
       ~operation_id ~resume:Server_keeper_chat_replay.Whole_turn));
-  Stream.For_testing.synthesize_wire_terminal_on_settle ~base_path ~keeper_name ~operation_id
-    ~execution:(failed_execution "journal torn after the error");
-  match !received with
-  | [ (position, event) ] ->
-    check bool "the record's terminal has no position" true (Option.is_none position);
-    check bool "the attached client hears RUN_ERROR" true (is_run_error event)
-  | frames -> failf "expected the record's RUN_ERROR alone, got %d frames" (List.length frames)
+  settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
+  check (list (pair string string)) "the record's RUN_ERROR alone, without a position"
+    [ "-", "RUN_ERROR" ] (received_frames received)
 
-let test_settle_is_silent_without_audience () =
+let test_settle_persists_without_audience () =
   with_workspace @@ fun base_path ->
   let operation_id = "op-wire-no-audience" in
-  check bool "no record before settle" true
-    (Option.is_none (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id));
   (* No sink was ever registered: settlement still creates durable failure
      evidence for the journal endpoint and a later reconnect. *)
-  Stream.For_testing.synthesize_wire_terminal_on_settle
-    ~base_path
-    ~keeper_name:"wire-test"
-    ~operation_id
-    ~execution:(failed_execution "no audience ever attached");
-  check bool "still no wire record after settle" true
-    (Option.is_none (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id));
+  settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
   check int "failure persists without an audience" 1
-    (List.length (error_entries
-      (read_journal ~base_path ~keeper_name:"wire-test" ~operation_id)))
+    (List.length (error_entries (read_journal ~base_path ~keeper_name ~operation_id)))
 
-let test_unregistering_last_sink_drops_the_record () =
+let test_a_sink_that_left_hears_nothing () =
   with_workspace @@ fun base_path ->
   let operation_id = "op-wire-audience-left" in
-  let events, sink = collect_sink () in
+  let received, sink = collect_sink () in
   let unregister =
     Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   unregister ();
-  Stream.For_testing.synthesize_wire_terminal_on_settle
-    ~base_path
-    ~keeper_name:"wire-test"
-    ~operation_id
-    ~execution:(failed_execution "client disconnected before settle");
-  check int "no synthesis after the audience left" 0 (List.length !events);
-  check bool "record dropped with the last sink" true
-    (Option.is_none (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id));
+  settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
+  check int "nothing after the sink left" 0 (List.length !received);
   check int "disconnected failure persists" 1
-    (List.length (error_entries
-      (read_journal ~base_path ~keeper_name:"wire-test" ~operation_id)))
+    (List.length (error_entries (read_journal ~base_path ~keeper_name ~operation_id)))
 
 let test_production_glue_settles_claimed_operation () =
   with_workspace @@ fun base_path ->
@@ -383,7 +346,7 @@ let test_production_glue_settles_claimed_operation () =
     | Ok id -> id
     | Error detail -> fail detail
   in
-  let events, sink = collect_sink () in
+  let received, sink = collect_sink () in
   let unregister =
     Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name
       ~operation_id:operation_id_string
@@ -396,18 +359,16 @@ let test_production_glue_settles_claimed_operation () =
     ~claimed_operation_id:(Some operation_id)
     ~operations:[failed_operation "wire-glue" operation_id]
     ~execution:(failed_execution "glue path verdict");
-  (match !events with
-   | [ event ] ->
-     (* The sink registered for this Keeper and operation got the terminal;
-        RUN_ERROR itself names no thread or run (AG-UI 1.0). *)
-     check bool "the glue writes RUN_ERROR" true (is_run_error event);
+  check (list (pair string string)) "the glue sends the failure and the run's end"
+    settled_failure (received_frames received);
+  (match !received with
+   | (_, event) :: _ ->
+     (* RUN_ERROR names no thread or run (AG-UI 1.0); the sink registered for
+        this Keeper and operation is what got it. *)
      let sse = Ag_ui.event_to_sse event in
      check bool "RUN_ERROR has no threadId" false (Astring.String.is_infix ~affix:"threadId" sse);
      check bool "RUN_ERROR has no runId" false (Astring.String.is_infix ~affix:"runId" sse)
-   | events ->
-     fail
-       (Printf.sprintf "expected one glue-synthesized event, got %d"
-          (List.length events)));
+   | [] -> fail "the glue sent nothing");
   (* Unclaimed settle is a no-op through the same glue. *)
   Stream.For_testing.on_operation_execution_settled
     ~base_path
@@ -415,25 +376,7 @@ let test_production_glue_settles_claimed_operation () =
     ~claimed_operation_id:None
     ~operations:[]
     ~execution:(failed_execution "never claimed");
-  check int "unclaimed settle synthesizes nothing" 1 (List.length !events)
-
-let test_settle_success_without_terminal_emits_nothing () =
-  with_workspace @@ fun base_path ->
-  let operation_id = "op-wire-success-anomaly" in
-  let events, sink = collect_sink () in
-  let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
-  in
-  Fun.protect ~finally:unregister @@ fun () ->
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name ~operation_id (custom_event ());
-  Stream.For_testing.synthesize_wire_terminal_on_settle
-    ~base_path
-    ~keeper_name:"wire-test"
-    ~operation_id
-    ~execution:(Keeper_owner.Operation_succeeded { outcome_ref = "ref" });
-  check int "success anomaly is logged, not synthesized" 0 (List.length !events);
-  check bool "success settle still consumes the record" true
-    (Option.is_none (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id))
+  check int "unclaimed settle sends nothing" 2 (List.length !received)
 
 let test_interrupted_owner_without_subscriber_replays_failure () =
   with_workspace @@ fun base_path ->
@@ -492,15 +435,8 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
   (* Seq 1, the route's per-turn message start, has no frame. *)
   check (list string) "the replay starts at the held seq, that event included"
     [ "0:0"; "2:0" ] (frame_positions frames);
-  match frames with
-  | [ _; (_, event) ] ->
-    (match run_error_of event with
-     (* RUN_ERROR names no thread or run; the replay belongs to the
-        operation it was asked for. *)
-     | Some error ->
-       check (option string) "replay keeps the public code" (Some Events.public_error_code) error.code
-     | None -> fail "reopening does not see RUN_ERROR")
-  | _ -> fail "reconnect did not replay the interrupted terminal"
+  check (list string) "the turn starts, then the settlement fails it"
+    [ "masc.KEEPER_TURN_STARTED"; turn_failed ] (List.map (fun (_, event) -> kind event) frames)
 
 let test_failed_continuation_after_prior_finished_segment () =
   with_workspace @@ fun base_path ->
@@ -511,16 +447,13 @@ let test_failed_continuation_after_prior_finished_segment () =
     (Events.Run_started { run_id; thread_id = "keeper:" ^ keeper_name });
   Journal.append journal ~seq:1 ~ts:42. (Events.Run_finished { run_id });
   (* The new segment failed before its Run_started reached the journal. *)
-  Stream.For_testing.synthesize_wire_terminal_on_settle ~base_path ~keeper_name
-    ~operation_id ~execution:(failed_execution "continuation interrupted before projection");
+  settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
   let frames = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
     ~operation_id ~resume:(Server_keeper_chat_replay.From_seq 1) in
   check (list string) "the replay starts at the held seq, that event included"
     [ "1:0"; "2:0" ] (frame_positions frames);
-  match frames with
-  | [ _; (_, event) ] -> check bool "old finish did not hide new failure" true
-      (is_run_error event)
-  | _ -> fail "continuation failure disappeared behind its prior terminal"
+  check (list string) "the old turn's finish does not hide the new failure"
+    [ "masc.KEEPER_TURN_FINISHED"; turn_failed ] (List.map (fun (_, event) -> kind event) frames)
 
 let test_registry_shutdown_projects_every_claimed_batch_member () =
   with_workspace @@ fun base_path ->
@@ -641,26 +574,26 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
          check (float 0.) "journal terminal uses the durable settlement clock" completed_at ts
      | _ -> fail "a batch member journal lacks its exact durable settlement identity")) ids
 
-(* A rejected terminal append leaves no durable seq, and both reconnect
-   replay and the live dedup key off seq membership. Broadcasting the
-   terminal seq-less would close one live client while reconnecting clients
-   replay the operation as still running (#41687 recurrence), so settlement
-   logs the failure and skips the broadcast rather than projecting a delivery
-   the ledger cannot back (constitution failure_keeps_evidence). *)
-let test_journal_failure_skips_live_broadcast () =
+(* A rejected failure append leaves no durable seq, and both reconnect replay
+   and the live dedup key off seq membership. Broadcasting the turn's failure
+   without one would put a frame on the live wire that no replay can give
+   (#41687 recurrence), so settlement logs the failure and skips the turn
+   frames (constitution failure_keeps_evidence). The run's end comes from the
+   committed record, not the journal: it still goes out, with no position, as
+   a reconnect's would. *)
+let test_journal_failure_still_sends_the_record_end () =
   with_workspace @@ fun base_path ->
   let keeper_name = "unwritable-journal" and operation_id = "op-journal-failed" in
   ignore (Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id ());
   Unix.mkdir (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id) 0o700;
-  let delivered = ref [] in
-  let unregister = Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id
-    (fun ~position event -> delivered := (position, event) :: !delivered) in
+  let received, sink = collect_sink () in
+  let unregister =
+    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+  in
   Fun.protect ~finally:unregister @@ fun () ->
-  Stream.For_testing.synthesize_wire_terminal_on_settle ~base_path ~keeper_name
-    ~operation_id ~execution:(failed_execution "interrupted despite journal failure");
-  check int "journal failure broadcasts nothing live" 0 (List.length !delivered);
-  check bool "no fabricated wire record or cursor survives" true
-    (Option.is_none (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id))
+  settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
+  check (list (pair string string)) "only the record's RUN_ERROR, without a position"
+    [ "-", "RUN_ERROR" ] (received_frames received)
 
 let test_transcript_failure_preserves_journal_and_live_terminal () =
   with_workspace @@ fun base_path ->
@@ -681,17 +614,16 @@ let test_transcript_failure_preserves_journal_and_live_terminal () =
   (try Unix.mkdir (Filename.dirname transcript_path) 0o700 with
    | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   Unix.mkdir transcript_path 0o700;
-  let events, sink = collect_sink () in
+  let received, sink = collect_sink () in
   let unregister = Stream.For_testing.register_operation_live_sink
     ~base_path ~keeper_name ~operation_id sink in
   Fun.protect ~finally:unregister @@ fun () ->
   Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
     ~claimed_operation_id:(Some id) ~operations:[operation]
     ~execution:(failed_execution "owner shutdown");
-  (match !events with
-   | [event] -> check bool "transcript failure cannot hide the live terminal" true
-       (is_run_error event)
-   | _ -> fail "the healthy journal did not authorize one live terminal");
+  check (list (pair string string))
+    "transcript failure cannot hide the turn's failure or the run's end"
+    settled_failure (received_frames received);
   let project () = Projection.persist ~base_path ~keeper_name operation in
   (match project () with
    | Ok (Projection.Projected
@@ -898,22 +830,26 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
      | Ok (Existing_terminal_error {seq=2;ts=3.;_}) -> ()
      | _ -> fail "retry must reuse the durable settlement marker");
     check int "retry appends no duplicate" 3 (List.length (read_journal ~base_path ~keeper_name ~operation_id));
-    let replayed = Hashtbl.create 4 in
     let suffix = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
       ~resume:(Server_keeper_chat_replay.From_seq 50) in
     check int "the client's live cursor is ahead of the journal" 0 (List.length suffix);
-    let fallback = Stream.For_testing.operation_terminal_after_replay ~base_path ~keeper_name ~operation ~replayed in
-    (match fallback with
+    (* The run's end comes from the record, whatever the cursor: a reconnect
+       past the repaired journal still ends with it. *)
+    (match Stream.For_testing.operation_run_end ~keeper_name operation with
      | Some event ->
-         check bool "the durable failure still yields RUN_ERROR" true (is_run_error event);
+         check (option string) "the restart failure ends the run with RUN_ERROR"
+           (Some "Interrupted_by_restart")
+           (Option.bind (run_error_of event)
+              (fun (error : Keeper_chat_wire.Keeper_chat_wire_t.run_error) -> error.code));
          let wire = Ag_ui.event_to_sse event in
-         check bool "the supplemental frame does not regress the cursor" false (String.starts_with ~prefix:"id:" wire)
-     | None -> fail "a cursor beyond the repaired journal lost the terminal");
-    Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
-      ~resume:Server_keeper_chat_replay.Whole_turn
-    |> List.iter (fun (position,_) -> Hashtbl.replace replayed position ());
-    check bool "ordinary replay already includes this exact terminal" true
-      (Option.is_none (Stream.For_testing.operation_terminal_after_replay ~base_path ~keeper_name ~operation ~replayed));
+         check bool "the run's end does not regress the cursor" false (String.starts_with ~prefix:"id:" wire)
+     | None -> fail "a cursor beyond the repaired journal lost the run's end");
+    (* A whole replay ends with the journaled failure, a turn CUSTOM: the
+       run's end still follows it. *)
+    (match List.rev (Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
+        ~resume:Server_keeper_chat_replay.Whole_turn) with
+     | (_, last) :: _ -> check string "the replay ends at the turn's failure" turn_failed (kind last)
+     | [] -> fail "the repaired journal does not replay");
     let metadata = `Assoc ["operation_id",`String operation_id;"completed_at",`Float 3.] in
     List.iter (fun (event, fields) ->
       let envelope = Journal.journaled_event_to_json {seq=0;ts=3.;event} in
@@ -1187,15 +1123,13 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   in
   Fun.protect ~finally:(fun () ->
     Sse.unsubscribe_external sub_id;
-    unregister_sink ();
-    ignore (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:op_str))
+    unregister_sink ())
   @@ fun () ->
-  let bus =
+  let events =
     Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0
       ~now:(fun () -> 100.0) ~journals:[ op_id, journal ] ()
   in
-  let events = bus.events in
   (* Live observer projection must work even if the external adapter is absent or slow. *)
   Events.reader_gone events;
   Events.publish events
@@ -1219,11 +1153,8 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     (Events.Status_block { kind = Keeper_chat_blocks.Continuation_checkpoint });
   Events.publish events Events.Text_message_end;
   Events.publish events (Events.Run_finished { run_id = "run-orig" });
-  (* RUN_FINISHED stays deferred until external delivery succeeds, and so do
-     the frames that close the items still open at the turn's end. *)
-  check int "RUN_FINISHED is held before external delivery settles" 10
-    (List.length (observer_op_events ~keeper_name !sse_received));
-  bus.emit_pending_terminal_success ();
+  (* The turn's end is a CUSTOM and goes out as published. The run's end
+     waits for the settlement, which knows whether delivery succeeded. *)
   let frames = observer_op_events ~keeper_name !sse_received in
   let open Yojson.Safe.Util in
   let positions =
@@ -1231,18 +1162,17 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
       Printf.sprintf "%d:%d" (j |> member "seq" |> to_int) (j |> member "frame_index" |> to_int))
       frames
   in
-  let types =
-    List.map (fun j -> j |> member "ag_ui_event" |> member "type" |> to_string) frames
-  in
+  let kinds = List.map (fun j -> kind_of_json (j |> member "ag_ui_event")) frames in
   check (list string)
     "positions: the per-turn message start (1) and the connector-only block (5) have no frame"
     [ "0:0"; "2:0"; "2:1"; "2:2"; "3:0"; "4:0"; "4:1"; "4:2"; "4:3"; "6:0"; "7:0"; "7:1" ]
     positions;
   check (list string) "AG-UI event sequence"
-    [ "RUN_STARTED"; "REASONING_START"; "REASONING_MESSAGE_START"; "REASONING_MESSAGE_CONTENT"
-    ; "TOOL_CALL_START"; "REASONING_MESSAGE_END"; "REASONING_END"; "TEXT_MESSAGE_START"
-    ; "TEXT_MESSAGE_CONTENT"; "TEXT_MESSAGE_END"; "TOOL_CALL_END"; "RUN_FINISHED" ]
-    types;
+    [ "masc.KEEPER_TURN_STARTED"; "REASONING_START"; "REASONING_MESSAGE_START"
+    ; "REASONING_MESSAGE_CONTENT"; "TOOL_CALL_START"; "REASONING_MESSAGE_END"; "REASONING_END"
+    ; "TEXT_MESSAGE_START"; "TEXT_MESSAGE_CONTENT"; "TEXT_MESSAGE_END"; "TOOL_CALL_END"
+    ; "masc.KEEPER_TURN_FINISHED" ]
+    kinds;
   List.iter (fun frame ->
     let raw = Yojson.Safe.to_string frame in
     check bool "observer frame never leaks secret" false
@@ -1252,34 +1182,25 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   check string "text delta is redacted" "answer [REDACTED]"
     (text_frame |> member "ag_ui_event" |> member "delta" |> to_string);
   check int "live sink receives the same 12 projected frames" 12 (List.length !sink_received);
-  check bool "wire stream reaches Wire_terminal_sent" true
-    (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:op_str
-     = Some Stream.Wire_terminal_sent);
   (* Also verify Slack, Telegram, iMessage, and Keeper delegation emit live frames. *)
   List.iter (fun (label, channel) ->
     let id_str = "op-" ^ label in
     let id = Keeper_chat_operation.Operation_id.of_string id_str |> ok_or_fail in
     let j = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:id_str () in
     let before = List.length !sse_received in
-    let bus =
+    let events =
       Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
         ~continuation_channel:channel ~first_seq:0 ~now:(fun () -> 101.0)
         ~journals:[ id, j ] ()
     in
-    Events.reader_gone bus.events;
-    Events.publish bus.events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
-    Events.publish bus.events (Events.Text_delta { text = "hi"; response = Events.Unobserved_scope None });
-    Events.publish bus.events (Events.Run_finished { run_id = "r" });
-    (* RUN_STARTED, then the text's message start and content. The message's
-       end comes with RUN_FINISHED, which waits for delivery. *)
-    check int (label ^ " holds RUN_FINISHED until delivery settles") 3
-      (List.length !sse_received - before);
-    bus.emit_pending_terminal_success ();
-    check int (label ^ " emits 5 observer frames after delivery succeeds") 5
-      (List.length !sse_received - before);
-    check bool (label ^ " marks Wire_terminal_sent") true
-      (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:id_str
-       = Some Stream.Wire_terminal_sent))
+    Events.reader_gone events;
+    Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
+    Events.publish events (Events.Text_delta { text = "hi"; response = Events.Unobserved_scope None });
+    Events.publish events (Events.Run_finished { run_id = "r" });
+    (* The turn's start, the text's message start and content, then the
+       message's end and the turn's end. *)
+    check int (label ^ " emits 5 observer frames as the turn publishes") 5
+      (List.length !sse_received - before))
     [ "slack", slack_channel ()
     ; "telegram", telegram_channel ()
     ; "imessage", imessage_channel ()
@@ -1301,18 +1222,12 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
   let sub_id = "test-connector-batch-observer" in
   Sse.subscribe_external ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
-  Fun.protect ~finally:(fun () ->
-    Sse.unsubscribe_external sub_id;
-    List.iter (fun op_id ->
-      ignore (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:op_id))
-      [ op_a_str; op_b_str ])
-  @@ fun () ->
-  let bus =
+  Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
+  let events =
     Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
       ~continuation_channel:(slack_channel ()) ~first_seq:0
       ~now:(fun () -> 200.0) ~journals ()
   in
-  let events = bus.events in
   Events.reader_gone events;
   Events.publish events
     (Events.Run_started { run_id = "shared-run"; thread_id = "keeper:" ^ keeper_name });
@@ -1322,48 +1237,45 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
     (Events.Text_delta { text = "partial"; response = Events.Unobserved_scope None });
   let frames = observer_op_events ~keeper_name !sse_received in
   let open Yojson.Safe.Util in
-  let frames_for op_id =
+  let frames_for op_id frames =
     List.filter (fun j -> String.equal (j |> member "operation_id" |> to_string) op_id) frames
   in
-  (* RUN_STARTED, the batch notice, the text's message start and content. *)
-  check int "member A gets 4 frames" 4 (List.length (frames_for op_a_str));
-  check int "member B gets 4 frames" 4 (List.length (frames_for op_b_str));
-  let b_start = List.hd (frames_for op_b_str) in
-  check string "member B gets its own runId" ("keeper-operation-run-" ^ op_b_str)
-    (b_start |> member "ag_ui_event" |> member "runId" |> to_string);
-  let b_batch = List.nth (frames_for op_b_str) 1 in
+  (* The turn's start, the batch notice, the text's message start and content. *)
+  check int "member A gets 4 frames" 4 (List.length (frames_for op_a_str frames));
+  check int "member B gets 4 frames" 4 (List.length (frames_for op_b_str frames));
+  let b_start = List.hd (frames_for op_b_str frames) in
+  check string "member B's turn names its own run" ("keeper-operation-run-" ^ op_b_str)
+    (b_start |> member "ag_ui_event" |> member "metadata" |> member "masc" |> member "runId"
+     |> to_string);
+  let b_batch = List.nth (frames_for op_b_str frames) 1 in
   check string "member B batch event names member B" op_b_str
     (b_batch |> member "ag_ui_event" |> member "value" |> member "operation_id" |> to_string);
-  (* Interrupt before Run_finished: settle synthesizes RUN_ERROR for each open member. *)
-  List.iter (fun op_id ->
-    Stream.For_testing.synthesize_wire_terminal_on_settle ~base_path ~keeper_name
-      ~operation_id:op_id ~execution:(failed_execution "interrupted mid-turn"))
-    [ op_a_str; op_b_str ];
+  (* Interrupted before Run_finished: the Owner settles the whole batch, and
+     each member's journaled failure closes its open message, fails its turn
+     and ends its run. *)
+  Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
+    ~claimed_operation_id:(Some op_a)
+    ~operations:[ failed_operation keeper_name op_a; failed_operation keeper_name op_b ]
+    ~execution:(failed_execution "interrupted mid-turn");
   let after_settle = observer_op_events ~keeper_name !sse_received in
   List.iter (fun op_id ->
-    let op_frames =
-      List.filter (fun j -> String.equal (j |> member "operation_id" |> to_string) op_id) after_settle
-    in
-    (* The settled Event_error closes the open message, then ends the run,
-       at the positions replay gives them. *)
-    check int (op_id ^ " gets synthesized terminal") 6 (List.length op_frames);
-    check (list string) (op_id ^ " the message closes before RUN_ERROR")
-      [ "TEXT_MESSAGE_END"; "RUN_ERROR" ]
-      (List.filteri (fun i _ -> i >= 4) op_frames
-       |> List.map (fun frame -> frame |> member "ag_ui_event" |> member "type" |> to_string));
-    let live_positions =
-      List.filteri (fun i _ -> i >= 4) op_frames
-      |> List.map (fun frame ->
-        Printf.sprintf "%d:%d" (frame |> member "seq" |> to_int)
-          (frame |> member "frame_index" |> to_int))
+    let settled = List.filteri (fun i _ -> i >= 4) (frames_for op_id after_settle) in
+    check (list string) (op_id ^ " the message closes and the turn fails before the run's end")
+      [ "TEXT_MESSAGE_END"; turn_failed; "RUN_ERROR" ]
+      (List.map (fun frame -> kind_of_json (frame |> member "ag_ui_event")) settled);
+    let position frame =
+      match frame |> member "seq", frame |> member "frame_index" with
+      | `Int seq, `Int index -> Printf.sprintf "%d:%d" seq index
+      | `Null, `Null -> "-"
+      | _ -> fail "an observer frame has half a position"
     in
     let replayed =
       Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id:op_id
         ~resume:Server_keeper_chat_replay.Whole_turn
     in
-    check (list string) (op_id ^ " live positions are the replay's")
-      (frame_positions replayed |> List.filteri (fun i _ -> i >= List.length replayed - 2))
-      live_positions;
+    check (list string) (op_id ^ " live positions are the replay's, and the run's end has none")
+      ((frame_positions replayed |> List.filteri (fun i _ -> i >= List.length replayed - 2)) @ [ "-" ])
+      (List.map position settled);
     check int (op_id ^ " journal records one durable error") 1
       (List.length (error_entries (read_journal ~base_path ~keeper_name ~operation_id:op_id))))
     [ op_a_str; op_b_str ]
@@ -1380,20 +1292,16 @@ let test_dashboard_and_unrouted_buses_skip_on_publish_projection () =
     let op_str = "op-" ^ label in
     let op_id = Keeper_chat_operation.Operation_id.of_string op_str |> ok_or_fail in
     let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_str () in
-    let bus =
+    let events =
       Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
         ~continuation_channel:channel ~first_seq:0 ~now:(fun () -> 300.0)
         ~journals:[ op_id, journal ] ()
     in
-    Events.reader_gone bus.events;
-    Events.publish bus.events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
-    Events.publish bus.events (Events.Text_delta { text = "hello"; response = Events.Unobserved_scope None });
-    bus.emit_pending_terminal_success ();
+    Events.reader_gone events;
+    Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
+    Events.publish events (Events.Text_delta { text = "hello"; response = Events.Unobserved_scope None });
     check int (label ^ " emits no on_publish observer frames") 0
       (List.length (observer_op_events ~keeper_name !sse_received));
-    check bool (label ^ " leaves wire stream unset") true
-      (Option.is_none
-         (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:op_str));
     check int (label ^ " still journals every event") 2
       (List.length (read_journal ~base_path ~keeper_name ~operation_id:op_str)))
     [ "dashboard", dashboard_channel ()
@@ -1411,33 +1319,34 @@ let test_connector_bus_masks_internal_event_error_detail () =
   let sub_id = "test-connector-error-mask" in
   Sse.subscribe_external ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
-  Fun.protect ~finally:(fun () ->
-    Sse.unsubscribe_external sub_id;
-    ignore (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:op_str))
-  @@ fun () ->
-  let bus =
+  Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
+  let events =
     Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0 ~now:(fun () -> 400.0)
       ~journals:[ op_id, journal ] ()
   in
-  Events.reader_gone bus.events;
-  Events.publish bus.events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
-  Events.publish bus.events (Events.Event_error { message = "raw internal stacktrace with secret" });
+  Events.reader_gone events;
+  Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
+  Events.publish events (Events.Event_error { message = "raw internal stacktrace with secret" });
   let frames = observer_op_events ~keeper_name !sse_received in
-  check int "emits RUN_STARTED and RUN_ERROR" 2 (List.length frames);
   let open Yojson.Safe.Util in
-  let err_frame = List.nth frames 1 in
-  check string "error frame is RUN_ERROR" "RUN_ERROR"
-    (err_frame |> member "ag_ui_event" |> member "type" |> to_string);
-  check string "error message uses public safe copy" Events.public_error_message
-    (err_frame |> member "ag_ui_event" |> member "message" |> to_string);
+  check (list string) "the turn starts, then fails"
+    [ "masc.KEEPER_TURN_STARTED"; turn_failed ]
+    (List.map (fun frame -> kind_of_json (frame |> member "ag_ui_event")) frames);
+  let failure = List.nth frames 1 |> member "ag_ui_event" |> member "value" in
+  check string "the failure uses the public safe copy" Events.public_error_message
+    (failure |> member "message" |> to_string);
+  check string "the failure carries the public code" Events.public_error_code
+    (failure |> member "code" |> to_string);
   check bool "raw detail never leaks" false
-    (Astring.String.is_infix ~affix:"raw internal stacktrace" (Yojson.Safe.to_string err_frame));
-  check bool "wire stream reaches Wire_terminal_sent" true
-    (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:op_str
-     = Some Stream.Wire_terminal_sent)
+    (Astring.String.is_infix ~affix:"raw internal stacktrace"
+       (Yojson.Safe.to_string (List.nth frames 1)))
 
-let test_connector_delivery_failure_emits_run_error_after_run_finished () =
+(* A connector turn that finished can still fail its run: delivery runs after
+   the turn, and the settlement knows how it went. The turn's end goes out
+   as the turn publishes it; the delivery failure the settlement journals
+   follows it, then the run's RUN_ERROR from the record. *)
+let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
   with_workspace @@ fun base_path ->
   let keeper_name = "connector-delivery-failed" in
   let op_str = "op-discord-delivery-fail" in
@@ -1447,71 +1356,56 @@ let test_connector_delivery_failure_emits_run_error_after_run_finished () =
   let sub_id = "test-connector-delivery-fail" in
   Sse.subscribe_external ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
-  let sink_received = ref [] in
+  let received, sink = collect_sink () in
   let unregister_sink =
     Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name
-      ~operation_id:op_str (fun ~position ev -> sink_received := (position, ev) :: !sink_received)
+      ~operation_id:op_str sink
   in
   Fun.protect ~finally:(fun () ->
     Sse.unsubscribe_external sub_id;
-    unregister_sink ();
-    ignore (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:op_str))
+    unregister_sink ())
   @@ fun () ->
-  let bus =
+  let events =
     Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0 ~now:(fun () -> 500.0)
       ~journals:[ op_id, journal ] ()
   in
-  Events.reader_gone bus.events;
-  Events.publish bus.events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
-  Events.publish bus.events (Events.Text_delta { text = "answer"; response = Events.Unobserved_scope None });
-  Events.publish bus.events (Events.Run_finished { run_id = "r" });
-  (* Simulate post-turn Delivery_failed: emit_pending_terminal_success is NOT called. *)
-  Stream.For_testing.synthesize_wire_terminal_on_settle ~base_path ~keeper_name
-    ~operation_id:op_str
-    ~execution:(Keeper_owner.Operation_failed
+  Events.reader_gone events;
+  Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
+  Events.publish events (Events.Text_delta { text = "answer"; response = Events.Unobserved_scope None });
+  Events.publish events (Events.Run_finished { run_id = "r" });
+  let operation = failed_operation ~kind:Delivery_failed keeper_name op_id in
+  settle ~execution:(Keeper_owner.Operation_failed
       { kind = Keeper_chat_operation.Delivery_failed
       ; detail = "DISCORD_BOT_TOKEN is not configured"
       ; outcome_ref = None
-      });
-  let frames = observer_op_events ~keeper_name !sse_received in
-  let open Yojson.Safe.Util in
-  let types =
-    List.map (fun j -> j |> member "ag_ui_event" |> member "type" |> to_string) frames
+      })
+    ~base_path ~keeper_name operation;
+  let expected =
+    [ "masc.KEEPER_TURN_STARTED"; "TEXT_MESSAGE_START"; "TEXT_MESSAGE_CONTENT"
+    ; "TEXT_MESSAGE_END"; "masc.KEEPER_TURN_FINISHED"; turn_failed; "RUN_ERROR" ]
   in
-  (* The held turn end carries the message's TEXT_MESSAGE_END with its
-     RUN_FINISHED, so a failed delivery drops both and the live stream ends
-     with the message open. Stage 2-b④ sends the turn end unheld and builds
-     the run's end from the operation record (RFC-agui-1-0-conformance D2). *)
-  check (list string) "delivery failure emits RUN_ERROR without premature RUN_FINISHED"
-    [ "RUN_STARTED"; "TEXT_MESSAGE_START"; "TEXT_MESSAGE_CONTENT"; "RUN_ERROR" ] types;
-  check int "live sink receives the same 4 frames ending in RUN_ERROR" 4
-    (List.length !sink_received);
-  check int "durable journal records terminal error after Run_finished" 1
+  let open Yojson.Safe.Util in
+  check (list string) "observers see the finished turn, then the failed delivery and the run's end"
+    expected
+    (List.map (fun frame -> kind_of_json (frame |> member "ag_ui_event"))
+       (observer_op_events ~keeper_name !sse_received));
+  check (list string) "the live sink sees the same frames" expected
+    (List.map snd (received_frames received));
+  (match !received with
+   | (_, run_end) :: _ ->
+     check (option string) "the run's end names the delivery failure" (Some "Delivery_failed")
+       (Option.bind (run_error_of run_end)
+          (fun (error : Keeper_chat_wire.Keeper_chat_wire_t.run_error) -> error.code))
+   | [] -> fail "the live sink heard nothing");
+  check int "durable journal records the failure after Run_finished" 1
     (List.length (error_entries (read_journal ~base_path ~keeper_name ~operation_id:op_str)))
-
-let test_on_operation_execution_settled_reclaims_wire_stream_on_journal_failure () =
-  with_workspace @@ fun base_path ->
-  let keeper_name = "settled-journal-leak" in
-  let op_str = "op-settled-journal-leak" in
-  let op_id = Keeper_chat_operation.Operation_id.of_string op_str |> ok_or_fail in
-  ignore (Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_str ());
-  Unix.mkdir (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id:op_str) 0o700;
-  Stream.For_testing.note_operation_wire_event ~base_path ~keeper_name
-    ~operation_id:op_str (custom_event ());
-  Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
-    ~claimed_operation_id:(Some op_id)
-    ~operations:[ failed_operation keeper_name op_id ]
-    ~execution:(failed_execution "interrupted with unwritable journal");
-  check bool "unwritable journal still reclaims operation_wire_streams entry" true
-    (Option.is_none
-       (Stream.For_testing.take_operation_wire_stream ~base_path ~keeper_name ~operation_id:op_str))
 
 let () =
   Alcotest.run "keeper_wire_terminal"
     [ ( "wire-terminal"
-      , [ test_case "note marks started then terminal" `Quick
-            test_note_marks_started_then_terminal
+      , [ test_case "the record builds the run's end once settled" `Quick
+            test_the_record_builds_the_run_end_once_settled
         ; test_case "projection mode covers every continuation channel" `Quick
             test_projection_mode_covers_every_continuation_channel
         ; test_case "connector bus streams live observer events and redacts secrets" `Quick
@@ -1522,40 +1416,34 @@ let () =
             test_dashboard_and_unrouted_buses_skip_on_publish_projection
         ; test_case "connector bus masks internal event error detail" `Quick
             test_connector_bus_masks_internal_event_error_detail
-        ; test_case "connector delivery failure emits RUN_ERROR after Run_finished" `Quick
-            test_connector_delivery_failure_emits_run_error_after_run_finished
-        ; test_case "on_operation_execution_settled reclaims wire stream on journal failure" `Quick
-            test_on_operation_execution_settled_reclaims_wire_stream_on_journal_failure
+        ; test_case "connector delivery failure ends the run after the turn finished" `Quick
+            test_connector_delivery_failure_ends_the_run_after_the_turn_finished
         ; test_case "same request ID has separate Keeper wire audiences" `Quick
             test_same_request_id_keeps_keeper_wire_audiences_separate
-        ; test_case "same request ID has separate terminal and unsubscribe state" `Quick
-            test_same_request_id_keeps_terminal_accounting_and_unsubscribe_separate
+        ; test_case "unregistering one Keeper keeps the other's sink" `Quick
+            test_unregistering_one_keeper_keeps_the_others_sink
         ; test_case "same Keeper and request ID have separate runtime roots" `Quick
             test_same_keeper_and_request_id_keep_runtime_roots_separate
-        ; test_case "settle synthesizes RUN_ERROR for open stream" `Quick
-            test_settle_synthesizes_run_error_for_open_stream
-        ; test_case "settle silent when terminal already sent" `Quick
-            test_settle_is_silent_when_terminal_already_sent
-        ; test_case "settle sends the record terminal when the journal reads no frame" `Quick
-            test_settle_sends_the_record_terminal_when_the_journal_reads_no_frame
-        ; test_case "settle synthesizes for attached client with no events" `Quick
-            test_settle_synthesizes_for_attached_client_with_no_events
+        ; test_case "settle sends the journaled failure, then the record's end" `Quick
+            test_settle_sends_the_journaled_failure_then_the_record_end
+        ; test_case "a succeeded settlement sends RUN_FINISHED" `Quick
+            test_a_succeeded_settlement_sends_run_finished
+        ; test_case "settle sends the record's end when the journal reads no frame" `Quick
+            test_settle_sends_the_record_end_when_the_journal_reads_no_frame
         ; test_case "settle persists without audience" `Quick
-            test_settle_is_silent_without_audience
-        ; test_case "unregistering last sink drops the record" `Quick
-            test_unregistering_last_sink_drops_the_record
+            test_settle_persists_without_audience
+        ; test_case "a sink that left hears nothing" `Quick
+            test_a_sink_that_left_hears_nothing
         ; test_case "production glue settles claimed operation" `Quick
             test_production_glue_settles_claimed_operation
-        ; test_case "success without terminal emits nothing" `Quick
-            test_settle_success_without_terminal_emits_nothing
         ; test_case "interrupted owner replays failure without subscriber" `Quick
             test_interrupted_owner_without_subscriber_replays_failure
         ; test_case "failed continuation follows prior finished segment" `Quick
             test_failed_continuation_after_prior_finished_segment
         ; test_case "registry shutdown projects both claimed batch members" `Quick
             test_registry_shutdown_projects_every_claimed_batch_member
-        ; test_case "journal failure skips live broadcast without durable seq" `Quick
-            test_journal_failure_skips_live_broadcast
+        ; test_case "journal failure still sends the record's end" `Quick
+            test_journal_failure_still_sends_the_record_end
         ; test_case "transcript failure preserves durable and live terminal" `Quick
             test_transcript_failure_preserves_journal_and_live_terminal
         ; test_case "persist_all projects each failure once" `Quick

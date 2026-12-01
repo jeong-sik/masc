@@ -34,21 +34,43 @@ let server_message_id =
 let thinking : Ag_ui.reasoning =
   { reasoning_run_id = run; reasoning_turn = turn; response; block_index = 0 }
 
+let queued : Keeper_chat_wire.Keeper_chat_wire_t.masc_run_started =
+  { operation_id = "op-1"; state = Queued; queued_count = 2; interactive = None }
+
+let interactive : Keeper_chat_wire.Keeper_chat_wire_t.masc_run_started =
+  { operation_id = "op-1"
+  ; state = Running
+  ; queued_count = 0
+  ; interactive =
+      Some
+        { outcome = Applied
+        ; chat_control_token = "ctl-1"
+        ; signalled = true
+        ; resumed = false
+        ; interrupt_error =
+            Some { message = "The interrupt failed."; code = "interrupt_failed"; incident_id = "op-1" }
+        }
+  }
+
 (* Every option combination the server's call sites pass to each
    constructor. The PR body lists the call sites. *)
 let cases : (string * Ag_ui.event) list =
   let open Ag_ui in
   let open Keeper_chat_wire.Keeper_chat_wire_t in
-  [ ( "run_started",
-      run_started ~timestamp ~thread_id:thread ~run_id:run () )
+  [ ( "run_started, queued",
+      run_started ~timestamp ~thread_id:thread ~run_id:run ~acceptance:queued () )
+  ; ( "run_started, interactive with an interrupt error",
+      run_started ~timestamp ~thread_id:thread ~run_id:run ~acceptance:interactive () )
   ; ( "run_started on the default thread (/ag-ui/events prime)",
-      run_started ~timestamp ~thread_id:default_thread_id ~run_id:"session-1" () )
+      events_run_started ~timestamp ~thread_id:default_thread_id ~run_id:"session-1" () )
   ; ( "run_finished",
-      run_finished ~timestamp ~thread_id:thread ~run_id:run () )
+      run_finished ~timestamp ~thread_id:thread ~run_id:run ~outcome:Run_succeeded () )
+  ; ( "run_finished cancelled",
+      run_finished ~timestamp ~thread_id:thread ~run_id:run ~outcome:Run_cancelled () )
   ; ( "run_finished at a whole-second timestamp",
-      run_finished ~timestamp:13.0 ~thread_id:thread ~run_id:run () )
+      run_finished ~timestamp:13.0 ~thread_id:thread ~run_id:run ~outcome:Run_succeeded () )
   ; ( "run_error with code",
-      run_error ~timestamp ~message:"stream cut" ~code:"event_error" () )
+      run_error ~timestamp ~message:"The operation could not complete." ~code:"Turn_exception" () )
   ; ( "run_error without code", run_error ~timestamp ~message:"provider refused" () )
   ; ( "text_message_start",
       text_message_start ~timestamp ~thread_id:thread ~run_id:run ~message_id
@@ -80,20 +102,24 @@ let cases : (string * Ag_ui.event) list =
       tool_call_args ~timestamp ~thread_id:thread call (Arguments_snapshot "{\"cmd\":\"ls\"}") )
   ; ( "tool_call_end",
       tool_call_end ~timestamp ~thread_id:thread call )
+  ; ( "custom KEEPER_TURN_STARTED",
+      custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_turn_started (`Assoc []) )
+  ; ( "custom KEEPER_TURN_FINISHED",
+      custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_turn_finished (`Assoc []) )
+  ; ( "custom KEEPER_TURN_FAILED",
+      custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_turn_failed
+        (`Assoc [ "message", `String "The Keeper turn failed."; "code", `String "event_error" ]) )
   ; ( "custom with run_id and null value",
       custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_connected `Null )
-  (* scripts/keeper-first-turn-smoke.py reads this frame between
-     run_started and run_finished; its test takes all three from the
-     fixture. *)
+  (* scripts/keeper-first-turn-smoke.py reads this frame between the turn
+     CUSTOMs, inside run_started and run_finished; its test takes them all
+     from the fixture. *)
   ; ( "custom KEEPER_REPLY_DETAILS",
       custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_reply_details
         (`Assoc [ "reply", `String "final"; "turn_outcome", `String "visible_reply" ]) )
   ; ( "custom before RUN_STARTED (no run_id)",
       custom ~timestamp ~thread_id:default_thread_id ~name:Keeper_attachment
         (`Assoc [ "attachment_id", `String "att_1"; "role", `String "assistant" ]) )
-  ; ( "of_custom accepted",
-      of_custom ~timestamp ~name:Keeper_chat_operation_accepted
-        (`Assoc [ "operation_id", `String "op-1"; "state", `String "queued"; "queued_count", `Int 0 ]) )
   ; ( "of_custom MASC_EVENT",
       of_custom ~timestamp ~name:Masc_event (`Assoc [ "type", `String "task_updated" ]) )
   ]

@@ -105,7 +105,12 @@ import {
   waitingRowDetailLines,
 } from './turn-context'
 import { KeeperChatStreamEventSchema, keeperChatEventFields } from '../../schemas/sse'
-import type { KeeperProviderRetry } from '../../lib/keeper-chat-stream-contract'
+import type {
+  KeeperInteractiveReceipt,
+  KeeperProviderRetry,
+  KeeperRunAcceptance,
+  KeeperRunOutcome,
+} from '../../lib/keeper-chat-stream-contract'
 import type {
   CandleBalanceRow,
   CandleLedgerEventRow,
@@ -1424,10 +1429,12 @@ export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJo
   const hasMore = raw.has_more === true
   const nextSeq = asNum(raw.next_since_seq)
   const nextOffset = asNum(raw.next_since_offset)
-  const next: ChatJournalCursor | null =
-    hasMore && nextSeq !== null && nextOffset !== null
-      ? { lastSeq: nextSeq, nextOffset }
-      : null
+  const next: ChatJournalCursor | null = hasMore && nextSeq !== null && nextOffset !== null
+    ? { lastSeq: nextSeq, nextOffset }
+    : null
+  if (hasMore && next === null) {
+    throw new Error('Keeper chat journal page has no continuation cursor')
+  }
   return { operationId, events, next }
 }
 
@@ -1503,7 +1510,7 @@ function retireAttempt(ownership: CutReplyOwnership): CutReplyOwnership {
  * - tracks `{ admitted, closed, unobservedScope }`
  * - retires attempts monotonically on `runtime_attempt_started`
  * - drops late/superseded `observed_response` frames without wiping newer text
- * - terminates cleanly on `run_finished` and `event_error`/`RUN_ERROR`.
+ * - folds all turns; a journal turn end does not settle the operation.
  */
 export function reconstructJournalReply(events: readonly ChatJournalEvent[]): {
   readonly text: string
@@ -1514,12 +1521,16 @@ export function reconstructJournalReply(events: readonly ChatJournalEvent[]): {
   let pieces: string[] = []
   let ownership: CutReplyOwnership = FRESH_OWNERSHIP
   let executionId: string | null = null
+  let finished = false
+  let error: string | null = null
 
   for (const ev of events) {
     switch (ev.kind) {
       case 'run_started':
         pieces = []
         ownership = FRESH_OWNERSHIP
+        finished = false
+        error = null
         break
       case 'batch_bound':
         executionId = ev.executionId
@@ -1537,20 +1548,45 @@ export function reconstructJournalReply(events: readonly ChatJournalEvent[]): {
         break
       }
       case 'run_finished':
-        return { text: pieces.join(''), finished: true, error: null, executionId }
+        finished = true
+        error = null
+        break
       case 'error':
-        return { text: pieces.join(''), finished: false, error: ev.detail, executionId }
+        finished = false
+        error = ev.detail
+        break
       case 'other':
         break
     }
   }
-  return { text: pieces.join(''), finished: false, error: null, executionId }
+  return { text: pieces.join(''), finished, error, executionId }
+}
+
+type RecoveredChatOperation = {
+  readonly state: 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled'
+  readonly failureDetail: string | null
+}
+
+function decodeRecoveredChatOperation(raw: unknown, operationId: string): RecoveredChatOperation {
+  if (!isRecord(raw) || raw.schema !== 'masc.keeper_chat_operation.v1' || raw.operation_id !== operationId) {
+    throw new Error('Expected the exact Keeper chat operation')
+  }
+  switch (raw.state) {
+    case 'Queued':
+    case 'Running':
+    case 'Succeeded':
+    case 'Failed':
+    case 'Cancelled':
+      return { state: raw.state, failureDetail: asStr(raw.failure_detail) }
+    default:
+      throw new Error('Unknown Keeper chat operation state')
+  }
 }
 
 export async function recoverCutReplyFromJournal(
   keeper: string,
   operationId: string,
-): Promise<Result<ReturnType<typeof reconstructJournalReply> & { readonly eventCount: number }, ApiError>> {
+): Promise<Result<ReturnType<typeof reconstructJournalReply> & RecoveredChatOperation, ApiError>> {
   const curSession = authSession.peek()
   if (!canUseSingleUserTokenAdmin(curSession)) {
     return err({
@@ -1563,12 +1599,18 @@ export async function recoverCutReplyFromJournal(
       retryable: false,
     })
   }
+  // Observe settlement before reading the journal. If the record was still
+  // open, even the final turn on the page cannot prove operation success.
+  const keeperPath = `/api/v1/keepers/${encodeURIComponent(keeper)}/chat`
+  const operation = await apiGet(
+    `${keeperPath}/operations/${encodeURIComponent(operationId)}`,
+    { decode: (raw) => decodeRecoveredChatOperation(raw, operationId) },
+  )
+  if (!operation.ok) return operation
   const allEvents: ChatJournalEvent[] = []
   let cursor: ChatJournalCursor | null = null
-  let pages = 0
 
-  while (pages < 8) {
-    pages += 1
+  while (true) {
     const params = new URLSearchParams({
       operation_id: operationId,
       limit: '2000',
@@ -1578,16 +1620,30 @@ export async function recoverCutReplyFromJournal(
       params.set('since_offset', String(cursor.nextOffset))
     }
     const res = await apiGet<ChatJournalPage>(
-      `/api/v1/keepers/${encodeURIComponent(keeper)}/chat/events?${params.toString()}`,
+      `${keeperPath}/events?${params.toString()}`,
       { decode: (raw) => decodeChatJournalPage(raw, operationId) },
     )
-    if (!res.ok) return res
+    if (!res.ok) {
+      if (res.error.kind === 'epoch_stale' || res.error.kind === 'aborted') return res
+      if (operation.value.state === 'Failed' || operation.value.state === 'Cancelled') break
+      return res
+    }
     allEvents.push(...res.value.events)
-    if (!res.value.next) break
-    cursor = res.value.next
+    const next = res.value.next
+    if (!next) break
+    if (cursor && (next.lastSeq <= cursor.lastSeq || next.nextOffset <= cursor.nextOffset)) {
+      return err({
+        kind: 'decode', status: null, code: 'chat_journal_cursor_stalled',
+        message: 'Keeper chat journal did not advance', retryable: false,
+      })
+    }
+    cursor = next
   }
 
-  return ok({ ...reconstructJournalReply(allEvents), eventCount: allEvents.length })
+  return ok({
+    ...reconstructJournalReply(allEvents),
+    ...operation.value,
+  })
 }
 
 export type ChatSubmitMode =
@@ -1658,7 +1714,8 @@ export interface StreamKeeperChatCallbacks {
     /** Set when an interrupt-and-send could not interrupt the running turn. */
     readonly interruptProblem: string | null
   }) => void
-  readonly onRunStarted?: () => void
+  /** A turn of the run started (masc.KEEPER_TURN_STARTED). */
+  readonly onTurnStarted?: () => void
   /** A new runtime attempt replaces what the previous one streamed. `null`
    *  when the event's payload did not pass the stream contract. */
   readonly onAttemptStarted?: (attempt: KeeperStreamAttempt | null) => void
@@ -1719,6 +1776,8 @@ export interface StreamKeeperChatCallbacks {
   readonly onExternalEffectCompleted?: () => void
   readonly onReplyDetails?: (reply: string, turnRef: string | null, turnOutcome?: string | null) => void
   readonly onFinished?: () => void
+  /** The run ended cancelled: the operation left the queue before a turn ran. */
+  readonly onCancelled?: () => void
   readonly onError?: (message: string) => void
 }
 
@@ -1792,22 +1851,33 @@ export function dispatchContractNotice(
 
 /** The operator-facing problem of an interrupt-and-send, or `null` when the
  *  interrupt went through or none was asked for. */
-function interruptProblemOf(interactive: Record<string, unknown>): string | null {
-  const error = asStr(interactive.interrupt_error)
-  if (error) {
-    const code = asStr(interactive.interrupt_error_code)
-    return code ? `${error} (${code})` : error
-  }
+function interruptProblemOf(interactive: KeeperInteractiveReceipt): string | null {
+  const error = interactive.interruptError
+  if (error) return `${error.message} (${error.code})`
   // The operation is admitted in every outcome; only the interrupt differs
   // (Keeper_owner.Submit_interactive_operation).
-  switch (asStr(interactive.outcome)) {
+  switch (interactive.outcome) {
     case 'stale_control':
       return '실행 중인 턴이 이미 바뀌어서 끼어들지 않았어요. 메시지는 접수돼 차례를 기다려요.'
     case 'paused':
       return '지금은 턴을 새로 받지 않는 상태라 끼어들지 않았어요. 메시지는 접수됐어요.'
-    default:
+    case 'applied':
+    case 'replayed':
       return null
   }
+}
+
+/** The acceptance a Keeper chat response opens with: RUN_STARTED's
+ *  metadata.masc. `null` when the frame is not such a RUN_STARTED. */
+function runAcceptanceOf(frame: Record<string, unknown>): KeeperRunAcceptance | null {
+  const head = KeeperChatStreamEventSchema.safeParse(frame)
+  return head.success && head.data.type === 'RUN_STARTED' ? head.data.metadata?.masc ?? null : null
+}
+
+/** How a RUN_FINISHED ended the run, or `null` when it is outside the contract. */
+function runOutcomeOf(frame: Record<string, unknown>): KeeperRunOutcome | null {
+  const end = KeeperChatStreamEventSchema.safeParse(frame)
+  return end.success && end.data.type === 'RUN_FINISHED' ? end.data.outcome : null
 }
 
 function extractToolOccurrenceKey(rec: Record<string, unknown>): string | undefined {
@@ -1854,8 +1924,9 @@ function buildChatStreamHeaders(): Record<string, string> {
 /**
  * Enqueues a follow-up Keeper chat operation via `POST /api/v1/keepers/chat/stream`
  * WITHOUT preempting the active Layer 3 `view-stream-slot` SSE stream.
- * Reads only until `masc.KEEPER_CHAT_OPERATION_ACCEPTED` (or `RUN_ERROR`) and closes
- * immediately; the server durably retains the accepted operation in the Keeper queue.
+ * Reads only until the response's `RUN_STARTED`, which carries the acceptance (or
+ * `RUN_ERROR`), and closes immediately; the server durably retains the accepted
+ * operation in the Keeper queue.
  */
 export async function enqueueKeeperChat(params: {
   readonly keeper: string
@@ -1945,15 +2016,23 @@ export async function enqueueKeeperChat(params: {
         }
         return
       }
-      if (evType === 'CUSTOM' && asStr(ev.name) === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED' && isRecord(ev.value)) {
-        const inter = isRecord(ev.value.interactive) ? ev.value.interactive : null
-        result = {
-          accepted: true,
-          rejected: false,
-          state: asStr(ev.value.state) ?? 'Queued',
-          controlToken: inter ? asStr(inter.chat_control_token) : null,
-          error: null,
-        }
+      if (evType === 'RUN_STARTED') {
+        const acceptance = runAcceptanceOf(ev)
+        result = acceptance === null
+          ? {
+              accepted: false,
+              rejected: false,
+              state: null,
+              controlToken: null,
+              error: 'RUN_STARTED without the acceptance',
+            }
+          : {
+              accepted: true,
+              rejected: false,
+              state: acceptance.state,
+              controlToken: acceptance.interactive?.chatControlToken ?? null,
+              error: null,
+            }
       }
     }
 
@@ -2027,7 +2106,6 @@ export async function enqueueKeeperChat(params: {
 
 export interface ChatStreamFrameDispatcher {
   readonly dispatch: (parsed: Record<string, unknown>) => { readonly terminal: boolean }
-  readonly finalizeOnEof: () => boolean
   readonly isTerminal: () => boolean
 }
 
@@ -2043,8 +2121,6 @@ export function createChatStreamFrameDispatcher(params: {
   readonly callbacks: StreamKeeperChatCallbacks
 }): ChatStreamFrameDispatcher {
   let terminal = false
-  let acceptedTerminalState: 'Succeeded' | 'Failed' | 'Cancelled' | null = null
-  let seenReplyDetails = false
   let mediaOwnership = FRESH_OWNERSHIP
   const completedMedia = new Map<string, RetainedChatImage>()
   const emittedAttachments = new Set<string>()
@@ -2066,7 +2142,21 @@ export function createChatStreamFrameDispatcher(params: {
     const parsed = keeperChatEventFields(frame)
     const type = asStr(parsed.type)
     if (type === 'RUN_STARTED') {
-      params.callbacks.onRunStarted?.()
+      // The response head: how the server took the request. Only a direct
+      // response has one; the observer gets the operation's frames.
+      const acceptance = runAcceptanceOf(frame)
+      if (acceptance === null) {
+        terminal = true
+        params.callbacks.onError?.('RUN_STARTED without the acceptance')
+        return { terminal }
+      }
+      params.callbacks.onAccepted?.({
+        operationId: acceptance.operationId,
+        state: acceptance.state,
+        queuedCount: acceptance.queuedCount,
+        controlToken: acceptance.interactive?.chatControlToken ?? null,
+        interruptProblem: acceptance.interactive ? interruptProblemOf(acceptance.interactive) : null,
+      })
     } else if (type === 'TEXT_MESSAGE_CONTENT' && typeof parsed.delta === 'string') {
       if (!admitMediaOwner(decodeTextOwner(parsed))) return { terminal }
       params.callbacks.onTextDelta?.(parsed.delta)
@@ -2107,8 +2197,12 @@ export function createChatStreamFrameDispatcher(params: {
         extractToolOccurrenceKey(parsed),
       )
     } else if (type === 'RUN_FINISHED') {
+      // The end of the run, built from the operation record.
       terminal = true
-      params.callbacks.onFinished?.()
+      const outcome = runOutcomeOf(frame)
+      if (outcome === null) params.callbacks.onError?.('RUN_FINISHED outside the stream contract')
+      else if (outcome.type === 'cancelled') params.callbacks.onCancelled?.()
+      else params.callbacks.onFinished?.()
     } else if (type === 'RUN_ERROR') {
       terminal = true
       params.callbacks.onError?.(asStr(parsed.message) ?? 'Turn error')
@@ -2118,6 +2212,11 @@ export function createChatStreamFrameDispatcher(params: {
       if (name !== null && CONTRACT_NOTICE_EVENTS.has(name)) {
         if (name === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED') mediaOwnership = retireAttempt(mediaOwnership)
         dispatchContractNotice(name, frame, params.callbacks)
+      } else if (name === 'masc.KEEPER_TURN_STARTED') {
+        params.callbacks.onTurnStarted?.()
+        // masc.KEEPER_TURN_FINISHED and masc.KEEPER_TURN_FAILED end a turn,
+        // not the run: a continuation turn can follow. The run's end is the
+        // RUN_FINISHED or RUN_ERROR above, so they draw nothing here.
       } else if (name === 'masc.KEEPER_STREAM_MESSAGE_START' && val) {
         admitMediaOwner(decodeTextOwner({ ...val, response: val }))
       } else if (name === 'masc.KEEPER_MODEL_CONTENT_ACTIVITY' && val) {
@@ -2229,56 +2328,20 @@ export function createChatStreamFrameDispatcher(params: {
             params.callbacks.onRetainedImages?.([...completedMedia.values()])
           }
         }
-      } else if (name === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED' && val) {
-        const state = asStr(val.state) ?? 'Queued'
-        const inter = isRecord(val.interactive) ? val.interactive : null
-        params.callbacks.onAccepted?.({
-          operationId: asStr(val.operation_id) ?? params.operationId,
-          state,
-          queuedCount: asNum(val.queued_count) ?? 0,
-          controlToken: inter ? asStr(inter.chat_control_token) : null,
-          interruptProblem: inter ? interruptProblemOf(inter) : null,
-        })
-        // Do not mark terminal here: the server streams replay frames (text,
-        // tools, reply details, RUN_FINISHED/RUN_ERROR) AFTER ACCEPTED when
-        // reattaching to an already-settled operation. Remember the terminal
-        // acceptance state and synthesize settlement on EOF only if no wire
-        // terminal frame arrives.
-        if (state === 'Succeeded' || state === 'Failed' || state === 'Cancelled') {
-          acceptedTerminalState = state
-        }
       } else if (name === 'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED') {
         params.callbacks.onExternalEffectCompleted?.()
       } else if (name === 'masc.KEEPER_REPLY_DETAILS' && val && typeof val.reply === 'string') {
-        seenReplyDetails = true
         params.callbacks.onReplyDetails?.(val.reply, asStr(val.turn_ref), asStr(val.turn_outcome))
       }
     }
     return { terminal }
   }
 
-  const finalizeOnEof = (): boolean => {
-    if (terminal) return true
-    if (acceptedTerminalState === null) return false
-    if (acceptedTerminalState === 'Succeeded') {
-      // Only finalize Succeeded without RUN_FINISHED when authoritative
-      // KEEPER_REPLY_DETAILS arrived; otherwise leave non-terminal so the
-      // caller reconciles the full reply from /chat/events journal.
-      if (!seenReplyDetails) return false
-      terminal = true
-      params.callbacks.onFinished?.()
-      return true
-    }
-    terminal = true
-    params.callbacks.onError?.(
-      acceptedTerminalState === 'Cancelled' ? '작업이 취소되었습니다.' : '작업이 실패했습니다.',
-    )
-    return true
-  }
-
+  // A response to a settled operation still ends with the run end built from
+  // its record, after the replay, so a stream that closes without one was
+  // cut: the caller reads the journal.
   return {
     dispatch,
-    finalizeOnEof,
     isTerminal: () => terminal,
   }
 }
@@ -2395,10 +2458,6 @@ export async function streamKeeperChat(params: {
             await reader.cancel()
           } catch { /* ignore */ }
           reader.releaseLock()
-        }
-
-        if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
-          dispatcher.finalizeOnEof()
         }
 
         return { terminal: dispatcher.isTerminal(), error: null }

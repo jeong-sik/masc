@@ -174,13 +174,13 @@ val handle_keeper_chat_stream :
 (** Drives the [POST /api/keeper/chat-stream] SSE response.
     One fiber forked on [sw] submits the operation while
     the retry frame waits for the socket, then writes the stream's events:
-    the acceptance and the reconnect replay, then the live events of the
-    turn through
-    {!Server_sse_pump}. The Keeper turn only puts its events in that
-    stream's queue. While the stream is quiet the response itself writes
-    the keepalive, or ends the stream once the operation settled
-    ({!For_testing.keeper_chat_idle}). The stream ends after the turn's terminal, when the
-    operation settled without one, when the client is gone, when a frame
+    the head ([RUN_STARTED]) and the reconnect replay, then the live events
+    of the operation through {!Server_sse_pump}. The Keeper turn only puts
+    its events in that stream's queue. While the stream is quiet the response
+    itself writes the keepalive, or queues the run's end once the operation
+    settled ({!For_testing.keeper_chat_idle}). The stream ends after the
+    run's end, which the operation record builds
+    ({!For_testing.operation_run_end}), when the client is gone, when a frame
     has waited 90 seconds for the socket, or when 4,096 events wait in the
     queue. The client then reconnects with [since_seq] and gets the
     journaled events back; a queued event whose journal append failed is
@@ -294,15 +294,6 @@ type translated_keeper_stream_event =
 }
 (** Result of translating one typed AGENT_CORE stream event into keeper chat events. *)
 
-type operation_wire_stream = Wire_started | Wire_terminal_sent
-(** Wire-terminal accounting for one runtime base, Keeper and operation id: whether a live
-    AG-UI audience exists and whether a terminal event (RUN_FINISHED/
-    RUN_ERROR) made it out. The stream counts as open from sink registration
-    — not from the first projected event — so a turn that fails after claim
-    but before the projection runs still gets its synthesized terminal; the
-    record is dropped when the last sink unregisters. Consumed by the Owner
-    settle hook after the child switch unwinds (#28811). *)
-
 module For_testing : sig
   (** The prompt a connector operation runs with and the passive quote its user
       row records, built as the executor builds them. *)
@@ -340,49 +331,48 @@ module For_testing : sig
     operation_id:string ->
     resume:Server_keeper_chat_replay.resume ->
     (Chat_frame_position.t * Ag_ui.event) list
-  val operation_terminal_after_replay :
-    base_path:string -> keeper_name:string -> operation:Keeper_chat_operation.t ->
-    replayed:(Chat_frame_position.t, unit) Hashtbl.t -> Ag_ui.event option
-  (** Cursor-independent accepted operation failure, absent when this replay already
-      delivered the terminal for that exact durable settlement. *)
+  val operation_run_end :
+    keeper_name:string -> Keeper_chat_operation.t -> Ag_ui.event option
+  (** The end of the run an operation is, from its record and with no
+      position: [RUN_FINISHED] with outcome [success] or [cancelled], or
+      [RUN_ERROR] with the record's public failure code and message, stamped
+      with the completion time. [None] while it is queued or running. *)
 
   (** What a Keeper chat stream's sending fiber takes from its queue. *)
   type chat_stream_item =
     | Live of Chat_frame_position.t option * Ag_ui.event
         (** From the live sink, with its position. *)
-    | Missed_terminal of Ag_ui.event
-        (** The terminal the operation record holds and the wire never carried. *)
-    | Settled
-        (** The turn ended before the live part: the operation had settled, or
-            the replay wrote its terminal. *)
+    | Run_end of Ag_ui.event
+        (** The run's end the record holds, queued after the replay or by
+            the heartbeat. *)
 
   val keeper_chat_step :
     replayed:(Chat_frame_position.t, unit) Hashtbl.t -> chat_stream_item -> Server_sse_pump.step
   (** The frame the stream writes for an item: nothing for a position the replay
-      already wrote, the last frame for a terminal, and the end for
-      [Settled]. *)
+      already wrote, and the last frame for a run's end. *)
 
   val keeper_chat_idle :
-    operation_state:(unit -> Keeper_owner.Chat_operation.state option) ->
+    keeper_name:string ->
+    operation:(unit -> Keeper_chat_operation.t option) ->
+    queue_run_end:(Ag_ui.event -> unit) ->
     Server_sse_response.idle
   (** What a quiet stream's response does: sends a keepalive while the
-      operation is queued or running, ends when it settled, and waits when
-      its record cannot be read or is not there ([None]). *)
+      operation is queued or running, queues the run's end and waits once it
+      settled, and waits when its record cannot be read or is not there
+      ([None]). *)
 
   val serve_accepted_chat :
     send:(string -> Server_sse_response.outcome) ->
     closed:(unit -> unit) ->
     queue:chat_stream_item Server_sse_pump.Queue.t ->
-    acceptance_frame:string ->
+    head_frame:string ->
     replay:(unit -> (Chat_frame_position.t * Ag_ui.event) list) ->
-    missed_terminal:(replayed:(Chat_frame_position.t, unit) Hashtbl.t -> Ag_ui.event option) ->
-    settled:bool ->
+    run_end:(unit -> Ag_ui.event option) ->
     Server_sse_pump.ending option
-  (** The handler after an accepted submit: writes the acceptance and the
-      replay, queues the missed terminal and [Settled] (when [settled] or the
-      replay wrote a terminal) behind the live events that arrived meanwhile,
-      then runs the pump. [None] when the client was gone before the live
-      part. *)
+  (** The handler after an accepted submit: writes the head and the replay,
+      queues the run's end the record held at acceptance behind the live
+      events that arrived meanwhile, then runs the pump. [None] when the
+      client was gone before the live part. *)
 
   val send_retry_beside_submit :
     send:(string -> Server_sse_response.outcome) ->
@@ -453,10 +443,6 @@ module For_testing : sig
     | Adapter_projects
     | On_publish_projects
     | No_observer_projection
-  type operation_event_bus =
-    { events : Keeper_chat_events.t
-    ; emit_pending_terminal_success : unit -> unit
-    }
   val operation_wire_projection_mode_of_channel :
     Keeper_continuation_channel.t -> operation_wire_projection_mode
   val create_operation_event_bus :
@@ -467,18 +453,7 @@ module For_testing : sig
     ?now:(unit -> float) ->
     journals:(Keeper_chat_operation.Operation_id.t * Keeper_chat_event_log.journal) list ->
     unit ->
-    operation_event_bus
-
-  val note_operation_wire_event :
-    base_path:string -> keeper_name:string -> operation_id:string -> Ag_ui.event -> unit
-  val take_operation_wire_stream :
-    base_path:string -> keeper_name:string -> operation_id:string -> operation_wire_stream option
-  val synthesize_wire_terminal_on_settle :
-    base_path:string ->
-    keeper_name:string ->
-    operation_id:string ->
-    execution:Keeper_owner.operation_execution ->
-    unit
+    Keeper_chat_events.t
   val on_operation_execution_settled :
     base_path:string ->
     keeper_name:string ->

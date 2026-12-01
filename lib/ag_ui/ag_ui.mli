@@ -114,11 +114,32 @@ type tool_call_arguments =
   | Arguments_snapshot of string
       (** The whole arguments text so far, sent as a JSON string. *)
 
+type run_outcome = Keeper_chat_wire.Keeper_chat_wire_t.run_outcome_kind =
+  | Run_succeeded
+  | Run_cancelled
+
 val run_started :
-  ?timestamp:float -> thread_id:string -> run_id:string -> unit -> event
+  ?timestamp:float ->
+  thread_id:string ->
+  run_id:string ->
+  acceptance:Keeper_chat_wire.Keeper_chat_wire_t.masc_run_started ->
+  unit ->
+  event
+(** The head of a Keeper chat response: [protocolVersion] is
+    {!protocol_version}, and [metadata.masc] is [acceptance]. *)
+
+val events_run_started : ?timestamp:float -> thread_id:string -> run_id:string -> unit -> event
+(** The first frame of [/ag-ui/events], which has no operation and so no
+    metadata. *)
 
 val run_finished :
-  ?timestamp:float -> thread_id:string -> run_id:string -> unit -> event
+  ?timestamp:float ->
+  thread_id:string ->
+  run_id:string ->
+  outcome:run_outcome ->
+  unit ->
+  event
+(** The end of a run that did not fail. *)
 
 val run_error : ?timestamp:float -> message:string -> ?code:string -> unit -> event
 (** A [RUN_ERROR] names no thread or run: it ends the run its stream has
@@ -203,4 +224,4 @@ val of_custom : ?timestamp:float -> name:custom_name -> Yojson.Safe.t -> event
 (** {1 Protocol Metadata} *)
 
 val protocol_version : string
-(** AG-UI protocol version implemented by this bridge. *)
+(** The AG-UI version RUN_STARTED declares, ["1.0"]. *)

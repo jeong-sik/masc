@@ -174,7 +174,7 @@ describe('Keeper operation stream projection', () => {
       type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: { runtime_id: 'claude', attempt_index: 0 },
     })
     expect(entry().text).toBe('answer')
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED' })
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', outcome: { type: 'success' } })
     const settled = entry().streamState
     applyKeeperStreamEvent('sangsu', 'reply-1', retry())
     expect(entry().streamState).toBe(settled)
@@ -406,7 +406,7 @@ describe('Keeper operation stream projection', () => {
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'a' }, { ...operation, sequence: 1 })
     failKeeperStreamOperation('sangsu', 'reply-1', 'A Keeper stream frame does not match the protocol.')
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'c' }, { ...operation, sequence: 3 })
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', threadId: 't', runId: 'r', timestamp: 1 } as never, { ...operation, sequence: 4 })
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', threadId: 't', runId: 'r', timestamp: 1, outcome: { type: 'success' } }, { ...operation, sequence: 4 })
     const entry = keeperThreads.value.sangsu![0]!
     expect(entry.rawText).toBe('a')
     expect(entry.delivery).toBe('error')
@@ -418,7 +418,7 @@ describe('Keeper operation stream projection', () => {
     assistantEntry('op-1')
     const operation = { kind: 'operation', operationId: 'op-1' } as const
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'done' }, operation)
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', threadId: 't', runId: 'r', timestamp: 1 } as never, operation)
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', threadId: 't', runId: 'r', timestamp: 1, outcome: { type: 'success' } }, operation)
     failKeeperStreamOperation('sangsu', 'reply-1', 'late undecodable frame')
     expect(keeperThreads.value.sangsu![0]!).toMatchObject({ delivery: 'delivered', error: null, rawText: 'done' })
   })
@@ -563,7 +563,7 @@ describe('Keeper operation stream projection', () => {
     assistantEntry(operationId)
     const source = { kind: 'operation' as const, operationId }
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'final answer' }, source)
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED' }, source)
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', outcome: { type: 'success' } }, source)
     const broadcast = (event: KeeperChatStreamEvent) => applyKeeperOperationTurnEvent('sangsu', { operationId, event })
     const before = requiredFixture(keeperThreads.value.sangsu).find(entry => entry.id === 'reply-1')!
     expect(before.responseState).toMatchObject({ phase: 'terminal' })
@@ -685,7 +685,7 @@ describe('Keeper operation stream projection', () => {
     const start: KeeperChatStreamEvent = { type: 'TOOL_CALL_START', ...toolOccurrence(), toolCallName: 'Read', toolCallId: 'reused-provider' }
     applyKeeperStreamEvent('sangsu', 'reply-1', start, source)
     const originalTool = requiredFixture(keeperThreads.value.sangsu).find(row => row.role === 'tool')!
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED' }, source)
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', outcome: { type: 'success' } }, source)
     mergeServerHistoryEntries('sangsu', [{ ...requiredFixture(keeperThreads.value.sangsu).find(row => row.id === 'reply-1')!,
       id: 'canonical-parent', delivery: 'history', traceSteps: undefined }])
     applyKeeperOperationTurnEvent('sangsu', { operationId, event: start })
@@ -818,7 +818,7 @@ describe('Keeper operation stream projection', () => {
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'TOOL_CALL_START', ...toolOccurrence(), toolCallName: 'Read' }, source)
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_STREAM_PROTOCOL_ERROR',
       value: { kind: 'tool_start_duplicate_index', quarantined_occurrence: toolOccurrence() } }, source)
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED' }, source)
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', outcome: { type: 'success' } }, source)
     mergeServerHistoryEntries('sangsu', [{ ...requiredFixture(keeperThreads.value.sangsu).find(row => row.id === 'reply-1')!, id: 'canonical-quarantine-parent', delivery: 'history' }])
     _resetKeeperStreamBuffersForTests()
     expect(applyKeeperOperationTurnEvent('sangsu', { operationId, event: { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY',
@@ -835,7 +835,7 @@ describe('Keeper operation stream projection', () => {
     applyKeeperStreamEvent('sangsu', 'reply-1', start, source)
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...toolOccurrence(), executionId: 'canonical-execution' } }, source)
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED', value: { deliveryKey: { kind: 'operation', operation_id: 'canonical-tool-occurrence' }, executionId: 'canonical-execution', ordinal: 0 } }, source)
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED' }, source)
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', outcome: { type: 'success' } }, source)
     const originalTool = requiredFixture(keeperThreads.value.sangsu).find(row => row.role === 'tool')!
     const originalReply = requiredFixture(keeperThreads.value.sangsu).find(row => row.id === 'reply-1')!
     mergeServerHistoryEntries('sangsu', [
@@ -981,7 +981,7 @@ describe('Keeper operation stream projection', () => {
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED', value: { deliveryKey: { kind: 'operation', operation_id: operationId }, executionId: 'conflicting-execution', ordinal: 0 } }, source)
     const originalTool = requiredFixture(keeperThreads.value.sangsu).find(row => row.role === 'tool')!
     appendThreadEntry('sangsu', { ...originalTool, id: 'disputed-tool-alias', toolOccurrence: { kind: 'identified', streamScope: 1, blockIndex: 1 } })
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED' }, source)
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', outcome: { type: 'success' } }, source)
     mergeServerHistoryEntries('sangsu', [
       { ...originalTool, id: 'canonical-disputed-tool', delivery: 'history', toolOccurrence: undefined },
       { ...requiredFixture(keeperThreads.value.sangsu).find(row => row.id === 'reply-1')!, id: 'canonical-disputed-parent', delivery: 'history' },
@@ -1093,7 +1093,7 @@ describe('Keeper operation stream projection', () => {
     })) }
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_CONTINUATION_CHECKPOINT',
       value: { message: 'checkpoint', request_id: 'request-1' } })
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_STARTED' })
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_TURN_STARTED', value: {} })
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_REPLY_DETAILS',
       value: { reply: 'completed answer', turn_ref: 'turn-1', turn_outcome: 'visible_reply' } })
     const completed = keeperThreads.value.sangsu?.find(item => item.id === 'reply-1')
@@ -1145,7 +1145,7 @@ describe('Keeper operation stream projection', () => {
       content: '', ts: 1, blocks: [{ t: 'status', kind: 'continuation_checkpoint' }] }]))
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_CONTINUATION_CHECKPOINT',
       value: { message: 'checkpoint', request_id: 'request-1' } })
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_STARTED' })
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_TURN_STARTED', value: {} })
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: null })
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'CUSTOM', name: 'masc.KEEPER_REPLY_DETAILS',
       value: { reply: 'new answer', turn_ref: 'turn-1', turn_outcome: 'visible_reply' } })
@@ -1281,7 +1281,7 @@ describe('Keeper operation stream projection', () => {
     applyKeeperStreamEvent(
       'sangsu',
       'reply-1',
-      { type: 'RUN_FINISHED' },
+      { type: 'RUN_FINISHED', outcome: { type: 'success' } },
       { kind: 'operation', operationId: 'kmsg-operation-1' },
     )
 
@@ -1461,13 +1461,9 @@ describe('Keeper operation stream projection', () => {
   it('projects queued acceptance without a receipt or queue revision', () => {
     assistantEntry()
     expect(applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED',
-      value: {
-        operation_id: 'kmsg-operation-1',
-        state: 'Queued',
-        queued_count: 1,
-      },
+      type: 'RUN_STARTED',
+      protocolVersion: '1.0',
+      metadata: { masc: { operationId: 'kmsg-operation-1', state: 'Queued', queuedCount: 1 } },
     })).toBeNull()
 
     const entry = keeperThreads.value.sangsu?.find(item => item.id === 'reply-1')
@@ -1477,34 +1473,34 @@ describe('Keeper operation stream projection', () => {
     )
   })
 
-  it('handles terminal and non-regressing KEEPER_CHAT_OPERATION_ACCEPTED states without resetting streaming/delivered entries', () => {
+  it('handles terminal and non-regressing acceptance states on RUN_STARTED without resetting streaming/delivered entries', () => {
     assistantEntry()
     expect(applyKeeperStreamEvent('sangsu', 'reply-1', {
       type: 'TEXT_MESSAGE_CONTENT',
       delta: 'partial',
     })).toBeNull()
     expect(applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED',
-      value: { operation_id: 'kmsg-op-stream', state: 'Running', queued_count: 0 },
+      type: 'RUN_STARTED',
+      protocolVersion: '1.0',
+      metadata: { masc: { operationId: 'kmsg-op-stream', state: 'Running', queuedCount: 0 } },
     })).toBeNull()
     let entry = keeperThreads.value.sangsu?.find(item => item.id === 'reply-1')
     expect(entry?.delivery).toBe('streaming')
     expect(entry?.streamState).toBe('streaming')
 
     expect(applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED',
-      value: { operation_id: 'kmsg-op-stream', state: 'Succeeded', queued_count: 0 },
+      type: 'RUN_STARTED',
+      protocolVersion: '1.0',
+      metadata: { masc: { operationId: 'kmsg-op-stream', state: 'Succeeded', queuedCount: 0 } },
     })).toBeNull()
     entry = keeperThreads.value.sangsu?.find(item => item.id === 'reply-1')
     expect(entry?.delivery).toBe('delivered')
     expect(entry?.streamState).toBeNull()
 
     expect(applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'CUSTOM',
-      name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED',
-      value: { operation_id: 'kmsg-op-stream', state: 'Queued', queued_count: 1 },
+      type: 'RUN_STARTED',
+      protocolVersion: '1.0',
+      metadata: { masc: { operationId: 'kmsg-op-stream', state: 'Queued', queuedCount: 1 } },
     })).toBeNull()
     entry = keeperThreads.value.sangsu?.find(item => item.id === 'reply-1')
     expect(entry?.delivery).toBe('delivered')
@@ -1989,7 +1985,7 @@ describe('settled operation history', () => {
     expect(before.find(entry => entry.id === 'settled-failure')?.delivery).toBe('request_failure')
 
     for (const event of [
-      { type: 'RUN_STARTED' as const },
+      { type: 'CUSTOM' as const, name: 'masc.KEEPER_TURN_STARTED' as const, value: {} },
       { type: 'TEXT_MESSAGE_CONTENT' as const, delta: 'late fragment' },
     ]) {
       expect(applyKeeperOperationTurnEvent('sangsu', { operationId, event })).toBeNull()
@@ -2292,7 +2288,7 @@ describe('applyKeeperStreamEvent tool calls', () => {
       type: 'TEXT_MESSAGE_CONTENT',
       delta: '최종 결과다.',
     })
-    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED' })
+    applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', outcome: { type: 'success' } })
 
     const reply = keeperThreads.value.sangsu?.find(entry => entry.id === 'reply-1')
     expect(reply?.text).toBe('최종 결과다.')
@@ -2979,7 +2975,7 @@ describe('refused response events leave the entry unchanged', () => {
   })
   const owner = (generation: number) => ({ content_generation: generation, stream_scope: 0 })
   const text = (delta: string, generation: number): KeeperChatStreamEvent => ({ type: 'TEXT_MESSAGE_CONTENT', delta, textResponse: owner(generation) })
-  const finished = { type: 'RUN_FINISHED', runId: 'run-1' } as unknown as KeeperChatStreamEvent
+  const finished = { type: 'RUN_FINISHED', runId: 'run-1', outcome: { type: 'success' } } as KeeperChatStreamEvent
   const entry = () => keeperThreads.value.sangsu![0]!
   const apply = (event: KeeperChatStreamEvent) => applyKeeperStreamEvent('sangsu', 'reply-1', event)
 
@@ -3089,7 +3085,7 @@ describe('late tool starts after a response ended', () => {
     assistantEntry('op-late')
     applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'final answer' }, operation(1))
     if (ending === 'finished') {
-      applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', runId: 'run-1' } as unknown as KeeperChatStreamEvent, operation(2))
+      applyKeeperStreamEvent('sangsu', 'reply-1', { type: 'RUN_FINISHED', runId: 'run-1', outcome: { type: 'success' } } as KeeperChatStreamEvent, operation(2))
     } else {
       failKeeperStreamOperation('sangsu', 'reply-1', 'A Keeper stream frame does not match the protocol.')
     }

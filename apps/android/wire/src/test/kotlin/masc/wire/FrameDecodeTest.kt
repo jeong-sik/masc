@@ -24,8 +24,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import masc.wire.generated.CustomName
 import masc.wire.generated.Frame
 import masc.wire.generated.FrameDeserializer
+import masc.wire.generated.InteractiveOutcome
+import masc.wire.generated.OperationState
 import masc.wire.generated.ReasoningRole
 import masc.wire.generated.Role
+import masc.wire.generated.RunOutcomeKind
 import masc.wire.generated.WireJson
 
 private class FixtureCase(val name: String, val raw: JsonElement) {
@@ -94,6 +97,23 @@ class FrameDecodeTest {
 
         val whole = assertIs<Frame.RunFinished>(cases.frame("run_finished at a whole-second timestamp")).value
         assertEquals(13_000L, whole.timestamp)
+        assertEquals(RunOutcomeKind.RunSucceeded, whole.outcome.kind)
+        val cancelled = assertIs<Frame.RunFinished>(cases.frame("run_finished cancelled")).value
+        assertEquals(RunOutcomeKind.RunCancelled, cancelled.outcome.kind)
+
+        // The response head carries the acceptance; the /ag-ui/events prime has none.
+        val queued = assertIs<Frame.RunStarted>(cases.frame("run_started, queued")).value
+        assertEquals("1.0", queued.protocolVersion)
+        assertEquals(OperationState.Queued, queued.metadata?.masc?.state)
+        assertEquals(2L, queued.metadata?.masc?.queuedCount)
+        assertNull(queued.metadata?.masc?.interactive)
+        val interactive =
+            assertIs<Frame.RunStarted>(cases.frame("run_started, interactive with an interrupt error")).value
+        assertEquals(InteractiveOutcome.Applied, interactive.metadata?.masc?.interactive?.outcome)
+        assertEquals("interrupt_failed", interactive.metadata?.masc?.interactive?.interruptError?.code)
+        val prime =
+            assertIs<Frame.RunStarted>(cases.frame("run_started on the default thread (/ag-ui/events prime)")).value
+        assertNull(prime.metadata)
 
         val start = assertIs<Frame.TextMessageStart>(cases.frame("text_message_start")).value
         // Milliseconds since the epoch, past what 32 bits hold.
@@ -157,7 +177,10 @@ class FrameDecodeTest {
     @Test
     fun aFieldANewerServerAddsIsIgnored() {
         val finished = assertIs<Frame.RunFinished>(
-            frame("""{"type":"RUN_FINISHED","threadId":"t","runId":"r","timestamp":2,"futureField":[1]}"""),
+            frame(
+                """{"type":"RUN_FINISHED","threadId":"t","runId":"r","timestamp":2,""" +
+                    """"outcome":{"type":"success"},"futureField":[1]}""",
+            ),
         ).value
         assertEquals("r", finished.runId)
     }

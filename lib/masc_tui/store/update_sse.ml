@@ -1062,6 +1062,7 @@ let apply_observer_event (m : Model.t) = function
         let next = { m with fleet } in
         match chunk with
         | Wire_fleet.Chunk_turn_done _
+        | Wire_fleet.Chunk_run_cancelled _
         | Wire_fleet.Chunk_error _
         | Wire_fleet.Chunk_accepted
             {
@@ -1464,6 +1465,10 @@ let allow_stream_takeover ~keeper ~request_id (m : Model.t) =
         | Some _, None -> false
         | None, None -> not b.active)
 
+(* What a /btw cancelled while queued shows: no turn ran, so there is no
+   answer and no server message. *)
+let btw_cancelled_reason = "Cancelled before it ran"
+
 let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
     (m : Model.t) =
   if is_btw then (
@@ -1484,6 +1489,8 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
           Drafts.finish_btw ~request_id ~reply m.drafts
       | Wire_fleet.Chunk_turn_done { reply = None; _ } ->
           Drafts.finalize_btw_eof ~request_id m.drafts
+      | Wire_fleet.Chunk_run_cancelled _ ->
+          Drafts.fail_btw ~request_id ~reason:btw_cancelled_reason m.drafts
       | Wire_fleet.Chunk_error { message; _ } ->
           Drafts.fail_btw ~request_id ~reason:message m.drafts
       | Wire_fleet.Chunk_accepted _
@@ -1579,7 +1586,9 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
       | Wire_fleet.Chunk_tool_end { operation_id; _ }
       | Wire_fleet.Chunk_reply_details { operation_id; _ } ->
           (Drafts.mark_accepted ~now ~request_id ~operation_id m.drafts, [])
-      | Wire_fleet.Chunk_turn_done _ ->
+      (* A cancel settles the request like a reply does: the history read
+         confirms what the transcript holds. *)
+      | Wire_fleet.Chunk_turn_done _ | Wire_fleet.Chunk_run_cancelled _ ->
           ( Drafts.mark_confirming ~now ~request_id m.drafts
           , [
               get_cmd m.epoch
@@ -1655,6 +1664,7 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
     | Wire_fleet.Chunk_media_delta _
     | Wire_fleet.Chunk_reply_details _
     | Wire_fleet.Chunk_turn_done _
+    | Wire_fleet.Chunk_run_cancelled _
     | Wire_fleet.Chunk_error _
     | Wire_fleet.Chunk_ignored ->
         (next, cmds)

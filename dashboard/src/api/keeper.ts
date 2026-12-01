@@ -409,18 +409,11 @@ function parseSseEvent(frame: string, onDecodeError?: (reason: string) => void):
   }
 }
 
+// The run ends with RUN_FINISHED or RUN_ERROR, built from the operation
+// record. A response to a settled operation sends one after its replay, so
+// the head's acceptance state does not end the stream.
 function isTerminalKeeperStreamEvent(event: KeeperChatStreamEvent): boolean {
-  return event.type === 'RUN_FINISHED'
-    || event.type === 'RUN_ERROR'
-    || (
-      event.type === 'CUSTOM'
-      && event.name === 'masc.KEEPER_CHAT_OPERATION_ACCEPTED'
-      && (
-        event.value.state === 'Succeeded'
-        || event.value.state === 'Failed'
-        || event.value.state === 'Cancelled'
-      )
-    )
+  return event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR'
 }
 
 export interface StreamAttachment {

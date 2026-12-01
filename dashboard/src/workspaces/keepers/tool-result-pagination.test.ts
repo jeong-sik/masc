@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { runFinished } from '../../test-support/keeper-run-frames'
 import { html } from 'htm/preact'
 import { render, fireEvent, waitFor, cleanup } from '@testing-library/preact'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
@@ -546,7 +547,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
         value: { toolStreamScope: 0, toolCallBlockIndex: 1, executionId: 'exec-live-open-2' },
       },
       { type: 'TEXT_MESSAGE_CONTENT', delta: 'Finished check.' },
-      { type: 'RUN_FINISHED' },
+      runFinished(),
     ].map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('')))
     streamController!.close()
 

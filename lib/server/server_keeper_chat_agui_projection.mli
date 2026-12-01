@@ -20,15 +20,18 @@ val initial : t
     seq, so they carry the same id.
 
     A turn opens at its [Run_started] and closes at [Run_finished] or
-    [Event_error].
+    [Event_error]. They project to [masc.KEEPER_TURN_STARTED],
+    [masc.KEEPER_TURN_FINISHED] and [masc.KEEPER_TURN_FAILED]: the run is the
+    operation, and its [RUN_STARTED] and end come from the operation record,
+    not from the journal.
 
     One provider response is one text message ({!Ag_ui.text_message_id}) and
     one thinking block one reasoning ({!Ag_ui.reasoning_id}). The event that
     starts one adds its start frames before its content frame, and closes the
     message or reasoning of another response first. The projection holds the
     open message, reasoning and tool calls, and closes them all before the
-    turn's [RUN_FINISHED] or [RUN_ERROR], before a provider retry, and before
-    the next [RUN_STARTED] when a turn's end missed the journal; a content
+    turn's end or failure, before a provider retry, and before the next
+    turn's start when a turn's end missed the journal; a content
     block stop closes the reasoning of that block. The journal's
     per-turn [Text_message_start] has no frame.
 

@@ -81,16 +81,79 @@ type frame_base = {
   timestamp : int;
 }
 
+(* An operation's state, by the names the operation store writes. *)
+type operation_state = [
+  | Queued <json name="Queued">
+  | Running <json name="Running">
+  | Succeeded <json name="Succeeded">
+  | Failed <json name="Failed">
+  | Cancelled <json name="Cancelled">
+] <ocaml repr="classic">
+
+type interactive_outcome = [
+  | Applied <json name="applied">
+  | Stale_control <json name="stale_control">
+  | Paused <json name="paused">
+  | Replayed <json name="replayed">
+] <ocaml repr="classic">
+
+(* The public failure of the interrupt an interactive submit asked for. *)
+type interrupt_error = {
+  message : string;
+  code : string;
+  incident_id <json name="incidentId"> : string;
+}
+
+type interactive_receipt = {
+  outcome : interactive_outcome;
+  chat_control_token <json name="chatControlToken"> : string;
+  signalled : bool;
+  resumed : bool;
+  ?interrupt_error <json name="interruptError"> : interrupt_error option;
+}
+
+(* metadata.masc on RUN_STARTED: how the server took the request this
+   response answers. The run is the operation; state and queuedCount are
+   read when the submit is accepted. interactive comes with an interactive
+   submit. *)
+type masc_run_started = {
+  operation_id <json name="operationId"> : string;
+  state : operation_state;
+  queued_count <json name="queuedCount"> : int;
+  ?interactive : interactive_receipt option;
+}
+
+type run_started_metadata = {
+  masc : masc_run_started;
+}
+
+(* A Keeper chat response opens with RUN_STARTED. The route builds it from
+   the operation record, with metadata; the journal does not hold it
+   (RFC-agui-1-0-conformance D2). /ag-ui/events opens with one too, and has
+   no operation and no metadata. *)
 type run_started = {
   inherit frame_base;
   thread_id <json name="threadId"> : string;
   run_id <json name="runId"> : string;
+  protocol_version <json name="protocolVersion"> : string;
+  ?metadata : run_started_metadata option;
 }
 
+type run_outcome_kind = [
+  | Run_succeeded <json name="success">
+  | Run_cancelled <json name="cancelled">
+] <ocaml repr="classic">
+
+type run_outcome = {
+  kind <json name="type"> : run_outcome_kind;
+}
+
+(* The end of a run that did not fail, built from the operation record. *)
 type run_finished = {
   inherit frame_base;
   thread_id <json name="threadId"> : string;
   run_id <json name="runId"> : string;
+  outcome : run_outcome;
 }
 
 (* RUN_ERROR names no thread or run: it ends the run the stream has open. *)
@@ -189,7 +252,9 @@ type tool_call_end = {
    the Keeper chat stream's. Every name carries the masc. prefix that
    passthrough.md asks of CUSTOM names (RFC-agui-1-0-conformance D2). *)
 type custom_name = [
-  | Keeper_chat_operation_accepted <json name="masc.KEEPER_CHAT_OPERATION_ACCEPTED">
+  | Keeper_turn_started <json name="masc.KEEPER_TURN_STARTED">
+  | Keeper_turn_finished <json name="masc.KEEPER_TURN_FINISHED">
+  | Keeper_turn_failed <json name="masc.KEEPER_TURN_FAILED">
   | Keeper_connected <json name="masc.KEEPER_CONNECTED">
   | Keeper_runtime_attempt_started <json name="masc.KEEPER_RUNTIME_ATTEMPT_STARTED">
   | Keeper_provider_retry <json name="masc.KEEPER_PROVIDER_RETRY">

@@ -1780,6 +1780,7 @@ let is_explicit_execution_start = function
   | Wire_fleet.Chunk_media_delta _
   | Wire_fleet.Chunk_reply_details _
   | Wire_fleet.Chunk_turn_done _
+  | Wire_fleet.Chunk_run_cancelled _
   | Wire_fleet.Chunk_error _
   | Wire_fleet.Chunk_ignored ->
       false
@@ -1819,6 +1820,7 @@ let is_queued_acceptance = function
   | Wire_fleet.Chunk_media_delta _
   | Wire_fleet.Chunk_reply_details _
   | Wire_fleet.Chunk_turn_done _
+  | Wire_fleet.Chunk_run_cancelled _
   | Wire_fleet.Chunk_error _
   | Wire_fleet.Chunk_ignored ->
       false
@@ -2086,6 +2088,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
     | Wire_fleet.Chunk_tool_end _
     | Wire_fleet.Chunk_reply_details _
     | Wire_fleet.Chunk_turn_done _
+    | Wire_fleet.Chunk_run_cancelled _
     | Wire_fleet.Chunk_error _ ) as chunk -> (
       let t =
         if from_observer then t
@@ -2118,6 +2121,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
           | Wire_fleet.Chunk_media_delta _
           | Wire_fleet.Chunk_reply_details _
           | Wire_fleet.Chunk_turn_done _
+          | Wire_fleet.Chunk_run_cancelled _
           | Wire_fleet.Chunk_error _
           | Wire_fleet.Chunk_ignored ->
               t
@@ -2436,6 +2440,18 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   interrupting = false;
                   tools = retire_pending_tools prev.tools;
                 }
+            | Wire_fleet.Chunk_run_cancelled { operation_id } ->
+                (* Cancelled while queued: no turn ran, so there is no reply
+                   to keep and no error to show. *)
+                {
+                  prev with
+                  operation_id = merge_opt_op prev.operation_id operation_id;
+                  active = false;
+                  ended = true;
+                  terminal_seen = true;
+                  interrupting = false;
+                  tools = retire_pending_tools prev.tools;
+                }
             | Wire_fleet.Chunk_error { operation_id; message; code = _ } ->
                 {
                   prev with
@@ -2514,6 +2530,7 @@ let apply_chat_stream_chunk ?(allow_takeover = false) ?position ~keeper ~request
 let is_observer_ghost_chunk = function
   | Wire_fleet.Chunk_ignored
   | Wire_fleet.Chunk_turn_done _
+  | Wire_fleet.Chunk_run_cancelled _
   | Wire_fleet.Chunk_reply_details _
   | Wire_fleet.Chunk_external_effect_completed _
   | Wire_fleet.Chunk_batch_bound _
@@ -2581,6 +2598,7 @@ let apply_observer_chat_stream_chunk ~keeper ~operation_id ~position chunk t =
   | Wire_fleet.Chunk_media_delta _
   | Wire_fleet.Chunk_reply_details _
   | Wire_fleet.Chunk_turn_done _
+  | Wire_fleet.Chunk_run_cancelled _
   | Wire_fleet.Chunk_error _ ->
       let apply_on base =
         apply_chat_stream_chunk_core ~from_observer:true ~allow_takeover:true
@@ -2682,6 +2700,7 @@ let apply_observer_chat_stream_chunk ~keeper ~operation_id ~position chunk t =
           | Wire_fleet.Chunk_media_delta _
           | Wire_fleet.Chunk_reply_details _
           | Wire_fleet.Chunk_turn_done _
+          | Wire_fleet.Chunk_run_cancelled _
           | Wire_fleet.Chunk_error _
           | Wire_fleet.Chunk_ignored ->
               if is_same_batch_sibling b then t

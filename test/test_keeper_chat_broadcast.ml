@@ -65,13 +65,18 @@ let str key json = Yojson.Safe.Util.(member key json |> to_string_option)
 let masc_str key json = Yojson.Safe.Util.(json |> member "metadata" |> member "masc" |> member key |> to_string_option)
 
 (* What a projected event shows on the wire: each frame's position, type
-   and messageId. *)
+   (a CUSTOM's name) and messageId. *)
 let frame_summary (_, frames) =
   List.map
     (fun ((position, _) as frame) ->
       let json = frame_json frame in
-      Printf.sprintf "%s %s %s" (Chat_frame_position.to_sse_id position)
-        (Option.value ~default:"?" (str "type" json))
+      let kind =
+        match str "type" json with
+        | Some "CUSTOM" -> Option.value ~default:"CUSTOM ?" (str "name" json)
+        | Some kind -> kind
+        | None -> "?"
+      in
+      Printf.sprintf "%s %s %s" (Chat_frame_position.to_sse_id position) kind
         (Option.value ~default:"-" (str "messageId" json)))
     frames
 
@@ -120,7 +125,8 @@ let test_projection_opens_a_message_per_response () =
     [ "5:0 TEXT_MESSAGE_END " ^ scoped ] (frame_summary (state, ended));
   let _, finished = project ~seq:6 state (E.Run_finished { run_id = "run-1" }) in
   Alcotest.(check (list string)) "the turn's end closes the open message"
-    [ "6:0 TEXT_MESSAGE_END " ^ scoped; "6:1 RUN_FINISHED -" ] (frame_summary (state, finished));
+    [ "6:0 TEXT_MESSAGE_END " ^ scoped; "6:1 masc.KEEPER_TURN_FINISHED -" ]
+    (frame_summary (state, finished));
   let closed, _ = project ~seq:6 state (E.Event_error { message = "failed" }) in
   Alcotest.(check (list string)) "text after the turn closed has no frame" []
     (frame_summary (project ~seq:7 closed (E.Text_delta {text="late"; response=observed})))
@@ -163,10 +169,10 @@ let test_projection_opens_a_reasoning_per_thinking_block () =
     (frame_summary (state, other_block));
   let _, stopped = project ~seq:3 state (E.Agent_core_content_block_stop { index = 0 }) in
   Alcotest.(check (list string)) "its content block stop closes the reasoning"
-    [ "3:0 REASONING_MESSAGE_END " ^ block; "3:1 REASONING_END " ^ block; "3:2 CUSTOM -" ]
+    [ "3:0 REASONING_MESSAGE_END " ^ block; "3:1 REASONING_END " ^ block; "3:2 masc.KEEPER_CONTENT_BLOCK_STOP -" ]
     (frame_summary (state, stopped));
   let _, other_stop = project ~seq:3 state (E.Agent_core_content_block_stop { index = 1 }) in
-  Alcotest.(check (list string)) "another block's stop leaves it open" [ "3:0 CUSTOM -" ]
+  Alcotest.(check (list string)) "another block's stop leaves it open" [ "3:0 masc.KEEPER_CONTENT_BLOCK_STOP -" ]
     (frame_summary (state, other_stop));
   Alcotest.(check (list string)) "a delta without a response has no frame" []
     (frame_summary (project ~seq:3 state (thinking ~response:None "old line")));
@@ -231,18 +237,20 @@ let test_projection_closes_open_items () =
           { Runtime_claude_api_retry.observation_id = "retry-6"; attempt = 1
           ; max_retries = 3; retry_delay_ms = 500; error_status = Some 529 } } in
   Alcotest.(check (list string)) "a provider retry closes them before its notice"
-    (open_items @ [ "CUSTOM -" ]) (without_positions (frame_summary (project ~seq:6 state retry)));
-  Alcotest.(check (list string)) "a failed turn closes them before RUN_ERROR"
-    (open_items @ [ "RUN_ERROR -" ])
+    (open_items @ [ "masc.KEEPER_PROVIDER_RETRY -" ])
+    (without_positions (frame_summary (project ~seq:6 state retry)));
+  Alcotest.(check (list string)) "a failed turn closes them before masc.KEEPER_TURN_FAILED"
+    (open_items @ [ "masc.KEEPER_TURN_FAILED -" ])
     (without_positions (frame_summary (project ~seq:6 state (E.Event_error { message = "failed" }))));
   let finished, frames = project ~seq:6 state (E.Run_finished { run_id = "run-6" }) in
-  Alcotest.(check (list string)) "a finished turn closes them before RUN_FINISHED"
-    (open_items @ [ "RUN_FINISHED -" ]) (without_positions (frame_summary (finished, frames)));
+  Alcotest.(check (list string)) "a finished turn closes them before masc.KEEPER_TURN_FINISHED"
+    (open_items @ [ "masc.KEEPER_TURN_FINISHED -" ])
+    (without_positions (frame_summary (finished, frames)));
   Alcotest.(check (option string)) "the still-open call is the one ended"
     (Some "keeper-tool-run-6-0-1-1") (str "toolCallId" (frame_json (List.nth frames 2)));
   Alcotest.(check (list string))
-    "a turn whose end missed the journal has its items closed before the next RUN_STARTED"
-    (open_items @ [ "RUN_STARTED -" ])
+    "a turn whose end missed the journal has its items closed before the next turn starts"
+    (open_items @ [ "masc.KEEPER_TURN_STARTED -" ])
     (without_positions
        (frame_summary
           (project ~seq:6 state

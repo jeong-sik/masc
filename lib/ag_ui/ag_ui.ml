@@ -110,13 +110,22 @@ let tool_metadata ~thread_id (call : tool_call) : Wire.tool_metadata =
       }
   }
 
-let run_started ?(timestamp = Time_compat.now ()) ~thread_id ~run_id () : event =
-  let timestamp = timestamp_ms timestamp in
-  Run_started { timestamp; thread_id; run_id }
+type run_outcome = Wire.run_outcome_kind = Run_succeeded | Run_cancelled
 
-let run_finished ?(timestamp = Time_compat.now ()) ~thread_id ~run_id () : event =
+let protocol_version = "1.0"
+
+let run_started ?(timestamp = Time_compat.now ()) ~thread_id ~run_id ~acceptance () : event =
   let timestamp = timestamp_ms timestamp in
-  Run_finished { timestamp; thread_id; run_id }
+  Run_started
+    { timestamp; thread_id; run_id; protocol_version; metadata = Some { masc = acceptance } }
+
+let events_run_started ?(timestamp = Time_compat.now ()) ~thread_id ~run_id () : event =
+  let timestamp = timestamp_ms timestamp in
+  Run_started { timestamp; thread_id; run_id; protocol_version; metadata = None }
+
+let run_finished ?(timestamp = Time_compat.now ()) ~thread_id ~run_id ~outcome () : event =
+  let timestamp = timestamp_ms timestamp in
+  Run_finished { timestamp; thread_id; run_id; outcome = { kind = outcome } }
 
 let run_error ?(timestamp = Time_compat.now ()) ~message ?code () : event =
   let timestamp = timestamp_ms timestamp in
@@ -225,5 +234,3 @@ let default_thread_id = "default"
 let of_custom ?timestamp ~name (value : Yojson.Safe.t) : event =
   custom ?timestamp ~thread_id:default_thread_id ~name value
 
-(** Protocol version *)
-let protocol_version = "0.1.0"

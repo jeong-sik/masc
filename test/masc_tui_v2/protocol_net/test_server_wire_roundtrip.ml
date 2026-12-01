@@ -1907,6 +1907,19 @@ let tui_live_stream_reply events =
   | Some buf when not (String.equal buf.text "") -> Some buf.text
   | Some _ | None -> None
 
+(* The events up to the first turn end, that end included: the stretch the
+   connector adapter folds. A Keeper chat response runs past a turn's end to
+   the run's end, which the operation record builds, and a later turn
+   replaces what the TUI shows; the connector's reply is one turn's. *)
+let through_first_turn_end events =
+  let rec go acc = function
+    | [] -> List.rev acc
+    | ((Chat_events.Run_finished _ | Chat_events.Event_error _) as turn_end) :: _ ->
+        List.rev (turn_end :: acc)
+    | event :: rest -> go (event :: acc) rest
+  in
+  go [] events
+
 let test_live_chat_stream_ownership_roundtrip () =
   let cases =
     [
@@ -1956,12 +1969,17 @@ let test_live_chat_stream_ownership_roundtrip () =
       Alcotest.(check (option string)) label (connector_reply events)
         (tui_live_stream_reply events))
     cases;
+  Alcotest.(check (option string)) "a later turn replaces the text of a turn that ended"
+    (Some "b")
+    (tui_live_stream_reply
+       [ run_started; delta "a"; Chat_events.Run_finished { run_id = "run-cut" };
+         run_started; delta "b"; Chat_events.Run_finished { run_id = "run-cut" } ]);
   let state = Random.State.make [| 54530 |] in
   for round = 1 to 300 do
     (* A live stream starts with its turn's Run_started: the route and the
        autonomous stream publish it before any text, and the projection gives
        text outside an open turn no frame. *)
-    let events = run_started :: random_journal state in
+    let events = through_first_turn_end (run_started :: random_journal state) in
     Alcotest.(check (option string))
       (Printf.sprintf "random live stream %d" round)
       (connector_reply events) (tui_live_stream_reply events)

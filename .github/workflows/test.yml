@@ -221,6 +221,11 @@ jobs:
           # Public runners give four CPUs; use all four for the build
           # and the suite.
           DUNE_JOBS: "4"
+          # Run the full suite sharded: ci-run-test-suite.sh removes each
+          # shard _build/default/test before the next shard builds, so the
+          # peak is one slice instead of the whole tree (task-3865 disk peak).
+          # SUITE_SHARD_COUNT=1 keeps the single @runtest build as before.
+          SUITE_SHARD_COUNT: "8"
           # Release full-suite deadlines, innermost first:
           # 1. MASC_TEST_SUITE_DEADLINE (90 min) bounds the suite itself;
           #    on expiry ci-run-test-suite.sh lists the executables still

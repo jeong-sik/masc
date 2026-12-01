@@ -59,6 +59,15 @@
 - Show the provider's active, free, and queued request slots in TUI and Dashboard Runtime lanes. (#56132)
 - The terminal client sends files or one voice message with a Discord reply: paste a file path into the reply form (Ctrl+V for a clipboard image), pick files or voice with Tab and the arrow keys, and remove a file with Ctrl+D. Sending waits for every upload, and a Discord refusal gives the text and files back to the form (#56168).
 - Upgrade TUI `Keeper → Trace → Context → Prompt Blocks` to a 4-mode multi-turn Time-Machine and unified Diff viewer (`Block Text`, `Turn Diff`, `System`, `Extra Ctx`) with `[Space]` mode cycling, `[w]` compare-base turn cycling, block destination column, and retained-capture indicator (#56208).
+- The Keeper chat wire carries the AG-UI 1.0 `MESSAGES_SNAPSHOT` frame (RFC-agui-1-0-conformance D3). Its `messages` stay JSON in the Swift and Kotlin wire, since a 1.0 message is told apart by `role`; the masc apps do not receive it. The server builds a snapshot from chat rows: user, assistant and system rows by their text, a tool row as an assistant message with one tool call, all under the row id. Request failures, internal transcript rows, approval steps and rows without text give no message (#56162).
+- Two `CUSTOM` names for the coming `RunAgentInput` route (RFC-agui-1-0-conformance D3): `masc.KEEPER_INPUT_PART_SKIPPED` names the parts of the client's user message the run did not read (`messageId`, and each part's index and type, at least one), and `masc.KEEPER_RESTORE_FAILED` says the response could not read the rows its `MESSAGES_SNAPSHOT` needs and sends none, with the public error shape (`message`, `code`, `incidentId`). Both values are typed in the wire ATD and in the Swift and Kotlin wire (#56164).
+- `POST /api/v1/ag-ui/keepers/:keeper` takes an AG-UI 1.0 `RunAgentInput` and answers with a 1.0 event stream (RFC-agui-1-0-conformance D3), behind the same `masc_keeper_delegate` actor check as `chat/stream` (#56165).
+  - The last user message's text becomes a Keeper operation under the `agui-` id; the run frames carry the client's `runId` and `keeper:<name>`.
+  - A new operation streams `RUN_STARTED`, a `MESSAGES_SNAPSHOT` of the last 100 chat rows, live frames, then its end. Reasoning frames, thinking snapshots and signature deltas are not sent.
+  - Re-sending the same message attaches to its operation: a queued or running one sends the snapshot and the end once it settles, a settled one sends them at once. Changed text under the same message id is a `RUN_ERROR` `idempotency_conflict`.
+  - A body with no user message, or no text, closes with the conversation and no turn; parts the run did not read are named in `masc.KEEPER_INPUT_PART_SKIPPED`.
+- `POST /api/v1/ag-ui/keepers/:keeper` attaches a user message re-sent under the id a `MESSAGES_SNAPSHOT` gave it, an operation id or a user row id, to that operation instead of starting a second turn (RFC-agui-1-0-conformance D3). The text is compared with the text masc holds for the message, a user row's in its redacted form, and a different text is a `RUN_ERROR` `idempotency_conflict`. A user row that is not an operation's accepted message, such as an ambient connector message, closes the run with the conversation and no turn. The transcript index now keeps every user row by id with the sha256 of its text, so the lookup reads no history page (#56167).
+- Browser administrators can preview and send workspace Keeper broadcasts from Fleet Pulse with their authenticated operator identity (#56281).
 
 ### Changed
 
@@ -103,6 +112,13 @@
 - Keeper runtime attempts share one account admission path for fallback, bounded waiting and refusal reporting. The final candidate reads the configured lane wait budget directly (#56234).
 - Official-client result classification now lives with the Keeper attempt that supplied it, with the same handling for local preparation and transport errors (#56244).
 - Turn-state, stop-signal and label tests now run against the pure Turn_fsm library independently of Keeper telemetry and audit dependencies (#56249).
+- The chat stream's operation-run helpers that the new route shares (`operation_run_close`, `keeper_chat_idle`, `register_operation_live_sink`, `admit_to_unstarted_keeper`, `submit_refusal_frame`) are part of its interface instead of `For_testing` (#56165).
+- The telemetry observer tests now verify callback execution, the returned error and failure counts together across success, failure and cancellation (#56260).
+- Keeper logging tests now inspect the emitted journal error and the routine log ring under configured thresholds. The silent-close test relies on the actual second close and the telemetry success case counts its callback (#56265).
+- Agent-core tests now verify the rejected credential field, the absence of trace IDs on null spans and the arguments and order of installed HTTP callbacks across repeated status codes (#56272).
+- The ACP client now gets the five drivers and their command-line and capability profiles from private modules. Existing callers retain the public constructors, wire names and diagnostic printers (#56275).
+- The Keeper routine logging case now runs against the logging library directly. Its startup configurations no longer load the miscellaneous configuration test suite (#56295).
+- The Keeper routine logging test also checks the default Debug level in a process where both routine and Keeper log overrides are absent (#56299).
 
 ### Removed
 
@@ -113,6 +129,8 @@
 - Removed legacy MASC TUI v2.5 `--reasoning` and `--tool-view` CLI flag migration error shims; unknown flags now use the standard `unknown argument` parse error (exit code 2). (#56186)
 - Remove the retired single-turn `/api/v1/keepers/:name/last-prompt` server route, `Keeper_prompt_capture.to_json`, and Dashboard `fetchKeeperLastPromptApi` shim, and migrate `scripts/harness_coding_eval.sh` to `/prompt-captures` and `/prompt-capture` (#56209).
 - Removed the obsolete Keeper E0 campaign and its retired composition fixtures. (#56277)
+- Remove the unused Dashboard trace and transition clients. (#56286)
+- Remove two unused Memory successor-selection prompts from the shipped catalog. (#56306)
 
 ### Fixed
 
@@ -270,6 +288,24 @@
 - The Memory diff shows unavailable retrieval history when its sources cannot be read, and keeps the fact changes visible. (#56264)
 - Classify file descriptor, disk and permission failures from operating system error codes and preserve the original diagnostic for text-only errors. (#56273)
 - Retain Claude Code HTTP failure evidence when a submitted turn ends with a status. (#56276)
+- Harden Dashboard extreme-payload overflow across Keepers tool summaries, mobile sub-tabs, logs, and narrow grids, add resizable `SplitHandle` panes to `MasterDetail`, Keepers Debug Companion, and Settings, and standardize smart fold/collapse with byte/line badges across tool payloads, long Markdown code blocks, and JSON inspectors. (#56150)
+- The TUI Pulse turns cell shows the state of the turn reading (loading, absent, unreported or error) while turn counts are unknown, instead of a "slots N" count that held general agents plus active Keepers and showed 0 when the shell was unknown (#56195).
+- Show operators which exact-output lane slots a Runtime config preview would omit before they apply it. (#56259)
+- Official-client checkpoint routing logs include the structured Keeper name
+  so operators can find them by Keeper in the Dashboard (#56262).
+- Name the workspace read and why the server declined it in shared TUI panels. (#56271)
+- Local installs select a Dashboard by the staged server's source identity and restore the previous installation when publication fails. (#56278)
+- ACP image output keeps distinct MIME and byte pairs and retains the first observation of each repeated image. Deduplication no longer copies every image payload into a string key (#56279).
+- Report the original operating system error from line and JSONL appends while retaining partial-write rollback diagnostics. (#56282)
+- Keeper 대기 목록에서 연결 이벤트를 실제 우선순위별로 묶어, 우선순위를 바꾼 이벤트와 나머지 이벤트의 조작 대상을 각각 표시합니다. (#56284)
+- Official-client tool-boundary stops now attribute the execution-terminal diagnostic to the Keeper that ran the attempt (#56285).
+- Deployment preflight now reports what an unreadable Keeper tool request prevents. (#56287)
+- 공유 Board와 계정 Board에서 신호 글을 페이지를 자르기 전에 고릅니다. Dashboard와 TUI는 서버가 보낸 신호 분류를 표시합니다. (#56290)
+- Preserve the reported HTTP status and elapsed time when a submitted Codex turn ends in a matching upstream failure. (#56291)
+- Send virtual terminal replies to native account login programs that wait for them. (#56296)
+- Retry interrupted child waits in deployment preflight tests. (#56297)
+- Use the selected HTTP account's declared model catalog for context sizes in Setup. (#56305)
+- Keep the Goal FIFO tests waiting when a signal interrupts the child wait. (#56310)
 
 ### Performance
 
@@ -285,6 +321,7 @@
 - Sync `docs/TUI-GUIDE.md` (6-tab Keeper Dive, 34 sidebar targets, CLI flags, 8 slash commands, memory scope keybinding), `docs/TUI-THEMES.md`, `docs/spec/10-dashboard.md`, `docs/DASHBOARD-INTEGRATION.md`, and `.agents/skills/tui-chat-design/` with current code (#56012).
 - The account server setup guide now says how an account server shows what another installation chose to share, and how to close that share (#56113).
 - Clarify that the ACP client calls MASC tools over loopback MCP and MASC executes them (#56214).
+- Updated `docs/KEEPER-USER-MANUAL.md`, `docs/KEEPER-USER-MANUAL.ko.md`, `docs/TUI-GUIDE.md`, `docs/DASHBOARD-INTEGRATION.md`, `docs/spec/10-dashboard.md`, `docs/spec/00-glossary.md`, and `README.md` for landed Wave 1/2 upgrades (multi-turn Prompt Captures & Diff replacing retired `/last-prompt`, isolated 9-format document renditions, multi-node Memory Graph, rich Markdown/File Peek, Pattern Atlas OKLCH tokens & language toggle, converged 6-tab Keeper Dive, and repaired broken glossary links). (#56283)
 
 ### Internal
 
@@ -298,6 +335,7 @@
 - Telemetry: pair persisted tool starts with their completions so usage counters do not drift (#56197).
 - Add strict OCaml TUI wire decoders and endpoint builders for `/prompt-captures`, `/prompt-capture`, and `/prompt-diff` (`masc.prompt-capture-index.v1`, `masc.prompt-capture.v1`, `masc.prompt-diff.v1`) (#56206).
 - Telemetry: retain the cause of a completed Keeper turn in the persisted record (#56219).
+- Removed stale `'src/tool-call-output-store.ts'` from `dashboard/eslint.config.mjs` and updated the `lib/keeper/keeper_chat_blocks.ml` docstring to reference `dashboard/src/workspaces/keepers/chat-blocks.ts:parseChatMessageBlocks`. (#56283)
 
 ## [0.83.20] - 2026-12-01
 

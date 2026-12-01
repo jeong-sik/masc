@@ -1,0 +1,206 @@
+import '@testing-library/jest-dom/vitest'
+import { html } from 'htm/preact'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests, sessionEpoch, type AuthSession } from '../../core/auth'
+import { OperatorBroadcast } from './operator-broadcast'
+
+const admin: Extract<AuthSession, { kind: 'multi_account_signed_in' }> = {
+  kind: 'multi_account_signed_in',
+  mode: 'multi_account',
+  accountId: 'admin-id',
+  email: null,
+  displayName: 'Workspace Admin',
+  role: 'admin',
+  csrfToken: 'test-csrf',
+  authMethods: { google: false, github: true, dev_token: false },
+  workspaceId: 'workspace-1',
+  readsSharedSource: false,
+}
+
+function openBroadcast(message: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
+  fireEvent.input(screen.getByRole('textbox', { name: '메시지' }), { target: { value: message } })
+}
+
+function previewResponse(message: string) {
+  return Response.json({
+    status: 'ok',
+    confirm_required: true,
+    confirm_token: 'opc_test',
+    preview: { action_type: 'broadcast', target_type: 'workspace', payload: { message } },
+  })
+}
+
+describe('Operator broadcast in Fleet Pulse', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = admin
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+  })
+
+  it('hides workspace broadcast for members and a shared read-only source', () => {
+    authSession.value = { ...admin, role: 'worker' }
+    render(html`<${OperatorBroadcast} />`)
+    expect(screen.queryByRole('button', { name: 'Keeper 방송' })).toBeNull()
+    act(() => { authSession.value = { ...admin, readsSharedSource: true } })
+    expect(screen.queryByRole('button', { name: 'Keeper 방송' })).toBeNull()
+  })
+
+  it('sends the previewed text only after explicit confirmation with cookie CSRF', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(previewResponse('Fleet update'))
+      .mockResolvedValueOnce(Response.json({ status: 'ok', decision: 'confirm' }))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast('  Fleet update  ')
+    expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    const confirm = await screen.findByRole('button', { name: '방송 보내기' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0]?.[0]).toBe('/api/v1/operator/action')
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      action_type: 'broadcast',
+      target_type: 'workspace',
+      payload: { message: 'Fleet update' },
+    })
+    expect(screen.getByText('Fleet update')).toBeInTheDocument()
+    fireEvent.click(confirm)
+    expect(await screen.findByText('방송이 저장됐습니다. 수신 Keeper의 대화에서 확인할 수 있습니다.')).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[1]?.[0]).toBe('/api/v1/operator/confirm')
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+      confirm_token: 'opc_test', decision: 'confirm',
+    })
+    for (const [, init] of fetch.mock.calls) {
+      const headers = new Headers(init?.headers)
+      expect(headers.get('x-masc-csrf-token')).toBe('test-csrf')
+      expect(headers.get('authorization')).toBeNull()
+      expect(init?.credentials).toBe('same-origin')
+    }
+  })
+
+  it('keeps the draft when the server preview differs', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(previewResponse('different text'))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast('my draft')
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('미리보기를 불러오지 못했습니다')
+    expect(screen.getByRole('textbox', { name: '메시지' })).toHaveValue('my draft')
+    expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels a staged broadcast without sending it', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(previewResponse('cancel this'))
+      .mockResolvedValueOnce(Response.json({ status: 'ok', decision: 'deny' }))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast('cancel this')
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    await screen.findByRole('button', { name: '방송 보내기' })
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+      confirm_token: 'opc_test', decision: 'deny',
+    })
+  })
+
+  it('can dismiss an expired preview after the server refuses the deny', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(previewResponse('draft retained'))
+      .mockResolvedValueOnce(Response.json({ status: 'error', error: 'pending confirmation expired' }, { status: 400 }))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast('draft retained')
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    await screen.findByRole('button', { name: '방송 보내기' })
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('미리보기 취소 결과를 확인하지 못했습니다')
+    expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
+    expect(screen.getByRole('textbox', { name: '메시지' })).toHaveValue('draft retained')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports a committed broadcast whose mention was rejected without offering a resend', async () => {
+    const message = 'Check @misspelled-keeper'
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(previewResponse(message))
+      .mockResolvedValueOnce(Response.json({
+        status: 'error',
+        decision: 'confirm',
+        tool_name: 'masc_broadcast',
+        result: {
+          tool_name: 'masc_broadcast',
+          result: {
+            ok: false,
+            request_id: 'wmsg-test',
+            seq: 42,
+            mention: 'misspelled-keeper',
+            mention_delivery: { kind: 'rejected', reason: 'target_not_configured' },
+          },
+        },
+      }))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast(message)
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '방송 보내기' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('방송이 저장됐습니다')
+    expect(alert).toHaveTextContent('@misspelled-keeper 멘션 전달이 거절됐습니다')
+    expect(alert).toHaveTextContent('해당 이름의 Keeper가 설정되어 있지 않습니다')
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
+    expect(screen.getByRole('textbox', { name: '메시지' })).toHaveValue('')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the preview visible after a lost confirmation receipt without resending', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(previewResponse('check delivery'))
+      .mockRejectedValueOnce(new TypeError('connection lost'))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast('check delivery')
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '방송 보내기' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('전송 결과를 확인하지 못했습니다')
+    expect(screen.getByText('check delivery')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops a pending preview when the active account changes', async () => {
+    let resolvePreview!: (response: Response) => void
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(() => new Promise(resolve => { resolvePreview = resolve }))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast('old account')
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    act(() => {
+      authSession.value = { ...admin, accountId: 'another-admin', csrfToken: 'another-token' }
+      sessionEpoch.value += 1
+    })
+    await act(async () => { resolvePreview(previewResponse('old account')) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})

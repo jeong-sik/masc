@@ -2,8 +2,9 @@ import { isRecord } from '../lib/type-guards'
 
 type AskAnswerRefusal = 'answered' | 'withdrawn' | 'recording_unconfirmed' | 'keeper_shutting_down'
 
-export function isRecordedAskAnswer(body: unknown, askId: string): boolean {
-  return isRecord(body) && body.ask_id === askId && body.recorded === true
+export function readAskAnswerRecorded(body: unknown, askId: string): boolean | null {
+  if (!isRecord(body) || body.ask_id !== askId || typeof body.recorded !== 'boolean') return null
+  return body.recorded
 }
 
 /** Interpret only explicit Ask states from a receipt for this question. */

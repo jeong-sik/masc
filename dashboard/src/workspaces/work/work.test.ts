@@ -902,6 +902,14 @@ describe('workspaces/work', () => {
       message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
     },
     {
+      status: 500, receipt: { error: 'confirmation unavailable' },
+      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+    },
+    {
+      status: 500, receipt: { ask_id: 'ask-receipt', recorded: false, error: 'queue unavailable' },
+      message: 'Ask 답변 제출 실패: queue unavailable', terminal: false, noReload: true,
+    },
+    {
       status: 200, receipt: '{"ask_id":',
       message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
     },
@@ -909,7 +917,7 @@ describe('workspaces/work', () => {
       status: null, receipt: null,
       message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
     },
-  ])('Inbox uses the Ask receipt to decide whether to clear the draft ($status, $message)', async ({ status, receipt, message, terminal }) => {
+  ])('Inbox uses the Ask receipt to decide whether to clear the draft ($status, $message)', async ({ status, receipt, message, terminal, noReload }) => {
     let submitted = false
     let askReads = 0
     const ask = {
@@ -958,7 +966,8 @@ describe('workspaces/work', () => {
     await flushUi()
 
     expect(submitted).toBe(true)
-    expect(askReads).toBeGreaterThan(beforeSubmit)
+    if (noReload) expect(askReads).toBe(beforeSubmit)
+    else expect(askReads).toBeGreaterThan(beforeSubmit)
     expect(container.textContent).toContain(message)
     const retained = container.querySelector<HTMLInputElement>('#ask-text-reason')
     expect(retained?.value).toBe(terminal ? '' : 'Keep this answer')

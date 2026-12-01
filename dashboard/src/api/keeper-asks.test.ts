@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { decodeAskAnswerRefusal, isRecordedAskAnswer } from './keeper-asks'
+import { decodeAskAnswerRefusal, readAskAnswerRecorded } from './keeper-asks'
 
 describe('Keeper Ask receipts', () => {
   it('requires confirmation of a recorded answer for the submitted Ask', () => {
-    expect(isRecordedAskAnswer({ ask_id: 'a1', recorded: true }, 'a1')).toBe(true)
-    expect(isRecordedAskAnswer({ ask_id: 'a2', recorded: true }, 'a1')).toBe(false)
-    expect(isRecordedAskAnswer({ ask_id: 'a1', recorded: false }, 'a1')).toBe(false)
-    expect(isRecordedAskAnswer({}, 'a1')).toBe(false)
+    expect(readAskAnswerRecorded({ ask_id: 'a1', recorded: true }, 'a1')).toBe(true)
+    expect(readAskAnswerRecorded({ ask_id: 'a2', recorded: true }, 'a1')).toBeNull()
+    expect(readAskAnswerRecorded({ ask_id: 'a1', recorded: false }, 'a1')).toBe(false)
+    expect(readAskAnswerRecorded({}, 'a1')).toBeNull()
   })
 
   it.each([

@@ -35,7 +35,7 @@ import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
 import { refreshPendingHitl } from '../../shell/shell-state'
-import { decodeAskAnswerRefusal, isRecordedAskAnswer } from '../../api/keeper-asks'
+import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import {
   decodeGateQueueStrict,
   decodeKeeperAsksWire,
@@ -789,7 +789,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     setBusy(false)
     const unconfirmedMessage = '답변 기록 여부를 확인할 수 없습니다. 질문 상태를 다시 확인합니다.'
     if (res.ok) {
-      if (isRecordedAskAnswer(res.value, ask.askId)) {
+      if (readAskAnswerRecorded(res.value, ask.askId) === true) {
         clearAskDraft(ask.askId)
         setFeedback({ kind: 'ok', message: `${ask.keeper} 질문(${ask.askId})에 답변을 기록했습니다.` })
       } else {
@@ -814,18 +814,22 @@ export function InboxTab(props: WorkspaceViewProps) {
         case 'recording_unconfirmed':
           setFeedback({ kind: 'err', message: unconfirmedMessage })
           break
-        case null:
-          if (res.error.kind === 'decode' || res.error.kind === 'network'
-            || res.error.kind === 'timeout' || res.error.kind === 'aborted') {
+        case null: {
+          const { kind, status, body } = res.error
+          const unconfirmedServerFailure = status !== null && status >= 500
+            && readAskAnswerRecorded(body, ask.askId) !== false
+          if (kind === 'decode' || kind === 'network' || kind === 'timeout'
+            || kind === 'aborted' || unconfirmedServerFailure) {
             setFeedback({ kind: 'err', message: unconfirmedMessage })
             break
           }
-          if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
+          if (kind === 'conflict_cas' || status === 409) {
             setFeedback({ kind: 'err', message: '질문 상태를 다시 확인합니다.' })
             break
           }
           setFeedback({ kind: 'err', message: `Ask 답변 제출 실패: ${res.error.message}` })
           return
+        }
       }
     }
     resourceCache.invalidateTopic('ask')

@@ -15,8 +15,74 @@ type target = { keeper : string; chat_id : string; origin : origin }
 type refusal = Binding_changed | Discord_unconfigured | Discord_rejected
 type state = Sending | Delivered of string | Refused of refusal | Outcome_unknown
 
+(* The server's limit, [Discord_rest_client.max_files_per_message]. *)
+let max_files = 10
+
+type delivery = As_files | As_voice_message
+
+type body =
+  | Text of string
+  | Files of {
+      text : string;
+      first : Wire_attachment.t;
+      rest : Wire_attachment.t list;
+    }
+  | Voice_message of Wire_attachment.t
+
+type body_error =
+  | Empty_reply
+  | Too_many_files
+  | Repeated_file of Wire_attachment.t
+  | Voice_needs_one_file
+  | Voice_carries_no_text
+  | Voice_needs_audio of Wire_attachment.t
+
+(* The stored types the server turns into a voice message. *)
+let voice_source_mime_types =
+  [ "audio/mpeg"; "audio/wav"; "audio/ogg"; "audio/mp4"; "audio/webm" ]
+
+let voice_source (file : Wire_attachment.t) =
+  List.mem (Wire_attachment.normalize_mime file.mime_type) voice_source_mime_types
+
+let rec repeated_file seen = function
+  | [] -> None
+  | (file : Wire_attachment.t) :: rest ->
+      if List.mem file.attachment_id seen then Some file
+      else repeated_file (file.attachment_id :: seen) rest
+
+let make_body ~content ~delivery files =
+  (* The server takes an empty string beside files, and no other blank text. *)
+  let blank = String.equal (String.trim content) "" in
+  match delivery, files with
+  | As_voice_message, [ file ] ->
+      if not blank then Error Voice_carries_no_text
+      else if not (voice_source file) then Error (Voice_needs_audio file)
+      else Ok (Voice_message file)
+  | As_voice_message, ([] | _ :: _ :: _) -> Error Voice_needs_one_file
+  | As_files, [] -> if blank then Error Empty_reply else Ok (Text content)
+  | As_files, first :: rest -> (
+      match repeated_file [] files with
+      | Some file -> Error (Repeated_file file)
+      | None ->
+          if List.compare_length_with files max_files > 0 then Error Too_many_files
+          else Ok (Files { text = (if blank then "" else content); first; rest }))
+
+let body_content = function
+  | Text content -> content
+  | Files { text; _ } -> text
+  | Voice_message _ -> ""
+
+let body_files = function
+  | Text _ -> []
+  | Files { first; rest; _ } -> first :: rest
+  | Voice_message file -> [ file ]
+
+let body_delivery = function
+  | Text _ | Files _ -> As_files
+  | Voice_message _ -> As_voice_message
+
 type request =
-  | Send of { target : target; operation_id : string; content : string }
+  | Send of { target : target; operation_id : string; body : body }
   | Status of { target : target; operation_id : string }
 
 let snowflake id =
@@ -55,6 +121,20 @@ let identity = function
   | Send { target; operation_id; _ } | Status { target; operation_id } ->
       (target, operation_id)
 
+let attachment_ids files =
+  `List
+    (List.map (fun (file : Wire_attachment.t) -> `String file.attachment_id) files)
+
+(* A text reply names no file field. *)
+let body_wire_fields = function
+  | Text content -> [ "content", `String content ]
+  | Files { text; first; rest } ->
+      [ "content", `String text; "attachment_ids", attachment_ids (first :: rest) ]
+  | Voice_message file ->
+      [ "content", `String ""
+      ; "attachment_ids", attachment_ids [ file ]
+      ; "as_voice_message", `Bool true ]
+
 let encode ~workspace request =
   let target, operation_id = identity request in
   let fields =
@@ -64,10 +144,10 @@ let encode ~workspace request =
   `Assoc
     (match request with
      | Status _ -> fields
-     | Send { content; _ } ->
-         fields @
-         [ "keeper_name", `String target.keeper; "chat_id", `String target.chat_id
-         ; "content", `String content ])
+     | Send { body; _ } ->
+         fields
+         @ [ "keeper_name", `String target.keeper; "chat_id", `String target.chat_id ]
+         @ body_wire_fields body)
 
 let decode request json =
   let target, operation_id = identity request in

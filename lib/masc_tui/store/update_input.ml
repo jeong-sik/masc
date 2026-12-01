@@ -2984,6 +2984,20 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             in
                             Some ({ m with inline_modal = Some next_modal }, [])
                         | None -> None)
+                    | Nav.Discord_reply_form _, Some { key; value; _ }
+                      when String.equal key Discord_reply_store.delivery_field -> (
+                        match
+                          cycle_in Discord_reply_store.delivery_values
+                            (String.trim value)
+                        with
+                        | Some next_delivery ->
+                            let next_modal =
+                              Model.modal_update_active_field
+                                (fun _ -> next_delivery)
+                                modal
+                            in
+                            Some ({ m with inline_modal = Some next_modal }, [])
+                        | None -> None)
                     | ( Nav.Ma_keeper_assign_form _
                       , Some { key = "ma_runtime_id"; value; _ } ) -> (
                         let runtimes =
@@ -3164,6 +3178,19 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           Cmd.Paste_clipboard_image
                             { epoch = m.epoch; target = Cmd.Upload_for_board };
                         ] )
+                  | Keymap.Input.Char "v"
+                    when editable && norm.mods.ctrl && (not norm.mods.alt)
+                         && Option.is_some
+                              (Discord_reply_store.target_of_form modal.kind) ->
+                      Update_nav.attach_to_discord_reply ~now m modal
+                        ~name:"clipboard.png"
+                        ~upload:(fun target ->
+                          Cmd.Paste_clipboard_image { epoch = m.epoch; target })
+                  | Keymap.Input.Char "d"
+                    when editable && norm.mods.ctrl && (not norm.mods.alt)
+                         && Option.is_some
+                              (Discord_reply_store.target_of_form modal.kind) ->
+                      Update_nav.remove_from_discord_reply ~now m modal
                   | Keymap.Input.Char "u" when editable && norm.mods.ctrl && not norm.mods.alt ->
                       apply_modal_edit
                         (Update_nav.kill_to_start ~text:cur_val ~cursor:cur_pos)
@@ -4274,6 +4301,17 @@ let apply_paste ~now (m : Model.t) text =
                             path;
                           };
                       ] )
+                | None -> paste_into_field ()
+              else if
+                Option.is_some (Discord_reply_store.target_of_form modal.kind)
+              then
+                match Wire_attachment.resolve_local_media_file text with
+                | Some path ->
+                    Update_nav.attach_to_discord_reply ~now m modal
+                      ~name:(Filename.basename path)
+                      ~upload:(fun target ->
+                        Cmd.Upload_attachment_file
+                          { epoch = m.epoch; target; path })
                 | None -> paste_into_field ()
               else paste_into_field ())
     | Some (Nav.Settings _) when Config_store.is_editing_field m.config ->

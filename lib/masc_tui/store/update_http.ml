@@ -1101,7 +1101,7 @@ let apply_http_reply ~now (m : Model.t) reply =
              let attempt =
                Discord_reply_store.find ~epoch:m.epoch ~workspace target discord_replies
              in
-             let inline_modal, nav =
+             let inline_modal, nav, discord_replies =
                match m.inline_modal with
                | Some modal when
                    Option.exists
@@ -1113,8 +1113,14 @@ let apply_http_reply ~now (m : Model.t) reply =
                    in
                    let modal = { modal with fields; submitting = false } in
                    let modal_edit_cursor = String.length (Model.modal_active_field_value modal) in
-                   Some modal, { m.nav with modal_edit_cursor }
-               | other -> other, m.nav
+                   (* A reply refused at its first send gets its files back
+                      with its text. *)
+                   let discord_replies =
+                     Discord_reply_store.open_form ~epoch:m.epoch ~workspace target
+                       discord_replies
+                   in
+                   Some modal, { m.nav with modal_edit_cursor }, discord_replies
+               | other -> other, m.nav, discord_replies
              in
              ({ m with discord_replies; inline_modal; nav }, []))
   | Msg.Reply_auth_whoami (Ok whoami) ->

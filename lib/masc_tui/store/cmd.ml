@@ -648,6 +648,8 @@ type terminal_program =
 type attachment_upload_target =
   | Upload_for_keeper of string
   | Upload_for_board
+  | Upload_for_discord_reply of { upload_id : string }
+      (* The file of the Discord reply form that waits for this upload. *)
 
 type t =
   | Batch of t list

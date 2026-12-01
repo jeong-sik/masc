@@ -25660,8 +25660,8 @@ let test_wire_reads_the_open_work () =
        (with_open [ open_tool "Read" Wire_fleet.Tool_executing 4.0 ]))
 ;;
 
-let test_discord_reply_source_and_receipt () =
-  let open Wire_discord_reply in
+(* A Keeper chat with one recorded Discord row, its reply form open. *)
+let discord_reply_form content =
   let row =
     match Wire_fleet.decode_chat_history
             (Yojson.Safe.from_string
@@ -25692,34 +25692,260 @@ let test_discord_reply_source_and_receipt () =
       drafts = start.drafts |> Drafts.set_active_keeper keeper
                             |> Drafts.set_current_text "local Keeper draft" }
   in
-  let enter m =
-    Update.step ~now:t0 m (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  let posted cmds =
-    match List.filter_map
-            (function Cmd.Http_post { req = Cmd.Post_discord_reply { request; workspace }; _ } ->
-                 Some (request, workspace)
-               | _ -> None)
-            (Cmd.flatten cmds)
-    with
-    | [ item ] -> item
-    | _ -> Alcotest.fail "expected exactly one Discord HTTP request"
-  in
-  let received m request workspace result =
-    Update.step ~now:t1 m
-      (Msg.Http_reply { epoch = m.Model.epoch;
-                        reply = Msg.Reply_discord_reply { request; workspace; result } })
-    |> fst
-  in
   let palette, _ = Update.execute_slash ~now:t0 start Slash.Discord_reply in
-  let form, _ = enter palette in
-  let form =
-    match form.inline_modal with
-    | Some modal ->
-        { form with inline_modal =
-            Some (Model.modal_update_active_field (fun _ -> "  reply  ") modal) }
-    | None -> Alcotest.fail "Discord source did not open its reply form"
+  let form, _ =
+    Update.step ~now:t0 palette (Msg.Key_event (key Keymap.Input.Enter))
   in
+  match form.inline_modal with
+  | Some modal ->
+      { form with inline_modal =
+          Some (Model.modal_update_active_field (fun _ -> content) modal) }
+  | None -> Alcotest.fail "Discord source did not open its reply form"
+
+let discord_press ?ctrl m k =
+  Update.step ~now:t0 m (Msg.Key_event (key ?ctrl k))
+
+let discord_enter m = discord_press m Keymap.Input.Enter
+let discord_drop m = fst (discord_press ~ctrl:true m (Keymap.Input.Char "d"))
+
+let discord_requests cmds =
+  List.filter_map
+    (function
+      | Cmd.Http_post { req = Cmd.Post_discord_reply { request; workspace }; _ } ->
+          Some (request, workspace)
+      | _ -> None)
+    (Cmd.flatten cmds)
+
+let discord_posted cmds =
+  match discord_requests cmds with
+  | [ item ] -> item
+  | _ -> Alcotest.fail "expected exactly one Discord HTTP request"
+
+let discord_received m request workspace result =
+  Update.step ~now:t1 m
+    (Msg.Http_reply { epoch = m.Model.epoch;
+                      reply = Msg.Reply_discord_reply { request; workspace; result } })
+  |> fst
+
+let discord_status_error status =
+  Msg.Http_error { status; body = ""; api_error = None }
+
+let discord_sent_body = function
+  | Wire_discord_reply.Send { body; _ } -> body
+  | Wire_discord_reply.Status _ -> Alcotest.fail "expected Send"
+
+let discord_sent_ids request =
+  Wire_discord_reply.body_files (discord_sent_body request)
+  |> List.map (fun (a : Wire_attachment.t) -> a.attachment_id)
+
+let discord_modal_kind (m : Model.t) =
+  match m.inline_modal with
+  | Some modal -> modal.kind
+  | None -> Alcotest.fail "the Discord reply form is not open"
+
+let discord_attempt m =
+  Update_nav.discord_reply_attempt m (discord_modal_kind m)
+
+(* Each file on the form: its attachment id once it is uploaded. *)
+let discord_form_files m =
+  Update_nav.discord_reply_files m (discord_modal_kind m)
+  |> List.map (fun (file : Discord_reply_store.file) ->
+         match file.upload with
+         | Discord_reply_store.Uploading -> "uploading"
+         | Discord_reply_store.Uploaded a -> a.attachment_id
+         | Discord_reply_store.Upload_failed _ -> "failed")
+
+let discord_field key (m : Model.t) =
+  match m.inline_modal with
+  | Some modal -> Model.modal_field_raw_value ~key modal
+  | None -> Alcotest.fail "the Discord reply form is not open"
+
+let discord_attachment ?(mime_type = "image/png") tag : Wire_attachment.t =
+  let id = "att_" ^ String.make 64 tag in
+  { id; attachment_id = id; sha256 = None;
+    url = "/api/v1/attachments/" ^ id; mime_type;
+    kind = Wire_attachment.Kind_image; bytes = 8; width = None; height = None;
+    filename = Some "shot.png"; origin = None; retention = None }
+
+let with_discord_media_file f =
+  let path = Filename.temp_file "masc_tui_discord_" ".png" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove path)
+    (fun () ->
+      Out_channel.with_open_bin path (fun channel ->
+          Out_channel.output_string channel "\x89PNG\r\n\x1a\n");
+      f path)
+
+(* Pastes the path on the form and returns the upload the paste started. *)
+let discord_attach m path =
+  let m, cmds = Update.step ~now:t0 m (Msg.Paste_text path) in
+  let uploads =
+    List.filter_map
+      (function
+        | Cmd.Upload_attachment_file
+            { target = Cmd.Upload_for_discord_reply { upload_id }; path; _ } ->
+            Some (upload_id, path)
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  match uploads with
+  | [ (upload_id, uploaded_path) ] ->
+      Alcotest.(check string) "uploads the pasted file" path uploaded_path;
+      (m, upload_id)
+  | _ -> Alcotest.fail "expected exactly one Discord reply upload"
+
+let discord_uploaded ?epoch (m : Model.t) upload_id result =
+  Update.step ~now:t1 m
+    (Msg.Attachment_uploaded
+       { epoch = Option.value epoch ~default:m.epoch;
+         target = Cmd.Upload_for_discord_reply { upload_id };
+         filename = Some "shot.png"; result })
+  |> fst
+
+let discord_attached m path attachment =
+  let m, upload_id = discord_attach m path in
+  discord_uploaded m upload_id (Ok attachment)
+
+let discord_check_held label m =
+  Alcotest.(check int) label 0 (List.length (discord_requests (snd (discord_enter m))))
+
+let test_discord_reply_waits_for_its_files () =
+  with_discord_media_file @@ fun path ->
+  let a = discord_attachment 'a' in
+  let uploading, upload_id = discord_attach (discord_reply_form "see this") path in
+  Alcotest.(check string) "the path is not typed into the reply" "see this"
+    (discord_field Discord_reply_store.content_field uploading);
+  Alcotest.(check (list string)) "the file is on the form" [ "uploading" ]
+    (discord_form_files uploading);
+  discord_check_held "an uploading file holds the reply" uploading;
+  let failed = discord_uploaded uploading upload_id (Error "too large") in
+  Alcotest.(check (list string)) "a failed upload stays on the form" [ "failed" ]
+    (discord_form_files failed);
+  discord_check_held "a failed file holds the reply" failed;
+  let cleared = discord_drop failed in
+  Alcotest.(check (list string)) "Ctrl+D takes the file off" []
+    (discord_form_files cleared);
+  let text_only, _ = discord_posted (snd (discord_enter cleared)) in
+  Alcotest.(check (list string)) "then the text goes alone" []
+    (discord_sent_ids text_only);
+  let ready = discord_uploaded uploading upload_id (Ok a) in
+  let request, _ = discord_posted (snd (discord_enter ready)) in
+  Alcotest.(check (list string)) "an uploaded file goes with the reply"
+    [ a.attachment_id ] (discord_sent_ids request);
+  Alcotest.(check string) "beside its text" "see this"
+    (Wire_discord_reply.body_content (discord_sent_body request));
+  let twice = discord_attached ready path a in
+  discord_check_held "the same attachment twice holds the reply" twice
+
+let test_discord_reply_voice_message () =
+  with_discord_media_file @@ fun path ->
+  let sound = discord_attachment ~mime_type:"audio/ogg" 'b' in
+  let attached = discord_attached (discord_reply_form "") path sound in
+  let on_delivery = fst (discord_press attached Keymap.Input.Tab) in
+  let voice = fst (discord_press on_delivery Keymap.Input.Right) in
+  Alcotest.(check string) "the picker offers a voice message"
+    (Discord_reply_store.delivery_value Wire_discord_reply.As_voice_message)
+    (discord_field Discord_reply_store.delivery_field voice);
+  let request, _ = discord_posted (snd (discord_enter voice)) in
+  Alcotest.(check bool) "sends one voice message" true
+    (Wire_discord_reply.body_delivery (discord_sent_body request)
+     = Wire_discord_reply.As_voice_message);
+  Alcotest.(check (list string)) "of that file" [ sound.attachment_id ]
+    (discord_sent_ids request);
+  let typed =
+    match voice.inline_modal with
+    | Some modal ->
+        { voice with inline_modal =
+            Some (Model.modal_update_active_field (fun _ -> "ogg") modal) }
+    | None -> Alcotest.fail "the Discord reply form is not open"
+  in
+  discord_check_held "an unknown way to send is not guessed" typed
+
+let test_discord_reply_late_upload_results () =
+  with_discord_media_file @@ fun path ->
+  let a = discord_attachment 'a' in
+  let uploading, upload_id = discord_attach (discord_reply_form "see this") path in
+  let renewed = { uploading with epoch = Epoch.next uploading.epoch } in
+  let late = discord_uploaded ~epoch:uploading.epoch renewed upload_id (Ok a) in
+  Alcotest.(check (list string))
+    "an upload of the old connection does not fill the file" [ "failed" ]
+    (discord_form_files late);
+  discord_check_held "and the reply does not leave without it" late;
+  let closed = fst (discord_press uploading Keymap.Input.Escape) in
+  let arrived = discord_uploaded closed upload_id (Ok a) in
+  let reopened, _ =
+    Update_nav.open_inline_modal arrived (discord_modal_kind uploading)
+  in
+  Alcotest.(check (list string)) "a closed form takes no late file" []
+    (discord_form_files reopened)
+
+let test_discord_reply_recovers_its_files () =
+  let open Wire_discord_reply in
+  with_discord_media_file @@ fun path ->
+  let a = discord_attachment 'a' in
+  let ready = discord_attached (discord_reply_form "see this") path a in
+  let sending, cmds = discord_enter ready in
+  let request, workspace = discord_posted cmds in
+  let target, operation_id = identity request in
+  let status = Status { target; operation_id } in
+  let rejected =
+    discord_received sending request workspace (Error (discord_status_error 400))
+  in
+  Alcotest.(check (list string)) "a first refusal gives the files back"
+    [ a.attachment_id ] (discord_form_files rejected);
+  let corrected, _ = discord_posted (snd (discord_enter rejected)) in
+  Alcotest.(check bool) "the corrected reply is a new operation" false
+    (snd (identity corrected) = operation_id);
+  let unobserved =
+    discord_received sending request workspace
+      (Error (Msg.Transport Health.Timeout))
+  in
+  Alcotest.(check bool) "an unobserved operation cannot be dropped" false
+    (Discord_reply_store.can_discard (discord_attempt unobserved));
+  let kept = discord_drop unobserved in
+  Alcotest.(check bool) "and Ctrl+D keeps it" true
+    (fst (discord_posted (snd (discord_enter kept))) = status);
+  let checking, _ = discord_enter unobserved in
+  let absent =
+    discord_received checking status workspace (Error (discord_status_error 404))
+  in
+  let retrying, cmds = discord_enter absent in
+  Alcotest.(check bool) "the replay is the same operation with the same files"
+    true
+    (fst (discord_posted cmds) = request);
+  let refused =
+    discord_received retrying request workspace (Error (discord_status_error 400))
+  in
+  Alcotest.(check bool) "a refused replay is not yet known to be unrecorded"
+    false
+    (Discord_reply_store.can_discard (discord_attempt refused));
+  let rechecking, cmds = discord_enter refused in
+  Alcotest.(check bool) "so it reads the receipt" true
+    (fst (discord_posted cmds) = status);
+  let unrecorded =
+    discord_received rechecking status workspace (Error (discord_status_error 404))
+  in
+  Alcotest.(check bool) "the refused body is not sent again" true
+    (fst (discord_posted (snd (discord_enter unrecorded))) = status);
+  Alcotest.(check bool) "an unrecorded operation can be dropped" true
+    (Discord_reply_store.can_discard (discord_attempt unrecorded));
+  let dropped = discord_drop unrecorded in
+  Alcotest.(check bool) "dropping it opens the form again" true
+    (Discord_reply_store.can_compose (discord_attempt dropped));
+  Alcotest.(check string) "with the text it sent" "see this"
+    (discord_field Discord_reply_store.content_field dropped);
+  Alcotest.(check (list string)) "and its files" [ a.attachment_id ]
+    (discord_form_files dropped);
+  let rewritten, _ = discord_posted (snd (discord_enter dropped)) in
+  Alcotest.(check bool) "which go out as a new operation" false
+    (snd (identity rewritten) = operation_id)
+
+let test_discord_reply_source_and_receipt () =
+  let open Wire_discord_reply in
+  let form = discord_reply_form "  reply  " in
+  let enter = discord_enter in
+  let posted = discord_posted in
+  let received = discord_received in
   let other_workspace =
     { form with server_identity =
         { form.server_identity with workspace =
@@ -25735,9 +25961,7 @@ let test_discord_reply_source_and_receipt () =
   let target, operation_id = identity request in
   Alcotest.(check string) "exact original" "100003" target.origin.original_message_id;
   Alcotest.(check string) "exact thread" "100002" target.origin.channel_id;
-  let content =
-    match request with Send { content; _ } -> content | Status _ -> Alcotest.fail "expected Send"
-  in
+  let content = body_content (discord_sent_body request) in
   Alcotest.(check string) "keeps reply whitespace" "  reply  " content;
   Alcotest.(check string) "keeps the existing Keeper draft"
     "local Keeper draft" (Drafts.current_draft sending.drafts).text;
@@ -25760,16 +25984,19 @@ let test_discord_reply_source_and_receipt () =
   Alcotest.(check bool) "a replay conflict still checks the old operation" true
     (fst (posted (snd (enter conflicted))) = status);
   let epoch = Epoch.next sending.epoch in
-  let retained = Discord_reply_store.find ~epoch ~workspace target sending.discord_replies in
+  let resume store =
+    match Discord_reply_store.resume ~epoch ~workspace target store with
+    | Some resumed -> resumed
+    | None -> Alcotest.fail "no request resumes the operation"
+  in
+  let check, resumed = resume sending.discord_replies in
   Alcotest.(check bool) "reconnect keeps the original receipt ID" true
-    (Discord_reply_store.next_request ~target ~content:"" retained = Some status);
-  let check = Discord_reply_store.submit ~epoch ~workspace status sending.discord_replies in
+    (resumed = status);
   let absent_after_reconnect =
     Discord_reply_store.observe ~epoch ~workspace status (Error `Absent) check |> Option.get
   in
-  let attempt = Discord_reply_store.find ~epoch ~workspace target absent_after_reconnect in
   Alcotest.(check bool) "reconnect may query but cannot replay the old payload" true
-    (Discord_reply_store.next_request ~target ~content:"" attempt = Some status);
+    (snd (resume absent_after_reconnect) = status);
   let delivered = received checking status workspace (Ok (Delivered "100004")) in
   let attempt = Update_nav.discord_reply_attempt delivered (Option.get form.inline_modal).kind in
   Alcotest.(check bool) "server's delivered ID unlocks a fresh compose" true
@@ -26517,7 +26744,15 @@ let () =
             test_keeper_runtime_account_email ] );
       ( "discord_reply"
       , [ Alcotest.test_case "recorded origin and safe receipt recovery" `Quick
-            test_discord_reply_source_and_receipt ] );
+            test_discord_reply_source_and_receipt;
+          Alcotest.test_case "the reply waits for every attached file" `Quick
+            test_discord_reply_waits_for_its_files;
+          Alcotest.test_case "one sound file goes as a voice message" `Quick
+            test_discord_reply_voice_message;
+          Alcotest.test_case "a late upload fills no other form or connection" `Quick
+            test_discord_reply_late_upload_results;
+          Alcotest.test_case "files survive a refusal and an unrecorded operation can be dropped"
+            `Quick test_discord_reply_recovers_its_files ] );
       ( "uncached_knowledge_jumps"
       , [ Alcotest.test_case "uncached Board and wiki jumps show their target" `Quick
             test_uncached_knowledge_jumps ] );

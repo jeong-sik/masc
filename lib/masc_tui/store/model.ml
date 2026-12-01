@@ -3338,8 +3338,13 @@ let inline_modal_for kind =
           };
         ]
     | Nav.Discord_reply_form _ ->
-        [ { key = "discord_content"; label = Say.make ~ko:"Discord 답장" ~en:"Discord reply";
-            value = ""; required = false; secret = false } ]
+        [ { key = Discord_reply_store.content_field;
+            label = Say.make ~ko:"Discord 답장" ~en:"Discord reply";
+            value = ""; required = false; secret = false };
+          { key = Discord_reply_store.delivery_field;
+            label = Say.make ~ko:"첨부 보내기 (←→)" ~en:"Send attachments as (←→)";
+            value = Discord_reply_store.delivery_value Wire_discord_reply.As_files;
+            required = false; secret = false } ]
     | Nav.Keeper_operator_note_form _ ->
         [
           {
@@ -3668,13 +3673,17 @@ let modal_field_multiline (field : modal_form_field) =
   | "wiki_summary" | "wiki_body" | "wiki_note"
   | "description" | "source_text" | "value" | "args_json" | "addon_binding_json"
   | "goal_measure_spec"
-  | "discord_content"
   | "ma_turn_message"
   | "addon_action_payload" -> true
-  | _ -> false
+  | key -> String.equal key Discord_reply_store.content_field
 
 let modal_field_help ~key =
   match key with
+  | key when String.equal key Discord_reply_store.delivery_field ->
+      Some
+        (Say.make
+           ~ko:"files: 파일로 첨부 | voice: 음성 파일 1개를 음성 메시지로(글 없음)"
+           ~en:"files: attach as files | voice: one sound file as a voice message, no text")
   | "memory_act" ->
       Some
         (Say.make

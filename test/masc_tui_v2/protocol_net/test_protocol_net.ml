@@ -9034,12 +9034,113 @@ let test_host_storage_enospc_recency_and_voice_rms () =
   Alcotest.(check bool) "Linux pulse ffmpeg argv uses pulse format" true
     (Array.exists (String.equal "pulse") pulse_argv)
 
+(* A Discord reply is text, files with or without text, or one voice message.
+   The text-only request keeps the fields it had before files. *)
+let test_discord_reply_body_wire () =
+  let open Wire_discord_reply in
+  let file ?(mime_type = "image/png") tag : Wire_attachment.t =
+    let id = Printf.sprintf "att_%064d" tag in
+    { id; attachment_id = id; sha256 = None;
+      url = "/api/v1/attachments/" ^ id; mime_type;
+      kind = Wire_attachment.Kind_image; bytes = 8; width = None;
+      height = None; filename = None; origin = None; retention = None }
+  in
+  let workspace : Wire_work.expected_workspace =
+    { base_path = "/workspace"; masc_root = "/workspace/.masc" }
+  in
+  let target =
+    { keeper = "alpha"; chat_id = "row";
+      origin =
+        { guild_id = Some "100000"; channel_id = "100002";
+          original_message_id = "100003" } }
+  in
+  let sent body =
+    Yojson.Safe.to_string
+      (encode ~workspace (Send { target; operation_id = "op"; body }))
+  in
+  let wire fields =
+    Yojson.Safe.to_string
+      (`Assoc
+         ([ ("expected_workspace", Wire_work.encode_expected_workspace workspace);
+            ("operation_id", `String "op");
+            ("keeper_name", `String "alpha");
+            ("chat_id", `String "row") ]
+          @ fields))
+  in
+  let ids (files : Wire_attachment.t list) =
+    `List
+      (List.map (fun (f : Wire_attachment.t) -> `String f.attachment_id) files)
+  in
+  let refusal = function
+    | Empty_reply -> "empty"
+    | Too_many_files -> "too many"
+    | Repeated_file f -> "repeated " ^ f.attachment_id
+    | Voice_needs_one_file -> "voice needs one file"
+    | Voice_carries_no_text -> "voice carries no text"
+    | Voice_needs_audio f -> "voice needs audio " ^ f.attachment_id
+  in
+  let body ~content ~delivery files =
+    match make_body ~content ~delivery files with
+    | Ok body -> body
+    | Error error -> Alcotest.failf "refused: %s" (refusal error)
+  in
+  let refused label expected ~content ~delivery files =
+    match make_body ~content ~delivery files with
+    | Ok _ -> Alcotest.failf "%s: accepted" label
+    | Error error -> Alcotest.(check string) label expected (refusal error)
+  in
+  Alcotest.(check string) "text keeps its whitespace and names no file field"
+    (wire [ ("content", `String "  reply  ") ])
+    (sent (body ~content:"  reply  " ~delivery:As_files []));
+  let first = file 1 and second = file 2 in
+  Alcotest.(check string) "files keep their order beside the text"
+    (wire
+       [ ("content", `String "see");
+         ("attachment_ids", ids [ first; second ]) ])
+    (sent (body ~content:"see" ~delivery:As_files [ first; second ]));
+  Alcotest.(check string) "blank text beside files is the empty string"
+    (wire [ ("content", `String ""); ("attachment_ids", ids [ first ]) ])
+    (sent (body ~content:"  \n " ~delivery:As_files [ first ]));
+  List.iteri
+    (fun index mime_type ->
+      let sound = file ~mime_type (100 + index) in
+      Alcotest.(check string) ("voice message of " ^ mime_type)
+        (wire
+           [ ("content", `String "");
+             ("attachment_ids", ids [ sound ]);
+             ("as_voice_message", `Bool true) ])
+        (sent (body ~content:"  " ~delivery:As_voice_message [ sound ])))
+    [ "audio/mpeg"; "audio/wav"; "audio/ogg"; "audio/mp4"; "audio/webm" ];
+  let many count = List.init count (fun index -> file (index + 1)) in
+  Alcotest.(check int) "the most files one reply carries" max_files
+    (List.length
+       (body_files (body ~content:"" ~delivery:As_files (many max_files))));
+  refused "one file more than the limit" "too many" ~content:""
+    ~delivery:As_files (many (max_files + 1));
+  refused "blank text and no file" "empty" ~content:"   " ~delivery:As_files [];
+  refused "the same attachment id twice" ("repeated " ^ first.attachment_id)
+    ~content:"x" ~delivery:As_files [ first; second; first ];
+  let sound = file ~mime_type:"audio/ogg" 3 in
+  refused "voice without a file" "voice needs one file" ~content:""
+    ~delivery:As_voice_message [];
+  refused "voice with two files" "voice needs one file" ~content:""
+    ~delivery:As_voice_message [ sound; file ~mime_type:"audio/wav" 4 ];
+  refused "voice with text" "voice carries no text" ~content:"hi"
+    ~delivery:As_voice_message [ sound ];
+  let midi = file ~mime_type:"audio/midi" 5 in
+  refused "MIDI is not sound" ("voice needs audio " ^ midi.attachment_id)
+    ~content:"" ~delivery:As_voice_message [ midi ];
+  refused "an image is not sound" ("voice needs audio " ^ first.attachment_id)
+    ~content:"" ~delivery:As_voice_message [ first ]
+
 let () =
   Alcotest.run "masc_tui_v2_protocol_net"
     [
       ( "protocol"
       , [
           Alcotest.test_case "wire_common" `Quick test_wire_common;
+          Alcotest.test_case "discord reply body wire" `Quick
+            test_discord_reply_body_wire;
           Alcotest.test_case "tool_result_ready_and_trace_tools_dedup" `Quick
             test_tool_result_ready_and_trace_tools_dedup;
           Alcotest.test_case "layer3_repos_pulls_observation_and_board_meta" `Quick

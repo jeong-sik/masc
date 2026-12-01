@@ -941,6 +941,7 @@ val with_run_lifecycle_events :
 
 val host_stop_result :
   keeper_name:string ->
+  ?keeper_turn_id:int ->
   runtime_id:string ->
   model:string ->
   session_id:string ->
@@ -964,8 +965,9 @@ val host_stop_result :
     occupied when the adapter saw one (Claude Code's assistant frames).
 
     Non-failed stops carry a one-attempt runtime observation (masc#31312)
-    with its terminal log attributed to [keeper_name]:
-    the vendor loop did run to reach this boundary, and a [None] observation
+    with its terminal log attributed to [keeper_name] and the optional MASC
+    turn number [keeper_turn_id]. [turn_id] identifies the vendor response.
+    The vendor loop did run to reach this boundary, and a [None] observation
     here made every host-stopped turn classify as [Runtime_not_observed],
     which the operator disposition surfaced as "unmapped_runtime_state". *)
 

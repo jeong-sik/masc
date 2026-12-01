@@ -140,6 +140,7 @@ let with_run_lifecycle_events ~event_bus ~keeper_name run =
 
 let host_stop_result
       ~keeper_name
+      ?keeper_turn_id
       ~runtime_id
       ~model
       ~session_id
@@ -173,7 +174,8 @@ let host_stop_result
        get here, so record that attempt the same way the in-loop terminal
        does. *)
     let capture =
-      Runtime_observation.create_attempt_capture ~keeper_name ~runtime_id ()
+      Runtime_observation.create_attempt_capture
+        ~keeper_name ?turn_id:keeper_turn_id ~runtime_id ()
     in
     Runtime_observation.record_attempt_terminal
       capture

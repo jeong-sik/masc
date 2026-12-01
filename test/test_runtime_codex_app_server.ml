@@ -5094,7 +5094,7 @@ supports_native_streaming = false
 let fixture_trace_with_no_completed_turn = "fixture-trace-no-completed-turn"
 
 let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projection
-    ?official_client_composed_context
+    ?runtime_manifest_context ?official_client_composed_context
     ?on_memory_capacity_refusal
     ?(initial_messages = []) ?base_path ?raw_trace_path ?session_id
     ?on_native_tool_progress ?on_native_tool_completion ?on_event ?on_request_attribution ?(keeper_name = "codex-fixture")
@@ -5157,6 +5157,7 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
                       ~agent_core_tools:tools
                       ~initial_messages
                       ?model_input_projection
+                      ?runtime_manifest_context
                       ?official_client_composed_context
                       ?on_memory_capacity_refusal
                       ?accept
@@ -5861,13 +5862,22 @@ let test_keeper_dispatches_codex_turn_runtime () =
 
 let test_keeper_retains_codex_http_terminal () =
   let keeper_name = "codex-http-terminal-fixture" in
+  let keeper_turn_id = 73 in
+  let runtime_manifest_context : Masc.Keeper_runtime_manifest.turn_context =
+    { manifest_keeper_name = keeper_name
+    ; manifest_trace_id = fixture_trace_with_no_completed_turn
+    ; manifest_keeper_turn_id = Some keeper_turn_id
+    }
+  in
   Log.set_level Log.Info;
   with_fixture
     [ init_result; account_chatgpt; thread_result; turn_result;
       failed_http_terminal ~turn_id:"turn-1" ~status:502 ]
     (fun cli_path ->
       let since_seq = (Log.Ring.bounds ()).total - 1 in
-      let result = run_keeper_turn ~keeper_name ~cli_path ~model:"gpt-fixture" () in
+      let result =
+        run_keeper_turn ~keeper_name ~runtime_manifest_context ~cli_path ~model:"gpt-fixture" ()
+      in
       check bool "the Keeper still receives a failed turn" true (Result.is_error result);
       let rows =
         Log.Ring.recent ~since_seq ~module_filter:"Telemetry" ~order:`Oldest_first ()
@@ -5884,6 +5894,10 @@ let test_keeper_retains_codex_http_terminal () =
           check bool "the execution keeps the reported status and elapsed time" true
             (field "error_message" terminal = `String "Codex reported HTTP 502"
              && (match field "latency_ms" terminal with `Int ms -> ms >= 0 | _ -> false));
+          check (option int) "execution is attributed to the Keeper turn"
+            (Some keeper_turn_id) terminal.turn_id;
+          check (option int) "host decision names the same Keeper turn"
+            (Some keeper_turn_id) host.turn_id;
           check bool "the host decision joins the original captured execution" true
             (field "observation_id" terminal = field "observation_id" host)
       | _ -> fail "expected one execution event and its host rejection")

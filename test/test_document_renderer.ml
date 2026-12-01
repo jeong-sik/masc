@@ -1,0 +1,720 @@
+open Masc
+
+let test_png_1x1 =
+  (* Minimal valid 1x1 RGB PNG (IHDR + IDAT + IEND). *)
+  "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+;;
+
+let test_pdf_bytes = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+
+let sha256 s = Agent_core_sha256.(to_hex (digest_string s))
+
+let with_temp_base fn =
+  let dir = Filename.temp_dir "masc-doc-renderer-test-" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      try Fs_compat.remove_tree dir with
+      | Sys_error _ | Unix.Unix_error _ -> ())
+    (fun () -> fn dir)
+;;
+
+let make_renderer ?(digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111") ?(rev = "1") () =
+  { Document_renderer.runtime = Lane_addon_types.Docker
+  ; image_digest = digest
+  ; revision = rev
+  }
+;;
+
+let make_bad_tar_with_typeflag ~name ~typeflag =
+  let header = Bytes.make 512 '\000' in
+  Bytes.blit_string name 0 header 0 (String.length name);
+  Bytes.blit_string "0000644\000" 0 header 100 8;
+  Bytes.blit_string "0000000\000" 0 header 108 8;
+  Bytes.blit_string "0000000\000" 0 header 116 8;
+  Bytes.blit_string "00000000000\000" 0 header 124 12;
+  Bytes.blit_string "00000000000\000" 0 header 136 12;
+  Bytes.fill header 148 8 ' ';
+  Bytes.set header 156 typeflag;
+  Bytes.blit_string "ustar\000" 0 header 257 6;
+  Bytes.blit_string "00" 0 header 263 2;
+  let sum = ref 0 in
+  for i = 0 to 511 do
+    sum := !sum + Char.code (Bytes.get header i)
+  done;
+  let chk = Printf.sprintf "%06o\000 " !sum in
+  Bytes.blit_string chk 0 header 148 8;
+  Bytes.to_string header ^ String.make 1024 '\000'
+;;
+
+let test_tar_security () =
+  let archive =
+    match Document_renderer_tar.create_tar [ "manifest.json", "{}"; "page-1.png", test_png_1x1 ] with
+    | Ok s -> s
+    | Error e -> Alcotest.fail e
+  in
+  (match
+     Document_renderer_tar.extract_closed
+       ~allowed:(fun n -> n = "manifest.json" || n = "page-1.png")
+       ~max_bytes:Document_renderer.render_output_max_bytes
+       archive
+   with
+   | Ok [ ("manifest.json", "{}"); ("page-1.png", png) ] ->
+     Alcotest.(check string) "png roundtrip" test_png_1x1 png
+   | Ok _ -> Alcotest.fail "unexpected entries"
+   | Error e -> Alcotest.fail (Document_renderer_tar.error_to_string e));
+  let symlink_tar = make_bad_tar_with_typeflag ~name:"page-1.png" ~typeflag:'2' in
+  (match
+     Document_renderer_tar.extract_closed
+       ~allowed:(fun _ -> true)
+       ~max_bytes:100_000
+       symlink_tar
+   with
+   | Error (Document_renderer_tar.Unsupported_entry_type { typeflag = '2'; _ }) -> ()
+   | Error
+       ( Document_renderer_tar.Unsupported_entry_type _
+       | Document_renderer_tar.Truncated_archive
+       | Document_renderer_tar.Bad_checksum _
+       | Document_renderer_tar.Invalid_header _
+       | Document_renderer_tar.Invalid_path _
+       | Document_renderer_tar.Disallowed_entry _
+       | Document_renderer_tar.Duplicate_entry _
+       | Document_renderer_tar.Output_too_large _ )
+   | Ok _ -> Alcotest.fail "symlink entry must be rejected");
+  let traversal_tar = make_bad_tar_with_typeflag ~name:"../evil.png" ~typeflag:'0' in
+  (match
+     Document_renderer_tar.extract_closed
+       ~allowed:(fun _ -> true)
+       ~max_bytes:100_000
+       traversal_tar
+   with
+   | Error (Document_renderer_tar.Invalid_path _) -> ()
+   | Error
+       ( Document_renderer_tar.Unsupported_entry_type _
+       | Document_renderer_tar.Truncated_archive
+       | Document_renderer_tar.Bad_checksum _
+       | Document_renderer_tar.Invalid_header _
+       | Document_renderer_tar.Disallowed_entry _
+       | Document_renderer_tar.Duplicate_entry _
+       | Document_renderer_tar.Output_too_large _ )
+   | Ok _ -> Alcotest.fail "path traversal entry must be rejected");
+  (match
+     Document_renderer_tar.extract_closed
+       ~allowed:(fun n -> n = "manifest.json")
+       ~max_bytes:100_000
+       archive
+   with
+   | Error (Document_renderer_tar.Disallowed_entry "page-1.png") -> ()
+   | Error
+       ( Document_renderer_tar.Disallowed_entry _
+       | Document_renderer_tar.Unsupported_entry_type _
+       | Document_renderer_tar.Truncated_archive
+       | Document_renderer_tar.Bad_checksum _
+       | Document_renderer_tar.Invalid_header _
+       | Document_renderer_tar.Invalid_path _
+       | Document_renderer_tar.Duplicate_entry _
+       | Document_renderer_tar.Output_too_large _ )
+   | Ok _ -> Alcotest.fail "disallowed filename must be rejected");
+  (match
+     Document_renderer_tar.extract_closed
+       ~allowed:(fun _ -> true)
+       ~max_bytes:10
+       archive
+   with
+   | Error (Document_renderer_tar.Output_too_large _) -> ()
+   | Error
+       ( Document_renderer_tar.Unsupported_entry_type _
+       | Document_renderer_tar.Truncated_archive
+       | Document_renderer_tar.Bad_checksum _
+       | Document_renderer_tar.Invalid_header _
+       | Document_renderer_tar.Invalid_path _
+       | Document_renderer_tar.Disallowed_entry _
+       | Document_renderer_tar.Duplicate_entry _ )
+   | Ok _ -> Alcotest.fail "oversized archive must be rejected")
+;;
+
+let test_container_isolation_args () =
+  let args =
+    Document_renderer.container_create_arguments
+      ~runtime:Lane_addon_types.Docker
+      ~name:"masc-doc-test"
+      ~instance_id:"inst-1"
+      ~scope:"document-renderer:scope"
+      ~image:"sha256:abcd"
+      (Document_renderer.Render Document_format.Docx)
+  in
+  let has_pair a b =
+    let rec loop = function
+      | x :: y :: rest -> (x = a && y = b) || loop (y :: rest)
+      | _ -> false
+    in
+    loop args
+  in
+  Alcotest.(check bool) "pull never" true (has_pair "--pull" "never");
+  Alcotest.(check bool) "network none" true (has_pair "--network" "none");
+  Alcotest.(check bool) "cap drop ALL" true (has_pair "--cap-drop" "ALL");
+  Alcotest.(check bool) "read-only" true (List.mem "--read-only" args);
+  Alcotest.(check bool) "tmpfs present" true (List.mem "--tmpfs" args);
+  Alcotest.(check bool) "no host bind mount" false (List.mem "--mount" args);
+  Alcotest.(check bool) "no volume flag" false (List.mem "-v" args)
+;;
+
+let test_rendition_invariants_and_etag () =
+  let r1 = make_renderer ~rev:"1" () in
+  let r2 = make_renderer ~rev:"2" () in
+  let src_sha = sha256 "doc-bytes" in
+  let png_sha = sha256 test_png_1x1 in
+  let pdf_sha = sha256 test_pdf_bytes in
+  let txt_sha = sha256 "hello" in
+  let valid_pdf =
+    Document_renderer.make_rendition
+      ~source_sha256:src_sha
+      ~renderer:r1
+      ~format:Document_format.Pdf
+      ~pages:
+        (Document_renderer.From_pdf
+           { boxes = [ { index = 1; width_pt = 595.0; height_pt = 842.0 } ]
+           ; first = { index = 1; png_sha256 = png_sha; width_px = 1; height_px = 1 }
+           })
+      ~pdf:(Document_renderer.Pdf_ready { sha256 = pdf_sha })
+      ~text:Document_renderer.Builtin_pdf_reader
+  in
+  Alcotest.(check bool) "valid PDF rendition" true (Result.is_ok valid_pdf);
+  let bad_hwp =
+    Document_renderer.make_rendition
+      ~source_sha256:src_sha
+      ~renderer:r1
+      ~format:Document_format.Hwp
+      ~pages:
+        (Document_renderer.From_pdf
+           { boxes = [ { index = 1; width_pt = 595.0; height_pt = 842.0 } ]
+           ; first = { index = 1; png_sha256 = png_sha; width_px = 1; height_px = 1 }
+           })
+      ~pdf:(Document_renderer.Pdf_ready { sha256 = pdf_sha })
+      ~text:(Document_renderer.Extracted { sha256 = txt_sha })
+  in
+  Alcotest.(check bool) "HWP cannot be From_pdf" true (Result.is_error bad_hwp);
+  let etag1 = Document_renderer.rendition_etag ~renderer:r1 ~content_digest:png_sha in
+  let etag2 = Document_renderer.rendition_etag ~renderer:r2 ~content_digest:png_sha in
+  Alcotest.(check bool) "ETag changes with renderer revision" true (etag1 <> etag2);
+  let unavail_json = Document_renderer.outcome_to_json (Document_renderer.Unavailable Image_missing) in
+  Alcotest.(check bool) "Unavailable is not decodable as cached outcome" true
+    (Result.is_error (Document_renderer.outcome_of_json unavail_json));
+  let valid_rendition = Result.get_ok valid_pdf in
+  let encoded = Yojson.Safe.to_string (Document_renderer.outcome_to_json (Rendered valid_rendition)) in
+  let decoded = Document_renderer.outcome_of_json (Yojson.Safe.from_string encoded) in
+  Alcotest.(check bool) "Rendered outcome JSON roundtrips" true (Result.is_ok decoded)
+;;
+
+let test_office_cache_pages_and_gc () =
+  with_temp_base (fun base_path ->
+    let renderer_ref = ref (make_renderer ~rev:"1" ()) in
+    let render_calls = ref 0 in
+    let page_calls = ref 0 in
+    let available = ref false in
+    let runner : Document_renderer.runner =
+      { resolve_renderer =
+          (fun () ->
+            if !available then Ok !renderer_ref else Error Document_renderer.Image_missing)
+      ; run =
+          (fun ~renderer:_ ~base_path:_ ~op ~stdin:_ ->
+            match op with
+            | Document_renderer.Render Document_format.Docx ->
+              incr render_calls;
+              let manifest =
+                {|{"format":"docx","pages_kind":"from_pdf","boxes":[{"index":1,"width_pt":595,"height_pt":842},{"index":2,"width_pt":595,"height_pt":842}],"first":{"index":1,"width_px":1,"height_px":1}}|}
+              in
+              let tar =
+                Result.get_ok
+                  (Document_renderer_tar.create_tar
+                     [ "manifest.json", manifest
+                     ; "document.pdf", test_pdf_bytes
+                     ; "page-1.png", test_png_1x1
+                     ; "text.md", "# Title\n\n한글 본문"
+                     ])
+              in
+              Document_renderer.Reply_tar { stdout = tar; stderr = "" }
+            | Document_renderer.Page 2 ->
+              incr page_calls;
+              let tar =
+                Result.get_ok (Document_renderer_tar.create_tar [ "page-2.png", test_png_1x1 ])
+              in
+              Document_renderer.Reply_tar { stdout = tar; stderr = "" }
+            | Document_renderer.Render
+                ( Document_format.Pdf
+                | Document_format.Hwp
+                | Document_format.Hwpx
+                | Document_format.Doc
+                | Document_format.Xls
+                | Document_format.Xlsx
+                | Document_format.Ppt
+                | Document_format.Pptx )
+            | Document_renderer.Page _
+            | Document_renderer.Pdf _ ->
+              Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
+      ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
+      }
+    in
+    let src_bytes = "fake-docx-source" in
+    let src_sha = sha256 src_bytes in
+    (* Unavailable must NOT be cached: flipping available=true immediately succeeds. *)
+    (match
+       Document_renderer.ensure_rendition
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ()
+     with
+     | Document_renderer.Unavailable Document_renderer.Image_missing -> ()
+     | Document_renderer.Unavailable
+         ( Document_renderer.Engine_unreachable _
+         | Document_renderer.Spawn_failed _
+         | Document_renderer.Timed_out
+         | Document_renderer.Output_invalid _
+         | Document_renderer.Cancelled )
+     | Document_renderer.Rendered _
+     | Document_renderer.Refused _ ->
+       Alcotest.fail "expected Image_missing while unavailable");
+    available := true;
+    (match
+       Document_renderer.ensure_rendition
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ()
+     with
+     | Document_renderer.Rendered r ->
+       Alcotest.(check int) "page count" 2 (Document_renderer.page_count r)
+     | Document_renderer.Refused _ | Document_renderer.Unavailable _ ->
+       Alcotest.fail "expected Rendered after becoming available");
+    (* Second call must hit cache without re-running worker. *)
+    ignore
+      (Document_renderer.ensure_rendition
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ());
+    Alcotest.(check int) "render ran once" 1 !render_calls;
+    (* Page 2 renders on demand and caches; page 3 is out of range. *)
+    (match
+       Document_renderer.get_page_png
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ~page:2
+         ()
+     with
+     | Ok (png, _, _) -> Alcotest.(check string) "page 2 png" test_png_1x1 png
+     | Error _ -> Alcotest.fail "page 2 should succeed");
+    ignore
+      (Document_renderer.get_page_png
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ~page:2
+         ());
+    Alcotest.(check int) "page 2 rendered once" 1 !page_calls;
+    (match
+       Document_renderer.get_page_png
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ~page:3
+         ()
+     with
+     | Error (Document_renderer.Page_out_of_range { page = 3; page_count = 2 }) -> ()
+     | Error
+         ( Document_renderer.Page_out_of_range _
+         | Document_renderer.Page_refused _
+         | Document_renderer.Page_unavailable _ )
+     | Ok _ -> Alcotest.fail "page 3 must be Page_out_of_range");
+    (* Scaled page PNG cache path lives inside rendition dir and is cleaned by prune. *)
+    let old_scaled_path =
+      Result.get_ok
+        (Document_renderer.page_scaled_cache_path
+           ~base_path
+           ~source_sha256:src_sha
+           ~renderer:!renderer_ref
+           ~page:1
+           ~max_px:320)
+    in
+    ignore (Fs_compat.save_file_atomic_strict old_scaled_path test_png_1x1);
+    Alcotest.(check bool) "scaled page cached inside rendition dir" true (Sys.file_exists old_scaled_path);
+    (* Extracted text matches UTF-8 markdown. *)
+    (match
+       Document_renderer.get_extracted_text
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ()
+     with
+     | Ok (txt, _, _) -> Alcotest.(check string) "extracted text" "# Title\n\n한글 본문" txt
+     | Error _ -> Alcotest.fail "extracted text should succeed");
+    (* Prune stale renditions removes old renderer key, keeps new one. *)
+    let old_key = Document_renderer.renderer_key !renderer_ref in
+    renderer_ref := make_renderer ~rev:"2" ();
+    let new_key = Document_renderer.renderer_key !renderer_ref in
+    ignore
+      (Document_renderer.ensure_rendition
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ());
+    let store = Attachment_store.create ~base_path in
+    (match Attachment_store.prune_stale_renditions store ~current_renderer_key:new_key with
+     | Ok n -> Alcotest.(check int) "pruned old renderer key" 1 n
+     | Error e -> Alcotest.fail e);
+    let rdir = Result.get_ok (Attachment_store.renditions_dir store ~sha256:src_sha) in
+    Alcotest.(check bool) "old key removed" false (Sys.file_exists (Filename.concat rdir old_key));
+    Alcotest.(check bool) "old scaled page reclaimed by prune" false (Sys.file_exists old_scaled_path);
+    Alcotest.(check bool) "new key kept" true (Sys.file_exists (Filename.concat rdir new_key));
+    (* delete_unreferenced cleans renditions/<aa>/<sha>/ completely. *)
+    ignore (Attachment_store.delete_unreferenced store ~sha256:src_sha);
+    Alcotest.(check bool) "renditions dir removed on GC" false (Sys.file_exists rdir))
+;;
+
+let test_hwp_prerendered_and_on_demand_pdf () =
+  with_temp_base (fun base_path ->
+    let renderer = make_renderer ~rev:"1" () in
+    let pdf_calls = ref 0 in
+    let runner : Document_renderer.runner =
+      { resolve_renderer = (fun () -> Ok renderer)
+      ; run =
+          (fun ~renderer:_ ~base_path:_ ~op ~stdin:_ ->
+            match op with
+            | Document_renderer.Render Document_format.Hwp ->
+              let manifest =
+                {|{"format":"hwp","pages_kind":"prerendered","pages":[{"index":1,"width_px":1,"height_px":1}]}|}
+              in
+              let tar =
+                Result.get_ok
+                  (Document_renderer_tar.create_tar
+                     [ "manifest.json", manifest
+                     ; "page-1.png", test_png_1x1
+                     ; "text.md", "## 1쪽\n\n한글 문서"
+                     ])
+              in
+              Document_renderer.Reply_tar { stdout = tar; stderr = "" }
+            | Document_renderer.Pdf Document_format.Hwp ->
+              incr pdf_calls;
+              let tar =
+                Result.get_ok
+                  (Document_renderer_tar.create_tar [ "document.pdf", test_pdf_bytes ])
+              in
+              Document_renderer.Reply_tar { stdout = tar; stderr = "" }
+            | Document_renderer.Render
+                ( Document_format.Pdf
+                | Document_format.Hwpx
+                | Document_format.Doc
+                | Document_format.Docx
+                | Document_format.Xls
+                | Document_format.Xlsx
+                | Document_format.Ppt
+                | Document_format.Pptx )
+            | Document_renderer.Pdf
+                ( Document_format.Pdf
+                | Document_format.Hwpx
+                | Document_format.Doc
+                | Document_format.Docx
+                | Document_format.Xls
+                | Document_format.Xlsx
+                | Document_format.Ppt
+                | Document_format.Pptx )
+            | Document_renderer.Page _ ->
+              Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
+      ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
+      }
+    in
+    let src_bytes = "fake-hwp-source" in
+    let src_sha = sha256 src_bytes in
+    (match
+       Document_renderer.get_rendition_pdf
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Hwp
+         ~source_bytes:src_bytes
+         ()
+     with
+     | Ok (pdf, _, _) -> Alcotest.(check string) "on-demand HWP PDF" test_pdf_bytes pdf
+     | Error _ -> Alcotest.fail "on-demand HWP PDF should succeed");
+    ignore
+      (Document_renderer.get_rendition_pdf
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Hwp
+         ~source_bytes:src_bytes
+         ());
+    Alcotest.(check int) "HWP PDF generated once" 1 !pdf_calls)
+;;
+
+let find_input path =
+  match
+    List.find_opt
+      (fun (f : Document_renderer_image.file) -> String.equal f.path path)
+      Document_renderer_image.image_inputs
+  with
+  | Some f -> f.contents
+  | None -> Alcotest.fail ("missing image input: " ^ path)
+;;
+
+let test_image_dockerfile_pins_rhwp_and_natural_sort () =
+  let df = find_input "Dockerfile" in
+  let worker_py = find_input "worker.py" in
+  let has sub haystack =
+    let n = String.length sub in
+    let m = String.length haystack in
+    let rec loop i =
+      if i + n > m then false
+      else if String.equal (String.sub haystack i n) sub then true
+      else loop (i + 1)
+    in
+    loop 0
+  in
+  Alcotest.(check bool)
+    "uses glibc >= 2.39 base image"
+    true
+    (has "FROM debian:trixie-slim" df);
+  Alcotest.(check bool)
+    "extracts rhwp/rhwp binary directly"
+    true
+    (has {|tar -xzf "/tmp/${asset}" -C /usr/local/bin --strip-components=1 rhwp/rhwp|} df);
+  Alcotest.(check bool)
+    "smoke-checks rhwp executable at build time"
+    true
+    (has "/usr/local/bin/rhwp --version" df);
+  Alcotest.(check bool)
+    "pins amd64 sha256"
+    true
+    (has
+       "ARG RHWP_SHA256_AMD64=9283dd9ecd3182ddb50eeba9a2f26d2d23b5386e39defb081e52a3706916e65d"
+       df);
+  Alcotest.(check bool)
+    "pins arm64 sha256"
+    true
+    (has
+       "ARG RHWP_SHA256_ARM64=85d17b51b96badadafd4a1f890c0d182a44d3100ff1a9f41c9235bf901f4cdd8"
+       df);
+  Alcotest.(check bool) "enforces non-empty expected_sha" true (has {|test -n "${expected_sha}"|} df);
+  Alcotest.(check bool)
+    "worker uses natural_sort_key"
+    true
+    (has "key=natural_sort_key" worker_py);
+  Alcotest.(check bool)
+    "worker emits corrupt refusal for tool/output failures"
+    true
+    (has {|fail_refusal("corrupt",|} worker_py);
+  Alcotest.(check bool)
+    "worker keeps signal/exec exits as unavailable"
+    true
+    (has "SIGNAL_OR_EXEC_EXIT_MIN = 126" worker_py)
+;;
+
+let test_worker_refusal_after_noisy_tool_output () =
+  with_temp_base (fun dir ->
+    let worker = Filename.concat dir "worker.py" in
+    Out_channel.with_open_bin worker (fun out -> output_string out (find_input "worker.py"));
+    let exercise =
+      {|import runpy, sys
+run = runpy.run_path(sys.argv[1])["run_cmd"]
+tool = "import sys; print('w' * 8000, file=sys.stderr); print('가' * 500, file=sys.stderr); sys.exit(int(sys.argv[1]))"
+for status in ("0", "1"):
+    run([sys.executable, "-c", tool, status])
+|}
+    in
+    let error_path = Filename.concat dir "worker.stderr" in
+    let fd = Unix.openfile error_path [ Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY ] 0o600 in
+    let pid =
+      Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+        Unix.create_process "python3" [| "python3"; "-I"; "-c"; exercise; worker |]
+          Unix.stdin Unix.stdout fd)
+    in
+    let _, status = Unix.waitpid [] pid in
+    Alcotest.(check bool) "worker reports a document refusal" true (status = Unix.WEXITED 2);
+    let stderr = In_channel.with_open_bin error_path In_channel.input_all in
+    let _, refusal = Document_renderer.capture_stderr_chunks [ stderr ] in
+    match refusal with
+    | Some (Document_renderer.Corrupt { evidence }) ->
+      Alcotest.(check bool) "multibyte diagnostic reaches the host" true
+        (String.ends_with ~suffix:"가" evidence)
+    | Some (Document_renderer.Empty_document | Document_renderer.Output_too_large _) | None ->
+      Alcotest.fail "worker refusal missing at host")
+;;
+
+let test_corrupt_refusal_persists_and_short_circuits_queue () =
+  (* 1. Host parser maps worker MASC_DOC_REFUSAL markers to closed refusals. *)
+  (match
+     Document_renderer.parse_structured_refusal
+       "warning: bad zip header\nMASC_DOC_REFUSAL:corrupt:soffice exited 1: invalid archive\n"
+   with
+   | Some (Document_renderer.Corrupt { evidence }) ->
+     Alcotest.(check string) "corrupt evidence" "soffice exited 1: invalid archive" evidence
+   | Some (Document_renderer.Empty_document | Document_renderer.Output_too_large _) | None ->
+     Alcotest.fail "expected Corrupt refusal from MASC_DOC_REFUSAL:corrupt");
+  (match
+     Document_renderer.parse_structured_refusal "MASC_DOC_REFUSAL:empty_document:PDF has zero pages\n"
+   with
+   | Some Document_renderer.Empty_document -> ()
+   | Some (Document_renderer.Corrupt _ | Document_renderer.Output_too_large _) | None ->
+     Alcotest.fail "expected Empty_document refusal");
+  Alcotest.(check bool)
+    "plain stderr stays None (Unavailable)"
+    true
+    (Option.is_none (Document_renderer.parse_structured_refusal "Killed\n"));
+  (* 1b. Verbose >4096-byte stderr split across chunks never truncates MASC_DOC_REFUSAL. *)
+  let noisy_line = String.make 100 'w' ^ "\n" in
+  let noisy_prefix = String.concat "" (List.init 60 (fun _ -> noisy_line)) in
+  let preview, parsed_after_noise =
+    Document_renderer.capture_stderr_chunks
+      [ noisy_prefix; "MASC_DOC_REFUSAL:cor"; "rupt:soffice exited 1: noisy corrupt\n" ]
+  in
+  Alcotest.(check int) "stderr preview remains capped at 4096 bytes" 4096 (String.length preview);
+  (match parsed_after_noise with
+   | Some (Document_renderer.Corrupt { evidence }) ->
+     Alcotest.(check string) "refusal detected past 4KiB preview" "soffice exited 1: noisy corrupt" evidence
+   | Some (Document_renderer.Empty_document | Document_renderer.Output_too_large _) | None ->
+     Alcotest.fail "expected Corrupt refusal even after >4KiB stderr noise");
+  (* 2. Corrupt refusal persists to outcome.json and skips runner.run on subsequent calls. *)
+  with_temp_base (fun base_path ->
+    let renderer_ref = ref (make_renderer ~rev:"1" ()) in
+    let calls = ref 0 in
+    let runner : Document_renderer.runner =
+      { resolve_renderer = (fun () -> Ok !renderer_ref)
+      ; run =
+          (fun ~renderer:_ ~base_path:_ ~op:_ ~stdin:_ ->
+            incr calls;
+            Document_renderer.Reply_refused
+              (Document_renderer.Corrupt { evidence = "soffice exited 1: truncated docx" }))
+      ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
+      }
+    in
+    let src_bytes = "PK\x03\x04truncated-corrupt-docx" in
+    let src_sha = sha256 src_bytes in
+    (match
+       Document_renderer.ensure_rendition
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ()
+     with
+     | Document_renderer.Refused (Document_renderer.Corrupt { evidence }) ->
+       Alcotest.(check string) "first refusal evidence" "soffice exited 1: truncated docx" evidence
+     | Document_renderer.Refused (Document_renderer.Empty_document | Document_renderer.Output_too_large _)
+     | Document_renderer.Rendered _
+     | Document_renderer.Unavailable _ ->
+       Alcotest.fail "expected Refused Corrupt on first call");
+    Alcotest.(check int) "worker invoked once" 1 !calls;
+    let store = Attachment_store.create ~base_path in
+    let rdir = Result.get_ok (Attachment_store.renditions_dir store ~sha256:src_sha) in
+    let outcome_file =
+      Filename.concat (Filename.concat rdir (Document_renderer.renderer_key !renderer_ref)) "outcome.json"
+    in
+    Alcotest.(check bool) "refusal outcome.json persisted" true (Sys.file_exists outcome_file);
+    (* Second ensure_rendition + page/pdf/text calls all hit cached refusal without invoking worker. *)
+    (match
+       Document_renderer.ensure_rendition
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ()
+     with
+     | Document_renderer.Refused (Document_renderer.Corrupt _) -> ()
+     | Document_renderer.Refused (Document_renderer.Empty_document | Document_renderer.Output_too_large _)
+     | Document_renderer.Rendered _
+     | Document_renderer.Unavailable _ ->
+       Alcotest.fail "expected cached Refused Corrupt on second call");
+    (match
+       Document_renderer.get_page_png
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ~page:1
+         ()
+     with
+     | Error (Document_renderer.Page_refused (Document_renderer.Corrupt _)) -> ()
+     | Error
+         ( Document_renderer.Page_out_of_range _
+         | Document_renderer.Page_refused
+             (Document_renderer.Empty_document | Document_renderer.Output_too_large _)
+         | Document_renderer.Page_unavailable _ )
+     | Ok _ ->
+       Alcotest.fail "expected cached Page_refused Corrupt");
+    (match
+       Document_renderer.get_extracted_text
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ()
+     with
+     | Error (Document_renderer.Text_refused (Document_renderer.Corrupt _)) -> ()
+     | Error
+         ( Document_renderer.Pdf_uses_builtin_reader
+         | Document_renderer.Text_refused
+             (Document_renderer.Empty_document | Document_renderer.Output_too_large _)
+         | Document_renderer.Text_unavailable _ )
+     | Ok _ ->
+       Alcotest.fail "expected cached Text_refused Corrupt");
+    Alcotest.(check int) "subsequent calls reused cached refusal without queuing worker" 1 !calls;
+    (* Renderer upgrade invalidates old refusal key and allows re-evaluation. *)
+    renderer_ref := make_renderer ~rev:"2" ();
+    ignore
+      (Document_renderer.ensure_rendition
+         ~runner
+         ~base_path
+         ~source_sha256:src_sha
+         ~format:Document_format.Docx
+         ~source_bytes:src_bytes
+         ());
+    Alcotest.(check int) "renderer upgrade re-ran worker" 2 !calls)
+;;
+
+let () =
+  Alcotest.run
+    "document_renderer"
+    [ ( "tar"
+      , [ Alcotest.test_case "closed extraction and security rejections" `Quick test_tar_security ] )
+    ; ( "isolation"
+      , [ Alcotest.test_case "shared container isolation arguments" `Quick test_container_isolation_args
+        ; Alcotest.test_case
+            "dockerfile pins rhwp sha256 and worker natural sort"
+            `Quick
+            test_image_dockerfile_pins_rhwp_and_natural_sort
+        ] )
+    ; ( "invariants"
+      , [ Alcotest.test_case "closed rendition invariants and ETag" `Quick test_rendition_invariants_and_etag
+        ; Alcotest.test_case "worker refusal survives noisy tool output" `Quick test_worker_refusal_after_noisy_tool_output
+        ; Alcotest.test_case
+            "corrupt refusal persists per renderer key and short-circuits serial queue"
+            `Quick
+            test_corrupt_refusal_persists_and_short_circuits_queue
+        ] )
+    ; ( "cache_and_gc"
+      , [ Alcotest.test_case "office cache, on-demand pages, prune and GC" `Quick test_office_cache_pages_and_gc
+        ; Alcotest.test_case "HWP prerendered pages and on-demand PDF" `Quick test_hwp_prerendered_and_on_demand_pdf
+        ] )
+    ]
+;;

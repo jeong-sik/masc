@@ -1,0 +1,285 @@
+(** Container-isolated document renderer, derived rendition cache, single-flight
+    serial queue, and startup orphan container sweep
+    (RFC workspace-documents-arrive-as-pages-and-text §3.2–§3.3).
+
+    Supports all nine {!Document_format.t} formats without host bind mounts and
+    without adding browser-side Office/HWP dependencies. Originals stay
+    immutable; renditions live under
+    [<base>/.masc/attachments/renditions/<aa>/<source_sha256>/<renderer_key>/]. *)
+
+val render_wall_clock_bound : float
+(** Safety resource bound for one container conversion (300.0 seconds). *)
+
+val render_output_max_bytes : int
+(** Safety resource bound for one container tar output (128 MiB). *)
+
+val container_memory_bytes : int64
+(** Container memory ceiling (2 GiB). *)
+
+val container_scope : base_path:string -> string
+(** Deterministic scope label value binding renderer containers to one MASC
+    server's [base_path] so startup cleanup never touches another server. *)
+
+type renderer =
+  { runtime : Lane_addon_types.runtime
+  ; image_digest : string
+  ; revision : string
+  }
+
+val renderer_equal : renderer -> renderer -> bool
+val renderer_key : renderer -> string
+(** Validated 64-hex SHA-256 cache segment derived from [runtime],
+    [image_digest], and [revision]. *)
+
+val renderer_to_json : renderer -> Yojson.Safe.t
+val renderer_of_json : Yojson.Safe.t -> (renderer, string) result
+
+type page_box =
+  { index : int
+  ; width_pt : float
+  ; height_pt : float
+  }
+
+type page_image =
+  { index : int
+  ; png_sha256 : string
+  ; width_px : int
+  ; height_px : int
+  }
+
+type text_source =
+  | Extracted of { sha256 : string }
+  | Builtin_pdf_reader
+
+type pages =
+  | From_pdf of
+      { boxes : page_box list
+      ; first : page_image
+      }
+  | Prerendered of { images : page_image list }
+
+type pdf =
+  | Pdf_ready of { sha256 : string }
+  | Pdf_on_request
+
+type rendition = private
+  { source_sha256 : string
+  ; renderer : renderer
+  ; format : Document_format.t
+  ; pages : pages
+  ; pdf : pdf
+  ; text : text_source
+  }
+
+val make_rendition :
+  source_sha256:string ->
+  renderer:renderer ->
+  format:Document_format.t ->
+  pages:pages ->
+  pdf:pdf ->
+  text:text_source ->
+  (rendition, string) result
+(** Construct a validated {!rendition}, enforcing the closed format invariants:
+    non-empty contiguous 1..N pages, [Hwp | Hwpx] -> [Prerendered] +
+    [Pdf_on_request] + [Extracted], [Pdf] -> [From_pdf] + [Pdf_ready] +
+    [Builtin_pdf_reader], and Office formats -> [From_pdf] + [Pdf_ready] +
+    [Extracted]. *)
+
+val page_count : rendition -> int
+
+type refusal =
+  | Corrupt of { evidence : string }
+  | Empty_document
+  | Output_too_large of { bytes : int }
+
+type unavailable =
+  | Engine_unreachable of Lane_addon_lifecycle.engine_fault
+  | Image_missing
+  | Spawn_failed of string
+  | Timed_out
+  | Output_invalid of string
+  | Cancelled
+
+type outcome =
+  | Rendered of rendition
+  | Refused of refusal
+  | Unavailable of unavailable
+
+val format_token : Document_format.t -> string
+val format_of_token : string -> Document_format.t option
+
+val refusal_to_json : refusal -> Yojson.Safe.t
+val unavailable_to_json : unavailable -> Yojson.Safe.t
+val rendition_to_json : rendition -> Yojson.Safe.t
+val outcome_to_json : outcome -> Yojson.Safe.t
+val outcome_of_json : Yojson.Safe.t -> (outcome, string) result
+(** Decode a cached [Rendered] or [Refused] outcome. [Unavailable] is never
+    persisted and is rejected by the decoder. *)
+
+val rendition_etag : renderer:renderer -> content_digest:string -> string
+(** Weak-free ETag value binding a derived response to both the active
+    {!renderer} key and the response payload's digest. *)
+
+type operation =
+  | Render of Document_format.t
+  | Page of int
+  | Pdf of Document_format.t
+
+val worker_command : operation -> string list
+
+val container_create_arguments :
+  runtime:Lane_addon_types.runtime ->
+  name:string ->
+  instance_id:string ->
+  scope:string ->
+  image:string ->
+  operation ->
+  string list
+(** Build isolated container creation argv via
+    {!Lane_addon_engine.isolated_container_arguments} with zero host bind
+    mounts and a bounded [/tmp] tmpfs. *)
+
+type validated_render =
+  { rendition : rendition
+  ; pdf_bytes : string option
+  ; page_pngs : (int * string) list
+  ; text_md : string option
+  }
+
+val validate_render_tar :
+  source_sha256:string ->
+  renderer:renderer ->
+  format:Document_format.t ->
+  string ->
+  (validated_render, unavailable) result
+(** Strictly validate a worker [render] tar archive against the closed filename
+    set, [Media_format.detect] (PDF), [Attachment_store.sniff_mime] +
+    [detect_image_dimensions] (PNG), UTF-8 validity ([text.md]), and manifest
+    invariants. *)
+
+val validate_page_tar :
+  page:int ->
+  string ->
+  (string * page_image, unavailable) result
+(** Strictly validate a worker [page <n>] tar archive containing only
+    [page-<n>.png]. *)
+
+val validate_pdf_tar : string -> (string * string, unavailable) result
+(** Strictly validate a worker [pdf] tar archive containing only
+    [document.pdf], returning [(pdf_bytes, pdf_sha256)]. *)
+
+val parse_structured_refusal : string -> refusal option
+(** Parse a worker stderr [MASC_DOC_REFUSAL:<kind>:<detail>] line into a closed
+    {!refusal}. Plain tool stderr without the marker returns [None] so host
+    keeps runtime/environment faults as uncached {!Unavailable}. *)
+
+val capture_stderr_chunks : string list -> string * refusal option
+(** Streaming stderr accumulator returning [(bounded_preview, refusal_opt)].
+    Scans every chunk for [MASC_DOC_REFUSAL:] independently of the 4 KiB
+    evidence preview cap so verbose stderr never drops a refusal marker. *)
+
+type runner_reply =
+  | Reply_tar of
+      { stdout : string
+      ; stderr : string
+      }
+  | Reply_refused of refusal
+  | Reply_unavailable of unavailable
+
+type runner =
+  { resolve_renderer : unit -> (renderer, unavailable) result
+  ; run :
+      renderer:renderer ->
+      base_path:string ->
+      op:operation ->
+      stdin:string ->
+      runner_reply
+  ; sweep_orphans : base_path:string -> (int, string) result
+  }
+
+val default_docker_runner : ?docker:string -> unit -> runner
+(** Production runner executing {!Document_renderer_image.image_name} under
+    Docker with [--pull never], [--network none], [--read-only],
+    [--cap-drop ALL], bounded tmpfs [/tmp], and hard output/time ceilings. *)
+
+val sweep_orphan_containers :
+  ?runner:runner -> base_path:string -> unit -> (int, string) result
+(** Remove any containers carrying {!container_scope} for [base_path]. *)
+
+val ensure_rendition :
+  ?runner:runner ->
+  base_path:string ->
+  source_sha256:string ->
+  format:Document_format.t ->
+  source_bytes:string ->
+  unit ->
+  outcome
+(** Return or produce the rendition for a document attachment. Checks the
+    on-disk cache for the active renderer, deduplicates concurrent requests
+    for the same [(base_path, source_sha256, renderer_key)] (single-flight),
+    and serializes distinct conversions in FIFO order. Persists [Rendered] and
+    [Refused] outcomes; never persists [Unavailable]. *)
+
+type page_error =
+  | Page_out_of_range of
+      { page : int
+      ; page_count : int
+      }
+  | Page_refused of refusal
+  | Page_unavailable of unavailable
+
+val get_page_png :
+  ?runner:runner ->
+  base_path:string ->
+  source_sha256:string ->
+  format:Document_format.t ->
+  source_bytes:string ->
+  page:int ->
+  unit ->
+  (string * string * renderer, page_error) result
+(** Return [(png_bytes, png_sha256, renderer)] for 1-based page [page].
+    Serves cached pages directly; renders on demand from cached PDF for
+    [From_pdf] formats. *)
+
+val page_scaled_cache_path :
+  base_path:string ->
+  source_sha256:string ->
+  renderer:renderer ->
+  page:int ->
+  max_px:int ->
+  (string, string) result
+(** Cache path [<renditions>/<aa>/<source_sha256>/<renderer_key>/page-<n>_<px>.png]
+    for a downscaled page PNG derivative so both {!Attachment_store.delete_unreferenced}
+    and {!Attachment_store.prune_stale_renditions} reclaim it automatically. *)
+
+type pdf_error =
+  | Pdf_refused of refusal
+  | Pdf_unavailable of unavailable
+
+val get_rendition_pdf :
+  ?runner:runner ->
+  base_path:string ->
+  source_sha256:string ->
+  format:Document_format.t ->
+  source_bytes:string ->
+  unit ->
+  (string * string * renderer, pdf_error) result
+(** Return [(pdf_bytes, pdf_sha256, renderer)] for a document. Returns original
+    bytes for [Pdf], cached PDF for Office formats, and renders/caches PDF on
+    demand for [Hwp | Hwpx]. *)
+
+type text_error =
+  | Pdf_uses_builtin_reader
+  | Text_refused of refusal
+  | Text_unavailable of unavailable
+
+val get_extracted_text :
+  ?runner:runner ->
+  base_path:string ->
+  source_sha256:string ->
+  format:Document_format.t ->
+  source_bytes:string ->
+  unit ->
+  (string * string * renderer, text_error) result
+(** Return [(text_md, text_sha256, renderer)] for non-PDF document formats.
+    Returns [Error Pdf_uses_builtin_reader] for [Pdf]. *)

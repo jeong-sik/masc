@@ -35,6 +35,19 @@ val valid_id : Lane_addon_types.runtime -> string -> bool
 (** A Docker container ID is 64 lowercase hex digits. An Apple container ID is
     the name this host gave it: 63 lowercase hex digits. *)
 val mount_argument : Lane_addon_types.runtime -> mount -> (string, string) result
+val isolated_container_arguments :
+  runtime:Lane_addon_types.runtime ->
+  resources:Lane_addon_types.resources ->
+  name:string ->
+  instance_id:string ->
+  state_owner:string option ->
+  scope:string option ->
+  unit ->
+  string list
+(** Shared container-creation prefix carrying pull policy, identity labels,
+    CPU/memory/PID resource controls, [--network none], [--read-only], and
+    [--cap-drop ALL]. Callers append their own mounts, workdir, tmpfs, image,
+    and command. *)
 val create_arguments :
   Lane_addon_types.container -> command:string list -> name:string -> instance_id:string -> state_owner:string option ->
   scope:string option -> image:string ->

@@ -2322,6 +2322,21 @@ let browser_lane_setup_cmd =
       $ ego_command
       $ ego_space)
 
+let document_renderer_setup_cmd =
+  Cmd.v
+    (Cmd.info
+       "document-renderer-setup"
+       ~doc:"Build the isolated Docker image used for 9-format document rendering."
+       ~man:
+         [ `S Manpage.s_description
+         ; `P
+             "Builds masc-document-renderer:latest with LibreOffice, Poppler, pandoc, \
+              CJK fonts, and rhwp from this binary's carried image inputs and stamps \
+              their SHA-256 digest label. Skips rebuilding when the local image already \
+              holds the matching label."
+         ])
+    Term.(const (fun () -> Masc_cli_document_renderer_setup.run ()) $ const ())
+
 let exact_addon_setup_cmd =
   Cmd.v
     (Cmd.info
@@ -3889,6 +3904,7 @@ let cmd =
     ; runtime_verify_cmd
     ; Masc_cli_voice.voice_verify_cmd ~workspace_published:requested_workspace_published
     ; browser_lane_setup_cmd
+    ; document_renderer_setup_cmd
     ; exact_addon_setup_cmd
     ; voice_local_setup_cmd
     ; web_search_setup_cmd

@@ -1,6 +1,7 @@
 module String_set = Set_util.StringSet
 
 let dirname = "attachments"
+let renditions_dirname = "renditions"
 let legacy_media_dirname = "media"
 let id_prefix = "att_"
 let url_prefix = "/api/v1/attachments/"
@@ -797,6 +798,17 @@ let blobs_root t = Filename.concat t.root "blobs"
 let meta_root t = Filename.concat t.root "meta"
 let ephemeral_root t = Filename.concat t.root "ephemeral"
 let thumbs_root t = Filename.concat t.root "thumbs"
+let renditions_root t = Filename.concat t.root renditions_dirname
+
+let renditions_dir_unchecked t sha256 =
+  Filename.concat (Filename.concat (renditions_root t) (shard_of_sha256 sha256)) sha256
+;;
+
+let renditions_dir t ~sha256 =
+  if not (is_valid_sha256 sha256)
+  then Error (Printf.sprintf "invalid sha256: %S" sha256)
+  else Ok (renditions_dir_unchecked t sha256)
+;;
 
 let blob_path t sha256 =
   Filename.concat (Filename.concat (blobs_root t) (shard_of_sha256 sha256)) sha256
@@ -1115,6 +1127,15 @@ let remove_thumbs_for_sha256 t sha256 =
     | Sys_error _ | Unix.Unix_error _ -> ())
 ;;
 
+let remove_renditions_for_sha256 t sha256 =
+  let dir = renditions_dir_unchecked t sha256 in
+  match Fs_compat.inspect_owned_directory_chain ~ownership_root:t.base_path dir with
+  | Ok (Fs_compat.Owned_directory _) ->
+    (try Fs_compat.remove_tree dir with
+     | Sys_error _ | Unix.Unix_error _ -> ())
+  | Ok Fs_compat.Owned_directory_missing | Error _ -> ()
+;;
+
 let delete_unreferenced_unlocked t ~sha256 =
   if not (is_valid_sha256 sha256)
   then Error (Printf.sprintf "invalid sha256: %S" sha256)
@@ -1124,6 +1145,7 @@ let delete_unreferenced_unlocked t ~sha256 =
     let existed = Sys.file_exists bpath || Sys.file_exists mpath in
     try
       remove_thumbs_for_sha256 t sha256;
+      remove_renditions_for_sha256 t sha256;
       remove_file_if_exists mpath;
       remove_file_if_exists bpath;
       Ok existed
@@ -1135,6 +1157,110 @@ let delete_unreferenced_unlocked t ~sha256 =
 
 let delete_unreferenced t ~sha256 =
   with_store_lock (fun () -> delete_unreferenced_unlocked t ~sha256)
+;;
+
+let is_safe_path_segment s =
+  let len = String.length s in
+  if len = 0 || String.equal s "." || String.equal s ".."
+  then false
+  else (
+    let rec loop i =
+      if i >= len
+      then true
+      else (
+        match s.[i] with
+        | '/' | '\\' | '\000' -> false
+        | _ -> loop (i + 1))
+    in
+    loop 0)
+;;
+
+let prune_stale_renditions t ~current_renderer_key =
+  if not (is_valid_sha256 current_renderer_key)
+  then Error (Printf.sprintf "invalid renderer key: %S" current_renderer_key)
+  else
+    with_store_lock (fun () ->
+      let root = renditions_root t in
+      match Fs_compat.inspect_owned_directory_chain ~ownership_root:t.base_path root with
+      | Ok Fs_compat.Owned_directory_missing -> Ok 0
+      | Error rej -> Error (Fs_compat.owned_directory_chain_rejection_to_string rej)
+      | Ok (Fs_compat.Owned_directory _) ->
+        let removed = ref 0 in
+        let list_dir dir =
+          try Ok (Sys.readdir dir) with
+          | Sys_error msg -> Error msg
+          | Unix.Unix_error (code, fn, arg) ->
+            Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
+        in
+        let open Result.Syntax in
+        let* shards = list_dir root in
+        let* () =
+          Array.fold_left
+            (fun acc shard ->
+               let* () = acc in
+               if not (is_safe_path_segment shard)
+               then Ok ()
+               else (
+                 let shard_dir = Filename.concat root shard in
+                 match Fs_compat.exact_path_kind ~follow:false shard_dir with
+                 | Fs_compat.Exact_kind Unix.S_DIR ->
+                   let* shas = list_dir shard_dir in
+                   Array.fold_left
+                     (fun acc sha ->
+                        let* () = acc in
+                        if not (is_valid_sha256 sha)
+                        then Ok ()
+                        else (
+                          let sha_dir = Filename.concat shard_dir sha in
+                          match Fs_compat.exact_path_kind ~follow:false sha_dir with
+                          | Fs_compat.Exact_kind Unix.S_DIR ->
+                            let* keys = list_dir sha_dir in
+                            Array.fold_left
+                              (fun acc key ->
+                                 let* () = acc in
+                                 if String.equal key current_renderer_key
+                                    || not (is_safe_path_segment key)
+                                 then Ok ()
+                                 else (
+                                   let key_dir = Filename.concat sha_dir key in
+                                   match
+                                     Fs_compat.inspect_owned_directory_chain
+                                       ~ownership_root:t.base_path
+                                       key_dir
+                                   with
+                                   | Ok (Fs_compat.Owned_directory _) ->
+                                     (try
+                                        Fs_compat.remove_tree key_dir;
+                                        incr removed;
+                                        Ok ()
+                                      with
+                                      | Sys_error msg -> Error msg
+                                      | Unix.Unix_error (code, fn, arg) ->
+                                        Error
+                                          (Printf.sprintf
+                                             "%s(%s): %s"
+                                             fn
+                                             arg
+                                             (Unix.error_message code)))
+                                   | Ok Fs_compat.Owned_directory_missing | Error _ -> Ok ()))
+                              (Ok ())
+                              keys
+                          | Fs_compat.Exact_missing
+                          | Fs_compat.Exact_unknown
+                          | Fs_compat.Exact_kind
+                              (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+                            Ok ()))
+                     (Ok ())
+                     shas
+                 | Fs_compat.Exact_missing
+                 | Fs_compat.Exact_unknown
+                 | Fs_compat.Exact_kind
+                     (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+                   Ok ()))
+            (Ok ())
+            shards
+        in
+        Ok !removed)
 ;;
 
 let pin_payload ~bytes ~pinned_at =
@@ -2299,6 +2425,111 @@ let get_image_derivative
          match cached_hit with
          | Some hit -> Ok hit
          | None -> generate ()))
+;;
+
+let resize_png_to_cache_path
+      ?(blocking = inline_blocking)
+      ~max_px
+      t
+      ~cache_path
+      ~png_bytes
+  =
+  if max_px <= 0
+  then Error (Invalid_max_px max_px)
+  else (
+    match sniff_mime png_bytes with
+    | Some Image_png ->
+      let quantized_px = quantize_thumb_px max_px in
+      let dims_within_bound =
+        match detect_image_dimensions png_bytes with
+        | Some (w, h) -> max w h <= quantized_px
+        | None -> false
+      in
+      if dims_within_bound
+      then Ok png_bytes
+      else (
+        let cached_hit =
+          blocking.run_blocking (fun () ->
+            match Fs_compat.load_owned_regular_file ~ownership_root:t.base_path cache_path with
+            | Ok (Some cached) ->
+              (match sniff_mime cached with
+               | Some Image_png ->
+                 (match detect_image_dimensions cached with
+                  | Some (w, h) when max w h <= quantized_px -> Some cached
+                  | Some _ | None ->
+                    (try remove_file_if_exists cache_path with Unix.Unix_error _ -> ());
+                    None)
+               | Some
+                   ( Image_jpeg
+                   | Image_webp
+                   | Image_gif
+                   | Document _
+                   | Audio_mpeg
+                   | Audio_wav
+                   | Audio_ogg
+                   | Audio_midi
+                   | Audio_mp4
+                   | Audio_webm
+                   | Video_mp4
+                   | Video_webm
+                   | Video_quicktime )
+               | None ->
+                 (try remove_file_if_exists cache_path with Unix.Unix_error _ -> ());
+                 None)
+            | Ok None | Error _ -> None)
+        in
+        match cached_hit with
+        | Some hit -> Ok hit
+        | None ->
+          let in_file, out_file =
+            blocking.run_blocking (fun () ->
+              let in_file, in_oc =
+                Filename.open_temp_file ~mode:[ Open_binary ] "masc_doc_page_in_" ".png"
+              in
+              Fun.protect
+                ~finally:(fun () -> close_out_noerr in_oc)
+                (fun () -> output_string in_oc png_bytes);
+              let out_file = Filename.temp_file "masc_doc_page_out_" ".png" in
+              in_file, out_file)
+          in
+          let res =
+            Fun.protect
+              ~finally:(fun () ->
+                blocking.run_blocking (fun () ->
+                  (try Sys.remove in_file with Sys_error _ | Unix.Unix_error _ -> ());
+                  (try Sys.remove out_file with Sys_error _ | Unix.Unix_error _ -> ())))
+              (fun () ->
+                run_transform_argv
+                  ~blocking
+                  ~in_file
+                  ~out_file
+                  ~max_px:(Some quantized_px)
+                  ~src_raster:R_png
+                  ~out_raster:R_png)
+          in
+          (match res with
+           | Error detail -> Error (Transform_failed detail)
+           | Ok (_actual_mime, out_bytes) ->
+             blocking.run_blocking (fun () ->
+               match ensure_owned_dir t (Filename.dirname cache_path) with
+               | Ok () -> ignore (Fs_compat.save_file_atomic_strict cache_path out_bytes)
+               | Error _ -> ());
+             Ok out_bytes))
+    | Some
+        ( Image_jpeg
+        | Image_webp
+        | Image_gif
+        | Document _
+        | Audio_mpeg
+        | Audio_wav
+        | Audio_ogg
+        | Audio_midi
+        | Audio_mp4
+        | Audio_webm
+        | Video_mp4
+        | Video_webm
+        | Video_quicktime )
+    | None -> Error (Not_an_image "expected image/png"))
 ;;
 
 (* --- Reachability scanning (att_<64hex> extractor) --- *)

@@ -11157,9 +11157,10 @@ let dive_max_scroll (m : Model.t) active =
       let content = ui_card_inner br |> ui_pad_content ~bp in
       match Infra_store.file_peek_content ~keeper:peek.keeper ~path:peek.path m.infra with
       | Some c ->
-          (* One header row above the numbered lines. *)
-          max 0
-            (List.length (String.split_on_char '\n' c.content) - max 1 (content.h - 1))
+          (* One header row above the peek body; measure rendered rows for the active mode. *)
+          Masc_tui_ui.File_peek_mode.max_scroll ~theme ~width:content.w
+            ~height:(max 0 (content.h - 1))
+            ~path:peek.path ~line:peek.line ~content:c.content
       (* Nothing to measure until the body arrives. Bounding by the current
          offset keeps the target line [o] chose. *)
       | None -> m.nav.inspector_scroll_offset)

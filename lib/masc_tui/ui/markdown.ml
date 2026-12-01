@@ -22,11 +22,48 @@ type rendered_line = {
 (* [wrap_styled_spans] never wraps narrower than this many cells. *)
 let min_wrap_width = 4
 
+type callout_kind =
+  | Callout_note
+  | Callout_tip
+  | Callout_important
+  | Callout_warning
+  | Callout_caution
+
+let equal_callout_kind a b =
+  match (a, b) with
+  | Callout_note, Callout_note
+  | Callout_tip, Callout_tip
+  | Callout_important, Callout_important
+  | Callout_warning, Callout_warning
+  | Callout_caution, Callout_caution ->
+      true
+  | ( ( Callout_note
+      | Callout_tip
+      | Callout_important
+      | Callout_warning
+      | Callout_caution ),
+      _ ) ->
+      false
+
+let parse_callout_marker raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "[!note]" -> Some Callout_note
+  | "[!tip]" -> Some Callout_tip
+  | "[!important]" -> Some Callout_important
+  | "[!warning]" -> Some Callout_warning
+  | "[!caution]" -> Some Callout_caution
+  | _ -> None
+
 type embed_image = { label : string; path : string; rows : int; fallback : string }
 
 type embed_shown =
   | Embed_link of { label : string; uri : string }
   | Embed_image of embed_image
+  | Embed_audio of { label : string; attachment : string }
+  | Embed_video of { label : string; attachment : string; poster : embed_image option }
+  | Embed_midi of { label : string; attachment : string }
+  | Embed_youtube of { video_id : string; start_s : int option; label : string option }
+  | Embed_document of { label : string; attachment : string; format_badge : string }
   | Embed_note of string
 
 type embed = { raw : string; shown : embed_shown }
@@ -338,7 +375,49 @@ let inline_rows ~(theme : Theme.t) ~defs ~osc8 ~embeds ~(base : Style.t) inline 
             (match embed.shown with
             | Embed_link { label; uri } -> emit (link_style style) (Some uri) label
             | Embed_image { label; _ } | Embed_note label ->
-                emit (note_style style) link label);
+                emit (note_style style) link label
+            | Embed_audio { label; attachment } ->
+                let shown =
+                  if String.equal (String.trim label) "" then attachment else label
+                in
+                emit (Typography.accent ~bg:style.bg ~bold:true theme) link "[AUDIO] ";
+                emit (note_style style) link shown
+            | Embed_video { label; attachment; poster = _ } ->
+                let shown =
+                  if String.equal (String.trim label) "" then attachment else label
+                in
+                emit (Typography.accent ~bg:style.bg ~bold:true theme) link "[VIDEO] ";
+                emit (note_style style) link shown
+            | Embed_midi { label; attachment } ->
+                let shown =
+                  if String.equal (String.trim label) "" then attachment else label
+                in
+                emit (Typography.accent ~bg:style.bg ~bold:true theme) link "[MIDI] ";
+                emit (note_style style) link shown
+            | Embed_youtube { video_id; start_s; label } ->
+                let base_uri = "https://www.youtube.com/watch?v=" ^ video_id in
+                let uri =
+                  match start_s with
+                  | Some s when s > 0 -> base_uri ^ "&t=" ^ Int.to_string s ^ "s"
+                  | Some _ | None -> base_uri
+                in
+                let shown =
+                  match label with
+                  | Some l when not (String.equal (String.trim l) "") -> "[YT] " ^ l
+                  | Some _ | None -> "[YT] " ^ video_id
+                in
+                emit (link_style style) (Some uri) shown
+            | Embed_document { label; attachment; format_badge } ->
+                let shown =
+                  if String.equal (String.trim label) "" then attachment else label
+                in
+                let badge =
+                  let b = String.trim format_badge in
+                  if String.equal b "" then "DOC" else b
+                in
+                emit (Typography.structure ~bg:style.bg ~bold:true theme) link
+                  ("[" ^ badge ^ "] ");
+                emit (note_style style) link shown);
             let stop = index + String.length embed.raw in
             scan stop stop
         | None ->
@@ -660,6 +739,33 @@ let alphatex_code_blocks raw =
   in
   Folder.fold_doc (Folder.make ~block ()) [] doc |> List.rev
 
+let code_blocks raw =
+  let module Folder = Cmarkit.Folder in
+  let doc = Cmarkit.Doc.of_string ~strict:false ~locs:false raw in
+  let block _folder acc = function
+    | Block.Code_block (code, _) ->
+        let closed =
+          match Block.Code_block.layout code with
+          | `Fenced { closing_fence; _ } -> Option.is_some closing_fence
+          | `Indented -> false
+        in
+        if not closed then Folder.ret acc
+        else
+          let lang_tag =
+            Option.bind (Block.Code_block.info_string code) (fun (info, _) ->
+                Block.Code_block.language_of_info_string info)
+            |> Option.fold ~none:"" ~some:fst
+          in
+          let body =
+            Block.Code_block.code code
+            |> List.map Cmarkit.Block_line.to_string
+            |> String.concat "\n"
+          in
+          Folder.ret ((lang_tag, body) :: acc)
+    | _ -> Folder.default
+  in
+  Folder.fold_doc (Folder.make ~block ()) [] doc |> List.rev
+
 type heading = { level : int; text : string }
 
 let headings raw =
@@ -752,13 +858,22 @@ let render_document ~(theme : Theme.t) ~width ~osc8 ~embeds ~(base_style : Style
     List.find_map
       (fun (embed : embed) ->
         match (embed.shown, inline) with
-        | Embed_image image, Inline.Text (text, _)
+        | (Embed_image image | Embed_video { poster = Some image; _ }), Inline.Text (text, _)
           when image.rows > 0 && String.equal (String.trim text) embed.raw ->
             Some image
-        | Embed_image image, Inline.Image (node, _)
+        | (Embed_image image | Embed_video { poster = Some image; _ }), Inline.Image (node, _)
           when image.rows > 0 && Option.equal String.equal (image_path node) (Some embed.raw) ->
             Some image
-        | (Embed_image _ | Embed_link _ | Embed_note _), _ -> None)
+        | ( ( Embed_image _
+            | Embed_video _
+            | Embed_audio _
+            | Embed_midi _
+            | Embed_youtube _
+            | Embed_document _
+            | Embed_link _
+            | Embed_note _ ),
+            _ ) ->
+            None)
       embeds
   in
   let draw_retained_image layout (image : embed_image) =
@@ -839,13 +954,14 @@ let render_document ~(theme : Theme.t) ~width ~osc8 ~embeds ~(base_style : Style
           | Ok rows ->
               draw (List.map (fun row -> [ span code_pad row ]) rows);
               true
-          | Error _ ->
+          | Error failure ->
               let hint_style = Typography.whisper ~bg:code_bg theme in
               draw
                 [
                   [
                     span hint_style
-                      "AlphaTex score · /score to open graphical sheet & audio (악보·오디오 열기)";
+                      (Alphatex.failure_text failure
+                       ^ " · /score to open graphical sheet & audio (악보·오디오 열기)");
                   ];
                 ];
               false)
@@ -1039,10 +1155,84 @@ let render_document ~(theme : Theme.t) ~width ~osc8 ~embeds ~(base_style : Style
             | None ->
                 draw_inlines layout inline;
                 Option.iter (draw_embedded_image layout) (inline_image_def defs inline)))
-    | Block.Block_quote (quote, _) ->
-        let rail = span quote_rail_style (Glyph.to_utf8 Glyph.Left_rail ^ " ") in
-        let quoted = inset layout ~first:rail ~rest:rail in
-        render { quoted with base = Typography.whisper ~bg theme } (Block.Block_quote.block quote)
+    | Block.Block_quote (quote, _) -> (
+        let strip_callout_inline (inline : Cmarkit.Inline.t) =
+          let drop_leading_break = function
+            | Inline.Break _ :: rest -> rest
+            | xs -> xs
+          in
+          let split_first_line text =
+            match String.index_opt text '\n' with
+            | None -> (text, None)
+            | Some idx ->
+                let first = String.sub text 0 idx in
+                let rest = String.sub text (idx + 1) (String.length text - idx - 1) in
+                (first, if String.equal rest "" then None else Some rest)
+          in
+          match inline with
+          | Inline.Text (text, meta) -> (
+              let first, rest = split_first_line text in
+              match parse_callout_marker first with
+              | None -> None
+              | Some kind ->
+                  let rem = Option.map (fun r -> Inline.Text (r, meta)) rest in
+                  Some (kind, rem))
+          | Inline.Inlines (Inline.Text (text, tmeta) :: tail, meta) -> (
+              let first, rest = split_first_line text in
+              match parse_callout_marker first with
+              | None -> None
+              | Some kind ->
+                  let rem_nodes =
+                    match rest with
+                    | Some r -> Inline.Text (r, tmeta) :: tail
+                    | None -> drop_leading_break tail
+                  in
+                  let rem =
+                    match rem_nodes with
+                    | [] -> None
+                    | nodes -> Some (Inline.Inlines (nodes, meta))
+                  in
+                  Some (kind, rem))
+          | _ -> None
+        in
+        let inner_block = Block.Block_quote.block quote in
+        let callout =
+          match inner_block with
+          | Block.Paragraph (p, _) -> (
+              match strip_callout_inline (Block.Paragraph.inline p) with
+              | Some (kind, rem) -> Some (kind, rem, [])
+              | None -> None)
+          | Block.Blocks (Block.Paragraph (p, _) :: rest, _) -> (
+              match strip_callout_inline (Block.Paragraph.inline p) with
+              | Some (kind, rem) -> Some (kind, rem, rest)
+              | None -> None)
+          | _ -> None
+        in
+        match callout with
+        | Some (kind, first_inline_opt, rest_blocks) ->
+            let badge_style, badge_label =
+              match kind with
+              | Callout_note ->
+                  (Typography.status ~bg ~bold:true theme Theme.Status_active, "ℹ Note")
+              | Callout_tip ->
+                  (Typography.status ~bg ~bold:true theme Theme.Status_ok, "✦ Tip")
+              | Callout_important ->
+                  (Typography.accent ~bg ~bold:true theme, "◈ Important")
+              | Callout_warning ->
+                  (Typography.status ~bg ~bold:true theme Theme.Status_attention, "⚠ Warning")
+              | Callout_caution ->
+                  (Typography.status ~bg ~bold:true theme Theme.Status_critical, "⛔ Caution")
+            in
+            let rail = span badge_style (Glyph.to_utf8 Glyph.Left_rail ^ " ") in
+            let quoted = inset layout ~first:rail ~rest:rail in
+            let body_layout = { quoted with base = Typography.primary ~bg theme } in
+            draw_rows quoted [ [ span badge_style badge_label ] ];
+            Option.iter (draw_inlines body_layout) first_inline_opt;
+            List.iter (render body_layout) rest_blocks
+        | None ->
+            let rail = span quote_rail_style (Glyph.to_utf8 Glyph.Left_rail ^ " ") in
+            let quoted = inset layout ~first:rail ~rest:rail in
+            render { quoted with base = Typography.whisper ~bg theme } inner_block)
     | Block.Heading (h, _) ->
         let level = Block.Heading.level h in
         let inline = Block.Heading.inline h in

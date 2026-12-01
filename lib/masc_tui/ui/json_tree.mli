@@ -43,6 +43,13 @@ val is_secret_value : string -> bool
 val toggle_path : string -> collapsed:string list -> string list
 (** Toggle a node's collapsed state in an immutable path list. *)
 
+val format_value : value_display -> string
+(** Format a {!value_display} leaf or container summary for copy/inspection,
+    preserving ["[REDACTED]"] for {!Redacted_secret}. *)
+
+val copy_payload_of_line : line -> string * string
+(** Return [(json_path, formatted_value)] for copying a selected tree row. *)
+
 val flatten :
   ?max_depth:int ->
   ?collapsed:string list ->

@@ -5115,6 +5115,73 @@ let test_board_typed_media_note_survives_a_long_label () =
     (contains_sub ~needle:"[audio] No playback on Board"
        ~haystack:(grid_all_text grid))
 
+let test_screen_file_peek_classify_modes () =
+  let describe_mode = function
+    | Screen_file_peek.Peek_code (Some Code_lexer.Ocaml) -> "code:ocaml"
+    | Screen_file_peek.Peek_code (Some Code_lexer.Json) -> "code:json"
+    | Screen_file_peek.Peek_code (Some Code_lexer.Markdown) -> "code:markdown"
+    | Screen_file_peek.Peek_code (Some (Code_lexer.Diff _)) -> "code:diff"
+    | Screen_file_peek.Peek_code
+        (Some
+          ( Code_lexer.Bash | Code_lexer.Yaml
+          | Code_lexer.Toml | Code_lexer.Sql | Code_lexer.C_like
+          | Code_lexer.Python | Code_lexer.Css )) ->
+        "code:other"
+    | Screen_file_peek.Peek_code None -> "code:none"
+    | Screen_file_peek.Peek_json _ -> "json"
+    | Screen_file_peek.Peek_diff (_ :: _) -> "diff:nonempty"
+    | Screen_file_peek.Peek_diff [] -> "diff:empty"
+    | Screen_file_peek.Peek_markdown -> "markdown"
+    | Screen_file_peek.Peek_alphatex -> "alphatex"
+    | Screen_file_peek.Peek_media { kind_label } ->
+        Printf.sprintf "media:%s" kind_label
+  in
+  let check_mode ?(line = 1) label expected ~path ~content =
+    Alcotest.(check string) label expected
+      (describe_mode (Screen_file_peek.classify_peek ~line ~path ~content))
+  in
+  check_mode ".ml -> code:ocaml" "code:ocaml" ~path:"lib/foo.ml" ~content:"let x = 1";
+  check_mode "valid .json -> json" "json" ~path:"data.json" ~content:"{\"a\":1}";
+  check_mode "malformed .json -> code:json" "code:json" ~path:"broken.json" ~content:"{bad";
+  check_mode ".diff -> diff:nonempty" "diff:nonempty" ~path:"change.diff"
+    ~content:"--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+  check_mode ".md -> markdown" "markdown" ~path:"README.md" ~content:"# Title";
+  check_mode ".atex -> alphatex" "alphatex" ~path:"riff.atex" ~content:"0.6 2.6";
+  check_mode ".wav -> media:AUDIO" "media:AUDIO" ~path:"clip.wav" ~content:"RIFF";
+  check_mode ".mid -> media:MIDI" "media:MIDI" ~path:"song.mid" ~content:"MThd";
+  check_mode ".mp4 -> media:VIDEO" "media:VIDEO" ~path:"demo.mp4" ~content:"ftyp";
+  check_mode ".pdf -> media:PDF" "media:PDF" ~path:"spec.pdf" ~content:"%PDF";
+  check_mode ".doc -> media:DOC" "media:DOC" ~path:"legacy.doc" ~content:"OLE2";
+  check_mode ".xls -> media:XLS" "media:XLS" ~path:"sheet.xls" ~content:"OLE2";
+  check_mode ".ppt -> media:PPT" "media:PPT" ~path:"deck.ppt" ~content:"OLE2";
+  (* Target-line > 1 keeps 1:1 source code mode for non-1:1 rich renderers *)
+  check_mode ~line:12 ".json at target line -> code:json" "code:json"
+    ~path:"data.json" ~content:"{\"a\":1}";
+  check_mode ~line:8 ".md at target line -> code:markdown" "code:markdown"
+    ~path:"README.md" ~content:"# Title\nbody";
+  check_mode ~line:4 ".diff at target line -> code:diff" "code:diff"
+    ~path:"change.diff" ~content:"--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+  check_mode ~line:3 ".atex at target line -> code:none" "code:none"
+    ~path:"riff.atex" ~content:"0.6 2.6";
+  (* Rendered-row scroll upper bound makes minified JSON & wrapped Markdown scrollable *)
+  let theme = Theme.of_preset Theme.Midnight in
+  let minified_json = "{\"a\":1,\"b\":{\"c\":2,\"d\":3,\"e\":4,\"f\":5}}" in
+  let json_max =
+    File_peek_mode.max_scroll ~theme ~width:60 ~height:3 ~path:"data.json"
+      ~line:1 ~content:minified_json
+  in
+  Alcotest.(check bool) "single-line minified JSON tree has positive max_scroll"
+    true (json_max > 0);
+  let long_md =
+    "This is a single long Markdown paragraph that wraps across several terminal rows at narrow width."
+  in
+  let md_max =
+    File_peek_mode.max_scroll ~theme ~width:24 ~height:2 ~path:"doc.md" ~line:1
+      ~content:long_md
+  in
+  Alcotest.(check bool) "wrapped single-line Markdown has positive max_scroll"
+    true (md_max > 0)
+
 let () =
   Alcotest.run "masc_tui_screens_domain"
     [
@@ -5209,5 +5276,7 @@ let () =
             test_board_typed_media_from_post_meta;
           Alcotest.test_case "Board typed media note survives a long URL" `Quick
             test_board_typed_media_note_survives_a_long_label;
+          Alcotest.test_case "Screen_file_peek.classify_peek pure mode dispatch"
+            `Quick test_screen_file_peek_classify_modes;
         ] );
     ]

@@ -96,11 +96,19 @@ type t = {
   mutable retry_deadline : Clock.Mono.t option;
   mutable cached : cached_preview list;
   mutable active : placement list;
+  mutable transmitted_kitty : (int * string) list;
   mutable dirty : bool;
 }
 
 let create () =
-  { pending = None; retry_deadline = None; cached = []; active = []; dirty = false }
+  {
+    pending = None;
+    retry_deadline = None;
+    cached = [];
+    active = [];
+    transmitted_kitty = [];
+    dirty = false;
+  }
 
 let next_retry_deadline t = t.retry_deadline
 
@@ -158,9 +166,33 @@ let delete_placements ~in_tmux placements =
            (Graphics.delete_image ~image_id:p.image_id))
   |> String.concat ""
 
+let kitty_bytes_of_placement p =
+  match p.raster with
+  | Raw_raster { bytes; mode = Mode_kitty; _ } -> Some bytes
+  | Raw_raster { mode = Mode_iterm2 | Mode_halfblock; _ } | Halfblock_raster _ ->
+      None
+
+let same_bytes (a : string) (b : string) = a == b || String.equal a b
+
+let is_kitty_transmitted t ~image_id ~bytes =
+  List.exists
+    (fun (id, prev_bytes) ->
+      Int.equal id image_id && same_bytes prev_bytes bytes)
+    t.transmitted_kitty
+
+let record_kitty_transmitted t ~image_id ~bytes =
+  t.transmitted_kitty <-
+    (image_id, bytes)
+    :: List.filter (fun (id, _) -> not (Int.equal id image_id)) t.transmitted_kitty
+
+let forget_kitty_transmitted t ~image_id =
+  t.transmitted_kitty <-
+    List.filter (fun (id, _) -> not (Int.equal id image_id)) t.transmitted_kitty
+
 let clear t ~in_tmux =
   let removed = t.active in
   t.active <- [];
+  t.transmitted_kitty <- [];
   delete_placements ~in_tmux removed
 
 let cancel_pending t =
@@ -593,8 +625,34 @@ let before_present t ~in_tmux desired =
     List.partition (fun p -> List.exists (same_placement p) desired) t.active
   in
   t.active <- retained;
+  let escape_bytes =
+    removed
+    |> List.filter_map (fun p ->
+           match kitty_bytes_of_placement p with
+           | None -> None
+           | Some bytes ->
+               let kept_in_desired =
+                 List.exists
+                   (fun next ->
+                     Int.equal next.image_id p.image_id
+                     && Option.equal same_bytes (kitty_bytes_of_placement next)
+                          (Some bytes))
+                   desired
+               in
+               let cmd =
+                 if kept_in_desired then
+                   (* Image moved on scroll: delete placement only, retain stored pixels. *)
+                   Graphics.delete_placement ~image_id:p.image_id ~placement_id:1
+                 else begin
+                   forget_kitty_transmitted t ~image_id:p.image_id;
+                   Graphics.delete_image ~image_id:p.image_id
+                 end
+               in
+               Some (Graphics.maybe_tmux_wrapped ~in_tmux cmd))
+    |> String.concat ""
+  in
   {
-    escape_bytes = delete_placements ~in_tmux removed;
+    escape_bytes;
     invalidate_screen = List.exists is_iterm2_placement removed;
   }
 
@@ -613,8 +671,17 @@ let after_present t ~in_tmux ~full_repaint desired =
                let payload =
                  match mode with
                  | Mode_kitty ->
-                     Graphics.replace_png ~image_id:next.image_id
-                       ~placement_id:1 ~data:bytes ~rows ~cols ~crop:None
+                     if
+                       not full_repaint
+                       && is_kitty_transmitted t ~image_id:next.image_id ~bytes
+                     then
+                       Graphics.put_png ~image_id:next.image_id ~placement_id:1
+                         ~rows ~cols ~crop:None
+                     else begin
+                       record_kitty_transmitted t ~image_id:next.image_id ~bytes;
+                       Graphics.replace_png ~image_id:next.image_id
+                         ~placement_id:1 ~data:bytes ~rows ~cols ~crop:None
+                     end
                  | Mode_iterm2 ->
                      Graphics.iterm2_place ~data:bytes
                        { Graphics.columns = cols; rows }

@@ -20,6 +20,19 @@ type rendered_line = {
   image_part : Cell_grid.document_image_part option;
 }
 
+type callout_kind =
+  | Callout_note
+  | Callout_tip
+  | Callout_important
+  | Callout_warning
+  | Callout_caution
+
+val equal_callout_kind : callout_kind -> callout_kind -> bool
+
+val parse_callout_marker : string -> callout_kind option
+(** Strict parser for GitHub alert markers (e.g. ["[!NOTE]"], ["[!IMPORTANT]"],
+    case-insensitive). Returns [None] for non-callout text. *)
+
 type embed_image = {
   label : string;
   path : string;  (** Server path the retained image is fetched from. *)
@@ -33,6 +46,16 @@ type embed_shown =
   | Embed_image of embed_image
       (** A paragraph that holds only this embed shows [label] and then the
           image rows. Inside other text it shows [label] muted. *)
+  | Embed_audio of { label : string; attachment : string }
+      (** Inline audio attachment marker with play hint. *)
+  | Embed_video of { label : string; attachment : string; poster : embed_image option }
+      (** Video attachment with optional retained poster image preview. *)
+  | Embed_midi of { label : string; attachment : string }
+      (** MIDI attachment marker (never treated as plain audio). *)
+  | Embed_youtube of { video_id : string; start_s : int option; label : string option }
+      (** Clickable YouTube watch link with optional start timestamp. *)
+  | Embed_document of { label : string; attachment : string; format_badge : string }
+      (** Typed document attachment card (PDF, DOCX, XLSX, PPTX, HWP/HWPX). *)
   | Embed_note of string  (** Shown muted; it goes nowhere. *)
 
 type embed = {
@@ -81,6 +104,10 @@ val alphatex_code_blocks : string -> string list
     language tag is [alphatex] or [atex] (case-insensitive), in document
     reading order. Shares the exact {!Cmarkit} parser and fence classification
     used by {!render_lines}. *)
+
+val code_blocks : string -> (string * string) list
+(** Extract [(lang_tag, body)] for every closed fenced CommonMark code block in
+    document reading order. *)
 type heading = {
   level : int;  (** 1 to 6. *)
   text : string;  (** The heading's plain text. *)

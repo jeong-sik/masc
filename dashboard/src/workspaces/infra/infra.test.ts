@@ -95,7 +95,7 @@ describe('workspaces/infra', () => {
     let controller!: ReadableStreamDefaultController<Uint8Array>
     const stream = startObserverStream({ fetchImpl: async () =>
       new Response(new ReadableStream<Uint8Array>({ start: c => { controller = c } }),
-        { headers: { 'Content-Type': 'text/event-stream' } }) })
+        { headers: { 'Content-Type': 'text/event-stream', [OBSERVER_INSTANCE_HEADER]: TEST_LOG_INSTANCE, [OBSERVER_IDLE_TIMEOUT_HEADER]: '30000', 'x-masc-sse-replay': 'fresh' } }) })
     globalThis.fetch = vi.fn(async () => !inventoryReady && initial === 'failed'
       ? jsonResponse({ error: { code: 'store_unavailable', message: 'probe failed' } }, 503)
       : jsonResponse({

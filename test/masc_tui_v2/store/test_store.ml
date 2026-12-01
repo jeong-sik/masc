@@ -19940,6 +19940,55 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
   Alcotest.(check bool) "Palette '저장소' finds Repos & Changes" true
     (palette_has_target "저장소" (Nav.Menu_infra Nav.Infra_repos_changes))
 
+let test_api_concurrency_reloads_stale_revision () =
+  let m = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let observe_revision (m : Model.t) source_revision =
+    Update.step ~now:t0 m
+      (Msg.Http_reply {
+         epoch = m.epoch;
+         reply = Msg.Reply_runtime_config_raw
+           (Ok { Wire_runtime.source_revision; source_text = None; assignments = [] });
+       })
+    |> fst
+  in
+  let save m =
+    Update.execute_slash ~now:t0 m
+      (Slash.Lane
+         (Slash.Lane_api_concurrency { runtime_id = "glm-coding.glm-5-4"; max_concurrent = 4 }))
+    |> snd
+    |> Cmd.flatten
+  in
+  let sends_revision expected = function
+    | [ Cmd.Http_post { req = Cmd.Post_runtime_routing_action {
+          action = Wire_runtime.Route_api_concurrency { expected_source_revision; _ }; _ }; _ } ] ->
+        String.equal expected expected_source_revision
+    | _ -> false
+  in
+  let rev1 = String.make 64 'a' and rev2 = String.make 64 'b' in
+  let m = observe_revision m rev1 in
+  Alcotest.(check bool) "first edit uses the observed revision" true
+    (sends_revision rev1 (save m));
+  let m, cmds =
+    Update.step ~now:t0 m
+      (Msg.Http_reply {
+         epoch = m.epoch;
+         reply = Msg.Reply_runtime_api_concurrency {
+           label = Say.make ~ko:"저장" ~en:"Saved";
+           result = Error (Msg.Http_error { status = 409; body = "conflict"; api_error = None });
+         };
+       })
+  in
+  Alcotest.(check bool) "conflict reloads the configuration" true
+    (List.exists
+       (function Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } -> true | _ -> false)
+       (Cmd.flatten cmds));
+  Alcotest.(check bool) "retry before the read does not write" true
+    (match save m with
+     | [ Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } ] -> true
+     | _ -> false);
+  Alcotest.(check bool) "retry after the read uses the new revision" true
+    (sends_revision rev2 (save (observe_revision m rev2)))
+
 let test_runtime_lane_crud_requests_and_cas () =
   (* 1. Keymap SSOT: zero collisions across all scopes with Delete_selected on 'd' *)
   Alcotest.(check int) "Keymap has zero collisions" 0
@@ -26342,6 +26391,8 @@ let () =
       , [
           Alcotest.test_case "create/edit/delete requests, CAS checks & zoomed unzoom"
             `Quick test_runtime_lane_crud_requests_and_cas;
+          Alcotest.test_case "API concurrency reloads after a stale revision"
+            `Quick test_api_concurrency_reloads_stale_revision;
         ] );
       ( "work_and_board_crud"
       , [

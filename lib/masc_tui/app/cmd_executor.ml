@@ -3595,8 +3595,7 @@ let execute_post t ~epoch req =
               (Msg.Reply_runtime_param_mutation
                  { param_key; cleared = true; result })
         | Cmd.Post_runtime_routing_action { label; action } ->
-            let result =
-              match action with
+            (match action with
               | Wire_runtime.Route_api_concurrency _ ->
                   let decode = function
                     | `Assoc fields
@@ -3612,13 +3611,13 @@ let execute_post t ~epoch req =
                         | _ -> Error "Missing runtime configuration commit receipt")
                     | _ -> Error "Concurrency save outcome is unconfirmed"
                   in
-                  post_and_decode t ~path ~body ~decode
+                  let result = post_and_decode t ~path ~body ~decode in
+                  Some (Msg.Reply_runtime_api_concurrency { label; result })
               | Wire_runtime.(Route_create _ | Route_rename _ | Route_set_default _
                 | Route_set_named _ | Route_exact_append _ | Route_exact_drop _
                 | Route_exact_move _ | Route_exact_replace _) ->
-                  post_ack t ~path ~body
-            in
-            Some (Msg.Reply_runtime_routing_action { label; result })
+                  let result = post_ack t ~path ~body in
+                  Some (Msg.Reply_runtime_routing_action { label; result }))
         | Cmd.Post_runtime_config_raw_preview _ ->
             let result =
               post_and_decode t ~path ~body

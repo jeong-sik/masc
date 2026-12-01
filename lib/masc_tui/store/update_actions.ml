@@ -3474,7 +3474,11 @@ let rec execute_slash ~now (m : Model.t) cmd =
                 };
             ] )
       | Slash.Lane_api_concurrency { runtime_id; max_concurrent } ->
-          (match runtime_config_revision_opt m with
+          let revision =
+            if Observed.is_stale m.runtime.runtime_config_raw then None
+            else runtime_config_revision_opt m
+          in
+          (match revision with
           | Some expected_source_revision ->
               let label = Say.make
                 ~ko:(Printf.sprintf "%s 계정의 동시 실행 한도를 %d(으)로 저장했습니다"

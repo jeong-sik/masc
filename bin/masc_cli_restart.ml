@@ -1,4 +1,5 @@
 module Upgrade = Server_upgrade_preparation
+module Store_boot = Masc.Keeper_store_boot_reconcile
 
 (* What holds the workspace before anything is asked to stop, as the kernel
    says ([Upgrade.owner]): which process owns the lease, and which kind of
@@ -22,6 +23,7 @@ type refusal =
   | Account_server_on_another_port of { pid : int; port : int }
   | Account_server_without_answer of { pid : int }
   | Owner_unverifiable of string
+  | Replacement_stores_refused of Store_boot.refusal list
   | Stop_refused of { pid : int; error : Upgrade.error }
       (* [pid] is the process the stop was for, as the kernel names it. *)
   | Log_unopenable of { path : string; reason : string }
@@ -201,6 +203,10 @@ let refusal_message ~run_dir ~base_path ~port = function
   | Owner_unverifiable reason ->
     Printf.sprintf "The owner of %s could not be checked (%s). Nothing was stopped or started."
       base_path reason
+  | Replacement_stores_refused failures ->
+    "Restart left the running server in place because the replacement cannot read its stores.\n"
+    ^ Store_boot.refusal_to_string failures
+    ^ "\nSee the changelog's Fresh state required entry for the affected store."
   | Stop_refused { pid = (_ : int); error = Upgrade.Not_confirmed { listener; departure } } ->
     (* The server restart had checked left before the stop request: its pid
        and what the kernel names now are said, not only that it changed. *)
@@ -363,6 +369,12 @@ let build_summary ~clock ~port kind =
      | Some version, None -> "masc " ^ version
      | None, (_ : string option) -> "masc")
 
+let check_replacement_stores ~base_path =
+  Store_boot.examine_refusing_stores ~base_path
+  |> Store_boot.admit ~accept_quarantine:false
+  |> Result.map (fun (_ : Store_boot.examination) -> ())
+  |> Result.map_error (fun refusals -> Replacement_stores_refused refusals)
+
 let replace ~sw ~clock ~run_dir ~base_path ~port ~host ~log_path ~agent ~login =
   let open Result.Syntax in
   let* () = check_host host in
@@ -376,6 +388,7 @@ let replace ~sw ~clock ~run_dir ~base_path ~port ~host ~log_path ~agent ~login =
         (Upgrade.owner_sentence ~lease_dir:run_dir ~base_path ~port Upgrade.Unowned) port;
       Ok []
     | This_workspace { version; listener } ->
+      let* () = check_replacement_stores ~base_path in
       let* () =
         Masc_cli_owner_upgrade.with_selected_owner ~sw ~clock ~listener ~agent
           ~expected_version:version ~login Upgrade.request_termination
@@ -386,8 +399,9 @@ let replace ~sw ~clock ~run_dir ~base_path ~port ~host ~log_path ~agent ~login =
         (Upgrade.listener_pid listener) port;
       Ok [ "--wait-for-previous-owner" ]
     | This_account_server { version; pid } ->
+      let* () = check_replacement_stores ~base_path in
       let* () =
-        Upgrade.stop_account_server ~run_dir ~base_path ~port
+        Upgrade.stop_account_server ~run_dir ~base_path ~port ~expected_pid:pid ()
         |> Result.map_error (fun error -> Stop_refused { pid; error })
       in
       let named = match version with Some version -> " masc " ^ version | None -> "" in

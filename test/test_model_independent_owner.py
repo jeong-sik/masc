@@ -177,6 +177,26 @@ class OwnerWithoutModel(unittest.TestCase):
                         self.assertIsNone(process.poll(), 'the server exited before it was ready')
                         self.assertLess(time.monotonic(), deadline, 'readiness deadline exceeded')
                         time.sleep(.1)
+                    keeper_meta = base/'.masc/keepers/restart-fixture.json'
+                    keeper_meta.parent.mkdir(exist_ok=True)
+                    old_meta = '{"schema_version": 0}\n'
+                    keeper_meta.write_text(old_meta)
+                    refused_log = base/'refused-replacement.log'
+                    refused = subprocess.run(
+                        [BINARY, 'restart', '--base-path', tmp, '--port', str(port),
+                         '--log', str(refused_log)],
+                        env=env, capture_output=True, text=True, timeout=30,
+                        stdin=subprocess.DEVNULL)
+                    self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+                    self.assertIn('Restart left the running server in place', refused.stderr)
+                    self.assertIn('keeper_meta', refused.stderr)
+                    self.assertIn(str(keeper_meta), refused.stderr)
+                    self.assertIn('Fresh state required', refused.stderr)
+                    self.assertEqual(keeper_meta.read_text(), old_meta)
+                    self.assertFalse(refused_log.exists())
+                    self.assertIsNone(process.poll())
+                    self.assertTrue(ready())
+                    keeper_meta.unlink()
                     with said.open('wb') as out:
                         result = subprocess.run([BINARY, 'restart', '--base-path', tmp, '--port', str(port)],
                                                 env=env, stdout=out, stderr=subprocess.PIPE, text=True,

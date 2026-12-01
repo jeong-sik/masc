@@ -43,13 +43,14 @@ type examination =
   ; discovery_failures : discovery_failure list
   }
 
-let examine_keeper_meta (config : Workspace.config) examination =
-  match Keeper_meta_store.persisted_keeper_names_read_only_result config with
+let examine_keeper_meta ~base_path examination =
+  let keepers_dir = Common.keepers_runtime_dir_of_base ~base_path in
+  match Keeper_meta_store.persisted_keeper_names_in_base_path_read_only_result ~base_path with
   | Error error ->
     { examination with
       discovery_failures =
         { store = D.Refusing.Keeper_meta
-        ; path = Workspace.keepers_runtime_dir config
+        ; path = keepers_dir
         ; rejection = error
         } :: examination.discovery_failures
     }
@@ -57,7 +58,7 @@ let examine_keeper_meta (config : Workspace.config) examination =
     List.fold_left
       (fun examination keeper ->
          let path =
-           Filename.concat (Workspace.keepers_runtime_dir config)
+           Filename.concat keepers_dir
              (Keeper_runtime_root_entry.keeper_basename ~keeper_name:keeper
                 Keeper_runtime_root_entry.Metadata)
          in
@@ -93,10 +94,8 @@ let snapshot_entry_exists ~keepers_dir ~path =
   | (Unix.Unix_error _ | Sys_error _) as exn -> Error (Printexc.to_string exn)
 ;;
 
-let examine_memory_current (config : Workspace.config) examination =
-  let keepers_dir =
-    Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
-  in
+let examine_memory_current ~base_path examination =
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   match M.list_keeper_ids_with_suffix ~keepers_dir ~suffix:M.suffix with
   | Error rejection ->
     { examination with discovery_failures =
@@ -131,15 +130,12 @@ let examine_memory_current (config : Workspace.config) examination =
 (* The traversal is the store's own, shared with the deploy preflight. A
    binding this build cannot decode stops every turn of its keeper
    (2026-09-26, #38986), so it refuses boot like a keeper meta does. *)
-let examine_official_client_session (config : Workspace.config) examination =
-  match
-    Keeper_official_client_session_store.stored_bindings
-      ~base_path:config.Workspace.base_path
-  with
+let examine_official_client_session ~base_path examination =
+  match Keeper_official_client_session_store.stored_bindings ~base_path with
   | Error error ->
     { examination with discovery_failures =
         { store = D.Refusing.Official_client_session
-        ; path = Common.keepers_runtime_dir_of_base ~base_path:config.Workspace.base_path
+        ; path = Common.keepers_runtime_dir_of_base ~base_path
         ; rejection = error
         } :: examination.discovery_failures }
   | Ok stored ->
@@ -204,8 +200,7 @@ let record_event_queue_failure ~keeper failure examination =
     }
 ;;
 
-let examine_event_queue (config : Workspace.config) examination =
-  let base_path = config.Workspace.base_path in
+let examine_event_queue ~base_path examination =
   let discovery = Keeper_event_queue_persistence.discover_keeper_names_with_durable_state ~base_path in
   let examination =
     match discovery.read_error with
@@ -240,13 +235,13 @@ let examine_goal_store (config : Workspace.config) =
   | Goal_store.Available _ | Goal_store.Uninitialized -> ()
 ;;
 
-let examine_refusing (store : D.Refusing.t) config examination =
+let examine_refusing (store : D.Refusing.t) ~base_path examination =
   match store with
-  | D.Refusing.Keeper_meta -> examine_keeper_meta config examination
-  | D.Refusing.Memory_current -> examine_memory_current config examination
+  | D.Refusing.Keeper_meta -> examine_keeper_meta ~base_path examination
+  | D.Refusing.Memory_current -> examine_memory_current ~base_path examination
   | D.Refusing.Official_client_session ->
-    examine_official_client_session config examination
-  | D.Refusing.Event_queue -> examine_event_queue config examination
+    examine_official_client_session ~base_path examination
+  | D.Refusing.Event_queue -> examine_event_queue ~base_path examination
 
 ;;
 
@@ -259,14 +254,14 @@ let examine_reported (store : D.Reported.t) config =
    [Refuse_boot] store records file rejections or inventory failures; a
    [Degrade_typed] store has no row there to land in; boot does not read a
    [Preflight_only] store. *)
-let examine config =
+let examine_stores ~base_path ~report =
   let examination =
     List.fold_left
       (fun examination id ->
          match D.reader id with
-         | D.Refuse_boot (store, _) -> examine_refusing store config examination
+         | D.Refuse_boot (store, _) -> examine_refusing store ~base_path examination
          | D.Degrade_typed store ->
-           examine_reported store config;
+           report store;
            examination
          | D.Preflight_only _ -> examination)
       { readable = 0; undecodable = []; unreadable = []; discovery_failures = [] }
@@ -277,6 +272,15 @@ let examine config =
   ; unreadable = List.rev examination.unreadable
   ; discovery_failures = List.rev examination.discovery_failures
   }
+;;
+
+let examine config =
+  examine_stores ~base_path:config.Workspace.base_path ~report:(fun store ->
+    examine_reported store config)
+;;
+
+let examine_refusing_stores ~base_path =
+  examine_stores ~base_path ~report:(fun (_ : D.Reported.t) -> ())
 ;;
 
 let admit ~accept_quarantine examination =

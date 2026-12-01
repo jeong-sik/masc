@@ -260,13 +260,15 @@ val replacement_readiness :
     graceful termination. Never signals or starts anything; errors are not exit
     proof. Availability is advisory, so replacement startup still owns conflicts. *)
 
-val stop_account_server : run_dir:string -> base_path:string -> port:int -> (unit, error) result
+val stop_account_server :
+  ?expected_pid:int -> run_dir:string -> base_path:string -> port:int -> unit -> (unit, error) result
 (** Asks the account server of a multi-account installation to stop: the
     identity-bound SIGTERM of {!request_termination}, sent to the kernel owner
     of the lease of [base_path] when that same process holds the announcement
     lock of [port] ({!Server_startup_takeover.account_server_port_holder}).
-    [Incumbent_changed] when the owner does not announce [port], or changed
-    between the reads. [Owner_unavailable] when nothing holds the lease, or
+    [Incumbent_changed] when the owner does not announce [port], changed
+    between the reads, or differs from [expected_pid] when supplied.
+    [Owner_unavailable] when nothing holds the lease, or
     the owner or the announcement cannot be read. Success is a request, not
     proof of drain.
 

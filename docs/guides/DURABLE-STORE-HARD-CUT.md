@@ -15,11 +15,12 @@ _build/default/bin/deployment_preflight_helper.exe validate-stores \
 
 `scripts/check-runtime-deployment-preflight.sh` still runs this audit as part of
 the full deployment gate under the workspace writer lease. The container
-entrypoint uses that gate. `masc start` and `masc restart` use boot's own store
-policies: some stores refuse boot, while `Preflight_only` stores are read only
-when their consumers need them. Neither command automatically runs this full
-audit. An audit while writers are running is only a live observation; it cannot
-certify state written after the scan. No audit moves or deletes stored data.
+entrypoint uses that gate. Before asking a running server to stop, `masc restart`
+uses the replacement build to read the stores whose policy can refuse boot.
+On refusal it reports the files and leaves the server running. The scan observes
+the state at that moment while writers are active. Boot checks again under the
+workspace lease. The full audit remains an explicit command and also covers
+`Preflight_only` stores. These checks leave stored data where it is.
 
 An incompatible `Preflight_only` queue or journal can block Memory writes or
 Librarian progress after the server is already running. The installer does not

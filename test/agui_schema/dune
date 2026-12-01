@@ -21,6 +21,24 @@
  (modules agui_schema_check)
  (libraries agui_json_schema masc.agent_core.digest))
 
+; The AG-UI 1.0 order rules a recorded response must keep (schema checks
+; cannot see order), and the checker the check alias runs over the recorded
+; Keeper chat responses in apps/fixtures/keeper_chat/agui_responses.
+(library
+ (name agui_order)
+ (modules agui_order)
+ (libraries yojson))
+
+(executable
+ (name agui_order_check)
+ (modules agui_order_check)
+ (libraries agui_order))
+
+(test
+ (name test_agui_order)
+ (modules test_agui_order)
+ (libraries agui_order alcotest yojson))
+
 (test
  (name test_json_schema)
  (modules test_json_schema)

@@ -2877,6 +2877,35 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(header(turn('autonomous', null))).toEqual({ says: '● 자율 턴', tone: 'brass', title: null })
   })
 
+  it('uses an observed turn in place of idle health while keeping pause and fault visible', () => {
+    const activeTurn = { lane: 'chat_operation', started_at_unix: 10, preview: null }
+    const header = (active_turn: KeeperRosterItem['active_turn'], options: Partial<KeeperRosterItem> = {}) =>
+      html`<${KeeperHeader}
+        keeper=${makeRosterKeeper({ health: 'idle', active_turn, ...options })}
+        activeTab="chat"
+        onSelectTab=${vi.fn()}
+        onLifecycleMutated=${vi.fn()}
+        onDeleted=${vi.fn()}
+      />`
+    const view = render(header(null))
+    expect(view.getByText('idle', { exact: true })).toBeTruthy()
+
+    view.rerender(header(activeTurn))
+    expect(view.queryByText('idle', { exact: true })).toBeNull()
+    expect(view.getByText('● 대화 턴', { exact: true })).toBeTruthy()
+
+    view.rerender(header(activeTurn, { paused: true }))
+    expect(view.getByText('Paused', { exact: true })).toBeTruthy()
+
+    view.rerender(header(activeTurn, { runtime_blocker_summary: 'Provider configuration is missing' }))
+    expect(view.getByText('⚠ 점검 필요', { exact: true })).toBeTruthy()
+    expect(view.getByRole('status', { name: 'Keeper 런타임 진단' }).textContent)
+      .toContain('Provider configuration is missing')
+
+    view.rerender(header(null))
+    expect(view.getByText('idle', { exact: true })).toBeTruthy()
+  })
+
   it('colors the Ctx pill of the header and the ring of the Chat tab by how full the context is, and leaves them plain with no reading', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ operations: [], messages: [], rows: [], keepers: [] })))
     const seen = (context_ratio: number | null) => {

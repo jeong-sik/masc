@@ -261,4 +261,196 @@ describe('Keeper memory fact tables', () => {
       expect(claim?.hasAttribute('data-open')).toBe(false)
     })
   })
+
+  it('renders live compaction observations, multi-node category/merge graph, lineage badges, and structured activity cards', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/memory-facts')) {
+        return json({
+          keeper: KEEPER,
+          ordinary: {
+            present: true,
+            revision: 48,
+            snapshot_sha256: 'f'.repeat(64),
+            updated_at: 1_794_700_000,
+            facts: [
+              {
+                memory_id: digest('1'),
+                claim: 'Stacked PR policy',
+                category: 'validated_approach',
+                origin: { kind: 'librarian' },
+                first_seen: 1_794_600_000,
+                last_seen: 1_794_700_000,
+                basis: { kind: 'observed' },
+                merged_from: [digest('a'), digest('b')],
+                events: { retrieved_count: 5, revised_from: [], retracted_count: 0 },
+              },
+              {
+                memory_id: digest('2'),
+                claim: 'Additive wire contract',
+                category: 'constraint',
+                origin: { kind: 'authored' },
+                first_seen: 1_794_650_000,
+                last_seen: 1_794_700_100,
+                basis: { kind: 'derived', derivations: [{ rule_id: 'compat', premise_ids: [digest('1')] }] },
+                merged_from: [],
+                events: { retrieved_count: 2, revised_from: [], retracted_count: 0 },
+              },
+            ],
+            support_invalidations: [],
+          },
+          source_bound: { present: false },
+          events_unreadable_lines: 0,
+          events_read_error: null,
+        })
+      }
+      if (url.includes('/memory-os-internals')) {
+        return json({
+          keeper: KEEPER,
+          compaction: { present: true, epoch_count: 5, archived_turns_count: 88, anchor_bytes: 4096, latest_epoch_id: 5, observations_count: 27, archived_epochs_through: null, covers_through_turn: 'turn-88', read_error: null },
+          canonical_turns: { present: true, turn_count: 95, latest_turn_id: 'turn-95', compaction_watermark_seq: 88, compaction_watermark_epoch: 5, history_resets_count: 0, read_error: null },
+          memory_digest: { present: true, revision: 48, digest_sha256: 'abc', bytes: 512, fact_count: 2, derived_count: 1 },
+          librarian_molt: { writer_kind: 'writer', writer_state: 'open', pending_molt: null, pending_molt_categories: ['constraint'], available_acts: ['resume'] },
+        })
+      }
+      if (url.includes('/memory-journal')) {
+        return json({
+          keeper: KEEPER,
+          returned: 1,
+          undecodable_lines: 0,
+          entries: [],
+          activity: {
+            events: [
+              {
+                identity: 'ev-merge-1',
+                recorded_at: 1_794_690_000,
+                revision: 45,
+                kind: 'absorbed',
+                before: [{ memory_id: digest('a'), claim: 'Raw A' }, { memory_id: digest('b'), claim: 'Raw B' }],
+                after: [{ memory_id: digest('1'), claim: 'Stacked PR policy' }],
+                reason: 'Consolidated two raw stack notes',
+              },
+            ],
+            notes: [],
+          },
+        })
+      }
+      return json({})
+    }))
+
+    const { view } = await openTab('Ordinary Memory Facts')
+    expect(view.container.textContent).toContain('observations 27')
+    expect(view.container.textContent).not.toContain('verified 0')
+    expect(view.container.querySelector('[data-testid="keeper-mg-shell"]')).not.toBeNull()
+    expect(view.container.querySelector('[data-testid="keeper-activity-cards"]')?.textContent).toContain('병합 흡수')
+    expect(view.container.querySelector('[data-testid="keeper-activity-cards"]')?.textContent).toContain('Consolidated two raw stack notes')
+
+    // Switch graph to Merge Pipeline tab
+    fireEvent.click(view.container.querySelector('[data-testid="mg-tab-merge"]')!)
+    await waitFor(() => expect(view.container.textContent).toContain('기억 병합 · 변천 파이프라인'))
+  })
+
+  it('keeps absorbed and retracted facts out of Merge Pipeline retained outputs and disables retract selection for them', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/memory-facts')) {
+        return json({
+          keeper: KEEPER,
+          ordinary: {
+            present: true,
+            revision: 14,
+            snapshot_sha256: 'c'.repeat(64),
+            updated_at: 1_794_700_000,
+            facts: [
+              {
+                memory_id: digest('c'),
+                claim: 'Consolidated C',
+                category: 'validated_approach',
+                origin: { kind: 'librarian' },
+                first_seen: 1_794_680_200,
+                last_seen: 1_794_680_200,
+                basis: { kind: 'observed' },
+                merged_from: [digest('a'), digest('b')],
+                events: { retrieved_count: 1, revised_from: [], retracted_count: 0 },
+              },
+            ],
+            support_invalidations: [],
+          },
+          source_bound: { present: false },
+          events_unreadable_lines: 0,
+          events_read_error: null,
+        })
+      }
+      if (url.includes('/memory-os-internals')) {
+        return json({
+          keeper: KEEPER,
+          compaction: { ...currentCompaction, present: false },
+          canonical_turns: { present: false },
+          memory_digest: { present: false },
+          librarian_molt: { writer_kind: 'writer', available_acts: [] },
+        })
+      }
+      if (url.includes('/memory-journal')) {
+        return json({
+          keeper: KEEPER,
+          returned: 5,
+          undecodable_lines: 0,
+          entries: [],
+          activity: {
+            events: [
+              { identity: 'ev-1', recorded_at: 1_794_680_000, revision: 10, kind: 'created', before: [], after: [{ memory_id: digest('a'), claim: 'Created A' }] },
+              { identity: 'ev-2', recorded_at: 1_794_680_100, revision: 11, kind: 'created', before: [], after: [{ memory_id: digest('b'), claim: 'Created B' }] },
+              {
+                identity: 'ev-3',
+                recorded_at: 1_794_680_200,
+                revision: 12,
+                kind: 'absorbed',
+                before: [{ memory_id: digest('a'), claim: 'Created A' }, { memory_id: digest('b'), claim: 'Created B' }],
+                after: [{ memory_id: digest('c'), claim: 'Consolidated C' }],
+                reason: 'Merged A+B into C',
+              },
+              { identity: 'ev-4', recorded_at: 1_794_680_300, revision: 13, kind: 'created', before: [], after: [{ memory_id: digest('d'), claim: 'Created D' }] },
+              { identity: 'ev-5', recorded_at: 1_794_680_400, revision: 14, kind: 'retracted', before: [{ memory_id: digest('d'), claim: 'Created D' }], after: [], reason: 'Retracted D' },
+            ],
+            notes: [],
+          },
+        })
+      }
+      return json({})
+    }))
+
+    const { view } = await openTab('Ordinary Memory Facts')
+    fireEvent.click(view.container.querySelector('[data-testid="mg-tab-merge"]')!)
+    await waitFor(() => expect(view.container.textContent).toContain('기억 병합 · 변천 파이프라인'))
+
+    const findNodeByText = (needle: string) =>
+      [...view.container.querySelectorAll<SVGGElement>('[data-testid="mg-node"]')].find((n) =>
+        (n.getAttribute('aria-label') ?? '').includes(needle) || (n.textContent ?? '').includes(needle),
+      )
+
+    // Retracted D must NOT offer '철회 대상 선택'
+    const retractedNode = findNodeByText('Created D')
+    expect(retractedNode).toBeDefined()
+    retractedNode!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await waitFor(() => expect(view.container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain(digest('d')))
+    expect(view.container.querySelector('[data-testid="mg-inspector"]')?.textContent).not.toContain('철회 대상 선택')
+
+    // Absorbed A must NOT offer '철회 대상 선택'
+    const absorbedNode = findNodeByText('Created A')
+    expect(absorbedNode).toBeDefined()
+    absorbedNode!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await waitFor(() => expect(view.container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain(digest('a')))
+    expect(view.container.querySelector('[data-testid="mg-inspector"]')?.textContent).not.toContain('철회 대상 선택')
+
+    // Live output C MUST offer '철회 대상 선택'
+    const liveNode = findNodeByText('Consolidated C')
+    expect(liveNode).toBeDefined()
+    liveNode!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await waitFor(() => expect(view.container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain(digest('c')))
+    expect(view.container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('철회 대상 선택')
+  })
 })

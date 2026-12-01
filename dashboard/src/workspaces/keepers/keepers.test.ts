@@ -6,7 +6,7 @@ import { runFinished, runStarted, turnStarted } from '../../test-support/keeper-
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { html } from 'htm/preact'
-import { act, render, fireEvent, waitFor, cleanup } from '@testing-library/preact'
+import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-library/preact'
 import { formatObserved, observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
@@ -2715,12 +2715,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         memory_digest: { present: false }, librarian_molt: {} })
     }))
     const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} />`)
-    await view.findByText('Keeper fact body')
+    const facts = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
+    await facts.findByText('Keeper fact body')
     expect(view.getByRole('heading', { name: 'Memory Journal (—)' })).toBeTruthy()
     expect(view.queryByText('메모리 저널 기록 없음')).toBeNull()
     await act(async () => { resolveJournal(json({ error: 'Journal unavailable' }, 503)) })
     expect((await view.findByRole('alert')).textContent).toContain('Journal unavailable')
-    expect(view.getByText('Keeper fact body')).toBeTruthy()
+    expect(facts.getByText('Keeper fact body')).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: '메모리 저널 다시 읽기' }))
     await view.findByRole('heading', { name: 'Memory Journal (0)' })
     expect(factReads).toBe(1)

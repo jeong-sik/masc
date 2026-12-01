@@ -778,7 +778,7 @@ let run_keeper_cycle
            instead of its own. If the store ever gains a suspending call, wrap
            these two bumps the way [Keeper_vision_tool] wraps its cancelled
            observation. *)
-                 let cleanup () =
+                 let cleanup ?outcome () =
                    (try Eio.Cancel.protect unsubscribe_event_bus with
                     | e -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it; see the cleanup comment above for why a raise here must not escape. *)
                       Log.Keeper.warn
@@ -793,6 +793,7 @@ let run_keeper_cycle
                    try
                      Eio.Cancel.protect (fun () ->
                        Keeper_registry.mark_turn_finished
+                         ?outcome
                          ~observation_token
                          ~base_path:config.base_path
                          meta.name)
@@ -856,12 +857,15 @@ let run_keeper_cycle
                        run_result, turn_state
                     )
                  with
-                 | result ->
-                   cleanup ();
+                 | ((run_result, _), _) as result ->
+                   (match run_result with
+                    | Error error when not (EC.is_input_required_error error) ->
+                      cleanup ~outcome:Keeper_transition_audit.Turn_failed ()
+                    | Ok _ | Error _ -> cleanup ());
                    result
                  | exception e ->
                    let backtrace = Printexc.get_raw_backtrace () in
-                   cleanup ();
+                   cleanup ~outcome:Keeper_transition_audit.Turn_failed ();
                    Printexc.raise_with_backtrace e backtrace
                in
                let turn_event_bus =

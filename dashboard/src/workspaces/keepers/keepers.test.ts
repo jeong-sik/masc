@@ -4576,18 +4576,25 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
 
     const encoder = new TextEncoder()
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      const exactOperation = url.match(/\/chat\/operations\/([^/?]+)$/)
+      if (exactOperation) return json({
+        schema: 'masc.keeper_chat_operation.v1',
+        operation_id: decodeURIComponent(exactOperation[1]!),
+        state: 'Succeeded',
+      })
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
-        // Emit accepted + a text delta (which schedules a deferred rAF), then EOF without RUN_FINISHED.
+        const { request_id } = JSON.parse(String(init?.body)) as { request_id: string }
+        // Emit acceptance and text, then EOF with a scheduled rAF and no run end.
         const sse = [
-          `data: ${JSON.stringify({ type: 'CUSTOM', name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', value: { state: 'Running' } })}\n\n`,
-          `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial tail', response: { content_generation: 0, stream_scope: 0 } })}\n\n`,
-        ].join('')
+          runStarted({ operationId: request_id, state: 'Running', queuedCount: 0 }),
+          { type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial tail', response: { content_generation: 0, stream_scope: 0 } },
+        ].map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('')
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(encoder.encode(sse))

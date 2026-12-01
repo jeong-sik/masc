@@ -56,7 +56,7 @@ val observe_assistant_stop_reason :
       same [messages] list returns [Skip Context_only_after_skipped_tool_results]
       rather than crossing the interval threshold under
       [After_context_injection] (which would reset the pacing timer without
-      advancing [tool_result_save_count]), while refreshing the deferred
+      advancing [Keeper_checkpoint_progress.tool_result_saves]), while refreshing the deferred
       checkpoint payload with the latest context.
     - [After_context_injection] that appended new [extra_messages] follows the
       same [min_interval_sec] pacing rule as [After_tool_results_appended]

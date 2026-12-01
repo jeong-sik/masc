@@ -497,7 +497,7 @@ let test_checkpoint_cadence_policy () =
    | Cadence.Persist | Cadence.Skip _ ->
      fail "expected Within_min_interval skip for rapid second tool round");
   (* Context-only injection crossing 36.001s right after skipped tool results must
-     not steal the pacing clock without advancing tool_result_save_count. *)
+     not steal the pacing clock without advancing the tool-result save count. *)
   let cp_round2_ctx = make_msgs round2_msgs in
   check bool "context-only injection after skipped tool results does not cross threshold" true
     (Cadence.decide paced ~stage:Agent_core.Agent.After_context_injection

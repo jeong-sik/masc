@@ -82,7 +82,7 @@ streaming = false
   get (Runtime.init_default ~config_path:runtime_path);
   let session_dir = Filename.concat base_path session_id in
   Fs_compat.mkdir_p session_dir;
-  let progress = Atomic.make Keeper_turn_driver_try_provider.No_checkpoint_stage in
+  let progress = Keeper_checkpoint_progress.create () in
   let saved_assistants = ref 0 and stale_noops = ref 0 in
   let sink (snapshot : Agent_core.Agent.checkpoint_snapshot) =
     match scenario, snapshot.stage with
@@ -109,7 +109,7 @@ streaming = false
          | After_context_injection | After_rejected_response_dropped) -> ());
       (match Keeper_checkpoint_store.save_agent_core_classified ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~session_dir ~history_retained checkpoint with
        | Ok (Keeper_checkpoint_store.Saved _) ->
-         Keeper_turn_driver_try_provider.observe_checkpoint_saved progress snapshot.stage;
+         Keeper_checkpoint_progress.record_saved progress snapshot.stage;
          (match snapshot.stage with
           | After_assistant_collected -> incr saved_assistants
           | Agent_core.Agent.After_input_wait_changed | After_tool_results_appended

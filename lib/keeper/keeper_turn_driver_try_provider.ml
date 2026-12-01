@@ -41,17 +41,6 @@ type provider_progress_sample =
             answered; nobody had. *)
   }
 
-(* Classified saved facts for this dispatch; assistant and tool saves remain
-   distinct so response persistence cannot authorize retrying saved effects. *)
-type checkpoint_progress =
-  | No_checkpoint_stage
-  | Checkpoint_stage_reached
-  | Tool_results_saved of { tool_result_saves : int }
-  | Assistant_checkpoint_saved of
-      { assistant_saves : int
-      ; tool_result_saves : int option
-      }
-
 (* Where the Keeper's Memory writer has read to, as a place in the history a
    request is cut from (RFC librarian-call-only-proposes §11.1, §11.2): the
    atoms before [end_atom] are in Memory and are not sent again. The working
@@ -341,7 +330,7 @@ type try_provider_ctx =
     checkpoint_sidecar : Yojson.Safe.t option
   ; cache_system_prompt : bool
   ; checkpoint_sink : Agent_core.Agent.checkpoint_sink option
-  ; checkpoint_progress : checkpoint_progress Atomic.t
+  ; checkpoint_progress : Keeper_checkpoint_progress.t
   ; context_injector : Agent_core.Hooks.context_injector option
   ; context : Agent_core.Context.t option
   ; enable_thinking : bool option
@@ -537,125 +526,6 @@ let complete_saved_tool_terminal ~tool_results_saved_in_attempt
       ; stop_reason = Runtime_agent.Completed { provider_turn_ordinal }
       }
   | Ok _, _, _, _ | Error _, _, _, _ -> result
-;;
-
-(** Run a single provider attempt within the runtime.
-
-    This is the extracted body of the [try_provider] closure that was
-    defined inside [Keeper_turn_driver.run_named]. The [ctx] record
-    makes all captured dependencies explicit.
-
-    @param ctx Explicit closure context (captures from [run_named]).
-    @param candidate The opaque runtime candidate to attempt.
-    @return [(result, checkpoint_after, liveness_success_sample)] tuple. The
-    sample is not recorded here; the caller records it only after the runtime
-    accept predicate accepts the response. *)
-(* Reaching a later stage never erases classified saved progress. *)
-let rec observe_checkpoint_stage progress (stage : Agent_core.Agent.checkpoint_stage) =
-  let current = Atomic.get progress in
-  match current with
-  | Checkpoint_stage_reached | Tool_results_saved _ | Assistant_checkpoint_saved _ -> ()
-  | No_checkpoint_stage ->
-    if not (Atomic.compare_and_set progress current Checkpoint_stage_reached)
-    then observe_checkpoint_stage progress stage
-;;
-
-(* A chat operation resumes from its
-   latest saved checkpoint, so only a stage written after tools ran, and
-   written to that checkpoint, is progress a resumed attempt does not repeat.
-   [After_assistant_collected] is saved before accept judges the answer and
-   keeps a refused one, so counting it as tool retry progress would resume
-   into the same refusal.
-
-   Only the sink's owner may call this. A sink answers [Ok ()] for a write it
-   skipped as well as for one it made: the keeper's checkpoint store answers
-   [Stale_noop] when the canonical checkpoint is already ahead of the incoming
-   turn, and the keeper's sink turns that into [Ok ()]
-   ([Keeper_agent_run], [Keeper_checkpoint_store.Stale_noop]). Reading progress
-   off that answer would claim a checkpoint the operation would not resume
-   from, and the tools it holds would run a second time. *)
-let tool_result_save_count progress =
-  match Atomic.get progress with
-  | Tool_results_saved { tool_result_saves } -> tool_result_saves
-  | Assistant_checkpoint_saved {tool_result_saves=Some count;_} -> count
-  | Assistant_checkpoint_saved {tool_result_saves=None;_}
-  | No_checkpoint_stage | Checkpoint_stage_reached -> 0
-;;
-
-let assistant_checkpoint_save_count progress =
-  match Atomic.get progress with
-  | Assistant_checkpoint_saved {assistant_saves;_} -> assistant_saves
-  | No_checkpoint_stage | Checkpoint_stage_reached | Tool_results_saved _ -> 0
-;;
-
-let rec record_saved_tool_stage progress ~after_tool_results =
-  let current = Atomic.get progress in
-  let count = match current with
-    | Tool_results_saved { tool_result_saves } -> tool_result_saves
-    | Assistant_checkpoint_saved {tool_result_saves=Some count;_} -> count
-    | Assistant_checkpoint_saved {tool_result_saves=None;_}
-    | No_checkpoint_stage | Checkpoint_stage_reached -> 0
-  in
-  let tool_result_saves = if after_tool_results then count + 1 else count in
-  let next = match current with
-    | Assistant_checkpoint_saved {assistant_saves;_} ->
-      Assistant_checkpoint_saved {assistant_saves;tool_result_saves=Some tool_result_saves}
-    | No_checkpoint_stage | Checkpoint_stage_reached | Tool_results_saved _ ->
-      Tool_results_saved {tool_result_saves} in
-  if not (Atomic.compare_and_set progress current next)
-  then record_saved_tool_stage progress ~after_tool_results
-;;
-
-let rec record_saved_assistant_stage progress =
-  let current = Atomic.get progress in
-  let assistant_saves, tool_result_saves = match current with
-    | No_checkpoint_stage | Checkpoint_stage_reached -> 1, None
-    | Tool_results_saved {tool_result_saves} -> 1, Some tool_result_saves
-    | Assistant_checkpoint_saved {assistant_saves;tool_result_saves} ->
-      assistant_saves + 1, tool_result_saves in
-  let next = Assistant_checkpoint_saved {assistant_saves;tool_result_saves} in
-  if not (Atomic.compare_and_set progress current next)
-  then record_saved_assistant_stage progress
-;;
-
-let observe_checkpoint_saved progress (stage : Agent_core.Agent.checkpoint_stage) =
-  match stage with
-  | Agent_core.Agent.After_tool_results_appended ->
-    record_saved_tool_stage progress ~after_tool_results:true
-  | Agent_core.Agent.After_context_injection ->
-    record_saved_tool_stage progress ~after_tool_results:false
-  | Agent_core.Agent.After_assistant_collected -> record_saved_assistant_stage progress
-  | Agent_core.Agent.After_input_wait_changed
-  | Agent_core.Agent.After_rejected_response_dropped ->
-    ()
-;;
-
-(* The stage is marked before the save is delegated: a failed save still ends
-   same-run retry, because the attempt may already hold effects. What the sink
-   did with the checkpoint is not read here -- its answer does not say whether
-   anything was written -- so the sink's owner marks that itself with
-   [observe_checkpoint_saved]. A dispatch whose owner marks nothing holds no
-   saved tool results, and its lane's last candidate ends the turn as it did
-   before this observation existed. *)
-let observing_checkpoint_sink progress sink (snapshot : Agent_core.Agent.checkpoint_snapshot) =
-  observe_checkpoint_stage progress snapshot.stage;
-  match sink with
-  | None -> Ok ()
-  | Some sink -> sink snapshot
-;;
-
-let same_run_retry_allowed progress =
-  match Atomic.get progress with
-  | No_checkpoint_stage -> true
-  | Checkpoint_stage_reached | Tool_results_saved _ | Assistant_checkpoint_saved _ -> false
-;;
-
-let tool_results_saved progress =
-  match Atomic.get progress with
-  | Tool_results_saved _ -> true
-  | Assistant_checkpoint_saved {tool_result_saves=Some _;_} -> true
-  | Assistant_checkpoint_saved {tool_result_saves=None;_}
-  | No_checkpoint_stage | Checkpoint_stage_reached -> false
 ;;
 
 (* #28417: how often the stall watchdog samples the progress signal while a
@@ -3404,7 +3274,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
   (* The dispatch-wide progress also protects retries. Acceptance needs a
      narrower fact: this attempt wrote a tool-result checkpoint. Earlier
      attempts and context-only saves do not authorize a quiet terminal. *)
-  let tool_result_saves_before = tool_result_save_count ctx.checkpoint_progress in
+  let tool_result_saves_before = Keeper_checkpoint_progress.tool_result_saves ctx.checkpoint_progress in
   (* This cell belongs to this SDK invocation only. It is a witness for the
      saved-tool empty-terminal normalization, never normal success authority.
      A replay that emitted no new AfterTurn leaves it empty and stays failed. *)
@@ -3444,11 +3314,11 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
     Keeper_runtime_manifest.Provider_lane_resolved;
   let checkpoint_sink =
     fun (snapshot : Agent_core.Agent.checkpoint_snapshot) ->
-      let assistant_saves_before = assistant_checkpoint_save_count ctx.checkpoint_progress in
-      let saved = observing_checkpoint_sink ctx.checkpoint_progress ctx.checkpoint_sink snapshot in
+      let assistant_saves_before = Keeper_checkpoint_progress.assistant_saves ctx.checkpoint_progress in
+      let saved = Keeper_checkpoint_progress.observe_sink ctx.checkpoint_progress ctx.checkpoint_sink snapshot in
       (match saved, snapshot.stage with
        | Ok (), Agent_core.Agent.After_assistant_collected
-         when assistant_checkpoint_save_count ctx.checkpoint_progress > assistant_saves_before ->
+         when Keeper_checkpoint_progress.assistant_saves ctx.checkpoint_progress > assistant_saves_before ->
          (* Only the caller's classified Saved branch advances this witness.
             A stale/no-op sink may also return Ok, but has no saved authority.
             Pair the save in this exact callback with this SDK invocation's
@@ -3811,7 +3681,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
     let in_run_authorized () = true in
     let reader_available = Result.is_ok (Keeper_recovery_transmission.require_reader ctx.tools) in
     let candidates rungs messages request =
-      if same_run_retry_allowed ctx.checkpoint_progress
+      if Keeper_checkpoint_progress.same_run_retry_allowed ctx.checkpoint_progress
       then Agent_core.Agent.one_request request
       else
         let rec drop_steps_needed n =
@@ -4273,7 +4143,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
         complete_saved_tool_terminal
           ~observed_provider_turn_ordinal:!observed_provider_turn_ordinal
           ~tool_results_saved_in_attempt:
-            (tool_result_save_count ctx.checkpoint_progress > tool_result_saves_before)
+            (Keeper_checkpoint_progress.tool_result_saves ctx.checkpoint_progress > tool_result_saves_before)
           ~checkpoint:checkpoint_after
           err
     in
@@ -4591,7 +4461,7 @@ let run_try_provider_with_history_recovery
   let projection_failed = ref false in
   let same_run_retry_authorized () =
     not !projection_failed
-    && same_run_retry_allowed ctx.checkpoint_progress && native_retry_allowed ctx in
+    && Keeper_checkpoint_progress.same_run_retry_allowed ctx.checkpoint_progress && native_retry_allowed ctx in
   let attempt () = memory_capacity_retry_sequence
     ~same_run_retry_authorized ~on_memory_capacity_refusal
     ~on_projection_failure:(fun () -> projection_failed := true)
@@ -4835,7 +4705,7 @@ let run_try_provider_with_truncation_recovery
       connection_recovery_sequence
         ~same_run_retry_authorized:(fun () ->
           not !stream_started
-          && same_run_retry_allowed ctx.checkpoint_progress && native_retry_allowed ctx)
+          && Keeper_checkpoint_progress.same_run_retry_allowed ctx.checkpoint_progress && native_retry_allowed ctx)
         ~on_reconnect:(fun kind ->
           emit_runtime_manifest ctx ~status:"provider_connection_reconnect"
             ~decision:(`Assoc
@@ -4923,7 +4793,6 @@ let run_try_provider_with_truncation_recovery
 module For_testing = struct
   let observe_provider_lease = observe_provider_lease
   let apply_accept = apply_accept
-  let tool_result_save_count = tool_result_save_count
   let checkpoint_before_incomplete_response = checkpoint_before_incomplete_response
   let max_tokens_truncation_error = max_tokens_truncation_error
 

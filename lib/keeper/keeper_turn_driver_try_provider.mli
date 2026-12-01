@@ -21,34 +21,6 @@ type provider_progress_sample =
             excluding it here leaves nothing unbounded. *)
   }
 
-(** What one dispatch's checkpoints have recorded so far. Reaching a later
-    stage cannot erase classified saves.
-    - [No_checkpoint_stage]: AGENT_CORE has not reached a checkpoint stage, so
-      the agent state is as the dispatch began and another candidate may take
-      the same run.
-    - [Checkpoint_stage_reached]: a stage was reached, whether or not its save
-      succeeded. The attempt may hold effects, so no same-run retry.
-    - [Tool_results_saved]: a stage written after tools ran
-      ([After_tool_results_appended], [After_context_injection]) was saved. A
-      chat operation resumed from its latest checkpoint does not run those
-      tools again.
-    - [Assistant_checkpoint_saved]: a classified assistant save has occurred;
-      any earlier tool/context progress is preserved separately. *)
-type checkpoint_progress =
-  | No_checkpoint_stage
-  | Checkpoint_stage_reached
-  | Tool_results_saved of { tool_result_saves : int }
-      (** Number of actual [After_tool_results_appended] saves. Context-only
-          saves establish retry continuity but do not advance this count. *)
-  | Assistant_checkpoint_saved of
-      { assistant_saves : int
-      ; tool_result_saves : int option
-      }
-      (** Classified assistant saves, independent of saved tool progress.
-          [None] means no tool/context checkpoint was saved; [Some 0] means
-          context-only progress. Assistant saves alone cannot authorize a
-          tool-result retry. Counts observe actual saves, never sink returns. *)
-
 (** Where the Keeper's Memory writer has read to, as a place in the history
     a request is cut from (RFC librarian-call-only-proposes §11.1, §11.2). *)
 type covered =
@@ -472,7 +444,7 @@ type try_provider_ctx =
   ; checkpoint_sidecar : Yojson.Safe.t option
   ; cache_system_prompt : bool
   ; checkpoint_sink : Agent_core.Agent.checkpoint_sink option
-  ; checkpoint_progress : checkpoint_progress Atomic.t
+  ; checkpoint_progress : Keeper_checkpoint_progress.t
   ; context_injector : Agent_core.Hooks.context_injector option
   ; context : Agent_core.Context.t option
   ; enable_thinking : bool option
@@ -573,36 +545,6 @@ val complete_saved_tool_terminal :
     retains its original error. All other outcomes
     retain their original classification. The synthetic terminal has no
     provider response identity, usage, telemetry or cooperative-yield witness. *)
-
-val observe_checkpoint_stage :
-  checkpoint_progress Atomic.t -> Agent_core.Agent.checkpoint_stage -> unit
-(** Marks that a stage was reached. Called before the stage is saved. *)
-
-val observe_checkpoint_saved :
-  checkpoint_progress Atomic.t -> Agent_core.Agent.checkpoint_stage -> unit
-(** Marks tool/context progress or a distinct assistant-save witness. Only the
-    owner of the checkpoint sink may call it, and only for a write it made:
-    a sink answers [Ok ()] for a write it skipped as well
-    ([Keeper_checkpoint_store.Stale_noop], which leaves the canonical
-    checkpoint untouched), and a resumed operation would not read the
-    checkpoint that write claimed. Assistant saves do not establish saved
-    tool results; an attempt observes their growth only inside its own
-    assistant-stage callback, paired with its actual provider turn. *)
-
-val observing_checkpoint_sink :
-  checkpoint_progress Atomic.t ->
-  Agent_core.Agent.checkpoint_sink option ->
-  Agent_core.Agent.checkpoint_sink
-(** The sink an attempt hands AGENT_CORE: marks the stage, then delegates to
-    the caller's sink and returns its answer unread. Saved tool results are
-    not marked here — see {!observe_checkpoint_saved}. *)
-
-val same_run_retry_allowed : checkpoint_progress Atomic.t -> bool
-(** [true] only at [No_checkpoint_stage]. *)
-
-val tool_results_saved : checkpoint_progress Atomic.t -> bool
-(** [true] only when a tool/context checkpoint was actually saved, including
-    when a later assistant save preserved that fact. *)
 
 type provider_lease_phase =
   | Provider_active_since of float
@@ -1035,8 +977,6 @@ module For_testing : sig
     accept:(Agent_core.Types.api_response -> bool) ->
     Runtime_agent.run_result ->
     (Runtime_agent.run_result, Agent_core.Error.t) result
-
-  val tool_result_save_count : checkpoint_progress Atomic.t -> int
 
   val memoize_message_measurement :
     (Agent_core.Types.message -> int) -> Agent_core.Types.message -> int

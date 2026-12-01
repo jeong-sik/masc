@@ -2902,12 +2902,12 @@ let run_named
      marks from its own sink: only that sink knows whether a write reached the
      canonical checkpoint or was skipped as stale, and its [Ok ()] does not say
      which ([Keeper_agent_run], [Keeper_checkpoint_store.Stale_noop]). A caller
-     that marks nothing gets a value that never reaches [Tool_results_saved],
+     that marks nothing gets no evidence of a saved tool/context checkpoint,
      so its lane ends a failed last candidate instead of resuming on it. *)
   let checkpoint_progress =
     match checkpoint_progress with
     | Some progress -> progress
-    | None -> Atomic.make Keeper_turn_driver_try_provider.No_checkpoint_stage
+    | None -> Keeper_checkpoint_progress.create ()
   in
   let emit_runtime_manifest ?status ?decision event =
     match runtime_manifest_context, runtime_manifest_append with
@@ -3203,7 +3203,7 @@ let run_named
     ~walk_owner
     ?retry_deferral:runtime_retry_deferral
     ~tool_results_saved:(fun () ->
-      Keeper_turn_driver_try_provider.tool_results_saved checkpoint_progress)
+      Keeper_checkpoint_progress.can_resume_after_tools checkpoint_progress)
     ?attempt_continuation
     ?on_attempt_error:on_runtime_attempt_error
     ?on_lane_terminal_error:on_runtime_lane_terminal_error
@@ -3215,7 +3215,7 @@ let run_named
       current_has_remaining_candidates := has_remaining_candidates)
     ~allow_retry:(fun ~runtime_id:attempt_runtime_id ~attempt error ->
       let allowed =
-        Keeper_turn_driver_try_provider.same_run_retry_allowed
+        Keeper_checkpoint_progress.same_run_retry_allowed
           checkpoint_progress
       in
       if not allowed
@@ -4618,21 +4618,6 @@ module For_testing = struct
   let retained_media_reader = retained_media_reader
 	  let attempt_inference_policy = attempt_inference_policy
   let attempt_runtime_candidates = attempt_runtime_candidates
-
-  let observe_checkpoint_stage =
-    Keeper_turn_driver_try_provider.observe_checkpoint_stage
-
-  let observing_checkpoint_sink =
-    Keeper_turn_driver_try_provider.observing_checkpoint_sink
-
-  let observe_checkpoint_saved =
-    Keeper_turn_driver_try_provider.observe_checkpoint_saved
-
-  let tool_results_saved =
-    Keeper_turn_driver_try_provider.tool_results_saved
-
-  let same_run_retry_allowed =
-    Keeper_turn_driver_try_provider.same_run_retry_allowed
 
   let accept_no_progress_should_try_next =
     Keeper_turn_driver_try_runtime.accept_no_progress_should_try_next

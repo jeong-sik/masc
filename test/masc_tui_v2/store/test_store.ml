@@ -9763,6 +9763,80 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
   Alcotest.(check (list string)) "denied Fleet with no selection emits no detail read" []
     (named_requests (after_403 @ denied_reads))
 
+let test_sandbox_navigation_waits_for_exact_keeper () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base =
+    { base with
+      nav = { base.nav with workspace = Nav.Infra };
+      infra = Infra_store.set_tab Nav.Infra_sandboxes base.infra }
+  in
+  let reply_for names =
+    let roster =
+      Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
+        ~keepers:[]
+        ~sandbox_profiles:
+          (List.map (fun name -> (name, Wire_fleet.Profile_docker)) names)
+        ~tool_series_totals:None base.infra
+    in
+    Msg.Reply_sandboxes (Ok (Observed.to_option roster.sandboxes))
+  in
+  let reply ~now (m : Model.t) names =
+    Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply = reply_for names })
+  in
+  let target (m : Model.t) =
+    { m with infra = Infra_store.select_sandbox_by_keeper "alpha" m.infra }
+  in
+  let named_reads commands =
+    Cmd.flatten commands
+    |> List.filter_map (function
+         | Cmd.Http_get { req = Cmd.Get_keeper_sandbox { keeper }; _ } -> Some keeper
+         | _ -> None)
+  in
+  let probes (m : Model.t) =
+    let _, commands = Update.step ~now:t2 m (Msg.Key_event (char_key "p")) in
+    Cmd.flatten commands
+    |> List.filter_map (function
+         | Cmd.Http_post { req = Cmd.Post_sandbox_probe target; _ } -> Some target
+         | _ -> None)
+  in
+  let assert_waiting (m : Model.t) commands =
+    Alcotest.(check (option string)) "explicit target waits for its own row" None
+      (Infra_store.selected_sandbox_keeper m.infra);
+    Alcotest.(check bool) "list has no highlighted sandbox" true
+      (Option.is_none (Infra_store.sandbox_view m.infra).selected);
+    Alcotest.(check (list string)) "no read for another sandbox" []
+      (named_reads (commands @ View_fetches.fetches_for_current_view m));
+    Alcotest.(check bool) "no named or fleet probe while waiting" true
+      (List.is_empty (probes m));
+    let edited, _ = Update.step ~now:t2 m (Msg.Key_event (char_key "e")) in
+    Alcotest.(check bool) "no settings overlay for another target" true
+      (Option.is_none edited.nav.overlay)
+  in
+  let waiting, reads = reply ~now:t0 (target base) [ "beta" ] in
+  assert_waiting waiting reads;
+  let warm, _ = reply ~now:t0 base [ "beta" ] in
+  let targeted = target warm in
+  let clamped =
+    { targeted with infra = Infra_store.move_selection ~delta:0 targeted.infra }
+  in
+  assert_waiting clamped [];
+  let available, reads = reply ~now:t1 waiting [ "beta"; "alpha" ] in
+  Alcotest.(check (option string)) "matching row becomes selected" (Some "alpha")
+    (Infra_store.selected_sandbox_keeper available.infra);
+  Alcotest.(check (list string)) "only the intended detail is fetched" [ "alpha" ]
+    (named_reads reads);
+  Alcotest.(check bool) "probe runs on the intended keeper" true
+    (probes available = [ `Keeper "alpha" ]);
+  let disappeared, reads = reply ~now:t2 available [ "beta" ] in
+  assert_waiting disappeared reads;
+  let browsing =
+    { disappeared with infra = Infra_store.move_selection ~delta:1 disappeared.infra }
+  in
+  Alcotest.(check (option string)) "explicit movement selects a browse row" (Some "beta")
+    (Infra_store.selected_sandbox_keeper browsing.infra);
+  Alcotest.(check bool) "probe follows the selected browse row" true
+    (probes browsing = [ `Keeper "beta" ])
+
 (* An artifact embed with no label is named by the artifact's title, which
    only the artifact list carries. A page with one asks for that list when it
    lands, unless the list is held fresh. An embed with its own label, or of a
@@ -26976,6 +27050,8 @@ let () =
             `Quick test_sandbox_probe_reopens_named_absence;
           Alcotest.test_case "Infra Sandbox probe reads selected detail independently of Fleet"
             `Quick test_sandbox_infra_probe_reads_selected_detail_with_fleet;
+          Alcotest.test_case "Sandbox navigation waits for the exact Keeper"
+            `Quick test_sandbox_navigation_waits_for_exact_keeper;
           Alcotest.test_case "The wiki index reply asks for the page it selects"
             `Quick test_wiki_index_reply_requests_selected_page;
           Alcotest.test_case "wiki artifact embed reads the artifact list"
@@ -30094,14 +30170,15 @@ let () =
               in
               let m_j_sb, _ = step_k m_inc_sb (char_key "o") in
               Alcotest.(check bool)
-                "Incidents [o] Source_sandbox jumps to Infra_sandboxes and stashes pending target when cold"
+                "Incidents [o] Source_sandbox jumps to Infra_sandboxes and retains its explicit target when cold"
                 true
                 (Nav.equal_workspace m_j_sb.nav.workspace Nav.Infra
                 && Nav.equal_infra_tab m_j_sb.infra.active_tab
                      Nav.Infra_sandboxes
                 && Option.is_none (Model.active_inspector m_j_sb)
-                && Option.equal String.equal m_j_sb.infra.pending_sandbox_keeper
-                     (Some "alpha")
+                && (match m_j_sb.infra.sandbox_target with
+                   | Infra_store.Target_keeper keeper -> String.equal keeper "alpha"
+                   | Infra_store.Browse_sandboxes -> false)
                 && Int.equal (List.length m_j_sb.nav.workspace_return_stack) 1);
               (* Round trip from another Infra tab: the return frame must
                  record the departure tab, not the Sandboxes tab the jump

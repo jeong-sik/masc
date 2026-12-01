@@ -85,42 +85,11 @@ let log_level_badge = function
   | Wire_infra.Log_info -> ("INF", Theme.Status_ok)
   | Wire_infra.Log_debug -> ("DBG", Theme.Status_historical)
 
-type fleet_sandbox_entry =
-  | Entry_microvm of Wire_infra.microvm_guest
-  | Entry_ssh_bound of Wire_infra.ssh_pool * Wire_infra.ssh_keeper_session
-  | Entry_ssh_unbound of Wire_infra.ssh_unbound_keeper
-  | Entry_docker of Wire_infra.docker_keeper
-
-let fleet_entries_of_snapshot (s : Wire_infra.sandboxes_snapshot) :
-    fleet_sandbox_entry list =
-  let mvs = List.map (fun g -> Entry_microvm g) s.microvm_guests in
-  let ssh_b =
-    List.concat_map
-      (fun (p : Wire_infra.ssh_pool) ->
-        List.map (fun ks -> Entry_ssh_bound (p, ks)) p.keeper_sessions)
-      s.ssh_pools
-  in
-  let ssh_u = List.map (fun u -> Entry_ssh_unbound u) s.ssh_unbound_keepers in
-  let dock = List.map (fun d -> Entry_docker d) s.docker_keepers in
-  mvs @ ssh_b @ ssh_u @ dock
-
-let entry_keeper_name = function
-  | Entry_microvm g -> g.keeper
-  | Entry_ssh_bound (_, ks) -> ks.keeper
-  | Entry_ssh_unbound u -> u.keeper
-  | Entry_docker d -> d.keeper
-
-let entry_search_haystack = function
-  | Entry_microvm g -> g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend
-  | Entry_ssh_bound (p, ks) -> ks.keeper ^ " " ^ p.pool_name ^ " " ^ p.host ^ " ssh"
-  | Entry_ssh_unbound u -> u.keeper ^ " " ^ u.backend ^ " ssh"
-  | Entry_docker d -> d.keeper ^ " " ^ d.backend ^ " docker"
-
 let entry_metrics = function
-  | Entry_microvm g -> g.metrics_24h
-  | Entry_ssh_bound (_, ks) -> ks.metrics_24h
-  | Entry_ssh_unbound u -> u.metrics_24h
-  | Entry_docker d -> d.metrics_24h
+  | Infra_store.Entry_microvm g -> g.metrics_24h
+  | Infra_store.Entry_ssh_bound (_, ks) -> ks.metrics_24h
+  | Infra_store.Entry_ssh_unbound u -> u.metrics_24h
+  | Infra_store.Entry_docker d -> d.metrics_24h
 
 let keeper_company_of ~(model : Model.t) keeper =
   match Fleet_store.find_keeper ~name:keeper model.fleet with
@@ -131,18 +100,18 @@ let keeper_company_of ~(model : Model.t) keeper =
 
 (* Rich 4-Section Inspector Body — zero nested Card.draw (reused in Sandboxes tab & Sandbox Dive!) *)
 let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
-    ~(theme : Theme.t) ~bp ~lang ~(model : Model.t) (entry : fleet_sandbox_entry)
+    ~(theme : Theme.t) ~bp ~lang ~(model : Model.t) (entry : Infra_store.sandbox_entry)
     =
   if Rect.is_empty inner then ()
   else
-    let keeper = entry_keeper_name entry in
+    let keeper = Infra_store.sandbox_entry_keeper entry in
     let company = keeper_company_of ~model keeper in
     let pad_x = H.pad_x ~bp inner in
     let bg = Color.of_rgb theme.surface_1 in
     (* Section 1: Elevated Identity Header Band (surface_2, full-bleed on inner) *)
     let right_status, sub_line =
       match entry with
-      | Entry_microvm g ->
+      | Infra_store.Entry_microvm g ->
           let sg, _, sl = socket_status_display g.agent_socket in
           let honest_presence =
             match
@@ -169,7 +138,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
           in
           ( Printf.sprintf "%s %s · vm" (Glyph.to_utf8 sg) sl
           , Printf.sprintf "%s · %s · %s" company g.guest_name honest_presence )
-      | Entry_ssh_bound (pool, _) ->
+      | Infra_store.Entry_ssh_bound (pool, _) ->
           let sg, sl, rtt_s =
             match pool.reachability with
             | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
@@ -182,13 +151,13 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
           in
           ( Printf.sprintf "%s %s · ssh%s" (Glyph.to_utf8 sg) sl rtt_s
           , Printf.sprintf "%s · %s (%s)" company pool.pool_name pool.unix_user )
-      | Entry_ssh_unbound u ->
+      | Infra_store.Entry_ssh_unbound u ->
           ( Printf.sprintf "%s %s · ssh"
               (Glyph.to_utf8 Glyph.Warning_triangle)
               u.binding_state
           , Printf.sprintf "%s · %s" company
               (Option.value ~default:"unbound" u.remote_endpoint) )
-      | Entry_docker d ->
+      | Infra_store.Entry_docker d ->
           ( Printf.sprintf "%s live · docker" (Glyph.to_utf8 Glyph.Live_healthy)
           , Printf.sprintf "%s · %s" company (network_mode_label d.network_mode)
           )
@@ -231,7 +200,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
         (Say.resolve lang
            (Say.make ~ko:"리소스 · 연결 스펙" ~en:"Resource & Connection"));
       (match entry with
-       | Entry_microvm g ->
+       | Infra_store.Entry_microvm g ->
            put_row
              (Say.resolve lang (Say.make ~ko:"호스트/VM" ~en:"Host/VM"))
              (Printf.sprintf "%s (%s)" g.guest_name g.backend);
@@ -288,7 +257,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
            put_row ~value_style:vol_style
              (Say.resolve lang (Say.make ~ko:"볼륨" ~en:"Volume"))
              vol_txt
-       | Entry_ssh_bound (pool, ks) ->
+       | Infra_store.Entry_ssh_bound (pool, ks) ->
            put_row
              (Say.resolve lang (Say.make ~ko:"호스트/풀" ~en:"Host/Pool"))
              (Printf.sprintf "%s (%s:%d)" pool.pool_name pool.host pool.port);
@@ -357,7 +326,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
                (disp |> H.safe_take 3
                |> List.map (fun (k, v) -> k ^ "=" ^ v)
                |> String.concat " · ")
-       | Entry_ssh_unbound u ->
+       | Infra_store.Entry_ssh_unbound u ->
            put_row
              (Say.resolve lang (Say.make ~ko:"백엔드" ~en:"Backend"))
              (u.backend ^ " (unbound)");
@@ -374,7 +343,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
                   (Say.resolve lang (Say.make ~ko:"엔드포인트" ~en:"Endpoint"))
                   ep
             | None -> ())
-       | Entry_docker d ->
+       | Infra_store.Entry_docker d ->
            put_row
              (Say.resolve lang (Say.make ~ko:"백엔드" ~en:"Backend"))
              d.backend;
@@ -608,7 +577,7 @@ let json_of_metrics (m : Wire_infra.tool_metrics_24h) : Yojson.Safe.t =
     ]
 
 let json_of_sandbox_entry = function
-  | Entry_microvm g ->
+  | Infra_store.Entry_microvm g ->
       let _, _, sock_s = socket_status_display g.agent_socket in
       let _, _, shim_s = shim_parity_display g.shim_parity in
       let vol_s =
@@ -628,7 +597,7 @@ let json_of_sandbox_entry = function
           ("volume", `String vol_s);
           ("metrics_24h", json_of_metrics g.metrics_24h);
         ]
-  | Entry_ssh_bound (p, ks) ->
+  | Infra_store.Entry_ssh_bound (p, ks) ->
       `Assoc
         [
           ("keeper", `String ks.keeper);
@@ -640,7 +609,7 @@ let json_of_sandbox_entry = function
           ("last_dispatch", ks.last_dispatch);
           ("metrics_24h", json_of_metrics ks.metrics_24h);
         ]
-  | Entry_ssh_unbound u ->
+  | Infra_store.Entry_ssh_unbound u ->
       `Assoc
         [
           ("keeper", `String u.keeper);
@@ -650,7 +619,7 @@ let json_of_sandbox_entry = function
           , match u.remote_endpoint with Some ep -> `String ep | None -> `Null );
           ("metrics_24h", json_of_metrics u.metrics_24h);
         ]
-  | Entry_docker d ->
+  | Infra_store.Entry_docker d ->
       `Assoc
         [
           ("keeper", `String d.keeper);
@@ -660,11 +629,11 @@ let json_of_sandbox_entry = function
         ]
 
 let entry_of_keeper_detail ~(sandboxes : Wire_infra.sandboxes_snapshot option)
-    (detail : Wire_infra.keeper_sandbox_detail) : fleet_sandbox_entry =
+    (detail : Wire_infra.keeper_sandbox_detail) : Infra_store.sandbox_entry =
   match detail with
-  | Wire_infra.Sandbox_microvm g -> Entry_microvm g
-  | Wire_infra.Sandbox_ssh_unbound u -> Entry_ssh_unbound u
-  | Wire_infra.Sandbox_docker d -> Entry_docker d
+  | Wire_infra.Sandbox_microvm g -> Infra_store.Entry_microvm g
+  | Wire_infra.Sandbox_ssh_unbound u -> Infra_store.Entry_ssh_unbound u
+  | Wire_infra.Sandbox_docker d -> Infra_store.Entry_docker d
   | Wire_infra.Sandbox_ssh_keeper { session = ks; pool = embedded_pool } -> (
       let pool_opt =
         match embedded_pool with
@@ -682,7 +651,7 @@ let entry_of_keeper_detail ~(sandboxes : Wire_infra.sandboxes_snapshot option)
             | None -> None)
       in
       match pool_opt with
-      | Some p -> Entry_ssh_bound (p, ks)
+      | Some p -> Infra_store.Entry_ssh_bound (p, ks)
       | None ->
           let fallback_pool : Wire_infra.ssh_pool =
             {
@@ -700,11 +669,11 @@ let entry_of_keeper_detail ~(sandboxes : Wire_infra.sandboxes_snapshot option)
               metrics_24h = ks.metrics_24h;
             }
           in
-          Entry_ssh_bound (fallback_pool, ks))
+          Infra_store.Entry_ssh_bound (fallback_pool, ks))
 
 let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp ~lang ~(model : Model.t)
-    (entry_opt : fleet_sandbox_entry option)
+    (entry_opt : Infra_store.sandbox_entry option)
     (obs : Wire_infra.sandboxes_snapshot Observed.t) ~focused =
   let module U = Masc_tui_screens_core.Render_util in
   let inf = model.infra in
@@ -712,7 +681,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
     match entry_opt with
     | None -> None
     | Some fallback -> (
-        let keeper = entry_keeper_name fallback in
+        let keeper = Infra_store.sandbox_entry_keeper fallback in
         let read = Infra_store.keeper_sandbox_read_for ~keeper inf in
         let detail = Infra_store.keeper_sandbox_detail read in
         let entry =
@@ -731,9 +700,10 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
         Some (entry, read, source))
   in
   let subtitle =
-    Option.map
-      (fun (entry, _, _) -> entry_keeper_name entry)
-      resolved_entry_opt
+    match (resolved_entry_opt, inf.sandbox_target) with
+    | Some (entry, _, _), _ -> Some (Infra_store.sandbox_entry_keeper entry)
+    | None, Infra_store.Target_keeper keeper -> Some keeper
+    | None, Infra_store.Browse_sandboxes -> None
   in
   let badge =
     if focused || inf.show_raw_json then
@@ -748,26 +718,37 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
   in
   let zoomed = Model.is_zoomed_active model in
   let hotkey =
-    if zoomed then
-      Say.resolve lang
-        (Say.make ~ko:"[e] 키퍼 설정 · [o] 키퍼 · [S] SSH 풀 · [p] 프로브"
-           ~en:"[e] Keeper Cfg · [o] Keeper · [S] SSH Pools · [p] Probe")
-    else
-      Say.resolve lang
-        (Say.make ~ko:"[Enter/z] 확대 · [e] 설정 · [p] 프로브"
-           ~en:"[Enter/z] Zoom · [e] Config · [p] Probe")
+    Option.map
+      (fun _ ->
+        Say.resolve lang
+          (if zoomed then
+             Say.make ~ko:"[e] 키퍼 설정 · [o] 키퍼 · [S] SSH 풀 · [p] 프로브"
+               ~en:"[e] Keeper Cfg · [o] Keeper · [S] SSH Pools · [p] Probe"
+           else
+             Say.make ~ko:"[Enter/z] 확대 · [e] 설정 · [p] 프로브"
+               ~en:"[Enter/z] Zoom · [e] Config · [p] Probe"))
+      resolved_entry_opt
   in
   let inner =
     Card.draw ~cache grid ~rect ~theme
-      (H.card_spec ?subtitle ?badge ~focused ~hotkey
+      (H.card_spec ?subtitle ?badge ~focused ?hotkey
          (Say.resolve lang (Say.make ~ko:"샌드박스 인스펙터" ~en:"Sandbox Inspector")))
   in
   if Rect.is_empty inner then ()
   else
     match resolved_entry_opt with
     | None ->
-        H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner) ~theme
-          ~lang obs
+        let rect = H.pad_content ~bp inner in
+        (match (inf.sandbox_target, obs) with
+        | Infra_store.Target_keeper _, Observed.Value _ ->
+            H.draw_empty_notice ~grid ~rect ~theme
+              (Say.resolve lang
+                 (Say.make ~ko:"목록에 이 키퍼의 샌드박스가 없습니다"
+                    ~en:"No sandbox row for this Keeper"))
+        | Infra_store.Browse_sandboxes, _
+        | Infra_store.Target_keeper _,
+          (Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
+            H.draw_observed_placeholder ~grid ~rect ~theme ~lang obs)
     | Some (entry, read, fallback) ->
         let notice_h =
           U.draw_sandbox_detail_notice grid ~rect:(H.pad_content ~bp inner)
@@ -1417,22 +1398,9 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
        in
        H.draw_observed_placeholder ~grid ~rect:ci ~theme ~lang obs);
   (* Bottom Main Split: 58% Left 8-Column Fleet Table / 42% Right 4-Section Inspector *)
-  let all_entries =
-    match Observed.to_option inf.sandboxes with
-    | Some s -> fleet_entries_of_snapshot s
-    | None -> []
-  in
-  let filter_q = String.trim inf.filter_query in
-  let entries =
-    if String.equal filter_q "" then all_entries
-    else
-      List.filter
-        (fun e -> H.contains_ci ~needle:filter_q (entry_search_haystack e))
-        all_entries
-  in
-  let sel_entry =
-    List.nth_opt entries (H.clamp_index (List.length entries) inf.selected_index)
-  in
+  let view = Infra_store.sandbox_view inf in
+  let entries = view.entries in
+  let sel_entry = Option.map snd view.selected in
   let tbl_rect, insp_rect =
     if zoomed then (Rect.empty, body_rect)
     else if H.is_wide_split body_rect then
@@ -1457,7 +1425,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                ~en:(Printf.sprintf "Keeper Sandbox Fleet (%d)" (List.length entries)))))
   in
   if not (Rect.is_empty tbl_inner) then begin
-    if entries = [] && not (String.equal filter_q "") && all_entries <> [] then
+    if view.filtered_out then
       H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tbl_inner) ~theme
         (Say.resolve lang
            (Say.make ~ko:"필터에 일치하는 샌드박스 없음"
@@ -1562,7 +1530,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
         List.map
           (fun entry ->
             match entry with
-            | Entry_microvm g ->
+            | Infra_store.Entry_microvm g ->
                 let sg, st, sl = socket_status_display g.agent_socket in
                 let host_pool =
                   if String.equal (String.trim g.guest_name) "" then "local-vm"
@@ -1607,7 +1575,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("fail24", fail_cell g.metrics_24h);
                     ];
                 }
-            | Entry_ssh_bound (pool, ks) ->
+            | Infra_store.Entry_ssh_bound (pool, ks) ->
                 let rg, rt_tok, st_lbl, rtt_s =
                   match pool.reachability with
                   | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
@@ -1643,7 +1611,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("fail24", fail_cell ks.metrics_24h);
                     ];
                 }
-            | Entry_ssh_unbound u ->
+            | Infra_store.Entry_ssh_unbound u ->
                 {
                   Table.id = u.keeper;
                   cells =
@@ -1678,7 +1646,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("fail24", fail_cell u.metrics_24h);
                     ];
                 }
-            | Entry_docker d ->
+            | Infra_store.Entry_docker d ->
                 {
                   Table.id = d.keeper;
                   cells =
@@ -1714,7 +1682,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
       let col_gap = if tbl_inner.w >= 90 then 2 else 1 in
       ignore
         (Table.draw grid ~rect:tbl_inner ~theme ~caps:H.default_caps ~lang
-           ~col_gap ~scroll:inf.scroll_offset ~selected:inf.selected_index
+           ~col_gap ~scroll:inf.scroll_offset ?selected:(Option.map fst view.selected)
            ~focused:(Model.pane_focused model 0) ~columns rows)
   end;
   if not (Rect.is_empty insp_rect) then

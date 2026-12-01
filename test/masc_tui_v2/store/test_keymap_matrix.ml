@@ -2304,7 +2304,7 @@ let test_journeys_slash_palette_filter () =
     (List.length (Runtime_store.filtered_connectors rt_c));
   let inf_s = Infra_store.set_filter "beta" base.infra in
   Alcotest.(check int) "J9 Infra Sandboxes filter narrows to beta" 1
-    (List.length (Infra_store.filtered_sandbox_keepers inf_s));
+    (List.length ((Infra_store.sandbox_view inf_s).entries));
   let inf_r = Infra_store.set_filter "docs" base.infra in
   Alcotest.(check int) "J9 Infra Repos filter narrows to masc-docs" 1
     (List.length (Infra_store.filtered_repositories inf_r))
@@ -3064,7 +3064,10 @@ let test_journeys_tab_multipane_dives_safety () =
         |> Infra_store.set_filter "ssh";
     }
   in
-  let sb_ssh_keepers = Infra_store.filtered_sandbox_keepers m_sb_ssh.infra in
+  let sb_ssh_keepers =
+    List.map Infra_store.sandbox_entry_keeper
+      (Infra_store.sandbox_view m_sb_ssh.infra).entries
+  in
   Alcotest.(check bool) "R2 store matches ssh sandbox keeper" true
     (List.mem "beta" sb_ssh_keepers);
   let g_sb_ssh = render_full ~model:m_sb_ssh in

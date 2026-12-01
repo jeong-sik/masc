@@ -109,6 +109,20 @@ type file_peek_read = {
   peek_content : Wire_infra.workspace_file_content Observed.t;
 }
 
+type sandbox_target = Browse_sandboxes | Target_keeper of string
+
+type sandbox_entry =
+  | Entry_microvm of Wire_infra.microvm_guest
+  | Entry_ssh_bound of Wire_infra.ssh_pool * Wire_infra.ssh_keeper_session
+  | Entry_ssh_unbound of Wire_infra.ssh_unbound_keeper
+  | Entry_docker of Wire_infra.docker_keeper
+
+type sandbox_view = {
+  entries : sandbox_entry list;
+  selected : (int * sandbox_entry) option;
+  filtered_out : bool;
+}
+
 type t = {
   active_tab : Nav.infra_tab;
   sandboxes : Wire_infra.sandboxes_snapshot Observed.t;
@@ -137,7 +151,9 @@ type t = {
   file_peek : file_peek_read option;
       (** The File inspector's read. [None] until one opens. *)
   show_raw_json : bool;
-  pending_sandbox_keeper : string option;
+  sandbox_target : sandbox_target;
+      (** Explicit navigation keeps the requested Keeper across inventory replies.
+          Browsing and a user filter select within the visible rows. *)
   selected_index : int;
   scroll_offset : int;
   diff_scroll_offset : int;
@@ -261,7 +277,10 @@ val set_log_keeper_filter : string option -> t -> t
 
 val toggle_raw_json : t -> t
 
-val filtered_sandbox_keepers : t -> string list
+val sandbox_entry_keeper : sandbox_entry -> string
+val sandbox_view : t -> sandbox_view
+(** One projection supplies the visible rows and selection to both the renderer
+    and the actions. An unlisted explicit target has no selected row. *)
 val filtered_repositories : t -> Wire_infra.repository list
 val selected_sandbox_keeper : t -> string option
 val select_sandbox_by_keeper : string -> t -> t

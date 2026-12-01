@@ -1197,12 +1197,16 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keeper_turns ->
-            let reply =
-              Msg.Reply_keeper_turns
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_fleet.decode_keeper_turns)
+            (* A failed read must settle the reducer's in-flight reservation. *)
+            let result =
+              match fetch_and_decode_get t ~path ~decode:Wire_fleet.decode_keeper_turns with
+              | result -> result
+              | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
+              | exception (Io_domain.Closed as ex) -> raise ex
+              | exception ex ->
+                  Error (Msg.Transport (Health.Other_io (Printexc.to_string ex)))
             in
-            Msg.Http_reply { epoch; reply }
+            Msg.Http_reply { epoch; reply = Msg.Reply_keeper_turns result }
         | Cmd.Get_keeper_turn_records { keeper; _ } ->
             let result =
               fetch_and_decode_get t ~path

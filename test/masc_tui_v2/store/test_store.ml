@@ -19137,9 +19137,17 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   in
   Alcotest.(check bool) "owner change still requests the authoritative snapshot"
     true (has_fleet_read cmds);
-  let _, gap_cmds = Update.step ~now:t2 delayed (Msg.Stream_gap 1) in
-  Alcotest.(check bool) "a lost lifecycle event requests a snapshot in the visible view"
-    true (has_fleet_read gap_cmds);
+  let gap, gap_cmds = Update.step ~now:t2 delayed (Msg.Stream_gap 1) in
+  Alcotest.(check bool) "a lost lifecycle event defers to the outstanding snapshot"
+    false (has_fleet_read gap_cmds);
+  let before_resync, resync_cmds = reply_step gap [ a; other ] in
+  Alcotest.(check bool) "the invalidated answer launches one fresh read" true
+    (has_fleet_read resync_cmds && Observed.is_stale before_resync.fleet.turns
+     && Option.is_none (Chat_transcript.fresh_turn_state ~model:before_resync ~keeper));
+  let resynced, resynced_cmds = reply_step before_resync [ a; other ] in
+  Alcotest.(check bool) "the gap recovery restores fresh authority and settles" true
+    (not (has_fleet_read resynced_cmds)
+     && Option.is_some (Chat_transcript.fresh_turn_state ~model:resynced ~keeper));
   let hidden = { delayed with nav = { delayed.nav with workspace = Nav.Knowledge } } in
   let _, hidden_gap_cmds = Update.step ~now:t2 hidden (Msg.Stream_gap 1) in
   Alcotest.(check bool) "the background fleet waits until its view is opened"

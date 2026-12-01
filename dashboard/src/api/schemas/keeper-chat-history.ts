@@ -334,8 +334,7 @@ export const KeeperChatHistoryMessageSchema = object({
   // reloads preserve the structured render instead of re-parsing plain text.
   blocks: optional(array(KeeperChatBlockSchema)),
   // Durable typed Gate lifecycle projection. Kept unknown at this transport
-  // edge and decoded by keeper-state so a malformed status cannot delete the
-  // surrounding history row during a rolling deploy.
+  // edge so a malformed status cannot delete the surrounding history row.
   approval_lifecycle: optional(unknown()),
   // K1e read model: backend-owned provenance for what a history row can prove
   // about the stream/turn lifecycle. Kept optional for deploy windows and

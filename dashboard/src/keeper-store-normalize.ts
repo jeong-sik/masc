@@ -34,7 +34,7 @@ import {
   asKeeperRuntimeBlockerState,
 } from './lib/keeper-runtime-state'
 import { normalizeStopCause } from './lib/stop-cause'
-import { normalizeKeeperDiagnostic } from './keeper-state'
+import { normalizeKeeperDiagnostic } from './lib/keeper-diagnostic'
 
 export function normalizeKeeperContextMetricsUnavailable(
   raw: unknown,

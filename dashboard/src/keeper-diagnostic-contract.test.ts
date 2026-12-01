@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeKeeperDiagnostic } from './keeper-state'
+import { normalizeKeeperDiagnostic } from './lib/keeper-diagnostic'
 
 const base = {
   health_state: 'healthy',

@@ -363,14 +363,6 @@ let parse ?(version = Build_version.current)
                 if String.equal trimmed "" || has_whitespace_or_ctl trimmed then
                   Error (`Err "--token must be a nonblank token without spaces or control characters")
                 else loop { acc with token = Some trimmed } tail)
-        | "--reasoning" ->
-            Error
-              (`Err
-                "option --reasoning was removed in MASC TUI v2.5: toggle reasoning at runtime with Toggle_thinking (Ctrl-R); configure tool detail with /tools compact|results|full")
-        | "--tool-view" ->
-            Error
-              (`Err
-                "option --tool-view was removed in MASC TUI v2.5: switch tool detail at runtime with /tools compact|results|full (and Toggle_thinking for reasoning)")
         | other ->
             Error (`Err (Printf.sprintf "unknown argument: %s" other)))
   in

@@ -719,7 +719,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
 
     def scenario(self, foreign=False, missing_key=False, stale_token=False, linked_root=False, unsupported_sandbox=False, reject_resume=False, imp_without_image=False,
                  holder_kind='single-user', withdraw_at=None, while_waiting=None, own_server=False,
-                 keeper_directory='workspace'):
+                 keeper_directory='workspace', stall_resume=False):
         # holder_kind: what the lease holder behind the stand-in announces.
         # withdraw_at: 'ready' or 'resume', the answer before which that
         # holder withdraws its announcement, as a server that shuts down does.
@@ -795,6 +795,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             posted = []
             accepted_auth = []
             model_requests = []
+            release_resume = threading.Event()
             held = {}
             def withdraw_before(answer):
                 if withdraw_at == answer and 'withdrawn' not in held:
@@ -863,7 +864,11 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                     accepted_auth.append((self.path, self.headers.get('Authorization'), self.headers.get('x-masc-agent')))
                     if self.path == '/api/v1/runtime/setup/resume':
                         withdraw_before('resume')
-                        if reject_resume:
+                        if stall_resume:
+                            # Hold the already received request without replying until
+                            # the CLI exits or its outer test guard terminates it.
+                            release_resume.wait()
+                        elif reject_resume:
                             self.send({'error': 'fixture resume unavailable'}, status=503)
                         elif body != expected_resume:
                             self.send({'error': 'setup omitted its imp configuration directory'}, status=400)
@@ -971,6 +976,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                         result = run('setup', '--no-tui', '--port', str(server.server_port), *sandbox_args)
                     holder_alive = held['holder'].alive() if 'holder' in held else None
                 finally:
+                    release_resume.set()
                     holding.close()
                     server.shutdown()
                     thread.join()
@@ -1050,6 +1056,11 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertIn('Saved model settings could not be activated.', result.stderr)
                 self.assertIn('fixture resume unavailable', result.stderr)
                 self.assertIn('Activating saved model settings', result.stderr)
+            elif stall_resume:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIs(holder_alive, True)
+                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
+                self.assertIn('did not confirm model activation', result.stderr)
             else:
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume),
@@ -1078,6 +1089,9 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
 
     def test_resume_refusal_prevents_keeper_boot(self):
         self.scenario(reject_resume=True)
+
+    def test_unanswered_model_activation_prevents_keeper_boot(self):
+        self.scenario(stall_resume=True)
 
     def test_failed_new_sandbox_preserves_existing_manifest(self):
         self.scenario(unsupported_sandbox=True)
